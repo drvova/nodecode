@@ -2395,6 +2395,15 @@
   (click)
   (check (deep= @[:b] picked) "a second on it runs it"))
 
+(deftest "dialog: while a search is typed, Esc's hint says it clears it, whatever Esc does after"
+  (def model (frame-model 100 30))
+  (dialog/open-picker-dialog model "Connect" [(dialog/picker-row :label "Google" :value :g)] (fn [&] nil)
+                             :searchable true :footer-hints [["enter" "select"] ["esc" "skip"] ["↑↓" "navigate"]])
+  (def footer |(string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "esc  skip" (footer)) (footer))
+  (each c ["g" "o" "o"] (frame/update model (msg/key c :text c)))
+  (check (and (string/find "esc  clear search" (footer)) (not (string/find "esc  skip" (footer)))) (footer)))
+
 (deftest "dialog: a field's limit counts characters, not bytes"
   (def model (frame-model 100 30))
   (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input "" :input-max 4))

@@ -107,7 +107,7 @@
   [;(if (value :head-p) []
       [(dialog/picker-row :label "Continue from this turn" :detail "new turns branch from its answer"
                           :value {:move :continue})])
-   (dialog/picker-row :label "Rewind to before this message" :detail "the prompt returns to the composer"
+   (dialog/picker-row :label "Rewind to before this message" :detail "files kept; the prompt returns to the composer"
                       :value {:move :rewind :restore-files false})
    # With no file changed the code rewind is the plain one: not offered.
    ;(if (and (value :checkpoint-id) (not= 0 count))
@@ -115,8 +115,8 @@
       [(dialog/picker-row
          :label "Rewind + code changes"
          :detail (if (int? count)
-                   (string "the prompt returns; " count " file" (if (= 1 count) " goes" "s go") " back")
-                   "the prompt returns; the files go back")
+                   (string count " file" (if (= 1 count) " goes" "s go") " back; the prompt returns")
+                   "the files go back; the prompt returns")
          :value {:move :rewind :restore-files true})]
       [])])
 
@@ -511,13 +511,14 @@
                         ") stay" (if (= 1 count) "s" "") " as a branch")))
             (if (> (length joining) 1) (string "; " (length joining) " turns join the head line") "")
             ".")
-    (string "Rewind to before " name ": its ask returns to the composer; "
-            (plural count "turn") " leave" (if (= 1 count) "s" "") " the head line (/redo brings " (if (= 1 count) "it" "them") " back); "
+    # What tells the two rewinds apart comes first: a narrow panel keeps it.
+    (string "Rewind to before " name ", "
             (let [files (value :file-change-count)]
-              (cond (not (option :restore-files)) "files stay as they are"
+              (cond (not (option :restore-files)) "files kept"
                     (int? files) (string (plural files "file") " restored")
                     "its files restored"))
-            ".")))
+            ": its ask returns to the composer; "
+            (plural count "turn") " leave" (if (= 1 count) "s" "") " the head line (/redo brings " (if (= 1 count) "it" "them") " back).")))
 
 (defn tree-move-rows
   "The confirm stage's words for OPTION, a move on the turn whose row VALUE

@@ -1149,7 +1149,7 @@
   (def searching (and (dialog :searchable) (pos? (length (or (dialog :search) "")))))
   (defn esc-back [unit]
     # "esc/ctrl+r close" too: Esc is what clears a search.
-    (cond (not (and (indexed? unit) (string/has-prefix? "esc" (unit 0)) (index-of (unit 1) ["close" "back"]))) unit
+    (cond (not (and (indexed? unit) (string/has-prefix? "esc" (unit 0)) (index-of (unit 1) ["close" "back" "skip"]))) unit
           searching ["esc" "clear search"]
           (model :return-to) [(unit 0) "back"]
           unit))

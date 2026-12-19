@@ -165,11 +165,11 @@
   (def state (tree/tree-fold-index listing))
   (def by-id (state :by-id))
   (def head-value @{:turn-id "t2" :file-change-count 2})
-  (check (= "Rewind to before turn 2: its ask returns to the composer; 1 turn leaves the head line (/redo brings it back); files stay as they are."
+  (check (= "Rewind to before turn 2, files kept: its ask returns to the composer; 1 turn leaves the head line (/redo brings it back)."
             (tree/tree-move-sentence (by-id "t2") {:move :rewind :restore-files false} head-value
                                      [(by-id "t2")] [])))
-  (check (string/has-suffix? "; 2 files restored." (tree/tree-move-sentence (by-id "t2") {:move :rewind :restore-files true} head-value [] [])))
-  (check (string/has-suffix? "; its files restored." (tree/tree-move-sentence (by-id "t2") {:move :rewind :restore-files true} @{:turn-id "t2"} [] [])))
+  (check (string/has-prefix? "Rewind to before turn 2, 2 files restored: " (tree/tree-move-sentence (by-id "t2") {:move :rewind :restore-files true} head-value [] [])))
+  (check (string/has-prefix? "Rewind to before turn 2, its files restored: " (tree/tree-move-sentence (by-id "t2") {:move :rewind :restore-files true} @{:turn-id "t2"} [] [])))
   (check (= "Continue from turn 2: the head moves here; 1 turn (0 calls, 10.0s) stays as a branch."
             (tree/tree-move-sentence (by-id "t3") {:move :continue} @{:turn-id "t3"} [(by-id "t2")] [(by-id "t3")])))
   (def rows (tree/tree-move-rows state @{:turn-id "t3"} {:move :continue} 200))
@@ -258,18 +258,18 @@
   (check (= "Checkpoint" (c :title)) "the confirm stage")
   (check (deep= @["Rewind to before this message" "Rewind + code changes"] (labels c))
          "the head offers no continue; a label as short as its sibling's")
-  (check (= "the prompt returns; 2 files go back" ((last (c :rows)) :detail)) "the count the files read, in its detail")
+  (check (= "2 files go back; the prompt returns" ((last (c :rows)) :detail)) "the count the files read, in its detail")
   (check (= " turn 2 · head" (c :context)))
   (check (c :option-marker))
   (def drawn (string/join (map |($ :text) (first (c :summary-rows)))))
   (check (string/find "Rewind to before turn 2" drawn) "the highlighted move in a sentence")
-  (def note-row (find |(string/find "Rewind to before turn 2:" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (def note-row (find |(string/find "Rewind to before turn 2," $) (map mouse/plain-frame-row (frame/compose-frame model))))
   (def title-row (find |(string/find "Checkpoint  turn 2" $) (map mouse/plain-frame-row (frame/compose-frame model))))
   (check (= (string/find "Rewind" note-row) (string/find "Checkpoint" title-row)) "the note sits flush with the title")
-  (check (string/find "files stay as they are" (string/join (map |($ :text) (array/concat @[] ;(c :summary-rows))))) "the rewind keeps the files")
+  (check (string/find "files kept" (string/join (map |($ :text) (array/concat @[] ;(c :summary-rows))))) "the rewind keeps the files")
   (press model :down)
   (check (string/find "2 files restored" (string/join (map |($ :text) (array/concat @[] ;(c :summary-rows))))) "drawn again as the highlight moves")
-  (check (= "the prompt returns; the files go back"
+  (check (= "the files go back; the prompt returns"
             (do (tree/open-checkpoint-dialog model @{:turn-id "t2" :head-p true :checkpoint-id "cp2"} (fn [&] nil))
               ((last ((dialog/current model) :rows)) :detail)))
          "a detail with no count while it is unknown")
