@@ -866,6 +866,21 @@
   (set commands/api-call was-api)
   (set commands/lane-call was-lane))
 
+(deftest "sessions: a draft typed in an unsent fork goes to the history when the fork is left"
+  (def was-api commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (then model @{"id" "s-a" "title" "Build the parser"})))
+  (defn said [model] (get-in model [:composer-status :text] ""))
+  (def model (m/make-model :session-id "s-f"))
+  (put model :standby-fork @{"id" "s-f" "parent_id" "s-a" "title" nil "message_count" 0 "unsent" true})
+  (frame/update model (msg/window-size 100 30))
+  (editor/insert (model :editor) "draft words here")
+  ((commands/handlers "sessions") model "s-a")
+  (check (= "Left the unsent fork: your draft is kept in history (↑)" (said model)) (said model))
+  (check (= "" (editor/value (model :editor))) "the parent's composer holds no draft of the fork's")
+  (check (= "draft words here" (first (model :prompt-history))) "the draft is first in the history")
+  (check (nil? (get (model :prompt-stashes) "s-f")) "and kept under no fork that is gone")
+  (set commands/api-call was-api))
+
 (deftest "sessions: /resume finds a session by its id without s- or in lower case"
   (def was commands/api-call)
   (def asked @[])
