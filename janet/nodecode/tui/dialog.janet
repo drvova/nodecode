@@ -1262,6 +1262,14 @@
    :checkpoint [["enter" "select"] ["esc" "close"] ["↑↓" "navigate"]]
    :help [["enter" "run"] ["esc" "close"] ["↑↓" "navigate"]]})
 
+(defn- esc-verb
+  "What Esc does in MODEL's DIALOG now, VERB (its own word) unless a typed
+  search makes it \"clear search\" or a step with a way back \"back\"."
+  [model dialog verb]
+  (cond (and (dialog :searchable) (pos? (length (or (dialog :search) "")))) "clear search"
+        (model :return-to) "back"
+        verb))
+
 (defn- docked-footer
   "The panel's footer: a blank, the key row (:keys) -- the hints that fit,
   or a status said in the last five seconds -- a blank."
@@ -1286,13 +1294,13 @@
   (defn row-key? [unit] (and (indexed? unit) (index-of (unit 0) ["enter" "↑↓" "→" "←" "←→" "space" "f2" "i" "del" "ctrl+r"])))
   # A step with a way back says so: Esc there returns to the list it came from.
   # While a search is typed Esc clears it first, and says so.
-  (def searching (and (dialog :searchable) (pos? (length (or (dialog :search) "")))))
   (defn esc-back [unit]
     # "esc/ctrl+r close" too: Esc is what clears a search.
-    (cond (not (and (indexed? unit) (string/has-prefix? "esc" (unit 0)) (index-of (unit 1) ["close" "back" "skip"]))) unit
-          searching ["esc" "clear search"]
-          (model :return-to) [(unit 0) "back"]
-          unit))
+    (if (not (and (indexed? unit) (string/has-prefix? "esc" (unit 0)) (index-of (unit 1) ["close" "back" "skip"]))) unit
+      (let [verb (esc-verb model dialog (unit 1))]
+        (cond (= verb "clear search") ["esc" verb]
+              (= verb (unit 1)) unit
+              [(unit 0) verb]))))
   # Scroll keys are left out while every row already shows.
   (def still (let [[docked reach whole] (docked-dialog-heights model dialog)]
                (>= (if (model :dialog-fullscreen) reach docked) whole)))
@@ -1334,18 +1342,31 @@
 
 (defn- docked-stub-row
   "DIALOG in one WIDTH-column row, for a window too short for its panel:
-  its title, what the keys typed there change (the field, the search, or
-  the row Enter takes) and Esc -- the keys still go to it, so the screen
-  says where."
-  [dialog width]
+  its title, what the keys typed there change (the field or the search,
+  their ends in view, else the row Enter takes) and what Esc does -- the
+  keys still go to it, so the screen says where."
+  [model dialog width]
   (def surface (docked-panel-surface-bg))
-  (def typed (cond (dialog :input-label) (let [[label shown] (dialog-input-field dialog)]
-                                           (string label "  " (if (empty? shown) "(empty)" shown)))
-                   (pos? (length (or (dialog :search) ""))) (dialog :search)
-                   (when-let [r (picker-highlighted-row dialog)] (r :label))))
-  (docked-panel-row [;(if (empty? (shown-title dialog)) [] [(seg :text (shown-title dialog) :tone (dialog :title-tone))])
+  (def title (shown-title dialog))
+  (def [label value clip]
+    (cond (dialog :input-label) (let [[label shown] (dialog-input-field dialog)]
+                                  [label (if (empty? shown) "(empty)" shown) text/clip-tail])
+          (pos? (length (or (dialog :search) ""))) [nil (dialog :search) text/clip-tail]
+          (when-let [r (picker-highlighted-row dialog)] [nil (r :label) text/clip])))
+  (def value-width (theme/text-display-width (or value "")))
+  # What was typed gives way before the Esc word, from its start (the end
+  # is where the keys land); a window with no room for eight columns of it
+  # beside the word (or all of it, shorter) lets the word go, and then
+  # the field's label.
+  (def free (- (docked-panel-room width) (theme/text-display-width title) 2))
+  (def esc (let [e (string "esc " (esc-verb model dialog "close"))]
+             (when (>= (- free docked-panel-lane-gap (theme/text-display-width e)) (min 8 value-width)) e)))
+  (def room (if esc (- free docked-panel-lane-gap (theme/text-display-width esc)) free))
+  (def lead (if (and label (>= (- room (theme/text-display-width label) 2) (min 8 value-width))) (string label "  ") ""))
+  (def typed (and value (string lead (clip value (- room (theme/text-display-width lead))))))
+  (docked-panel-row [;(if (empty? title) [] [(seg :text title :tone (dialog :title-tone))])
                      ;(if (empty? (or typed "")) [] [(seg :text (string "  " typed) :tone :foreground)])]
-                    width surface :right [(seg :text "esc close" :tone :muted)] :mark dialog-row-overflow-mark))
+                    width surface :right (if esc [(seg :text esc :tone :muted)] []) :mark dialog-row-overflow-mark))
 
 (defn dialog-panel-rows
   "The open docked dialog's panel rows (one fewer than it spans); on a
@@ -1356,7 +1377,7 @@
   (if-let [panel (docked-dialog-panel-height model)]
     (layout/strings (docked-panel model dialog width (dec panel)) width (dec panel) :pen (lay/pen (docked-panel-surface-bg)))
     (when (and dialog (not (sheet? dialog)))
-      @[(docked-stub-row dialog width)])))
+      @[(docked-stub-row model dialog width)])))
 
 (defn- docked-layout
   "The open docked panel arranged where this frame stands it, or nil."
