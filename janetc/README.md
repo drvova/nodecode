@@ -482,12 +482,13 @@ same way; compile time is a warm-cache `build --exe`):
   `net/read`, `net/chunk`, `net/write`, `net/close`, `net/address` (also `:unix`, with a
   leading `@` for a Linux abstract name, cut to fit `sun_path`), `net/address-unpack`,
   `net/localname`, `net/peername`, `net/recv-from`, `net/send-to`, `net/shutdown`,
-  `net/flush`, `net/setsockopt` (`:so-broadcast`, `:so-reuseaddr`, `:so-keepalive`,
-  `:ip-multicast-ttl`, and `:tcp-nodelay`, which Janet lacks), and the stream methods.
+  `net/flush`, `net/setsockopt` (all of Janet's options: `:so-broadcast`, `:so-reuseaddr`,
+  `:so-keepalive`, `:ip-multicast-ttl`, `:ip-add-membership`, `:ip-drop-membership`,
+  `:ipv6-join-group`, `:ipv6-leave-group`, `:ipv6-multicast-hops`, `:ipv6-unicast-hops`;
+  plus `:tcp-nodelay`, which Janet lacks), and the stream methods.
   Sockets are driven with recv/send through the FFI. Reads and accepts suspend only the current
   task and take Janet's optional timeout (as do `ev/read` and `ev/chunk` on pipes); writes
-  block and ignore a timeout. Not implemented: the multicast membership and IPv6 socket options,
-  and Unix domain sockets on Windows (Janet has none there either).
+  block and ignore a timeout. Not implemented: Unix domain sockets on Windows (Janet has none there either).
 - 64-bit integers (`inttypes.c`): `int/s64`, `int/u64`, `int/to-number`, `int/to-bytes`, the
   reader literals `-258:s`, `0xff:u` (and `:n`), printing (`string` gives the digits, `%q`
   `<core/s64 N>`, `%j` the literal), and the methods `+ - * / % div mod & | ^ ~ << >>`
