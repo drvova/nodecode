@@ -247,10 +247,16 @@
 # ---------------------------------------------------- /sessions, Ctrl+S
 
 (defn switch-to
-  "Switch MODEL to SESSION-ID."
-  [model sid]
+  "Switch MODEL to SESSION-ID, then run SAY (fn [model]), the status the
+  move gives.  A fork no prompt was sent in is dropped by leaving it, so
+  every way out says that instead."
+  [model sid &opt say]
+  (def standby (model :standby-fork))
+  (def dropped (and standby (= (session-id model) (standby "id")) (not= sid (standby "id"))))
   (def [_ cmd] (frame/switch-session model sid))
   (when cmd (ev/go (fn [] (cmd))))
+  (cond dropped (show model "Left the unsent fork: nothing was kept")
+        say (say model))
   nil)
 
 (defn- named-text
@@ -560,8 +566,8 @@
               (fn [model v]
                 (if (v :error)
                   (composer/refuse-line model line (string "No session " sid " here: /sessions lists them"))
-                  (do (switch-to model sid)
-                    (say-opened model (let [t (v "title")] (when (and (string? t) (pos? (length (string/trim t)))) t)))
+                  (do (switch-to model sid
+                                 |(say-opened $ (let [t (v "title")] (when (and (string? t) (pos? (length (string/trim t)))) t))))
                     (frame/note-session-cwd model (v "cwd"))))))))
 
 (defn open-sessions-dialog
@@ -580,13 +586,11 @@
                                       # Say what Enter did when nothing on screen shows it.
                                       (if (= sid current)
                                         (show model "Already in this session")
-                                        (do (switch-to model sid)
-                                            # A fork no prompt was sent in is dropped by leaving it.
-                                            (if (get-in by-id [current "unsent"])
-                                              (show model "Left the unsent fork: nothing was kept")
-                                              # Said as every other move is: which session is open now.
-                                              (let [e (or (by-id sid) {})]
-                                                (say-opened model (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")]))))))
+                                        # Said as every other move is: which session is open now.
+                                        (switch-to model sid
+                                                   (fn [model]
+                                                     (let [e (or (by-id sid) {})]
+                                                       (say-opened model (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")]))))))
                                       # The folder it works in, for the paths its calls name.
                                       (frame/note-session-cwd model (get-in by-id [sid "working_directory"]))
                                       nil)
@@ -1641,8 +1645,7 @@
                                 (lane-call model {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}
                                            (fn [model r]
                                              (if-let [sid (get-in r ["response" "session_id"])]
-                                               (do (switch-to model sid)
-                                                 (show model "New session: ctrl+s lists the one before"))
+                                               (switch-to model sid |(show $ "New session: ctrl+s lists the one before"))
                                                (show model (or (r "message") "could not start a session") :error-p true))))))
                 "rename" (fn [model args]
                            (def sid (session-id model))
