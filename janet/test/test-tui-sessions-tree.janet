@@ -502,6 +502,21 @@
   (check (not (find |(= "s-a1x" ($ :value)) (dialog/picker-visible-rows d))) "the search cleared folds them again")
   (set commands/api-call was))
 
+(deftest "sessions: a search finds a renamed session by what was asked in it"
+  (def was commands/api-call)
+  (def es [@{"id" "r" "title" "a very long session name" "prompt" "say kiwi" "prompts" @["say kiwi" "say banana after"]
+             "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "message_count" 4}
+           @{"id" "o" "title" "Other" "prompts" @["list numbers"] "parent_id" :null "depth" 0 "updated_at" today
+             "working_directory" "/w" "message_count" 2}])
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) es))))
+  (def model (m/make-model :session-id "o"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (each c "banana" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (check (deep= @["r"] (map |($ :value) (dialog/picker-visible-rows d))) "a later prompt finds it")
+  (set commands/api-call was))
+
 (deftest "sessions: a long current title is cut beside its badge, not the other rows' counts"
   (def was commands/api-call)
   (def es [@{"id" "long" "title" "A very long session title that keeps going past the sixty-four c" "parent_id" :null "depth" 0

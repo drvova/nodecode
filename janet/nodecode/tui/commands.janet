@@ -388,6 +388,7 @@
                                                                 (or (fork-name e) "(untitled)"))))))
       (def r (row :label (string (string/repeat "  " depth) (cond (nil? n) "" (open id) "▾ " "▸ ") title)
                   :value id :title (e "title") :depth depth :forks n :where (e "working_directory")
+                  :prompts (e "prompts")
                   # Cut where its column ends: the age column lines up, so
                   # a cut back to a word's start leaves blanks before it.
                   :cut-tight true
@@ -646,10 +647,11 @@
   (put d :search-match (fn [r q]
                          (def q (string/ascii-lower (string/trim q)))
                          (and (not (r :heading))
-                              # The title and the folder: a `1 fork' count is no
-                              # match for "fork" (the fork itself is).
+                              # The title, the folder and what was asked in it (a
+                              # renamed session is found by its prompts): a `1 fork'
+                              # count is no match for "fork" (the fork itself is).
                               (truthy? (find |(and (bytes? $) (string/find q (string/ascii-lower $)))
-                                             [(r :label) (r :title) (r :where)])))))
+                                             [(r :label) (r :title) (r :where) ;(or (r :prompts) [])])))))
   # A fork that matches brings the sessions it hangs from, so it never
   # stands alone under a search.
   (put d :search-filter (fn [shown q]

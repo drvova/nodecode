@@ -114,6 +114,17 @@
   [sid]
   (length (first (checkpoint/visible-turn-set (st) sid))))
 
+(defn- prompt-texts
+  "What each prompt an operator gave in EVENTS said, a steer's too, each
+  cut to a few hundred characters: what the sessions list searches, so a
+  renamed session is still found by what was asked in it."
+  [events]
+  (seq [e :in events
+        :when (and (store/prompt-input? e) (not= "wake" (get-in e ["payload" "kind"])))
+        :let [m (string/trim (or (get-in e ["payload" "message"]) ""))]
+        :unless (empty? m)]
+    (if (> (length m) 300) (string/slice m 0 300) m)))
+
 (defn- newest-ending [events]
   (var out nil)
   (each e events (when (index-of (e "type") store/terminal-kinds) (set out (e "type"))))
@@ -136,6 +147,7 @@
     "source" :null
     "title" (or title :null)
     "prompt" (or (store/first-prompt-line events) :null)
+    "prompts" (prompt-texts events)
     "semantic_summary" @{"title" (or title :null)}
     "created_at" (or (s :created-at) "")
     "updated_at" (or (s :updated-at) "")
