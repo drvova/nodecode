@@ -134,7 +134,9 @@
   (check (= 5000 (n1 :span)))
   (def ctx (tree/tree-fold-context state))
   (check (string/has-prefix? " 3 turns · 2 branches · " ctx) "the graph's measure")
-  (check (string/find (tree/metro-clock (format/iso-8601-ms "2026-08-03T12:00:00.000Z")) ctx) "from the first turn's clock"))
+  (check (string/find (tree/metro-clock (format/iso-8601-ms "2026-08-03T12:00:00.000Z")) ctx) "from the first turn's clock")
+  (def at (format/iso-8601-ms "2026-08-03T18:10:00.000Z"))
+  (check (= (format/format-clock-minute at) (tree/metro-clock at)) "the clock the transcript shows for the same turn"))
 
 (deftest "tree: a recap is a note on its turn, and a recap at the head puts the head there"
   (def entries
@@ -420,7 +422,8 @@
     (frame/update model (msg/window-size w 24))
     (def head (find |(string/find "Session tree" $) (frame/compose-frame model)))
     # The clock span shows whole -- both ends -- or not at all.
-    (def clock (peg/match ~(any (+ (/ (<- (* :d :d ":" :d :d (? (* " → " :d :d ":" :d :d)))) ,identity) 1)) head))
+    (def clock (peg/match ~{:t (* (between 1 2 :d) ":" :d :d " " (set "AP") "M")
+                            :main (any (+ (/ (<- (* :t (? (* " → " :t)))) ,identity) 1))} head))
     (check (and head (string/find "turns" head)) (string w ": " head))
     (check (every? (map |(string/find "→" $) clock)) (string w ": " head))))
 

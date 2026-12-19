@@ -209,12 +209,13 @@
   [entry]
   (= "reflection" (entry "origin")))
 
+(def- metro-clock-width "Columns of a row's clock: `12:59 PM'." 8)
+
 (defn metro-clock
-  "The local HH:MM of epoch milliseconds MS; nil for nil."
+  "The local time of epoch milliseconds MS as the transcript says it
+  (`6:10 PM'); nil for nil."
   [ms]
-  (when ms
-    (def d (os/date (math/floor (/ ms 1000)) true))
-    (string/format "%02d:%02d" (d :hours) (d :minutes))))
+  (when ms (format/format-clock-minute ms)))
 
 (defn metro-span-ms
   "Listing ENTRY's span in milliseconds, its started_at to its ended_at; nil
@@ -424,7 +425,8 @@
     (def calls (length (or (node :calls) [])))
     (def left [(selection-edge-seg selected plain)
                (seg :text " " :tone plain)
-               (seg :text (if (and clock (or selected (not repeated))) clock "     ") :tone (if selected :system quiet))
+               (seg :text (string/format (string "%" metro-clock-width "s") (if (and clock (or selected (not repeated))) clock ""))
+                    :tone (if selected :system quiet))
                (seg :text "  " :tone plain)
                ;(metro-cell-segs cells)
                (seg :text " " :tone plain)
@@ -463,7 +465,8 @@
     (def plain (if selected :system :muted))
     (def span (metro-span-ms entry))
     (def left [(selection-edge-seg selected plain)
-               (seg :text "        " :tone plain)
+               # Under the turn's clock and the gap after it.
+               (seg :text (string/repeat " " (+ 3 metro-clock-width)) :tone plain)
                ;(metro-cell-segs cells)
                (seg :text " " :tone plain)
                (seg :text "    ┆ " :tone :scrollbar-rail)])
