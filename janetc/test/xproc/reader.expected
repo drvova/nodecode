@@ -10,3 +10,7 @@ hello a! hello b?
 1
 2 30 6 0
 1 1
+new 5 40 dead
+pending 3 6 6 dead
+1 2 99 dead
+dead finished

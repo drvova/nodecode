@@ -2323,10 +2323,40 @@
     (when (odd? (length args))
       (jfail "expected even number of arguments to ~a constructor, got ~a" who (length args)))
     args)
-  (define (bc-run def envs self slots)
+  ;; Interpreter frames per fiber, for marshalling suspended fibers (marsh.c LB_FIBER): each
+  ;; activation of bc-run pushes #(def envs self slots pc entrance?) on its fiber's list and restores the
+  ;; list when it returns or tail-calls. The pc field is set only while the frame waits: in a
+  ;; call (op 53) to another bytecode function, or in a signal (op 56), when bc-suspended
+  ;; also maps the fiber to the frame. Only bytecode functions (asm, unmarshal) touch these.
+  (define bc-stacks (make-weak-eq-hashtable))
+  (define bc-suspended (make-weak-eq-hashtable))
+  ;; Fibers made by unmarshal, whose function resumes their frames (the base of their stack).
+  (define bc-resumers (make-weak-eq-hashtable))
+  (define bc-tail-entries (make-weak-eq-hashtable))
+  ;; Fibers made by unmarshal and not yet resumed -> (flags . frames), so marshalling them
+  ;; again writes the same LB_FIBER record.
+  (define bc-unresumed (make-weak-eq-hashtable))   ; fiber -> bytecode function its entrance tail-calls
+  (define (bc-stack-key) (or current-fiber 'root))
+  (define (bc-stack-ref k) (with-mutex bc-functions-lock (hashtable-ref bc-stacks k '())))
+  (define (bc-stack-set! k l) (with-mutex bc-functions-lock (hashtable-set! bc-stacks k l)))
+  (define (bc-run def envs self slots) (bc-run-at def envs self slots 0))
+  (define (bc-run-at def envs self slots pc0)
+    (let* ([key (bc-stack-key)] [saved (bc-stack-ref key)]
+           ;; The frame is its fiber's entrance (the bottom of its stack) when the fiber's
+           ;; function is this one, or a tail call from the entrance, or an unmarshalled fiber's.
+           [entrance? (and (null? saved) current-fiber
+                           (or (eq? self (jfiber-fn current-fiber))
+                               (with-mutex bc-functions-lock
+                                 (let ([t (hashtable-ref bc-tail-entries key #f)])
+                                   (hashtable-delete! bc-tail-entries key)
+                                   (or (eq? t self) (hashtable-ref bc-resumers key #f))))))]
+           [fr (vector def envs self slots #f entrance?)])
+      (bc-stack-set! key (cons fr saved))
+      (bc-run1 def envs self slots pc0 fr key saved)))
+  (define (bc-run1 def envs self slots pc0 fr key saved)
     (let ([code (bcdef-bytecode def)] [consts (bcdef-constants def)])
       (define-syntax S (syntax-rules () [(_ i) (vector-ref slots i)]))
-      (let loop ([pc 0] [stk '()])
+      (let loop ([pc pc0] [stk '()])
         (let* ([w (vector-ref code pc)] [op (bc-op w)])
           (define-syntax set-a!
             (syntax-rules () [(_ v) (begin (vector-set! slots (bc-a w) v) (loop (fx+ pc 1) stk))]))
@@ -2342,8 +2372,8 @@
                    (unless (logbit? (bc-type-index x) mask)
                      (jfail "expected ~a, got ~a" (bc-type-names mask) ($describe x)))
                    (loop (fx+ pc 1) stk))]
-            [(3) (S (bc-d w))]
-            [(4) jnil]
+            [(3) (bc-stack-set! key saved) (S (bc-d w))]
+            [(4) (bc-stack-set! key saved) jnil]
             [(5) (set-a! ($+ (S (bc-b w)) (bc-cs w)))]
             [(6) (set-a! ($+ (S (bc-b w)) (S (bc-c w))))]
             [(7) (set-a! ($- (S (bc-b w)) (bc-cs w)))]
@@ -2407,15 +2437,29 @@
                     (unless (or (vector? x) (jarray? x) (list? x))
                       (jfail "expected array|tuple, got ~a" ($describe x)))
                     (loop (fx+ pc 1) (append (reverse xs) stk)))]
-            [(53) (let ([r (apply $call (S (bc-e w)) (reverse stk))])
+            [(53) (let* ([f (S (bc-e w))] [_ (when (bc-function-info f) (vector-set! fr 4 pc))]
+                         [r (apply $call f (reverse stk))])
+                    (vector-set! fr 4 #f)
                     (vector-set! slots (bc-a w) r)
                     (loop (fx+ pc 1) '()))]
-            [(54) (apply $call (S (bc-d w)) (reverse stk))]
+            [(54) (bc-stack-set! key saved)
+                  (let ([f (S (bc-d w))])
+                    (when (and (vector-ref fr 5) (bc-function-info f))
+                      (with-mutex bc-functions-lock (hashtable-set! bc-tail-entries key f)))
+                    (apply $call f (reverse stk)))]
             [(55) (let ([fb (S (bc-b w))])
                     (unless (jfiber? fb) (jfail "expected fiber, got ~a" ($describe fb)))
                     (set-a! ($resume fb (S (bc-c w)))))]
             [(56) (let ([s (max 0 (min 13 (bc-c w)))] [x (S (bc-b w))])
-                    (set-a! (cond [(= s 0) x] [(= s sig-error) ($error x)] [else (emit-checked s x)])))]
+                    (set-a! (cond [(= s 0) x] [(= s sig-error) ($error x)]
+                                  [(and (null? stk) current-fiber)
+                                   (vector-set! fr 4 pc)
+                                   (with-mutex bc-functions-lock (hashtable-set! bc-suspended current-fiber fr))
+                                   (let ([v (emit s x)])
+                                     (with-mutex bc-functions-lock (hashtable-delete! bc-suspended current-fiber))
+                                     (vector-set! fr 4 #f)
+                                     (if (cancel-token? v) ($error (cancel-token-error v)) v))]
+                                  [else (emit-checked s x)])))]
             [(57) (set-a! ($propagate (S (bc-b w)) (S (bc-c w))))]
             [(58) (set-a! ($in (S (bc-b w)) (S (bc-c w))))]
             [(59) (set-a! ($get (S (bc-b w)) (S (bc-c w))))]
@@ -6888,7 +6932,54 @@
           0)))
   ;; Janet's fiber status codes (JANET_STATUS_*), for the flags word of a marshalled fiber.
   (define fiber-status-codes
-    '(dead error debug pending user0 user1 user2 user3 user4 user5 user6 user7 user8 user9 alive new))
+    '(dead error debug pending user0 user1 user2 user3 user4 user5 user6 user7 user8 user9 new alive))
+  (define FIB-HASCHILD #x20000000) (define FIB-HASENV #x40000000)
+  (define FIB-NO-USEVAL #x2000000) (define FIB-NO-SKIP #x4000000)
+  (define FRAME-ENTRANCE 2) (define FRAME-HASENV (- (expt 2 31)))
+  (define fiber-stack-max #x7fffffff)
+  (define (fiber-status-code st)
+    (let loop ([l fiber-status-codes] [i 0]) (cond [(null? l) 0] [(eq? (car l) st) i] [else (loop (cdr l) (fx+ i 1))])))
+  ;; The interpreter frames of a suspended fiber, innermost first, as #(def envs self slots pc)
+  ;; (see bc-stacks), or (values #f why). Every frame must be a bytecode frame waiting in a
+  ;; call to the next one, the innermost in a signal, and the outermost the fiber's entry.
+  (define (fiber-bc-frames fb)
+    (let ([l (bc-stack-ref fb)]
+          [top (with-mutex bc-functions-lock (hashtable-ref bc-suspended fb #f))])
+      (cond
+        [(or (null? l) (not top) (not (eq? top (car l))))
+         (values #f "it is suspended in native code, which has no bytecode frames (only fibers running bytecode functions, from asm or unmarshal, can be marshalled mid-execution)")]
+        [else
+         (let walk ([l l])
+           (cond
+             [(null? (cdr l))
+              (if (vector-ref (car l) 5)
+                  (values (bc-stack-ref fb) #f)
+                  (values #f "native code lies below its bytecode frames"))]
+             [else
+              (let* ([inner (car l)] [outer (cadr l)] [pc (vector-ref outer 4)])
+                (if (and pc
+                         (let ([w (vector-ref (bcdef-bytecode (vector-ref outer 0)) pc)])
+                           (and (fx= (bc-op w) 53)
+                                (eq? (vector-ref (vector-ref outer 3) (bc-e w)) (vector-ref inner 2)))))
+                    (walk (cdr l))
+                    (values #f "native code lies between its bytecode frames")))]))])))
+  ;; Fiber made by unmarshal: its function runs the frames (innermost first) from where they
+  ;; stopped, each outer frame receiving the inner one's result as a call's return value.
+  (define (bc-resume-frames frames new? val)
+    (let loop ([frs frames] [v val] [first? #t])
+      (if (null? frs)
+          v
+          (let* ([fr (car frs)] [def (vector-ref fr 0)] [slots (vector-ref fr 3)] [pc (vector-ref fr 4)]
+                 [start (if (and first? new?)
+                            (begin
+                              (unless (eq? v jnil)
+                                (cond [(fx> (bcdef-arity def) 0) (vector-set! slots 0 v)]
+                                      [(bcdef-vararg def) (vector-set! slots 0 (vector v))]))
+                              0)
+                            (begin (vector-set! slots (bc-a (vector-ref (bcdef-bytecode def) pc)) v)
+                                   (fx+ pc 1)))])
+            (bc-stack-set! (bc-stack-key) (cdr frs))
+            (loop (cdr frs) (bc-run-at def (vector-ref fr 1) (vector-ref fr 2) slots start) #f)))))
   (define ($marshal x . opt)
     (let* ([rreg (if (and (pair? opt) (not (eq? (car opt) jnil))) (car opt) #f)]
            [opt (if (pair? opt) (cdr opt) '())]
@@ -6994,14 +7085,59 @@
                   (for-each (lambda (s) (vector-set! v (car s) (cdr s))) slots)
                   (when (and token (not old)) (hashtable-set! token-envs token v))
                   v)))))
+    ;; Frame vectors of fibers being marshalled -> (fiber . offset): closures over them write
+    ;; Janet's on-stack environment (marsh.c marshal_one_env, offset > 0).
+    (define stack-envs (make-eq-hashtable))
     (define (env! spec)
       (let* ([v (env-vector! spec)] [i (hashtable-ref seen-envs v #f)])
         (if i
             (begin (byte! LB-FUNCENV-REF) (int! i))
-            (begin
+            (let ([on-stack (hashtable-ref stack-envs v #f)])
               (hashtable-set! seen-envs v (hashtable-size seen-envs))
-              (int! 0) (int! (vector-length v))
-              (vector-for-each one v)))))
+              (if on-stack
+                  (begin (int! (cdr on-stack)) (int! (vector-length v)) (one (car on-stack)))
+                  (begin (int! 0) (int! (vector-length v)) (vector-for-each one v)))))))
+    ;; marsh.c marshal_one_fiber. Frames are #(def envs self slots pc), innermost first.
+    (define (fiber! x code flags frames)
+      (let* ([env (jfiber-env x)]
+             [outer-first (reverse frames)]
+             [offsets (let loop ([fs outer-first] [off 4] [acc '()])
+                        (if (null? fs) (reverse acc)
+                            (loop (cdr fs) (+ off (bcdef-slotcount (vector-ref (car fs) 0)) 4) (cons off acc))))]
+             [stackstart (if (null? frames) 4
+                             (+ (car (last-pair offsets)) (bcdef-slotcount (vector-ref (car frames) 0)) 4))])
+        (for-each (lambda (fr off) (unless (hashtable-contains? stack-envs (vector-ref fr 3))
+                                     (hashtable-set! stack-envs (vector-ref fr 3) (cons x off))))
+                  outer-first offsets)
+        (mark! x)
+        (byte! LB-FIBER)
+        (int! (bitwise-ior flags (bitwise-arithmetic-shift-left code 16) (if env FIB-HASENV 0)))
+        (int! (if (null? frames) 0 (car (last-pair offsets))))
+        (int! stackstart) (int! stackstart) (int! fiber-stack-max)
+        (let loop ([fs frames] [offs (reverse offsets)])
+          (unless (null? fs)
+            (let* ([fr (car fs)] [def (vector-ref fr 0)] [env? (fx> (vector-length (bcdef-defs def)) 0)])
+              (int! (bitwise-ior (if (null? (cdr fs)) FRAME-ENTRANCE 0) (if env? FRAME-HASENV 0)))
+              (int! (if (null? (cdr fs)) 0 (cadr offs)))
+              (int! (vector-ref fr 4))
+              (one (vector-ref fr 2))
+              (when env? (env! (vector-ref fr 3)))
+              (vector-for-each one (vector-ref fr 3))
+              (loop (cdr fs) (cdr offs)))))
+        (when env (one env))
+        (one (cond [(and (eq? (jfiber-status x) 'error) (jfiber-error x)) => jerror-value]
+                   [else (jfiber-last x)]))))
+    (define (fiber-by-identity! x why)
+      (when (getenv "JANETC_MARSHAL_TRACE")
+        (let ([p (current-error-port)])
+          (display "janetc marshal: " p) (display ($describe x) p)
+          (display " marshals by identity (same process only): " p) (display why p) (newline p)))
+      (let ([st (jfiber-status x)])
+        (mark! x)
+        (byte! LB-FIBER)
+        (int! (bitwise-ior (bitwise-and (jfiber-mask x) #xffff) (bitwise-arithmetic-shift-left (fiber-status-code st) 16)))
+        (int! (if (memq st '(dead error)) 0 1))
+        (byte! live-marker) (int! live-token) (int! (live-id! x))))
     (define (one x)
       (cond
         [(eq? x jnil) (byte! LB-NIL)]
@@ -7064,14 +7200,32 @@
                  (mark! x)
                  (byte! LB-FUNCTION) (int! n) (byte! live-marker)
                  (int! live-token) (int! (live-id! x)) (int! n))))]
-        [(jfiber? x)   ; marsh.c: flags (signal mask | status << 16) and frame (0 once finished)
-         (let* ([st (jfiber-status x)]
-                [code (let loop ([l fiber-status-codes] [i 0]) (cond [(null? l) 0] [(eq? (car l) st) i] [else (loop (cdr l) (fx+ i 1))]))])
-           (mark! x)
-           (byte! LB-FIBER)
-           (int! (bitwise-ior (bitwise-and (jfiber-mask x) #xffff) (bitwise-arithmetic-shift-left code 16)))
-           (int! (if (memq st '(dead error)) 0 1))
-           (byte! live-marker) (int! live-token) (int! (live-id! x)))]
+        [(jfiber? x)
+         (let* ([st (jfiber-status x)] [code (fiber-status-code st)] [mask (bitwise-and (jfiber-mask x) #x3fff)])
+           (cond
+             [(and (not (memq st '(dead error alive)))
+                   (with-mutex bc-functions-lock (hashtable-ref bc-unresumed x #f)))
+              => (lambda (e)
+                   (fiber! x code (bitwise-and (car e) (bitwise-not (bitwise-ior (bitwise-arithmetic-shift-left #x3f 16) FIB-HASENV)))
+                           (cdr e)))]
+             [else
+           (case st
+             [(dead error user0 user1 user2 user3 user4) (fiber! x code mask '())]
+             [(new)
+              (let ([f (jfiber-fn x)])
+                (let-values ([(def why) (closure-parts f)])
+                  (if def
+                      (let ([slots (make-vector (bcdef-slotcount def) jnil)])
+                        (when (and (bcdef-vararg def) (fx< (bcdef-arity def) (vector-length slots)))
+                          (vector-set! slots (bcdef-arity def) (if (bcdef-structarg def) ($struct) '#())))
+                        (fiber! x code (bitwise-ior mask FIB-NO-USEVAL FIB-NO-SKIP) (list (vector def #f f slots 0 #t))))
+                      (fiber-by-identity! x (string-append "its function cannot be written as bytecode: " why)))))]
+             [(alive) (fiber-by-identity! x "it is running (Janet refuses to marshal an alive fiber)")]
+             [else
+              (let-values ([(frames why) (fiber-bc-frames x)])
+                (if frames
+                    (fiber! x code mask frames)
+                    (fiber-by-identity! x why)))])]))]
         [(or (jchan? x) (jtchan? x))
          (byte! LB-ABSTRACT) (one 'core/channel)
          (byte! (if (jtchan? x) 1 0))
@@ -7162,12 +7316,26 @@
               (hashtable-ref lookup-envs i #f)))
           (let* ([idx (hashtable-size lookup-envs)] [_ (hashtable-set! lookup-envs idx #f)]
                  [offset (readnat)] [len (readnat)])
-            (when (> offset 0)
-              (jfail "cannot unmarshal an on-stack function environment: janetc marshals fibers by identity"))
-            (when (= len 0) (jfail "invalid funcenv length"))
-            (let ([v (make-vector len jnil)])
-              (hashtable-set! lookup-envs idx v)
-              (do ([i 0 (fx+ i 1)]) ((fx= i len) v) (vector-set! v i (one)))))))
+            (if (> offset 0)
+                ;; On-stack: a frame of a fiber (marsh.c), shared with that frame's slots.
+                (let ([fb (one)])
+                  (unless (jfiber? fb) (jfail "expected fiber, got ~a" ($describe fb)))
+                  (let ([v (frame-vector! fb offset len)])
+                    (hashtable-set! lookup-envs idx v)
+                    v))
+                (begin
+                  (when (= len 0) (jfail "invalid funcenv length"))
+                  (let ([v (make-vector len jnil)])
+                    (hashtable-set! lookup-envs idx v)
+                    (do ([i 0 (fx+ i 1)]) ((fx= i len) v) (vector-set! v i (one)))))))))
+    ;; (fiber . offset) -> the slots vector of that frame, made by whichever of the frame and
+    ;; an on-stack environment naming it is read first.
+    (define frame-vectors (make-eq-hashtable))   ; fiber -> ((offset . vector) ...)
+    (define (frame-vector! fb offset len)
+      (let* ([al (hashtable-ref frame-vectors fb '())] [e (assv offset al)])
+        (cond [(not e) (let ([v (make-vector len jnil)]) (hashtable-set! frame-vectors fb (cons (cons offset v) al)) v)]
+              [(fx= (vector-length (cdr e)) len) (cdr e)]
+              [else (jfail "invalid funcenv length")])))
     (define (read-def!)
       (eos! pos)
       (if (fx= (bytevector-u8-ref bv pos) LB-FUNCDEF-REF)
@@ -7210,6 +7378,55 @@
               (unless (eqv? st 0) (jfail "funcdef has invalid bytecode: ~a" st)))
             (hashtable-set! lookup-defs idx def)
             def)))
+    (define (fiber!)
+      (let* ([cell (box #f)]
+             [flags (readint)] [frame (readnat)] [stackstart (readnat)] [stacktop (readnat)] [maxstack (readnat)]
+             [fb (make-jfiber (lambda (v) ((unbox cell) v)) (bitwise-and flags #x3fff) #f #f 'dead #f jnil #f #f #f #f)]
+             [_ (push! fb)])
+        (when (or (> (+ frame 4) stackstart) (> stackstart stacktop) (> stacktop maxstack))
+          (jfail "fiber has incorrect stack setup"))
+        (let loop ([stack frame] [top (- stackstart 4)] [acc '()])
+          (if (> stack 0)
+              (let* ([fflags (readint)] [prev (readnat)] [pcdiff (readnat)] [f (one)]
+                     [info (bc-function-info f)])
+                (unless (procedure? f) (jfail "expected function, got ~a" ($describe f)))
+                (unless info (jfail "cannot unmarshal a fiber frame of ~a: it has no bytecode" ($describe f)))
+                (when (negative? fflags) (read-env!))
+                (let ([def (car info)])
+                  (unless (= (bcdef-slotcount def) (- top stack)) (jfail "fiber stackframe size mismatch"))
+                  (unless (< pcdiff (vector-length (bcdef-bytecode def))) (jfail "fiber stackframe has invalid pc"))
+                  (when (> (+ prev 4) stack) (jfail "fiber stackframe does not align with previous frame"))
+                  (let ([slots (frame-vector! fb stack (- top stack))])
+                    (do ([i 0 (fx+ i 1)]) ((fx= i (vector-length slots))) (vector-set! slots i (one)))
+                    (loop prev (- stack 4) (cons (vector def (cdr info) f slots pcdiff (= prev 0)) acc)))))
+              (begin
+                (when (< stack 0) (jfail "fiber has too many stackframes"))
+                (let* ([frames (reverse acc)]
+                       [env (and (not (zero? (bitwise-and flags FIB-HASENV)))
+                                 (let ([e (one)]) (unless (table? e) (jfail "expected table, got ~a" ($describe e))) e))]
+                       [_ (unless (zero? (bitwise-and flags FIB-HASCHILD))
+                            (jfail "cannot unmarshal a fiber with a child fiber: janetc resumes children natively"))]
+                       [last (one)]
+                       [code (bitwise-and (bitwise-arithmetic-shift-right flags 16) #x3f)])
+                  (when (> code 15) (jfail "invalid fiber status"))
+                  (let ([st (list-ref fiber-status-codes code)])
+                    (when (and (null? frames) (not (memq st '(dead error alive user0 user1 user2 user3 user4))))
+                      (jfail "fiber with no stack frames cannot be resumable"))
+                    (for-each (lambda (e) (unless (exists (lambda (fr) (eq? (vector-ref fr 3) (cdr e))) frames)
+                                            (jfail "invalid funcenv: no stack frame at offset ~a" (car e))))
+                              (hashtable-ref frame-vectors fb '()))
+                    (set-box! cell (lambda (v)
+                                     (with-mutex bc-functions-lock (hashtable-delete! bc-unresumed fb))
+                                     (bc-resume-frames frames (eq? st 'new) v)))
+                    (unless (null? frames)
+                      (with-mutex bc-functions-lock (hashtable-set! bc-unresumed fb (cons flags frames))))
+                    (jfiber-status-set! fb (if (eq? st 'alive) 'dead st))
+                    (jfiber-env-set! fb env)
+                    (jfiber-last-set! fb last)
+                    (unless (memq st '(new dead error alive user0 user1 user2 user3 user4))
+                      (jfiber-k-set! fb (lambda (v) (fiber-start fb v))))
+                    (with-mutex bc-functions-lock (hashtable-set! bc-resumers fb #t))
+                    fb)))))))
     (define (expect-dict v ok? name)
       (unless (ok? v) (jfail "expected type ~a, got ~a" name ($describe v))) v)
     (define (abstract!)
@@ -7287,18 +7504,22 @@
              (let ([v (table-lookup $load-image-dict (jkey name) jnil)])
                (when (eq? v jnil) (jfail "cannot unmarshal function ~a: not in janetc's core registry" name))
                (push! v)))]
-          [(fx= lead LB-FIBER)
+          [(and (fx= lead LB-FIBER)   ; janetc's identity record: flags, frame, then the 254 byte
+                (let ([p (fx+ pos 1)])
+                  (guard (c [#t #f])
+                    (let* ([save pos] [_ (set! pos p)] [_ (readint)] [_ (readint)]
+                           [r (and (fx< pos end) (fx= (bytevector-u8-ref bv pos) live-marker))])
+                      (set! pos save) r))))
            (set! pos (fx+ pos 1))
-           (let* ([flags (readint)] [frame (readint)] [status (fxand (bitwise-arithmetic-shift-right flags 16) #xff)])
-             (when (and (eqv? frame 0) (not (memv status '(0 1))))
-               (jfail "fiber has no stack frame but a resumable status"))
-             (unless (and (fx< pos end) (fx= (bytevector-u8-ref bv pos) live-marker))
-               (jfail "cannot unmarshal a fiber: janetc has no bytecode interpreter"))
+           (let* ([flags (readint)] [frame (readint)])
              (set! pos (fx+ pos 1))
              (let* ([token (readint)] [id (readint)] [v (and (eqv? token live-token) (live-ref id))])
-               (unless v (jfail "cannot unmarshal a fiber outside the program image that wrote it, or after it was collected: janetc marshals fibers by identity"))
+               (unless v (jfail "cannot unmarshal a fiber marshalled by identity (it was suspended in native code or running) outside the program image that wrote it, or after it was collected"))
                (unless (jfiber? v) (jfail "invalid live object"))
                (push! v)))]
+          [(fx= lead LB-FIBER)   ; marsh.c unmarshal_one_fiber
+           (set! pos (fx+ pos 1))
+           (fiber!)]
           [(and (fx= lead LB-FUNCTION)
                 (fx< (fx+ pos 2) end) (fx= (bytevector-u8-ref bv (fx+ pos 2)) live-marker))
            (set! pos (fx+ pos 1))

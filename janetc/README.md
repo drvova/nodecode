@@ -408,16 +408,36 @@ same way; compile time is a warm-cache `build --exe`):
   `unmarshal`) writes its own funcdef and environments. `unmarshal` reads `LB_FUNCTION`,
   `LB_FUNCDEF` and `LB_FUNCENV` as `marsh.c` does (env count check, references to an unfinished
   funcdef rejected, `janet_verify`'s checks) and returns a function run by the bytecode
-  interpreter. Unmarshalled closures copy the captured values, as in Janet. Closures without a
-  recorded source form (from `eval`, or over locals of a top-level `do`/`let` that Janet would
-  keep in the top-level thunk's frame) and fibers still marshal by identity within the running
+  interpreter. Unmarshalled closures copy the captured values, as in Janet.
+  Fibers marshal as `LB_FIBER` (`marsh.c` `marshal_one_fiber`: flags with signal mask and
+  status, frame, stack start/top/max, each frame innermost first with its flags, previous
+  frame, pc, function, on-stack environment and slots, then the fiber's environment table and
+  last value) wherever Janet's stack layout can be described honestly: a finished fiber (dead,
+  error, user0-4) has no frames; a new fiber has one entrance frame whose function is written
+  as bytecode (so a new fiber of a native closure with a recorded source form travels too);
+  a fiber suspended in a signal while running bytecode functions (from `asm` or `unmarshal`)
+  writes its interpreter frames: the interpreter keeps, per fiber, each activation's slots and
+  the pc of the call or signal it waits in (only bytecode functions pay for this). Closures over
+  a suspended frame's slots write Janet's on-stack environment (offset into the fiber), so they
+  stay shared with the frame after `unmarshal`. `unmarshal` checks the stack layout as
+  `unmarshal_one_fiber` does and returns a fiber that, when resumed, stores the value in the
+  innermost frame's destination slot and continues each frame from its pc, in this or another
+  process. A fiber suspended in natively compiled code (any fiber whose function is a native
+  closure once it has started, or whose bytecode frames sit above or below native frames), an
+  alive fiber (Janet refuses these) and a fiber with a child are not describable as bytecode
+  frames; those, closures without a recorded source form (from `eval`, or over locals of a
+  top-level `do`/`let` that Janet would keep in the top-level thunk's frame) still marshal by
+  identity within the running
   program: the value is kept in a weak table under a fresh id. A function is written as the
   function lead byte, its Janet env count (fixed at lowering time), a 254 byte, a per-process
   token, the id and the count again; a fiber as the fiber lead byte, Janet's flags word (signal
-  mask and status) and frame (0 once finished), then the 254 byte, token and id. `unmarshal`
+  mask and status) and frame, then the 254 byte, token and id. `unmarshal`
   returns the same object while it is alive; bytes written by another process fail to
-  unmarshal with a message saying why. `JANETC_MARSHAL_TRACE=1` reports each closure that falls
-  back to identity and the reason.
+  unmarshal with a message saying why. `JANETC_MARSHAL_TRACE=1` reports each closure or fiber
+  that falls back to identity and the reason. (Running every fiber of a recorded closure on
+  the interpreter, so suspended fibers always have frames, was considered and not done: the
+  bytecode copy of a closure copies its captured values, so a `var` shared between the fiber and
+  native code would silently stop being shared, and the fiber would run interpreted.)
   A `core/peg` is written as Janet writes it: the bytecode length, constant count,
   Janet PEG bytecode (from a port of `peg.c`'s compiler) and constants. `unmarshal` checks the
   bytecode as `peg_unmarshal` does and rebuilds a pattern from it (one grammar rule per

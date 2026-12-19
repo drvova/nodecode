@@ -30,4 +30,25 @@
                          :with-defn (with-defn @[10]) :anon (fn [x] (* x x))
                          :on-stack on-stack :from-let from-let :from-eval from-eval
                          :from-compile from-compile :px px :py py}))
+# Fibers (marsh.c LB_FIBER): new and dead fibers of native closures, and fibers suspended
+# in bytecode functions (here closures that went through marshal/unmarshal, which run on
+# the bytecode interpreter), with nested frames and a closure over a live frame.
+(defn walk [n]
+  (var acc 0)
+  (defn step [i] (set acc (+ acc i)) (yield acc))
+  (for i 0 n (step i))
+  [:done acc])
+(def bc-walk (unmarshal (marshal (fn [] (walk 4)))))
+(def suspended (fiber/new bc-walk))
+(resume suspended) (resume suspended)
+(def gen (asm '{:arity 0 :slotcount 3
+  :bytecode [(ldi 0 0) :loop (ltim 1 0 3) (jmpno 1 :done) (sig 2 0 3) (addim 0 0 1) (jmp :loop)
+             :done (ldi 0 99) (ret 0)]}))
+(def asm-fiber (fiber/new gen))
+(resume asm-fiber)
+(def dead (fiber/new (fn [] :finished)))
+(resume dead)
+(spit (string (os/getenv "JANETC_TEST_TMP" ".") "/fibers.jimage")
+      (marshal @{:new (fiber/new (fn [x] (yield (+ x 1)) (* x 10)))
+                 :suspended suspended :asm asm-fiber :dead dead}))
 (print "wrote")

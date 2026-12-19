@@ -8,7 +8,7 @@ invalid peg bytecode
 42
 invalid function - env count 0 does not match funcdef (1)
 204 8 0
-fiber has no stack frame but a resumable status
+fiber with no stack frames cannot be resumable
 "\xD7\x01\xCD\0\xD4\0\0\x01\0\0\0\0\x02" "\xBF\xFF\0\0\xCF\x01x-\0\0\0\x03\0\0\0\xBF\xFF\x10\x13\0\x13\0\x02*\xC9"
 1 2 3
 done
