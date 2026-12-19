@@ -385,4 +385,17 @@
         (check (= (= rows 3) (truthy? (index-of "line 7" vis))) (string/format "%d rows: the last line only with a third row: %q" rows vis)))))
   (check (and (seen 2) (seen 3)) (string/format "both short pins seen: %q" (keys seen))))
 
+(deftest "band: a band of a row or two ends on the reply, not on the turn's summary under it"
+  (def done @{:kind :finish-divider})
+  (def rows ["ask" "" "done" "" ["Worked for 3.1s · 1 tool call" done] "" ""])
+  (each h [1 2]
+    (def w (band-of h rows))
+    (m/band-window-goto-bottom w)
+    (def shown (map |(get $ 1) (m/band-window-visible w)))
+    (check (index-of "done" shown) (string/format "%d rows: %j" h shown)))
+  (def w (band-of 3 rows))
+  (m/band-window-goto-bottom w)
+  (def shown (map |(get $ 1) (m/band-window-visible w)))
+  (check (deep= @["done" "" "Worked for 3.1s · 1 tool call"] shown) (string/format "three rows keep the summary under the reply: %j" shown)))
+
 (finish)

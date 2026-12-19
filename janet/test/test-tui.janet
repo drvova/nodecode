@@ -3021,4 +3021,16 @@ print(json.dumps({"seen": seen}))
          (string/format "the caret past the search: %j" (dialog/dialog-cursor model)))
   (dialog/set-dialog model nil))
 
+(deftest "layout: the worked line keeps to one row on a narrow window, its time cut with … rather than wrapped"
+  (put lay/scope :detail :standard)
+  (defn texts [width]
+    (def lines ((lay/row-display-block @{:kind :finish-divider :text ""
+                                         :worked @{:outcome "completed" :elapsed-ms 3100 :tools 1
+                                                   :usage {:input 1500 :cached 8800 :output 20}}} :width width) :lines))
+    (filter |(not (empty? $)) (map |(string/trim (lay/plain-frame-row $)) lines)))
+  (check (deep= @["Worked for 3.1s"] (texts 30)) (string/format "30 columns: the time alone: %q" (texts 30)))
+  (def narrow (texts 14))
+  (check (= 1 (length narrow)) (string/format "14 columns: one row: %q" narrow))
+  (check (and (= 1 (length narrow)) (string/has-suffix? "…" (first narrow))) (string/format "cut with its …: %q" narrow)))
+
 (finish)

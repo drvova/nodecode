@@ -206,10 +206,28 @@
   (if (nil? first-at) 0
     (- (length ps) first-at (length (take-while |(not (text? $)) (reverse ps)))))) 
 
+(defn summary-band-row?
+  "Whether a band row shows nothing of the reply: blank, or the turn's
+  `Worked for' summary."
+  [entry]
+  (or (blank-band-row? entry) (= :finish-divider (get (get entry 2) :kind))))
+
+(defn- band-summary-tail
+  "The rows before the last END of W holding only the turn's summary and
+  blanks when they fill all of its height, else 0: a band of a row or two
+  would show the summary in place of the reply it sums up."
+  [w end]
+  (def height (or (w :height) 0))
+  (var n 0)
+  (while (and (< n end) (summary-band-row? (band-window-row w (- end n 1)))) (++ n))
+  (if (>= n height) n 0))
+
 (defn band-window-max-offset
   "The last scroll offset, including the pinned prompt's separator budget."
   [w]
-  (def trim (if (<= (or (w :height) 0) band-short-rows) (band-trailing-blanks w) 0))
+  (def short (<= (or (w :height) 0) band-short-rows))
+  (def blanks (if short (band-trailing-blanks w) 0))
+  (def trim (+ blanks (if short (band-summary-tail w (- (w :count) blanks)) 0)))
   (def w (if (pos? trim) (merge w {:count (- (w :count) trim)}) w))
   (def end (max 0 (- (w :count) (w :height))))
   (def span (ig/find-last |(<= ($ 0) end) (or (w :prompt-spans) [])))
@@ -276,8 +294,7 @@
         # and blanks would hide the answer's end for nothing: no pin.
         (def summary-only
           (and bottom
-               (all |(or (blank-band-row? $) (= :finish-divider (get (get $ 2) :kind)))
-                    (band-window-range w content-start (+ content-start content-rows)))))
+               (all summary-band-row? (band-window-range w content-start (+ content-start content-rows)))))
         (unless (or summary-only
                     (and answer-end (band-window-answer-passed? w after answer-end content-start content-rows)))
           [start pinned content-start content-rows])))))

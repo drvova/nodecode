@@ -1197,11 +1197,13 @@
                               room ((lline-widths (build t) width) 0)
                               parts (string/split " · " t)
                               # Too wide for one row: whole " · " parts go from the end
-                              # (the time and the calls stay), never a lone word wrapped.
+                              # (the time and the calls stay longest), never a lone word
+                              # wrapped; the time alone too wide is cut with its …, so
+                              # the line never takes a short window's rows from the reply.
                               fits (find |(<= (theme/text-display-width $) room)
-                                         (seq [n :down-to [(length parts) (min 2 (length parts))]]
+                                         (seq [n :down-to [(length parts) 1]]
                                            (string/join (array/slice parts 0 n) " · ")))]
-                          [(build (or fits t))])
+                          [(build (or fits (text/clip (first parts) room)))])
         :eviction-divider (let [t (string/trim text)]
                             [(lline :text t :tone :muted :role :status :hang 2 :dim true :spans (diamond-spans t))])
         :pending-input nil
