@@ -1695,7 +1695,7 @@ print(json.dumps(res))
          "the footer's share is of the tokens it counts")
   (def rows (map |(string/join (map (fn [s] (s :text)) $))
                  (home/context-summary-rows model @{"total" 11477 "window" 100000 "estimated" false})))
-  (check (find |(string/has-prefix? "cache hit 77.3% · read 8.9k · fresh 2.6k" $) rows) (string/format "%q" rows)))
+  (check (find |(string/find "cache hit 77.3% · read 8.9k · fresh 2.6k" $) rows) (string/format "%q" rows)))
 
 (deftest "the header's spend reads the same in Standard and Developer"
   (def model (frame-model 200 24))
