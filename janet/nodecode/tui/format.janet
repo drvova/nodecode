@@ -103,7 +103,8 @@
   (cond (not (number? v)) "-"
         # Spent, though under a tenth of a cent: never "$0.000", which reads as free.
         (and (pos? v) (< v 0.001)) "<$0.001"
-        (< v 0.01) (string/format "$%.3f" v)
+        # Rounded first: 0.00996 is "$0.01", never "$0.010" beside it.
+        (< (math/round (* v 1000)) 10) (string/format "$%.3f" v)
         (string/format "$%.2f" v)))
 
 (defn- centi-percent-text

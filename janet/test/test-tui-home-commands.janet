@@ -1467,4 +1467,12 @@ print(json.dumps(res))
   (composer/show-status model "one\ntwo\nthree")
   (check (= "Answer" (get (dialog/current model) :title)) "several lines open the Answer list"))
 
+(deftest "the header's spend reads the same in Standard and Developer"
+  (def model (frame-model 200 24))
+  (put (model :state) :session-usage @{:input 400 :output 431 :cost-known true :cost 0.011})
+  (defn spend [] (find |(string/has-prefix? "$" $) (map first (paint/header-status-parts model))))
+  (def standard (spend))
+  (put model :tool-detail :developer)
+  (check (= "$0.01" standard (spend)) (string standard " vs " (spend))))
+
 (finish)

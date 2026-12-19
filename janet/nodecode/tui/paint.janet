@@ -127,7 +127,7 @@
                 [[(string "↑ " (format/format-token-count (or input 0)) (if hit (string " (cache " hit ")") "")) :muted]
                  [(string "↓ " (format/format-token-count (or output 0))
                           (if (and reasoning (pos? reasoning)) (string " (reasoning " (format/format-token-count reasoning) ")") "")) :muted]
-                 (when cost-known [(string/format "$%.3f" (or cost 0)) :muted])]
+                 (when cost-known [(format/usd-text (or cost 0)) :muted])]
                 [(when hit [(string "cache " hit) :muted])
                  (when (and cost-known (number? cost) (pos? cost)) [(format/usd-text cost) :muted])])])))
 

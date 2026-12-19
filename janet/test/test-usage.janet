@@ -167,6 +167,8 @@
   (check (= "<$0.001" (format/usd-text 0.0004)) "spent, under a tenth of a cent")
   (check (= "$0.000" (format/usd-text 0)) "nothing spent")
   (check (= "$0.004" (format/usd-text 0.004)))
-  (check (= "$0.42" (format/usd-text 0.4213))))
+  (check (= "$0.42" (format/usd-text 0.4213)))
+  (check (= "$0.01" (format/usd-text 0.00996)) "a spend that rounds to a cent reads in cents, never $0.010")
+  (check (= "$0.009" (format/usd-text 0.0094)) "under a cent once rounded: a tenth of one"))
 
 (finish)
