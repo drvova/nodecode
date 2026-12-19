@@ -610,13 +610,15 @@
   the last of them a muted line saying how many went and what shows them
   (:summary-more), never a cut nothing marks.  A summary of wrapped parts
   names where each starts (:summary-breaks, row indexes): the cut falls
-  there, never inside a part."
+  there, never inside a part but the first, whose start (the walk's state)
+  beats nothing."
   [dialog]
   (def rows (or (dialog :summary-rows) []))
   (def cap (min (length rows) (max 1 (or (dialog :summary-cap) (length rows)))))
   (if (= cap (length rows)) rows
     (let [fits (dec cap)
           shown (if-let [breaks (dialog :summary-breaks)] (max 0 ;(filter |(<= $ fits) breaks)) fits)
+          shown (if (zero? shown) fits shown)
           hidden (- (length rows) shown)]
       @[;(array/slice rows 0 shown)
         [(seg :text (string "… " hidden " more lines" (or (dialog :summary-more) "")) :tone :muted)]])))
@@ -741,7 +743,7 @@
           (docked-panel-row [] width surface)]
         # The context wraps (three rows at most) rather than cut mid-word:
         # its end is often the part that explains the field.
-        (if (pos? (length (dialog :input-context)))
+        (if (and (pos? (length (dialog :input-context))) (not (dialog :input-context-yields)))
           (let [room (max 8 (- width docked-panel-pad-left docked-panel-pad-right docked-panel-content-col))]
             (map |(docked-panel-row [(seg :text $ :tone (or (dialog :input-context-tone) :muted))] width surface)
                  (text/cap-lines (text/wrap (dialog :input-context) room) 3 room)))
@@ -1221,26 +1223,41 @@
   # measured first: a pane that wraps its summary to the panel's width
   # (:on-width) has it wrapped before it is counted.
   (put dialog :summary-cap nil)
+  (put dialog :input-context-yields nil)
   (def full (if (m/shell-footer? height) (- height 3 (if (model :turn-in-flight) 1 0)) reach))
-  (let [body (let [rows (dialog-body-height dialog (max 8 (model :term-width)))]
-               (if (dialog :input-label) rows (min 2 rows)))
-        summary (length (or (dialog :summary-rows) []))
-        over (fn [room] (- (+ (dialog-header-row-count dialog tight) footer-rows body) room))
-        fullscreen (model :dialog-fullscreen)
-        # The landing screen's panel reaches the rows up to the top (below).
-        room (cond fullscreen (max reach full) (and (not tight) (paint/home-screen? model)) (- height 3) reach)
-        chord (first (get (model :keymap) :toggle-dialog-fullscreen []))]
-    (def [over-here over-full] [(over room) (over full)])
-    (when (and (> summary 1) (pos? over-here) (nil? (dialog :header-rows)))
-      (put dialog :summary-cap (max 1 (- summary over-here)))
-      # The way to the rest named only where it shows them all.
-      (put dialog :summary-more (if (and chord (not fullscreen) (not (pos? over-full)))
-                                  (string ": " (string/ascii-lower (keys/key-chord-label chord)) " shows them")
-                                  ": a taller window shows them"))
-      # A narrow panel keeps the count whole: the way to the rest goes.
-      (when (> (lay/segs-display-width (last (summary-shown dialog)))
-               (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right 1))
-        (put dialog :summary-more nil))))
+  (defn cut-summary []
+    (let [body (let [rows (dialog-body-height dialog (max 8 (model :term-width)))]
+                 (if (dialog :input-label) rows (min 2 rows)))
+          summary (length (or (dialog :summary-rows) []))
+          over (fn [room] (- (+ (dialog-header-row-count dialog tight) footer-rows body) room))
+          fullscreen (model :dialog-fullscreen)
+          # The landing screen's panel reaches the rows up to the top (below).
+          room (cond fullscreen (max reach full) (and (not tight) (paint/home-screen? model)) (- height 3) reach)
+          chord (first (get (model :keymap) :toggle-dialog-fullscreen []))]
+      (def [over-here over-full] [(over room) (over full)])
+      (when (and (> summary 1) (pos? over-here) (nil? (dialog :header-rows)))
+        (put dialog :summary-cap (max 1 (- summary over-here)))
+        # The way to the rest named only where it shows them all.
+        (put dialog :summary-more (if (and chord (not fullscreen) (not (pos? over-full)))
+                                    (string ": " (string/ascii-lower (keys/key-chord-label chord)) " shows them")
+                                    ": a taller window shows them"))
+        # A narrow panel keeps the count whole: the way to the rest goes.
+        (when (> (lay/segs-display-width (last (summary-shown dialog)))
+                 (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right 1))
+          (put dialog :summary-more nil)))))
+  (cut-summary)
+  # A cut into the summary's first part (the walk's state: a cell it
+  # turned on) takes the field's note away first, a refusal never: the
+  # note only explains the field.
+  (def first-part (get (dialog :summary-breaks) 1))
+  (def kept |(dec (length (summary-shown dialog))))
+  (when (and (dialog :summary-cap) first-part (< (kept) first-part)
+             (pos? (length (or (dialog :input-context) ""))) (not= :danger (dialog :input-context-tone)))
+    (def before (kept))
+    (put dialog :input-context-yields true)
+    (put dialog :summary-cap nil)
+    (cut-summary)
+    (when (<= (kept) before) (put dialog :input-context-yields nil) (put dialog :summary-cap nil) (cut-summary)))
   (def chrome (+ (dialog-header-row-count dialog tight) footer-rows))
   (def hidden (- (length (or (dialog :summary-rows) [])) (length (summary-shown dialog))))
   (def width (max 8 (model :term-width)))

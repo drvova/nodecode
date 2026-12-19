@@ -623,8 +623,24 @@
     (type-string model "abc")
     (check (frame-carries? model "Bot token  ***") (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
     # The summary gives way, saying so.
-    (check (frame-carries? model "… 13 more lines") (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (frame-carries? model "… 11 more lines") (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
     (press model :escape)))
+
+(deftest "gateway setup: on a short window the line saying the channel is on stays, the field's note giving way first"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism)))
+  (defer (set channel-setup/make-call saved)
+    (each [w h whole] [[30 10 false] [30 14 false] [30 16 true] [40 14 true]]
+      (def model (frame-model w h))
+      (channel-setup/open-channel-setup model "discord")
+      (settle model |(and $ ($ :input-label)))
+      (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+      (def text (string/join rows "\n"))
+      (check (rows-carry? rows "✓ channel-discord is") (string/format "%dx%d: the channel is said to be on\n%s" w h text))
+      (check (rows-carry? rows "Bot token  (empty)") (string/format "%dx%d: the field stays\n%s" w h text))
+      (check (rows-carry? rows "more lines") (string/format "%dx%d: the cut is marked\n%s" w h text))
+      (when whole (check (rows-carry? rows "off") (string/format "%dx%d: the line whole\n%s" w h text)))
+      (press model :escape))))
 
 (def long-guide
   (string "api.slack.com/apps: Create New App, From a manifest, pick the workspace and paste manifest.json from the cell's folder -- it turns on Socket Mode, the bot user and its scopes;"
