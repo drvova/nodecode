@@ -1191,7 +1191,9 @@
                  (def rep (or (r "response") {}))
                  (def target (or (model :target) {}))
                  (def failed (failed-cell-rows (rep "cells")))
-                 (put d :rows @[;(if (empty? failed) [] [(row :label "Needs a look" :heading true :tone :danger) ;failed])
+                 # Each refresh's Today lands on its own rows: a reply from an
+                 # earlier Enter, still out, finds them replaced and adds nothing.
+                 (def rows @[;(if (empty? failed) [] [(row :label "Needs a look" :heading true :tone :danger) ;failed])
                                 (row :label "Runtime" :heading true)
                                 (row :label "Version" :detail (string (or (rep "version") "?") " · pid " (rep "pid")))
                                 # The runtime's own fibers (pollers and the like), not the model's
@@ -1203,14 +1205,16 @@
                                 (row :label "Cells" :heading true)
                                 ;(let [cells (cell-status-rows (rep "cells"))]
                                    (if (empty? cells) [(row :label "none loaded: /cells turns one on" :tone :muted)] cells))])
+                 (put d :rows rows)
                  (dialog/forget-visible-memo d)
                  # Today as /usage draws it: its sentences wrapped, its
                  # figures in columns.
                  (api-call model "GET" "/api/gateway/usage?range=today" nil
                            (fn [model v]
-                             (array/concat (d :rows) [(row :label "Today" :heading true)
-                                                      ;(usage-dialog/usage-dialog-rows model "today" v :report true)])
-                             (dialog/forget-visible-memo d))))))
+                             (when (= rows (d :rows))
+                               (array/concat rows [(row :label "Today" :heading true)
+                                                   ;(usage-dialog/usage-dialog-rows model "today" v :report true)])
+                               (dialog/forget-visible-memo d)))))))
   (put d :on-select (fn [model _] (dialog/set-dialog model d) (refresh model) nil))
   (refresh model)
   nil)
