@@ -95,6 +95,10 @@
   (check (string/find "\n/index — What you keep" help))
   (check (= "Unknown command /nope: /help lists them" ((slash "/nope") "text")))
   (check (= "/fork needs an interactive shell" ((slash "/fork") "text")))
+  # Every alias the shell's catalog gives a command runs it here too.
+  (def as-model ((slash "/model") "text"))
+  (check (not (string/find "interactive shell" as-model)) as-model)
+  (check (= ((slash "/models") "text") as-model) as-model)
   (def status ((slash "/status") "text"))
   (check (string/has-prefix? "Nodecode status\nNeeds attention  known runtime facts · no diagnostic probes\n" status) status)
   (check (string/find "\nDefault model  mock/m1" status) status)

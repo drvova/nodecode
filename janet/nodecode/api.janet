@@ -2700,32 +2700,35 @@
                                    :mark (if (= r now) "●" "") :mark-tone :accent))])))})
 
 (def headless-builtins
-  "The builtins a caller with no shell runs, in /help order: [name aliases
-  session? arm], ARM (fn [args sid]) answering text, or {text dialog}."
-  [["help" [] false (fn [a s] (headless-help a s))]
-   ["clear" ["new"] true headless-clear]
-   ["rename" [] true headless-rename]
-   ["undo" [] true headless-undo]
-   ["redo" [] true headless-redo]
-   ["models" [] true headless-models]
-   ["evict" ["compact"] true headless-evict]
-   ["context" [] true headless-context]
-   ["status" [] false headless-status]
-   ["usage" [] false (fn [a s] (usage/headless-usage a))]
-   ["cells" [] false headless-cells]
-   ["generations" [] false headless-generations]
-   ["snapshot" [] false headless-snapshot]
-   ["snapshots" [] false headless-snapshots]
-   ["doctor" [] false headless-doctor]
-   ["backup" [] false headless-backup]
-   ["profile" ["profiles"] true headless-profile]
-   ["import" [] false headless-import]
-   ["think" ["effort"] true headless-think]
-   ["btw" [] true (fn [a s] (btw-answer (require-session s "btw") a))]])
+  "The builtins a caller with no shell runs, in /help order: [name session?
+  arm], ARM (fn [args sid]) answering text, or {text dialog}.  The names
+  they answer to, aliases too, are tui/slash's catalog's."
+  [["help" false (fn [a s] (headless-help a s))]
+   ["clear" true headless-clear]
+   ["rename" true headless-rename]
+   ["undo" true headless-undo]
+   ["redo" true headless-redo]
+   ["models" true headless-models]
+   ["evict" true headless-evict]
+   ["context" true headless-context]
+   ["status" false headless-status]
+   ["usage" false (fn [a s] (usage/headless-usage a))]
+   ["cells" false headless-cells]
+   ["generations" false headless-generations]
+   ["snapshot" false headless-snapshot]
+   ["snapshots" false headless-snapshots]
+   ["doctor" false headless-doctor]
+   ["backup" false headless-backup]
+   ["profile" true headless-profile]
+   ["import" false headless-import]
+   ["think" true headless-think]
+   ["btw" true (fn [a s] (btw-answer (require-session s "btw") a))]])
 
-(defn- find-builtin [name]
-  (def n (string/ascii-lower name))
-  (find |(or (= n ($ 0)) (index-of n ($ 1))) headless-builtins))
+(defn- find-builtin
+  "The headless builtin NAME, or an alias the slash catalog gives it, names."
+  [name]
+  (when-let [e (tslash/find-builtin name)]
+    (find |(= (e :name) ($ 0)) headless-builtins)))
 
 (defn- builtin-description [name]
   (or (get (tslash/find-builtin name) :description) ""))
@@ -2736,7 +2739,7 @@
   {name description session trigger? reads?} each, as GET
   /api/gateway/slash lists them."
   []
-  @[;(seq [[n _ session] :in headless-builtins]
+  @[;(seq [[n session] :in headless-builtins]
        @{"name" n "description" (builtin-description n) "session" session})
     ;(seq [[n c] :in (sort-by first (pairs (cells/state :commands)))
            :when (not (find-builtin n))]
@@ -2770,7 +2773,7 @@
         @{"text" (string "/" ((tslash/find-builtin name) :name) " needs an interactive shell")}
         @{"text" (tslash/unknown-text name)})
       builtin
-      (let [[n _ _ arm] builtin
+      (let [[n _ arm] builtin
             bare (when (empty? args) (when-let [f (bare-dialogs n)] (f sid)))]
         (if bare
           @{"text" (dialog-words bare) "dialog" (cells/dialog-json bare)}
