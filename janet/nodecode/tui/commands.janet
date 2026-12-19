@@ -339,8 +339,8 @@
   (GET /api/gateway/sessions: id, parent_id, depth, updated_at, ...): a
   session's forks drawn only while its id is in OPEN, under a heading for
   each day the top-level sessions moved on; HERE badged current.
-  DETAIL-WIDTH, the columns the details get, fits each row's folder in
-  what its age and forks leave."
+  DETAIL-WIDTH, the columns the details get, fits every row's folder in
+  what the age leaves; a forks count goes first when short of room."
   [entries open here &opt now-ms detail-width]
   (def now-ms (or now-ms (* 1000 (os/time))))
   (def kids @{})
@@ -394,22 +394,29 @@
                          (number? t) (string t (if (= 1 t) " turn" " turns"))
                          (number? c) (string c (if (= 1 c) " msg" " msgs"))
                          "")))
+  # The folder gets one room on every row, so it reads the same on each
+  # row it names: what the age and the widest forks count leave, or, when
+  # that names nothing, what the age leaves, the forks count dropped.
+  (def room (when detail-width
+              (def widest (max 0 ;(map |(length (forks-text ($ 2))) listed)))
+              (def beside (- detail-width 8 2 widest))
+              (if (>= beside 6) beside (- detail-width 8 2))))
   (each [r e n] listed
     # The age first, at one width: two sessions with one title in one
     # folder differ by it, and every folder starts in one column after it.
-    # The forks count follows the folder, which gives it the room.
+    # The forks count follows the folder, where room is left for it.
     (put r :detail (let [age (string/format "%-8s" (format/age-ago (e "updated_at")))
                          forks (forks-text n)
-                         room (and detail-width (- detail-width (length age) (length forks) 2))
-                         full (cond one-folder (string/trimr (string age "  " (string/format "%-8s" (msgs e)) forks))
-                                    # Under six columns a folder is a lone "…" that names nothing: none.
-                                    (and room (< room 6)) (string/trimr (string age forks))
-                                    (string age "  " (short-folder (e "working_directory") room) forks))]
+                         second (cond one-folder (string/format "%-8s" (msgs e))
+                                      # Under six columns a folder is a lone "…" that names nothing: none.
+                                      (and room (< room 6)) ""
+                                      (short-folder (e "working_directory") room))
+                         full (string/trimr (string age "  " second forks))]
                      # Short of room, whole columns go, never part of one: the
                      # forks, then the messages or folder, then the age.
                      (if (or (nil? detail-width) (<= (text/display-width full) detail-width)) full
                        (or (find |(<= (text/display-width $) detail-width)
-                                 [(string/trimr (if one-folder (string age "  " (msgs e)) age)) (string/trimr age)])
+                                 [(string/trimr (string age "  " second)) (string/trimr age)])
                            "")))))
   out)
 

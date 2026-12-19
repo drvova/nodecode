@@ -793,4 +793,16 @@
   (check (= "Left the unsent fork: nothing was kept" (get-in fork [:composer-status :text] "")) (get-in fork [:composer-status :text] ""))
   (set commands/api-call was))
 
+(deftest "sessions: a folder reads the same on every row of it; short of room the forks count goes, not the folder"
+  (def long "/tmp/claude-0/s/277907002467/scratchpad/agents/r18c/home/work")
+  (def es [@{"id" "p" "title" "say hi" "parent_id" :null "depth" 0 "updated_at" today "working_directory" long}
+           @{"id" "p1" "title" "a fork" "parent_id" "p" "depth" 1 "updated_at" today "working_directory" long}
+           @{"id" "o" "title" "other" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/tmp/x/tui/home/work"}])
+  (each w [22 30 40]
+    (def rows (commands/session-tree-rows es @{"p" true} nil NOW-MS w))
+    (def [p p1] [(find |(= "p" ($ :value)) rows) (find |(= "p1" ($ :value)) rows)])
+    (check (string/has-prefix? (p1 :detail) (p :detail)) (string w ": one folder, one text: " (p :detail) " | " (p1 :detail)))
+    (check (string/find "/" (p :detail)) (string w ": the parent keeps its folder: " (p :detail)))
+    (when (>= w 30) (check (string/find "1 fork" (p :detail)) (string w ": with room, the forks counted: " (p :detail))))))
+
 (finish)
