@@ -182,18 +182,19 @@
   "SHEET's keys: (:keys-for SHEET) where the sheet names its keys by what
   is chosen (nil falls back), else its :keys."
   [sheet]
-  (def keys (let [ks (or (when-let [f (sheet :keys-for)] (f sheet)) (sheet :keys))]
-              # Stacked, the detail open, Esc goes back to the list; while a
-              # query is typed it clears that first; each says so.
+  (def keys (let [ks (or (when-let [f (sheet :keys-for)] (f sheet)) (sheet :keys))
+                  # Stacked, the list alone shows: → lays the chosen row open, and says so,
+                  ks (if (and (indexed? ks) (sheet :stacked) (not (sheet :open)) (sheet :detail)
+                              (not (find |(and (indexed? $) (= "→" ($ 0))) ks)))
+                       # Second, after the row's own action: narrow, the keys
+                       # shed from the end (Esc kept), and the only way to the
+                       # detail must not be the one shed.
+                       (let [at (if (and (pos? (length ks)) (not= "esc" ((first ks) 0))) 1 0)]
+                         [;(array/slice ks 0 at) ["→" "details"] ;(array/slice ks at)])
+                       ks)]
+              # Esc as the key handler takes it: stacked with the detail open,
+              # back to the list; else, while a query is typed, it clears that.
               (cond (not (indexed? ks)) ks
-                    # Stacked, the list alone shows: → lays the chosen row open, and says so,
-                    (and (sheet :stacked) (not (sheet :open)) (sheet :detail)
-                         (not (find |(and (indexed? $) (= "→" ($ 0))) ks)))
-                    # Second, after the row's own action: narrow, the keys
-                    # shed from the end (Esc kept), and the only way to the
-                    # detail must not be the one shed.
-                    (let [at (if (and (pos? (length ks)) (not= "esc" ((first ks) 0))) 1 0)]
-                      [;(array/slice ks 0 at) ["→" "details"] ;(array/slice ks at)])
                     (and (sheet :stacked) (sheet :open))
                     (map |(if (and (indexed? $) (= "esc" ($ 0))) ["esc" "back"] $) ks)
                     (pos? (length (or (sheet :query) "")))

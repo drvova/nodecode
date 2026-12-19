@@ -590,6 +590,19 @@
   (check (and (not (s :open)) (= "al" (s :query))) "Esc goes back to the list, the search kept")
   (press model :escape) (press model :escape))
 
+(deftest "sheet: stacked, while a search is typed the footer says Esc clears it, beside → details"
+  (def model (frame-model 70 20))
+  (def s (sheet/open-list-sheet model "Things" @[@{:label "alpha"} @{:label "beta"}]
+                                (fn [item] @[]) [["enter" "pick"] ["esc" "close"]]))
+  (frame/compose-frame model)
+  (check (s :stacked) "70 columns stack the detail over the list")
+  (type-string model "al")
+  (check (deep= [["enter" "pick"] ["→" "details"] ["esc" "clear search"]] (tuple ;(sheet/sheet-keys s)))
+         (string/format "%q" (sheet/sheet-keys s)))
+  (press model :escape)
+  (check (and (dialog/current model) (= "" (s :query))) "Esc cleared the search, the sheet still open")
+  (press model :escape))
+
 (deftest "sheet: a detail opened narrow does not eat Esc once the window is wide"
   (def model (frame-model 70 20))
   (def s (sheet/open-list-sheet model "Things" @[@{:label "alpha"} @{:label "beta"}]
@@ -768,7 +781,8 @@
   (set cells-sheet/api-call (fn [model method path body then]
                               (then model @{"cells" @[@{"name" "websearch" "description" "web search" "source" "shipped"
                                                          "on" true "started" true}]})))
-  (def model (frame-model 80 24))
+  # (Stacked, as at 80, with room for Esc's "clear search" the query asks for.)
+  (def model (frame-model 84 24))
   (press model "/") (type-string model "cells") (press model :enter)
   (def s (dialog/current model))
   (put s :query "web")
