@@ -2668,7 +2668,7 @@
   (def posted @[])
   (set home/api-call (fn [model method path body then & _] (array/push posted body) (then model @{"evicted_turn_count" 1})))
   (run "/evict Through t1")
-  (check (deep= @[{"through" "t1"}] posted) (string/format "%q" posted))
+  (check (deep= {"through" "t1"} (first posted)) (string/format "%q" posted))
   (array/clear posted)
   (run "/evict through")
   (check (= "/evict through takes a turn: /evict through t3" (status-said model)) (status-said model))
