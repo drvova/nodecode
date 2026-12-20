@@ -90,8 +90,8 @@
                                     (do (dialog/set-dialog model nil) (show model text))))))))))
   nil)
 
-(defn open-logout
-  "/logout: ask, then sign this home out of nodecode.ai."
+(defn- open-logout-confirm
+  "The sign-out's confirm: ask, then sign this home out of nodecode.ai."
   [model]
   (dialog/open-picker-dialog
     model "Sign out"
@@ -105,4 +105,17 @@
       nil)
     :kind :sign-out
     :subtitle "Takes the account's key out of this home's auth.json and forgets the machine link.")
+  nil)
+
+(defn open-logout
+  "/logout: with nothing signed in (no key, no machine link, as /account
+  reads it) say so; else ask, then sign this home out of nodecode.ai."
+  [model]
+  (if api-call
+    (api-call model "GET" "/api/gateway/account" nil
+              (fn [model v]
+                (if (and (dictionary? v) (not (v :error)) (= false (v "signed_in")) (not (v "machine_linked")))
+                  (show model "Not signed in to nodecode.ai: nothing to sign out of; /login signs in")
+                  (open-logout-confirm model))))
+    (open-logout-confirm model))
   nil)

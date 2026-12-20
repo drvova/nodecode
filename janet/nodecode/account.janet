@@ -798,7 +798,8 @@
     :null))
 
 (defn account-json
-  "The account's read model a shell draws: whether this home is signed in,
+  "The account's read model a shell draws: whether this home is signed in
+  (and whether it keeps a machine link),
   the meter's words and tone -- the free key's apart, in `free' -- the lines
   /usage prints, the gate's usage as it came, and the sign-in in flight.
   FRESH reads the meters again however new they are."
@@ -810,6 +811,8 @@
   (def free (when fst (fst :usage)))
   (def login (state :login))
   @{"signed_in" (truthy? (or st fst))
+    # A machine link left with no key is still something /logout signs out.
+    "machine_linked" (truthy? (machine-link))
     "meter" (meter-json usage)
     "free" (meter-json free)
     "lines" @[;(cond usage (usage-lines usage) (and st (st :error)) [(st :error)] [])

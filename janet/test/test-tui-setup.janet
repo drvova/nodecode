@@ -356,6 +356,7 @@
 (deftest "logout: asks first"
   (def ops @[])
   (set account-login/admin-call (fn [model op args then] (array/push ops op) (then model "signed out" false)))
+  (set account-login/api-call (fn [model method path body then] (then model @{"signed_in" true "machine_linked" false})))
   (def model (frame-model))
   (frame/run-slash model "/logout")
   (press model :enter)
@@ -1086,5 +1087,20 @@
         (check (>= (* 2 (- (down i) (down (dec i)))) fits)
                (string/format "%dx%d: PgDn %j moves under half of a %d-row window" w h down fits)))
       (press model :escape))))
+
+(deftest "logout with no account signed in says so, and asks nothing"
+  (def ops @[])
+  (set account-login/admin-call (fn [model op args then] (array/push ops op) (then model "signed out" false)))
+  (set account-login/api-call (fn [model method path body then] (then model @{"signed_in" false "machine_linked" false})))
+  (def model (frame-model))
+  (frame/run-slash model "/logout")
+  (check (nil? (dialog/current model)) "no Sign out confirm")
+  (check (= "Not signed in to nodecode.ai: nothing to sign out of; /login signs in" (get-in model [:composer-status :text]))
+         (get-in model [:composer-status :text]))
+  (set account-login/api-call (fn [model method path body then] (then model @{"signed_in" false "machine_linked" true})))
+  (frame/run-slash model "/logout")
+  (check (dialog/current model) "a machine link alone is still something to sign out of")
+  (press model :escape)
+  (check (empty? ops)))
 
 (finish)
