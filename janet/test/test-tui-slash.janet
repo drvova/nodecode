@@ -2362,11 +2362,13 @@
   (ig/ingest-submitted-prompt (model :state) "Reply with the word hi")
   (dialog/open-picker-dialog model "Things" (seq [i :range [0 30]] (dialog/picker-row :label (string "item" i) :value i))
                              (fn [&] nil) :footer-hints [["enter" "open"] ["esc" "close"]])
-  (frame/update model (msg/key "f" :mod msg/mod-ctrl))
-  (check (model :dialog-fullscreen) "Ctrl+F takes the window")
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
   (check (not (empty? (string/trim (rows 0)))) (string "the header holds the top row: " (string/format "%q" rows)))
-  (check (string/find "Reply with" (rows 0)) (string "the session's title in it: " (rows 0))))
+  (check (string/find "Reply with" (rows 0)) (string "the session's title in it: " (rows 0)))
+  # Docked, the panel already reaches as far as full screen would: one
+  # blank row (its own top) under the header, then its title.
+  (check (string/find "Things" (rows 2)) (string/format "the panel's title on the third row: %q" rows))
+  (check (not (dialog/dialog-fullscreen-hint model (dialog/current model))) "full screen would show no more"))
 
 (deftest "the landing tip: the first run's first, later ones vary from launch to launch"
   (def hist (paths/home "composer-history"))

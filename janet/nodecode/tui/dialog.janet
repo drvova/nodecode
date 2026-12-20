@@ -1309,13 +1309,11 @@
   [model dialog tight &opt tight-list]
   (def height (max 4 (model :term-height)))
   # A short window lends the panel the header's padding rows (the panel
-  # sits right under the header, tui/frame), and the panel drops its
-  # blank padding rows: from 16 rows the header's one row stays, the
-  # session named; under that, or on the landing screen (no session to
-  # name), the list takes it too.
-  # A turn running keeps that row too, for its live bar (tui/frame).
+  # sits right under the header, tui/frame, the session still named),
+  # and the panel drops its blank padding rows.
+  # A turn running keeps a row more, for its live bar (tui/frame).
   (defn footed-reach [height]
-    (- height (if tight (if (and (or (>= height 16) (model :turn-in-flight)) (not (paint/home-screen? model))) 4 3) (if (model :turn-in-flight) 5 4))))
+    (- height (if tight (if (and (model :turn-in-flight) (not (paint/home-screen? model))) 4 3) (if (model :turn-in-flight) 5 4))))
   # Under 14 rows the panel spans every row but the header's (none on
   # the landing screen), a running turn's live bar and the footer's two:
   # it starts right under the header and has no blank top row
