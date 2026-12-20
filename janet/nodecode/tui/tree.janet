@@ -86,6 +86,7 @@
   whose fetch is out; FETCH (fn [checkpoint-id then]) hands THEN (files ok),
   and a failed fetch leaves the row bare so the next highlight retries.
   The files answer IS the count: the number and the list land together.
+  The row's value's :on-files, when set, is called once the answer is in.
   => ROW."
   [row fetch]
   (def value (row :value))
@@ -101,23 +102,28 @@
                   (put value :file-change-count count)
                   # No files: no chrome (a bare `0 file changes' is chrome
                   # upstream never drew either).
-                  (put row :suffix (if (pos? count) (checkpoint-files-suffix count files) ""))))))
+                  (put row :suffix (if (pos? count) (checkpoint-files-suffix count files) "")))
+                (when-let [landed (value :on-files)]
+                  (put value :on-files nil)
+                  (landed)))))
   row)
 
 (defn checkpoint-option-rows
   "The moves a picked prompt row offers, in order: continue from the turn
   (absent on the head row: the session is already there), rewind to before
   its message, and the same rewind with the code changes when a capture
-  recorded some (VALUE's :file-change-count, the static label while unknown)."
+  recorded some (VALUE's :file-change-count; while its files read is out
+  the move waits for the count, and an unknown count gets the static label)."
   [value]
   (def count (value :file-change-count))
+  (def waiting (and (nil? count) (value :files-pending)))
   [;(if (value :head-p) []
       [(dialog/picker-row :label "Continue from this turn" :detail "new turns branch from its answer"
                           :value {:move :continue})])
    (dialog/picker-row :label "Rewind to before this message" :detail "files kept; the prompt returns to the composer"
                       :value {:move :rewind :restore-files false})
    # With no file changed the code rewind is the plain one: not offered.
-   ;(if (and (value :checkpoint-id) (not= 0 count))
+   ;(if (and (value :checkpoint-id) (not= 0 count) (not waiting))
       # A label as short as its siblings', so the three share two columns.
       [(dialog/picker-row
          :label "Rewind + code changes"
@@ -165,6 +171,14 @@
                        (unless (= room (d :preview-room))
                          (put d :preview-room room)
                          (put d :summary-rows (preview (d :preview-option) room))))))
+  # The turn's files read still out: its answer settles the code rewind,
+  # added below the moves already offered (none of them moves).
+  (when (value :files-pending)
+    (def d (dialog/current model))
+    (put value :on-files (fn []
+                           (when (= d (dialog/current model))
+                             (put d :rows (checkpoint-option-rows value))
+                             (dialog/forget-visible-memo d)))))
   nil)
 
 (defn prompt-words
@@ -1027,6 +1041,9 @@
       (turn-running-text "/tree"))
     (= "user_message" (value :kind))
     (do
+      # The row's files read starts now if its staged highlight has not
+      # landed yet: the moves are offered by what the turn changed.
+      (when tree (dialog/picker-notify-highlight model tree :instant true))
       # Esc in the moves comes back to TREE, the row still highlighted.
       (dialog/come-back-to model tree)
       (open-checkpoint-dialog

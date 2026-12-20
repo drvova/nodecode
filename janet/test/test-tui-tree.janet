@@ -1138,4 +1138,28 @@
     (check (= "Nothing in the tree yet: the session has no prompt" (get-in model [:composer-status :text]))
            (string line ": " (get-in model [:composer-status :text])))))
 
+(deftest "tree: Enter before the row's files read lands offers the code rewind by what the turn changed"
+  # The files read answers when the test says: Enter beats it.
+  (defn moves-with [files]
+    (def held @[])
+    (set tree/http-get (fn [model path then]
+                         (if (string/has-suffix? "/files" path)
+                           (array/push held (fn [] (then model [200 @{"files" files}])))
+                           (then model [200 @{"checkpoints" listing}]))))
+    (set tree/navigate (fn [model cmd] nil))
+    (def model (frame-model))
+    (commands/execute-slash-command model "/tree")
+    (press model :enter)
+    (def c (dialog/current model))
+    (def before (labels c))
+    (each f held (f))
+    [before (labels c) (length held) ((last (c :rows)) :detail)])
+  (def [before after asked detail] (moves-with @[]))
+  (check (= 1 asked) "Enter starts the row's files read")
+  (check (deep= @["Rewind to before this message"] before) "no code rewind while the count is out")
+  (check (deep= @["Rewind to before this message"] after) "none changed: none offered once it lands")
+  (def [before after asked detail] (moves-with @["a.txt" "b.txt"]))
+  (check (deep= @["Rewind to before this message" "Rewind + code changes"] after) "added once the count lands")
+  (check (= "2 files go back; the prompt returns" detail) "with the count it read"))
+
 (finish)
