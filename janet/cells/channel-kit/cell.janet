@@ -126,6 +126,20 @@
                          (when-let [owner? (get-in setup-cards [(get-in host [:platform :id]) :owner?])]
                            (owner? host user-id)))))))
 
+(defn- known-channels
+  "Every channel a cell here or in this build carries, whatever its state,
+  as [id running]: running while its cell is loaded and declares its section
+  (a section an off cell declared once lingers, and does not count)."
+  []
+  (sort (seq [id :in (distinct (seq [name :in [;(keys (cells/state :cells)) ;(keys cells/shipped)]
+                                     :when (and (string/has-prefix? "channel-" name) (not= name "channel-kit"))]
+                                 (string/slice name 8)))]
+          [id (and (= :loaded (get-in cells/state [:cells (string "channel-" id) :status]))
+                   (truthy? (sections (string "channels." id))))])))
+
+(defn- off-channel-line [id]
+  (string "channels." id ": off · /gateway setup " id " sets it up"))
+
 (defn setup-command
   "/channels setup WORDS in the room SESSION-ID is: the card its platform
   draws (setup-cards), for whom may open it (setup-owner?); typed outside
@@ -139,17 +153,21 @@
   (def user (and (dictionary? source) (source "user_id")))
   (cond
     (and (nil? host) (nil? source))
-    (let [channels (sort (seq [key :keys sections :when (string/has-prefix? "channels." key)] (string/slice key 9)))
+    (let [known (known-channels)
+          channels (map first known)
           word (when-let [w (first words)] (string/ascii-lower w))
-          decl (when word (sections (string "channels." word)))]
+          found (when word (find |(= word ($ 0)) known))]
       (cond
-        decl (string (section-summary decl (config/get-in (decl :path))) "\n" (section-text decl))
+        (and found (found 1))
+        (let [decl (sections (string "channels." word))]
+          (string (section-summary decl (config/get-in (decl :path))) "\n" (section-text decl)))
+        found (off-channel-line word)
         # Refused, not answered: a shell keeps the line it typed.
         word (errorf "%s is no channel: setup takes %s" (first words)
                      (if (< (length channels) 2) (string/join channels)
                        (string (string/join (array/slice channels 0 -2) ", ") " or " (last channels))))
-        (string (string/join (seq [c :in channels :let [d (sections (string "channels." c))]]
-                               (section-summary d (config/get-in (d :path))))
+        (string (string/join (seq [[c running] :in known :let [d (sections (string "channels." c))]]
+                               (if running (section-summary d (config/get-in (d :path))) (off-channel-line c)))
                              "\n")
                 "\n/channels setup CHANNEL shows one channel's options; /gateway setup sets one up.")))
     (nil? host) "setting a channel up runs in a room of the channel it sets up; `nodecode gateway setup' sets one up from a terminal"

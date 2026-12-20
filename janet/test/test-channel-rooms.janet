@@ -403,4 +403,18 @@
   (check (string/find "/gateway setup" bare) "and where to set one up")
   (check-error "unpair takes the user id: /channels unpair USER" ((k 'channels-command) "unpair" outside)))
 
+(deftest "/channels setup names an off channel the same whatever ran before: off, and where to set it up"
+  (def outside "s-not-a-room")
+  (check (not= :loaded (get-in cells/state [:cells "channel-discord" :status])) "discord's cell is off here")
+  (def off "channels.discord: off · /gateway setup discord sets it up")
+  (check (= off ((k 'channels-command) "setup discord" outside)) "named while off, not refused")
+  (def [ok why] (try [true ((k 'channels-command) "setup zz" outside)] ([e] [false (string e)])))
+  (check (and (not ok) (string/find "discord, slack or telegram" why)) (string "every channel this build carries: " why))
+  (check (string/find off ((k 'channels-command) "setup" outside)) "bare setup says it is off")
+  # A section the cell declared once, while a setup had it on, lingers: it changes nothing.
+  (def sections (k 'sections))
+  (put sections "channels.discord" (merge (sections "channels.telegram") {:key "channels.discord" :path ["channels" "discord"]}))
+  (check (= off ((k 'channels-command) "setup discord" outside)) "still off after a setup left it")
+  (put sections "channels.discord" nil))
+
 (finish)
