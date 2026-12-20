@@ -3544,4 +3544,18 @@
     (def title (find-index |(string/find "say hi" $) rows))
     (check (= 0 title) (string/format "%dx%d: the header on the top row, the blanks under it: %q" w h rows))))
 
+(deftest "the one-row stub of a window too short for a panel names the row Enter takes after a search"
+  (def model (m/make-model :session-id "s-slash"))
+  (frame/update model (msg/window-size 80 5))
+  (ig/ingest-submitted-prompt (model :state) "say hi")
+  (frame/run-slash model "/help")
+  (each c "exp" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (defn stub [] (find |(string/find "Shortcuts" $) (map lay/plain-frame-row (frame/compose-frame model))))
+  (def target ((dialog/picker-highlighted-row (dialog/current model)) :label))
+  (check (string/find (string "exp → " target) (or (stub) "")) (string/format "the search, then the row Enter takes: %q" (stub)))
+  (frame/update model (msg/key :down))
+  (def next ((dialog/picker-highlighted-row (dialog/current model)) :label))
+  (check (not= target next) "Down moved the highlight")
+  (check (string/find (string "exp → " next) (or (stub) "")) (string/format "the stub follows it: %q" (stub))))
+
 (finish)

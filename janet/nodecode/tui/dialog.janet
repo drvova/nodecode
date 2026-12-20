@@ -1618,16 +1618,17 @@
 (defn- docked-stub-row
   "DIALOG in one WIDTH-column row, for a window too short for its panel:
   its title, what the keys typed there change (the field or the search,
-  their ends in view, else the row Enter takes) and what Esc does -- the
-  keys still go to it, so the screen says where."
+  their ends in view) and the row Enter takes (after a search, past a →)
+  and what Esc does -- the keys still go to it, so the screen says where."
   [model dialog width]
   (def surface (docked-panel-surface-bg))
+  # An empty list says so, as its panel would.
+  (def target (if-let [r (picker-highlighted-row dialog)] (r :label) (dialog :empty-label)))
   (def [label value clip]
     (cond (dialog :input-label) (let [[label shown] (dialog-input-field dialog)]
                                   [label (if (empty? shown) "(empty)" shown) text/clip-tail])
           (pos? (length (or (dialog :search) ""))) [nil (dialog :search) text/clip-tail]
-          # An empty list says so, as its panel would.
-          [nil (if-let [r (picker-highlighted-row dialog)] (r :label) (dialog :empty-label)) text/clip]))
+          [nil target text/clip]))
   (def value-width (theme/text-display-width (or value "")))
   # The keys land in the field or the search: it keeps eight columns (or
   # all of it, shorter) ahead of the title, which is cut, then goes.
@@ -1648,7 +1649,19 @@
              (when (>= (- free docked-panel-lane-gap (theme/text-display-width e)) (min 8 value-width)) e)))
   (def room (if esc (- free docked-panel-lane-gap (theme/text-display-width esc)) free))
   (def lead (if (and label (>= (- room (theme/text-display-width label) 2) (min 8 value-width))) (string label "  ") ""))
-  (def typed (and value (string lead (clip value (- room (theme/text-display-width lead))))))
+  (def avail (- room (theme/text-display-width lead)))
+  # After a search the row Enter takes follows it, where four columns of
+  # it fit past eight of the search (or all of it, shorter): the search
+  # gives way from its start, the row from its end.
+  (def keep (min 8 value-width))
+  (def then (when (and (= clip text/clip-tail) (nil? label) target
+                       (>= (- avail keep (theme/text-display-width " → ")) 4))
+              (string " → " target)))
+  (def typed (and value
+                  (if then
+                    (let [q (clip value (max keep (- avail (theme/text-display-width then))))]
+                      (string q (text/clip then (- avail (theme/text-display-width q)))))
+                    (string lead (clip value avail)))))
   (docked-panel-row [;(if (empty? title) [] [(seg :text title :tone (dialog :title-tone))])
                      ;(if (empty? (or typed "")) [] [(seg :text (string (if (empty? title) "" "  ") typed) :tone :foreground)])]
                     width surface :right (if esc [(seg :text esc :tone :muted)] []) :mark dialog-row-overflow-mark))
