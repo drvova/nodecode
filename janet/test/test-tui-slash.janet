@@ -2233,7 +2233,7 @@
   (commands/rename-session model "s-slash" "old")
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
   (check (rows-carry? rows "first prompt's line names it") (string/join rows "\n"))
-  (check (rows-carry? rows "One line; past 64 characters") "its start too")
+  (check (rows-carry? rows "One line, cut at a word") "its start too")
   (press model :escape))
 
 (deftest "slash menu: a row with no key takes the key lane for its words"
@@ -4499,5 +4499,14 @@
   (press model :enter)
   (check (= "/export: “extra” is not part of the path: the path ends at its closing quote" (status-said model)) (status-said model))
   (check (= "/export \"quoted path.md\" extra" (editor/value (model :editor))) "the line stays to fix"))
+
+(deftest "dialog: the Rename note fits one row at 100 columns, no lone word on a row of its own"
+  (def model (frame-model 100 30))
+  (commands/rename-session model "s-slash" "old")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def shown (string/join rows "\n"))
+  (check (find |(string/find "One line, cut at a word past 64 characters; left empty, the first prompt's line names it" $) rows) shown)
+  (check (not (find |(index-of (string/trim $ " │") ["it" "names it"]) rows)) shown)
+  (press model :escape))
 
 (finish)

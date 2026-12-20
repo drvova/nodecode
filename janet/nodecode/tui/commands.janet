@@ -410,7 +410,7 @@
                           (not (and (string? prompt) (= (util/one-line prompt) (util/one-line current)))))
                  current))
   (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input (or current "")
-                               :input-context "One line; past 64 characters it is cut at a word; left empty, the first prompt's line names it"
+                               :input-context "One line, cut at a word past 64 characters; left empty, the first prompt's line names it"
                                :hint (if after "enter save  esc back" "enter save  esc cancel")))
   (put d :on-input
        (fn [model text]
