@@ -394,16 +394,18 @@
   "The rows only /models' Backup tab shows, over STATE -- the failover
   route's answer, nil while its read is out: the chain in the order a
   failing turn tries it (Enter takes one out), Add, Test, and the triggers
-  as rows Enter switches."
-  [state]
+  as rows Enter switches.  A backup is named as MODEL-ROWS (the picker's
+  own rows) name its model, the id where they do not list it."
+  [state &opt model-rows]
   (defn own [& kv] (row :tab "backup" ;kv))
+  (defn named [b] (or (get (find |(deep= ($ :value) [(b "provider") (b "model")]) (or model-rows [])) :label) (b "model")))
   (def none (and state (not (state :error)) (empty? (or (state "chain") []))))
   [(own :label (if none "No backups yet · a failing model ends the turn" "Tried in order · enter takes one out") :heading true)
    ;(cond
       (nil? state) [(own :label "Reading backups…" :detail "")]
       (state :error) [(own :label "Could not read backups" :detail (state :error))]
       [;(seq [[i b] :pairs (or (state "chain") [])]
-          (own :label (string (inc i) ". " (b "model"))
+          (own :label (string (inc i) ". " (named b))
                :detail (string (b "provider") " · " (backup-record-words b))
                # The backup itself, not only its place: the one that takes
                # its place is another row (a click that ran one is not
@@ -618,7 +620,7 @@
 
 (set open-models-picker
   (fn open-models-picker
-    [model &named lands then provider tab setup select search]
+    [model &named lands then provider tab setup select search chain]
     (def lands (or lands :session))
     (var state nil)
     (var aux nil)
@@ -660,7 +662,7 @@
                                        (if (v :error) (show model (string "Couldn't test backups: " (v :error)) :error-p true)
                                          (show model (test-summary v))))))
                    :add (let [chain (chain-pairs state)]
-                          (open-models-picker model :lands :backup
+                          (open-models-picker model :lands :backup :chain chain
                                               :then (fn [model picked]
                                                       (if picked
                                                         (write-backups model {"chain" [;chain {"provider" (picked 0) "model" (picked 1)}]})
@@ -670,7 +672,17 @@
                    (land-auxiliary model (if (= :default (tokens 1)) :default [(tokens 1) (tokens 2)])))
                  (and (indexed? tokens) (= :decider (first tokens)))
                  (do (dialog/set-dialog model nil) (land-decider model (tokens 1)))
-                 (= lands :backup) (do (dialog/set-dialog model nil) (when then (then model tokens)))
+                 # The main model, or one in the chain already, is no backup:
+                 # it fails as that one does.  The list stays, and says why.
+                 (= lands :backup)
+                 (if-let [r (find |(deep= tokens ($ :value)) model-rows)
+                          taken (r :badge)]
+                   (do (dialog/set-dialog model d)
+                     (show model (string (r :label) (if (= "main" (taken 0))
+                                                     " is the main model; a backup must be another model"
+                                                     (string " is already " (taken 0))))
+                           :error-p true))
+                   (do (dialog/set-dialog model nil) (when then (then model tokens))))
                  (= "aux" (on-tab)) (do (dialog/set-dialog model nil) (land-auxiliary model tokens))
                  # Main: this session's model, then its reasoning effort view,
                  # the pick's line said once that closes.
@@ -710,7 +722,7 @@
                      @[;(if load-error [(row :label (string "Couldn't load models: " load-error) :heading true :tone :danger)] [])
                        ;(auxiliary-rows aux model-rows) ;(decider-rows decider)
                        (row :label "Connect a provider…" :value :connect :detail "save a provider's key")
-                       ;model-rows ;(backup-rows state)]))
+                       ;model-rows ;(backup-rows state model-rows)]))
       (dialog/forget-visible-memo d)
       # Seated afresh, on the row SELECT names (the row an action left)
       # while it is there, else the first.
@@ -746,6 +758,10 @@
           (each r model-rows
             (when (deep= (r :value) [(get t "provider") (get t "model")])
               (put r :badge ["main" :success]))))
+        # Add a backup marks the ones the chain holds already, by place.
+        (each [i b] (pairs (or chain []))
+          (when-let [r (find |(deep= ($ :value) [(b "provider") (b "model")]) model-rows)]
+            (unless (r :badge) (put r :badge [(string "backup " (inc i)) :muted]))))
         # A second reading (the refreshed listings) keeps the reader's row.
         (restock (not seated))
         (when provider (put d :title (string "Models · " provider)))

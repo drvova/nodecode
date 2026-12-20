@@ -665,4 +665,35 @@
   (check (= :connect (get (dialog/picker-highlighted-row d) :value)) "the Connect row still highlighted")
   (frame/update model (msg/key :escape)))
 
+(deftest "/models Add a backup: the main model and a backup already in the chain are marked, and refused"
+  (cells/api "POST" "/api/gateway/failover" {"chain" [{"provider" "acme" "model" "m2"}]})
+  (def model (m/make-model :session-id "s-mbdup"))
+  (frame/update model (msg/window-size 100 40))
+  (put model :target @{"provider" "acme" "model" "m1"})
+  (models/open-models-picker model :tab "backup")
+  (def d (dialog/current model))
+  (put d :selection (find-index |(= "Add a backup…" ($ :label)) (dialog/picker-visible-rows d)))
+  (frame/update model (msg/key :enter))
+  (def picker (dialog/current model))
+  (check (= "Add a backup" (picker :title)))
+  (defn badge-of [label] (get-in (find |(= label ($ :label)) (dialog/picker-visible-rows picker)) [:badge 0]))
+  (check (= "main" (badge-of "m1")) "the main model says so")
+  (check (= "backup 1" (badge-of "m2")) "the backup already in the chain says its place")
+  (each [label said] [["m1" "m1 is the main model; a backup must be another model"] ["m2" "m2 is already backup 1"]]
+    (put picker :selection (find-index |(= label ($ :label)) (dialog/picker-visible-rows picker)))
+    (frame/update model (msg/key :enter))
+    (check (deep= @["m2"] (map |($ "model") (config/get-in ["failover" "chain"])))
+           (string/format "%s added nothing: %j" label (config/get-in ["failover" "chain"])))
+    (check (= picker (dialog/current model)) (string label ": the list stays open"))
+    (check (= said (get (model :composer-status) :text)) (string/format "%j" (get (model :composer-status) :text)))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (find |(string/find said $) rows) (string/format "the panel says it:\n%s" (string/join rows "\n"))))
+  (dialog/set-dialog model nil)
+  (cells/api "POST" "/api/gateway/failover" {"chain" []}))
+
+(deftest "/models Backup: a chain row names the model as the picker's rows do"
+  (def labels (map |($ :label) (models/backup-rows @{"chain" @[@{"provider" "p" "model" "p-5"}] "triggers" @[]}
+                                                   @[@{:label "P Five" :value ["p" "p-5"]}])))
+  (check (index-of "1. P Five" labels) (string/format "%j" labels)))
+
 (finish)
