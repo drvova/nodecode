@@ -2303,16 +2303,35 @@
   (and dialog (not (sheet? dialog)) (nil? (dialog :input-label))
        (or (nil? (dialog :step)) (= :provider (dialog :step)))))
 
-(defn dialog-body-band
-  "[first-row height]: the 0-based frame row the list starts on and its
-  rows, or nil while no panel fits."
+(defn- dialog-list-rect
+  "[x y w h]: the frame rect the open docked panel's list stands in, or nil
+  while no panel fits."
   [model dialog]
   (when-let [el (docked-layout model)]
     (def body (layout/find el :body))
     (def [_ _ w h] (body :rect))
     (def inner (layout/arrange (docked-body dialog (docked-panel-surface-bg) w h) (body :rect)))
-    (def [_ y _ height] ((layout/find inner :list) :rect))
+    ((layout/find inner :list) :rect)))
+
+(defn dialog-body-band
+  "[first-row height]: the 0-based frame row the list starts on and its
+  rows, or nil while no panel fits."
+  [model dialog]
+  (when-let [[_ y _ height] (dialog-list-rect model dialog)]
     [y height]))
+
+(defn- dialog-scrollbar-row
+  "The row of the list's scrollbar under 0-based frame cell X, Y, counted
+  from the band's top, or nil: off the bar, or the rows fit and there is
+  none (`docked-panel-row' paints it in the last column left of the
+  right pad)."
+  [model x y]
+  (def dialog (current model))
+  (when (dialog-list-selectable? dialog)
+    (when-let [[lx ly lw height] (dialog-list-rect model dialog)]
+      (when (and (= x (- (+ lx lw) (min docked-panel-pad-right lw) 1)) (<= ly y (+ ly height -1)))
+        (def [_ _ visible] (dialog-body-viewport dialog height))
+        (when (> (length (picker-visible-rows dialog)) visible) (- y ly))))))
 
 (defn dialog-hover-index "The visible-row index under frame row Y (0-based), or nil." [model y]
   (def dialog (current model))
@@ -2606,6 +2625,30 @@
 
 (var key-handler "(fn [model key-msg] -> [model cmd]): the frame's key ladder, for a clicked key hint." nil)
 
+(defn- dialog-list-scroll
+  "Move the open list's window DELTA rows, the selection kept in it.  True
+  when there was a list to move."
+  [model dialog delta]
+  (when-let [[_ height] (dialog-body-band model dialog)]
+    (def rows (picker-visible-rows dialog))
+    (def total (length rows))
+    (def visible (min total height))
+    # A report scrolls as its arrows do, by whole facts.
+    (if (report-rows? rows)
+      (do (report-scroll dialog rows visible delta) nil)
+      (do (put dialog :view-offset (max 0 (min (- total visible) (+ (dialog :view-offset) delta))))
+          (put dialog :selection (max (dialog :view-offset) (min (dialog :selection) (+ (dialog :view-offset) (dec visible)))))
+          true))))
+
+(defn- dialog-scroll-to-bar
+  "Scroll the open list to ROW of its HEIGHT-row scrollbar: its top row at
+  the top of the list, its last at the end, as the transcript's rail does."
+  [model dialog row height]
+  (def total (length (picker-visible-rows dialog)))
+  (def max-off (max 0 (- total (min total height))))
+  (def want (math/round (/ (* (max 0 (min (dec height) row)) max-off) (max 1 (dec height)))))
+  (dialog-list-scroll model dialog (- want (or (dialog :view-offset) 0))))
+
 (defn dialog-mouse
   "The pointer over the open docked panel: the wheel moves its window, a
   hover lands the selection, a click runs the row, a tab or a key's hint.
@@ -2625,30 +2668,32 @@
             # wheel moves its summary when that scrolls, a window a gesture
             # as PgUp/PgDn do: never one opening inside a step.
             (summary-page-move dialog (if (= (mm :direction) :up) :page-up :page-down))
-            (when-let [[_ height] (dialog-body-band model dialog)]
-              (def rows (picker-visible-rows dialog))
-              (def total (length rows))
-              (def visible (min total height))
-              (def delta (* (if (= (mm :direction) :up) -1 1) (or (mm :count) 1)))
-              # A report scrolls as its arrows do, by whole facts.
-              (if (report-rows? rows)
-                (report-scroll dialog rows visible delta)
-                (do (put dialog :view-offset (max 0 (min (- total visible) (+ (dialog :view-offset) delta))))
-                    (put dialog :selection (max (dialog :view-offset) (min (dialog :selection) (+ (dialog :view-offset) (dec visible)))))
-                    (dialog-apply-hover model y)))))
+            (when (dialog-list-scroll model dialog (* (if (= (mm :direction) :up) -1 1) (or (mm :count) 1)))
+              (dialog-apply-hover model y)))
           [model nil])
         :motion
         (let [target (panel-target-at model x y)]
           (put model :hover-target target)
-          (unless (mm :button) (dialog-apply-hover model y))
+          (cond
+            # A press on the scrollbar holds the thumb: the drag moves it.
+            (and (mm :button) (= :scrollbar (dialog :pressed)))
+            (when-let [[top height] (dialog-body-band model dialog)]
+              (dialog-scroll-to-bar model dialog (- y top) height))
+            (or (mm :button) (dialog-scrollbar-row model x y)) nil
+            (dialog-apply-hover model y))
           [model nil])
         :click
-        (do (put dialog :pressed (or (panel-target-at model x y) (and (dialog-hover-index model y) :row))) [model nil])
+        (do (put dialog :pressed
+                 (if-let [bar (dialog-scrollbar-row model x y)]
+                   (do (dialog-scroll-to-bar model dialog bar (get (dialog-body-band model dialog) 1)) :scrollbar)
+                   (or (panel-target-at model x y) (when-let [i (dialog-hover-index model y)] [:row i]))))
+            [model nil])
         :release
         (let [pressed (dialog :pressed)
               target (panel-target-at model x y)]
           (put dialog :pressed nil)
           (cond
+            (= pressed :scrollbar) [model nil]
             # A row's Enter changes something (a model, a turn evicted, a
             # theme kept), and a stray click (one that only focuses the
             # window) must not: one click picks the row, a second on the
@@ -2659,7 +2704,9 @@
             # ran a row leaves it picked (a toggle flipped, the list opened
             # again on it), so each further click on it runs it again, till
             # a key is pressed; the row is known by its dialog, tab and value.
-            (and (= pressed :row) (dialog-apply-hover model y))
+            # Pressed on one row and let go on another is no click.
+            (and (tuple? pressed) (= :row (pressed 0)) (= (pressed 1) (dialog-hover-index model y))
+                 (dialog-apply-hover model y))
             (do (def at [(dialog :title) (dialog :tab) (dialog :selection) (picker-highlighted-value dialog)])
                 (def ran [(dialog :title) (dialog :tab) (picker-highlighted-value dialog) (model :key-epoch)])
                 (if (or (deep= (dialog :last-click) at) (and (ran 2) (deep= ran (model :click-ran))))
