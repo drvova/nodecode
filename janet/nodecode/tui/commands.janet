@@ -2097,9 +2097,19 @@
                           (def percent (unless through (amount t)))
                           (def line (typed-line "evict" args))
                           (def valid (and (int? percent) (< 0 percent 101)))
+                          # The turns the context holds, numbered as /context's history
+                          # numbers them: every turn the transcript shows, less those an
+                          # eviction dimmed.
+                          (def rows (ig/transcript-rows (model :state)))
+                          (def held (keep (fn [[i id]] (when (some |(and (= id ($ :turn-id)) (not ($ :evicted-p))) rows) (inc i)))
+                                          (pairs (distinct (keep |($ :turn-id) rows)))))
+                          (def held (sort held))
+                          (defn tn [n] (string "t" n))
+                          (def held-text (cond (empty? held) "no turn" (one? (length held)) (tn (first held))
+                                               (string (tn (first held)) " to " (tn (last held)))))
                           # The example names a turn this session has: the one before
                           # the newest (the newest is never evicted), t1 alone.
-                          (def example (string "t" (max 1 (dec (length (distinct (keep |($ :turn-id) (ig/transcript-rows (model :state)))))))))
+                          (def example (tn (if (> (length held) 1) (get held (- (length held) 2)) (or (first held) 1))))
                           # An amount named right, or through a turn, then words it does not take.
                           (def through-words (when through (filter |(not (empty? $)) (string/split " " through))))
                           (def [choice tail] (or (when (> (length (or through-words [])) 1)
@@ -2118,8 +2128,21 @@
                             (and (number? percent) (not valid))
                             (refuse-args model "evict" args (string "No amount named “" t "”: a percent is a whole number from 1 to 100"))
                             # A turn named alone: what it is short of.
+                            # Through it is offered only for a turn it can drop.
                             (peg/match ~(* (set "tT") :d+ -1) t)
-                            (refuse-args model "evict" args (string "No amount named “" t "”: did you mean /" (said-name "evict") " through " (string/ascii-lower t) "?"))
+                            (let [n (scan-number (string/slice t 1))
+                                  turn (string/ascii-lower t)]
+                              (refuse-args model "evict" args
+                                           (cond (or (empty? held) (and (index-of n held) (not= n (last held))))
+                                                 (string "No amount named “" t "”: did you mean /" (said-name "evict") " through " turn "?")
+                                                 (and (= n (last held)) (one? (length held)))
+                                                 (string "“" turn "” is the only turn in the context, and the newest turn is never evicted")
+                                                 (= n (last held))
+                                                 (string "“" turn "” is the newest turn, which is never evicted; /" (said-name "evict")
+                                                         " through " example " drops every one before it")
+                                                 (and (pos? n) (< n (first held)))
+                                                 (string "Turn " turn " is already evicted: the context holds " held-text)
+                                                 (string "No turn “" turn "” here: the context holds " held-text))))
                             (not (or (empty? t) through valid))
                             (refuse-args model "evict" args (string "No amount named “" t "”: /" (said-name "evict") " takes all, half, a quarter, three quarters, a percent or through TURN (" example ")"))
                             # A session with no prompt has nothing to drop: said

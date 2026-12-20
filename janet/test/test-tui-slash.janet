@@ -4764,4 +4764,21 @@
   (check (nil? (slash/suggestions "/status\u00a0")) "the menu closes as it does at a space")
   (check (not (nil? (slash/suggestions "/stat"))) "a name being typed still opens the menu"))
 
+(deftest "/evict tN offers through tN only for a turn the context holds and can drop"
+  (def model (frame-model 100 30))
+  (defn turn [id &opt evicted]
+    (array/push ((model :state) :tail-rows) @{:kind :text :role "user" :turn-id id :text "q" :evicted-p evicted}
+                @{:kind :text :role "assistant" :turn-id id :text "a" :evicted-p evicted}))
+  (defn said [line] (editor/reset (model :editor)) (commands/execute-slash-command model line) (status-said model))
+  (turn "a") (turn "b")
+  (check (= "“t2” is the newest turn, which is never evicted; /evict through t1 drops every one before it" (said "/evict t2"))
+         (string "the newest: " (said "/evict t2")))
+  (check (= "No turn “t9” here: the context holds t1 to t2" (said "/evict T9")) (said "/evict T9"))
+  (check (= "No amount named “t1”: did you mean /evict through t1?" (said "/evict t1")) (said "/evict t1"))
+  (turn "c") (turn "d")
+  (each row ((model :state) :tail-rows) (when (index-of (row :turn-id) ["a" "b"]) (put row :evicted-p true)))
+  (check (= "Turn t1 is already evicted: the context holds t3 to t4" (said "/evict t1")) (said "/evict t1"))
+  (check (= "No amount named “t3”: did you mean /evict through t3?" (said "/evict t3")) (said "/evict t3"))
+  (check (string/has-suffix? "a percent or through TURN (t3)" (said "/evict bogus")) (string "the example is a held turn: " (said "/evict bogus"))))
+
 (finish)
