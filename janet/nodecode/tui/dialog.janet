@@ -1083,13 +1083,20 @@
     (do (put dialog :subtitle why) (put dialog :summary-tone :danger)))
   (forget-visible-memo dialog))
 
-(defn- input-edited [dialog]
+(defn- input-edited
+  "DIALOG's field took an edit: a refusal's words give way to the field's
+  own, and a line under it that follows the text (:input-context-for, a
+  function of it) is said again."
+  [dialog]
   (when-let [[line tone context context-tone] (dialog :input-refused)]
     (put dialog :subtitle line)
     (put dialog :summary-tone tone)
     (put dialog :input-context context)
     (put dialog :input-context-tone context-tone)
     (put dialog :input-refused nil)
+    (forget-visible-memo dialog))
+  (when-let [f (dialog :input-context-for)]
+    (put dialog :input-context (f (dialog :input)))
     (forget-visible-memo dialog)))
 
 (defn- chars-in "How many characters (codepoints) TEXT holds." [text]
@@ -1110,9 +1117,10 @@
       (when (and (> (chars-in (f :text)) m) (> (length (f :text)) (length (dialog :input))))
         (put f :text (dialog :input))
         (put f :caret (dialog-input-caret dialog))))
-    (unless (= (f :text) (dialog :input)) (input-edited dialog))
+    (def edited (not= (f :text) (dialog :input)))
     (put dialog :input (f :text))
     (put dialog :input-caret (f :caret))
+    (when edited (input-edited dialog))
     true))
 
 (defn dialog-input-insert
@@ -1128,9 +1136,10 @@
     (while (and (< cut (length text)) (= 0x80 (band (in text cut) 0xC0))) (++ cut))
     (++ seen))
   (field/insert f (string/slice text 0 cut))
-  (unless (= (f :text) (dialog :input)) (input-edited dialog))
+  (def edited (not= (f :text) (dialog :input)))
   (put dialog :input (f :text))
-  (put dialog :input-caret (f :caret)))
+  (put dialog :input-caret (f :caret))
+  (when edited (input-edited dialog)))
 
 (defn dialog-input-field "[label shown] of a dialog in input mode, or nil." [dialog]
   (when (and dialog (dialog :input-label))

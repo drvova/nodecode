@@ -2002,7 +2002,7 @@ print(json.dumps(res))
     (check (= said ((find |(= :new ($ :value)) ((dialog/current model) :rows)) :detail)) "the roster's row")
     (dialog/picker-reseat-selection (dialog/current model) :new) (press model :enter)
     (def d (dialog/current model))
-    (check (string/has-prefix? said (d :subtitle)) (d :subtitle))
+    (check (string/has-prefix? (util/capitalized said) (d :subtitle)) (d :subtitle))
     (check (string/has-prefix? "enter makes " (d :input-context)) (d :input-context))
     (check (not (string/find "Esc" (d :input-context))) "the footer says esc, the note does not")
     (check (not (string/find "shar" (d :input-context))) "and what it carries is said once")
@@ -3904,7 +3904,8 @@ print(json.dumps(res))
   (check (string/find "is not a profile name" (d :input-context)) (d :input-context))
   (check (= :danger (d :input-context-tone)) (string/format "the refusal's tone: %j" (d :input-context-tone)))
   (press model :backspace)
-  (check (= own (d :input-context)) (string/format "the edit puts the hint back: %j" (d :input-context)))
+  (check (and (string/has-prefix? "enter makes" (d :input-context)) (string/has-suffix? "/Bad Nam/" (d :input-context)))
+         (string/format "the edit puts the hint back, for the name as it now stands: %j" (d :input-context)))
   (check (not= :danger (d :input-context-tone)) "in its own tone")
   (press model :escape) (press model :escape))
 
@@ -3959,8 +3960,8 @@ print(json.dumps(res))
 (deftest "/profile: an empty field asks for what goes in it, and stays open"
   (def model (frame-model))
   (each [value label said] [[:new "New profile" "Type a name first"]
-                            [:new-blank "New profile" "Type a name first"]
-                            [:new-all "New profile" "Type a name first"]
+                            [:new-blank "New empty profile" "Type a name first"]
+                            [:new-all "New fork" "Type a name first"]
                             [:import "Archive" "Paste the archive's path first"]
                             [:install "Repository" "Paste the repository's URL first"]]
     (run-line model "/profile")
@@ -4386,5 +4387,36 @@ print(json.dumps(res))
   (check (string/has-prefix? "created typedtwo at " cli) cli)
   (check (string/has-suffix? "; `nodecode -p typedtwo' runs it" cli) cli)
   (check (= "deleted typedtwo" (profiles/profile-command ["delete" "typedtwo" "--yes"]))))
+
+(deftest "/profile's pages read alike: capitalised subtitles, esc back, the row's name on the field, the folder the name typed makes"
+  (def model (frame-model 100 30))
+  (each [value label] [[:new "New profile"] [:new-blank "New empty profile"] [:new-all "New fork"]
+                       [:import "Archive"] [:install "Repository"]]
+    (run-line model "/profile")
+    (dialog/picker-reseat-selection (dialog/current model) value)
+    (press model :enter)
+    (def d (dialog/current model))
+    (check (= label (d :input-label)) (string/format "%j: %j" value (d :input-label)))
+    (def sub (d :subtitle))
+    (check (= sub (util/capitalized sub)) (string/format "%j opens with a capital: %j" value sub))
+    (check (= "esc back" (string/slice (d :hint) (- (length (d :hint)) 8))) (string/format "%j: %j" value (d :hint)))
+    (check (not (string/find "roster" (d :hint))) (d :hint))
+    (press model :escape) (press model :escape))
+  (run-line model "/profile")
+  (dialog/picker-reseat-selection (dialog/current model) :new-blank)
+  (press model :enter)
+  (def d (dialog/current model))
+  (check (string/has-suffix? "/<name>/" (d :input-context)) (d :input-context))
+  (type-string model "ok")
+  (check (string/has-suffix? "/profiles/ok/" (d :input-context)) (d :input-context))
+  (press model :backspace) (press model :backspace)
+  (check (string/has-suffix? "/<name>/" (d :input-context)) (d :input-context))
+  (press model :escape) (press model :escape)
+  (run-line model "/profile")
+  (dialog/picker-reseat-selection (dialog/current model) "default")
+  (press model :right)
+  (def h ((dialog/current model) :hint))
+  (check (and (string/find "esc/← back" h) (not (string/find "roster" h))) h)
+  (press model :escape) (press model :escape))
 
 (finish)

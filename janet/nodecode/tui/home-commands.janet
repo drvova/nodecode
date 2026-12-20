@@ -756,9 +756,13 @@
 (def- create-subtitles
   # What it carries first, the roster's words, so a narrow window cuts the
   # name rule (the field's refusal says it again), not what is shared.
-  {:settings "memory, skills and credentials shared; settings copied — a name of a-z, 0-9, _ and -"
-   :blank "an empty home: the setup walk runs at its first launch — a name of a-z, 0-9, _ and -"
-   :all "a fork: your own cells and the layer, with its history, copied too — a name of a-z, 0-9, _ and -"})
+  {:settings "Memory, skills and credentials shared; settings copied — a name of a-z, 0-9, _ and -"
+   :blank "An empty home: the setup walk runs at its first launch — a name of a-z, 0-9, _ and -"
+   :all "A fork: your own cells and the layer, with its history, copied too — a name of a-z, 0-9, _ and -"})
+
+(def- create-labels
+  "The field's label for each kind of new home: the roster row it was opened from."
+  {:settings "New profile" :blank "New empty profile" :all "New fork"})
 
 (defn- open-field
   "One field in the roster's pane under FIELD-LABEL: ENTER calls ACT with the
@@ -767,11 +771,16 @@
   puts the field's own line back; Esc goes back to the roster, seated on
   BACK, the row the field was opened from, SEARCH (the roster's query
   then) still typed.  An empty field is refused with EMPTY, the words that
-  ask for what goes in it, before ACT sees it."
+  ask for what goes in it, before ACT sees it.  INPUT-CONTEXT, the line
+  under the field, may be a function of its text, said again as it is
+  typed."
   [model context field-label subtitle act &named empty input-context hint back search]
+  (def context-for (when (function? input-context) input-context))
   (def d (dialog/picker-dialog :title "Profiles" :kind :profiles :context context :subtitle subtitle
-                               :input-label field-label :input "" :input-context (or input-context "")
-                               :hint (or hint "enter go  esc back to the roster")))
+                               :input-label field-label :input ""
+                               :input-context (if context-for (context-for "") (or input-context ""))
+                               :input-context-for context-for
+                               :hint (or hint "enter go  esc back")))
   (put d :on-input
        (fn [model text]
          (cond
@@ -789,15 +798,19 @@
   goes back to the roster seated on BACK, SEARCH still typed."
   [model &named clone from back search]
   (def clone (or clone :settings))
-  (open-field model (if from (string " New from " from) " New") "New profile" (create-subtitles clone)
+  (open-field model (if from (string " New from " from) " New") (create-labels clone) (create-subtitles clone)
               (fn [model name]
                 [name (string "Created " name " at "
                               (string/trimr (profiles/create-profile name :clone clone :from from) "/")
                               " — enter takes this shell there")])
               # What it carries is the subtitle's, said once; the keys are the footer's.
               :empty "Type a name first"
-              :input-context (string "enter makes " (util/home-abbreviated (paths/profiles-dir)) "/<name>/")
-              :hint "enter create  esc back to the roster" :back back :search search))
+              # The folder the name typed makes, <name> while none is.
+              :input-context (fn [text]
+                               (def name (string/trim text))
+                               (string "enter makes " (util/home-abbreviated (paths/profiles-dir)) "/"
+                                       (if (empty? name) "<name>" name) "/"))
+              :hint "enter create  esc back" :back back :search search))
 
 (defn profile-delete
   "The roster's Delete: refused homes say why at once; any other is asked
@@ -883,7 +896,7 @@
           :delete (profile-delete model name))
         nil)
       :kind :profiles :context (string " " name)
-      :hint "enter choose  ← back  esc back to the roster  ↑↓ navigate"
+      :hint "enter choose  esc/← back  ↑↓ navigate"
       :on-arrow (fn [model dialog code] (when (= code :left) (open-profiles model :seat name) true))
       :on-cancel (fn [model] (open-profiles model :seat name))))
   nil)
