@@ -321,9 +321,10 @@
 
 (defn switch-to
   "Switch MODEL to SESSION-ID, then run SAY (fn [model]), the status the
-  move gives.  A fork no prompt was sent in is dropped by leaving it, so
-  every way out says that instead.  A draft typed in it has no session
-  to wait in: it goes to the composer's history (Up), as a cleared one does."
+  move gives and the name the header shows.  A fork no prompt was sent in
+  is dropped by leaving it, so every way out says that over SAY's status.
+  A draft typed in it has no session to wait in: it goes to the composer's
+  history (Up), as a cleared one does."
   [model sid &opt say]
   (def standby (model :standby-fork))
   (def dropped (and standby (= (m/session-id model) (standby "id")) (not= sid (standby "id"))))
@@ -341,9 +342,11 @@
     (if-let [t (and dropped (standby "title"))]
       |(composer/titled-status $ "Left the unsent fork “" t (string "”" tail) (string "Left the unsent fork" tail))
       (string "Left the unsent fork" tail)))
+  # SAY still runs when the fork was dropped, for the name it gives the
+  # header; what became of the fork is said over its status.
+  (when say (say model))
   (cond drafted (show model (left ": your draft is kept in history (↑)") :wrap true)
-        dropped (show model (left ": nothing was kept") :wrap true)
-        say (say model))
+        dropped (show model (left ": nothing was kept") :wrap true))
   nil)
 
 (defn- named-text

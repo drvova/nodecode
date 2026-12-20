@@ -1315,4 +1315,25 @@
   (def d (dialog/current model))
   (check (= "/elsewhere/work" ((first (d :tabs)) :value)) (string "This folder: " ((first (d :tabs)) :value))))
 
+(import /nodecode/tui/paint)
+
+(deftest "sessions: leaving an unsent fork for its untitled parent names the header by the parent's own prompt"
+
+  (def was commands/api-call)
+  (def mine (map |(merge (table/clone $) (if (= "s-a1" ($ "id")) @{"title" :null "prompt" "say the word yellow"} @{})) entries))
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) mine)))))
+  (def fork (m/make-model :session-id "s-f"))
+  (put fork :standby-fork @{"id" "s-f" "parent_id" "s-a1" "title" nil "message_count" 0 "unsent" true})
+  (put fork :session-label "Fork of say the word yellow")
+  (frame/update fork (msg/window-size 100 30))
+  (commands/open-sessions-dialog fork)
+  (def d (dialog/current fork))
+  (dialog/picker-tab-pick fork 1)
+  (frame/update fork (msg/key :right))
+  (dialog/picker-reseat-selection d "s-a1")
+  (frame/update fork (msg/key :enter))
+  (check (= "Left the unsent fork: nothing was kept" (get-in fork [:composer-status :text] "")) (get-in fork [:composer-status :text] ""))
+  (check (= "say the word yellow" (paint/session-display-title fork nil)) (string "the header: " (paint/session-display-title fork nil)))
+  (set commands/api-call was))
+
 (finish)
