@@ -170,7 +170,10 @@
    ;(if-let [rep (r "report")] [(fact "report" (string "waiting to be sent since " (local-text (rep "at"))))] [])
    ["" nil]
    ["Prompt" :foreground]
-   [(or (r "prompt") "") :muted]])
+   # A prompt is often hard-wrapped source text: its paragraphs, each a
+   # row the pane wraps, a blank row between them.
+   ;(catseq [[i p] :pairs (string/split "\n\n" (string/replace-all "\r" "" (string/trim (or (r "prompt") ""))))]
+      [;(if (pos? i) [["" nil]] []) [(string/join (map string/trim (string/split "\n" p)) " ") :muted]])])
 
 (defn open-cron-sheet
   "/cron: every job, the chosen one's record laid open."

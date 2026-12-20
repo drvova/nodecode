@@ -228,4 +228,22 @@
   (check (= "run the tests" (editor/value (model :editor))) "Tab puts the draft in the composer")
   (check (not (string/find " tab  accept" (string/join (frame/compose-frame model) "\n"))) "no hint once the composer holds text"))
 
+(deftest "/cron: a hard-wrapped prompt is laid open as its paragraphs, no ␊ glyph in a row"
+  (def job @{"id" "wake" "name" "wake" "session" "cron-wake" "state" "active" "fires" 0
+             "schedule" @{"kind" "interval" "display" "every 15m"}
+             "prompt" "What did you\npromise and not yet do?\n\nThis wake may only read."})
+  (def lines (cell-panels/job-detail @{:row job :at 1788508800}))
+  (def at (find-index |(= "Prompt" (first $)) lines))
+  (check (deep= [["What did you promise and not yet do?" :muted] ["" nil] ["This wake may only read." :muted]]
+                (tuple/slice lines (inc at)))
+         (string/format "%j" (tuple/slice lines (inc at))))
+  (slash/set-gateway-commands [{"name" "cron" "description" "Scheduled jobs"}])
+  (set cell-panels/api-call (fn [model method path body then] (then model @{"jobs" @[job]})))
+  (def model (frame-model 100 30))
+  (slash-line model "/cron")
+  (def rows (sheet-rows model))
+  (check (rows-carry? rows "What did you promise and not yet do?") "the sentence reads whole")
+  (check (not (find |(string/find "␊" $) rows)) "no newline glyph")
+  (press model :escape))
+
 (finish)
