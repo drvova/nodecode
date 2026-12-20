@@ -4308,4 +4308,23 @@
     (dialog/set-dialog model nil))
   (check (pos? checked) "the sentence wrapped at 60 columns"))
 
+(deftest "slash menu a few rows short on a footed window keeps the header: its blanks and the gap are lent first"
+  (each [w h] [[80 14] [100 14] [60 14] [80 15] [80 16]]
+    (def model (frame-model w h))
+    (defn ev [type payload] {"type" type "payload" payload "metadata" {"turn_id" "t1"}})
+    (def st (model :state))
+    (ig/apply-event st (ev "turn.input_committed" {"content" "say ok" "disposition" "started" "role" "user"}))
+    (ig/apply-event st (ev "turn.started" {}))
+    (ig/apply-event st (ev "turn.completed" {"text" "Ok."}))
+    (put model :session-title "Again")
+    (frame/render-state model)
+    (frame/compose-frame model)
+    (type-string model "/ex")
+    (frame/compose-frame model)
+    (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+    (check (= h (length rows)) (string w "x" h ": the frame keeps its height"))
+    (check (find |(string/find "Again" $) rows) (string/format "%dx%d: the header stays over the menu:\n%s" w h (string/join rows "\n")))
+    (check (find |(string/find "/exit" $) rows) (string/format "%dx%d: and the menu lists /exit" w h))
+    (press model :escape)))
+
 (finish)

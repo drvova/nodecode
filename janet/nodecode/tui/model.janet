@@ -662,13 +662,16 @@
   and the padding row under them) would not fit beside the header and a
   row of the band -- always on the landing, which heads no session: the
   header's three rows, and on a footed window the gap under the band and
-  the band's last row too.  0 when it borrows none."
+  the band's last row too.  Footed, a menu those would not all be needed
+  for borrows the header's two blank rows and the gap alone (3), the
+  header itself kept.  0 when it borrows none."
   [model want]
   (def h (model :term-height))
   (def own (- h (shell-overhead h (composer-visible-rows model)) 1))
-  (if (and (pos? want) (or (model :landing) (> want own)))
-    (if (shell-footer? h) 5 3)
-    0))
+  (cond (not (and (pos? want) (or (model :landing) (> want own)))) 0
+        (not (shell-footer? h)) 3
+        (and (not (model :landing)) (<= want (+ own 3))) 3
+        5))
 
 (defn sync-viewport-geometry
   "Settle the editor's width and cap and the band's height for the current
@@ -706,7 +709,9 @@
   (def docked (pos? (or (model :panel-height) 0)))
   (def base (- h (shell-overhead h (composer-visible-rows model)) panel-rows))
   (def menu (menu-lent-rows model (or (model :dropdown-height) 0)))
-  (def lent-kind (cond (pos? menu) :menu
+  # Footed, a menu that borrows 3 keeps the header: its blanks and the gap are lent.
+  (def lent-kind (cond (and (= 3 menu) (shell-footer? h)) :menu-pads
+                       (pos? menu) :menu
                        (not (shell-footer? h)) nil
                        (and (model :landing) docked) :landing
                        (not docked) nil
@@ -714,7 +719,7 @@
                        (if (model :turn-in-flight) (< base 3)
                          (> (max ;(seq [k :range [1 4]] (band-reading band (+ base k)))) (band-reading band base))) :header))
   (put model :band-lent lent-kind)
-  (def lent (cond (pos? menu) (dec menu) lent-kind 3 0))
+  (def lent (cond (= :menu-pads lent-kind) 3 (pos? menu) (dec menu) lent-kind 3 0))
   (def height (max (if (or docked (= 5 menu)) 0 1) (+ base lent)))
   # Over a docked panel, a band that would show under two rows of text
   # (the tail of a wrapped line between blanks) shows none.
