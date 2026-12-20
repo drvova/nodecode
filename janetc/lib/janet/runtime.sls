@@ -182,6 +182,11 @@
     (let* ([m (string-length s)] [bs (jbuffer-reserve! buf m)] [n (jbuffer-len buf)])
       (do ([k 0 (fx+ k 1)]) ((fx= k m)) (bytevector-u8-set! bs (fx+ n k) (char->integer (string-ref s k))))
       (jbuffer-len-set! buf (fx+ n m))))
+  ;; Appends src's current contents; src may be buf itself.
+  (define (jbuffer-append-buffer! buf src)
+    (let* ([m (jbuffer-len src)] [bs (jbuffer-reserve! buf m)] [n (jbuffer-len buf)])
+      (bytevector-copy! (jbuffer-bytes src) 0 bs n m)
+      (jbuffer-len-set! buf (fx+ n m))))
   (define (jbuffer->string b)
     (let ([out (make-bytevector (jbuffer-len b))])
       (bytevector-copy! (jbuffer-bytes b) 0 out 0 (jbuffer-len b))
@@ -931,9 +936,9 @@
     a)
   (define ($buffer/push-string b . ss)
     (for-each (lambda (s)
-                (if (string? s)
-                    (jbuffer-append-string! b s)
-                    (jbuffer-append! b (s->bv (if (jbuffer? s) (jbuffer->string s) s)))))
+                (cond [(string? s) (jbuffer-append-string! b s)]
+                      [(jbuffer? s) (jbuffer-append-buffer! b s)]
+                      [else (jbuffer-append! b (s->bv s))]))
               ss)
     b)
   (define ($first ds) ($get ds 0))
@@ -1418,7 +1423,20 @@
   (define ($xprint to . xs) (print-to to #f (lazy-strings xs) #t))
   (define ($string/join parts . sep)
     (let ([sep (if (null? sep) "" (car sep))] [ps (map to-string ($->list parts))])
-      (if (null? ps) "" (fold-left (lambda (a s) (string-append a sep s)) (car ps) (cdr ps)))))
+      (cond [(null? ps) ""]
+            [(null? (cdr ps)) (car ps)]
+            [(string? sep)
+             ;; One allocation; a left fold of string-append copied the prefix once per part.
+             (let* ([sl (string-length sep)]
+                    [out (make-string (fold-left (lambda (a s) (fx+ a sl (string-length s))) (fx- sl) ps))])
+               (string-copy! (car ps) 0 out 0 (string-length (car ps)))
+               (let loop ([ps (cdr ps)] [i (string-length (car ps))])
+                 (if (null? ps) out
+                     (let ([n (string-length (car ps))])
+                       (string-copy! sep 0 out i sl)
+                       (string-copy! (car ps) 0 out (fx+ i sl) n)
+                       (loop (cdr ps) (fx+ i sl n))))))]
+            [else (fold-left (lambda (a s) (string-append a sep s)) (car ps) (cdr ps))])))
   ;; ---- string/ (byte semantics, as in Janet: indices count UTF-8 bytes) ----------
   (define (bytes-of who x)
     (cond [(string? x) (s->bv x)]
@@ -5400,7 +5418,11 @@
     b)
   (define ($buffer/push b . xs)
     (buffer-check 'buffer/push b)
-    (for-each (lambda (x) (jbuffer-append! b (if (number? x) (bytevector (bitwise-and x 255)) (bytes-of 'buffer/push x)))) xs)
+    (for-each (lambda (x)
+                (cond [(string? x) (jbuffer-append-string! b x)]
+                      [(jbuffer? x) (jbuffer-append-buffer! b x)]
+                      [else (jbuffer-append! b (if (number? x) (bytevector (bitwise-and x 255)) (bytes-of 'buffer/push x)))]))
+              xs)
     b)
   (define ($buffer/clear b) (buffer-check 'buffer/clear b) (jbuffer-len-set! b 0) b)
   (define ($buffer/popn b n)

@@ -1,0 +1,11 @@
+# Buffer and string building: self-appends and string/join.
+(def b @"ab")
+(buffer/push-string b b)
+(print b)
+(buffer/push b b "c" 65)
+(print b)
+(print (string/join @["a" "b" "c"] ", "))
+(print "[" (string/join []) "]")
+(print (string/join ["x"] "-"))
+(print (string/join ["a" "b"]))
+(print (string/join (map string (range 5)) "") " " (length (string/join (range 1000) ",")))
