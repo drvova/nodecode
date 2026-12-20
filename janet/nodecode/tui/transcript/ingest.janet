@@ -588,16 +588,36 @@
                    :text (eviction-summary-text (merge (or payload {}) {"turns" (or turns [])}))})
   state)
 
+# A fork's line: where it came off, then what to do next -- while it is
+# unsent nothing is kept and /tree lists nothing, so the prompt that keeps
+# it; once kept, /tree shows both.
+(defn- fork-point-text [row]
+  (def title (row :fork-title))
+  (def turns (row :fork-turns))
+  (string "◆ Forked" (if (format/text? title) (string " from “" (string/trim title) "”") "")
+          (if (and turns (pos? turns)) (string " after turn " turns) "")
+          (if (row :fork-unsent) " · send a prompt to keep it" " · /tree shows both")))
+
 (defn ingest-fork-point
   "Mark where a fork's inherited turns end: a `◆ Forked from “TITLE” after
   turn TURNS' line after the last of them, its own turns below it.  A
-  replay marks it once: one made again takes the old one's place."
-  [state &named title turns]
+  replay marks it once: one made again takes the old one's place.  UNSENT:
+  not kept till its first prompt."
+  [state &named title turns unsent]
   (remove-transcript-rows state |($ :fork-point))
-  (tail-row state {:kind :finish-divider :role "system" :hydrated true :fork-point true
-                   :text (string "◆ Forked" (if (format/text? title) (string " from “" (string/trim title) "”") "")
-                                 (if (and turns (pos? turns)) (string " after turn " turns) "")
-                                 " · /tree shows both")})
+  (def row @{:kind :finish-divider :role "system" :hydrated true :fork-point true
+             :fork-title title :fork-turns turns :fork-unsent (truthy? unsent)})
+  (put row :text (fork-point-text row))
+  (tail-row state row)
+  state)
+
+(defn keep-fork-point
+  "The fork is kept: its line says /tree shows both from here on."
+  [state]
+  (when-let [row (find |(and ($ :fork-point) ($ :fork-unsent)) (transcript-rows state))]
+    (put row :fork-unsent false)
+    (put row :text (fork-point-text row))
+    (put row :text-rev (inc (row :text-rev))))
   state)
 
 (defn own-first-prompt

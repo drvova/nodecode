@@ -3388,4 +3388,28 @@ print(json.dumps({"seen": seen}))
     (check (find |(string/find "▄  ▄  ▄▄▄" $) rows) (string "the mark shows at " said))
     (check (find |(string/find "Tip " $) rows) (string "and the tip under it at " said))))
 
+(deftest "frame: an unsent fork's line says to send a prompt; once kept, that /tree shows both"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 100 30))
+  (put model :standby-fork @{"id" "s-1" "parent_id" "s-P" "title" nil "message_count" 0 "unsent" true})
+  (defn payload [p] (frame/update model @{:type :gateway-frame :frame {"payload" p}}) (frame/update model (msg/tick)))
+  (defn rows [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn line [] (find |(string/find "◆ Forked" $) (rows)))
+  (payload {"type" "session_stream_resumed" "session_id" "s-1" "replay_chunk_index" 0 "replay_chunk_final" true
+            "forked_from" {"session_id" "s-P" "title" "Flows main"}
+            "accumulated_frames"
+            (map |@{"session_id" "s-P" "event" $}
+                 [(ev "turn.started" {"model" "m1" "provider" "mock"} "t1")
+                  (ev "turn.input_committed" {"content" [{"type" "text" "text" "say hi"}] "disposition" "started" "role" "user"} "t1")
+                  (ev "turn.completed" {"rounds" 1} "t1")])})
+  (check (and (line) (string/find "◆ Forked from “Flows main” after turn 1 · send a prompt to keep it" (line))
+              (not (string/find "/tree" (line))))
+         (string/format "unsent, /tree lists nothing yet: %q" (line)))
+  # Its first prompt keeps it (the submit renders the transcript again).
+  (m/keep-unsent-fork model)
+  (frame/render-state model)
+  (check (and (line) (string/find "◆ Forked from “Flows main” after turn 1 · /tree shows both" (line)))
+         (string/format "kept: %q" (line))))
+
 (finish)

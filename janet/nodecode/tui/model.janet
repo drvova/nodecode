@@ -568,7 +568,9 @@
   unnamed one stays unsent -- dropped by leaving it, as said."
   [model &opt named-only]
   (when (and (unsent-fork? model) (or (not named-only) (let [t (get (model :standby-fork) "title")] (and (string? t) (not= "" (string/trim t))))))
-    (put model :standby-fork nil)))
+    (put model :standby-fork nil)
+    # Its transcript line now says /tree shows both.
+    (when-let [state (model :state)] (ig/keep-fork-point state))))
 
 (defn session-directory
   "The folder MODEL's session works in, where its tools run: the one the

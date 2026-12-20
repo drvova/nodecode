@@ -886,7 +886,8 @@
       (defn mark-fork []
         (when (and fork (fork :inherited) (not (fork :marked)))
           (put fork :marked true)
-          (ig/ingest-fork-point (model :state) :title (get from "title") :turns (fork :turns))))
+          (ig/ingest-fork-point (model :state) :title (get from "title") :turns (fork :turns)
+                                :unsent (m/unsent-fork? model))))
       (each fr (or (p "accumulated_frames") [])
         (when fork
           (if (and (fr "session_id") (not= (fr "session_id") (p "session_id")))
