@@ -4739,7 +4739,7 @@
   (check (not (find |(= "·" (string/trim ($ :label))) rows)) (string/format "%j" (map |($ :label) rows)))
   (def paged @[;(screen)])
   (for _ 0 8 (press model :page-down) (array/concat paged (screen)))
-  (check (find |(string/find "Certificate CN=" $) paged) (string/join paged "\n"))
+  (check (find |(string/find "CN=*.anthropic" $) paged) (string/join paged "\n"))
   (put connection/connection-checks key nil)
   (press model :escape))
 
@@ -5046,5 +5046,21 @@
     (check (not (find |(= "on?" (string/trim (string/replace "▐" "" $))) rows)) (string "no lone tail at " said))
     (check (string/find "say hi" (first rows)) (string "the header heads the window at " said))
     (check (string/find "mock m1" (rows (- h 2))) (string "the footer stays at the bottom at " said))))
+
+(deftest "usage under NO_COLOR: a wrapped sentence reads whole behind the > column, no word cut to a …"
+  (theme/set-color-profile! :none)
+  (stub-account @{"/api/gateway/usage?range=7d"
+                  (let [u (usage-answer "7d")] (put u "side_calls" @{"calls" 13 "cost_usd" 0.01}) u)})
+  (each w [56 58 60 62]
+    (def model (frame-model w 24))
+    (put model :client @{})
+    (frame/run-slash model "/usage")
+    (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def at (find-index |(string/find "13 calls were side work" $) frame))
+    (def shown (string w ":\n" (string/join frame "\n")))
+    (check at shown)
+    (def words (string/join (map |(string/trim (string/replace "█" "" $)) (array/slice frame at (+ at 2))) " "))
+    (check (and (not (string/find "…" words)) (string/find "13 calls were side work, a session's title or a note, $0.01." words))
+           shown)))
 
 (finish)

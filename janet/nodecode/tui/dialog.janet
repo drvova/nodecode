@@ -475,6 +475,13 @@
 (defn docked-panel-surface-bg "The panel's fill, or nil under :none." []
   (unless (= (theme/effective-color-profile) :none) ((theme/style-for-tone :composer) :bg)))
 
+(defn- option-marker?
+  "Whether DIALOG's rows lead with the `> ' column (two columns) over SURFACE,
+  the panel's fill: with no fill, or 16 colours, a lifted row alone does not
+  say which one is selected."
+  [dialog surface]
+  (truthy? (or (nil? surface) (dialog :option-marker) (= :ansi (theme/effective-color-profile)))))
+
 (def scrollbar-cell "What a row's bar lane paints at ROW: :thumb, :track or nil (ui/list)." list/scrollbar-cell)
 
 (defn docked-panel-row
@@ -1199,8 +1206,12 @@
   "Hand WIDTH, the panel's, to DIALOG's :on-width before its rows are read:
   a pane whose rows are wrapped text (/btw) wraps them again at it."
   [dialog width]
-  # A :wrap row's room: past the scrollbar and the marker, which may show.
-  (def room (- (docked-panel-room width true) 2))
+  # A :wrap row's room is the room the painter gives its row: past the
+  # scrollbar, the cell kept clear beside it once the rows scroll at this
+  # width (:wrap-scrolls, `docked-dialog-list-rows'), and the `> ' column
+  # when it shows -- wrapped wider, a piece would be cut with a `…'.
+  (def room (- (docked-panel-room width true) (if (= width (dialog :wrap-scrolls)) 1 0)
+               (if (option-marker? dialog (docked-panel-surface-bg)) 2 0)))
   (def was (dialog :wrap-room))
   # The selection counts wrapped rows: re-wrapped at a new width, it is
   # moved to the same fact's first row, not left on the row now at its
@@ -1543,6 +1554,12 @@
   (default lead-width 0)
   (def lead (or lead []))
   (fit-dialog-width dialog width)
+  # Wrapped rows that scroll lose a column to the cell beside the bar:
+  # wrapped again once, narrower, at this width.
+  (when (and (pos? count) (not= width (dialog :wrap-scrolls)) (find |($ :wrap) (dialog :rows))
+             (> (length (picker-visible-rows dialog)) count))
+    (put dialog :wrap-scrolls width)
+    (fit-dialog-width dialog width))
   (when (pos? count)
     (def rows
       (or (dialog-field-rows dialog width surface)
@@ -1582,7 +1599,7 @@
                           (cond most :most report :report)]
                 # (Beside a scrollbar a cell stays clear: `docked-panel-row'.)
                 room (max 1 (- (docked-panel-room width true) (if (> total count) 1 0) lead-width
-                               (if (or (nil? surface) (dialog :option-marker) (= :ansi (theme/effective-color-profile))) 2 0)
+                               (if (option-marker? dialog surface) 2 0)
                                (if (pos? (columns 2)) (inc (columns 2)) 0)))]
             (when (some |(pos? (length ($ :detail))) rows)
               (put columns 0 (min (columns 0) (math/floor (/ room 3))))
@@ -1772,7 +1789,7 @@
                          (when (and surface ground) ((theme/style-for-tone ground) :bg))])
                       [(when entry
                          (dialog-entry-segs entry (= index selection) :tabbed tabbed :columns columns :header (header-of index) :under (under-of index)
-                                            :marker (or (nil? surface) (dialog :option-marker) (= :ansi (theme/effective-color-profile)))
+                                            :marker (option-marker? dialog surface)
                                             :room row-room))
                        # The cursor row lifted, as a sheet's is: a colour
                        # alone does not say which row it is.
