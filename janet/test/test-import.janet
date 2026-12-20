@@ -1106,4 +1106,22 @@ mcp_servers:
   (check (has? (try (plan/make-plan (api/settings) :src above) ([e] (string e))) "it holds this home") "the plan is refused too")
   (paths/set-home! home))
 
+(deftest "a relative path typed past a folder that is there suggests the words as typed, not a path joined to the working folder"
+  (def [home box] (fresh))
+  (def name (string "rel-agent-" (os/getpid)))
+  (util/mkdirp (util/path-join (os/cwd) name))
+  (def typed (string "./" name " extra"))
+  (def why (try (do (home/open-home typed (api/settings)) "opened") ([e] (string e))))
+  (check (string/find (string "did you mean ./" name "? the words after it") why) why)
+  (os/rmdir (util/path-join (os/cwd) name)))
+
+(deftest "a folder home's model with no provider is named as this home's, not a possessive on its path"
+  (def [home box] (fresh))
+  (def dir (util/path-join box "fakeagent"))
+  (write-file dir "settings.json" "{\"model\": \"sonnet\"}")
+  (def text (plan/report-text (plan/make-plan (api/settings) :src dir)))
+  (check (string/find "this home's sonnet names no provider" text) text)
+  (check (not (string/find "/'s " text)) text)
+  (check (= "Claude Code's" (worlds/world-label "claude" :owner true)) "a named agent keeps its label"))
+
 (finish)

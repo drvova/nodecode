@@ -170,7 +170,7 @@
         ["skipped" (string "no endpoint in the home"
                            (if (empty? (or dialers []))
                              (string " and models.dev does not carry " id)
-                             (string " and " (string/join (map |(string (worlds/world-label ($ :world)) "'s " ($ :id)
+                             (string " and " (string/join (map |(string (worlds/world-label ($ :world) :owner true) " " ($ :id)
                                                                          " (" (v $ :base) ", " (v $ :sdk) ")") dialers)
                                                           " and ")
                                      " dial its domain different ways"))
@@ -348,7 +348,7 @@
       (add-item plan "providers" "skipped" :fact any :destination "general.default_model"
                 :reason (if prov
                           (string model " names " prov ", which no provider here can reach")
-                          (string (worlds/world-label (any :world)) "'s " model " names no provider, and "
+                          (string (worlds/world-label (any :world) :owner true) " " model " names no provider, and "
                                   (if (empty? (or serving []))
                                     "no key imported here serves it: pick a model in /models"
                                     (string (string/join serving " and ") " each serve it: pick one in /models"))))))
@@ -368,7 +368,7 @@
                                     (string/slice (text/iso-time (t :last)) 0 10))
                           (nil? written) (string model " on " prov)
                           (= written model) (string model " on " prov ", the one imported provider that serves it")
-                          (string model " on " prov ", for " (worlds/world-label (fact :world)) "'s " written))
+                          (string model " on " prov ", for " (worlds/world-label (fact :world) :owner true) " " written))
                 # the pick resolves before it is written: a provider this build
                 # cannot dial is this item's error, not the first turn's
                 :action (fn []
@@ -402,8 +402,8 @@
         (def listed (when (and (nil? base) (nil? inferred) (catalog/entry id) (nil? (catalog/builtin id)))
                       (catalog/base id)))
         (plan-provider-entry plan f id (or sdk wire) (or base inferred listed) models
-                             :why (cond inferred (string "endpoint " inferred " from " (worlds/world-label ((first dialers) :world))
-                                                         "'s " ((first dialers) :id) ", on the domain "
+                             :why (cond inferred (string "endpoint " inferred " from " (worlds/world-label ((first dialers) :world) :owner true)
+                                                         " " ((first dialers) :id) ", on the domain "
                                                          (or (v f :env) id) " names")
                                         listed (string "endpoint " listed " from models.dev"))
                              :dialers (when (and (nil? inferred) (> (length dialers) 1)) dialers))

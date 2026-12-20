@@ -3386,4 +3386,15 @@ print(json.dumps(res))
   (history/replace-composer-text model "")
   (set home/admin-call was))
 
+(deftest "/import past a relative folder suggests the folder as typed, the words after it named"
+  (def was home/admin-call)
+  (set home/admin-call (fn [model op args then]
+                         (then model "no home at /w/../../fakeagent extra: nothing is there; did you mean ../../fakeagent? the words after it are not part of a path" true)))
+  (def model (frame-model 100 30))
+  (run-line model "/import ../../fakeagent extra")
+  (check (= "No agent home at “../../fakeagent extra”: nothing is there; did you mean ../../fakeagent? the words after it are not part of a path"
+            (status-said model)) (status-said model))
+  (history/replace-composer-text model "")
+  (set home/admin-call was))
+
 (finish)

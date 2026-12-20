@@ -135,9 +135,14 @@
 (defn world-names [] (map |($ :name) agent-worlds))
 
 (defn world-label
-  "What a report calls the world named NAME: its label, or the name itself."
-  [name]
-  (if-let [w (find-world name)] (w :label) name))
+  "What a report calls the world named NAME: its label, or the name itself.
+  OWNER: as the owner of what follows (`Claude Code's'), a home named by
+  its path being `this home's', not a possessive on a path."
+  [name &named owner]
+  (def w (find-world name))
+  (cond (not owner) (if w (w :label) name)
+        w (string (w :label) "'s")
+        "this home's"))
 
 (defn detect
   "Every world whose evidence is on this box, most recently used first:
