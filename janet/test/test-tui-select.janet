@@ -599,4 +599,23 @@
                (string/format "%d rows: the pin shows the prompt's first line: %q" h (array/slice vis 0 (inc pinned)))))))
   (check (pos? pins) "some heights pin the prompt"))
 
+(deftest "band: a short band under a one-row call keeps what of its summary fits, not the call alone"
+  (def p (prompt-ref))
+  (def done @{:kind :finish-divider})
+  (def fork @{:kind :finish-divider :fork-point true})
+  (def rows [["" p] ["Run sleep 5 then say done" p] ["" p] "" "✗ Waiting 5s · stopped · 3.2s" ""
+             ["Stopped after 4.1s · 1 tool call" done] "" ["◆ Forked from “say hi” after turn 2 · send a prompt to keep it" fork] ""])
+  (each h [3 4]
+    (def w (band-of h rows))
+    (m/band-window-goto-bottom w)
+    (def shown (map |(get $ 1) (m/band-window-visible w)))
+    (check (and (index-of "✗ Waiting 5s · stopped · 3.2s" shown) (index-of "Stopped after 4.1s · 1 tool call" shown))
+           (string/format "%d rows: the call and its summary: %j" h shown))
+    (check (not= "" (last shown)) (string/format "%d rows: ends on text: %j" h shown)))
+  # A call wrapped to two rows in a three-row band still shows whole, its summary giving way.
+  (def w (band-of 3 [["" p] ["Run sleep 5" p] ["" p] "" "✗ Waiting 5s ·" "stopped" "" ["Stopped after 4.1s" done] ""]))
+  (m/band-window-goto-bottom w)
+  (def shown (map |(get $ 1) (m/band-window-visible w)))
+  (check (deep= @["✗ Waiting 5s ·" "stopped"] (array/slice shown 1)) (string/format "%j" shown)))
+
 (finish)

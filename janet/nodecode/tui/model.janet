@@ -201,18 +201,28 @@
   (or (blank-band-row? entry) (bare-edge-band-row? entry) (= :finish-divider (get (get entry 2) :kind))))
 
 (defn- band-summary-tail
-  "The rows before the last END of W holding only the turn's summary and
-  blanks when they fill all of its height, or when the reply's last
-  paragraph over them would show whole without them and cut with them,
-  else 0: a band of a row or two would show the summary in place of the
-  reply it sums up, and a short one the summary under half a paragraph."
+  "Of the rows before the last END of W holding only the turn's summary
+  and blanks, those the reply's last paragraph over them leaves no room
+  for when it would show whole without them and cut with them (and the
+  blanks then ending it); all of them when they fill W's height over a
+  paragraph taller than it; else 0: a band of a row or two would show the summary in place of the
+  reply it sums up, and a short one the summary under half a paragraph;
+  what fits under the paragraph whole still shows (a one-row call's
+  `Stopped after', a fork's line under it)."
   [w end]
   (def height (or (w :height) 0))
   (var n 0)
   (while (and (< n end) (summary-band-row? (band-window-row w (- end n 1)))) (++ n))
   (var r 0)
   (while (and (< (+ n r) end) (not (blank-band-row? (band-window-row w (- end n r 1))))) (++ r))
-  (if (or (>= n height) (and (<= r height) (> (+ r n) height))) n 0))
+  (cond (and (<= r height) (> (+ r n) height))
+        (do (var cut (- (+ r n) height))
+          (while (and (< cut n) (let [row (band-window-row w (- end cut 1))]
+                                  (or (blank-band-row? row) (bare-edge-band-row? row))))
+            (++ cut))
+          cut)
+        (>= n height) n
+        0))
 
 (defn- band-window-ending
   "W with its count ending where its bottom ends: a short band leaves out
