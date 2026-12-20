@@ -3636,4 +3636,20 @@ print(json.dumps(res))
   (check (quits? ((frame/update model (msg/key :enter)) 1)) "with that turn over /exit quits at once")
   (eg/set-clock! nil))
 
+(deftest "/profile: Esc from a field the roster opened from a search keeps the search typed"
+  (with-home (fn []
+    (def model (frame-model 80 24))
+    (run-line model "/profile")
+    (each c ["n" "e" "w"] (press model c))
+    (check (= "new" ((dialog/current model) :search)) "the search is typed")
+    (each v [:new :new-blank :new-all]
+      (dialog/picker-reseat-selection (dialog/current model) v) (press model :enter)
+      (check ((dialog/current model) :input-label) (string/format "%j opens a field" v))
+      (press model :escape)
+      (def d (dialog/current model))
+      (check (= "new" (d :search)) (string/format "%j: Esc keeps the search, not %j" v (d :search)))
+      (check (not (find |(string? ($ :value)) (dialog/picker-visible-rows d))) "the roster still narrowed: no home listed")
+      (check (= v (dialog/picker-highlighted-value d)) (string/format "Esc lands on %j" v)))
+    (press model :escape) (press model :escape))))
+
 (finish)

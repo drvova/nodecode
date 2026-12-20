@@ -724,14 +724,15 @@
   "One field in the roster's pane under FIELD-LABEL: ENTER calls ACT with the
   text => the notice the roster comes back with; a refusal stays on the
   field with the words in it; Esc goes back to the roster, seated on
-  BACK, the row the field was opened from."
-  [model context field-label subtitle act &named input-context hint back]
+  BACK, the row the field was opened from, SEARCH (the roster's query
+  then) still typed."
+  [model context field-label subtitle act &named input-context hint back search]
   (def d (dialog/picker-dialog :title "Profiles" :kind :profiles :context context :subtitle subtitle
                                :input-label field-label :input "" :input-context (or input-context "")
                                :hint (or hint "enter go  esc back to the roster")))
   (put d :on-input
        (fn [model text]
-         (if (nil? text) (open-profiles model :seat back)
+         (if (nil? text) (open-profiles model :seat back :search search)
            (let [[ok v] (try [true (act model (string/trim text))] ([e] [false (string e)]))]
              (if ok (open-profiles model :notice (v 1) :seat (v 0))
                (do (put d :input-context v) (dialog/set-dialog model d)))))))
@@ -741,8 +742,8 @@
 (defn open-profile-create
   "The field that names a new home: CLONE what it carries (:settings,
   :blank or :all), FROM the profile it clones instead of this one; Esc
-  goes back to the roster seated on BACK."
-  [model &named clone from back]
+  goes back to the roster seated on BACK, SEARCH still typed."
+  [model &named clone from back search]
   (def clone (or clone :settings))
   (open-field model (if from (string " New from " from) " New") "New profile" (create-subtitles clone)
               (fn [model name]
@@ -751,7 +752,7 @@
                               " — enter takes this shell there")])
               # What it carries is the subtitle's, said once; the keys are the footer's.
               :input-context (string "enter makes " (util/home-abbreviated (paths/profiles-dir)) "/<name>/")
-              :hint "enter create  esc back to the roster" :back back))
+              :hint "enter create  esc back to the roster" :back back :search search))
 
 (defn profile-delete
   "The roster's Delete: refused homes say why at once; any other is asked
@@ -824,30 +825,34 @@
       :on-cancel (fn [model] (open-profiles model :seat name))))
   nil)
 
-(defn- roster-act [model value]
+(defn- roster-act
+  "The roster's row VALUE that is no home: its field, whose Esc comes back
+  to the roster with SEARCH, its query, still typed."
+  [model value search]
   (case value
-    :new (open-profile-create model :back value)
-    :new-blank (open-profile-create model :clone :blank :back value)
-    :new-all (open-profile-create model :clone :all :back value)
+    :new (open-profile-create model :back value :search search)
+    :new-blank (open-profile-create model :clone :blank :back value :search search)
+    :new-all (open-profile-create model :clone :all :back value :search search)
     :import (open-field model " Bring in" "Archive" "The tar.gz an export wrote: the profile is named as it says"
                         (fn [model path] [nil (profiles/profile-command ["import" path] :command "/profile")])
-                        :back value)
+                        :back value :search search)
     :install (open-field model " Install" "Repository" "A git repository laid out as a home, with a profile.jsonc naming it"
                          (fn [model url] [nil (profiles/profile-command ["install" url] :command "/profile")])
-                         :back value)))
+                         :back value :search search)))
 
 (set open-profiles
-     (fn [model &named seat notice error-p]
-       (def d (dialog/open-picker-dialog
+     (fn [model &named seat notice error-p search]
+       (var d nil)
+       (set d (dialog/open-picker-dialog
                 model "Profiles" (profile-roster-rows)
                 (fn [model value]
                   (cond (string? value) (switch-here model value)
                         # Nothing to switch to: the roster stays, its row showing the folder.
                         (= value :here) (open-profiles model :seat :here
                                                        :notice (string "Already running here: " (paths/profile-name)))
-                        (roster-act model value))
+                        (roster-act model value (d :search)))
                   nil)
-                :kind :profiles :searchable true :context " Homes"
+                :kind :profiles :searchable true :context " Homes" :search (or search "")
                 :search-placeholder "Type to search profiles…" :empty-label "No profiles"
                 # → and Delete act on a home of its own: the row on it says them.
                 # The default home is never deleted: its row offers no Delete.
