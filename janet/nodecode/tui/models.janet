@@ -185,7 +185,10 @@
       (open-connect-dialog model on-success :on-cancel on-cancel :context context :hint hint)))
   (defn ask-key [model name spec]
     (def d (dialog/picker-dialog :title "Connect" :kind :connect :context "API key" :input-label "API key" :input-secret true
-                                 :subtitle (string "Paste your " name " API key." (if-let [p (key-pages name)] (string " " p " makes one.") ""))
+                                 :subtitle (string "Paste your " name " API key.")
+                                 # Under the field, where it wraps: a narrow panel cuts the
+                                 # subtitle's one row, and where to get a key is what matters.
+                                 :input-context (if-let [p (key-pages name)] (string "Get a key at " p ".") "")
                                  :hint "enter save  esc back  ctrl+u clear  type secret"))
     (put d :on-input
          (fn [model key]

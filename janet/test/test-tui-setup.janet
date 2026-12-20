@@ -817,4 +817,17 @@
     (check (rows-carry? rows "on while you set it") (string "the summary has the row:\n" text))
     (press model :escape)))
 
+(deftest "connect: a narrow key step still says where to get the key"
+  (configure {})
+  (each [w h] [[40 16] [30 10]]
+    (def model (frame-model w h))
+    (models/open-connect-dialog model (fn [model p] nil))
+    (choose model "openai")
+    (check (= "API key" ((dialog/current model) :input-label)) (string w "x" h ": the key step"))
+    (def frame (string/join (frame/compose-frame model) " "))
+    (check (string/find "platform.openai.com" (string/replace-all "  " " " frame))
+           (string w "x" h ": the key page is shown"))
+    (press model :escape)
+    (press model :escape)))
+
 (finish)
