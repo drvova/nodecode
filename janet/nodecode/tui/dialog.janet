@@ -744,14 +744,15 @@
 (defn- summary-marker
   "The muted line a cut summary ends on: the rows past it below (BELOW) and
   above (ABOVE), and the way to them.  :summary-form, set where the panel
-  is measured so the line fits, is [way words]: way :long says it whole,
-  :short names the key, nil leaves it out; words nil drops the word
-  `lines', a narrow panel's last room."
+  is measured so the line fits, is [way words one]: way :long says it
+  whole, :short names the key, nil leaves it out; words nil drops the word
+  `lines', a narrow panel's last room; one counts only the rows the key
+  goes to, so a narrow scrolled panel still names its key."
   [dialog below above]
-  (def [way words] (or (dialog :summary-form) [:long true]))
+  (def [way words one] (or (dialog :summary-form) [:long true]))
   (def lines |(if words (string " " (util/plural-word $ "line")) ""))
-  (def counts (cond (zero? above) (string "… " below " more" (lines below))
-                    (zero? below) (string "… " above (lines above) " above")
+  (def counts (cond (or (zero? above) (and one (pos? below))) (string "… " below " more" (lines below))
+                    (or (zero? below) one) (string "… " above (lines above) " above")
                     (string "… " below " more" (lines below) ", " above " above")))
   (def key (if (pos? below) "pgdn" "pgup"))
   (string counts
@@ -1656,7 +1657,7 @@
         (put dialog :summary-form
              (find (fn [form] (put dialog :summary-form form)
                      (<= (lay/segs-display-width ((summary-cut dialog) 1)) room))
-                   [[:long true] [:short true] [:short nil] [nil true] [nil nil]])))))
+                   [[:long true] [:short true] [:short nil] [:short nil true] [nil true] [nil nil]])))))
   (cut-summary)
   # A cut into the summary's first part (the walk's state: a cell it
   # turned on) takes the field's note away first, a refusal never: the

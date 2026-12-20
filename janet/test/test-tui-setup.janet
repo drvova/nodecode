@@ -877,7 +877,7 @@
       (check (rows-carry? (rows) "6. send it") (string/format "%dx%d: the wheel reaches the last step\n%s" w h (string/join (rows) "\n")))
       (press model :escape))))
 
-(deftest "gateway setup: a narrow guide scrolled by PgDn still counts the lines above and below"
+(deftest "gateway setup: a narrow guide scrolled by PgDn still counts the lines below and names its key"
   (def saved channel-setup/make-call)
   (set channel-setup/make-call (fn [model] (discord-organism long-guide)))
   (defer (set channel-setup/make-call saved)
@@ -889,7 +889,8 @@
       (press model :page-down)
       (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
       (def marker (find |(string/has-prefix? "… " (string/trim $)) rows))
-      (check (and marker (peg/match ~(* (any " ") "… " :d+ " more" (? " lines") ", " :d+ " above" (? " · pgdn") (any " ") -1) marker))
+      # Where both counts and the key do not fit (30 columns), the key stays.
+      (check (and marker (peg/match ~(* (any " ") "… " :d+ " more" (? " lines") (? (* ", " :d+ " above")) " · pgdn" (any " ") -1) marker))
              (string/format "%dx%d: %j\n%s" w h marker (string/join rows "\n")))
       (press model :escape))))
 
