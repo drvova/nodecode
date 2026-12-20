@@ -255,6 +255,11 @@
       (put t c true))
     t))
 
+(def- row-end-banned
+  "The opening CJK punctuation (（「『【 and kin) a broken row never ends
+  on: it stays with the character after it."
+  (tabseq [c :in ["（" "［" "｛" "「" "『" "【" "〔" "〈" "《" "〖" "‘" "“"]] c true))
+
 (defn- phrase-holds
   "TEXT's phrases a row keeps whole, as [glued breaks] for break-fragments:
   GLUED the spaces inside them, BREAKS the offsets just past a `|' a row
@@ -344,6 +349,17 @@
   (def [held breaks] (if literal [nil nil] (phrase-holds text (min 24 (math/floor (/ cont-width 2))))))
   (defn break-space? [at]
     (and (= (in text at) 32) (shown? at) (not (and glued (get glued at))) (not (and held (get held at)))))
+  # Between a wide (CJK) character and its neighbour a row may break, as
+  # at a blank (longest-word-width counts each a word of its own): never
+  # before the closing punctuation that stays with what it closes, nor
+  # after an opening one.  PREV is the character before AT.
+  (defn wide-break? [prev at]
+    (and (< at len) (shown? prev) (shown? at)
+         (not= 32 (in text prev)) (not= 32 (in text at))
+         (let [[pc pn] (char-width-at text prev) [c n] (char-width-at text at)]
+           (and (or (> pc 1) (> c 1))
+                (not (get row-start-banned (string/slice text at (+ at n))))
+                (not (get row-end-banned (string/slice text prev (+ prev pn))))))))
   (if (zero? len)
     @[[0 0]]
     (let [out @[]]
@@ -366,7 +382,7 @@
             (do (+= fw delta)
               (def at index)
               (+= index n)
-              (when (or (break-space? at) (and breaks (get breaks index)))
+              (when (or (break-space? at) (and breaks (get breaks index)) (wide-break? at index))
                 (set break-end index) (set break-fw fw)))))
         # A word wider than any row is broken where it starts: on this row,
         # after the words before it, never leaving them (a list's bullet)

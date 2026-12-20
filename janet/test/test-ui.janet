@@ -819,4 +819,14 @@
   (check (= (string "ab" thumb) (text/take-prefix (string "ab" thumb "cd") 4)) "a cut never splits the tone from its thumb")
   (check (= "ab" (text/take-prefix (string "ab" family "cd") 3)) "nor a family"))
 
+(deftest "text/wrap: Japanese after a space breaks between its characters, filling the row"
+  # A run of wide characters was one word: one that fit a row went down
+  # whole, leaving `項目一:' alone on a row with most of it blank.
+  (def rows (text/wrap "項目一: 説明文がとても長くて折り返しが必要になる箇所です" 54 :soft true))
+  (check (string/has-prefix? "項目一: 説明文が" (first rows)) (string/format "the first row filled: %q" rows))
+  (check (= 54 (text/display-width (first rows))) (string/format "to its last column: %q" rows))
+  (def kin (text/wrap "これは「テスト」です。とても長い文章。" 12))
+  (check (not (some |(string/has-prefix? "。" $) kin)) (string/format "no row starts on a full stop: %q" kin))
+  (check (not (some |(string/has-suffix? "「" $) kin)) (string/format "no row ends on an opening bracket: %q" kin)))
+
 (finish)
