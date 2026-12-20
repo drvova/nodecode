@@ -3885,4 +3885,17 @@
   (check (rows-carry? rows "ctrl+f  restore") (string/format "at 40x16 the footer still says full screen is on: %q" rows))
   (press model :escape))
 
+(deftest "the one-row stub keeps the row Enter takes before Esc's word"
+  (def model (frame-model 80 24))
+  (ig/ingest-submitted-prompt (model :state) "hello")
+  (frame/run-slash model "/help")
+  (frame/update model (msg/window-size 40 5))
+  (type-string model "exp")
+  (each w [44 50 54 56 58 60]
+    (frame/update model (msg/window-size w 5))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (rows-carry? rows "exp → /export") (string/format "%dx5: Enter's row shows whole: %q" w rows)))
+  (press model :escape)
+  (press model :escape))
+
 (finish)

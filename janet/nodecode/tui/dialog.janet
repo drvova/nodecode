@@ -1769,7 +1769,14 @@
   # (`compact-title'); a title not typed beside stays whole.
   (def typing (= clip text/clip-tail))
   (def [title typed esc whole]
-    (let [wide (laid (compact-title dialog (if typing (- full 2 keep) math/inf)) true)
+    (let [title (compact-title dialog (if typing (- full 2 keep) math/inf))
+          with-esc (laid title true)
+          # The row Enter takes says more than Esc's word: where both do
+          # not fit whole, the word goes (`exp → /export', not `exp  esc
+          # clear search').
+          wide (if (and typing (nil? label) target (with-esc 2) (not (with-esc 3)))
+                 (let [bare (laid title false)] (if (bare 3) bare with-esc))
+                 with-esc)
           [_ _ esc whole] wide]
       # Where Esc's word is gone and the row Enter takes is cut, the title
       # gives way to its shortest form before the row does: `exp → Ctrl…'
