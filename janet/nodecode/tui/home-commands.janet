@@ -975,7 +975,7 @@
       (admin-call model "import" [request false]
                   (fn [model text error-p]
                     (put model :import-reading nil)
-                    (if error-p (let [why (if (string/has-prefix? "no home at " text)
+                    (if error-p (let [why (cond (string/has-prefix? "no home at " text)
                                             # The reason after the path; the line kept shows
                                             # the path whole, so here its paths give way.
                                             (let [room (max 20 (div (composer/status-width model) 3))
@@ -992,6 +992,9 @@
                                               # The path as typed in quotes, as every refusal names a typed word:
                                               # a path with spaces reads whole.
                                               (string "No agent home at " (verbs/curly (string (clip at-path) after)) reason))
+                                            # A home missing (`no Codex home here: looked
+                                            # for ~/.codex/') is a sentence of its own.
+                                            (string/has-prefix? "no " text) (util/capitalized text)
                                             (string "Could not import " named ": " text))]
                                   (cond
                                     typed (composer/refuse-line model typed why)

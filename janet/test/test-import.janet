@@ -1079,4 +1079,11 @@ mcp_servers:
                     "? the words after it are not part of a path")
             (try (do (home/open-home typed (api/settings)) "opened") ([e] (string e))))))
 
+(deftest "a named agent with no home here says so in one sentence, naming the folders looked for"
+  (def [home box] (fresh))
+  (def why (try (do (home/open-home "codex" (api/settings)) "opened") ([e] (string e))))
+  (check (= "no Codex home here: looked for ~/.codex/" why) why)
+  (def why (try (do (home/open-home "claude" (api/settings)) "opened") ([e] (string e))))
+  (check (= "no Claude Code home here: looked for ~/.claude/ and ~/.claude.json" why) why))
+
 (finish)

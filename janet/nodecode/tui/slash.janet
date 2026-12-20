@@ -88,8 +88,8 @@
            :help-detail "Shows the link to this organism's web page and opens it in your browser; with no display here, open the link in a browser on this machine. The operator token rides after the link's #, which a browser never sends to a server: keep the link to yourself. Needs the web cell: turn web on in /cells")
     (entry "setup" "Set up the organism" :guarded true
            :help-detail "Connect a provider, pick a model and its reasoning effort")
-    (entry "import" "Bring another coding agent's home into this one: preview first, then apply" :args "[FOLDER]"
-           :help-detail "Reads another harness's home -- providers, instructions, memory, skills, MCP servers, channels, cron, sessions -- and shows what would land before anything does. It asks where to read from first: every agent found here, or a folder; the preview then lands it as planned")
+    (entry "import" "Bring another coding agent's home into this one: preview first, then apply" :args "[AGENT|FOLDER]"
+           :help-detail "Reads another harness's home -- providers, instructions, memory, skills, MCP servers, channels, cron, sessions -- and shows what would land before anything does. It asks where to read from first: every agent found here, or a folder; the preview then lands it as planned. /import AGENT (claude, codex, …) or /import FOLDER reads that one without asking")
     (entry "think" "Open provider-native reasoning controls" :args "[EFFORT]" :aliases ["effort"]
            :help-detail "The model's reasoning rungs: the one picked applies from the next turn, here and in every new session; Default picks the model's own")
     (entry "gc" "Show collection cost and stall attribution" :args "[show|reset]"

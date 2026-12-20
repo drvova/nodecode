@@ -3017,4 +3017,15 @@ print(json.dumps(res))
     (press model :escape))
   (set home/admin-call was))
 
+(deftest "/import names AGENT in its usage, and an agent with no home here is refused in one sentence"
+  (check (string/has-prefix? "Usage: /import [AGENT|FOLDER] · " (slash/usage-text "import")) (slash/usage-text "import"))
+  (def was home/admin-call)
+  (set home/admin-call (fn [model op args then] (then model "no Codex home here: looked for ~/.codex/" true)))
+  (def model (frame-model 100 30))
+  (run-line model "/import codex")
+  (check (= "No Codex home here: looked for ~/.codex/" (status-said model)) (status-said model))
+  (check (= "/import codex" (editor/value (model :editor))) "the line stays to fix")
+  (history/replace-composer-text model "")
+  (set home/admin-call was))
+
 (finish)

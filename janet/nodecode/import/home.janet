@@ -493,8 +493,8 @@
     (let [roots (seq [r :in (world :roots) :when (util/exists? (worlds/agent-home-path r))]
                   (worlds/agent-home-path r))]
       (when (empty? roots)
-        (text/fail "no " (world :label) " home on this box: looked for "
-                   (string/join (world :roots) ", ") " under " (worlds/agent-home)))
+        (text/fail "no " (world :label) " home here: looked for "
+                   (string/join (map |(util/home-abbreviated (worlds/agent-home-path $)) (world :roots)) " and ")))
       (make-home world (world :label) roots))
     repository
     (let [[name root] (source/source-home repository settings)]
