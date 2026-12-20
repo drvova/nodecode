@@ -3523,4 +3523,27 @@ print(json.dumps(res))
   (press model :escape)
   (set home/admin-call was))
 
+(deftest "/context on a 7 or 8 row window shows a figure in its summary window, and PgDn walks every one"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"]
+                 (fn [body] @{"text" "context" "context" (merge context-data {"window_line" "default window · evicts at 80% (160k)"})})})
+  (each [w h] [[80 8] [80 7] [30 7]]
+    (def model (frame-model w h))
+    (put model :session-title "Output markdown verbatim with line breaks")
+    (put model :target @{"provider" "anthropic" "model" "claude-sonnet" "effort" "medium"})
+    (put-in model [:state :session-usage] @{:input 50 :cached 2000 :cost-known true :cost 0.01})
+    (run-line model "/context")
+    # The figures the summary window shows, its marker line left out.
+    (defn figures [] (frame/compose-frame model)
+      (filter |(and (not= "" $) (not (string/has-prefix? "… " $)))
+              (map |(string/trim (text/segs-text $)) (dialog/summary-shown (dialog/current model)))))
+    (def seen @[(figures)])
+    (for _ 0 8 (press model :page-down) (array/push seen (figures)))
+    (def text (string/join (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)) "\n"))
+    (check (all |(not (empty? $)) seen) (string/format "%dx%d: each window shows a figure, never the count alone: %j\n%s" w h seen text))
+    (def all-seen (string/join (map |(string/join $ "\n") seen) "\n"))
+    (each fact ["Model" "tokens" "evicts at" "this session"]
+      (check (string/find fact all-seen) (string/format "%dx%d: PgDn reaches %s: %j" w h fact seen)))
+    (press model :escape)))
+
 (finish)

@@ -844,15 +844,15 @@
   (def rows (or (dialog :summary-rows) []))
   (def cap (min (length rows) (max 1 (or (dialog :summary-cap) (length rows)))))
   (def offset (if (dialog :summary-scrolls)
-                (max 0 (min (or offset (dialog :summary-offset) 0) (summary-last-offset dialog (dec cap))))
+                (max 0 (min (or offset (dialog :summary-offset) 0) (summary-last-offset dialog (max 1 (dec cap)))))
                 0))
   (cond
     (= cap (length rows)) [rows nil]
-    # One row, and no key pages the rest: its start, marked cut, says
-    # more than a count of the rows nothing shows.
-    (and (= cap 1) (not (dialog :summary-scrolls)))
-    (let [head (first rows)]
-      [@[@[;head (seg :text "…" :tone (get (last head) :tone :muted))]] nil])
+    # One row: the row itself, marked cut, says more than a count of the
+    # rows it leaves out would; PgDn pages it a row at a time.
+    (= cap 1)
+    (let [row (rows offset)]
+      [@[@[;row (seg :text "…" :tone (get (last row) :tone :muted))]] nil])
     (pos? offset)
     (let [end (summary-window-end dialog offset (dec cap))
           below (- (length rows) end)
@@ -883,8 +883,8 @@
   beats nothing.  A summary that scrolls (:summary-scrolls, moved by
   PgUp/PgDn) shows the rows from :summary-offset on, cut at a part's start
   too; scrolled to its end, the line counting the rows above comes first,
-  over the rows it counts.  A summary cut to one row it cannot page
-  shows that row's start, marked cut.  A window a part's start cuts short is filled
+  over the rows it counts.  A summary cut to one row shows that row,
+  marked cut, and no count: from :summary-offset where it pages.  A window a part's start cuts short is filled
   with blank rows before its line, so the panel keeps its height while the
   summary pages."
   [dialog]
