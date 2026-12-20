@@ -3131,4 +3131,20 @@ print(json.dumps(res))
          (string/format "%j\n%s" marker (string/join rows "\n")))
   (press model :escape))
 
+(deftest "/profile: a narrow roster drops a home's folder with its state, never the folder in the state's place"
+  (def was (paths/home))
+  (def h (util/path-join was "scratch" "r34a" "home"))
+  (util/mkdirp h)
+  (paths/set-home! h)
+  (defer (paths/set-home! was)
+    (each [w rows] [[40 16] [34 12] [30 10]]
+      (def model (frame-model w rows))
+      (run-line model "/profile")
+      (def screen (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+      (def text (string/join screen "\n"))
+      (def here (find |(string/find "* home" $) screen))
+      (check (and here (not (string/find "/" here))) (string/format "%dx%d: the folder shows only beside the state\n%s" w rows text))
+      (check (not (some |(string/find "~/.no…" $) screen)) (string/format "%dx%d: a short folder is never cut\n%s" w rows text))
+      (press model :escape))))
+
 (finish)

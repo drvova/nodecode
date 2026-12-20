@@ -595,6 +595,8 @@
   [row selected &named marker tabbed room columns header]
   (def key (if tabbed "" (row :key)))
   (var detail (string (row :detail) (if selected (row :suffix) "")))
+  # The detail the row asks for, to tell one cut or dropped for room.
+  (var asked detail)
   (def primary (cond (row :heading) :muted
                      (and selected (index-of (row :tone) [nil :own-model])) :dialog-accent
                      (row :tone) (row :tone)
@@ -648,7 +650,8 @@
                                  (let [t (string (get cols i ""))]
                                    (if (= i words) t
                                      (string (lay/spaces (max 0 (- w (theme/text-display-width t)))) t))))
-                               "  ")))
+                               "  "))
+      (set asked detail))
     (set key-segs (lay/clip-segs key-segs (columns 0) :mark "…"))
     # A row with no detail of its own (a line of text, a heading) has the
     # detail column free: its label runs across it, not cut at the column.
@@ -735,10 +738,14 @@
         (array/concat segs [(seg :text gap :tone :muted)]
                       (if left (lay/clip-segs d left :mark dialog-row-overflow-mark) d)))))
   # A row's folder follows its detail on every row, shortened from its
-  # middle (its head, an …, its last folders) to what the row leaves.
-  (def left (and room (pos? (length (row :path))) (- room (lay/segs-display-width segs) 2)))
-  (if (and left (>= left 8))
-    (array/push segs (seg :text (string "  " (paint/clipped-path (util/home-abbreviated (row :path)) left)) :tone :muted))
+  # middle (its head, an …, its last folders) to what the row leaves.  It
+  # says less than the detail: where the detail was cut or dropped for
+  # room, the folder goes too, and a short one goes rather than be cut
+  # (`~/.no…ode' names nothing).
+  (def path (and (pos? (length (row :path))) (= detail asked) (util/home-abbreviated (row :path))))
+  (def left (and room path (- room (lay/segs-display-width segs) 2)))
+  (if (and left (>= left 8) (or (<= (theme/text-display-width path) left) (>= (theme/text-display-width path) 12)))
+    (array/push segs (seg :text (string "  " (paint/clipped-path path left)) :tone :muted))
     segs))
 
 (defn- summary-marker
