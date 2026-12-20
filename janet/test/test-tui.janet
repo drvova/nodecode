@@ -3589,4 +3589,25 @@ print(json.dumps({"seen": seen}))
   (check (find |(string/find "127.0.0.1:" $) rows) (string/join rows "\n"))
   (frame/update model (msg/key :escape)))
 
+(deftest "a Backspace or ctrl+u fixing letters typed into a list with no search keeps the Enter after them from picking"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 100 24))
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (defn press [code &opt md] (frame/update model (msg/key code :mod (or md 0))))
+  (var picked nil)
+  (each fix [[:backspace 0] ["u" msg/mod-ctrl] ["w" msg/mod-ctrl] [:left 0] [:delete 0]]
+    (dialog/open-picker-dialog model "Export as Markdown"
+                               [(dialog/picker-row :label "This folder" :value 1) (dialog/picker-row :label "Somewhere else" :value 2)]
+                               (fn [m v] (set picked v) nil))
+    (each c ["/" "c" "l" "e" "a"] (press c))
+    (press ;fix)
+    (press :enter)
+    (check (nil? picked) (string/format "%j then Enter picks no row" fix))
+    (check (string/find "takes no typing" (screen)) (string/format "%j: the hint says why" fix))
+    (press :escape))
+  (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "One" :value 1) (dialog/picker-row :label "Two" :value 2)]
+                             (fn [m v] (set picked v) nil))
+  (press "x") (press :backspace) (press :down) (press :enter)
+  (check (= 2 picked) "an arrow after them still gives Enter back"))
+
 (finish)

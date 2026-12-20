@@ -2300,7 +2300,16 @@
           # Letters typed into a list with no search (meant for the
           # composer) are kept from the next key: the Enter that ends them
           # picks nothing.
-          typed-aside (dialog :typed-aside)]
+          typed-aside (dialog :typed-aside)
+          # Keys that edit typing (Backspace, ctrl+u, ctrl+w, Delete, Left and
+          # Right) in such a list fix the typing, so they keep it aside too:
+          # only a key that moves through the list makes Enter a choice again.
+          editing-aside (and (not (dialog :searchable)) (not (dialog :input-label)) (not alt)
+                             (if ctrl (index-of code ["u" "w"])
+                               (or (= code :backspace)
+                                   (and (= code :delete) (not (dialog :on-delete)))
+                                   (and (index-of code [:left :right])
+                                        (not (or (dialog :tabs) (dialog :on-arrow) (dialog :on-detail)))))))]
       (put dialog :typed-aside nil)
       (cond
         # A field keeps its keys, but PgUp/PgDn page a scrolling summary
@@ -2382,7 +2391,7 @@
         (and (dialog :searchable) (or (= code :backspace) (and ctrl (index-of code ["u" "w"])) (field/printable? code :ctrl ctrl :alt alt)))
         (picker-search-key dialog code :ctrl ctrl :alt alt)
         # No search to take them: say so, rather than drop them unseen.
-        (and (not (dialog :searchable)) (field/printable? code :ctrl ctrl :alt alt))
+        (or editing-aside (and (not (dialog :searchable)) (field/printable? code :ctrl ctrl :alt alt)))
         (do (put dialog :typed-aside true)
           (composer/show-status model (no-search-typing-text model))))
       (when (= dialog (current model)) (picker-notify-highlight model dialog))
