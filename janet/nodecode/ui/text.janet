@@ -200,7 +200,7 @@
       (var start (or from 0))
       (var width (max 1 (if (pos? start) cont-width first-width)))
       (while (< start len)
-        (var fw 0) (var index start) (var break-end nil) (var stop false)
+        (var fw 0) (var index start) (var break-end nil) (var break-fw 0) (var stop false)
         (while (and (< index len) (not stop))
           (def [c n] (char-width-at text index))
           (def delta (if (shown? index) c 0))
@@ -209,10 +209,13 @@
             (do (+= fw delta)
               (def at index)
               (+= index n)
-              (when (and (= (in text at) 32) (shown? at) (not (and glued (get glued at)))) (set break-end index)))))
-        # A word wider than any row is broken wherever it starts: it starts
-        # on this row, after the words before it, never leaving them (a
-        # list's bullet) alone on a row above it.
+              (when (and (= (in text at) 32) (shown? at) (not (and glued (get glued at))))
+                (set break-end index) (set break-fw fw)))))
+        # A word wider than any row is broken where it starts: on this row,
+        # after the words before it, never leaving them (a list's bullet)
+        # alone on a row above it -- unless the row has only a sliver left
+        # for it (under eight columns, or a third of a narrower row), where
+        # it starts the next row: `the word' `Supercali…', not `the word S'.
         (defn wider-than-rows? [from]
           (var w 0) (var at from)
           (while (and (< at len) (<= w cont-width)
@@ -221,22 +224,47 @@
             (when (shown? at) (+= w c))
             (+= at n))
           (> w cont-width))
-        (def keep-word (and break-end (> break-end start) (< index len) (wider-than-rows? break-end)))
+        (def least (min 8 (math/floor (/ width 3))))
+        (def marker-only (and break-end (let [t (string/trim (string/slice text start break-end) " ")]
+                                          (and (<= (display-width t) 3) (not (string/find " " t))))))
+        (def keep-word (and break-end (> break-end start) (< index len) (wider-than-rows? break-end)
+                            (or marker-only (>= (- width break-fw) least))))
+        # Never fewer than eight columns before a break inside a word, or a
+        # third of a narrower row: `data-' `team' in eight, not `data-tea' `m'.
+        (def floor-at (max (+ start least) (if keep-word break-end 0)))
         (defn soft-at []
           (var found nil)
           (var at (dec index))
-          # Never fewer than eight columns before the break, or a third of
-          # a narrower row: `data-' `team' in eight, not `data-tea' `m'.
-          (def floor-at (max (+ start (min 8 (math/floor (/ width 3)))) (- index 32) (if keep-word break-end 0)))
-          (while (and (> at floor-at) (nil? found))
-            (when (and (string/check-set ",-/_." (string/slice text (dec at) at)) (shown? (dec at)))
+          # After , - / _ . or =, before ? or & (a URL's query): within the
+          # last 32 columns.
+          (while (and (> at (max floor-at (- index 32))) (nil? found))
+            (when (or (and (string/check-set ",-/_.=" (string/slice text (dec at) at)) (shown? (dec at)))
+                      (and (string/check-set "?&" (string/slice text at (inc at))) (shown? at)))
               (set found at))
             (-- at))
           found)
+        # A break where the row runs out leaves at least four columns of
+        # the word for the next row (on a row under twelve, a third of it):
+        # `thin' `g' moves down as `th' `ing'.
+        (def tail (min 4 least))
+        (defn hard-at []
+          (var rest 0) (var at index)
+          (while (and (< at len) (< rest tail) (not (= (in text at) 32)))
+            (def [c n] (char-width-at text at))
+            (when (shown? at) (+= rest c))
+            (+= at n))
+          (var end index)
+          (when (and (pos? rest) (or (>= at len) (= (in text at) 32)))
+            (var moved rest)
+            (while (and (< moved tail) (> end (inc floor-at)))
+              (-- end)
+              (while (and (> end floor-at) (= 0x80 (band 0xC0 (in text end)))) (-- end))
+              (when (shown? end) (+= moved (first (char-width-at text end))))))
+          (if (> end floor-at) end index))
         (def end
           (cond (>= index len) len
                 (and break-end (> break-end start) (not keep-word)) break-end
-                (or (and soft (soft-at)) index)))
+                (or (and soft (soft-at)) (hard-at))))
         (array/push out [start end])
         (set start end)
         (set width (max 1 cont-width)))

@@ -681,4 +681,16 @@
   (check (= "alpha beta" (f :text)) "Alt+D the word after")
   (check (= "alpha beta" (f :text)) "no b or f typed"))
 
+(deftest "a long URL or word wraps with no one-letter row and no one-letter head"
+  (def url "• https://example.com/another/very/long/path/to/some/page.html?query=parameter&other=value&third=thing&fourth=item")
+  (for w 20 121
+    (def rows (map (fn [[s e]] (string/slice url s e)) (text/break-fragments url w (- w 2) :soft true)))
+    (check (all |(>= (text/display-width $) 4) (array/slice rows 1)) (string/format "%d: %q" w rows)))
+  (check (deep= @["…&third=" "thing"] (map |(string/slice "…&third=thing" ;$) (text/break-fragments "…&third=thing" 12 12 :soft true)))
+         "a query breaks after its =")
+  (check (deep= @["other=value; the word" "Supercalifragilisticexp" "ialidocious and more"]
+                (text/wrap "other=value; the word Supercalifragilisticexpialidocious and more" 23))
+         "an overlong word starts a fresh row rather than one letter at a row's end")
+  (check (deep= @["abcd" "efgh" "ij"] (text/wrap "abcdefghij" 4)) "a row of four still breaks where it runs out"))
+
 (finish)
