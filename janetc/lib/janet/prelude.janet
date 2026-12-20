@@ -656,6 +656,102 @@
   ~(let [,f (coro ,;body)]
      (ev/deadline ,sec nil ,f)
      (resume ,f)))
+(defmacro compif [cnd tru &opt fals]
+  (def m (gensym))
+  ~(do (defmacro ,m [] (if ,cnd (quote ,tru) (quote ,fals))) (,m)))
+(defmacro %= [x & ns] ~(set ,x (% ,x ,;ns)))
+(defmacro toggle [value] ~(set ,value (not ,value)))
+(defmacro as-macro [f & args] (f ;args))
+(defmacro fiber-fn [flags & body] ~(fiber/new (fn fiber-fn [] ,;body) ,flags))
+(defmacro defdyn [alias & more]
+  (assert (symbol? alias) "alias must be a symbol")
+  (assert (> (length alias) 2) "name must have leading and trailing '*' characters")
+  (assert (and (string/has-prefix? "*" alias) (string/has-suffix? "*" alias)) "name must have leading and trailing '*' characters")
+  (def prefix (dyn :defdyn-prefix))
+  (def kw (keyword prefix (slice alias 1 -2)))
+  ~(def ,alias :dyn ,;more ,kw))
+(defmacro ev/with-lock [lock & body]
+  (def l (gensym))
+  ~(do (def ,l ,lock) (ev/acquire-lock ,l) (defer (ev/release-lock ,l) ,;body)))
+(defmacro ev/with-rlock [lock & body]
+  (def l (gensym))
+  ~(do (def ,l ,lock) (ev/acquire-rlock ,l) (defer (ev/release-rlock ,l) ,;body)))
+(defmacro ev/with-wlock [lock & body]
+  (def l (gensym))
+  ~(do (def ,l ,lock) (ev/acquire-wlock ,l) (defer (ev/release-wlock ,l) ,;body)))
+(def *args* :args)
+(def *doc-color* :doc-color)
+(def *doc-width* :doc-width)
+(def *ffi-context* :ffi-context)
+(def *flychecking* :flychecking)
+(def *module-loaders* :module-loaders)
+(def *module-paths* :module-paths)
+(def *peg-grammar* :peg-grammar)
+(def *pretty-format* :pretty-format)
+(def *profilepath* :profilepath)
+(def *repl-prompt* :repl-prompt)
+# The grammar janetc's peg compiler builds in; peg/compile does not consult *peg-grammar*.
+(def default-peg-grammar
+  @{:a '(range "az" "AZ") :d '(range "09") :h '(range "09" "af" "AF")
+    :s '(set " \t\r\n\0\f\v") :w '(range "az" "AZ" "09")
+    :A '(if-not :a 1) :D '(if-not :d 1) :H '(if-not :h 1) :S '(if-not :s 1) :W '(if-not :w 1)
+    :a+ '(some :a) :d+ '(some :d) :h+ '(some :h) :s+ '(some :s) :w+ '(some :w)
+    :A+ '(some :A) :D+ '(some :D) :H+ '(some :H) :S+ '(some :S) :W+ '(some :W)
+    :a* '(any :a) :d* '(any :d) :h* '(any :h) :s* '(any :s) :w* '(any :w)
+    :A* '(any :A) :D* '(any :D) :H* '(any :H) :S* '(any :S) :W* '(any :W)})
+(defn getline [&opt prmpt buf env]
+  # As janet_dynfile: a binding that is not a file falls back to the standard stream.
+  (def inf (let [x (dyn :in)] (if (= (type x) :core/file) x stdin)))
+  (def outf (let [x (dyn :out)] (if (= (type x) :core/file) x stdout)))
+  (default buf (buffer/new 10))
+  (when prmpt
+    (unless (string? prmpt) (errorf "bad slot #0, expected string, got %v" prmpt))
+    (file/write outf prmpt)
+    (file/flush outf))
+  (buffer/clear buf)
+  (forever
+    (def c (file/read inf 1))
+    (if (or (nil? c) (empty? c)) (break))
+    (buffer/push buf c)
+    (if (= (in c 0) 10) (break)))
+  buf)
+(defn bad-parse [p where]
+  (def ec (dyn *err-color*))
+  (def [line col] (parser/where p))
+  (eprint (if ec "\e[31m" "") where ":" line ":" col ": parse error: " (parser/error p) (if ec "\e[0m"))
+  (eflush))
+(defn warn-compile [msg level where &opt line col]
+  (def ec (dyn *err-color*))
+  (eprin (if ec "\e[33m" "") where ":" line ":" col ": compile warning (" level "): ")
+  (eprint msg (if ec "\e[0m"))
+  (eflush))
+(defn bad-compile [msg macrof where &opt line col]
+  (def ec (dyn *err-color*))
+  (eprin (if ec "\e[31m" "") where ":" line ":" col ": compile error: ")
+  (if macrof
+    (debug/stacktrace macrof msg "")
+    (eprint msg (if ec "\e[0m")))
+  (eflush))
+(defn merge-module [target source &opt prefix export only]
+  (def only-set (if only (invert only)))
+  (loop [[k v] :pairs source :when (symbol? k) :when (not (v :private)) :when (or (not only) (in only-set k))]
+    (def newv (table/setproto @{:private (not export)} v))
+    (put target (symbol prefix k) newv))
+  target)
+# janetc's root-env holds no entries; reaching it stands for Janet's core env, whose
+# names the core registry (load-image-dict) lists, as env-lookup does.
+(defn- env-walk [pred &opt env local]
+  (default env (fiber/getenv (fiber/current)))
+  (def envs @[])
+  (do (var e env) (while e (array/push envs e) (set e (table/getproto e)) (if local (break))))
+  (def ret-set @{})
+  (each envi envs
+    (eachk k envi (when (pred k) (put ret-set k true)))
+    (when (= envi root-env)
+      (eachk k load-image-dict (when (pred k) (put ret-set k true)))))
+  (sort (keys ret-set)))
+(defn all-bindings [&opt env local] (env-walk symbol? env local))
+(defn all-dynamics [&opt env local] (env-walk keyword? env local))
 (defn any? [x]
   (var res nil)
   (loop [v :in x :until res] (set res v))

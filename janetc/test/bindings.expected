@@ -1,0 +1,45 @@
+0 0 0
+0.842701 0.157299
+(0.5 4)
+(0 0)
+8
+true
+@"AAA"
+@"\0\0\0"
+(nil 2)
+2147483647
+100
+true true true
+1
+3
+true
+6
+12
+:my-dyn
+yesno
+42
+rw
+(true false :args :peg-grammar (range "09"))
+@{m/a @{:private true}}
+@[yy zz]
+@[zz]
+@[:dd]
+print
+(false "expected positive integer")
+(false "bad slot #1, expected 32 bit signed integer, got 1.5")
+nil
+nil
+nil
+("target" "target" @"hello\nworld\n")
+:link
+(false "Invalid argument: DIR/target")
+(false "File exists: DIR/target -> DIR/hl")
+18
+@"hello\n"
+@"world\n"
+@""
+> @""
+src.janet:1:4: parse error: unexpected end of source, ( opened at line 1, column 1
+src.janet:3:4: compile warning (normal): unused
+src.janet:5:6: compile error: oops
+src.janet::: compile error: oops
