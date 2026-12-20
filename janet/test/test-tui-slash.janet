@@ -3966,4 +3966,18 @@
            (string w "x" h ": the sessions' column header names their parts"))
     (press model :escape)))
 
+(deftest "slash: a near spelling of a command with a slash after it (/sett/STAT, /stauts/x) is refused, not sent"
+  (def model (frame-model 100 30))
+  (each [line said] [["/sett/STAT" "Unknown command /sett/STAT: did you mean /settings? /help lists them; start with // to send it as text"]
+                     ["/stauts/x" "Unknown command /stauts/x: did you mean /status? /help lists them; start with // to send it as text"]]
+    (history/replace-composer-text model "")
+    (check (deep= [(string/ascii-lower (string/slice line 1)) "" (string/slice line 1)] (slash/parse-slash-input line))
+           (string line ": a slip, not a path"))
+    (type-string model line)
+    (press model :enter)
+    (check (= said (status-said model)) (status-said model))
+    (check (= line (composer-value model)) (string line ": the line stays to fix")))
+  (history/replace-composer-text model "")
+  (check (nil? (slash/parse-slash-input "/nowhere/deep/file.txt make this")) "a path under no command's spelling stays a prompt"))
+
 (finish)

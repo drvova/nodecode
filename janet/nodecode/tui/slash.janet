@@ -142,6 +142,12 @@
 
 (defn command-label "ENTRY's display form, its /name." [e] (string "/" (e :name)))
 
+(defn- near-names
+  "The command names WORD is a slip of (`stauts' -> status, `sett' ->
+  settings): verbs/nearest-words over every name and alias, or nil."
+  [word]
+  (verbs/nearest-words (string/ascii-lower word) (mapcat names-of [;slash-catalog ;gateway-commands])))
+
 (defn parse-slash-input
   "[name args typed] of a slash TEXT, NAME lowercased without its slash,
   ARGS the trimmed tail, TYPED the name as typed (a refused line goes back
@@ -150,7 +156,8 @@
   `//' escapes a line meant as text: both are prompts.  A command's name
   with a slash after it and no such folder (`/help/') is a slip, kept as
   the name typed so it is refused as an unknown command, not sent; so
-  is one with words after that slash (`/status/x'), and a single word
+  is one with words after that slash (`/status/x'), a near spelling of a
+  command's name before it (`/sett/STAT', `/stauts/x'), and a single word
   with a slash after it (`/sts/'), when no such top folder is there."
   [text]
   (def t (string/trim (or text "")))
@@ -160,7 +167,7 @@
     (def name (string/slice rest 0 end))
     (def top (first (string/split "/" name)))
     (def slip (and (string/find "/" name) (not (empty? top)) (not (os/stat (string "/" top)))
-                   (or (find-command top)
+                   (or (find-command top) (near-names top)
                        (and (string/has-suffix? "/" name) (= 1 (length (string/find-all "/" name)))))))
     (when (or slip (not (string/find "/" name)))
       [(string/ascii-lower name) (string/trim (string/slice rest end)) name])))
@@ -255,7 +262,7 @@
   [name &named escape]
   # A slip past a slash (`/status/x') is measured by its first word.
   (def near (when-let [n (and (not (empty? (or name ""))) (first (string/split "/" (string/ascii-lower name))))]
-              (or (verbs/nearest-words n (mapcat names-of [;slash-catalog ;gateway-commands]))
+              (or (near-names n)
                   (let [begun (distinct (map |($ :name) (suggestions (string "/" n))))]
                     (when (<= 1 (length begun) 4) begun)))))
   (defn listed [names]
