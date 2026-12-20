@@ -2052,8 +2052,11 @@
                 "fork" (bare "fork" home/fork-session)
                 "context" (fn [model args] (home/open-context model (string/trim args) nil (typed-line "context" (string/trim args))) [model nil])
                 "btw" (fn [model args]
-                        (if (empty? (string/trim args)) (refuse-args model "btw" "" "/btw takes a QUESTION: /btw what did we decide?")
-                          (home/open-btw model (string/trim args)))
+                        (cond (empty? (string/trim args)) (refuse-args model "btw" "" "/btw takes a QUESTION: /btw what did we decide?")
+                              # Said before the pane opens, the question kept, as /evict's amount is.
+                              (paint/home-screen? model)
+                              (refuse-args model "btw" (string/trim args) (string "Nothing to ask about yet: /" (said-name "btw") " answers over this session's turns, and it has none"))
+                              (home/open-btw model (string/trim args)))
                         [model nil])
                 "doctor" (bare "doctor" home/run-doctor)
                 "backup" (bare "backup" home/run-backup)
