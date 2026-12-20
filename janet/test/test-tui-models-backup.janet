@@ -780,4 +780,16 @@
     (commands/execute-slash-command model "/models acme m2")
     (check (= "Model: acme/m2" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text] ""))))
 
+(deftest "/model ACME nosuch names the provider in any case, as the listing spells it"
+  (array/clear calls)
+  (def model (m/make-model :session-id "s-mb"))
+  (frame/update model (msg/window-size 100 40))
+  (each line ["/model ACME nosuch" "/model ACME/nosuch"]
+    (commands/execute-slash-command model line)
+    (check (= "No model named “nosuch” under acme: /model alone lists them" (get-in model [:composer-status :text] ""))
+           (get-in model [:composer-status :text]))
+    (editor/reset (model :editor)))
+  (commands/execute-slash-command model "/model ACME m1")
+  (check (find |(and (= "POST" ($ 0)) (= "m1" (get ($ 2) "model"))) calls) (string/format "%j" calls)))
+
 (finish)

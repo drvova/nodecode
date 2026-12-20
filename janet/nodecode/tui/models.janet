@@ -344,7 +344,7 @@
                 # the provider, or the name the list shows.
                 (defn exact-for [ws typed]
                   (def [p mdl] (if (= 2 (length ws)) ws [nil nil]))
-                  (or (and p (find |(and (= p ($ "provider")) (= (lower mdl) (lower ($ "model")))) all))
+                  (or (and p (find |(and (= (lower p) (lower ($ "provider"))) (= (lower mdl) (lower ($ "model")))) all))
                       (let [named (filter |(or (= typed (lower ($ "model")))
                                                (= typed (string (lower ($ "provider")) "/" (lower ($ "model"))))
                                                (= typed (lower ($ "name"))))
@@ -370,6 +370,8 @@
                                 (and (not versioned) one-family) [(first (first found))]
                                 (and versioned (= 1 (length closest))) [(first (first closest))]
                                 (map first found)))
+                # The provider P names, in any case, as the listing spells it.
+                (def p-named (when p (get (find |(= (lower p) (lower ($ "provider"))) all) "provider")))
                 (def choice (verbs/leading-choice words |(exact-for (string/split " " $) (string/ascii-lower $))))
                 # A provider named alone (`/models anthropic') opens its list.
                 (def provider-named (when (and (= 1 (length words)) (not exact))
@@ -377,8 +379,8 @@
                 (cond (v :error) (refuse (string "Couldn't check the model list: " (v :error)))
                       provider-named (open-models-picker model :provider (provider-named "provider"))
                       (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil)
-                      (and (empty? hits) p (find |(= p ($ "provider")) all))
-                      (refuse (string "No model named “" mdl "” under " p ": /" said " alone lists them"))
+                      (and (empty? hits) p-named)
+                      (refuse (string "No model named “" mdl "” under " p-named ": /" said " alone lists them"))
                       # A model named right, then words it does not take.
                       (and (empty? hits) choice)
                       (refuse (verbs/extra-words-text (choice 0) (choice 1) (string "/" said " " (choice 0) " takes nothing after it")
