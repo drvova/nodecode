@@ -513,17 +513,29 @@
   pulled just far enough to keep SELECTED in it (ui/list)."
   list/viewport)
 
+(defn- report-fact-fits?
+  "Whether the fact ROWS' row I is part of (its first row and the
+  :continuation rows under it) fits in a VISIBLE-row view: one taller is
+  read a row at a time, from inside it too."
+  [rows i visible]
+  (var start i)
+  (while (and (pos? start) (get (get rows start) :continuation)) (-- start))
+  (var end (inc i))
+  (while (and (< end (length rows)) (get (get rows end) :continuation)) (++ end))
+  (<= (- end start) visible))
+
 (defn- report-view-offset
   "OFFSET of a report's VISIBLE-row view over ROWS, moved a row more toward
   DELTA where the view would end on a heading whose rows are below it: a
   heading says nothing without them.  Moved up onto a fact's wrapped rest
   (a :continuation), it starts at the fact's first row: the view steps by
-  whole facts, as dialog-body-viewport settles it going down."
+  whole facts, as dialog-body-viewport settles it going down.  A fact
+  taller than the view is stepped through a row at a time."
   [rows offset visible delta]
   (var offset (if (list/heading-last? rows offset visible)
                 (max 0 (min (- (length rows) visible) (+ offset delta)))
                 offset))
-  (when (neg? delta)
+  (when (and (neg? delta) (report-fact-fits? rows offset visible))
     (while (and (pos? offset) (get (get rows offset) :continuation)) (-- offset)))
   offset)
 
@@ -549,8 +561,11 @@
   # A report's view never starts inside a fact wrapped onto several rows
   # (its tail alone reads as a fragment): it starts at the next whole one,
   # its last rows left blank, as the list's end allows.  (Going up, the
-  # arrows start it at the fact's first row: report-view-offset.)
-  (when (and (report-rows? rows) (pos? offset) (get (get rows offset) :continuation))
+  # arrows start it at the fact's first row: report-view-offset.)  A fact
+  # taller than the view could never be read whole: it is read a row at a
+  # time.
+  (when (and (report-rows? rows) (pos? offset) (get (get rows offset) :continuation)
+             (report-fact-fits? rows offset visible))
     (def next (do (var i offset) (while (and (< i (length rows)) (get (get rows i) :continuation)) (++ i)) i))
     (if (< next (length rows))
       (do (set offset next) (set visible (min visible (- (length rows) next))))

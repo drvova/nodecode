@@ -4332,4 +4332,30 @@
   (check (= "Costly 7d" (paint/session-display-title model nil)) (string "the header: " (paint/session-display-title model nil)))
   (check (= "Opened “Costly 7d”" (status-said model)) (status-said model)))
 
+(deftest "/privacy on a 7- or 8-row window reads a fact wrapped taller than the view a row at a time"
+  (def facts [[:no "Through proxy http://127.0.0.1:43007 · TLS 1.3 to it"]
+              [nil "Certificate CN=*.anthropic.com · valid 2026-12-20 to 2027-01-19 · SHA-256 3ef56b8fb6dfbf6d0a1b2c3d4e5f60718293a4b5"]
+              [:no "Readable by Anthropic · US"] [nil "privacy.anthropic.com · 2026-10"]])
+  (def pieces ["to it" "2026-12-20 to 2027-01-19" "3ef56b8fb6dfbf6d0a1b" "Readable by Anthropic" "privacy.anthropic.com"])
+  (each [h session] [[7 false] [8 false] [7 true] [8 true]]
+    (def model (frame-model 60 h))
+    (when session
+      (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "hi" :text-rev 0})
+      (put model :transcript-dirty true)
+      (frame/update model (msg/window-size 60 h)))
+    (put model :target @{"provider" "p-7" "model" "m-7"})
+    (def key ["p-7" "m-7"])
+    (put connection/connection-checks key @{:level :not-private :name "Anthropic" :label "Not private" :rows facts})
+    (commands/open-privacy-dialog model)
+    (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (var seen (screen))
+    (for _ 0 12 (press model :down) (set seen (string seen "\n" (screen))))
+    (each w pieces (check (string/find w seen) (string/format "60x%d%s: down shows %s" h (if session ", a session" "") w)))
+    (var up (screen))
+    (for _ 0 12 (press model :up) (set up (string up "\n" (screen))))
+    (each w pieces (check (string/find w up) (string/format "60x%d%s: up shows %s" h (if session ", a session" "") w)))
+    (check (string/find "Not private · m-7" (screen)) (string/format "60x%d: up comes back to the verdict" h))
+    (put connection/connection-checks key nil)
+    (press model :escape)))
+
 (finish)
