@@ -4866,4 +4866,21 @@
   (press model :enter)
   (check (= "" (composer-value model)) (string/format "/help runs: %q" (composer-value model))))
 
+(deftest "slash: a lone ? after a command is its usage: no file named ?.md, no session named ?"
+  (def model (frame-model 100 30))
+  (def was commands/api-call)
+  (def called @[])
+  (set commands/api-call (fn [model method path & _] (array/push called path) nil))
+  (each [line usage] [["/rename ?" "Usage: /rename [NAME] · "] ["/export ?" "Usage: /export [PATH] · "]
+                      ["/export  ? " "Usage: /export [PATH] · "]]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (commands/execute-slash-command model line)
+    (check (string/has-prefix? usage (status-said model)) (string line ": " (status-said model)))
+    (check (nil? (dialog/current model)) (string line ": nothing opens")))
+  (check (empty? called) (string/format "nothing named or exported: %q" called))
+  (check (not (os/stat (string (os/cwd) "/?.md"))) "no ?.md written")
+  (check (not (slash/help-word? "what ?")) "a ? after words stays words")
+  (set commands/api-call was))
+
 (finish)
