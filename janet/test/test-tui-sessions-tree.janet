@@ -1109,4 +1109,19 @@
   (check (= "No session named “Nothing like it”: /sessions lists them" (said none)) (said none))
   (set commands/api-call was))
 
+
+(deftest "sessions: a narrow footer keeps enter open, the row's own action, beside esc close"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) entries)))))
+  (each [w h] [[50 7] [40 7] [40 16] [50 16]]
+    (def model (m/make-model :session-id "s-b"))
+    (frame/update model (msg/window-size w h))
+    (commands/open-sessions-dialog model)
+    (frame/compose-frame model)
+    (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+    (def keys (find |(string/find "esc  close" $) rows))
+    (check (and keys (string/find "enter  open" keys)) (string/format "%dx%d: %q" w h rows))
+    (frame/update model (msg/key :escape)))
+  (set commands/api-call was))
+
 (finish)

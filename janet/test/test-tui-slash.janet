@@ -1340,7 +1340,7 @@
   (put cmds :search "/cont")
   (check (deep= @["/context"] (map |($ :label) (dialog/picker-visible-rows cmds))) "a list of commands still answers it"))
 
-(deftest "a docked panel's narrow footer keeps esc, then the panel's own keys, as a sheet's does"
+(deftest "a docked panel's narrow footer keeps esc, then enter, then the panel's own keys"
   (defn footer [w h cmd]
     (def model (m/make-model :session-id "s-slash"))
     (frame/update model (msg/window-size w h))
@@ -1353,7 +1353,9 @@
   (check (footer 30 10 "/themes") "/themes at 30 columns keeps esc")
   (check (footer 30 10 "/gateway") "/gateway at 30 columns keeps esc")
   (def models (footer 40 16 "/models"))
-  (check (and models (string/find "tab " models)) "/models at 40 columns keeps tab, its own key, beside esc"))
+  (check (and models (string/find "enter  select" models)) "/models at 40 columns keeps enter, the row's action, beside esc")
+  (def models (footer 60 16 "/models"))
+  (check (and models (string/find "tab " models)) "/models at 60 columns keeps tab, its own key, too"))
 
 (deftest "the landing screen at 16-21 rows: /help lists as many at 18 as at 21, never fewer on a taller window, and the tip keeps two rows"
   (defn shown [h]
