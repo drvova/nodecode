@@ -939,7 +939,7 @@
   (def model (m/make-model :session-id "s-b"))
   (frame/update model (msg/window-size 100 30))
   ((commands/handlers "sessions") model "nope")
-  (check (= "No session nope here: /sessions lists them" (said model)) (string "an unknown id is refused as typed: " (said model)))
+  (check (= "No session named “nope”: /sessions lists them" (said model)) (string "an unknown id is refused as typed: " (said model)))
   (set commands/api-call was))
 
 (deftest "sessions: /resume finds a session by the start of its id, when only one id starts so"
@@ -994,7 +994,7 @@
   (frame/update model (msg/window-size 100 30))
   ((commands/handlers "sessions") model "zz")
   (check (= "s-b" (model :session-id)) "two letters move nothing")
-  (check (= "No session zz here: type at least 4 characters of an id; /sessions lists them" (said model)) (said model))
+  (check (= "No session named “zz”: type at least 4 characters of an id; /sessions lists them" (said model)) (said model))
   (check (not (index-of "/api/gateway/sessions?limit=300" asked)) "the list is not even read")
   ((commands/handlers "sessions") model "zzq4")
   (check (= "s-ZZQ4PN8G" (model :session-id)) "four characters find it")
@@ -1052,7 +1052,7 @@
   (def model (m/make-model :session-id "s-b"))
   (frame/update model (msg/window-size 100 30))
   ((commands/handlers "sessions") model "s-N9Q")
-  (check (= "No session s-N9Q here: type at least 4 characters of an id after s-; /sessions lists them"
+  (check (= "No session named “s-N9Q”: type at least 4 characters of an id after s-; /sessions lists them"
             (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text] ""))
   (set commands/api-call was))
 

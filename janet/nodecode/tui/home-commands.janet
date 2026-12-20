@@ -607,23 +607,38 @@
 
 (defn profile-line-refusal
   "A refusal of /profile's words in the TUI's own form, each with its way
-  forward: the verb named and where the verbs are listed, a verb's words
-  and where its usage is read, a profile not there and where they are
-  listed -- not the command line's `Run \"…\"'.  COMMAND is the command as
-  typed (/profiles), /profile unless given."
+  forward, as verbs.janet words every slash command's: a verb's words too
+  many or one wanting (`/profile: switch takes a NAME: /profile switch
+  NAME'), a verb nobody has and where the verbs are listed, a profile not
+  there and where they are listed -- not the command line's `Run \"…\"'.
+  COMMAND is the command as typed (/profiles), /profile unless given."
   [e &opt command]
   (def command (or command "/profile"))
+  (def v (when (dictionary? e) (verbs/find-verb (e :verb) profiles/profile-verbs)))
   (def t (string (or (profiles/usage-refusal e) e)))
   # The verb whose usage the command line points at, if it points at one.
   (def verb (get (peg/match ~(* (thru (* " Run \"" ,command " help ")) (<- (to "\""))) t) 0))
   (def t (curly-quoted (string/trim (peg/replace ~(* " Run \"" ,command " help" (any 1) -1) "" t))))
-  (if-let [[word near] (peg/match ~(* "no profile verb “" (<- (to "”")) "”." (? (* " Did you mean " (<- (to "?")) "?")) -1) t)]
-    (string "No verb named “" word "”: " (if near (string "did you mean " near "? ") "") command " help lists them")
-    # No full stop, as the TUI's other refusals end.
-    (let [t (util/capitalized (string/trimr t "."))]
-      (cond verb (string t ": " command " help " verb " shows its usage")
-            (peg/match ~(* "No profile " (some (if-not (set " ;") 1)) -1) t) (string t ": " command " lists them")
-            t))))
+  (def no-verb (peg/match ~(* "no profile verb “" (<- (to "”")) "”." (? (* " Did you mean " (<- (to "?")) "?")) -1) t))
+  (def no-profile (peg/match ~(* "no profile " (<- (some (if-not (set " ;") 1))) (? (* "; did you mean " (<- (to "?")) "?")) -1) t))
+  (cond
+    (and v (e :extra))
+    (verbs/extra-words-text (v :name) (e :extra)
+                            (string command " " (v :name) " takes " (if (empty? (v :arguments)) "nothing after it" (v :arguments)))
+                            :command command)
+    (and v (e :missing))
+    (verbs/missing-word-text (v :name) (string "a " (e :missing)) (string command " " (v :name) " " (v :arguments)) :command command)
+    no-verb
+    (let [[word near] no-verb]
+      (verbs/no-such-text "verb" word (string command " help lists them")
+                          :near (when near (peg/match ~(any (+ (* "“" (<- (to "”")) "”") 1)) near))))
+    no-profile
+    (let [[name guess] no-profile]
+      (verbs/no-such-text "profile" name (string command " lists them") :near (when guess [guess])))
+    # The verb opens the line in lower case, as it is typed, after the
+    # command; no full stop, as the TUI's other refusals end.
+    verb (verbs/said-by command (string (string/trimr t ".") ": " command " help " verb " shows its usage"))
+    (util/capitalized (string/trimr t "."))))
 
 (defn- with-refusal
   "F's answer, or its refusal as the one line it is."

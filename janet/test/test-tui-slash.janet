@@ -2793,7 +2793,7 @@
   (commands/execute-slash-command model "/resume s-nope")
   (check (= "s-other" (model :session-id)) "an unknown id moves nothing")
   (check (= "/resume s-nope" (editor/value (model :editor))) "the line stays to fix")
-  (check (= "No session s-nope here: /sessions lists them" (status-said model)) (status-said model))
+  (check (= "No session named “s-nope”: /sessions lists them" (status-said model)) (status-said model))
   (set commands/api-call was)
   (each line ["/add" "/remove x" "/rollback 99" "/state"]
     (def model (frame-model 100 30))
@@ -2825,11 +2825,11 @@
   (run "/gateway Setup slack")
   (check (and (dialog/current model) (not (get-in model [:composer-status :error-p]))) (string "Setup sets up: " (status-said model)))
   (run "/gateway telegram extra")
-  (check (= "/gateway telegram takes no more words: /gateway telegram sets it up" (status-said model)) (status-said model))
+  (check (= "/gateway: telegram does not take “extra”: /gateway telegram sets it up" (status-said model)) (status-said model))
   (def names commands/snapshot-names)
   (set commands/snapshot-names (fn [] @["kept"]))
   (run "/snapshots Delete foo")
-  (check (= "No snapshot named “foo” is kept here: /snapshots lists them" (status-said model)) (status-said model))
+  (check (= "No snapshot named “foo”: /snapshots lists them" (status-said model)) (status-said model))
   (set commands/snapshot-names names)
   (run "/cells New foo")
   (check (not (get-in model [:composer-status :error-p])) (status-said model))
@@ -3651,7 +3651,7 @@
   (def model (frame-model 100 30))
   (type-string model "/gateway setup telegram extra")
   (press model :enter)
-  (check (= "/gateway setup takes one CHANNEL: /gateway setup telegram" (status-said model)) (status-said model))
+  (check (= "/gateway: setup does not take “extra”: /gateway setup telegram sets it up" (status-said model)) (status-said model))
   (check (= "/gateway setup telegram extra" (string/trim (editor/value (model :editor)))) "the line is kept"))
 
 (deftest "slash menu: letters typed in capitals read in the case Tab writes, under the ghost"

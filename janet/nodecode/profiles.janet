@@ -609,7 +609,8 @@
   a refusal.  `help [VERB]', or --help or -h anywhere, answers help instead.
   COMMAND names the surface in what help and a refusal say (default
   `nodecode profile').  Words the verbs cannot read raise {:usage TEXT}
-  (usage-refusal); a delete without --yes raises {:needs-yes DETAIL
+  (usage-refusal), with :verb and :extra (the words too many) or :missing
+  (what the verb lacks) when those are why; a delete without --yes raises {:needs-yes DETAIL
   :question Q :name NAME} (needs-yes?)."
   [words &named command]
   (def command (or command "nodecode profile"))
@@ -634,11 +635,19 @@
                                                   (get (verbs/find-verb verb profile-verbs) :arguments ""))))
       (usage-fail verb " has no option " (string/format "%j" o)
                   (if near (string " (did you mean " (verbs/or-list near) "?)") "") ".")))
+  # A word too many or one wanting also carries the words themselves (:verb
+  # with :extra, or :missing), so a surface words it as its own refusals.
   (defn nothing-more []
     (no-stray-option)
     (unless (empty? words)
-      (usage-fail verb " does not take " (string/join (map |(string/format "%j" $) words) " ") ".")))
-  (defn positional [what] (no-stray-option) (if (empty? words) (usage-fail verb " needs a " what ".") (let [w (first words)] (array/remove words 0) w)))
+      (error @{:usage (verbs/usage-fail command verb (string verb " does not take " (string/join (map |(string/format "%j" $) words) " ") "."))
+               :verb verb :extra (tuple ;words)})))
+  (defn positional [what]
+    (no-stray-option)
+    (if (empty? words)
+      (error @{:usage (verbs/usage-fail command verb (string verb " needs a " what "."))
+               :verb verb :missing what})
+      (let [w (first words)] (array/remove words 0) w)))
   (defn last-positional [what] (def w (positional what)) (nothing-more) w)
   (case verb
     "list" (do (nothing-more) (list-text))

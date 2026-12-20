@@ -1210,7 +1210,7 @@
       (and (index-of head by-id) (> (length ws) 2))
       (refuse-tail typed (array/slice ws 2) (string "/cron " head " takes one job's id"))
       (and (index-of head by-id) (not (find-job id)))
-      (error (string "/cron has no job named “" id "”: " (ids-text)))
+      (error (verbs/no-such-text "job" id (ids-text) :command "cron"))
       (= head "show") (show id)
       (= head "run") (with-dyns [:nc/ctx @{:session-id session-id}] (run id))
       (= head "pause") (pause id)

@@ -29,6 +29,7 @@
 # today's usage) without upstream's attention ranking.
 
 (import ../util)
+(import ../verbs)
 (import ../paths)
 (import ../json)
 (import ../client)
@@ -700,12 +701,13 @@
                                    |(say-opened $ (let [t (v "title")] (when (and (string? t) (pos? (length (string/trim t)))) t))
                                                 sid (v "cwd")))
                       (frame/note-session-cwd model (v "cwd"))))))))
-  (defn refuse [&opt why] (composer/refuse-line model line (or why (string "No session " typed " here: /sessions lists them"))))
+  (defn refuse [&opt why] (composer/refuse-line model line (or why (verbs/no-such-text "session" typed "/sessions lists them"))))
   (defn by-prefix []
     (if (< (length usual) (+ 2 4))
       # The s- every id starts with is not counted: say so when it was typed.
-      (refuse (string "No session " typed " here: type at least 4 characters of an id"
-                      (if (string/has-prefix? "s-" (string/ascii-lower typed)) " after s-" "") "; /sessions lists them"))
+      (refuse (verbs/no-such-text "session" typed
+                                  (string "type at least 4 characters of an id"
+                                          (if (string/has-prefix? "s-" (string/ascii-lower typed)) " after s-" "") "; /sessions lists them")))
       (api-call model "GET" "/api/gateway/sessions?limit=300" nil
                 (fn [model v]
                   (def ids (if (indexed? v) (seq [e :in v :let [id (get e "id")] :when (and (string? id) (string/has-prefix? usual id))] id) @[]))
@@ -1499,7 +1501,7 @@
   no snapshot has is refused, the line kept to fix."
   [model name args]
   (if (not (index-of name (snapshot-names)))
-    (refuse-args model "snapshots" args (string "No snapshot named “" name "” is kept here: /snapshots lists them"))
+    (refuse-args model "snapshots" args (verbs/no-such-text "snapshot" name "/snapshots lists them"))
     (dialog/open-picker-dialog
       model (string "Delete " name "?")
       [(row :label "Keep it" :value false) (row :label (string "Delete " name) :value true :tone :danger)]
@@ -1523,13 +1525,16 @@
                "delete" "/snapshots delete NAME"
                "rename" "/snapshots rename NAME NEW"))
   (def name (get words 1))
+  (def what (if (= verb "rename") "a NAME and the NEW one" "one NAME"))
   (cond
-    (not= wants (length words))
+    (< (length words) wants)
+    (refuse-args model "snapshots" args (verbs/missing-word-text verb (if (= verb "rename") what "a NAME") usage :command "snapshots"))
+    (> (length words) wants)
     (refuse-args model "snapshots" args
-                 (string (util/capitalized (string/trim verb)) " takes " (if (= verb "rename") "a NAME and the NEW one" "one NAME") ": " usage))
+                 (verbs/extra-words-text verb (array/slice words wants) (string "/snapshots " verb " takes " what) :command "snapshots"))
     (and (= verb "switch") (= name "fresh")) (fallback model "/snapshots fresh")
     (not (index-of name (snapshot-names)))
-    (refuse-args model "snapshots" args (string "No snapshot named “" name "” is kept here: /snapshots lists them"))
+    (refuse-args model "snapshots" args (verbs/no-such-text "snapshot" name "/snapshots lists them"))
     (= verb "delete") (delete-snapshot-asked model name args)
     (= verb "rename")
     (let [new (words 2)]
@@ -1964,9 +1969,9 @@
                                     (deep= words @["fresh"])
                                     (fallback model (string "/snapshots " args))
                                     (= "fresh" (words 0))
-                                    (do (refuse-args model "snapshots" args "Fresh takes no NAME: /snapshots fresh") [model nil])
+                                    (do (refuse-args model "snapshots" args (verbs/extra-words-text "fresh" (array/slice words 1) "/snapshots fresh takes nothing after it" :command "snapshots")) [model nil])
                                     (do (refuse-args model "snapshots" args
-                                                     (string "No action named “" (words 0) "”: /snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them"))
+                                                     (verbs/no-such-text "action" (words 0) "/snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them"))
                                       [model nil])))
                 "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (show model text :error-p error-p)))))
                 # Words after /exit are a slip, not a reason to lose the session.
@@ -2002,17 +2007,19 @@
                               (do (channel-setup/open-channel-setup model (get words 1)) [model nil])
                               (= "setup" part)
                               (let [named (find |(= (cs/channel-id (string/ascii-lower (words 1))) ($ 0)) cs/offered)]
-                                (refuse-args model "gateway" args (string "/gateway setup takes one CHANNEL: /gateway setup " (if named (named 0) "slack")))
+                                (refuse-args model "gateway" args (verbs/extra-words-text "setup" (array/slice words 2)
+                                                                           (if named (string "/gateway setup " (named 0) " sets it up") "/gateway setup takes one channel")
+                                                                           :command "gateway"))
                                 [model nil])
                               # A channel named alone is set up, as the menu's row would.
                               (and (= 1 (length words)) channel)
                               (do (channel-setup/open-channel-setup model (words 0)) [model nil])
                               channel
-                              (do (refuse-args model "gateway" args (string "/gateway " (words 0) " takes no more words: /gateway " (words 0) " sets it up")) [model nil])
+                              (do (refuse-args model "gateway" args (verbs/extra-words-text part (array/slice words 1) (string "/gateway " part " sets it up") :command "gateway")) [model nil])
                               # The gateway itself runs from the shell.
                               (index-of part ["on" "off" "status" "start" "stop"])
                               (do (refuse-args model "gateway" args "The gateway runs from the shell: nodecode gateway on keeps it running; /gateway sets a channel up") [model nil])
-                              (do (refuse-args model "gateway" args (string "No part named “" (words 0) "”: /gateway setup [CHANNEL] sets a channel up; /gateway alone shows the channels"))
+                              (do (refuse-args model "gateway" args (verbs/no-such-text "part" (words 0) "/gateway setup [CHANNEL] sets a channel up; /gateway alone shows the channels"))
                                 [model nil])))})
   (set home/api-call api-call)
   (set home/admin-call admin-call)

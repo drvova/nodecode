@@ -187,6 +187,19 @@
 
 (defn- curly [s] (string "“" s "”"))
 
+(defn no-such-text
+  "What every slash command says when TYPED names no KIND it has, in one
+  sentence: `No KIND named “TYPED”: WAY', WAY where they are listed or
+  what it takes; with NEAR (spellings TYPED likely meant), `did you mean
+  “X”?' before WAY.  With COMMAND (as typed, with or without its slash) the
+  command says it: `/COMMAND has no KIND named “TYPED”: WAY', as a cell's
+  refusal, which the TUI shows as written, reads."
+  [kind typed way &named near command]
+  (string (if command (string "/" (string/triml (string command) "/") " has no ") "No ")
+          kind " named " (curly (string (or typed ""))) ": "
+          (if (and near (not (empty? near))) (string "did you mean " (joined (map curly near)) "? ") "")
+          way))
+
 (defn no-choice-text
   "What every slash command says when TYPED is none of its CHOICES, in one
   sentence: `/COMMAND has no choice named “TYPED”: it takes A, B or C.',
@@ -195,16 +208,30 @@
   its slash; a choice may carry its argument (\"show ID\"), which the list
   shows and the suggestion leaves out."
   [command typed choices]
-  (def command (string "/" (string/triml (string command) "/")))
   (def typed (string (or typed "")))
   (def heads (map |(first (string/split " " $)) choices))
   (def near (nearest-words (string/ascii-lower typed) heads))
-  (string command " has no choice named " (curly typed) ": it takes " (joined choices) "."
+  (string (no-such-text "choice" typed (string "it takes " (joined choices) ".") :command command)
           (if near (string " Did you mean " (joined (map curly near)) "?") "")))
+
+(defn said-by
+  "TEXT as COMMAND's own refusal: `/COMMAND: TEXT', the verb kept in lower
+  case as it is typed; TEXT alone with no COMMAND (a cell's refusal, which
+  the TUI opens with its command)."
+  [command text]
+  (if command (string "/" (string/triml (string command) "/") ": " text) text))
 
 (defn extra-words-text
   "What a slash command says of the words TAIL after VERB, which takes none
   of them, in one sentence: `VERB does not take “X” “Y”: USAGE', USAGE
-  what it does take (`/cron jobs takes nothing after it')."
-  [verb tail usage]
-  (string verb " does not take " (string/join (map curly tail) " ") ": " usage))
+  what it does take (`/cron jobs takes nothing after it').  With COMMAND
+  it opens `/COMMAND: ' (said-by)."
+  [verb tail usage &named command]
+  (said-by command (string verb " does not take " (string/join (map curly tail) " ") ": " usage)))
+
+(defn missing-word-text
+  "What a slash command says when VERB lacks the word it takes, in one
+  sentence: `VERB takes WHAT: USAGE' (`pair takes a code: /channels pair
+  CODE').  With COMMAND it opens `/COMMAND: ' (said-by)."
+  [verb what usage &named command]
+  (said-by command (string verb " takes " what ": " usage)))

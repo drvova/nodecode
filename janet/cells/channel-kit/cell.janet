@@ -166,9 +166,11 @@
           (string (section-summary decl (config/get-in (decl :path))) "\n" (section-text decl)))
         found (off-channel-line word)
         # Refused, not answered: a shell keeps the line it typed.
-        word (errorf "%s is no channel: setup takes %s" (first words)
-                     (if (< (length channels) 2) (string/join channels)
-                       (string (string/join (array/slice channels 0 -2) ", ") " or " (last channels))))
+        word (error (verbs/no-such-text "channel" (first words)
+                                        (string "setup takes "
+                                                (if (< (length channels) 2) (string/join channels)
+                                                  (string (string/join (array/slice channels 0 -2) ", ") " or " (last channels))))
+                                        :command "channels"))
         (string (string/join (seq [[c running] :in known :let [d (sections (string "channels." c))]]
                                (if running (section-summary d (config/get-in (d :path))) (off-channel-line c)))
                              "\n")
@@ -209,11 +211,11 @@
     "setup" (setup-command (array/slice words 1) session-id)
     # Refused, not answered: a room says `/channels: …' and a shell keeps the line.
     "pair" (case (length words)
-             1 (error "pair takes the code: /channels pair CODE")
+             1 (error (verbs/missing-word-text "pair" "a code" "/channels pair CODE"))
              2 (pair (words 1))
              (error (verbs/extra-words-text (first words) (array/slice words 2) "/channels pair takes one code")))
     "unpair" (case (length words)
-               1 (error "unpair takes the user id: /channels unpair USER")
+               1 (error (verbs/missing-word-text "unpair" "a user id" "/channels unpair USER"))
                2 (unpair (words 1))
                (error (verbs/extra-words-text (first words) (array/slice words 2) "/channels unpair takes one user id")))
     # status is the bare report by name, as the command's description offers it.

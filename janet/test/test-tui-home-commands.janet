@@ -1042,7 +1042,7 @@ print(json.dumps(res))
 (deftest "/profile switch refused keeps the line, says it as the other verbs do, and knows the home it runs"
   (def model (frame-model 100 30))
   (run-line model "/profile switch nosuch")
-  (check (= "No profile nosuch: /profile lists them" (status-said model)) (status-said model))
+  (check (= "No profile named “nosuch”: /profile lists them" (status-said model)) (status-said model))
   (check (= "/profile switch nosuch" (editor/value (model :editor))) (editor/value (model :editor)))
   (history/replace-composer-text model "")
   # The home this shell runs, outside the roster: already running, not "no profile".
@@ -1522,9 +1522,9 @@ print(json.dumps(res))
   (check (= "No verb named “zzz”: /profile help lists them" (home/profile-line-refusal "no profile verb \"zzz\". Run \"/profile help\" to see the verbs.")))
   (check (= "No verb named “lst”: did you mean “list”? /profile help lists them"
             (home/profile-line-refusal "no profile verb \"lst\". Did you mean \"list\"? Run \"/profile help\" to see the verbs.")))
-  (check (= "No profile x: /profile lists them" (home/profile-line-refusal "no profile x")) "a profile not there says where they are listed")
-  (check (= "No profile x; did you mean y?" (home/profile-line-refusal "no profile x; did you mean y?")) "a near name is its own way forward")
-  (check (= "List does not take “extra”: /profile help list shows its usage" (home/profile-line-refusal @{:usage "list does not take \"extra\". Run \"/profile help list\" to see its usage."}))
+  (check (= "No profile named “x”: /profile lists them" (home/profile-line-refusal "no profile x")) "a profile not there says where they are listed")
+  (check (= "No profile named “x”: did you mean “y”? /profile lists them" (home/profile-line-refusal "no profile x; did you mean y?")) "a near name is its own way forward")
+  (check (= "/profile: list does not take “extra”: /profile list takes nothing after it" (home/profile-line-refusal @{:usage "list does not take \"extra\". Run \"/profile help list\" to see its usage." :verb "list" :extra ["extra"]}))
          "the TUI's quotes, no full stop, and where the verb's usage is read")
   (run-line model "/profiles zzz")
   (check (= "No verb named “zzz”: /profiles help lists them" (status-said model)) (string "the alias typed is named: " (status-said model)))
@@ -1533,7 +1533,7 @@ print(json.dumps(res))
   (def was commands/snapshot-names)
   (set commands/snapshot-names (fn [] @["before-tests"]))
   (run-line model "/snapshots delete nope")
-  (check (= "No snapshot named “nope” is kept here: /snapshots lists them" (status-said model)) (status-said model))
+  (check (= "No snapshot named “nope”: /snapshots lists them" (status-said model)) (status-said model))
   (check (= "/snapshots delete nope" (editor/value (model :editor))))
   (history/replace-composer-text model "")
   (run-line model "/snapshots delete before-tests")
@@ -1541,10 +1541,10 @@ print(json.dumps(res))
   (check (= "Keep it" (get (dialog/picker-highlighted-row (dialog/current model)) :label)) "and a stray Enter keeps it")
   (press model :escape)
   (history/replace-composer-text model "")
-  (each [line said] [["/snapshots switch nope" "No snapshot named “nope” is kept here: /snapshots lists them"]
-                     ["/snapshots restore nope" "No snapshot named “nope” is kept here: /snapshots lists them"]
-                     ["/snapshots switch" "Switch takes one NAME: /snapshots switch NAME, or /snapshots fresh"]
-                     ["/snapshots rename before-tests" "Rename takes a NAME and the NEW one: /snapshots rename NAME NEW"]]
+  (each [line said] [["/snapshots switch nope" "No snapshot named “nope”: /snapshots lists them"]
+                     ["/snapshots restore nope" "No snapshot named “nope”: /snapshots lists them"]
+                     ["/snapshots switch" "/snapshots: switch takes a NAME: /snapshots switch NAME, or /snapshots fresh"]
+                     ["/snapshots rename before-tests" "/snapshots: rename takes a NAME and the NEW one: /snapshots rename NAME NEW"]]
     (run-line model line)
     (check (= said (status-said model)) (string line ": " (status-said model)))
     (check (= line (editor/value (model :editor))) (string line " keeps the line"))
@@ -1785,7 +1785,7 @@ print(json.dumps(res))
   (def [_ v] (try [true (profiles/profile-command ["Help"] :command "/profile")] ([e] [false e])))
   (check (and (string? v) (string/find "/profile" v)) (string "/profile Help is the help: " (string/format "%j" v)))
   (def [ok e] (try [true (profiles/profile-command ["LIST" "extra"] :command "/profile")] ([e] [false e])))
-  (check (and (not ok) (= "List does not take “extra”: /profile help list shows its usage" (home/profile-line-refusal e "/profile")))
+  (check (and (not ok) (= "/profile: list does not take “extra”: /profile list takes nothing after it" (home/profile-line-refusal e "/profile")))
          (string "LIST is the list verb: " (string/format "%j" e)))
   (def [ok e] (try [true (profiles/profile-command ["lsit"] :command "/profile")] ([e] [false e])))
   (check (= "No verb named “lsit”: did you mean “list”? /profile help lists them" (home/profile-line-refusal e "/profile"))
@@ -1825,9 +1825,9 @@ print(json.dumps(res))
 (deftest "/profile's verb refusals each say the way forward: the verb's usage, or where the profiles are listed"
   (with-home (fn []
     (def model (frame-model 100 30))
-    (each [line said] [["/profile use" "Use needs a NAME: /profile help use shows its usage"]
-                       ["/profile USE nosuch" "No profile nosuch: /profile lists them"]
-                       ["/profile delete nosuch" "No profile nosuch: /profile lists them"]]
+    (each [line said] [["/profile use" "/profile: use takes a NAME: /profile use NAME"]
+                       ["/profile USE nosuch" "No profile named “nosuch”: /profile lists them"]
+                       ["/profile delete nosuch" "No profile named “nosuch”: /profile lists them"]]
       (run-line model line)
       (check (= said (status-said model)) (string line ": " (status-said model)))
       (check (= line (editor/value (model :editor))) (string line " stays on the line"))
@@ -1977,7 +1977,7 @@ print(json.dumps(res))
   (set m/slash-fallback (fn [model line] (array/push sent line) [model nil]))
   (each line ["/snapshots fresh extra" "/SNAPSHOTS FRESH extra"]
     (run-line model line)
-    (check (= "Fresh takes no NAME: /snapshots fresh" (status-said model)) (string line ": " (status-said model)))
+    (check (= "/snapshots: fresh does not take “extra”: /snapshots fresh takes nothing after it" (status-said model)) (string line ": " (status-said model)))
     (check (= line (editor/value (model :editor))) (string line " keeps the line"))
     (history/replace-composer-text model ""))
   (check (empty? sent) (string/format "nothing sent on: %q" sent))
@@ -2205,10 +2205,10 @@ print(json.dumps(res))
 (deftest "/profile takes new, add, ls, show, rm and remove for its verbs, and a slip offers the verb's name"
   (def model (frame-model 100 30))
   (run-line model "/profile new")
-  (check (= "Create needs a NAME: /profile help create shows its usage" (status-said model)) (status-said model))
+  (check (= "/profile: create takes a NAME: /profile create NAME [--blank | --clone-all] [--from NAME] [--description TEXT]" (status-said model)) (status-said model))
   (history/replace-composer-text model "")
   (run-line model "/profile rm")
-  (check (string/has-prefix? "Delete needs a NAME" (status-said model)) (status-said model))
+  (check (string/has-prefix? "/profile: delete takes a NAME" (status-said model)) (status-said model))
   (history/replace-composer-text model "")
   (check (= (profiles/profile-command ["list"]) (profiles/profile-command ["ls"])) "ls lists")
   (check (= (profiles/profile-command ["list"]) (profiles/profile-command ["show"])) "show lists")
@@ -2308,12 +2308,12 @@ print(json.dumps(res))
 (deftest "/profile create --blnk x names the misspelled option, not the NAME after it"
   (def model (frame-model 100 30))
   (run-line model "/profile create --blnk x")
-  (check (= "Create has no option “--blnk” (did you mean “--blank”?): /profile help create shows its usage"
+  (check (= "/profile: create has no option “--blnk” (did you mean “--blank”?): /profile help create shows its usage"
             (status-said model)) (status-said model))
   (check (not (find |(= "x" ($ :name)) (profiles/profiles))) "nothing created")
   (history/replace-composer-text model "")
   (run-line model "/profile use --x")
-  (check (= "Use has no option “--x”: /profile help use shows its usage" (status-said model)) (status-said model))
+  (check (= "/profile: use has no option “--x”: /profile help use shows its usage" (status-said model)) (status-said model))
   (history/replace-composer-text model ""))
 
 (deftest "/context takes the names its list shows: standing prompt, over time"
@@ -2674,5 +2674,26 @@ print(json.dumps(res))
   (def [_ offset visible] (dialog/dialog-body-viewport d 4))
   (check (and (= 0 offset) (= 3 visible)) (string/format "the heading waits for its row: %j" [offset visible]))
   (press model :escape))
+
+(deftest "verb refusals read one way: /CMD: then the verb in lower case, and a name not there is quoted"
+  (with-home (fn []
+    (def model (frame-model 100 30))
+    (def was commands/snapshot-names)
+    (set commands/snapshot-names (fn [] @["kept"]))
+    (each [line said] [["/profile list extra" "/profile: list does not take “extra”: /profile list takes nothing after it"]
+                       ["/profile switch" "/profile: switch takes a NAME: /profile switch NAME"]
+                       ["/profile delete nosuchprof" "No profile named “nosuchprof”: /profile lists them"]
+                       ["/snapshots switch" "/snapshots: switch takes a NAME: /snapshots switch NAME, or /snapshots fresh"]
+                       ["/snapshots delete a b" "/snapshots: delete does not take “b”: /snapshots delete takes one NAME"]
+                       ["/gateway setup telegram extra" "/gateway: setup does not take “extra”: /gateway setup telegram sets it up"]]
+      (run-line model line)
+      (check (= said (status-said model)) (string line ": " (status-said model)))
+      (check (= line (editor/value (model :editor))) (string line " stays on the line"))
+      (history/replace-composer-text model ""))
+    (set commands/snapshot-names was)
+    (check (= "/channels has no channel named “zz”: setup takes telegram" (verbs/no-such-text "channel" "zz" "setup takes telegram" :command "channels")))
+    (check (= "pair takes a code: /channels pair CODE" (verbs/missing-word-text "pair" "a code" "/channels pair CODE")))
+    (check (= "/kilo has no choice named “zz”: it takes login or status." (verbs/no-choice-text "kilo" "zz" ["login" "status"]))
+           "the choice refusal is the same sentence"))))
 
 (finish)

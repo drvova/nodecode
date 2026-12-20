@@ -369,7 +369,7 @@
 ((provider :close))
 ((tg :close))
 (deftest "/channels: a verb in any case runs; one it does not know is refused with its choices"
-  (check-error "pair takes the code: /channels pair CODE" ((k 'channels-command) "PAIR" room))
+  (check-error "pair takes a code: /channels pair CODE" ((k 'channels-command) "PAIR" room))
   (def [ok why] (try [true ((k 'channels-command) "foo" room)] ([e] [false (string e)])))
   (check (and (not ok) (= "/channels has no choice named “foo”: it takes status, setup, pair CODE, unpair USER or paired." why)) (string "refused, the choices named: " why))
   (check (= "[status|setup CHANNEL|pair CODE|unpair USER|paired]" (get-in cells/state [:commands "channels" :args])) "its usage words")
@@ -394,13 +394,13 @@
   (check (string/find "token_file (" one) "with its options")
   (check (not (string/find "channels.slack" one)) "and no other channel's")
   (def [ok why] (try [true ((k 'channels-command) "setup zz" outside)] ([e] [false (string e)])))
-  (check (and (not ok) (string/has-prefix? "zz is no channel: setup takes " why) (string/find "telegram" why))
+  (check (and (not ok) (string/has-prefix? "/channels has no channel named “zz”: setup takes " why) (string/find "telegram" why))
          (string "an unknown channel is refused, the channels named: " why))
   (def bare ((k 'channels-command) "setup" outside))
   (check (string/find "channels.telegram: " bare) "bare setup says each channel's state")
   (check (not (string/find "token_file (" bare)) "but not every option")
   (check (string/find "/gateway setup" bare) "and where to set one up")
-  (check-error "unpair takes the user id: /channels unpair USER" ((k 'channels-command) "unpair" outside)))
+  (check-error "unpair takes a user id: /channels unpair USER" ((k 'channels-command) "unpair" outside)))
 
 (deftest "/channels setup names an off channel the same whatever ran before: off, and where to set it up"
   (def outside "s-not-a-room")
@@ -428,7 +428,7 @@
   (check (= "unpair does not take “extra”: /channels unpair takes one user id" (why-of "unpair 123 extra")) (why-of "unpair 123 extra"))
   (check (= "paired does not take “extra”: /channels paired takes nothing after it" (why-of "paired extra")) (why-of "paired extra"))
   (check (= "Status does not take “x”: /channels status takes nothing after it" (why-of "Status x")) (why-of "Status x"))
-  (check (= "pair takes the code: /channels pair CODE" (why-of "pair")) "no code still asks for it")
+  (check (= "pair takes a code: /channels pair CODE" (why-of "pair")) "no code still asks for it")
   (check (deep= ((k 'channels-command) "" outside) ((k 'channels-command) "status" outside)) "status answers as the bare command does"))
 
 (deftest "/voice quotes a word it does not take as typed"
