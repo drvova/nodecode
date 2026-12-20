@@ -3808,4 +3808,18 @@ print(json.dumps({"seen": seen}))
   (check (= :syntax-keyword (tone-of "```swift\nfunc main() {\n}\n```" "func")) "swift: func")
   (check (not= :syntax-keyword (tone-of "```js\nfunc(1)\n```" "func")) "js: a func call stays a function name"))
 
+(deftest "under NO_COLOR a link still carries its OSC-8 target, so the terminal can open it"
+  (def env (seq [k :in ["NO_COLOR" "TERM"]] [k (os/getenv k)]))
+  (defer (do (each [k v] env (os/setenv k v)) (theme/set-color-profile! :none))
+    (os/setenv "NO_COLOR" "1")
+    (os/setenv "TERM" "xterm-256color")
+    (theme/set-color-profile! :auto)
+    (def row (string/join ((lay/llines-rows (md/markdown-llines "- [Docs](https://example.com/alpha/docs)" :width 60) 60) 0) "\n"))
+    (check (= :none (theme/effective-color-profile)) "NO_COLOR takes the colour away")
+    (check (string/find "\e]8;;https://example.com/alpha/docs\e\\" row) (string/format "the link keeps its target: %q" row))
+    (os/setenv "TERM" "dumb")
+    (theme/set-color-profile! :auto)
+    (def dumb (string/join ((lay/llines-rows (md/markdown-llines "- [Docs](https://example.com/alpha/docs)" :width 60) 60) 0) "\n"))
+    (check (not (string/find "\e]8;;" dumb)) (string/format "a dumb terminal gets no escapes: %q" dumb))))
+
 (finish)

@@ -95,7 +95,7 @@
   (when (and fill-bg (or force-bg (nil? (style :bg)))) (set style (theme/style-with style :bg fill-bg)))
   (when (and shadow (not= tone :thought)) (set style (theme/shadow-style style)))
   (def painted (theme/styled (s :text) style))
-  (if (and (bytes? (s :link)) (not= (theme/effective-color-profile) :none))
+  (if (and (bytes? (s :link)) (theme/hyperlinks?))
     (osc8-wrap painted (s :link))
     painted))
 

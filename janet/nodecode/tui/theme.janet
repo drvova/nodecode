@@ -152,13 +152,28 @@
   [&named is-tty getenv]
   (picture/color-profile :is-tty (if (nil? is-tty) true is-tty) :getenv getenv))
 
+# Whether links carry their OSC-8 target, settled with the profile: NO_COLOR
+# takes the colour away, not the links, so only a terminal that takes no
+# escapes at all (or a pinned :none) goes without them.
+(var- hyperlinks-setting nil)
+
 (defn effective-color-profile
   "The profile frames render under, resolving :auto once."
   []
-  (when (= color-profile-setting :auto) (set color-profile-setting (detect-color-profile)))
+  (when (= color-profile-setting :auto)
+    (set color-profile-setting (detect-color-profile))
+    (set hyperlinks-setting (not= :none (detect-color-profile :getenv |(unless (= $ "NO_COLOR") (os/getenv $))))))
   color-profile-setting)
 
-(defn set-color-profile! "Pin the profile (tests pin :none)." [p] (set color-profile-setting p))
+(defn hyperlinks?
+  "Whether a link paints with its OSC-8 target, so the terminal can open it."
+  []
+  (def profile (effective-color-profile))
+  (if (nil? hyperlinks-setting) (not= :none profile) hyperlinks-setting))
+
+(defn set-color-profile! "Pin the profile (tests pin :none)." [p]
+  (set color-profile-setting p)
+  (set hyperlinks-setting nil))
 
 # --------------------------------------- blending, contrast, the dim primitive
 
