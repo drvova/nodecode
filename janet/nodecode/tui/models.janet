@@ -390,7 +390,10 @@
       [;(seq [[i b] :pairs (or (state "chain") [])]
           (own :label (string (inc i) ". " (b "model"))
                :detail (string (b "provider") " · " (backup-record-words b))
-               :value [:backup :remove i]))
+               # The backup itself, not only its place: the one that takes
+               # its place is another row (a click that ran one is not
+               # taken for a click on the next).
+               :value [:backup :remove i (b "provider") (b "model")]))
        (own :label "Add a backup…" :detail "pick a model; it goes last" :value [:backup :add] :search-stays true)
        ;(if none [] [(own :label "Test backups" :detail "asks each backup once" :value [:backup :test])])
        (own :heading true)
@@ -617,9 +620,10 @@
                    :remove (let [chain (chain-pairs state)]
                              (dialog/set-dialog model nil)
                              # The row that takes its place stays selected.
-                             (def next (min (tokens 2) (- (length chain) 2)))
-                             (write-backups model {"chain" [;(array/slice chain 0 (tokens 2)) ;(array/slice chain (inc (tokens 2)))]}
-                                            (when (>= next 0) [:backup :remove next])))
+                             (def left [;(array/slice chain 0 (tokens 2)) ;(array/slice chain (inc (tokens 2)))])
+                             (def next (min (tokens 2) (dec (length left))))
+                             (write-backups model {"chain" left}
+                                            (when (>= next 0) [:backup :remove next ((left next) "provider") ((left next) "model")])))
                    :toggle (let [on (seq [t :in (or (state "triggers") [])
                                           :when (if (= (t "id") (tokens 2)) (not (t "on")) (t "on"))]
                                       (t "id"))]

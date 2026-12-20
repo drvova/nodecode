@@ -602,4 +602,35 @@
   (check (not (find |(string/find "█" $) panel)) (string/format "no scrollbar beside a list that fits:\n%s" (string/join frame "\n")))
   (press model :escape))
 
+(deftest "/models Backup: each click after the first on a trigger row switches it, as on the /settings sheet"
+  (cells/api "POST" "/api/gateway/failover" {"chain" [{"provider" "acme" "model" "m2"}] "on" ["rate_limit" "slow_start"]})
+  (def model (m/make-model :session-id "s-mb"))
+  (frame/update model (msg/window-size 120 36))
+  (models/open-models-picker model :tab "backup")
+  (defn on? [] (truthy? (index-of "slow_start" (config/get-in ["failover" "on"]))))
+  (defn click []
+    (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+    (def y (find-index |(string/find "slow start" $) rows))
+    (def x (string/find "slow start" (rows y)))
+    (each kind [:click :release] (frame/update model (msg/mouse kind (+ x 2) (+ y 1) :button :left))))
+  (click)
+  (check (on?) "the first click only picks the row")
+  (def seen (seq [_ :range [0 4]] (click) (on?)))
+  (check (deep= @[false true false true] seen) (string/format "one switch a click: %j" seen))
+  # A removed backup's place is another backup's row: the click that took
+  # one out only picks the next.
+  (cells/api "POST" "/api/gateway/failover" {"chain" [{"provider" "acme" "model" "m2"} {"provider" "acme" "model" "m1"}]})
+  (dialog/set-dialog model nil)
+  (models/open-models-picker model :tab "backup")
+  (defn chain [] (map |($ "model") (config/get-in ["failover" "chain"])))
+  (defn click-first []
+    (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+    (def y (find-index |(string/find "1. m" $) rows))
+    (each kind [:click :release] (frame/update model (msg/mouse kind (+ 2 (string/find "1. m" (rows y))) (+ y 1) :button :left))))
+  (click-first)
+  (click-first)
+  (check (deep= @["m1"] (chain)) (string/format "the second click takes m2 out: %j" (chain)))
+  (click-first)
+  (check (deep= @["m1"] (chain)) (string/format "the next click only picks m1: %j" (chain))))
+
 (finish)

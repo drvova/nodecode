@@ -1987,11 +1987,18 @@
             # same row is Enter, however long after, as on a sheet's list.
             # (A hover lands the selection, so the row is always chosen
             # before the press: the click that picked it is what counts.)
-            # The window losing focus forgets it (tui/frame).
+            # The window losing focus forgets it (tui/frame).  A click that
+            # ran a row leaves it picked (a toggle flipped, the list opened
+            # again on it), so each further click on it runs it again, till
+            # a key is pressed; the row is known by its dialog, tab and value.
             (and (= pressed :row) (dialog-apply-hover model y))
-            (do (if (= (dialog :last-click) (dialog :selection))
-                  (do (put dialog :last-click nil) (picker-dialog-key model (msg/key :enter)))
-                  (put dialog :last-click (dialog :selection)))
+            (do (def at (dialog :selection))
+                (def ran [(dialog :title) (dialog :tab) (picker-highlighted-value dialog) (model :key-epoch)])
+                (if (or (= (dialog :last-click) at) (and (ran 2) (deep= ran (model :click-ran))))
+                  (do (put dialog :last-click nil)
+                      (picker-dialog-key model (msg/key :enter))
+                      (put model :click-ran (when (ran 2) ran)))
+                  (do (put model :click-ran nil) (put dialog :last-click at)))
                 [model nil])
             (and target (deep= target pressed) (= :dialog-tab (target 0))) (do (picker-tab-pick model (target 1)) [model nil])
             (and target (deep= target pressed) (= :key (target 0)) key-handler)

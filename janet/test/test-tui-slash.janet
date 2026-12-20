@@ -3495,6 +3495,9 @@
   (os/sleep 0.7)
   (click)
   (check (deep= @[:b] picked) (string/format "a second click a while later runs it: %j" picked))
+  # Opened again by a key (a click that ran a row keeps it picked only
+  # till then).
+  (press model "x")
   (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "Alpha" :value :a) (dialog/picker-row :label "Beta" :value :b)]
                              (fn [model v] (array/push picked v) nil))
   (frame/compose-frame model)
