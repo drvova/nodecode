@@ -1088,16 +1088,35 @@
 
 (defn- caret-window
   "[shown before-caret] of VALUE, its caret at byte CARET, in ROOM columns:
-  the value whole while the caret's column fits, else from where the caret
-  stays in view, a leading `…' marking what went."
+  the value whole while it fits with the caret's column, else from where
+  the caret stays in view, a leading `…' marking what went before and a
+  trailing one what goes on past the room."
   [value caret room]
   (def before (string/slice value 0 caret))
-  (if (or (< room 4) (< (theme/text-display-width before) room)) [value before]
-    (do (var start 0)
-      (while (>= (+ 1 (theme/text-display-width (string/slice value start caret))) room)
+  # The first byte the view starts at for the caret's column to stay under BOUND.
+  (defn start-for [bound]
+    (var start 0)
+    (when (>= (theme/text-display-width before) bound)
+      (while (>= (+ 1 (theme/text-display-width (string/slice value start caret))) bound)
         (++ start)
-        (while (and (< start caret) (= 0x80 (band (in value start) 0xC0))) (++ start)))
-      [(string "…" (string/slice value start)) (string "…" (string/slice value start caret))])))
+        (while (and (< start caret) (= 0x80 (band (in value start) 0xC0))) (++ start))))
+    start)
+  (defn view [start] (if (pos? start) [(string "…" (string/slice value start)) (string "…" (string/slice value start caret))]
+                       [value before]))
+  # Text going on past the room is cut there to a trailing `…', the
+  # character under the caret kept left of it (a wide one needs its two
+  # columns): the caret's bound narrows until it is.
+  (if (< room 4) [value before]
+    (do (var bound room)
+      (var out nil)
+      (while (nil? out)
+        (def [shown at] (view (start-for bound)))
+        (def kept (text/take-prefix shown (dec room)))
+        (cond (<= (theme/text-display-width shown) room) (set out [shown at])
+              (or (> (theme/text-display-width kept) (theme/text-display-width at)) (<= bound 2))
+              (set out [(string kept "…") at]))
+        (-- bound))
+      out)))
 
 (defn dialog-input-window
   "[shown before-caret] of DIALOG's field value in a WIDTH-column panel

@@ -4826,4 +4826,27 @@
   (put connection/connection-checks key nil)
   (press model :escape))
 
+(deftest "dialog: a field's value cut on the right says so with a trailing …, the caret left of it"
+  (defn field-row [model] (find |(string/find "Name" $) (map lay/plain-frame-row (frame/compose-frame model))))
+  (each value ["Quarterly cloud cost review notes and follow ups" "数据管道迁移计划与成本审查会议记录以及后续行动项目清单"]
+    (def model (frame-model 31 8))
+    (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input value :input-max 128))
+    (dialog/set-dialog model d)
+    (press model :home)
+    (def row (string/trimr (field-row model)))
+    (check (string/has-suffix? "…" (string/trimr row "│ ")) (string/format "%s at Home: the rest is marked %j" value row))
+    (check (not (string/find "Name  …" row)) (string/format "nothing cut on the left at Home: %j" row))
+    (each _ (range 20) (press model :right))
+    (def row (string/trimr (field-row model)))
+    (def core (string/trimr row "│ "))
+    (check (and (string/find "Name  …" core) (string/has-suffix? "…" core))
+           (string/format "%s mid-value: cut on both sides, both marked %j" value row))
+    (def [cx] (dialog/dialog-cursor model))
+    (check (< cx (theme/text-display-width (string/slice core 0 (- (length core) (length "…")))))
+           (string/format "%s: the caret %d left of the trailing … in %j" value cx row))
+    (press model :end)
+    (def row (string/trimr (field-row model) "│ "))
+    (check (not (string/has-suffix? "…" row)) (string/format "at the end nothing is cut on the right: %j" row))
+    (press model :escape)))
+
 (finish)
