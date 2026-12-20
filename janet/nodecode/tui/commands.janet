@@ -1794,35 +1794,27 @@
           (if (string/find "." (util/basename path)) path (string path ".md")))))
 
 (defn export-path-words
-  "What /export ARGS names: [PATH FORCE REFUSAL].  A trailing `!' is FORCE; a
-  path in quotes (\"…\", '…' or “…”) is PATH without them, so it may hold
-  spaces.  A quote opened and never closed is refused.  Words after the closing quote, or after a file or folder that is
+  "What /export ARGS names: [PATH FORCE REFUSAL].  A trailing `!' is FORCE;
+  the path is read as a shell reads one word (verbs/typed-path): in quotes
+  it may hold spaces, a quote never closed is refused, and so are words
+  after the closing quote.  Bare words after a file or folder that is
   there when the whole is not (from HERE, as markdown-export-path reads
-  it), are no part of a path: REFUSAL says so."
+  it) are no part of a path: REFUSAL says so."
   [args &opt here]
   (def t (string/trim (or args "")))
   (def force (string/has-suffix? "!" t))
   (def t (if force (string/trimr (string/slice t 0 -2)) t))
-  (def quoted (some (fn [[open close]]
-                      (when (string/has-prefix? open t)
-                        (when-let [end (string/find close t (length open))]
-                          [(string/slice t (length open) end) (string/trim (string/slice t (+ end (length close))))])))
-                    util/quote-pairs))
-  # A quote opened and never closed is no part of a name: the path is unsure.
-  (def unclosed (unless quoted (find |(string/has-prefix? ($ 0) t) util/quote-pairs)))
+  (def [path why quoted] (verbs/typed-path t "export"))
   (def words (string/split " " t))
-  (def there (unless (or quoted unclosed (os/stat (util/resolve-path t here)))
+  # Words read as typed (no quote, no backslash): the part that is there.
+  (def there (unless (or why quoted (not= path t) (os/stat (util/resolve-path t here)))
                (find |(os/stat (util/resolve-path (string/join (array/slice words 0 $) " ") here))
                      (range (dec (length words)) 0 -1))))
-  (defn refuse [tail how] [nil force (verbs/said-by "export" (string (verbs/curly tail) " is not part of the path: " how))])
   (cond
-    unclosed [nil force (verbs/said-by "export" (string "the quote before "
-                                                        (verbs/curly (first (string/split " " (string/slice t (length (unclosed 0))))))
-                                                        " is never closed: close it after the path"))]
-    (and quoted (not (empty? (quoted 1)))) (refuse (quoted 1) "the path ends at its closing quote")
-    quoted [(quoted 0) force nil]
-    there (refuse (string/trim (string/join (array/slice words there) " ")) "quote a path with spaces")
-    [t force nil]))
+    why [nil force why]
+    there [nil force (verbs/said-by "export" (string (verbs/curly (string/trim (string/join (array/slice words there) " ")))
+                                                     " is not part of the path: quote a path with spaces"))]
+    [path force nil]))
 
 (defn export-target
   "Where /export ARGS writes NAME, or [nil why]: a file named outright that
@@ -2190,17 +2182,21 @@
                 "import" (fn [model args]
                            (def said (string/trim args))
                            (def words (filter |(not (empty? $)) (string/split " " said)))
+                           # A path read as a shell reads one word: quotes round it,
+                           # or backslashed spaces, as a dropped folder pastes.
+                           (def [path why] (verbs/typed-path said "import"))
                            (cond (empty? said) (home/open-import model)
+                                 why (refuse-args model "import" said why)
                                  # An agent named right, then words, and no folder of
                                  # that whole name here: the words are refused.
                                  (and (> (length words) 1) (worlds/find-world (first words))
                                       (nil? (worlds/find-world said))
-                                      (not (util/exists? (util/resolve-path said (m/session-directory model)))))
+                                      (not (util/exists? (util/resolve-path path (m/session-directory model)))))
                                  (refuse-args model "import" said
                                               (verbs/extra-words-text (first words) (array/slice words 1)
                                                                       (string "/" (said-name "import") " " (string/ascii-lower (first words)) " takes nothing after it")
                                                                       :command (said-name "import")))
-                                 (home/import-preview model said said (typed-line "import" said)))
+                                 (home/import-preview model path path (typed-line "import" said)))
                            [model nil])
                 "gc" (fn [model args] (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
                                       (def choice (string/ascii-lower (get words 0 "")))

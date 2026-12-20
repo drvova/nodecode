@@ -221,6 +221,36 @@
   [command text]
   (if command (string "/" (string/ascii-lower (string/triml (string command) "/")) ": " text) text))
 
+(def- escaped-mark
+  "A backslash before a space or a shell's mark, as a terminal writes a
+  dropped path (`my\\ agent'): the mark it stands for."
+  (peg/compile ~(% (any (+ (* "\\" (<- (set " '\"()[]{}&;!$#*?<>|`~"))) (<- 1))))))
+
+(defn typed-path
+  "The path TEXT names, as a shell reads one word: in quotes (\"…\", '…'
+  or “…”) the text inside them, spaces and all; bare, its backslashed
+  spaces and marks unescaped (not on Windows, where a backslash parts
+  folders).  => [PATH nil QUOTED], or [nil REFUSAL] for a quote never
+  closed or words after the closing quote, said by COMMAND (said-by)."
+  [text &opt command]
+  (def t (string/trim (string text)))
+  (def quoted (some (fn [[open close]]
+                      (when (string/has-prefix? open t)
+                        (when-let [end (string/find close t (length open))]
+                          [(string/slice t (length open) end) (string/trim (string/slice t (+ end (length close))))])))
+                    util/quote-pairs))
+  # A quote opened and never closed is no part of a name: the path is unsure.
+  (def unclosed (unless quoted (find |(string/has-prefix? ($ 0) t) util/quote-pairs)))
+  (cond
+    unclosed [nil (said-by command (string "the quote before "
+                                           (curly (first (string/split " " (string/slice t (length (unclosed 0))))))
+                                           " is never closed: close it after the path"))]
+    (and quoted (not (empty? (quoted 1))))
+    [nil (said-by command (string (curly (quoted 1)) " is not part of the path: the path ends at its closing quote"))]
+    quoted [(quoted 0) nil true]
+    util/windows? [t nil false]
+    [(first (peg/match escaped-mark t)) nil false]))
+
 (defn extra-words-text
   "What a slash command says of the words TAIL after VERB, which takes none
   of them, in one sentence: `VERB does not take “X” “Y”: USAGE', USAGE

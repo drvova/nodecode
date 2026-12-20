@@ -1129,8 +1129,12 @@
                              (cond
                                (nil? text) (dialog/set-dialog model nil)
                                (util/blank? text) (dialog/dialog-input-refuse d "Type a folder first: another agent's home, ~/… or /…")
-                               (do (dialog/set-dialog model nil)
-                                 (import-preview model (util/resolve-path (util/trim text) (m/session-directory model)) (util/trim text) nil d)))))
+                               # Read as /import reads its path: quotes round it,
+                               # or backslashed spaces, as a dropped folder pastes.
+                               (let [[path why] (verbs/typed-path text)]
+                                 (if why (dialog/dialog-input-refuse d (util/capitalized why))
+                                   (do (dialog/set-dialog model nil)
+                                     (import-preview model (util/resolve-path path (m/session-directory model)) path nil d)))))))
           (dialog/set-dialog model d))
         (import-preview model (v 0) (v 1)))
       nil)
