@@ -219,12 +219,15 @@
 (defn note-context-estimate
   "Hold /context's count (DATA, its answer) as the window's occupancy till
   the next round measures it: the header and footer then read as /context
-  does after an /evict or a head move."
+  does after an /evict or a head move (the measured count :stale), or
+  while no round has measured one.  A fresh measured count stays: it is
+  no estimate."
   [model data]
   (def total (and (dictionary? data) (data "total")))
-  (when (number? total)
-    (def state (model :state))
-    (put state :context-usage (merge (or (state :context-usage) @{}) @{:estimate total}))))
+  (def state (model :state))
+  (def usage (state :context-usage))
+  (when (and (number? total) (or (nil? usage) (usage :stale) (usage :estimate)))
+    (put state :context-usage (merge (or usage @{}) @{:estimate total}))))
 
 (defn refresh-context-estimate
   "Ask /context's count now and hold it (note-context-estimate)."
@@ -236,6 +239,8 @@
   [model v]
   (def n (v "evicted_turn_count"))
   (show model (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))
+  # The newest round counted the evicted turns.
+  (when-let [u (get-in model [:state :context-usage])] (put u :stale true))
   (refresh-context-estimate model))
 
 (var open-context nil)
