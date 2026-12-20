@@ -20,6 +20,7 @@
   (export
     jvar-entry! jcell jcell-ref jcell-set! jinterpret-fibers! jinterpret-fibers? jnil jtruthy jnorm jmain set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
     jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
+    jext jext? make-jext jext-name jext-tag jext-ops
     jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted $tuple/brackets $pp
     $< $> $<= $>= $= $not= $/ $% $mod $div $band $bor $bxor $bnot $blshift $brshift $brushift $abstract? $memcmp $math/gamma $math/log-gamma $math/rng $math/rng-int $math/rng-uniform $math/rng-buffer $+ $- $* $call $apply-ds jerror-raise jerror-value
     $make-struct $make-table $make-array $make-buffer $->list $each $eachk $eachp
@@ -515,6 +516,11 @@
              (if (eq? (jint-kind a) (jint-kind b)) (sign3 (jint-v a) (jint-v b)) (if (eq? (jint-kind a) 's64) -1 1))]
             [(jint? a) -1]
             [(jint? b) 1]
+            ;; janet_compare_abstract: by type, then the type's compare, else by address.
+            [(and (jext? a) (jext? b))
+             (cond [(not (eqv? (jext-tag a) (jext-tag b))) (if (< (jext-tag a) (jext-tag b)) -1 1)]
+                   [(jext-op a 4) => (lambda (f) (f a b))]
+                   [else (if (< (object-address a) (object-address b)) -1 1)])]
             [else (if (< (object-address a) (object-address b)) -1 1)])))
   (define (str-cmp a b) (cond [(string<? a b) -1] [(string=? a b) 0] [else 1]))
   (define (struct-entries s)
@@ -539,6 +545,7 @@
           [(and (number? a) (number? b)) (= a b)]
           [(and (string? a) (string? b)) (string=? a b)]
           [(and (jint? a) (jint? b)) (and (eq? (jint-kind a) (jint-kind b)) (= (jint-v a) (jint-v b)))]
+          [(and (jext? a) (jext? b)) (and (eqv? (jext-tag a) (jext-tag b)) (jext-op a 4) (fx= 0 ((jext-op a 4) a b)))]
           [(and (vector? a) (vector? b))
            ;; value.c janet_equals: a bracket tuple never equals a paren tuple.
            (and (fx= (vector-length a) (vector-length b))
@@ -567,6 +574,13 @@
   (define (table? x) (and (hashtable? x) (hashtable-mutable? x)))
   (define jstruct? struct?)
   (define jtable? table?)
+  ;; Values of abstract types defined outside the runtime (native modules, lib/janet/cmod.sls
+  ;; makes a subtype). `tag` identifies the type (values of one type compare with each other),
+  ;; and `ops` is a vector of #f or a procedure taking the value first, for each method of a
+  ;; JanetAbstractType: 0 get (x k, jnil when missing), 1 put (x k v), 2 call (x args ...),
+  ;; 3 tostring (x -> string), 4 compare (x y -> -1/0/1), 5 length (x), 6 next (x k).
+  (define-record-type jext (fields name tag ops) (nongenerative janetc-jext))
+  (define (jext-op x i) (vector-ref (jext-ops x) i))
   ;; Table prototypes live beside the tables, so tables stay plain Chez hashtables.
   (define protos (make-weak-eq-hashtable))
   (define protos-lock (make-mutex))   ; writers from several threads
@@ -617,13 +631,14 @@
              [(eq? ds jnil) dflt]
              [(jfiber? ds) (if (eqv? k 0) (jfiber-last ds) dflt)]
              [(abstract-get-able? ds) (let ([v (abstract-get ds k)]) (if (eq? v jnil) dflt v))]
+             [(jext? ds) (let ([g (jext-op ds 0)]) (if g (let ([v (g ds k)]) (if (eq? v jnil) dflt v)) dflt))]
              ;; Like janet_get: any other type has no keys, so the lookup misses.
              [else dflt])]))
   ;; janet_getindex (GET_INDEX, used by bracket destructuring): a non-indexable value is an
   ;; error, where get would quietly miss.
   (define ($getindex ds i)
     (cond [(or (jarray? ds) (vector? ds) (list? ds) (hashtable? ds) (string? ds) (jbuffer? ds)
-               (abstract-get-able? ds))
+               (abstract-get-able? ds) (and (jext? ds) (jext-op ds 0)))
            ($get ds i)]
           [(or (symbol? ds) (jkw? ds))
            (let ([bv (bytes-of 'in ds)]) (if (fx< i (bytevector-length bv)) (bytevector-u8-ref bv i) jnil))]
@@ -661,6 +676,7 @@
            (let ([n (jbuffer-len ds)])
              (when (fx>= k n) (jbuffer-append! ds (make-bytevector (fx- (fx+ k 1) n) 0))))
            (bytevector-u8-set! (jbuffer-bytes ds) k (bitwise-and (jkey v) 255))]
+          [(jext? ds) (let ([f (jext-op ds 1)]) (if f (f ds k v) (jfail "no setter for ~a " ($describe ds))))]
           [else (jfail "put: cannot mutate ~a" ($describe ds))])
     ds)
 
@@ -673,6 +689,7 @@
           [(list? ds) (length ds)]
           [(symbol? ds) (bytevector-length (s->bv (symbol->string ds)))]
           [(jkw? ds) (bytevector-length (s->bv (jkw-name ds)))]
+          [(and (jext? ds) (jext-op ds 5)) => (lambda (f) (f ds))]
           [else (jfail "length: no length for ~a" ($describe ds))]))
 
   ;; Values of an indexed or associative collection as a Scheme list (iteration order for tables is unspecified).
@@ -688,6 +705,9 @@
           [(eq? ds jnil) '()]
           [(or (symbol? ds) (jkw? ds)) (bytevector->u8-list (bytes-of 'each ds))]
           [(jfiber? ds) (let loop ([acc '()]) (if (fiber-step! ds) (loop (cons (jfiber-last ds) acc)) (reverse acc)))]
+          [(and (jext? ds) (jext-op ds 6))
+           => (lambda (next) (let loop ([k (next ds jnil)] [acc '()])
+                               (if (eq? k jnil) (reverse acc) (loop (next ds k) (cons ($get ds k) acc)))))]
           [else (jfail "cannot iterate over ~a" ($describe ds))]))
 
   (define ($each ds f)
@@ -801,6 +821,7 @@
   (define (keys-of ds)
     (cond [(hashtable? ds) (vector->list (dict-keys ds))]
           [(jfiber? ds) (map (lambda (v) 0) ($->list ds))]
+          [(jext? ds) (let loop ([k ($next ds jnil)] [acc '()]) (if (eq? k jnil) (reverse acc) (loop ($next ds k) (cons k acc))))]
           [else (iota ($length ds))]))
   (define ($eachk ds f) (for-each f (keys-of ds)) jnil)
   (define ($eachp ds f)
@@ -892,12 +913,13 @@
       (apply $call m args)))
   (define ($apply-ds f args)
     (cond [(jkw? f) (apply $method f args)]
+          [(and (jext? f) (jext-op f 2)) => (lambda (c) (apply c f args))]
           [(not (and (pair? args) (null? (cdr args))))
            (jfail "~a called with ~a arguments, possibly expected 1" ($describe f) (length args))]
-          [(or (hashtable? f) (jarray? f) (vector? f) (string? f) (jbuffer? f) (symbol? f) (jproc? f) (jstream? f) (jsock? f) (jfile? f)) ($get f (car args))]
+          [(or (hashtable? f) (jarray? f) (vector? f) (string? f) (jbuffer? f) (symbol? f) (jproc? f) (jstream? f) (jsock? f) (jfile? f) (jext? f)) ($get f (car args))]
           ;; janet_in on the argument: it must be a data structure.
           [(or (hashtable? (car args)) (jarray? (car args)) (vector? (car args)) (pair? (car args)) (null? (car args))
-               (string? (car args)) (jbuffer? (car args)) (abstract-get-able? (car args)))
+               (string? (car args)) (jbuffer? (car args)) (abstract-get-able? (car args)) (jext? (car args)))
            ($get (car args) f)]
           [else (jfail "expected lengthable, got ~a" ($describe (car args)))]))
   (define (abstract-get-able? x) (or (jproc? x) (jstream? x) (jsock? x) (jaddr? x) (jfile? x) (jrng? x) (jpeg? x) (jchan? x) (jtchan? x) (jint? x) (jparser? x)))
@@ -927,7 +949,7 @@
     ($kw (cond [(eq? x jnil) "nil"] [(boolean? x) "boolean"] [(number? x) "number"] [(string? x) "string"]
                [(jkw? x) "keyword"] [(symbol? x) "symbol"] [(jarray? x) "array"] [($tuple? x) "tuple"]
                [(table? x) "table"] [(struct? x) "struct"] [(jbuffer? x) "buffer"] [(jfiber? x) "fiber"]
-               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [(jparser? x) "core/parser"] [(jwatcher? x) "filewatch/watcher"] [(jint? x) (int-type-name x)] [else "abstract"])))
+               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [(jparser? x) "core/parser"] [(jwatcher? x) "filewatch/watcher"] [(jint? x) (int-type-name x)] [(jext? x) (jext-name x)] [else "abstract"])))
   (define gensym-counter 0)
   (define ($gensym)
     (set! gensym-counter (+ gensym-counter 1))
@@ -1008,7 +1030,7 @@
   (define (ref-type-name x)
     (cond [(jarray? x) "array"] [(or (vector? x) (pair? x) (null? x)) "tuple"]
           [(table? x) "table"] [(hashtable? x) "struct"] [(jfiber? x) "fiber"]
-          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [(jparser? x) "core/parser"] [(jwatcher? x) "filewatch/watcher"] [(jint? x) (int-type-name x)] [else "abstract"]))
+          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [(jparser? x) "core/parser"] [(jwatcher? x) "filewatch/watcher"] [(jint? x) (int-type-name x)] [(jext? x) (jext-name x)] [else "abstract"]))
   (define (int-type-name x) (if (eq? (jint-kind x) 's64) "core/s64" "core/u64"))
   (define (scalar-string x)
     (cond [(eq? x #t) "true"] [(eq? x #f) "false"]
@@ -1023,6 +1045,7 @@
           [(jbuffer? x) (string-append "@" (escape-bytes (jbuffer-bytes-copy x)))]
           [(jkw? x) (string-append ":" (jkw-name x))]
           [(jint? x) (string-append "<" (int-type-name x) " " (number->string (jint-v x)) ">")]
+          [(and (jext? x) (jext-op x 3)) => (lambda (f) (string-append "<" (jext-name x) " " (f x) ">"))]
           [(scalar-string x) => (lambda (s) s)]
           [else (opaque-name (ref-type-name x) x)]))
 
@@ -1235,6 +1258,7 @@
     (cond [(eq? x jnil) ""]
           [(jkw? x) (jkw-name x)]
           [(jint? x) (number->string (jint-v x))]
+          [(and (jext? x) (jext-op x 3)) => (lambda (f) (f x))]
           [else (or (scalar-string x) (opaque-name (ref-type-name x) x))]))
   ;; Addresses, as Janet prints them. Janet's objects never move, so an object prints the same
   ;; address for its whole life and no two live objects share one. Chez's collector moves
@@ -5024,6 +5048,7 @@
                       (cond [(fx= i n) jnil]
                             [(equal? (vector-ref ks i) (jkey k)) (if (fx< (fx+ i 1) n) (vector-ref ks (fx+ i 1)) jnil)]
                             [else (loop (fx+ i 1))]))))]
+             [(jext? ds) (let ([f (jext-op ds 6)]) (if f (f ds k) jnil))]
              [else (let ([i (if (eq? k jnil) 0 (+ k 1))]) (if (< i ($length ds)) i jnil))])]))
   (define (flo who x) (num-check who x) (inexact x))
   ;; Math results are doubles; integral ones are kept exact within 2^53 so they print and

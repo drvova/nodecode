@@ -145,7 +145,51 @@ static Janet push_fail(int32_t argc, Janet *argv) {
 /* ---- an abstract type ---- */
 static int live_counters = 0;
 static int counter_gc(void *p, size_t len) { (void) p; (void) len; live_counters--; return 0; }
-static const JanetAbstractType counter_type = { "mymod/counter", counter_gc, JANET_ATEND_GC };
+/* Its methods: (get c :value), (c :inc) and (:add c n) through get, (put c :value n),
+   (c n) adds n, (string c), compare by count, (length c) is the count, next walks :value. */
+static Janet counter_inc(int32_t argc, Janet *argv);
+static Janet counter_add(int32_t argc, Janet *argv);
+static int counter_get(void *p, Janet key, Janet *out) {
+    if (janet_keyeq(key, "value")) { *out = janet_wrap_number((double) *(int64_t *) p); return 1; }
+    if (janet_keyeq(key, "inc")) { *out = janet_wrap_cfunction(counter_inc); return 1; }
+    if (janet_keyeq(key, "add")) { *out = janet_wrap_cfunction(counter_add); return 1; }
+    if (janet_keyeq(key, "boom")) janet_panic("counter get panicked");
+    return 0;
+}
+static void counter_put(void *p, Janet key, Janet value) {
+    if (!janet_keyeq(key, "value")) janet_panicf("cannot set %v on a counter", key);
+    *(int64_t *) p = (int64_t) janet_unwrap_number(value);
+}
+static void counter_tostring(void *p, JanetBuffer *b) {
+    char tmp[32];
+    snprintf(tmp, sizeof tmp, "count=%lld", (long long) *(int64_t *) p);
+    janet_buffer_push_cstring(b, tmp);
+}
+static int counter_compare(void *a, void *b) {
+    int64_t x = *(int64_t *) a, y = *(int64_t *) b;
+    return x < y ? -1 : x > y;
+}
+static Janet counter_next(void *p, Janet key) {
+    (void) p;
+    return janet_checktype(key, JANET_NIL) ? janet_ckeywordv("value") : janet_wrap_nil();
+}
+static Janet counter_call(void *p, int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    *(int64_t *) p += janet_getinteger(argv, 0);
+    return janet_wrap_number((double) *(int64_t *) p);
+}
+static size_t counter_length(void *p, size_t len) { (void) len; return (size_t) *(int64_t *) p; }
+static const JanetAbstractType counter_type = {
+    "mymod/counter", counter_gc, NULL, counter_get, counter_put, NULL, NULL, counter_tostring,
+    counter_compare, NULL, counter_next, counter_call, counter_length, JANET_ATEND_LENGTH
+};
+/* A type with no methods at all. */
+static const JanetAbstractType plain_type = { "mymod/plain", JANET_ATEND_NAME };
+static Janet plain_new(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    return janet_wrap_abstract(janet_abstract(&plain_type, 1));
+}
 static Janet counter_new(int32_t argc, Janet *argv) {
     janet_fixarity(argc, 1);
     int64_t *c = (int64_t *) janet_abstract(&counter_type, sizeof(int64_t));
@@ -157,6 +201,12 @@ static Janet counter_inc(int32_t argc, Janet *argv) {
     janet_fixarity(argc, 1);
     int64_t *c = (int64_t *) janet_getabstract(argv, 0, &counter_type);
     return janet_wrap_number((double) ++*c);
+}
+static Janet counter_add(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    int64_t *c = (int64_t *) janet_getabstract(argv, 0, &counter_type);
+    *c += janet_getinteger(argv, 1);
+    return argv[0];
 }
 static Janet counter_live(int32_t argc, Janet *argv) {
     (void) argv;
@@ -170,6 +220,92 @@ static Janet counter_temp(int32_t argc, Janet *argv) {
     janet_abstract(&counter_type, sizeof(int64_t));
     live_counters++;
     return janet_wrap_integer(live_counters);
+}
+
+/* ---- calling back into Janet ---- */
+/* (call-fn f & args) is janet_call. */
+static Janet call_fn(int32_t argc, Janet *argv) {
+    janet_arity(argc, 1, -1);
+    return janet_call(janet_getfunction(argv, 0), argc - 1, argv + 1);
+}
+/* (pcall-fn f x) is janet_pcall: [:ok result] or [:error value]. */
+static Janet pcall_fn(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    Janet out;
+    JanetFiber *fiber = NULL;
+    JanetSignal sig = janet_pcall(janet_getfunction(argv, 0), 1, argv + 1, &out, &fiber);
+    Janet *t = janet_tuple_begin(2);
+    t[0] = janet_ckeywordv(sig == JANET_SIGNAL_OK ? "ok" : "error");
+    t[1] = out;
+    return janet_wrap_tuple(janet_tuple_end(t));
+}
+/* (map-in-place f arr): arr[i] = (f arr[i]) for each i, reading arr's count each step, so
+   the callback's own changes to arr are seen; returns the number of calls. */
+static Janet map_in_place(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    JanetFunction *f = janet_getfunction(argv, 0);
+    JanetArray *a = janet_getarray(argv, 1);
+    int32_t calls = 0;
+    for (int32_t i = 0; i < a->count; i++, calls++) {
+        Janet r = janet_call(f, 1, &a->data[i]); /* the call may move a->data */
+        a->data[i] = r;
+    }
+    return janet_wrap_integer(calls);
+}
+/* (sum-with f n) sums (f i) for i below n, through a callback that may itself call C. */
+static Janet sum_with(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    JanetFunction *f = janet_getfunction(argv, 0);
+    int32_t n = janet_getinteger(argv, 1);
+    double s = 0;
+    for (int32_t i = 0; i < n; i++) {
+        Janet x = janet_wrap_integer(i);
+        s += janet_getnumber((Janet[]){janet_call(f, 1, &x)}, 0);
+    }
+    return janet_wrap_number(s);
+}
+/* (fn-same f) returns f itself: it converts back to the same Janet function. */
+static Janet fn_same(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    janet_getfunction(argv, 0);
+    return argv[0];
+}
+
+/* ---- prototypes ---- */
+/* (proto-get t k) is janet_table_get, which follows prototypes; (struct-proto-get s k) too. */
+static Janet proto_get(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    return janet_table_get(janet_gettable(argv, 0), argv[1]);
+}
+static Janet struct_proto_get(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    return janet_struct_get(janet_getstruct(argv, 0), argv[1]);
+}
+/* (set-proto t p) sets t's prototype (nil clears it). */
+static Janet set_proto(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    JanetTable *t = janet_gettable(argv, 0);
+    t->proto = janet_checktype(argv[1], JANET_NIL) ? NULL : janet_gettable(argv, 1);
+    return argv[0];
+}
+/* (make-child) -> a table @{:own 1} whose prototype is @{:inherited 2}, and a struct
+   {:x 1} whose prototype is {:y 2}, as [table struct]. */
+static Janet make_child(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    JanetTable *parent = janet_table(1), *child = janet_table(1);
+    janet_table_put(parent, janet_ckeywordv("inherited"), janet_wrap_integer(2));
+    janet_table_put(child, janet_ckeywordv("own"), janet_wrap_integer(1));
+    child->proto = parent;
+    JanetKV *ps = janet_struct_begin(1);
+    janet_struct_put(ps, janet_ckeywordv("y"), janet_wrap_integer(2));
+    JanetKV *cs = janet_struct_begin(1);
+    janet_struct_put(cs, janet_ckeywordv("x"), janet_wrap_integer(1));
+    janet_struct_head(cs)->proto = janet_struct_end(ps);
+    Janet *t = janet_tuple_begin(2);
+    t[0] = janet_wrap_table(child);
+    t[1] = janet_wrap_struct(janet_struct_end(cs));
+    return janet_wrap_tuple(janet_tuple_end(t));
 }
 
 static const JanetReg cfuns[] = {
@@ -193,6 +329,16 @@ static const JanetReg cfuns[] = {
     {"counter-inc", counter_inc, NULL},
     {"counter-live", counter_live, NULL},
     {"counter-temp", counter_temp, NULL},
+    {"plain-new", plain_new, NULL},
+    {"call-fn", call_fn, NULL},
+    {"pcall-fn", pcall_fn, NULL},
+    {"map-in-place", map_in_place, NULL},
+    {"sum-with", sum_with, NULL},
+    {"fn-same", fn_same, NULL},
+    {"proto-get", proto_get, NULL},
+    {"struct-proto-get", struct_proto_get, NULL},
+    {"set-proto", set_proto, NULL},
+    {"make-child", make_child, NULL},
     {NULL, NULL, NULL}
 };
 

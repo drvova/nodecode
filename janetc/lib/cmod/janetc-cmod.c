@@ -8,7 +8,7 @@
  *
  * Memory: values made while a module's _janet_init runs (its registered functions and defs)
  * are kept for the life of the process. Values made during a call (arguments, results,
- * strings and tuples the function builds) live in an arena freed by jc_release once the
+ * strings and tuples the function builds) live in an arena freed by jc_end once the
  * Chez side has copied the result, so a module must not keep a Janet value across calls.
  * Arrays, tables and buffers passed in are per-call copies the Chez side copies back after
  * the call. Abstract values live outside the arena (see janet_abstract_begin).
@@ -23,18 +23,19 @@
 /* ---- allocation ---------------------------------------------------------------------- */
 typedef struct Block { struct Block *next; } Block;
 static Block *arena = NULL;
-static int in_call = 0;
+static int call_depth = 0; /* native calls (and method calls) in progress, nested via callbacks */
 static void sweep_abstracts(void);
 
 static void *jc_alloc(size_t n) {
     Block *b = (Block *) malloc(sizeof(Block) + n + 16);
     if (!b) { JANET_OUT_OF_MEMORY; }
-    if (in_call) { b->next = arena; arena = b; } else b->next = NULL;
+    if (call_depth) { b->next = arena; arena = b; } else b->next = NULL;
     return (void *)(b + 1);
 }
 
-void jc_release(void) {
-    while (arena) { Block *n = arena->next; free(arena); arena = n; }
+/* Frees the blocks allocated since `mark` (an earlier arena head). */
+static void release_to(Block *mark) {
+    while (arena && arena != mark) { Block *n = arena->next; free(arena); arena = n; }
 }
 
 /* ---- panics -------------------------------------------------------------------------- */
@@ -545,7 +546,7 @@ uint64_t jc_entry_value(int32_t i) { return entries[i].value.u64; }
 uint64_t jc_panic_value(void) { return panic_value.u64; }
 
 /* Calls f with argc values at argv; returns 0 and stores the result in *out, or 1 and
-   stores the panic value. Call jc_release once the result has been read. */
+   stores the panic value. Call jc_end once the result has been read. */
 int jc_call(JanetCFunction f, int32_t argc, Janet *argv, Janet *out) {
     jmp_buf buf;
     jmp_buf *saved = panic_jmp;
@@ -556,9 +557,16 @@ int jc_call(JanetCFunction f, int32_t argc, Janet *argv, Janet *out) {
     return 0;
 }
 
-/* Arguments are built in the call arena. */
-void jc_begin(void) { in_call = 1; }
-void jc_end(void) { in_call = 0; sweep_abstracts(); jc_release(); }
+/* Arguments are built in the call arena. Calls nest when a module calls back into the
+   program (janet_call) and the program calls a native function again: jc_begin returns the
+   arena mark that the matching jc_end frees back to. Abstract values made during a call are
+   swept when the outermost call ends. */
+void *jc_begin(void) { call_depth++; return arena; }
+void jc_end(void *mark) {
+    call_depth--;
+    if (!call_depth) sweep_abstracts();
+    release_to((Block *) mark);
+}
 Janet *jc_args(int32_t n) { return (Janet *) jc_alloc(sizeof(Janet) * (size_t)(n ? n : 1)); }
 
 int jc_type(uint64_t v) { Janet x; x.u64 = v; return (int) janet_type(x); }
@@ -1000,6 +1008,52 @@ JanetDictView janet_getdictionary(const Janet *argv, int32_t n) {
     return view;
 }
 
+/* ---- calling back into the program (janet_call, janet_pcall) ------------------------
+ * A Janet function the program passes to C is a JanetFunction stand-in in the call arena:
+ * def is NULL and the word after the struct holds an id the Chez side maps to its procedure
+ * for the rest of the outermost call. janet_call runs the procedure through a Chez
+ * foreign-callable (set with jc_set_callback), which converts the arguments, catches any error
+ * and returns, so a panic is raised here, in C, after the Chez frames are gone. */
+typedef int (*JcCallback)(int64_t id, int32_t argc, const Janet *argv, Janet *out);
+static JcCallback chez_call = NULL;
+void jc_set_callback(void *f) { chez_call = (JcCallback) f; }
+uint64_t jc_wrap_function(int64_t id) {
+    char *block = (char *) jc_alloc(sizeof(int64_t) + sizeof(JanetFunction));
+    memcpy(block, &id, sizeof id);
+    JanetFunction *fn = (JanetFunction *)(block + sizeof(int64_t));
+    fn->gc.flags = 0;
+    fn->gc.data.next = NULL;
+    fn->def = NULL;
+    return janet_wrap_function(fn).u64;
+}
+static int64_t function_id(JanetFunction *fn) {
+    int64_t id;
+    memcpy(&id, (char *) fn - sizeof(int64_t), sizeof id);
+    return id;
+}
+int64_t jc_function_id(uint64_t v) { Janet x; x.u64 = v; return function_id(janet_unwrap_function(x)); }
+static int run_callback(JanetFunction *fun, int32_t argc, const Janet *argv, Janet *out) {
+    if (!chez_call || !call_depth) janet_panic("janetc-cmod: janet_call outside a native call");
+    return chez_call(function_id(fun), argc, argv, out);
+}
+Janet janet_call(JanetFunction *fun, int32_t argc, const Janet *argv) {
+    Janet out;
+    if (run_callback(fun, argc, argv, &out)) janet_panicv(out);
+    return out;
+}
+JanetSignal janet_pcall(JanetFunction *fun, int32_t argc, const Janet *argv, Janet *out, JanetFiber **f) {
+    if (f) *f = NULL;
+    return run_callback(fun, argc, argv, out) ? JANET_SIGNAL_ERROR : JANET_SIGNAL_OK;
+}
+JanetFunction *janet_getfunction(const Janet *argv, int32_t n) {
+    if (!janet_checktype(argv[n], JANET_FUNCTION)) janet_panic_type(argv[n], n, JANET_TFLAG_FUNCTION);
+    return janet_unwrap_function(argv[n]);
+}
+JanetFunction *janet_optfunction(const Janet *argv, int32_t argc, int32_t n, JanetFunction *dflt) {
+    if (n >= argc || janet_checktype(argv[n], JANET_NIL)) return dflt;
+    return janet_getfunction(argv, n);
+}
+
 /* ---- abstract values (gc.c) ------------------------------------------------------------
  * Each lives in its own malloc block, outside the call arena. One made during a call that the
  * Chez side never sees (not returned, not stored in a returned or passed-in container) is
@@ -1015,8 +1069,8 @@ void *janet_abstract_begin(const JanetAbstractType *type, size_t size) {
     if (!box) { JANET_OUT_OF_MEMORY; }
     box->head.type = type;
     box->head.size = size;
-    box->claimed = !in_call; /* made by _janet_init: kept for the process */
-    if (in_call) { box->next = pending_abstracts; pending_abstracts = box; }
+    box->claimed = !call_depth; /* made by _janet_init: kept for the process */
+    if (call_depth) { box->next = pending_abstracts; pending_abstracts = box; }
     return (void *) box->head.data;
 }
 JanetAbstract janet_abstract_end(void *x) { return (JanetAbstract) x; }
@@ -1101,3 +1155,69 @@ uint64_t jc_dict_value(uint64_t v, int32_t i) {
     return d[i].value.u64;
 }
 uint64_t jc_wrap_abstract(void *p) { return janet_wrap_abstract(p).u64; }
+
+/* ---- abstract type methods ------------------------------------------------------------ */
+/* Which methods p's type defines: bit 0 get, 1 put, 2 call, 3 tostring, 4 compare, 5 length,
+   6 next (the order of the Chez side's jext ops vector). */
+int jc_abstract_methods(void *p) {
+    const JanetAbstractType *t = janet_abstract_type(p);
+    return (t->get ? 1 : 0) | (t->put ? 2 : 0) | (t->call ? 4 : 0) | (t->tostring ? 8 : 0) |
+           (t->compare ? 16 : 0) | (t->length ? 32 : 0) | (t->next ? 64 : 0);
+}
+uint64_t jc_abstract_tag(void *p) { return (uint64_t)(uintptr_t) janet_abstract_type(p); }
+/* Runs method `op` (numbered as above) of abstract p, as jc_call does a function: returns 0
+   with the result in *out, 1 with the panic value, or 2 when get finds no key. Results: get,
+   call and next give a value, tostring a string, compare and length a number, put nil. */
+int jc_method(int op, void *p, int32_t argc, Janet *argv, Janet *out) {
+    const JanetAbstractType *t = janet_abstract_type(p);
+    jmp_buf buf;
+    jmp_buf *saved = panic_jmp;
+    int rc = 0;
+    panic_jmp = &buf;
+    if (setjmp(buf)) { panic_jmp = saved; *out = panic_value; return 1; }
+    switch (op) {
+        case 0: if (!t->get(p, argv[0], out)) { *out = janet_wrap_nil(); rc = 2; } break;
+        case 1: t->put(p, argv[0], argv[1]); *out = janet_wrap_nil(); break;
+        case 2: *out = t->call(p, argc, argv); break;
+        case 3: {
+            JanetBuffer *b = janet_buffer(16);
+            t->tostring(p, b);
+            *out = janet_wrap_string(janet_string(b->data, b->count));
+            break;
+        }
+        case 4: {
+            int c = t->compare(p, janet_unwrap_abstract(argv[0]));
+            *out = janet_wrap_number(c < 0 ? -1 : c > 0 ? 1 : 0);
+            break;
+        }
+        case 5: *out = janet_wrap_number((double) t->length(p, janet_abstract_size(p))); break;
+        case 6: *out = t->next(p, argv[0]); break;
+        default: *out = janet_wrap_nil(); break;
+    }
+    panic_jmp = saved;
+    return rc;
+}
+
+/* ---- prototypes, and refilling C copies after a callback ------------------------------ */
+uint64_t jc_table_proto(uint64_t v) {
+    JanetTable *p = janet_unwrap_table(unbox(v))->proto;
+    return p ? janet_wrap_table(p).u64 : janet_wrap_nil().u64;
+}
+void jc_table_set_proto(uint64_t v, uint64_t p) {
+    janet_unwrap_table(unbox(v))->proto = janet_checktype(unbox(p), JANET_TABLE) ? janet_unwrap_table(unbox(p)) : NULL;
+}
+uint64_t jc_struct_proto(uint64_t v) {
+    JanetStruct p = janet_struct_head(janet_unwrap_struct(unbox(v)))->proto;
+    return p ? janet_wrap_struct(p).u64 : janet_wrap_nil().u64;
+}
+void jc_struct_set_proto(JanetKV *st, uint64_t p) {
+    janet_struct_head(st)->proto = janet_checktype(unbox(p), JANET_STRUCT) ? janet_unwrap_struct(unbox(p)) : NULL;
+}
+void jc_array_reset(uint64_t v) { janet_unwrap_array(unbox(v))->count = 0; }
+void jc_array_push(uint64_t v, uint64_t x) { janet_array_push(janet_unwrap_array(unbox(v)), unbox(x)); }
+void jc_table_clear(uint64_t v) { janet_table_clear(janet_unwrap_table(unbox(v))); }
+void jc_buffer_set(uint64_t v, const uint8_t *bytes, int32_t n) {
+    JanetBuffer *b = janet_unwrap_buffer(unbox(v));
+    b->count = 0;
+    janet_buffer_push_bytes(b, bytes, n);
+}
