@@ -49,7 +49,7 @@
            :help-detail "The settings this organism reads on one sheet in the middle of the window, each one's value on its row: the theme, the transcript view, the default model, its reasoning effort, the providers, the chat channels and the account. Enter opens the dialog that changes it")
     (entry "models" "Show or change the main, auxiliary and decider models" :args "[PROVIDER MODEL]" :guarded true :aliases ["model"]
            :help-detail "Opens on providers, each with its models; a provider not connected yet asks for its key first. Main is this session's model and the one new sessions start on; after choosing one, its reasoning effort view opens too. /model PROVIDER MODEL (or provider/model) sets this session's model at once, when the provider lists it")
-    (entry "evict" "Drop the oldest turns from the provider context" :args "[all|half|quarter|three quarters|PERCENT|through TURN]" :aliases ["compact"]
+    (entry "evict" "Drop the oldest turns from the model's context" :args "[all|half|quarter|three quarters|PERCENT|through TURN]" :aliases ["compact"]
            :help-detail "Drop the oldest turns of this session from the model's context: half, a quarter, three quarters or all of them, or every turn through one picked in /context's history list")
     (entry "context" "Show this session's context window and usage" :args "[prompt|tools|history|time]"
            :help-detail "Occupancy (the newest provider round's prompt) over the effective window -- configured or the default -- split into its parts: the standing prompt, the tools and the history. A part opens to what it holds, history to its turns, where Enter evicts through one; over time charts each round's prompt from the log")
@@ -84,8 +84,8 @@
            :help-detail "A profile is a home of its own -- config, secrets, store, layer -- under ~/.nodecode/profiles/<name>/. /profile opens the roster: Enter relaunches this shell in the home you picked; Right on a home offers the rest -- run it here, boot it by default, delete it -- and the row under the homes makes another")
     (entry "gateway" "Set up a chat channel (Telegram, Slack, Discord) or see which run" :args "[setup [CHANNEL]]"
            :help-detail "Where it stands, and a chat channel -- Telegram, Slack, Discord -- set up step by step: the bot's token, the people it answers, a test message")
-    (entry "web" "Open this organism in a browser tab"
-           :help-detail "What “nodecode web” does: the page's link, opened where there is a display. The operator token rides after the link's #, which a browser never sends to a server: keep the link to yourself. Needs the web cell: turn web on in /cells")
+    (entry "web" "Show the web page's link and open it in a browser tab"
+           :help-detail "Shows the link to this organism's web page and opens it in your browser; with no display here, open the link in a browser on this machine. The operator token rides after the link's #, which a browser never sends to a server: keep the link to yourself. Needs the web cell: turn web on in /cells")
     (entry "setup" "Set up the organism" :guarded true
            :help-detail "Connect a provider, pick a model and its reasoning effort")
     (entry "import" "Bring another coding agent's home into this one: preview first, then apply" :args "[FOLDER]"
