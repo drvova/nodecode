@@ -428,4 +428,16 @@
   (check (= "/sethome has no choice named “hre”: it takes here or off. Did you mean “here”?" (status-said model)) (status-said model))
   (slash/set-gateway-commands []))
 
+(deftest "answers: a cell's one-line answer wraps on a narrow window, its remedy kept, as a built-in note does"
+  (def was cc/api-call)
+  (stub-gateway {"/sethome" @{"text" "No channel adapter is running: /gateway setup sets one up"}})
+  (slash/set-gateway-commands [@{"name" "sethome" "description" "Make this chat the home channel"}])
+  (def model (frame-model 60 24))
+  (commands/execute-slash-command model "/sethome")
+  (def painted (string/join (frame/compose-frame model) "\n"))
+  (check (string/find "sets one up" painted) (string "the remedy shows at 60 columns:\n" painted))
+  (check (not (string/find "setup…" painted)) "and the note is not cut")
+  (set cc/api-call was)
+  (slash/set-gateway-commands []))
+
 (finish)

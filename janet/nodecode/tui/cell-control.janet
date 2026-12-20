@@ -79,8 +79,8 @@
                 (then model nil (string (v :error)))
                 (then model v nil)))))
 
-(defn- show [model text &named error-p title]
-  (composer/show-status model text :error-p error-p :title title))
+(defn- show [model text &named error-p title wrap]
+  (composer/show-status model text :error-p error-p :title title :wrap wrap))
 
 (defn answer-status
   "A cell's text ANSWER as the composer status says it: one line that opens
@@ -345,8 +345,10 @@
              (do
                (if (and (not failed) (answer-dismisses-dialog-p answer))
                  (show-dismissed-answer model answer)
+                 # A cell's answer, like a built-in note, ends on what to
+                 # do: it wraps on a narrow window rather than lose that.
                  (show model (if failed (string line " failed: " failed) (answer-status answer))
-                       :error-p (truthy? failed)))
+                       :error-p (truthy? failed) :wrap true))
                (unless (and (not failed) (or (answer-sets-draft-p answer) (answer-dismisses-dialog-p answer)))
                  (reopen-answer-dialog model stack)))))
          :draft (command-draft model entry))))
@@ -376,7 +378,7 @@
         (do (perform-answer-effects model answer)
           (cond (jobject answer "dialog") (open-answer-dialog model answer :line line :trigger trigger)
                 (answer-dismisses-dialog-p answer) (show-dismissed-answer model answer)
-                (show model (answer-status answer) :title line)))))
+                (show model (answer-status answer) :title line :wrap true)))))
     :draft (command-draft model entry))
   nil)
 
