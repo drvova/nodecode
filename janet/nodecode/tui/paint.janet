@@ -681,7 +681,7 @@
     # The space above the mark gives way before the mark does.  The band
     # starts under the header's three rows, or on the top row when it has
     # them (tui/model): the mark stands on the same window row either way.
-    (def above (if (= :landing (model :band-lent)) 0 3))
+    (def above (if (index-of (model :band-lent) [:landing :landing-gaps]) 0 3))
     (defn pad [rows] (max 0 (min (- (home-logo-start-row height (extra rows)) above)
                                  (- band-height 6 (extra rows)))))
     (while (and (not (empty? meta)) (> (+ (pad meta) 6 (extra meta)) band-height))

@@ -684,6 +684,11 @@
         (and (not (model :landing)) (<= want (+ own 3))) 3
         5))
 
+(def landing-block-rows
+  "Rows the landing's whole block takes (tui/paint): the mark's three, the
+  version, a blank, the tip, a blank and its three fact rows."
+  10)
+
 (defn sync-viewport-geometry
   "Settle the editor's width and cap and the band's height for the current
   window and composer contents, a docked panel's and the todo tray's rows
@@ -725,6 +730,11 @@
   (def lent-kind (cond (and (= 3 menu) (shell-footer? h)) :menu-pads
                        (pos? menu) :menu
                        (and (model :landing) docked (shell-footer? h)) :landing
+                       # Footed, the landing short of its whole block has the
+                       # blanks over and under the composer's box too: the
+                       # footer's three rows never cost it a fact row a
+                       # window one row shorter shows.
+                       (and (model :landing) (not docked) (shell-footer? h) (< (+ base 3) landing-block-rows)) :landing-gaps
                        # The landing draws no header: its rows are the band's
                        # (tui/paint centres the mark in it), so a taller window
                        # never drops the mark or a fact row a shorter one shows.
@@ -735,7 +745,9 @@
                        (if (model :turn-in-flight) (< base 3)
                          (> (max ;(seq [k :range [1 4]] (band-reading band (+ base k)))) (band-reading band base))) :header))
   (put model :band-lent lent-kind)
-  (def lent (cond (= :menu-pads lent-kind) 3 (pos? menu) (dec menu) lent-kind 3 0))
+  (def lent (cond (= :menu-pads lent-kind) 3 (pos? menu) (dec menu)
+                  (= :landing-gaps lent-kind) (if (model :cell-bar-shown) 4 5)
+                  lent-kind 3 0))
   (def height (max (if (or docked (= 5 menu)) 0 1) (+ base lent)))
   # Over a docked panel, a band that would show under two rows of text
   # (the tail of a wrapped line between blanks) shows none.

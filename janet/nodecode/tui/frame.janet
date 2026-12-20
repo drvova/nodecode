@@ -379,6 +379,10 @@
   # The panel stands for the composer's rows, and on a footed window for
   # the box's two pad rows too: a short window's composer has none.
   (put model :panel-height (if panel (max 0 (- (length panel) (if footed 2 0) (m/composer-visible-rows model))) 0))
+  # A cell's status rows stand on the row under the composer's box, which
+  # the short landing otherwise lends its band (tui/model).
+  (def cell-bar (when footed (cell-rows-bar model width)))
+  (put model :cell-bar-shown (truthy? cell-bar))
   (composer/note-status-rows model)
   (def dropdown (or (and (not panel) (composer/dropdown-rows model width bg)) @[]))
   # The todo tray stands over the composer while neither a docked panel
@@ -423,7 +427,6 @@
   (def live (when (and squeezed (pos? spare) (model :turn-in-flight)) (paint/live-status-line model text-width)))
   (def live-row (when live (layout/row {:height 1 :pad [0 0 0 2]}
                              (layout/leaf @{:width text-width :rows (fn [_ _ _] [(live 0)])}))))
-  (def cell-bar (when footed (cell-rows-bar model width)))
   # Footed, the menu short of rows takes the header's row only when a cell's
   # status rows stand over the footer: else the blank there is lent in its
   # place, and the session's header stays over the menu.
@@ -433,6 +436,8 @@
       ;(cond squeezed [(if landing-top (blank) header) ;(seq [_ :range [0 (- (max 0 spare) (if live 1 0))]] (blank)) ;(if live [live-row] [])]
              # The landing under a panel or the menu: the band has the header's rows (tui/model).
              (= :landing (model :band-lent)) [band (blank)]
+             # Footed and short, its gap too, and the blank under the box.
+             (= :landing-gaps (model :band-lent)) [band]
              # The menu short of rows: footed, the gap under the band is its too.
              (= :menu (model :band-lent)) (cond menu-keeps-header [header band] footed [band] [band (blank)])
              # Footed, a menu a few rows short has the header's blanks and the gap: the header stays.
@@ -445,6 +450,7 @@
       composer-block
       dropdown-block
       ;(cond menu-keeps-header [footer status-line]
+             (and footed (= :landing-gaps (model :band-lent)) (nil? cell-bar)) [footer status-line]
              footed [(or cell-bar (blank)) footer status-line]
              [footer (blank)])))
   (def rows (layout/strings screen width height :pen (lay/pen bg)))

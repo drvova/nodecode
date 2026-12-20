@@ -3414,8 +3414,9 @@ print(json.dumps({"seen": seen}))
 
 (deftest "the landing never shows fewer fact rows on a taller window, footed or not"
   (each w [40 80]
-    # The footer arrives at 14 rows and takes 3: each side of it counts alone.
-    (each hs [(range 12 14) (range 14 25)]
+    # The footer arrives at 14 rows and takes 3: the short landing has the
+    # blanks around the composer's box, so 14 rows show what 13 do.
+    (each hs [(range 12 25)]
       (var last 0)
       (each h hs
         (def model (m/make-model :session-id "s-1"))
