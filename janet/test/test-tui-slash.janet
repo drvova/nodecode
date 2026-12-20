@@ -4031,4 +4031,25 @@
            (string/format "whole parts: %q" row))
     (press model :escape)))
 
+(deftest "over /themes at 18 rows a two-paragraph reply keeps its last paragraph and 'Worked for', as 17 rows do"
+  (def reply (string "Hello! I'm Nodecode, a Janet process that can run shell commands, edit files and extend itself. "
+                     "What would you like to work on?\n\nSlack and Telegram aren't set up yet. If you want either one, I can walk you through it."))
+  (each [w h] [[80 17] [80 18] [56 18] [80 19] [80 20]]
+    (def model (m/make-model :session-id "s-slash"))
+    (frame/update model (msg/window-size w h))
+    (defn at [s] {"turn_id" "t1" "occurred_at" (string "2026-12-20T04:38:0" s "Z")})
+    (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" "hello there"}] "disposition" "started" "role" "user"} "metadata" (at "0.0")})
+    (ig/apply-event (model :state) {"type" "turn.started" "payload" {"model" "m1" "provider" "mock"} "metadata" (at "0.0")})
+    (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" reply}} "metadata" (at "1.2")})
+    (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" (at "1.2")})
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/run-slash model "/themes")
+    (frame/compose-frame model)
+    (def rows (map |(string/trim (lay/plain-frame-row $)) (frame/compose-frame model)))
+    (def said (string/format "%dx%d: %q" w h rows))
+    (check (find |(string/has-prefix? "Slack and Telegram" $) rows) said)
+    (check (find |(string/has-suffix? "walk you through it." $) rows) said)
+    (check (find |(string/has-prefix? "Worked for" $) rows) said)))
+
 (finish)

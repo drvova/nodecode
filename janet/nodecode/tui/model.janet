@@ -675,7 +675,11 @@
   # rows of text in its own rows but reads in theirs: the reply shows,
   # not a column of blanks; and to one that shows more of the newest
   # turn in them (band-reading) -- its reply whole, then its prompt too:
-  # a taller window never shows less of it than a shorter one.
+  # a taller window never shows less of it than a shorter one.  A row or
+  # two of theirs that would do it counts: the band of all three shows
+  # what those rows show and the cut tail of a line over it (the whole
+  # reply and its summary under an earlier paragraph's end), never the
+  # reply's end with its summary left off.
   # (:band-lent says which, for the frame's column.)
   (def docked (pos? (or (model :panel-height) 0)))
   (def base (- h (shell-overhead h (composer-visible-rows model)) panel-rows))
@@ -686,7 +690,7 @@
                        (not docked) nil
                        (neg? base) nil
                        (if (model :turn-in-flight) (< base 3)
-                         (> (band-reading band (+ base 3)) (band-reading band base))) :header))
+                         (> (max ;(seq [k :range [1 4]] (band-reading band (+ base k)))) (band-reading band base))) :header))
   (put model :band-lent lent-kind)
   (def lent (cond (pos? menu) (dec menu) lent-kind 3 0))
   (def height (max (if (or docked (= 5 menu)) 0 1) (+ base lent)))
