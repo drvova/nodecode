@@ -603,7 +603,7 @@
   [model &opt named-only]
   (when (and (unsent-fork? model) (or (not named-only) (let [t (get (model :standby-fork) "title")] (and (string? t) (not= "" (string/trim t))))))
     (put model :standby-fork nil)
-    # Its transcript line now says /tree shows both.
+    # Its transcript line now says /tree marks the fork point.
     (when-let [state (model :state)] (ig/keep-fork-point state))))
 
 (defn session-directory

@@ -3389,7 +3389,7 @@ print(json.dumps({"seen": seen}))
     (check (find |(string/find "▄  ▄  ▄▄▄" $) rows) (string "the mark shows at " said))
     (check (find |(string/find "Tip " $) rows) (string "and the tip under it at " said))))
 
-(deftest "frame: an unsent fork's line says to send a prompt; once kept, that /tree shows both"
+(deftest "frame: an unsent fork's line says to send a prompt; once kept, that /tree marks the fork point"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
   (frame/update model (msg/window-size 100 30))
@@ -3410,7 +3410,7 @@ print(json.dumps({"seen": seen}))
   # Its first prompt keeps it (the submit renders the transcript again).
   (m/keep-unsent-fork model)
   (frame/render-state model)
-  (check (and (line) (string/find "◆ Forked from “Flows main” after turn 1 · /tree shows both" (line)))
+  (check (and (line) (string/find "◆ Forked from “Flows main” after turn 1 · /tree marks the fork point" (line)))
          (string/format "kept: %q" (line))))
 
 (deftest "the landing never shows fewer fact rows on a taller window, footed or not"

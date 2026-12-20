@@ -590,13 +590,14 @@
 
 # A fork's line: where it came off, then what to do next -- while it is
 # unsent nothing is kept and /tree lists nothing, so the prompt that keeps
-# it; once kept, /tree shows both.
+# it; once kept, that /tree marks the fork point (it lists this fork's
+# own turns and the ones it came off with, never the parent's others).
 (defn- fork-point-text [row]
   (def title (row :fork-title))
   (def turns (row :fork-turns))
   (string "◆ Forked" (if (format/text? title) (string " from “" (string/trim title) "”") "")
           (if (and turns (pos? turns)) (string " after turn " turns) "")
-          (if (row :fork-unsent) " · send a prompt to keep it" " · /tree shows both")))
+          (if (row :fork-unsent) " · send a prompt to keep it" " · /tree marks the fork point")))
 
 (defn ingest-fork-point
   "Mark where a fork's inherited turns end: a `◆ Forked from “TITLE” after
@@ -612,7 +613,7 @@
   state)
 
 (defn keep-fork-point
-  "The fork is kept: its line says /tree shows both from here on."
+  "The fork is kept: its line says /tree marks the fork point from here on."
   [state]
   (when-let [row (find |(and ($ :fork-point) ($ :fork-unsent)) (transcript-rows state))]
     (put row :fork-unsent false)
