@@ -403,4 +403,11 @@
   (check (not (string/find " -- " guide)) guide)
   (check (not (string/find " - " guide)) guide))
 
+(deftest "Slack's setup guide names the folder manifest.json is in"
+  (def guide (((k 'find-section) ["channels" "slack"]) :guide))
+  (def folder (util/home-abbreviated (get-in cells/state [:cells "channel-slack" :dir])))
+  (check (string/find (string "manifest.json from " folder " — ") guide) guide)
+  (check (util/file? (util/path-join (get-in cells/state [:cells "channel-slack" :dir]) "manifest.json")) folder)
+  (check (not (string/find "this cell's folder" guide)) guide))
+
 (finish)

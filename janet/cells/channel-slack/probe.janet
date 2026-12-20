@@ -118,8 +118,13 @@
   [section]
   (probe-choices section (fn [_ people] people)))
 
+(def manifest-folder
+  "The folder this cell's manifest.json is in, as the setup guide names
+  it: where the cell is installed, the home written ~."
+  (util/home-abbreviated ((dyn :nc/cell) :dir)))
+
 (define-section ["channels" "slack"]
-  {:guide "api.slack.com/apps: Create New App, From a manifest, pick the workspace and paste manifest.json from this cell's folder — it turns on Socket Mode, the bot user, the Messages tab, the scopes, the events and the /nodecode command; Install to Workspace, then copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions; under Basic Information, App-Level Tokens, generate one with the connections:write scope and copy it (xapp-); both are kept in files or environment variables, never in the config; /invite the bot into a channel, or open a DM with it; with the tokens saved, channels and people are picked by name."
+  {:guide (string "api.slack.com/apps: Create New App, From a manifest, pick the workspace and paste manifest.json from " manifest-folder " — it turns on Socket Mode, the bot user, the Messages tab, the scopes, the events and the /nodecode command; Install to Workspace, then copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions; under Basic Information, App-Level Tokens, generate one with the connections:write scope and copy it (xapp-); both are kept in files or environment variables, never in the config; /invite the bot into a channel, or open a DM with it; with the tokens saved, channels and people are picked by name.")
    :check probe-channel
    :one-of [["bot_token_env" "bot_token_file"] ["app_token_env" "app_token_file"]]
    :any-of [["allowed_channels" "allowed_users"]]
