@@ -1378,7 +1378,9 @@
         (when (source-field candidate "thread_id") (note-took-part room true))
         (respond host candidate
                  (fn [] (def v (try (run-room-command host candidate name args room)
-                                 ([e] (string "/" name ": " (refusal-text e)))))
+                                 # A refusal naming its command is a sentence of its own.
+                                 ([e] (let [t (refusal-text e)]
+                                        (if (string/has-prefix? (string "/" name " ") t) t (string "/" name ": " t))))))
                    (def [text controls] (if (and (indexed? v) (not (string? v))) [(get v 0) (get v 1)] [v nil]))
                    [(if (util/blank? text) (string "/" name ": done") text) controls])
                  :private (and (not (get (candidate-source candidate) "pressed"))

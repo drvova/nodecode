@@ -362,6 +362,6 @@
 ((tg :close))
 (deftest "/threads refuses a word typed after it rather than ignore it"
   (def said (try (cells/run-command "threads" "zz" "s") ([e] (string e))))
-  (check (= "takes no argument; /threads alone lists every open thread" said) said))
+  (check (= "/threads takes no argument; /threads alone lists every open thread" said) said))
 
 (finish)

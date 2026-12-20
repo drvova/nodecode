@@ -193,7 +193,7 @@
   (cond
     # Refused, not answered: a word typed after it is no slip to ignore.
     (not (empty? (string/trim (or args ""))))
-    (error "takes no argument; /threads alone lists every open thread")
+    (error "/threads takes no argument; /threads alone lists every open thread")
     id (if-let [thunk (boards id)] (thunk)
          (string "No board here: channels." id " names no place to keep one."))
     (empty? boards) "No board is running."
