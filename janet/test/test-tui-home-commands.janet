@@ -3315,4 +3315,24 @@ print(json.dumps(res))
   (check (find |(= "~0.4%/1M" $) parts) (string/format "the fork reads its parent's held count: %j" parts))
   (check (not (find |(= "/api/gateway/slash" ($ 1)) calls)) "and asks no /context, which would store it"))
 
+(deftest "/import of a folder typed whole names it as typed, though it reaches the folder by a link"
+  # macOS's /tmp is a link to /private/tmp: the folder is read as it is,
+  # and named as the user typed it.
+  (def was home/admin-call)
+  (def asked @[])
+  (def base (string (os/realpath (os/cwd)) "/build/import-link-test"))
+  (os/mkdir (string (os/cwd) "/build"))
+  (os/mkdir base)
+  (os/mkdir (string base "/real"))
+  (unless (os/stat (string base "/link")) (os/symlink (string base "/real") (string base "/link")))
+  (set home/admin-call (fn [model op args then] (array/push asked (get-in args [0 "source"]))))
+  (def model (frame-model 100 30))
+  (run-line model (string "/import " base "/link"))
+  (check (= (string base "/real") (first asked)) (string "the folder itself goes to the import: " (first asked)))
+  (check (= (string "Reading " (util/home-abbreviated (string base "/link")) "…") (status-said model)) (status-said model))
+  (os/rm (string base "/link"))
+  (os/rmdir (string base "/real"))
+  (os/rmdir base)
+  (set home/admin-call was))
+
 (finish)

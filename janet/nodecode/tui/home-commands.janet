@@ -983,7 +983,13 @@
               (def p (util/resolve-path source))
               (when (util/exists? p) (os/realpath p))))
   (def source (or real source))
-  (def named (if real (util/home-abbreviated real) named))
+  # Named as typed when typed whole (`/tmp', not macOS's `/private/tmp'); a
+  # relative path or one with `.' or `..' steps is named as the folder it is.
+  (def typed-whole (when real
+                     (def p (util/expand-home (string/trim (string named))))
+                     (when (and (util/absolute? p) (not (some |(index-of $ ["." ".."]) (string/split "/" p))))
+                       (string/trimr p "/"))))
+  (def named (if real (util/home-abbreviated (or (and (not (empty? (or typed-whole ""))) typed-whole) real)) named))
   (def request {"source" source})
   # The admin calls answer in turn: a second read would wait behind the
   # first, its answer landing on whatever line stands then.
