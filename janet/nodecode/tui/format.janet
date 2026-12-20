@@ -223,9 +223,7 @@
   [text cap]
   (if (<= (length text) cap)
     text
-    (do (var end (max 0 (- cap 3)))
-      (while (and (pos? end) (= 0x80 (band (in text end) 0xC0))) (-- end))
-      (string (string/trimr (string/slice text 0 end)) "…"))))
+    (string (string/trimr (util/clip-utf8 text (max 0 (- cap 3)))) "…")))
 
 (defn error-summary
   "[line hidden] for an error's TEXT: the one line that says what went

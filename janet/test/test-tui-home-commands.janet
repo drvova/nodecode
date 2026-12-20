@@ -824,6 +824,18 @@
   (press model :escape)
   (fold model (frame-of 21 "exited" "" 0 {"exit_code" 0})))
 
+(deftest "/execs: a long command is cut whole, never inside a character"
+  (def model (frame-model))
+  # "é" takes bytes 78 and 79: a cut at byte 79 would split it.
+  (def command (string (string/repeat "a" 78) "é" "bbb"))
+  (fold model (frame-of 22 "running" "" 0 {"command" command}))
+  (run-line model "/execs")
+  (def header (string/join (map |($ :text) (first ((dialog/current model) :summary-rows)))))
+  (check (util/utf8? header) "the header stays well-formed UTF-8")
+  (check (= (string (string/repeat "a" 78) "…") header) header)
+  (press model :escape)
+  (fold model (frame-of 22 "exited" "" 0 {"exit_code" 0})))
+
 (deftest "/execs: one opens its view, live; Ctrl+X interrupts; more open a picker"
   (array/clear sent)
   (def model (frame-model))

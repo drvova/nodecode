@@ -182,14 +182,9 @@
   (default cap 48)
   (if (or (string? text) (buffer? text))
     (let [line (string/slice text 0 (or (string/find "\n" text) (length text)))]
-      (var n 0)
-      (var cut (length line))
-      (for i 0 (length line)
-        (when (not= 0x80 (band (in line i) 0xC0))
-          (when (= n cap) (set cut i) (break))
-          (++ n)))
+      (def cut (util/clip-chars line cap))
       # A cut excerpt says so: one that stopped mid-sentence read as whole.
-      (if (< cut (length line)) (string (string/slice line 0 cut) "…") line))
+      (if (< (length cut) (length line)) (string cut "…") line))
     ""))
 
 (defn- entry-steers

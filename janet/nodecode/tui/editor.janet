@@ -16,6 +16,7 @@
 # ALPHANUMERICP is Unicode-aware; the byte port reads every non-ASCII
 # codepoint as part of a word).
 
+(import ../util)
 (import ../term/width)
 (import ../term/message :as msg)
 (import ./theme)
@@ -144,10 +145,7 @@
     (if (pos? (e :char-limit))
       (let [used (sum (map length (e :lines)))
             room (max 0 (- (e :char-limit) used))]
-        (if (>= room (length text)) text
-          (do (var cut room)
-            (while (and (> cut 0) (= 0x80 (band (in text cut) 0xC0))) (-- cut))
-            (string/slice text 0 cut))))
+        (util/clip-utf8 text room))
       text))
   (when (pos? (length text))
     (def row (e :row))

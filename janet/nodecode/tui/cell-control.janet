@@ -23,6 +23,7 @@
 # composer held is never touched.
 
 (import ../term/message :as msg)
+(import ../term/width)
 (import ../term/program)
 (import ./editor)
 (import ./keys)
@@ -232,7 +233,6 @@
 
 (var answer-gesture nil)
 
-(defn- codepoints [text] (count |(not= 0x80 (band $ 0xC0)) text))
 
 (var reopen-answer-dialog
   "(fn [model stack]): the answer dialog atop STACK read again (below)."
@@ -282,7 +282,7 @@
                text (let [ed (model :editor)]
                       (when (and trigger (string/has-prefix? trigger text)
                                  (string/has-suffix? trigger (editor/value ed)))
-                        (repeat (codepoints trigger) (editor/handle-key ed (msg/key :backspace))))
+                        (repeat (width/char-count trigger) (editor/handle-key ed (msg/key :backspace))))
                       (editor/insert ed text))
                (reopen-answer-dialog model under))
              nil)

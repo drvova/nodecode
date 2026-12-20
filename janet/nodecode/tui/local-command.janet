@@ -13,6 +13,7 @@
 # gateway that runs elsewhere never sees the command.
 
 (import ../util)
+(import ../term/width)
 (import ./dialog)
 (import ./editor)
 (import ./history)
@@ -56,13 +57,8 @@
 (defn- cut
   "LINE's first LIMIT characters, and how many more it had (or nil)."
   [line limit]
-  (var n 0)
-  (var at nil)
-  (eachp [i b] line
-    (when (not= 0x80 (band b 0xC0))
-      (when (= n limit) (set at i))
-      (++ n)))
-  (if at [(string/slice line 0 at) (- n limit)] [line nil]))
+  (let [n (width/char-count line)]
+    (if (> n limit) [(util/clip-chars line limit) (- n limit)] [line nil])))
 
 (defn- note-line
   "Keep RAW, a line BANG's command wrote, its controls removed and cut."

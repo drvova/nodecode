@@ -143,7 +143,7 @@
   (def command (or (and card (lay/tool-command-string (card :tool-args))) (row :command)))
   (def first-line (or (find |(not (empty? (string/trim $))) (string/split "\n" (or command ""))) ""))
   (def t (string/trim first-line))
-  (if (> (length t) 80) (string (string/slice t 0 79) "…") t))
+  (if (> (length t) 80) (string (util/clip-utf8 t 79) "…") t))
 
 (defn exec-view-rows
   "The view's rows: one per output line, then REPORT, the condition the
