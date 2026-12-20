@@ -2853,7 +2853,8 @@ print(json.dumps({"seen": seen}))
   (def d (dialog/picker-dialog :title "Rename session" :input-label "Name"
                                :input "An extraordinarily long session name that keeps going past the"))
   (dialog/set-dialog model d)
-  (frame/update model (msg/window-size 40 5))
+  # (Four rows: at five a field has its compact panel.)
+  (frame/update model (msg/window-size 40 4))
   (each c " XYZ" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
   (def stub (find |(string/find "Rename session" $) rows))
@@ -2874,7 +2875,7 @@ print(json.dumps({"seen": seen}))
 
 (deftest "a dialog's one-row stub says what Esc does as its footer would: back to the list it came from"
   (def model (m/make-model :session-id "s"))
-  (frame/update model (msg/window-size 80 5))
+  (frame/update model (msg/window-size 80 4))
   (dialog/set-dialog model (dialog/picker-dialog :title "Rename session" :input-label "Name" :input "tea"
                                                  :hint "enter save  esc back"))
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
@@ -3032,5 +3033,24 @@ print(json.dumps({"seen": seen}))
   (def narrow (texts 14))
   (check (= 1 (length narrow)) (string/format "14 columns: one row: %q" narrow))
   (check (and (= 1 (length narrow)) (string/has-suffix? "…" (first narrow))) (string/format "cut with its …: %q" narrow)))
+
+(deftest "a short window keeps what is typed in a text dialog in view: the compact panel at 6 rows, the title giving way in the stub"
+  (def model (m/make-model :session-id "s"))
+  (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "hi" :text-rev 0})
+  (put model :transcript-dirty true)
+  (put model :session-title "Tea")
+  (frame/update model (msg/window-size 100 30))
+  (dialog/set-dialog model (dialog/picker-dialog :title "Rename session" :input-label "Name" :input "Markdown table data"))
+  (each c "zz" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (each w [24 30]
+    (frame/update model (msg/window-size w 6))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (string/find "Rename session" (rows 1)) (string w "x6: the title: " (string/format "%q" rows)))
+    (check (string/find "datazz" (rows 2)) (string w "x6: the field, its end in view: " (string/format "%q" rows)))
+    (check (string/find "esc  close" (rows 3)) (string w "x6: the keys: " (string/format "%q" rows))))
+  (frame/update model (msg/window-size 24 5))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "datazz" $) rows) (string "24x5: the stub shows what was typed: " (string/format "%q" rows)))
+  (dialog/set-dialog model nil))
 
 (finish)

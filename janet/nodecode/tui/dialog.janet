@@ -1380,13 +1380,13 @@
 
 (defn- docked-panel-compact?
   "Whether a docked panel of ROWS rows is the compact one: three rows, the
-  title (a typed search after it), one row of the list and the keys, for
-  a list (its tab strip and its summary left out: the row Enter takes
-  says more).  A window that short shows that rather than the one-row
-  stub."
+  title (a typed search after it), one row of the list (or a text
+  dialog's field) and the keys (a list's tab strip and its summary left
+  out: the row Enter takes says more).  A window that short shows that
+  rather than the one-row stub."
   [model dialog rows]
   (and (= rows 3) (zero? (docked-panel-top-rows model)) (docked-tight? model)
-       (nil? (dialog :input-label)) (nil? (dialog :picture)) (nil? (dialog :header-rows))
+       (nil? (dialog :picture)) (nil? (dialog :header-rows))
        (not= :none (dialog :footer-hints))))
 
 (defn- docked-panel-footer?
@@ -1533,7 +1533,6 @@
   keys still go to it, so the screen says where."
   [model dialog width]
   (def surface (docked-panel-surface-bg))
-  (def title (shown-title dialog))
   (def [label value clip]
     (cond (dialog :input-label) (let [[label shown] (dialog-input-field dialog)]
                                   [label (if (empty? shown) "(empty)" shown) text/clip-tail])
@@ -1541,11 +1540,19 @@
           # An empty list says so, as its panel would.
           [nil (if-let [r (picker-highlighted-row dialog)] (r :label) (dialog :empty-label)) text/clip]))
   (def value-width (theme/text-display-width (or value "")))
+  # The keys land in the field or the search: it keeps eight columns (or
+  # all of it, shorter) ahead of the title, which is cut, then goes.
+  (def full (docked-panel-room width))
+  (def title (let [t (shown-title dialog)
+                   r (- full 2 (min 8 value-width))]
+               (cond (or (not= clip text/clip-tail) (<= (theme/text-display-width t) r)) t
+                     (>= r 4) (text/clip t r)
+                     "")))
   # What was typed gives way before the Esc word, from its start (the end
   # is where the keys land); a window with no room for eight columns of it
   # beside the word (or all of it, shorter) lets the word go, and then
   # the field's label.
-  (def free (- (docked-panel-room width) (theme/text-display-width title) 2))
+  (def free (- full (if (empty? title) 0 (+ (theme/text-display-width title) 2))))
   # Esc's word is the footer's: a step's own (\"back\", \"cancel\") stands.
   (def esc (let [unit (or (find |(and (indexed? $) (string/has-prefix? "esc" ($ 0))) (footer-key-units dialog)) ["esc" "close"])
                  e (string/join (esc-back model dialog unit) " ")]
@@ -1554,7 +1561,7 @@
   (def lead (if (and label (>= (- room (theme/text-display-width label) 2) (min 8 value-width))) (string label "  ") ""))
   (def typed (and value (string lead (clip value (- room (theme/text-display-width lead))))))
   (docked-panel-row [;(if (empty? title) [] [(seg :text title :tone (dialog :title-tone))])
-                     ;(if (empty? (or typed "")) [] [(seg :text (string "  " typed) :tone :foreground)])]
+                     ;(if (empty? (or typed "")) [] [(seg :text (string (if (empty? title) "" "  ") typed) :tone :foreground)])]
                     width surface :right (if esc [(seg :text esc :tone :muted)] []) :mark dialog-row-overflow-mark))
 
 (defn dialog-panel-rows
