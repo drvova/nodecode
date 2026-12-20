@@ -408,6 +408,9 @@
                :kind :context
                :summary (data "summary") :summary-tone (keyword (data "summary_tone"))
                :summary-rows (context-summary-rows model data)
+               # A window too short for the figures pages them with PgUp/PgDn;
+               # the arrows walk the parts.
+               :summary-scrolls true
                # The gauge as wide as the panel gives it: a resize builds it again.
                :on-width (fn [d panel]
                            (def room (dialog/docked-panel-room panel))
