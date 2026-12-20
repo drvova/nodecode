@@ -14,8 +14,8 @@ nil
 @[1000]
 @["123" "123"]
 @[4]
-(false "peg: match error at line 1")
-(false "peg: match error at line 1")
-(false "peg: unknown rule :nope")
-(false "peg: grammar has no :main rule")
-(false "peg: expected integer between 2 and 36, got 40")
+(false 12)
+(false "match error at line 1, column 2")
+(false "grammar error in :nope, unknown rule")
+(false "grammar error in {:x 1}, grammar requires :main rule")
+(false "grammar error in (number :d 40), expected integer between 2 and 36, got 40")
