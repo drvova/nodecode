@@ -166,17 +166,23 @@
   ARGS opens a part (prompt, tools, history) or `time', each round's
   prompt from the log.  ABOUT names the target."
   [st sid args &named system sections tools running about target]
-  (def asked (string/ascii-lower (string/trim (or args ""))))
-  (def part (find |(= asked (string ($ 0))) context-parts))
+  # A part by its key or by the label /context's list shows it under
+  # (`standing prompt', `standing'); `over time' as that row reads.
+  (def typed (string/join (filter |(not (empty? $)) (string/split " " (string/ascii-lower (string/trim (or args ""))))) " "))
+  (def asked (if (= typed "over time") "time" typed))
+  (def part (find |(or (= asked (string ($ 0))) (= asked ($ 1)) (= asked (first (string/split " " ($ 1)))))
+                  context-parts))
+  (def asked (if part (string (part 0)) asked))
   (def [window grade] (context-window-view st target))
   (def b (context-breakdown st sid system tools running sections))
   (def [rounds trailing] (context-rounds st sid))
   (def evictions (+ (count |($ 1) rounds) (if trailing 1 0)))
   (cond
     (not (or part (empty? asked) (= asked "time")))
-    @{"text" "context: no part by that name; /context alone shows them all"}
+    @{"text" "context: no part by that name; it takes prompt, tools, history or time"}
     (= asked "time")
-    @{"text" (if (empty? rounds) "No provider round in the log yet"
+    @{"over_time" true
+      "text" (if (empty? rounds) "No provider round in the log yet"
                (let [head (string (length rounds) " round" (if (= 1 (length rounds)) "" "s")
                                   " · peak " (format/format-token-count (max ;(map first rounds)))
                                   " · now " (format/format-token-count (if b (b :total) ((last rounds) 0)))

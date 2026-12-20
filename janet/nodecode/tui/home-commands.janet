@@ -349,6 +349,8 @@
            (cond
              (v :error) (show model (v :error) :error-p true)
              (and data (v "part")) (open-context-part model data (v "part") back)
+             # `time' (or `over time') opens the step its row opens.
+             (v "over_time") (open-context-time model v back)
              (and data (empty? args))
              (let [rows (context-rows data)
                    back (model :context-part)]
@@ -396,7 +398,7 @@
                                       (dialog/forget-visible-memo ctx)))))))
              # A part by no name: said as a refusal, the line back to fix.
              (and (not (empty? args)) (string/has-prefix? "context: no part" (or (v "text") "")))
-             (composer/refuse-line model (or typed (string "/context " args)) (string "No part named “" args "”: /context alone lists them"))
+             (composer/refuse-line model (or typed (string "/context " args)) (string "No part named “" args "”: /context takes prompt, tools, history or time"))
              (show model (v "text") :title (string "/context" (if (empty? args) "" (string " " args)))))))))
 
 # ------------------------------------------------------------------- /btw

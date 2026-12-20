@@ -51,7 +51,7 @@
            :help-detail "Opens on providers, each with its models; a provider not connected yet asks for its key first. Main is this session's model and the one new sessions start on; after choosing one, its reasoning effort view opens too. /model PROVIDER MODEL (or provider/model) sets this session's model at once, when the provider lists it")
     (entry "evict" "Drop the oldest turns from the provider context" :args "[all|half|quarter|PERCENT|through TURN]" :aliases ["compact"]
            :help-detail "Force a context eviction on the active Gateway session: half, a quarter, three quarters or all of its retained history, or every retained turn through one picked from /context's history list")
-    (entry "context" "Show this session's context window and usage" :args "[PART]"
+    (entry "context" "Show this session's context window and usage" :args "[prompt|tools|history|time]"
            :help-detail "Occupancy (the newest provider round's prompt) over the effective window -- configured or the default -- split into its parts: the standing prompt, the tools and the history. A part opens to what it holds, history to its turns, where Enter evicts through one; over time charts each round's prompt from the log")
     (entry "btw" "Ask a quick side question about this session, outside its turns" :args "QUESTION"
            :help-detail "The auxiliary model answers from the session's recent turns in a pane over the composer; nothing joins the conversation. Type a line there and Enter to follow up; Esc closes")

@@ -1118,11 +1118,11 @@ print(json.dumps(res))
 
 (deftest "/context with a part by no name keeps the line and says how to list them"
   (stub)
-  (set answers @{["POST" "/api/gateway/slash"] @{"text" "context: no part by that name; /context alone shows them all"}})
+  (set answers @{["POST" "/api/gateway/slash"] @{"text" "context: no part by that name; it takes prompt, tools, history or time"}})
   (def model (frame-model))
   (run-line model "/context x")
   (check (= "/context x" (string/trim (editor/value (model :editor)))) (editor/value (model :editor)))
-  (check (= "No part named “x”: /context alone lists them" (status-said model)) (status-said model)))
+  (check (= "No part named “x”: /context takes prompt, tools, history or time" (status-said model)) (status-said model)))
 
 (deftest "/context's meter fills a cell at any use, as the footer's does"
   (def model (frame-model))
@@ -2313,5 +2313,27 @@ print(json.dumps(res))
   (run-line model "/profile use --x")
   (check (= "Use has no option “--x”: /profile help use shows its usage" (status-said model)) (status-said model))
   (history/replace-composer-text model ""))
+
+(deftest "/context takes the names its list shows: standing prompt, over time"
+  (def st (store/open (util/path-join home-dir "ctx-names.jsonl")))
+  (def sid "s-ctx-names")
+  (store/append st sid "session.created" @{"cwd" home-dir})
+  (store/append st sid "turn.started" @{"input" "hi"} :turn-id "t-a")
+  (store/append st sid "turn.input_committed" @{"role" "user" "content" [@{"type" "text" "text" "hello"}]} :turn-id "t-a")
+  (store/append st sid "turn.completed" @{} :turn-id "t-a")
+  (store/append st sid "turn.usage" @{"input-tokens" 900 "cached-input-tokens" 0 "voided" false} :turn-id "t-a")
+  (each word ["standing prompt" "Standing" "prompt"]
+    (check (= "prompt" ((context/context-answer st sid word :system "s" :tools []) "part")) word))
+  (each word ["over time" "OVER  time" "time"]
+    (def a (context/context-answer st sid word :system "s" :tools []))
+    (check (and (a "over_time") (string/find "1 round" (a "text"))) word))
+  (check (string/find "prompt, tools, history or time" ((context/context-answer st sid "free") "text")))
+  # Typed, over time opens the step its row opens, not a line of text.
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"] (fn [body] @{"over_time" true "text" "round 1  5.2k\nround 2  6.0k"})})
+  (def model (frame-model))
+  (run-line model "/context over time")
+  (check (= "Context / over time" (get (dialog/current model) :title)) (string/format "%j" (get (dialog/current model) :title)))
+  (dialog/set-dialog model nil))
 
 (finish)
