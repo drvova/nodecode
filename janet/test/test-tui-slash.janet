@@ -4433,4 +4433,22 @@
   (check (rows-carry? rows "esc  close") "Esc stays too")
   (press model :escape))
 
+(deftest "/privacy on an 8-row window: a fact the view's last row cuts at a ` · ' part says it reads on with …"
+  (def facts [[:no "Through proxy http://127.0.0.1:43007 · TLS 1.3 to it"]
+              [nil "Certificate CN=*.anthropic.com · valid 2026-12-20 to 2027-01-19"]
+              [:no "Readable by Anthropic · US"]])
+  (def model (frame-model 60 8))
+  (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "hi" :text-rev 0})
+  (put model :transcript-dirty true)
+  (frame/update model (msg/window-size 60 8))
+  (put model :target @{"provider" "p-8" "model" "m-8"})
+  (def key ["p-8" "m-8"])
+  (put connection/connection-checks key @{:level :not-private :name "Anthropic" :label "Not private" :rows facts})
+  (commands/open-privacy-dialog model)
+  (def rows (map |(string/trim (string/trimr (mouse/plain-frame-row $) " █")) (frame/compose-frame model)))
+  (def proxy (find |(string/find "Through proxy" $) rows))
+  (check (and proxy (string/has-suffix? "…" (string/trimr proxy " █"))) (string/format "%j\n%s" proxy (string/join rows "\n")))
+  (put connection/connection-checks key nil)
+  (press model :escape))
+
 (finish)

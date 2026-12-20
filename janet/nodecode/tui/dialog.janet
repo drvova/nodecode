@@ -702,10 +702,12 @@
     (def badge-width (if badge (lay/segs-display-width badge) 0))
     (when text (set label-segs (array/concat (array ;text) (or badge []))))
     # A label of ` · ' parts too wide keeps its leading parts whole, as a
-    # detail does (`No backups yet', not `No backups yet · a…').
+    # detail does (`No backups yet', not `No backups yet · a…').  A fact
+    # the view's last row cuts (:view-cut) says it reads on, past them.
     (when (and (not badge) (not (row :label-segs)) (> (lay/segs-display-width label-segs) room))
-      (when-let [head (find |(<= (theme/text-display-width $) room) (detail-heads (row :label) true))]
-        (set label-segs (label-segs-of head))))
+      (def more (if (row :view-cut) " …" ""))
+      (when-let [head (find |(<= (theme/text-display-width (string $ more)) room) (detail-heads (row :label) true))]
+        (set label-segs (label-segs-of (string head more)))))
     (set label-segs
          (if (and badge (> (lay/segs-display-width label-segs) room) (>= (- room badge-width) 2))
            (array/concat (lay/clip-segs text (- room badge-width) :mark "…" :tight (row :cut-tight)) badge)
@@ -1536,7 +1538,7 @@
                   # A sentence the view's last row cuts reads on to an …
                   # there, not a fragment that stops where its wrap fell.
                   (def entry (if (and entry (= index (+ offset visible -1)) (get (get rows (inc index)) :continuation))
-                               (merge entry {:label (entry :wrap-rest)})
+                               (merge entry {:label (entry :wrap-rest) :view-cut true})
                                entry))
                   (def index (if (and entry (entry :continuation)) (lead-of index) index))
                   # Beside a scrollbar a cell stays clear (`docked-panel-row'):
