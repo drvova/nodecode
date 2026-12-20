@@ -42,6 +42,7 @@
 (import ./gc-report)
 (import ./setup)
 (import ./paint)
+(import ./theme)
 
 (def row dialog/picker-row)
 (def- seg lay/seg)
@@ -120,16 +121,20 @@
 
 (defn context-rows
   "The /context picker's rows: each part (history always), the free room,
-  the over-time row when the log holds rounds."
+  the over-time row when the log holds rounds.  A part's square is its
+  colour; with no colour (NO_COLOR) each part has a fill of its own, the
+  free room the lightest."
   [data]
-  [;(seq [p :in (data "parts") :when (or (= "history" (p "key")) (pos? (p "tokens")))]
+  (def plain (= :none (theme/effective-color-profile)))
+  (def parts (filter |(or (= "history" ($ "key")) (pos? ($ "tokens"))) (data "parts")))
+  [;(seq [[i p] :pairs parts]
       (row :label (part-label p data) :detail (context-amount (p "tokens") data)
            :detail-cols (context-cols (p "tokens") data)
-           :mark "██" :mark-tone (keyword (p "tone")) :value (p "key")))
+           :mark (if plain (get ["██" "▓▓" "▒▒"] (% i 3)) "██") :mark-tone (keyword (p "tone")) :value (p "key")))
    ;(if (data "window")
       [(row :label "free" :detail (context-amount (max 0 (- (data "window") (data "total"))) data)
             :detail-cols (context-cols (max 0 (- (data "window") (data "total"))) data)
-            :mark "██" :mark-tone :context-free :value :free)]
+            :mark (if plain "░░" "██") :mark-tone :context-free :value :free)]
       [])
    ;(if (pos? (or (data "rounds") 0))
       [(row :label "over time" :mark "▸" :mark-tone :muted :value :time
