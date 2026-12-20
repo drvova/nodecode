@@ -574,7 +574,10 @@
   whole fact (`report-whole-start') stays there.  Nor does it pass a row
   not shown yet: a step (a wheel gesture of several ticks) that would
   start the view past the unseen rest of a fact the view cut starts it at
-  that fact instead, as a page down does."
+  that fact instead, as a page down does.  Up the same: a view that would
+  end above the row over FROM, rows between not shown, ends at that row
+  instead -- from the whole fact there that fits, or a row at a time
+  through one taller than the view."
   [dialog rows visible delta]
   (def count (length rows))
   (def from (or (dialog :view-offset) 0))
@@ -583,6 +586,14 @@
     (def unseen (+ from (list/shown-rows rows from visible)))
     (when (and (< unseen count) (> (report-whole-start rows off visible) unseen))
       (set off (report-cut-start rows from unseen visible))))
+  # (A heading over rows, skipped on its own, is no row passed: it says
+  # nothing alone.  One over another heads nothing: a row like any.)
+  (defn passed? [i] (not (and (get (get rows i) :heading) (not (get (get rows (inc i)) :heading)))))
+  (when (and (neg? delta) (some passed? (range (+ off (list/shown-rows rows off visible)) from)))
+    (def low (max 0 (- from visible)))
+    (def whole (report-whole-start rows low visible))
+    (set off (if (< whole from) whole
+               (do (var o low) (while (and (pos? o) (get (get rows o) :continuation)) (-- o)) o))))
   (def off (if (pos? delta) (max from off) off))
   (put dialog :view-offset off)
   # The selection at the edge the view moved toward keeps it there.

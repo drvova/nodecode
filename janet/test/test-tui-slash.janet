@@ -4883,4 +4883,32 @@
   (check (not (slash/help-word? "what ?")) "a ? after words stays words")
   (set commands/api-call was))
 
+(deftest "/privacy at 30x10: 3-tick wheel gestures up from the end show every row, a fact taller than the view too"
+  (def facts [[:no "Through proxy http://127.0.0.1:44485 · TLS 1.3 to it"]
+              [nil "Certificate CN=*.anthropic.com · valid 2026-12-20 to 2027-01-19 · SHA-256 3ef56b8fb6dfbf6d"]
+              [:no "Readable by Anthropic · US"] [:no "Kept 30 days, linked to your account (ZDR: enterprise only)"]
+              [nil "privacy.anthropic.com · 2026-10"]])
+  (def model (frame-model 30 10))
+  (put model :target @{"provider" "p-w3u" "model" "m-w3u"})
+  (def key ["p-w3u" "m-w3u"])
+  (put connection/connection-checks key @{:level :not-private :name "Anthropic" :label "Not private" :rows facts})
+  (commands/open-privacy-dialog model)
+  (frame/compose-frame model)
+  (def [top band] (dialog/dialog-body-band model (dialog/current model)))
+  (def total (length (dialog/picker-visible-rows (dialog/current model))))
+  (defn wheel [direction]
+    (frame/update model (put (msg/mouse :wheel 10 (+ 2 top) :direction direction) :count 3))
+    (frame/compose-frame model))
+  (for _ 0 12 (wheel :down))
+  (def shown @{})
+  (defn mark [] (def off ((dialog/current model) :view-offset))
+    (for i off (min total (+ off band)) (put shown i true)))
+  (mark)
+  (def offsets @[((dialog/current model) :view-offset)])
+  (for _ 0 12 (wheel :up) (mark) (array/push offsets ((dialog/current model) :view-offset)))
+  (check (zero? (last offsets)) (string/format "the wheel reaches the top: %j" offsets))
+  (check (all |(shown $) (range total)) (string/format "every row shows on the way up: %j of %d, offsets %j" (sort (keys shown)) total offsets))
+  (put connection/connection-checks key nil)
+  (press model :escape))
+
 (finish)
