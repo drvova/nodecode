@@ -1,0 +1,21 @@
+@[1 22 333 4444]
+nil
+@[]
+nil
+@["cd"]
+@[42]
+@["aa" "77"]
+@["1" "2" "34"]
+@[255]
+@[-17]
+@[1.23456789012346e+18]
+@[3.25]
+@[12]
+@[1000]
+@["123" "123"]
+@[4]
+(false "peg: match error at line 1")
+(false "peg: match error at line 1")
+(false "peg: unknown rule :nope")
+(false "peg: grammar has no :main rule")
+(false "peg: expected integer between 2 and 36, got 40")
