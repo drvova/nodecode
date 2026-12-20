@@ -732,7 +732,7 @@
   (def text (gc-report/gc-text "show"))
   (check (string/has-prefix? "ui spans: 3" text) text)
   (check (string/find "work: 3 spans" text))
-  (check (= "gc attribution window reset" (gc-report/gc-text "reset")))
+  (check (= "Collection counters reset: counting the stalls again from now" (gc-report/gc-text "reset")))
   (check (= 0 (gc-report/stats :spans)))
   (def model (frame-model))
   (run-line model "/gc")
@@ -3262,5 +3262,10 @@ print(json.dumps(res))
   (check (= (os/realpath (os/cwd)) (first asked)) (string "the folder itself goes to the import: " (first asked)))
   (check (= (string "Reading " (util/home-abbreviated (os/realpath (os/cwd))) "…") (status-said model)) (status-said model))
   (set home/admin-call was))
+
+(deftest "/gc reset says what it reset in a sentence"
+  (def model (frame-model 100 30))
+  (run-line model "/gc reset")
+  (check (= "Collection counters reset: counting the stalls again from now" (status-said model)) (status-said model)))
 
 (finish)

@@ -105,7 +105,7 @@
   (case (string/ascii-lower (string/trim (or args "")))
     "" (report)
     "show" (report)
-    "reset" (do (reset) "gc attribution window reset")
+    "reset" (do (reset) "Collection counters reset: counting the stalls again from now")
     "/gc offers no such choice; /gc alone shows what it does"))
 
 (arm)
