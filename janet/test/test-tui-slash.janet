@@ -3463,4 +3463,27 @@
   (check (and (first marked) (string/find "These 7" (first marked))) (string/format "the first line: %j" marked))
   (check (find |(string/find "across" $) rows) (string/format "the sentence wraps: %j" rows)))
 
+(deftest "dialog: a docked row's second click runs it however long after the first, as a sheet's does; leaving the window forgets the first"
+  (def model (frame-model 100 30))
+  (def picked @[])
+  (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "Alpha" :value :a) (dialog/picker-row :label "Beta" :value :b)]
+                             (fn [model v] (array/push picked v) nil))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def y (find-index |(string/find "Beta" $) rows))
+  (def x (string/find "Beta" (rows y)))
+  (def click |(each kind [:click :release] (frame/update model (msg/mouse kind (+ x 2) (+ y 1) :button :left))))
+  (click)
+  (check (empty? picked) "one click only picks")
+  (os/sleep 0.7)
+  (click)
+  (check (deep= @[:b] picked) (string/format "a second click a while later runs it: %j" picked))
+  (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "Alpha" :value :a) (dialog/picker-row :label "Beta" :value :b)]
+                             (fn [model v] (array/push picked v) nil))
+  (frame/compose-frame model)
+  (click)
+  (frame/update model (msg/focus false))
+  (frame/update model (msg/focus true))
+  (click)
+  (check (deep= @[:b] picked) "the click that brings the window back only picks"))
+
 (finish)

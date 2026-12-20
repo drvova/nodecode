@@ -1291,7 +1291,11 @@
     :quit-request (set cmd (msg/quit-cmd))
     :external-edited (external-editor/take-edit model m)
     # DEC 1004: whether a turn's end should call the person back.
-    :focus (do (put model :unfocused (not (m :in))) (set quiet true)))
+    # Leaving the window forgets the docked list's picked row, so the
+    # click that brings it back only picks again.
+    :focus (do (put model :unfocused (not (m :in)))
+             (unless (m :in) (when-let [d (dialog/current model)] (put d :last-click nil)))
+             (set quiet true)))
   # A turn ended while the terminal was in the background: the bell (or
   # the notification), on the first update with no command of its own.
   (when (and (model :attention) (nil? cmd))

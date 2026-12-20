@@ -1952,14 +1952,15 @@
             # A row's Enter changes something (a model, a turn evicted, a
             # theme kept), and a stray click (one that only focuses the
             # window) must not: one click picks the row, a second on the
-            # same row is Enter.
+            # same row is Enter, however long after, as on a sheet's list.
+            # (A hover lands the selection, so the row is always chosen
+            # before the press: the click that picked it is what counts.)
+            # The window losing focus forgets it (tui/frame).
             (and (= pressed :row) (dialog-apply-hover model y))
-            (let [now (os/clock :monotonic)
-                  [at clicked] (or (dialog :last-click) [nil 0])]
-              (if (and (= at (dialog :selection)) (< (- now clicked) 0.6))
-                (do (put dialog :last-click nil) (picker-dialog-key model (msg/key :enter)))
-                (put dialog :last-click [(dialog :selection) now]))
-              [model nil])
+            (do (if (= (dialog :last-click) (dialog :selection))
+                  (do (put dialog :last-click nil) (picker-dialog-key model (msg/key :enter)))
+                  (put dialog :last-click (dialog :selection)))
+                [model nil])
             (and target (deep= target pressed) (= :dialog-tab (target 0))) (do (picker-tab-pick model (target 1)) [model nil])
             (and target (deep= target pressed) (= :key (target 0)) key-handler)
             (key-handler model (keys/hint-key-press (target 1)))
