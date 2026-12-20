@@ -303,6 +303,8 @@
         (def node @{:id id :entry e :parent parent :calls (get children id)
                     :head-p (yes (e "is_head")) :on-chain (yes (e "on_head_chain"))
                     :inherited (yes (e "inherited"))
+                    # The forks of this session taken at this turn.
+                    :forks (let [f (e "forks")] (when (and (indexed? f) (not (empty? f))) f))
                     :start (and start (format/iso-8601-ms start))
                     :span (metro-span-ms e)
                     :ending (str (e "ending"))
@@ -537,7 +539,13 @@
     (def steer-told (and tell (string/has-prefix? " + " tell)))
     (def words (filter truthy? [(when word [word])
                                 (when (and (pos? steers) (not steer-told)) [(seg :text (string "+" (util/plural steers "steer")) :tone quiet)])
-                                (when (node :fork-point) [(seg :text "fork point" :tone quiet)])]))
+                                (when (node :fork-point) [(seg :text "fork point" :tone quiet)])
+                                # Where a fork of this session left it: one by name, more by count.
+                                (when-let [f (node :forks)]
+                                  [(seg :text (if (one? (length f))
+                                                (string "forked → " (let [[t cut] (util/clip-words (util/first-line (string (get (first f) "title" ""))) 24)] (if cut (string t "…") t)))
+                                                (util/plural (length f) "fork"))
+                                        :tone quiet)])]))
     # Narrow, the calls column goes (→ lists them) and the prompt keeps
     # the room it took.
     # A turn with no call keeps the column, blank: the ending word and the
@@ -678,7 +686,7 @@
 (defn tree-fold-context
   "The /tree context: how many turns, how many branches off the main line
   (none said when there are none), in a fork the turn it left its parent
-  at, from the first one's clock time to the
+  at, how many forks were taken off its turns, from the first one's clock time to the
   last one's end, each end's day named (`Mon 14 Dec 3:53 AM') unless the
   span is today's alone (NOW-MS, the clock, unless given)."
   [state &opt now-ms]
@@ -701,9 +709,12 @@
             (string from-words " " (metro-clock from) " → " to-words " " (metro-clock to)))))
   # A fork names the turn it left its parent at: the turns up to it are copied.
   (def fork-point (find |($ :fork-point) nodes))
+  # The forks taken off this session's turns, which the rows mark.
+  (def forks (sum (seq [n :in nodes] (length (or (n :forks) [])))))
   (string " " (util/plural (length nodes) "turn")
           (if (pos? branches) (string " · " (util/plural branches "branch")) "")
           (if fork-point (string " · forked after " (tree-move-name fork-point)) "")
+          (if (pos? forks) (string " · " (util/plural forks "fork")) "")
           (if span (string " · " span) "")))
 
 # ---------------------------------------------------------------- the fold

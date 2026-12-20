@@ -922,4 +922,24 @@
     (when (= w 56) (check (= 3 (length timed)) (string/format "56 columns keep the times, the tells cut for them: %q" turns)))
     (press model :escape)))
 
+(deftest "tree: in the parent the header counts its forks and the turn each left from names it"
+  (def entries
+    @[@{"kind" "user_message" "turn_id" "a" "log_position" 1 "on_head_chain" true "prompt" "say hi" "turn_number" 1
+        "parent_turn_id" :null}
+      @{"kind" "user_message" "turn_id" "b" "log_position" 2 "on_head_chain" true "prompt" "say banana" "turn_number" 2
+        "parent_turn_id" "a" "forks" @[@{"session_id" "s-SIDE" "title" "Side quest"}]}
+      @{"kind" "user_message" "turn_id" "c" "log_position" 3 "on_head_chain" true "prompt" "say kiwi" "turn_number" 3
+        "parent_turn_id" "b" "is_head" true
+        "forks" @[@{"session_id" "s-F1" "title" "one"} @{"session_id" "s-F2" "title" "two"}]}])
+  (def state (tree/tree-fold-index entries))
+  (def ctx (tree/tree-fold-context state))
+  (check (string/has-prefix? " 3 turns · 3 forks" ctx) (string "the header counts the forks: " ctx))
+  (def rows (tree/tree-fold-rows state))
+  (def text (fn [r] (string/join (map |($ :text) (first ((r :paint) false 120))))))
+  (check (not (string/find "fork" (text (rows 0)))) (string "a turn no fork left from says nothing: " (text (rows 0))))
+  (check (string/find "forked → Side quest" (text (rows 1))) (string "one fork, by name: " (text (rows 1))))
+  (check (string/find "2 forks" (text (rows 2))) (string "two, by count: " (text (rows 2))))
+  (check (not (string/find "fork" (tree/tree-fold-context (tree/tree-fold-index (map |(put (merge $) "forks" nil) entries)))))
+         "a session no fork was taken off says nothing of forks"))
+
 (finish)

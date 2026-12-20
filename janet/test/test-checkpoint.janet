@@ -427,6 +427,28 @@
   (check (deep= @[["parent one" true] ["parent two" true] ["child one" nil]] asks)
          (string/format "the turns copied from the parent are marked: %j" asks)))
 
+(deftest "a parent's listing marks the turn each of its forks was taken at, by the fork's name"
+  (def pws (workspace))
+  (def parent (turn/new-session :cwd pws))
+  (array/push (m :script) {:text "p1"})
+  (def p1 (ask parent "parent one"))
+  (array/push (m :script) {:text "p2"})
+  (def p2 (ask parent "parent two"))
+  (def child (turn/new-session :cwd pws :parent parent :kind "fork"
+                               :fork-cursor (store/cursor (st)) :anchor-turn-id p2))
+  (array/push (m :script) {:text "c1"})
+  (ask child "side quest prompt")
+  (def rows (filter |(= "user_message" ($ "kind")) ((checkpoint/listing-json (st) parent) "checkpoints")))
+  (def at (find |(= p2 ($ "turn_id")) rows))
+  (check (deep= @[@{"session_id" child "title" "side quest prompt"}] (get at "forks"))
+         (string/format "the turn forked at names the fork by its first prompt: %j" (get at "forks")))
+  (check (nil? (get (find |(= p1 ($ "turn_id")) rows) "forks")) "a turn no fork was taken at lists none")
+  (turn/set-session-title child "Side quest")
+  (check (= "Side quest" (get-in (find |(= p2 ($ "turn_id")) ((checkpoint/listing-json (st) parent) "checkpoints")) ["forks" 0 "title"]))
+         "a named fork by its name")
+  (check (not (find |(get $ "forks") ((checkpoint/listing-json (st) child) "checkpoints")))
+         "the fork's own listing marks no fork of the parent's"))
+
 # ---------------------------------------------------------- kill switch
 
 (deftest "with captures off nothing touches the workspace"
