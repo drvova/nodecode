@@ -293,15 +293,20 @@
   # What evicting leaves of the history, the figure the view's title shows.
   (def history (or (get (find |(= "history" ($ "key")) (or (data "parts") [])) "tokens")
                    (sum (map |($ "tokens") units))))
+  # The counts line up at their right, as wide as the widest of them: a
+  # wider pad only takes columns the label and the freed figure need.
+  (def counts (map |(format/format-token-count ($ "tokens")) units))
+  (def pad (string "%" (max 0 ;(map length counts)) "s"))
   (var freed 0)
   (seq [[i u] :pairs units]
     (+= freed (u "tokens"))
     (def evictable (< i limit))
     (row :key (string "t" (u "number"))
          :label (or (util/first-line (string/trim (or (u "prompt") ""))) "(no prompt in the window)")
-         :detail (string/format "%6s" (format/format-token-count (u "tokens")))
+         :detail (string/format pad (counts i))
+         # Two parts, the history left after going first where the row is narrow.
          :suffix (cond (not evictable) (if (u "terminal") "  · kept: newest" "  · kept: running")
-                       (string "  −" (format/format-token-count freed) " → " (format/format-token-count (max 0 (- history freed)))))
+                       (string "  −" (format/format-token-count freed) "  → " (format/format-token-count (max 0 (- history freed)))))
          :value (when evictable (u "turn_id")))))
 
 (def- part-about
@@ -339,7 +344,8 @@
                     (fn [model v] (if (v :error) (show model (v :error) :error-p true)
                                     (do (set back nil) (evicted model v))))))
         nil))
-    :kind :context :context (string " " (context-amount (part "tokens") data))
+    # The share goes before the count where the title row is narrow.
+    :kind :context :context (string " " (format/format-token-count (part "tokens")) " · " (share (part "tokens") data))
     :summary-rows @[[(seg :text (part-about key) :tone :muted)]] :empty-label "Nothing here"
     # Wrapped at the panel's room, not cut: its end says how to shrink the part.
     :on-width (fn [d panel]
@@ -347,7 +353,12 @@
                 (unless (= room (d :about-room))
                   (put d :about-room room)
                   (put d :summary-rows (map |[(seg :text $ :tone :muted)] (text/wrap (part-about key) room)))))
-    :hint (if (and (= key "history") evictable) "enter evict through  esc back  ↑↓ navigate" "esc back  ↑↓ navigate")
+    # Narrow, Enter's words are cut short rather than left out: Enter is
+    # what evicts.  (Its keys and Esc's as drawn: a chip pads each key.)
+    :hint-for (fn [d] (cond (not (and (= key "history") evictable)) "esc back  ↑↓ navigate"
+                            (< (or (d :about-room) math/inf) (+ 4 (text/display-width "enter evict through  esc back")))
+                            "enter evict  esc back  ↑↓ navigate"
+                            "enter evict through  esc back  ↑↓ navigate"))
     # Back at once to the list it came from, so a second Esc closes it; an
     # evict changed the figures, so the list is read again.
     :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model ""))))))

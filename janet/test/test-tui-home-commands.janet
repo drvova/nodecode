@@ -4332,4 +4332,28 @@ print(json.dumps(res))
   (set answers @{})
   (set commands/api-call was))
 
+(deftest "/context history at 40 columns keeps the history's total, what the picked turn frees, and Enter's key"
+  (stub)
+  (def data (merge context-data
+                   {"parts" @[@{"key" "history" "label" "history" "tone" "thought" "tokens" 1900 "items" @[]}]
+                    "units" @[@{"turn_id" "t-1" "number" 1 "tokens" 447 "prompt" "Say the word blue, nothing else"}
+                              @{"turn_id" "t-2" "number" 2 "tokens" 500 "prompt" "Run sleep 5 then say done"}
+                              @{"turn_id" "t-3" "number" 3 "tokens" 500 "prompt" "Say the word yellow"}
+                              @{"turn_id" "t-4" "number" 4 "tokens" 453 "prompt" "Run ls then say done" "terminal" true}]}))
+  (set answers @{["POST" "/api/gateway/slash"] (fn [body] @{"text" "history" "context" data "part" "history"})})
+  (each [w h] [[40 16] [40 18] [60 24]]
+    (def model (frame-model w h))
+    (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+    (run-line model "/context history")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def screen (string/join rows "\n"))
+    (def title (find |(string/find "Context / history" $) rows))
+    (check (and title (string/find "1.9k" title)) (string/format "%d: the title keeps the total: %q" w title))
+    (def picked (find |(string/find "> t1" $) rows))
+    (check (and picked (string/find "447  −447" picked)) (string/format "%d: the picked turn says what it frees: %q" w picked))
+    (check (string/find "evict" (or (find |(string/find "esc" $) rows) "")) (string/format "%d: Enter's key is named:\n%s" w screen))
+    (when (= w 60)
+      (check (string/find "−447  → 1.5k" picked) (string/format "wide, the history left too: %q" picked))
+      (check (string/find "evict through" screen) screen))))
+
 (finish)
