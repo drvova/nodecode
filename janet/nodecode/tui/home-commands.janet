@@ -739,7 +739,8 @@
 (defn- open-field
   "One field in the roster's pane under FIELD-LABEL: ENTER calls ACT with the
   text => the notice the roster comes back with; a refusal stays on the
-  field with the words in it; Esc goes back to the roster, seated on
+  field with the words in it, said in the danger tone until the next edit
+  puts the field's own line back; Esc goes back to the roster, seated on
   BACK, the row the field was opened from, SEARCH (the roster's query
   then) still typed."
   [model context field-label subtitle act &named input-context hint back search]
@@ -751,7 +752,7 @@
          (if (nil? text) (open-profiles model :seat back :search search)
            (let [[ok v] (try [true (act model (string/trim text))] ([e] [false (string e)]))]
              (if ok (open-profiles model :notice (v 1) :seat (v 0))
-               (do (put d :input-context v) (dialog/set-dialog model d)))))))
+               (do (dialog/dialog-input-refuse d v) (dialog/set-dialog model d)))))))
   (dialog/set-dialog model d)
   nil)
 
