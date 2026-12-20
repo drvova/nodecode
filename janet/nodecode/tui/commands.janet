@@ -180,19 +180,22 @@
 
 (defn- open-command-help
   "Right on /help's row R: the command's usage line, then its longer
-  help, both wrapped to the panel, Esc back on its row in HELP."
+  help a row a sentence, each wrapped at the panel's width on every paint
+  (a resize wraps them again), Esc or Left back on its row in HELP."
   [model help r]
-  (def room (max 20 (- (dialog/docked-panel-room (max 8 (model :term-width))) 4)))
-  (def usage (seq [l :in (text/wrap (r :usage) room)] (row :label l :tone :muted)))
+  (def usage (row :label (r :usage) :tone :muted :wrap true))
   (def lines (seq [para :in (string/split ". " (r :help))
                    :let [para (string/trimr para ".")]
-                   :when (not (empty? para))
-                   l :in (text/wrap (string para ".") room)]
-               (row :label l)))
+                   :when (not (empty? para))]
+               (row :label (string para ".") :wrap true)))
+  (def back (fn [model] (dialog/back-to model help)))
   (dialog/come-back-to model help)
-  (dialog/open-picker-dialog model (r :label) [;usage ;lines] nil
-                             :on-cancel (fn [model] (dialog/back-to model help))
-                             :hint "esc back  ↑↓ scroll"))
+  (dialog/open-picker-dialog model (r :label) [usage ;lines] nil
+                             :on-cancel back
+                             :hint "esc back  ↑↓ scroll")
+  # Left goes back as Esc does, as /settings' details page does.
+  (put (dialog/current model) :on-arrow (fn [model dialog code] (when (= code :left) (back model) true)))
+  nil)
 
 (defn open-help-dialog "The keyboard help dialog: `?` and /help." [model]
   (def rows (help-dialog-rows model))
