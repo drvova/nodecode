@@ -66,7 +66,7 @@
   "Why VERB (fork, undo, evict ...) has nothing to work on in a fork not
   yet sent: its turns are its parent's until a prompt keeps them."
   [verb]
-  (string "Nothing to " verb " yet: this fork keeps its turns once you send a prompt"))
+  (string "Nothing to " verb " yet: this fork is kept once you send a prompt"))
 
 (defn fork-session
   "/fork: a new session at the current head of this one, switched to."
