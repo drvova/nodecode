@@ -779,7 +779,9 @@
   stays a row of its own, ahead of the graph, so nothing the listing
   carried is lost.  When a turn ran on another day than NOW-MS's (the clock
   unless given), a muted heading names each day above its first turn, as
-  the sessions list's do: the rows' clocks say only the time."
+  the sessions list's do: the rows' clocks say only the time.  While STATE
+  is :searching, the rows a search keeps stand apart from the tree around
+  them: each turn's mark alone, no rail of a line the search may hide."
   [state &opt now-ms]
   (def now-ms (or now-ms (* 1000 (os/time))))
   (def turns (state :turns))
@@ -787,6 +789,13 @@
   (def layout (state :layout))
   (def nodes (state :nodes))
   (def head (get (find |($ :head-p) nodes) :id))
+  (def searching (state :searching))
+  (defn cells-of [i node]
+    (if searching
+      @[(metro-glyph node (get-in layout [:holder (node :id) :main]) head) [" " nil]]
+      (metro-cells layout i node :head head)))
+  (defn under-cells [i node]
+    (if searching @[[" " nil] [" " nil]] (metro-cells layout i node :sub true)))
   (def rows @[])
   (each e (state :entries)
     (def turn-id (e "turn_id"))
@@ -814,19 +823,19 @@
     (when (and day (not= day last-day))
       (set last-day day)
       (set last-clock nil)
-      (array/push rows (metro-day-row day (if (pos? i) (metro-cells layout (dec i) (nodes (dec i)) :sub true)
-                                            (array/new-filled (* 2 (layout :lanes)) [" " nil])))))
+      (array/push rows (metro-day-row day (if (pos? i) (under-cells (dec i) (nodes (dec i)))
+                                            (array/new-filled (if searching 2 (* 2 (layout :lanes))) [" " nil])))))
     # A recap at the head puts the head on its turn: the turn's row offers
     # what the head's does.
     (when (node :head-p) (put (r :value) :head-p true))
-    (put r :paint (metro-node-paint r node (metro-cells layout i node :head head)
+    (put r :paint (metro-node-paint r node (cells-of i node)
                                     :clock clock :repeated (= clock last-clock)
                                     :head (= id head)
                                     :arrow (cond (not kids) "  " opened "▾ " "▸ ")))
     (set last-clock clock)
     (array/push rows r)
     (when opened
-      (def under (metro-cells layout i node :sub true))
+      (def under (under-cells i node))
       (each kid kids
         (def kr (checkpoint-picker-row kid :child true))
         (put kr :paint (metro-call-paint kid under))
@@ -938,12 +947,27 @@
   highlighted row's files staged."
   [model d entries]
   (def state (tree-fold-index entries))
+  (put state :searching (truthy? (pos? (length (string/trim (or (d :search) ""))))))
   (def rows (tree-fold-rows state))
   (put d :tree-fold state)
   (put d :rows rows)
   (put d :on-select (fn [model value] (tree-select model state value d)))
-  # The graph's measure: ` 18 turns · 2 lines · 13:22 → 14:31'.
-  (put d :context (tree-fold-context state))
+  # The graph's measure: ` 18 turns · 2 lines · 13:22 → 14:31'; an empty
+  # tree has none to give.
+  (def measure (if (empty? entries) "" (tree-fold-context state)))
+  (put d :context measure)
+  # A search lists its rows apart from the graph, and the header counts
+  # them: ` 1 matching ·  6 turns · 2 branches'.
+  (put d :on-search (fn [d text]
+                      (def searching (truthy? (pos? (length (string/trim text)))))
+                      (unless (= searching (truthy? (state :searching)))
+                        (put state :searching searching)
+                        (put d :rows (tree-fold-rows state))
+                        (dialog/forget-visible-memo d))
+                      (put d :context
+                           (if searching
+                             (string " " (count |(not ($ :heading)) (dialog/picker-visible-rows d)) " matching ·" measure)
+                             measure))))
   # A fork /fork just made holds nothing till its first prompt keeps it.
   (put d :empty-label (if (and (empty? entries) (m/unsent-fork? model))
                         "This fork keeps its turns once you send a prompt; /tree lists them then"
@@ -962,7 +986,8 @@
   (def sid (m/session-id model))
   (def d (dialog/open-picker-dialog
            model "Session tree" @[] (fn [model value] nil)
-           :searchable true
+           # A fork not yet sent lists nothing: no search to offer.
+           :searchable (not (m/unsent-fork? model))
            :search-placeholder "Type to search checkpoints…"
            :empty-label "Reading the tree…"
            # A call of the turn the session stands on has nowhere to go:
