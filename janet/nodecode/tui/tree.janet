@@ -254,10 +254,10 @@
 
 (defn- metro-clock-room
   "The columns a /tree row ROOM wide gives its clock and the gap after it:
-  none under 48, where the ask needs them more -- the rows already stand
-  in order -- so turn, call and day rows keep one column."
-  [room]
-  (if (>= room 48) (+ 2 metro-clock-width) 0))
+  none under 48 or CLOCK-FROM, where the ask needs them more -- the rows
+  already stand in order -- so turn, call and day rows keep one column."
+  [room &opt clock-from]
+  (if (>= room (max 48 (or clock-from 0))) (+ 2 metro-clock-width) 0))
 
 (defn metro-clock
   "The local time of epoch milliseconds MS as the transcript says it
@@ -421,33 +421,69 @@
     (array/concat out cell))
   out)
 
+# WORDS-LABEL, a /tree row's ask, cut to WIDTH columns.  A label's last
+# segment marked :keep (what tells two sibling asks apart) stays whole
+# while the segments before it are cut, its tail cut instead for eight
+# columns of them; on a row too narrow for both it goes, never the first
+# line.
+(defn- metro-clip-label [words-label width]
+  (def mark dialog/dialog-row-overflow-mark)
+  (def label-w (lay/segs-display-width words-label))
+  (def keep (let [l (last words-label)] (when (and l (l :keep)) l)))
+  (if (or (nil? keep) (<= label-w width))
+    (lay/clip-segs words-label width :mark mark)
+    # The kept part brings its own leading blank: the cut before it wears a
+    # bare ….  The first line keeps eight columns, the tell's tail cut for
+    # them while the tell keeps ten (` + then … '); narrower still the
+    # tell goes and the first line has the row: never a bare … for it.
+    (let [before (array/slice words-label 0 -2)
+          first-w (lay/segs-display-width before)
+          room (max (- width (theme/text-display-width (keep :text))) (min 8 first-w (- width 10)))]
+      (if (>= room (min 8 first-w))
+        (lay/clip-segs [;(lay/clip-segs before room :mark "…") keep] width :mark mark)
+        (lay/clip-segs before width :mark mark)))))
+
+# Columns of its ask a /tree row keeps before anything joins beside it:
+# the clock, the words, the calls column, the HEAD chip.
+(def- metro-label-floor 20)
+
+# Whether WORDS-LABEL cut to WIDTH columns keeps its whole text or twenty
+# columns of it, the cut's … aside.
+(defn- metro-label-keeps? [words-label width]
+  (or (>= width (lay/segs-display-width words-label))
+      (let [t (string/trimr (string/join (map |($ :text) (metro-clip-label words-label width))))
+            t (string/trimr (if (string/has-suffix? "…" t) (string/slice t 0 (- -1 (length "…"))) t))]
+        (>= (theme/text-display-width t) metro-label-floor))))
+
+(defn- metro-label-room
+  "The least columns WORDS-LABEL keeps its whole text or twenty columns in."
+  [words-label]
+  (def label-w (lay/segs-display-width words-label))
+  (var w (min label-w metro-label-floor))
+  (while (not (metro-label-keeps? words-label w)) (++ w))
+  w)
+
 (defn metro-row
   "One painted /tree row ROOM wide: LEFT, then LABEL -- SUFFIX after it, the
   selected row's files chrome -- in the room the right lane leaves, then the
   right lane flush right: WORDS (cells of segments, two columns apart) ahead
-  of the fixed COLUMNS.  The WORDS give way first (a word whose first
-  segment offers :shorter texts takes them one by one before it goes, for
-  the label and the chip alike), then the COLUMNS, before
-  the label goes under twelve columns (twenty with a tell).  A label's last
-  segment marked :keep (what tells two sibling asks apart) stays whole
-  while the segments before it are cut, its tail cut instead for eight
-  columns of them; on a row too narrow for both it goes, never the first
-  line.  A CHIP (a cell) stands after the
-  WORDS while the label keeps twenty columns beside it (or fits whole in
-  fewer), the label cut with its … for it; under 72 columns, where the
-  calls column has gone for the label, only while the label fits whole.
-  COLUMN-NEED, given, is the room every row of the tree keeps for its label
-  beside the COLUMNS, whatever this row's label: the columns go on every
-  row at one width, never leaving gaps down the tree.
+  of the fixed COLUMNS.  Nothing beside the label costs it the whole of its
+  text or its twenty columns (metro-label-keeps?), so a wider window never
+  cuts an ask under what it showed one column narrower, nor under twenty:
+  the WORDS give way first (a word whose first segment offers :shorter
+  texts takes them one by one before it goes, for the label and the chip
+  alike), then the COLUMNS: a :spare one first, the rest (the time) kept
+  till the label is under twelve columns.  A CHIP (a cell) stands after
+  the WORDS while the label keeps its twenty columns beside it; under 72
+  columns, where the calls column has gone for the label, only while the
+  label fits whole.  COLUMN-NEED, given, is the room every row of the tree
+  keeps for its label beside the COLUMNS, whatever this row's label: the
+  columns go on every row at one width, never leaving gaps down the tree.
   => [segs ground]."
   [left words-label suffix words columns room selected &named chip column-need]
   (def plain (if selected :system :muted))
   (def lead (lay/segs-display-width left))
   (def label-w (lay/segs-display-width words-label))
-  (def keep (let [l (last words-label)] (when (and l (l :keep)) l)))
-  # The room the label holds before the right lane gives way: twelve
-  # columns, or with a tell eight of the first line and twelve of the tell.
-  (def need (min label-w (if keep 20 12)))
   (var words (if words (array ;words) nil))
   (var columns columns)
   (defn right-width []
@@ -460,29 +496,33 @@
       (def [s] (ws at))
       (put ws at [(merge s {:text (first (s :shorter)) :shorter (array/slice (s :shorter) 1)})])
       true))
-  # The room the label keeps beside the chip: twenty columns (all of a
-  # shorter one), under 72 columns all of it.  The words take their short
-  # forms while the label is cut, before the chip or the label gives way:
-  # a long form shows only beside the whole label, so a wider window never
-  # shows less of the ask.
-  (def chip-need (if (>= room 72) (min 20 label-w) label-w))
+  (defn keeps? [width] (metro-label-keeps? words-label width))
+  # The words take their short forms while the label is cut, before the
+  # chip or the label gives way: a long form shows only beside the whole
+  # label, so a wider window never shows less of the ask.
   (defn label-room [ws] (- room lead 1 (+ (if (empty? ws) 0 (+ (lane-width ws) 2)) (lay/segs-display-width columns))))
   (when words
     (while (and (< (label-room words) label-w) (shorten words))))
   (when chip
     (def with-chip (array ;(or words []) chip))
     (while (and (< (label-room with-chip) label-w) (shorten with-chip)))
-    (when (>= (label-room with-chip) chip-need)
+    (when (if (>= room 72) (keeps? (label-room with-chip)) (>= (label-room with-chip) label-w))
       (set words with-chip)))
-  (while (and words (not (empty? words)) (< (- room lead 1 (right-width)) need))
+  (while (and words (not (empty? words)) (not (keeps? (- room lead 1 (right-width)))))
     (unless (shorten words) (array/pop words)))
   # With no words beside them, the columns' blank head (a short time padded
   # to its column) is the label's while it is cut, a column kept before the
   # time: a narrow row shows more of its ask, the times still flush right.
-  (when (if column-need
-          (< (- room lead 1 (lay/segs-display-width columns)) column-need)
-          (< (- room lead 1 (right-width)) need))
-    (set columns []))
+  (if column-need
+    (when (< (- room lead 1 (lay/segs-display-width columns)) column-need)
+      (set columns []))
+    (do
+      # A :spare column (the calls count) goes while the label is short of
+      # its twenty columns; the rest, its time, only under twelve.
+      (while (and (get (first columns) :spare) (not (keeps? (- room lead 1 (right-width)))))
+        (set columns (array/slice columns 1)))
+      (when (< (- room lead 1 (right-width)) (min label-w 12))
+        (set columns []))))
   (def words? (and words (not (empty? words))))
   (defn blanks [t] (length (first (peg/match ~(<- (any " ")) t))))
   (def blank-head (if words? 0 (blanks (string/join (map |($ :text) columns)))))
@@ -504,21 +544,7 @@
   (def suffix (when suffix
                 (def short (when-let [i (string/find ":" suffix)] (string/slice suffix 0 i)))
                 (find |(>= (- open (theme/text-display-width $)) want) (filter identity [suffix short]))))
-  (defn clip-label [width]
-    (def mark dialog/dialog-row-overflow-mark)
-    (if (or (nil? keep) (<= label-w width))
-      (lay/clip-segs words-label width :mark mark)
-      # The kept part brings its own leading blank: the cut before it wears a
-      # bare ….  The first line keeps eight columns, the tell's tail cut for
-      # them while the tell keeps ten (` + then … '); narrower still the
-      # tell goes and the first line has the row: never a bare … for it.
-      (let [before (array/slice words-label 0 -2)
-            first-w (lay/segs-display-width before)
-            room (max (- width (theme/text-display-width (keep :text))) (min 8 first-w (- width 10)))]
-        (if (>= room (min 8 first-w))
-          (lay/clip-segs [;(lay/clip-segs before room :mark "…") keep] width :mark mark)
-          (lay/clip-segs before width :mark mark)))))
-  (def shown (clip-label (if suffix (- open (theme/text-display-width suffix)) open)))
+  (def shown (metro-clip-label words-label (if suffix (- open (theme/text-display-width suffix)) open)))
   (def tail (and suffix (paint/clip-text-to-width suffix (max 0 (- open (lay/segs-display-width shown))))))
   (def body [;left ;shown ;(if (and tail (pos? (length tail))) [(seg :text tail :tone :muted)] [])])
   [[;body
@@ -526,6 +552,14 @@
          :tone plain)
     ;right]
    (and selected :panel-lift)])
+
+# NODE's ask as its /tree row paints it, in TONE (bold on the HEAD's row).
+# What tells two sibling asks apart is kept whole: their shared first line
+# is cut for it.
+(defn- metro-ask-segs [node tone head]
+  (def [first-line tell] (or (node :ask-parts) (turn-ask-parts (node :entry))))
+  [(seg :text first-line :tone tone :bold (truthy? head))
+   ;(if tell [(seg :text tell :tone tone :bold (truthy? head) :keep true)] [])])
 
 (defn metro-node-paint
   "The painter (a row's :paint) of NODE's /tree row ROW: the edge, its CLOCK
@@ -535,7 +569,7 @@
   selected row carries ROW's files chrome after the ask.  TOLD, some row of
   the tree has a sibling tell: every row gives up its time at the width the
   tell needs, so the time column has no gaps."
-  [row node cells &named clock repeated arrow head told]
+  [row node cells &named clock repeated arrow head told clock-from]
   (default arrow "  ")
   (fn [selected room]
     (def plain (if selected :system :muted))
@@ -545,7 +579,7 @@
     (def calls (length (or (node :calls) [])))
     (def left [(selection-edge-seg selected plain)
                (seg :text " " :tone plain)
-               ;(if (pos? (metro-clock-room room))
+               ;(if (pos? (metro-clock-room room clock-from))
                   [(seg :text (string/format (string "%" metro-clock-width "s") (if (and clock (or selected (not repeated))) clock ""))
                         :tone (if selected :system quiet))
                    (seg :text "  " :tone plain)]
@@ -553,15 +587,12 @@
                ;(metro-cell-segs cells)
                (seg :text " " :tone plain)
                (seg :text arrow :tone quiet)])
-    (def [first-line tell] (or (node :ask-parts) (turn-ask-parts (node :entry))))
+    (def [_ tell] (or (node :ask-parts) (turn-ask-parts (node :entry))))
     (def tone (cond head :title
                     (= ending "cancelled") quiet
                     (node :on-chain) :foreground
                     :muted))
-    # What tells two sibling asks apart is kept whole: their shared first
-    # line is cut for it.
-    (def ask [(seg :text first-line :tone tone :bold (truthy? head))
-              ;(if tell [(seg :text tell :tone tone :bold (truthy? head) :keep true)] [])])
+    (def ask (metro-ask-segs node tone head))
     (def suffix (let [t (row :suffix)] (and selected (pos? (length t)) t)))
     (def word (cond (= ending "failed") (seg :text "failed" :tone :diff-removed)
                     (= ending "cancelled") (seg :text "stopped" :tone quiet)
@@ -589,7 +620,8 @@
     # A turn with no call keeps the column, blank: the ending word and the
     # time stand in one column down the tree.
     (def columns [;(if (>= room 72)
-                     [(seg :text (string/format "%8s" (if (pos? calls) (string calls " call" (if (= 1 calls) "" "s")) "")) :tone quiet)]
+                     [(merge (seg :text (string/format "%8s" (if (pos? calls) (string calls " call" (if (= 1 calls) "" "s")) "")) :tone quiet)
+                             {:spare true})]
                      [])
                   ;(if span [(seg :text (string/format "  %7s " (format/format-turn-elapsed span)) :tone plain)] [])])
     # The HEAD chip stands in the right lane, beside the time, so every
@@ -607,13 +639,13 @@
   "The painter of a call's /tree row, listing ENTRY, hung under its turn:
   the rails running on (CELLS), the tool's name and what it was asked to
   do, and flush right how long the call ran."
-  [entry cells]
+  [entry cells &opt clock-from]
   (fn [selected room]
     (def plain (if selected :system :muted))
     (def span (metro-span-ms entry))
     (def left [(selection-edge-seg selected plain)
                # Under the turn's clock and the gap after it.
-               (seg :text (string/repeat " " (+ 1 (metro-clock-room room))) :tone plain)
+               (seg :text (string/repeat " " (+ 1 (metro-clock-room room clock-from))) :tone plain)
                ;(metro-cell-segs cells)
                (seg :text " " :tone plain)
                (seg :text "    ┆ " :tone :scrollbar-rail)])
@@ -630,10 +662,10 @@
   "The /tree heading over a day's first turn, DAY (Today, Mon 14 Dec), in
   the asks' column, the rails of the row above (CELLS, blank at the top)
   running on through it.  A heading: the cursor passes it."
-  [day cells]
+  [day cells &opt clock-from]
   (def r (dialog/picker-row :label day :heading true))
   (put r :paint (fn [selected room]
-                  (def left [(seg :text (string/repeat " " (+ 2 (metro-clock-room room))) :tone :muted)
+                  (def left [(seg :text (string/repeat " " (+ 2 (metro-clock-room room clock-from))) :tone :muted)
                              ;(metro-cell-segs cells)
                              (seg :text "   " :tone :muted)])
                   (metro-row left [(seg :text day :tone :muted :bold true)] nil nil [] room false)))
@@ -884,12 +916,20 @@
     (def k [(node :parent) (turn-ask (node :entry))])
     (put alike k (inc (or (alike k) 0))))
   (def told (truthy? (find |(> $ 1) (values alike))))
+  (each node nodes
+    (put node :ask-parts (turn-ask-parts (node :entry) (> (alike [(node :parent) (turn-ask (node :entry))]) 1))))
+  # The clock joins every row at one width: where each turn row keeps its
+  # ask's whole text or twenty columns beside the clock and its time (the
+  # edge, the graph, the fold's arrow and the gaps around them before).
+  (def clock-from
+    (max 0 ;(seq [[i node] :pairs nodes]
+              (+ 5 (length (cells-of i node)) (+ 2 metro-clock-width) 1 (if (node :span) 10 0)
+                 (metro-label-room (metro-ask-segs node :muted false))))))
   (eachp [i node] nodes
     (def id (node :id))
     (def kids (node :calls))
     (def opened (truthy? (open id)))
     (def tell (> (alike [(node :parent) (turn-ask (node :entry))]) 1))
-    (put node :ask-parts (turn-ask-parts (node :entry) tell))
     (def r (checkpoint-picker-row (node :entry) :children (and kids (length kids)) :open opened :tell tell))
     (def clock (metro-clock (node :start)))
     (def day (and dated (day-of node)))
@@ -897,13 +937,14 @@
       (set last-day day)
       (set last-clock nil)
       (array/push rows (metro-day-row day (if (pos? i) (under-cells (dec i) (nodes (dec i)))
-                                            (array/new-filled (if searching 2 (* 2 (layout :lanes))) [" " nil])))))
+                                            (array/new-filled (if searching 2 (* 2 (layout :lanes))) [" " nil]))
+                                      clock-from)))
     # A recap at the head puts the head on its turn: the turn's row offers
     # what the head's does.
     (when (node :head-p) (put (r :value) :head-p true))
     (put r :paint (metro-node-paint r node (cells-of i node)
                                     :clock clock :repeated (= clock last-clock)
-                                    :head (= id head) :told told
+                                    :head (= id head) :told told :clock-from clock-from
                                     :arrow (cond (not kids) "  " opened "▾ " "▸ ")))
     (set last-clock clock)
     (array/push rows r)
@@ -911,7 +952,7 @@
       (def under (under-cells i node))
       (each kid kids
         (def kr (checkpoint-picker-row kid :child true))
-        (put kr :paint (metro-call-paint kid under))
+        (put kr :paint (metro-call-paint kid under clock-from))
         (array/push rows kr))))
   rows)
 

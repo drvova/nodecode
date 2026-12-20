@@ -1005,4 +1005,40 @@
   (check (string/find "forked → say fig in one word" (string/join (map |($ :text) (first ((row :paint) false 130)))))
          "with room, the fork by name"))
 
+(deftest "tree: from 40 to 110 columns a wider window never cuts a prompt shorter than it showed, nor under twenty columns"
+  (defn turn [id n ask parent head ending &named forks steers calls]
+    @{"kind" "user_message" "turn_id" id "log_position" (* 10 n) "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "checkpoint_id" (string "cp" id)
+      "started_at" (string/format "2026-08-03T11:5%d:00.000Z" n) "ended_at" (string/format "2026-08-03T11:5%d:04.100Z" n)
+      "ending" ending "forks" forks "steers" steers})
+  (defn call [id n]
+    @{"kind" "tool_result" "turn_id" id "log_position" (inc (* 10 n)) "on_head_chain" true "tool_name" "bash"
+      "tool_command" "sleep 6" "tool_call_id" (string "c" id) "depth" 0 "lanes" @[] "fork" false})
+  (def entries @[(turn "a" 1 "say hi in one word" nil false "completed")
+                 (turn "b" 2 "Run sleep 5 then say done" "a" false "completed" :steers @["also say kiwi"])
+                 (turn "c" 3 "Run sleep 6 then say done" "b" false "cancelled"
+                       :forks @[@{"session_id" "s-F" "title" "say fig in one word"}])
+                 (call "c" 3)
+                 (turn "d" 4 "Run sleep 7 then say done" "c" false "cancelled")
+                 (turn "e" 5 "Run sleep 5 then say done" "d" true "cancelled" :steers @["also say plum"])])
+  (def rows (filter |(and ($ :paint) (= "user_message" (get-in $ [:value :kind])))
+                    (tree/tree-fold-rows (tree/tree-fold-index entries))))
+  (defn shown [text ask]
+    (def at (string/find (string/slice ask 0 9) text))
+    (if (nil? at) 0
+      (do (var i 0)
+        (while (and (< i (length ask)) (< (+ at i) (length text)) (= (ask i) (text (+ at i)))) (++ i))
+        (if (= i (length ask)) i (length (string/trimr (string/slice ask 0 i)))))))
+  (check (= 5 (length rows)) "a row a turn")
+  (each r rows
+    (def ask ((find |(= (get-in r [:value :turn-id]) ($ "turn_id")) entries) "prompt"))
+    (var before nil)
+    (for w 40 111
+      (def text (string/join (map |($ :text) (first ((r :paint) false w)))))
+      (def n (shown text ask))
+      (when before
+        (check (>= n (min before 20)) (string/format "%d columns: %q shows %d, at %d it showed %d: %s" w ask n (dec w) before text)))
+      (set before n))))
+
 (finish)
