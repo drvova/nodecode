@@ -180,15 +180,20 @@
 (defn- wrapped-rows
   "ROWS with each :wrap row (a sentence, a reason: prose read whole) wider
   than ROOM, the panel's, broken into :continuation rows under its label,
-  each piece's :wrap-rest the words from it to the end.  TABBED: the key
-  names the row's tab, and takes no column."
-  [rows room &opt tabbed]
+  each piece's :wrap-rest the words from it to the end.  The label is
+  wrapped past the key and mark columns the painter lays for ALL, the
+  dialog's rows, as wide as the widest of them (a fact with no mark of its
+  own still starts past the column).  TABBED: the key names the row's tab,
+  and takes no column."
+  [rows room all &opt tabbed]
   (if (or (nil? room) (not (find |($ :wrap) rows))) rows
     (array/concat
       @[]
-      ;(seq [r :in rows]
-         (def lead (+ (if (and (not tabbed) (pos? (length (r :key)))) (+ 2 (theme/text-display-width (r :key))) 0)
-                      (if (pos? (length (r :mark))) (inc (theme/text-display-width (r :mark))) 0)))
+      ;(let [column (fn [field] (max 0 ;(map |(theme/text-display-width ($ field)) all)))
+             keys (if tabbed 0 (column :key))
+             marks (column :mark)
+             lead (+ (if (pos? keys) (+ 2 keys) 0) (if (pos? marks) (inc marks) 0))]
+         (seq [r :in rows]
          (def wrap (r :wrap))
          (def lines (cond (function? wrap) (wrap (r :label) (max 8 (- room lead)))
                           wrap (text/wrap (r :label) (max 8 (- room lead)))
@@ -198,7 +203,7 @@
            [(merge r {:label (first lines) :wrap-rest (rest 0)})
             ;(seq [[i l] :pairs (array/slice lines 1)]
                (picker-row :label l :key (r :key) :tone (r :tone) :heading (r :heading) :continuation true
-                           :wrap-rest (rest (inc i))))])))))
+                           :wrap-rest (rest (inc i))))]))))))
 
 (defn picker-visible-rows
   "The rows DIALOG shows: the selected tab's, then those the query answers,
@@ -224,7 +229,7 @@
                       (list/rank shown search |(unless ($ :heading) [($ :label) ($ :key) ($ :detail) ;(if (bytes? ($ :search)) [($ :search)] [])])))
               out (wrapped-rows (if (empty? search) found
                                   [;found ;(filter |(and ($ :search-stays) (not (index-of $ found))) shown)])
-                                room (truthy? (dialog :tabs)))
+                                room rows (truthy? (dialog :tabs)))
               # A blank heading spaces the sections under it: with none
               # under it (the end of a tab), it is no row of the list, and
               # counted would make a list that fits look one row too long.

@@ -3558,4 +3558,21 @@
   (check (not= target next) "Down moved the highlight")
   (check (string/find (string "exp → " next) (or (stub) "")) (string/format "the stub follows it: %q" (stub))))
 
+(deftest "dialog: under NO_COLOR a wrapped fact with no mark of its own keeps every word"
+  (theme/set-color-profile! :none)
+  (def model (frame-model 60 16))
+  (dialog/open-picker-dialog model "Usage"
+                             @[(dialog/picker-row :label "These 7 days, $0.29 across 20 sessions." :value "a" :wrap true
+                                                  :mark "■")
+                               (dialog/picker-row :label "12 calls were side work, a session's title or a note, $0.01." :value "c" :wrap true)
+                               (dialog/picker-row :label "Reusing the prompt from cache saved about $0.26." :value "e" :wrap true)]
+                             (fn [&] nil))
+  (each w [60 34]
+    (frame/update model (msg/window-size w 16))
+    (def rows (map text/strip-escapes (frame/compose-frame model)))
+    (def body (string/join rows "\n"))
+    (check (not (string/find "title…" body)) (string w ": no fact cut short: " body))
+    (each word ["title" "note," "$0.01." "about" "$0.26."]
+      (check (string/find word body) (string w ": " word " shown: " body)))))
+
 (finish)
