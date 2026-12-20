@@ -1224,6 +1224,15 @@
 
 # --------------------------------------------------------------- /themes
 
+(defn- land-theme
+  "Engage and save theme NAME => the line that says so; WAS, the theme in
+  use before it, the same one is said as already the theme."
+  [model name was]
+  (themes/engage-theme :name name)
+  (themes/save-theme-selection name)
+  (put model :transcript-dirty true)
+  (if (= name was) (string name " is already the theme") (string "Theme: " name)))
+
 (defn open-themes-dialog
   "Every theme, the engaged one marked: the highlight previews it, Enter
   keeps it (and saves the selection), Esc goes back."
@@ -1236,9 +1245,7 @@
              model (string "Themes (" (length names) ")")
              (seq [n :in names] (row :label n :value n :badge (when (= n current) ["current" :success])))
              (fn [model name]
-               (try (do (themes/engage-theme :name name) (themes/save-theme-selection name)
-                      (put model :transcript-dirty true)
-                      (string "Theme: " name))
+               (try (land-theme model name current)
                  ([e] (string "themes: " e))))
              # Opened on the current theme: the preview of row 0 at open
              # painted every screen in another palette.
@@ -1267,10 +1274,13 @@
   "/effort, /think and /settings' Reasoning effort: the target's ladder as
   /models shows it (models/open-effort-view), the pick applied from the next turn."
   [model]
-  (models/open-effort-view
-    model (fn [model effort]
-            (models/apply-effort model effort
-                                 (fn [model ok] (when ok (show model (models/effort-landed-text model effort))))))))
+  (var d nil)
+  (set d (models/open-effort-view
+           model (fn [model effort]
+                   (def was (d :effort-now))
+                   (models/apply-effort model effort
+                                        (fn [model ok] (when ok (show model (models/effort-landed-text model effort was))))))))
+  nil)
 
 (defn set-effort-named
   "/think WORDS: the rung WORDS name (Default too), set as the dialog would
@@ -1287,6 +1297,7 @@
   (api-call model "GET" (string "/api/gateway/target?session_id=" sid) nil
             (fn [model v]
               (def efforts (or (and (not (v :error)) (v "efforts")) []))
+              (def was (if (v "effort_set") (v "effort") :default))
               (defn rung? [w] (def w (string/ascii-lower w)) (or (= w "default") (index-of w efforts)))
               # A rung named right, then words it does not take.
               (def [choice tail] (or (verbs/leading-choice (filter |(not (empty? $)) (string/split " " said)) rung?) []))
@@ -1301,7 +1312,7 @@
                     (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= word "default") :null word)}
                               (fn [model v] (if (v :error) (refuse (v :error))
                                               (do (paint/refresh-target model)
-                                                (show model (models/effort-landed-text model (if (= word "default") nil word))))))))))
+                                                (show model (models/effort-landed-text model (if (= word "default") nil word) was)))))))))
   nil)
 
 # ------------------------------------------------------------------ /evict
@@ -2049,8 +2060,7 @@
                                         # No name begun: a word inside one, as the picker's search finds it.
                                         found (theme-names-matching args)
                                         name (if (and (= name args) (one? (length found))) (first found) name)]
-                                    (themes/engage-theme :name name) (themes/save-theme-selection name)
-                                    (put model :transcript-dirty true) (show model (string "Theme: " name)))
+                                    (show model (land-theme model name (or themes/engaged-name (themes/configured-theme-name)))))
                                ([e] (def begun (themes/theme-names-begun args))
                                     # A theme named right, then words it does not take.
                                     (def catalog (themes/theme-catalog))

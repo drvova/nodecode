@@ -938,6 +938,9 @@ spoke.``)
 (defn wake-off [at]
   (def job (wake-job))
   (unless job (refuse "wakes are not on; " (turn-on-call) " turns them on"))
+  # Off already: said so, and who turned them off and when stand as they were.
+  (when (and (not= :active (job :state)) (nil? (wake-firing job)))
+    (break (string "wakes are already off; only " (turn-on-call) " turns them on again")))
   (put job :state :paused)
   (wake-put job :off-by (or (calling-session) "the operator") :off-at at :asked nil)
   (def fire (wake-firing job))

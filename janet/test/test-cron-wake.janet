@@ -221,6 +221,17 @@
   (check (string/find "wakes on" (wake :on :now (+ NOW 4000))))
   (check (= :active ((job) :state))))
 
+(deftest "wake: off twice says they are already off, keeping who turned them off"
+  (runtime)
+  (wake-on)
+  (check (string/find "wakes off;" (wake :off)))
+  (def off-at (get-in (job) [:wake :off-at]))
+  (def again (wake :off :now (+ NOW 600)))
+  (check (string/has-prefix? "wakes are already off; only " again) again)
+  (check (string/has-suffix? " turns them on again" again) again)
+  (check (= :paused ((job) :state)))
+  (check (= off-at (get-in (job) [:wake :off-at])) "the first off's time stands"))
+
 (deftest "wake: now fires at once"
   (runtime)
   (check (string/find "wakes are off" (caught |(wake :now))))

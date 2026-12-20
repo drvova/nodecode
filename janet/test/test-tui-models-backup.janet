@@ -762,4 +762,22 @@
   (dialog/set-dialog model nil)
   (cells/api "POST" "/api/gateway/failover" {"on" ["rate_limit" "outage" "slow_start" "broken_answer" "refusal"]}))
 
+(deftest "/models naming the model already on says it is already on, as /details does"
+  (def real models/api-call)
+  (set models/api-call (fn [model method path body then]
+                         (cond (= path "/api/gateway/models")
+                               (then model @{"models" @[@{"provider" "acme" "model" "m1" "name" "M1"}
+                                                         @{"provider" "acme" "model" "m2" "name" "M2"}]})
+                               (= method "GET") (then model @{})
+                               (then model @{}))))
+  (defer (set models/api-call real)
+    (def model (m/make-model :session-id "s-already"))
+    (frame/update model (msg/window-size 100 40))
+    (put model :target @{"provider" "acme" "model" "m1"})
+    (commands/execute-slash-command model "/models acme m1")
+    (check (= "Already on acme/m1" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text] ""))
+    (put model :target @{"provider" "acme" "model" "m1"})
+    (commands/execute-slash-command model "/models acme m2")
+    (check (= "Model: acme/m2" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text] ""))))
+
 (finish)

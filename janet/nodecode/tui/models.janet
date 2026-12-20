@@ -272,9 +272,12 @@
   backup it was leaves the chain, and the line says so.  THEN gets (model
   picked-or-nil said).  QUIET says nothing on success and hands THEN the
   line it held as SAID: the next view (setup's next step, the effort view)
-  would lose its hints under a status, so it says it after."
+  would lose its hints under a status, so it says it after.  The model the
+  session already runs on is said as already on it."
   [model tokens lands then &named quiet]
   (def [p mdl] tokens)
+  (def [now-p now-mdl] (paint/footer-identity model))
+  (def already (and (= lands :session) (= p now-p) (= mdl now-mdl)))
   (def path (if (= lands :session) (string "/api/gateway/sessions/" (m/session-id model) "/model") "/api/gateway/model"))
   (api-call model "POST" path {"provider" p "model" mdl}
             (fn [model v]
@@ -283,7 +286,7 @@
                 (leave-backups
                   model tokens
                   (fn [model left]
-                    (let [said (string "Model: " p "/" mdl (if left " (taken out of the backups: a backup must be another model)" ""))
+                    (let [said (string (if already "Already on " "Model: ") p "/" mdl (if left " (taken out of the backups: a backup must be another model)" ""))
                           held (and quiet (not= "failed" (v "shared_config")))]
                       (paint/refresh-target model)
                       (unless held
@@ -609,15 +612,20 @@
 
 (defn effort-landed-text
   "What a landed EFFORT is said as: the rung, or for Default (nil) the
-  rung the model's own comes to, as the footer now shows it."
-  [model effort]
-  (if effort (string "Reasoning effort: " effort)
-    (let [own ((paint/footer-identity model) 2)]
-      (string "Reasoning effort: default" (if own (string " (the model's own: " own ")") "")))))
+  rung the model's own comes to, as the footer now shows it.  WAS, the
+  rung set before it (:default for none) when known: the same one is said
+  as already set."
+  [model effort &opt was]
+  (def already (and was (= was (or effort :default))))
+  (string (if already "Reasoning effort is already " "Reasoning effort: ")
+          (or effort
+              (let [own ((paint/footer-identity model) 2)]
+                (string "default" (if own (string " (the model's own: " own ")") ""))))))
 
 (defn open-effort-view
   "The target's reasoning ladder: ON-EFFORT (model effort) takes the pick,
-  Default the model's own (nil)."
+  Default the model's own (nil).  Returns the dialog; its :effort-now is
+  the rung set when it opened (:default for none), once read."
   [model on-effort &named context hint on-cancel]
   (def d (dialog/open-picker-dialog
            model "Reasoning effort" @[] (fn [model effort] (on-effort model (if (= effort :default) nil effort)) nil)
@@ -630,6 +638,7 @@
                   # No rung chosen is Default, current: an Enter there keeps it so,
                   # rather than pin the rung Default resolves to.
                   (let [now (if (v "effort_set") (v "effort") :default)]
+                    (put d :effort-now now)
                     (put d :subtitle (string (or (v "provider") "") "/" (or (v "model") "")))
                     (put d :rows @[(row :label "Default" :value :default :detail "the model's own"
                                         :badge (when (= now :default) ["current" :success]))
@@ -638,7 +647,7 @@
                                            :detail (when (= e "auto") "the decider picks the rung per turn")))])
                     (put d :selection (max 0 (or (find-index |(= ($ :value) now) (d :rows)) 0)))))
                 (dialog/forget-visible-memo d))))
-  nil)
+  d)
 
 (set open-models-picker
   (fn open-models-picker

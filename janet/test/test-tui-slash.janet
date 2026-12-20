@@ -4267,8 +4267,9 @@
 (deftest "slash: /effort default says default in lower case and the rung the model's own comes to"
   (def model (frame-model 100 30))
   (def was commands/api-call)
+  # A rung set before: Default is a change.
   (set commands/api-call (fn [model method path body then & _]
-                           (if (= method "GET") (then model @{"efforts" ["low" "medium" "high"]})
+                           (if (= method "GET") (then model @{"efforts" ["low" "medium" "high"] "effort" "low" "effort_set" true})
                              (then model @{}))))
   (commands/execute-slash-command model "/effort default")
   (def said ((composer/active-status model) :text))
@@ -4956,5 +4957,33 @@
     (put model :target @{"provider" "anthropic" "model" "after-model"})
     (check (rows-carry? (sheet-rows model) "after-model") "the landed model, once the target moved")
     (press model :escape)))
+
+(deftest "slash: /think and /themes naming the value already set say it is already set"
+  (def model (frame-model 100 30))
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _]
+                           (if (= method "GET") (then model @{"efforts" ["low" "medium" "high"] "effort" "medium" "effort_set" true})
+                             (then model @{}))))
+  (commands/execute-slash-command model "/think medium")
+  (check (= "Reasoning effort is already medium" ((composer/active-status model) :text)) ((composer/active-status model) :text))
+  (commands/execute-slash-command model "/think high")
+  (check (= "Reasoning effort: high" ((composer/active-status model) :text)) ((composer/active-status model) :text))
+  # The list's current rung, picked again.
+  (def was-models models/api-call)
+  (set models/api-call commands/api-call)
+  (commands/execute-slash-command model "/think")
+  (def d (dialog/current model))
+  (put d :selection (find-index |(= "medium" ($ :value)) (dialog/picker-visible-rows d)))
+  (press model :enter)
+  (check (= "Reasoning effort is already medium" ((composer/active-status model) :text)) ((composer/active-status model) :text))
+  (set models/api-call was-models)
+  (set commands/api-call was)
+  (def saved (themes/saved-theme-selection))
+  (commands/execute-slash-command model "/themes komorebi")
+  (check (= "Theme: Komorebi" (status-said model)) (status-said model))
+  (commands/execute-slash-command model "/themes komorebi")
+  (check (= "Komorebi is already the theme" (status-said model)) (status-said model))
+  (themes/save-theme-selection saved)
+  (themes/engage-theme))
 
 (finish)
