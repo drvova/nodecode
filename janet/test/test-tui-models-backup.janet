@@ -696,4 +696,28 @@
                                                    @[@{:label "P Five" :value ["p" "p-5"]}])))
   (check (index-of "1. P Five" labels) (string/format "%j" labels)))
 
+(deftest "/models Backup: switching a trigger or taking a backup out from a search keeps the search typed"
+  (cells/api "POST" "/api/gateway/failover" {"chain" [{"provider" "acme" "model" "m2"} {"provider" "acme" "model" "m1"}]
+                                             "on" ["rate_limit" "outage" "slow_start" "broken_answer" "refusal"]})
+  (def model (m/make-model :session-id "s-mbsearch"))
+  (frame/update model (msg/window-size 80 24))
+  (models/open-models-picker model :tab "backup")
+  (each c ["s" "l" "o" "w"] (frame/update model (msg/key c :text c)))
+  (check (= "slow_start" (get (get (dialog/picker-highlighted-row (dialog/current model)) :value) 2)) "the search finds slow start")
+  (frame/update model (msg/key :enter))
+  (check (not (index-of "slow_start" (config/get-in ["failover" "on"]))) "Enter switched it off")
+  (def d (dialog/current model))
+  (check (= "slow" (d :search)) (string/format "the search kept after a switch: %j" (d :search)))
+  (check (not (find |(= "✓ rate limit" $) (visible model))) (string/format "still narrowed: %j" (visible model)))
+  (check (= "slow_start" (get (get (dialog/picker-highlighted-row d) :value) 2)) "the switched row still highlighted")
+  (dialog/set-dialog model nil)
+  (models/open-models-picker model :tab "backup")
+  (each c ["m" "2"] (frame/update model (msg/key c :text c)))
+  (check (= :remove (get (get (dialog/picker-highlighted-row (dialog/current model)) :value) 1)) "the search finds the backup")
+  (frame/update model (msg/key :enter))
+  (check (deep= @["m1"] (map |($ "model") (config/get-in ["failover" "chain"]))) "Enter took m2 out")
+  (check (= "m2" ((dialog/current model) :search)) (string/format "the search kept after a removal: %j" ((dialog/current model) :search)))
+  (dialog/set-dialog model nil)
+  (cells/api "POST" "/api/gateway/failover" {"chain" [] "on" ["rate_limit" "outage" "slow_start" "broken_answer" "refusal"]}))
+
 (finish)

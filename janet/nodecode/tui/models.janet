@@ -498,13 +498,14 @@
 
 (defn- write-backups
   "POST BODY to the failover route, say what it holds, and open /models on
-  its Backup tab again, on the row whose value is SELECT when it is there."
-  [model body &opt select]
+  its Backup tab again, on the row whose value is SELECT when it is there,
+  the search SEARCH typed still narrowing it."
+  [model body &opt select search]
   (api-call model "POST" "/api/gateway/failover" body
             (fn [model v]
               (if (v :error) (show model (v :error) :error-p true)
                 (show model (backup-summary v)))
-              (unless (model :dialog) (open-models-picker model :tab "backup" :select select)))))
+              (unless (model :dialog) (open-models-picker model :tab "backup" :select select :search search)))))
 
 (defn open-auxiliary-effort-picker
   "After an Auxiliary pick, the auxiliary model's reasoning ladder, the rung
@@ -650,12 +651,13 @@
                              (def left [;(array/slice chain 0 (tokens 2)) ;(array/slice chain (inc (tokens 2)))])
                              (def next (min (tokens 2) (dec (length left))))
                              (write-backups model {"chain" left}
-                                            (when (>= next 0) [:backup :remove next ((left next) "provider") ((left next) "model")])))
+                                            (when (>= next 0) [:backup :remove next ((left next) "provider") ((left next) "model")])
+                                            (d :search)))
                    :toggle (let [on (seq [t :in (or (state "triggers") [])
                                           :when (if (= (t "id") (tokens 2)) (not (t "on")) (t "on"))]
                                       (t "id"))]
                              (dialog/set-dialog model nil)
-                             (write-backups model {"on" on} tokens))
+                             (write-backups model {"on" on} tokens (d :search)))
                    :test (do (show model "Testing backups…")
                            (api-call model "POST" "/api/gateway/failover/test" {}
                                      (fn [model v]
