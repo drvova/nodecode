@@ -539,6 +539,18 @@
     (while (and (pos? offset) (get (get rows offset) :continuation)) (-- offset)))
   offset)
 
+(defn- report-whole-start
+  "OFFSET of a report's VISIBLE-row view over ROWS, moved off the wrapped
+  rest of a fact (its :continuation rows) that fits the view: to the next
+  whole fact, or back to the fact's first row where none follows.  A fact
+  taller than the view is read a row at a time, from inside it too."
+  [rows offset visible]
+  (if (and (pos? offset) (get (get rows offset) :continuation) (report-fact-fits? rows offset visible))
+    (let [next (do (var i offset) (while (and (< i (length rows)) (get (get rows i) :continuation)) (++ i)) i)]
+      (if (< next (length rows)) next
+        (do (var o offset) (while (and (pos? o) (get (get rows o) :continuation)) (-- o)) o)))
+    offset))
+
 (defn dialog-body-viewport
   "[selection offset visible] for DIALOG's list in a HEIGHT-row body; the
   stored window settles to it, a heading coming into view with its rows."
@@ -571,12 +583,10 @@
   # arrows start it at the fact's first row: report-view-offset.)  A fact
   # taller than the view could never be read whole: it is read a row at a
   # time.
-  (when (and (report-rows? rows) (pos? offset) (get (get rows offset) :continuation)
-             (report-fact-fits? rows offset visible))
-    (def next (do (var i offset) (while (and (< i (length rows)) (get (get rows i) :continuation)) (++ i)) i))
-    (if (< next (length rows))
-      (do (set offset next) (set visible (min visible (- (length rows) next))))
-      (while (and (pos? offset) (get (get rows offset) :continuation)) (-- offset))))
+  (when (report-rows? rows)
+    (def start (report-whole-start rows offset visible))
+    (when (> start offset) (set visible (min visible (- (length rows) start))))
+    (set offset start))
   # A taller view that would end on one leaves its last row blank rather
   # than move on past a row not yet seen: the heading comes into view with
   # its first row, the next page starting at it.
@@ -2183,7 +2193,8 @@
 (defn picker-page-move
   "PgUp/PgDn/Home/End on the open picker.  True when the list moved."
   [model dialog action]
-  (def total (length (picker-visible-rows dialog)))
+  (def rows (picker-visible-rows dialog))
+  (def total (length rows))
   (when (pos? total)
     (def height (or (get (dialog-body-band model dialog) 1) total))
     (def visible (min total (max 1 height)))
@@ -2194,24 +2205,44 @@
     (def page (max 1 (if (index-of action [:page-down]) shown visible)))
     (def sel (dialog :selection))
     (def off (dialog :view-offset))
+    (def down (index-of action [:page-down :scroll-end]))
+    (def report (report-rows? rows))
     (def [seat window]
       (case action
         :page-up [(max 0 (- sel page)) (max 0 (- off page))]
         :page-down [(min (dec total) (+ sel page)) (min max-offset (+ off page))]
         :scroll-home [0 0]
         :scroll-end [(dec total) max-offset]))
+    # A report's view starts at a whole fact (`report-whole-start'), so its
+    # end is where the last whole facts start.  Down, the next page starts
+    # at the fact the view's last row cut, and never above the view.  Up,
+    # it starts at a fact's first row, as the arrows do.
+    (def window
+      (cond (not report) window
+            down (let [end (report-whole-start rows max-offset visible)
+                       next (if (= action :scroll-end) end
+                              (do (var t (+ off page))
+                                (when (and (< t total) (report-fact-fits? rows t visible))
+                                  (var lead t)
+                                  (while (and (pos? lead) (get (get rows lead) :continuation)) (-- lead))
+                                  (when (> lead off) (set t lead)))
+                                t))]
+                   (max off (min end next)))
+            (report-view-offset rows window visible -1)))
     # A heading at the seat gives way to its first row; down the list, a
     # heading with no row below it (a trailing spacer) gives way upward
-    # instead: stepping on past the end wraps to the top.  A report has no
-    # highlight to seat: its selection holds the window's top.
-    (def rows (picker-visible-rows dialog))
+    # instead: stepping on past the end wraps to the top.
     (def below (past-headings rows seat 1))
     (put dialog :selection
-         (cond (report-rows? rows) window
-               (or (>= below seat) (not (index-of action [:page-down :scroll-end]))) below
+         (cond report window
+               (or (>= below seat) (not down)) below
                (past-headings rows seat -1)))
     (put dialog :view-offset window)
-    (dialog-body-viewport dialog visible)
+    (def [_ settled shows] (dialog-body-viewport dialog visible))
+    # A report has no highlight to seat: its selection holds the view at
+    # the edge it moved toward, as the arrows' does.
+    (when report
+      (put dialog :selection (if down (+ settled (max 0 (dec shows))) settled)))
     true))
 
 (def- no-search-typing-text

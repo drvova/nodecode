@@ -4562,4 +4562,38 @@
     (check (rows-carry? rows "left") (string w "x" h ": what an empty name does\n" shown))
     (press model :escape)))
 
+(deftest "/privacy on a narrow window: each PgDn moves the view on, and PgDn and End reach the last fact"
+  (def facts [[:no "Through proxy http://127.0.0.1:44485 · TLS 1.3 to it"]
+              [nil "Certificate CN=*.anthropic.com · valid 2026-12-20 to 2027-01-19 · SHA-256 3ef56b8fb6dfbf6d0a1b2c3d4e5f60718293a4b5"]
+              [:no "Readable by Anthropic · US"] [:no "Kept 30 days, linked to your account (ZDR: enterprise)"]
+              [nil "privacy.anthropic.com · 2026-10"]])
+  (each [w h] [[40 16] [30 10]]
+    (def model (frame-model w h))
+    (put model :target @{"provider" "p-pg" "model" "m-pg"})
+    (def key ["p-pg" "m-pg"])
+    (put connection/connection-checks key @{:level :not-private :name "Anthropic" :label "Not private" :rows facts})
+    (commands/open-privacy-dialog model)
+    (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (screen)
+    (var last-off ((dialog/current model) :view-offset))
+    (var paged (screen))
+    (var at-end false)
+    (for _ 0 8
+      (press model :page-down)
+      (def s (screen))
+      (def off ((dialog/current model) :view-offset))
+      (unless at-end
+        (if (= off last-off)
+          (set at-end true)
+          (check (> off last-off) (string/format "%dx%d: PgDn moves down, %d after %d\n%s" w h off last-off s))))
+      (set last-off off)
+      (set paged (string paged "\n" s)))
+    (check (string/find "privacy.anthrop" paged) (string/format "%dx%d: paging reaches the last fact\n%s" w h paged))
+    (check (string/find "Readable by" paged) (string/format "%dx%d: paging shows every fact" w h))
+    (press model :home)
+    (press model :end)
+    (check (string/find "privacy.anthrop" (screen)) (string/format "%dx%d: End shows the last fact\n%s" w h (screen)))
+    (put connection/connection-checks key nil)
+    (press model :escape)))
+
 (finish)
