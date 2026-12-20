@@ -551,6 +551,17 @@
         (do (var o offset) (while (and (pos? o) (get (get rows o) :continuation)) (-- o)) o)))
     offset))
 
+(defn- pinned-heading
+  "The index of the heading over the section a VISIBLE-row window from
+  OFFSET over ROWS opens inside of, painted over the window's top row so
+  no row shows under no date while the rest of its section scrolls; nil
+  where the window opens on a heading, in a report, or one row tall."
+  [rows offset visible]
+  (when (and (> visible 1) (pos? offset) (not (report-rows? rows)) (not (get (get rows offset) :heading)))
+    (def at (do (var j (dec offset)) (while (and (>= j 0) (not (get (get rows j) :heading))) (-- j)) j))
+    (when (and (>= at 0) (not (empty? (string (get (rows at) :label) ""))) (not (get (get rows (inc at)) :heading)))
+      at)))
+
 (defn dialog-body-viewport
   "[selection offset visible] for DIALOG's list in a HEIGHT-row body; the
   stored window settles to it, a heading coming into view with its rows."
@@ -572,6 +583,10 @@
              (get (get rows (dec offset)) :heading) (not (get (get rows offset) :heading)))
     (cond (< (- selection (dec offset)) visible) (-- offset)
           (and (< offset selection) (<= (+ offset 1 visible) (length rows))) (++ offset)))
+  # Deeper in a section its heading is pinned over the top row
+  # (pinned-heading): the selection on that row moves the view up one.
+  (when (and (= selection offset) (pinned-heading rows offset visible))
+    (-- offset))
   # A one-row report view does not show a heading with its rows below it
   # (`report-view-offset'): it shows the heading's first row, not the
   # heading alone.  (The arrows step past it.)
@@ -1626,9 +1641,10 @@
                   (when (and (h :heading) (string/find " · " (h :detail)))
                     (def end (do (var j (inc i)) (while (and (< j (length rows)) (not (get (rows j) :heading))) (++ j)) j))
                     (seq [r :in (array/slice rows (inc i) end) :when (pos? (length (r :detail)))] (r :detail))))
+                (def pinned (pinned-heading rows offset visible))
                 (seq [r :range [0 count]]
-                  (def index (+ offset r))
-                  (def entry (and (< index (+ offset visible)) (get rows index)))
+                  (def index (if (and pinned (zero? r)) pinned (+ offset r)))
+                  (def entry (and (or (and pinned (zero? r)) (< index (+ offset visible))) (get rows index)))
                   # A sentence the view's last row cuts reads on to an …
                   # there, not a fragment that stops where its wrap fell.
                   (def entry (if (and entry (= index (+ offset visible -1)) (get (get rows (inc index)) :continuation))
@@ -2165,7 +2181,8 @@
       (when (<= first y (+ first height -1))
         (def [_ offset visible] (dialog-body-viewport dialog height))
         (def row (- y first))
-        (when (< row visible) (+ offset row))))))
+        (when (< row visible)
+          (or (and (zero? row) (pinned-heading (picker-visible-rows dialog) offset visible)) (+ offset row)))))))
 
 (defn dialog-apply-hover "Pull the selection onto the row under Y.  True on a body row." [model y]
   (def dialog (current model))
@@ -2248,9 +2265,16 @@
                                 t))]
                    (max off (min end next)))
             (report-view-offset rows window visible -1)))
+    # A heading pinned over the next page's top row hides it: where that
+    # row was not seen yet, the page starts a row sooner, on the last row
+    # this one showed.
+    (def window (if (and (= action :page-down) (>= window (+ off shown)) (> (+ off shown -1) off)
+                         (pinned-heading rows window visible))
+                  (+ off shown -1) window))
     # A heading at the seat gives way to its first row; down the list, a
     # heading with no row below it (a trailing spacer) gives way upward
-    # instead: stepping on past the end wraps to the top.
+    # instead: stepping on past the end wraps to the top.  A report has no
+    # highlight to seat: its selection holds the window's top.
     (def below (past-headings rows seat 1))
     (put dialog :selection
          (cond report window

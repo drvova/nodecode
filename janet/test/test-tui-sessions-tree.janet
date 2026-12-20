@@ -1270,4 +1270,41 @@
   # One that holds another session than the open one is not marked.
   (check (nil? (badge (commands/session-tree-rows entries @{} "s-b" NOW-MS) "s-a")) "nothing inside"))
 
+(deftest "sessions: deep in a day's sessions its heading stays pinned over the list's top row"
+  (def was commands/api-call)
+  (def day 86400000)
+  (def many @[@{"id" "s-now" "title" "say hi in three words" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}])
+  (each i (range 1 22)
+    (array/push many @{"id" (string "s-" i) "title" (string "older " i) "parent_id" :null "depth" 0
+                       "updated_at" (iso (- NOW-MS (* day (+ 2 (div i 8))))) "working_directory" "/w"}))
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) many))))
+  (def model (m/make-model :session-id "s-now"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (while (not= 1 (d :tab)) (frame/update model (msg/key :tab)))
+  (def headings (seq [r :in (dialog/picker-visible-rows d) :when (r :heading)] (r :label)))
+  (var deep false)
+  (defn check-view [what]
+    (def frame-rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def [y] (dialog/dialog-body-band model d))
+    (def top (string/trim (frame-rows y)))
+    (def rows (dialog/picker-visible-rows d))
+    (def off (or (d :view-offset) 0))
+    (when (and (pos? off) (not (get (rows off) :heading)) (not (get (rows (dec off)) :heading))) (set deep true))
+    (check (find |(string/has-prefix? $ top) headings) (string/format "%s, offset %d: the list opens on %q" what off top))
+    (def sel ((rows (d :selection)) :label))
+    (check (find |(string/find sel $) (array/slice frame-rows (inc y))) (string/format "%s: the selected %q shows" what sel)))
+  (each i (range 20) (frame/update model (msg/key :down)) (check-view (string "down " i)))
+  # The pinned heading takes no pointer: the row under it is not picked.
+  (def before (d :selection))
+  (check deep "by now deep inside a day")
+  (check (not (dialog/dialog-apply-hover model (first (dialog/dialog-body-band model d)))) "the heading row is no session")
+  (check (= before (d :selection)) "the selection stays")
+  (each i (range 4) (frame/update model (msg/key :down)) (check-view (string "down " (+ 20 i))))
+  (each i (range 24) (frame/update model (msg/key :up)) (check-view (string "up " i)))
+  (check deep "the view went deep inside a day")
+  (set commands/api-call was)
+  (frame/update model (msg/key :escape)))
+
 (finish)
