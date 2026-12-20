@@ -3439,15 +3439,27 @@ print(json.dumps({"seen": seen}))
     (def widest (max ;(map |(uitext/display-width ($ :text)) (filter |(not ($ :rule)) ls))))
     (check (= cw widest) (string/format "%d columns: the widest row is %d" cw widest))))
 
-(deftest "a running call's row too narrow for its parts wraps between them, its count beside its unit"
+(deftest "a running call's row too narrow for its parts wraps between them, never inside one"
   (def row (table :kind :tool-call :tool-name "eval" :tool-args "{\"code\":\"(sleep 3)\"}" :tool-status "running"
                   :text "" :started-ms 1000))
   (put lay/scope :now-ms 1500)
   (each w (range 18 28)
     (def rows (map string/trim ((lay/llines-rows @[(lay/run-tail-lline row w :role [:prose 2])] w) 1)))
     (def said (string/format "%d: %q" w rows))
-    (check (find |(string/find "↑ 1 line" $) rows) (string "the count and its unit on one row: " said))
+    (check (not (find |(string/has-suffix? "↑ 1" $) rows)) (string "never `↑ 1' over `line': " said))
     (check (not (find |(string/has-prefix? "·" $) rows)) (string "a row ends on its ` · ', never starts on it: " said)))
   (put lay/scope :now-ms nil))
+
+(deftest "a stopped call's row too narrow for its fewest parts wraps them, never a part a wider window drops"
+  (def row (table :kind :tool-call :tool-name "eval" :tool-args "{\"code\":\"(sleep 6)\"}" :tool-status "stopped"
+                  :text "" :started-ms 1000 :ended-ms 4000))
+  (put lay/scope :now-ms nil)
+  (def wide (map string/trim ((lay/llines-rows @[(lay/run-tail-lline row 40 :role [:prose 2])] 40) 1)))
+  (check (not (string/find "line" (string/join wide " "))) (string/format "40 drops the count: %q" wide))
+  (each w (range 18 40)
+    (def rows (map string/trim ((lay/llines-rows @[(lay/run-tail-lline row w :role [:prose 2])] w) 1)))
+    (def said (string/format "%d: %q" w rows))
+    (check (not (string/find "line" (string/join rows " "))) (string "no count narrower than 40: " said))
+    (check (<= (length rows) 2) (string "at most two rows: " said))))
 
 (finish)

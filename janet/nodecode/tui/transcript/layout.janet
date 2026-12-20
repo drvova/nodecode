@@ -927,7 +927,7 @@
   `✓ eval · Listed src · ↑ 1 ↓ 4 lines · 1.2s', amber while it runs; the
   words cut inside so the rest stays whole on one row, laid in ROLE's
   gutter.  Where the words are too short to cut, the line counts go, then
-  the time, so the row is never wrapped inside a part."
+  the time; a row too narrow even then wraps its fewest parts."
   [row width &named role]
   # The status is a part of its own, not a word run onto the counts
   # (`↑ 1 line · stopped', not `↑ 1 line stopped').
@@ -963,7 +963,9 @@
     (def keep (- (theme/text-display-width (or words "")) over))
     (cond (not (pos? over)) line
           (and words (>= keep 12)) (build (string (theme/take-display-prefix words (dec keep)) "…") counts took)))
-  (or (fit counts took) (fit nil took) (fit nil nil) (build words counts took)))
+  # Where none fits, the fewest parts wrap: never a part a wider window
+  # drops (`↑ 1 line' at 30 columns where 40 shows none).
+  (or (fit counts took) (fit nil took) (fit nil nil) (build words nil nil)))
 
 (defn call-error-llines
   "A failed call's answer as the Standard viewport says it, under its line:
