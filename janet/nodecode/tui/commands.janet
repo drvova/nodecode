@@ -29,7 +29,6 @@
 # today's usage) without upstream's attention ranking.
 
 (import ../util)
-(import ../sys)
 (import ../paths)
 (import ../json)
 (import ../client)
@@ -947,7 +946,7 @@
 (var files-openable?
   "(fn [] -> truthy) whether this machine has an opener for a file (a
   display to show it on, or Windows): /changes offers Enter open only then."
-  (fn [] (or (= :windows (os/which)) (sys/open-argv "file:///"))))
+  mouse/openable?)
 
 (defn open-changed-file
   "Open PATH, a ledger path, resolved against the session's folder, with

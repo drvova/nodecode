@@ -133,6 +133,22 @@
   [target]
   (fn [] (sys/open-target target)))
 
+(var openable?
+  "(fn [] -> truthy) whether this machine has an opener for a link or a
+  file: a display to show it on (sys/open-argv), or Windows."
+  (fn [] (or (= :windows (os/which)) (sys/open-argv "file:///"))))
+
+(defn- open-link
+  "A click on LINK, a web URL or file URI: [model cmd quiet].  With an
+  opener it opens; with none (an ssh session) the link is copied and the
+  composer says so, as a click must not pass without a word."
+  [model link]
+  (if (openable?)
+    [model (open-target link) true]
+    (do (composer/show-status model (string "No display here to open the link, so it was copied: " link))
+      (frame/render-state model)
+      [model (frame/copy-command link) false])))
+
 (defn footer-link-at
   "The footer's (or the status line's, or the header's) link under frame cell X, Y
   (1-based), or nil: a
@@ -282,7 +298,7 @@
                   [_ cmd] (frame/run-slash model (string "/" (link 1)))]
               (frame/render-state model)
               [model cmd false])
-            [model (open-target link) true]))
+            (open-link model link)))
         (rail-at? model x y)
         (do (put model :scrollbar-drag true) (scroll-to-rail model y) [model nil false])
         # A click on the home screen's mark plays its glint again.
@@ -384,7 +400,7 @@
         (put model :mark nil) (put model :mark-dragging false)
         (put model :pressed-link nil) (put model :pressed-row nil)
         (cond
-          link [model (open-target link) true]
+          link (open-link model link)
           # A click on a fold's header flips that block alone.
           (and item (lay/fold-block item))
           (do (lay/toggle-fold (model :folds) (lay/fold-block item))
