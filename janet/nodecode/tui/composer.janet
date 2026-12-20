@@ -633,7 +633,9 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       (put model :dropdown-window [top visible])
       (def margin (m/composer-left-margin (model :term-height)))
       (def indent (m/composer-text-indent (model :term-height)))
-      (def box (m/composer-box-width width))
+      # Under the box, its width; under a short window's one row, which
+      # has no box and spans the window, the window's: one frame either way.
+      (def box (if (m/shell-footer? (model :term-height)) (m/composer-box-width width) (- width margin)))
       (def surface (unless (= (theme/effective-color-profile) :none) ((theme/style-for-tone :user-block) :bg)))
       (def all-hotkeys (map |(suggestion-hotkey model $) rows))
       (def hotkeys (array/slice all-hotkeys top (+ top visible)))

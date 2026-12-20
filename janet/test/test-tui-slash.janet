@@ -3911,4 +3911,17 @@
   (press model :escape)
   (press model :escape))
 
+(deftest "slash menu on a 12-13 row window spans the one-row composer's width, as it spans the box's at 14+"
+  (defn rail-gap [h]
+    (def model (frame-model 80 h))
+    (ig/ingest-submitted-prompt (model :state) "hello")
+    (type-string model "/")
+    (def row (find |(string/find "› /help" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+    (press model :escape)
+    # Columns right of the rail's thumb: the box's right edge plus the rail's pad.
+    (- (text/display-width row) (text/display-width (string/slice row 0 (+ 3 (string/find "▐" row))))))
+  (check (= 2 (rail-gap 13)) (string "13 rows: the menu reaches the window's edge, as the one-row composer does: " (rail-gap 13)))
+  (check (= 2 (rail-gap 12)) (string "12 rows: " (rail-gap 12)))
+  (check (= 4 (rail-gap 16)) (string "16 rows: the box's edge, two columns in: " (rail-gap 16))))
+
 (finish)
