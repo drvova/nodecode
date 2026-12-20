@@ -861,10 +861,16 @@ spoke.``)
   "Ask the wake's running turn to stop; the seam a test stubs."
   (fn [session turn-id] (turn/cancel session turn-id)))
 
+(defn- turn-on-call
+  "How the reader turns wakes on: the call for the model, /wake on for a
+  person at /wake (wake-slash binds :cron/wake-on)."
+  []
+  (or (dyn :cron/wake-on) "(cron/wake :on)"))
+
 (defn wake-status-text [at]
   (def job (wake-job))
   (if (nil? job)
-    "wakes are off and were never turned on; (cron/wake :on) turns them on"
+    (string "wakes are off and were never turned on; " (turn-on-call) " turns them on")
     (let [allowance (wake-get job :allowance)
           [spent] (wake-spend (job :session) at)
           out @""]
@@ -876,7 +882,7 @@ spoke.``)
         (push-text out "wakes off"
                      (if-let [o (wake-get job :off-at)] (string " since " (local-text o)) "")
                      (if-let [b (wake-get job :off-by)] (string " (turned off from " b ")") "")
-                     "; (cron/wake :on) turns them on\n"))
+                     "; " (turn-on-call) " turns them on\n"))
       (push-text out "bounds " (duration-text (wake-get job :min)) " to " (duration-text (wake-get job :max))
                    ", gap now " (duration-text (wake-get job :gap)) ", " (wake-get job :calls) " tool calls and "
                    (duration-text (job-timeout-seconds job)) " a wake\n")
@@ -931,7 +937,7 @@ spoke.``)
 
 (defn wake-off [at]
   (def job (wake-job))
-  (unless job (refuse "wakes are not on; (cron/wake :on) turns them on"))
+  (unless job (refuse "wakes are not on; " (turn-on-call) " turns them on"))
   (put job :state :paused)
   (wake-put job :off-by (or (calling-session) "the operator") :off-at at :asked nil)
   (def fire (wake-firing job))
@@ -942,11 +948,11 @@ spoke.``)
   (persist-jobs)
   (poke)
   (string "wakes off" (if turn (string "; the wake in flight (turn " turn ") was asked to stop") "")
-          "; only (cron/wake :on) turns them on again"))
+          "; only " (turn-on-call) " turns them on again"))
 
 (defn wake-now [at]
   (def job (wake-job))
-  (unless (and job (= :active (job :state))) (refuse "wakes are off; (cron/wake :on) first"))
+  (unless (and job (= :active (job :state))) (refuse "wakes are off; " (turn-on-call) " first"))
   (wake-put job :cause :now)
   (def fire (wake-due job at :forced true))
   (persist-jobs)
@@ -1024,10 +1030,13 @@ spoke.``)
                       (run-row "Wake now" "/wake now" :detail "one wake turn at once")]))
 
 (defn wake-slash
-  "/wake: the wake as it stands, and its panel; on, off, now, status."
+  "/wake: the wake as it stands, and its panel; on, off, now, status.  A
+  word it does not take, or a verb the wake refuses, is raised: the shell
+  keeps the line to fix, a room says `/wake: …'."
   [args session-id]
-  (def head (first (words args)))
-  (with-dyns [:nc/ctx @{:session-id session-id}]
+  (def typed (first (words args)))
+  (def head (when typed (string/ascii-lower typed)))
+  (with-dyns [:nc/ctx @{:session-id session-id} :cron/wake-on "/wake on"]
     (try
       (cond
         (nil? head) (let [status (wake :status)] [status (wake-panel status)])
@@ -1035,8 +1044,8 @@ spoke.``)
         (= head "on") (wake :on)
         (= head "off") (wake :off)
         (= head "now") (wake :now)
-        [(string "wake: " head " is not one of its choices") (wake-panel (wake :status))])
-      ([e] (let [t (string e)] (if (string/has-prefix? "CRON-ERROR: " t) (string "wake: " (string/slice t 12)) (error e)))))))
+        (error (string typed " is not one of its choices: on, off, now, status")))
+      ([e] (let [t (string e)] (error (if (string/has-prefix? "CRON-ERROR: " t) (string/slice t 12) e)))))))
 
 # ------------------------------------------------------------ the route
 #
@@ -1081,7 +1090,7 @@ spoke.``)
   :help [:cron "cron/add schedules a prompt (\"every day at 9am\", \"in 45m\"); a fire's answer arrives as your next turn" primer]
   :route ["/api/cron/jobs" jobs-route]
   :command ["cron" slash "Scheduled jobs: the list, a job's record, running, pausing, resuming or removing it"]
-  :command ["wake" wake-slash "Wake-ups of its own: on, off, or one now"]
+  :command ["wake" wake-slash "Wake-ups of its own: on, off, or one now" :args "[on|off|now|status]"]
   :expose ['cron/add add "(cron/add SCHEDULE PROMPT :name :cwd :timeout-minutes :model :provider :check): schedule a prompt."]
   :expose ['cron/jobs list-jobs "(cron/jobs): every job, one line each."]
   :expose ['cron/list list-jobs "(cron/list): every job, one line each; the same answer as (cron/jobs)."]

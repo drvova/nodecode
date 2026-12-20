@@ -419,7 +419,8 @@
   (check (= "Wake" (panel :title)))
   (check (string/find "wakes on" ((m "wake-slash") "on" OPERATOR)))
   (check (string/find "wakes off" ((m "wake-slash") "off" OPERATOR)))
-  (check (string/find "wake: wakes are off" ((m "wake-slash") "now" OPERATOR))))
+  (check (string/find "wakes are off; /wake on first" (caught |((m "wake-slash") "now" OPERATOR)))
+         "a wake now while they are off is refused, the line kept to fix"))
 
 (deftest "route: /api/cron/jobs lists and moves jobs"
   (runtime)
@@ -433,5 +434,16 @@
   (check (string/find "no op" (caught |(cells/api "POST" "/api/cron/jobs?op=nope"))) "an unknown op is refused")
   (check (string/find "no job" (caught |(cells/api "POST" "/api/cron/jobs?op=run&id=nope"))) "a verb's refusal in its own words")
   (check (empty? ((cells/api "POST" "/api/cron/jobs?op=remove&id=web") "jobs"))))
+
+(deftest "/wake: a word it does not take is refused naming its choices, and its status speaks of /wake on"
+  (runtime)
+  (def refused (caught |((m "wake-slash") "zz" OPERATOR)))
+  (check (= "zz is not one of its choices: on, off, now, status" refused) (string/format "refused, not a panel: %j" refused))
+  (check (string/has-prefix? "ZZ is" (caught |((m "wake-slash") "ZZ" OPERATOR))) "the word as typed")
+  (check (string/find "wakes are off" ((m "wake-slash") "Status" OPERATOR)) "a verb in capitals is the verb")
+  (def status ((m "wake-slash") "status" OPERATOR))
+  (check (= "wakes are off and were never turned on; /wake on turns them on" status) status)
+  (check (string/find "(cron/wake :on)" (wake :status)) "the model's status still names its call")
+  (check (= "[on|off|now|status]" (get-in cells/state [:commands "wake" :args])) "its usage names the verbs"))
 
 (finish)
