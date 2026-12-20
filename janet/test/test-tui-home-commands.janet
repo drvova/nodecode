@@ -2460,4 +2460,31 @@ print(json.dumps(res))
              (string w "x" h ": " again))))
   (set home/switch-to was-switch))
 
+(deftest "/context or /btw in an unsent fork keeps it, as the gateway does: leaving it drops nothing, and the list shows it kept"
+  (each line ["/context" "/btw what did we decide?"]
+    (stub)
+    # /btw asks with :seconds and :detached.
+    (set home/api-call (fn [model method path body then & _]
+                         (array/push calls [method path body])
+                         (then model (let [a (answers [method path])] (if (function? a) (a body) (or a @{}))))))
+    (def was commands/api-call)
+    (set commands/api-call home/api-call)
+    (set answers @{["POST" "/api/gateway/sessions/s-home/title"] (fn [body] @{"title" (body "title") "pending" true})
+                   ["POST" "/api/gateway/slash"] (fn [body] @{"text" "context" "context" context-data})
+                   ["POST" "/api/gateway/btw"] (fn [body] @{"text" "we decided"})})
+    (def model (frame-model 100 30))
+    (put model :standby-fork {"id" "s-home" "parent_id" "s-up" "title" nil "message_count" 0 "unsent" true})
+    (run-line model "/rename Fourth")
+    (run-line model line)
+    (check (not (m/unsent-fork? model)) (string line ": the fork is kept"))
+    (def listed (commands/with-standby-fork model @[@{"id" "s-up" "title" "Forky" "depth" 0 "turn_count" 3}]))
+    (check (not (find |(= "s-home" ($ "id")) listed)) (string line ": the list shows it as the gateway does, no unsent row of its own"))
+    (when (dialog/current model) (press model :escape))
+    (run-line model "/undo")
+    (check (not (string/find "kept once you send a prompt" (status-said model))) (string line ", /undo: " (status-said model)))
+    (set commands/api-call was)
+    (commands/switch-to model "s-up")
+    (check (not (string/find "nothing was kept" (status-said model))) (string line ", leaving: " (status-said model))))
+  (stub))
+
 (finish)

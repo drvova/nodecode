@@ -466,6 +466,14 @@
   (def f (model :standby-fork))
   (truthy? (and f (= (session-id model) (get f "id")))))
 
+(defn keep-unsent-fork
+  "MODEL's open session, if the fork /fork just made, is kept from here on:
+  what was just asked in it -- its first prompt, a /context, a /btw --
+  makes the gateway store it, so leaving it no longer drops it and /fork,
+  /undo and the lists treat it as any session."
+  [model]
+  (when (unsent-fork? model) (put model :standby-fork nil)))
+
 (defn session-directory
   "The folder MODEL's session works in, where its tools run: the one the
   session says (:session-cwd), else this shell's."

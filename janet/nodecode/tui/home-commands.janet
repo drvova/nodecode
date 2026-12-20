@@ -226,6 +226,9 @@
        [])])
 
 (defn- context-call [model args then]
+  # The gateway stores a fork not yet sent once /context is asked in it
+  # (the turns it carries are then its own to evict): it is kept.
+  (m/keep-unsent-fork model)
   (api-call model "POST" "/api/gateway/slash" {"line" (string "/context" (if (empty? args) "" (string " " args)))
                                                "session_id" (m/session-id model)}
             then))
@@ -246,7 +249,9 @@
 (defn refresh-context-estimate
   "Ask /context's count now and hold it (note-context-estimate)."
   [model]
-  (context-call model "" (fn [model v] (when (dictionary? v) (note-context-estimate model (v "context"))))))
+  # Not in a fork not yet sent: asking would store it unasked.
+  (unless (m/unsent-fork? model)
+    (context-call model "" (fn [model v] (when (dictionary? v) (note-context-estimate model (v "context")))))))
 
 (defn evicted
   "An /evict that answered V: said, and the occupancy shown re-counted."
@@ -482,6 +487,9 @@
                        (unless (= w (d :btw-width)) (btw-show-newest d thread w)))))
   (btw-show-newest d thread width)
   (def earlier (array/slice thread 0 -2))
+  # The gateway stores a fork not yet sent once /btw is asked in it (the
+  # side call's spend is written there): it is kept.
+  (m/keep-unsent-fork model)
   (api-call model "POST" "/api/gateway/btw"
             {"session_id" (m/session-id model) "question" question
              "history" (seq [x :in (array/slice earlier (max 0 (- (length earlier) btw-history-count)))]

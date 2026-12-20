@@ -614,8 +614,7 @@
                 # A fork is named by its own first prompt, as the sessions list names it.
                 # The fork standing by is kept by this prompt: /fork, /export
                 # and the lists treat it as any session from here on.
-                (when (= (or (get-in model [:client :session-id]) (model :session-id)) (get (model :standby-fork) "id"))
-                  (put model :standby-fork nil))
+                (m/keep-unsent-fork model)
                 (when (model :fork-label)
                   (put model :fork-label nil)
                   (put model :session-label (util/first-line (string/trim text-out))))
