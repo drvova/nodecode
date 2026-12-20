@@ -240,7 +240,7 @@
   (def model (frame-model 100 30))
   (commands/open-help-dialog model)
   (type-string model "effort")
-  (def visible (map |($ :label) (dialog/picker-visible-rows (dialog/current model))))
+  (def visible (map |($ :value) (dialog/picker-visible-rows (dialog/current model))))
   (check (index-of "/think" visible) "effort finds /think")
   (press model :escape))
 
@@ -3799,5 +3799,20 @@
   (check (= "Default (medium)" (effort-badge)) (string/format "no rung pinned: %q" (effort-badge)))
   (config/set-in! ["general" "default_model"] @{"provider" "anthropic" "model" "m2" "effort" "high"})
   (check (= "high" (effort-badge)) (string/format "a pinned rung: %q" (effort-badge))))
+
+(deftest "/help: a search for an alias puts its command first and names the alias on its row"
+  (each [typed name alias] [["new" "/clear" "/new"] ["compact" "/evict" "/compact"] ["/quit" "/exit" "/quit"]]
+    (def model (frame-model 100 30))
+    (commands/open-help-dialog model)
+    (type-string model typed)
+    (def d (dialog/current model))
+    (def top (first (dialog/picker-visible-rows d)))
+    (check (= name (top :value)) (string/format "%s: %s leads, not %q" typed name (top :value)))
+    (check (= (string name " (" alias ")") (top :label)) (string/format "%s: the alias shown: %q" typed (top :label)))
+    (check (rows-carry? (frame/compose-frame model) (string name " (" alias ")")) (string typed ": painted with it")))
+  (def model (frame-model 100 30))
+  (commands/open-help-dialog model)
+  (type-string model "clear")
+  (check (= "/clear" ((first (dialog/picker-visible-rows (dialog/current model))) :label)) "found by its own name, no alias added"))
 
 (finish)

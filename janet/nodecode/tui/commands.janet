@@ -36,6 +36,7 @@
 (import ../term/message :as msg)
 (import ./theme)
 (import /nodecode/ui/text)
+(import /nodecode/ui/list)
 (import ./themes)
 (import ./keys)
 (import ./model :as m)
@@ -167,7 +168,8 @@
                    (string/join [;(if (empty? aliases) [] [(string "Also " (string/join (map |(string "/" $) aliases) ", "))])
                                  ;(if key [(string (if (empty? aliases) "Press " "press ") key)] [])]
                                 " · "))
-           :search (string/join [(or (e :help-detail) "") ;(map |(string "/" $) (or (e :aliases) []))] " ")))
+           :search (string/join [(or (e :help-detail) "") ;(map |(string "/" $) (or (e :aliases) []))] " ")
+           :names [(e :name) ;(or (e :aliases) [])]))
    ;(seq [[action words] :in keys/keybind-actions]
       (let [chords (keys/keybind-chords-label (model :keymap) action)
             # The key column holds one chord, so the descriptions stay in
@@ -233,6 +235,22 @@
   (put (dialog/current model) :on-arrow (fn [model dialog code] (when (= code :left) (back model) true)))
   nil)
 
+(defn- help-search
+  "The /help ROWS SEARCH answers: the commands whose name or alias starts
+  with it (a leading / or not) first, then the rest as any picker ranks them.  A row found by an
+  alias names it, as the slash menu does: `/clear (/new)'."
+  [rows search]
+  (def q (string/ascii-lower (string/triml (string/trim search) "/")))
+  # Each alias a field of its own, so `/quit' typed finds /exit.
+  (def fields |(when-let [f (dialog/picker-search-fields $)]
+                 [;f ;(map |(string "/" $) (drop 1 (or ($ :names) [])))]))
+  (def found (seq [r :in (list/rank rows search fields)]
+               (def name (and (pos? (length q)) (find |(string/has-prefix? q $) (or (r :names) []))))
+               [name (if (and name (not= name (first (r :names))))
+                       (merge r {:label (string (r :label) " (/" name ")")})
+                       r)]))
+  [;(seq [[name r] :in found :when name] r) ;(seq [[name r] :in found :unless name] r)])
+
 (defn open-help-dialog "The keyboard help dialog: `?` and /help." [model]
   (def rows (help-dialog-rows model))
   # Enter on a command runs it, as if typed; a key's row says which key to press.
@@ -242,6 +260,7 @@
                                      (dictionary? line) (composer/show-status model (line :key-help)))
                                nil)
                              :searchable true :search-placeholder "Type to search shortcuts…"
+                             :search-filter help-search
                              :empty-label "No shortcuts"
                              # A click picks a row; a command runs on Enter or a second click.
                              # A three-key chord does not narrow every description.

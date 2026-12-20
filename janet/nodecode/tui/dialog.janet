@@ -205,6 +205,12 @@
                (picker-row :label l :key (r :key) :tone (r :tone) :heading (r :heading) :continuation true
                            :wrap-rest (rest (inc i))))]))))))
 
+(defn picker-search-fields
+  "The fields a query ranks row R by, best first; nil for a heading, which no
+  query finds."
+  [r]
+  (unless (r :heading) [(r :label) (r :key) (r :detail) ;(if (bytes? (r :search)) [(r :search)] [])]))
+
 (defn picker-visible-rows
   "The rows DIALOG shows: the selected tab's, then those the query answers,
   best first (a stable sort, so rows of equal standing keep their order),
@@ -226,7 +232,7 @@
                           # A dialog that matches its own way keeps its order.
                           (dialog :search-filter) ((dialog :search-filter) shown search)
                           (dialog :search-match) (filter |((dialog :search-match) $ search) shown)
-                      (list/rank shown search |(unless ($ :heading) [($ :label) ($ :key) ($ :detail) ;(if (bytes? ($ :search)) [($ :search)] [])])))
+                      (list/rank shown search picker-search-fields))
               out (wrapped-rows (if (empty? search) found
                                   [;found ;(filter |(and ($ :search-stays) (not (index-of $ found))) shown)])
                                 room rows (truthy? (dialog :tabs)))
