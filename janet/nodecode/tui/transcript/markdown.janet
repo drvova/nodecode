@@ -621,6 +621,9 @@
   back to records; ARRIVING holds back a table's unsettled rows."
   [text &named shadow width arriving]
   (var fence nil)
+  # The quote depth the open fence stands in: its lines lose that many
+  # `>' marks, and its slab stands after that many quote bars.
+  (var fence-depth 0)
   (var slab-ended false)
   (def lines (if (and (bytes? text) (pos? (length text))) (string/split "\n" text) @[]))
   (def line-count (if arriving (settled-line-count lines) (length lines)))
@@ -629,9 +632,15 @@
   (def content-width (and width (max 1 (- width ((theme/body-gutter :prose) 2) theme/transcript-right-padding))))
   (defn emit [& args] (array/push result (lline ;args)))
   (defn slab [& args]
-    (array/push result (lline :role :code :gutter-tone :markdown-bar :ground [:slab 3 :edge nil]
-                              :hang 2 :hang-mark @[(seg :text "▌" :tone :markdown-bar) (seg :text "↦" :tone :muted)]
-                              ;args)))
+    # In a quote the gutter's bar is the outer quote's: any inner ones and
+    # the slab's own bar lead the text, and the slab's ground starts there.
+    (def l (lline :role :code :gutter-tone :markdown-bar ;args))
+    (def bars (string/repeat "▌ " fence-depth))
+    (when (pos? fence-depth)
+      (put l :spans @[(mspan 0 (length bars) :tone :markdown-bar) ;(map |(shifted-span $ (length bars)) (l :spans))])
+      (put l :text (string bars (l :text))))
+    (array/push result (merge-into l {:ground [:slab (+ 3 (* 2 fence-depth)) :edge nil] :hang (+ 2 (* 2 fence-depth))
+                                      :hang-mark @[(seg :text (string bars "▌") :tone :markdown-bar) (seg :text "↦" :tone :muted)]})))
   (defn gap []
     (def l (last result))
     (when (and l (or (l :rule) (not= :prose (l :role)) (not (all theme/blank-byte? (l :text)))))
@@ -665,11 +674,18 @@
             shift (- (length bullet) 1)]
         @{:text t :hang (min end theme/max-markdown-hang)
           :spans @[(mspan indent (+ indent (length bullet)) :tone :list-mark) ;(prose t (+ end shift))]})))
+  (defn quote-depth [line] (if-let [end (blockquote-prefix-end line)] (count |(= $ 62) (string/slice line 0 end)) 0))
   (while (< index line-count)
-    (def line (lines index))
-    (when (and slab-ended (not (all theme/blank-byte? line))) (gap))
+    (def whole (lines index))
+    (when (and slab-ended (not (all theme/blank-byte? whole))) (gap))
     (set slab-ended false)
     (++ index)
+    # A fence in a quote reads its lines without the quote's marks; one
+    # opening there remembers how deep it stands.
+    (def depth (quote-depth whole))
+    (def quoted-rest (when (pos? depth) (string/slice whole (blockquote-prefix-end whole))))
+    (def opens-quoted (and (not fence) quoted-rest (fence-open-info quoted-rest)))
+    (def line (if (or opens-quoted (and fence (pos? fence-depth) (= depth fence-depth))) quoted-rest whole))
     (if (and (not fence) (string/find "|" line) (< index line-count)
              (table-separator? (lines index)) (>= (length (table-row-cells line)) 2))
       (let [separator (lines index)
@@ -678,6 +694,10 @@
         (+= index (inc (length rows)))
         (array/concat result (markdown-table-llines line separator rows :content-width content-width)))
       (cond
+        # The quote a fence stands in ends: so does the fence, and the line
+        # is read again outside it.
+        (and fence (pos? fence-depth) (not= depth fence-depth))
+        (do (slab :text "") (set fence nil) (set fence-depth 0) (set slab-ended true) (-- index))
         (and fence (not (fence-close? line fence)))
         (let [[_ _ language indent] fence
               # Code is tab-indented as an editor shows it: 4-column stops.
@@ -690,9 +710,10 @@
                                          (string/has-prefix? "-" mark) :diff-removed
                                          :foreground))
             (slab :text line :spans (token-spans (syntax/tokenize-line line language)))))
-        fence (do (set fence nil) (slab :text "") (set slab-ended true))
+        fence (do (slab :text "") (set fence nil) (set fence-depth 0) (set slab-ended true))
         (set fence (fence-open-info line))
         (let [[_ _ language indent] fence]
+          (set fence-depth (if opens-quoted depth 0))
           (gap)
           (slab :text (if (pos? (length language)) (string (string/repeat " " indent) language) "") :tone :muted))
         (thematic-break? line) (emit :text line :tone :markdown-line :rule true)

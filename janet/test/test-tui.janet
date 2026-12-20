@@ -3694,4 +3694,14 @@ print(json.dumps({"seen": seen}))
     (check (and (string/find "▌" (rows 0)) (string/has-suffix? "5:51 PM" (string/trimr (rows 0))))
            (string "the time at the right of the label row:\n" (string/join rows "\n")))))
 
+(deftest "markdown: a code fence in a blockquote is a code slab after the quote bar, no backticks shown"
+  (def ls (md/markdown-llines "said:\n\n> ```python\n> x = 1\n> ```\nafter" :width 40))
+  (def rows (map string/trimr ((lay/llines-rows ls 40) 1)))
+  (check (not (some |(string/find "```" $) rows)) (string "no raw fence is drawn:\n" (string/join rows "\n")))
+  (def code (find |(string/find "x = 1" ($ :text)) ls))
+  (check (and code (= :code (code :role))) (string/format "the body is code: %q" code))
+  (check (find |(= "▌ ▌ x = 1" (string/trim $)) rows) (string "the slab stands after the quote's bar:\n" (string/join rows "\n")))
+  (check (= 5 (get-in code [:ground 1])) (string/format "its ground starts past the quote's bar: %q" (code :ground)))
+  (check (= "after" (string/trim (last rows))) "the text after the quote is prose again"))
+
 (finish)
