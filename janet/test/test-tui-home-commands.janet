@@ -1981,8 +1981,6 @@ print(json.dumps(res))
   (set m/slash-fallback was))
 
 (deftest "/rename at 60 columns keeps `kept once you send a prompt' when the short name and the note fit"
-
-(deftest "/rename in an unsent fork: the sessions list and leaving it use the new name"
   (stub)
   (def was commands/api-call)
   (set commands/api-call home/api-call)
@@ -2026,6 +2024,11 @@ print(json.dumps(res))
   (check (= 2 (length waiting)) "the next /import reads")
   (set home/admin-call was))
 
+(deftest "/rename in an unsent fork: the sessions list and leaving it use the new name"
+  (stub)
+  (def was commands/api-call)
+  (set commands/api-call home/api-call)
+  (set answers @{["POST" "/api/gateway/sessions/s-home/title"] (fn [body] @{"title" (body "title") "pending" true})})
   (def model (frame-model 100 30))
   (put model :standby-fork {"id" "s-home" "parent_id" "s-up" "title" nil "message_count" 0 "unsent" true})
   (run-line model "/rename Fork B")

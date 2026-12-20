@@ -568,8 +568,9 @@
                     (min (columns 1) (max 1 (room-past-key)))))
     # A badge (`current', `main') stays whole: the title gives way to it.
     # Where that would leave the title under six columns, the badge's (…)
-    # goes first (`connected (env)' reads `connected'), then the badge: a
-    # title cut to a letter or a lone "…" beside it says nothing.
+    # goes first (`connected (env)' reads `connected'); the badge itself
+    # goes only before the title would be cut to a lone "…", which beside
+    # it says nothing.
     (def badge (when (and (row :badge) (not (row :label-segs))) (picker-badge-segs (row :badge))))
     (def text (when badge (array/slice label-segs 0 (- (length label-segs) (length badge)))))
     (def badge
@@ -580,7 +581,7 @@
         (def badge (if (and (< (- room (lay/segs-display-width badge)) keep) (not= plain word))
                      (picker-badge-segs [plain tone])
                      badge))
-        (unless (< (- room (lay/segs-display-width badge)) keep) badge)))
+        (unless (< (- room (lay/segs-display-width badge)) 2) badge)))
     (def badge-width (if badge (lay/segs-display-width badge) 0))
     (when text (set label-segs (array/concat (array ;text) (or badge []))))
     (set label-segs

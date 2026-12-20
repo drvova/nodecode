@@ -3053,7 +3053,7 @@ print(json.dumps({"seen": seen}))
   (check (find |(string/find "datazz" $) rows) (string "24x5: the stub shows what was typed: " (string/format "%q" rows)))
   (dialog/set-dialog model nil))
 
-(deftest "a 20-column dialog marks a cut title, and a badge goes before its row's name falls under six columns"
+(deftest "a 20-column dialog marks a cut title, and a badge goes before its row's name is cut to nothing"
   (def model (m/make-model :session-id "s"))
   (frame/update model (msg/window-size 20 8))
   (dialog/open-picker-dialog model "Shortcuts (74)" @[(dialog/picker-row :label "/help" :value 1)] nil)
@@ -3061,13 +3061,13 @@ print(json.dumps({"seen": seen}))
   (def title (find |(string/find "Shortcuts" $) rows))
   (check (and title (string/find "…" title) (not (string/find "(7" title))) (string "the cut title says so: " (string/format "%q" rows)))
   (dialog/set-dialog model nil)
-  (each w [21 22 23]
+  (each w [18 19 20 21 22 23]
     (frame/update model (msg/window-size w 10))
     (dialog/open-picker-dialog model "Sessions" @[(dialog/picker-row :label "Markdown table data" :value 1 :badge ["current" :success])
                                                   (dialog/picker-row :label "other" :value 2)] nil)
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
-    (def row (find |(string/find "Mar" $) rows))
-    (check (and row (string/find "Markd" row) (not (string/find "current" row))) (string w ": the name, not the badge: " (string/format "%q" rows)))
+    (def row (find |(string/find "M" $) rows))
+    (check (and row (string/find "M" row) (not (string/find "> … " row))) (string w ": the name is never a bare …: " (string/format "%q" rows)))
     (dialog/set-dialog model nil)))
 
 (deftest "markdown: a wide table's grid gives each column its longest word, so no word breaks inside a cell and no row starts on a blank"
