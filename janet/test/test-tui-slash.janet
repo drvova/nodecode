@@ -4799,4 +4799,31 @@
       (when was (check (<= (- was at) 1) (string w ": from column " was " to " at ": " r)))
       (set was at))))
 
+(deftest "/privacy at 30x10: a 3-tick wheel gesture never jumps past the unseen rest of a cut fact"
+  (def facts [[:no "Through proxy http://127.0.0.1:44485 · TLS 1.3 to it"]
+              [nil "Certificate CN=*.anthropic.com · valid 2026-12-20 to 2027-01-19 · SHA-256 3ef56b8fb6dfbf6d0a1b2c3d4e5f60718293a4b5"]
+              [:no "Readable by Anthropic · US"] [:no "Kept 30 days, linked to your account (ZDR: enterprise only)"]
+              [nil "privacy.anthropic.com · 2026-10"]])
+  (def model (frame-model 30 10))
+  (put model :target @{"provider" "p-w3" "model" "m-w3"})
+  (def key ["p-w3" "m-w3"])
+  (put connection/connection-checks key @{:level :not-private :name "Anthropic" :label "Not private" :rows facts})
+  (commands/open-privacy-dialog model)
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (var seen (screen))
+  (def [top band] (dialog/dialog-body-band model (dialog/current model)))
+  (def total (length (dialog/picker-visible-rows (dialog/current model))))
+  (def shown @{})
+  (defn mark [] (def off ((dialog/current model) :view-offset))
+    (for i off (min total (+ off band)) (put shown i true)))
+  (mark)
+  (for _ 0 8
+    (frame/update model (put (msg/mouse :wheel 10 (+ 2 top) :direction :down) :count 3))
+    (set seen (string seen "\n" (screen)))
+    (mark))
+  (check (string/find "enterprise only)" seen) (string/format "the cut fact's last row shows on the way down\n%s" seen))
+  (check (all |(shown $) (range total)) (string/format "every row shows on the way down: %j of %d" (sort (keys shown)) total))
+  (put connection/connection-checks key nil)
+  (press model :escape))
+
 (finish)

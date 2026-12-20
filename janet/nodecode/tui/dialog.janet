@@ -551,16 +551,38 @@
         (do (var o offset) (while (and (pos? o) (get (get rows o) :continuation)) (-- o)) o)))
     offset))
 
+(defn- report-cut-start
+  "Where a report's VISIBLE-row view over ROWS, now starting at FROM, starts
+  to show row T next: at T, or where T is the wrapped rest of a fact (a
+  :continuation), at that fact's first row; in a fact taller than the view,
+  at the row before T, shown to an … and not read yet.  Never at FROM or
+  above it: there it starts at T."
+  [rows from t visible]
+  (if (and (< t (length rows)) (get (get rows t) :continuation))
+    (do (var lead t)
+      (if (report-fact-fits? rows t visible)
+        (while (and (pos? lead) (get (get rows lead) :continuation)) (-- lead))
+        (-- lead))
+      (if (> lead from) lead t))
+    t))
+
 (defn- report-scroll
   "Move a report's view over ROWS, VISIBLE rows tall, DELTA rows (the
   arrows, the wheel): rows that take nothing have no highlight to walk,
   so the view moves, the edge stopping it; every row showing, there is
   nothing to move.  Down it never moves up: a view settled on the next
-  whole fact (`report-whole-start') stays there."
+  whole fact (`report-whole-start') stays there.  Nor does it pass a row
+  not shown yet: a step (a wheel gesture of several ticks) that would
+  start the view past the unseen rest of a fact the view cut starts it at
+  that fact instead, as a page down does."
   [dialog rows visible delta]
   (def count (length rows))
   (def from (or (dialog :view-offset) 0))
-  (def off (report-view-offset rows (max 0 (min (- count visible) (+ from delta))) visible delta))
+  (var off (report-view-offset rows (max 0 (min (- count visible) (+ from delta))) visible delta))
+  (when (pos? delta)
+    (def unseen (+ from (list/shown-rows rows from visible)))
+    (when (and (< unseen count) (> (report-whole-start rows off visible) unseen))
+      (set off (report-cut-start rows from unseen visible))))
   (def off (if (pos? delta) (max from off) off))
   (put dialog :view-offset off)
   # The selection at the edge the view moved toward keeps it there.
@@ -2275,15 +2297,7 @@
     (def window
       (cond (not report) window
             down (let [end (report-whole-start rows max-offset visible)
-                       next (if (= action :scroll-end) end
-                              (do (var t (+ off page))
-                                (when (and (< t total) (get (get rows t) :continuation))
-                                  (var lead t)
-                                  (if (report-fact-fits? rows t visible)
-                                    (while (and (pos? lead) (get (get rows lead) :continuation)) (-- lead))
-                                    (-- lead))
-                                  (when (> lead off) (set t lead)))
-                                t))]
+                       next (if (= action :scroll-end) end (report-cut-start rows off (+ off page) visible))]
                    (max off (min end next)))
             (report-view-offset rows window visible -1)))
     # A heading pinned over the next page's top row hides it: where that
