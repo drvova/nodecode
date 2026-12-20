@@ -935,12 +935,13 @@
   # The command word as typed (/profiles), so what it says names that, in
   # lower case as its usage writes it (/Profile says /profile).
   (def command (string "/" (string/ascii-lower (or (when line (get (string/split " " (string/slice (string/trim line) 1)) 0)) "profile"))))
-  # A verb's own help, asked any way: `help VERB', `VERB --help' or
-  # `--help VERB'.  Help words alone (`-h', `help -h', `?' as every other
-  # command takes it) open the verb list.
-  (def lower (if (deep= words @["?"]) @["help"] (map string/ascii-lower words)))
-  (def asked (filter |(not (or (= "help" $) (verbs/help-flag? $))) lower))
-  (def help-asked (or (= "help" (get lower 0)) (some verbs/help-flag? lower)))
+  # A verb's own help, asked any way: `help VERB', `VERB --help', `VERB ?'
+  # or `--help VERB'.  Help words alone (`-h', `help -h', `?' as every
+  # other command takes it) open the verb list.
+  (defn help-flag? [w] (or (= "?" w) (verbs/help-flag? w)))
+  (def lower (map string/ascii-lower words))
+  (def asked (filter |(not (or (= "help" $) (help-flag? $))) lower))
+  (def help-asked (or (= "help" (get lower 0)) (some help-flag? lower)))
   (def help-of (when help-asked (verbs/find-verb (get asked 0) profiles/profile-verbs)))
   (cond
     (and (= 1 (length words)) (record-of (words 0))) (open-profile-actions model (words 0))
@@ -951,7 +952,7 @@
     (and help-of (> (length asked) 1))
     (composer/refuse-line model (or line (string "/profile " args))
                           (verbs/extra-words-text (string "help " (help-of :name))
-                                                  (array/slice (filter |(not (or (= "help" (string/ascii-lower $)) (verbs/help-flag? (string/ascii-lower $)))) words) 1)
+                                                  (array/slice (filter |(not (or (= "help" (string/ascii-lower $)) (help-flag? (string/ascii-lower $)))) words) 1)
                                                   (string command " help " (help-of :name) " takes nothing after it")
                                                   :command (string/slice command 1)))
     help-of (open-profile-verb-help model command (help-of :name))

@@ -2440,6 +2440,22 @@ print(json.dumps(res))
     (check (not (string/find "No verb" (status-said model))) (status-said model))
     (dialog/set-dialog model nil)))
 
+(deftest "/profile VERB ? opens that verb's help, as VERB -h does"
+  (def model (frame-model 100 30))
+  (each verb ["use" "switch" "delete" "list" "create"]
+    (run-line model (string "/profile " verb " ?"))
+    (check (= (string "/profile help " verb) (get (dialog/current model) :title))
+           (string/format "/profile %s ? -> %j" verb (status-said model)))
+    (dialog/set-dialog model nil)
+    (history/replace-composer-text model ""))
+  (run-line model "/profile ? use")
+  (check (= "/profile help use" (get (dialog/current model) :title)) "/profile ? use")
+  (dialog/set-dialog model nil)
+  (run-line model "/profile use ? x")
+  (check (nil? (dialog/current model)) "a verb's help takes the verb alone")
+  (check (string/find "takes nothing after it" (status-said model)) (status-said model))
+  (history/replace-composer-text model ""))
+
 (deftest "/profile create --blnk x names the misspelled option, not the NAME after it"
   (def model (frame-model 100 30))
   (run-line model "/profile create --blnk x")
