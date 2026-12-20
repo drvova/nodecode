@@ -2913,7 +2913,7 @@ print(json.dumps({"seen": seen}))
   (theme/set-color-profile! :none))
 
 (deftest "a short window's one-row composer counts the draft lines below the one it shows at its right end"
-  (each [w h] [[40 8] [30 8] [30 10] [60 13]]
+  (each [w h] [[40 8] [33 8] [33 10] [60 13]]
     (def model (m/make-model :session-id "s"))
     (frame/update model (msg/window-size w h))
     (editor/insert (model :editor) "first line\nsecond line\nthird line rm -rf build")

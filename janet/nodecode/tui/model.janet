@@ -543,7 +543,10 @@
   (def w (model :term-width))
   (def h (model :term-height))
   (def ed (model :editor))
-  (put ed :width (if (shell-footer? h) (composer-text-width w) (max 1 (- w (composer-text-indent h) 2))))
+  # A short window's one row wraps 3 columns sooner: its `↓N' marker
+  # (lines of the draft below) stands at the row's right end, never
+  # pushed off by a row of text that reaches it.
+  (put ed :width (if (shell-footer? h) (composer-text-width w) (max 1 (- w (composer-text-indent h) 2 3))))
   (put ed :max-height (composer-max-rows h))
   (def band (model :band))
   (def panel-rows (+ (or (model :panel-height) 0) (or (model :tray-height) 0)))

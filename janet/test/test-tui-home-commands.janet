@@ -2379,4 +2379,12 @@ print(json.dumps(res))
            (string/format "%dx%d: the refusal under it: %q" w h rows))
     (check (= h (length rows)) (string/format "%dx%d: the frame keeps its rows" w h))))
 
+(deftest "a short window's one composer row keeps its ↓N marker when the draft's first row reaches the right edge"
+  (each w (range 30 61)
+    (def model (frame-model w 10))
+    (type-string model "this is a long single line draft that will need to wrap across several rows in the composer box")
+    (frame/update model (msg/key "a" :mod msg/mod-ctrl))
+    (def row (find |(string/find "> this" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+    (check (and row (peg/match ~(* (thru "↓") :d+ (any " ") -1) row)) (string/format "%d: the marker shows: %q" w row))))
+
 (finish)
