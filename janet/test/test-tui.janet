@@ -3610,4 +3610,24 @@ print(json.dumps({"seen": seen}))
   (press "x") (press :backspace) (press :down) (press :enter)
   (check (= 2 picked) "an arrow after them still gives Enter back"))
 
+(deftest "markdown: a wrapped grid's Alpha row takes 3 rows from 54 columns up, never more as the window widens"
+  # The room went in proportion to each column's excess and a short
+  # cell was kept whole against that: at 54 `In Progress' stayed whole
+  # and the description took 4 rows, at 56-62 it wrapped and took 3.
+  (def en (string "| Name | Status | Owner | Description |\n|---|---|---|---|\n"
+                  "| Alpha Node | In Progress | Jane Smith | Handles the primary ingestion pipeline for all incoming events |\n"
+                  "| Beta | Done | Li | Short |"))
+  (var was math/inf)
+  (each w (range 50 82)
+    (def lines (md/markdown-llines en :width w))
+    (def texts (map |($ :text) lines))
+    (def alpha (find-index |(string/find "Alpha" $) texts))
+    (def rule (find-index |($ :rule) lines))
+    (def tall (- rule alpha))
+    (def shown (string/join texts "\n"))
+    (check (<= tall was) (string/format "%d: %d rows, more than %d at a narrower window\n%s" w tall was shown))
+    (when (>= w 54) (check (<= tall 3) (string/format "%d: the Alpha row takes %d rows\n%s" w tall shown)))
+    (when (>= w 64) (check (<= tall 2) (string/format "%d: the Alpha row takes %d rows\n%s" w tall shown)))
+    (set was tall)))
+
 (finish)

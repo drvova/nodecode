@@ -36,11 +36,10 @@
   them: fixed and fitted columns as asked, :grow columns sharing what is
   left (the first taking the odd column); a fitted column narrows, last
   first, when they do not all fit, or under FAIR each fitted column keeps
-  its :min (a column's floor, its longest word say), a short column takes
-  its whole width while the others still keep theirs and the rows, their
-  cells wrapped, grow no taller, and they share the
-  rest of the room in proportion to how much wider than that floor each
-  is."
+  its :min (a column's floor, its longest word say) and the rest of the
+  room goes where the rows, their cells wrapped, are fewest: the table's
+  rows first, then the rows of its cells (a short cell kept whole where
+  that costs the table no row)."
   [columns rows width &named gap fair]
   (default gap 2)
   (def n (length columns))
@@ -57,41 +56,67 @@
   (when (and fair (neg? left) (not (empty? fitted)))
     (def floors (tabseq [i :in fitted] i (min (out i) (or (get (columns i) :min) 0))))
     (def excess (tabseq [i :in fitted] i (- (out i) (floors i))))
-    (var spare (max 0 (+ left (sum excess))))
-    # Each fitted column its floor and its share of the spare in proportion
-    # to its excess, the odd columns going to the widest first.
-    (defn settle [floors excess spare]
-      (def ws (array/slice out))
-      (def total (sum excess))
-      (each i fitted (put ws i (+ (floors i) (if (pos? total) (div (* spare (excess i)) total) 0))))
-      (var odd (- room (sum ws)))
-      (each i (sort-by |(- (excess $)) (array ;fitted))
-        (when (and (pos? odd) (< (- (ws i) (floors i)) (excess i)))
-          (put ws i (inc (ws i)))
-          (-- odd)))
-      ws)
-    # The rows the cells take wrapped at WS, each row as tall as its
-    # tallest cell.
-    (defn height [ws]
-      (sum (map (fn [row] (max 1 ;(seq [i :in fitted]
-                                     (length (text/break-fragments (string (get row i "")) (max 1 (ws i)) (max 1 (ws i)) :soft true)))))
-                rows)))
-    # A short column (12 wide at most, or 3 over its floor) takes its whole
-    # width first, the nearest whole first, while the rest keep their
-    # floors -- where that makes the table no taller: `项目甲' and
-    # `In Progress' stay on one row beside a URL column that wraps either
-    # way, yet wrap rather than push a long column beside them to twice
-    # its rows.
-    (each i (sort-by |(excess $) (filter |(or (<= (out $) 12) (<= (excess $) 3)) fitted))
-      (when (<= (excess i) spare)
-        (def granted (merge floors {i (out i)}))
-        (def left-over (merge excess {i 0}))
-        (when (<= (height (settle granted left-over (- spare (excess i))))
-                  (height (settle floors excess spare)))
-          (-= spare (excess i))
-          (put floors i (out i))
-          (put excess i 0))))
-    (eachp [i w] (settle floors excess spare) (put out i w))
+    (def spare (max 0 (+ left (sum excess))))
+    # The rows each cell of column I takes wrapped at W, one count a row
+    # (remembered: the search below asks for the same widths again).
+    (def seen @{})
+    (defn lines [i w]
+      (or (get-in seen [i w])
+          (let [counts (map |(let [cell (string (get $ i ""))]
+                               (if (<= (text/display-width cell) w) 1
+                                 (length (text/break-fragments cell (max 1 w) (max 1 w) :soft true))))
+                            rows)]
+            (put-in seen [i w] counts)
+            counts)))
+    # The table's rows at WS, each row as tall as its tallest cell.
+    (defn height [ws] (sum (seq [r :range [0 (length rows)]] (max 1 ;(map |((lines $ (ws $)) r) fitted)))))
+    # Fewest rows first: the narrowest widths at which no cell takes
+    # more than T rows, for the least T the room holds.  Then the room
+    # left goes, a column at a time, to the widening that saves the most
+    # rows of the table per column given; then to short cells kept whole,
+    # and what is left to the column with the most still to show.
+    # The least W from LO to HI for which (OK W) holds, nil for none: OK
+    # holds for every W past the first (a cell wider wraps in no more rows).
+    # Searched in steps that double from LO, then halved: each width tried
+    # wraps every cell, and the one sought is most often near.
+    (defn least [lo hi ok]
+      (var [a b step] [lo nil 1])
+      (while (and (nil? b) (<= a hi))
+        (def probe (min hi (+ a step -1)))
+        (if (ok probe) (set b probe) (do (set a (inc probe)) (*= step 2))))
+      (when b
+        (while (< a b) (let [m (div (+ a b) 2)] (if (ok m) (set b m) (set a (inc m)))))
+        a))
+    # Nil where it is wider than the spare room allows.
+    (defn narrowest [i t] (least (floors i) (min (out i) (+ (floors i) spare)) |(<= (max 0 ;(lines i $)) t)))
+    (def tallest (max 1 ;(map |(max 0 ;(lines $ (floors $))) fitted)))
+    (def t (least 1 tallest (fn [t] (def ws (map |(narrowest $ t) fitted))
+                              (and (all truthy? ws) (<= (sum (map |(- $0 (floors $1)) ws fitted)) spare)))))
+    (def ws (array/slice out))
+    (each i fitted (put ws i (narrowest i t)))
+    (var left-over (- spare (sum (map |(- (ws $) (floors $)) fitted))))
+    (forever
+      (def h (height ws))
+      (var best nil)
+      (each i fitted
+        (when-let [w (least (inc (ws i)) (min (+ (ws i) left-over) (out i)) |(< (height (merge ws {i $})) h))]
+          (def score (/ (- h (height (merge ws {i w}))) (- w (ws i))))
+          (when (or (nil? best) (> score (best 0))) (set best [score i w]))))
+      (unless best (break))
+      (def [_ i w] best)
+      (-= left-over (- w (ws i)))
+      (put ws i w))
+    # A column the rest of the room holds whole takes it, the nearest whole
+    # first: `In Progress' on one row where no row of the table is lost.
+    (each i (sort-by |(- (out $) (ws $)) (array ;fitted))
+      (when (<= (- (out i) (ws i)) left-over)
+        (-= left-over (- (out i) (ws i)))
+        (put ws i (out i))))
+    (each i (sort-by |(- (ws $) (out $)) (array ;fitted))
+      (def give (min left-over (- (out i) (ws i))))
+      (put ws i (+ (ws i) give))
+      (-= left-over give))
+    (each i fitted (put out i (ws i)))
     (set left (- room (sum out))))
   # Too wide: fitted columns give way from the last.
   (var i (dec n))
