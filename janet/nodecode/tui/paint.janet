@@ -670,11 +670,12 @@
 
 (defn home-band-lines
   "The landing screen as [painted plains], exactly BAND-HEIGHT rows: the
-  mark, the version, the tip, the fact block, centred; nil on windows
-  under 12 rows or 32 columns."
+  mark, the version, the tip, the fact block, centred.  The band's rows
+  choose what shows: under the mark's (or on a window under 32 columns)
+  the version and the tip, the tip cut at a word."
   [model width band-height]
   (def height (model :term-height))
-  (when (and (>= height 12) (>= (model :term-width) 32))
+  (do
     (var meta (home-meta-rows width))
     (defn extra [rows] (if (empty? rows) 0 (inc (length rows))))
     # The space above the mark gives way before the mark does.  The band
@@ -688,14 +689,15 @@
     (defn line [segs &opt span id] (bar/node {:left segs :align :center :span span :id id}))
     (def heat (mark-glow-heat model))
     (def [before typed after] (home-tip model))
-    (def tip-line (line [(seg :text "Tip " :tone :tool) (seg :text before :tone :muted) (seg :text typed :tone :chrome) (seg :text after :tone :muted)]
+    (def tip-line (line (text/clip-segs [(seg :text "Tip " :tone :tool) (seg :text before :tone :muted) (seg :text typed :tone :chrome) (seg :text after :tone :muted)]
+                                        width :mark "…" :words true)
                         nil :tip))
     (def tip-command (when (string/has-prefix? "/" typed) (string/slice typed 1)))
     (def version-line (line [(seg :text (string "v" (first (string/split "+" organism/version))) :tone :muted)]))
     # Under the mark's rows (a short window, or a panel docked over one) a
     # cut mark reads as stray blocks: the version and the tip stand alone
     # (on two rows, with no blank between), and on one row the tip alone.
-    (when (< band-height 6)
+    (when (or (< band-height 6) (< (model :term-width) 32))
       (put model :home-mark-row nil)
       (put model :home-links @[])
       (def small (cond (>= band-height 3)

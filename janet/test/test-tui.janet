@@ -3497,4 +3497,20 @@ print(json.dumps({"seen": seen}))
       (def value (string/trim (string/slice row (+ (string/find "/profile" row) (length "/profile")))))
       (check (string/has-prefix? name value) (string/format "%d: %q starts with %q" w value name)))))
 
+(deftest "the landing under 12 rows or 32 columns draws its version and tip, not a blank screen"
+  (each [w h] [[80 11] [40 11] [30 10] [31 12] [80 8]]
+    (def model (m/make-model :session-id "s-1"))
+    (put model :target @{"provider" "mock" "model" "m1" "effort" "medium"})
+    (frame/update model (msg/window-size w h))
+    (frame/update model (msg/tick))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def said (string/format "%dx%d:\n%s" w h (string/join rows "\n")))
+    (check (find |(string/find "Tip " $) rows) (string "the tip shows at " said))
+    (check (find |(peg/find ~(* "v" :d+ "." :d+) $) rows) (string "the version shows at " said))
+    # A cut tip ends on a whole word of it.
+    (def tip (string/trim (find |(string/find "Tip " $) rows)))
+    (def words (mapcat |(string/split " " (string/join $)) paint/home-tips))
+    (def shown (string/split " " (string/trimr (string/slice tip 4) "…")))
+    (check (find |(= $ (last shown)) words) (string/format "%dx%d: %q ends on a whole word" w h tip))))
+
 (finish)
