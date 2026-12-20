@@ -531,11 +531,14 @@
           # A word wider than the value column (a URL) breaks inside it,
           # after its last / . - or _ where it can.
           (def value (string/join (filter |(not (empty? $)) (string/split " " (get cells i ""))) " "))
-          (def values (map (fn [[a b]] (string/trim (string/slice value a b) " "))
-                           (text/break-fragments value value-width value-width :soft true)))
+          # A blank between two words that each fill the column is a
+          # fragment of its own: it is no row.
+          (def values (filter |(not (empty? $))
+                              (map (fn [[a b]] (string/trim (string/slice value a b) " "))
+                                   (text/break-fragments value value-width value-width :soft true))))
           (if stacked
             (do (each l labels (array/push out (record-lline l "")))
-              (each v values (unless (empty? v) (array/push out (record-lline "" v)))))
+              (each v values (array/push out (record-lline "" v))))
             (for k 0 (max (length labels) (length values))
               (array/push out (record-lline (get labels k "") (get values k "")))))))
       out)

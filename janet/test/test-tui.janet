@@ -3141,4 +3141,11 @@ print(json.dumps({"seen": seen}))
                                    "result" {"status" "rejected" "command" command "command_id" "c-r" "message" "no turn is running"}}))
     (check (= (string words ": no turn is running") (said)) (said))))
 
+(deftest "markdown: a record's value has no blank row where two words each fill the value column"
+  (def src (string "| Name | Description | Status |\n|---|---|---|\n"
+                   "| one | A long description of the work | started, awaiting research findings |"))
+  (each w [14 18 22 26 30 34]
+    (def texts (map |($ :text) (filter |(not ($ :rule)) (md/markdown-llines src :width w))))
+    (check (not (find empty? texts)) (string w ": no blank row in a record:\n" (string/join texts "\n")))))
+
 (finish)
