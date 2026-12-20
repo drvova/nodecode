@@ -341,7 +341,7 @@
      (fn [model run chosen]
        (models/open-models-picker
          model :lands :default :provider chosen :setup true
-         :then (fn [model picked]
+         :then (fn [model picked &]
                  (if picked
                    (do (put run :model picked)
                      (unless (index-of (picked 0) (run :providers)) (array/push (run :providers) (picked 0)))

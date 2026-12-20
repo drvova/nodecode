@@ -250,20 +250,22 @@
 (defn land-model
   "Land the picked [provider model]: LANDS :session pins this session and
   makes it the default; :default moves the gateway default alone.  THEN
-  gets (model picked-or-nil).  QUIET says nothing on success: the setup
-  walk's next step names the model, and a status there would take its hints."
+  gets (model picked-or-nil said).  QUIET says nothing on success and hands
+  THEN the line it held as SAID: the next view (setup's next step, the
+  effort view) would lose its hints under a status, so it says it after."
   [model tokens lands then &named quiet]
   (def [p mdl] tokens)
   (def path (if (= lands :session) (string "/api/gateway/sessions/" (m/session-id model) "/model") "/api/gateway/model"))
   (api-call model "POST" path {"provider" p "model" mdl}
             (fn [model v]
               (if (v :error)
-                (do (show model (v :error) :error-p true) (when then (then model nil)))
-                (do (paint/refresh-target model)
-                  (unless (and quiet (not= "failed" (v "shared_config")))
-                    (show model (string "Model: " p "/" mdl
-                                        (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") ""))))
-                  (when then (then model tokens)))))))
+                (do (show model (v :error) :error-p true) (when then (then model nil nil)))
+                (let [said (string "Model: " p "/" mdl)
+                      held (and quiet (not= "failed" (v "shared_config")))]
+                  (paint/refresh-target model)
+                  (unless held
+                    (show model (string said (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") ""))))
+                  (when then (then model tokens (when held said))))))))
 
 (defn- in-order?
   "Whether every token of WANTED stands in HAY's tokens in order, each
@@ -551,6 +553,37 @@
                                          (show model (string said ": nothing answers there yet, so judgments go without it")
                                                :error-p true)))))))))
 
+(defn apply-effort
+  "Land EFFORT (nil: the model's own) on this session from its next turn,
+  and as the default; THEN gets (model ok)."
+  [model effort then]
+  (api-call model "POST" (string "/api/gateway/sessions/" (m/session-id model) "/effort") {"effort" (or effort :null)}
+            (fn [model v]
+              (if (v :error) (do (show model (v :error) :error-p true) (then model false))
+                (do (paint/refresh-target model) (then model true))))))
+
+(defn open-effort-view
+  "The target's reasoning ladder: ON-EFFORT (model effort) takes the pick,
+  Default the model's own (nil)."
+  [model on-effort &named context hint on-cancel]
+  (def d (dialog/open-picker-dialog
+           model "Reasoning effort" @[] (fn [model effort] (on-effort model (if (= effort :default) nil effort)) nil)
+           :kind :think :empty-label "Reading the target…" :context (or context "")
+           :hint (or hint "enter choose  esc close  ↑↓ navigate") :on-cancel on-cancel))
+  (api-call model "GET" (string "/api/gateway/target?session_id=" (m/session-id model)) nil
+            (fn [model v]
+              (when (= d (dialog/current model))
+                (if (v :error) (put d :empty-label (v :error))
+                  (let [now (v "effort")]
+                    (put d :subtitle (string (or (v "provider") "") "/" (or (v "model") "")))
+                    (put d :rows @[(row :label "Default" :value :default :detail "the model's own")
+                                   ;(seq [e :in (or (v "efforts") [])]
+                                      (row :label e :value e :badge (when (= e now) ["current" :success])
+                                           :detail (when (= e "auto") "the decider picks the rung per turn")))])
+                    (put d :selection (max 0 (or (find-index |(= ($ :value) now) (d :rows)) 0)))))
+                (dialog/forget-visible-memo d))))
+  nil)
+
 (set open-models-picker
   (fn open-models-picker
     [model &named lands then provider tab setup select]
@@ -604,6 +637,20 @@
                  (do (dialog/set-dialog model nil) (land-decider model (tokens 1)))
                  (= lands :backup) (do (dialog/set-dialog model nil) (when then (then model tokens)))
                  (= "aux" (on-tab)) (do (dialog/set-dialog model nil) (land-auxiliary model tokens))
+                 # Main: this session's model, then its reasoning effort view,
+                 # the pick's line said once that closes.
+                 (and (= lands :session) (not then))
+                 (land-model model tokens lands
+                             (fn [model picked said]
+                               (when said
+                                 (open-effort-view
+                                   model
+                                   (fn [model effort]
+                                     (apply-effort model effort
+                                                   (fn [model ok]
+                                                     (when ok (show model (string said " · reasoning effort: " (or effort "Default")))))))
+                                   :on-cancel (fn [model] (show model said)))))
+                             :quiet true)
                  (land-model model tokens lands then :quiet setup))
                nil)
              :kind :models :searchable true :search-placeholder "Type to search models…"
@@ -700,15 +747,6 @@
 
 # ------------------------------------------------------------- the effort
 
-(defn apply-effort
-  "Land EFFORT (nil: the model's own) on this session from its next turn,
-  and as the default; THEN gets (model ok)."
-  [model effort then]
-  (api-call model "POST" (string "/api/gateway/sessions/" (m/session-id model) "/effort") {"effort" (or effort :null)}
-            (fn [model v]
-              (if (v :error) (do (show model (v :error) :error-p true) (then model false))
-                (do (paint/refresh-target model) (then model true))))))
-
 (defn cycle-effort
   "Shift+Tab's step: the target's next reasoning rung after the one it is
   on (round to the first past the last), landed as /think lands it, and
@@ -726,24 +764,3 @@
                                   (when ok (show model (string "Reasoning effort: " next " · shift+tab for the next")))))))))
   nil)
 
-(defn open-effort-view
-  "The target's reasoning ladder: ON-EFFORT (model effort) takes the pick,
-  Default the model's own (nil)."
-  [model on-effort &named context hint on-cancel]
-  (def d (dialog/open-picker-dialog
-           model "Reasoning effort" @[] (fn [model effort] (on-effort model (if (= effort :default) nil effort)) nil)
-           :kind :think :empty-label "Reading the target…" :context (or context "")
-           :hint (or hint "enter choose  esc close  ↑↓ navigate") :on-cancel on-cancel))
-  (api-call model "GET" (string "/api/gateway/target?session_id=" (m/session-id model)) nil
-            (fn [model v]
-              (when (= d (dialog/current model))
-                (if (v :error) (put d :empty-label (v :error))
-                  (let [now (v "effort")]
-                    (put d :subtitle (string (or (v "provider") "") "/" (or (v "model") "")))
-                    (put d :rows @[(row :label "Default" :value :default :detail "the model's own")
-                                   ;(seq [e :in (or (v "efforts") [])]
-                                      (row :label e :value e :badge (when (= e now) ["current" :success])
-                                           :detail (when (= e "auto") "the decider picks the rung per turn")))])
-                    (put d :selection (max 0 (or (find-index |(= ($ :value) now) (d :rows)) 0)))))
-                (dialog/forget-visible-memo d))))
-  nil)
