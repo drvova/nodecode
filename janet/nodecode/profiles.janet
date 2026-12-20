@@ -145,13 +145,21 @@
   (cond (= name "default") (profile-facts "default" (paths/default-home))
         (util/dir? (paths/profile-home name)) (profile-facts name (paths/profile-home name))))
 
-(defn require-profile
+(defn resolve-profile
   "NAME's record -- the home this process runs from outside the roster
   (NODECODE_HOME elsewhere) among them, which the roster lists by its name
-  -- or a refusal naming the nearest profile there is."
+  -- or nil, for a name that is no profile's too."
   [name]
-  (or (find-profile name)
-      (when (= name (paths/profile-name)) (profile-facts name (paths/home)))
+  (when (paths/profile-name? name)
+    (or (find-profile name)
+        (when (= name (paths/profile-name)) (profile-facts name (paths/home))))))
+
+(defn require-profile
+  "NAME's record (resolve-profile's), or a refusal naming the nearest
+  profile there is."
+  [name]
+  (check-name name)
+  (or (resolve-profile name)
       (let [guess (util/did-you-mean name (map |($ :name) (profiles)))]
         (fail "no profile " name (if guess (string "; did you mean " guess "?") "")))))
 
@@ -293,13 +301,18 @@
   (when (and sticky (util/file? (paths/active-profile-path))) (os/rm (paths/active-profile-path)))
   true)
 
+(defn bootable?
+  "Whether a launch that names no profile can boot the home of RECORD: not
+  the one NODECODE_HOME runs from outside the roster, as that launch looks
+  only in the roster."
+  [record]
+  (or (= (record :name) "default") (same-home? (record :home) (paths/profile-home (record :name)))))
+
 (defn use-profile
   "Make NAME the profile a launch that names none boots into. => NAME."
   [name]
   (def record (require-profile name))
-  # The home NODECODE_HOME runs from outside the roster: a launch that
-  # names no profile looks only in the roster.
-  (unless (or (= name "default") (same-home? (record :home) (paths/profile-home name)))
+  (unless (bootable? record)
     (fail "the profile " name " runs from " (util/home-abbreviated (record :home)) ", outside "
           (util/home-abbreviated (paths/profiles-dir)) ": a launch that names no profile cannot boot it"))
   (if (= name "default")

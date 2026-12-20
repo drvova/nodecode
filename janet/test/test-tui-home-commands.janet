@@ -4289,4 +4289,17 @@ print(json.dumps(res))
   (check (= "Switching to default: this shell comes back in that home" (status-said model)) (status-said model))
   (set home/relaunch-profile nil))
 
+(deftest "/profile with the name of the home running here from outside the roster opens what it takes"
+  (def model (frame-model))
+  (def here (paths/profile-name))
+  (check (nil? (find |(= here ($ :name)) (profiles/profiles))) "the test's home is outside the roster")
+  (run-line model (string "/profile " here))
+  (def d (dialog/current model))
+  (check (and d (= (string " " here) (d :context))) (string/format "%j" (status-said model)))
+  # No switch to the home running here, no delete of it, and no boot by
+  # default: a launch that names no profile looks only in the roster.
+  (check (deep= @["Export its home…" "Export it whole…" "New profile from it…"] (labels model))
+         (string/format "%j" (labels model)))
+  (press model :escape) (press model :escape))
+
 (finish)

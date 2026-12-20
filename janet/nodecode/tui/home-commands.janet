@@ -723,8 +723,6 @@
   [f]
   (try (f) ([e] (refusal-text e))))
 
-(defn- record-of [name] (find |(= name ($ :name)) (profiles/profiles)))
-
 (defn- switch-here
   "Run NAME in this shell, now: app.janet starts the shell again in that
   home once the loop ends. A refusal answers as text and ends nothing;
@@ -826,9 +824,11 @@
 (defn profile-actions "What Right offers on the home R, as [label detail action]." [r]
   (filter identity
           [(when (not (r :current)) ["Run it here, now" "this shell comes back in that home" :switch])
-           (if (r :sticky)
-             ["Stop booting it by default" "a launch that names no profile takes the default home" :unuse]
-             ["Boot it by default" "from the next launch that names no profile" :use])
+           (cond
+             (r :sticky) ["Stop booting it by default" "a launch that names no profile takes the default home" :unuse]
+             # The home NODECODE_HOME runs from outside the roster: no launch
+             # that names no profile finds it.
+             (profiles/bootable? r) ["Boot it by default" "from the next launch that names no profile" :use])
            ["Export its home…" "settings and cells, without its store and keys" :export]
            ["Export it whole…" "its keys and a copy of its store with it" :export-whole]
            ["New profile from it…" "a clone of this home rather than the one running" :from]
@@ -845,7 +845,7 @@
   "Right on the home NAME: what can be done to it; Esc goes back to the
   roster, seated on it."
   [model name]
-  (when-let [r (record-of name)]
+  (when-let [r (profiles/resolve-profile name)]
     (defn done [model notice] (open-profiles model :seat name :notice notice))
     (dialog/open-picker-dialog
       model "Profiles"
@@ -896,7 +896,7 @@
                   (cond
                     # A switch closes this shell: asked first.  The home
                     # running here is refused at once, as switch-here says.
-                    (string? value) (if (get (record-of value) :current)
+                    (string? value) (if (get (profiles/resolve-profile value) :current)
                                       (switch-here model value)
                                       (confirm-switch model value))
                     # Nothing to switch to: the roster stays, its row showing the folder.
@@ -967,7 +967,7 @@
   # A verb begun (`li', `del') is that verb, as every command's choice is
   # read (verbs/resolve-choice); a home's name is never read as one.
   (when-let [w (get words 0)
-             _ (not (record-of w))
+             _ (not (profiles/resolve-profile w))
              _ (not (verbs/find-verb (string/ascii-lower w) profiles/profile-verbs))
              verb (first (verbs/resolve-choice w (profile-verb-names)))]
     (put words 0 verb))
@@ -983,7 +983,7 @@
   (def help-asked (or (= "help" (get lower 0)) (some help-flag? lower)))
   (def help-of (when help-asked (verbs/find-verb (get asked 0) profiles/profile-verbs)))
   (cond
-    (and (= 1 (length words)) (record-of (words 0))) (open-profile-actions model (words 0))
+    (and (= 1 (length words)) (profiles/resolve-profile (words 0))) (open-profile-actions model (words 0))
     (and (= 1 (length words)) (= "list" (get (verbs/find-verb (lower 0) profiles/profile-verbs) :name))) (open-profiles model)
     (and help-asked (empty? asked)) (open-profile-help model command)
     # A verb's help takes the verb alone: words past it are refused, as
