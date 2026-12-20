@@ -4675,4 +4675,31 @@
   (commands/execute-slash-command model "/evict through")
   (check (= "/evict through takes a turn: /evict through t2" (status-said model)) (status-said model)))
 
+(deftest "/privacy on a narrow window: the wheel moves the view on to the last fact, never back up"
+  (def facts [[:no "Through proxy http://127.0.0.1:44485 · TLS 1.3 to it"]
+              [nil "Certificate CN=*.anthropic.com · valid 2026-12-20 to 2027-01-19 · SHA-256 3ef56b8fb6dfbf6d0a1b2c3d4e5f60718293a4b5"]
+              [:no "Readable by Anthropic · US"] [:no "Kept 30 days, linked to your account (ZDR: enterprise only)"]
+              [nil "privacy.anthropic.com · 2026-10"]])
+  (each [w h] [[40 16] [30 10]]
+    (def model (frame-model w h))
+    (put model :target @{"provider" "p-wh" "model" "m-wh"})
+    (def key ["p-wh" "m-wh"])
+    (put connection/connection-checks key @{:level :not-private :name "Anthropic" :label "Not private" :rows facts})
+    (commands/open-privacy-dialog model)
+    (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (screen)
+    (def [top band] (dialog/dialog-body-band model (dialog/current model)))
+    (var last-off ((dialog/current model) :view-offset))
+    (var seen (screen))
+    (for _ 0 10
+      (frame/update model (put (msg/mouse :wheel 10 (+ 2 top) :direction :down) :count 3))
+      (def s (screen))
+      (def off ((dialog/current model) :view-offset))
+      (check (>= off last-off) (string/format "%dx%d: the wheel down never moves up, %d after %d\n%s" w h off last-off s))
+      (set last-off off)
+      (set seen (string seen "\n" s)))
+    (check (string/find "2026-10" seen) (string/format "%dx%d: the wheel reaches the last fact's last line\n%s" w h seen))
+    (put connection/connection-checks key nil)
+    (press model :escape)))
+
 (finish)

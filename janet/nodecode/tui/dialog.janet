@@ -551,6 +551,21 @@
         (do (var o offset) (while (and (pos? o) (get (get rows o) :continuation)) (-- o)) o)))
     offset))
 
+(defn- report-scroll
+  "Move a report's view over ROWS, VISIBLE rows tall, DELTA rows (the
+  arrows, the wheel): rows that take nothing have no highlight to walk,
+  so the view moves, the edge stopping it; every row showing, there is
+  nothing to move.  Down it never moves up: a view settled on the next
+  whole fact (`report-whole-start') stays there."
+  [dialog rows visible delta]
+  (def count (length rows))
+  (def from (or (dialog :view-offset) 0))
+  (def off (report-view-offset rows (max 0 (min (- count visible) (+ from delta))) visible delta))
+  (def off (if (pos? delta) (max from off) off))
+  (put dialog :view-offset off)
+  # The selection at the edge the view moved toward keeps it there.
+  (put dialog :selection (if (pos? delta) (min (dec count) (+ off visible -1)) off)))
+
 (defn- pinned-heading
   "The index of the heading over the section a VISIBLE-row window from
   OFFSET over ROWS opens inside of, painted over the window's top row so
@@ -2349,14 +2364,7 @@
                 (dialog-input-key dialog code :ctrl ctrl :alt alt)))
         delta (when (pos? count)
                 (if (and (dialog :view-height) (report-rows? rows))
-                  # Rows that take nothing (a report): no highlight to walk,
-                  # so the arrows move the view a row, the edge stopping it;
-                  # every row showing, they have nothing to move.
-                  (let [h (dialog :view-height)
-                        off (report-view-offset rows (max 0 (min (- count h) (+ (or (dialog :view-offset) 0) delta))) h delta)]
-                    (put dialog :view-offset off)
-                    # The selection at the edge the view moved toward keeps it there.
-                    (put dialog :selection (if (pos? delta) (min (dec count) (+ off h -1)) off)))
+                  (report-scroll dialog rows (dialog :view-height) delta)
                   (put dialog :selection (past-headings rows (wrap-selection (dialog :selection) count delta) delta))))
         # While a query is typed the arrows, Home and End edit it, ahead of
         # a list's own use of them (Sessions folds, the page jumps).
@@ -2493,12 +2501,16 @@
             # wheel moves its summary when that scrolls.
             (summary-page-move dialog (* (if (= (mm :direction) :up) -1 1) (or (mm :count) 1)))
             (when-let [[_ height] (dialog-body-band model dialog)]
-              (def total (length (picker-visible-rows dialog)))
+              (def rows (picker-visible-rows dialog))
+              (def total (length rows))
               (def visible (min total height))
-              (def d (if (= (mm :direction) :up) -1 1))
-              (put dialog :view-offset (max 0 (min (- total visible) (+ (dialog :view-offset) (* d (or (mm :count) 1))))))
-              (put dialog :selection (max (dialog :view-offset) (min (dialog :selection) (+ (dialog :view-offset) (dec visible)))))
-              (dialog-apply-hover model y)))
+              (def delta (* (if (= (mm :direction) :up) -1 1) (or (mm :count) 1)))
+              # A report scrolls as its arrows do, by whole facts.
+              (if (report-rows? rows)
+                (report-scroll dialog rows visible delta)
+                (do (put dialog :view-offset (max 0 (min (- total visible) (+ (dialog :view-offset) delta))))
+                    (put dialog :selection (max (dialog :view-offset) (min (dialog :selection) (+ (dialog :view-offset) (dec visible)))))
+                    (dialog-apply-hover model y)))))
           [model nil])
         :motion
         (let [target (panel-target-at model x y)]
