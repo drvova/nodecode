@@ -1,0 +1,24 @@
+"<function f> expects at most 1 argument, got 2"
+"<function f> expects at least 1 argument, got 0"
+"<function g> expects at least 1 argument, got 0"
+"<function v> expects at least 2 arguments, got 1"
+"<function f> expects at most 1 argument, got at least 2"
+"<function f> called with 0 arguments, expected 1"
+"<function map> expects at least 2 arguments, got 0"
+"<function get-in> expects at least 2 arguments, got 1"
+"5 expects 1 argument, got 0"
+"5 expects 1 argument, got 2"
+":key expects at least 1 argument, got 0"
+"1 expects 1 argument, got 0"
+"\"s\" expects 1 argument, got 2"
+"<function f> expects at most 1 argument, got 2"
+"arity mismatch, expected at least 1, got 0"
+"arity mismatch, expected 1, got 2"
+"arity mismatch, expected 2, got 1"
+(false "<function f> called with 3 arguments, expected 1")
+(false "<function v> called with 1 argument, expected 2")
+(false "arity mismatch, expected at least 1, got 0")
+(false "arity mismatch, expected 1, got 2")
+(false "<function named> called with 2 arguments, expected 1")
+(false "<function inner> called with 1 argument, expected 2")
+(false "<function named2> called with 0 arguments, expected 2")

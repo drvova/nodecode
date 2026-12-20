@@ -947,6 +947,10 @@
                                 ,(if (null? more) t (lower-body* more env2 top?)))))
                      (let* ([env2 (fluid-let ([top-binding? (and top? (= fn-depth 0))]) (extend env names))]
                             [env2 (if (eq? (car f) 'def) (const! env2 (length names)) env2)]
+                            [_ (when (and (eq? (car f) 'def) (symbol? pat))
+                                 (if (and top? (= fn-depth 0))
+                                     (unless redef? (note-const-def! env2 pat val))
+                                     (note-local-fn! env2 pat val)))]
                             [entries (if (and top? (eq? (car f) 'def))
                                          (binding-entries names (reverse (cdr (reverse (cddr f)))) env2)
                                          '())]
@@ -964,6 +968,9 @@
                  (if (and nxt (defn-form? nxt) (not (memq (cadr nxt) (map cadr fs))))
                      (loop (cons nxt fs) (cdr more))
                      (let* ([fs (reverse fs)] [names (map cadr fs)] [env2 (const! (fluid-let ([top-binding? (and top? (= fn-depth 0))]) (extend env names 'fn)) (length names))]
+                            [_ (unless (and top? (= fn-depth 0) redef?)
+                                 (for-each (lambda (d) ((if (and top? (= fn-depth 0)) note-const-def! note-local-fn!)
+                                                        env2 (cadr d) (let ([fn (defn->fn d)]) `(fn ,(cadr d) ,@(cdr fn))))) fs))]
                             [lams (map (lambda (d) (fluid-let ([defn-self (cadr d)]) (lower-fn (defn->fn d) env2))) fs)]
                             [entries (if top? (apply append (map (lambda (d) (binding-entries (list (cadr d)) (defn-attrs d) env2)) fs)) '())])
                        (when (= fn-depth 0)
@@ -1039,7 +1046,9 @@
       (cond
         [(macro-form? x env) (lower (expand-macros x env) env)]
         [(and (symbol? head) (or (memq head core-specials) (not (bound? env head))) (special head)) => (lambda (h) (set! last-special-form x) (h args env))]
-        [(jkw? head) (ordered '$method (cons (kw-ref head) (map (lambda (a) (lower a env)) args)))]
+        [(jkw? head) (let ([las (map (lambda (a) (lower a env)) args)])
+                       (call-arity-check! head args env)
+                       (ordered '$method (cons (kw-ref head) las)))]
         [else
          ;; A call in a program form records its position for debug/stack (%at, kept by
          ;; lower-program only when the program uses debug/stack).
@@ -1061,6 +1070,173 @@
                                items)
                         '()))]
       [else (ordered ctor (map (lambda (e) (lower e env)) items))]))
+  ;; ---- compile-time arity checks (compile.c janetc_call) ----------------------------------
+  ;; Janet rejects a call whose callee is a constant (a top-level def, a core binding or a
+  ;; literal) when the argument count cannot match. A function's arity: #(name arity min max
+  ;; kind), max -1 when variadic, name #f for an anonymous fn, kind #f, keys or named.
+  ;; The functions of boot.janet (Janet 1.43.1), whose arities are those of their defn forms;
+  ;; core C functions are never checked at compile time.
+  (define boot-fn-arities
+    (let ([t (make-eq-hashtable)])
+      (for-each (lambda (e) (hashtable-set! t (car e) (apply vector (symbol->string (car e)) (cdr e))))
+        '(
+          (defglobal 2 2 2 #f) (varglobal 2 2 2 #f) (nan? 1 1 1 #f) (number? 1 1 1 #f) (fiber? 1 1 1 #f)
+          (string? 1 1 1 #f) (symbol? 1 1 1 #f) (keyword? 1 1 1 #f) (buffer? 1 1 1 #f)
+          (function? 1 1 1 #f) (cfunction? 1 1 1 #f) (table? 1 1 1 #f) (struct? 1 1 1 #f)
+          (array? 1 1 1 #f) (tuple? 1 1 1 #f) (boolean? 1 1 1 #f) (truthy? 1 1 1 #f) (true? 1 1 1 #f)
+          (false? 1 1 1 #f) (nil? 1 1 1 #f) (empty? 1 1 1 #f) (odd? 1 1 1 #f) (idempotent? 1 1 1 #f)
+          (inc 1 1 1 #f) (dec 1 1 1 #f) (maclintf 2 2 -1 #f) (errorf 1 1 -1 #f) (return 2 1 2 #f)
+          (sum 1 1 1 #f) (mean 1 1 1 #f) (geomean 1 1 1 #f) (product 1 1 1 #f) (comp 0 0 -1 #f)
+          (identity 1 1 1 #f) (complement 1 1 1 #f) (extreme 2 2 2 #f) (max 0 0 -1 #f) (min 0 0 -1 #f)
+          (max-of 1 1 1 #f) (min-of 1 1 1 #f) (first 1 1 1 #f) (last 1 1 1 #f) (compare 2 2 2 #f)
+          (compare= 0 0 -1 #f) (compare< 0 0 -1 #f) (compare<= 0 0 -1 #f) (compare> 0 0 -1 #f)
+          (compare>= 0 0 -1 #f) (zero? 1 1 1 #f) (pos? 1 1 1 #f) (neg? 1 1 1 #f) (one? 1 1 1 #f)
+          (even? 1 1 1 #f) (odd? 1 1 1 #f) (sort 2 1 2 #f) (sort-by 2 2 2 #f) (sorted 2 1 2 #f)
+          (sorted-by 2 2 2 #f) (reduce 3 3 3 #f) (reduce2 2 2 2 #f) (accumulate 3 3 3 #f)
+          (accumulate2 2 2 2 #f) (map 2 2 -1 #f) (mapcat 2 2 -1 #f) (filter 2 2 2 #f) (count 2 2 -1 #f)
+          (keep 2 2 -1 #f) (find-index 3 2 3 #f) (find 3 2 3 #f) (index-of 3 2 3 #f) (take 2 2 2 #f)
+          (take-until 2 2 2 #f) (take-while 2 2 2 #f) (drop 2 2 2 #f) (drop-until 2 2 2 #f)
+          (drop-while 2 2 2 #f) (juxt* 0 0 -1 #f) (has-key? 2 2 2 #f) (has-value? 2 2 2 #f)
+          (keep-syntax 2 2 2 #f) (keep-syntax! 2 2 2 #f) (walk 2 2 2 #f) (postwalk 2 2 2 #f)
+          (prewalk 2 2 2 #f) (partial 1 1 -1 #f) (every? 1 1 1 #f) (any? 1 1 1 #f) (reverse! 1 1 1 #f)
+          (reverse 1 1 1 #f) (invert 1 1 1 #f) (zipcoll 2 2 2 #f) (get-in 3 2 3 #f) (update-in 3 3 -1 #f)
+          (put-in 3 3 3 #f) (update 3 3 -1 #f) (merge-into 1 1 -1 #f) (merge 0 0 -1 #f) (keys 1 1 1 #f)
+          (values 1 1 1 #f) (pairs 1 1 1 #f) (frequencies 1 1 1 #f) (group-by 2 2 2 #f)
+          (partition-by 2 2 2 #f) (interleave 0 0 -1 #f) (distinct 1 1 1 #f) (flatten-into 2 2 2 #f)
+          (flatten 1 1 1 #f) (kvs 1 1 1 #f) (from-pairs 1 1 1 #f) (interpose 2 2 2 #f)
+          (partition 2 2 2 #f) (slurp 1 1 1 #f) (spit 3 2 3 #f) (pp 1 1 1 #f) (file/lines 1 1 1 #f)
+          (macex1 2 1 2 #f) (all 2 2 -1 #f) (some 2 2 -1 #f) (freeze 1 1 1 #f) (thaw 1 1 1 #f)
+          (thaw-keep-keys 1 1 1 #f) (deep-not= 2 2 2 #f) (deep= 2 2 2 #f) (macex 2 1 2 #f)
+          (make-env 1 0 1 #f) (bad-parse 2 2 2 #f) (warn-compile 5 3 5 #f) (bad-compile 5 3 5 #f)
+          (curenv 1 0 1 #f) (run-context 1 1 1 #f) (quit 1 0 1 #f) (eval 2 1 2 #f) (parse 1 1 1 #f)
+          (parse-all 1 1 1 #f) (eval-string 2 1 2 #f) (make-image 1 1 1 #f) (load-image 1 1 1 #f)
+          (module/add-paths 2 2 2 #f) (module/add-file-extension 2 2 2 #f) (module/add-syspath 1 1 1 #f)
+          (module/find 2 1 2 #f) (module/value 3 2 3 #f) (debugger 2 1 2 #f)
+          (debugger-on-status 3 1 3 #f) (dofile 1 1 -1 named) (require 1 1 -1 #f) (merge-module 5 2 5 #f)
+          (import* 1 1 -1 #f) (all-bindings 2 0 2 #f) (all-dynamics 2 0 2 #f) (doc-format 4 1 4 #f)
+          (doc* 1 0 1 #f) (doc-of 1 1 1 #f) (.fiber 0 0 0 #f) (.signal 0 0 0 #f) (.stack 0 0 0 #f)
+          (.frame 1 0 1 #f) (.locals 1 0 1 #f) (.fn 1 0 1 #f) (.slots 1 0 1 #f) (.slot 2 0 2 #f)
+          (.disasm 1 0 1 #f) (.bytecode 1 0 1 #f) (.ppasm 1 0 1 #f) (.breakall 1 0 1 #f)
+          (.clearall 1 0 1 #f) (.source 1 0 1 #f) (.break 0 0 0 #f) (.clear 0 0 0 #f) (.next 1 0 1 #f)
+          (.nextc 1 0 1 #f) (.step 1 0 1 #f) (repl 5 0 5 #f) (net/close 1 1 1 #f) (ev/call 1 1 -1 #f)
+          (ev/go-gather 1 1 1 #f) (net/server 5 2 5 #f) (ffi/context 1 0 -1 named) (flycheck 1 1 -1 keys)
+          (bundle/manifest 1 1 1 #f) (bundle/list 0 0 0 #f) (bundle/uninstall 1 1 1 #f)
+          (bundle/topolist 0 0 0 #f) (bundle/prune 0 0 0 #f) (bundle/installed? 1 1 1 #f)
+          (bundle/install 1 1 -1 keys) (bundle/replace 2 2 -1 keys) (bundle/reinstall 1 1 -1 keys)
+          (bundle/add-directory 3 2 3 #f) (bundle/whois 1 1 1 #f) (bundle/add-file 4 2 4 #f)
+          (bundle/add 4 2 4 #f) (bundle/add-bin 4 2 4 #f) (bundle/add-manpage 3 2 3 #f)
+          (bundle/update-all 0 0 -1 keys) (cli-main 1 1 1 #f) (do-one-file 1 1 1 #f)
+          ))
+      t))
+  ;; specials.c janetc_fn's arity, min_arity and max_arity for a parameter tuple.
+  (define (params-arity name ps)
+    (let ([n (vector-length ps)])
+      (let loop ([i 0] [arity n] [mn #f] [var? #f] [kind #f])
+        (if (fx= i n)
+            (vector name arity (or mn arity) (if var? -1 arity) kind)
+            (let ([p (vector-ref ps i)])
+              (cond [(eq? kind 'named) (loop (fx+ i 1) (fx- arity 1) mn var? kind)]
+                    [(eq? p '&) (loop (fx+ i 1) (fx- arity (if (fx= i (fx- n 1)) 1 2)) mn #t kind)]
+                    [(eq? p '&opt) (loop (fx+ i 1) (fx- arity 1) i var? kind)]
+                    [(eq? p '&keys) (loop (fx+ i 1) (fx- arity 2) mn #t 'keys)]
+                    [(eq? p '&named) (loop (fx+ i 1) (fx- arity 1) mn #t 'named)]
+                    [else (loop (fx+ i 1) arity mn var? kind)]))))))
+  ;; The arity of an (fn name? [params] ...) form, or #f.
+  (define (fn-form-arity x env)
+    (and (pair? x) (eq? (car x) 'fn) (not (bound? env 'fn)) (pair? (cdr x))
+         (let* ([named (and (symbol? (cadr x)) (cadr x))]
+                [ps (if named (and (pair? (cddr x)) (caddr x)) (cadr x))])
+           (and (vector? ps) (params-arity (and named (symbol->string named)) ps)))))
+  ;; The constant a top-level def binds, when it is a function form or a literal Janet checks.
+  (define (def-constant-info val env)
+    (cond [(fn-form-arity val env)]
+          [(or (number? val) (string? val) (jkw? val) (boolean? val)) (list val)]
+          [else #f]))
+  ;; Env cells of top-level def bindings -> their def-constant-info.
+  (define const-call-info (make-weak-eq-hashtable))
+  (define (note-const-def! env name val)
+    (let ([info (def-constant-info val env)] [cell (assq name env)])
+      (when (and info cell) (hashtable-set! const-call-info cell info))))
+  (define (arity-fn-text info)
+    (if (vector-ref info 0)
+        (string-append "<function " (vector-ref info 0) ">")
+        ($describe (lambda () #f))))
+  (define (plural n) (if (= n 1) "" "s"))
+  ;; info: a function arity vector, or (list constant). n: the fixed arguments; splice?: the
+  ;; call also splices.
+  (define (check-call-arity info n splice?)
+    (if (vector? info)
+        (let ([mn (vector-ref info 2)] [mx (vector-ref info 3)] [d (arity-fn-text info)])
+          (cond [(and splice? (>= mx 0) (> n mx))
+                 (fail "~a expects at most ~a argument~a, got at least ~a" d mx (plural mx) n)]
+                [splice? (void)]
+                [(and (>= mx 0) (> n mx)) (fail "~a expects at most ~a argument~a, got ~a" d mx (plural mx) n)]
+                [(< n mn) (fail "~a expects at least ~a argument~a, got ~a" d mn (plural mn) n)]))
+        (let ([v (car info)])
+          (cond [(eq? v jnil) (void)]
+                [(jkw? v) (when (and (not splice?) (= n 0)) (fail "~a expects at least 1 argument, got 0" ($describe v)))]
+                [(not splice?) (unless (= n 1) (fail "~a expects 1 argument, got ~a" ($describe v) n))]
+                [(> n 1) (fail "~a expects 1 argument, got at least ~a" ($describe v) n)]))))
+  ;; What Janet knows of a callee at compile time, or #f.
+  (define (callee-const-info head env)
+    (cond
+      [(symbol? head)
+       (cond
+         [(bound? env head) (hashtable-ref const-call-info (assq head env) #f)]
+         [redef? #f]
+         [(and eval-env (jtable? ($get eval-env head)))
+          (let* ([b ($get eval-env head)]
+                 [v (and (jtable? b) (eq? ($get b ($kw "ref")) jnil) (not (jtruthy ($get b ($kw "macro"))))
+                         (not (jtruthy ($get b ($kw "redef")))) ($get b ($kw "value")))])
+            (cond [(not (jtable? b)) #f]
+                  [(procedure? v)
+                   (if (core-function? v)
+                       (let ([nm (core-function-name v)]) (and nm (hashtable-ref boot-fn-arities nm #f)))
+                       (let ([info (jkeys-fn-info v)] [m (procedure-arity-mask v)])
+                         (cond [info (vector (jfn-name v) (vector-ref info 0) (- (integer-length (logand m (- m))) 1) -1 'keys)]
+                               [(>= m 0) (let ([hi (- (integer-length m) 1)])
+                                           (and (= m (ash 1 hi)) (vector (jfn-name v) hi hi hi #f)))]
+                               ;; &opt and & both lower to a rest argument: only the minimum is known.
+                               [else (let ([lo (- (integer-length (logand m (- m))) 1)]) (vector (jfn-name v) lo lo -1 #f))])))]
+                  [(or (number? v) (string? v) (jkw? v) (boolean? v) (symbol? v)) (list v)]
+                  [else #f]))]
+         [(and (hashtable-ref builtins head #f) (not eval-isolated?) (not (shadowed-builtin env head)))
+          (hashtable-ref boot-fn-arities head #f)]
+         [else #f])]
+      [(or (number? head) (string? head) (jkw? head) (boolean? head)) (list head)]
+      [(and (pair? head) (eq? (car head) 'quote) (pair? (cdr head)) (null? (cddr head)) (not (bound? env 'quote))
+            (not (eq? (cadr head) jnil)) (not (procedure? (cadr head))))
+       (list (cadr head))]
+      [else #f]))
+  ;; Calls Janet compiles but that fail when run: to a local def of a fn form, a fn form, or a
+  ;; runtime builtin, with an argument count it cannot take. The arguments are evaluated, then
+  ;; the call fails with Janet's message (vm.c, or janet_arity for a builtin), which Chez 9.5's
+  ;; own arity error could not give (it does not name the count).
+  (define local-call-info (make-weak-eq-hashtable))
+  (define (note-local-fn! env name val)
+    (let ([info (fn-form-arity val env)] [cell (assq name env)])
+      (when (and info cell) (hashtable-set! local-call-info cell info))))
+  (define (runtime-arity-mismatch head args env)
+    (and (not (exists (lambda (a) (and (pair? a) (eq? (car a) 'splice))) args))
+         (let ([n (length args)])
+           (cond
+             [(and (symbol? head) (bound? env head))
+              (let ([info (hashtable-ref local-call-info (assq head env) #f)])
+                (and info (or (< n (vector-ref info 2)) (and (>= (vector-ref info 3) 0) (> n (vector-ref info 3))))
+                     (vector-ref info 1)))]
+             [(fn-form-arity head env)
+              => (lambda (info) (and (or (< n (vector-ref info 2)) (and (>= (vector-ref info 3) 0) (> n (vector-ref info 3))))
+                                     (vector-ref info 1)))]
+             [(and (symbol? head) (hashtable-ref builtins head #f) (not eval-isolated?) (not (shadowed-builtin env head))
+                   (builtin-procedure? head))
+              (let ([v (guard (c [#t #f]) (eval (rt-name head) (environment '(janet runtime))))])
+                (and (procedure? v) (not (logbit? n (procedure-arity-mask v))) #t))]
+             [else #f]))))
+  (define (call-arity-check! head args env)
+    (let ([info (callee-const-info head env)])
+      (when info
+        (let ([n (length (filter (lambda (a) (not (and (pair? a) (eq? (car a) 'splice)))) args))])
+          (check-call-arity info n (exists (lambda (a) (and (pair? a) (eq? (car a) 'splice))) args))))))
   ;; Lints for a call, under compile with a lints array, to a &keys or &named function the
   ;; environment binds (compile.c janetc_call).
   (define (call-lints head args)
@@ -1085,7 +1261,14 @@
     (when (and eval-env (symbol? head) (not (bound? env head)) (not (exists splice? args)))
       (call-lints head args))
     (let ([largs (map (lambda (a) (if (splice? a) #f (lower a env))) args)])
+      (call-arity-check! head args env)
       (cond
+        [(runtime-arity-mismatch head args env)
+         => (lambda (expected)
+              (let ([f (temp "f")])
+                (let-values ([(ts binds) (bind-temps largs)])
+                  `(let* ([,f ,(lower head env)] ,@binds)
+                     ($arity-fail ,f ,(length args) ,@(if (fixnum? expected) (list expected) '()))))))]
         [(exists splice? args)
          `($apply ,(lower head env)
                   (append ,@(map (lambda (a la) (if (splice? a) `($->list ,(lower (cadr a) env)) `(list ,la)))
