@@ -1336,4 +1336,32 @@
   (check (= "say the word yellow" (paint/session-display-title fork nil)) (string "the header: " (paint/session-display-title fork nil)))
   (set commands/api-call was))
 
+(deftest "snapshots: Enter on the one running keeps the list open on it, saying so, and its footer offers no switch"
+  (def was-call commands/admin-call)
+  (def was-names commands/snapshot-names)
+  (def calls @[])
+  (set commands/snapshot-names (fn [] @["snap-b" "snap-a"]))
+  (set commands/admin-call
+       (fn [model op args then]
+         (array/push calls [op ;args])
+         (when (= op "images") (then model "snap-a  2026  1 MB  <- running now\nsnap-b  2026  1 MB\n" false))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-snapshots-dialog model)
+  (def d (dialog/current model))
+  (check (= "snap-a" ((dialog/picker-highlighted-row d) :value)) "on the one running")
+  (check (not (index-of "enter" (map first ((d :footer-hints) d)))) "no enter switch on it")
+  (frame/update model (msg/key :enter))
+  (check (= d (dialog/current model)) "Enter keeps the list open")
+  (check (= "snap-a" ((dialog/picker-highlighted-row d) :value)) "on the same row")
+  (check (= "Already running from snapshot snap-a" (get-in model [:composer-status :text])) (string/format "%j" (model :composer-status)))
+  (check (not (find |(= "image-switch" (first $)) calls)) "nothing sent")
+  (dialog/picker-reseat-selection d "snap-b")
+  (check (index-of "enter" (map first ((d :footer-hints) d))) "another row offers enter switch")
+  (dialog/picker-reseat-selection d "fresh")
+  (check (deep= @["enter" "esc"] (map first ((d :footer-hints) d))) (string/format "fresh: %j" ((d :footer-hints) d)))
+  (frame/update model (msg/key :escape))
+  (set commands/admin-call was-call)
+  (set commands/snapshot-names was-names))
+
 (finish)

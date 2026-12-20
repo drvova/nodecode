@@ -1530,16 +1530,20 @@
            (fn [model name]
              (def r (find |(= name ($ :value)) (d :rows)))
              (if (and r (r :badge))
-               # The one already running: nothing to switch to.
-               (show model (if (= name "fresh") "Already running fresh from files" (string "Already running from snapshot " name)))
+               # The one already running: nothing to switch to.  The list
+               # stays on it, as /profile's roster does, to pick another.
+               (do (dialog/back-to model d)
+                   (show model (if (= name "fresh") "Already running fresh from files" (string "Already running from snapshot " name))))
                (admin-call model "image-switch" [name] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p))))
              nil)
            :searchable true :search-placeholder "Type to search snapshots…" :empty-label "No snapshots yet: /snapshot takes one"
            # Fresh from files is no snapshot: nothing to rename or delete.
+           # The one running has nothing to switch to.
            :footer-hints (fn [d]
-                           (if (= "fresh" (get (dialog/picker-highlighted-row d) :value))
-                             [["enter" "switch"] ["esc" "close"]]
-                             [["enter" "switch"] ["f2" "rename"] ["del" "delete"] ["esc" "close"]]))))
+                           (def r (dialog/picker-highlighted-row d))
+                           [;(if (get r :badge) [] [["enter" "switch"]])
+                            ;(if (= "fresh" (get r :value)) [] [["f2" "rename"] ["del" "delete"]])
+                            ["esc" "close"]])))
   # The snapshot this organism runs from (or Fresh from files) carries the
   # current badge once the gateway says which.
   (admin-call model "images" []
