@@ -1130,4 +1130,15 @@ mcp_servers:
   (check (= "claude" ((worlds/find-world "CLAUDE") :name)) "the name, without case")
   (check (nil? (worlds/find-world "Claude Code extra")) "words past the label name no world"))
 
+(deftest "a relative import path is read from the folder it was typed in, its refusal suggesting the words typed"
+  (def [home box] (fresh))
+  (util/mkdirp (util/path-join box "work"))
+  (make-codex box)
+  (def base (util/path-join box "work"))
+  (def h (home/open-home "../.codex" (api/settings) base))
+  (check (= (string/trimr (os/realpath (util/path-join box ".codex")) "/") (string/trimr (first (h :roots)) "/"))
+         (string/format "read from BASE, not the working folder: %j" (h :roots)))
+  (check (= (string "no home at " (util/path-join base "../.codex extra") ": nothing is there; did you mean ../.codex? the words after it are not part of a path")
+            (try (do (home/open-home "../.codex extra" (api/settings) base) "opened") ([e] (string e))))))
+
 (finish)

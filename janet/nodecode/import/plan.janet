@@ -1188,8 +1188,9 @@
   "The plan for SOURCE -- a world name, a path, a repository (its skills
   and MCP servers alone), or nil for every world on the box -- over every
   kind, or ONLY the named ones, leaving out WITHOUT's; OVERWRITE replaces
-  what is already here. Nothing is written."
-  [settings &named src overwrite only without keep-running]
+  what is already here; a relative path is read against BASE. Nothing is
+  written."
+  [settings &named src base overwrite only without keep-running]
   (def repository (and (string? src) (not (worlds/find-world src)) (source/parse-source src)))
   (def homes
     (if (or (nil? src) (index-of (string/ascii-lower (string src)) ["" "all"]))
@@ -1197,7 +1198,7 @@
         (when (empty? found)
           (text/fail "no coding-agent home found on this box (looked for " (string/join (worlds/world-names) ", ") ")"))
         (map |(home/open-home (get-in $ [:world :name]) settings) found))
-      (map |(home/open-home $ settings) (if (indexed? src) src [src]))))
+      (map |(home/open-home $ settings base) (if (indexed? src) src [src]))))
   (def plan @{:homes homes :settings settings :overwrite overwrite
               :only (if repository (source/narrowed-kinds only) (or (kind-list only) []))
               :without (or (kind-list without) [])

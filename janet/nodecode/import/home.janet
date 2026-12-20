@@ -476,10 +476,11 @@
   "Why SOURCE, a typed path that does not exist, is no home: nothing is
   there, and when its leading words name a path that does (`~/.claude extra
   words'), those words as typed, and that the words after them are not part
-  of the path."
-  [source]
+  of the path.  A relative path is read against BASE (default the working
+  folder)."
+  [source &opt base]
   (def words (string/split " " source))
-  (def there (find |(util/exists? (util/resolve-path $))
+  (def there (find |(util/exists? (util/resolve-path $ base))
                    (seq [i :down-to [(dec (length words)) 1]] (string/join (slice words 0 i) " "))))
   (if there
     (string "nothing is there; did you mean " there "? the words after it are not part of a path")
@@ -487,8 +488,10 @@
 
 (defn open-home
   "SOURCE -- a world name, a path or a repository -- as a home with its
-  roots resolved and nothing read yet; a repository is fetched first."
-  [src settings]
+  roots resolved and nothing read yet; a repository is fetched first.  A
+  relative path is read against BASE, the folder it was typed in (default
+  the working folder)."
+  [src settings &opt base]
   (def world (worlds/find-world src))
   (def repository (when (nil? world) (source/parse-source src)))
   (cond
@@ -503,9 +506,8 @@
     (let [[name root] (source/source-home repository settings)]
       (make-home nil name @[root]))
     (string? src)
-    (let [path (util/expand-home src)
-          path (if (util/absolute? path) path (util/path-join (os/cwd) path))
-          real (or (and (util/exists? path) (os/realpath path)) (text/fail "no home at " path ": " (missing-path-reason src)))
+    (let [path (util/resolve-path src base)
+          real (or (and (util/exists? path) (os/realpath path)) (text/fail "no home at " path ": " (missing-path-reason src base)))
           file (if (util/dir? real) (dir-path real) real)
           named (find (fn [w] (some |(let [r (worlds/agent-home-path $)]
                                        (and (util/exists? r)

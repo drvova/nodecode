@@ -60,9 +60,9 @@
   "The plan for SRC, applied when APPLY -- and then the watch started for
   any bot it held for a running foreign gateway; the report written.
   KEEP-RUNNING leaves a foreign gateway polling the bots running.  Answers
-  the plan."
-  [&named src overwrite only without apply store keep-running progress]
-  (def p (plan/make-plan (settings store) :src src :overwrite overwrite :only only :without without
+  the plan.  A relative SRC is read against BASE."
+  [&named src base overwrite only without apply store keep-running progress]
+  (def p (plan/make-plan (settings store) :src src :base base :overwrite overwrite :only only :without without
                          :keep-running keep-running))
   (when apply
     (plan/apply-plan p progress)
@@ -113,7 +113,7 @@
   JSON when REQUEST asks for json; an error answers `import: ' and why."
   [request st apply]
   (defn field [k] (or (get request k) (get request (string k))))
-  (def p (run-import :src (field :source) :overwrite (truthy? (field :overwrite))
+  (def p (run-import :src (field :source) :base (field :base) :overwrite (truthy? (field :overwrite))
                      :keep-running (truthy? (or (field :keep_running) (field :keep-running)))
                      :only (field :only) :without (field :without) :apply apply :store st))
   # A request asking for JSON (the setup walk's) gets the route's answer,

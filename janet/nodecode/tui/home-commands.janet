@@ -984,9 +984,11 @@
   path kept and the refusal under it."
   [model source named &opt typed field]
   # A folder that is there is read, and named, as the folder it is: `..'
-  # as ~/work/home, the same path whatever the server's working folder.
+  # as ~/work/home, the same path whatever the server's working folder.  A
+  # relative path is read from this session's folder, as /export's is.
+  (def base (m/session-directory model))
   (def real (when (and (string? source) (nil? (worlds/find-world source)))
-              (def p (util/resolve-path source))
+              (def p (util/resolve-path source base))
               (when (util/exists? p) (os/realpath p))))
   (def source (or real source))
   # Named as typed when typed whole (`/tmp', not macOS's `/private/tmp'); a
@@ -996,7 +998,7 @@
                      (when (and (util/absolute? p) (not (some |(index-of $ ["." ".."]) (string/split "/" p))))
                        (string/trimr p "/"))))
   (def named (if real (util/home-abbreviated (or (and (not (empty? (or typed-whole ""))) typed-whole) real)) named))
-  (def request {"source" source})
+  (def request {"source" source "base" base})
   # The admin calls answer in turn: a second read would wait behind the
   # first, its answer landing on whatever line stands then.
   (if-let [reading (model :import-reading)]
@@ -1091,7 +1093,7 @@
     (fn [model v]
       (if (= v :folder)
         (let [d (dialog/picker-dialog :title "Import" :input-label "Folder" :input ""
-                                      :input-context "another coding agent's home: its providers, memory and skills"
+                                      :input-context "another coding agent's home, from this session's folder"
                                       :hint "enter read  esc cancel")]
           # Enter on an empty field asks for a folder, under the field (it
           # goes with the dialog); only Esc puts it away.
@@ -1100,7 +1102,7 @@
                                (nil? text) (dialog/set-dialog model nil)
                                (util/blank? text) (dialog/dialog-input-refuse d "Type a folder first: another agent's home, ~/… or /…")
                                (do (dialog/set-dialog model nil)
-                                 (import-preview model (util/resolve-path (util/trim text)) (util/trim text) nil d)))))
+                                 (import-preview model (util/resolve-path (util/trim text) (m/session-directory model)) (util/trim text) nil d)))))
           (dialog/set-dialog model d))
         (import-preview model (v 0) (v 1)))
       nil)

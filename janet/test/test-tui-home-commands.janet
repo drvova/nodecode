@@ -660,12 +660,13 @@
   (check (= "A folder…" (last (labels model))))
   (press model :up) (press model :enter)
   (type-string model "/tmp/elsewhere") (press model :enter)
-  (check (deep= ["import" [{"source" "/tmp/elsewhere"} false]] (first ops)) "the preview reads the folder")
+  (check (and (= "import" (get-in ops [0 0])) (= "/tmp/elsewhere" (get-in ops [0 1 0 "source"])) (= false (get-in ops [0 1 1])))
+         "the preview reads the folder")
   (check (deep= @["Import" "Not now"] (labels model)))
   (check (= false (dialog/picker-highlighted-value (dialog/current model))) "Not now is where it opens")
   (press model :up)
   (press model :enter)
-  (check (deep= ["import" [{"source" "/tmp/elsewhere"} true]] (last ops)) "Import lands it"))
+  (check (and (= "/tmp/elsewhere" (get-in (last ops) [1 0 "source"])) (= true (get-in (last ops) [1 1]))) "Import lands it"))
 
 (deftest "/import's folder field says its refusals under itself, keeps the path, and leaves nothing behind"
   (def was home/admin-call)
@@ -3452,5 +3453,16 @@ print(json.dumps(res))
   (check (string/find "Named: Output markdown verbatim with line breaks" (status-shown model))
          (string "whole at 120: " (status-shown model)))
   (set commands/api-call was))
+
+(deftest "/import of a relative folder reads it from the session's folder, as /export writes there"
+  (def was home/admin-call)
+  (def asked @[])
+  (set home/admin-call (fn [model op args then] (array/push asked (get args 0))))
+  (def model (frame-model 100 30))
+  (put model :session-cwd (util/path-join (os/cwd) "test"))
+  (run-line model "/import ..")
+  (set home/admin-call was)
+  (check (= (os/realpath (os/cwd)) (get (first asked) "source")) (string/format "the session's folder's parent: %j" asked))
+  (check (= (util/path-join (os/cwd) "test") (get (first asked) "base")) "a path the import cannot find is read from there too"))
 
 (finish)

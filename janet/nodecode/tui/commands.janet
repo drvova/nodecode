@@ -2143,7 +2143,7 @@
                                  # that whole name here: the words are refused.
                                  (and (> (length words) 1) (worlds/find-world (first words))
                                       (nil? (worlds/find-world said))
-                                      (not (util/exists? (util/resolve-path said))))
+                                      (not (util/exists? (util/resolve-path said (m/session-directory model)))))
                                  (refuse-args model "import" said
                                               (verbs/extra-words-text (first words) (array/slice words 1)
                                                                       (string "/" (said-name "import") " " (string/ascii-lower (first words)) " takes nothing after it")
