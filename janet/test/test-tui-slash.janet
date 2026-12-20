@@ -3450,4 +3450,17 @@
   (def tip (find-index |(string/find "Tip " $) rows))
   (check (and tip (< tip title)) (string/join rows "\n")))
 
+(deftest "dialog: under NO_COLOR a wrapped row's `>' marks its first line only"
+  (theme/set-color-profile! :none)
+  (def model (frame-model 34 16))
+  (dialog/open-picker-dialog model "Usage"
+                             @[(dialog/picker-row :label "These 7 days, $0.29 across 20 sessions." :value "a" :wrap true)
+                               (dialog/picker-row :label "68 model calls." :value "b")]
+                             (fn [&] nil))
+  (def rows (map text/strip-escapes (frame/compose-frame model)))
+  (def marked (filter |(string/find "> " $) rows))
+  (check (= 1 (length marked)) (string/format "one row marked: %j" marked))
+  (check (and (first marked) (string/find "These 7" (first marked))) (string/format "the first line: %j" marked))
+  (check (find |(string/find "across" $) rows) (string/format "the sentence wraps: %j" rows)))
+
 (finish)

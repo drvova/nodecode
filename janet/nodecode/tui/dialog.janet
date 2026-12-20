@@ -604,7 +604,9 @@
   (def mark-width (if columns (columns 2) (theme/text-display-width (row :mark))))
   (defn pad [gap want have] (lay/spaces (+ gap (max 0 (- want have)))))
   (def segs @[])
-  (when marker (array/push segs (seg :text (if selected "> " "  ") :tone primary)))
+  # A wrapped row's continuation is lifted with its lead, but the `>' marks
+  # the lead alone: on every piece, two rows read as selected.
+  (when marker (array/push segs (seg :text (if (and selected (not (row :continuation))) "> " "  ") :tone primary)))
   (when (pos? mark-width)
     (array/push segs (seg :text (row :mark) :tone (row :mark-tone))
                 (seg :text (pad 1 mark-width (theme/text-display-width (row :mark))) :tone primary)))
