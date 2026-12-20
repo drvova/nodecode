@@ -621,6 +621,7 @@
   (check (= "MCP: restart needs a server; name one: bad, dead, off, probe" (slash "restart")))
   (check (string/find "disabled in config" (slash "restart off")))
   (check (= "/mcp has no choice named “frobnicate”: it takes status, on SERVER, off SERVER, restart SERVER, tools SERVER, login SERVER, logout SERVER or test SERVER." (slash "frobnicate")))
+  (check (string/has-prefix? "/mcp has no choice named “Frob”: " (slash "Frob")) "the word quoted as typed")
   (def status ((m "status")))
   (check (string/find "probe: ready, 10 tools, stdio janet" status))
   (check (string/find "server fixture 0.0.0" status))

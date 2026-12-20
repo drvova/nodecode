@@ -3815,4 +3815,14 @@
   (type-string model "clear")
   (check (= "/clear" ((first (dialog/picker-visible-rows (dialog/current model))) :label)) "found by its own name, no alias added"))
 
+(deftest "slash: a refusal names the command in lower case, the line put back as typed"
+  (def model (frame-model 100 30))
+  (commands/execute-slash-command model "/Rewind zz")
+  (check (= "/rewind takes no argument; /rewind alone opens it" ((composer/active-status model) :text)) ((composer/active-status model) :text))
+  (check (= "/Rewind zz" (editor/value (model :editor))) "the line stays as typed")
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/EXIT now")
+  (check (= "/exit takes no argument; /exit alone quits" ((composer/active-status model) :text)) ((composer/active-status model) :text))
+  (editor/reset (model :editor)))
+
 (finish)

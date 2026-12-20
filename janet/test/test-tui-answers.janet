@@ -379,13 +379,13 @@
   (set cc/api-call was)
   (slash/set-gateway-commands []))
 
-(deftest "answers: a cell's refusal that names its command reads as a sentence, the name as typed"
+(deftest "answers: a cell's refusal that names its command reads as a sentence, the name typed in lower case"
   (slash/set-gateway-commands [@{"name" "threads"}])
   (set cc/api-call (fn [model method path body then]
                      (then model @{:error "/threads takes no argument; /threads alone lists every open thread"})))
   (def model (frame-model))
   (commands/execute-slash-command model "/THREADS zz")
-  (check (= "/THREADS takes no argument; /threads alone lists every open thread" (status-said model)) (status-said model))
+  (check (= "/threads takes no argument; /threads alone lists every open thread" (status-said model)) (status-said model))
   (check (= "/THREADS zz" (editor/value (model :editor))) "the line stays to fix")
   (slash/set-gateway-commands []))
 

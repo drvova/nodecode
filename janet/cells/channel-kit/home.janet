@@ -151,7 +151,7 @@
      (voice-replies-dialog room)]
     (voice-verbs verb) ((voice-verbs verb) (string/join (slice words 1) " ") room)
     # Refused, not answered: a room says `/voice: …' and a shell keeps the line.
-    (error (verbs/no-choice-text "voice" verb [;(map first voice-replies) "replies" ;(sort (keys voice-verbs))]))))
+    (error (verbs/no-choice-text "voice" (first words) [;(map first voice-replies) "replies" ;(sort (keys voice-verbs))]))))
 
 # ------------------------------------------------------------ the home channel
 

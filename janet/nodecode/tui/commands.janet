@@ -85,6 +85,13 @@
   [name args]
   (string "/" (or typed-name name) " " args))
 
+(defn- said-name
+  "The command word as a refusal names it: the word typed (an alias stays
+  the alias), in lower case as the usage line writes it -- `/MODEL zz' is
+  told `/model alone lists them'."
+  [name]
+  (string/ascii-lower (or typed-name name)))
+
 (defn- refuse-args
   "Say NAME's REFUSAL and put the line back as typed, to fix."
   [model name args refusal]
@@ -1153,7 +1160,7 @@
   (def word (string/ascii-lower said))
   (def line (typed-line "think" said))
   # The command word as typed (/effort), read now: the answer comes later.
-  (def typed (string "/" (or typed-name "think")))
+  (def typed (string "/" (said-name "think")))
   (defn refuse [why] (composer/refuse-line model line why))
   (api-call model "GET" (string "/api/gateway/target?session_id=" sid) nil
             (fn [model v]
@@ -1543,7 +1550,7 @@
   no-arguments gate's line otherwise (VERB what the command alone does)."
   [name f &opt verb]
   (fn [model args]
-    (if-let [refusal (slash/no-args-guard (or typed-name name) args verb)]
+    (if-let [refusal (slash/no-args-guard (said-name name) args verb)]
       (refuse-args model name args refusal)
       (f model))
     [model nil]))
@@ -1885,11 +1892,11 @@
                           (def valid (and (int? percent) (< 0 percent 101)))
                           (cond
                             (= "" through)
-                            (refuse-args model "evict" args (string "/" (or typed-name "evict") " through takes a turn: /" (or typed-name "evict") " through t3"))
+                            (refuse-args model "evict" args (string "/" (said-name "evict") " through takes a turn: /" (said-name "evict") " through t3"))
                             (and (number? percent) (not valid))
                             (refuse-args model "evict" args (string "No amount named “" t "”: a percent is a whole number from 1 to 100"))
                             (not (or (empty? t) through valid))
-                            (refuse-args model "evict" args (string "No amount named “" t "”: /" (or typed-name "evict") " takes all, half, a quarter, three quarters, a percent or through tN"))
+                            (refuse-args model "evict" args (string "No amount named “" t "”: /" (said-name "evict") " takes all, half, a quarter, three quarters, a percent or through tN"))
                             # A session with no prompt has nothing to drop: said
                             # before any menu opens, as /export and /fork do.
                             # An amount typed keeps its line, as any refusal does.
@@ -1957,7 +1964,7 @@
                 "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (show model text :error-p error-p)))))
                 # Words after /exit are a slip, not a reason to lose the session.
                 "exit" (fn [model args]
-                         (if-let [refusal (slash/no-args-guard (or typed-name "exit") args "quits")]
+                         (if-let [refusal (slash/no-args-guard (said-name "exit") args "quits")]
                            (do (refuse-args model "exit" args refusal) [model nil])
                            [model (msg/quit-cmd)]))
                 "models" (fn [model args]

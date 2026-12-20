@@ -367,10 +367,11 @@
       (cond
         # A refusal reads as a channel room says it, the line kept to fix;
         # one that names its command already (`/threads takes no
-        # argument; ...') is a sentence of its own, the name as typed.
+        # argument; ...') is a sentence of its own, the name typed in
+        # lower case, as the usage line writes it.
         failed (composer/refuse-line model (line-of (or typed name))
                                      (if (string/has-prefix? (string "/" name " ") failed)
-                                       (string "/" (or typed name) (string/slice failed (inc (length name))))
+                                       (string "/" (string/ascii-lower (or typed name)) (string/slice failed (inc (length name))))
                                        (string "/" name ": " failed)))
         (do (perform-answer-effects model answer)
           (cond (jobject answer "dialog") (open-answer-dialog model answer :line line :trigger trigger)

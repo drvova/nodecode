@@ -872,6 +872,7 @@
   (check (= true (ch "session-background" sid)))
   (check (has? (slash "authorize 2h" sid) "/chrome has no choice named “authorize”: it takes status, background, doctor or onboard.\n") "there is no authorization step")
   (check (has? (slash "bogus" sid) "/chrome has no choice named “bogus”"))
+  (check (has? (slash "Bogus" sid) "/chrome has no choice named “Bogus”") "the word quoted as typed")
   (def bare (slash "" sid))
   (check (has? bare "never polled") "bare /chrome says where the bridge stands")
   (each row ["/chrome status" "/chrome doctor" "/chrome onboard" "* /chrome background on" "  /chrome background off"]

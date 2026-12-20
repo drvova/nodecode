@@ -431,4 +431,8 @@
   (check (= "pair takes the code: /channels pair CODE" (why-of "pair")) "no code still asks for it")
   (check (deep= ((k 'channels-command) "" outside) ((k 'channels-command) "status" outside)) "status answers as the bare command does"))
 
+(deftest "/voice quotes a word it does not take as typed"
+  (def [ok why] (try [true ((k 'voice-command) "ZZ" room)] ([e] [false (string e)])))
+  (check (and (not ok) (string/has-prefix? "/voice has no choice named “ZZ”: " why)) why))
+
 (finish)

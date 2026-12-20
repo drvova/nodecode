@@ -300,6 +300,8 @@
   is the command as typed (model, models), put back as it was."
   [model args &opt word]
   (def word (or word "model"))
+  # The line goes back as typed; the refusal names the command in lower case.
+  (def said (string/ascii-lower word))
   (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "/" " " (string/trim args)))))
   (defn refuse [why] (composer/refuse-line model (string "/" word " " (string/trim args)) why))
   # Loose words (`sonnet 5.5'): tokens of one listed model's provider and
@@ -309,7 +311,7 @@
   (def wanted (tokens (string/trim args)))
   (def typed (string/ascii-lower (string/trim args)))
   (if (empty? words)
-    (refuse (string "/" word " takes PROVIDER MODEL, or words of its name; /" word " alone opens the list"))
+    (refuse (string "/" said " takes PROVIDER MODEL, or words of its name; /" said " alone opens the list"))
     (api-call model "GET" "/api/gateway/models" nil
               (fn [model v]
                 (def all (if (v :error) [] (or (get v "models") [])))
@@ -348,8 +350,8 @@
                       provider-named (open-models-picker model :provider (provider-named "provider"))
                       (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil)
                       (and (empty? hits) p (find |(= p ($ "provider")) all))
-                      (refuse (string "No model " mdl " under " p ": /" word " alone lists them"))
-                      (empty? hits) (refuse (string "No model matches “" (string/trim args) "”: /" word " alone lists them"))
+                      (refuse (string "No model " mdl " under " p ": /" said " alone lists them"))
+                      (empty? hits) (refuse (string "No model matches “" (string/trim args) "”: /" said " alone lists them"))
                       # What to do first, so a narrow status row still shows it;
                       # the ids bare when they share one provider.
                       (let [one (= 1 (length (distinct (map |($ "provider") hits))))]
