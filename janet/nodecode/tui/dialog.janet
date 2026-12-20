@@ -742,16 +742,18 @@
 
 (defn- summary-page-move
   "PgUp/PgDn (ACTION) over DIALOG's summary when it scrolls and is cut: a
-  window of it on.  True when it took the key."
+  window of it on; ACTION a number (the wheel's), that many rows.  True
+  when it took the key."
   [dialog action]
-  (when (and (dialog :summary-scrolls) (dialog :summary-cap) (index-of action [:page-up :page-down]))
+  (when (and (dialog :summary-scrolls) (dialog :summary-cap) (or (number? action) (index-of action [:page-up :page-down])))
     # Down by the rows that show (a cut at a part's start shows fewer
     # than fit), up by a window's worth.
     (def fits (max 1 (dec (dialog :summary-cap))))
     (def offset (or (dialog :summary-offset) 0))
     (put dialog :summary-offset (max 0 (min (- (length (dialog :summary-rows)) fits)
-                                            (if (= action :page-up) (- offset fits)
-                                              (+ offset (max 1 (dec (length (summary-shown dialog)))))))))
+                                            (cond (number? action) (+ offset action)
+                                                  (= action :page-up) (- offset fits)
+                                                  (+ offset (max 1 (dec (length (summary-shown dialog)))))))))
     true))
 
 (defn bare-header?
@@ -1529,11 +1531,15 @@
         # The way to the rest: a cut panel already lends the rows full
         # screen would (`docked-dialog-heights'), so only a taller window
         # shows more.
-        (put dialog :summary-more (if (dialog :summary-scrolls) ": pgdn shows them" ": a taller window shows them"))
-        # A narrow panel keeps the count whole: the way to the rest goes.
-        (when (> (lay/segs-display-width (last (summary-shown dialog)))
-                 (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right 1))
-          (put dialog :summary-more nil)))))
+        # A narrow panel keeps the count whole: the way to the rest goes
+        # short, or goes.
+        (def room (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right 1))
+        (put dialog :summary-more
+             (find (fn [more] (put dialog :summary-more more)
+                     (<= (lay/segs-display-width (last (summary-shown dialog))) room))
+                   [(if (dialog :summary-scrolls) ": pgdn shows them" ": a taller window shows them")
+                    (when (dialog :summary-scrolls) " · pgdn")
+                    nil])))))
   (cut-summary)
   # A cut into the summary's first part (the walk's state: a cell it
   # turned on) takes the field's note away first, a refusal never: the
@@ -2025,6 +2031,12 @@
           delta (cond (or (= code :up) (and ctrl (= code "p"))) -1
                       (or (= code :down) (and ctrl (= code "n"))) 1)]
       (cond
+        # A field keeps its keys, but PgUp/PgDn page a scrolling summary
+        # over it (a channel's guide): the field has no use for them.
+        (and (dialog :input-label)
+             (when-let [edge (find |(key-matches model $ k) [:page-up :page-down])]
+               (summary-page-move dialog edge)))
+        true
         (dialog :input-label)
         (let [on-input (dialog :on-input)]
           (cond (= code :enter) (when on-input (on-input model (dialog :input)))
@@ -2164,14 +2176,18 @@
     (when (<= top y (+ top panel -2))
       (case (mm :kind)
         :wheel
-        (when (dialog-list-selectable? dialog)
-          (when-let [[_ height] (dialog-body-band model dialog)]
-            (def total (length (picker-visible-rows dialog)))
-            (def visible (min total height))
-            (def d (if (= (mm :direction) :up) -1 1))
-            (put dialog :view-offset (max 0 (min (- total visible) (+ (dialog :view-offset) (* d (or (mm :count) 1))))))
-            (put dialog :selection (max (dialog :view-offset) (min (dialog :selection) (+ (dialog :view-offset) (dec visible)))))
-            (dialog-apply-hover model y))
+        (do
+          (if-not (dialog-list-selectable? dialog)
+            # A panel with no list to move (a field under a guide): the
+            # wheel moves its summary when that scrolls.
+            (summary-page-move dialog (* (if (= (mm :direction) :up) -1 1) (or (mm :count) 1)))
+            (when-let [[_ height] (dialog-body-band model dialog)]
+              (def total (length (picker-visible-rows dialog)))
+              (def visible (min total height))
+              (def d (if (= (mm :direction) :up) -1 1))
+              (put dialog :view-offset (max 0 (min (- total visible) (+ (dialog :view-offset) (* d (or (mm :count) 1))))))
+              (put dialog :selection (max (dialog :view-offset) (min (dialog :selection) (+ (dialog :view-offset) (dec visible)))))
+              (dialog-apply-hover model y)))
           [model nil])
         :motion
         (let [target (panel-target-at model x y)]

@@ -661,13 +661,13 @@
     (channel-setup/open-channel-setup model "discord")
     (settle model |(and $ ($ :input-label)))
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
-    (check (rows-carry? rows "4 more lines: a taller window shows them") (string/join rows "\n"))
+    (check (rows-carry? rows "4 more lines: pgdn shows them") (string/join rows "\n"))
     (check (not (rows-carry? rows "6. send it a message")) "the last step is one of them")
     (check (rows-carry? rows "Bot token") "the field keeps its row")
     # Full screen has no more rows to give here: said, and not that every
-    # row already shows.
+    # row already shows; PgDn pages the guide.
     (frame/update model (msg/key "f" :mod msg/mod-ctrl))
-    (check (= "The panel is at full height: a taller window shows the rest" (get-in model [:composer-status :text]))
+    (check (= "The panel is at full height: pgdn shows the rest" (get-in model [:composer-status :text]))
            (string/format "%j" (model :composer-status)))
     (press model :escape)
     (def tall (frame-model 80 40))
@@ -727,7 +727,7 @@
       (settle model |(and $ ($ :input-label)))
       (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
       (def marker (find |(string/find "more lines" $) rows))
-      (check (and marker (peg/match ~(* (any " ") "… " :d+ " more lines" (any " ") -1) marker))
+      (check (and marker (peg/match ~(* (any " ") "… " :d+ " more lines" (? (+ ": pgdn shows them" " · pgdn")) (any " ") -1) marker))
              (string/format "%dx%d: %j" w h marker))
       (press model :escape))))
 
@@ -849,5 +849,32 @@
           n))
       (check (deep= counts (sorted counts))
              (string/format "%d columns%s: guide rows shown from 18 rows up %j" w (if session ", a session" "") counts)))))
+
+(deftest "gateway setup: a guide cut on a short window pages with PgDn, PgUp and the wheel while the field keeps the keys"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism long-guide)))
+  (defer (set channel-setup/make-call saved)
+    (each [w h] [[40 16] [30 10] [56 18]]
+      (def model (frame-model w h))
+      (channel-setup/open-channel-setup model "discord")
+      (settle model |(and $ ($ :input-label)))
+      (defn rows [] (map mouse/plain-frame-row (frame/compose-frame model)))
+      (def first-screen (string/join (rows) "\n"))
+      (check (not (string/find "6. send it" first-screen)) (string/format "%dx%d: the last step is cut\n%s" w h first-screen))
+      (check (rows-carry? (rows) "pgdn") (string/format "%dx%d: the marker says how to see the rest\n%s" w h first-screen))
+      (var seen first-screen)
+      (for _ 0 20 (press model :page-down) (set seen (string seen "\n" (string/join (rows) "\n"))))
+      (check (string/find "6. send it" seen) (string/format "%dx%d: PgDn reaches the last step\n%s" w h seen))
+      (check (rows-carry? (rows) "Bot token") (string/format "%dx%d: the field stays" w h))
+      (type-string model "ab")
+      (check (= "ab" ((dialog/current model) :input)) "typing still goes to the field")
+      (frame/update model (msg/key "u" :mod msg/mod-ctrl))
+      (for _ 0 20 (press model :page-up))
+      (check (= first-screen (string/join (rows) "\n")) (string/format "%dx%d: PgUp goes back to the top" w h))
+      # The wheel over the panel moves the guide too.
+      (def y (+ 2 (model :panel-top)))
+      (for _ 0 60 (frame/update model (msg/mouse :wheel 5 y :direction :down)))
+      (check (rows-carry? (rows) "6. send it") (string/format "%dx%d: the wheel reaches the last step\n%s" w h (string/join (rows) "\n")))
+      (press model :escape))))
 
 (finish)

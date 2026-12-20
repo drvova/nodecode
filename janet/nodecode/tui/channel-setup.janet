@@ -136,6 +136,9 @@
                                                          set "set: Enter keeps it, or paste a new one"
                                                      (string (if hint (string hint "…, ") "") "kept in a 0600 file, never shown"))
                                                    (or (field "doc") ""))
+                                  # A guide taller than the panel pages with
+                                  # PgUp/PgDn while the field keeps the keys.
+                                  :summary-scrolls true
                                   :hint "enter save  esc close  ctrl+u clear" ;common)]
       (set lines (fn [room]
                    (def parts (seq [[i step] :pairs steps] (hung step room (string/format "  %d. " (inc i)) :foreground)))
@@ -163,7 +166,7 @@
                           :rows (if failed @[(row :label "Paste another token" :value "e")]
                                   @[(row :label "Go on" :value "") (row :label "Paste another token" :value "e")])
                           :on-select (fn [model v] (act model setup |(cs/reply $ v)) nil) :kind :channel-setup
-                          :on-cancel (fn [model] (leave model setup))))
+                          :summary-scrolls true :on-cancel (fn [model] (leave model setup))))
     (= :wait (setup :step))
     (let [since (os/clock :monotonic)
           d (dialog/picker-dialog :title title :context "Waiting" :rows @[]

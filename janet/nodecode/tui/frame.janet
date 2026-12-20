@@ -1098,7 +1098,9 @@
       # Said in the panel's key row: a narrow one takes a shorter form.
       (let [[docked _ whole] (dialog/docked-dialog-heights model dlg)
             room (dec (dialog/docked-panel-room (max 8 (model :term-width))))
-            forms (cond (dlg :summary-cap) ["The panel is at full height: a taller window shows the rest"
+            forms (cond (and (dlg :summary-cap) (dlg :summary-scrolls))
+                        ["The panel is at full height: pgdn shows the rest" "At full height: pgdn shows more" "pgdn shows more"]
+                        (dlg :summary-cap) ["The panel is at full height: a taller window shows the rest"
                                             "At full height: a taller window shows more" "At full height"]
                         (> whole docked) ["The panel is at full height: ↑↓ scrolls" "At full height: ↑↓ scrolls" "↑↓ scrolls"]
                         ["Every row already shows" "All rows show"])]
