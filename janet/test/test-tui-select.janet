@@ -449,4 +449,21 @@
     (def shown (map |(get $ 1) (m/band-window-visible w)))
     (check (= "  ▌     return 1" (last shown)) (string/format "%d rows end on the code: %j" h shown))))
 
+(deftest "band: a taller window never shows fewer rows of the newest answer under its pinned prompt"
+  (def p (prompt-ref))
+  (def rows [["" p] ["Run sleep 3 then say done" p] ["" p] "  eval (sh sleep 3)" "    ok" ""
+             "xxxxxxxxxxxxxxxx" "xxxx" "" "Done." "" "Worked for 7.0s" ""])
+  (defn answer-rows [height]
+    (def w (band-of height rows))
+    (m/band-window-goto-bottom w)
+    (count |(index-of (string/trim ($ 1)) ["xxxxxxxxxxxxxxxx" "xxxx" "Done."]) (m/band-window-visible w)))
+  (def counts (seq [h :range [4 14]] (answer-rows h)))
+  (check (deep= counts (sorted counts)) (string/format "answer rows by band height 4-13: %j" counts))
+  # The pin still comes, its line first, then the marker over what it hides.
+  (def w (band-of 8 rows))
+  (m/band-window-goto-bottom w)
+  (def vis (map |(string/trim ($ 1)) (m/band-window-visible w)))
+  (check (= "Run sleep 3 then say done" (first vis)) (string/format "an 8-row band pins the prompt: %q" vis))
+  (check (string/has-prefix? "↑" (get vis 1 "")) (string/format "the marker under it: %q" vis)))
+
 (finish)

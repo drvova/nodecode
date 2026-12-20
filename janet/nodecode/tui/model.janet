@@ -163,8 +163,9 @@
   [(if (and (= start s) (not pad)) (inc s) start) (max 0 (- rows 1 (if last 1 0))) last])
 
 (defn band-window-prompt-header
-  "SPAN's pinned header: [START ROWS SPACER OMITTED]."
-  [w span]
+  "SPAN's pinned header: [START ROWS SPACER OMITTED]; BOTTOM when W shows
+  its last row."
+  [w span &opt bottom]
   (def height (w :height))
   (def [s e] span)
   (def start (+ s (if (= height 1) 1 0)))
@@ -173,13 +174,22 @@
   (var rows (min full height (cond (nil? below) max-pinned-prompt-rows
                                    (<= (+ full 1 below) height) full
                                    (max max-pinned-prompt-rows (- height 2 below)))))
-  (def spacer (if (pos? rows) (min (- height rows) (if (< (+ start rows) e) 2 1)) 0))
+  (var spacer (if (pos? rows) (min (- height rows) (if (< (+ start rows) e) 2 1)) 0))
   (when (and (not (empty? (w :tail))) (>= (+ rows spacer) height)) (set rows 0))
   # A short window keeps its rows for the answer: the pin is cut to leave
   # half the band at least, and 4 rows, to read; no room, no pin (the
   # header names the prompt already).
   (def allowed (- height spacer (max 4 (div height 2))))
   (when (> rows allowed) (set rows (if (< allowed 2) 0 allowed)))
+  # At the bottom a pin takes at most one row more than in a window one
+  # row shorter -- the prompt's line first, then the spacer (where the
+  # marker counts what it hides), then its other rows: a taller window
+  # never shows fewer rows of the newest answer.
+  (when (and bottom (pos? rows))
+    (def [_ shorter-rows shorter-spacer] (band-window-prompt-header (merge w {:height (dec height)}) span true))
+    (def budget (+ 1 shorter-rows shorter-spacer))
+    (set rows (min rows (max 1 (- budget spacer))))
+    (set spacer (min spacer (- budget rows))))
   (def omitted (if (and (pos? rows) (> (dec e) (+ start rows)))
                  (let [[from head last] (pin-cut s start rows)]
                    (- (- e s 2) (- head (- (inc s) from)) (if last 1 0)))
@@ -240,7 +250,7 @@
   (def w (if (pos? trim) (merge w {:count (- (w :count) trim)}) w))
   (def end (max 0 (- (w :count) (w :height))))
   (def span (ig/find-last |(<= ($ 0) end) (or (w :prompt-spans) [])))
-  (def [_ _ spacer omitted] (if span (band-window-prompt-header w span) [0 0 0 0]))
+  (def [_ _ spacer omitted] (if span (band-window-prompt-header w span true) [0 0 0 0]))
   (max 0 (+ (- (w :count) (w :height)) spacer) (+ (if span (span 0) 0) (if (pos? omitted) 1 0))))
 
 (defn band-fragment?
@@ -304,7 +314,7 @@
     (def bottom (band-window-at-bottom? w))
     (def i (ig/find-last-index |(<= ($ 0) top) spans))
     (when-let [span (and i (spans i))]
-      (def [start pinned spacer omitted] (band-window-prompt-header w span))
+      (def [start pinned spacer omitted] (band-window-prompt-header w span bottom))
       (when (and (pos? pinned) (not (and (pos? omitted) (not bottom) (< top (span 1)))))
         (def after (band-window-after-prompt w span))
         (def content-start (min (w :count) (max after (+ top pinned))))
@@ -331,7 +341,7 @@
   (when pinned
     (def [start rows content-start] pinned)
     (def pspan (find |(and (<= ($ 0) start) (< start ($ 1))) (w :prompt-spans)))
-    (def [_ _ spacer omitted] (band-window-prompt-header w pspan))
+    (def [_ _ spacer omitted] (band-window-prompt-header w pspan (band-window-at-bottom? w)))
     (def [from head last] (if (pos? omitted) (pin-cut (pspan 0) start rows) [start rows false]))
     (when (pos? head) (array/push prefix [from head]))
     (when (pos? omitted)
