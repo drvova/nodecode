@@ -129,10 +129,13 @@
 (defn refuse-line
   "Say REFUSAL as a status sentence, its first letter up and no closing
   full stop, and put LINE, the command as typed, back in an empty composer
-  to fix: a refused command line is never lost."
+  to fix: a refused command line is never lost.  The slash menu stays shut
+  under it until the line is edited, as after Esc: Enter on the menu's
+  row would only run it again."
   [model line refusal]
   (when (empty? (editor/value (model :editor)))
-    (history/replace-composer-text model line))
+    (history/replace-composer-text model line)
+    (put model :suggestion-dismissed (editor/value (model :editor))))
   (show-status model (util/capitalized (util/unstopped (string/trim (string refusal)))) :error-p true)
   nil)
 

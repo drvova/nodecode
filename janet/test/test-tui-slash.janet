@@ -4054,4 +4054,20 @@
     (check (find |(string/has-suffix? "walk you through it." $) rows) said)
     (check (find |(string/has-prefix? "Worked for" $) rows) said)))
 
+
+(deftest "slash: a bare command refused with its line kept opens no menu under the refusal until the line is edited"
+  (def model (frame-model 100 30))
+  (def was (m/slash-commands "redo"))
+  (put m/slash-commands "redo" (fn [model args] (composer/refuse-line model "/redo" "redo: works in a chat room") nil))
+  (type-string model "/redo")
+  (check (composer/composer-suggestions model) "typed, the menu offers it")
+  (press model :enter)
+  (put m/slash-commands "redo" was)
+  (check (= "/redo" (composer-value model)) "the line is kept to fix")
+  (check (string/find "chat room" (status-said model)) (status-said model))
+  (check (nil? (composer/composer-suggestions model))
+         (string/format "no menu under the refusal: %q" (map |($ :text) (or (composer/composer-suggestions model) []))))
+  (press model :backspace)
+  (check (composer/composer-suggestions model) "edited, the menu is back"))
+
 (finish)
