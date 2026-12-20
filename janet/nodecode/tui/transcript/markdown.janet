@@ -519,8 +519,9 @@
   (def rows (map |(map table-cell (table-row-cells $)) row-lines))
   (def grid (map |(map first $) [header ;rows]))
   (def natural (table-column-widths grid (length header)))
-  # The room the cells have: the width less a │ and its blanks per column.
-  (def room (and content-width (- content-width 1 (* 3 (length natural)))))
+  # The room the cells have: the width less a ` │ ' between each two
+  # columns, as the row draws them -- the rule between rows spans it all.
+  (def room (and content-width (- content-width (* 3 (max 0 (dec (length natural)))))))
   # A table whose columns cannot all keep their floors becomes records.
   # A floor's long word (a URL) is held to a third of the width, so such a
   # word wraps in its column rather than squeezing the prose beside it to

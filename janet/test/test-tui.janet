@@ -3428,4 +3428,15 @@ print(json.dumps({"seen": seen}))
                                               w h facts last (string/join rows "\n")))
         (set last facts)))))
 
+(deftest "a wrapped grid table's cells take the whole width its rules span"
+  (def head "| Name | Zone | Owner | State | Description | Notes | Rank |")
+  (def sep "|---|---|---|---|---|---|---|")
+  (def body ["| Alpha Node | East Zone | Ann Lee | Active Now | Handles all inbound routing for the region | Well tuned | Top Score |"
+             "| Hub | Zone | Lee | Active | routing moved to the new cluster last week | moved | Score |"])
+  (each cw [77 97]
+    (def ls (md/markdown-table-llines head sep body :content-width cw))
+    (check (some |($ :rule) ls) (string cw ": the table wraps, a rule between its rows"))
+    (def widest (max ;(map |(uitext/display-width ($ :text)) (filter |(not ($ :rule)) ls))))
+    (check (= cw widest) (string/format "%d columns: the widest row is %d" cw widest))))
+
 (finish)
