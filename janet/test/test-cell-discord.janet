@@ -1067,4 +1067,10 @@
 
 ((discord :close))
 ((provider :close))
+(deftest "Discord's setup guide sets a clause apart with an em dash, as the other channels' guides do"
+  (def guide (((k 'find-section) ["channels" "discord"]) :guide))
+  (check (string/find " — " guide) guide)
+  (check (not (string/find " -- " guide)) guide)
+  (check (not (string/find " - " guide)) guide))
+
 (finish)

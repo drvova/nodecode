@@ -397,4 +397,10 @@
 
 ((slack :close))
 ((provider :close))
+(deftest "Slack's setup guide sets a clause apart with an em dash, as the other channels' guides do"
+  (def guide (((k 'find-section) ["channels" "slack"]) :guide))
+  (check (string/find " — " guide) guide)
+  (check (not (string/find " -- " guide)) guide)
+  (check (not (string/find " - " guide)) guide))
+
 (finish)

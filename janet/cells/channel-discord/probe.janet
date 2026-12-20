@@ -281,7 +281,7 @@
   out)
 
 (define-section ["channels" "discord"]
-  {:guide "discord.com/developers/applications: New Application, and give it a name; on its Bot page: Reset Token, then Copy - nothing else on Discord's side: the check below switches on Message Content and makes the invite link"
+  {:guide "discord.com/developers/applications: New Application, and give it a name; on its Bot page: Reset Token, then Copy — nothing else on Discord's side: the check below switches on Message Content and makes the invite link"
    :check probe-channel
    :one-of [["bot_token_env" "bot_token_file"]]
    :any-of [["allowed_channels" "allowed_users" "allowed_roles"]]

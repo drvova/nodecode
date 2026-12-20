@@ -643,7 +643,7 @@
       (press model :escape))))
 
 (def long-guide
-  (string "api.slack.com/apps: Create New App, From a manifest, pick the workspace and paste manifest.json from the cell's folder -- it turns on Socket Mode, the bot user and its scopes;"
+  (string "api.slack.com/apps: Create New App, From a manifest, pick the workspace and paste manifest.json from the cell's folder — it turns on Socket Mode, the bot user and its scopes;"
           "Install to Workspace, then copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions;"
           "Basic Information, App-Level Tokens: Generate one with connections:write (xapp-);"
           "both are kept in files or environment variables, never in the config file itself;"
@@ -771,7 +771,7 @@
     (press fresh :escape)))
 
 (def discord-guide
-  "discord.com/developers/applications: New Application, and give it a name; on its Bot page: Reset Token, then Copy - nothing else on Discord's side: the check below switches on Message Content and makes the invite link")
+  "discord.com/developers/applications: New Application, and give it a name; on its Bot page: Reset Token, then Copy — nothing else on Discord's side: the check below switches on Message Content and makes the invite link")
 
 (defn session-model
   "A W x H frame over a session with a title and a prompt: not the landing screen."
