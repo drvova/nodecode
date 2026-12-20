@@ -4472,4 +4472,31 @@ print(json.dumps(res))
   (check (and row (string/find "tab  next tab" row) (not (string/find "navigate" row))) (string "a hint's arrows, one row: " row))
   (press model :escape) (press model :escape))
 
+(deftest "/profile: the home running here offers no Enter in its key row, listed or not, and Enter keeps the roster"
+  (defn key-row [model]
+    (find |(string/find " esc " $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (with-home (fn []
+    (def model (frame-model 100 30))
+    (run-line model "/profile")
+    (dialog/picker-reseat-selection (dialog/current model) :here)
+    (def row (key-row model))
+    (check (and row (string/find "esc  close" row) (not (string/find "enter" row))) (string "not listed: " row))
+    (press model :escape)))
+  # A home of the roster running here: no switch, but → still opens its actions.
+  (def was (paths/home))
+  (util/mkdirp (paths/profile-home "work"))
+  (paths/set-home! (paths/profile-home "work"))
+  (defer (paths/set-home! was)
+    (def model (frame-model 100 30))
+    (run-line model "/profile")
+    (dialog/picker-reseat-selection (dialog/current model) "work")
+    (def row (key-row model))
+    (check (and row (string/find "→  more" row) (not (string/find "enter" row)) (not (string/find "delete" row)))
+           (string "listed: " row))
+    (press model :enter)
+    (check (= :profiles (get (dialog/current model) :kind)) "the roster stays open")
+    (check (= "work" (dialog/picker-highlighted-value (dialog/current model))) "seated on the same row")
+    (check (= "Already running here: work" (status-said model)) (status-said model))
+    (press model :escape)))
+
 (finish)
