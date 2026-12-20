@@ -203,6 +203,12 @@
           (if-let [a (and e (e :args))] (string " " a) "")
           (if-let [d (and e (e :description))] (string " · " d) "")))
 
+(defn words-required?
+  "Whether entry E runs only with words: its :args not in brackets
+  (`QUESTION', not `[WORDS]')."
+  [e]
+  (truthy? (and e (e :args) (not (string/has-prefix? "[" (e :args))))))
+
 (defn no-args-guard
   "nil when ARGS is empty; the usage line for a help argument; the
   rejection line otherwise (VERB what NAME alone does, `opens it' unless

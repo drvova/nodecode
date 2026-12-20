@@ -3602,4 +3602,23 @@
   (check (= "c" (dialog/picker-highlighted-value (dialog/current model))) "the side-work fact kept at 34")
   (check (find |(and (string/find "> " $) (string/find "12 calls" $)) narrow) (string/join narrow "\n")))
 
+(deftest "/help: Enter on /btw puts it in the composer for the question, with no refusal"
+  (each more [false true]
+    (def model (frame-model 100 30))
+    (commands/open-help-dialog model)
+    (type-string model "btw")
+    (dialog/picker-reseat-selection (dialog/current model) "/btw")
+    (when more (press model :right))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (find |(string/find "enter  type it" $) rows) (string more ": the footer says Enter types it: " (string/join rows "\n")))
+    (press model :enter)
+    (check (nil? (dialog/current model)) "help closes")
+    (check (= "/btw " (composer-value model)) (string/format "%q: the command waits for its question: %q" more (composer-value model)))
+    (check (not (get-in model [:composer-status :error-p])) (string/format "no refusal: %q" (status-said model))))
+  (def model (frame-model 100 30))
+  (commands/open-help-dialog model)
+  (type-string model "rename")
+  (dialog/picker-reseat-selection (dialog/current model) "/rename")
+  (check (find |(string/find "enter  run" $) (map mouse/plain-frame-row (frame/compose-frame model))) "a command that runs bare says run"))
+
 (finish)

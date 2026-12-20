@@ -159,6 +159,8 @@
            # Its usage line whole, then its longer help, read on Right:
            # a description cut on a narrow window is read there.
            :help (or (e :help-detail) "")
+           # A command that runs only with words (/btw QUESTION) is typed, not run.
+           :type-first (slash/words-required? e)
            :usage (slash/usage-text (e :name))
            # Its other names and its key, as the slash menu shows them.
            :also (let [aliases (or (e :aliases) [])
@@ -191,6 +193,23 @@
    (let [how "Press Esc: close a menu or dialog, else stop the turn"]
      (row :label "Esc" :detail "Close a menu or dialog, else stop the turn" :value {:key-help how} :help how))])
 
+(defn- run-from-help
+  "Enter on /help's command LINE: it runs as if typed, but one that runs
+  only with words (/btw QUESTION) is put in the composer, its usage words
+  ghosted after it, for them to be typed."
+  [model line]
+  (if (slash/words-required? (slash/find-command (string/slice line 1)))
+    (let [ed (model :editor)
+          draft (string/trim (editor/value ed))]
+      # A draft it replaces is kept in the history, not lost.
+      (unless (empty? draft)
+        (history/note-cleared-draft model (composer/expand-composer-pastes model (editor/value ed))))
+      (history/replace-composer-text model (string line " ")))
+    (cell-control/run-here model line)))
+
+(defn- help-enter-word "The footer's word for Enter on /help row R." [r]
+  (if (get r :type-first) "type it" "run"))
+
 (defn- open-command-help
   "Right on /help's row R: the command's usage line, its other names and
   key, then its longer help (a key's words alone) a row a sentence, each
@@ -208,9 +227,9 @@
   (def command (when (string? (r :value)) (r :value)))
   (dialog/come-back-to model help)
   (dialog/open-picker-dialog model (r :label) [;usage ;also ;lines]
-                             (when command (fn [model _] (cell-control/run-here model command) nil))
+                             (when command (fn [model _] (run-from-help model command) nil))
                              :on-cancel back
-                             :hint (if command "enter run  esc back  ↑↓ scroll" "esc back  ↑↓ scroll"))
+                             :hint (if command (string "enter " (help-enter-word r) "  esc back  ↑↓ scroll") "esc back  ↑↓ scroll"))
   # Left goes back as Esc does, as /settings' details page does.
   (put (dialog/current model) :on-arrow (fn [model dialog code] (when (= code :left) (back model) true)))
   nil)
@@ -220,7 +239,7 @@
   # Enter on a command runs it, as if typed; a key's row says which key to press.
   (dialog/open-picker-dialog model (string "Shortcuts (" (length rows) ")") rows
                              (fn [model line]
-                               (cond (string? line) (cell-control/run-here model line)
+                               (cond (string? line) (run-from-help model line)
                                      (dictionary? line) (composer/show-status model (line :key-help)))
                                nil)
                              :searchable true :search-placeholder "Type to search shortcuts…"
@@ -230,7 +249,8 @@
                              :label-column :most
                              # A command's row runs it; a key's row says how to press it.
                              :hint-for (fn [d]
-                                         (string "enter " (if (dictionary? (dialog/picker-highlighted-value d)) "how" "run")
+                                         (string "enter " (if (dictionary? (dialog/picker-highlighted-value d)) "how"
+                                                            (help-enter-word (dialog/picker-highlighted-row d)))
                                                  (if (get (dialog/picker-highlighted-row d) :help) "  → more" "")
                                                  "  esc close  ↑↓ navigate")))
   (def d (dialog/current model))
