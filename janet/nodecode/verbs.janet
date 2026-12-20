@@ -225,10 +225,11 @@
   "What a slash command says of the words TAIL after VERB, which takes none
   of them, in one sentence: `VERB does not take “X” “Y”: USAGE', USAGE
   what it does take (`/cron jobs takes nothing after it').  VERB is said
-  in lower case, as its usage writes it, however it was typed.  With
+  in lower case, as its usage writes it, however it was typed; AS-WRITTEN
+  keeps its case, for a name that has one (a session's id).  With
   COMMAND it opens `/COMMAND: ' (said-by)."
-  [verb tail usage &named command]
-  (said-by command (string (string/ascii-lower verb) " does not take " (string/join (map curly tail) " ") ": " usage)))
+  [verb tail usage &named command as-written]
+  (said-by command (string (if as-written verb (string/ascii-lower verb)) " does not take " (string/join (map curly tail) " ") ": " usage)))
 
 (defn leading-choice
   "The choice WORDS open with when they run past it: the longest run of

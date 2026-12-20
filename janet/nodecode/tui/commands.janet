@@ -30,6 +30,7 @@
 
 (import ../util)
 (import ../verbs)
+(import ../import/worlds)
 (import ../paths)
 (import ../json)
 (import ../client)
@@ -881,7 +882,8 @@
   prompt), ignoring case: the one session so named, else the one whose
   name it begins.  Of two so named, the one not open here is meant."
   [model typed line]
-  (def usual (string "s-" (string/ascii-upper (if (string/has-prefix? "s-" (string/ascii-lower typed)) (string/slice typed 2) typed))))
+  (defn usual-of [t] (string "s-" (string/ascii-upper (if (string/has-prefix? "s-" (string/ascii-lower t)) (string/slice t 2) t))))
+  (def usual (usual-of typed))
   (def short (< (length usual) (+ 2 4)))
   (defn open-id [sid then-not-found]
     (if (= sid (m/session-id model))
@@ -912,8 +914,15 @@
     # Two named so, one of them this session: the other is the one asked for.
     (def others (filter |(not= (m/session-id model) ($ "id")) begun))
     (def hits (if (= 1 (length others)) others begun))
+    # An id named right, then words: no session goes by the whole.
+    (def words (filter |(not (empty? $)) (string/split " " typed)))
+    (def id (when (> (length words) 1)
+              (find |(index-of $ [(first words) (usual-of (first words))]) [(m/session-id model) ;(map |($ "id") entries)])))
     (case (length hits)
-      0 (refuse-unknown)
+      0 (if id
+          (refuse (verbs/extra-words-text id (array/slice words 1) (string "/" (said-name "sessions") " " id " takes nothing after it")
+                                          :command (said-name "sessions") :as-written true))
+          (refuse-unknown))
       1 (open-id ((first hits) "id") refuse)
       (if (empty? named)
         (refuse (string (length hits) " session names start with “" typed "”: type more of the name"))
@@ -1930,9 +1939,17 @@
                                     (themes/engage-theme :name name) (themes/save-theme-selection name)
                                     (put model :transcript-dirty true) (show model (string "Theme: " name)))
                                ([e] (def begun (themes/theme-names-begun args))
+                                    # A theme named right, then words it does not take.
+                                    (def catalog (themes/theme-catalog))
+                                    (def choice (verbs/leading-choice (filter |(not (empty? $)) (string/split " " (string/trim args)))
+                                                                      |(index-of (themes/canonical-theme-name $) catalog)))
                                     (refuse-args model "themes" args
                                                 (if (string/find "not found" (string e))
-                                                  (if (> (length begun) 1)
+                                                  (cond
+                                                    choice
+                                                    (verbs/extra-words-text (choice 0) (choice 1) (string "/" (said-name "themes") " " (choice 0) " takes nothing after it")
+                                                                            :command (said-name "themes"))
+                                                    (> (length begun) 1)
                                                     (string "“" args "” begins " (length begun) " themes: "
                                                             (string/join (array/slice begun 0 (min 3 (length begun))) ", ")
                                                             (if (> (length begun) 3) ", …" ""))
@@ -2022,8 +2039,18 @@
                                              (home/profile-command model (string/trim args) (typed-line "profile" (string/trim args)))) [model nil])
                 "web" (bare "web" home/run-web)
                 "import" (fn [model args]
-                           (if (empty? (string/trim args)) (home/open-import model)
-                             (home/import-preview model (string/trim args) (string/trim args) (typed-line "import" (string/trim args))))
+                           (def said (string/trim args))
+                           (def words (filter |(not (empty? $)) (string/split " " said)))
+                           (cond (empty? said) (home/open-import model)
+                                 # An agent named right, then words, and no folder of
+                                 # that whole name here: the words are refused.
+                                 (and (> (length words) 1) (worlds/find-world (first words))
+                                      (not (util/exists? (util/resolve-path said))))
+                                 (refuse-args model "import" said
+                                              (verbs/extra-words-text (first words) (array/slice words 1)
+                                                                      (string "/" (said-name "import") " " (string/ascii-lower (first words)) " takes nothing after it")
+                                                                      :command (said-name "import")))
+                                 (home/import-preview model said said (typed-line "import" said)))
                            [model nil])
                 "gc" (fn [model args] (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
                                       (def choice (string/ascii-lower (get words 0 "")))

@@ -24,6 +24,7 @@
 (import ../json)
 (import ../provider)
 (import ../util)
+(import ../verbs)
 (import ./dialog)
 (import ./format)
 (import ./composer)
@@ -317,13 +318,17 @@
                 (def all (if (v :error) [] (or (get v "models") [])))
                 (def [p mdl] (if (= 2 (length words)) words [nil nil]))
                 (defn lower [x] (string/ascii-lower (if (string? x) x "")))
-                # Its id, with or without the provider, or the name the list shows.
-                (def exact (or (and p (find |(and (= p ($ "provider")) (= (lower mdl) (lower ($ "model")))) all))
-                               (let [named (filter |(or (= typed (lower ($ "model")))
-                                                        (= typed (string (lower ($ "provider")) "/" (lower ($ "model"))))
-                                                        (= typed (lower ($ "name"))))
-                                                   all)]
-                                 (when (= 1 (length named)) (first named)))))
+                # The one model WS name, TYPED as said: its id, with or without
+                # the provider, or the name the list shows.
+                (defn exact-for [ws typed]
+                  (def [p mdl] (if (= 2 (length ws)) ws [nil nil]))
+                  (or (and p (find |(and (= p ($ "provider")) (= (lower mdl) (lower ($ "model")))) all))
+                      (let [named (filter |(or (= typed (lower ($ "model")))
+                                               (= typed (string (lower ($ "provider")) "/" (lower ($ "model"))))
+                                               (= typed (lower ($ "name"))))
+                                          all)]
+                        (when (= 1 (length named)) (first named)))))
+                (def exact (exact-for words typed))
                 (def found (seq [m :in all
                                  :let [hay (tokens (string (m "provider") " " (m "model")))]
                                  :when (in-order? hay wanted)]
@@ -343,6 +348,7 @@
                                 (and (not versioned) one-family) [(first (first found))]
                                 (and versioned (= 1 (length closest))) [(first (first closest))]
                                 (map first found)))
+                (def choice (verbs/leading-choice words |(exact-for (string/split " " $) (string/ascii-lower $))))
                 # A provider named alone (`/models anthropic') opens its list.
                 (def provider-named (when (and (= 1 (length words)) (not exact))
                                       (find |(= typed (lower ($ "provider"))) all)))
@@ -351,6 +357,13 @@
                       (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil)
                       (and (empty? hits) p (find |(= p ($ "provider")) all))
                       (refuse (string "No model named “" mdl "” under " p ": /" said " alone lists them"))
+                      # A model named right, then words it does not take.
+                      (and (empty? hits) choice)
+                      (refuse (verbs/extra-words-text (choice 0) (choice 1) (string "/" said " " (choice 0) " takes nothing after it")
+                                                      :command said))
+                      # PROVIDER MODEL whose first word is in no model's name: no such provider.
+                      (and (empty? hits) p (not (some |(in-order? (tokens (string ($ "provider") " " ($ "model"))) (tokens p)) all)))
+                      (refuse (string "No provider named “" p "”: /" said " alone lists them"))
                       (empty? hits) (refuse (string "No model matches “" (string/trim args) "”: /" said " alone lists them"))
                       # What to do first, so a narrow status row still shows it;
                       # the ids bare when they share one provider.

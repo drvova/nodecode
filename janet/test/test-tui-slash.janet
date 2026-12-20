@@ -4252,4 +4252,32 @@
   (check (= "Reasoning effort: high" ((composer/active-status model) :text)) "a rung is said as it is")
   (set commands/api-call was))
 
+(deftest "slash: /models, /themes, /sessions and /import with a right choice, then words, refuse those words"
+  (def model (frame-model 100 30))
+  (def mwas models/api-call)
+  (def cwas commands/api-call)
+  (set models/api-call (fn [model method path body then]
+                         (then model @{"models" @[@{"provider" "acme" "model" "rocket-5-5" "name" "Rocket 5.5"}
+                                                  @{"provider" "acme" "model" "rocket-4" "name" "Rocket 4"}]})))
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (string/has-prefix? path "/api/gateway/sessions?") @[] @{:error "not found"}))))
+  (each [line said] [["/models acme rocket-5-5 extra" "/models: acme rocket-5-5 does not take “extra”: /models acme rocket-5-5 takes nothing after it"]
+                     ["/models Rocket-5-5 more words" "/models: rocket-5-5 does not take “more” “words”: /models rocket-5-5 takes nothing after it"]
+                     ["/models nosuchprov model" "No provider named “nosuchprov”: /models alone lists them"]
+                     ["/models rocket 9" "No model matches “rocket 9”: /models alone lists them"]
+                     ["/themes komorebi extra" "/themes: komorebi does not take “extra”: /themes komorebi takes nothing after it"]
+                     ["/themes nosuch extra" "No theme named “nosuch extra”: /themes alone lists them"]
+                     [(string "/sessions " (m/session-id model) " extra")
+                      (string "/sessions: " (m/session-id model) " does not take “extra”: /sessions " (m/session-id model) " takes nothing after it")]
+                     ["/sessions zzzz extra" "No session named “zzzz extra”: /sessions lists them"]
+                     ["/import Claude extra" "/import: claude does not take “extra”: /import claude takes nothing after it"]]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (put model :composer-status nil)
+    (commands/execute-slash-command model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line ": the line stays")))
+  (set models/api-call mwas)
+  (set commands/api-call cwas))
+
 (finish)
