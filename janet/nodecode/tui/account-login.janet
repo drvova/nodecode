@@ -18,6 +18,7 @@
 (import ./dialog)
 (import ./composer)
 (import ./account-meter)
+(import ../ui/text)
 (import ./transcript/layout :as lay)
 
 (def seg lay/seg)
@@ -31,13 +32,22 @@
 (defn- show [model text &named error-p] (composer/show-status model text :error-p error-p))
 
 (defn login-summary
-  "What the waiting panel says: the page, its code, and what to do there."
-  [login]
-  @[[(seg :text (if (get login "opened") "Your browser is open at nodecode.ai" "Open this page in a browser, on this machine or any other") :tone :foreground)]
-    [(seg :text (string "  " (or (get login "url") "")) :tone :link)]
-    [(seg :text "  Code: " :tone :muted) (seg :text (or (get login "code") "") :tone :foreground :bold true)
-     (seg :text "  (the page shows the same code)" :tone :muted)]
-    [(seg :text "Sign in with your nodecode.ai account and allow this machine." :tone :muted)]])
+  "What the waiting panel says, as parts of rows wrapped to ROOM columns:
+  the page, whole however narrow (its address broken where it must), its
+  code, then what to do there.  First the two a sign-in cannot do without:
+  a short panel cuts the words after them.  The page and code stand in by
+  two columns where the address fits so on one row."
+  [login room]
+  (def url (or (get login "url") ""))
+  (def code (or (get login "code") ""))
+  (def room (max 8 room))
+  (def lead (if (<= (+ 2 (text/display-width url)) room) "  " ""))
+  (def what (string (if (get login "opened") "Your browser is open at this page, which shows the same code."
+                      "Open this page in a browser, on this machine or any other: it shows the same code.")
+                    " Sign in with your nodecode.ai account and allow this machine."))
+  [(seq [l :in (text/wrap url (- room (length lead)) :soft true)] [(seg :text (string lead l) :tone :link)])
+   (text/wrap-segs [(seg :text (string lead "Code: ") :tone :muted) (seg :text code :tone :foreground :bold true)] room)
+   (seq [l :in (text/wrap what room)] [(seg :text l :tone :muted)])])
 
 (defn open-login-wait
   "The panel that waits for the browser: LOGIN (account-json's \"login\")
@@ -48,8 +58,17 @@
   (var busy false)
   (def d (dialog/open-picker-dialog
            model "Sign in" @[] nil :kind :sign-in :context "nodecode.ai"
-           :summary-rows (login-summary login) :header-rows 7
-           :empty-label "Waiting for the browser…" :hint "esc close (the sign-in still waits in the browser)"))
+           :empty-label "Waiting for the browser…" :hint "esc close  (the sign-in still waits in the browser)"
+           # Wrapped to the panel, again after a resize: a cut address
+           # cannot be opened.
+           :on-width (fn [d panel]
+                       (def room (dialog/docked-panel-room panel))
+                       (unless (= room (d :summary-room))
+                         (put d :summary-room room)
+                         (def parts (login-summary login room))
+                         (put d :summary-breaks (reduce |(array/push $0 (+ (last $0) (length $1))) @[0] parts))
+                         (put d :summary-rows (array/concat @[] ;parts))))))
+  ((d :on-width) d (max 8 (model :term-width)))
   (put d :on-tick
        (fn [model d]
          (when (and (not busy) (>= (- (os/clock :monotonic) asked) poll-seconds))
