@@ -757,12 +757,13 @@ can be marshalled while suspended (`LB_FIBER`) with Janet's sharing semantics:
   activation token), and `marshal` writes that same object for native closures of the same
   activation (with cell slots written as their values), so after `unmarshal` the fiber and
   those closures share their environment as in Janet. test/ifiber shows this across processes.
+- Runtime `eval` in such a program lowers the same way: its local vars are jcells and its
+  top-level vars `:ref` entries, so closures it creates are interpreted with sharing preserved
+  (test/ifiber covers one). `eval` in programs without the switch is unchanged.
 
 Programs without the switch generate the same code as before. Limits: a closure with no
 recorded source, or one Janet's compiler rejects, still runs natively (its fiber marshals by
 identity while suspended); the interpreted fiber runs slower and reports interpreter frames;
 a fiber suspended inside a native callee is still not marshallable (the existing error says
-so); `fiber/function` of such a fiber returns the bytecode function; closures made by runtime
-`eval` keep plain Scheme variables (their vars are not cells), so a fiber over such a closure
-loses rebinding sharing as before; a :ref array of a top-level var is copied by `marshal` (as
+so); `fiber/function` of such a fiber returns the bytecode function; a :ref array of a top-level var is copied by `marshal` (as
 Janet copies it without a registry).

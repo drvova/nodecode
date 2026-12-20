@@ -6,3 +6,5 @@
 ((m :bump) 1)
 (show ;(resume f))
 (show (fiber/status f) ((m :peek)))
+((m :ebump) 1000)
+(show ;(resume (m :ef)) ((m :epeek)))

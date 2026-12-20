@@ -18,7 +18,7 @@
 ;; generated code runs at level 3; generated code only uses primitives it has guarded.
 (library (janet runtime)
   (export
-    jvar-entry! jcell jcell-ref jcell-set! jinterpret-fibers! jnil jtruthy jnorm jmain set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
+    jvar-entry! jcell jcell-ref jcell-set! jinterpret-fibers! jinterpret-fibers? jnil jtruthy jnorm jmain set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
     jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
     jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted $tuple/brackets $pp
     $< $> $<= $>= $= $not= $/ $% $mod $div $band $bor $bxor $bnot $blshift $brshift $brushift $abstract? $memcmp $math/gamma $math/log-gamma $math/rng $math/rng-int $math/rng-uniform $math/rng-buffer $+ $- $* $call $apply-ds jerror-raise jerror-value
@@ -1672,6 +1672,7 @@
   ;; get one funcenv object (by activation token), as Janet's do.
   (define interpret-fibers? #f)
   (define (jinterpret-fibers!) (set! interpret-fibers? #t))
+  (define (jinterpret-fibers?) interpret-fibers?)
   (define interp-envs (make-weak-eq-hashtable))
   (define (interp-closure f)
     (if (bc-function-info f)

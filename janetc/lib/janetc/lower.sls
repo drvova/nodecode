@@ -105,7 +105,11 @@
   ;; native code and fibers that fiber/new runs on the bytecode interpreter share them.
   (define interp-fibers? #f)
   (define interp-wanted #f)
-  (define (interp-cells?) (and interp-fibers? (not ct-lowering?) (not eval-env) (not free-symbol-hook)))
+  ;; Runtime eval in a program with the switch on (jinterpret-fibers? is set by its jmain) also
+  ;; keeps locals in jcells, so closures it creates can be interpreted with sharing preserved.
+  (define (interp-cells?)
+    (and (not ct-lowering?)
+         (if eval-env (jinterpret-fibers?) (and interp-fibers? (not free-symbol-hook)))))
   (define (const! env n)
     (let loop ([e env] [n n]) (when (fx> n 0) (hashtable-set! const-cells (car e) #t) (loop (cdr e) (fx- n 1))))
     env)

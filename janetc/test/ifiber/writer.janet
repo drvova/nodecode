@@ -26,5 +26,20 @@
 (show (peek) g)
 (bump 1000)
 (show (fiber/status f) (peek))
+# The same over a closure that runtime eval created (its locals are jcells too).
+(def [ef epeek ebump]
+  (eval '(do
+           (var y 7)
+           (def epeek (fn [] y))
+           (def ebump (fn [n] (set y (+ y n))))
+           [(fiber/new (fn [] (yield [:ea y]) (set y (+ y 100)) (yield [:eb y (epeek)]) [:ec y (epeek)]))
+            epeek ebump])))
+(ebump 1)
+(show ;(resume ef))
+(ebump 5)
+(show ;(resume ef))
+(show (epeek))
+(eval '(var gv 3))
+(show (truthy? (get (dyn 'gv) :ref)))
 (spit (string (os/getenv "JANETC_TEST_TMP" ".") "/ifiber.jimage")
-      (marshal @{:f f :peek peek :bump bump}))
+      (marshal @{:f f :peek peek :bump bump :ef ef :epeek epeek :ebump ebump}))
