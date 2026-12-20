@@ -970,11 +970,6 @@
   (layout/leaf @{:id id :height 1 :segs segs
                  :rows (fn [_ [_ _ w _] _] [(docked-panel-row segs w surface ;opts)])}))
 
-(def docked-tight-list-rows
-  "List rows a tight docked panel shows at most: what the 20-row window,
-  the first not tight, shows."
-  6)
-
 (defn shown-title
   "DIALOG's title as the header shows it: a count `(N)' of every row reads
   `(M of N)' while a search keeps M of them.  A row marked :uncounted (an
@@ -988,6 +983,12 @@
     (let [shown (length (filter |(not (or ($ :heading) ($ :uncounted))) (picker-visible-rows dialog)))]
       (string (string/slice title 0 (- (length title) (length suffix))) "(" shown " of " total ")"))
     title))
+
+(def docked-tight-list-rows
+  "The fewest list rows a tight docked panel's cap allows: more where the
+  first window not tight shows more, never fewer though a summary there
+  leaves its list less."
+  6)
 
 (defn docked-tight?
   "Whether MODEL's window is short enough that a docked panel drops its
@@ -1300,8 +1301,10 @@
   (if (m/shell-footer? (max 4 (model :term-height))) 1 0))
 
 (defn- docked-heights-at
-  "[docked reach whole] for DIALOG in MODEL's window, its panel TIGHT or not."
-  [model dialog tight]
+  "[docked reach whole body] for DIALOG in MODEL's window, its panel TIGHT
+  or not, BODY the rows the docked panel leaves its body; a tight panel's
+  list at most TIGHT-LIST rows."
+  [model dialog tight &opt tight-list]
   (def height (max 4 (model :term-height)))
   # A short window lends the panel the header's padding rows (the panel
   # sits right under the header, tui/frame), and the panel drops its
@@ -1396,18 +1399,16 @@
                   (<= (+ (length (or (band :plains) [])) (length (or (band :tail-plains) []))) (* 2 reach))
                   (- reach (m/band-content-rows band) 1)))
   (def cap (if (and spare (> spare cap)) (min reach spare) cap))
-  [(min reach wants
-        (if landing reach cap)
-        # Tight, the list stops at the rows a window just tall enough not
-        # to be tight shows: a taller window never shows a shorter list.
-        # The landing screen's 20-row window lends its panel two rows more.
-        (if tight (+ chrome picture docked-tight-list-rows (if (paint/home-screen? model) 3 0)) reach))
+  (def docked (min reach wants (if landing reach cap)
+                   (if (and tight tight-list) (+ chrome picture tight-list) reach)))
+  [docked
    # Full screen reaches every row between the header and the footer: no
    # transcript margin kept, no composer rows (a running turn keeps its
    # live bar's).
    # The panel's own top row is blank: the header's spare one goes to it too.
    (max reach full)
-   (+ chrome hidden picture (max (dialog-content-rows dialog width) beside))])
+   (+ chrome hidden picture (max (dialog-content-rows dialog width) beside))
+   (- docked chrome picture)])
 
 (defn docked-dialog-heights
   "[docked reach whole] for DIALOG in MODEL's window.  A summary the roomy
@@ -1418,10 +1419,17 @@
   [model dialog]
   (put dialog :tight-lent nil)
   (def short (docked-tight? model))
-  (def heights (docked-heights-at model dialog short))
+  # A tight panel's list stops at the rows the roomy one shows -- on a
+  # short window, the first window tall enough not to be tight, over the
+  # same transcript: a taller window never shows a shorter list, and the
+  # rows the transcript would leave blank are the list's on both.  The
+  # landing's, with no session to head, three rows more.
+  (def roomy (docked-heights-at (if short (merge model {:term-height 21}) model) dialog false))
+  (def tight-list (max (roomy 3) (+ docked-tight-list-rows (if (paint/home-screen? model) 3 0))))
+  (def heights (if short (docked-heights-at model dialog true tight-list) roomy))
   (if (and (not short) (dialog :summary-cap) (nil? (dialog :header-rows))
            (> (length (or (dialog :summary-rows) [])) 1))
-    (do (put dialog :tight-lent true) (docked-heights-at model dialog true))
+    (do (put dialog :tight-lent true) (docked-heights-at model dialog true tight-list))
     heights))
 
 (defn dialog-fullscreen-hint "[chord verb] of the fullscreen toggle when it would show more." [model dialog]

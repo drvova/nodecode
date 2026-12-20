@@ -3422,4 +3422,21 @@
   (check (rows-carry? rows "thing 17") (string/join rows "\n"))
   (press model :escape))
 
+(deftest "a session at 15-21 rows: /help lists as many at 17 as at 21, never fewer on a taller window, over a short transcript or a long one"
+  (defn shown [w h lines]
+    (def model (m/make-model :session-id "s-slash"))
+    (frame/update model (msg/window-size w h))
+    (each i (range lines)
+      (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text (string "say " i) :text-rev 0}))
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/run-slash model "/help")
+    (frame/compose-frame model)
+    (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+    (length (filter |(peg/match '(* "    " (+ "> " "  ") "/") $) rows)))
+  (each [w lines] [[40 1] [80 1] [80 30]]
+    (def counts (seq [h :range [15 23]] (shown w h lines)))
+    (check (deep= counts (sorted counts)) (string/format "%d columns, %d lines: a taller window never lists fewer: %j" w lines counts))
+    (check (= (counts 2) (counts 6)) (string/format "%d columns, %d lines: 17 rows list what 21 do: %j" w lines counts))))
+
 (finish)
