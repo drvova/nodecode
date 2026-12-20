@@ -22,3 +22,10 @@
 (false "<function named> called with 2 arguments, expected 1")
 (false "<function inner> called with 1 argument, expected 2")
 (false "<function named2> called with 0 arguments, expected 2")
+(false "<function g> called with 3 arguments, expected 2")
+(false "<function named3> called with 4 arguments, expected 3")
+(false "<function get-in> called with 4 arguments, expected 3")
+(false "<function g> called with 3 arguments, expected 2")
+"<function g> expects at most 2 arguments, got 3"
+((1 2 nil nil nil) (1 2 3 4 nil) (1 2 nil nil 5))
+(false "<function g2> called with 4 arguments, expected 3")
