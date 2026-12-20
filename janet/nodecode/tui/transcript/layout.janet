@@ -926,7 +926,8 @@
   "A call ROW as one line under its run, the way prime lists a call:
   `✓ eval · Listed src · ↑ 1 ↓ 4 lines · 1.2s', amber while it runs; the
   words cut inside so the rest stays whole on one row, laid in ROLE's
-  gutter."
+  gutter.  Where the words are too short to cut, the line counts go, then
+  the time, so the row is never wrapped inside a part."
   [row width &named role]
   # The status is a part of its own, not a word run onto the counts
   # (`↑ 1 line · stopped', not `↑ 1 line stopped').
@@ -935,8 +936,8 @@
   # Eval is every call's tool: where the call has words, they name it.
   (def bare (and words (= name "eval")))
   (def lead (if bare mark (string mark " " name)))
-  (def tail (if counts (string " · " counts) ""))
-  (defn build [w]
+  (defn build [w &opt counts took]
+    (def tail (if counts (string " · " counts) ""))
     (def text (string lead (if w (string (if bare " " " · ") w) "") tail))
     (def l (lline :text text :tone (if (ember-call? row) :tool :muted) :ember (and (ember-call? row) row) :role (or role :prose)
                   :spans @[(mspan 0 (length mark) :tone mark-tone :bold true)
@@ -947,13 +948,15 @@
              l))
     (if took (append-lline-run l (string " · " took) :tone :muted) l))
   (def words (and words (util/one-line words)))
-  (def line (build words))
-  (def room ((lline-widths line width) 0))
-  (def over (- (theme/text-display-width (line :text)) room))
-  (def keep (- (theme/text-display-width (or words "")) over))
-  (if (and words (pos? over) (>= keep 12))
-    (build (string (theme/take-display-prefix words (dec keep)) "…"))
-    line))
+  # The row with COUNTS and TOOK, its words cut to fit; nil where they are
+  # too short to cut.
+  (defn fit [counts took]
+    (def line (build words counts took))
+    (def over (- (theme/text-display-width (line :text)) ((lline-widths line width) 0)))
+    (def keep (- (theme/text-display-width (or words "")) over))
+    (cond (not (pos? over)) line
+          (and words (>= keep 12)) (build (string (theme/take-display-prefix words (dec keep)) "…") counts took)))
+  (or (fit counts took) (fit nil took) (fit nil nil) (build words counts took)))
 
 (defn call-error-llines
   "A failed call's answer as the Standard viewport says it, under its line:

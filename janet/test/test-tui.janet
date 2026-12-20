@@ -3226,4 +3226,17 @@ print(json.dumps({"seen": seen}))
     (check (find |(string/find "wikipedia" $) texts) (string w ": the address shown\n" shown))
     (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width"))))
 
+(deftest "a call's row too wide for its words to be cut drops its line counts, then its time, never wrapping inside a part"
+  (def row (table :kind :tool-call :tool-name "eval" :tool-args "{\"code\":\"(sleep 3)\"}" :tool-status "complete"
+                  :text "done\nok" :started-ms 1000 :ended-ms 4000))
+  (put lay/scope :now-ms nil)
+  (each w (range 18 46)
+    (def rows (map string/trim ((lay/llines-rows @[(lay/run-tail-lline row w)] w) 1)))
+    (def said (string/format "%d: %q" w rows))
+    (check (= 1 (length rows)) said)
+    (check (string/has-prefix? "✓ Waited 3s" (first rows)) said)
+    (check (or (string/find "↑ 1 ↓ 2 lines" (first rows)) (not (string/find "↑" (first rows)))) said))
+  (check (string/find "· 3.0s" (string/trim (first ((lay/llines-rows @[(lay/run-tail-lline row 30)] 30) 1)))) "the time stays where the counts went")
+  (check (string/find "↑ 1 ↓ 2 lines · 3.0s" (first ((lay/llines-rows @[(lay/run-tail-lline row 60)] 60) 1))) "whole where it fits"))
+
 (finish)
