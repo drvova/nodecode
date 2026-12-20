@@ -20,7 +20,9 @@
 (spit (string sys "/mytool.janet") "(defn main [& args] (print \"tool \" (string/join args \" \")))\n")
 (spit (string sys "/plain.janet") "(def x 1)\n")
 (run nil {} "-m" sys "-e" "(print (dyn :syspath))")
-(run nil {"JANET_PATH" (string sys ":/nowhere")} "-e" "(print (dyn :syspath))")
+# cli-main splits JANET_PATH on ";" on Windows and ":" elsewhere.
+(def path-sep (if (index-of (os/which) [:windows :mingw]) ";" ":"))
+(run nil {"JANET_PATH" (string sys path-sep "/nowhere")} "-e" "(print (dyn :syspath))")
 (run nil {"JANET_PATH" ""} "-m" "/elsewhere" "-e" "(print (dyn :syspath))")
 (run nil {} "-m" sys "-t" "mytool" "a" "b")
 (run nil {"JANET_PATH" sys} "--tool" "mytool" "c")
