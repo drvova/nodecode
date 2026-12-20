@@ -299,6 +299,9 @@
               (frame/render-state model)
               [model cmd false])
             (open-link model link)))
+        # A cut composer status's count of more lines opens it whole.
+        (and (= (dec y) (model :composer-more-y)) (composer/read-status-whole model))
+        (do (frame/render-state model) [model nil false])
         (rail-at? model x y)
         (do (put model :scrollbar-drag true) (scroll-to-rail model y) [model nil false])
         # A click on the home screen's mark plays its glint again.

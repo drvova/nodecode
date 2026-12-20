@@ -467,6 +467,8 @@
   (let [[row links] (if panel [nil nil] (or (model :composer-links) [nil nil]))]
     (put model :composer-links-y (and row (+ composer-y row)))
     (put model :composer-key-links links))
+  # The row a cut composer status ends on reads it whole (tui/mouse).
+  (put model :composer-more-y (when-let [row (and (not panel) (model :composer-more-row))] (+ composer-y row)))
   # The header's usage lane opens /context (tui/mouse).
   (put model :header-links (when (header :bar) (bar/spans (header :bar) :link)))
   (put model :header-y (when (header :bar) ((header :rect) 1)))

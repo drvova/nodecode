@@ -180,9 +180,26 @@
     bare
     (string lead (text/clip-at-word title (max 8 room)) tail)))
 
+(defn more-lines-text
+  "The row a status cut at N lines left out ends on, in ROOM columns: the
+  count, and that a click shows them where that fits."
+  [n room]
+  (def said (string "… " n " more line" (if (= 1 n) "" "s")))
+  (def hint (string said ": click to read"))
+  (if (<= (text/display-width hint) room) hint said))
+
+(defn read-status-whole
+  "Open the standing composer status whole in the Answer sheet, its line
+  kept to fix under it: what its cut row left out can be read."
+  [model]
+  (when-let [s (and answer-list-hook (active-status model))]
+    (answer-list-hook model (if-let [fit (s :fit)] (string/trimr (fit model)) (s :text)) "Answer")
+    true))
+
 (defn composer-status-lines
-  "[lines under status] of the status at WIDTH, or nil: every status over an
-  empty composer, under a draft only a held one."
+  "[lines under status cut] of the status at WIDTH, or nil: every status over
+  an empty composer, under a draft only a held one.  CUT: its last line says
+  how many more there are."
   [model width]
   (def s (active-status model))
   (def empty (= "" (composer-draft model)))
@@ -205,10 +222,11 @@
                      (map |(string status-lead $) (status-text-lines said room))
                      @[(string status-lead (text/clip-at-word said room))]))
     (def row (min room (status-width model)))
+    (def cut (and (> cap 1) (> (length lines) cap)))
     [(cond (= 1 cap) @[(string lead (text/clip (string/join (status-text-lines said row) " ") row))]
-           (<= (length lines) cap) lines
-           @[;(array/slice lines 0 (dec cap)) (string lead "… " (- (length lines) cap -1) " more lines")])
-     (not empty) s]))
+           (not cut) lines
+           @[;(array/slice lines 0 (dec cap)) (string lead (more-lines-text (- (length lines) cap -1) (- width (length lead))))])
+     (not empty) s cut]))
 
 (defn note-status-rows
   "Record on MODEL the composer rows its status asks for this frame (read
@@ -869,6 +887,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   counted on the pads), else one full-width row (and the row under it for a status under the draft).  Returns painted rows."
   [model width height bg]
   (put model :composer-links nil)
+  (put model :composer-more-row nil)
   (def ed (model :editor))
   (def value (editor/value ed))
   (def typed (pos? (length value)))
@@ -877,7 +896,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   (def surface (unless (= (theme/effective-color-profile) :none) ((theme/style-for-tone tone) :bg)))
   (def columns (if (m/shell-footer? height) (m/composer-text-width width) (max 1 (- width 2))))
   (def status-info (composer-status-lines model columns))
-  (def [status-lines under status] (or status-info [nil nil nil]))
+  (def [status-lines under status status-cut] (or status-info [nil nil nil nil]))
   (def hint-tone (if (and status (status :error-p)) :danger :muted))
   # One draft line out of view is shown, in the pad row its "+1 line"
   # marker would take: the marker would cover what it stands for.
@@ -889,14 +908,14 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   # Under the line put back to fix, the status has the rows that line
   # leaves: cut short there, its last row says how much more there is.
   (def under-room (max 1 (- (m/composer-max-rows height) (max 1 (editor/height ed)))))
+  (def under-cut (and under (> (length status-lines) under-room) (not= 1 under-room)))
   (def under-lines
     (cond (not under) @[]
-          (or (<= (length status-lines) under-room) (= 1 under-room)) (array/slice status-lines 0 (min (length status-lines) under-room))
+          (not under-cut) (array/slice status-lines 0 (min (length status-lines) under-room))
           (let [kept (array/slice status-lines 0 (dec under-room))
-                tail (last status-lines)
-                already (when-let [[n] (peg/match ~(* "… " (number :d+) " more line") tail)] (dec n))
+                already (when-let [[n] (and status-cut (peg/match ~(* "… " (number :d+) " more line") (last status-lines)))] (dec n))
                 more (+ (- (length status-lines) (length kept)) (or already 0))]
-            @[;kept (string "… " more " more line" (if (= 1 more) "" "s"))])))
+            @[;kept (more-lines-text more columns)])))
   (def ghost (composer-ghost-remainder model))
   (def indent (m/composer-text-indent height))
   (defn run [line &opt run-tone] (seg :text (string (lay/spaces indent) line) :tone (or run-tone tone)))
@@ -926,6 +945,10 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                           (and ghost (= i (dec visible-count))) [;(text-run i (ghost-typed model line)) (seg :text ghost :tone :muted :dim true)]
                           (text-run i line))))
       (each l under-lines (array/push rows [(run l hint-tone)]))
+      # A status cut short ends on its count of more lines: a click there
+      # reads it whole (tui/mouse).
+      (when (or under-cut (and status (not under) status-cut (= visible-count (length ta-lines))))
+        (put model :composer-more-row (dec (length rows))))
       (unless (and one-hidden top-pad) (array/push rows (pad below "below")))
       # The prompt's mark: a `>' two columns before the draft's first line,
       # only while it shows (scrolled off, the "+N lines above" row says so).
