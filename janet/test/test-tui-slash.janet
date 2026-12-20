@@ -4702,4 +4702,24 @@
     (put connection/connection-checks key nil)
     (press model :escape)))
 
+(deftest "/privacy at 30x10, scrolled to the end: the scrollbar runs the whole band, its thumb on the last row"
+  (def facts [[:no "Through proxy http://127.0.0.1:44485 · TLS 1.3 to it"]
+              [nil "Certificate CN=*.anthropic.com · valid 2026-12-20 to 2027-01-19 · SHA-256 3ef56b8fb6dfbf6d0a1b2c3d4e5f60718293a4b5"]
+              [:no "Readable by Anthropic · US"] [:no "Kept 30 days, linked to your account (ZDR: enterprise only)"]
+              [nil "privacy.anthropic.com · 2026-10"]])
+  (def model (frame-model 30 10))
+  (put model :target @{"provider" "p-th" "model" "m-th"})
+  (def key ["p-th" "m-th"])
+  (put connection/connection-checks key @{:level :not-private :name "Anthropic" :label "Not private" :rows facts})
+  (commands/open-privacy-dialog model)
+  (frame/compose-frame model)
+  (press model :end)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def [top band] (dialog/dialog-body-band model (dialog/current model)))
+  (def body (array/slice rows top (+ top band)))
+  (check (string/find "2026-10" (string/join body "\n")) (string/join rows "\n"))
+  (check (string/find "█" (last body)) (string/format "the thumb on the band's last row\n%s" (string/join rows "\n")))
+  (put connection/connection-checks key nil)
+  (press model :escape))
+
 (finish)

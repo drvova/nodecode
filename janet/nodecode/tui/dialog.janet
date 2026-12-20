@@ -1659,7 +1659,9 @@
                 (def pinned (pinned-heading rows offset visible))
                 (seq [r :range [0 count]]
                   (def index (if (and pinned (zero? r)) pinned (+ offset r)))
-                  (def entry (and (or (and pinned (zero? r)) (< index (+ offset visible))) (get rows index)))
+                  # (nil, not false, past the view's rows: the blank rows
+                  # under them keep the scrollbar, its thumb at the end.)
+                  (def entry (when (or (and pinned (zero? r)) (< index (+ offset visible))) (get rows index)))
                   # A sentence the view's last row cuts reads on to an …
                   # there, not a fragment that stops where its wrap fell.
                   (def entry (if (and entry (= index (+ offset visible -1)) (get (get rows (inc index)) :continuation))
