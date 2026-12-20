@@ -1398,12 +1398,13 @@ print(json.dumps(res))
   (check (= wide (text/display-width (gauge-row))) "back to its width")
   (press model :escape))
 
-(deftest "/export's notice: from this folder ./, else ~, cut to one row, the file's name whole"
+(deftest "/export's notice: from the session's folder ./, else ~, its folder and file's name whole"
   (def model (frame-model 60 20))
   (check (= "Exported to ./notes/s.md" (commands/export-notice model (string (os/cwd) "/notes/s.md"))))
   (def long (commands/export-notice model "/srv/a/very/deep/folder/structure/of/many/names/create-hello-py-that-prints-hi.md"))
-  (check (string/has-suffix? "/create-hello-py-that-prints-hi.md" long) long)
-  (check (<= (text/display-width long) (composer/status-width model)) long))
+  (check (= "Exported to /srv/a/very/deep/folder/structure/of/many/names/\ncreate-hello-py-that-prints-hi.md" long) long)
+  (check (= "Exported to ./notes/s.md" (do (put model :session-cwd "/srv/w") (commands/export-notice model "/srv/w/notes/s.md")))
+         "./ is the session's folder"))
 
 (deftest "/export that cannot write says why in words, its place once"
   (def dir (string (os/cwd) "/build/export-refusal-" (os/getpid)))
@@ -2222,15 +2223,18 @@ print(json.dumps(res))
   (check (= "░░" (last squares)) "the free room the lightest")
   (dialog/set-dialog model nil))
 
-(deftest "/export's notice keeps a long file name's start and end, its -2 included"
-  (each [w h] [[60 16] [80 24]]
+(deftest "/export's notice keeps the folder a long file name went to, painted whole over its rows"
+  (each [w h] [[60 16] [80 24] [100 24]]
     (def model (frame-model w h))
-    (def name "alpha-beta-gamma-delta-epsilon-zeta-eta-theta-iota-kappa-2.md")
-    (each path [(string "/tmp/scratch/agents/r25b/home/exp/" name) (string (os/cwd) "/" name)]
+    (def name "what-is-two-plus-two-a-question-asked-one-quiet-afternoon-2.md")
+    (each path [(string "/tmp/scratch/agents/r25b/exp-test-dir/" name) (string (os/cwd) "/" name)]
       (def said (commands/export-notice model path))
-      (check (string/has-suffix? "kappa-2.md" said) said)
-      (check (string/find "…/alpha-" said) said)
-      (check (<= (text/display-width said) (composer/status-width model)) said))))
+      (composer/show-status model said :wrap true)
+      (def shown (status-shown model))
+      (def joined (string/join (map string/trim (string/split "\n" shown)) ""))
+      (check (not (string/find "…" shown)) shown)
+      (check (string/find (if (string/has-prefix? "/tmp" path) "/exp-test-dir/" "./") joined) shown)
+      (check (string/has-suffix? name joined) shown))))
 
 (deftest "/profile takes new, add, ls, show, rm and remove for its verbs, and a slip offers the verb's name"
   (def model (frame-model 100 30))

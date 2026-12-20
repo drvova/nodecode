@@ -1844,15 +1844,20 @@
             "/export PATH in a folder you can write, e.g. /export notes.md")))
 
 (defn export-notice
-  "Where an export went, on one row of MODEL's status: PATH from the
-  session's folder (./x.md, the folder the footer names) or ~ when under
-  either, its folders giving way, never its file's name."
+  "Where an export went, for MODEL's status (said with :wrap): PATH from
+  the session's folder (./x.md, the folder the footer names) or ~ when
+  under either, whole.  Too long for one row, its file's name goes on a
+  line of its own, as /backup's path does: the folder is the part that
+  differs, so neither is cut."
   [model path]
   (def here (string (string/trimr (m/session-directory model) "/\\") "/"))
   (def shown (if (string/has-prefix? here path) (string "./" (string/slice path (length here)))
                (util/home-abbreviated path)))
   (def lead "Exported to ")
-  (string lead (text/clip-path shown (max 20 (- (composer/status-width model) (length lead))))))
+  (def name (util/basename shown))
+  (if (<= (text/display-width (string lead shown)) (composer/status-width model))
+    (string lead shown)
+    (string lead (string/slice shown 0 (- (length shown) (length name))) "\n" name)))
 
 (defn- nothing-to-export
   "Why MODEL's session has nothing to export, or nil: no prompt yet, or a
@@ -1903,7 +1908,7 @@
           (if-let [why (dialog/off-loop-failure v)]
             # The line goes back to fix, as a refused command's does.
             (composer/refuse-line model line (string "Could not export: " why))
-            (show model (export-notice model v)))))))
+            (show model (export-notice model v) :wrap true))))))
   nil)
 
 (defn open-export-dialog
