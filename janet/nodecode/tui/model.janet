@@ -799,6 +799,13 @@
                        # two rows, as a window one row shorter gives it.
                        (and (not (shell-footer? h)) (not docked) (< base 1)) :header-pads
                        (and (not (shell-footer? h)) (not docked) (= base 1)) :header-pad
+                       # Past that, a blank of theirs, or both, go where they
+                       # show more of the newest turn (band-reading): a band
+                       # of three that shows the reply's last row over its
+                       # summary has four, its two rows over it, as a window
+                       # a row shorter shows them.
+                       (and (not (shell-footer? h)) (not docked) (> (band-reading band (+ base 1)) (band-reading band base))) :header-pad
+                       (and (not (shell-footer? h)) (not docked) (> (band-reading band (+ base 2)) (band-reading band base))) :header-pads
                        (not (shell-footer? h)) nil
                        (not docked) nil
                        (neg? base) nil

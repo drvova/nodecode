@@ -3854,7 +3854,8 @@ print(json.dumps({"seen": seen}))
   (each h [6 7 8 9 10]
     (def [n rows] (shown h))
     (check (>= n last-n) (string/format "60x%d shows no fewer reply rows than a shorter window (%d < %d): %q" h n last-n rows))
-    (check (string/find "Tea time" (rows (if (< h 9) 0 1))) (string/format "60x%d: the header where it belongs: %q" h rows))
+    # Its blanks are lent where they show more of the reply: it heads the window then.
+    (check (some |(string/find "Tea time" (rows $)) [0 1]) (string/format "60x%d: the header where it belongs: %q" h rows))
     (set last-n n)))
 
 (deftest "a dated stamp stands beside a message's first row only where the row's words keep half its columns"
@@ -3868,5 +3869,26 @@ print(json.dumps({"seen": seen}))
   (check (string/find "2:15 AM" (first-row "2:15 AM" 40)) "a time alone still fits at 40")
   (def wide (first-row "Mon 14 Dec, 2:15 AM" 60))
   (check (string/find "Mon 14 Dec, 2:15 AM" wide) (string "at 60 the date stands: " wide)))
+
+(deftest "a short session window shows no fewer rows of the reply as it grows, its summary under them or not"
+  # At 10 rows the band's three showed the reply's last row over its
+  # summary, where 9 rows showed its last two.
+  (def model (m/make-model :session-id "s"))
+  (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "table" :text-rev 0})
+  (array/push (get-in model [:state :tail-rows])
+              @{:kind :text :role "assistant" :text-rev 0
+                :text "Here:\n\n- A alpha-one\n- B beta-two\n- C gamma-three\n- D delta-four\n- E epsilon-five\n- F zeta-six\n- G eta-seven\n- H theta-eight"})
+  (array/push (get-in model [:state :tail-rows])
+              @{:kind :finish-divider :text "" :outcome "completed" :worked @{:outcome "completed" :elapsed-ms 2900 :usage {:input 6100}}})
+  (put model :transcript-dirty true)
+  (put model :session-title "Tea time")
+  (var last-n 0)
+  (each h [7 8 9 10 11 12 13]
+    (frame/update model (msg/window-size 60 h))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def n (count (fn [r] (peg/match '(* (any " ") "• " (range "AH") " ") r)) rows))
+    (check (>= n last-n) (string/format "60x%d shows no fewer reply rows than a shorter window (%d < %d): %q" h n last-n rows))
+    (check (some |(string/find "Tea time" $) rows) (string/format "60x%d: the header stays: %q" h rows))
+    (set last-n n)))
 
 (finish)
