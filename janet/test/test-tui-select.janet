@@ -776,4 +776,23 @@
   (check (string/find "and=more" (string/join (map |(string ($ :label)) (or (get sheet :rows) [])) " "))
          (string/format "the whole link in the sheet: %q" (get sheet :rows))))
 
+(deftest "band: a long prompt's pin shows its last line's first row under the marker, never the wrapped tail alone"
+  (def p (prompt-ref))
+  # The last line wraps in three rows: its tail is a lone `|'.
+  (def body [["" p] ;(seq [i :range [0 10]] [(string "line " i) p])
+             ["| H | theta-" p] ["eight" p] ["|" p] ["" p]])
+  (def rows [;body "" ;(seq [i :range [0 30]] (string "a" i))])
+  (def lines (array ;(map |(if (indexed? $) ($ 0) $) rows)))
+  (def refs (array ;(map |(if (indexed? $) ($ 1) @{:kind :text :role "assistant"}) rows)))
+  (def facts (array ;(seq [i :range [0 (length rows)]] (when (index-of i [12 13]) {:continues " "}))))
+  (def w (m/make-band-window :height 16))
+  (m/band-window-set-lines w lines lines refs nil nil nil facts)
+  (m/set-band-window-offset w 24)
+  (def vis (map |($ 1) (m/band-window-visible w)))
+  (def row (find-index |(string/find "omitted" $) vis))
+  (check row (string/format "a marker: %q" vis))
+  (check (= "line 0" (vis (dec row))) "the first line over the marker")
+  (check (= "| H | theta-" (vis (inc row))) (string/format "the last line's first row under it: %q" vis))
+  (check (not (index-of "|" vis)) "no lone fragment"))
+
 (finish)

@@ -492,7 +492,13 @@
       (array/push prefix (if (= 1 omitted)
                            [(max (+ from head) (inc (pspan 0))) 1]
                            [:omitted omitted (pspan 0)]))
-      (when last (array/push prefix [(- (pspan 1) 2) 1])))
+      # The last line wrapped shows its first row: its last is a fragment
+      # (a lone `|'), saying nothing of the prompt.  A line the rows over
+      # the marker began keeps its end, the rows in order.
+      (when last
+        (var at (- (pspan 1) 2))
+        (while (and (> at (+ from head)) (get-in (band-window-row w at) [3 :continues])) (-- at))
+        (array/push prefix [(if (> at (+ from head)) at (- (pspan 1) 2)) 1])))
     (when (> spacer 1) (array/push prefix [(dec (pspan 1)) 1]))
     # The row under the pin says how much of the answer it covers: a blank
     # there read as the answer starting mid-way.
