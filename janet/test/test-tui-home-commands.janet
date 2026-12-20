@@ -1751,9 +1751,9 @@ print(json.dumps(res))
   (defn head [w]
     (frame/update model (msg/window-size w 20))
     (or (find |(string/find "/1M" $) (array/slice (map mouse/plain-frame-row (frame/compose-frame model)) 0 3)) ""))
-  (each w [80 60]
-    (check (string/find "0.6%/1M · $0.03" (head w)) (string w ": " (head w))))
-  (check (string/find "↓ 1.8k · $0.03" (head 100)) "the ↑ count goes first")
+  (check (string/find "0.6%/1M · $0.03" (head 60)) (string 60 ": " (head 60)))
+  (check (string/find "0.6%/1M · ↑ 20k · $0.03" (head 80)) (string 80 ": " (head 80)))
+  (check (string/find "↑ 20k · ↓ 1.8k · $0.03" (head 100)) (string "the cache share goes before the ↓ count: " (head 100)))
   (check (and (string/find "0.6%/1M" (head 30)) (not (string/find "s-home" (head 30)))) (string "30: " (head 30)))
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
@@ -2037,5 +2037,25 @@ print(json.dumps(res))
   (set commands/api-call was)
   (commands/switch-to model "s-up")
   (check (= "Left the unsent fork “Fork B”: nothing was kept" (status-said model)) (status-said model)))
+
+(deftest "Developer's header keeps the input sent before the output count: ↑ without its cache share, then ↓ goes first"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (def model (frame-model 100 12))
+  (put model :session-title "Short")
+  (put model :tool-detail :developer)
+  (ig/apply-event (model :state) {"type" "turn.input_committed"
+                                  "payload" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}
+                                  "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (put (model :state) :session-usage @{:input 1500 :output 58 :cached 8800 :cost-known true :cost 0.005})
+  (put (model :state) :context-usage @{:input 5000 :cached 0 :cache-write 0 :provider "mock" :model "m"})
+  (defn head [w]
+    (frame/update model (msg/window-size w 12))
+    (or (find |(string/find "/1M" $) (array/slice (map mouse/plain-frame-row (frame/compose-frame model)) 0 3)) ""))
+  (def shown (seq [w :range [60 101 2]] [w (string/trim (head w))]))
+  (check (find (fn [[_ h]] (string/find "↑ 10.3k · ↓ 58 · $0.005" h)) shown)
+         (string/format "a width shows ↑ short beside ↓: %q" shown))
+  (each [w h] shown
+    (check (not (and (string/find "↓" h) (not (string/find "↑" h)))) (string/format "%d: never ↓ without ↑: %q" w h)))
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
 (finish)

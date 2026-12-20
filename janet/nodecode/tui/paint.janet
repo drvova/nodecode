@@ -101,11 +101,13 @@
   [(or estimate (ig/context-occupancy-tokens usage)) (context-window usage) (truthy? estimate)])
 
 (defn header-status-parts
-  "The header's right lane as [text tone worth] parts, nil before any
-  usage: occupancy (warming near the eviction line), and the cache hit
+  "The header's right lane as [text tone worth short] parts, nil before
+  any usage: occupancy (warming near the eviction line), and the cache hit
   share and the session's cost in Standard or its ↑/↓ bill and cost in
   Developer.  WORTH orders what the lane keeps longest when it is short:
-  occupancy, then the spend, then the token counts."
+  occupancy, then the spend, then the input sent, then the output.  SHORT,
+  when given, is the part's form for a lane too short for its whole text
+  (↑ without its cache share)."
   [model]
   (def state (model :state))
   (def session (state :session-usage))
@@ -129,10 +131,11 @@
              ;(if (= :developer (model :tool-detail))
                 # All the input sent, the cache's reads and writes with it: the
                 # share beside it is of that whole.
-                [[(string "↑ " (format/format-token-count (ig/context-occupancy-tokens session)) (if hit (string " (cache " hit ")") "")) :muted 4]
-                 [(string "↓ " (format/format-token-count (or output 0))
-                          (if (and reasoning (pos? reasoning)) (string " (reasoning " (format/format-token-count reasoning) ")") "")) :muted 3]
-                 (when cost-known [(format/usd-text (or cost 0)) :muted 2])]
+                (let [sent (string "↑ " (format/format-token-count (ig/context-occupancy-tokens session)))]
+                  [[(if hit (string sent " (cache " hit ")") sent) :muted 3 (when hit sent)]
+                   [(string "↓ " (format/format-token-count (or output 0))
+                            (if (and reasoning (pos? reasoning)) (string " (reasoning " (format/format-token-count reasoning) ")") "")) :muted 4]
+                   (when cost-known [(format/usd-text (or cost 0)) :muted 2])])
                 [(when hit [(string "cache " hit) :muted 3])
                  (when (and cost-known (number? cost) (pos? cost)) [(format/usd-text cost) :muted 2])])]))
     # A session with nothing counted yet (a fresh one's first prompt) has
@@ -201,13 +204,18 @@
   the right."
   [model width]
   (def parts (header-status-parts model))
-  # The lane gives way part by part, the least worth first: the token
-  # counts and the cache share go before the session's spend, which says
-  # more, and occupancy stays longest.
+  # The lane gives way part by part, the least worth first: the output
+  # count, then the input sent (its cache share first), go before the
+  # session's spend, which says more, and occupancy stays longest.
+  # Before a part goes, the kept parts that have a short form take it.
   (def by-worth (and parts (sort-by |($ 2) (array ;parts))))
-  (def right (and parts (seq [n :down-to [(length parts) 1]]
-                          (let [kept (array/slice by-worth 0 n)]
-                            (header-status-segs (filter |(index-of $ kept) parts))))))
+  (def right (and parts (mapcat (fn [n]
+                                  (def kept (filter |(index-of $ (array/slice by-worth 0 n)) parts))
+                                  (def whole (header-status-segs kept))
+                                  (if (some |(get $ 3) kept)
+                                    [whole (header-status-segs (map |(if (get $ 3) [($ 3) ($ 1)] $) kept))]
+                                    [whole]))
+                                (range (length parts) 0 -1))))
   # The landing draws no header: what the session spent before an /undo
   # emptied it says nothing about the screen.
   (if (home-screen? model)
