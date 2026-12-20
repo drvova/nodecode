@@ -10,8 +10,10 @@
 #
 #   (units hint cap?)          HINT's runs: [KEY WORDS] for a run led by a
 #                              word CAP? accepts, the run's text otherwise
-#   (fit units room sep)       unit segment lists two columns apart (SEP the
-#                              segment between), as many as ROOM holds
+#   (fit units room sep &named rank)
+#                              unit segment lists two columns apart (SEP the
+#                              segment between), as many as ROOM holds,
+#                              those RANK puts first holding their room first
 #   (paint c row from to keys &named flash cap-ink word-ink flash-ink on-key)
 #                              caps and words onto a canvas row
 
@@ -28,21 +30,36 @@
       [(string/slice run 0 sp) (string/slice run (inc sp))]
       run)))
 
-(defn fit
-  "UNITS (each a list of segments) two columns apart, SEP the segment between
-  them, as many from the first as ROOM columns hold; the first always."
-  [units room sep]
-  (def out @[])
+(defn- kept
+  "Which items, WIDTHS columns each and two columns apart, ROOM holds: a
+  table of their indices.  Lower RANKS hold their room first (ties in
+  order); the first that does not fit sheds itself and every one after it,
+  unless none is kept yet -- then it is passed over, or with ALWAYS kept."
+  [widths ranks room always]
+  (def out @{})
   (var used 0)
   (var stop false)
-  (each unit units
+  (each i (sort (range (length widths)) |(if (= (ranks $0) (ranks $1)) (< $0 $1) (< (ranks $0) (ranks $1))))
     (unless stop
-      (def w (+ (text/segs-width unit) (if (empty? out) 0 2)))
-      (if (and (not (empty? out)) (> (+ used w) room))
-        (set stop true)
-        (do (unless (empty? out) (array/push out sep))
-          (array/concat out unit)
-          (+= used w)))))
+      (def w (+ (widths i) (if (empty? out) 0 2)))
+      (cond (<= (+ used w) room) (do (put out i true) (+= used w))
+            (and always (empty? out)) (do (put out i true) (+= used w))
+            (not (empty? out)) (set stop true))))
+  out)
+
+(defn fit
+  "UNITS (each a list of segments) two columns apart, SEP the segment between
+  them, as many as ROOM columns hold, in their order; the first always.
+  RANK (fn [unit] -> number) says which hold their room first, lower
+  first (an esc key, the way out, before the rest); without it, from the
+  first."
+  [units room sep &named rank]
+  (def keep (kept (map text/segs-width units) (map (or rank (fn [_] 0)) units) room true))
+  (def out @[])
+  (eachp [i unit] units
+    (when (keep i)
+      (unless (empty? out) (array/push out sep))
+      (array/concat out unit)))
   out)
 
 (defn paint
@@ -55,23 +72,12 @@
   (def flash-text (and flash (flash 0)))
   (def room (- to from (if flash-text (+ 2 (text/display-width flash-text)) 0)))
   (defn width [[key word]] (+ (text/display-width key) 3 (text/display-width word)))
-  (def out (find-index |(= "esc" ($ 0)) keys))
   # The way out's room is held first; the rest take what is left, in order.
-  (var used (if out (width (keys out)) 0))
-  (def kept @{})
-  (when (and out (<= used room)) (put kept out true))
-  (unless (kept out) (set used 0))
-  (var stop false)
-  (eachp [i k] keys
-    (unless (or stop (= i out))
-      (def w (+ (width k) (if (pos? used) 2 0)))
-      (if (> (+ used w) room)
-        (set stop true)
-        (do (put kept i true) (+= used w)))))
+  (def shown (kept (map width keys) (map |(if (= "esc" ($ 0)) 0 1) keys) room false))
   (var at from)
   (var first true)
   (eachp [i [key word]] keys
-    (when (kept i)
+    (when (shown i)
       (unless first (+= at 2))
       (set first false)
       (def start at)

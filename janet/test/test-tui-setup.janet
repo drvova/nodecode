@@ -812,7 +812,8 @@
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
     (def text (string/join rows "\n"))
     (def field (find-index |(string/find "Bot token" $) rows))
-    (def keys (find-index |(string/find "enter  save" $) rows))
+    # The key row: Esc, the way out, holds its room first.
+    (def keys (find-index |(string/find "esc  close" $) rows))
     (check (and field keys (= 2 (- keys field))) (string "one row, where a refusal is said, between the field and the keys:\n" text))
     (check (rows-carry? rows "on while you set it") (string "the summary has the row:\n" text))
     (press model :escape)))

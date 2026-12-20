@@ -1435,8 +1435,21 @@
   [hint]
   (hints/units hint keys/hint-key-label?))
 
-(defn fitted-hint-segs "UNITS two columns apart, as many from the first as ROOM holds." [units room]
-  (hints/fit units room (seg :text "  " :tone :muted)))
+(defn- footer-unit-rank
+  "Which of a footer's key UNITS (segments) holds its room first: Esc, the
+  way out, then the keys this panel alone has (tab, →, ←, ←→), then the
+  rest in order."
+  [unit]
+  (def cap (string/trim (get (first unit) :text "")))
+  (cond (string/has-prefix? "esc" cap) 0
+        (index-of cap ["tab" "→" "←" "←→"]) 1
+        2))
+
+(defn fitted-hint-segs
+  "UNITS two columns apart, as many as ROOM holds, in their order: Esc's
+  room held first, then the panel's own keys', then the rest from the first."
+  [units room]
+  (hints/fit units room (seg :text "  " :tone :muted) :rank footer-unit-rank))
 
 (defn- tight-units
   "UNITS, the footer's key hints, without the ones every list has (↑↓

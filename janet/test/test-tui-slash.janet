@@ -1340,6 +1340,21 @@
   (put cmds :search "/cont")
   (check (deep= @["/context"] (map |($ :label) (dialog/picker-visible-rows cmds))) "a list of commands still answers it"))
 
+(deftest "a docked panel's narrow footer keeps esc, then the panel's own keys, as a sheet's does"
+  (defn footer [w h cmd]
+    (def model (m/make-model :session-id "s-slash"))
+    (frame/update model (msg/window-size w h))
+    (frame/run-slash model cmd)
+    (frame/render-state model)
+    (frame/compose-frame model)
+    (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+    (find |(string/find "esc " $) rows))
+  (check (footer 40 16 "/help") "/help at 40 columns keeps esc")
+  (check (footer 30 10 "/themes") "/themes at 30 columns keeps esc")
+  (check (footer 30 10 "/gateway") "/gateway at 30 columns keeps esc")
+  (def models (footer 40 16 "/models"))
+  (check (and models (string/find "tab " models)) "/models at 40 columns keeps tab, its own key, beside esc"))
+
 (deftest "the header's usage lane: a click on it opens /context"
   (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
   (def model (frame-model 120 24))
@@ -1968,7 +1983,8 @@
   (type-string model "model")
   (def rows (map lay/plain-frame-row (frame/compose-frame model)))
   (check (not (find |(string/find said $) rows)) (string/format "typing gives the key row back: %q" rows))
-  (check (find |(string/find "enter  run" $) rows) (string/format "its keys again: %q" rows))
+  # Esc's room is held first: with a search typed it clears it.
+  (check (find |(string/find "esc  clear search" $) rows) (string/format "its keys again: %q" rows))
   (press model :escape)
   (press model :escape))
 
@@ -3203,7 +3219,7 @@
   (frame/run-slash model "/usage")
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
   # The body's last row, over the keys: the sentence it cuts says so.
-  (def last-body (rows (dec (find-index |(string/find "tab  range" $) rows))))
+  (def last-body (rows (dec (find-index |(string/find "esc  close" $) rows))))
   (check (string/find "…" last-body) (string "the cut summary says so: " (string/format "%q" rows)))
   # A tab's key takes no column: the sentence wraps at the row's width.
   (check (string/find "These 7 days," (rows 1)) (string "the first row is no two-word fragment: " (string/format "%q" rows)))
