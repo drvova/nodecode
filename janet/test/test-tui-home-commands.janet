@@ -3339,4 +3339,30 @@ print(json.dumps(res))
     (os/rmdir base)
     (set home/admin-call was)))
 
+(deftest "/export PATH writes a relative path in the session's folder, the one the footer and This folder name"
+  (def work (util/path-join home-dir (string "session-work-" (os/getpid))))
+  (util/mkdirp work)
+  (def body "# the session\n")
+  (def server (net/server "127.0.0.1" "0"
+                          (fn [conn]
+                            (defer (net/close conn)
+                              (def buf @"")
+                              (while (and (not (string/find "\r\n\r\n" buf)) (net/read conn 4096 buf)))
+                              (net/write conn (string "HTTP/1.1 200 OK\r\nContent-Type: text/markdown\r\n"
+                                                      "Content-Disposition: attachment; filename=\"s-home.md\"\r\n"
+                                                      "Content-Length: " (length body) "\r\nConnection: close\r\n\r\n" body))))))
+  (def model (frame-model))
+  (put (model :client) :port (in (net/localname server) 1))
+  (put model :session-cwd work)
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (def name (string "rel-" (os/getpid) ".md"))
+  (run-line model (string "/export " name))
+  (check (= body (util/slurp-or (util/path-join work name))) "written in the session's folder")
+  (check (not (os/stat (util/path-join (os/cwd) name))) "not in this shell's folder")
+  (check (= (string "Exported to ./" name) (status-said model)) (status-said model))
+  (check (= (util/path-join work "x.md") (commands/markdown-export-path "x.md" "s.md" work)) "the path read from the session's folder")
+  (when (os/stat (util/path-join (os/cwd) name)) (os/rm (util/path-join (os/cwd) name)))
+  (os/rm (util/path-join work name)) (os/rmdir work)
+  (net/close server))
+
 (finish)

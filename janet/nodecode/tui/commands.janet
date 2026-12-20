@@ -1741,11 +1741,12 @@
 
 (defn markdown-export-path
   "Where an export to ARGS writes the file the gateway named NAME: ARGS as a
-  path from this shell's folder (~/ the home's), NAME inside it when it is a
-  folder, NAME in this shell's folder when ARGS is empty."
-  [args name]
+  path from HERE, the session's folder (~/ the home's; default this shell's),
+  NAME inside it when it is a folder, NAME in HERE when ARGS is empty."
+  [args name &opt here]
+  (def here (or here (os/cwd)))
   (def args (string/trim args))
-  (def given (unless (empty? args) (util/resolve-path args)))
+  (def given (unless (empty? args) (util/resolve-path args here)))
   (defn tidy
     # `work/../RE' as `RE': the path said back is the file written.
     [p]
@@ -1767,7 +1768,7 @@
         ".." (when (pos? (length out)) (array/pop out))
         (array/push out [s n])))
     (string ;(map |(string ;$) out)))
-  (cond (nil? given) (util/path-join (os/cwd) name)
+  (cond (nil? given) (util/path-join here name)
         (or (string/has-suffix? "/" given) (util/dir? given)) (util/path-join (tidy given) name)
         # A file named with no extension is Markdown all the same.
         (let [path (tidy given)]
@@ -1777,8 +1778,9 @@
   "What /export ARGS names: [PATH FORCE REFUSAL].  A trailing `!' is FORCE; a
   path in quotes (\"…\", '…' or “…”) is PATH without them, so it may hold
   spaces.  Words after the closing quote, or after a file or folder that is
-  there when the whole is not, are no part of a path: REFUSAL says so."
-  [args]
+  there when the whole is not (from HERE, as markdown-export-path reads
+  it), are no part of a path: REFUSAL says so."
+  [args &opt here]
   (def t (string/trim (or args "")))
   (def force (string/has-suffix? "!" t))
   (def t (if force (string/trimr (string/slice t 0 -2)) t))
@@ -1788,8 +1790,8 @@
                           [(string/slice t (length open) end) (string/trim (string/slice t (+ end (length close))))])))
                     util/quote-pairs))
   (def words (string/split " " t))
-  (def there (unless (or quoted (os/stat (util/resolve-path t)))
-               (find |(os/stat (util/resolve-path (string/join (array/slice words 0 $) " ")))
+  (def there (unless (or quoted (os/stat (util/resolve-path t here)))
+               (find |(os/stat (util/resolve-path (string/join (array/slice words 0 $) " ") here))
                      (range (dec (length words)) 0 -1))))
   (defn refuse [tail how] [nil force (verbs/said-by "export" (string (verbs/curly tail) " is not part of the path: " how))])
   (cond
@@ -1803,10 +1805,10 @@
   already exists is kept unless ARGS end in `!' (WHY names it by its
   file's name, the path being on the line given back); a name the export chose
   (a folder, or no ARGS) steps to `NAME-2.md', `-3' ... past files there.
-  => [path nil] or [nil refusal]."
-  [args name]
-  (def [t force refusal] (export-path-words args))
-  (def path (when t (markdown-export-path t name)))
+  => [path nil] or [nil refusal].  HERE: the folder a relative path is from."
+  [args name &opt here]
+  (def [t force refusal] (export-path-words args here))
+  (def path (when t (markdown-export-path t name here)))
   # Named outright, the path ends in the name typed; else the export chose it.
   (def chosen (when t (or (empty? t) (not (index-of (util/basename path) [(util/basename t) (string (util/basename t) ".md")])))))
   (cond
@@ -1829,9 +1831,9 @@
   "Why PATH could not be written, in words, its place shown once: the part
   of its folder that is a file, the folder it names, else that it cannot be
   written there and where to export instead (the system's words, ERR, name
-  an open mode, not a reason)."
-  [path err]
-  (def here (string (os/cwd) "/"))
+  an open mode, not a reason).  HERE: the folder ./ names."
+  [path err &opt here]
+  (def here (string (string/trimr (or here (os/cwd)) "/\\") "/"))
   (defn shown [p] (if (string/has-prefix? here p) (string "./" (string/slice p (length here))) (util/home-abbreviated p)))
   (var dir (util/dirname path))
   (while (and (not (os/stat dir)) (not= dir (util/dirname dir))) (set dir (util/dirname dir)))
@@ -1842,11 +1844,11 @@
             "/export PATH in a folder you can write, e.g. /export notes.md")))
 
 (defn export-notice
-  "Where an export went, on one row of MODEL's status: PATH from this
-  folder (./x.md) or ~ when under either, its folders giving way, never
-  its file's name."
+  "Where an export went, on one row of MODEL's status: PATH from the
+  session's folder (./x.md, the folder the footer names) or ~ when under
+  either, its folders giving way, never its file's name."
   [model path]
-  (def here (string (os/cwd) "/"))
+  (def here (string (string/trimr (m/session-directory model) "/\\") "/"))
   (def shown (if (string/has-prefix? here path) (string "./" (string/slice path (length here)))
                (util/home-abbreviated path)))
   (def lead "Exported to ")
@@ -1868,13 +1870,15 @@
 
 (defn run-export
   "/export ARGS: this shell's session as Markdown, in a file where this
-  shell runs (markdown-export-path).  The gateway writes the text, this
-  shell the file, so a shell attached from elsewhere keeps the file."
+  shell runs, a relative path from the session's folder
+  (markdown-export-path).  The gateway writes the text, this shell the
+  file, so a shell attached from elsewhere keeps the file."
   [model args]
   (def lane (model :client))
+  (def here (m/session-directory model))
   # The line as typed, read now: the write answers after the handler.
   (def line (typed-line "export" (or args "")))
-  (if-let [why (or (nothing-to-export model) (get (export-path-words args) 2))]
+  (if-let [why (or (nothing-to-export model) (get (export-path-words args here) 2))]
     # The path typed keeps its line, as /evict's amount does.
     (composer/refuse-line model line why)
     (do
@@ -1890,10 +1894,10 @@
                                                   (or (headers "content-disposition") ""))]
                           n)
                         "session.md"))
-          (def [path refusal] (export-target args name))
+          (def [path refusal] (export-target args name here))
           (when refusal (error refusal))
           (try (do (util/mkdirp (util/dirname path)) (spit path body))
-            ([e] (error (export-write-refusal path e))))
+            ([e] (error (export-write-refusal path e here))))
           path)
         (fn [model v]
           (if-let [why (dialog/off-loop-failure v)]
@@ -1925,7 +1929,7 @@
             (run-export model here)
             (let [d (dialog/picker-dialog :title "Export as Markdown" :kind :export
                                           :input-label "Path" :input ""
-                                          :input-context "A folder or a file, from this shell's folder"
+                                          :input-context "A folder or a file, from this session's folder"
                                           :hint "enter save  esc back")]
               (put d :on-input (fn [model text]
                                  # Esc: back on the two choices.
