@@ -2228,13 +2228,14 @@ print(json.dumps(res))
   (each [w h] [[60 16] [80 24] [100 24]]
     (def model (frame-model w h))
     (def name "what-is-two-plus-two-a-question-asked-one-quiet-afternoon-2.md")
-    (each path [(string "/tmp/scratch/agents/r25b/exp-test-dir/" name) (string (os/cwd) "/" name)]
+    (def elsewhere (string "/tmp/scratch/agents/r25b/exp-test-dir/" name))
+    (each path [elsewhere (string (os/cwd) "/" name)]
       (def said (commands/export-notice model path))
       (composer/show-status model said :wrap true)
       (def shown (status-shown model))
       (def joined (string/join (map string/trim (string/split "\n" shown)) ""))
       (check (not (string/find "…" shown)) shown)
-      (check (string/find (if (string/has-prefix? "/tmp" path) "/exp-test-dir/" "./") joined) shown)
+      (check (string/find (if (= path elsewhere) "/exp-test-dir/" "./") joined) shown)
       (check (string/has-suffix? name joined) shown))))
 
 (deftest "/profile takes new, add, ls, show, rm and remove for its verbs, and a slip offers the verb's name"
