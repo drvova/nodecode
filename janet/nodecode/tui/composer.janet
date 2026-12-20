@@ -94,8 +94,10 @@
   word about the draft itself standing under it.  AMBIENT news (a turn's
   end) is no answer to the open dialog: it leaves that dialog's keys be.
   WRAP: a one-line note whose end says what to do wraps to the rows it
-  needs on a narrow window, as a failure does, rather than be cut there."
-  [model text &named error-p title held ambient wrap]
+  needs on a narrow window, as a failure does, rather than be cut there.
+  ABOUT: the open dialog the note speaks of (Ctrl+F's answer on its
+  height): it goes with that dialog, never left under the composer."
+  [model text &named error-p title held ambient wrap about]
   (def text (and (bytes? text) (string/trimr text)))
   (def text (if (and text error-p (not= :developer (model :tool-detail)))
               (let [[said hidden] (format/error-summary text)]
@@ -124,7 +126,7 @@
          @{:text text :error-p (truthy? error-p) :wrap (truthy? wrap)
            :held (truthy? (or held error-p (string/find "\n" text) (string/has-suffix? "…" text)))
            :draft (composer-draft model) :born (os/clock :monotonic) :epoch (or (model :key-epoch) 0)
-           :ambient (truthy? ambient)}))
+           :ambient (truthy? ambient) :about about}))
   nil)
 
 (defn refuse-line
@@ -142,14 +144,15 @@
 
 (defn active-status
   "The composer status while it stands, else nil: news stands its :for
-  seconds (5 unless said)."
+  seconds (5 unless said), a note about a dialog while that dialog is open."
   [model]
   (when-let [s (model :composer-status)]
-    (if (if (s :held)
-          # Held under its draft; one with a window (the exit guard's) for that long only.
-          (and (= (s :draft) (composer-draft model))
-               (or (nil? (s :for)) (< (- (os/clock :monotonic) (s :born)) (s :for))))
-          (< (- (os/clock :monotonic) (s :born)) (or (s :for) 5)))
+    (if (cond (and (s :about) (not= (s :about) (model :dialog))) false
+              (s :held)
+              # Held under its draft; one with a window (the exit guard's) for that long only.
+              (and (= (s :draft) (composer-draft model))
+                   (or (nil? (s :for)) (< (- (os/clock :monotonic) (s :born)) (s :for))))
+              (< (- (os/clock :monotonic) (s :born)) (or (s :for) 5)))
       s
       (do (put model :composer-status nil) nil))))
 

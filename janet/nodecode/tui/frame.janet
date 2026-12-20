@@ -1129,7 +1129,7 @@
                                             "At full height: a taller window shows more" "At full height"]
                         (> whole docked) ["The panel is at full height: ↑↓ scrolls" "At full height: ↑↓ scrolls" "↑↓ scrolls"]
                         ["Every row already shows" "All rows show"])]
-        (composer/show-status model (or (find |(<= (theme/text-display-width $) room) forms) (last forms)))))
+        (composer/show-status model (or (find |(<= (theme/text-display-width $) room) forms) (last forms)) :about dlg)))
     # The chord that opened the history or sessions panel takes it away.
     (and dlg (or (and (= :prompt-history (dlg :kind)) (matches :history-dialog))
                  (and (= :sessions (dlg :kind)) (matches :sessions-dialog))))

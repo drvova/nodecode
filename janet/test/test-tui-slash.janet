@@ -4413,4 +4413,16 @@
     (check (not (empty? (string/trim (rows (- h 2))))) (string/format "%dx%d: the footer stays:\n%s" w h (string/join rows "\n")))
     (press model :escape)))
 
+(deftest "ctrl+f's answer about a panel goes with it: Esc leaves no note in the composer"
+  (def model (frame-model 60 30))
+  (dialog/open-picker-dialog model "Few" (seq [i :range [0 3]] (dialog/picker-row :label (string "r" i) :value i)) nil)
+  (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+  (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+  (check (rows-carry? rows "Every row already shows") (string/format "said in the panel: %q" rows))
+  (press model :escape)
+  (check (nil? (model :dialog)) "the panel is closed")
+  (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+  (check (not (rows-carry? rows "Every row already shows")) (string/format "no note about a panel that is gone: %q" rows))
+  (check (nil? (composer/active-status model)) "no status stands"))
+
 (finish)
