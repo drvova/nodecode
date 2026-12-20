@@ -1011,4 +1011,15 @@
   (check (string/has-prefix? "5d ago" ((find |(= "r" ($ :value)) opened) :detail)) "opened, the root reads its own age")
   (check (string/has-prefix? "3m ago" ((find |(= "r1" ($ :value)) opened) :detail)) "and the fork its own"))
 
+(deftest "sessions: a short folder column keeps the folder that tells two apart, not their shared end"
+  (check (= "…/r24c/…" (commands/short-folder "/tmp/x/r24c/home/work" 11 2)) (commands/short-folder "/tmp/x/r24c/home/work" 11 2))
+  (check (= "…/tui/…" (commands/short-folder "/tmp/x/tui/work" 8 1)) (commands/short-folder "/tmp/x/tui/work" 8 1))
+  (def es [@{"id" "s-p" "title" "say hi" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/tmp/agents/r24c/home/work"}
+           @{"id" "s-q" "title" "run ls" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/tmp/scratchpad/tui/home/work"}])
+  (def rows (commands/session-tree-rows es @{} nil NOW-MS 21))
+  (def p ((find |(= "s-p" ($ :value)) rows) :detail))
+  (def q ((find |(= "s-q" ($ :value)) rows) :detail))
+  (check (string/find "r24c" p) (string "the first names r24c: " p))
+  (check (string/find "tui" q) (string "the second names tui: " q)))
+
 (finish)

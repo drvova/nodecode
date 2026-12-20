@@ -366,9 +366,14 @@
         (set tail (string (parts i) "/" tail))
         (-- i))
       (def telling (- (length parts) (or shared 0) 1))
-      (def marked (when (and (>= telling 0) (>= telling i) (>= (or shared 0) 2))
-                    (string "…/" (parts telling) "/…/" (last parts))))
-      (if (and marked (<= (text/display-width marked) width)) marked (string "…/" tail)))))
+      # Where the end alone does not reach the folder that tells it apart,
+      # that folder is kept and the shared end gives way: …/one/…/last,
+      # else …/one/… when the room holds no more.
+      (def marked (when (and (pos? (or shared 0)) (>= telling 0) (>= telling i))
+                    (find |(<= (text/display-width $) width)
+                          [;(if (>= shared 2) [(string "…/" (parts telling) "/…/" (last parts))] [])
+                           (string "…/" (parts telling) "/…")])))
+      (or marked (string "…/" tail)))))
 
 (defn session-tree-rows
   "The sessions dialog's rows from ENTRIES, the directory in fork-tree order
