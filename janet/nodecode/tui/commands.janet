@@ -906,7 +906,11 @@
           (if (and (number? conflicts) (pos? conflicts)) (string " · " conflicts " file" (if (= 1 conflicts) "" "s") " left alone: changed outside this session") "")
           (if (and can-redo (not= "redo" (cmd "direction"))) (if picked " · /redo returns to where you were" " · /redo brings the turn back") "")))
 
-(defn- navigate [model cmd]
+(defn- navigate
+  "Send the navigate_checkpoint CMD down MODEL's lane: a move made says what
+  moved; a refusal goes to REFUSE (fn [text]), the error status by default."
+  [model cmd &opt refuse]
+  (default refuse |(show model $ :error-p true))
   (lane-call model cmd (fn [model r]
                          (if (= "accepted" (r "status"))
                            # Held: the rewound prompt fills the composer,
@@ -917,10 +921,12 @@
                              (show model (navigated-text model cmd r) :held true)
                              # The head moved: the window holds another chain now.
                              (home/refresh-context-estimate model))
-                           # The gateway's words, as a sentence: "Nothing to redo".
-                           (show model (let [t (string (or (r "message") (r "status")))]
-                                         (util/capitalized t))
-                                 :error-p true)))))
+                           # A turn running is said in the TUI's words, as its
+                           # spinner's "esc stop"; else the gateway's, as a
+                           # sentence: "Nothing to redo".
+                           (refuse (if (index-of (r "code") ["turn_active" "turn_in_progress"])
+                                     (tree/turn-running-text (if-let [d (cmd "direction")] (string "/" d) "/tree"))
+                                     (util/capitalized (string (or (r "message") (r "status"))))))))))
 
 # --------------------------------------------------------------- /changes
 
@@ -1506,6 +1512,16 @@
     (admin-call model (string "image-" verb) [name]
                 (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p)))))
 
+(defn- step-checkpoint
+  "/undo or /redo (DIRECTION): a refusal keeps the line typed, to send again."
+  [model direction]
+  (def line (typed-line direction ""))
+  (defn refuse [text] (composer/refuse-line model line text))
+  (cond (m/unsent-fork? model) (show model (home/unsent-fork-text direction))
+        # Known here: the gateway would only refuse it.
+        (model :turn-in-flight) (refuse (tree/turn-running-text (string "/" direction)))
+        (navigate model {"type" "navigate_checkpoint" "direction" direction} refuse)))
+
 (defn- bare
   "A handler running F (fn [model]) when the command took no arguments, the
   no-arguments gate's line otherwise (VERB what the command alone does)."
@@ -1808,10 +1824,8 @@
                 "tree" (bare "tree" tree/open-tree-dialog)
                 # A fork not yet sent holds no turn to move: said here, as /fork
                 # says it, for the gateway knows nothing of it.
-                "undo" (bare "undo" (fn [model] (if (m/unsent-fork? model) (show model (home/unsent-fork-text "undo"))
-                                                  (navigate model {"type" "navigate_checkpoint" "direction" "undo"}))))
-                "redo" (bare "redo" (fn [model] (if (m/unsent-fork? model) (show model (home/unsent-fork-text "redo"))
-                                                  (navigate model {"type" "navigate_checkpoint" "direction" "redo"}))))
+                "undo" (bare "undo" |(step-checkpoint $ "undo"))
+                "redo" (bare "redo" |(step-checkpoint $ "redo"))
                 "themes" (fn [model args]
                            (if (empty? args) (open-themes-dialog model)
                              (try (let [name (themes/canonical-theme-name args)]

@@ -38,6 +38,12 @@
   its answer the notice (tui/commands sets it)."
   nil)
 
+(defn turn-running-text
+  "The refusal of a move asked while a turn runs: AGAIN is the command that
+  asks it again once Esc has stopped the turn (\"/undo\")."
+  [again]
+  (string "A turn is running: Esc stops it, then " again))
+
 (var http-get
   "(fn [model path then]): GET PATH from MODEL's gateway off the loop, THEN
   getting (model [status body]); [0 {}] when it could not be asked."
@@ -885,6 +891,11 @@
   [model state value &opt tree]
   (cond
     (nil? (value :turn-id)) "checkpoint carries no turn"
+    # No move is made while a turn runs: said before its moves are offered,
+    # the tree left open where it was.
+    (model :turn-in-flight)
+    (do (when tree (dialog/set-dialog model tree))
+      (turn-running-text "/tree"))
     (= "user_message" (value :kind))
     (do
       # Esc in the moves comes back to TREE, the row still highlighted.

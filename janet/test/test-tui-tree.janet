@@ -781,4 +781,15 @@
   (check (not (some |($ :heading) (tree/tree-fold-rows (tree/tree-fold-index (array/slice entries 0 2)) (format/iso-8601-ms "2026-12-14T12:00:00.000Z"))))
          "a tree whose turns all ran today has none"))
 
+(deftest "tree: while a turn runs, Enter on a turn offers no move and says to stop it first"
+  (def asked (stub-gateway @{base [200 @{"checkpoints" listing}]}))
+  (def model (frame-model))
+  (put model :turn-in-flight "t-run")
+  (commands/execute-slash-command model "/tree")
+  (frame/update model (msg/tick))
+  (press model :enter)
+  (check (= "Session tree" ((dialog/current model) :title)) "the tree stays open: no moves offered")
+  (check (= "A turn is running: Esc stops it, then /tree" (get-in model [:composer-status :text])))
+  (check (empty? (asked :navigates)) "nothing moves"))
+
 (finish)
