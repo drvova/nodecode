@@ -2536,4 +2536,33 @@ print(json.dumps(res))
   (set commands/admin-call admin)
   (set commands/api-call api))
 
+(deftest "/status in a one-row body shows a fact, never a heading alone, and the arrows step past the headings"
+  (def lane commands/lane-call)
+  (def admin commands/admin-call)
+  (def api commands/api-call)
+  (set commands/lane-call (fn [model msg then]
+                            (then model {"response" {"version" "0.9.1-janet.757.gaf7860ffa" "pid" 1 "profile" "default"
+                                                     "cells" "channel-kit 0.1.0 peripheral LOADED"}})))
+  (set commands/admin-call (fn [model verb args then] (then model "" nil)))
+  (set commands/api-call (fn [model method path body then] (then model @{"range" "today" "totals" @{}})))
+  (def model (frame-model 80 6))
+  (ig/ingest-submitted-prompt (model :state) "hello")
+  (commands/open-status-dialog model)
+  (defn body [] (let [rows (map mouse/plain-frame-row (frame/compose-frame model))
+                      at (find-index |(string/find "Status" $) rows)]
+                  (string/trim (string/replace "█" "" (rows (inc at))))))
+  (check (string/has-prefix? "Version" (body)) (string "the first fact, not 'Runtime': " (body)))
+  (def seen @[(body)])
+  (repeat 8 (press model :down) (array/push seen (body)))
+  (check (not (find |(index-of $ ["Runtime" "Cells" "Today"]) seen)) (string/format "no heading alone going down: %q" seen))
+  (check (find |(string/has-prefix? "channel-kit" $) seen) (string/format "the cell is reached: %q" seen))
+  (def up @[])
+  (repeat 8 (press model :up) (array/push up (body)))
+  (check (not (find |(index-of $ ["Runtime" "Cells" "Today"]) up)) (string/format "nor going up: %q" up))
+  (check (string/has-prefix? "Version" (last up)) (string/format "back at the top: %q" up))
+  (press model :escape)
+  (set commands/lane-call lane)
+  (set commands/admin-call admin)
+  (set commands/api-call api))
+
 (finish)

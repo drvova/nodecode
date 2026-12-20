@@ -492,6 +492,16 @@
   pulled just far enough to keep SELECTED in it (ui/list)."
   list/viewport)
 
+(defn- report-view-offset
+  "OFFSET of a report's VISIBLE-row view over ROWS, moved a row more toward
+  DELTA where the view would end on a heading whose rows are below it: a
+  heading says nothing without them."
+  [rows offset visible delta]
+  (if (and (pos? visible) (get (get rows (+ offset visible -1)) :heading)
+           (< (+ offset visible) (length rows)))
+    (max 0 (min (- (length rows) visible) (+ offset delta)))
+    offset))
+
 (defn dialog-body-viewport
   "[selection offset visible] for DIALOG's list in a HEIGHT-row body; the
   stored window settles to it, a heading coming into view with its rows."
@@ -507,6 +517,12 @@
   (when (> (dialog :view-offset) selection)
     (while (and (pos? offset) (get (get rows (dec offset)) :heading) (< (- selection (dec offset)) visible))
       (-- offset)))
+  # A report's view does not end on a heading with its rows below it
+  # (`report-view-offset'): one row shows the heading's first row, not
+  # the heading alone.  (The arrows step past it; at the top a taller
+  # view keeps the first heading in reach.)
+  (when (and (report-rows? rows) (or (= 1 visible) (pos? offset)))
+    (set offset (report-view-offset rows offset visible 1)))
   (put dialog :view-offset offset)
   [selection offset visible])
 
@@ -1860,7 +1876,7 @@
                   # so the arrows move the view a row, the edge stopping it;
                   # every row showing, they have nothing to move.
                   (let [h (dialog :view-height)
-                        off (max 0 (min (- count h) (+ (or (dialog :view-offset) 0) delta)))]
+                        off (report-view-offset rows (max 0 (min (- count h) (+ (or (dialog :view-offset) 0) delta))) h delta)]
                     (put dialog :view-offset off)
                     # The selection at the edge the view moved toward keeps it there.
                     (put dialog :selection (if (pos? delta) (min (dec count) (+ off h -1)) off)))
