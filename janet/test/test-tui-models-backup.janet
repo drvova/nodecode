@@ -720,4 +720,28 @@
   (dialog/set-dialog model nil)
   (cells/api "POST" "/api/gateway/failover" {"chain" [] "on" ["rate_limit" "outage" "slow_start" "broken_answer" "refusal"]}))
 
+(deftest "/models Main: a backup says its place, and made the main model it leaves the backups"
+  (cells/api "POST" "/api/gateway/failover" {"chain" [{"provider" "acme" "model" "m2"}]})
+  (def was models/api-call)
+  (set models/api-call (fn [model method path body then]
+                         (cond (string/has-suffix? "/model" path) (then model @{})
+                               (string/has-prefix? "/api/gateway/target" path)
+                               (then model @{"provider" "acme" "model" "m2" "efforts" @["low" "high"]})
+                               (was model method path body then))))
+  (def model (m/make-model :session-id "s-mbmain"))
+  (frame/update model (msg/window-size 100 40))
+  (put model :target @{"provider" "acme" "model" "m1"})
+  (models/open-models-picker model)
+  (defn badge-of [label] (get-in (find |(= label ($ :label)) (dialog/picker-visible-rows (dialog/current model))) [:badge 0]))
+  (check (= "backup 1" (badge-of "m2")) (string/format "Main marks the backup: %j" (badge-of "m2")))
+  (check (= "main" (badge-of "m1")) "and the main model")
+  (highlight model "m2")
+  (press model :enter)
+  (check (deep= @[] (config/get-in ["failover" "chain"])) (string/format "m2 left the chain: %j" (config/get-in ["failover" "chain"])))
+  (press model :escape)
+  (check (= "Model: acme/m2 (taken out of the backups: a backup must be another model)" (get-in model [:composer-status :text] ""))
+         (get-in model [:composer-status :text] ""))
+  (set models/api-call was)
+  (cells/api "POST" "/api/gateway/failover" {"chain" []}))
+
 (finish)

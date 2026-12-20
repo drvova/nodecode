@@ -251,12 +251,28 @@
                          :detail-yields true)))
   out)
 
+(defn- chain-pairs [state] (seq [b :in (or (and state (state "chain")) [])] {"provider" (b "provider") "model" (b "model")}))
+
+(defn- leave-backups
+  "Take [provider model] TOKENS, now the main model, out of the backup
+  chain: a backup equal to the main model fails as it does.  THEN gets
+  (model left), LEFT true when the chain held it and lets it go."
+  [model tokens then]
+  (api-call model "GET" "/api/gateway/failover" nil
+            (fn [model v]
+              (def chain (if (v :error) [] (chain-pairs v)))
+              (def left (filter |(not (and (= ($ "provider") (tokens 0)) (= ($ "model") (tokens 1)))) chain))
+              (if (= (length left) (length chain)) (then model false)
+                (api-call model "POST" "/api/gateway/failover" {"chain" left}
+                          (fn [model r] (then model (not (r :error)))))))))
+
 (defn land-model
   "Land the picked [provider model]: LANDS :session pins this session and
-  makes it the default; :default moves the gateway default alone.  THEN
-  gets (model picked-or-nil said).  QUIET says nothing on success and hands
-  THEN the line it held as SAID: the next view (setup's next step, the
-  effort view) would lose its hints under a status, so it says it after."
+  makes it the default; :default moves the gateway default alone.  A
+  backup it was leaves the chain, and the line says so.  THEN gets (model
+  picked-or-nil said).  QUIET says nothing on success and hands THEN the
+  line it held as SAID: the next view (setup's next step, the effort view)
+  would lose its hints under a status, so it says it after."
   [model tokens lands then &named quiet]
   (def [p mdl] tokens)
   (def path (if (= lands :session) (string "/api/gateway/sessions/" (m/session-id model) "/model") "/api/gateway/model"))
@@ -264,12 +280,15 @@
             (fn [model v]
               (if (v :error)
                 (do (show model (v :error) :error-p true) (when then (then model nil nil)))
-                (let [said (string "Model: " p "/" mdl)
-                      held (and quiet (not= "failed" (v "shared_config")))]
-                  (paint/refresh-target model)
-                  (unless held
-                    (show model (string said (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") ""))))
-                  (when then (then model tokens (when held said))))))))
+                (leave-backups
+                  model tokens
+                  (fn [model left]
+                    (let [said (string "Model: " p "/" mdl (if left " (taken out of the backups: a backup must be another model)" ""))
+                          held (and quiet (not= "failed" (v "shared_config")))]
+                      (paint/refresh-target model)
+                      (unless held
+                        (show model (string said (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") ""))))
+                      (when then (then model tokens (when held said))))))))))
 
 (defn- in-order?
   "Whether every token of WANTED stands in HAY's tokens in order, each
@@ -476,7 +495,6 @@
 
 (defn- tab-index [tab] (or (find-index |(= tab ($ :value)) models-tabs) 0))
 
-(defn- chain-pairs [state] (seq [b :in (or (and state (state "chain")) [])] {"provider" (b "provider") "model" (b "model")}))
 
 (defn backup-summary
   "The notice a failover write answers: the chain and the triggers on."
@@ -732,6 +750,18 @@
             (and select (find |(deep= select ($ :value)) (dialog/picker-visible-rows d)))
             (dialog/picker-reseat-selection d select)
             (dialog/picker-seat-top d)))
+    (defn mark-rows []
+      # The model this session runs on says so: "main", which reads true
+      # on Auxiliary too, where it is not the auxiliary's own pick.
+      (let [t (or (model :target) {})]
+        (each r model-rows
+          (when (deep= (r :value) [(get t "provider") (get t "model")])
+            (put r :badge ["main" :success]))))
+      # The ones the chain holds say their place, on every tab that lists
+      # the models (Add a backup is handed the chain; the others read it).
+      (each [i b] (pairs (or chain (chain-pairs state)))
+        (when-let [r (find |(deep= ($ :value) [(b "provider") (b "model")]) model-rows)]
+          (unless (r :badge) (put r :badge [(string "backup " (inc i)) :muted])))))
     (defn read-into [path own-tab setter]
       (api-call model "GET" path nil
                 (fn [model v]
@@ -741,7 +771,7 @@
                     (restock (= own-tab (on-tab)))))))
     (unless (or setup (= lands :backup))
       (dialog/register-picker-tabs d models-tabs (tab-index tab))
-      (read-into "/api/gateway/failover" "backup" (fn [v] (set state v)))
+      (read-into "/api/gateway/failover" "backup" (fn [v] (set state v) (mark-rows)))
       (read-into "/api/gateway/auxiliary-model" "aux" (fn [v] (set aux v)))
       (read-into "/api/gateway/decider-model" "decider" (fn [v] (set decider v))))
     (when (= lands :backup) (put d :title "Add a backup"))
@@ -754,16 +784,7 @@
         (set load-error (v :error))
         (def rows (if (v :error) @[] (models-rows v)))
         (set model-rows (if provider (filter |(or (= provider ($ :key)) (and ($ :heading) (= provider ($ :label)))) rows) rows))
-        # The model this session runs on says so: "main", which reads true
-        # on Auxiliary too, where it is not the auxiliary's own pick.
-        (let [t (or (model :target) {})]
-          (each r model-rows
-            (when (deep= (r :value) [(get t "provider") (get t "model")])
-              (put r :badge ["main" :success]))))
-        # Add a backup marks the ones the chain holds already, by place.
-        (each [i b] (pairs (or chain []))
-          (when-let [r (find |(deep= ($ :value) [(b "provider") (b "model")]) model-rows)]
-            (unless (r :badge) (put r :badge [(string "backup " (inc i)) :muted]))))
+        (mark-rows)
         # A second reading (the refreshed listings) keeps the reader's row.
         (restock (not seated))
         (when provider (put d :title (string "Models · " provider)))
