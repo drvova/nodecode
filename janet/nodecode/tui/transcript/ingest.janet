@@ -593,13 +593,16 @@
 # it; once kept, that /tree marks the fork point (it lists this fork's
 # own turns and the ones it came off with, never the parent's others).
 # TITLE, when given, stands for the parent's (layout passes it cut to fit,
-# or "" to leave it out).
-(defn fork-point-text [row &opt title]
+# or "" to leave it out); SHORT, the narrowest wording.
+(defn fork-point-text [row &opt title short]
   (default title (row :fork-title))
   (def turns (row :fork-turns))
   (string "◆ Forked" (if (format/text? title) (string " from “" (string/trim title) "”") "")
           (if (and turns (pos? turns)) (string " after turn " turns) "")
-          (if (row :fork-unsent) " · send a prompt to keep it" " · /tree marks the fork point")))
+          (cond (and short (row :fork-unsent)) " · send to keep"
+                short " · see /tree"
+                (row :fork-unsent) " · send a prompt to keep it"
+                " · /tree marks the fork point")))
 
 (defn ingest-fork-point
   "Mark where a fork's inherited turns end: a `◆ Forked from “TITLE” after

@@ -1141,6 +1141,21 @@
   (default offset 0)
   (seq [[s e tone] :in (hl/prompt-spans line :command first)] (mspan (+ offset s) (+ offset e) :tone tone)))
 
+(defn- fork-line-fit
+  "A fork's line T in ROOM columns. Too wide, it cuts the parent's title
+  inside its quotes, so `after turn N' and what to do next stay; narrower,
+  the title goes, then `after turn N', then what to do next takes its short
+  words: it is the part kept longest, never dropped whole."
+  [row t room]
+  (def title (string/trim (or (row :fork-title) "")))
+  (def title-room (- room (- (theme/text-display-width t) (theme/text-display-width title))))
+  (def plain (merge row {:fork-turns 0}))
+  (def narrow (ig/fork-point-text plain "" true))
+  (or (find |(and $ (<= (theme/text-display-width $) room))
+            [t (when (>= title-room 4) (ig/fork-point-text row (text/clip title title-room)))
+             (ig/fork-point-text row "") (ig/fork-point-text plain "") narrow])
+      (text/clip narrow room)))
+
 (defn row-llines
   "The logical lines for ROW under the row-chrome table; INSET, the columns
   a card insets them by, narrows a header that must stay one row."
@@ -1224,28 +1239,17 @@
         :finish-divider (let [t (if (row :worked) (ig/turn-worked-text (row :worked)) (string/trim text))
                               build |(lline :text $ :tone :muted :role :status :hang 2 :spans (diamond-spans $))
                               room ((lline-widths (build t) width) 0)
-                              # A fork's line too wide cuts the parent's title inside
-                              # its quotes, so "after turn N" and what to do next stay;
-                              # narrower, the title goes, then "after turn N": what to
-                              # do next is the part it keeps longest.
-                              t (if (and (row :fork-point) (> (theme/text-display-width t) room))
-                                  (let [title (string/trim (or (row :fork-title) ""))
-                                        title-room (- room (- (theme/text-display-width t) (theme/text-display-width title)))
-                                        bare (ig/fork-point-text row "")]
-                                    (cond
-                                      (>= title-room 4) (ig/fork-point-text row (text/clip title title-room))
-                                      (<= (theme/text-display-width bare) room) bare
-                                      (ig/fork-point-text (merge row {:fork-turns 0}) "")))
-                                  t)
-                              parts (string/split " · " t)
-                              # Too wide for one row: whole " · " parts go from the end
-                              # (the time and the calls stay longest), never a lone word
-                              # wrapped; the time alone too wide is cut with its …, so
-                              # the line never takes a short window's rows from the reply.
-                              fits (find |(<= (theme/text-display-width $) room)
-                                         (seq [n :down-to [(length parts) 1]]
-                                           (string/join (array/slice parts 0 n) " · ")))]
-                          [(build (or fits (text/clip (first parts) room)))])
+                              parts (string/split " · " t)]
+                          # Too wide for one row: whole " · " parts go from the end
+                          # (the time and the calls stay longest), never a lone word
+                          # wrapped; the time alone too wide is cut with its …, so
+                          # the line never takes a short window's rows from the reply.
+                          [(build (if (row :fork-point)
+                                    (fork-line-fit row t room)
+                                    (or (find |(<= (theme/text-display-width $) room)
+                                              (seq [n :down-to [(length parts) 1]]
+                                                (string/join (array/slice parts 0 n) " · ")))
+                                        (text/clip (first parts) room))))])
         :eviction-divider (let [t (string/trim text)]
                             [(lline :text t :tone :muted :role :status :hang 2 :dim true :spans (diamond-spans t))])
         :pending-input nil
