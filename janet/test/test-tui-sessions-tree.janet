@@ -1257,4 +1257,17 @@
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
 
+(deftest "sessions: a folded session holding the one open now says so on its row"
+  (def badge (fn [rows id] ((find |(= id ($ :value)) rows) :badge)))
+  # Folded at the top: its row is the only mark of where the open fork is.
+  (def top (commands/session-tree-rows entries @{} "s-a1x" NOW-MS))
+  (check (deep= ["current inside" :success] (badge top "s-a")) (string/format "%q" (badge top "s-a")))
+  # Opened one level: the fork still folded over it carries the mark, not its parent.
+  (def one (commands/session-tree-rows entries @{"s-a" true} "s-a1x" NOW-MS))
+  (check (nil? (badge one "s-a")) "an open parent shows the fork's own row instead")
+  (check (deep= ["current inside" :success] (badge one "s-a1")) (string/format "%q" (badge one "s-a1")))
+  (check (nil? (badge one "s-a2")) "a sibling holds nothing")
+  # One that holds another session than the open one is not marked.
+  (check (nil? (badge (commands/session-tree-rows entries @{} "s-b" NOW-MS) "s-a")) "nothing inside"))
+
 (finish)

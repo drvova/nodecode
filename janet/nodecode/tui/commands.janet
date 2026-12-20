@@ -469,7 +469,8 @@
   "The sessions dialog's rows from ENTRIES, the directory in fork-tree order
   (GET /api/gateway/sessions: id, parent_id, depth, updated_at, ...): a
   session's forks drawn only while its id is in OPEN, under a heading for
-  each day the top-level sessions moved on; HERE badged current.
+  each day the top-level sessions moved on; HERE badged current, and a
+  folded session holding it `current inside'.
   DETAIL-WIDTH, the columns the details get, fits every row's folder in
   what the age leaves; a forks count goes first when short of room."
   [entries open here &opt now-ms detail-width]
@@ -483,6 +484,13 @@
       (def named (find |(and (string? $) (pos? (length (string/trim $)))) [(p "title") (p "prompt")]))
       (when named (string "Fork of " (util/first-line (string/trim named))))))
   (defn forks-text [n] (if n (string "  " n (if (= n 1) " fork" " forks")) ""))
+  # HERE's forebears: a folded one holding it says so, its row then the
+  # only mark of where the open session is.
+  (def holds-here @{})
+  (var up (get-in by-id [here "parent_id"]))
+  (while (and (string? up) (not (holds-here up)))
+    (put holds-here up true)
+    (set up (get-in by-id [up "parent_id"])))
   # The rows listed, each with its entry and forks, for their details.
   (def listed @[])
   (def out @[])
@@ -511,7 +519,8 @@
                   :cut-tight true
                   :shown (when-let [f (and (not (string? (e "title"))) (not (string? (e "prompt"))) (fork-name e))]
                            (first (util/clip-words f 64)))
-                  :badge (when (= here id) ["current" :success])))
+                  :badge (cond (= here id) ["current" :success]
+                               (and n (not (open id)) (holds-here id)) ["current inside" :success])))
       (array/push out r)
       (array/push listed [r e n])
       (when (and n (not (open id))) (set hide-below depth))))
