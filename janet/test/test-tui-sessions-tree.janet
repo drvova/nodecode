@@ -1364,4 +1364,23 @@
   (set commands/admin-call was-call)
   (set commands/snapshot-names was-names))
 
+(deftest "sessions: at any width the folder column never gives two folders one name, and keeps one form on every row"
+  (def es [@{"id" "s-p" "title" "Blue parent" "parent_id" :null "depth" 0 "updated_at" today
+             "working_directory" "/tmp/c/s/27/scratchpad/agents/r44c/home/work"}
+           @{"id" "s-q" "title" "Run ls then say done" "parent_id" :null "depth" 0 "updated_at" today
+             "working_directory" "/tmp/c/s/27/scratchpad/tui/home/work"}
+           @{"id" "s-r" "title" "Yellow fork" "parent_id" :null "depth" 0 "updated_at" today
+             "working_directory" "/tmp/c/s/27/scratchpad/tui/home/work"}])
+  (loop [w :range [14 60]]
+    (def rows (commands/session-tree-rows es @{} nil NOW-MS w))
+    (defn folder [id] (string/trim (string/slice ((find |(= id ($ :value)) rows) :detail) 8)))
+    (def p (folder "s-p"))
+    (def q (folder "s-q"))
+    (check (or (empty? p) (not= p q)) (string/format "%d: the two folders read apart: %q %q" w p q))
+    (check (= q (folder "s-r")) (string w ": one folder reads the same on each of its rows"))
+    (check (not (and (string/has-suffix? "/…" p) (string/has-suffix? "/…/work" q)))
+           (string/format "%d: one form on every row: %q %q" w p q))
+    (check (not (and (string/has-suffix? "/…" q) (string/has-suffix? "/…/work" p)))
+           (string/format "%d: one form on every row: %q %q" w p q))))
+
 (finish)

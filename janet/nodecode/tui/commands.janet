@@ -451,8 +451,10 @@
   (32 unless said) its last folders under …/, the end that tells two
   folders apart.  When its last SHARED folders end another folder listed
   too, the one before them is what tells the two apart: kept, as
-  …/one/…/last, where the end alone would not reach it."
-  [path &opt width shared]
+  …/one/…/last (…/one/… when SHORT, or when the room holds no more), where
+  the end alone would not reach it, and "" when not even …/one/… fits:
+  the shared end alone would read the same as the other folder's."
+  [path &opt width shared short]
   # The room it is given, down to the six columns a folder's name needs
   # (session-tree-rows leaves out a folder with less): a wider floor ran
   # past the column, which cut it to a lone `…'.
@@ -469,11 +471,12 @@
       # Where the end alone does not reach the folder that tells it apart,
       # that folder is kept and the shared end gives way: …/one/…/last,
       # else …/one/… when the room holds no more.
-      (def marked (when (and (pos? (or shared 0)) (>= telling 0) (<= telling i))
-                    (find |(<= (text/display-width $) width)
-                          [;(if (>= shared 2) [(string "…/" (parts telling) "/…/" (last parts))] [])
-                           (string "…/" (parts telling) "/…")])))
-      (or marked (string "…/" tail)))))
+      (if (and (pos? (or shared 0)) (>= telling 0) (<= telling i))
+        (or (find |(<= (text/display-width $) width)
+                  [;(if (and (>= shared 2) (not short)) [(string "…/" (parts telling) "/…/" (last parts))] [])
+                   (string "…/" (parts telling) "/…")])
+            "")
+        (string "…/" tail)))))
 
 (defn- tree-row-label
   "A sessions row's label: NAME indented to DEPTH, after ARROW, the fold
@@ -571,6 +574,11 @@
               (def widest (max 0 ;(map |(length (tail-text ($ 1) ($ 2))) listed)))
               (def beside (- detail-width 8 2 widest))
               (if (>= beside 6) beside (- detail-width 8 2))))
+  (defn folder-text [e short]
+    (short-folder (e "working_directory") room (shared-end (folder-parts (e "working_directory"))) short))
+  # One form on every row: where one folder keeps only …/one/…, the others
+  # leave out their shared end too, rather than read …/one/…/last beside it.
+  (def short (and room (>= room 6) (some |(string/has-suffix? "/…" (folder-text ($ 1) false)) listed)))
   (each [r e n] listed
     # The age first, at one width: two sessions with one title in one
     # folder differ by it, and every folder starts in one column after it.
@@ -583,8 +591,7 @@
                          second (cond one-folder (string/format "%-8s" (msgs e))
                                       # Under six columns a folder is a lone "…" that names nothing: none.
                                       (and room (< room 6)) ""
-                                      (short-folder (e "working_directory") room
-                                                    (shared-end (folder-parts (e "working_directory")))))
+                                      (folder-text e short))
                          full (string/trimr (string age "  " second forks))]
                      # Short of room, whole columns go, never part of one: the
                      # forks, then the messages or folder, then the age.
