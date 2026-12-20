@@ -147,14 +147,18 @@
   ARGS the trimmed tail, TYPED the name as typed (a refused line goes back
   as it was); nil when TEXT is no slash command.  A first word holding
   another / names no command but a path (`/etc/hosts explain this'), and
-  `//' escapes a line meant as text: both are prompts."
+  `//' escapes a line meant as text: both are prompts.  A command's name
+  with a slash after it and no such folder (`/help/') is a slip, kept as
+  the name typed so it is refused as an unknown command, not sent."
   [text]
   (def t (string/trim (or text "")))
   (when (string/has-prefix? "/" t)
     (def rest (string/slice t 1))
     (def end (or (find-index |(index-of $ [32 9 10 13]) rest) (length rest)))
     (def name (string/slice rest 0 end))
-    (unless (string/find "/" name)
+    (def slip (and (string/has-suffix? "/" name) (= 1 (length (string/find-all "/" name)))
+                   (find-command (string/slice name 0 -2)) (not (os/stat (string "/" name)))))
+    (when (or slip (not (string/find "/" name)))
       [(string/ascii-lower name) (string/trim (string/slice rest end)) name])))
 
 (defn prompt-text

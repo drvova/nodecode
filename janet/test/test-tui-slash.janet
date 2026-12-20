@@ -3399,4 +3399,15 @@
             ((commands/export-target (string d "/plain") "s.md") 1))
          "a bare name is named as the file it means"))
 
+(deftest "slash: a command's name with a slash after it is refused as a slip, not sent"
+  (def model (frame-model 100 30))
+  (type-string model "/help/")
+  (press model :enter)
+  (check (= "Unknown command /help/: did you mean /help? /help lists them; start with // to send it as text"
+            (status-said model))
+         (status-said model))
+  (check (= "/help/" (composer-value model)) "the line stays to fix")
+  (check (nil? (slash/parse-slash-input "/etc/ what is in here")) "a folder that is no command is a path, a prompt")
+  (check (nil? (slash/parse-slash-input "/help/topics")) "a path past the slash stays a path"))
+
 (finish)
