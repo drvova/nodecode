@@ -2748,7 +2748,7 @@
   (set commands/api-call (fn [model method path & _] (array/push called path) nil))
   (each [line usage] [["/rename help" "Usage: /rename [NAME] · "] ["/rename --help" "Usage: /rename [NAME] · "]
                       ["/export -h" "Usage: /export [PATH] · "] ["/btw help" "Usage: /btw QUESTION · "]
-                      ["/compact HELP" "Usage: /compact [all|half|quarter|PERCENT|through TURN] · "]
+                      ["/compact HELP" "Usage: /compact [all|half|quarter|three quarters|PERCENT|through TURN] · "]
                       ["/themes help" "Usage: /themes [THEME] · "] ["/quit help" "Usage: /quit · "]]
     (editor/reset (model :editor))
     (dialog/set-dialog model nil)
@@ -2805,7 +2805,7 @@
 (deftest "slash: a refusal after an alias names the alias typed"
   (def model (frame-model 100 30))
   (commands/execute-slash-command model "/compact nope")
-  (check (= "No amount named “nope”: /compact takes all, half, a quarter, a percent or through tN" (status-said model)) (status-said model))
+  (check (= "No amount named “nope”: /compact takes all, half, a quarter, three quarters, a percent or through tN" (status-said model)) (status-said model))
   (editor/reset (model :editor))
   (def was commands/api-call)
   (set commands/api-call (fn [model method path body then & _] (then model @{"efforts" ["low" "high"]})))
@@ -3628,5 +3628,18 @@
   (check (find |(string/find "While a turn runs, queue the prompt" ($ :detail)) tabs) (string/format "%j" (map |($ :detail) tabs)))
   (check (find |(string/find "suggestion in the menu" ($ :detail)) tabs) (string/format "%j" (map |($ :detail) tabs)))
   (check (not (find |(string/find "turn-queue" ($ :detail)) tabs)) "no internal word"))
+
+(deftest "/help's /web and /evict pages say it in this window's words, and /evict names every amount it takes"
+  (def by-label (fn [l] (find |(= l ($ :label)) (commands/help-dialog-rows (frame-model 100 30)))))
+  (def web (by-label "/web"))
+  (check (string/find "“nodecode web”" (web :help)) (web :help))
+  (check (not (string/find "`" (web :help))) "no shell quotes")
+  (def evict (by-label "/evict"))
+  (check (not (string/find "Gateway" (evict :help))) (evict :help))
+  (check (string/find "three quarters" (evict :usage)) (evict :usage))
+  (def model (frame-model 80 24))
+  (type-string model "/evict nope")
+  (press model :enter)
+  (check (string/find "three quarters" (status-said model)) (status-said model)))
 
 (finish)

@@ -1859,7 +1859,7 @@
                             (and (number? percent) (not valid))
                             (refuse-args model "evict" args (string "No amount named “" t "”: a percent is a whole number from 1 to 100"))
                             (not (or (empty? t) through valid))
-                            (refuse-args model "evict" args (string "No amount named “" t "”: /" (or typed-name "evict") " takes all, half, a quarter, a percent or through tN"))
+                            (refuse-args model "evict" args (string "No amount named “" t "”: /" (or typed-name "evict") " takes all, half, a quarter, three quarters, a percent or through tN"))
                             # A session with no prompt has nothing to drop: said
                             # before any menu opens, as /export and /fork do.
                             # An amount typed keeps its line, as any refusal does.

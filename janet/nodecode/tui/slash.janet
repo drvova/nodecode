@@ -49,8 +49,8 @@
            :help-detail "The settings this organism reads on one sheet in the middle of the window, each one's value on its row: the theme, the transcript view, the default model, its reasoning effort, the providers, the chat channels and the account. Enter opens the dialog that changes it")
     (entry "models" "Show or change the main, auxiliary and decider models" :args "[PROVIDER MODEL]" :guarded true :aliases ["model"]
            :help-detail "Opens on providers, each with its models; a provider not connected yet asks for its key first. Main is this session's model and the one new sessions start on; after choosing one, its reasoning effort view opens too. /model PROVIDER MODEL (or provider/model) sets this session's model at once, when the provider lists it")
-    (entry "evict" "Drop the oldest turns from the provider context" :args "[all|half|quarter|PERCENT|through TURN]" :aliases ["compact"]
-           :help-detail "Force a context eviction on the active Gateway session: half, a quarter, three quarters or all of its retained history, or every retained turn through one picked from /context's history list")
+    (entry "evict" "Drop the oldest turns from the provider context" :args "[all|half|quarter|three quarters|PERCENT|through TURN]" :aliases ["compact"]
+           :help-detail "Drop the oldest turns of this session from the model's context: half, a quarter, three quarters or all of them, or every turn through one picked in /context's history list")
     (entry "context" "Show this session's context window and usage" :args "[prompt|tools|history|time]"
            :help-detail "Occupancy (the newest provider round's prompt) over the effective window -- configured or the default -- split into its parts: the standing prompt, the tools and the history. A part opens to what it holds, history to its turns, where Enter evicts through one; over time charts each round's prompt from the log")
     (entry "btw" "Ask a quick side question about this session, outside its turns" :args "QUESTION"
@@ -85,7 +85,7 @@
     (entry "gateway" "Set up a chat channel (Telegram, Slack, Discord) or see which run" :args "[setup [CHANNEL]]"
            :help-detail "Where it stands, and a chat channel -- Telegram, Slack, Discord -- set up step by step: the bot's token, the people it answers, a test message")
     (entry "web" "Open this organism in a browser tab"
-           :help-detail "What `nodecode web' does: the page's link, opened where there is a display. The operator token rides after the link's #, which a browser never sends to a server: keep the link to yourself. Needs the web cell: turn web on in /cells")
+           :help-detail "What “nodecode web” does: the page's link, opened where there is a display. The operator token rides after the link's #, which a browser never sends to a server: keep the link to yourself. Needs the web cell: turn web on in /cells")
     (entry "setup" "Set up the organism" :guarded true
            :help-detail "Connect a provider, pick a model and its reasoning effort")
     (entry "import" "Bring another coding agent's home into this one: preview first, then apply" :args "[FOLDER]"
