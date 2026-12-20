@@ -3857,4 +3857,16 @@ print(json.dumps({"seen": seen}))
     (check (string/find "Tea time" (rows (if (< h 9) 0 1))) (string/format "60x%d: the header where it belongs: %q" h rows))
     (set last-n n)))
 
+(deftest "a dated stamp stands beside a message's first row only where the row's words keep half its columns"
+  (def src "calc.py defines a function add(a, b) that returns their sum, and nothing else.")
+  (defn first-row [clock width]
+    (first ((lay/llines-rows (lay/stamp-transcript-llines (md/markdown-llines src :width width) clock width) width) 1)))
+  # A 44-column window wraps transcript rows at 40.
+  (def narrow (first-row "Mon 14 Dec, 2:15 AM" 40))
+  (check (not (string/find "Mon 14 Dec" narrow)) (string "no dated stamp at 40: " narrow))
+  (check (string/find "calc.py defines a function" narrow) (string "the row filled with words: " narrow))
+  (check (string/find "2:15 AM" (first-row "2:15 AM" 40)) "a time alone still fits at 40")
+  (def wide (first-row "Mon 14 Dec, 2:15 AM" 60))
+  (check (string/find "Mon 14 Dec, 2:15 AM" wide) (string "at 60 the date stands: " wide)))
+
 (finish)

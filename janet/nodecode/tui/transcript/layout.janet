@@ -182,8 +182,17 @@
 
 (def aside-min-width "Narrowest frame a line's aside stands in." 40)
 
+(defn- aside-fits?
+  "Whether an aside reading TEXT stands at the right of a ROLE line's first
+  row at WIDTH: a frame 40 wide at least, and the row's words keeping half
+  its columns, so a dated stamp never leaves a word or two beside it."
+  [role text width]
+  (def room (- width ((theme/body-gutter role) 2) theme/transcript-right-padding))
+  (and (>= width aside-min-width)
+       (>= (- room 2 (theme/text-display-width text)) (div room 2))))
+
 (defn lline-aside-shown [line width]
-  (and (line :aside) (>= width aside-min-width) (line :aside)))
+  (and (line :aside) (aside-fits? (line :role) ((line :aside) :text) width) (line :aside)))
 
 (defn lline-widths "[first-row-width continuation-width] for LINE at WIDTH." [line width]
   (def [_ _ first-indent cont-indent] (theme/body-gutter (line :role)))
@@ -1093,9 +1102,10 @@
 (defn stamp-transcript-llines
   "LINES with CLOCK muted at the right end of the first one's first row (a
   heading's too, and a code block's label row), or on a row of its own
-  above a rule, an image, a grid or a block that cannot be cut short."
+  above a rule, an image, a grid or a block that cannot be cut short;
+  none where it would leave the first row's words under half its columns."
   [lines clock width]
-  (if (or (empty? lines) (< width aside-min-width))
+  (if (or (empty? lines) (not (aside-fits? ((first lines) :role) clock width)))
     lines
     (let [first-line (first lines)
           aside (seg :text clock :tone :muted)]
