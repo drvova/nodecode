@@ -956,6 +956,9 @@
               (composer/show-status model "Queued behind the running turn"))))
     # The organism's open questions: each new one shown once; a typed line
     # naming a choice of the oldest answers it (submit).
+    # The sessions whose turns run now, any shell's: a quit asks first
+    # while one this shell left mid-turn is among them.
+    "organism.activity" (put model :running-sessions (or (p "sessions") @[]))
     "organism.questions"
     (do (put model :questions (or (p "questions") @[]))
       (unless (model :asked) (put model :asked @{}))
@@ -1010,7 +1013,12 @@
   (when (and (model :standby-fork) (not= session-id (get (model :standby-fork) "id"))) (put model :standby-fork nil))
   # The session left, for Ctrl+S to offer first: back is one Enter away.
   (when (and (model :session-id) (not= session-id (model :session-id)))
-    (put model :previous-session (model :session-id)))
+    (put model :previous-session (model :session-id))
+    # Left mid-turn, its turn runs on: a quit would stop it, so it asks
+    # first while the organism says it runs (exit-guard/running-turn-hint).
+    (when (model :turn-in-flight)
+      (unless (model :left-running) (put model :left-running @{}))
+      (put (model :left-running) (model :session-id) (or (format/text? (model :session-title)) ""))))
   (prompt-stash/switch-draft model (model :session-id) session-id)
   (put model :session-id session-id)
   (put model :state (ig/make-state))
@@ -1105,8 +1113,9 @@
                                      (if empty "" "; your draft is kept in history"))))
     # A turn running: a stray Ctrl+D or Ctrl+Q would end it with the shell,
     # so quitting asks a second press, as Ctrl+C does.
-    (and (matches :quit) empty (model :turn-in-flight) (not (exit-guard/armed? model)))
-    (exit-guard/arm! model (string "A turn is running: press " (if (= code "d") "ctrl+d" "ctrl+q") " again to quit and stop it"))
+    (and (matches :quit) empty (not (exit-guard/armed? model))
+         (exit-guard/running-turn-hint model (string "press " (if (= code "d") "ctrl+d" "ctrl+q"))))
+    (exit-guard/arm! model (exit-guard/running-turn-hint model (string "press " (if (= code "d") "ctrl+d" "ctrl+q"))))
     (and (matches :quit) (not (and ctrl (= code "d") (not empty))))
     (set cmd (msg/quit-cmd))
     (and ctrl (not alt) (index-of code ["c" "x"]) (editor/selection ed))

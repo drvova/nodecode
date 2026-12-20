@@ -50,6 +50,23 @@
   (when-let [s (model :composer-status)] (put s :for exit-window) (put s :held true))
   nil)
 
+(defn running-turn-hint
+  "What a quit says first while a turn runs that it would stop, or nil:
+  this session's, or one in a session this shell left mid-turn (a /clear,
+  a switch) that the organism still runs (:running-sessions, its activity).
+  AGAIN is the second press, as said (`/exit', `press ctrl+q')."
+  [model again]
+  (def tail (string ": " again " again to quit and stop it"))
+  (def left (when-let [running (model :running-sessions)]
+              (find |(and (not= $ (model :session-id)) (find (fn [r] (= $ (get r "id"))) running))
+                    (sort (keys (or (model :left-running) {}))))))
+  (cond (model :turn-in-flight) (string "A turn is running" tail)
+        left (let [title (get-in model [:left-running left])]
+               (if (empty? title)
+                 (string "A turn is running in another session" tail)
+                 (composer/titled-status model "A turn is running in “" title (string "”" tail)
+                                         (string "A turn is running in another session" tail))))))
+
 (defn armed-over?
   "Whether the guard stands armed by the typed command DRAFT, still as it
   was put back: Enter on it is the second press, and keeps the guard."
