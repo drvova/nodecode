@@ -911,11 +911,20 @@
                 0))
   (cond
     (= cap (length rows)) [rows nil]
-    # One row: the row itself, marked cut, says more than a count of the
-    # rows it leaves out would; PgDn pages it a row at a time.
+    # One row: the row itself says more than a count of the rows it leaves
+    # out would; PgDn pages it a row at a time.  Where :summary-form leaves
+    # it room, the row names the key to the rest; else, with rows after
+    # it, it is marked cut, and the last row is not.  The marker is the
+    # row, measured as the line a longer summary ends on is.
     (= cap 1)
-    (let [row (rows offset)]
-      [@[@[;row (seg :text "…" :tone (get (last row) :tone :muted))]] nil])
+    (let [row (rows offset)
+          below (- (length rows) offset 1)
+          [way] (or (dialog :summary-form) [:long true])
+          key (when (and way (dialog :summary-scrolls)) (cond (pos? below) "pgdn" (pos? offset) "pgup"))
+          row (cond key @[;row (seg :text (string " · " key) :tone :muted)]
+                    (pos? below) @[;row (seg :text "…" :tone (get (last row) :tone :muted))]
+                    row)]
+      [@[row] row])
     (pos? offset)
     (let [end (summary-window-end dialog offset (dec cap))
           below (- (length rows) end)
@@ -946,8 +955,9 @@
   beats nothing.  A summary that scrolls (:summary-scrolls, moved by
   PgUp/PgDn) shows the rows from :summary-offset on, cut at a part's start
   too; scrolled to its end, the line counting the rows above comes first,
-  over the rows it counts.  A summary cut to one row shows that row,
-  marked cut, and no count: from :summary-offset where it pages.  A window a part's start cuts short is filled
+  over the rows it counts.  A summary cut to one row shows that row and
+  no count, from :summary-offset where it pages: the key to the rest after
+  it where it fits, else `…' where rows follow it.  A window a part's start cuts short is filled
   with blank rows before its line, so the panel keeps its height while the
   summary pages."
   [dialog]
@@ -1888,10 +1898,12 @@
         # A narrow panel keeps the count whole: the way to the rest goes
         # short, or goes.
         (def room (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right 1))
+        # None fits: the narrowest form, not the default's widest.
         (put dialog :summary-form
-             (find (fn [form] (put dialog :summary-form form)
-                     (<= (lay/segs-display-width (or ((summary-cut dialog) 1) [])) room))
-                   [[:long true] [:short true] [:short nil] [:short nil true] [nil true] [nil nil]])))))
+             (or (find (fn [form] (put dialog :summary-form form)
+                         (<= (lay/segs-display-width (or ((summary-cut dialog) 1) [])) room))
+                       [[:long true] [:short true] [:short nil] [:short nil true] [nil true] [nil nil]])
+                 [nil nil])))))
   (cut-summary)
   # A cut into the summary's first part (the walk's state: a cell it
   # turned on) takes the field's note away first, a refusal never: the

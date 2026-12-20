@@ -1251,4 +1251,30 @@
            (string/format "at the end: pgup alone %j" seen))
     (press model :escape)))
 
+(deftest "gateway setup: a guide cut to one row by a refusal marks a row cut only where rows follow, and names the key where it has room"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism long-guide)))
+  (defer (set channel-setup/make-call saved)
+    (def model (frame-model 30 9))
+    (channel-setup/open-channel-setup model "discord")
+    (settle model |(and $ ($ :input-label)))
+    # Enter with the token empty: the refusal takes two rows, the guide keeps one.
+    (press model :enter)
+    (defn guide-row [] (mouse/plain-frame-row ((frame/compose-frame model) 1)))
+    (guide-row)
+    (check (= 1 ((dialog/current model) :summary-cap)) "the guide is cut to one row")
+    (def seen @[])
+    (for _ 0 60
+      (array/push seen (string/trimr (guide-row)))
+      (press model :page-down))
+    (def n (length ((dialog/current model) :summary-rows)))
+    (check (= (dec n) ((dialog/current model) :summary-offset)) "PgDn reaches the guide's last row")
+    (def end (last seen))
+    (check (not (string/has-suffix? "…" end)) (string/format "the last row is not marked cut: %q" end))
+    (each row (distinct (slice seen 0 (index-of end seen)))
+      (check (or (string/has-suffix? "…" row) (string/has-suffix? "· pgdn" row))
+             (string/format "a row with more after it says so: %q" row)))
+    (check (find |(string/has-suffix? "· pgdn" $) seen) (string/format "a row with room names pgdn: %j" (distinct seen)))
+    (press model :escape)))
+
 (finish)
