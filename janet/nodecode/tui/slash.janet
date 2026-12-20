@@ -261,6 +261,15 @@
     (def rest (filter |(not (index-of $ whole)) matched))
     [;whole ;(filter |(prefix? p ($ :name)) rest) ;(filter |(not (prefix? p ($ :name))) rest)]))
 
+(defn begun-entry
+  "The one catalog entry NAME begins, by its name or an alias (`stat' ->
+  status), as the slash menu offers it; nil when NAME begins none, or
+  several (`snap': /snapshot and /snapshots)."
+  [name]
+  (unless (empty? (or name ""))
+    (def begun (distinct (or (suggestions (string "/" name)) [])))
+    (when (one? (length begun)) (first begun))))
+
 (defn known-name?
   "Whether NAME is a builtin, a gateway cell command, or one the line
   shell's handlers answer."

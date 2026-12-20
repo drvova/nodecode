@@ -579,6 +579,13 @@
       nil)
     ((run-slash model (row :run)) 1)))
 
+(defn- begun-command
+  "The entry NAME, no command's whole name, begins alone (slash/begun-entry):
+  the command a line of a name's first letters runs, words or a blank
+  after it or not."
+  [name]
+  (unless (or (m/slash-commands name) (slash/known-name? name)) (slash/begun-entry name)))
+
 (defn submit
   "Send the composer's text: a slash line to its command, a prompt to the
   running turn as a steer (or queued with QUEUE), else as a new turn.
@@ -615,11 +622,22 @@
           pick (composer/selected-suggestion model)]
       # `/ words', a blank after the slash, names no command either.
       (and slash-dispatch name (not (and pick (= :slash (pick :source))))
-           (not (m/slash-commands name)) (not (slash/known-name? name))))
+           (not (m/slash-commands name)) (not (slash/known-name? name)) (not (begun-command name))))
     # Named as typed (/HELP/), its case kept.
     (let [[_ _ typed] (slash/parse-slash-input text)]
       (composer/show-status model (slash/unknown-text typed :escape true) :error-p true)
       [model nil])
+    # The first letters of several commands (/snap: /snapshot and
+    # /snapshots), the menu's highlight where it opened: Enter completes the
+    # top row's name, as Tab does, and runs nothing it was not asked to.
+    # Moved onto a row, Enter runs that row.
+    (let [rows (composer/composer-suggestions model)
+          pick (composer/selected-suggestion model)
+          [name] (or (slash/parse-slash-input text) [nil])]
+      (and pick (= :slash (pick :source)) (< 1 (length (distinct (map |($ :entry) rows))))
+           (zero? (% (or (model :suggestion-selection) 0) (length rows)))
+           (not (m/slash-commands name)) (not (slash/known-name? name))))
+    (do (composer/accept-suggestion model) [model nil])
     # A command picked from the menu that runs only with words (/btw
     # QUESTION), and none typed: put in the composer, its usage ghosted, for
     # them to be typed, as Tab and /help's Enter put it.
@@ -630,9 +648,14 @@
     (do (composer/accept-suggestion model) [model nil])
     (slash/parse-slash-input text)
     (let [pick (composer/selected-suggestion model)
-          [name] (or (slash/parse-slash-input text) [nil])
+          [name args] (or (slash/parse-slash-input text) [nil])
           picked (and pick (= :slash (pick :source)) (not (slash/find-command name)))
-          text (if picked (pick :text) text)]
+          # A name begun alone, a blank or words after it (/stat x): that
+          # command's, as the menu's one row runs it without them.
+          begun (unless picked (begun-command name))
+          text (cond picked (pick :text)
+                     begun (string "/" (begun :name) (if (empty? args) "" (string " " args)))
+                     text)]
       (history/note-submitted-prompt model text)
       (editor/reset ed)
       (composer/show-status model nil)

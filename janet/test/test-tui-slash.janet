@@ -5137,4 +5137,29 @@
   (check (get (dialog/current model) :hover-keeps-selection) "/themes keeps its selection under the pointer")
   (press model :escape))
 
+(deftest "slash: Enter on first letters several commands share completes the name; letters one command begins run it, a blank or words after them or not"
+  (def model (frame-model 100 30))
+  (type-string model "/snap")
+  (check (= 2 (length (composer/composer-suggestions model))) "the menu offers /snapshot and /snapshots")
+  (press model :enter)
+  (check (= "/snapshot" (composer-value model)) (string "completed, not run: " (composer-value model)))
+  (check (= "" (status-said model)) (status-said model))
+  (editor/reset (model :editor))
+  # Moved onto a row, Enter runs that row.
+  (type-string model "/snap") (press model :down) (press model :enter)
+  (check (= "" (composer-value model)) (composer-value model))
+  (check (= "Snapshots" (get (dialog/current model) :title)) (string/format "%j" (get (dialog/current model) :title)))
+  (press model :escape)
+  # One command begun: it runs, with a blank after it or words.
+  (each line ["/stat" "/stat "]
+    (type-string model line) (press model :enter)
+    (check (= "" (composer-value model)) (string line ": " (composer-value model)))
+    (check (= "Status" (get (dialog/current model) :title)) (string line ": " (string/format "%j" (get (dialog/current model) :title))))
+    (press model :escape))
+  (type-string model "/stat x") (press model :enter)
+  (check (string/has-prefix? "/status takes no argument" (status-said model)) (status-said model))
+  (editor/reset (model :editor))
+  (type-string model "/snap x") (press model :enter)
+  (check (string/has-prefix? "Unknown command /snap: did you mean /snapshot or /snapshots?" (status-said model)) (status-said model)))
+
 (finish)
