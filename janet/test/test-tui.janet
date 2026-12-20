@@ -3100,4 +3100,13 @@ print(json.dumps({"seen": seen}))
   (put (model :composer-status) :born (- (os/clock :monotonic) 6))
   (check (nil? (composer/active-status model)) "gone after its 5 seconds"))
 
+(deftest "markdown: a record's label column is never narrower than its longest word, so 'Description' is not split"
+  (def src (string "| Feature | Description | Status | Owner | Updated | Notes |\n|---|---|---|---|---|---|\n"
+                   "| Visual polish | Complete visual and interaction pass over every screen | shipped | design-team | 2026-12-15 | none |"))
+  (each w [28 30 32 34 36 38 40 42 43]
+    (def texts (map |($ :text) (md/markdown-llines src :width w)))
+    (def shown (string/join texts "\n"))
+    (check (find |(string/has-prefix? " Description" $) texts) (string w ": the label whole on its row:\n" shown))
+    (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width"))))
+
 (finish)

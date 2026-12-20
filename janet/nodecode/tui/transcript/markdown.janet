@@ -503,14 +503,16 @@
   (def floors (table-column-floors grid (length header)))
   (def widths (if room (table-column-widths grid (length header) room floors) natural))
   (if (and room (> (sum floors) room))
-    # The labels' column is held to a third of the width: a longer label
-    # wraps in it, bold on each of its rows, and the values keep the rest.
+    # The labels' column is held to a third of the width, yet never under
+    # the longest word of a label: a longer label wraps in it at its
+    # words, bold on each of its rows, and the values keep the rest.
     # Where that would leave the values under min-table-key-value-width
     # (a narrow window), each label stands on a row of its own and its
     # value under it, two columns in: a label is never split letter by
     # letter into a column too narrow for it.
-    (let [label-width (min (max 0 ;(map theme/text-display-width (grid 0)))
-                           (max min-table-key-value-width (math/floor (/ content-width 3))))
+    (let [longest-word (max 0 ;(map theme/text-display-width (mapcat |(string/split " " $) (grid 0))))
+          label-width (min (max 0 ;(map theme/text-display-width (grid 0)))
+                           (max min-table-key-value-width longest-word (math/floor (/ content-width 3))))
           stacked (> (+ label-width 3) (- content-width min-table-key-value-width))
           value-indent (if stacked 3 (+ label-width 3))
           value-width (max 1 (- content-width value-indent))
