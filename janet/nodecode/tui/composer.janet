@@ -474,7 +474,9 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           # A setting's command leads with its value now, as prime's menu does.
           :detail (if-let [v (slash-current-value model e)] (string v " · " (e :description)) (e :description))
           :remainder (let [n (or via (e :name))]
-                       (if (string/has-prefix? (string/ascii-lower typed) n) (string/slice n (length typed)) ""))}))))
+                       (if (string/has-prefix? (string/ascii-lower typed) n) (string/slice n (length typed)) ""))
+          # The typed text in the case Tab writes it, painted under the ghost.
+          :typed-as (string "/" (string/ascii-lower typed))}))))
 
 (defn composer-suggestions
   "The dropdown's rows for the composer's live text, or nil: the slash
@@ -580,6 +582,14 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                  _ (empty? args)
                  e (slash/find-command name)]
         (e :args)))))
+
+(defn- ghost-typed
+  "LINE, the draft's row the ghost follows, as it is painted: a slash row's
+  typed letters in the case Tab writes them (`/SE' reads `/se' before its
+  `ssions'), so the row reads what Tab will write."
+  [model line]
+  (def as (get (selected-suggestion model) :typed-as))
+  (if (and as (= (string/ascii-lower line) as)) as line))
 
 (defn suggestion-hotkey
   "The chord ROW's command also answers to, or nil."
@@ -855,7 +865,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
         (def line (get ta-lines i ""))
         (array/push rows
                     (cond (and status (not under)) [(merge (run line hint-tone) {:dim (not (status :error-p))})]
-                          (and ghost (= i (dec visible-count))) [;(text-run i line) (seg :text ghost :tone :muted :dim true)]
+                          (and ghost (= i (dec visible-count))) [;(text-run i (ghost-typed model line)) (seg :text ghost :tone :muted :dim true)]
                           (text-run i line))))
       (each l under-lines (array/push rows [(run l hint-tone)]))
       (unless (and one-hidden top-pad) (array/push rows (pad below "below")))
@@ -895,7 +905,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       painted)
     # The ghost is the caret's line's: at the end of the text, the one row shows it.
     (let [segs (cond (and status (not under)) [(merge (run (first ta-lines) hint-tone) {:dim (not (status :error-p))})]
-                     ghost [;(text-run 0 (first ta-lines)) (seg :text ghost :tone :muted :dim true)]
+                     ghost [;(text-run 0 (ghost-typed model (first ta-lines))) (seg :text ghost :tone :muted :dim true)]
                      (text-run 0 (first ta-lines)))
           s (first segs)
           [above below] (editor/hidden-lines ed)

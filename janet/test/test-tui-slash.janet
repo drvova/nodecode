@@ -3649,4 +3649,15 @@
   (check (= "/gateway setup takes one CHANNEL: /gateway setup telegram" (status-said model)) (status-said model))
   (check (= "/gateway setup telegram extra" (string/trim (editor/value (model :editor)))) "the line is kept"))
 
+(deftest "slash menu: letters typed in capitals read in the case Tab writes, under the ghost"
+  (each h [30 13]
+    (def model (frame-model 100 h))
+    (type-string model "/SE")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (rows-carry? rows "> /sessions") (string h " rows: " (string/join rows "\n")))
+    (check (not (rows-carry? rows "/SEssions")) "never the typed case glued to the ghost")
+    (check (= "/SE" (composer-value model)) "the draft itself is left as typed")
+    (press model :tab)
+    (check (= "/sessions" (composer-value model)) "Tab writes what the row read")))
+
 (finish)
