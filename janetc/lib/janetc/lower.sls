@@ -545,17 +545,25 @@
   (define (build-lambda named req opt rest body env)
     (let* ([self (or named defn-self)]
 [req-vars (map (lambda (p) (if (symbol? p) (mangle p) (temp "p"))) req)]
-           [more (and (or (pair? opt) rest) (temp "rest"))]
+           ;; &opt without a rest parameter: exact arities (a case-lambda below), so too many
+           ;; arguments fail as vm.c does, in every call path. With a rest parameter, the
+           ;; optional parameters are taken from the rest list.
+           [exact-opt? (and (pair? opt) (not rest))]
+           [opt-vars (if exact-opt? (map (lambda (p) (if (symbol? p) (mangle p) (temp "p"))) opt) '())]
+           ;; The temp is drawn either way, so the other temps' names stay as before.
+           [more (let ([t (and (or (pair? opt) rest) (temp "rest"))]) (and (not exact-opt?) t))]
            [binds '()] [names '()])
       (define (bind! pat expr)
         (let-values ([(bs ns) (destructure pat expr env)])
           (set! binds (append binds bs))
           (set! names (append ns names))))
       (for-each (lambda (p v) (if (symbol? p) (set! names (cons p names)) (bind! p v))) req req-vars)
-      (for-each (lambda (p)
-                  (bind! p `(if (pair? ,more) (car ,more) (void)))
-                  (set! binds (append binds `((,more (if (pair? ,more) (cdr ,more) ,more))))))
-                opt)
+      (if exact-opt?
+          (for-each (lambda (p v) (if (symbol? p) (set! names (cons p names)) (bind! p v))) opt opt-vars)
+          (for-each (lambda (p)
+                      (bind! p `(if (pair? ,more) (car ,more) (void)))
+                      (set! binds (append binds `((,more (if (pair? ,more) (cdr ,more) ,more))))))
+                    opt))
       (when rest
         (case (car rest)
           [(tuple) (bind! (cdr rest) `(list->vector ,more))]
@@ -583,13 +591,26 @@
                                   ,(and pos (list (car pos) (cdr pos) (and (string? fn-source-file) fn-source-file)))
                                   ,code)]
              [code (if (null? binds) code `(let* ,binds ,code))]
-             [code (if (and self (not (memq self names)))
-                       `(begin (%trace-entry ,(mangle self) ,(symbol->string self)
-                                             ,(if more `(cons* ,@req-vars ,more) `(list ,@req-vars)))
-                               ,code)
+             [traced? (and self (not (memq self names)))]
+             [trace (lambda (args) `(%trace-entry ,(mangle self) ,(symbol->string self) ,args))]
+             ;; With exact &opt arities each clause traces the arguments it was given.
+             [code (if (and traced? (not exact-opt?))
+                       `(begin ,(trace (if more `(cons* ,@req-vars ,more) `(list ,@req-vars))) ,code)
                        code)]
              ;; marshal: a fresh token per call, so closures made by one call share one funcenv.
-             [inner `(lambda ,(if more (append req-vars more) req-vars) (%activation ,act ,code))]
+             ;; [a &opt b c]: (let ([B (lambda (a b c) body)]) (case-lambda [(a) (B a nil nil)] ...
+             ;; [(a b c) (B a b c)])). Chez names the case-lambda after the binding it is in, as it
+             ;; would the lambda; B's name is fixed, since only these clauses refer to it.
+             [inner (if exact-opt?
+                        (let ([all (append req-vars opt-vars)] [n (length req-vars)])
+                          `(let ([%opt-body (lambda ,all (%activation ,act ,code))])
+                             (case-lambda
+                               ,@(map (lambda (k)
+                                        (let ([given (list-head all (+ n k))])
+                                          (let ([call `(%opt-body ,@given ,@(make-list (- (length opt-vars) k) '(void)))])
+                                            `[,given ,(if traced? `(begin ,(trace `(list ,@given)) ,call) call)])))
+                                      (iota (+ (length opt-vars) 1))))))
+                        `(lambda ,(if more (append req-vars more) req-vars) (%activation ,act ,code)))]
              [envs (length (car frame))]
              [inner (if (fx> envs 0)
                         (let ([nm (string->symbol (format "%janet-envs-~a" envs))]) `(let ([,nm ,inner]) ,nm))
@@ -1218,9 +1239,10 @@
                        (let ([nm (core-function-name v)]) (and nm (hashtable-ref boot-fn-arities nm #f)))
                        (let ([info (jkeys-fn-info v)] [m (procedure-arity-mask v)])
                          (cond [info (vector (jfn-name v) (vector-ref info 0) (- (integer-length (logand m (- m))) 1) -1 'keys)]
-                               [(>= m 0) (let ([hi (- (integer-length m) 1)])
-                                           (and (= m (ash 1 hi)) (vector (jfn-name v) hi hi hi #f)))]
-                               ;; &opt and & both lower to a rest argument: only the minimum is known.
+                               ;; Exact and &opt functions: a bounded mask.
+                               [(>= m 0) (let ([hi (- (integer-length m) 1)] [lo (- (integer-length (logand m (- m))) 1)])
+                                           (vector (jfn-name v) hi lo hi #f))]
+                               ;; & lowers to a rest argument: only the minimum is known.
                                [else (let ([lo (- (integer-length (logand m (- m))) 1)]) (vector (jfn-name v) lo lo -1 #f))])))]
                   [(or (number? v) (string? v) (jkw? v) (boolean? v) (symbol? v)) (list v)]
                   [else #f]))]
