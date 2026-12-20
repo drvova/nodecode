@@ -236,7 +236,7 @@
   (when back
     # In the words that open it from any shell: -p or NODECODE_HOME when
     # this is not the default home.
-    (print "resume with: " (string/join (map open-effect/shell-word (open-effect/shell-resume-argv back)) " "))
+    (print "resume with: " (string/join (map util/shell-word (open-effect/shell-resume-argv back)) " "))
     # -c in this folder opens this session next.
     (try (gw/note-left-session! (os/cwd) back) ([_] nil)))
   (when kept (print "your draft is kept: it is back when the session opens again"))

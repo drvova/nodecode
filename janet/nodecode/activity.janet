@@ -534,7 +534,8 @@
 (defn snippet-calls
   "The calls TEXT -- a snippet -- makes, read statically: [CALLS UNKNOWN],
   CALLS as [VERB SOURCE] in order with SOURCE the literal text the head's
-  source argument spells, [:dynamic GUESS] when the argument is computed
+  source argument spells, [:argv WORDS] for a literal vector of strings,
+  [:dynamic GUESS] when the argument is computed
   (GUESS its last string literal), or nil when the head names none; UNKNOWN
   the operators neither the heads nor the transparent operators name."
   [text]
@@ -553,6 +554,11 @@
     (when (not (nil? n))
       (cond (and (tuple? n) (= :string (first n))) (n 1)
             (and (string? n) (pos? (length n)) (or (= (n 0) (chr ":")) (number-token? n))) n
+            # A literal argv, (sh ["printf" "a\nb"]): the command it runs,
+            # each word as the shell would spell it, the receipt's spelling.
+            (and (tuple? n) (= :tuple (first n)) (> (length n) 1)
+                 (all |(and (tuple? $) (= :string (first $))) (tuple/slice n 1)))
+            [:argv (map |($ 1) (tuple/slice n 1))]
             [:dynamic (guess n)])))
   (var walk nil)
   (defn forms [nodes] (each n nodes (walk n)))
@@ -710,12 +716,20 @@
                      (s "verb") (keyword (s "family")))
           verbs (filter |(or (heads $) (families $)) (map first receipts))
           dynamic @[] kept @[]]
+      # A literal argv's receipt joined its words with spaces before
+      # receipts quoted them: such a receipt is that argv, not a script
+      # whose newlines start more commands.
+      (def argv-text @{})
       (each [verb source] static
+        (def shell (= :shell (get-in heads [verb 0])))
         (def guessed (and (tuple? source) (= :dynamic (first source))))
-        (if (and guessed (= :shell (get-in heads [verb 0])))
-          (array/push dynamic verb)
-          (array/push kept [verb (if guessed (source 1) source)])))
-      (def calls (distinct [;receipts ;kept]))
+        (def argv (and (tuple? source) (= :argv (first source)) (source 1)))
+        (def text (and argv (string/join (map util/shell-word argv) " ")))
+        (when (and argv shell) (put argv-text [verb (string/join argv " ")] text))
+        (cond (and guessed shell) (array/push dynamic verb)
+              argv (array/push kept [verb (if shell text (last argv))])
+              (array/push kept [verb (if guessed (source 1) source)])))
+      (def calls (distinct [;(map (fn [[verb text]] [verb (get argv-text [verb text] text)]) receipts) ;kept]))
       (def entries @[])
       (each [verb text] calls
         (def source (when (string? text) text))

@@ -387,7 +387,8 @@
   (put lay/scope :detail :standard)
   (put lay/scope :expanded nil)
   (def [_ plains] (lay/transcript-line-table (lay/project-state st :width 60)))
-  (check (find |(string/find "Ran 1 command" $) plains) (string/join plains "\n"))
+  # The argv reads as the command it runs, as (sh "sleep 8") would.
+  (check (find |(and (string/find "Waiting 8s" $) (string/find "stopped" $)) plains) (string/join plains "\n"))
   (check (not (find |(string/find "Running" $) plains)) "nothing says it still runs"))
 
 (deftest "layout: a call still running says what it does in the present"

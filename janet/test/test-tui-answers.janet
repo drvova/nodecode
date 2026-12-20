@@ -27,6 +27,7 @@
 (import /nodecode/tui/composer)
 (import /nodecode/tui/cell-control :as cc)
 (import /nodecode/tui/open-effect :as oe)
+(import /nodecode/util)
 
 (def home (scratch-home "tui-answers"))
 (os/setenv "HOME" home)
@@ -187,8 +188,8 @@
   (def argv (oe/open-session-argv "s-42" "look at this"))
   (check (deep= ["resume" "s-42" "--" "look at this"] (tuple/slice argv (- (length argv) 4))))
   (check (deep= (oe/shell-resume-argv "s-42") (oe/open-session-argv "s-42" nil)) "no prompt, nothing after the id")
-  (check (= "'it'\\''s'" (oe/shell-word "it's")) "a quote closed, escaped, reopened")
-  (check (= "plain-word_1.2" (oe/shell-word "plain-word_1.2"))))
+  (check (= "'it'\\''s'" (util/shell-word "it's")) "a quote closed, escaped, reopened")
+  (check (= "plain-word_1.2" (util/shell-word "plain-word_1.2"))))
 
 # ------------------------------------------------------------ the dialog
 

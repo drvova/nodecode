@@ -52,16 +52,6 @@
     ["clipboard" "draft" "dismiss" "open"]
     ["clipboard" "draft" "dismiss"]))
 
-(defn shell-word
-  "WORD as one POSIX shell word: as it is when nothing in it is special,
-  else single-quoted, a quote inside it closed, escaped and reopened."
-  [word]
-  (if (and (pos? (length word))
-           (all |(or (<= 48 $ 57) (<= 65 $ 90) (<= 97 $ 122) (string/check-set "-_./:=@%+," (string/from-bytes $)))
-                word))
-    word
-    (string "'" (string/replace-all "'" "'\\''" word) "'")))
-
 (defn shell-resume-argv
   "The command that opens a shell on SESSION-ID in this home again."
   [session-id]
@@ -110,7 +100,7 @@
   (def argv (open-session-argv session first-prompt))
   (def [command detach] (or (terminal-tab-command argv) [nil nil]))
   (defn by-hand [why]
-    [(string "Open it in a terminal: `" (string/join (map shell-word argv) " ") "`"
+    [(string "Open it in a terminal: `" (string/join (map util/shell-word argv) " ") "`"
              (if (and why (pos? (length why))) (string " (" why ")") ""))
      true])
   (cond

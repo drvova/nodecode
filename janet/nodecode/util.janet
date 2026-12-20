@@ -776,6 +776,16 @@
                (when (not (blank? root)) (under root "Git/bin/sh.exe" "Programs/Git/bin/sh.exe")))
             ["ProgramFiles" "LOCALAPPDATA"])))
 
+(defn shell-word
+  "WORD as one POSIX shell word: as it is when nothing in it is special,
+  else single-quoted, a quote inside it closed, escaped and reopened."
+  [word]
+  (if (and (pos? (length word))
+           (all |(or (<= 48 $ 57) (<= 65 $ 90) (<= 97 $ 122) (string/check-set "-_./:=@%+," (string/from-bytes $)))
+                word))
+    word
+    (string "'" (string/replace-all "'" "'\\''" word) "'")))
+
 (defn shell-argv
   "The argv running command string CMD through the shell: sh -c CMD (sh -lc
   under LOGIN: a login shell reads the operator's profile, where a

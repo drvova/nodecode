@@ -206,4 +206,19 @@
          ["cat a &> b" [[:read "a" nil] [:write "b" nil]]]]
     (check (deep= (map tuple/slice (a/shell-command-entries command)) (map tuple/slice expected)) command)))
 
+(deftest "activity: one sh call over a literal argv is one command, whatever newlines its words carry"
+  (def form "(sh [\"printf\" \"one\\ntwo\\nthree\\n\"])")
+  (def dir (os/getenv "NODECODE_HOME"))
+  (def ev (exec/start form :cwd dir))
+  (exec/wait ev 10)
+  (def calls (get-in ev [:ctx :calls]))
+  (check (= "printf 'one\ntwo\nthree\n'" ((calls 0) "source")) "the receipt spells the argv as a shell would")
+  # Receipts stamped before they quoted joined the words with spaces.
+  (each md [@{"calls" calls} @{"calls" @[@{"verb" "sh" "source" "printf one\ntwo\nthree\n"}]} nil]
+    (def act (snippet form :metadata md))
+    (check (not (some |(index-of ($ 1) ["two" "three"]) (act :entries))) (string/format "no command per line: %q" (act :entries)))
+    (check (not= "Ran 2 commands" (a/activity-title act))))
+  (check (= "Ran git status" (title "(sh [\"git\" \"status\"])" @{"calls" @[@{"verb" "sh" "source" "git status"}]})))
+  (check (= "Ran git status" (title "(sh [\"git\" \"status\"])"))))
+
 (finish)

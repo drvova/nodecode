@@ -85,7 +85,7 @@
   runs an argv with no shell. Returns stdout and stderr merged, with [exit N]
   when the status is not 0. :directory runs it elsewhere."
   [cmd &named directory]
-  (receipt "sh" (if (indexed? cmd) (string/join (map string cmd) " ") cmd))
+  (receipt "sh" (if (indexed? cmd) (string/join (map |(util/shell-word (string $)) cmd) " ") cmd))
   (def cwd (if directory (resolve directory) (session-folder)))
   (def [r w] (os/pipe))
   (def proc (util/enroll (os/spawn (shell-argv cmd) :p {:in :pipe :out w :err w :cd cwd})))
