@@ -422,10 +422,13 @@
       (def room (- w 4 lw))
       # A value of parts (`1 connected · 1 local') keeps the leading ones
       # that fit whole, and is cut only when not even its first one does.
+      # With under 4 columns left beside the label the value takes the
+      # label's place, never the caret's: it ends one column past it.
+      (def fit (if (>= room 4) room (max 1 (- w 2))))
       (def badge (when-let [b (item :badge)]
-                   (if (and (> (theme/text-display-width (b 0)) room) (>= room 4))
-                     [(or (find |(<= (theme/text-display-width $) room) (dialog/detail-heads (b 0)))
-                          (text/clip (b 0) room))
+                   (if (> (theme/text-display-width (b 0)) fit)
+                     [(or (find |(<= (theme/text-display-width $) fit) (dialog/detail-heads (b 0)))
+                          (text/clip (b 0) fit))
                       (b 1)]
                      b)))
       (def bw (if badge (+ 1 (theme/text-display-width (badge 0))) 0))

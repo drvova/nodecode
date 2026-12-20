@@ -5197,4 +5197,19 @@
   (os/cd was-cwd)
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
+(deftest "sheet: at 20 columns a long value with no room beside its label keeps the caret and its first letter"
+  # Under 4 columns left beside the label, the value was written whole
+  # from the right edge, over the caret and past the left one.
+  (def saved (config/get-in ["general" "default_model"]))
+  (config/set-in! ["general" "default_model"] @{"provider" "mock" "model" "zeta-model-with-a-long-name"})
+  (defer (config/set-in! ["general" "default_model"] (or saved :remove))
+    (each w [20 22]
+      (def model (frame-model w 10))
+      (frame/run-slash model "/settings")
+      (for _ 0 2 (press model :down))
+      (def rows (sheet-rows model))
+      (def row (find |(string/find "zeta" $) rows))
+      (check (and row (string/find "›zeta-model" row)) (string/format "%d columns: the caret, then the value from its first letter: %q" w rows))
+      (check (and row (string/find "…" row)) (string/format "%d columns: the value cut: %q" w row)))))
+
 (finish)
