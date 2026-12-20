@@ -425,7 +425,9 @@
   "One painted /tree row ROOM wide: LEFT, then LABEL -- SUFFIX after it, the
   selected row's files chrome -- in the room the right lane leaves, then the
   right lane flush right: WORDS (cells of segments, two columns apart) ahead
-  of the fixed COLUMNS.  The WORDS give way first, then the COLUMNS, before
+  of the fixed COLUMNS.  The WORDS give way first (a word whose first
+  segment offers :shorter texts takes them one by one before it goes, for
+  the label and the chip alike), then the COLUMNS, before
   the label goes under twelve columns (twenty with a tell).  A label's last
   segment marked :keep (what tells two sibling asks apart) stays whole
   while the segments before it are cut, its tail cut instead for eight
@@ -450,18 +452,34 @@
   (var columns columns)
   (defn right-width []
     (+ (if (and words (not (empty? words))) (+ (lane-width words) 2) 0) (lay/segs-display-width columns)))
+  # A word whose first segment offers :shorter texts (a fork's note,
+  # `forked → Fig fork', then `1 fork') takes the next before it goes.
+  (defn shorten [ws]
+    (when-let [i (find-index |(not (empty? (or (get-in $ [0 :shorter]) []))) (reverse ws))]
+      (def at (- (length ws) 1 i))
+      (def [s] (ws at))
+      (put ws at [(merge s {:text (first (s :shorter)) :shorter (array/slice (s :shorter) 1)})])
+      true))
+  # The room the label keeps beside the chip: twenty columns (all of a
+  # shorter one), under 72 columns all of it.  The words take their short
+  # forms for it, the chip's and the label's, before either gives way.
+  (def chip-need (if (>= room 72) (min 20 label-w) label-w))
+  (defn label-room [ws] (- room lead 1 (+ (if (empty? ws) 0 (+ (lane-width ws) 2)) (lay/segs-display-width columns))))
+  (when words
+    (while (and (< (label-room words) chip-need) (shorten words))))
   (when chip
     (def with-chip (array ;(or words []) chip))
-    (def width (+ (lane-width with-chip) 2 (lay/segs-display-width columns)))
-    (when (>= (- room lead 1 width) (if (>= room 72) (min 20 (lay/segs-display-width words-label)) (lay/segs-display-width words-label)))
+    (while (and (< (label-room with-chip) chip-need) (shorten with-chip)))
+    (when (>= (label-room with-chip) chip-need)
       (set words with-chip)))
   (while (and words (not (empty? words)) (< (- room lead 1 (right-width)) need))
-    (array/pop words))
+    (unless (shorten words) (array/pop words)))
   (when (if column-need
           (< (- room lead 1 (lay/segs-display-width columns)) column-need)
           (< (- room lead 1 (right-width)) need))
     (set columns []))
-  (def right [;(if (and words (not (empty? words))) [;(lane-segs words) (seg :text "  " :tone plain)] [])
+  (def words? (and words (not (empty? words))))
+  (def right [;(if words? [;(lane-segs words) (seg :text "  " :tone plain)] [])
               ;columns])
   (def has-right (not (empty? right)))
   (def open (max 0 (- room lead (lay/segs-display-width right) (if has-right 1 0))))
@@ -541,10 +559,15 @@
                                 (when (and (pos? steers) (not steer-told)) [(seg :text (string "+" (util/plural steers "steer")) :tone quiet)])
                                 (when (node :fork-point) [(seg :text "fork point" :tone quiet)])
                                 # Where a fork of this session left it: one by name, more by count.
+                                # Short of room its title is cut, then the count alone says it.
                                 (when-let [f (node :forks)]
-                                  [(seg :text (if (one? (length f))
-                                                (string "forked → " (let [[t cut] (util/clip-words (util/first-line (string (get (first f) "title" ""))) 24)] (if cut (string t "…") t)))
-                                                (util/plural (length f) "fork"))
+                                  (def count (util/plural (length f) "fork"))
+                                  (def forms (if (one? (length f))
+                                               (distinct (seq [w :in [24 16 8]
+                                                               :let [[t cut] (util/clip-words (util/first-line (string (get (first f) "title" ""))) w)]]
+                                                           (string "forked → " t (if cut "…" ""))))
+                                               @[]))
+                                  [(seg :text (or (first forms) count) :shorter (if (empty? forms) [] [;(array/slice forms 1) count])
                                         :tone quiet)])]))
     # Narrow, the calls column goes (→ lists them) and the prompt keeps
     # the room it took.

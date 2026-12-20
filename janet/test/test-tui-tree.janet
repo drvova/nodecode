@@ -942,4 +942,22 @@
   (check (not (string/find "fork" (tree/tree-fold-context (tree/tree-fold-index (map |(put (merge $) "forks" nil) entries)))))
          "a session no fork was taken off says nothing of forks"))
 
+(deftest "tree: a fork's note gives way to the HEAD chip and the ask, its title cut, then its count alone"
+  (defn turn [id n ask parent head &opt forks]
+    @{"kind" "user_message" "turn_id" id "log_position" n "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "started_at" (string/format "2026-08-03T12:0%d:00.000Z" n) "ended_at" (string/format "2026-08-03T12:0%d:00.400Z" n)
+      "ending" "completed" "forks" forks})
+  (def rows (tree/tree-fold-rows (tree/tree-fold-index
+                                   @[(turn "a" 1 "say hi in one word" nil false)
+                                     (turn "b" 2 "say ok in one word" "a" true @[@{"session_id" "s-F" "title" "say fig in one word"}])])))
+  (def head (find |(and ($ :paint) (get-in $ [:value :turn-id]) (= "b" (get-in $ [:value :turn-id]))) rows))
+  (each w [130 100 90 80 72]
+    (def text (string/join (map |($ :text) (first ((head :paint) false w)))))
+    (check (string/find "say ok in one word" text) (string w ": the ask whole: " text))
+    (check (string/find " HEAD " text) (string w ": the chip kept: " text))
+    (check (string/find "fork" text) (string w ": the fork still marked: " text)))
+  (def wide (string/join (map |($ :text) (first ((head :paint) false 130)))))
+  (check (string/find "forked → say fig in one word" wide) (string "with room, the fork by name: " wide)))
+
 (finish)
