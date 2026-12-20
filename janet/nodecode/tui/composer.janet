@@ -79,8 +79,9 @@
 (def status-lead "The gap between the cursor and a status over an empty composer." "  ")
 
 (var answer-list-hook
-  "(fn [model text title]) opening TEXT too tall for the composer as a list
-  (tui/dialog.janet's Answer picker)."
+  "(fn [model text title &named error-p]) opening TEXT too tall for the
+  composer as a list (tui/dialog.janet's Answer picker); ERROR-P, a
+  refusal or failure read whole."
   nil)
 
 (defn show-status
@@ -205,13 +206,17 @@
 
 (defn read-status-whole
   "Open the standing composer status whole in the Answer sheet, its line
-  kept to fix under it: what its cut row left out can be read."
+  kept to fix under it: what its cut row left out can be read.  A refusal
+  or failure is titled by the command it answers (`Error' under any other
+  line) and keeps its danger tone."
   [model]
   (when-let [s (and answer-list-hook (active-status model))]
     # It stays the composer's, under its line: the sheet's key row is not
     # given to a cut copy of the text the sheet shows whole.
     (put s :epoch -1)
-    (answer-list-hook model (status-said model s) "Answer")
+    (def command (get (peg/match ~(* (any :s) (<- (* "/" (some (if-not :s 1))))) (or (s :draft) "")) 0))
+    (def title (cond (not (s :error-p)) "Answer" command command "Error"))
+    (answer-list-hook model (status-said model s) title :error-p (s :error-p))
     true))
 
 (defn composer-status-lines

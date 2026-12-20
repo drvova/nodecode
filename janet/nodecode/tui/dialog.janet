@@ -2643,16 +2643,21 @@
 # ------------------------------------------------------------ the answer list
 
 (defn show-answer-list
-  "TEXT too tall for the composer opened as a searchable list titled TITLE."
-  [model text title]
+  "TEXT too tall for the composer opened as a searchable list titled TITLE.
+  ERROR-P: TEXT is a refusal or failure read whole, in the danger tone and
+  with no search -- it is a few lines to read, not an answer to search."
+  [model text title &named error-p]
   # A row per line, wrapped at the panel's width as the composer status
   # wraps it (a value's rows hang under it), again after a resize: a search
   # finds the words inside a fact and shows all of its rows, in order.
   (def rows (seq [line :in (string/split "\n" text)]
-              (picker-row :label line :search (string/ascii-lower line) :wrap composer/status-text-lines)))
-  (open-picker-dialog model (or title "Answer") rows nil
-                      :searchable true :search-placeholder "Type to search the answer…"
-                      :search-match (fn [row q] (truthy? (string/find (string/ascii-lower (string/trim q)) (row :search))))
-                      :hint "esc close  ↑↓ navigate  type search"))
+              (picker-row :label line :search (string/ascii-lower line) :wrap composer/status-text-lines
+                          :tone (when error-p :danger))))
+  (if error-p
+    (open-picker-dialog model (or title "Answer") rows nil)
+    (open-picker-dialog model (or title "Answer") rows nil
+                        :searchable true :search-placeholder "Type to search the answer…"
+                        :search-match (fn [row q] (truthy? (string/find (string/ascii-lower (string/trim q)) (row :search))))
+                        :hint "esc close  ↑↓ navigate  type search")))
 
 (set composer/answer-list-hook show-answer-list)
