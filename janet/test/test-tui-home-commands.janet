@@ -2293,6 +2293,35 @@ print(json.dumps(res))
   (press model :escape)
   (set home/admin-call was))
 
+(deftest "/import's preview scrolled with PgDn opens on a plan line's start, the rows above counted over them"
+  (def was home/admin-call)
+  (def plan (string "import: /tmp/fakeagent (dry run — nothing written)\n"
+                    "summary: 9 to import · 0 skipped · 0 conflicts · 0 errors\n"
+                    (string/join (seq [i :range [0 9]]
+                                   (string "  [skills] would import /tmp/fakeagent/.claude/skills-" i
+                                           " → ~/linked-skills/claude-skills-" i " — 1 skill, read where it is, every file of it as it stands"))
+                                 "\n")
+                    "\nreport: /tmp/fakeagent/import-report.json"))
+  (set home/admin-call (fn [model op args then] (then model plan false)))
+  (def model (frame-model 100 20))
+  (run-line model "/import /tmp/fake")
+  (frame/compose-frame model)
+  (defn shown [] (map |(string/join (map (fn [sg] (sg :text)) $)) (dialog/summary-shown (dialog/current model))))
+  (check (string/find "more lines" (last (shown))) (string/format "the plan is cut: %j" (shown)))
+  (var at-end false)
+  (for _ 0 12
+    (press model :page-down)
+    (frame/compose-frame model)
+    (def rows (shown))
+    (def text (filter |(not (string/has-prefix? "…" $)) rows))
+    (check (not (peg/match ~(* "   ") (first text))) (string/format "the window opens on a line's start: %j" rows))
+    (when (not (string/find "more lines" (string/join rows "\n")))
+      (set at-end true)
+      (check (string/find "lines above: pgup shows them" (first rows)) (string/format "the count of the rows above comes first: %j" rows))))
+  (check at-end "PgDn reaches the end")
+  (press model :escape)
+  (set home/admin-call was))
+
 (deftest "an unsent fork's refusals fit whole on the status row at 80 columns"
   (stub)
   (def model (frame-model 80 24))

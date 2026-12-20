@@ -760,6 +760,24 @@
             :short (if (dialog :summary-scrolls) (string " · " key) "")
             "")))
 
+(defn- summary-last-offset
+  "The furthest DIALOG's summary scrolls with FITS rows of it shown: the
+  start of the part that ends it, when that part fits whole, so the last
+  window never opens on a wrapped line's tail."
+  [dialog fits]
+  (def n (length (or (dialog :summary-rows) [])))
+  (def last (max 0 (- n fits)))
+  (or (find |(and (>= $ last) (< $ n)) (or (dialog :summary-breaks) [])) last))
+
+(defn- summary-window-end
+  "Where DIALOG's summary window from OFFSET, FITS rows tall, ends: at a
+  part's start, never inside a part but one taller than the window."
+  [dialog offset fits]
+  (def n (length (or (dialog :summary-rows) [])))
+  (def end (+ offset fits))
+  (if (>= end n) n
+    (or (last (filter |(< offset $ (inc end)) (or (dialog :summary-breaks) []))) end)))
+
 (defn summary-shown
   "DIALOG's summary rows the panel has room for (:summary-cap, set where the
   panel is measured): the first ones, so the list keeps rows of its own,
@@ -768,18 +786,22 @@
   names where each starts (:summary-breaks, row indexes): the cut falls
   there, never inside a part but the first, whose start (the walk's state)
   beats nothing.  A summary that scrolls (:summary-scrolls, moved by
-  PgUp/PgDn) shows the rows from :summary-offset on."
+  PgUp/PgDn) shows the rows from :summary-offset on, cut at a part's start
+  too; scrolled to its end, the line counting the rows above comes first,
+  over the rows it counts."
   [dialog]
   (def rows (or (dialog :summary-rows) []))
   (def cap (min (length rows) (max 1 (or (dialog :summary-cap) (length rows)))))
-  (def offset (if (dialog :summary-scrolls) (max 0 (min (or (dialog :summary-offset) 0) (- (length rows) (dec cap)))) 0))
+  (def offset (if (dialog :summary-scrolls) (max 0 (min (or (dialog :summary-offset) 0) (summary-last-offset dialog (dec cap)))) 0))
   (cond
     (= cap (length rows)) rows
     (pos? offset)
-    (let [fits (dec cap)
-          below (- (length rows) offset fits)]
-      @[;(array/slice rows offset (+ offset fits))
-        [(seg :text (summary-marker dialog below offset) :tone :muted)]])
+    (let [end (summary-window-end dialog offset (dec cap))
+          below (- (length rows) end)
+          marker [(seg :text (summary-marker dialog below offset) :tone :muted)]]
+      (if (pos? below)
+        @[;(array/slice rows offset end) marker]
+        @[marker ;(array/slice rows offset end)]))
     (let [fits (dec cap)
           shown (if-let [breaks (dialog :summary-breaks)] (max 0 ;(filter |(<= $ fits) breaks)) fits)
           shown (if (zero? shown) fits shown)
@@ -793,14 +815,18 @@
   when it took the key."
   [dialog action]
   (when (and (dialog :summary-scrolls) (dialog :summary-cap) (or (number? action) (index-of action [:page-up :page-down])))
-    # Down by the rows that show (a cut at a part's start shows fewer
-    # than fit), up by a window's worth.
+    # Down to the row after the ones that show (a cut at a part's start
+    # shows fewer than fit), up by a window's worth to the start of the
+    # part there; the wheel by its rows.
     (def fits (max 1 (dec (dialog :summary-cap))))
     (def offset (or (dialog :summary-offset) 0))
-    (put dialog :summary-offset (max 0 (min (- (length (dialog :summary-rows)) fits)
-                                            (cond (number? action) (+ offset action)
-                                                  (= action :page-up) (- offset fits)
-                                                  (+ offset (max 1 (dec (length (summary-shown dialog)))))))))
+    (def want (cond (number? action) (+ offset action)
+                    (= action :page-up) (let [w (- offset fits)]
+                                          (or (last (filter |(<= $ w) (or (dialog :summary-breaks) []))) w))
+                    (if (zero? offset)
+                      (+ offset (max 1 (dec (length (summary-shown dialog)))))
+                      (summary-window-end dialog offset fits))))
+    (put dialog :summary-offset (max 0 (min want (summary-last-offset dialog fits))))
     true))
 
 (defn bare-header?
