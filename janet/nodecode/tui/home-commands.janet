@@ -982,9 +982,20 @@
   value, past `summary: '), a path broken between its folders.  The report's
   own path is one row, shortened from its middle: a wrap would break its
   file name.  So is the folder the import reads, on its `import: ' line,
-  the words after it wrapping on."
+  the words after it wrapping on; an item's source in that folder is
+  named from it (`skills', not the folder's whole path again)."
   [text room]
-  (seq [l :in (string/split "\n" (string/trimr text))]
+  (def lines (string/split "\n" (string/trimr text)))
+  (def home (when-let [[p] (some |(peg/match ~(* "import: " (<- (* (set "/~") (any (if-not " (dry run" 1))))) $) lines)]
+              (string (string/trimr p "/") "/")))
+  (defn in-home [l]
+    (or (when home
+          (some |(when-let [[lead rest] (peg/match ~(* (<- (* "  [" (thru "] ") (+ "would import " (* (some (if-not " " 1)) " "))))
+                                                       ,$ (<- (some 1)) -1) l)]
+                   (string lead rest))
+                [(util/expand-home home) (util/home-abbreviated home)]))
+        l))
+  (seq [l :in (map in-home lines)]
     (def rows
       (if-let [[p] (peg/match ~(* "report: " (<- (some 1)) -1) l)]
         [(string "report: " (text/clip-path p (- room 8)))]

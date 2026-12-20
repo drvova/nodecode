@@ -2277,7 +2277,8 @@ print(json.dumps(res))
 
 (deftest "/import's preview wraps each line to the panel, its rows hung under its words, again after a resize"
   (def was home/admin-call)
-  (def src "/tmp/claude-0/s/277907002467/scratchpad/agents/r25b/home/fakeagent/.claude/skills")
+  # A source outside the folder read is named whole.
+  (def src "/tmp/claude-0/s/277907002467/scratchpad/agents/r25b/home/elsewhere/.claude/skills")
   (def plan (string "import: /tmp/claude-0/s/277907002467/scratchpad/agents/r25b/home/fakeagent (dry run — nothing written)\n"
                     "summary: 1 to import · 0 skipped · 0 conflicts · 0 errors\n"
                     "  [skills] would import " src " → ~/linked-skills/claude-skills — 1 skill, read where it is"))
@@ -3678,6 +3679,29 @@ print(json.dumps(res))
   (check (empty? asked) "a quote never closed reads nothing")
   (check (= "/import: the quote before “../nothing” is never closed: close it after the path" (status-said model)) (status-said model))
   (check (= "/import \"../nothing here" (editor/value (model :editor))) "the line stays to fix")
+  (set home/admin-call was))
+
+(deftest "/import's preview names an item's source in the folder read from that folder, not by its whole path again"
+  (def was home/admin-call)
+  (def dir "/tmp/claude-0/s/277907002467/scratchpad/agents/r39b/home/agenthome")
+  (def plan (string "import: " dir "/ (dry run — nothing written)\n"
+                    "summary: 1 to import · 0 skipped · 0 conflicts · 0 errors\n"
+                    "  [skills] would import " dir "/skills → linked-skills/agenthome-skills — 1 skill, read where it is\n"
+                    "  [memory] skipped /elsewhere/AGENTS.md — not in " dir "/"))
+  (set home/admin-call (fn [model op args then] (then model plan false)))
+  (each w [100 60]
+    (def model (frame-model w 24))
+    (run-line model "/import /tmp/fake")
+    (frame/compose-frame model)
+    (def rows (map |(string ;(map (fn [s] (s :text)) $)) ((dialog/current model) :summary-rows)))
+    # The rows read as one line, their hang dropped.
+    (def joined (string/join (map string/trim rows) " "))
+    (check (string/find "[skills] would import skills → linked-skills/agenthome-skills" joined)
+           (string/format "the source is named from the folder at %d: %j" w rows))
+    (check (string/find (string "not in " dir) (string/replace-all "/ agents" "/agents" joined))
+           (string/format "a path in an item's reason is left as written at %d: %j" w rows))
+    (check (<= (length rows) (if (= w 60) 10 6)) (string/format "the skills item takes no rows for the folder again at %d: %j" w rows))
+    (press model :escape))
   (set home/admin-call was))
 
 (finish)
