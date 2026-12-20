@@ -4419,4 +4419,36 @@ print(json.dumps(res))
   (check (and (string/find "esc/← back" h) (not (string/find "roster" h))) h)
   (press model :escape) (press model :escape))
 
+(deftest "every list's footer says ↑↓ navigate and type search alike, whatever keys its own hint names"
+  (defn key-row [model]
+    (find |(and (string/find " esc " $) (string/find " close" $)) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (def model (frame-model 140 30))
+  (def two [(dialog/picker-row :label "Fresh from files" :value "fresh") (dialog/picker-row :label "first" :value "first")])
+  # A hand-written list of keys with neither, as /snapshots gives.
+  (dialog/open-picker-dialog model "Snapshots" two (fn [model v] nil)
+                             :searchable true :search-placeholder "Type to search snapshots…"
+                             :footer-hints [["enter" "switch"] ["esc" "close"]])
+  (def row (key-row model))
+  (check (and row (string/find "close   ↑↓  navigate   type  search" row)) (string "after Esc's: " row))
+  (press model :escape)
+  # A hint that names its own extra key keeps it after the two.
+  (dialog/open-picker-dialog model "Models" two (fn [model v] nil)
+                             :searchable true :hint "enter select  esc close  tab next tab")
+  (def row (key-row model))
+  (check (and row (string/find "close   ↑↓  navigate   type  search   tab  next tab" row)) row)
+  (press model :escape)
+  # Said once when the hint names them already.
+  (dialog/open-picker-dialog model "Themes" two (fn [model v] nil)
+                             :searchable true :hint "enter select  esc close  ↑↓ navigate  type search")
+  (def row (key-row model))
+  (check (and row (= 1 (length (string/find-all "navigate" row))) (= 1 (length (string/find-all "type  search" row)))) row)
+  (press model :escape)
+  # One row walks nowhere; a field that takes a question is no search.
+  (dialog/open-picker-dialog model "One" [(dialog/picker-row :label "only" :value 1)] (fn [model v] nil)
+                             :searchable true :search-placeholder "Ask a follow-up…"
+                             :footer-hints [["enter" "follow up"] ["esc" "close"]])
+  (def row (key-row model))
+  (check (and row (not (string/find "navigate" row)) (not (string/find "search" row))) row)
+  (press model :escape))
+
 (finish)

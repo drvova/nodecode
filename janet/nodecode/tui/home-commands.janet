@@ -939,9 +939,9 @@
                 # The default home is never deleted: its row offers no Delete.
                 :hint-for (fn [dialog]
                             (def v (dialog/picker-highlighted-value dialog))
-                            (cond (= "default" v) "enter switch  → more  esc close  ↑↓ navigate  type search"
-                                  (string? v) "enter switch  → more  del/ctrl+x delete  esc close  ↑↓ navigate  type search"
-                                  "enter choose  esc close  ↑↓ navigate  type search"))))
+                            (cond (= "default" v) "enter switch  → more  esc close  ↑↓ navigate"
+                                  (string? v) "enter switch  → more  del/ctrl+x delete  esc close  ↑↓ navigate"
+                                  "enter choose  esc close  ↑↓ navigate"))))
        (put d :on-arrow (fn [model dialog code]
                           (def v (dialog/picker-highlighted-value dialog))
                           (when (and (= code :right) (string? v)) (open-profile-actions model v) true)))

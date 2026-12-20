@@ -225,7 +225,7 @@
       nil)
     :kind :connect :searchable true :search-placeholder "Type to search providers…"
     :context (or context "") :subtitle "Choose a provider."
-    :hint (or hint (string "enter select  esc " (if on-cancel "back" "close") "  ↑↓ navigate  type search"))
+    :hint (or hint (string "enter select  esc " (if on-cancel "back" "close") "  ↑↓ navigate"))
     :on-cancel on-cancel))
   # SELECT, the provider a walk comes back to, is where the list opens.
   (when-let [i (and select (find-index |(= select ($ :value)) (dialog/picker-visible-rows top)))]

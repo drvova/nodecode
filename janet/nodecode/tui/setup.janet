@@ -328,7 +328,7 @@
            (put run :provider p)
            (stage-model model run p))
          :context (setup-context run :provider "Choose provider")
-         :hint "enter select  esc skip  ←→ steps  ↑↓ navigate  type search"
+         :hint "enter select  esc skip  ←→ steps  ↑↓ navigate"
          :select (run :provider)
          :on-cancel (fn [model] (stage-finish model run)))
        (when-let [d (dialog/current model)]
@@ -352,7 +352,7 @@
                    (do (put run :provider nil) (stage-provider model run)))))
        (when-let [d (dialog/current model)]
          (put d :context (setup-context run :model "Choose model"))
-         (put d :hint "enter select  esc back  ←→ steps  ↑↓ navigate  type search")
+         (put d :hint "enter select  esc back  ←→ steps  ↑↓ navigate")
          (put d :on-arrow (arrows run :model :before (fn [model] (stage-provider model run))
                                   # Effort is a model's: Right needs one picked.
                                   :after (fn [model]

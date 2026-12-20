@@ -320,7 +320,7 @@
       nil)
     :kind :prompt-history :searchable true :search-placeholder "Type to search prompts…"
     :empty-label "No prompts submitted yet"
-    :hint "enter to composer  esc/ctrl+r close  ↑↓ navigate  type search")
+    :hint "enter to composer  esc/ctrl+r close  ↑↓ navigate")
   nil)
 
 # ---------------------------------------------------- /sessions, Ctrl+S

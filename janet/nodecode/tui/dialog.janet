@@ -1389,14 +1389,19 @@
    ;(seq [i :range [lo (inc hi)] s :in (if (= i lo) [(segs (* 2 i))] [(segs (dec (* 2 i))) (segs (* 2 i))])] s)
    ;(if (< hi (dec n)) [(seg :text " …" :tone :muted :target [:dialog-tab (inc hi)])] [])])
 
+(defn- search-ghost
+  "What DIALOG's empty search field says may be typed: its tab's own words
+  (what that tab's search looks through), its own, else Type to search."
+  [dialog]
+  (def p (or (get (get (dialog :tabs) (dialog :tab)) :search-placeholder) (dialog :search-placeholder)))
+  (if (pos? (length p)) p "Type to search"))
+
 (defn- third-row-segs [dialog room]
   (cond (not (dialog :searchable))
         (when (pos? (length (dialog :subtitle))) [(seg :text (dialog :subtitle) :tone (dialog :summary-tone))])
         (pos? (length (dialog :search))) [(seg :text ((search-window dialog room) 0) :tone :composer)]
-        # A tab may say what its own search looks through.
-        (let [p (or (get (get (dialog :tabs) (dialog :tab)) :search-placeholder) (dialog :search-placeholder))]
-          # Faint, as the composer's ghost is: what may be typed, not what was.
-          [(seg :text (if (pos? (length p)) p "Type to search") :tone :muted :dim true)])))
+        # Faint, as the composer's ghost is: what may be typed, not what was.
+        [(seg :text (search-ghost dialog) :tone :muted :dim true)]))
 
 (defn- line
   "A panel line, a one-row ui/layout leaf named ID: `docked-panel-row` of
@@ -2134,9 +2139,26 @@
   (def hint (or (when-let [f (dialog :hint-for)] (f dialog)) (dialog :hint)
                 (cond (dialog :on-detail) "enter select  i details  esc close"
                       (string (if (dialog :on-select) "enter select  " "") "esc close  ↑↓ "
-                              (if (report-rows? (picker-visible-rows dialog)) "scroll" "navigate")
-                              (if (dialog :searchable) "  type search" "")))))
+                              (if (report-rows? (picker-visible-rows dialog)) "scroll" "navigate")))))
   (or hints (hint-key-units hint)))
+
+(defn- with-list-keys
+  "UNITS, DIALOG's footer keys, with the two every list has said the same
+  way on every list: ↑↓ navigate while more than one row can be walked to,
+  after Esc's key; type search while its field asks for a search and none
+  is typed, after the arrows' (else Esc's).  A key UNITS name already
+  stands where it is."
+  [dialog units]
+  (defn at [us k] (find-index |(and (indexed? $) (string/has-prefix? k ($ 0))) us))
+  (defn put-after [us k unit]
+    (def i (inc (or (at us k) (dec (length us)))))
+    [;(array/slice us 0 i) unit ;(array/slice us i)])
+  (def walkable (count |(and (not (nil? ($ :value))) (not ($ :heading))) (picker-visible-rows dialog)))
+  (def us (if (and (> walkable 1) (not (at units "↑↓"))) (put-after units "esc" ["↑↓" "navigate"]) units))
+  (if (and (dialog :searchable) (empty? (or (dialog :search) "")) (not (at us "type"))
+           (string/has-prefix? "Type to search" (search-ghost dialog)))
+    (put-after us (if (at us "↑↓") "↑↓" "esc") ["type" "search"])
+    us))
 
 (defn- esc-back
   "UNIT, a footer key, with what Esc does now when it is Esc's: a typed
@@ -2175,7 +2197,7 @@
   # A search typed already needs no offer to type one: given hints too.
   (def searching (pos? (length (or (dialog :search) ""))))
   (defn search-key? [unit] (and searching (indexed? unit) (= "type" (unit 0)) (= "search" (unit 1))))
-  (def units (seq [unit :in [;(map |(esc-back model dialog $) (filter |(not (or (and rowless (row-key? $)) (scroll-key? $) (search-key? $))) (map arrows (footer-key-units dialog))))
+  (def units (seq [unit :in [;(map |(esc-back model dialog $) (filter |(not (or (and rowless (row-key? $)) (scroll-key? $) (search-key? $))) (map arrows (with-list-keys dialog (footer-key-units dialog)))))
                              ;(if-let [pair (dialog-fullscreen-hint model dialog)] [pair] [])]]
                (if (indexed? unit)
                  (let [target (and (keys/hint-key-press (unit 0)) [:key (unit 0)])]
@@ -2789,6 +2811,6 @@
     (open-picker-dialog model (or title "Answer") rows nil :keeps-draft (truthy? keeps-draft)
                         :searchable true :search-placeholder "Type to search the answer…"
                         :search-match (fn [row q] (truthy? (string/find (string/ascii-lower (string/trim q)) (row :search))))
-                        :hint "esc close  ↑↓ navigate  type search")))
+                        :hint "esc close  ↑↓ navigate")))
 
 (set composer/answer-list-hook show-answer-list)
