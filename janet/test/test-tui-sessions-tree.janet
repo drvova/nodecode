@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: MIT
 #
 # Claims follow upstream's client-session.lisp sessions picker
-# (session-picker-rows, session-day-heading) as far as this port draws it.
+# (session-picker-rows, day-heading) as far as this port draws it.
 
 (use /test/harness)
 (import /nodecode/tui/editor)
@@ -75,9 +75,9 @@
          "the blank one and one with a name alone go; the open one, a fork's root and one with no count stay"))
 
 (deftest "sessions: the day headings"
-  (check (= "Today" (commands/session-day-heading NOW-MS NOW-MS)))
-  (check (= "Yesterday" (commands/session-day-heading (- NOW-MS 86400000) NOW-MS)))
-  (check (= "Tue 1 Sep" (commands/session-day-heading (- NOW-MS (* 3 86400000)) NOW-MS))))
+  (check (= "Today" (format/day-heading NOW-MS NOW-MS)))
+  (check (= "Yesterday" (format/day-heading (- NOW-MS 86400000) NOW-MS)))
+  (check (= "Tue 1 Sep" (format/day-heading (- NOW-MS (* 3 86400000)) NOW-MS))))
 
 (deftest "sessions: without a gateway the dialog says so"
   (def model (m/make-model :session-id "s-x"))
@@ -1004,7 +1004,7 @@
            @{"id" "r1" "title" "the fork" "parent_id" "r" "depth" 1 "updated_at" (iso (- now 180000)) "working_directory" "/w"}])
   (def sorted (commands/newest-trees-first es))
   (def folded (commands/session-tree-rows sorted @{} nil now 60))
-  (check (= (commands/session-day-heading (- now 180000) now) ((first folded) :label)) "the tree sits under its fork's day")
+  (check (= (format/day-heading (- now 180000) now) ((first folded) :label)) "the tree sits under its fork's day")
   (def root (find |(= "r" ($ :value)) folded))
   (check (string/has-prefix? "3m ago" (root :detail)) (string "folded, the root reads its tree's age: " (root :detail)))
   (def opened (commands/session-tree-rows sorted @{"r" true} nil now 60))

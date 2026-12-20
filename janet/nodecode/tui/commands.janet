@@ -334,15 +334,6 @@
   (dialog/set-dialog model d)
   nil)
 
-(defn session-day-heading
-  "The heading over a day's sessions: Today, Yesterday, else Mon 13 Oct."
-  [ms now-ms]
-  (defn day [ms] (format/local-date (math/floor (/ ms 1000))))
-  (def [date words] (day ms))
-  (cond (deep= date (first (day now-ms))) "Today"
-        (deep= date (first (day (- now-ms 86400000)))) "Yesterday"
-        words))
-
 (defn- folder-parts [path]
   (filter |(not (empty? $)) (string/split "/" (util/home-abbreviated (or path "")))))
 
@@ -406,7 +397,7 @@
       (def n (kids id))
       (when (zero? depth)
         (when-let [ms (or (e "tree_updated_ms") (try (format/iso-8601-ms (e "updated_at")) ([_] nil)))]
-          (def heading (session-day-heading ms now-ms))
+          (def heading (format/day-heading ms now-ms))
           (unless (= heading day)
             (set day heading)
             (array/push out (row :label heading :heading true)))))

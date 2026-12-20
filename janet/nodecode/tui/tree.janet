@@ -551,6 +551,19 @@
                   (seg :text " " :tone plain)])
     (metro-row left call nil nil columns room selected)))
 
+(defn metro-day-row
+  "The /tree heading over a day's first turn, DAY (Today, Mon 14 Dec), in
+  the asks' column, the rails of the row above (CELLS, blank at the top)
+  running on through it.  A heading: the cursor passes it."
+  [day cells]
+  (def r (dialog/picker-row :label day :heading true))
+  (put r :paint (fn [selected room]
+                  (def left [(seg :text (string/repeat " " (+ 4 metro-clock-width)) :tone :muted)
+                             ;(metro-cell-segs cells)
+                             (seg :text "   " :tone :muted)])
+                  (metro-row left [(seg :text day :tone :muted :bold true)] nil nil [] room false)))
+  r)
+
 (defn metro-chain
   "ID and every turn above it by BY-ID's parents: the line a head on ID
   stands on, as a set."
@@ -758,8 +771,11 @@
   turns ran, and while the turn is open its tool rows under it, the rails
   running on beside them.  A tool row whose turn the listing never named
   stays a row of its own, ahead of the graph, so nothing the listing
-  carried is lost."
-  [state]
+  carried is lost.  When a turn ran on another day than NOW-MS's (the clock
+  unless given), a muted heading names each day above its first turn, as
+  the sessions list's do: the rows' clocks say only the time."
+  [state &opt now-ms]
+  (def now-ms (or now-ms (* 1000 (os/time))))
   (def turns (state :turns))
   (def open (state :open))
   (def layout (state :layout))
@@ -771,6 +787,9 @@
     (unless (or (checkpoint-turn-entry? e) (and (string? turn-id) (turns turn-id)))
       (array/push rows (checkpoint-picker-row e :child true))))
   (var last-clock nil)
+  (defn day-of [node] (when-let [ms (node :start)] (format/day-heading ms now-ms)))
+  (def dated (some |(when-let [d (day-of $)] (not= "Today" d)) nodes))
+  (var last-day nil)
   # Sibling turns whose first lines read the same each say what tells
   # them apart.
   (def alike @{})
@@ -785,6 +804,12 @@
     (put node :ask-parts (turn-ask-parts (node :entry) tell))
     (def r (checkpoint-picker-row (node :entry) :children (and kids (length kids)) :open opened :tell tell))
     (def clock (metro-clock (node :start)))
+    (def day (and dated (day-of node)))
+    (when (and day (not= day last-day))
+      (set last-day day)
+      (set last-clock nil)
+      (array/push rows (metro-day-row day (if (pos? i) (metro-cells layout (dec i) (nodes (dec i)) :sub true)
+                                            (array/new-filled (* 2 (layout :lanes)) [" " nil])))))
     # A recap at the head puts the head on its turn: the turn's row offers
     # what the head's does.
     (when (node :head-p) (put (r :value) :head-p true))

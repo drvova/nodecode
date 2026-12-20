@@ -41,6 +41,9 @@
 (defn press [model code] (frame/update model (msg/key code :text (if (bytes? code) code ""))))
 (defn labels [d] (map |($ :label) (dialog/picker-visible-rows d)))
 (defn texts [cells] (map first cells))
+# The listing's turns ran on another day than the test's: a day's heading
+# stands over them, which the cursor passes.
+(defn turn-rows [d] (filter |(not ($ :heading)) (dialog/picker-visible-rows d)))
 
 # The listing as tree order hands it: turn 1, its call, the branch off it
 # (a later child, its own line right under its parent), then turn 2, the head.
@@ -235,7 +238,7 @@
   (commands/execute-slash-command model "/tree")
   (def d (dialog/current model))
   (check (= "Session tree" (d :title)))
-  (check (deep= @["t1" "t2" "t3"] (map |(get-in $ [:value :turn-id]) (dialog/picker-visible-rows d))) "a row per turn, folded")
+  (check (deep= @["t1" "t2" "t3"] (map |(get-in $ [:value :turn-id]) (turn-rows d))) "a row per turn, folded")
   (check (= "t2" (get-in (dialog/picker-highlighted-row d) [:value :turn-id])) "the selection opens on the head")
   (check (string/has-prefix? " 3 turns · 1 branch" (d :context)) "the graph's measure is the context")
   (def frame (string/join (frame/compose-frame model) "\n"))
@@ -275,25 +278,25 @@
   (def d (dialog/current model))
   (press model :up)
   (check (= "t1" (get-in (dialog/picker-highlighted-row d) [:value :turn-id])))
-  (check (= 3 (length (dialog/picker-visible-rows d))))
+  (check (= 3 (length (turn-rows d))))
   (press model :right)
-  (check (= 4 (length (dialog/picker-visible-rows d))) "the call hangs under its turn")
+  (check (= 4 (length (turn-rows d))) "the call hangs under its turn")
   (check (= "t1" (get-in (dialog/picker-highlighted-row d) [:value :turn-id])) "the cursor stays on the turn")
-  (check (string/find "▾ ○" (get-in (dialog/picker-visible-rows d) [0 :label])) "drawn open")
+  (check (string/find "▾ ○" (get-in (turn-rows d) [0 :label])) "drawn open")
   (check (string/find "ls -la" (string/join (frame/compose-frame model) "\n")) "the call painted under it")
   (press model :right)
-  (check (= 4 (length (dialog/picker-visible-rows d))) "Right on an open turn declines")
+  (check (= 4 (length (turn-rows d))) "Right on an open turn declines")
   (press model :down)
   (check (= "tool_result" (get-in (dialog/picker-highlighted-row d) [:value :kind])))
   (press model :left)
-  (check (= 3 (length (dialog/picker-visible-rows d))) "a call's Left folds its turn")
+  (check (= 3 (length (turn-rows d))) "a call's Left folds its turn")
   (check (= "user_message" (get-in (dialog/picker-highlighted-row d) [:value :kind])) "parked on the turn")
   (check (= "t1" (get-in (dialog/picker-highlighted-row d) [:value :turn-id])))
   (press model :left)
-  (check (= 3 (length (dialog/picker-visible-rows d))) "nothing to fold declines")
+  (check (= 3 (length (turn-rows d))) "nothing to fold declines")
   (press model "a")
   (press model :right)
-  (check (= 3 (length (d :rows))) "the rows stand")
+  (check (= 3 (count |(not ($ :heading)) (d :rows))) "the rows stand")
   (check (not (get-in d [:tree-fold :open "t1"])) "a box holding a query: the rows are the search's"))
 
 (deftest "tree: Enter on a turn opens its moves, the highlighted one drawn; a move navigates"
@@ -757,5 +760,25 @@
   (check (string/find "stays as a branch." (string/join wide " ")) (string/format "wide, the whole sentence: %j" wide))
   (check (< (length (filter |(not (empty? $)) wide)) (length (filter |(not (empty? $)) narrow)))
          (string/format "wrapped again to the wider panel: %j -> %j" narrow wide)))
+
+(deftest "tree: turns from other days sit under a heading naming the day, as the sessions list's do"
+  (def now-ms (format/iso-8601-ms "2026-12-20T12:00:00.000Z"))
+  (def entries
+    @[@{"kind" "user_message" "turn_id" "a" "log_position" 1 "on_head_chain" true "prompt" "run sleep" "parent_turn_id" :null
+        "started_at" "2026-12-14T11:18:00.000Z" "ended_at" "2026-12-14T11:18:05.000Z" "ending" "completed"}
+      @{"kind" "user_message" "turn_id" "b" "log_position" 2 "on_head_chain" true "prompt" "say A" "parent_turn_id" "a"
+        "started_at" "2026-12-14T11:20:00.000Z" "ended_at" "2026-12-14T11:20:05.000Z" "ending" "completed"}
+      @{"kind" "user_message" "turn_id" "c" "log_position" 3 "on_head_chain" true "is_head" true "prompt" "say hi"
+        "parent_turn_id" "b" "started_at" "2026-12-20T11:20:00.000Z" "ended_at" "2026-12-20T11:20:05.000Z" "ending" "completed"}])
+  (def state (tree/tree-fold-index entries))
+  (def rows (tree/tree-fold-rows state now-ms))
+  (def text (fn [r] (string/join (map |($ :text) (first ((r :paint) false 80))))))
+  (check (deep= @[(format/day-heading (format/iso-8601-ms "2026-12-14T11:18:00.000Z") now-ms) "a" "b" "Today" "c"]
+                (map |(if ($ :heading) ($ :label) (get-in $ [:value :turn-id])) rows))
+         (string/format "a heading over each day's first turn: %j" (map |($ :label) rows)))
+  (check (string/find "Today" (text (rows 3))) (text (rows 3)))
+  (check (string/find "│" (text (rows 3))) (string "the rail runs on through a heading: " (text (rows 3))))
+  (check (not (some |($ :heading) (tree/tree-fold-rows (tree/tree-fold-index (array/slice entries 0 2)) (format/iso-8601-ms "2026-12-14T12:00:00.000Z"))))
+         "a tree whose turns all ran today has none"))
 
 (finish)

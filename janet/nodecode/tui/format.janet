@@ -49,6 +49,16 @@
   [[(d :year) (inc (d :month)) (inc (d :month-day))]
    (string (weekday-names (d :week-day)) " " (inc (d :month-day)) " " (month-names (d :month)))])
 
+(defn day-heading
+  "The heading over a day's rows -- the sessions list's, /tree's: Today,
+  Yesterday, else Mon 13 Oct, for epoch MS against NOW-MS."
+  [ms now-ms]
+  (defn day [ms] (local-date (math/floor (/ ms 1000))))
+  (def [date words] (day ms))
+  (cond (deep= date (first (day now-ms))) "Today"
+        (deep= date (first (day (- now-ms 86400000)))) "Yesterday"
+        words))
+
 (defn format-clock-stamp
   "EPOCH-MS as a message's clock: `11:29 AM' on NOW-MS's day (default now),
   `Mon 14 Dec, 4:07 AM' on an earlier or later one."
