@@ -3163,6 +3163,7 @@
   (check (string/find "…" last-body) (string "the cut summary says so: " (string/format "%q" rows)))
   # A tab's key takes no column: the sentence wraps at the row's width.
   (check (string/find "These 7 days," (rows 1)) (string "the first row is no two-word fragment: " (string/format "%q" rows)))
+  (press model :escape))
 
 (deftest "/help at 60 columns: Right on a key's row reads its words whole, a cut Ctrl+C included"
   (def model (frame-model 60 16))
