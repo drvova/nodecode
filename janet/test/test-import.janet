@@ -1068,4 +1068,15 @@ mcp_servers:
   (check (string/has-prefix? "import: " (lines 0)) (lines 0))
   (check (string/has-prefix? "summary: " (lines 1)) (string/join lines "\n")))
 
+(deftest "a path that does not exist is refused with why, and words after a real folder are named as not part of it"
+  (def [home box] (fresh))
+  (def gone (util/path-join box "zz"))
+  (check (= (string "no home at " gone ": nothing is there")
+            (try (do (home/open-home gone (api/settings)) "opened") ([e] (string e)))))
+  (util/mkdirp (util/path-join box ".claude"))
+  (def typed (string (util/path-join box ".claude") " extra words here"))
+  (check (= (string "no home at " typed ": nothing is there; did you mean " (util/path-join box ".claude")
+                    "? the words after it are not part of a path")
+            (try (do (home/open-home typed (api/settings)) "opened") ([e] (string e))))))
+
 (finish)

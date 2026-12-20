@@ -907,9 +907,14 @@
                   (fn [model text error-p]
                     (put model :import-reading nil)
                     (if error-p (let [why (if (string/has-prefix? "no home at " text)
-                                            # The reason after the path, when the import gives one.
-                                            (string "No agent home at " named
-                                                    (if-let [at (string/find ": " text)] (string/slice text at) ""))
+                                            # The reason after the path; the line kept shows
+                                            # the path whole, so here its paths give way.
+                                            (let [room (max 20 (div (composer/status-width model) 3))
+                                                  clip |(text/clip-path (util/home-abbreviated $) room)
+                                                  reason (if-let [at (string/find ": " text)] (string/slice text at) "")
+                                                  reason (if-let [[q] (peg/match ~(* (thru "did you mean ") (<- (to "? the words"))) reason)]
+                                                           (string/replace q (clip q) reason) reason)]
+                                              (string "No agent home at " (clip named) reason))
                                             (string "Could not import " named ": " text))]
                                   (cond
                                     typed (composer/refuse-line model typed why)

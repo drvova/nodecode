@@ -471,6 +471,17 @@
                (some |(let [l (string/ascii-lower $)] (or (string/has-prefix? "skills" l) (index-of l memory-directories)))
                      ((directory-entries directory) 1)))))
 
+(defn- missing-path-reason
+  "Why PATH, which does not exist, is no home: nothing is there, and when
+  its leading words name a path that does (`~/.claude extra words'), that
+  the words after it are not part of the path."
+  [path]
+  (def words (string/split " " path))
+  (def there (find util/exists? (seq [i :down-to [(dec (length words)) 1]] (string/join (slice words 0 i) " "))))
+  (if there
+    (string "nothing is there; did you mean " there "? the words after it are not part of a path")
+    "nothing is there"))
+
 (defn open-home
   "SOURCE -- a world name, a path or a repository -- as a home with its
   roots resolved and nothing read yet; a repository is fetched first."
@@ -491,7 +502,7 @@
     (string? src)
     (let [path (util/expand-home src)
           path (if (util/absolute? path) path (util/path-join (os/cwd) path))
-          real (or (and (util/exists? path) (os/realpath path)) (text/fail "no home at " path))
+          real (or (and (util/exists? path) (os/realpath path)) (text/fail "no home at " path ": " (missing-path-reason path)))
           file (if (util/dir? real) (dir-path real) real)
           named (find (fn [w] (some |(let [r (worlds/agent-home-path $)]
                                        (and (util/exists? r)

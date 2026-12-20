@@ -2336,4 +2336,20 @@ print(json.dumps(res))
   (check (= "Context / over time" (get (dialog/current model) :title)) (string/format "%j" (get (dialog/current model) :title)))
   (dialog/set-dialog model nil))
 
+(deftest "/import of a path that is not there says why, its paths giving way to fit a narrow window"
+  (def was home/admin-call)
+  (def long "/tmp/claude-0/s/277907002467/scratchpad/agents/r26b/home/fakeagent/.claude")
+  (set home/admin-call (fn [model op args then]
+                         (then model (string "no home at " long " extra words here: nothing is there; did you mean " long
+                                             "? the words after it are not part of a path") true)))
+  (def model (frame-model 60 16))
+  (run-line model (string "/import " long " extra words here"))
+  (def said (status-said model))
+  (check (string/has-prefix? "No agent home at /…/.claude" said) said)
+  (check (string/find "did you mean /…/" said) said)
+  (check (string/find ".claude? the words after it are not part of a path" said) said)
+  (check (not (string/find "/tmp/claude-0" said)) (string "the path is not said whole twice: " said))
+  (history/replace-composer-text model "")
+  (set home/admin-call was))
+
 (finish)
