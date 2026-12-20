@@ -1103,4 +1103,22 @@
   (press model :escape)
   (check (empty? ops)))
 
+(deftest "gateway setup lists each channel as /settings does, Not set for a cell on with no token, not a bare on"
+  (configure {})
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call
+       (fn [model] (fn [method path body]
+                     (if (= path "/api/gateway/cells")
+                       @{"cells" @[@{"name" "channel-telegram" "on" true} @{"name" "channel-slack" "on" true}
+                                   @{"name" "channel-discord" "on" false}]}
+                       (error (string "no stub for " method " " path))))))
+  (defer (set channel-setup/make-call saved)
+    (def model (frame-model 100 30))
+    (channel-setup/open-channel-setup model nil)
+    (settle model |(and $ (not (empty? ($ :rows)))))
+    (def rows ((dialog/current model) :rows))
+    (check (deep= @["Not set" "Not set" "Not set"] (map |(get-in $ [:badge 0]) rows))
+           (string/format "%j" (map |[($ :label) ($ :badge)] rows)))
+    (press model :escape)))
+
 (finish)

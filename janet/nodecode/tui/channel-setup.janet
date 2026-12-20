@@ -20,6 +20,7 @@
 (import ./gateway :as gw)
 (import ./dialog)
 (import ./composer)
+(import ./settings-sheet)
 (import ../ui/text)
 (import ./transcript/layout :as lay)
 
@@ -118,7 +119,9 @@
     (= :channel (setup :step))
     (dialog/picker-dialog :title title :context "Which channel?" :hint "enter choose  esc close  ↑↓ navigate"
                           :rows (seq [[i [id r]] :pairs (setup :cells)]
-                                  (row :label (cs/display-label id) :value (string (inc i)) :badge (if (r "on") ["on" :success] ["off" :muted])))
+                                  # Each channel by whether it is set up, as /settings says it:
+                                  # its cell being on is not a channel that answers.
+                                  (row :label (cs/display-label id) :value (string (inc i)) :badge (settings-sheet/channel-badge id)))
                           :on-select (fn [model v] (act model setup |(cs/reply $ v)) nil) ;common)
     (index-of (setup :step) [:token :input])
     (let [[noun _ _ set hint] (or (cs/secret setup) ["token"])
