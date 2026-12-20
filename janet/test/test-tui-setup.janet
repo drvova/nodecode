@@ -874,7 +874,9 @@
       # The wheel over the panel moves the guide too.
       (def y (+ 2 (model :panel-top)))
       (for _ 0 60 (frame/update model (msg/mouse :wheel 5 y :direction :down)))
-      (check (rows-carry? (rows) "6. send it") (string/format "%dx%d: the wheel reaches the last step\n%s" w h (string/join (rows) "\n")))
+      # A narrow window's last step is taller than the guide's window: the
+      # wheel's end shows how that step ends.
+      (check (rows-carry? (rows) "is running") (string/format "%dx%d: the wheel reaches the last step\n%s" w h (string/join (rows) "\n")))
       (press model :escape))))
 
 (deftest "gateway setup: a narrow guide scrolled by PgDn still counts the lines below and names its key"
@@ -938,7 +940,7 @@
         (check (= top (at rs "Set up Discord")) (string/format "%dx%d page %d: the panel keeps its height\n%s" w h page text))
         (check (= note (truthy? (at rs "0600 file"))) (string/format "%dx%d page %d: the field's note as it was\n%s" w h page text))
         (check (>= (guide rs) (min most 4)) (string/format "%dx%d page %d: a window of the guide, not a row of it\n%s" w h page text)))
-      (check (at (rows) "reading it.") (string/format "%dx%d: PgDn reaches the end\n%s" w h (string/join (rows) "\n")))
+      (check (string/find "reading it." (string/join (rows) " ")) (string/format "%dx%d: PgDn reaches the end\n%s" w h (string/join (rows) "\n")))
       (press model :escape))))
 
 (deftest "a scrolled summary's marker is measured on itself: at the end, over the rows, it is whole"
@@ -971,5 +973,35 @@
   (check (rows-carry? rows "aistudio.google.com") (string "where to get a key still shows:\n" text))
   (press model :escape)
   (press model :escape))
+
+(deftest "gateway setup: a narrow panel wraps every word of the guide inside the panel, none cut off"
+  (def guides
+    [(string "message @BotFather: /newbot, then copy the token it answers with — it is kept in a file or an environment variable, never in the config;"
+             "for a group, /setprivacy Disable lets the bot read every group message (else keep require_mention true and mention it), then add the bot to the group;"
+             "send the bot a message first: a chat is picked by name only once it has written to the bot, and not while a running lane is reading it.")
+     (string "api.slack.com/apps: Create New App, From a manifest, pick the workspace and paste manifest.json from ~/.nodecode/cells/channel-slack — it turns on Socket Mode;"
+             "Install to Workspace, then copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions;"
+             "both are kept in files or environment variables, never in the config")])
+  (def saved channel-setup/make-call)
+  (defer (set channel-setup/make-call saved)
+    (each guide guides
+      (set channel-setup/make-call (fn [model] (discord-organism guide)))
+      (each w [24 30 32 33 40]
+        (def model (session-model w 60))
+        (channel-setup/open-channel-setup model "discord")
+        (settle model |(and $ ($ :input-label)))
+        (def room (dialog/docked-panel-room w))
+        (def rows (map |(string/join (map (fn [s] (s :text)) $)) ((dialog/current model) :summary-rows)))
+        (each r rows (check (<= (theme/text-display-width r) room) (string/format "%d columns: %j is wider than the panel's %d" w r room)))
+        # The text, read back across the rows, is the guide's, the
+        # heading's and the steps' numbers aside: no word dropped.
+        (def at (find-index |(string/has-prefix? "On Discord's" $) rows))
+        (def read (string/join (filter |(not (peg/match '(* :d+ "." -1) $))
+                                       (string/split " " (string/join (map string/trim (array/slice rows at)) " "))) " "))
+        (def want (string "On Discord's side first: "
+                          (string/join (map string/trim (string/split ";" guide)) " ")))
+        (defn bare [t] (string/replace-all " " "" t))
+        (check (= (bare want) (bare read)) (string/format "%d columns:\n%s\n%s" w want read))
+        (press model :escape)))))
 
 (finish)

@@ -49,7 +49,7 @@
   [text room lead tone &opt lead-tone]
   (def lead-width (text/display-width lead))
   (def hang (string/repeat " " lead-width))
-  (seq [[j l] :pairs (text/wrap text (max 20 (- room lead-width 1)))]
+  (seq [[j l] :pairs (text/wrap text (max 8 (- room lead-width)) :soft true)]
     (def head (if (zero? j) lead hang))
     (if (and lead-tone (zero? j)) [(seg :text head :tone lead-tone) (seg :text l :tone tone)]
       [(seg :text (string head l) :tone tone)])))
@@ -143,7 +143,7 @@
       (set lines (fn [room]
                    (def parts (seq [[i step] :pairs steps] (hung step room (string/format "  %d. " (inc i)) :foreground)))
                    (when (pos? (length parts))
-                     (array/insert (parts 0) 0 [(seg :text (string "On " (cs/channel-label setup) "'s side first:") :tone :muted)]))
+                     (array/insert (parts 0) 0 ;(hung (string "On " (cs/channel-label setup) "'s side first:") room "" :muted)))
                    parts))
       (put d :on-input (fn [model text]
                          (cond
