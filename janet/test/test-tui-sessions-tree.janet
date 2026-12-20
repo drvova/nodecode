@@ -1214,4 +1214,21 @@
     (check (and d (= "Sessions" (d :title)) (= words (d :search))) (string words ": the list opens searched for them: " (said model))))
   (set commands/api-call was))
 
+(deftest "sessions: at 30 columns the tab strip shows both tabs and their counts, closed up, not one cut to …"
+  (def was commands/api-call)
+  (def many (seq [i :range [0 23]] @{"id" (string "s-" i) "title" (string "t" i) "parent_id" :null "depth" 0
+                                      "updated_at" today "working_directory" (if (< i 3) (os/cwd) "/elsewhere")}))
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) many))))
+  (def model (m/make-model :session-id "s-0"))
+  (frame/update model (msg/window-size 30 12))
+  (commands/open-sessions-dialog model)
+  (each _ [0 1]
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def strip (or (find |(string/find "All" $) rows) ""))
+    (check (and (string/find "This folder" strip) (string/find "All 23" strip) (not (string/find "…" strip)))
+           (string/format "tab %d: %q" ((dialog/current model) :tab) strip))
+    (frame/update model (msg/key :tab)))
+  (set commands/api-call was)
+  (frame/update model (msg/key :escape)))
+
 (finish)

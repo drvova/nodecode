@@ -1193,15 +1193,16 @@
           ink (if (picture :palette) (map |(string/join (map (fn [b] (if (= b 48) "0" "1")) $) "") rows) rows)]
       (map (fn [line] @[(seg :text line :tone :foreground)]) (picture-lines ink paper-lit)))))
 
-(defn- dialog-tab-segs [dialog &opt gap]
+(defn- dialog-tab-segs [dialog &opt gap count-gap]
   # With 16 colours or none (NO_COLOR's profile), the chip's fill may not
-  # show: brackets say which tab is on.
+  # show: brackets say which tab is on.  GAP goes between the tabs,
+  # COUNT-GAP between a tab's label and its count.
   (def none (index-of (theme/effective-color-profile) [:none :ansi]))
   (def out @[])
   (eachp [i tab] (or (dialog :tabs) [])
     (def on (= i (dialog :tab)))
-    (def text (string (tab :label) (if (tab :count) (string "  " (tab :count)) "")))
-    (when (pos? i) (array/push out (seg :text (or gap "  ") :tone :muted)))
+    (def text (string (tab :label) (if (tab :count) (string (or count-gap "  ") (tab :count)) "")))
+    (when (and (pos? i) (not= gap "")) (array/push out (seg :text (or gap "  ") :tone :muted)))
     (array/push out (seg :text (if (and on none) (string "[" text "]") (string " " text " "))
                          :tone (theme/style-for-tone (if on :sheet-chip-on :sheet-chip))
                          :target [:dialog-tab i])))
@@ -1212,7 +1213,7 @@
   around the active one that fit, a muted … on each side that has more,
   a click on it the next tab hidden that way.  A tab is never cut."
   [dialog room]
-  (def segs (dialog-tab-segs dialog " "))
+  (def segs (dialog-tab-segs dialog " " " "))
   (def tabs (seq [i :range [0 (length segs) 2]] (segs i)))
   (def n (length tabs))
   (def on (min (max 0 (or (dialog :tab) 0)) (max 0 (dec n))))
@@ -1349,12 +1350,14 @@
                [(seg :text (string " " (shown-title dialog) " " (if tabs " " "")) :tone (if tabs :muted (dialog :title-tone))
                      :bold (and (not tabs) (not= (dialog :title-tone) :dialog-accent)))] []))
   # A tab strip too wide for the panel lets the title go, then closes up
-  # its gaps, then shows the whole tabs around the active one: a tab is
-  # never cut.
+  # its gaps (between the tabs, then inside them, the chips' own padding
+  # keeping them apart), then shows the whole tabs around the active one:
+  # a tab is never cut.
   (def room (if width (- width docked-panel-pad-left docked-panel-pad-right) math/inf))
   (def strip (if tabs
                (or (find |(<= (lay/segs-display-width $) room)
-                         [[;title ;(dialog-tab-segs dialog)] (dialog-tab-segs dialog) (dialog-tab-segs dialog " ")])
+                         [[;title ;(dialog-tab-segs dialog)] (dialog-tab-segs dialog) (dialog-tab-segs dialog " ")
+                          (dialog-tab-segs dialog "" " ")])
                    (dialog-tab-window dialog room))
                title))
   (if compact
