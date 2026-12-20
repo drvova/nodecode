@@ -794,4 +794,12 @@
   (check (= "./…/e/f" (text/clip-path "./a/b/c/d/e/f" 7)) (text/clip-path "./a/b/c/d/e/f" 7))
   (check (= "…/d/eeeeee" (text/clip-path "a/b/c/d/eeeeee" 10)) "a path with no such steps is cut at its head as before"))
 
+(deftest "text: a word that ends on the row's last column stays on that row"
+  (defn rows [t w &opt literal] (map (fn [[s e]] (string/slice t s e)) (text/break-fragments t w w :literal literal)))
+  (check (deep= @["aaaa bbbb" "cc"] (rows "aaaa bbbb cc" 9)) "`bbbb' fills the 9 columns: the row ends on it")
+  (check (deep= @["ingestion pipeline for" "all"] (rows "ingestion pipeline for all" 22)) "a 22-column row holds a 22-column phrase")
+  (check (deep= @["aaaa bbbb " "cc"] (rows "aaaa bbbb cc" 10)) "a row with room for the blank keeps it")
+  (check (deep= @["aaaa bbbb"] (rows "aaaa bbbb " 9)) "a blank past the end of the text makes no empty row")
+  (check (deep= @["aaaa " "bbbb cc"] (rows "aaaa bbbb cc" 9 true)) "typed text keeps the blank on the row the caret stands on"))
+
 (finish)

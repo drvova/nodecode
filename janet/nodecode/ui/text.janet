@@ -296,7 +296,9 @@
 
 (defn break-fragments
   "Split TEXT (one logical line) into [start end] byte fragments: FIRST-WIDTH
-  columns for the first, CONT-WIDTH for the rest.  HIDDEN, an indexed
+  columns for the first, CONT-WIDTH for the rest; a row a word fills to
+  its last column ends on it, the blank after it between the fragments
+  (unless LITERAL).  HIDDEN, an indexed
   collection of booleans over TEXT's bytes, marks bytes never painted
   (Markdown's markers); SOFT breaks a word wider than the row after its last
   , - / _ or . instead of where the row runs out.  Greedy and word-aware; a
@@ -320,11 +322,18 @@
       (var width (max 1 (if (pos? start) cont-width first-width)))
       (while (< start len)
         (var fw 0) (var index start) (var break-end nil) (var break-fw 0) (var stop false)
+        # A blank the row has no room for, right after a word that fills
+        # it, is the break: the row ends on that word and the blank is
+        # taken out between the rows (typed text keeps it on the row, where
+        # the caret stands after it).
+        (var skip 0)
         (while (and (< index len) (not stop))
           (def [c n] (char-width-at text index))
           (def delta (if (shown? index) c 0))
           (if (and (pos? fw) (> (+ fw delta) width))
-            (set stop true)
+            (do (set stop true)
+              (when (and (not literal) (break-space? index))
+                (set break-end index) (set break-fw fw) (set skip n)))
             (do (+= fw delta)
               (def at index)
               (+= index n)
@@ -418,7 +427,7 @@
                 (and break-end (> break-end start) (not keep-word)) break-end
                 (or (and soft (soft-at)) (kept-at))))
         (array/push out [start end])
-        (set start end)
+        (set start (if (= end break-end) (+ end skip) end))
         (set width (max 1 cont-width)))
       out)))
 

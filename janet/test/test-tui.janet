@@ -3630,4 +3630,26 @@ print(json.dumps({"seen": seen}))
     (when (>= w 64) (check (<= tall 2) (string/format "%d: the Alpha row takes %d rows\n%s" w tall shown)))
     (set was tall)))
 
+(deftest "markdown: a wrapped grid's Alpha row takes 3 rows at 53 columns, the description filling its 22"
+  # Wrapping `In Progress' leaves the description 22 columns, exactly
+  # `ingestion pipeline for': the wrap broke a row one word early when a
+  # word ended on its last column, so the row took 4.
+  (def en (string "| Name | Status | Owner | Description |\n|---|---|---|---|\n"
+                  "| Alpha Node | In Progress | Jane Smith | Handles the primary ingestion pipeline for all incoming events |\n"
+                  "| Beta | Done | Li | Short |"))
+  (def lines (md/markdown-llines en :width 53))
+  (def texts (map |($ :text) lines))
+  (def alpha (find-index |(string/find "Alpha" $) texts))
+  (def rule (find-index |($ :rule) lines))
+  (check (= 3 (- rule alpha)) (string "the Alpha row takes 3 rows\n" (string/join texts "\n"))))
+
+(deftest "layout: a transcript word that ends on the row's last text column stays on that row"
+  # 79 columns leave a prose row 75 for its words: `early.' ends on the
+  # 75th, and went down a row, the quote taking 3 rows where 2 fit.
+  (def t "Cloud costs should be reviewed every month to catch unused resources early. Tagging each instance with an owner makes accountability much simpler.")
+  (def [_ plains] (lay/lline-rows (lay/lline :text t :role :prose) 79))
+  (check (= 2 (length plains)) (string/format "two rows: %j" plains))
+  (check (string/has-suffix? "resources early." (first plains)) (string/format "the first row ends on `early.': %j" plains))
+  (check (= " " (lay/plain-row-continues (plains 1))) "the copy puts the blank the wrap took out back"))
+
 (finish)

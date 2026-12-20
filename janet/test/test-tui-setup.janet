@@ -797,7 +797,7 @@
     (settle model |(and $ ($ :input-label)))
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
     (def text (string/join rows "\n"))
-    (check (rows-carry? rows "makes the invite link") (string "the whole guide shows:\n" text))
+    (check (rows-carry? rows "the invite link") (string "the whole guide shows:\n" text))
     (check (not (rows-carry? rows "more lines")) (string "nothing folded:\n" text))
     (check (rows-carry? rows "Bot token  (empty)") (string "the field stays:\n" text))
     (check (= "Tea" (string/trim (rows 0))) (string "the header stays over it:\n" text))
@@ -881,7 +881,7 @@
       (for _ 0 60 (frame/update model (msg/mouse :wheel 5 y :direction :down)))
       # A narrow window's last step is taller than the guide's window: the
       # wheel's end shows how that step ends.
-      (check (rows-carry? (rows) "is running") (string/format "%dx%d: the wheel reaches the last step\n%s" w h (string/join (rows) "\n")))
+      (check (rows-carry? (rows) "running") (string/format "%dx%d: the wheel reaches the last step\n%s" w h (string/join (rows) "\n")))
       (press model :escape))))
 
 (deftest "gateway setup: a narrow guide scrolled by PgDn still counts the lines below and names its key"
@@ -1041,7 +1041,7 @@
   (def saved channel-setup/make-call)
   (defer (set channel-setup/make-call saved)
     # [guide w h the last step's start and end, the most windows]
-    (each [guide w h start end most] [[discord 40 16 "2. on its Bot page" "makes the invite link" 3]
+    (each [guide w h start end most] [[discord 40 16 "2. on its Bot page" "the invite link" 3]
                                       [tg 56 18 "3. send the bot" "reading it." 2]]
       (set channel-setup/make-call (fn [model] (discord-organism guide)))
       (def model (session-model w h))

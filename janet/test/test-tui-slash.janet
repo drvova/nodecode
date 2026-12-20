@@ -1798,7 +1798,7 @@
   (def ls (composer/status-text-lines "gateway            off — nothing keeps this organism running once its last shell closes" 50))
   (check (= 3 (length ls)) (string/format "%j" ls))
   (check (all |(string/has-prefix? (string/repeat " " 19) $) (array/slice ls 1)) "under the value's column")
-  (check (deep= @["plain words that" "run on and on"] (composer/status-text-lines "plain words that run on and on" 20))
+  (check (deep= @["plain words that run" "on and on"] (composer/status-text-lines "plain words that run on and on" 20))
          "prose wraps flush"))
 
 (deftest "a status saying work is under way stands until its answer"
@@ -4062,7 +4062,7 @@
     (def rows (map |(string/trim (lay/plain-frame-row $)) (frame/compose-frame model)))
     (def said (string/format "%dx%d: %q" w h rows))
     (check (find |(string/has-prefix? "Slack and Telegram" $) rows) said)
-    (check (find |(string/has-suffix? "walk you through it." $) rows) said)
+    (check (find |(string/has-suffix? "you through it." $) rows) said)
     (check (find |(string/has-prefix? "Worked for" $) rows) said)))
 
 
