@@ -1109,7 +1109,7 @@
     model "Collections"
     [(row :label "Show the counters" :value "show" :detail "collections, their cost and the stalls they caused")
      (row :label "Restart the window" :value "reset" :detail "count the stalls again from now")]
-    (fn [model v] (show model (gc-report/gc-text v) :title (string "/gc " v)) nil)
+    (fn [model v] (show model (gc-report/gc-text v) :title (string "/gc " v) :wrap true) nil)
     :summary "What collecting garbage cost this shell, and the spans it stalled"))
 
 # ------------------------------------------------------------------ /execs

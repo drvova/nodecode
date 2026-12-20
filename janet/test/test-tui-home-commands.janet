@@ -1263,7 +1263,7 @@ print(json.dumps(res))
   (check (string/find "cut at a word (64-character limit)" (status-said model)) (status-said model))
   (set commands/api-call was))
 
-(deftest "a long rename's status shows where the name was cut, and at 60 columns the cut's note gives the name room"
+(deftest "a long rename's status shows where the name was cut, and at 60 columns says the name and its cut whole over two rows"
   (stub)
   (def was commands/api-call)
   (set commands/api-call home/api-call)
@@ -1275,16 +1275,16 @@ print(json.dumps(res))
     (def saved (get-in (last calls) [2 "title"]))
     (def said (status-said model))
     (def name (string/slice said (length "Named: ") (or (string/find " · " said) (length said))))
-    (check (<= (text/display-width said) (composer/status-width model)) said)
+    (check (string/find "cut at a word (64-character limit)" said) (string w ": the cut is said: " said))
     (if (= w 60)
-      # The note gone, the name keeps its start, cut at a word.
-      (let [name (if (string/has-suffix? "…" name) (string/slice name 0 -4) name)]
-        (check (string/has-prefix? name saved) (string w ": " said))
-        (check (or (= name saved) (= 32 (get saved (length name)))) (string w ": cut at a word: " said))
-        (check (and (not (string/find "64-character" said)) (>= (length name) 20)) (string "the name keeps the room: " said)))
+      # No room for 24 columns of the name beside the note: the line wraps,
+      # the name whole, not cut to a few words.
+      (do (check (= name saved) (string w ": the name whole: " said))
+        (check (string/find "sixty four" (status-shown model)) (string "every word painted: " (status-shown model)))
+        (check (string/find "limit)" (status-shown model)) (status-shown model)))
       # Beside the note, the name keeps its end: where it was cut, no … of the row's own after it.
       (let [shown (string/slice name (length "…"))]
-        (check (string/find "cut at a word (64-character limit)" said) said)
+        (check (<= (text/display-width said) (composer/status-width model)) said)
         (check (and (string/has-prefix? "…" name) (string/has-suffix? shown saved)) (string w ": the name's end: " said))
         (check (= 32 (get saved (- (length saved) (length shown) 1))) (string w ": from a word's start: " said))
         (check (not (string/has-suffix? "…" name)) (string w ": " said)))))
@@ -2016,7 +2016,7 @@ print(json.dumps(res))
   (check (deep= @["/snapshots fresh"] sent) (string/format "fresh alone goes on: %q" sent))
   (set m/slash-fallback was))
 
-(deftest "/rename at 60 columns keeps `kept once you send a prompt', a longer name cut to make room"
+(deftest "/rename at 60 columns keeps `kept once you send a prompt', a longer name wrapping rather than cut to a few words"
   (stub)
   (def was commands/api-call)
   (set commands/api-call home/api-call)
@@ -2026,13 +2026,14 @@ print(json.dumps(res))
   (check (= "Named: Short name · kept once you send a prompt" (status-said model)) (status-said model))
   (history/replace-composer-text model "")
   (run-line model "/rename A rather long session name that cannot share the row")
-  (check (string/has-prefix? "Named: A rather" (status-said model)) (status-said model))
-  (check (string/has-suffix? "… · kept once you send a prompt" (status-said model)) (string "a long name is cut, the note kept: " (status-said model)))
+  (check (= "Named: A rather long session name that cannot share the row · kept once you send a prompt" (status-said model))
+         (string "the name whole, the note kept: " (status-said model)))
+  (check (string/find "share the row" (status-shown model)) (status-shown model))
   (history/replace-composer-text model "")
-  # A medium name too: the note that the name is lost without a prompt stays.
-  (run-line model "/rename Refactor the parser module")
-  (check (string/has-suffix? " · kept once you send a prompt" (status-said model)) (status-said model))
-  (check (<= (length (status-said model)) (composer/status-width model)) (string "it fits the row: " (status-said model)))
+  # The cut's note and the fork's both stay, past 64 characters too.
+  (run-line model "/rename this is an extremely long session name that goes past the sixty four character limit for sure yes")
+  (check (string/find "cut at a word (64-character limit) · kept once you send a prompt" (status-said model)) (status-said model))
+  (check (string/has-prefix? "Named: this is an extremely long session name" (status-said model)) (status-said model))
   (set commands/api-call was))
 
 (deftest "/profile at 80 columns: New profile's row and field still say credentials are shared"
@@ -3368,5 +3369,10 @@ print(json.dumps(res))
   (when (os/stat (util/path-join (os/cwd) name)) (os/rm (util/path-join (os/cwd) name)))
   (os/rm (util/path-join work name)) (os/rmdir work)
   (net/close server))
+
+(deftest "/gc reset at 60 columns says what it reset whole, wrapping rather than cut"
+  (def model (frame-model 60 24))
+  (run-line model "/gc reset")
+  (check (string/find "again from now" (status-shown model)) (status-shown model)))
 
 (finish)

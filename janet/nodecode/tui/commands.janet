@@ -346,29 +346,29 @@
   nil)
 
 (defn- named-text
-  "The status a rename says: the new title, then NOTES, cut once at a word
-  with an … to the status row's room (the header and the sessions list show
-  it whole).  NOTES, least needed first, give way only while the name would
-  not fit whole in fewer than 24 columns.  KEPT, a note said last, never
-  gives way (a fork's name is lost unless a prompt is sent): the name is cut
-  shorter instead, and on a row too narrow even so the line wraps.  CLEARED, the name was saved empty: TITLE is the name
-  the session goes by now.  CUT: NOTES' first says the name was cut."
+  "The status a rename says: the new title, then NOTES and KEPT (a note
+  said last: a fork's name is lost unless a prompt is sent).  The notes are
+  always said; the name is cut once at a word with an … to the status row's
+  room (the header and the sessions list show it whole) while 24 columns of
+  it (or all of it, shorter) still fit beside them.  Short of that the line
+  is said whole, wrapping to a second row, rather than cut to a few words.
+  CLEARED, the name was saved empty: TITLE is the name the session goes by
+  now.  CUT: NOTES' first says the name was cut."
   [model title &opt notes kept cleared cut]
-  (var notes (or notes []))
-  (def all-notes (length notes))
   (def [lead close] (if cleared ["Name cleared: now “" "”"] ["Named: " ""]))
-  (defn room [] (- (composer/status-width model) (text/display-width lead) (text/display-width (string close ;notes (or kept "")))))
-  (def wanted (min 24 (text/display-width (if (string? title) title ""))))
-  (while (and (not (empty? notes)) (< (room) wanted)) (set notes (slice notes 1)))
+  (def tail (string close ;(or notes []) (or kept "")))
+  (def room (- (composer/status-width model) (text/display-width lead) (text/display-width tail)))
   (cond
     (not (and (string? title) (pos? (length (string/trim title)))))
     "Name cleared: the first prompt's line names the session"
+    (< room (min 24 (text/display-width title)))
+    (string lead title tail)
     # While the cut is said, a name too long for the row keeps its end, the
     # place of the cut (`…on past the sixty four · cut at a word'), not an …
     # of the row's own beside the note.
-    (and cut (= all-notes (length notes)) (> (text/display-width title) (room)) (>= (room) 8))
-    (string lead (text/clip-tail title (room) true) close ;notes (or kept ""))
-    (composer/titled-status model lead title (string close ;notes (or kept "")))))
+    (and cut (> (text/display-width title) room))
+    (string lead (text/clip-tail title room true) tail)
+    (composer/titled-status model lead title tail)))
 
 (defn- name-session
   "Name SID TEXT, cut at a word to 64 characters, and say the name now in
@@ -2150,7 +2150,7 @@
                                                                                  (string "/" (said-name "gc") " " choice " takes nothing after it")
                                                                                  :command (said-name "gc")))
                                             (index-of choice ["show" "reset"])
-                                            (show model (gc-report/gc-text args) :title (string "/gc " args))
+                                            (show model (gc-report/gc-text args) :title (string "/gc " args) :wrap true)
                                             (refuse-args model "gc" args (string "No choice named “" (string/trim args) "”: /gc takes show or reset; alone, it shows what it does")))
                        [model nil])
                 "privacy" (bare "privacy" open-privacy-dialog)
