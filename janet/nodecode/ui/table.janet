@@ -35,8 +35,9 @@
   "The width of each of COLUMNS over ROWS in WIDTH columns, GAP (2) between
   them: fixed and fitted columns as asked, :grow columns sharing what is
   left (the first taking the odd column); a fitted column narrows, last
-  first, when they do not all fit, or under FAIR the fitted columns share
-  the room evenly, one narrower than its share keeping its own width."
+  first, when they do not all fit, or under FAIR each fitted column keeps
+  its :min (a column's floor, its longest word say) and they share the rest
+  of the room in proportion to how much wider than that floor each is."
   [columns rows width &named gap fair]
   (default gap 2)
   (def n (length columns))
@@ -51,13 +52,18 @@
   (var left (- room (sum out)))
   (def fitted (seq [[i col] :pairs columns :unless (number? (get col :width)) :unless (= :grow (col :width))] i))
   (when (and fair (neg? left) (not (empty? fitted)))
-    # Even shares, the narrowest first, so what one leaves goes to the rest.
-    (var spare (+ left (sum (map out fitted))))
-    (var k (length fitted))
-    (each i (sort-by out (array ;fitted))
-      (put out i (min (out i) (max 0 (div spare k))))
-      (-= spare (out i))
-      (-- k))
+    (def floors (tabseq [i :in fitted] i (min (out i) (or (get (columns i) :min) 0))))
+    (def excess (tabseq [i :in fitted] i (- (out i) (floors i))))
+    (def total (sum excess))
+    (def spare (max 0 (+ left total)))
+    # Each its floor and its share of the spare, the odd columns going to
+    # the widest first.
+    (each i fitted (put out i (+ (floors i) (if (pos? total) (div (* spare (excess i)) total) 0))))
+    (var odd (- room (sum out)))
+    (each i (sort-by |(- (excess $)) (array ;fitted))
+      (when (and (pos? odd) (< (- (out i) (floors i)) (excess i)))
+        (put out i (inc (out i)))
+        (-- odd)))
     (set left (- room (sum out))))
   # Too wide: fitted columns give way from the last.
   (var i (dec n))

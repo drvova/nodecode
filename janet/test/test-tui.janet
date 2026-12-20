@@ -3070,4 +3070,18 @@ print(json.dumps({"seen": seen}))
     (check (and row (string/find "Markd" row) (not (string/find "current" row))) (string w ": the name, not the badge: " (string/format "%q" rows)))
     (dialog/set-dialog model nil)))
 
+(deftest "markdown: a wide table's grid gives each column its longest word, so no word breaks inside a cell and no row starts on a blank"
+  (def src (string "| Name | Description | Owner | Status | Created | Updated | Notes |\n|---|---|---|---|---|---|---|\n"
+                   "| Authentication service rewrite | Replace the legacy session handling with token-based authentication across every service | Alexandria Montgomery-Smith | In progress | 2024-01-15 09:30 UTC | 2024-03-02 14:10 UTC | Blocked on the security review sessions |\n"
+                   "| Billing export | Nightly export of invoices to the warehouse without duplicates | Bartholomew Featherstonehaugh | Done | 2024-02-01 08:00 UTC | 2024-02-20 17:45 UTC | none |"))
+  (each w [120 130]
+    (def texts (map |($ :text) (filter |(not ($ :rule)) (md/markdown-llines src :width w))))
+    (def shown (string/join texts "\n"))
+    (check (all |(string/find "│" $) texts) (string w ": a grid\n" shown))
+    (each word ["Authentication" "Montgomery-Smith" "Featherstonehaugh" "token-based" "authentication" "duplicates"]
+      (check (find |(string/find word $) texts) (string w ": " word " whole on its row:\n" shown)))
+    (check (not (find |(or (peg/match ~(* " " (if-not (set " │") 1)) $) (peg/find ~(* "│  " (if-not (set " │") 1)) $)) texts))
+           (string w ": no cell row starts on a blank:\n" shown))
+    (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width"))))
+
 (finish)

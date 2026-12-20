@@ -431,13 +431,25 @@
   "Narrowest a table's column wraps its cells in before the table becomes
   records." 12)
 
+(defn table-column-floors
+  "Each column's floor over ALL-ROWS: its longest word, and at least
+  min-table-grid-column-width (or its widest cell when narrower), so no
+  word breaks inside a column."
+  [all-rows columns]
+  (seq [i :range [0 columns]]
+    (def cells (map |(get $ i "") all-rows))
+    (max (min min-table-grid-column-width (max 0 ;(map theme/text-display-width cells)))
+         ;(map theme/text-display-width (mapcat |(string/split " " $) cells)))))
+
 (defn table-column-widths
   "Each column's width over ALL-ROWS, the widest of its cells (ui/table's
   fitted columns): COLUMNS of them, as many as the longest row by default.
-  ROOM, the columns the cells have, shares itself fairly when they do not
-  all fit."
-  [all-rows &opt columns room]
-  (table/widths (seq [_ :range [0 (or columns (max 0 ;(map length all-rows)))]] {}) all-rows (or room math/inf)
+  ROOM, the columns the cells have, is shared when they do not all fit:
+  each column keeps its floor (FLOORS) and they split the rest in
+  proportion to how much more each would take."
+  [all-rows &opt columns room floors]
+  (def n (or columns (max 0 ;(map length all-rows))))
+  (table/widths (seq [i :range [0 n]] {:min (get floors i 0)}) all-rows (or room math/inf)
                 :gap 0 :fair true))
 
 (defn table-separator? "Whether LINE is a table's separator row." [line]
@@ -466,18 +478,20 @@
        (table-row-cells separator-line)))
 
 (defn- table-cell-rows
-  "CELL ([text spans]) wrapped at WIDTH: one [text spans] per row, a word
-  wider than the column broken inside it."
+  "CELL ([text spans]) wrapped at WIDTH: one [text spans] per row, trimmed
+  at both ends, a word wider than the column broken inside it."
   [[text spans] width]
-  (seq [[a b] :in (text/break-fragments text width width :soft true)
-        :let [t (string/trimr (string/slice text a b) " ") e (+ a (length t))]]
+  (seq [[a0 b] :in (text/break-fragments text width width :soft true)
+        :let [raw (string/slice text a0 b)
+              a (+ a0 (- (length raw) (length (string/triml raw " "))))
+              t (string/trim raw " ") e (+ a (length t))]]
     [t (seq [sp :in spans :when (and (< (sp :start) e) (> (sp :end) a))]
          (merge sp {:start (- (max a (sp :start)) a) :end (- (min e (sp :end)) a)}))]))
 
 (defn markdown-table-llines
   "An aligned table behind │ separators, the header bold on a band, its
   cells wrapped in their columns when the widest do not fit CONTENT-WIDTH; a
-  table whose columns would wrap narrower than min-table-grid-column-width
+  table whose columns cannot all keep their floors (table-column-floors)
   becomes one key/value record per row."
   [header-line separator-line row-lines &named content-width]
   (def header (map table-cell (table-row-cells header-line)))
@@ -486,8 +500,9 @@
   (def natural (table-column-widths grid (length header)))
   # The room the cells have: the width less a │ and its blanks per column.
   (def room (and content-width (- content-width 1 (* 3 (length natural)))))
-  (def widths (if room (table-column-widths grid (length header) room) natural))
-  (if (and room (some (fn [[w n]] (< w (min n min-table-grid-column-width))) (map tuple widths natural)))
+  (def floors (table-column-floors grid (length header)))
+  (def widths (if room (table-column-widths grid (length header) room floors) natural))
+  (if (and room (> (sum floors) room))
     # The labels' column is held to a third of the width: a longer label
     # wraps in it, bold on each of its rows, and the values keep the rest.
     # Where that would leave the values under min-table-key-value-width
