@@ -271,10 +271,14 @@
 (defn deletable
   "NAME's record when it may be deleted, else a refusal saying why not."
   [name]
+  (defn running-here [] (fail name " is the profile running here; delete it from another"))
+  # The home this process runs from outside the roster (NODECODE_HOME
+  # elsewhere), which the roster lists by its name: refused as running.
+  (when (and (nil? (find-profile name)) (= name (paths/profile-name))) (running-here))
   (def record (require-profile name))
   (when (= name "default")
-    (fail "the default profile is " (paths/default-home) " itself: not deleted, emptied by hand"))
-  (when (record :current) (fail name " is this process's own profile; delete it from another"))
+    (fail "the default profile is " (util/home-abbreviated (paths/default-home)) " itself: it is never deleted"))
+  (when (record :current) (running-here))
   (when (record :pid)
     (fail name " is served by pid " (record :pid) (if (record :port) (string " on port " (record :port)) "")
           "; stop that organism first"))

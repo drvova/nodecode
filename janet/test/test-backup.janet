@@ -74,7 +74,7 @@
   (check (row "soul"))
   (check (= "the day job" (row "description")))
   (check ((rows 0) "current") "this home is the default one")
-  (check (string/find "not deleted, emptied by hand" ((rows 0) "kept"))))
+  (check (string/find "itself: it is never deleted" ((rows 0) "kept"))))
 
 (deftest "a soul is read, saved and taken out"
   (def r (raw "GET" "/api/gateway/profiles/soul?name=work"))
