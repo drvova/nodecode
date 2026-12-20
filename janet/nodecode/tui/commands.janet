@@ -1908,9 +1908,9 @@
   (list/rank (themes/theme-catalog) words (fn [name] [name])))
 
 (defn run-export
-  "/export ARGS: this shell's session as Markdown, in a file where this
-  shell runs, a relative path from the session's folder
-  (markdown-export-path).  The gateway writes the text, this shell the
+  "/export ARGS: this shell's session as Markdown, in a file on the
+  machine this shell runs on: in the session's folder, a relative path
+  read from there (markdown-export-path).  The gateway writes the text, this shell the
   file, so a shell attached from elsewhere keeps the file."
   [model args]
   (def lane (model :client))

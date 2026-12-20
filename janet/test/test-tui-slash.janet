@@ -4849,4 +4849,9 @@
     (check (not (string/has-suffix? "…" row)) (string/format "at the end nothing is cut on the right: %j" row))
     (press model :escape)))
 
+(deftest "/help's /export detail says the file goes in the session's folder, as /export writes it"
+  (def detail ((slash/find-builtin "export") :help-detail))
+  (check (string/find "this session's folder" detail) detail)
+  (check (not (string/find "shell's folder" detail)) detail))
+
 (finish)
