@@ -1037,6 +1037,13 @@
                                                     (string command " " lead " takes nothing after it")
                                                     :command (string/slice command 1))))
     help-of (open-profile-verb-help model command (help-of :name))
+    # A home's name, then words it does not take: refused for those words,
+    # as `/profile list extra' is, not read as a verb nobody named.
+    (and (profiles/resolve-profile (get words 0)) (not (verbs/find-verb (lower 0) profiles/profile-verbs)))
+    (composer/refuse-line model (or line (string "/profile " args))
+                          (verbs/extra-words-text (words 0) (array/slice words 1)
+                                                  (string command " " (words 0) " takes nothing after it")
+                                                  :command (string/slice command 1) :as-written true))
     (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1) (or line (string "/profile " args)) command)
     (let [[ok v] (try [true (profiles/profile-command words :command command :runs shell-runs)] ([e] [false e]))]
       (cond ok (show model v)

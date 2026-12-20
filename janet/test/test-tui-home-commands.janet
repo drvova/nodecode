@@ -4519,4 +4519,14 @@ print(json.dumps(res))
     (check (= :here (dialog/picker-highlighted-value (dialog/current model))) "seated on its row")
     (press model :escape))))
 
+(deftest "/profile NAME with words after it is refused for those words, the home's name kept"
+  (with-home (fn []
+    (def model (frame-model 100 30))
+    (each [line said] [["/profile default extra" "/profile: default does not take “extra”: /profile default takes nothing after it"]
+                       [(string "/profile " (paths/profile-name) " x") (string "/profile: " (paths/profile-name) " does not take “x”: /profile " (paths/profile-name) " takes nothing after it")]]
+      (run-line model line)
+      (check (= said (status-said model)) (string line ": " (status-said model)))
+      (check (= line (editor/value (model :editor))) (string line " stays on the line"))
+      (history/replace-composer-text model "")))))
+
 (finish)
