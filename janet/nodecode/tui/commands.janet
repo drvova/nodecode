@@ -1891,17 +1891,24 @@
                                                   (string "/themes: " e))))))
                            [model nil])
                 "details" (fn [model args]
-                            (def word (string/ascii-lower args))
+                            (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
+                            (def word (string/ascii-lower (get words 0 "")))
                             # A view's name typed short: dev, std.
                             (def view (cond (empty? word) ""
                                             (string/has-prefix? word "developer") "developer"
                                             (string/has-prefix? word "standard") "standard"
                                             word))
-                            (case view
-                              "" (open-details-dialog model)
-                              "developer" (do (frame/toggle-tool-detail model :developer) (frame/render-state model))
-                              "standard" (do (frame/toggle-tool-detail model :standard) (frame/render-state model))
-                              (refuse-args model "details" args (string "No view named “" args "”: /details takes developer or standard")))
+                            (cond
+                              # A view named right, then words it does not take.
+                              (and (index-of view ["developer" "standard"]) (> (length words) 1))
+                              (refuse-args model "details" args
+                                           (verbs/extra-words-text view (array/slice words 1)
+                                                                   (string "/" (said-name "details") " " view " takes nothing after it")
+                                                                   :command (said-name "details")))
+                              (= view "") (open-details-dialog model)
+                              (= view "developer") (do (frame/toggle-tool-detail model :developer) (frame/render-state model))
+                              (= view "standard") (do (frame/toggle-tool-detail model :standard) (frame/render-state model))
+                              (refuse-args model "details" args (string "No view named “" (string/trim args) "”: /details takes developer or standard")))
                             [model nil])
                 "think" (fn [model args]
                           (if (empty? args) (open-effort-dialog model) (set-effort-named model args))
@@ -1957,8 +1964,16 @@
                            (if (empty? (string/trim args)) (home/open-import model)
                              (home/import-preview model (string/trim args) (string/trim args) (typed-line "import" (string/trim args))))
                            [model nil])
-                "gc" (fn [model args] (cond (empty? (string/trim args)) (home/open-gc model)
-                                            (index-of (string/ascii-lower (string/trim args)) ["show" "reset"])
+                "gc" (fn [model args] (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
+                                      (def choice (string/ascii-lower (get words 0 "")))
+                                      (cond (empty? words) (home/open-gc model)
+                                            # A choice named right, then words it does not take.
+                                            (and (index-of choice ["show" "reset"]) (> (length words) 1))
+                                            (refuse-args model "gc" args
+                                                         (verbs/extra-words-text choice (array/slice words 1)
+                                                                                 (string "/" (said-name "gc") " " choice " takes nothing after it")
+                                                                                 :command (said-name "gc")))
+                                            (index-of choice ["show" "reset"])
                                             (show model (gc-report/gc-text args) :title (string "/gc " args))
                                             (refuse-args model "gc" args (string "No choice named “" (string/trim args) "”: /gc takes show or reset; alone, it shows what it does")))
                        [model nil])

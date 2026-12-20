@@ -350,7 +350,7 @@
                       provider-named (open-models-picker model :provider (provider-named "provider"))
                       (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil)
                       (and (empty? hits) p (find |(= p ($ "provider")) all))
-                      (refuse (string "No model " mdl " under " p ": /" said " alone lists them"))
+                      (refuse (string "No model named “" mdl "” under " p ": /" said " alone lists them"))
                       (empty? hits) (refuse (string "No model matches “" (string/trim args) "”: /" said " alone lists them"))
                       # What to do first, so a narrow status row still shows it;
                       # the ids bare when they share one provider.

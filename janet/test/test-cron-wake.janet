@@ -450,6 +450,6 @@
   (runtime)
   (check (= "on does not take “extra”: /wake on takes nothing after it" (caught |((m "wake-slash") "on extra" OPERATOR))))
   (check (string/find "were never turned on" ((m "wake-slash") "status" OPERATOR)) "the refused on did not turn wakes on")
-  (check (= "Status does not take “zz”: /wake status takes nothing after it" (caught |((m "wake-slash") "Status zz" OPERATOR)))))
+  (check (= "status does not take “zz”: /wake status takes nothing after it" (caught |((m "wake-slash") "Status zz" OPERATOR)))))
 
 (finish)

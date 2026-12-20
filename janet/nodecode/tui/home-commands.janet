@@ -849,8 +849,9 @@
   the command as typed, put back on a refusal."
   [model args &opt line]
   (def words (filter |(not (empty? $)) (string/split " " args)))
-  # The command word as typed (/profiles), so what it says names that.
-  (def command (string "/" (or (when line (get (string/split " " (string/slice (string/trim line) 1)) 0)) "profile")))
+  # The command word as typed (/profiles), so what it says names that, in
+  # lower case as its usage writes it (/Profile says /profile).
+  (def command (string "/" (string/ascii-lower (or (when line (get (string/split " " (string/slice (string/trim line) 1)) 0)) "profile"))))
   # A verb's own help, asked any way: `help VERB', `VERB --help' or
   # `--help VERB'.  Help words alone (`-h', `help -h') open the verb list.
   (def lower (map string/ascii-lower words))

@@ -263,7 +263,7 @@
   (press model :enter)
   (check (not (find |(= "POST" ($ 0)) calls)) "an unlisted model is not set")
   (check (= "/model acme nosuch" (string/trim (editor/value (model :editor)))) "the line comes back to fix")
-  (check (string/find "No model nosuch under acme" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text]))
+  (check (string/find "No model named “nosuch” under acme" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text]))
   (editor/reset (model :editor))
   (each c "/model acme/m1" (press model (string/from-bytes c)))
   (press model :enter)
@@ -638,7 +638,7 @@
   (def model (m/make-model :session-id "s-mb"))
   (frame/update model (msg/window-size 100 40))
   (commands/execute-slash-command model "/MODEL acme nosuch")
-  (check (= "No model nosuch under acme: /model alone lists them" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text]))
+  (check (= "No model named “nosuch” under acme: /model alone lists them" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text]))
   (check (= "/MODEL acme nosuch" (string/trim (editor/value (model :editor)))) "the line comes back as typed"))
 
 (finish)

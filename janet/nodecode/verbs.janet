@@ -185,7 +185,7 @@
 
 # ------------------------------------------------------- a slash refusal
 
-(defn- curly [s] (string "“" s "”"))
+(defn curly "S in the curly quotes every refusal names a typed word in: “S”." [s] (string "“" s "”"))
 
 (defn no-such-text
   "What every slash command says when TYPED names no KIND it has, in one
@@ -215,23 +215,25 @@
           (if near (string " Did you mean " (joined (map curly near)) "?") "")))
 
 (defn said-by
-  "TEXT as COMMAND's own refusal: `/COMMAND: TEXT', the verb kept in lower
-  case as it is typed; TEXT alone with no COMMAND (a cell's refusal, which
+  "TEXT as COMMAND's own refusal: `/COMMAND: TEXT', COMMAND in lower case
+  as its usage writes it, however it was typed; TEXT alone with no COMMAND (a cell's refusal, which
   the TUI opens with its command)."
   [command text]
-  (if command (string "/" (string/triml (string command) "/") ": " text) text))
+  (if command (string "/" (string/ascii-lower (string/triml (string command) "/")) ": " text) text))
 
 (defn extra-words-text
   "What a slash command says of the words TAIL after VERB, which takes none
   of them, in one sentence: `VERB does not take “X” “Y”: USAGE', USAGE
-  what it does take (`/cron jobs takes nothing after it').  With COMMAND
-  it opens `/COMMAND: ' (said-by)."
+  what it does take (`/cron jobs takes nothing after it').  VERB is said
+  in lower case, as its usage writes it, however it was typed.  With
+  COMMAND it opens `/COMMAND: ' (said-by)."
   [verb tail usage &named command]
-  (said-by command (string verb " does not take " (string/join (map curly tail) " ") ": " usage)))
+  (said-by command (string (string/ascii-lower verb) " does not take " (string/join (map curly tail) " ") ": " usage)))
 
 (defn missing-word-text
   "What a slash command says when VERB lacks the word it takes, in one
   sentence: `VERB takes WHAT: USAGE' (`pair takes a code: /channels pair
-  CODE').  With COMMAND it opens `/COMMAND: ' (said-by)."
+  CODE'), VERB in lower case however it was typed.  With COMMAND it opens
+  `/COMMAND: ' (said-by)."
   [verb what usage &named command]
-  (said-by command (string verb " takes " what ": " usage)))
+  (said-by command (string (string/ascii-lower verb) " takes " what ": " usage)))

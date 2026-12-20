@@ -388,7 +388,7 @@
   (check (string/find "schedule: every 1h" (verb "edit" "p" :schedule "every hour" :prompt "y")))
   (check (= "y" (job :prompt)))
   (check (string/find ":timeout-minutes must be a positive number" (caught |(verb "edit" "p" :timeout-minutes -1))))
-  (check (string/find "the jobs are p" (caught |(verb "show" "nope"))))
+  (check (string/find "the only job is “p”" (caught |(verb "show" "nope"))))
   (check (string/find "cron: 1 job\n- p — active, next" ((m "slash") "" "s1"))))
 
 (deftest "verbs: a job's session cannot schedule"
@@ -411,9 +411,9 @@
             ((m "summary-text"))))
   (for i 0 4 (add "every 2h" "x" :name (string "j" i)))
   (check (string/find "\n+3 more in /cron jobs" ((m "summary-text"))))
-  (check (string/has-prefix? "pause takes a job's id: /cron pause ID; the jobs are inbox-digest, health" (caught |((m "slash") "pause" "s1"))))
+  (check (string/has-prefix? "pause takes a job's id: /cron pause ID; the jobs are “j3”, “j2”, “j1”, “j0”, “health”, “inbox-digest”" (caught |((m "slash") "pause" "s1"))))
   (check (string/has-prefix? "job inbox-digest" ((m "slash") "show inbox-digest" "s1")))
-  (check (string/has-prefix? "/cron has no job named “nope”: the jobs are j3, " (caught |((m "slash") "show nope" "s1"))) "a job it does not know is refused")
+  (check (string/has-prefix? "/cron has no job named “nope”: the jobs are “j3”, " (caught |((m "slash") "show nope" "s1"))) "a job it does not know is refused")
   (runtime)
   (check (= "cron: no jobs; ask the agent for one, as in “every weekday at 9am, sum up my inbox”" (cells/run-command "cron" "" "s1"))))
 
@@ -657,7 +657,7 @@
 (deftest "/cron: a slip is refused naming its choices, and jobs answers the list itself"
   (runtime)
   (check (= "/cron has no choice named “ZZ”: it takes jobs, show ID, run ID, pause ID, resume ID or remove ID." (caught |((m "slash") "ZZ" "s1"))))
-  (check (= "run takes a job's id: /cron run ID; there are no jobs" (caught |((m "slash") "run" "s1"))))
+  (check (= "run takes a job's id: /cron run ID; there are no jobs yet" (caught |((m "slash") "run" "s1"))))
   (check (= "cron: no jobs; ask the agent for one, as in “every weekday at 9am, sum up my inbox”" ((m "slash") "list" "s1")))
   (add "30m" "Ping" :name "health")
   (def listed ((m "slash") "JOBS" "s1"))
@@ -689,7 +689,7 @@
   (check (string/has-prefix? "job health" ((m "slash") "SHOW HEALTH" "s1")) "SHOW HEALTH shows health")
   (check (string/find "paused" ((m "slash") "pause Health" "s1")) "pause Health pauses it")
   (check (= :paused ((first (m "jobs")) :state)))
-  (check (= "/cron has no job named “nope”: the jobs are health" (caught |((m "slash") "run nope" "s1")))
+  (check (= "/cron has no job named “nope”: the only job is “health”" (caught |((m "slash") "run nope" "s1")))
          "an unknown id is refused before the verb runs, in curly quotes"))
 
 (deftest "/cron show: a hard-wrapped prompt reads as its paragraphs, each one line under the label"
@@ -716,5 +716,11 @@
   (check (= 1 (length (m "jobs"))) (string "the job survives the restart: " (slurp (util/path-join home "cron-restart.json"))))
   ((m "stop-cell"))
   (check (= 1 ((m "load-jobs"))) "and stays in the registry after a stop"))
+
+(deftest "/cron: a verb typed in capitals is said in lower case, and the one job there is named in quotes"
+  (runtime)
+  (add "30m" "Ping" :name "wake")
+  (check (= "jobs does not take “extra”: /cron jobs takes nothing after it" (caught |((m "slash") "JOBS extra" "s1"))))
+  (check (= "show takes a job's id: /cron show ID; the only job is “wake”" (caught |((m "slash") "Show" "s1")))))
 
 (finish)

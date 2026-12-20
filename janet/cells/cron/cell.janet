@@ -427,9 +427,14 @@
       (put out :cause (case (o "cause") "asked" :asked "now" :now :timer)))
     out))
 
-(defn- ids-text []
-  (if (empty? jobs) "there are no jobs yet"
-    (string "the jobs are " (string/join (map |($ :id) (reverse jobs)) ", "))))
+(defn- ids-text
+  "The jobs there are, as a refusal names them: each id in quotes."
+  []
+  (def ids (map |(verbs/curly ($ :id)) (reverse jobs)))
+  (case (length ids)
+    0 "there are no jobs yet"
+    1 (string "the only job is " (ids 0))
+    (string "the jobs are " (string/join ids ", "))))
 
 (defn require-job
   "The job named ID, or a refusal listing the ids there are."
@@ -1205,8 +1210,7 @@
       (refuse-tail typed (array/slice ws 1) (string "/cron " head " takes nothing after it"))
       (index-of head ["jobs" "list"]) (if (empty? jobs) no-jobs-line (jobs-text))
       (and (nil? id) (index-of head by-id))
-      (error (string head " takes a job's id: /cron " head " ID; "
-                     (if (empty? jobs) "there are no jobs" (string "the jobs are " (string/join (map |($ :id) jobs) ", ")))))
+      (error (string head " takes a job's id: /cron " head " ID; " (ids-text)))
       (and (index-of head by-id) (> (length ws) 2))
       (refuse-tail typed (array/slice ws 2) (string "/cron " head " takes one job's id"))
       (and (index-of head by-id) (not (find-job id)))
