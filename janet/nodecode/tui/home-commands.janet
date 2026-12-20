@@ -300,6 +300,12 @@
         nil))
     :kind :context :context (string " " (context-amount (part "tokens") data))
     :summary-rows @[[(seg :text (part-about key) :tone :muted)]] :empty-label "Nothing here"
+    # Wrapped at the panel's room, not cut: its end says how to shrink the part.
+    :on-width (fn [d panel]
+                (def room (dialog/docked-panel-room panel))
+                (unless (= room (d :about-room))
+                  (put d :about-room room)
+                  (put d :summary-rows (map |[(seg :text $ :tone :muted)] (text/wrap (part-about key) room)))))
     :hint (if (and (= key "history") evictable) "enter evict through  esc back  ↑↓ navigate" "esc back  ↑↓ navigate")
     # Back at once to the list it came from, so a second Esc closes it; an
     # evict changed the figures, so the list is read again.

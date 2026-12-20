@@ -2061,4 +2061,16 @@ print(json.dumps(res))
     (check (not (and (string/find "↓" h) (not (string/find "↑" h)))) (string/format "%d: never ↓ without ↑: %q" w h)))
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
+(deftest "/context part at 80 and 56 columns: the part's line wraps, so the /cells tip stays"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"] (fn [body] @{"text" "context" "context" context-data})})
+  (each [w h] [[80 24] [56 18]]
+    (def model (frame-model w h))
+    (run-line model "/context")
+    (press model :down) (press model :enter)
+    (check (= "Context / tools" ((dialog/current model) :title)))
+    (def text (string/join (map mouse/plain-frame-row (frame/compose-frame model)) " "))
+    (check (string/find "unloads" text) (string w ": " text))
+    (press model :escape) (press model :escape)))
+
 (finish)
