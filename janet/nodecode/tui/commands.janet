@@ -1623,8 +1623,9 @@
 
 (defn export-write-refusal
   "Why PATH could not be written, in words, its place shown once: the part
-  of its folder that is a file, the folder it names, or the folder that
-  refuses it.  ERR, the system's own words, when none of those holds."
+  of its folder that is a file, the folder it names, else that it cannot be
+  written there and where to export instead (the system's words, ERR, name
+  an open mode, not a reason)."
   [path err]
   (def here (string (os/cwd) "/"))
   (defn shown [p] (if (string/has-prefix? here p) (string "./" (string/slice p (length here))) (util/home-abbreviated p)))
@@ -1633,8 +1634,8 @@
   (cond
     (= :directory (os/stat path :mode)) (string (shown path) " is a folder: name a file in it, or the folder itself without the name")
     (and (os/stat dir) (not= :directory (os/stat dir :mode))) (string (shown dir) " is a file, not a folder")
-    (string/find "ermission" (string err)) (string "no permission to write in " (shown dir))
-    (string err)))
+    (string (shown path) " cannot be written (no permission, or a read-only place): "
+            "/export PATH in a folder you can write, e.g. /export notes.md")))
 
 (defn export-notice
   "Where an export went, on one row of MODEL's status: PATH from this

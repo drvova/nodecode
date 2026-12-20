@@ -2091,4 +2091,10 @@ print(json.dumps(res))
     (history/replace-composer-text model ""))
   (set home/admin-call admin-was))
 
+(deftest "/export that cannot write in a read-only place says so in words and where to export instead"
+  (def said (try (do (spit "/proc/x.md" "y") "written") ([e] (commands/export-write-refusal "/proc/x.md" e))))
+  (check (string/has-prefix? "/proc/x.md cannot be written" said) said)
+  (check (string/find "/export notes.md" said) (string "the next step: " said))
+  (check (not (string/find "mode wb" said)) (string "no open mode: " said)))
+
 (finish)
