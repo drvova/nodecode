@@ -2307,6 +2307,24 @@
   (check (= (* 2 visible) (model :suggestion-selection)) (string (model :suggestion-selection)))
   (press model :escape))
 
+(deftest "slash menu: once scrolled, Up moves the highlight inside the window and PgUp seats it on the top row"
+  (def model (frame-model 80 24))
+  (type-string model "/")
+  (frame/compose-frame model)
+  (def visible ((model :dropdown-window) 1))
+  (repeat (+ visible 2) (press model :down) (frame/compose-frame model))
+  (def [top _] (model :dropdown-window))
+  (check (= (+ visible 2) (model :suggestion-selection)) (string (model :suggestion-selection)))
+  (check (= 3 top) (string "scrolled to hold the highlight on the last row: " top))
+  (press model :up)
+  (frame/compose-frame model)
+  (check (= top ((model :dropdown-window) 0)) (string "Up moves the highlight, the list holds still: " ((model :dropdown-window) 0)))
+  (press model :page-up)
+  (frame/compose-frame model)
+  (check (= (model :suggestion-selection) ((model :dropdown-window) 0))
+         (string "PgUp: the highlight on the window's top row, at " (model :suggestion-selection) " from " ((model :dropdown-window) 0)))
+  (press model :escape))
+
 (deftest "slash menu: Esc over a lone / takes the / with the menu"
   (def model (frame-model 100 30))
   (frame/update model (msg/key "p" :mod msg/mod-ctrl))

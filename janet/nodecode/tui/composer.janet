@@ -36,6 +36,7 @@
 (import ../ui/layout)
 (import ../ui/bar)
 (import ../ui/text)
+(import ../ui/list)
 (import ../ui/panel)
 
 (def seg lay/seg)
@@ -630,9 +631,13 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     (def count (length rows))
     (when-let [visible (dropdown-visible model count)]
       (def sel (% (or (model :suggestion-selection) 0) count))
-      (def top (max 0 (min (- count visible) (inc (- sel visible)))))
+      # The window holds still while the highlight moves inside it, and is
+      # pulled just far enough when the highlight leaves it, as a list
+      # dialog's: Up from the bottom row moves the highlight, not the list.
+      (def top (list/scroll-offset count sel (or (first (model :dropdown-window)) 0) visible))
       (def window (array/slice rows top (+ top visible)))
-      # The rows on screen, for the pointer (tui/mouse): the first index shown, how many.
+      # The rows on screen, for the pointer (tui/mouse) and the next
+      # paint's window: the first index shown, how many.
       (put model :dropdown-window [top visible])
       (def margin (m/composer-left-margin (model :term-height)))
       (def indent (m/composer-text-indent (model :term-height)))
