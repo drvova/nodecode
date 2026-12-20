@@ -3177,4 +3177,17 @@ print(json.dumps(res))
   (check (quits? ((frame/update model (msg/key :enter)) 1)) "with no turn running /exit quits at once")
   (eg/set-clock! nil))
 
+(deftest "a lone // sends nothing and keeps the line, while //text goes as text"
+  (def model (frame-model 60 24))
+  (array/clear sent)
+  (type-string model "//")
+  (check (nil? ((press model :enter) 1)) "nothing to run")
+  (check (= "Nothing after //: type the text to send after it" (status-said model)) (status-said model))
+  (check (= "//" (editor/value (model :editor))) "the line is kept")
+  (check (empty? sent) "no turn starts")
+  (type-string model "x")
+  (def cmd ((press model :enter) 1))
+  (check (= "" (editor/value (model :editor))) "//x goes")
+  (check (function? cmd) "as a turn"))
+
 (finish)
