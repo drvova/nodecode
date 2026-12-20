@@ -349,12 +349,12 @@
   "The status a rename says: the new title, then NOTES and KEPT (a note
   said last: a fork's name is lost unless a prompt is sent).  The notes are
   always said; the name is cut once at a word with an … to the status row's
-  room (the header and the sessions list show it whole) while 24 columns of
-  it (or all of it, shorter) still fit beside them.  Short of that the line
-  is said whole, wrapping to a second row, rather than cut to a few words.
-  CLEARED, the name was saved empty: TITLE is the name the session goes by
-  now.  CUT: NOTES' first says the name was cut."
-  [model title &opt notes kept cleared cut]
+  room, keeping its start, the part the header shows and the user knows it
+  by, while 24 columns of it (or all of it, shorter) still fit beside them.
+  Short of that the line is said whole, wrapping to a second row, rather
+  than cut to a few words.  CLEARED, the name was saved empty: TITLE is the
+  name the session goes by now."
+  [model title &opt notes kept cleared]
   (def [lead close] (if cleared ["Name cleared: now “" "”"] ["Named: " ""]))
   (def tail (string close ;(or notes []) (or kept "")))
   (def room (- (composer/status-width model) (text/display-width lead) (text/display-width tail)))
@@ -363,11 +363,6 @@
     "Name cleared: the first prompt's line names the session"
     (< room (min 24 (text/display-width title)))
     (string lead title tail)
-    # While the cut is said, a name too long for the row keeps its end, the
-    # place of the cut (`…on past the sixty four · cut at a word'), not an …
-    # of the row's own beside the note.
-    (and cut (> (text/display-width title) room))
-    (string lead (text/clip-tail title room true) tail)
     (composer/titled-status model lead title tail)))
 
 (defn- name-session
@@ -393,8 +388,7 @@
                                               [])
                                            ;(if (v "same_name") [" · another session has this name"] [])]
                                           (if (v "pending") " · kept once you send a prompt")
-                                          (util/blank? title)
-                                          (truthy? cut))
+                                          (util/blank? title))
                         :wrap true)
                   (when after (after model (v "title"))))))))
 

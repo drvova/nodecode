@@ -3410,4 +3410,31 @@ print(json.dumps(res))
   (check (string/find "does not take “extra”" (status-said model)) (status-said model))
   (set home/admin-call was))
 
+(deftest "a long rename's status keeps the name's start, and at 60 columns the cut's note gives the name room"
+  (stub)
+  (def was commands/api-call)
+  (set commands/api-call home/api-call)
+  (set answers @{["POST" "/api/gateway/sessions/s-home/title"] (fn [body] @{"title" (body "title")})})
+  (def long "/rename A very long session name that goes well beyond the sixty four character limit for sure")
+  (each w [100 60]
+    (def model (frame-model w 20))
+    (run-line model long)
+    (def saved (get-in (last calls) [2 "title"]))
+    (def said (status-said model))
+    (def name (string/slice said (length "Named: ") (or (string/find " · " said) (length said))))
+    (check (<= (text/display-width said) (composer/status-width model)) said)
+    (if (= w 60)
+      # The note gone, the name keeps its start, cut at a word.
+      (let [name (if (string/has-suffix? "…" name) (string/slice name 0 -4) name)]
+        (check (string/has-prefix? name saved) (string w ": " said))
+        (check (or (= name saved) (= 32 (get saved (length name)))) (string w ": cut at a word: " said))
+        (check (and (not (string/find "64-character" said)) (>= (length name) 20)) (string "the name keeps the room: " said)))
+      # Beside the note, the name keeps its start, the part the header
+      # shows, cut at a word with an … (not 'Named: …name that keeps').
+      (let [shown (if (string/has-suffix? "…" name) (string/slice name 0 -4) name)]
+        (check (string/find "cut at a word (64-character limit)" said) said)
+        (check (and (not (string/has-prefix? "…" name)) (string/has-prefix? shown saved)) (string w ": the name's start: " said))
+        (check (or (= shown saved) (= 32 (get saved (length shown)))) (string w ": cut at a word: " said)))))
+  (set commands/api-call was))
+
 (finish)
