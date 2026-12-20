@@ -6766,9 +6766,8 @@
   ;; reverse-lookup table, closures as Janet bytecode compiled from their recorded source
   ;; forms (see closure-parts), and fibers (and closures with no compilable source) by
   ;; identity within one program image (see live-objects). Abstract types: core/channel uses
-  ;; Janet's layout; core/peg holds the source pattern rather than Janet's PEG bytecode,
-  ;; behind a 255 byte that Janet's reader rejects ("invalid 64 bit integer"), so neither side
-  ;; mistakes the other's pegs.
+  ;; Janet's layout; core/peg is written as peg.c peg_marshal writes it (see peg->bytecode)
+  ;; and read back through peg_unmarshal's verification (see peg-verify).
   (define LB-REAL 200) (define LB-NIL 201) (define LB-FALSE 202) (define LB-TRUE 203)
   (define LB-FIBER 204) (define LB-INTEGER 205) (define LB-STRING 206) (define LB-SYMBOL 207)
   (define LB-KEYWORD 208) (define LB-ARRAY 209) (define LB-TUPLE 210) (define LB-TABLE 211)
@@ -6971,6 +6970,49 @@
               (reverse consts))))
   (define (iota* lo hi) (if (fx> lo hi) '() (cons lo (iota* (fx+ lo 1) hi))))
   ;; peg_unmarshal's checks, then the pattern the bytecode stands for.
+;; peg_unmarshal's linear verification, word for word: every instruction in a main position,
+  ;; every referenced index an instruction start, sizes in bounds. Like peg.c it compares the
+  ;; whole readint word (width | endianness << 5 | signedness << 6) against the maximum width,
+  ;; so Janet rejects its own marshalled signed or big-endian readint rules; so does this.
+  (define (peg-verify bc blen clen bad)
+    (let ([flags (make-bytevector blen 0)])
+      (define (w i) (bitwise-and (vector-ref bc i) #xffffffff))
+      (define (refd! x) (unless (< x blen) (bad)) (bytevector-u8-set! flags x (fxior 1 (bytevector-u8-ref flags x))))
+      (define (step i)
+        (bytevector-u8-set! flags i (fxior 2 (bytevector-u8-ref flags i)))
+        (let ([op (w i)])
+            (define (ovf n) (when (or (> n blen) (> i (- blen n))) (bad)))
+            (define (r k) (w (+ i k)))
+            (define (name) (and (< op (vector-length peg-op-names)) (vector-ref peg-op-names op)))
+            (define (loop j) j)
+            (case (name)
+              [(literal) (ovf 2) (loop (+ i 2 (bitwise-arithmetic-shift-right (+ (r 1) 3) 2)))]
+              [(debug) (loop (+ i 1))]
+              [(nchar notnchar range position line column backmatch) (loop (+ i 2))]
+              [(set) (loop (+ i 9))]
+              [(look) (ovf 3) (refd! (r 2)) (loop (+ i 3))]
+              [(choice sequence)
+               (ovf 2)
+               (let ([len (r 1)])
+                 (when (> len (- #xffffffff 2)) (bad))
+                 (ovf (+ 2 len))
+                 (do ([j 0 (+ j 1)]) ((= j len)) (refd! (r (+ 2 j))))
+                 (loop (+ i 2 len)))]
+              [(if if-not lenprefix sub til split) (ovf 3) (refd! (r 1)) (refd! (r 2)) (loop (+ i 3))]
+              [(between) (ovf 4) (refd! (r 3)) (loop (+ i 4))]
+              [(argument) (ovf 3) (when (> (r 1) #x7fffffff) (bad)) (loop (+ i 3))]
+              [(gettag) (loop (+ i 3))]
+              [(constant) (ovf 3) (unless (< (r 1) clen) (bad)) (loop (+ i 3))]
+              [(capture-num) (ovf 4) (refd! (r 1)) (loop (+ i 4))]
+              [(accumulate group capture unref) (ovf 3) (refd! (r 1)) (loop (+ i 3))]
+              [(replace matchtime matchsplice) (ovf 4) (unless (< (r 1) blen) (bad)) (unless (< (r 2) clen) (bad)) (refd! (r 1)) (loop (+ i 4))]
+              [(error drop only-tags not to thru) (ovf 2) (refd! (r 1)) (loop (+ i 2))]
+              [(readint) (ovf 3) (when (> (r 1) 8) (bad)) (loop (+ i 3))]
+              [(nth) (ovf 4) (refd! (r 2)) (loop (+ i 4))]
+              [else (bad)])))
+      (let ([end (let loop ([i 0]) (if (>= i blen) i (loop (step i))))])
+        (unless (= end blen) (bad))
+        (do ([k 0 (fx+ k 1)]) ((fx= k blen)) (when (fx= (bytevector-u8-ref flags k) 1) (bad))))))
   (define (bytecode->peg bc consts)
     (let* ([blen (vector-length bc)] [clen (length consts)] [g (new-table)] [memo (make-eqv-hashtable)])
       (define (bad) (jfail "invalid peg bytecode"))
@@ -7037,6 +7079,7 @@
             [(debug) (list 'debug)]
             [else (bad)])))
       (when (fx= blen 0) (bad))
+      (peg-verify bc blen clen bad)
       (hashtable-set! g ($kw "main") (ref 0))
       g))
   ;; Values Janet compares by value (janet_equals) share one reference; the rest by identity.

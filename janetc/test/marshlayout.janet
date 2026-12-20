@@ -5,7 +5,9 @@
 # pegs read back from their bytecode (with a boot.janet function: C ones need a registry)
 (def g ~{:main (some (+ :num :ws (/ (<- "x") ,identity))) :num (number :d+) :ws (set " ,")})
 (pp (peg/match (unmarshal (marshal (peg/compile g))) "12 x,34"))
-(pp (peg/match (unmarshal (marshal (peg/compile ~(* (<- :a :t) (backmatch :t) (int 1))))) "aa\xff"))
+(pp (peg/match (unmarshal (marshal (peg/compile ~(* (<- :a :t) (backmatch :t) (uint 1))))) "aa\xff"))
+# peg_unmarshal compares the whole readint word with the width limit: Janet rejects its own signed readint
+(print (get (protect (unmarshal (marshal (peg/compile ~(int 1))))) 1))
 (pp (peg/match (unmarshal (marshal (peg/compile ~(* (argument 0) (constant [1 2]) (between 1 2 "y") -1)))) "yy" 0 :hi))
 (def bad (buffer b))
 (put bad 13 0x40)
