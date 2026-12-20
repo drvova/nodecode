@@ -91,23 +91,24 @@
 
 (defn compose-status-block
   "The live block the transcript ends on: a canvas row, the bar, a retry's
-  words, the queued prompts.  [lines plains refs], empty while nothing runs
-  or waits."
+  words, the queued prompts.  [lines plains refs facts], empty while
+  nothing runs or waits."
   [model width blank-above]
   (def bar (paint/live-status-line model width))
-  (def [said said-plains] (or (paint/retry-reason-rows model width) [@[] @[]]))
-  (def [queued queued-plains] (or (paint/pending-input-rows model width) [@[] @[]]))
-  (def lines @[]) (def plains @[]) (def refs @[])
+  (def [said said-plains said-facts] (or (paint/retry-reason-rows model width) [@[] @[] @[]]))
+  (def [queued queued-plains queued-facts] (or (paint/pending-input-rows model width) [@[] @[] @[]]))
+  (def lines @[]) (def plains @[]) (def refs @[]) (def facts @[])
   (def height (model :term-height))
   (def spaced (and (m/shell-footer? height) (not (paint/home-screen? model))))
   (when (or bar (not (empty? queued)))
     (when (and spaced (not blank-above))
-      (array/push lines "") (array/push plains "") (array/push refs nil))
-    (when bar (array/push lines (bar 0)) (array/push plains (bar 1)) (array/push refs :status))
+      (array/push lines "") (array/push plains "") (array/push refs nil) (array/push facts nil))
+    (when bar (array/push lines (bar 0)) (array/push plains (bar 1)) (array/push refs :status) (array/push facts nil))
     (array/concat lines said queued)
     (array/concat plains said-plains queued-plains)
+    (array/concat facts said-facts queued-facts)
     (each _ [;said ;queued] (array/push refs :status)))
-  [lines plains refs])
+  [lines plains refs facts])
 
 (defn status-chrome-key
   "What the live block reads this frame; a tick recomposes only when it moved."
@@ -135,9 +136,9 @@
   [model]
   (def band (model :band))
   (def width (m/transcript-text-width (model :term-width)))
-  (def [tl tp tr] (compose-status-block model width (last-blank? (band :lines))))
+  (def [tl tp tr tf] (compose-status-block model width (last-blank? (band :lines))))
   (put model :status-key (status-chrome-key model))
-  (m/band-window-set-lines band (band :lines) (band :plains) (band :refs) tl tp tr)
+  (m/band-window-set-lines band (band :lines) (band :plains) (band :refs) tl tp tr (band :facts) tf)
   (when (model :follow-bottom) (m/band-window-goto-bottom band))
   model)
 
@@ -217,7 +218,7 @@
   [model]
   (composer/note-status-rows model)
   (def width (m/transcript-text-width (model :term-width)))
-  (def [lines plains refs bands]
+  (def [lines plains refs bands facts]
     (with-scope model |(lay/transcript-line-table (lay/project-state (model :state) :width width))))
   # Whether the landing shows is settled before the geometry: its band has
   # the header's rows (tui/model), a session's does not.
@@ -226,19 +227,19 @@
   (def band (model :band))
   (put band :width width)
   (put band :image-bands bands)
-  (var lines lines) (var plains plains) (var refs refs)
+  (var lines lines) (var plains plains) (var refs refs) (var facts facts)
   # The height it was laid out for is kept even when it drew nothing (a
   # band too short for any of it): a panel that shrinks lays it out again.
   (when (model :landing)
     (put model :home-height (band :height))
     (when-let [[hl hp] (paint/home-band-lines model width (band :height))]
-      (set lines hl) (set plains hp) (set refs (array/new-filled (length hl) nil))
+      (set lines hl) (set plains hp) (set refs (array/new-filled (length hl) nil)) (set facts @[])
       (put band :image-bands @[])))
-  (def [tl tp tr] (compose-status-block model width (last-blank? lines)))
+  (def [tl tp tr tf] (compose-status-block model width (last-blank? lines)))
   (put model :status-key (status-chrome-key model))
   (put model :transcript-dirty false)
   (put model :home (and (paint/home-screen? model) (not (empty? lines))))
-  (m/band-window-set-lines band lines plains refs tl tp tr)
+  (m/band-window-set-lines band lines plains refs tl tp tr facts tf)
   # A short window's draft takes the band rows its new text leaves blank
   # (model/draft-max-rows): the geometry is settled again for them.
   (unless (m/shell-footer? (model :term-height)) (m/sync-viewport-geometry model))

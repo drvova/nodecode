@@ -640,11 +640,11 @@
 
 (deftest "layout: a transcript line is an element, painted and plain from one tree"
   (def l (lay/lline :text "hello there" :role :prose :fill :user-block :aside (lay/seg :text "9:41 AM" :tone :muted)))
-  (def [painted plains] (lay/lline-rows l 60))
-  (check (deep= [painted plains] (lay/element-rows (panel/panel {} (lay/line-node l 60)) 60))
-         "a panel of its element gives the line's rows and their plain twin")
+  (def [painted plains facts] (lay/lline-rows l 60))
+  (check (deep= [painted plains facts] (lay/element-rows (panel/panel {} (lay/line-node l 60)) 60))
+         "a panel of its element gives the line's rows, their plain twin and its facts")
   (check (and (string/has-suffix? "9:41 AM" (first plains)) (= 59 (length (first plains)))) "the aside stands flush right, the right padding past it")
-  (check (= "9:41 AM" (lay/plain-row-asides (first plains))) "and the copy lane knows it")
+  (check (= "9:41 AM" ((first facts) :aside)) "and the copy lane knows it")
   (def rule (lay/lline :text "" :rule true :tone :markdown-line))
   (check (= 1 (length (first (lay/lline-rows rule 30)))) "a rule is one row"))
 
@@ -2203,12 +2203,10 @@ print(json.dumps({"seen": seen}))
   (set first-rows nil)
   (repeat 4 (gccollect))
   (check (= call (lay/ember-line (first painted))) "the ember still finds the shown row")
-  (check (lay/plain-row-asides (first plains)) "so does the aside a copy leaves behind")
-  (def before (length (pairs lay/plain-row-asides)))
-  (each i (range 50) (lay/lline-rows (lay/lline :text (string "gone " i) :role :prose
-                                                :aside (lay/seg :text "9:41 AM" :tone :muted)) 60))
+  (def before (length (pairs lay/ember-line)))
+  (each i (range 50) (lay/lline-rows (lay/lline :text (string "gone " i) :role :prose :ember call) 60))
   (repeat 4 (gccollect))
-  (check (<= (length (pairs lay/plain-row-asides)) (+ before 2)) "rows no line shows any more let their entries go")
+  (check (<= (length (pairs lay/ember-line)) (+ before 2)) "rows no line shows any more let their entries go")
   # a block's composed rows key fade-line (note-row-fades): the same holds
   (defn block-row [] (((lay/row-display-block @{:kind :text :role "assistant" :text "a fading answer"
                                                 :retention :live-only} :width 60) :lines) 0))
@@ -3672,10 +3670,10 @@ print(json.dumps({"seen": seen}))
   # 79 columns leave a prose row 75 for its words: `early.' ends on the
   # 75th, and went down a row, the quote taking 3 rows where 2 fit.
   (def t "Cloud costs should be reviewed every month to catch unused resources early. Tagging each instance with an owner makes accountability much simpler.")
-  (def [_ plains] (lay/lline-rows (lay/lline :text t :role :prose) 79))
+  (def [_ plains facts] (lay/lline-rows (lay/lline :text t :role :prose) 79))
   (check (= 2 (length plains)) (string/format "two rows: %j" plains))
   (check (string/has-suffix? "resources early." (first plains)) (string/format "the first row ends on `early.': %j" plains))
-  (check (= " " (lay/plain-row-continues (plains 1))) "the copy puts the blank the wrap took out back"))
+  (check (= " " ((facts 1) :continues)) "the copy puts the blank the wrap took out back"))
 
 (deftest "a 6-row session window heads its first row with the header, never a blank"
   # Six rows hold the header over the band's one row only without the

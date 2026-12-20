@@ -47,7 +47,7 @@
   past the content."
   [model line]
   (if-let [e (m/band-window-row (model :band) line)]
-    (lay/without-line-clock (lay/without-gutter-marks (e 1)))
+    (lay/without-line-clock (lay/without-gutter-marks (e 1)) (e 3))
     ""))
 
 (defn line-text-with-clock
@@ -143,9 +143,9 @@
                     :let [text (line-text model l)
                           from (if (= l l1) c1 0)
                           to (if (= l l2) c2 10000)
-                          plain (get (m/band-window-row w l) 1 "")]]
+                          facts (get (m/band-window-row w l) 3)]]
                 [(cut-marked-row text from to) (zero? from)
-                 (and (> l l1) (lay/plain-row-continues plain))]))
+                 (and (> l l1) (get facts :continues))]))
     (selection-rows-text rows)))
 
 (defn mark-cells
@@ -232,7 +232,7 @@
 (defn- line-count [model] ((model :band) :count))
 
 (defn- continues? [model line]
-  (truthy? (lay/plain-row-continues (get (m/band-window-row (model :band) line) 1 ""))))
+  (truthy? (get-in (m/band-window-row (model :band) line) [3 :continues])))
 
 (defn select-logical-line "[FIRST LAST] lines of LINE's wrapped logical line." [model line]
   (var f line) (var l line)

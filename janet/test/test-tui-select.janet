@@ -197,12 +197,12 @@
 
 (deftest "select: a wrapped row's continuation joins in the copy"
   (def a "alpha beta") (def b "gamma")
-  (put lay/plain-row-continues b " ")
-  (def model (model-of (band-of 4 [a b])))
+  (def w (band-of 4 [a b]))
+  (put w :facts @[nil {:continues " "}])
+  (def model (model-of w))
   (put model :mark @{:anchor [0 0] :point [1 4]})
   (check (= "alpha beta gamma" (select/mark-text model)))
-  (check (deep= [0 1] (select/select-logical-line model 1)) "the wrap is one logical line")
-  (put lay/plain-row-continues b nil))
+  (check (deep= [0 1] (select/select-logical-line model 1)) "the wrap is one logical line"))
 
 (deftest "select: a drag past the band's edge scrolls and carries the point"
   (def w (band-of 4 (seq [i :range [0 20]] (string "row " i))))
@@ -720,5 +720,34 @@
     (def counts (seq [h :range [6 24]] (answer-rows h)))
     (check (deep= counts (sorted counts))
            (string/format "%d closing rows: the older turn's answer and summary rows by band height 6-23: %j" (length closing) counts))))
+
+(deftest "mouse: rows with the same text each open their own link"
+  # Equal rows were one key of a table of links by row text, so the last
+  # laid out won: Alpha's `Docs' opened Beta's, and a wrapped URL's tail
+  # row opened the other URL that wrapped to the same tail.
+  (defn links-of [content width needle]
+    (def model (m/make-model :session-id "s-links"))
+    (def st (model :state))
+    (ig/apply-event st (tev "turn.input_committed" {"content" [{"type" "text" "text" "links"}] "disposition" "started" "role" "user"} "2026-01-01T10:00:00.000Z"))
+    (ig/apply-event st (tev "turn.assistant_message_completed" {"message" {"content" content}} "2026-01-01T10:00:01.000Z"))
+    (ig/apply-event st (tev "turn.completed" {"rounds" 1} "2026-01-01T10:00:01.000Z"))
+    (frame/update model (msg/window-size width 40))
+    (frame/render-state model)
+    (def w (model :band))
+    (m/band-window-goto-bottom w)
+    (seq [line :range [0 (w :count)]
+          :let [plain (get (m/band-window-row w line) 1 "")
+                at (string/find needle plain)
+                brow (select/line-band-row model line)]
+          :when (and at brow)]
+      (mouse/link-at model (+ 3 (theme/text-display-width (string/slice plain 0 at))) (+ (m/band-top model) brow 1))))
+  (check (deep= @["https://example.com/alpha/docs" "https://example.com/beta/docs"]
+                (links-of "Alpha project:\n\n- [Docs](https://example.com/alpha/docs)\n\nBeta project:\n\n- [Docs](https://example.com/beta/docs)" 100 "Docs"))
+         "each Docs opens its own page")
+  (def tail "documentation/page?with=query&and=more")
+  (def a (string "https://example.com/aaaa/" tail))
+  (def b (string "https://example.com/bbbb/" tail))
+  (def got (links-of (string "- " a "\n- " b) 40 "page?with"))
+  (check (deep= @[a b] got) (string/format "each wrapped tail opens its own URL: %j" got)))
 
 (finish)

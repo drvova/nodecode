@@ -94,7 +94,7 @@
   "The transcript band's scroll model: :lines (painted projected rows),
   :tail (live chrome under them), :height, :top (the requested first row)."
   [&named height]
-  @{:lines @[] :tail @[] :plains @[] :tail-plains @[] :refs @[] :tail-refs @[]
+  @{:lines @[] :tail @[] :plains @[] :tail-plains @[] :refs @[] :tail-refs @[] :facts @[] :tail-facts @[]
     :count 0 :base-count 0 :height (or height 1) :top 0})
 
 (def max-pinned-prompt-rows
@@ -124,12 +124,14 @@
   spans)
 
 (defn band-window-row
-  "[painted plain ref] of content row I (projection then tail), or nil."
+  "[painted plain ref facts] of content row I (projection then tail), or
+  nil: FACTS the plain row's links, wrap and clock (transcript/layout's
+  plain-facts), nil when it has none."
   [w i]
   (def base (w :base-count))
   (cond (< i 0) nil
-        (< i base) [((w :lines) i) (get (w :plains) i "") (get (w :refs) i)]
-        (< i (w :count)) (let [j (- i base)] [((w :tail) j) (get (w :tail-plains) j "") (get (w :tail-refs) j)])))
+        (< i base) [((w :lines) i) (get (w :plains) i "") (get (w :refs) i) (get (w :facts) i)]
+        (< i (w :count)) (let [j (- i base)] [((w :tail) j) (get (w :tail-plains) j "") (get (w :tail-refs) j) (get (w :tail-facts) j)])))
 
 (defn band-window-range "Content rows [START, END) as [painted plain ref] each." [w start end]
   (seq [i :range [(max 0 start) (min end (w :count))]] (band-window-row w i)))
@@ -407,12 +409,13 @@
   (put w :top (max 0 (min offset (band-window-max-offset w)))))
 
 (defn band-window-set-lines
-  "Replace the content with LINES (and PLAINS, REFS) followed by the TAIL
-  lanes; an offset past the new end clamps.  The projection's prompt spans
-  are read here, for the pinned band."
-  [w lines plains refs &opt tail tail-plains tail-refs]
-  (put w :lines lines) (put w :plains plains) (put w :refs refs)
+  "Replace the content with LINES (and PLAINS, REFS, FACTS) followed by
+  the TAIL lanes; an offset past the new end clamps.  The projection's
+  prompt spans are read here, for the pinned band."
+  [w lines plains refs &opt tail tail-plains tail-refs facts tail-facts]
+  (put w :lines lines) (put w :plains plains) (put w :refs refs) (put w :facts (or facts @[]))
   (put w :tail (or tail @[])) (put w :tail-plains (or tail-plains @[])) (put w :tail-refs (or tail-refs @[]))
+  (put w :tail-facts (or tail-facts @[]))
   (unless (= refs (w :spans-of))
     (put w :prompt-spans (refs-prompt-spans refs))
     (put w :spans-of refs))

@@ -95,11 +95,11 @@
 
 (defn link-at "The link target under frame cell X, Y, or nil." [model x y]
   (when-let [i (band-line-at model y)]
-    (def [_ plain] (m/band-window-row (model :band) i))
+    (def [_ plain _ facts] (m/band-window-row (model :band) i))
     (def col (- (dec x) 2))
     (when (>= col 0)
       (def byte (length (theme/take-display-prefix plain col)))
-      (when-let [hit (find (fn [[s e]] (and (<= s byte) (< byte e))) (get lay/plain-row-links plain []))]
+      (when-let [hit (find (fn [[s e]] (and (<= s byte) (< byte e))) (get facts :links []))]
         (hit 2)))))
 
 (defn expand-key "The accordion key a click on ITEM toggles, or nil." [item]

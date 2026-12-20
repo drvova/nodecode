@@ -202,12 +202,15 @@
       (for i (span :start) (min (span :end) (length text)) (put hidden i true))))
   (theme/break-fragments text fw cw :soft true :hidden hidden :glued (line :glued)))
 
-# The side tables below hang facts on a laid-out row, as upstream's do on
-# the row object (eq, weak keys).  A Janet table compares strings by value
-# and keeps the first key object it was given, so each row is interned
-# (`shared-row`): equal rows are one string, the one the line caches hold,
-# and an entry lives exactly as long as some cached line still lays out
-# that row.
+# The side tables below hang facts on a laid-out painted row, as
+# upstream's do on the row object (eq, weak keys).  A Janet table compares
+# strings by value and keeps the first key object it was given, so each row
+# is interned (`shared-row`): equal rows are one string, the one the line
+# caches hold, and an entry lives exactly as long as some cached line still
+# lays out that row.  What a click or a copy reads of a plain row (its
+# links, the blanks its wrap took out, its clock) differs between equal
+# rows, so it is no table's: it rides with the row, the row's facts
+# (`plain-facts`), a lane beside the plain rows.
 
 (def- interned-rows (table/weak 256))
 
@@ -217,21 +220,15 @@
   [row]
   (or (interned-rows row) (do (put interned-rows row row) row)))
 
-(def plain-row-links
-  "Plain transcript row -> [[start end target] ...] byte ranges of its links:
-  how a click finds the link under it whatever the profile paints."
-  (table/weak-keys 256))
-
-(def plain-row-continues
-  "Plain transcript row -> the blanks its wrap took out between it and the
-  row above, for a row that goes on the wrapped line of the row before:
-  how a copy puts a wrapped line back together."
-  (table/weak-keys 256))
-
-(def plain-row-asides
-  "Plain transcript row -> the aside (a message's clock) at its right end,
-  which a copy leaves behind."
-  (table/weak-keys 256))
+(defn- plain-facts
+  "A plain row's facts, or nil when it has none: :links [[start end
+  target] ...] the byte ranges of its links (how a click finds the link
+  under it), :continues the blanks its wrap took out between it and the
+  row above (how a copy puts a wrapped line back together), :aside the
+  aside (a message's clock) at its right end, which a copy leaves behind."
+  [links continues aside]
+  (unless (and (empty? links) (nil? continues) (nil? aside))
+    {:links links :continues continues :aside aside}))
 
 (def ember-line
   "Painted transcript row -> the running call its words list: how the
@@ -271,8 +268,11 @@
           (set done true)))
   (string out (string/slice row i)))
 
-(defn without-line-clock "ROW without the clock aside a message's first row ends on." [row]
-  (if-let [aside (plain-row-asides row)]
+(defn without-line-clock
+  "ROW without the clock aside a message's first row ends on, FACTS the
+  row's (`plain-facts`)."
+  [row facts]
+  (if-let [aside (get facts :aside)]
     (if (string/has-suffix? aside row) (string/trimr (string/slice row 0 (- (length row) (length aside)))) row)
     row))
 
@@ -372,7 +372,8 @@
   "LINE's layout at WIDTH, memoized on the lline's identity, the width, the
   palette, the profile and the hovered link it carries: :count its rows,
   :rows them by pen, :bars its bars (`line-bars`) until its painted rows
-  and their plain twin are both made."
+  and their plain twin are both made, :facts each plain row's
+  (`plain-facts`)."
   [line width]
   (def hovered (and (scope :hover-target) (find |(= ($ :link) (scope :hover-target)) (line :spans)) (scope :hover-target)))
   (def key [width theme/palette (theme/effective-color-profile) hovered])
@@ -380,57 +381,82 @@
   (if (and hit (= (hit :key) key))
     hit
     (let [bars (line-bars line width)
-          v @{:key key :bars bars :count (length bars) :rows @{}}]
+          v @{:key key :bars bars :count (length bars) :rows @{}
+              :facts (map (fn [[_ _ [_ _ links continues aside]]] (plain-facts links continues aside)) bars)}]
       (put render-cache line v)
       v)))
 
 (defn line-rows
   "LINE's rows at WIDTH through PEN (layout/plain-pen for the plain twin,
   the hit-test and copy lane): its bars rendered, the side tables noted for
-  the rows they key; memoized (`line-laid`)."
+  the painted rows they key; memoized (`line-laid`)."
   [line width pen]
   (def hit (line-laid line width))
   (def by-pen (hit :rows))
   (or (by-pen pen)
       (let [plain (= pen layout/plain-pen)
             bars (or (hit :bars) (put hit :bars (line-bars line width)) (hit :bars))
-            rows (seq [[b pb [ember glints links continues aside]] :in bars]
+            rows (seq [[b pb [ember glints]] :in bars]
                    (def r (shared-row (bar/render (if plain pb b) width pen)))
-                   (if plain
-                     (do (unless (empty? links) (put plain-row-links r links))
-                       (when continues (put plain-row-continues r continues))
-                       (when aside (put plain-row-asides r aside)))
-                     (do (when ember (put ember-line r ember))
-                       (unless (empty? glints) (put row-glints r glints))))
+                   (unless plain
+                     (when ember (put ember-line r ember))
+                     (unless (empty? glints) (put row-glints r glints)))
                    r)]
         (put by-pen pen rows)
         (when (by-pen layout/plain-pen) (when (= 2 (length by-pen)) (put hit :bars nil)))
         rows)))
 
+(var- facts-at
+  "While `element-rows` lays out the plain rows: an array, one slot per
+  row, that each line's leaf fills with [COLUMN FACTS] for its rows."
+  nil)
+
 (defn line-node
   "LINE (an lline) as a ui/layout element WIDTH wide: a leaf as tall as its
   wrapped rows, on the ground of its fill and shadow, painting its bars
-  through the pen it is given; :line names the lline."
+  through the pen it is given; :line names the lline.  Laid out plain
+  for `element-rows`, it leaves its rows' facts where they land."
   [line width]
   (layout/leaf @{:width :grow :height ((line-laid line width) :count) :line line
                  :ground {:bg (line-fill-bg line) :shadow (line :shadow)}
-                 :rows (fn [_ [_ _ w _] pen] (line-rows line w pen))}))
+                 :rows (fn [_ [x y w _] pen]
+                         (def rows (line-rows line w pen))
+                         (when (and facts-at (= pen layout/plain-pen))
+                           (eachp [i f] ((line-laid line w) :facts)
+                             (when (and f (< (+ y i) (length facts-at))) (put facts-at (+ y i) [x f]))))
+                         rows)}))
 
 (defn lline-rows
-  "[painted plain] for LINE at WIDTH, the painted rows and the style-free
-  text of each (the hit-test and copy lane)."
+  "[painted plain facts] for LINE at WIDTH, the painted rows, the
+  style-free text of each (the hit-test and copy lane) and each plain
+  row's facts (`plain-facts`)."
   [line width]
   (def b (pen (line-fill-bg line) :lines true :shadow (line :shadow)))
-  [(line-rows line width b) (line-rows line width layout/plain-pen)])
+  [(line-rows line width b) (line-rows line width layout/plain-pen) ((line-laid line width) :facts)])
+
+(defn- shift-facts
+  "FACTS of a line laid COLUMN columns into PLAIN, its links moved by the
+  bytes the row holds left of that column."
+  [facts column plain]
+  (def by (length (theme/take-display-prefix plain column)))
+  (if (or (zero? by) (empty? (facts :links)))
+    facts
+    (merge facts {:links (map (fn [[s e t]] [(+ s by) (+ e by) t]) (facts :links))})))
 
 (defn element-rows
-  "[painted plains]: EL, a column of line elements, laid WIDTH wide as row
-  strings through the transcript's pen and through layout/plain-pen, each
-  row interned (`shared-row`) for the side tables keyed by it."
+  "[painted plains facts]: EL, a column of line elements, laid WIDTH wide
+  as row strings through the transcript's pen and through
+  layout/plain-pen, each row interned (`shared-row`) for the side tables
+  keyed by it, and each plain row's facts (`plain-facts`)."
   [el width]
   (def h ((layout/measure el) 1))
-  [(map shared-row (layout/strings el width h :pen (pen nil :lines true)))
-   (map shared-row (layout/strings el width h :pen layout/plain-pen))])
+  (def painted (map shared-row (layout/strings el width h :pen (pen nil :lines true))))
+  (def outer facts-at)
+  (def at (array/new-filled h nil))
+  (set facts-at at)
+  (def plains (defer (set facts-at outer)
+                (map shared-row (layout/strings el width h :pen layout/plain-pen))))
+  [painted plains (seq [i :range [0 h] :let [slot (at i)]] (when slot (shift-facts (slot 1) (slot 0) (plains i))))])
 
 (defn llines-rows "[painted plain] for a list of llines at WIDTH." [llines width]
   (element-rows (layout/column {} ;(map |(line-node $ width) llines)) width))
@@ -1275,10 +1301,11 @@
     (map |(copy-lline $ :fill (or ($ :fill) :hover)) llines)))
 
 (defn display-block
-  "One rendered transcript unit: painted LINES, PLAIN-LINES, the ROW (or run)
-  it came from, per-line REFS when it holds several owners, its FILL."
+  "One rendered transcript unit: painted LINES, PLAIN-LINES and each plain
+  line's FACTS (`plain-facts`), the ROW (or run) it came from, per-line
+  REFS when it holds several owners, its FILL."
   [& kvs]
-  (def t @{:lines @[] :plain-lines @[] :retention :live-only :kind :text :row nil :refs nil :fill nil})
+  (def t @{:lines @[] :plain-lines @[] :facts @[] :retention :live-only :kind :text :row nil :refs nil :fill nil})
   (each [k v] (partition 2 kvs) (put t k v))
   t)
 
@@ -1331,13 +1358,13 @@
                        [(block-pad-lline fill) ;body (block-pad-lline fill)]
                        @[])
           nodes (map |(line-node $ width) (row-hover-llines row llines))
-          [lines plains] (element-rows (panel/panel {} ;nodes) width)
+          [lines plains facts] (element-rows (panel/panel {} ;nodes) width)
           images (seq [n :in nodes :when ((n :line) :image)] [((n :rect) 1) ((n :line) :image)])
           # A line a stand-in owns (a call's error fold) answers for it.
           refs (when (some |(($ :line) :owner) nodes)
                  (mapcat |(array/new-filled (($ :rect) 3) (or (($ :line) :owner) row)) nodes))
           b (display-block :retention (row :retention) :kind (row :kind) :row row :fill fill
-                           :lines lines :plain-lines plains :images images :refs refs)]
+                           :lines lines :plain-lines plains :facts facts :images images :refs refs)]
       (put block-cache row [key b])
       (note-row-fades row b))))
 
@@ -1514,8 +1541,8 @@
                           t)))
   (def echo (and lone (= bare-title (tool-summary-words (first listing)))))
   (def card (panel/panel {:heading (unless echo (first (nodes [title] :group)))} ;members))
-  (def [lines plains] (element-rows card width))
-  [lines plains (mapcat |(array/new-filled (($ :rect) 3) ($ :owner)) (card :children))])
+  (def [lines plains facts] (element-rows card width))
+  [lines plains (mapcat |(array/new-filled (($ :rect) 3) ($ :owner)) (card :children)) facts])
 
 (defn group-display-block
   "A run rendered: its title (▸ shut, ▾ open), then its calls listed one line
@@ -1528,9 +1555,9 @@
             ;(map row-key (group :members)) ;(map fold-flipped? (group :members))])
   (def members (tuple ;(group :members)))
   (def hit (group-cache (first members)))
-  (def [lines plains refs] (if (and hit (= (hit 1) members) (deep= (hit 0) key)) (hit 2)
-                             (let [v (group-card group width)] (put group-cache (first members) [key members v]) v)))
-  (display-block :kind :tool-call :row group :lines lines :plain-lines plains
+  (def [lines plains refs facts] (if (and hit (= (hit 1) members) (deep= (hit 0) key)) (hit 2)
+                                   (let [v (group-card group width)] (put group-cache (first members) [key members v]) v)))
+  (display-block :kind :tool-call :row group :lines lines :plain-lines plains :facts facts
                  :refs (map |(if (= $ :group) group $) refs)))
 
 (defn project-state
@@ -1546,13 +1573,14 @@
 
 (defn transcript-line-table
   "Flatten BLOCKS into parallel paint, copy and hit-test lanes: [lines
-  plains refs bands], BANDS the picture bands as [LINE IMAGE] each, LINE
-  the content index the band opens on.  Blocks stand one canvas row apart: two touching canvas pads
+  plains refs bands facts], BANDS the picture bands as [LINE IMAGE] each,
+  LINE the content index the band opens on, FACTS each plain row's
+  (`plain-facts`).  Blocks stand one canvas row apart: two touching canvas pads
   share one row, and a user or filled block with none gets an unowned one."
   [blocks]
-  (def lines @[]) (def plains @[]) (def refs @[]) (def bands @[])
+  (def lines @[]) (def plains @[]) (def refs @[]) (def bands @[]) (def facts @[])
   (var previous-fill nil) (var previous-heavy nil)
-  (defn emit [p pl r] (array/push lines p) (array/push plains pl) (array/push refs r))
+  (defn emit [p pl r &opt f] (array/push lines p) (array/push plains pl) (array/push refs r) (array/push facts f))
   (defn canvas-pad? [plain owner]
     (and plain (empty? (string/trim plain " ")) (dictionary? owner) (not (owner :group))
          (row-block-padding? owner) (nil? (row-block-fill owner))))
@@ -1565,13 +1593,13 @@
       (def opening-pad (canvas-pad? (first (b :plain-lines)) (if (b :refs) (first (b :refs)) row)))
       (def closing-pad (canvas-pad? (last plains) (last refs)))
       (unless (empty? lines)
-        (cond (and closing-pad opening-pad) (do (array/pop lines) (array/pop plains) (array/pop refs))
+        (cond (and closing-pad opening-pad) (do (array/pop lines) (array/pop plains) (array/pop refs) (array/pop facts))
               (or closing-pad opening-pad) nil
               (or (and previous-fill fill) previous-heavy heavy) (emit "" "" nil)))
       (def base (length lines))
       (each [at image] (or (b :images) []) (array/push bands [(+ base at) image]))
       (eachp [i l] (b :lines)
-        (emit l (get (b :plain-lines) i "") (if (b :refs) ((b :refs) i) row)))
+        (emit l (get (b :plain-lines) i "") (if (b :refs) ((b :refs) i) row) (get (b :facts) i)))
       (set previous-fill fill)
       (set previous-heavy heavy)))
-  [lines plains refs bands])
+  [lines plains refs bands facts])
