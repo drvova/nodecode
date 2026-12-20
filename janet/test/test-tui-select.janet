@@ -636,4 +636,17 @@
       (check (or (index-of "Thought for 1s" vis) (find |(string/find "lines above" $) vis))
              (string/format "%d rows: the pin says the answer is cut: %q" h vis)))))
 
+(deftest "band: a window cut at its top, scrolled or short, never opens on a code block's bare edge row"
+  (def p @{:kind :text :role "user"})
+  (def done @{:kind :finish-divider})
+  (def rows [["" p] ["show it" p] ["" p] "" "Here it is:" "" "     ▌" "     ▌ draft one" "     ▌ draft two" "     ▌" ""
+             "What would you like me to do with it? I could save it" "as a note, turn it into a cell or /command"
+             "different command, send it again." "" ["Worked for 2.5s" done] ""])
+  (each h (range 4 18)
+    (def w (band-of h rows))
+    (for off 0 (inc (m/band-window-max-offset w))
+      (m/set-band-window-offset w off)
+      (def vis (map |(string/trim ($ 1)) (m/band-window-visible w)))
+      (check (not= "▌" (first vis)) (string/format "%d rows at %d: %q" h off vis)))))
+
 (finish)

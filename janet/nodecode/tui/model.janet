@@ -441,6 +441,16 @@
                 (all blank-band-row? (band-window-range w (max s top) (min e (+ top height)))) 2
                 4))))
 
+(defn- past-bare-edges
+  "The first row from AT that is no bare ▌ edge (bare-edge-band-row?): a
+  cut window never opens on one -- a code block's empty last row, shown
+  without its code, reads as a stray glyph -- and those rows count with
+  the rows above."
+  [w at]
+  (var at at)
+  (while (and (< (inc at) (w :count)) (bare-edge-band-row? (band-window-row w at))) (++ at))
+  at)
+
 (defn band-window-pieces
   "The window's runs: [start count] of content rows, :spacer, [:hidden N]
   (the spacer over N answer rows under the pin), or [:omitted
@@ -466,19 +476,16 @@
     (when (> spacer 1) (array/push prefix [(dec (pspan 1)) 1]))
     # The row under the pin says how much of the answer it covers: a blank
     # there read as the answer starting mid-way.
-    # A cut answer never opens on a bare ▌ edge (a code block's empty last
-    # row, shown without its code, reads as a stray glyph): those rows are
-    # counted with the rows above.
-    (var content-start content-start)
-    (when (> content-start (band-window-after-prompt w pspan))
-      (while (and (< (inc content-start) (w :count)) (bare-edge-band-row? (band-window-row w content-start)))
-        (++ content-start)))
+    (def content-start (if (> content-start (band-window-after-prompt w pspan))
+                         (past-bare-edges w content-start) content-start))
     (def hidden (- content-start (band-window-after-prompt w pspan)))
     # One row covered is shown, not counted: the count takes its place.
     (when (pos? spacer) (array/push prefix (cond (= 1 hidden) [(dec content-start) 1]
                                                  (pos? hidden) [:hidden hidden] :spacer)))
     (set top content-start)
     (-= room (+ rows spacer)))
+  # Nor does a window cut at its top, pinned or not.
+  (when (and (empty? prefix) (pos? top)) (set top (past-bare-edges w top)))
   (if (and (pos? room) (< top (w :count)))
     [;prefix [top (min room (- (w :count) top))]]
     prefix))
