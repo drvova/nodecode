@@ -2863,4 +2863,17 @@ print(json.dumps(res))
   (check (string/has-prefix? "Nothing to compact yet: " (status-said model)) (string "an unsent fork: " (status-said model)))
   (check (= "/compact half" (editor/value (model :editor))) "an amount typed keeps its line"))
 
+(deftest "/rename to a name another session has saves it and says another session has this name"
+  (stub)
+  (def was commands/api-call)
+  (set commands/api-call home/api-call)
+  (set answers @{["POST" "/api/gateway/sessions/s-home/title"] (fn [body] @{"title" (body "title") "same_name" true})})
+  (def model (frame-model))
+  (run-line model "/rename Flows main")
+  (check (= "Named: Flows main · another session has this name" (status-said model)) (status-said model))
+  (set answers @{["POST" "/api/gateway/sessions/s-home/title"] (fn [body] @{"title" (body "title")})})
+  (run-line model "/rename Flows side")
+  (check (= "Named: Flows side" (status-said model)) "a name no other session has says nothing more")
+  (set commands/api-call was))
+
 (finish)

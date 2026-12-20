@@ -938,6 +938,24 @@
   (check (string/find "**You** (added while it ran)\n\nalso tell me the date" md) md)
   (check (string/find "· 1 turn\n" md) md))
 
+(deftest "a rename to a name another session has says so, case aside; a session renamed to its own name does not"
+  (def a (turn/new-session :cwd (workspace)))
+  (ask a "first prompt")
+  (check (nil? ((cells/api "POST" (string "/api/gateway/sessions/" a "/title") {"title" "Flows main"}) "same_name"))
+         "the first named so shares it with none")
+  (check (nil? ((cells/api "POST" (string "/api/gateway/sessions/" a "/title") {"title" "Flows main"}) "same_name"))
+         "named so again, it is still the only one")
+  (def b (turn/new-session :cwd (workspace)))
+  (ask b "second prompt")
+  (check ((cells/api "POST" (string "/api/gateway/sessions/" b "/title") {"title" "flows MAIN "}) "same_name")
+         "another session named so, case aside, is said")
+  (def fork (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" fork "parent" a})
+  (def v (cells/api "POST" (string "/api/gateway/sessions/" fork "/title") {"title" "Flows main"}))
+  (check (and (v "pending") (v "same_name")) (string/format "a fork standing by is told too: %j" v))
+  (check (nil? ((cells/api "POST" (string "/api/gateway/sessions/" fork "/title") {"title" ""}) "same_name"))
+         "a name cleared shares nothing"))
+
 ((m :close))
 (deftest "the store's sessions: a rename is no activity, and a prompted session says so"
   (def st (store/open (util/path-join (scratch-home "store-activity") "history.jsonl")))

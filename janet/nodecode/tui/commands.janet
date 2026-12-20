@@ -374,10 +374,12 @@
                   (when (and (v "pending") (= sid (get (model :standby-fork) "id")))
                     (put model :standby-fork (merge (model :standby-fork) {"title" (v "title")})))
                   (show model (named-text model (v "title")
-                                          (case cut
-                                            :word [" · cut at a word (64-character limit)"]
-                                            :chars [" · cut to 64 characters"]
-                                            [])
+                                          # Least needed first: the cut gives way before the shared name.
+                                          [;(case cut
+                                              :word [" · cut at a word (64-character limit)"]
+                                              :chars [" · cut to 64 characters"]
+                                              [])
+                                           ;(if (v "same_name") [" · another session has this name"] [])]
                                           (if (v "pending") " · kept once you send a prompt")
                                           (util/blank? title))
                         :wrap true)

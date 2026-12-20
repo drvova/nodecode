@@ -380,19 +380,29 @@
          (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "title is a POST"))
          (def title ((request-json req) "title"))
          (unless (string? title) (refuse 400 "invalid_request" "title must be a string"))
+         # Another session named so, case aside, is said: the list would
+         # show two rows alike, and /resume NAME could not tell them apart.
+         (defn shared [out]
+           (def t (string/ascii-lower (string/trim (out "title"))))
+           (when (and (not (util/blank? title))
+                      (find |(and (not= sid ($ :id)) (string? ($ "title")) (= t (string/ascii-lower (string/trim ($ "title")))))
+                            (store/sessions (st))))
+             (put out "same_name" true))
+           out)
          # A session standing by keeps the name for its first prompt, as
          # it keeps a pin (gateway/materialize-standby).
-         (if-let [sb (standby sid)]
-           (let [t (first (util/clip-words title 64))]
-             (put sb :title (if (empty? (string/trim t)) nil t))
-             @{"session_id" sid "title" t "pending" true})
-           (let [t (set-title! sid title)
-                 # A session with no prompt yet is listed once it has one.
-                 # A fork /context or /btw made durable is listed by its
-                 # name already (tui/commands' listable-sessions): it is kept.
-                 unsent (when-let [s (store/session (st) sid)]
-                          (not (or (s :prompted) (and (s "parent") (s "title")))))]
-             (if unsent @{"session_id" sid "title" t "pending" true} @{"session_id" sid "title" t})))))
+         (shared
+           (if-let [sb (standby sid)]
+             (let [t (first (util/clip-words title 64))]
+               (put sb :title (if (empty? (string/trim t)) nil t))
+               @{"session_id" sid "title" t "pending" true})
+             (let [t (set-title! sid title)
+                   # A session with no prompt yet is listed once it has one.
+                   # A fork /context or /btw made durable is listed by its
+                   # name already (tui/commands' listable-sessions): it is kept.
+                   unsent (when-let [s (store/session (st) sid)]
+                            (not (or (s :prompted) (and (s "parent") (s "title")))))]
+               (if unsent @{"session_id" sid "title" t "pending" true} @{"session_id" sid "title" t}))))))
 
 # ------------------------------------------------------------- the target
 
