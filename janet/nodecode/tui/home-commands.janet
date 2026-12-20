@@ -807,6 +807,22 @@
       :hint "enter choose  esc cancel"
       :on-cancel (fn [model] (open-profiles model :seat name)))))
 
+(defn- confirm-switch
+  "The roster's Enter on the home NAME, asked first as its Delete is: the
+  switch closes this shell.  Cancel or Esc goes back to the roster, seated
+  on it."
+  [model name]
+  (dialog/open-picker-dialog
+    model "Switch profile"
+    [(row :label "Cancel" :value :cancel) (row :label (string "Run " name " here, now") :value :switch)]
+    (fn [model answer]
+      (if (= answer :switch) (switch-here model name) (open-profiles model :seat name))
+      nil)
+    :kind :profiles :context (string " " name)
+    :subtitle "This shell closes and comes back in that home."
+    :hint "enter choose  esc cancel"
+    :on-cancel (fn [model] (open-profiles model :seat name))))
+
 (defn profile-actions "What Right offers on the home R, as [label detail action]." [r]
   (filter identity
           [(when (not (r :current)) ["Run it here, now" "this shell comes back in that home" :switch])
@@ -877,11 +893,16 @@
        (set d (dialog/open-picker-dialog
                 model "Profiles" (profile-roster-rows)
                 (fn [model value]
-                  (cond (string? value) (switch-here model value)
-                        # Nothing to switch to: the roster stays, its row showing the folder.
-                        (= value :here) (open-profiles model :seat :here
-                                                       :notice (string "Already running here: " (paths/profile-name)))
-                        (roster-act model value (d :search)))
+                  (cond
+                    # A switch closes this shell: asked first.  The home
+                    # running here is refused at once, as switch-here says.
+                    (string? value) (if (get (record-of value) :current)
+                                      (switch-here model value)
+                                      (confirm-switch model value))
+                    # Nothing to switch to: the roster stays, its row showing the folder.
+                    (= value :here) (open-profiles model :seat :here
+                                                   :notice (string "Already running here: " (paths/profile-name)))
+                    (roster-act model value (d :search)))
                   nil)
                 :kind :profiles :searchable true :context " Homes" :search (or search "")
                 :search-placeholder "Type to search profiles…" :empty-label "No profiles"
