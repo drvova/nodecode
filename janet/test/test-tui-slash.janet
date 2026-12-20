@@ -3621,4 +3621,12 @@
   (dialog/picker-reseat-selection (dialog/current model) "/rename")
   (check (find |(string/find "enter  run" $) (map mouse/plain-frame-row (frame/compose-frame model))) "a command that runs bare says run"))
 
+(deftest "/help: each Tab row says when Tab does it, in the words the footer uses"
+  (def model (frame-model 100 30))
+  (def tabs (filter |(= "Tab" ($ :label)) (commands/help-dialog-rows model)))
+  (check (= 2 (length tabs)) (string/format "%j" (map |($ :detail) tabs)))
+  (check (find |(string/find "While a turn runs, queue the prompt" ($ :detail)) tabs) (string/format "%j" (map |($ :detail) tabs)))
+  (check (find |(string/find "suggestion in the menu" ($ :detail)) tabs) (string/format "%j" (map |($ :detail) tabs)))
+  (check (not (find |(string/find "turn-queue" ($ :detail)) tabs)) "no internal word"))
+
 (finish)
