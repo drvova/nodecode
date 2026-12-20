@@ -1449,7 +1449,8 @@
   panel would cut (a channel's guide) gets the short window's tight panel
   at any height (`docked-tight?' then says so for DIALOG): its blank
   padding rows and the rows up to the header go to the summary, so a
-  taller window never shows less of it."
+  taller window never shows less of it.  So does a full-screen panel
+  that still cannot show all it has: its blank rows go to the list."
   [model dialog]
   (put dialog :tight-lent nil)
   (def short (docked-tight? model))
@@ -1461,20 +1462,34 @@
   (def roomy (docked-heights-at (if short (merge model {:term-height 21}) model) dialog false))
   (def tight-list (max (roomy 3) (+ docked-tight-list-rows (if (paint/home-screen? model) 3 0))))
   (def heights (if short (docked-heights-at model dialog true tight-list) roomy))
-  (if (and (not short) (dialog :summary-cap) (nil? (dialog :header-rows))
-           (> (length (or (dialog :summary-rows) [])) 1))
+  (if (and (not short)
+           (or (and (dialog :summary-cap) (nil? (dialog :header-rows))
+                    (> (length (or (dialog :summary-rows) [])) 1))
+               (and (model :dialog-fullscreen) (> (roomy 2) (roomy 1)))))
     (do (put dialog :tight-lent true) (docked-heights-at model dialog true tight-list))
     heights))
 
-(defn dialog-fullscreen-hint "[chord verb] of the fullscreen toggle when it would show more." [model dialog]
+(defn dialog-fullscreen-hint
+  "[chord verb] of the fullscreen toggle when it would show more: all the
+  panel has, or 3 rows more of it at least (a row or two more is not
+  worth the window)."
+  [model dialog]
   (when-let [chord (first (get (model :keymap) :toggle-dialog-fullscreen []))]
     (def verb (if (model :dialog-fullscreen) "restore"
                 (let [[docked reach whole] (docked-dialog-heights model dialog)
                       # The rows a summary cut at a part's start leaves
                       # unused are the panel's all the same: full screen
                       # shows more only past them.
-                      slack (if-let [cap (dialog :summary-cap)] (- cap (length (summary-shown dialog))) 0)]
-                  (and (< (+ docked slack) (min reach whole)) "full screen"))))
+                      slack (if-let [cap (dialog :summary-cap)] (- cap (length (summary-shown dialog))) 0)
+                      shown (+ docked slack)
+                      # A roomy panel that full screen cannot show whole
+                      # goes tight there: its blank rows are the list's too.
+                      saved (if (and (> whole reach) (not (docked-tight? model dialog)))
+                              (+ 2 (- (dialog-header-row-count dialog) (dialog-header-row-count dialog true)))
+                              0)]
+                  (and (< shown (min reach whole))
+                       (or (>= reach whole) (>= (+ (- reach shown) saved) 3))
+                       "full screen"))))
     (and verb [(string/ascii-lower (keys/key-chord-label chord)) verb])))
 
 (defn- docked-panel-chrome
