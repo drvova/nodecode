@@ -31,6 +31,7 @@
 (import /nodecode/tui/channel-setup)
 (import /nodecode/tui/sheet)
 (import /nodecode/tui/transcript/layout :as lay)
+(import /nodecode/tui/transcript/ingest :as ig)
 (import /test/mock)
 (import /test/channel-mock)
 
@@ -1202,5 +1203,29 @@
   (check (= outer (model :return-to)) "the way back to what opened Connect still stands")
   (press model :escape)
   (check (= "Opener" (get (dialog/current model) :title)) "so Esc on the providers goes back to it, not out"))
+
+(deftest "login: at 30x10 in a session the panel's hidden lines page with pgdn, the code among them, and its marker says so"
+  (def login @{"state" "waiting" "url" "https://nodecode.ai/cli?code=9EZG-QT6L&mode=api" "code" "9EZG-QT6L" "opened" true})
+  (set account-login/admin-call (fn [model op args then] (then model "sign-in started" false)))
+  (set account-login/api-call (fn [model method path body then] (then model @{"login" login})))
+  (set account-login/poll-seconds 1000)
+  (def model (frame-model 30 10))
+  (ig/ingest-submitted-prompt (model :state) "say hi")
+  (frame/run-slash model "/settings")
+  (def st (dialog/current model))
+  (put st :sel (find-index |(= "Sign in" ($ :label)) (st :items)))
+  (press model :enter)
+  (check (= "Sign in" ((dialog/current model) :title)) "the panel opens")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (rows-carry? rows "say hi") (string/format "in a session: %j" rows))
+  (def marker (find |(string/find "… " $) rows))
+  (check (and marker (string/find "pgdn" marker)) (string/format "the marker names the key that shows the rest: %j" rows))
+  (var seen false)
+  (repeat 4
+    (press model :page-down)
+    (when (rows-carry? (map mouse/plain-frame-row (frame/compose-frame model)) "Code: 9EZG-QT6L") (set seen true)))
+  (check seen "pgdn reaches the code")
+  (press model :escape)
+  (press model :escape))
 
 (finish)

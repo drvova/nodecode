@@ -8,7 +8,8 @@
 # the claim, the page opened where there is a display), then a panel says
 # where to allow this machine -- the page and its code -- and asks the
 # organism after the sign-in every two seconds (/api/gateway/account's
-# "login" state) until it lands or fails; Esc closes the panel, the
+# "login" state) until it lands or fails; PgUp/PgDn page what a short
+# panel cuts of the page, code and words; Esc closes the panel, the
 # sign-in still waiting in the browser and a notice saying how it ended.
 # /logout asks first, then signs this home out (account-logout).
 #
@@ -57,7 +58,7 @@
   (var asked (os/clock :monotonic))
   (var busy false)
   (def d (dialog/open-picker-dialog
-           model "Sign in" @[] nil :kind :sign-in :context "nodecode.ai"
+           model "Sign in" @[] nil :kind :sign-in :context "nodecode.ai" :summary-scrolls true
            :empty-label "Waiting for the browser…" :hint "esc close  (the sign-in still waits in the browser)"
            # Wrapped to the panel, again after a resize: a cut address
            # cannot be opened.
