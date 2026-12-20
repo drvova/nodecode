@@ -3822,4 +3822,20 @@ print(json.dumps({"seen": seen}))
     (def dumb (string/join ((lay/llines-rows (md/markdown-llines "- [Docs](https://example.com/alpha/docs)" :width 60) 60) 0) "\n"))
     (check (not (string/find "\e]8;;" dumb)) (string/format "a dumb terminal gets no escapes: %q" dumb))))
 
+(deftest "markdown: a wrapped code line goes on under its own first word, never leaving a row of blanks"
+  (def src "```go\nfunc main() {\n\tfor _, item := range items {\n\t\tfmt.Println(index, item)\n\t\tsomeVeryLongFunctionNameHere(argument)\n\t}\n}\n```")
+  (defn col [row i] (uitext/display-width (string/slice row 0 i)))
+  (each w [24 26 30 34]
+    (def rows (map |(string/trimr (mouse/plain-frame-row $)) ((lay/llines-rows (md/markdown-llines src :width w) w) 1)))
+    (def shown (string w ":\n" (string/join rows "\n")))
+    # (The slab's last row, the closing fence's, is blank by design.)
+    (check (not (some |(empty? (string/trim (string/replace-all "↦" "" (string/replace-all "▌" "" $)))) (array/slice rows 0 -2)))
+           (string "no row holds only the indent: " shown))
+    (def at (find-index |(string/find "fmt" $) rows))
+    (check (string/find "▌         fmt" (rows at)) (string "fmt starts its own row at its indent: " shown))
+    (def next-row (rows (inc at)))
+    (when (string/find "↦" next-row)
+      (def first-word (do (var i (+ (string/find "↦" next-row) (length "↦"))) (while (= 32 (in next-row i)) (++ i)) (col next-row i)))
+      (check (= (col (rows at) (string/find "fmt" (rows at))) first-word) (string "the continuation stands under fmt: " shown)))))
+
 (finish)

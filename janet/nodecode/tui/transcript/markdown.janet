@@ -637,10 +637,17 @@
     # the slab's own bar lead the text, and the slab's ground starts there.
     (def l (lline :role :code :gutter-tone :markdown-bar ;args))
     (def bars (string/repeat "▌ " fence-depth))
+    # A wrapped code line goes on under its own first word, so its nesting
+    # still reads (unless the indent would take over half the row), and
+    # never breaks in or right after its indent: a row of blanks alone.
+    (def lead (do (var i 0) (while (and (< i (length (l :text))) (= 32 (in (l :text) i))) (++ i)) i))
+    (def own (if (<= lead (math/floor (/ (or content-width (* 2 theme/max-markdown-hang)) 2))) lead 0))
     (when (pos? fence-depth)
       (put l :spans @[(mspan 0 (length bars) :tone :markdown-bar) ;(map |(shifted-span $ (length bars)) (l :spans))])
       (put l :text (string bars (l :text))))
-    (array/push result (merge-into l {:ground [:slab (+ 3 (* 2 fence-depth)) :edge nil] :hang (+ 2 (* 2 fence-depth))
+    (array/push result (merge-into l {:ground [:slab (+ 3 (* 2 fence-depth)) :edge nil] :hang (+ 2 (* 2 fence-depth) own)
+                                      :glued (when (pos? (+ lead fence-depth))
+                                               (tabseq [i :range [0 (+ (length bars) lead)] :when (= 32 (in (l :text) i))] i true))
                                       :hang-mark @[(seg :text (string bars "▌") :tone :markdown-bar) (seg :text "↦" :tone :muted)]})))
   (defn gap []
     (def l (last result))
