@@ -1236,7 +1236,7 @@
     (def rows (map lay/plain-frame-row (frame/compose-frame model)))
     (check (rows-carry? rows "Tip ") (string w "x" h ": the tip shows"))
     (check (some |(peg/find ~(* "v" :d) $) rows) (string w "x" h ": the version shows"))
-    (def above (take-while |(not (string/has-prefix? (string/triml $) ">")) rows))
+    (def above (take-while |(not (string/has-prefix? ">" (string/triml $))) rows))
     (check (= 3 (count |(peg/find ~(set "▄▀█") $) above)) (string w "x" h ": the mark's three rows, none cut"))))
 
 (deftest "a cell switched on is its /NAME at once: commands_changed reads the slash commands again"

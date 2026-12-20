@@ -216,17 +216,19 @@
   under it (or the landing screen in its place), and hand both to the band."
   [model]
   (composer/note-status-rows model)
-  (m/sync-viewport-geometry model)
   (def width (m/transcript-text-width (model :term-width)))
   (def [lines plains refs bands]
     (with-scope model |(lay/transcript-line-table (lay/project-state (model :state) :width width))))
+  # Whether the landing shows is settled before the geometry: its band has
+  # the header's rows (tui/model), a session's does not.
+  (put model :landing (and (empty? lines) (paint/home-screen? model)))
+  (m/sync-viewport-geometry model)
   (def band (model :band))
   (put band :width width)
   (put band :image-bands bands)
   (var lines lines) (var plains plains) (var refs refs)
   # The height it was laid out for is kept even when it drew nothing (a
   # band too short for any of it): a panel that shrinks lays it out again.
-  (put model :landing (and (empty? lines) (paint/home-screen? model)))
   (when (model :landing)
     (put model :home-height (band :height))
     (when-let [[hl hp] (paint/home-band-lines model width (band :height))]
@@ -391,8 +393,10 @@
   (put model :dropdown-height (length dropdown))
   (m/sync-viewport-geometry model)
   # The landing screen is laid out for the band's height: a panel docked
-  # since (a dialog opened over it) lays it out again, the mark whole.
-  (when (and (model :landing) (not= (model :home-height) ((model :band) :height)))
+  # since (a dialog opened over it) lays it out again, the mark whole; so
+  # does a first prompt since, the header's rows the session's again.
+  (when (and (model :landing) (or (not= (model :home-height) ((model :band) :height))
+                                  (not (paint/home-screen? model))))
     (render-state model))
   (def band (transcript-band model text-width bg))
   # Short windows keep the footer too, in the first of their two last rows:

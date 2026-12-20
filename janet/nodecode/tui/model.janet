@@ -725,11 +725,10 @@
   (def lent-kind (cond (and (= 3 menu) (shell-footer? h)) :menu-pads
                        (pos? menu) :menu
                        (and (model :landing) docked (shell-footer? h)) :landing
-                       # The landing draws no header: a band short of the six
-                       # rows the mark, the version and the tip take (tui/paint)
-                       # has the header's rows, so a taller window never drops
-                       # the mark a shorter one shows.
-                       (and (model :landing) (not docked) (< base 6)) :landing
+                       # The landing draws no header: its rows are the band's
+                       # (tui/paint centres the mark in it), so a taller window
+                       # never drops the mark or a fact row a shorter one shows.
+                       (and (model :landing) (not docked)) :landing
                        (not (shell-footer? h)) nil
                        (not docked) nil
                        (neg? base) nil

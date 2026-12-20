@@ -3412,4 +3412,20 @@ print(json.dumps({"seen": seen}))
   (check (and (line) (string/find "◆ Forked from “Flows main” after turn 1 · /tree shows both" (line)))
          (string/format "kept: %q" (line))))
 
+(deftest "the landing never shows fewer fact rows on a taller window, footed or not"
+  (each w [40 80]
+    # The footer arrives at 14 rows and takes 3: each side of it counts alone.
+    (each hs [(range 12 14) (range 14 25)]
+      (var last 0)
+      (each h hs
+        (def model (m/make-model :session-id "s-1"))
+        (put model :target @{"provider" "mock" "model" "m1" "effort" "medium"})
+        (frame/update model (msg/window-size w h))
+        (frame/update model (msg/tick))
+        (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+        (def facts (count |(peg/find ~(* "/" (+ "profile" "cells" "generations") " ") $) rows))
+        (check (>= facts last) (string/format "%dx%d shows %d fact rows, under %d one row shorter:\n%s"
+                                              w h facts last (string/join rows "\n")))
+        (set last facts)))))
+
 (finish)
