@@ -650,4 +650,19 @@
     (check (find |(string/find "Judgments as…" $) rows) (string/format "%d columns:\n%s" w (string/join rows "\n")))
     (dialog/set-dialog model nil)))
 
+(deftest "/models: Esc back from Connect a provider keeps the search typed and the Connect row"
+  (def model (m/make-model :session-id "s-mb"))
+  (frame/update model (msg/window-size 80 24))
+  (models/open-models-picker model)
+  (each c ["c" "o" "n" "n"] (frame/update model (msg/key c :text c)))
+  (def row (dialog/picker-highlighted-row (dialog/current model)))
+  (check (= :connect (get row :value)) (string/format "the search finds Connect: %j" (get row :label)))
+  (frame/update model (msg/key :enter))
+  (check (= "Connect" (get (dialog/current model) :title)) "Connect opens")
+  (frame/update model (msg/key :escape))
+  (def d (dialog/current model))
+  (check (and d (= "Models" (d :title)) (= "conn" (d :search))) (string/format "back on Models, the search kept: %j" (and d (d :search))))
+  (check (= :connect (get (dialog/picker-highlighted-row d) :value)) "the Connect row still highlighted")
+  (frame/update model (msg/key :escape)))
+
 (finish)

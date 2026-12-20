@@ -618,7 +618,7 @@
 
 (set open-models-picker
   (fn open-models-picker
-    [model &named lands then provider tab setup select]
+    [model &named lands then provider tab setup select search]
     (def lands (or lands :session))
     (var state nil)
     (var aux nil)
@@ -637,7 +637,9 @@
                  (= tokens :connect)
                  (let [here (on-tab)]
                    (open-connect-dialog model (fn [model p] (open-models-picker model :lands lands :then then :provider p :tab here))
-                                        :on-cancel (fn [model] (open-models-picker model :lands lands :then then :tab here :select :connect))))
+                                        # Back as it was left: its tab, its search, the Connect row.
+                                        :on-cancel (fn [model] (open-models-picker model :lands lands :then then :tab here :select :connect
+                                                                                   :search (d :search)))))
                  (and (indexed? tokens) (= :backup (first tokens)))
                  (case (tokens 1)
                    :remove (let [chain (chain-pairs state)]
@@ -686,7 +688,7 @@
                              :quiet true)
                  (land-model model tokens lands then :quiet setup))
                nil)
-             :kind :models :searchable true :search-placeholder "Type to search models…"
+             :kind :models :searchable true :search (or search "") :search-placeholder "Type to search models…"
              :empty-label "Loading the model list…"
              :hint (case lands
                      :session "enter select  esc close  ↑↓ navigate  tab next tab"
