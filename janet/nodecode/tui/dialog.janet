@@ -352,6 +352,8 @@
   [dialog delta]
   (when-let [tabs (dialog :tabs)]
     (put dialog :tab-left-value (picker-highlighted-value dialog))
+    # A click on the tab left is no first click on this one's row.
+    (put dialog :last-click nil)
     (put dialog :tab (% (+ (% (+ (dialog :tab) delta) (length tabs)) (length tabs)) (length tabs)))
     (forget-visible-memo dialog)
     # A dialog whose rows differ by tab lays them out again (:on-tab).
@@ -2658,9 +2660,9 @@
             # again on it), so each further click on it runs it again, till
             # a key is pressed; the row is known by its dialog, tab and value.
             (and (= pressed :row) (dialog-apply-hover model y))
-            (do (def at (dialog :selection))
+            (do (def at [(dialog :title) (dialog :tab) (dialog :selection) (picker-highlighted-value dialog)])
                 (def ran [(dialog :title) (dialog :tab) (picker-highlighted-value dialog) (model :key-epoch)])
-                (if (or (= (dialog :last-click) at) (and (ran 2) (deep= ran (model :click-ran))))
+                (if (or (deep= (dialog :last-click) at) (and (ran 2) (deep= ran (model :click-ran))))
                   (do (put dialog :last-click nil)
                       (picker-dialog-key model (msg/key :enter))
                       (put model :click-ran (when (ran 2) ran)))

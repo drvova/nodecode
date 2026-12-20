@@ -5063,4 +5063,24 @@
     (check (and (not (string/find "…" words)) (string/find "13 calls were side work, a session's title or a note, $0.01." words))
            shown)))
 
+(deftest "dialog: a first click on a row after a tab switch only picks it, though the tab left had the same row clicked"
+  (def model (frame-model 100 30))
+  (def picked @[])
+  (dialog/open-picker-dialog model "Models" [(dialog/picker-row :label "Same as main" :value :same) (dialog/picker-row :label "None" :value :none)]
+                             (fn [model v] (array/push picked v) nil)
+                             :tabs [@{:label "Auxiliary" :value nil} @{:label "Decider" :value nil}])
+  (def d (dialog/current model))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def y (find-index |(string/find "None" $) rows))
+  (def x (string/find "None" (rows y)))
+  (def click |(each kind [:click :release] (frame/update model (msg/mouse kind (+ x 2) (+ y 1) :button :left))))
+  (click)
+  (check (empty? picked) "one click on Auxiliary's row only picks it")
+  (press model :tab)
+  (frame/compose-frame model)
+  (click)
+  (check (and (empty? picked) (= d (dialog/current model))) (string/format "one click on Decider's row runs nothing: %j" picked))
+  (click)
+  (check (deep= @[:none] picked) (string/format "a second click on it runs it: %j" picked)))
+
 (finish)
