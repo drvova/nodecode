@@ -293,7 +293,7 @@
 # The measure and the line breaker are the UI library's (ui/text), under
 # the names the TUI has always called them by.
 
-(def char-width-at "[columns bytes] of the codepoint at byte I of TEXT, as painted (ui/text)." text/char-width-at)
+(def char-width-at "[columns bytes] of the character at byte I of TEXT, as painted (ui/text)." text/char-width-at)
 (def text-display-width "Columns TEXT occupies as painted (ui/text)." text/display-width)
 (def take-display-prefix "The longest prefix of TEXT whose display width fits BUDGET (ui/text)." text/take-prefix)
 (def break-fragments "TEXT's greedy word-wrap fragments as [start end] byte ranges (ui/text)." text/break-fragments)

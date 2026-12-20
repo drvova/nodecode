@@ -540,4 +540,21 @@
   (check (string/find "abcd" whole) "every cell written")
   (check (msg/is? ((msg/repaint-cmd)) :repaint) "the command's message"))
 
+(deftest "an emoji with a skin tone, or emoji joined into one, is one glyph two columns wide"
+  # Each part was its own 2-column cell and the joiners were dropped: a
+  # thumb and a colour swatch, three people for a family.
+  (def thumb "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD")
+  (def family "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7")
+  (def b (screen/parse-styled-string [(string "a" thumb "b" family "c")] 10 1))
+  (check (= thumb ((screen/cell b 1 0) :char)) (string/format "the thumb and its tone in one cell: %q" ((screen/cell b 1 0) :char)))
+  (check (= 2 ((screen/cell b 1 0) :width)) "two columns")
+  (check (= "b" ((screen/cell b 3 0) :char)) (string/format "what follows stands after it: %q" (screen/row-text b 0)))
+  (check (= family ((screen/cell b 4 0) :char)) "the family whole, its joiners kept")
+  (check (= "c" ((screen/cell b 6 0) :char)) (string/format "after the family: %q" (screen/row-text b 0)))
+  (check (= [2 (length family)] (width/glyph-at family 0)) "measured as it paints")
+  (def s (string "a" family "b"))
+  (check (= (+ 1 (length family)) (width/next-boundary s 1)) "the caret steps over the family whole")
+  (check (= 1 (width/prev-boundary s (+ 1 (length family)))) "and back")
+  (check (= [2 4] (width/glyph-at (string "\xF0\x9F\x91\xA8\xE2\x80\x8D") 0)) "a joiner with nothing after it is not part of the glyph"))
+
 (finish)

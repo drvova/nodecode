@@ -71,13 +71,13 @@
 # ------------------------------------------------------------ measure
 
 (defn char-width-at
-  "[columns bytes] of the codepoint at byte I of TEXT, as painted: a control
-  codepoint is 1 column, its picture."
+  "[columns bytes] of the character at byte I of TEXT, as painted: a control
+  codepoint is 1 column, its picture; a flag or an emoji sequence one
+  glyph (term/width glyph-at)."
   [text i]
   (if-let [n (control-at text i)]
     [1 n]
-    (let [[cp len] (width/decode text i)]
-      [(width/codepoint-width cp) len])))
+    (width/glyph-at text i)))
 
 (defn display-width
   "Columns TEXT occupies as painted."

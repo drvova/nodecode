@@ -809,4 +809,14 @@
   (check (= "../…/deeper/and/still/folders/here" (text/clip-path deep 36)) (text/clip-path deep 36))
   (check (= "../../…/home/fakeagent" (text/clip-path "../../agents/r38b/home/fakeagent" 25)) "a few steps are still kept"))
 
+(deftest "text: an emoji sequence measures and cuts as the one glyph it paints"
+  # A skin-toned thumb measured 4 columns and a family 6, where the
+  # screen and terminals draw 2: rows wrapped and clipped short.
+  (def thumb "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD")
+  (def family "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7")
+  (check (= 2 (text/display-width thumb)) (string/format "the thumb: %d" (text/display-width thumb)))
+  (check (= 2 (text/display-width family)) (string/format "the family: %d" (text/display-width family)))
+  (check (= (string "ab" thumb) (text/take-prefix (string "ab" thumb "cd") 4)) "a cut never splits the tone from its thumb")
+  (check (= "ab" (text/take-prefix (string "ab" family "cd") 3)) "nor a family"))
+
 (finish)

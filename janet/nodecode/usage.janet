@@ -700,8 +700,8 @@
   [s budget]
   (var w 0) (var i 0) (var cut nil)
   (while (< i (length s))
-    (def [cp len] (width/decode s i))
-    (+= w (width/codepoint-width cp))
+    (def [cw len] (width/glyph-at s i))
+    (+= w cw)
     (when (and (nil? cut) (> w budget)) (set cut i))
     (+= i (max 1 len)))
   [cut w])

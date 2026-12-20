@@ -82,43 +82,66 @@
     (+= i len))
   out)
 
-(defn- step-back [s i]
-  (var j (dec i))
-  (while (and (> j 0) (= 0x80 (band (in s j) 0xC0))) (-- j))
-  (max 0 j))
+(defn- indicator? [cp] (<= 0x1F1E6 cp 0x1F1FF))
 
-(defn- indicator-at?
-  "Whether a regional indicator (half a flag) starts at byte I of S."
-  [s i]
-  (and (< i (length s)) (<= 0x1F1E6 (get (decode s i) 0) 0x1F1FF)))
+(defn- emoji-tail?
+  "Whether CP rides on the emoji before it: a skin tone (U+1F3FB-U+1F3FF),
+  the emoji variation selector (U+FE0F), a keycap (U+20E3) or a tag
+  (U+E0020-U+E007F, a subdivision flag's letters)."
+  [cp]
+  (or (<= 0x1F3FB cp 0x1F3FF) (= cp 0xFE0F) (= cp 0x20E3) (<= 0xE0020 cp 0xE007F)))
 
-(defn- indicators-before
-  "How many regional indicators run back from byte I of S."
+(defn glyph-at
+  "[columns bytes] of the glyph that starts at byte I of S, as terminals
+  draw it: a flag's two regional indicators are one glyph two columns wide
+  (paired from the start of their run, as a walk from it pairs them); an
+  emoji with its skin tone, selector and tags, and the emoji a joiner
+  (U+200D) adds to it, one glyph two columns wide (a family, not three
+  people); any other codepoint its own, `codepoint-width' columns."
   [s i]
-  (var n 0)
-  (var j i)
-  (while (and (pos? j) (indicator-at? s (step-back s j))) (++ n) (set j (step-back s j)))
-  n)
+  (def n (length s))
+  (def [cp len] (decode s i))
+  (def cw (codepoint-width cp))
+  (cond
+    (indicator? cp)
+    (let [j (+ i len)]
+      (if (and (< j n) (indicator? (get (decode s j) 0)))
+        [2 (+ len (get (decode s j) 1))]
+        [cw len]))
+    (and (= cw 2) (>= cp 0x2000))
+    (do
+      (var j (+ i len))
+      (var going true)
+      (while (and going (< j n))
+        (def [c l] (decode s j))
+        (cond (emoji-tail? c) (+= j l)
+              # A joiner joins only an emoji after it; a lone one ends the glyph.
+              (and (= c 0x200D) (< (+ j l) n)
+                   (let [[c2 _] (decode s (+ j l))] (and (= 2 (codepoint-width c2)) (>= c2 0x2000))))
+              (+= j (+ l (get (decode s (+ j l)) 1)))
+              (set going false)))
+      [2 (- j i)])
+    [cw len]))
 
 (defn next-boundary
   "The byte offset of the character after the one at I in S (S's length at
-  its end): a flag's two regional indicators are one character, paired
-  from the start of their run as the screen pairs them."
+  its end): a glyph `glyph-at' draws as one (a flag, an emoji sequence) is
+  one character."
   [s i]
-  (if (>= i (length s)) (length s)
-    (let [j (+ i (get (decode s i) 1))]
-      (if (and (indicator-at? s i) (indicator-at? s j) (even? (indicators-before s i)))
-        (+ j (get (decode s j) 1))
-        j))))
+  (if (>= i (length s)) (length s) (+ i (get (glyph-at s i) 1))))
 
 (defn prev-boundary
   "The byte offset of the character before offset I in S (0 at its start),
-  a flag's pair stepped over whole."
+  a glyph `glyph-at' draws as one stepped over whole."
   [s i]
-  (def j (step-back s i))
-  (if (and (pos? j) (indicator-at? s j) (indicator-at? s (step-back s j)) (odd? (indicators-before s j)))
-    (step-back s j)
-    j))
+  # An ASCII byte is a glyph of its own and ends none: the walk starts
+  # just past the last one before I.
+  (var k (dec i))
+  (while (and (>= k 0) (>= (in s k) 0x80)) (-- k))
+  (var at (inc k))
+  (var before (max 0 k))
+  (while (< at i) (set before at) (set at (next-boundary s at)))
+  before)
 
 (defn char-count
   "How many codepoints S holds."
