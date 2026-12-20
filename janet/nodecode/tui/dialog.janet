@@ -1591,11 +1591,13 @@
 
 (defn- footer-unit-rank
   "Which of a footer's key UNITS (segments) holds its room first: Esc, the
-  way out, then the keys this panel alone has (tab, →, ←, ←→), then the
+  way out, and the key that leaves full screen (it names a mode the user
+  turned on), then the keys this panel alone has (tab, →, ←, ←→), then the
   rest in order."
   [unit]
   (def cap (string/trim (get (first unit) :text "")))
   (cond (string/has-prefix? "esc" cap) 0
+        (= " restore" (get (get unit 1) :text)) 0
         (index-of cap ["tab" "→" "←" "←→"]) 1
         2))
 
@@ -1606,13 +1608,17 @@
   (hints/fit units room (seg :text "  " :tone :muted) :rank footer-unit-rank))
 
 (defn- tight-units
-  "UNITS, the footer's key hints, without the ones every list has (↑↓
-  navigate, ctrl+f full screen) when all of them would not fit ROOM: the
-  keys this panel alone has (tab, →, ←→) are the ones kept."
+  "UNITS, the footer's key hints, without the ones every list has when all
+  of them would not fit ROOM: ↑↓ navigate first, then ctrl+f full screen
+  if it still does not fit.  The keys this panel alone has (tab, →, ←→)
+  are the ones kept."
   [units room]
   (defn width [us] (+ (sum (map |(lay/segs-display-width $) us)) (* 2 (max 0 (dec (length us))))))
-  (if (<= (width units) room) units
-    (filter (fn [u] (not (some |(index-of ($ :text) [" navigate" " full screen"]) u))) units)))
+  (defn without [us word] (filter (fn [u] (not (some |(= ($ :text) word) u))) us))
+  (def fewer (without units " navigate"))
+  (cond (<= (width units) room) units
+        (<= (width fewer) room) fewer
+        (without fewer " full screen")))
 
 (def footer-hint-sets
   "The key-hint sets by dialog kind."

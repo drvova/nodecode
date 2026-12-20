@@ -3869,4 +3869,20 @@
            (string/format "100x%d: the prompt, two gap rows, the reply: %q" h rows))
     (check (and p (string/has-prefix? "Worked for" (rows (+ p 5)))) (string/format "100x%d: the summary under it: %q" h rows))))
 
+(deftest "a cramped footer drops navigate before full screen, and keeps restore while full screen is on"
+  (def model (frame-model 80 24))
+  (ig/ingest-submitted-prompt (model :state) "hello")
+  (dialog/open-picker-dialog model "Many" (seq [i :range [0 80]] (dialog/picker-row :label (string "r" i) :value i)) (fn [&] nil)
+                             :hint "enter select  esc close  ↑↓ navigate  tab next tab")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (rows-carry? rows "ctrl+f  full screen") (string/format "full screen still offered at 80 columns: %q" rows))
+  (check (not (rows-carry? rows "navigate")) "navigate went first")
+  (check (rows-carry? rows "tab  next tab") "the panel's own key kept")
+  (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+  (check (model :dialog-fullscreen) "full screen engages")
+  (frame/update model (msg/window-size 40 16))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (rows-carry? rows "ctrl+f  restore") (string/format "at 40x16 the footer still says full screen is on: %q" rows))
+  (press model :escape))
+
 (finish)
