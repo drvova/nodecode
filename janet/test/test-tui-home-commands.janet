@@ -1808,7 +1808,7 @@ print(json.dumps(res))
     (run-line model "/profile")
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
     (def starts
-      (seq [[label detail] :in [["New profile" "this one's"] ["New empty profile" "nothing carried"]
+      (seq [[label detail] :in [["New profile" "memory, skills"] ["New empty profile" "nothing carried"]
                                 ["New fork" "your own cells"] ["Bring a profile in" "from an archive"]
                                 ["Install a distribution" "a home from"]]]
         (def line (find |(string/find (string "+ " label " ") $) rows))
@@ -1904,11 +1904,11 @@ print(json.dumps(res))
   (with-home (fn []
     (def model (frame-model 160 30))
     (run-line model "/profile")
-    (def said "this one's settings copied; memory, skills and credentials shared")
+    (def said "memory, skills and credentials shared; settings copied")
     (check (= said ((find |(= :new ($ :value)) ((dialog/current model) :rows)) :detail)) "the roster's row")
     (dialog/picker-reseat-selection (dialog/current model) :new) (press model :enter)
     (def d (dialog/current model))
-    (check (string/has-suffix? said (d :subtitle)) (d :subtitle))
+    (check (string/has-prefix? said (d :subtitle)) (d :subtitle))
     (check (string/has-prefix? "enter makes " (d :input-context)) (d :input-context))
     (check (not (string/find "Esc" (d :input-context))) "the footer says esc, the note does not")
     (check (not (string/find "shar" (d :input-context))) "and what it carries is said once")
@@ -1992,5 +1992,16 @@ print(json.dumps(res))
   (check (string/has-prefix? "Named: A rather long session" (status-said model)) (status-said model))
   (check (not (string/find "kept once" (status-said model))) (string "a long name keeps its room: " (status-said model)))
   (set commands/api-call was))
+
+(deftest "/profile at 80 columns: New profile's row and field still say credentials are shared"
+  (with-home (fn []
+    (def model (frame-model 80 24))
+    (run-line model "/profile")
+    (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (string/find "credentials shared" (screen)) (string "the roster's row: " (screen)))
+    (dialog/picker-reseat-selection (dialog/current model) :new) (press model :enter)
+    (check (string/find "credentials shared" (screen)) (string "the field's subtitle: " (screen)))
+    (check (not (string/find "`" ((dialog/current model) :subtitle))) "the name rule quoted as the refusal says it")
+    (press model :escape) (press model :escape))))
 
 (finish)

@@ -536,7 +536,7 @@
 (def roster-acts
   "The roster's rows past the homes: [LABEL DETAIL VALUE], the gestures that
   make a home instead of entering one."
-  [["New profile" "this one's settings copied; memory, skills and credentials shared" :new]
+  [["New profile" "memory, skills and credentials shared; settings copied" :new]
    ["New empty profile" "nothing carried: the setup walk runs at its first launch" :new-blank]
    ["New fork" "your own cells and the layer copied too" :new-all]
    ["Bring a profile in" "from an archive an export wrote" :import]
@@ -610,9 +610,11 @@
       (show model (string "switching to " name ": this shell comes back in that home")))))
 
 (def- create-subtitles
-  {:settings "a-z, 0-9, `-' and `_' — this one's settings copied; memory, skills and credentials shared"
-   :blank "a-z, 0-9, `-' and `_' — an empty home: the setup walk runs at its first launch"
-   :all "a-z, 0-9, `-' and `_' — a fork: your own cells and the layer, with its history, copied too"})
+  # What it carries first, the roster's words, so a narrow window cuts the
+  # name rule (the field's refusal says it again), not what is shared.
+  {:settings "memory, skills and credentials shared; settings copied — a name of a-z, 0-9, _ and -"
+   :blank "an empty home: the setup walk runs at its first launch — a name of a-z, 0-9, _ and -"
+   :all "a fork: your own cells and the layer, with its history, copied too — a name of a-z, 0-9, _ and -"})
 
 (defn- open-field
   "One field in the roster's pane under FIELD-LABEL: ENTER calls ACT with the
