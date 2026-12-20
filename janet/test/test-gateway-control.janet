@@ -177,7 +177,7 @@
   (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "Parent"})
   (def child (util/random-id "s-" 8))
   (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
-  (check (= "Fork of Parent" (api/shown-name child)) "an export names it as its header does")
+  (check (= "Fork of Parent" (gateway/shown-name child)) "an export names it as its header does")
   (def md (api/session-markdown child))
   (check (string/has-prefix? "# Fork of Parent" md) md)
   (check (string/find "parent prompt" md) (string "the turns it carries: " md))
@@ -187,7 +187,7 @@
   (check (and (= "forky" (v "title")) (v "pending")) (string/format "%j" v))
   (check (nil? (store/session (st) child)) "nothing stored while it stands by")
   (gateway/materialize-standby child)
-  (check (= "forky" (api/shown-name child)) "the name kept is its name once it is durable")
+  (check (= "forky" (gateway/shown-name child)) "the name kept is its name once it is durable")
   (def again (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" "Side quest"}))
   (check (and (= "Side quest" (again "title")) (not (again "pending")))
          (string/format "a fork made durable before its first prompt is kept, and its rename says so: %j" again))
@@ -677,6 +677,33 @@
   (ask child "the fork's own")
   (check (deep= @["the parent's prompt" "the fork's own"] (replayed child)) "then its own after them")
   (check (deep= @["the parent's prompt" "after the fork"] (replayed sid)) "the parent's are its own"))
+
+(deftest "subscribe: a fork's replay names what it was forked from, its inherited frames under its parent's id"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "the parent's prompt")
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "Fig parent"})
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (defn replayed [id]
+    (def c (attach id))
+    (def r (wait-until |(find |(= "session_stream_resumed" (get-in $ ["payload" "type"])) (c :frames))))
+    ((c :close))
+    (r "payload"))
+  (defn prompts-by-session [p]
+    (seq [f :in (p "accumulated_frames")
+          :when (= "turn.input_committed" (get-in f ["event" "type"]))]
+      [(f "session_id") (get-in f ["event" "payload" "message"])]))
+  (def standing (replayed child))
+  (check (deep= @{"session_id" sid "title" "Fig parent"} (standing "forked_from"))
+         (string/format "standing by: %j" (standing "forked_from")))
+  (check (deep= @[[sid "the parent's prompt"]] (prompts-by-session standing)) "its parent's turn, under its parent's id")
+  (gateway/materialize-standby child)
+  (ask child "the fork's own")
+  (def kept (replayed child))
+  (check (= sid (get-in kept ["forked_from" "session_id"])) "kept, the same")
+  (check (deep= @[[sid "the parent's prompt"] [child "the fork's own"]] (prompts-by-session kept))
+         (string/format "then its own under its id: %j" (prompts-by-session kept)))
+  (check (nil? ((replayed sid) "forked_from")) "a session that began on its own was forked from nothing"))
 
 (deftest "subscribe: the replay says what the session spent, its own rounds: an undone turn's counted, a fork's parent's not"
   (defn usage-input [events]

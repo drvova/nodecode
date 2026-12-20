@@ -588,6 +588,18 @@
                    :text (eviction-summary-text (merge (or payload {}) {"turns" (or turns [])}))})
   state)
 
+(defn ingest-fork-point
+  "Mark where a fork's inherited turns end: a `◆ Forked from “TITLE” after
+  turn TURNS' line after the last of them, its own turns below it.  A
+  replay marks it once: one made again takes the old one's place."
+  [state &named title turns]
+  (remove-transcript-rows state |($ :fork-point))
+  (tail-row state {:kind :finish-divider :role "system" :hydrated true :fork-point true
+                   :text (string "◆ Forked" (if (format/text? title) (string " from “" (string/trim title) "”") "")
+                                 (if (and turns (pos? turns)) (string " after turn " turns) "")
+                                 " · /tree shows both")})
+  state)
+
 (defn stamp-unpositioned-rows
   "Stamp POSITION, and AT-MS -- the producing fact's own clock -- onto every
   row the fold has not yet attributed: a row's timestamp is its fact's time,

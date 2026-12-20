@@ -179,23 +179,9 @@
     (unless (and (s "parent") (ids (s "parent"))) (emit s 0 [] false)))
   out)
 
-(defn shown-name
-  "The name SID goes by: its title, else its first prompt's first line
-  (at most 64 characters); standing by, the name kept for its first prompt,
-  else `Fork of' its parent's name, as its header says; else \"\"."
-  [sid]
-  (or (get (store/session (st) sid) "title")
-      (when-let [p (store/first-prompt-line (events-of sid))] (first (util/clip-words p 64)))
-      (when-let [sb (standby sid)]
-        (or (sb :title)
-            (when-let [parent (sb :parent)]
-              (def p (shown-name parent))
-              (unless (empty? p) (first (util/clip-words (string "Fork of " p) 64))))))
-      ""))
-
 (defn- session-json [s]
   (def out @{"session_id" (s :id) "cwd" (s "cwd") "parent" (or (s "parent") :null)
-             "created_at" (s :created-at) "title" (shown-name (s :id))})
+             "created_at" (s :created-at) "title" (gateway/shown-name (s :id))})
   (when-let [a (s "anchor-turn-id")]
     (put out "anchor_turn_id" a)
     (put out "anchor_log_position" (or (s "fork_cursor") :null)))
@@ -373,7 +359,7 @@
   name its first prompt makes. Returns the name now in effect."
   [sid title]
   (turn/set-session-title sid title)
-  (shown-name sid))
+  (gateway/shown-name sid))
 
 (route "title"
        (fn [req sid]
@@ -1130,7 +1116,7 @@
                                                       (row :error) " · failed"
                                                       "")))))))
   (flush)
-  (def name (util/one-line (shown-name sid)))
+  (def name (util/one-line (gateway/shown-name sid)))
   (def parent (s "parent"))
   (def out @"")
   # A fork not yet sent has no start of its own: its turns stand alone.
@@ -1149,7 +1135,7 @@
   (string out))
 
 (defn markdown-file-name [sid]
-  (def title (string/ascii-lower (shown-name sid)))
+  (def title (string/ascii-lower (gateway/shown-name sid)))
   # Cut after a word, as the name itself is.
   (def words (filter |(not (empty? $)) (peg/match ~(any (+ (capture (some (+ (range "az") (range "09")))) 1)) title)))
   (def slug (string/replace-all " " "-" (first (util/clip-words (string/join words " ") 60))))

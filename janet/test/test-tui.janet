@@ -3328,4 +3328,49 @@ print(json.dumps({"seen": seen}))
     (check (find |(string/find "Light " $) texts) (string w ": a two-word cell wraps at its blank\n" shown))
     (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width\n" shown))))
 
+(deftest "frame: a fork's transcript marks where its parent's turns end and its own begin"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 100 30))
+  (defn payload [p] (frame/update model @{:type :gateway-frame :frame {"payload" p}}) (frame/update model (msg/tick)))
+  (defn turn-evs [sid id text]
+    (map |@{"session_id" sid "event" $}
+         [(ev "turn.started" {"model" "m1" "provider" "mock"} id)
+          (ev "turn.input_committed" {"content" [{"type" "text" "text" text}] "disposition" "started" "role" "user"} id)
+          (ev "turn.completed" {"rounds" 1} id)]))
+  (defn rows [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn at [s] (find-index |(string/find s $) (rows)))
+  (def mark "◆ Forked from “Flows main” after turn 2")
+  # Its parent's turns, then its own: the line between them, once.
+  (payload {"type" "session_stream_resumed" "session_id" "s-1" "replay_chunk_index" 0 "replay_chunk_final" true
+            "forked_from" {"session_id" "s-P" "title" "Flows main"}
+            "accumulated_frames" [;(turn-evs "s-P" "t1" "say hi in one word") ;(turn-evs "s-P" "t2" "say ok in one word")
+                                  ;(turn-evs "s-1" "t3" "say fig in one word")]})
+  (check (and (at "say ok in one word") (at mark) (at "say fig in one word")
+              (< (at "say ok in one word") (at mark) (at "say fig in one word")))
+         (string/format "the line between the parent's turns and its own: %q" (rows)))
+  (check (= 1 (length (filter |(string/find "◆ Forked" $) (rows)))) "one line")
+  # The same split across two chunks; a fork not yet sent has the line last.
+  (payload {"type" "session_resync_required"})
+  (payload {"type" "session_stream_resumed" "session_id" "s-1" "replay_chunk_index" 0 "replay_chunk_final" false
+            "forked_from" {"session_id" "s-P" "title" "Flows main"}
+            "accumulated_frames" [;(turn-evs "s-P" "t1" "say hi in one word") ;(turn-evs "s-P" "t2" "say ok in one word")]})
+  (payload {"type" "session_stream_resumed" "session_id" "s-1" "replay_chunk_index" 1 "replay_chunk_final" true
+            "forked_from" {"session_id" "s-P" "title" "Flows main"}
+            "accumulated_frames" (turn-evs "s-1" "t3" "say fig in one word")})
+  (check (and (at mark) (< (at "say ok in one word") (at mark) (at "say fig in one word")))
+         (string/format "across chunks: %q" (rows)))
+  (check (= 1 (length (filter |(string/find "◆ Forked" $) (rows)))) "still one line")
+  (payload {"type" "session_resync_required"})
+  (payload {"type" "session_stream_resumed" "session_id" "s-1" "replay_chunk_index" 0 "replay_chunk_final" true
+            "forked_from" {"session_id" "s-P" "title" "Flows main"}
+            "accumulated_frames" (turn-evs "s-P" "t1" "say hi in one word")})
+  (check (and (at "Forked from “Flows main” after turn 1") (< (at "say hi in one word") (at "Forked from")))
+         (string/format "standing by, after the turns it carries: %q" (rows)))
+  # A session that began on its own has no such line.
+  (payload {"type" "session_resync_required"})
+  (payload {"type" "session_stream_resumed" "session_id" "s-1" "replay_chunk_index" 0 "replay_chunk_final" true
+            "accumulated_frames" (turn-evs "s-1" "t1" "say hi in one word")})
+  (check (nil? (at "◆ Forked")) "none on a session of its own"))
+
 (finish)

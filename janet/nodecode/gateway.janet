@@ -187,6 +187,31 @@
       (filter |(and (keep? ($ "type")) (checkpoint/turn-visible? ($ "turn_id") visible))
               (checkpoint/composed-events st sid)))))
 
+(defn shown-name
+  "The name SID goes by: its title, else its first prompt's first line
+  (at most 64 characters); standing by, the name kept for its first prompt,
+  else `Fork of' its parent's name, as its header says; else \"\"."
+  [sid]
+  (def st (organism/store))
+  (or (get (store/session st sid) "title")
+      (when-let [p (store/first-prompt-line (store/session-events st sid))] (first (util/clip-words p 64)))
+      (when-let [sb (get-in state [:standby sid])]
+        (or (sb :title)
+            (when-let [parent (sb :parent)]
+              (def p (shown-name parent))
+              (unless (empty? p) (first (util/clip-words (string "Fork of " p) 64))))))
+      ""))
+
+(defn- forked-from
+  "The session SID's history is inherited from, as a replay names it --
+  {\"session_id\" \"title\"} -- or nil for a session that began on its own."
+  [sid]
+  (def s (store/session (organism/store) sid))
+  (def sb (get-in state [:standby sid]))
+  (when-let [parent (cond (and s (s "anchor-turn-id")) (s "parent")
+                          (and (nil? s) sb (sb :anchor)) (sb :parent))]
+    @{"session_id" parent "title" (shown-name parent)}))
+
 (defn- replay! [client sid &opt cursor]
   (def st (organism/store))
   (def s (store/session st sid))
@@ -223,6 +248,9 @@
                    "replay_chunk_index" i "replay_chunk_final" final})
     (when (and s (s "title")) (put payload "title" (s "title")))
     (when (and s (string? (s "cwd"))) (put payload "cwd" (s "cwd")))
+    # A fork's inherited frames carry its parent's session id: the shell
+    # marks where they end and names what they came from.
+    (unless resume (when-let [from (forked-from sid)] (put payload "forked_from" from)))
     (when resume (put payload "resumed_after" cursor))
     # What the session spent is its own rounds', not the replay's: those
     # on turns off its chain count, a fork's parent's do not.

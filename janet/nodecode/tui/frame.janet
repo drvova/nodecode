@@ -873,8 +873,24 @@
           (put model :expanded-tool-call nil)
           (put model :folds (table/weak-keys 64))
           (put model :mark nil) (put model :select nil)))
+      # A fork's inherited frames carry its parent's session id: a line
+      # marks where they end, after the last of them, however the chunks fall.
+      (def from (p "forked_from"))
+      (when (and (nil? (p "resumed_after")) (= 0 (or (p "replay_chunk_index") 0)))
+        (put model :replay-fork (when (dictionary? from) @{:turns 0})))
+      (def fork (model :replay-fork))
+      (defn mark-fork []
+        (when (and fork (fork :inherited) (not (fork :marked)))
+          (put fork :marked true)
+          (ig/ingest-fork-point (model :state) :title (get from "title") :turns (fork :turns))))
       (each fr (or (p "accumulated_frames") [])
+        (when fork
+          (if (and (fr "session_id") (not= (fr "session_id") (p "session_id")))
+            (do (put fork :inherited true)
+              (when (= "turn.started" (get-in fr ["event" "type"])) (put fork :turns (inc (fork :turns)))))
+            (mark-fork)))
         (when-let [ev (get fr "event")] (fold-event model ev)))
+      (when (or (nil? (p "replay_chunk_index")) (p "replay_chunk_final")) (mark-fork))
       # The replay's last chunk says what the session spent: its own rounds.
       (when-let [spent (p "session_usage")] (when (dictionary? spent) (ig/adopt-session-spend (model :state) spent)))
       (put model :replaying false)
