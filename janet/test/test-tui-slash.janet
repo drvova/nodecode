@@ -3407,8 +3407,10 @@
             (status-said model))
          (status-said model))
   (check (= "/help/" (composer-value model)) "the line stays to fix")
-  (check (nil? (slash/parse-slash-input "/etc/ what is in here")) "a folder that is no command is a path, a prompt")
-  (check (nil? (slash/parse-slash-input "/etc/hosts explain this")) "a path past a real folder stays a path"))
+  # /etc is a real top folder on Unix only; elsewhere `/etc/' is no folder and reads as a slip.
+  (when (os/stat "/etc")
+    (check (nil? (slash/parse-slash-input "/etc/ what is in here")) "a folder that is no command is a path, a prompt")
+    (check (nil? (slash/parse-slash-input "/etc/hosts explain this")) "a path past a real folder stays a path")))
 
 (deftest "slash: /status/x, /sts/ and /HELP/ are refused as slips, named as typed, nothing sent"
   (def model (frame-model 100 30))
