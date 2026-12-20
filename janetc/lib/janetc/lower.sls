@@ -1320,10 +1320,20 @@
                   `(let* ([,f ,(lower head env)] ,@binds)
                      ($arity-fail ,f ,(length args) ,@(if (fixnum? expected) (list expected) '()))))))]
         [(exists splice? args)
-         `($apply ,(lower head env)
-                  (append ,@(map (lambda (a la) (if (splice? a) `($->list ,(lower (cadr a) env)) `(list ,la)))
-                                 args largs)
-                          '()))]
+         ;; Janet evaluates the callee, then each argument left to right, but reads a bare
+         ;; symbol's slot only when it pushes the arguments. Scheme's argument order is
+         ;; unspecified, so other pieces are bound in order first and bare symbols (and
+         ;; constants) are read last.
+         (let* ([f (temp "f")]
+                [pieces (map (lambda (a la)
+                               (let* ([x (if (splice? a) (cadr a) a)]
+                                      [code (if (splice? a) `($->list ,(lower x env)) `(list ,la))])
+                                 (if (or (symbol? x) (number? x) (string? x) (jkw? x) (boolean? x) (eq? x jnil))
+                                     (cons code #f)
+                                     (let ([t (temp "a")]) (cons t `[,t ,code])))))
+                             args largs)])
+           `(let* ([,f ,(lower head env)] ,@(filter values (map cdr pieces)))
+              ($apply ,f (append ,@(map car pieces) '()))))]
         [(and (symbol? head) (not (bound? env head)) (not eval-isolated?) (assq head fast-ops) (= (length args) 2)
               (not (shadowed-builtin env head)))
          (let* ([a (temp "x")] [b (temp "y")] [spec (cdr (assq head fast-ops))] [fast `(,(car spec) ,a ,b)])
