@@ -38,15 +38,23 @@
 
 (defn arm!
   "Record a first press and say HINT (the Ctrl+C one by default) for the
-  window's length."
-  [model &opt hint]
+  window's length.  LINE: the typed command that armed it (/exit), put
+  back in the composer: Enter on it is the second press."
+  [model &opt hint &named line]
   (def hint (or hint exit-hint))
   (put model :exit-armed-at (clock))
+  (put model :exit-armed-line line)
   (put model :exit-hint hint)
   (composer/show-status model hint)
   # Shown under a draft too: the second press must never come as a surprise.
   (when-let [s (model :composer-status)] (put s :for exit-window) (put s :held true))
   nil)
+
+(defn armed-over?
+  "Whether the guard stands armed by the typed command DRAFT, still as it
+  was put back: Enter on it is the second press, and keeps the guard."
+  [model draft]
+  (and (armed? model) (model :exit-armed-line) (= draft (model :exit-armed-line))))
 
 (def stopped-hint "What it says once the stopped turn has ended, still armed." "Stopped · ctrl+c again quits")
 

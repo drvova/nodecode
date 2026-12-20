@@ -45,6 +45,7 @@
 (import ./editor)
 (import ./history)
 (import ./composer)
+(import ./exit-guard)
 (import ./connection)
 (import ./dialog)
 (import ./slash)
@@ -2120,9 +2121,20 @@
                                       [model nil])))
                 "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (show model text :error-p error-p)))))
                 # Words after /exit are a slip, not a reason to lose the session.
+                # With a turn running it asks a second /exit, as Ctrl+Q does:
+                # the line comes back, and Enter on it inside the window quits.
                 "exit" (fn [model args]
-                         (if-let [refusal (slash/no-args-guard (said-name "exit") args "quits")]
-                           (do (refuse-args model "exit" args refusal) [model nil])
+                         (cond
+                           (when-let [refusal (slash/no-args-guard (said-name "exit") args "quits")]
+                             (refuse-args model "exit" args refusal) true)
+                           [model nil]
+                           (and (model :turn-in-flight) (not (exit-guard/armed? model)))
+                           (let [said (said-name "exit")]
+                             (history/replace-composer-text model (string/trimr (typed-line "exit" args)))
+                             (put model :suggestion-dismissed (editor/value (model :editor)))
+                             (exit-guard/arm! model (string "A turn is running: /" said " again to quit and stop it")
+                                              :line (editor/value (model :editor)))
+                             [model nil])
                            [model (msg/quit-cmd)]))
                 "models" (fn [model args]
                            (if (empty? (string/trim args))

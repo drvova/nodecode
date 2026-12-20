@@ -1060,7 +1060,9 @@
   # The draft as the key found it: a key that replaces it outside the
   # editor (Ctrl+C, Ctrl+P, history) seats the menu on its top row.
   (def draft-before (editor/value (model :editor)))
-  (unless (or (matches :interrupt) (matches :quit)) (exit-guard/disarm! model))
+  (unless (or (matches :interrupt) (matches :quit)
+              (and (matches :submit) (exit-guard/armed-over? model draft-before)))
+    (exit-guard/disarm! model))
   (cond
     # The keyboard selection owns every key but the quit chord while it runs.
     (and (model :select) (not dlg)
