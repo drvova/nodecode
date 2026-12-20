@@ -141,11 +141,12 @@
 (defn- open-link
   "A click on LINK, a web URL or file URI: [model cmd quiet].  With an
   opener it opens; with none (an ssh session) the link is copied and the
-  composer says so, as a click must not pass without a word."
+  composer says so, as a click must not pass without a word: the link
+  early in the note and wrapped whole, as it is what the note is for."
   [model link]
   (if (openable?)
     [model (open-target link) true]
-    (do (composer/show-status model (string "No display here to open the link, so it was copied: " link))
+    (do (composer/show-status model (string "Copied (no display here to open it): " link) :wrap true)
       (frame/render-state model)
       [model (frame/copy-command link) false])))
 

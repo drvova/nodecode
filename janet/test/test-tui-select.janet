@@ -476,7 +476,7 @@
   (def [_ cmd] (frame/update model (msg/mouse :release 5 5 :button :left)))
   (set mouse/openable? was)
   (def status (or (get-in model [:composer-status :text]) ""))
-  (check (string/find "No display here to open the link, so it was copied" status) status)
+  (check (string/has-prefix? "Copied (no display here to open it): " status) status)
   (check (string/find url status) "the link itself is said")
   (check cmd "a command copies it")
   (set mouse/openable? (fn [] true))
@@ -749,5 +749,31 @@
   (def b (string "https://example.com/bbbb/" tail))
   (def got (links-of (string "- " a "\n- " b) 40 "page?with"))
   (check (deep= @[a b] got) (string/format "each wrapped tail opens its own URL: %j" got)))
+
+(deftest "mouse: the note a copied link leaves shows the link, and a cut one reads whole from a click"
+  # The note led with 52 columns of why, so at 80 columns the URL was cut
+  # off entirely, and a click on the note opened nothing.
+  (def url "https://example.com/a/very/long/path/to/some/further/documentation/page?with=query&and=more")
+  (defn copied [w h]
+    (def model (m/make-model :session-id "s"))
+    (frame/update model (msg/window-size w h))
+    (def was mouse/openable?)
+    (set mouse/openable? (fn [] nil))
+    (put model :pressed-link url)
+    (frame/update model (msg/mouse :release 5 5 :button :left))
+    (set mouse/openable? was)
+    [model (map mouse/plain-frame-row (frame/compose-frame model))])
+  (def [_ rows] (copied 80 24))
+  (def y (find-index |(string/find "Copied" $) rows))
+  (check (and y (string/find "https://example.com/a/" (rows y))) (string "the link's start is shown at 80 columns:\n" (string/join rows "\n")))
+  (check (string/find "and=more" (string/join rows "\n")) (string "and its end, wrapped under it:\n" (string/join rows "\n")))
+  (def [model rows] (copied 40 10))
+  (def y (find-index |(string/find "Copied" $) rows))
+  (check (and y (string/find "read" (rows y))) (string "cut to one row, it says a click reads it:\n" (string/join rows "\n")))
+  (frame/update model (msg/mouse :click 10 (inc y) :button :left))
+  (def sheet (model :dialog))
+  (check sheet "a click on it opens it whole")
+  (check (string/find "and=more" (string/join (map |(string ($ :label)) (or (get sheet :rows) [])) " "))
+         (string/format "the whole link in the sheet: %q" (get sheet :rows))))
 
 (finish)
