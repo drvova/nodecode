@@ -1465,13 +1465,13 @@
                 # (columns 7); narrower, the names stay and the parts go.
                 (put columns 7 (when (>= bound 8) bound))
                 # A report's (/status) facts all start at one column: its
-                # no-size names widen the label column as far as the
-                # others' facts leave, to three fifths of the row at most
-                # (a long title does not push every fact over), and are
-                # cut to it.
+                # no-size names widen the label column a few columns past
+                # the other labels at most, as labels a few past most still
+                # align (a long title does not push every fact over), and
+                # are cut to it.
                 (when report
                   (put columns 1 (max (columns 1) (min (columns 5) (or (columns 7) (columns 5)) label-room
-                                                       (math/floor (/ (* 3 room) 5)))))))
+                                                       (+ (columns 1) 4))))))
               # Rows whose detail is columns (/context's tokens and share)
               # lay them out of their own: the gaps close first (each column
               # six wide down to its widest), then the last column goes

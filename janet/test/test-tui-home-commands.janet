@@ -1792,7 +1792,7 @@ print(json.dumps(res))
                        @{"range" "today" "from" "2026-12-19T00:00:00Z"
                          "totals" @{"cost_usd" 0.007 "calls" 2 "sessions" 1 "turns" 1 "cached_share" 0.945 "saved_usd" 0.02}
                          "side_calls" @{"calls" 1 "cost_usd" 0.0004}
-                         "sessions" @[@{"id" "s-1" "title" "Markdown table with 15-word cells" "folder" "/home/x/work" "ms" 2700 "cost_usd" 0.007}]}
+                         "sessions" @[@{"id" "s-1" "title" "Markdown table cells" "folder" "/home/x/work" "ms" 2700 "cost_usd" 0.007}]}
                        @{:error "no such route"}))))
   (set status-api commands/api-call)
   (def screen (status-screen 80 40 "cron 2.0.0 peripheral FAILED: cell.janet: unknown symbol checkpoint/terminal-kinds (line 623)\n"))
@@ -1800,7 +1800,9 @@ print(json.dumps(res))
   (check (string/find "(line 623)" screen) screen)
   (check (string/find "Reusing the prompt from cache saved about $0.02." screen) screen)
   (check (string/find "1 call was side work" screen) screen)
-  (check (string/find "Markdown table with 15-word cells" screen) "the session's title whole")
+  # A title no wider than the other labels reads whole (a longer one is cut
+  # a few columns past them: /status's facts stay near their labels).
+  (check (string/find "Markdown table cells" screen) "the session's title whole")
   (check (not (string/find "…" (first (string/split "enter  refresh" screen)))) screen))
 
 (deftest "/profile verbs match in any case, and a near verb reads in the TUI's quotes"
@@ -3211,5 +3213,29 @@ print(json.dumps(res))
          (status-said model))
   (check (= "/btw what is this" (editor/value (model :editor))) "the question stays in the composer")
   (history/replace-composer-text model ""))
+
+(deftest "/status: one long session title does not push every fact far from its label"
+  (def lane commands/lane-call)
+  (def admin commands/admin-call)
+  (def api commands/api-call)
+  (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "0.9.1" "profile" "home" "pid" 1 "cells" ""}})))
+  (set commands/admin-call (fn [model verb args then] (then model "" nil)))
+  (set commands/api-call
+       (fn [model method path body then]
+         (then model @{"range" "today" "totals" @{"cost_usd" 0.006 "calls" 3 "sessions" 1 "turns" 1}
+                       "sessions" @[@{"id" "s-1" "title" "the quick brown fox jumps over the lazy dog and keeps running"
+                                      "cost_usd" 0.006 "folder" "/home/u/work" "ms" 15000}]})))
+  (each w [60 100]
+    (def model (frame-model w 40))
+    (commands/open-status-dialog model)
+    (def lines (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def version (find |(string/find "Version" $) lines))
+    (def gap (- (string/find "0.9.1" version) (+ (string/find "Version" version) (length "Version"))))
+    (check (< gap 20) (string/format "%d: the version %d columns from its label: %q" w gap version))
+    (check (find |(string/find "the quick" $) lines) (string w ": the title still shows, cut to the column"))
+    (press model :escape))
+  (set commands/lane-call lane)
+  (set commands/admin-call admin)
+  (set commands/api-call api))
 
 (finish)
