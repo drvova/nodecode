@@ -214,6 +214,16 @@
 
 # ------------------------------------------------------------ wrap
 
+(def- row-start-banned
+  "Characters a broken row never starts on: the , - / _ . or = a soft break
+  falls after, a colon (`https' `://'), and the closing CJK punctuation
+  (。，、）」 and kin) that stays with the character before it."
+  (let [t @{}]
+    (each c (string/bytes ",-/_.=:") (put t (string/from-bytes c) true))
+    (each c ["、" "。" "，" "．" "：" "；" "？" "！" "）" "］" "｝" "」" "』" "】" "〕" "〉" "》" "〗" "’" "”" "・"]
+      (put t c true))
+    t))
+
 (defn break-fragments
   "Split TEXT (one logical line) into [start end] byte fragments: FIRST-WIDTH
   columns for the first, CONT-WIDTH for the rest.  HIDDEN, an indexed
@@ -267,14 +277,16 @@
         # Never fewer than eight columns before a break inside a word, or a
         # third of a narrower row: `data-' `team' in eight, not `data-tea' `m'.
         (def floor-at (max (+ start least) (if keep-word break-end 0)))
-        (defn soft-at []
+        # After , - / _ . or =, before ? or & (a URL's query), never between
+        # the slashes of `://': within the last 32 columns, or anywhere past
+        # FLOOR-AT when REACH is :row.
+        (defn soft-at [&opt reach]
           (var found nil)
           (var at (dec index))
-          # After , - / _ . or =, before ? or & (a URL's query): within the
-          # last 32 columns.
-          (while (and (> at (max floor-at (- index 32))) (nil? found))
-            (when (or (and (string/check-set ",-/_.=" (string/slice text (dec at) at)) (shown? (dec at)))
-                      (and (string/check-set "?&" (string/slice text at (inc at))) (shown? at)))
+          (while (and (> at (if (= reach :row) floor-at (max floor-at (- index 32)))) (nil? found))
+            (when (and (or (and (string/check-set ",-/_.=" (string/slice text (dec at) at)) (shown? (dec at)))
+                           (and (string/check-set "?&" (string/slice text at (inc at))) (shown? at)))
+                       (not (and (= 47 (in text (dec at))) (= 47 (in text at)))))
               (set found at))
             (-- at))
           found)
@@ -296,10 +308,27 @@
               (while (and (> end floor-at) (= 0x80 (band 0xC0 (in text end)))) (-- end))
               (when (shown? end) (+= moved (first (char-width-at text end))))))
           (if (> end floor-at) end index))
+        (defn banned-at? [at]
+          (and (< at len) (shown? at) (get row-start-banned (string/slice text at (+ at ((char-width-at text at) 1))))))
+        # A break where the row runs out never starts the next row on a
+        # hyphen, a slash or a full stop (`-antidis…', `。朋友'): a soft break
+        # anywhere in the row takes its place, else the word begun on this
+        # row goes down whole, else the character before it goes with it.
+        (defn kept-at []
+          (var end (hard-at))
+          (if (banned-at? end)
+            (or (and soft (soft-at :row))
+                (and keep-word break-end)
+                (do (var back end)
+                  (while (and (> back (+ floor-at 1)) (banned-at? back))
+                    (-- back)
+                    (while (and (> back floor-at) (= 0x80 (band 0xC0 (in text back)))) (-- back)))
+                  (if (and (> back floor-at) (not (banned-at? back))) back end)))
+            end))
         (def end
           (cond (>= index len) len
                 (and break-end (> break-end start) (not keep-word)) break-end
-                (or (and soft (soft-at)) (hard-at))))
+                (or (and soft (soft-at)) (kept-at))))
         (array/push out [start end])
         (set start end)
         (set width (max 1 cont-width)))

@@ -708,4 +708,26 @@
   (check (= "/.no…ode" (text/clip-path "/.nodecode" 8)) (text/clip-path "/.nodecode" 8))
   (check (= "~/…/.no…ode" (text/clip-path "~/a/.nodecode" 11)) "a folder dropped still says so"))
 
+(deftest "a broken row never starts on a hyphen, a slash, a colon or closing CJK punctuation"
+  (defn rows [t w soft] (map (fn [[s e]] (string/slice t s e)) (text/break-fragments t w w :soft soft)))
+  (def banned (peg/compile ~(* (+ (set "-/:.,_=") "。" "，" "、" "）" "」" "！" "？"))))
+  (def url "◦ 订阅 Feed: https://blog.example.net/feeds/all/atom/latest/entries/index.xml?format=atom&limit=50")
+  (for w 14 41
+    (def rs (rows url w true))
+    (check (not (some |(string/has-suffix? "https:/" $) rs)) (string/format "%d: `://' whole: %j" w rs))
+    (check (not (some |(peg/match banned $) (array/slice rs 1))) (string/format "%d: %j" w rs)))
+  (def word "Pneumonoultramicroscopicsilicovolcanoconiosis-supercalifragilisticexpialidocious-antidisestablishmentarianism repeated")
+  (for w 30 91
+    (each soft [true false]
+      (def rs (rows word w soft))
+      (check (not (some |(string/has-prefix? "-" $) rs)) (string/format "%d soft %v: %j" w soft rs))))
+  (check (deep= @["Pneumonoultramicroscopicsilicovolcanoconiosis-" "supercalifragilisticexpialidocious-antidisestablishmentarianism repeated"]
+                (rows word 80 true))
+         "a hyphen anywhere in the row is the break when the row runs out on the next one")
+  (def zh "要坚持每天进步一点点吧。朋友之间真诚相待才能长久，这是我们大家都知道的道理。")
+  (for w 8 41
+    (def rs (rows zh w true))
+    (check (not (some |(peg/match banned $) (array/slice rs 1))) (string/format "%d: %j" w rs))
+    (check (= zh (string/join rs)) "nothing lost")))
+
 (finish)
