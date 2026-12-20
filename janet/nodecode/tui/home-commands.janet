@@ -912,9 +912,15 @@
                                             (let [room (max 20 (div (composer/status-width model) 3))
                                                   clip |(text/clip-path (util/home-abbreviated $) room)
                                                   reason (if-let [at (string/find ": " text)] (string/slice text at) "")
-                                                  reason (if-let [[q] (peg/match ~(* (thru "did you mean ") (<- (to "? the words"))) reason)]
-                                                           (string/replace q (clip q) reason) reason)]
-                                              (string "No agent home at " (clip named) reason))
+                                                  q (get (peg/match ~(* (thru "did you mean ") (<- (to "? the words"))) reason) 0)
+                                                  # Typed past a path that is there, only that
+                                                  # path gives way: the words after it stay whole.
+                                                  [at-path after] (let [n (util/home-abbreviated named)
+                                                                        p (and q (util/home-abbreviated q))]
+                                                                    (if (and p (string/has-prefix? p n))
+                                                                      [p (string/slice n (length p))] [named ""]))
+                                                  reason (if q (string/replace q (clip q) reason) reason)]
+                                              (string "No agent home at " (clip at-path) after reason))
                                             (string "Could not import " named ": " text))]
                                   (cond
                                     typed (composer/refuse-line model typed why)
@@ -936,7 +942,7 @@
                         model "Import"
                         (if landing
                           [(row :label "Import" :value true :detail "land it as planned") (row :label "Not now" :value false)]
-                          [(row :label "Close" :value false :detail (string "nothing in " named " to bring over"))])
+                          [(row :label "Close" :value false :detail "nothing here to bring over")])
                         (fn [model yes]
                           (when yes
                             (show model "import: bringing it over…")
