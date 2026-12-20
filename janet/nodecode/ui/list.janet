@@ -67,14 +67,18 @@
 (defn scrollbar-thumb
   "The thumb for a track of TRACK-HEIGHT rows over TOTAL-ROWS of content with
   VISIBLE-ROWS in view, scrolled to SCROLL: [top height].  ROUND-FN rounds
-  the thumb's height (math/floor by default); FITS-NIL answers [nil nil]
-  while the content fits."
+  the thumb's height (math/floor by default), a row short of the track
+  while content stands past the view; FITS-NIL answers [nil nil] while the
+  content fits."
   [track-height visible-rows total-rows scroll &named round-fn fits-nil]
   (default round-fn math/floor)
   (if (or (zero? track-height) (and fits-nil (<= total-rows visible-rows)))
     (if fits-nil [nil nil] [0 0])
     (let [total (max total-rows visible-rows)
-          height (min track-height (max 1 (round-fn (/ (* track-height visible-rows) (max total 1)))))
+          # Content past the view leaves the thumb a row short of the
+          # track, or it fills it, stays put and reads as content that fits.
+          height (min (if (and (> total visible-rows) (> track-height 1)) (dec track-height) track-height)
+                      (max 1 (round-fn (/ (* track-height visible-rows) (max total 1)))))
           max-scroll (max 0 (- total visible-rows))
           top (if (zero? max-scroll) 0
                 (math/floor (/ (* (min scroll max-scroll) (- track-height height)) max-scroll)))]

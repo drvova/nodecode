@@ -423,6 +423,9 @@
   (check (= [0 2] (list/scrollbar-thumb 10 5 20 0)) "half the content, half the track")
   (check (= [8 2] (list/scrollbar-thumb 10 5 20 15)) "scrolled to the end, at the bottom")
   (check (= [nil nil] (list/scrollbar-thumb 10 5 5 0 :fits-nil true)) "no bar while it fits")
+  # One row past the view: the thumb, rounded up, would fill the track and never move.
+  (check (= [0 5] (list/scrollbar-thumb 6 6 7 0 :round-fn math/ceil :fits-nil true)) "a row short of the track at the top")
+  (check (= [1 5] (list/scrollbar-thumb 6 6 7 1 :round-fn math/ceil :fits-nil true)) "and moved down at the end")
   (check (= :thumb (list/scrollbar-cell 2 3 4)))
   (check (= :track (list/scrollbar-cell 2 3 5))))
 
