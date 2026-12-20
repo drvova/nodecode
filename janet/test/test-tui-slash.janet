@@ -1198,8 +1198,7 @@
     (check (string/find "━" row) (string w " columns, a long folder: the gauge stays: " row))
     (check (string/find "work" row) (string w " columns: the folder stays beside it: " row))
     (check (string/find "50.0%" row) (string w " columns: the gauge says its share: " row)))
-  # Where neither the folder nor its room beside the gauge fit, the gauge
-  # stands alone: never a lane of blank columns.
+  # Wide enough, the folder shows, and the gauge beside it once it has its room.
   (loop [w :range [44 100 2]]
     (def m (frame-model w 24))
     (put m :target @{"provider" "anthropic" "model" "claude-sonnet-5-5" "effort" "medium"})
@@ -5174,5 +5173,28 @@
     (commands/execute-slash-command model line)
     (check (= said (status-said model)) (string line ": " (status-said model)))
     (check (nil? (dialog/current model)) (string line ": opens nothing"))))
+
+(deftest "footer: the context gauge, once shown, stays as the window widens, and never shows without its percent"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (def was-cwd (os/cwd))
+  (each folder [["agents" "r44c" "home" "work"] ["tui" "home" "work"] ["work"]]
+    (def deep (util/path-join home ;folder))
+    (util/mkdirp deep)
+    (os/cd deep)
+    (var seen nil)
+    (loop [w :range [44 100]]
+      (def m (frame-model w 20))
+      # A long name on the left, as a provider's word and its model's take.
+      (put m :target @{"provider" "mock" "model" "mock-large-with-a-long-name" "effort" "medium"})
+      (put (m :state) :session-usage @{:input 1 :output 1})
+      (put (m :state) :context-usage @{:input 5000 :cached 0 :cache-write 0 :provider "mock" :model "m-gauge-order"})
+      (def row (lay/plain-frame-row (footer-text m)))
+      (def gauge (string/find "━" row))
+      (when gauge (check (string/find "0.5%" row) (string/format "%d: the gauge says its percent: %s" w row)))
+      (when seen (check gauge (string/format "%d: the gauge shown from %d stays: %s" w seen row)))
+      (when (and gauge (not seen)) (set seen w)))
+    (check seen (string/format "%j: the gauge shows at some width" folder)))
+  (os/cd was-cwd)
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
 (finish)

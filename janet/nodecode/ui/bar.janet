@@ -42,22 +42,20 @@
   "LEFT and the first of the RIGHT alternatives that fits laid in WIDTH
   columns: a table of :segs (the segments in order, spacers included),
   :used (the columns LEAD and they take), :right (the alternative that
-  stood, or nil) and :lead.  FILL, (fn [n]) -> segs or nil, draws the gap;
-  with no alternative fitting MIN-GAP the alternatives try FALLBACK-GAP (a
-  gap, or a list of narrowing gaps tried in turn), and with none fitting
-  those either it takes the room alone."
+  stood, or nil) and :lead.  FILL, (fn [n]) -> segs or nil, draws the gap
+  before the alternative that stands; with no alternative fitting MIN-GAP
+  the alternatives try FALLBACK-GAP (a gap, or a list of narrowing gaps
+  tried in turn), and with none fitting those either the left lane stands
+  alone."
   [left right width &named lead trail min-gap flush align span fill fallback-gap]
   (default lead 0) (default trail 0) (default min-gap 0) (default flush true)
   (def left (text/clip-segs left (max 1 (- width lead)) :mark "…"))
   (def lw (text/segs-width left))
   (var rw 0)
   (defn first-fit [gap] (find |(<= (+ lead lw gap (set rw (text/segs-width $)) trail) width) (or right [])))
-  (def room (- width lead lw trail))
   (var chosen (first-fit min-gap))
-  # An alternative at the narrower gap outranks the fill alone.
   (each gap (if (indexed? fallback-gap) fallback-gap (if fallback-gap [fallback-gap] []))
     (unless chosen (set chosen (first-fit gap))))
-  (def alone (and (not chosen) fill (pos? room) (fill room)))
   (def segs @[])
   (var used (+ lead lw))
   (cond
@@ -69,9 +67,6 @@
         (+= used gap))
       (array/concat segs chosen)
       (+= used rw))
-    alone
-    (do (array/concat segs left alone)
-      (+= used room))
     (and align (not= align :start))
     (let [room (- width lead trail)
           slack (max 0 (- room (or span lw)))

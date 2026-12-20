@@ -332,28 +332,28 @@
   window's occupancy as a ━/─ meter, a ┃ at the eviction line, warm from
   75% and in danger past the line, a blank column each side; a click
   opens /context.  nil before a round or without a known window, or in
-  under 12 columns."
+  too few columns for its percent beside it: a bar with no number reads
+  as a rule."
   [model n]
   (def state (model :state))
   # Away from the organism the session's figures stand still: no meter
   # beside the word that says so.
-  (when (and (>= n 12) (state :session-usage) (not (model :disconnected)))
+  (when (and (state :session-usage) (not (model :disconnected)))
     (def [used window estimated] (context-occupancy state))
-    (when (and window (pos? window) (pos? used))
+    (def pct (and window (pos? window) (pos? used)
+                  (string " " (if estimated "~" "") (format-occupancy-percent used window))))
+    # Six cells of meter at least, and its percent beside it.
+    (def cells (and pct (- n 2 (length pct))))
+    (when (and cells (>= cells 6))
       (def share (/ used window))
       (def tone (cond (>= share context-eviction-trigger-ratio) :danger
                       (>= share context-warn-ratio) :warn
                       :context-prompt))
-      # Its percent beside it where the room allows, so it reads as the
-      # context's use rather than a rule.
-      (def pct (string " " (if estimated "~" "") (format-occupancy-percent used window)))
-      (def with-pct (>= (- n 2 (length pct)) 6))
-      (def cells (- n 2 (if with-pct (length pct) 0)))
       [(seg :text " ")
        # Any use fills at least one cell, so the meter never reads as a bare rule.
        ;(seq [[t part] :in (progress/gauge (max share (/ 1 cells)) cells :tick context-eviction-trigger-ratio)]
           (seg :text t :tone (if (= part :used) tone :muted) :dim (= part :rest) :link [:command "context"]))
-       ;(if with-pct [(seg :text pct :tone :muted :link [:command "context"])] [])
+       (seg :text pct :tone :muted :link [:command "context"])
        (seg :text " ")])))
 
 (defn status-line-bar
@@ -414,9 +414,12 @@
   # The nodecode.ai meter (tui/account-meter) leads while it fits: it is
   # shed after the profile and the gateway, before the folder.
   (def meter (account-meter/meter-segs model provider))
-  # With no folder that leaves the gauge its room, the gauge stands alone
-  # in what is left (ui/bar's fill): never a lane of blank columns.
-  (def gauge (context-gauge-segs model 14))
+  # The gauge shows only beside a folder (ui/bar's fill draws the gap
+  # between them): standing alone where no folder fits, it would give way
+  # to the folder a few columns wider.  GAUGE-LEAST, the columns it needs
+  # with its percent.
+  (def gauge (context-gauge-segs model 16))
+  (def gauge-least (find |(context-gauge-segs model $) (range 8 17)))
   # The lanes are fitted together.  Narrow, the sessions hint goes first:
   # it joins only beside the shortest folder and, once a round has
   # measured the window, the gauge's room, so widening never trades the
@@ -436,10 +439,10 @@
               # A meter to show keeps its room: the folder is named shorter
               # first (the gauge's columns and a blank each side).  Short
               # of that, a longer name joins only beside the gauge's least
-              # (12 columns): the gauge outranks it, and then the folder
-              # the gauge's room.
+              # (its percent kept): the gauge outranks it, and then the
+              # folder the gauge's room.
               :min-gap (if gauge 16 2)
-              :fallback-gap (if gauge [12 2] 2)
+              :fallback-gap (if gauge [gauge-least 2] 2)
               :fill (fn [n] (context-gauge-segs model n))))
 
 # ------------------------------------------------------------- the live bar
