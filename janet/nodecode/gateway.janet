@@ -173,14 +173,16 @@
   "SID's facts of the kinds KEEP? takes, as a transcript from the start
   shows them: those its head's chain carries, a fork's inherited turns
   ahead of its own. A fork still standing by (no prompt yet) shows its
-  parent's up to the turn it forks at, as it will once its first prompt
-  makes it durable."
+  parent's up to the turn it forks at and the evictions it carries, as it
+  will once its first prompt makes it durable."
   [sid keep?]
   (def st (organism/store))
   (def sb (and (nil? (store/session st sid)) (get-in state [:standby sid])))
   (if (and sb (sb :parent) (sb :anchor))
     (let [cut (checkpoint/turn-end-log-position st (sb :parent) (sb :anchor))]
-      (filter |(<= ($ "seq") cut) (shown-events (sb :parent) keep?)))
+      # And the evictions its parent made since, as it will carry them.
+      [;(filter |(<= ($ "seq") cut) (shown-events (sb :parent) keep?))
+       ;(filter |(keep? ($ "type")) (context/carried-evictions st (sb :parent) (sb :anchor) cut (sb :seen)))])
     (let [[visible _] (checkpoint/visible-turn-set st sid)]
       (filter |(and (keep? ($ "type")) (checkpoint/turn-visible? ($ "turn_id") visible))
               (checkpoint/composed-events st sid)))))
@@ -934,7 +936,9 @@
 (defn- on-fact [ev]
   (def sid (ev "session_id"))
   (var delivered false)
-  (unless (or (nil? sid) (checkpoint/replay-suppressed (ev "type")))
+  # An eviction a fork carries was shown while the fork stood by
+  # (shown-events): written to its log, it is no news.
+  (unless (or (nil? sid) (checkpoint/replay-suppressed (ev "type")) (get-in ev ["payload" "carried"]))
     (eachp [_ c] (state :clients)
       (when (and (get-in c [:subs sid]) (not (unstreamed (ev "type"))))
         (set delivered true)

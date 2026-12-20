@@ -1092,19 +1092,31 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
                   :turn-id tid)
     turns))
 
+(defn carried-evictions
+  "The evictions a fork of PARENT at its turn ANCHOR carries: those
+  PARENT's log holds past CURSOR (where ANCHOR ends) up to SEEN (its log
+  as the fork saw it), on the chain the fork keeps.  A fork composes its
+  parent only up to the turn it left at, and an eviction written after
+  that turn would not reach it, so its context would hold the evicted
+  turns again.  A fork standing by shows them (gateway/shown-events);
+  carry-evictions writes them once it is durable."
+  [st parent anchor cursor seen]
+  (if (and parent anchor cursor seen (> seen cursor))
+    (let [visible (checkpoint/chain-set-from (checkpoint/composed-parents st parent) anchor)]
+      (seq [e :in (store/session-events st parent cursor)
+            :when (and (<= (e "seq") seen) (eviction-fact? e) (checkpoint/turn-visible? (e "turn_id") visible))]
+        e))
+    @[]))
+
 (defn carry-evictions
   "Give fork SID the evictions its parent's head saw when the fork was
-  taken (the parent's log up to SEEN) that its fork cursor cuts off: a
-  fork composes its parent only up to the turn it left at, and an eviction
-  written after that turn would not reach it, so its context would hold
-  the evicted turns again.  Each is written to SID's own log as it was."
+  taken (the parent's log up to SEEN), each written to SID's own log as it
+  was, marked carried: a client that watched the fork stand by was shown
+  them then (carried-evictions), and is not sent them again."
   [st sid seen]
-  (def [parent _ cursor] (checkpoint/fork-edge st sid))
-  (when (and parent cursor seen (> seen cursor))
-    (def [visible _] (checkpoint/visible-turn-set st sid))
-    (each e (store/session-events st parent cursor)
-      (when (and (<= (e "seq") seen) (eviction-fact? e) (checkpoint/turn-visible? (e "turn_id") visible))
-        (store/append st sid (e "type") (e "payload") :turn-id (e "turn_id"))))))
+  (def [parent anchor cursor] (checkpoint/fork-edge st sid))
+  (each e (carried-evictions st parent anchor cursor seen)
+    (store/append st sid (e "type") (merge (e "payload") {"carried" true}) :turn-id (e "turn_id"))))
 
 # --- the live turn's relief
 #

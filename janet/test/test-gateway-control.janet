@@ -893,6 +893,34 @@
   (check (< (last fork-sizes) (* 2 second-turn))
          (string/format "the fork's first turn, which pins again, is its own size: %j" fork-sizes)))
 
+(deftest "a fork standing by shows the evictions it carries, once, ahead of its first prompt"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "first to go") (ask sid "kept one") (ask sid "newest one")
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/evict") {"through" "t1"})
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (defn replayed [id]
+    (def c (attach id))
+    (def r (wait-until |(find |(= "session_stream_resumed" (get-in $ ["payload" "type"])) (c :frames))))
+    ((c :close))
+    (seq [f :in (get-in r ["payload" "accumulated_frames"] [])
+          :let [t (get-in f ["event" "type"])]
+          :when (or (= "turn.input_committed" t) (context/eviction-fact? (f "event")))]
+      (if (= "turn.input_committed" t) (get-in f ["event" "payload" "message"]) "evicted")))
+  (check (deep= @["first to go" "kept one" "newest one" "evicted"] (replayed child))
+         (string/format "standing by, the parent's eviction is in its transcript: %j" (replayed child)))
+  # A shell watching it then is not sent the eviction again when it is kept.
+  (def watching (attach child))
+  (wait-until |(find |(= "session_stream_resumed" (get-in $ ["payload" "type"])) (watching :frames)))
+  (gateway/materialize-standby child)
+  (ask child "the fork's own")
+  (wait-until |(find |(= "turn.completed" (get-in $ ["payload" "frame" "event" "type"])) (watching :frames)))
+  (check (not (find |(context/eviction-fact? (get-in $ ["payload" "frame" "event"] {})) (watching :frames)))
+         "no second eviction row inside its first turn")
+  ((watching :close))
+  (check (deep= @["first to go" "kept one" "newest one" "evicted" "the fork's own"] (replayed child))
+         (string/format "kept, the eviction stands once, before its first prompt: %j" (replayed child))))
+
 ((m :close))
 (deftest "the store's sessions: a rename is no activity, and a prompted session says so"
   (def st (store/open (util/path-join (scratch-home "store-activity") "history.jsonl")))
