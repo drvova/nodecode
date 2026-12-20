@@ -16,7 +16,8 @@
 #   (take-prefix s n)         the longest prefix of s fitting n columns
 #   (clip s n)                s in n columns, an … at the cut
 #   (clip-at-word s n)        s in n columns, cut back to a word's start
-#   (clip-tail s n)           s's last n columns, an … leading at the cut
+#   (clip-tail s n &opt w)    s's last n columns, an … leading at the cut
+#                             (w: forward to a word's start)
 #   (clip-path p n)           a path in n columns: its head, an …, whole
 #                             trailing folders
 #   (pad s n &opt align)      s padded with spaces to n columns
@@ -150,7 +151,10 @@
       # No blank before the mark: "claude-sonnet…", not "claude-sonnet …".
       (if (pos? budget) (string (string/trimr (take-prefix text budget)) "…") ""))))
 
-(defn clip-tail "The last WIDTH columns of TEXT, an … leading when it was cut." [text w]
+(defn clip-tail
+  "The last WIDTH columns of TEXT, an … leading when it was cut; AT-WORD,
+  forward to a word's start."
+  [text w &opt at-word]
   (if (<= (display-width text) w) text
     (let [cs (width/chars text)
           kept @[]]
@@ -160,7 +164,10 @@
         (array/insert kept 0 (cs i))
         (+= used (display-width (cs i)))
         (-- i))
-      (string "…" (string/join kept "")))))
+      (when (and at-word (>= i 0) (not= " " (cs i)))
+        (when-let [blank (index-of " " kept)]
+          (array/remove kept 0 (inc blank))))
+      (string "…" (string/triml (string/join kept ""))))))
 
 (defn clip-path
   "PATH in WIDTH columns: its head, an … and whole trailing folders.  A

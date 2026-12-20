@@ -1263,7 +1263,7 @@ print(json.dumps(res))
   (check (string/find "cut at a word (64-character limit)" (status-said model)) (status-said model))
   (set commands/api-call was))
 
-(deftest "a long rename's status cuts the name at a word, and at 60 columns the cut's note gives the name room"
+(deftest "a long rename's status shows where the name was cut, and at 60 columns the cut's note gives the name room"
   (stub)
   (def was commands/api-call)
   (set commands/api-call home/api-call)
@@ -1275,13 +1275,19 @@ print(json.dumps(res))
     (def saved (get-in (last calls) [2 "title"]))
     (def said (status-said model))
     (def name (string/slice said (length "Named: ") (or (string/find " · " said) (length said))))
-    (def name (if (string/has-suffix? "…" name) (string/slice name 0 -4) name))
-    (check (string/has-prefix? name saved) (string w ": " said))
-    (check (or (= name saved) (= 32 (get saved (length name)))) (string w ": cut at a word: " said))
     (check (<= (text/display-width said) (composer/status-width model)) said)
     (if (= w 60)
-      (check (and (not (string/find "64-character" said)) (>= (length name) 20)) (string "the name keeps the room: " said))
-      (check (string/find "cut at a word (64-character limit)" said) said)))
+      # The note gone, the name keeps its start, cut at a word.
+      (let [name (if (string/has-suffix? "…" name) (string/slice name 0 -4) name)]
+        (check (string/has-prefix? name saved) (string w ": " said))
+        (check (or (= name saved) (= 32 (get saved (length name)))) (string w ": cut at a word: " said))
+        (check (and (not (string/find "64-character" said)) (>= (length name) 20)) (string "the name keeps the room: " said)))
+      # Beside the note, the name keeps its end: where it was cut, no … of the row's own after it.
+      (let [shown (string/slice name (length "…"))]
+        (check (string/find "cut at a word (64-character limit)" said) said)
+        (check (and (string/has-prefix? "…" name) (string/has-suffix? shown saved)) (string w ": the name's end: " said))
+        (check (= 32 (get saved (- (length saved) (length shown) 1))) (string w ": from a word's start: " said))
+        (check (not (string/has-suffix? "…" name)) (string w ": " said)))))
   (set commands/api-call was))
 
 (deftest "/cancel with no turn running says so in a sentence; with one, it stops it"
