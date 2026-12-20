@@ -674,6 +674,8 @@
   [text]
   (peg/replace-all ~(+ (* "\"" (<- (to "\"")) "\"") (* "`" (<- (to "'")) "'")) (fn [_ w] (string "“" w "”")) text))
 
+(defn- profile-verb-names [] (seq [v :in profiles/profile-verbs :when (not (v :internal))] (v :name)))
+
 (defn profile-line-refusal
   "A refusal of /profile's words in the TUI's own form, each with its way
   forward, as verbs.janet words every slash command's: a verb's words too
@@ -703,9 +705,11 @@
     (and v (e :missing))
     (verbs/missing-word-text said (string "a " (e :missing)) (string command " " said " " (v :arguments)) :command command)
     no-verb
-    (let [[word near] no-verb]
+    (let [[word] no-verb]
+      # The verbs it begins, or its nearest spellings, as every command's
+      # choice names them (`us' is no near miss of list).
       (verbs/no-such-text "verb" word (string command " help lists them")
-                          :near (when near (peg/match ~(any (+ (* "“" (<- (to "”")) "”") 1)) near))))
+                          :near (get (verbs/resolve-choice word (profile-verb-names)) 1)))
     no-profile
     (let [[name guess] no-profile]
       (verbs/no-such-text "profile" name (string command " lists them") :near (when guess [guess])))
@@ -939,6 +943,13 @@
   the command as typed, put back on a refusal."
   [model args &opt line]
   (def words (filter |(not (empty? $)) (string/split " " args)))
+  # A verb begun (`li', `del') is that verb, as every command's choice is
+  # read (verbs/resolve-choice); a home's name is never read as one.
+  (when-let [w (get words 0)
+             _ (not (record-of w))
+             _ (not (verbs/find-verb (string/ascii-lower w) profiles/profile-verbs))
+             verb (first (verbs/resolve-choice w (profile-verb-names)))]
+    (put words 0 verb))
   # The command word as typed (/profiles), so what it says names that, in
   # lower case as its usage writes it (/Profile says /profile).
   (def command (string "/" (string/ascii-lower (or (when line (get (string/split " " (string/slice (string/trim line) 1)) 0)) "profile"))))

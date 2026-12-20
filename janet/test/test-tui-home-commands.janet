@@ -4203,4 +4203,29 @@ print(json.dumps(res))
     (check (not (util/file? (paths/active-profile-path))) "no sticky file written")
     (history/replace-composer-text model "")))
 
+(deftest "/profile takes a verb begun as that verb, and names only the verbs a shared start begins"
+  (def model (frame-model 100 30))
+  # `li' is list: the roster opens.
+  (run-line model "/profile li")
+  (check (= "Profiles" (get (dialog/current model) :title)) (string/format "%q" (get (dialog/current model) :title)))
+  (press model :escape)
+  (history/replace-composer-text model "")
+  # `us' is use, which wants its NAME: no `list' offered.
+  (run-line model "/profile us")
+  (check (= "/profile: use takes a NAME: /profile use NAME" (status-said model)) (status-said model))
+  (check (= "/profile us" (editor/value (model :editor))) "the line kept to fix")
+  (history/replace-composer-text model "")
+  # `i' begins import and install: both named, and nothing else.
+  (run-line model "/profile i")
+  (check (= "No verb named “i”: did you mean “import” or “install”? /profile help lists them" (status-said model)) (status-said model))
+  (history/replace-composer-text model "")
+  # A near spelling is still named.
+  (run-line model "/profile lsit")
+  (check (= "No verb named “lsit”: did you mean “list”? /profile help lists them" (status-said model)) (status-said model))
+  (history/replace-composer-text model "")
+  # A delete begun still asks first.
+  (run-line model "/profile del nosuch")
+  (check (= "No profile named “nosuch”: /profile lists them" (status-said model)) (status-said model))
+  (history/replace-composer-text model ""))
+
 (finish)
