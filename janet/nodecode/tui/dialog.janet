@@ -726,11 +726,30 @@
     (array/push segs (seg :text (string "  " (paint/clipped-path (util/home-abbreviated (row :path)) left)) :tone :muted))
     segs))
 
+(defn- summary-marker
+  "The muted line a cut summary ends on: the rows past it below (BELOW) and
+  above (ABOVE), and the way to them.  :summary-form, set where the panel
+  is measured so the line fits, is [way words]: way :long says it whole,
+  :short names the key, nil leaves it out; words nil drops the word
+  `lines', a narrow panel's last room."
+  [dialog below above]
+  (def [way words] (or (dialog :summary-form) [:long true]))
+  (def lines |(if words (string " " (util/plural-word $ "line")) ""))
+  (def counts (cond (zero? above) (string "… " below " more" (lines below))
+                    (zero? below) (string "… " above (lines above) " above")
+                    (string "… " below " more" (lines below) ", " above " above")))
+  (def key (if (pos? below) "pgdn" "pgup"))
+  (string counts
+          (case way
+            :long (if (dialog :summary-scrolls) (string ": " key " shows them") ": a taller window shows them")
+            :short (if (dialog :summary-scrolls) (string " · " key) "")
+            "")))
+
 (defn summary-shown
   "DIALOG's summary rows the panel has room for (:summary-cap, set where the
   panel is measured): the first ones, so the list keeps rows of its own,
   the last of them a muted line saying how many went and what shows them
-  (:summary-more), never a cut nothing marks.  A summary of wrapped parts
+  (`summary-marker'), never a cut nothing marks.  A summary of wrapped parts
   names where each starts (:summary-breaks, row indexes): the cut falls
   there, never inside a part but the first, whose start (the walk's state)
   beats nothing.  A summary that scrolls (:summary-scrolls, moved by
@@ -745,15 +764,13 @@
     (let [fits (dec cap)
           below (- (length rows) offset fits)]
       @[;(array/slice rows offset (+ offset fits))
-        [(seg :text (if (pos? below) (string "… " below " more lines, " offset " above" (or (dialog :summary-more) ""))
-                      (string "… " offset " lines above: pgup shows them"))
-              :tone :muted)]])
+        [(seg :text (summary-marker dialog below offset) :tone :muted)]])
     (let [fits (dec cap)
           shown (if-let [breaks (dialog :summary-breaks)] (max 0 ;(filter |(<= $ fits) breaks)) fits)
           shown (if (zero? shown) fits shown)
           hidden (- (length rows) shown)]
       @[;(array/slice rows 0 shown)
-        [(seg :text (string "… " hidden " more lines" (or (dialog :summary-more) "")) :tone :muted)]])))
+        [(seg :text (summary-marker dialog hidden 0) :tone :muted)]])))
 
 (defn- summary-page-move
   "PgUp/PgDn (ACTION) over DIALOG's summary when it scrolls and is cut: a
@@ -1569,12 +1586,10 @@
         # A narrow panel keeps the count whole: the way to the rest goes
         # short, or goes.
         (def room (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right 1))
-        (put dialog :summary-more
-             (find (fn [more] (put dialog :summary-more more)
+        (put dialog :summary-form
+             (find (fn [form] (put dialog :summary-form form)
                      (<= (lay/segs-display-width (last (summary-shown dialog))) room))
-                   [(if (dialog :summary-scrolls) ": pgdn shows them" ": a taller window shows them")
-                    (when (dialog :summary-scrolls) " · pgdn")
-                    nil])))))
+                   [[:long true] [:short true] [:short nil] [nil true] [nil nil]])))))
   (cut-summary)
   # A cut into the summary's first part (the walk's state: a cell it
   # turned on) takes the field's note away first, a refusal never: the

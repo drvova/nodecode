@@ -877,4 +877,29 @@
       (check (rows-carry? (rows) "6. send it") (string/format "%dx%d: the wheel reaches the last step\n%s" w h (string/join (rows) "\n")))
       (press model :escape))))
 
+(deftest "gateway setup: a narrow guide scrolled by PgDn still counts the lines above and below"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism long-guide)))
+  (defer (set channel-setup/make-call saved)
+    (each [w h] [[30 10] [40 16]]
+      (def model (frame-model w h))
+      (channel-setup/open-channel-setup model "discord")
+      (settle model |(and $ ($ :input-label)))
+      (frame/compose-frame model)
+      (press model :page-down)
+      (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+      (def marker (find |(string/has-prefix? "… " (string/trim $)) rows))
+      (check (and marker (peg/match ~(* (any " ") "… " :d+ " more" (? " lines") ", " :d+ " above" (? " · pgdn") (any " ") -1) marker))
+             (string/format "%dx%d: %j\n%s" w h marker (string/join rows "\n")))
+      (press model :escape))))
+
+(deftest "a cut summary's marker says line for one line"
+  (def d (dialog/picker-dialog :title "T" :summary-scrolls true :summary-cap 4 :summary-offset 6
+                               :summary-rows (seq [i :range [0 10]] [(lay/seg :text (string "line " i))])))
+  (put d :summary-form [nil true])
+  (check (= "… 1 more line, 6 above" (get-in (last (dialog/summary-shown d)) [0 :text]))
+         (string/format "%j" (last (dialog/summary-shown d))))
+  (put d :summary-offset 0)
+  (check (= "… 7 more lines" (get-in (last (dialog/summary-shown d)) [0 :text])) "more than one says lines"))
+
 (finish)
