@@ -1507,7 +1507,10 @@
   # A report's arrows scroll: no row is walked.
   (def report (report-rows? (picker-visible-rows dialog)))
   (defn arrows [unit] (if (and report (indexed? unit) (= "↑↓" (unit 0)) (= "navigate" (unit 1))) ["↑↓" "scroll"] unit))
-  (def units (seq [unit :in [;(map |(esc-back model dialog $) (filter |(not (or (and rowless (row-key? $)) (scroll-key? $))) (map arrows (footer-key-units dialog))))
+  # A search typed already needs no offer to type one: given hints too.
+  (def searching (pos? (length (or (dialog :search) ""))))
+  (defn search-key? [unit] (and searching (indexed? unit) (= "type" (unit 0)) (= "search" (unit 1))))
+  (def units (seq [unit :in [;(map |(esc-back model dialog $) (filter |(not (or (and rowless (row-key? $)) (scroll-key? $) (search-key? $))) (map arrows (footer-key-units dialog))))
                              ;(if-let [pair (dialog-fullscreen-hint model dialog)] [pair] [])]]
                (if (indexed? unit)
                  (let [target (and (keys/hint-key-press (unit 0)) [:key (unit 0)])]

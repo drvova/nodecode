@@ -3227,4 +3227,14 @@
   (check (not (rows-carry? rows "▾")) "no scroll mark while the text fits")
   (press model :escape) (press model :escape))
 
+(deftest "a typed search drops 'type search' from a picker's own footer, as /themes gives it"
+  (def model (frame-model 56 18))
+  (frame/run-slash model "/themes")
+  (check (rows-carry? (frame/compose-frame model) "type  search") "offered before a search")
+  (type-string model "zzzq")
+  (def rows (frame/compose-frame model))
+  (check (rows-carry? rows "clear search") "Esc clears it")
+  (check (not (rows-carry? rows "type  search")) (string/format "%j" (find |(string/find "clear search" $) rows)))
+  (press model :escape) (press model :escape))
+
 (finish)
