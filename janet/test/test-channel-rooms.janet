@@ -217,7 +217,7 @@
   (check (= agent-folder ((store/session (organism/store) lane) "cwd")) "the lane works in the agent's folder")
   (check (string/find "answered by" ((k 'agent-command) "default" room)))
   (check-error "no agent ghost" ((k 'agent-command) "ghost" room))
-  (check (string/find "a channel room's" ((k 'agent-command) "" "s-not-a-room")) "from a shell it says where it is asked")
+  (check-error "type /agent there" ((k 'agent-command) "" "s-not-a-room"))
   (check-error "a provider needs its model" ((k 'agent-entry) "telegram" "x" @{"provider" "mock"}))
   (check-error "matches nothing" ((k 'route-entry) "telegram" 0 @{"agent" "scout"} (host :agents))))
 
@@ -376,15 +376,14 @@
   (check (= "[on|tts|off|replies]" (get-in cells/state [:commands "voice" :args])) "/voice names its choices"))
 
 (deftest "/voice and /agent outside a room refuse with where to ask, never a session id"
-  (each verb ["on" "ON" "tts" "off"]
+  (def voice-why "voice messages are set in a chat room (Telegram, Slack, Discord): type /voice there; /gateway sets a channel up")
+  (each verb ["" "on" "ON" "tts" "off" "replies"]
     (def [ok why] (try [true ((k 'voice-command) verb "s-not-a-room")] ([e] [false (string e)])))
-    (check (and (not ok) (= "voice messages are a room's — pick them there, in /voice" why))
-           (string "/voice " verb " is refused: " why)))
-  (check (= "voice: voice messages are a room's — pick them there, in /voice" ((k 'voice-command) "" "s-not-a-room"))
-         "bare /voice says the same")
-  (def [ok why] (try [true ((k 'agent-command) "foo" "s-not-a-room")] ([e] [false (string e)])))
-  (check (and (not ok) (= "who answers is a channel room's — ask there, in /agent" why)) (string "/agent foo is refused: " why))
-  (check (= "agent: who answers is a channel room's — ask there, in /agent" ((k 'agent-command) "" "s-not-a-room")))
+    (check (and (not ok) (= voice-why why)) (string "/voice " verb " is refused, bare too: " why)))
+  (def agent-why "who answers is set in a chat room (Telegram, Slack, Discord): type /agent there; /gateway sets a channel up")
+  (each args ["" "foo" "default"]
+    (def [ok why] (try [true ((k 'agent-command) args "s-not-a-room")] ([e] [false (string e)])))
+    (check (and (not ok) (= agent-why why)) (string "/agent " args " is refused, bare too: " why)))
   (check (string/has-prefix? "How this room's answers come back: " (get-in cells/state [:commands "voice" :description]))
          "/voice's catalog line neither repeats its name nor uses --"))
 

@@ -208,7 +208,5 @@
   back to the routes. From a shell, where it is asked."
   [args room &opt source]
   (def held (room-host room))
-  (cond held (agent-in-room held args room source)
-        (empty? (string/trim (or args ""))) "agent: who answers is a channel room's — ask there, in /agent"
-        # Refused, not answered: a shell keeps the line it typed.
-        (error "who answers is a channel room's — ask there, in /agent")))
+  (if held (agent-in-room held args room source)
+    (refuse-outside-room "who answers is set" "/agent")))

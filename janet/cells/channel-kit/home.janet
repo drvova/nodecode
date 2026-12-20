@@ -121,6 +121,13 @@
             (cells/run-row (voice-reply-labels key) (string "/voice " key)
                            :detail meaning :mark (if (= key mode) "●" "")))))
 
+(defn refuse-outside-room
+  "Refuse COMMAND, typed outside a chat room, where WHAT is set: the shell
+  keeps the line it typed, bare or with words."
+  [what command]
+  (error (string what " in a chat room (Telegram, Slack, Discord): type " command
+                 " there; /gateway sets a channel up")))
+
 (defn voice-command
   "/voice in ROOM: bare, how its answers come back, and the dialog that
   changes it; on, tts or off sets it; replies is the dialog. A voice lane's
@@ -130,23 +137,18 @@
   (def verb (string/ascii-lower (or (first words) "")))
   (def held (room-host room))
   (cond
-    (and (= verb "") (nil? held))
-    "voice: voice messages are a room's — pick them there, in /voice"
+    (and (nil? held) (or (= verb "") (= verb "replies") (index-of verb (map first voice-replies))))
+    (refuse-outside-room "voice messages are set" "/voice")
     (= verb "")
     (let [lead (when-let [f (voice-status :line)] (f room))]
       [(string (if lead (string lead "\n") "")
                "voice: voice messages here — " (string/ascii-lower (voice-reply-labels (room-voice-replies room))))
        (voice-replies-dialog room)])
-    (and (index-of verb (map first voice-replies)) (nil? held))
-    # Refused, not answered: a shell keeps the line it typed.
-    (error "voice messages are a room's — pick them there, in /voice")
     (index-of verb (map first voice-replies))
     [(set-voice-replies room verb) (voice-replies-dialog room)]
     (= verb "replies")
-    (if held
-      [(string "voice: voice messages here — " (string/ascii-lower (voice-reply-labels (room-voice-replies room))))
-       (voice-replies-dialog room)]
-      "voice: voice messages are a room's — pick them there, in /voice")
+    [(string "voice: voice messages here — " (string/ascii-lower (voice-reply-labels (room-voice-replies room))))
+     (voice-replies-dialog room)]
     (voice-verbs verb) ((voice-verbs verb) (string/join (slice words 1) " ") room)
     # Refused, not answered: a room says `/voice: …' and a shell keeps the line.
     (error (string verb " is not one of its choices: "
