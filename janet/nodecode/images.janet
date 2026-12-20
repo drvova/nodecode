@@ -326,7 +326,7 @@
   [name]
   (or (and name (saved-image-refusal name))
       (unless (organism/state :store) "only a booted organism switches; this process runs none")
-      (and (nil? name) (nil? (organism/state :image)) "this organism already runs the folder")
+      (and (nil? name) (nil? (organism/state :image)) "already running fresh from files")
       (and (state :wait) "a save or a switch already waits for the turn in flight to end")))
 
 (defn switch-image
@@ -394,7 +394,8 @@
 
 (defn snapshots-command
   "/snapshots without a picker: the list, or a verb acting as the shell's
-  rows do: switch NAME|fresh, restore NAME, rename NAME NEW, delete NAME."
+  rows do: switch NAME|fresh (or fresh alone), restore NAME, rename NAME
+  NEW, delete NAME."
   [words]
   (def words (filter |(not (empty? $)) (map string words)))
   (def [verb a b] words)
@@ -402,6 +403,7 @@
     (empty? words) (saved-images-text (get-in organism/state [:image :name]))
     (and (= verb "list") (= 1 (length words))) (saved-images-text (get-in organism/state [:image :name]))
     (and (= verb "switch") (= 2 (length words))) (switch-image (if (= a "fresh") nil a))
+    (and (= verb "fresh") (= 1 (length words))) (switch-image nil)
     (and (= verb "restore") (= 2 (length words))) (restore-image a)
     (and (= verb "rename") (= 3 (length words))) (rename-saved-image a b)
     (and (= verb "delete") (= 2 (length words))) (delete-saved-image a)

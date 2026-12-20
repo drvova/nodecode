@@ -1653,6 +1653,12 @@
 (defn- fallback [model line]
   (if m/slash-fallback (m/slash-fallback model line) [model nil]))
 
+(defn- switch-fresh
+  "/snapshots fresh (or switch fresh) typed: as the picker's Fresh from files
+  row, the organism asked to run the folder; its answer, or why not, shown."
+  [model]
+  (admin-call model "image-switch" [] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p))))
+
 (defn- snapshot-verb-typed
   "/snapshots switch|restore|delete|rename typed with WORDS: the names
   checked here, the line kept to fix when one is wanting or unknown, the
@@ -1673,7 +1679,7 @@
     (> (length words) wants)
     (refuse-args model "snapshots" args
                  (verbs/extra-words-text verb (array/slice words wants) (string "/snapshots " verb " takes " what) :command "snapshots"))
-    (and (= verb "switch") (= name "fresh")) (fallback model "/snapshots fresh")
+    (and (= verb "switch") (= name "fresh")) (switch-fresh model)
     (not (index-of name (snapshot-names)))
     (refuse-args model "snapshots" args (verbs/no-such-text "snapshot" name "/snapshots lists them"))
     (= verb "delete") (delete-snapshot-asked model name args)
@@ -2284,7 +2290,7 @@
                                     (index-of (words 0) ["switch" "restore" "delete" "rename"])
                                     (do (snapshot-verb-typed model words args) [model nil])
                                     (deep= words @["fresh"])
-                                    (fallback model "/snapshots fresh")
+                                    (do (switch-fresh model) [model nil])
                                     (= "fresh" (words 0))
                                     (do (refuse-args model "snapshots" args (verbs/extra-words-text "fresh" (array/slice words 1) "/snapshots fresh takes nothing after it" :command "snapshots")) [model nil])
                                     (do (refuse-args model "snapshots" args

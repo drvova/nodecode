@@ -82,7 +82,7 @@
   (images/switch-image "busy")
   (check (string/find ":busy" (ev "mood")))
   (check (string/find "running fresh from files" (images/switch-image nil)))
-  (check (string/find "already runs the folder" (try (images/switch-image nil) ([e] e))) "a switch to where it is refuses")
+  (check (string/find "already running fresh from files" (try (images/switch-image nil) ([e] e))) "a switch to where it is refuses")
   (check (string/find ":calm" (ev "mood")) "the folder holds the value as kept"))
 
 (deftest "values that cannot be frozen are reported, the rest kept"
@@ -397,4 +397,11 @@
   (check (= 1 (trial3 "(if (warm-key) more 0)")) "and the next launch boots it"))
 
 ((m :close))
+(deftest "the line shell's /snapshots fresh, as its usage offers it, runs the folder"
+  (images/save-image "away")
+  (images/switch-image "away")
+  (check (string/find "running fresh from files" (images/snapshots-command ["fresh"])) "fresh alone switches")
+  (check (nil? (organism/state :image)) "the folder runs")
+  (check (string/find "already running fresh from files" (try (images/snapshots-command ["fresh"]) ([e] e))) "again: already there"))
+
 (finish)
