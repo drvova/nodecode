@@ -172,7 +172,9 @@
 (defn clip-path
   "PATH in WIDTH columns: its head, an … and whole trailing folders.  A
   file's name too long for the room alone keeps its start and its end
-  (`…/alpha-be…kappa-2.md'), so the name and its extension still show."
+  (`…/alpha-be…kappa-2.md'), so the name and its extension still show.
+  A relative path's head is its leading `../' and `./' steps, which say
+  where it starts (`../../…/home/fakeagent')."
   [path width]
   (defn middle [name w]
     (def front (div (dec w) 2))
@@ -183,7 +185,7 @@
           head (cond (string/has-prefix? (string "~" sep) path) (string "~" sep)
                      (string/has-prefix? sep path) sep
                      (peg/match ~(* :a ":" ,sep) path) (string/slice path 0 3)
-                     "")
+                     (or (get (peg/match ~(<- (some (* (+ ".." ".") ,sep))) path) 0) ""))
           parts (reverse (string/split sep (string/slice path (length head))))
           room (- width (display-width head) 2)
           kept @[]]

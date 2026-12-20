@@ -1025,10 +1025,11 @@
                   (fn [model text error-p]
                     (put model :import-reading nil)
                     (if error-p (let [why (cond (some |(string/has-prefix? $ text) ["no home at " "cannot import "])
-                                            # The reason after the path; the line kept shows
-                                            # the path whole, so here its paths give way.
-                                            (let [room (max 20 (div (composer/status-width model) 3))
-                                                  clip |(text/clip-path (util/home-abbreviated $) room)
+                                            # The reason after the path.  The paths stand whole
+                                            # while the line fits the status's two rows; past
+                                            # that they give way, as little as fits, their
+                                            # leading ../ steps kept.
+                                            (let [width (composer/status-width model)
                                                   reason (if-let [at (string/find ": " text)] (string/slice text at) "")
                                                   q (get (peg/match ~(* (thru "did you mean ") (<- (to "? the words"))) reason) 0)
                                                   # Typed past a path that is there, only that
@@ -1037,11 +1038,18 @@
                                                                         p (and q (util/home-abbreviated q))]
                                                                     (if (and p (string/has-prefix? p n))
                                                                       [p (string/slice n (length p))] [named ""]))
-                                                  reason (if q (string/replace q (clip q) reason) reason)]
-                                              # The path as typed in quotes, as every refusal names a typed word:
-                                              # a path with spaces reads whole.
-                                              (string (if (string/has-prefix? "no home at " text) "No agent home at " "Cannot import ")
-                                                      (verbs/curly (string (clip at-path) after)) reason))
+                                                  # The path as typed in quotes, as every refusal names a typed word:
+                                                  # a path with spaces reads whole.
+                                                  said (fn [room]
+                                                         (def clip |(text/clip-path (util/home-abbreviated $) room))
+                                                         (string (if (string/has-prefix? "no home at " text) "No agent home at " "Cannot import ")
+                                                                 (verbs/curly (string (clip at-path) after))
+                                                                 (if q (string/replace q (clip q) reason) reason)))
+                                                  fits |(<= (length (composer/status-text-lines (said $) width)) 2)]
+                                              # Two rows' worth holds any path whole that fits.
+                                              (var room (* 2 width))
+                                              (while (and (> room 20) (not (fits room))) (-= room 4))
+                                              (said (max 20 room)))
                                             # A home missing (`no Codex home here: looked
                                             # for ~/.codex/') is a sentence of its own.
                                             (string/has-prefix? "no " text) (util/capitalized text)

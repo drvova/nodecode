@@ -788,4 +788,10 @@
   (check (deep= @["model-a" "Anthropic"] (text/wrap "model-a · Anthropic" 9 :soft true))
          (string/format "%j" (text/wrap "model-a · Anthropic" 9 :soft true))))
 
+(deftest "text/clip-path: a relative path keeps its leading ../ steps, which say where it starts"
+  (check (= "../../…/home/fakeagent" (text/clip-path "../../agents/r38b/home/fakeagent" 25))
+         (text/clip-path "../../agents/r38b/home/fakeagent" 25))
+  (check (= "./…/e/f" (text/clip-path "./a/b/c/d/e/f" 7)) (text/clip-path "./a/b/c/d/e/f" 7))
+  (check (= "…/d/eeeeee" (text/clip-path "a/b/c/d/eeeeee" 10)) "a path with no such steps is cut at its head as before"))
+
 (finish)

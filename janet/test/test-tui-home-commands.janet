@@ -3570,4 +3570,22 @@ print(json.dumps(res))
              (string/format "Esc lands on %j, not %j" v (dialog/picker-highlighted-value (dialog/current model)))))
     (press model :escape))))
 
+(deftest "/import's refusal quotes a relative path whole while it fits, and keeps its leading ../ steps when it must be cut"
+  (def was home/admin-call)
+  (var typed nil)
+  (set home/admin-call (fn [model op args then]
+                         (then model (string "no home at /w/" typed ": nothing is there") true)))
+  (def model (frame-model 100 30))
+  (set typed "../../agents/r38b/home/fakeagent")
+  (run-line model (string "/import " typed))
+  (check (= "No agent home at “../../agents/r38b/home/fakeagent”: nothing is there" (status-said model)) (status-said model))
+  (history/replace-composer-text model "")
+  (set typed "../../agents/r38b/home/a-folder-with-a-rather-long-name/and-another-long-step/and-a-third-one/and-a-fourth-one-for-good-measure/and-a-fifth-step-too/fakeagent")
+  (run-line model (string "/import " typed))
+  (def said (status-said model))
+  (check (string/has-prefix? "No agent home at “../../…/" said) (string "the ../ steps stay: " said))
+  (check (string/find "/fakeagent”: nothing is there" said) said)
+  (history/replace-composer-text model "")
+  (set home/admin-call was))
+
 (finish)
