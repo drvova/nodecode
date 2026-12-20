@@ -196,9 +196,13 @@
 
 (defn summary-band-row?
   "Whether a band row shows nothing of the reply: blank, a code block's or
-  quote's bare ▌ edge, or the turn's `Worked for' summary."
+  quote's bare ▌ edge, or the turn's `Worked for' summary.  A fork's
+  `◆ Forked from' line and an eviction's `◆ Context evicted' line share
+  the summary's look but say something of their own: not summaries."
   [entry]
-  (or (blank-band-row? entry) (bare-edge-band-row? entry) (= :finish-divider (get (get entry 2) :kind))))
+  (def row (get entry 2))
+  (or (blank-band-row? entry) (bare-edge-band-row? entry)
+      (and (dictionary? row) (= :finish-divider (row :kind)) (not (row :fork-point)) (not (row :eviction-summary)))))
 
 (defn- band-summary-tail
   "Of the rows before the last END of W holding only the turn's summary

@@ -602,9 +602,8 @@
 (deftest "band: a short band under a one-row call keeps what of its summary fits, not the call alone"
   (def p (prompt-ref))
   (def done @{:kind :finish-divider})
-  (def fork @{:kind :finish-divider :fork-point true})
   (def rows [["" p] ["Run sleep 5 then say done" p] ["" p] "" "✗ Waiting 5s · stopped · 3.2s" ""
-             ["Stopped after 4.1s · 1 tool call" done] "" ["◆ Forked from “say hi” after turn 2 · send a prompt to keep it" fork] ""])
+             ["Stopped after 4.1s · 1 tool call" done] ""])
   (each h [3 4]
     (def w (band-of h rows))
     (m/band-window-goto-bottom w)
@@ -648,5 +647,43 @@
       (m/set-band-window-offset w off)
       (def vis (map |(string/trim ($ 1)) (m/band-window-visible w)))
       (check (not= "▌" (first vis)) (string/format "%d rows at %d: %q" h off vis)))))
+
+(deftest "band: a fork's and an eviction's lines after the turn's summary end a short band at its bottom"
+  # They share the summary's look but are no summary: a short band cut
+  # them as one, and End never reached them.
+  (def p (prompt-ref))
+  (def done @{:kind :finish-divider :turn-id "t3"})
+  (def fork @{:kind :finish-divider :fork-point true})
+  (def evict @{:kind :finish-divider :eviction-summary true})
+  (def answer [["" p] ["also say the word blue" p] ["" p] "" "Done. Blue." "" ["Worked for 5.1s" done] ""])
+  (each [mark tail] [["◆ Forked from “say hi” after turn 3 · send a prompt to keep it"
+                      [["◆ Forked from “say hi” after turn 3 · send a prompt to keep it" fork] ""]]
+                     ["◆ Context evicted · 1 turn · ~450 tokens · /evict"
+                      [["◆ Context evicted · 1 turn · ~483 tokens · /evict" evict] ""
+                       ["◆ Context evicted · 1 turn · ~450 tokens · /evict" evict] ""]]]
+    (each h (range 3 21)
+      (def w (band-of h [;answer ;tail]))
+      (m/band-window-goto-bottom w)
+      (def vis (map |(get $ 1) (m/band-window-visible w)))
+      (check (= mark (find |(not= "" $) (reverse vis))) (string/format "%d rows: ends on %q: %j" h mark vis)))))
+
+(deftest "band: the eviction and fork lines ingest writes end a short band at its bottom"
+  (def st (ig/make-state))
+  (def ev (fn [type payload] {"type" type "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"} "payload" payload}))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "also say the word blue" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.completed" {}))
+  (ig/apply-event st {"type" "context.evicted" "metadata" {"occurred_at" "2026-01-01T10:00:01.000Z"}
+                      "payload" {"turns" ["t1"] "evicted-tokens" 450 "reason" "operator_requested"}})
+  (defn bottom-line [h]
+    (def [lines plains refs] (lay/transcript-line-table (lay/project-state st :width 60)))
+    (def w (m/make-band-window :height h))
+    (m/band-window-set-lines w lines plains refs)
+    (m/band-window-goto-bottom w)
+    (string/trim (find |(not= "" (string/trim $)) (reverse (map |(get $ 1) (m/band-window-visible w))))))
+  (each h (range 3 11)
+    (check (string/has-prefix? "◆ Context evicted · 1 turn" (bottom-line h)) (string/format "%d rows: %q" h (bottom-line h))))
+  (ig/ingest-fork-point st :title "Greeting main" :turns 1 :unsent true)
+  (each h (range 3 11)
+    (check (string/has-prefix? "◆ Forked from “Greeting main”" (bottom-line h)) (string/format "%d rows: %q" h (bottom-line h)))))
 
 (finish)

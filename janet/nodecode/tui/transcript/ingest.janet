@@ -584,7 +584,7 @@
       true))
   (or (rest-divider :tail-rows) (rest-divider :history-rows)
       (array/insert (state :history-rows) 0 divider))
-  (tail-row state {:kind :finish-divider :role "system" :hydrated true :log-position log-position
+  (tail-row state {:kind :finish-divider :role "system" :hydrated true :log-position log-position :eviction-summary true
                    :text (eviction-summary-text (merge (or payload {}) {"turns" (or turns [])}))})
   state)
 
