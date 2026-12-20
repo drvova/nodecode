@@ -474,11 +474,24 @@
       (set words with-chip)))
   (while (and words (not (empty? words)) (< (- room lead 1 (right-width)) need))
     (unless (shorten words) (array/pop words)))
+  # With no words beside them, the columns' blank head (a short time padded
+  # to its column) is the label's while it is cut, a column kept before the
+  # time: a narrow row shows more of its ask, the times still flush right.
   (when (if column-need
           (< (- room lead 1 (lay/segs-display-width columns)) column-need)
           (< (- room lead 1 (right-width)) need))
     (set columns []))
   (def words? (and words (not (empty? words))))
+  (defn blanks [t] (length (first (peg/match ~(<- (any " ")) t))))
+  (def blank-head (if words? 0 (blanks (string/join (map |($ :text) columns)))))
+  (def asked (+ label-w (if suffix (theme/text-display-width suffix) 0)))
+  (var reclaim (max 0 (min (- blank-head 1)
+                           (- asked (max 0 (- room lead (lay/segs-display-width columns) (if (empty? columns) 0 1)))))))
+  (set columns (seq [c :in columns
+                     :let [n (min reclaim (blanks (c :text)))]]
+                 # Only the head: past the first thing a column says, nothing is taken.
+                 (set reclaim (if (= n (length (c :text))) (- reclaim n) 0))
+                 (merge c {:text (string/slice (c :text) n)})))
   (def right [;(if words? [;(lane-segs words) (seg :text "  " :tone plain)] [])
               ;columns])
   (def has-right (not (empty? right)))

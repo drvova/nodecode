@@ -696,8 +696,9 @@
         "started_at" "2026-08-03T12:02:00.000Z" "ended_at" "2026-08-03T12:02:05.000Z" "ending" "completed"}])
   # At 60 columns the first line keeps eight columns and the steer its
   # start; at 40 the clock column gives its room to the asks.
-  (each [w h steer next] [[80 24 "Run sleep 3… + then also say grape" "⏎ and say kiwi"]
-                          [60 20 "Run sle… + then also…" "⏎ and say kiwi"] [40 16 "Run sle… + then also…" "Run slee… ⏎ and say kiwi"]]
+  # A short time's padding is the ask's: at 80 the steer's row reads whole.
+  (each [w h steer next] [[80 24 "Run sleep 3 then say done + then also say grape" "⏎ and say kiwi"]
+                          [60 20 "Run sle… + then also say…" "⏎ and say kiwi"] [40 16 "Run sle… + then also…" "Run slee… ⏎ and say kiwi"]]
     (stub-gateway @{base [200 @{"checkpoints" siblings}]})
     (def model (frame-model w h))
     (commands/execute-slash-command model "/tree")
@@ -959,5 +960,28 @@
     (check (string/find "fork" text) (string w ": the fork still marked: " text)))
   (def wide (string/join (map |($ :text) (first ((head :paint) false 130)))))
   (check (string/find "forked → say fig in one word" wide) (string "with room, the fork by name: " wide)))
+
+(deftest "tree at 40 and 46 columns: a short time's padding is the prompt's, so sibling asks read apart"
+  (defn turn [id n ask parent head]
+    @{"kind" "user_message" "turn_id" id "log_position" n "on_head_chain" head "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "started_at" (string/format "2026-08-03T12:0%d:00.000Z" n) "ended_at" (string/format "2026-08-03T12:0%d:05.100Z" n)
+      "ending" "completed"})
+  (def entries @[(turn "a" 1 "say hi in one word" nil true)
+                 (turn "b" 2 "Run sleep 4 then say done" "a" false)
+                 (turn "c" 3 "Run sleep 6 then say done" "a" false)
+                 (turn "d" 4 "Run sleep 5 then say done" "a" true)])
+  (put (entries 3) "is_head" true)
+  (each w [46 40]
+    (stub-gateway @{base [200 @{"checkpoints" entries}]})
+    (def model (frame-model w 16))
+    (commands/execute-slash-command model "/tree")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (each n [4 6]
+      (def row (find |(string/find (string "Run sleep " n) $) rows))
+      # At 46 the time stays beside it; at 40 the time column has gone for it.
+      (check (and row (string/find (string "Run sleep " n " then") row) (or (= w 40) (string/find "5.1s" row)))
+             (string/format "%d: the ask reads past its first words: %q" w row)))
+    (press model :escape)))
 
 (finish)
