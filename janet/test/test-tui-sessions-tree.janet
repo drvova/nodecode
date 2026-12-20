@@ -1307,4 +1307,12 @@
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
 
+(deftest "sessions: This folder is the open session's folder, the one the footer names, not the shell's"
+  (def model (m/make-model :session-id "s-x"))
+  (frame/update model (msg/window-size 100 30))
+  (put model :session-cwd "/elsewhere/work/")
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (check (= "/elsewhere/work" ((first (d :tabs)) :value)) (string "This folder: " ((first (d :tabs)) :value))))
+
 (finish)

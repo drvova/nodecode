@@ -594,7 +594,7 @@
 
 (defn sessions-folder-tabs
   "The /sessions tab strip over ENTRIES (nil while the read is out, and no
-  count then): the sessions opened in HERE, this shell's folder, then every
+  count then): the sessions opened in HERE, the open session's folder, then every
   session.  A day's heading stands while a row under it is HERE's."
   [entries by-id here]
   [@{:label "This folder" :value here
@@ -722,7 +722,8 @@
 
 (defn open-sessions-dialog
   "Every session in its fork tree, newest first, under the tabs This folder
-  (the sessions begun in this shell's folder) and All: Enter switches to
+  (the sessions begun in the open session's folder, the one the footer
+  names) and All: Enter switches to
   one, Right opens a session's forks and Left folds them, Tab moves
   between the tabs, F2 renames.  SEARCH (a name two sessions go by) opens
   it on All, searched for that name."
@@ -730,7 +731,7 @@
   (def open @{})
   (var entries @[])
   (var by-id @{})
-  (def here (string/trimr (os/cwd) "/\\"))
+  (def here (string/trimr (m/session-directory model) "/\\"))
   (def d (dialog/open-picker-dialog model "Sessions" @[]
                                     (fn [model sid]
                                       (def current (m/session-id model))
