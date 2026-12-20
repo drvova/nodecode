@@ -760,12 +760,14 @@
 (defn listing-json
   "GET /api/gateway/sessions/<id>/checkpoints: the tree picker projection.
   A turn a fork of SID was taken at lists the forks, oldest first, each
-  {session_id title}: the name it goes by, its title else its first prompt."
+  {session_id title}: the name it goes by, its title else its first prompt.
+  A fork with neither (left before its first prompt, though a /context or
+  /btw stored it) is listed nowhere, as the sessions list lists it not."
   [st sid &opt limit]
   (def forks @{})
   (each s (reverse (store/sessions st))
-    (when-let [at (and (= sid (s "parent")) (s "anchor-turn-id"))]
-      (def name (or (s "title") (store/first-prompt-line (own-events st (s :id))) (s :id)))
+    (when-let [at (and (= sid (s "parent")) (s "anchor-turn-id"))
+               name (or (s "title") (store/first-prompt-line (own-events st (s :id))))]
       (array/push (or (forks at) (do (put forks at @[]) (forks at))) @{"session_id" (s :id) "title" name})))
   (defn row [e]
     (def out (entry-json e))

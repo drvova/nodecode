@@ -449,6 +449,22 @@
   (check (not (find |(get $ "forks") ((checkpoint/listing-json (st) child) "checkpoints")))
          "the fork's own listing marks no fork of the parent's"))
 
+(deftest "a parent's listing leaves out a fork no prompt was sent in and no name given, as the sessions list does"
+  (def pws (workspace))
+  (def parent (turn/new-session :cwd pws))
+  (array/push (m :script) {:text "p1"})
+  (def p1 (ask parent "parent one"))
+  # Stored by a /context or /btw, then left: nothing of its own.
+  (def bare (turn/new-session :cwd pws :parent parent :kind "fork"
+                              :fork-cursor (store/cursor (st)) :anchor-turn-id p1))
+  (def named (turn/new-session :cwd pws :parent parent :kind "fork"
+                               :fork-cursor (store/cursor (st)) :anchor-turn-id p1))
+  (turn/set-session-title named "Named fork")
+  (def at (find |(= p1 ($ "turn_id")) ((checkpoint/listing-json (st) parent) "checkpoints")))
+  (check (deep= @[@{"session_id" named "title" "Named fork"}] (get at "forks"))
+         (string/format "only the named fork is listed: %j" (get at "forks")))
+  (check (not= bare named)))
+
 # ---------------------------------------------------------- kill switch
 
 (deftest "with captures off nothing touches the workspace"
