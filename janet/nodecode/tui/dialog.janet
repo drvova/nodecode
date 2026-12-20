@@ -565,8 +565,11 @@
   (when (row :heading) (set label-segs (map |(merge $ {:bold true}) label-segs)))
   # A name of any length (:no-size, a session's title) has a column of its
   # own, as wide as those names ask where the room allows (columns 5).
+  # Its details' room bounds it (columns 7); a table's title over them,
+  # a heading, is not cut for it.
   (def columns (if (and columns (row :no-size) (get columns 5))
-                 (let [c (array ;columns)] (put c 1 (max (columns 1) (columns 5))) c)
+                 (let [c (array ;columns) w (max (columns 1) (columns 5))]
+                   (put c 1 (if (or (row :heading) (nil? (get columns 7))) w (min w (columns 7)))) c)
                  columns))
   # A detail left fewer than dialog-detail-least columns is left out.
   (defn detail-fits [left]
@@ -1301,8 +1304,13 @@
               (when-let [own (seq [[w r] :in (map tuple widths (dialog :rows)) :when (r :no-size)] [(w 1) r])
                          _ (pos? (length own))]
                 (def need (+ 2 (max 0 ;(map |(theme/text-display-width (string (or (($ 1) :detail) ""))) own))))
-                (put columns 5 (min (max 0 ;(map first own))
-                                    (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) need 1))))
+                (def bound (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) need 1))
+                (put columns 5 (min (max 0 ;(map first own)) bound))
+                # Where the other rows' column leaves their details too
+                # little, the names are cut, not the details' last parts
+                # (a session's time), while six letters of a name are left
+                # (columns 7); narrower, the names stay and the parts go.
+                (put columns 7 (when (>= bound 8) bound)))
               # Rows whose detail is columns (/context's tokens and share)
               # lay them out of their own: the gaps close first (each column
               # six wide down to its widest), then the last column goes

@@ -115,7 +115,12 @@
           sessions (or (usage/field usage "sessions") [])
           folders (or (usage/field usage "folders") [])
           unpriced (usage/field totals "unpriced")
-          since (usage/since-text usage)]
+          since (usage/since-text usage)
+          # One folder reads one way in both tables, and two folders that
+          # share a tail (`tui/home/work', `r8/home/work') tell apart in both.
+          dirs (distinct (map |(string (or (usage/field $ "folder") "")) [;sessions ;folders]))
+          tail-of (let [tails (zipcoll dirs (usage/folder-tails dirs))]
+                    |(tails (string (or (usage/field $ "folder") ""))))]
       @[# The nodecode.ai account first, as the footer's meter last read it.
         ;(or (unless report (account-slab-rows model range)) [])
         # The headline read whole too, its qualifier giving way first.
@@ -158,15 +163,14 @@
                 |(string (usage/field $ "model"))
                 |(string (format/usd-text (usage/field $ "cost_usd")) " · " (util/grouped (or (usage/field $ "calls") 0))
                          " · " (format/share-percent (usage/field $ "cached_share"))))
-        ;(table (if cost "Costliest sessions" "Busiest sessions") (if report "spend · folder · time" "enter opens one") sessions
+        ;(table (if cost "Costliest sessions" "Busiest sessions") "spend · folder · time" sessions
                 |(let [title (usage/field $ "title")] (if (and (string? title) (pos? (length title))) title (string (usage/field $ "id"))))
                 |(string (if (usage/field $ "cost_usd") (format/usd-text (usage/field $ "cost_usd"))
                            (usage/counted (or (usage/field $ "calls") 0) "call"))
-                         " · " (usage/folder-tail (usage/field $ "folder")) " · " (usage/ms-text (usage/field $ "ms")))
+                         " · " (tail-of $) " · " (usage/ms-text (usage/field $ "ms")))
                 |[:session (usage/field $ "id")] true)
         ;(table "Folders" "spend · sessions · time" folders
-                (let [tails (zipcoll folders (usage/folder-tails (map |(usage/field $ "folder") folders)))]
-                  |(tails $))
+                tail-of
                 |(string (format/usd-text (usage/field $ "cost_usd")) " · " (util/grouped (or (usage/field $ "sessions") 0))
                          " · " (usage/ms-text (usage/field $ "ms"))))])))
 

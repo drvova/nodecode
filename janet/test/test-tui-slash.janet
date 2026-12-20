@@ -3941,4 +3941,29 @@
     (check (= 1 (length cols)) (string query ": descriptions start at " (string/format "%j" cols)))
     (press model :escape)))
 
+(deftest "usage: sessions in two folders that share a tail name each folder as the Folders table does, under the table's column header"
+  (def answer (usage-answer "7d"))
+  (put answer "sessions" @[@{"id" "s1" "title" "Run sleep and ls in the shell" "folder" "/k/tui/home/work" "ms" 6400 "cost_usd" 0.03 "calls" 2}
+                           @{"id" "s2" "title" "Tokyo" "folder" "/k/r29a/home/work" "ms" 17000 "cost_usd" 0.02 "calls" 1}])
+  (put answer "folders" @[@{"folder" "/k/tui/home/work" "sessions" 1 "ms" 6400 "cost_usd" 0.03}
+                          @{"folder" "/k/r29a/home/work" "sessions" 1 "ms" 17000 "cost_usd" 0.02}])
+  (stub-account @{"/api/gateway/usage?range=7d" answer})
+  (each [w h] [[120 36] [56 18]]
+    (def model (frame-model w h))
+    (put model :client @{})
+    (frame/run-slash model "/usage")
+    # Full height: a short window's docked panel shows few rows.
+    (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+    (def seen @[])
+    (repeat 12
+      (array/concat seen (map mouse/plain-frame-row (frame/compose-frame model)))
+      (press model :page-down))
+    (def sleep (find |(string/find "Run sleep" $) seen))
+    (def tokyo (find |(string/find "Tokyo" $) seen))
+    (check (and sleep (string/find "tui/home/work" sleep) (string/find "6.4s" sleep)) (string w "x" h ": " sleep))
+    (check (and tokyo (string/find "r29a/home/work" tokyo) (string/find "17s" tokyo)) (string w "x" h ": " tokyo))
+    (check (some |(and (string/find "Costliest sessions" $) (string/find "spend · folder · time" $)) seen)
+           (string w "x" h ": the sessions' column header names their parts"))
+    (press model :escape)))
+
 (finish)
