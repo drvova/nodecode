@@ -467,14 +467,17 @@
 
 (defn btw-rows
   "THREAD's exchanges ({\"question\" \"answer\" :pending :error} each) as the
-  pane's body rows at WIDTH: the question, then its answer as the
+  pane's body rows at WIDTH: the question wrapped, then its answer as the
   transcript draws Markdown, a blank between exchanges."
   [thread width]
   (def out @[])
   (defn push [segs] (array/push out (row :paint (fn [_ _] [[(seg :text " ") ;segs] nil]))))
   (eachp [i x] thread
     (when (pos? i) (push []))
-    (push [(seg :text "› " :tone :muted) (seg :text (x "question") :tone :foreground :bold true)])
+    # The question wraps as the answer does, its rows past the first
+    # under its words, not under the ›.
+    (eachp [j l] (text/wrap (util/one-line (x "question")) (max 1 (- width 2)))
+      (push [(seg :text (if (zero? j) "› " "  ") :tone :muted) (seg :text l :tone :foreground :bold true)]))
     (cond
       (x :pending) (push [(seg :text "thinking…" :tone :muted)])
       (x :error) (each l (composer/status-text-lines (x :error) width) (push [(seg :text l :tone :danger)]))

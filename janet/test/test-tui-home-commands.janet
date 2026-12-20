@@ -472,6 +472,23 @@
   (frame/update model (msg/window-size 100 30))
   (check (deep= wide (answer-rows)) "back at 100 columns: the first wrap again"))
 
+(deftest "/btw: a question wider than the pane wraps under its ›, not cut to one row"
+  (stub)
+  (def held @[])
+  (set home/api-call (fn [model method path body then & _] (array/push calls [method path body]) (array/push held then)))
+  (def model (frame-model 40 16))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (defn screen [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def question "in one sentence of about twenty words, what did the second turn of this session try to do?")
+  (run-line model (string "/btw " question))
+  ((last held) model @{"text" "It ran sleep 5."})
+  (def rows (screen))
+  (def at (find-index |(string/find "› in one sentence" $) rows))
+  (check at (string/join rows "\n"))
+  (def asked (seq [r :in (array/slice rows at) :until (string/find "It ran sleep" r)] (string/trim (string/replace "›" "" r))))
+  (check (all |(not (string/find "…" $)) asked) (string/format "%q" asked))
+  (check (= question (string/join (filter |(not (empty? $)) asked) " ")) (string/format "the whole question: %q" asked)))
+
 # ------------------------------------------------------------ /doctor, /backup
 
 (deftest "/doctor shows the facts, remedies on the problems"
