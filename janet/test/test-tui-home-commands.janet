@@ -2708,4 +2708,32 @@ print(json.dumps(res))
     (history/replace-composer-text model ""))
   (set commands/lane-call lane-was))
 
+(deftest "/undo of a session's first turn keeps the session on screen: its header, and a line saying it is at its start"
+  (def model (frame-model 100 30))
+  (def lane-was commands/lane-call)
+  (set commands/lane-call (fn [model cmd then &]
+                            (then model @{"status" "accepted"
+                                          "response" @{"turn_id" "" "undone_prompt" "say hi" "redo_available" true "conflicts" 0}})))
+  (defn ev [type payload turn] {"type" type "payload" payload "metadata" {"turn_id" turn "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+                                        "title" "Main"
+                                        "accumulated_frames"
+                                        [{"event" (ev "turn.input_committed" {"content" "say hi" "role" "user"} "t1")}
+                                         {"event" (ev "turn.started" {"input" "say hi"} "t1")}
+                                         {"event" (ev "turn.completed" {} "t1")}]}})
+  (run-line model "/undo")
+  # The head move's replay: the chain from the start holds no turn.
+  (put model :resync-pending true)
+  (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+                                        "title" "Main" "accumulated_frames" []}})
+  (check (not (paint/home-screen? model)) "no landing: the session still holds its turns")
+  (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "Rewound to the start · /redo or /tree brings the turns back" screen) screen)
+  (check (string/find "Main" screen) (string "the header names the session: " screen))
+  (check (not (string/find "Tip " screen)) "no new-session tip")
+  # Another session opened: its landing is its own.
+  (frame/switch-session model "s-other")
+  (check (paint/home-screen? model) "a new session lands")
+  (set commands/lane-call lane-was))
+
 (finish)

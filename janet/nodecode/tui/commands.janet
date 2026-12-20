@@ -969,6 +969,9 @@
                            # back: scrolled up, it would look as if nothing moved.
                            (do (frame/pin-transcript-bottom model)
                              (show model (navigated-text model cmd r) :held true)
+                             # Back at the start, the session is still this one.
+                             (put model :rewound-to-start (= "" (get-in r ["response" "turn_id"])))
+                             (frame/note-rewound-start model)
                              # The head moved: the window holds another chain now.
                              (home/refresh-context-estimate model))
                            # A turn running is said in the TUI's words, as its

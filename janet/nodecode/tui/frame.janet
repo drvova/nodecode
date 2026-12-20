@@ -800,6 +800,17 @@
                                        :error-p error-p :metadata {"bare" true} :text text})
         (pin-transcript-bottom model)))))
 
+(defn note-rewound-start
+  "A session whose head an /undo or a /tree rewind moved back to its start
+  (MODEL's :rewound-to-start) still holds its turns: its empty transcript
+  says so in a line, so the screen is that session's, header and meter on
+  it, not a new session's landing."
+  [model]
+  (when (and (model :rewound-to-start) (paint/home-screen? model))
+    (ig/ingest-system-notice (model :state) "Rewound to the start · /redo or /tree brings the turns back"
+                             :retention :live-only)
+    (put model :transcript-dirty true)))
+
 (def organism-notes-shown
   "The organism.note texts this shell has had: the organism's last note
   comes again with every attach while it is fresh."
@@ -847,6 +858,7 @@
       # The replay's last chunk says what the session spent: its own rounds.
       (when-let [spent (p "session_usage")] (when (dictionary? spent) (ig/adopt-session-spend (model :state) spent)))
       (put model :replaying false)
+      (note-rewound-start model)
       # A session opened after an eviction its newest round came before:
       # that round's occupancy counted the evicted turns, so the header
       # reads /context's count, as it did when the eviction was made.
@@ -954,6 +966,7 @@
   (put model :session-title nil)
   (put model :session-label nil)
   (put model :fork-label nil)
+  (put model :rewound-to-start nil)
   (put model :session-cwd nil)
   (put model :turn-in-flight nil)
   (put model :stopping nil)

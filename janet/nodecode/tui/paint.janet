@@ -218,8 +218,8 @@
                                     [whole (header-status-segs (map |(if (get $ 3) [($ 3) ($ 1)] $) kept))]
                                     [whole]))
                                 (range (length parts) 0 -1))))
-  # The landing draws no header: what the session spent before an /undo
-  # emptied it says nothing about the screen.
+  # The landing, a session with nothing in it yet, draws no header (one
+  # rewound to its start says so in its transcript, and keeps it).
   (if (home-screen? model)
     (chrome-bar [] nil width)
     (let [dev (= :developer (model :tool-detail))
