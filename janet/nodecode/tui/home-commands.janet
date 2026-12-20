@@ -734,6 +734,11 @@
   [f]
   (try (f) ([e] (refusal-text e))))
 
+(defn- shell-runs
+  "How the shell says the profile NAME is run: its own verb, in this shell."
+  [name]
+  (string "/profile switch " name " runs it here"))
+
 (defn- switch-here
   "Run NAME in this shell, now: app.janet starts the shell again in that
   home once the loop ends. A refusal answers as text and ends nothing;
@@ -786,7 +791,7 @@
   (def clone (or clone :settings))
   (open-field model (if from (string " New from " from) " New") "New profile" (create-subtitles clone)
               (fn [model name]
-                [name (string "created " name " at "
+                [name (string "Created " name " at "
                               (string/trimr (profiles/create-profile name :clone clone :from from) "/")
                               " — enter takes this shell there")])
               # What it carries is the subtitle's, said once; the keys are the footer's.
@@ -807,7 +812,7 @@
       [(row :label "Cancel" :value :cancel) (row :label (string "Delete " name) :value :delete)]
       (fn [model answer]
         (if (= answer :delete)
-          (let [[ok v] (try [true (do (profiles/delete-profile name) (string "deleted " name))] ([e] [false (refusal-text e)]))]
+          (let [[ok v] (try [true (do (profiles/delete-profile name) (string "Deleted " name))] ([e] [false (refusal-text e)]))]
             (open-profiles model :seat name :notice v :error-p (not ok)))
           (open-profiles model :seat name))
         nil)
@@ -892,10 +897,10 @@
     :new-blank (open-profile-create model :clone :blank :back value :search search)
     :new-all (open-profile-create model :clone :all :back value :search search)
     :import (open-field model " Bring in" "Archive" "The tar.gz an export wrote: the profile is named as it says"
-                        (fn [model path] [nil (profiles/profile-command ["import" path] :command "/profile")])
+                        (fn [model path] [nil (profiles/profile-command ["import" path] :command "/profile" :runs shell-runs)])
                         :empty "Paste the archive's path first" :back value :search search)
     :install (open-field model " Install" "Repository" "A git repository laid out as a home, with a profile.jsonc naming it"
-                         (fn [model url] [nil (profiles/profile-command ["install" url] :command "/profile")])
+                         (fn [model url] [nil (profiles/profile-command ["install" url] :command "/profile" :runs shell-runs)])
                          :empty "Paste the repository's URL first" :back value :search search)))
 
 (set open-profiles
@@ -1009,7 +1014,7 @@
                                                     :command (string/slice command 1))))
     help-of (open-profile-verb-help model command (help-of :name))
     (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1) (or line (string "/profile " args)) command)
-    (let [[ok v] (try [true (profiles/profile-command words :command command)] ([e] [false e]))]
+    (let [[ok v] (try [true (profiles/profile-command words :command command :runs shell-runs)] ([e] [false e]))]
       (cond ok (show model v)
             (profiles/needs-yes? v) (profile-delete model (v :name))
             (composer/refuse-line model (or line (string "/profile " args)) (profile-line-refusal v command (get words 0)))))))

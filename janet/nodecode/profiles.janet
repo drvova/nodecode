@@ -265,9 +265,13 @@
     ([e] (util/rm-rf staging) (error e)))
   home)
 
+(defn- cli-runs "How the command line says NAME is run." [name] (string "`nodecode -p " name "' runs it"))
+
 (defn created-text
-  "What a create of NAME at HOME, cloned as CLONE from FROM, says."
-  [name home clone from]
+  "What a create of NAME at HOME, cloned as CLONE from FROM, says; RUNS
+  words how NAME is run (the command line's, `nodecode -p NAME', unless a
+  surface says otherwise)."
+  [name home clone from &opt runs]
   (def shares (manifest-list home "shared"))
   (def dropped (manifest-list home "dropped"))
   (string "created " name " at " home
@@ -275,7 +279,7 @@
             (string ", " (if (= clone :all) "a fork of " "the settings of ") (or from (paths/profile-name))
                     (if (empty? shares) "" (string ", sharing " (string/join shares ", ")))))
           (if (empty? dropped) "" (string "; no " (string/join dropped ", ") " (a bot token belongs to one home)"))
-          "; `nodecode -p " name "' runs it"))
+          "; " ((or runs cli-runs) name)))
 
 # -------------------------------------------------------------- delete, use
 
@@ -633,9 +637,16 @@
   `nodecode profile').  Words the verbs cannot read raise {:usage TEXT}
   (usage-refusal), with :verb and :extra (the words too many) or :missing
   (what the verb lacks) when those are why; a delete without --yes raises {:needs-yes DETAIL
-  :question Q :name NAME} (needs-yes?)."
-  [words &named command]
+  :question Q :name NAME} (needs-yes?).  A slash COMMAND (a shell's or a
+  room's) is answered in sentences, each opening with a capital; RUNS, a
+  function of a profile's name, words how it is run there (default the
+  command line's `nodecode -p NAME')."
+  [words &named command runs]
   (def command (or command "nodecode profile"))
+  (def runs (or runs cli-runs))
+  (defn answer [& parts]
+    (def s (string ;parts))
+    (if (string/has-prefix? "/" command) (util/capitalized s) s))
   (def read (verbs/read-verbs words profile-verbs :usage profile-usage :noun "profile verb"
                               :default "list" :command command))
   (case (read 0)
@@ -686,7 +697,7 @@
                    name (last-positional "NAME")
                    clone (cond all :all blank :blank :settings)]
                (when (and all blank) (fail "create: --blank and --clone-all ask for opposite homes."))
-               (created-text name (create-profile name :clone clone :from from :description description) clone from))
+               (answer (created-text name (create-profile name :clone clone :from from :description description) clone from runs)))
     "delete" (let [yes (flag "--yes") name (last-positional "NAME")]
                (deletable name)
                (unless yes
@@ -695,17 +706,19 @@
                           :question (string "Delete " name "'s whole home, with its store, layer and secrets? [y/N]")
                           :name name}))
                (delete-profile name)
-               (string "deleted " name))
+               (answer "deleted " name))
     "export" (let [whole (flag "--whole") name (positional "NAME") path (last-positional "PATH")]
-               (string "exported " name " to " (export name path :whole whole)
+               (answer "exported " name " to " (export name path :whole whole)
                        (if whole ", its store and keys with it: keep it where you keep passwords" "")))
     "import" (let [name (option "--name") path (last-positional "PATH")
                    imported (import-archive path :name name)]
-               (string "imported " imported " from " path "; `nodecode -p " imported "' runs it"))
+               (answer "imported " imported " from " path "; " (runs imported)))
     "install" (let [name (option "--name") url (last-positional "URL")
                     installed (install-distribution url :name name)]
-                (string "installed " installed " from " url "; `nodecode -p " installed "' runs it, `profile update "
-                        installed "' pulls it"))
+                (answer "installed " installed " from " url "; " (runs installed) ", "
+                        (if (string/has-prefix? "/" command)
+                          (string command " update " installed " pulls it")
+                          (string "`profile update " installed "' pulls it"))))
     "update" (let [name (last-positional "NAME")]
                (string name ": " (update-distribution name)))
     "help" (error "help is answered above")))
