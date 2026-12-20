@@ -413,7 +413,7 @@
   (check (string/find "\n+3 more in /cron jobs" ((m "summary-text"))))
   (check (string/has-prefix? "pause takes a job's id: /cron pause ID; the jobs are inbox-digest, health" (caught |((m "slash") "pause" "s1"))))
   (check (string/has-prefix? "job inbox-digest" ((m "slash") "show inbox-digest" "s1")))
-  (check (string/find "no job" (caught |((m "slash") "show nope" "s1"))) "a job it does not know is refused")
+  (check (string/has-prefix? "/cron has no job named “nope”: the jobs are j3, " (caught |((m "slash") "show nope" "s1"))) "a job it does not know is refused")
   (runtime)
   (check (= "cron: no jobs; ask the agent for one, as in “every weekday at 9am, sum up my inbox”" (cells/run-command "cron" "" "s1"))))
 
@@ -656,7 +656,7 @@
 
 (deftest "/cron: a slip is refused naming its choices, and jobs answers the list itself"
   (runtime)
-  (check (= "ZZ is not one of its choices: jobs, show ID, run ID, pause ID, resume ID, remove ID" (caught |((m "slash") "ZZ" "s1"))))
+  (check (= "/cron has no choice named “ZZ”: it takes jobs, show ID, run ID, pause ID, resume ID or remove ID" (caught |((m "slash") "ZZ" "s1"))))
   (check (= "run takes a job's id: /cron run ID; there are no jobs" (caught |((m "slash") "run" "s1"))))
   (check (= "cron: no jobs; ask the agent for one, as in “every weekday at 9am, sum up my inbox”" ((m "slash") "list" "s1")))
   (add "30m" "Ping" :name "health")
@@ -682,5 +682,14 @@
   (check (= "pause does not take “now” “please”: /cron pause takes one job's id" (caught |((m "slash") "pause health now please" "s1"))))
   (check (= :active ((first (m "jobs")) :state)) "the refused pause did not pause")
   (check (string/find "paused" ((m "slash") "pause health" "s1")) "the verb alone still runs"))
+
+(deftest "/cron: a job's id is matched whatever its letter case"
+  (runtime)
+  (add "30m" "Ping" :name "health")
+  (check (string/has-prefix? "job health" ((m "slash") "SHOW HEALTH" "s1")) "SHOW HEALTH shows health")
+  (check (string/find "paused" ((m "slash") "pause Health" "s1")) "pause Health pauses it")
+  (check (= :paused ((first (m "jobs")) :state)))
+  (check (= "/cron has no job named “nope”: the jobs are health" (caught |((m "slash") "run nope" "s1")))
+         "an unknown id is refused before the verb runs, in curly quotes"))
 
 (finish)

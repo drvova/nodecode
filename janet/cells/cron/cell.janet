@@ -383,7 +383,11 @@
   (def cut (string/trim (string/slice t 0 (min 32 (length t))) "-"))
   (if (empty? cut) "job" cut))
 
-(defn find-job [id] (find |(= id ($ :id)) jobs))
+(defn find-job
+  "The job whose id is ID, letter case aside: ids are slugs, so `WAKE' names wake."
+  [id]
+  (def want (string/ascii-lower id))
+  (find |(= want (string/ascii-lower ($ :id))) jobs))
 
 (def wake-seam
   "What wake.janet hands this file: :due (job at &named forced), :settled
@@ -1195,12 +1199,14 @@
                      (if (empty? jobs) "there are no jobs" (string "the jobs are " (string/join (map |($ :id) jobs) ", ")))))
       (and (index-of head by-id) (> (length ws) 2))
       (refuse-tail typed (array/slice ws 2) (string "/cron " head " takes one job's id"))
+      (and (index-of head by-id) (not (find-job id)))
+      (error (string "/cron has no job named “" id "”: " (ids-text)))
       (= head "show") (show id)
       (= head "run") (with-dyns [:nc/ctx @{:session-id session-id}] (run id))
       (= head "pause") (pause id)
       (= head "resume") (with-dyns [:nc/ctx @{:session-id session-id}] (resume id))
       (= head "remove") (with-dyns [:nc/ctx @{:session-id session-id}] (remove id))
-      (error (string typed " is not one of its choices: jobs, show ID, run ID, pause ID, resume ID, remove ID")))
+      (error (string "/cron has no choice named “" typed "”: it takes jobs, show ID, run ID, pause ID, resume ID or remove ID")))
     ([e] (let [t (string e)] (error (if (string/has-prefix? "CRON-ERROR: " t) (string/slice t 12) e))))))
 
 # ------------------------------------------------------------------ manual
