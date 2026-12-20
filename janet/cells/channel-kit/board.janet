@@ -196,7 +196,12 @@
     (error "/threads takes no argument; /threads alone lists every open thread")
     id (if-let [thunk (boards id)] (thunk)
          (string "No board here: channels." id " names no place to keep one."))
-    (empty? boards) "No board is running."
+    # Said as /sethome says it: what is missing, and how to set it up.
+    (empty? boards) (if (empty? hosts)
+                      "No channel is running, so there are no threads: /gateway setup sets one up."
+                      (string "No channel here keeps a thread board: "
+                              (string/join (map |(string "channels." $) (sort (keys hosts))) ", ")
+                              " names no place to keep one."))
     (string/join (seq [platform :in (sort (keys boards))]
                    (string "**" (string/ascii-upper (string/slice platform 0 1)) (string/slice platform 1) "**\n"
                            ((boards platform))))

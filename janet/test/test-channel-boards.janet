@@ -220,7 +220,13 @@
   (def stop ((k 'boards) "slack"))
   ((k 'unregister-board) "slack" stop)
   (check (= "No board here: channels.slack names no place to keep one." (cells/run-command "threads" "" "slack-C1")))
-  (check (= "No board is running." (cells/run-command "threads" "" "s"))))
+  (check (= "No channel here keeps a thread board: channels.slack names no place to keep one." (cells/run-command "threads" "" "s")))
+  # No channel running at all: what is missing, and how to set one up.
+  (def hosts (k 'hosts))
+  (def held (table/clone hosts))
+  (each id (keys hosts) (put hosts id nil))
+  (check (= "No channel is running, so there are no threads: /gateway setup sets one up." (cells/run-command "threads" "" "s")))
+  (merge-into hosts held))
 
 # ------------------------------------------------------------ Telegram's board
 
