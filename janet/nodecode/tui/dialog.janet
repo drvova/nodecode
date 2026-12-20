@@ -1060,17 +1060,41 @@
     (array/push out (seg :text " …" :tone :muted))
     out))
 
-(defn- compact-title
-  "The compact panel's title: DIALOG's own, or a tabbed list's tab it shows."
+(defn- compact-title-forms
+  "The titles a panel's one title row may show for DIALOG, longest first:
+  its own and the tab a tabbed list shows (`Models · Decider'), then the
+  tab alone -- the tab says what the rows are, so it goes last; an
+  untabbed title, then without its count, marked cut (`Shortcuts…': a
+  count cut to `(7' would read as seven)."
   [dialog]
-  (if (pos? (length (dialog :title))) (shown-title dialog)
-    (or (get (get (dialog :tabs) (dialog :tab)) :label) "")))
+  (def own (if (pos? (length (dialog :title))) (shown-title dialog) ""))
+  (def tab (when (dialog :tabs) (get (get (dialog :tabs) (dialog :tab)) :label)))
+  (if tab
+    (if (empty? own) [tab] [(string own " · " tab) tab])
+    (if-let [[bare] (peg/match ~(* (<- (to (* " (" (some (if-not ")" 1)) ")" -1)))) own)]
+      [own (string bare "…")]
+      [own])))
+
+(defn- compact-title
+  "DIALOG's title in ROOM columns (`compact-title-forms'): the longest form
+  that fits, else the shortest cut with its mark, nothing under 4."
+  [dialog room]
+  (def forms (compact-title-forms dialog))
+  (or (find |(<= (theme/text-display-width $) room) forms)
+      (if (>= room 4) (text/clip (last forms) room) "")))
+
+(defn- compact-title-in
+  "The compact panel's title in its row of ROOM columns: a typed search
+  after it keeps 8 columns (or all of it, shorter), the title giving way."
+  [dialog room]
+  (def search (or (dialog :search) ""))
+  (compact-title dialog (- room 2 (if (empty? search) 0 (+ 1 (min 8 (theme/text-display-width search)))))))
 
 (defn- compact-search-room
   "The columns the compact panel's title row leaves its search: ROOM, the
   row's, less the title and the blank after it."
   [dialog room]
-  (- room (theme/text-display-width (string " " (compact-title dialog) "  "))))
+  (- room (theme/text-display-width (string " " (compact-title-in dialog room) "  "))))
 
 (defn- docked-header
   "The panel's header: the title (or the tab strip), a blank, the summary's
@@ -1095,7 +1119,7 @@
                title))
   (if compact
     # A tabbed list's title is its own (or the tab it shows), as untabbed.
-    (line :title [;(let [t (compact-title dialog)]
+    (line :title [;(let [t (compact-title-in dialog room)]
                      (if (empty? t) []
                        [(seg :text (string " " t " ") :tone (dialog :title-tone)
                              :bold (not= (dialog :title-tone) :dialog-accent))]))
@@ -1695,38 +1719,50 @@
           (pos? (length (or (dialog :search) ""))) [nil (dialog :search) text/clip-tail]
           [nil target text/clip]))
   (def value-width (theme/text-display-width (or value "")))
-  # The keys land in the field or the search: it keeps eight columns (or
-  # all of it, shorter) ahead of the title, which is cut, then goes.
   (def full (docked-panel-room width))
-  (def title (let [t (shown-title dialog)
-                   r (- full 2 (min 8 value-width))]
-               (cond (or (not= clip text/clip-tail) (<= (theme/text-display-width t) r)) t
-                     (>= r 4) (text/clip t r)
-                     "")))
-  # What was typed gives way before the Esc word, from its start (the end
-  # is where the keys land); a window with no room for eight columns of it
-  # beside the word (or all of it, shorter) lets the word go, and then
-  # the field's label.
-  (def free (- full (if (empty? title) 0 (+ (theme/text-display-width title) 2))))
-  # Esc's word is the footer's: a step's own (\"back\", \"cancel\") stands.
-  (def esc (let [unit (or (find |(and (indexed? $) (string/has-prefix? "esc" ($ 0))) (footer-key-units dialog)) ["esc" "close"])
-                 e (string/join (esc-back model dialog unit) " ")]
-             (when (>= (- free docked-panel-lane-gap (theme/text-display-width e)) (min 8 value-width)) e)))
-  (def room (if esc (- free docked-panel-lane-gap (theme/text-display-width esc)) free))
-  (def lead (if (and label (>= (- room (theme/text-display-width label) 2) (min 8 value-width))) (string label "  ") ""))
-  (def avail (- room (theme/text-display-width lead)))
-  # After a search the row Enter takes follows it, where four columns of
-  # it fit past eight of the search (or all of it, shorter): the search
-  # gives way from its start, the row from its end.
   (def keep (min 8 value-width))
-  (def then (when (and (= clip text/clip-tail) (nil? label) target
-                       (>= (- avail keep (theme/text-display-width " → ")) 4))
-              (string " → " target)))
-  (def typed (and value
-                  (if then
-                    (let [q (clip value (max keep (- avail (theme/text-display-width then))))]
-                      (string q (text/clip then (- avail (theme/text-display-width q)))))
-                    (string lead (clip value avail)))))
+  # Esc's word is the footer's: a step's own (\"back\", \"cancel\") stands.
+  (def esc-word (let [unit (or (find |(and (indexed? $) (string/has-prefix? "esc" ($ 0))) (footer-key-units dialog)) ["esc" "close"])]
+                  (string/join (esc-back model dialog unit) " ")))
+  (defn laid
+    "[title typed esc whole] with TITLE, Esc's word only WITH-ESC; WHOLE
+    when the row Enter takes shows whole."
+    [title with-esc]
+    # What was typed gives way before the Esc word, from its start (the end
+    # is where the keys land); a window with no room for eight columns of it
+    # beside the word (or all of it, shorter) lets the word go, and then
+    # the field's label.
+    (def free (- full (if (empty? title) 0 (+ (theme/text-display-width title) 2))))
+    (def esc (when (and with-esc (>= (- free docked-panel-lane-gap (theme/text-display-width esc-word)) keep)) esc-word))
+    (def room (if esc (- free docked-panel-lane-gap (theme/text-display-width esc)) free))
+    (def lead (if (and label (>= (- room (theme/text-display-width label) 2) keep)) (string label "  ") ""))
+    (def avail (- room (theme/text-display-width lead)))
+    # After a search the row Enter takes follows it, where four columns of
+    # it fit past eight of the search (or all of it, shorter): the search
+    # gives way from its start, the row from its end.
+    (def then (when (and (= clip text/clip-tail) (nil? label) target
+                         (>= (- avail keep (theme/text-display-width " → ")) 4))
+                (string " → " target)))
+    (def typed (and value
+                    (if then
+                      (let [q (clip value (max keep (- avail (theme/text-display-width then))))]
+                        (string q (text/clip then (- avail (theme/text-display-width q)))))
+                      (string lead (clip value avail)))))
+    [title typed esc (and then (string/has-suffix? then (or typed "")))])
+  # The keys land in the field or the search: it keeps eight columns (or
+  # all of it, shorter) ahead of the title, which gives way to them
+  # (`compact-title'); a title not typed beside stays whole.
+  (def typing (= clip text/clip-tail))
+  (def [title typed esc whole]
+    (let [wide (laid (compact-title dialog (if typing (- full 2 keep) math/inf)) true)
+          [_ _ esc whole] wide]
+      # Where Esc's word is gone and the row Enter takes is cut, the title
+      # gives way to its shortest form before the row does: `exp → Ctrl…'
+      # beside a whole title says nothing of where Enter goes.
+      (if (and typing (nil? label) (nil? esc) (not whole))
+        (let [short (laid (compact-title dialog (theme/text-display-width (last (compact-title-forms dialog)))) false)]
+          (if (> (theme/text-display-width (or (short 1) "")) (theme/text-display-width (or (wide 1) ""))) short wide))
+        wide)))
   (docked-panel-row [;(if (empty? title) [] [(seg :text title :tone (dialog :title-tone))])
                      ;(if (empty? (or typed "")) [] [(seg :text (string (if (empty? title) "" "  ") typed) :tone :foreground)])]
                     width surface :right (if esc [(seg :text esc :tone :muted)] []) :mark dialog-row-overflow-mark))
@@ -1810,7 +1846,7 @@
       (let [[_ y] ((layout/find el :title) :rect)
             room (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right)]
         [(min (dec (model :term-width))
-              (+ docked-panel-pad-left (theme/text-display-width (string " " (compact-title dialog) "  "))
+              (+ docked-panel-pad-left (theme/text-display-width (string " " (compact-title-in dialog room) "  "))
                  (theme/text-display-width ((search-window dialog (compact-search-room dialog room)) 1))))
          y]))))
 
