@@ -532,6 +532,16 @@
   (put dialog :view-offset offset)
   [selection offset visible])
 
+(defn- detail-heads
+  "DETAIL's leading whole parts, longest first, DETAIL itself left out: it
+  breaks before each ` · ' and each two-space run past a word (a figure's
+  words after it, `$0.02  at API prices'), so a narrow row drops a part
+  whole rather than cut inside it."
+  [detail]
+  (def ends (sorted (filter |(and (pos? $) (not= 32 (in detail (dec $))))
+                            [;(string/find-all " · " detail) ;(string/find-all "  " detail)])))
+  (reverse (distinct (map |(string/slice detail 0 $) ends))))
+
 (defn dialog-entry-segs
   "One list row: the primary column in the accent while selected, the
   system tone otherwise, trailing fields muted, two spaces between columns."
@@ -555,14 +565,12 @@
   # A detail left fewer than dialog-detail-least columns is left out.
   (defn detail-fits [left]
     (>= left (min dialog-detail-least (theme/text-display-width detail))))
-  # A detail of ` · ' fields (most wanted first: a table's spend) too
-  # wide for LEFT keeps the leading ones that fit whole -- `$0.004', not
-  # nothing, `loaded · 0.1.0', not `loaded · 0.…' -- and is cut only when
-  # not even its first one does.
+  # A detail of parts (`detail-heads': most wanted first, a table's
+  # spend) too wide for LEFT keeps the leading ones that fit whole --
+  # `$0.004', not nothing, `loaded · 0.1.0', not `loaded · 0.…' -- and is
+  # cut only when not even its first one does.
   (defn detail-in [left]
-    (def fields (string/split " · " detail))
-    (def whole (some |(let [t (string/join (array/slice fields 0 $) " · ")] (when (<= (theme/text-display-width t) left) t))
-                     (range (dec (length fields)) 0 -1)))
+    (def whole (find |(<= (theme/text-display-width $) left) (detail-heads detail)))
     (cond (<= (theme/text-display-width detail) left) detail
           whole whole
           (detail-fits left) detail
@@ -592,7 +600,10 @@
     (def over (and room (> label-width (columns 1)) (or (row :detail-yields) (and (get columns 3) (not (row :no-size))))))
     # Under :label-column :most the label is what is read (a command's
     # name): it runs on whole, and the detail is what gets cut.
-    (def run-on (and over (or (<= (+ label-width 2 (theme/text-display-width detail)) (room-past-key))
+    # A report's labels never do: its facts line up, a long label cut to
+    # the column (`channel-telegr…').
+    (def run-on (and over (not= :report (get columns 3))
+                     (or (<= (+ label-width 2 (theme/text-display-width detail)) (room-past-key))
                               (and (get columns 3) (not (row :detail-yields))
                                    (<= (+ label-width 2 8) (room-past-key))))))
     (when (and over (row :detail-yields) (not run-on)) (set detail ""))
@@ -1205,8 +1216,9 @@
                               (max 0 ;(filter |(<= $ (+ p90 4)) label-widths)))
                             (max 0 ;label-widths))
                           (max 0 ;(map |($ 2) widths))
-                          (or most report)]
-                room (max 1 (- (docked-panel-room width true) lead-width
+                          (cond most :most report :report)]
+                # (Beside a scrollbar a cell stays clear: `docked-panel-row'.)
+                room (max 1 (- (docked-panel-room width true) (if (> total count) 1 0) lead-width
                                (if (or (nil? surface) (dialog :option-marker) (= :ansi (theme/effective-color-profile))) 2 0)
                                (if (pos? (columns 2)) (inc (columns 2)) 0)))]
             (when (some |(pos? (length ($ :detail))) rows)
@@ -1223,7 +1235,8 @@
                                                  (dialog :rows)))))
               (def facts (when report
                            (seq [r :in (dialog :rows)
-                                 :let [w (theme/text-display-width (first (string/split " · " (string (or (r :detail) "")))))]
+                                 :let [d (string (or (r :detail) ""))
+                                       w (theme/text-display-width (or (last (detail-heads d)) d))]
                                  :when (<= (+ w 3) (- room key-room 12))]
                              (+ w 3))))
               (put columns 1 (min (columns 1) (max 1 (- room key-room
@@ -1341,11 +1354,13 @@
                                (merge entry {:label (entry :wrap-rest)})
                                entry))
                   (def index (if (and entry (entry :continuation)) (lead-of index) index))
-                  (def row-room (- (docked-panel-room width thumb-height) lead-width))
+                  # Beside a scrollbar a cell stays clear (`docked-panel-row'):
+                  # a row laid out to it is never cut there.
+                  (def row-room (- (docked-panel-room width thumb-height) (if thumb-height 1 0) lead-width))
                   (def paint (and entry (entry :paint)))
                   (def [segs ground]
                     (if paint
-                      (let [lane (- (+ row-room docked-panel-content-col) (if thumb-height 1 0))
+                      (let [lane (+ row-room docked-panel-content-col)
                             [segs ground] (paint (= index selection) lane)
                             kept (lay/clip-segs segs lane :mark dialog-row-overflow-mark)]
                         [(if thumb-height

@@ -1342,7 +1342,7 @@ print(json.dumps(res))
 (deftest "/status at 30 columns cuts the labels before it drops a fact's value"
   (def screen (status-screen 30 24 "channel-kit 0.1.0 peripheral LOADED\n"))
   (check (peg/find '(* "Version" :s+ "0.9.1") screen) screen)
-  (check (peg/find '(* "Default" (? "…") :s+ "claude") screen) screen))
+  (check (peg/find '(* "Defaul" (? "t") (? "…") :s+ "claude") screen) screen))
 
 (deftest "/backup: a path too long for the row keeps the file's whole name"
   (def text (home/backup-done-text {"folder" "/srv/data/very/deep/folder/of/many/names/backups"
@@ -2487,7 +2487,7 @@ print(json.dumps(res))
     (check (not (string/find "nothing was kept" (status-said model))) (string line ", leaving: " (status-said model))))
   (stub))
 
-(deftest "/status at 56 columns: the labels give way to the facts, a long label running on whole"
+(deftest "/status at 56 columns: the labels give way to the facts, a long label cut to the column"
   (def lane commands/lane-call)
   (def admin commands/admin-call)
   (def api commands/api-call)
@@ -2506,7 +2506,10 @@ print(json.dumps(res))
     (check (string/find "0.9.1-janet.757.gaf7860ffa" screen) (string w ": the version whole: " screen))
     (check (string/find "requests to a model" screen) (string w ": a stat's words whole: " screen))
     (check (string/find "channel-telegram " screen) (string w ": the cell's name whole: " screen))
-    (check (string/find "First word, typical " screen) (string w ": the stat's name whole: " screen))
+    # The stats' figures stand in one column, a label too long cut to it.
+    (def at (seq [l :in (string/split "\n" screen) :when (peg/find '(+ "Model calls" "First word") l)]
+              (text/display-width (first (peg/match '(<- (* (to (* (some " ") (+ "3" "-") (+ -1 " "))) (some " "))) l)))))
+    (check (and (= 2 (length at)) (= (at 0) (at 1))) (string/format "%d: the figures line up %j: %s" w at screen))
     (press model :escape))
   (set commands/lane-call lane)
   (set commands/admin-call admin)
@@ -2603,5 +2606,44 @@ print(json.dumps(res))
   (check (= "Forked: send a prompt to keep it" (shown model)) (shown model))
   (set home/switch-to was-switch)
   (stub))
+
+(deftest "/status at 40x16: the facts line up, a part goes whole, and no value touches the scrollbar"
+  (def lane commands/lane-call)
+  (def admin commands/admin-call)
+  (def api commands/api-call)
+  (set commands/lane-call
+       (fn [model msg then]
+         (then model {"response" {"version" "0.9.1-janet.777.gb807460b1" "pid" 25543 "profile" "default" "started_at" (- (os/time) 70)
+                                  "cells" "channel-kit 0.1.0 peripheral LOADED\nchannel-slack 0.1.0 peripheral LOADED\nchannel-telegram 0.1.0 peripheral LOADED\ncron 2.0.0 peripheral LOADED"}})))
+  (set commands/admin-call (fn [model verb args then] (then model "" nil)))
+  (set commands/api-call
+       (fn [model method path body then]
+         (then model @{"range" "today" "totals" @{"cost_usd" 0.016 "calls" 2 "sessions" 1 "turns" 1 "failed_turns" 0 "cached_share" 0.959}})))
+  (def model (frame-model 40 16))
+  (ig/ingest-submitted-prompt (model :state) "hello")
+  (put model :target @{"provider" "anthropic" "model" "claude-sonnet-5-5"})
+  (commands/open-status-dialog model)
+  (def seen @{})
+  (for _ 0 30
+    (each l (map mouse/plain-frame-row (frame/compose-frame model)) (put seen l true))
+    (press model :down))
+  (def rows (keys seen))
+  (def all (string/join rows "\n"))
+  (each l rows
+    (when-let [at (string/find "█" l)]
+      (check (= 32 (in l (dec at))) (string/format "a cell clear beside the bar: %q" l))))
+  (check (not (peg/find '(* " · " (some (+ (range "09") ".")) "…") all)) (string "a cell's version goes whole, not cut: " all))
+  (check (not (peg/find '(* (some (range "09")) "  " (some (range "az")) "…") all)) (string "a figure's words go whole: " all))
+  # Where each fact starts: one column for every row.
+  (def starts (seq [l :in rows
+                    :when (peg/find '(* (some " ") (+ "Runtime tasks" "Default model" "channel-kit" "channel-tel" "cron")) l)
+                    :let [m (peg/match '(<- (* (some " ") (some (if-not "  " 1)) "  " (any " "))) l)]
+                    :when m]
+                (text/display-width (m 0))))
+  (check (and (>= (length starts) 5) (= 1 (length (distinct starts)))) (string/format "the facts start at one column %j: %s" starts all))
+  (press model :escape)
+  (set commands/lane-call lane)
+  (set commands/admin-call admin)
+  (set commands/api-call api))
 
 (finish)
