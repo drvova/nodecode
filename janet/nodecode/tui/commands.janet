@@ -2332,8 +2332,12 @@
                 "settings" (bare "settings" (fn [model] (open-settings model)))
                 "gateway" (fn [model args]
                             (def words (filter |(not (empty? $)) (string/split " " args)))
-                            # The part's word in any case, as command names are.
-                            (def part (string/ascii-lower (get words 0 "")))
+                            # The part's word in any case, as command names are, and
+                            # begun (`se', `tel') as every command's choice is.
+                            (def said (string/ascii-lower (get words 0 "")))
+                            (def parts ["setup" ;(map first cs/offered)])
+                            (def [begun near] (verbs/resolve-choice said parts))
+                            (def part (if (or (= said "setup") (find |(= (cs/channel-id said) ($ 0)) cs/offered)) said (or begun said)))
                             (def channel (find |(= (cs/channel-id part) ($ 0)) cs/offered))
                             (cond
                               (empty? words) (do (open-gateway-dialog model) [model nil])
@@ -2352,13 +2356,13 @@
                                 [model nil])
                               # A channel named alone is set up, as the menu's row would.
                               (and (= 1 (length words)) channel)
-                              (do (channel-setup/open-channel-setup model (words 0)) [model nil])
+                              (do (channel-setup/open-channel-setup model (channel 0)) [model nil])
                               channel
                               (do (refuse-args model "gateway" args (verbs/extra-words-text part (array/slice words 1) (string "/gateway " part " sets it up") :command "gateway")) [model nil])
                               # The gateway itself runs from the shell.
                               (index-of part ["on" "off" "status" "start" "stop"])
                               (do (refuse-args model "gateway" args "The gateway runs from the shell: nodecode gateway on keeps it running; /gateway sets a channel up") [model nil])
-                              (do (refuse-args model "gateway" args (verbs/no-such-text "part" (words 0) "/gateway setup [CHANNEL] sets a channel up; /gateway alone shows the channels"))
+                              (do (refuse-args model "gateway" args (verbs/no-such-text "part" (words 0) "/gateway setup [CHANNEL] sets a channel up; /gateway alone shows the channels" :near near))
                                 [model nil])))})
   (set home/api-call api-call)
   (set home/admin-call admin-call)
