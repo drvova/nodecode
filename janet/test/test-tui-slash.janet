@@ -2902,12 +2902,12 @@
   (type-string model "/re")
   (check (= "name" (composer/composer-ghost-remainder model)) "the ghost completes the first row")
   (press model :tab)
-  (check (= "/rename" (composer-value model)))
+  (check (= "/rename " (composer-value model)) "its name, and a space for the name it takes")
   (editor/reset (model :editor))
   (type-string model "/COMP")
   (check (= "act" (composer/composer-ghost-remainder model)) "an alias row's ghost")
   (press model :tab)
-  (check (= "/compact" (composer-value model)) "Tab writes the alias the ghost promised, not /evict")
+  (check (= "/compact " (composer-value model)) "Tab writes the alias the ghost promised, not /evict")
   (press model :escape))
 
 (deftest "slash: /snapshots' usage names each verb's words, fresh and rename's NEW among them"
@@ -3641,6 +3641,22 @@
   (check (= "/gateway: setup does not take “extra”: /gateway setup telegram sets it up" (status-said model)) (status-said model))
   (check (= "/gateway setup telegram extra" (string/trim (editor/value (model :editor)))) "the line is kept"))
 
+(deftest "slash menu: Tab on a command that takes words leaves a space after it, its usage ghosted; one that takes none, its name alone"
+  (def model (frame-model 80 24))
+  (type-string model "/the")
+  (press model :tab)
+  (check (= "/themes " (composer-value model)) (composer-value model))
+  (check (= "[THEME]" (composer/composer-ghost-remainder model)) (string/format "%j" (composer/composer-ghost-remainder model)))
+  (type-string model " ")
+  (check (= "/themes " (composer-value model)) "a space typed next is not doubled")
+  (type-string model "k")
+  (check (= "/themes k" (composer-value model)) (composer-value model))
+  (editor/reset (model :editor))
+  (type-string model "/und")
+  (press model :tab)
+  (check (= "/undo" (composer-value model)) (composer-value model))
+  (editor/reset (model :editor)))
+
 (deftest "slash menu: letters typed in capitals read in the case Tab writes, under the ghost"
   (each h [30 13]
     (def model (frame-model 100 h))
@@ -3650,7 +3666,7 @@
     (check (not (rows-carry? rows "/SEssions")) "never the typed case glued to the ghost")
     (check (= "/SE" (composer-value model)) "the draft itself is left as typed")
     (press model :tab)
-    (check (= "/sessions" (composer-value model)) "Tab writes what the row read")))
+    (check (= "/sessions " (composer-value model)) "Tab writes what the row read")))
 
 (deftest "a docked panel over a short reply shows the reply in the header's blanks rather than a column of blank rows"
   (defn screen [w h cmd]

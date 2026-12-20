@@ -522,13 +522,20 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 
 (defn accept-suggestion
   "Complete the highlighted row: a slash row rewrites the composer with its
-  /name alone (the alias typed, when only an alias matched), an @ row replaces the token with its path and a
+  /name (the alias typed, when only an alias matched), and a space when it
+  takes words, an @ row replaces the token with its path and a
   space (a folder's path, ending in a slash, none: its entries follow).  True when one was accepted."
   [model]
   (when-let [pick (selected-suggestion model)]
     (def ed (model :editor))
     (case (pick :source)
-      :slash (do (editor/reset ed) (editor/insert ed (pick :completion)))
+      # A command that takes words gets a space after its name, so the
+      # words typed next are its own and its usage ghosts at once; a space
+      # typed there next is not doubled (frame), as after an @ row.
+      :slash (let [words (get-in pick [:entry :args])]
+               (editor/reset ed)
+               (editor/insert ed (if words (string (pick :completion) " ") (pick :completion)))
+               (put model :auto-space (when words [(ed :row) (ed :col) (ed :epoch)])))
       # A lane row replaces the token after its sigil with its text and a space.
       :lane (let [line ((ed :lines) (ed :row))
                   start (max 0 (- (ed :col) (length (pick :replace))))]
