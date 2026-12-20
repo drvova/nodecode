@@ -2487,4 +2487,29 @@ print(json.dumps(res))
     (check (not (string/find "nothing was kept" (status-said model))) (string line ", leaving: " (status-said model))))
   (stub))
 
+(deftest "/status at 56 columns: the labels give way to the facts, a long label running on whole"
+  (def lane commands/lane-call)
+  (def admin commands/admin-call)
+  (def api commands/api-call)
+  (set commands/lane-call (fn [model msg then]
+                            (then model {"response" {"version" "0.9.1-janet.757.gaf7860ffa" "pid" 20463 "profile" "default"
+                                                     "started_at" (- (os/time) 70) "turns" 0 "tasks" 3
+                                                     "cells" "channel-kit 0.1.0 peripheral LOADED\nchannel-telegram 0.1.0 peripheral LOADED"}})))
+  (set commands/admin-call (fn [model verb args then] (then model "" nil)))
+  (set commands/api-call
+       (fn [model method path body then]
+         (then model @{"range" "today" "totals" @{"cost_usd" 0.006 "calls" 3 "sessions" 1 "turns" 1 "failed_turns" 0 "cached_share" 0.836}})))
+  (each w [56 100]
+    (def model (frame-model w 50))
+    (commands/open-status-dialog model)
+    (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (string/find "0.9.1-janet.757.gaf7860ffa" screen) (string w ": the version whole: " screen))
+    (check (string/find "requests to a model" screen) (string w ": a stat's words whole: " screen))
+    (check (string/find "channel-telegram " screen) (string w ": the cell's name whole: " screen))
+    (check (string/find "First word, typical " screen) (string w ": the stat's name whole: " screen))
+    (press model :escape))
+  (set commands/lane-call lane)
+  (set commands/admin-call admin)
+  (set commands/api-call api))
+
 (finish)

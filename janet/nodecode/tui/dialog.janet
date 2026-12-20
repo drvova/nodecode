@@ -567,7 +567,7 @@
     # cut for it: past its column, the detail follows it where both fit
     # and is dropped where they do not.
     (def label-width (lay/segs-display-width label-segs))
-    (def over (and room (> label-width (columns 1)) (or (row :detail-yields) (get columns 3))))
+    (def over (and room (> label-width (columns 1)) (or (row :detail-yields) (and (get columns 3) (not (row :no-size))))))
     # Under :label-column :most the label is what is read (a command's
     # name): it runs on whole, and the detail is what gets cut.
     (def run-on (and over (or (<= (+ label-width 2 (theme/text-display-width detail)) (room-past-key))
@@ -1133,6 +1133,9 @@
                 # not the longest: a few long ones (a chord of three keys)
                 # run on into the detail column on their own rows instead.
                 most (and (= :most (dialog :label-column)) (>= (length widths) 10))
+                # A report's details are the facts it exists to show (/status):
+                # its labels give way to them, the few long ones running on.
+                report (report-rows? (dialog :rows))
                 # A row with no detail runs across the detail column, and a
                 # headline's detail yields: neither sizes the label column.
                 detailed? (fn [row] (or (pos? (length (or (row :detail) ""))) (row :detail-segs)))
@@ -1147,7 +1150,7 @@
                               (max 0 ;(filter |(<= $ (+ p90 4)) label-widths)))
                             (max 0 ;label-widths))
                           (max 0 ;(map |($ 2) widths))
-                          most]
+                          (or most report)]
                 room (max 1 (- (docked-panel-room width true) lead-width
                                (if (or (nil? surface) (dialog :option-marker) (= :ansi (theme/effective-color-profile))) 2 0)
                                (if (pos? (columns 2)) (inc (columns 2)) 0)))]
@@ -1156,11 +1159,21 @@
               # The details keep half the room, or what the widest of them
               # takes when that is less: short ones (an age) leave the
               # rest to the labels rather than to blank columns (a column
-              # before it, a column after, short of the bar).
+              # before it, a column after, short of the bar).  A report's
+              # keep what its widest fact takes, past the half, where the
+              # labels keep 12 columns: a detail of ` · ' parts needs its
+              # first part only (picker-row-segs keeps the parts that fit).
+              (def key-room (if (pos? (columns 0)) (+ 2 (columns 0)) 0))
               (def detail-need (+ 3 (max 0 ;(map |(theme/text-display-width (string (or ($ :detail) "") (or ($ :suffix) "")))
                                                  (dialog :rows)))))
-              (put columns 1 (min (columns 1) (max 1 (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0)
-                                                        (min detail-need (max 14 (math/floor (/ room 2))))))))
+              (def facts (when report
+                           (seq [r :in (dialog :rows)
+                                 :let [w (theme/text-display-width (first (string/split " · " (string (or (r :detail) "")))))]
+                                 :when (<= (+ w 3) (- room key-room 12))]
+                             (+ w 3))))
+              (put columns 1 (min (columns 1) (max 1 (- room key-room
+                                                        (max (min detail-need (max 14 (math/floor (/ room 2))))
+                                                             ;(or facts []))))))
               # A badged row (`current') keeps its whole title while the
               # details still keep what they need (14 columns at least): the badge is what marks it,
               # and a cut title beside it reads as two things.
