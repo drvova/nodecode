@@ -4742,4 +4742,19 @@
   (put connection/connection-checks key nil)
   (press model :escape))
 
+(deftest "/help: /models names its Backup tab, says Tab moves between its tabs, and a search for backup finds it"
+  (def model (frame-model 80 24))
+  (commands/open-help-dialog model)
+  (type-string model "backup")
+  (def found (map |($ :label) (filter |($ :label) (dialog/picker-visible-rows (dialog/current model)))))
+  (check (find |(string/has-prefix? "/models" $) found) (string/format "%j" found))
+  (press model :escape)
+  (def models (slash/find-builtin "models"))
+  (check (string/find "backup" (models :description)) (models :description))
+  (def detail (models :help-detail))
+  (each w ["Opens on Main" "Tab" "Auxiliary" "Decider" "Backup"]
+    (check (string/find w detail) (string/format "%j in %j" w detail)))
+  (check (not (string/find "Opens on providers" detail)) detail)
+  (press model :escape))
+
 (finish)
