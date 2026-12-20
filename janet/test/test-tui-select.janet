@@ -419,4 +419,16 @@
   (check (= (format/format-clock-minute ms) (format/format-clock-stamp ms (+ ms 60000))) "the same day: the time alone")
   (check (= stamp (format/format-clock-stamp ms (+ ms (* 5 86400000)))) "five days on: the date first"))
 
+(deftest "band: the answer cut under a pin never opens on a code block's bare edge: that row is counted above"
+  (def p (prompt-ref))
+  (def answer ["intro" "  ▌ let x = 1;" "  ▌" "" "| a | b |" "| 1 | 2 |" ;(seq [i :range [0 10]] (string "row " i))])
+  (def w (band-of 8 [["ask" p] "" ;answer]))
+  # Scrolled so the content under the pin would start on the bar-only row.
+  (m/set-band-window-offset w 3)
+  (def vis (map |($ 1) (m/band-window-visible w)))
+  (check (= "↑ 3 lines above" (string/trim (vis 1))) (string/format "the bare edge counted: %q" vis))
+  (check (= "" (vis 2)) (string/format "the view starts past it: %q" vis))
+  (check (= 5 (m/band-window-row-index w 2)) "the row index agrees")
+  (check (not (find |(= "  ▌" $) vis)) (string/format "no bare edge shown: %q" vis)))
+
 (finish)

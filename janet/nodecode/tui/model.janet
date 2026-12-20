@@ -135,6 +135,13 @@
 (defn blank-band-row? "Whether a band row shows no character." [entry]
   (empty? (string/trim (or (get entry 1) ""))))
 
+(defn bare-edge-band-row?
+  "Whether a band row shows only the ▌ edge of a code block or a quote,
+  nothing to read beside it."
+  [entry]
+  (def plain (string/trim (or (get entry 1) "")))
+  (and (string/find "▌" plain) (empty? (string/trim (string/replace-all "▌" "" plain)))))
+
 (defn band-window-after-prompt
   "The first content row past SPAN's prompt block, past the blank row after
   it, which a pin's own canvas gap stands for."
@@ -324,6 +331,13 @@
     (when (> spacer 1) (array/push prefix [(dec (pspan 1)) 1]))
     # The row under the pin says how much of the answer it covers: a blank
     # there read as the answer starting mid-way.
+    # A cut answer never opens on a bare ▌ edge (a code block's empty last
+    # row, shown without its code, reads as a stray glyph): those rows are
+    # counted with the rows above.
+    (var content-start content-start)
+    (when (> content-start (band-window-after-prompt w pspan))
+      (while (and (< (inc content-start) (w :count)) (bare-edge-band-row? (band-window-row w content-start)))
+        (++ content-start)))
     (def hidden (- content-start (band-window-after-prompt w pspan)))
     # One row covered is shown, not counted: the count takes its place.
     (when (pos? spacer) (array/push prefix (cond (= 1 hidden) [(dec content-start) 1]
