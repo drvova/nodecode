@@ -940,9 +940,11 @@
   (put model :rewound-from-tree (and picked can-redo))
   (def redone (resp "redone_turns"))
   (string (cond (= "redo" (cmd "direction"))
-                (cond (not from-tree) "Redone: the turn is back"
-                      (and (number? redone) (> redone 1)) (string "Redone: back on the branch you left (" (util/plural redone "turn") ")")
-                      "Redone: back on the branch you left")
+                # The count the gateway put back decides: a /redo after an
+                # /undo-/redo pair can still return to a branch /tree left.
+                (cond (and (number? redone) (> redone 1)) (string "Redone: back on the branch you left (" (util/plural redone "turn") ")")
+                      from-tree "Redone: back on the branch you left"
+                      "Redone: the turn is back")
                 woken "Rewound: the woken turn is gone"
                 (not (empty? undone)) (cond (and restored (empty? steers)) "Rewound: your prompt is back in the composer"
                                              restored "Rewound: your prompt and what you added as it ran are back in the composer"

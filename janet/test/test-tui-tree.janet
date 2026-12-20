@@ -819,4 +819,18 @@
   (check (not (string/find "0 turns" text)) "no count of none")
   (check (string/find "This fork keeps its turns once you send a prompt" text) "the note says why"))
 
+(deftest "a /redo that brings back a branch /tree left says so after an /undo-/redo pair too"
+  (def model (frame-model))
+  (def undo {"type" "navigate_checkpoint" "direction" "undo"})
+  (def redo {"type" "navigate_checkpoint" "direction" "redo"})
+  (commands/navigated-text model {"target_turn_id" "t2" "boundary" "turn" "restore_files" false}
+                           @{"response" @{"redo_available" true}})
+  (commands/navigated-text model undo @{"response" @{"undone_prompt" "two" "redo_available" true}})
+  (editor/reset (model :editor))
+  (check (= "Redone: the turn is back" (commands/navigated-text model redo @{"response" @{"redone_turns" 1 "redo_available" true}}))
+         "the /redo of the /undo: one turn")
+  (check (= "Redone: back on the branch you left (4 turns)"
+            (commands/navigated-text model redo @{"response" @{"redone_turns" 4}}))
+         "the next /redo: the branch the move left, four turns of it"))
+
 (finish)
