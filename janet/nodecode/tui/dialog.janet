@@ -851,7 +851,10 @@
   (def key (if (pos? below) "pgdn" "pgup"))
   (string counts
           (case way
-            :long (if (dialog :summary-scrolls) (string ": " key " shows them") ": a taller window shows them")
+            # Rows both ways, both counted: both keys, each to its own.
+            :long (cond (not (dialog :summary-scrolls)) ": a taller window shows them"
+                        (and (pos? below) (pos? above) (not one)) ": pgup and pgdn show them"
+                        (string ": " key " shows them"))
             :short (if (dialog :summary-scrolls) (string " · " key) "")
             "")))
 
@@ -982,17 +985,15 @@
 
 (defn- summary-page-move
   "PgUp/PgDn (ACTION) over DIALOG's summary when it scrolls and is cut: a
-  window of it on; ACTION a number (the wheel's), that many rows.  True
-  when it took the key."
+  window of it on.  True when it took the key."
   [dialog action]
-  (when (and (dialog :summary-scrolls) (dialog :summary-cap) (or (number? action) (index-of action [:page-up :page-down])))
+  (when (and (dialog :summary-scrolls) (dialog :summary-cap) (index-of action [:page-up :page-down]))
     # Down as `summary-page-down' says; up back to the window PgDn came
-    # from, so PgUp shows the windows PgDn did, in turn; the wheel by its rows.
+    # from, so PgUp shows the windows PgDn did, in turn.
     (def fits (max 1 (dec (dialog :summary-cap))))
     (def offset (or (dialog :summary-offset) 0))
-    (def want (cond (number? action) (+ offset action)
-                    (= action :page-up) (or (last (filter |(< $ offset) (summary-page-offsets dialog))) 0)
-                    (summary-page-down dialog offset fits)))
+    (def want (if (= action :page-up) (or (last (filter |(< $ offset) (summary-page-offsets dialog))) 0)
+                (summary-page-down dialog offset fits)))
     (put dialog :summary-offset (max 0 (min want (summary-last-offset dialog fits))))
     true))
 
@@ -2537,8 +2538,9 @@
         (do
           (if-not (dialog-list-selectable? dialog)
             # A panel with no list to move (a field under a guide): the
-            # wheel moves its summary when that scrolls.
-            (summary-page-move dialog (* (if (= (mm :direction) :up) -1 1) (or (mm :count) 1)))
+            # wheel moves its summary when that scrolls, a window a gesture
+            # as PgUp/PgDn do: never one opening inside a step.
+            (summary-page-move dialog (if (= (mm :direction) :up) :page-up :page-down))
             (when-let [[_ height] (dialog-body-band model dialog)]
               (def rows (picker-visible-rows dialog))
               (def total (length rows))
