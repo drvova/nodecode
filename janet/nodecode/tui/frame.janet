@@ -698,12 +698,35 @@
   (when (and (string? dir) (pos? (length dir))) (put model :session-cwd dir))
   model)
 
+(defn- give-back-steers
+  "A turn ended before it took the lines typed into it as it ran (TEXTS):
+  they go back into an empty composer, as /undo gives them back, or are
+  said to be a ↑ away; either way the status says they were not sent."
+  [model texts]
+  (def ed (model :editor))
+  (def restored (and ed (empty? (editor/value ed))
+                     (do (editor/insert ed (string/join texts "\n")) true)))
+  (def one (= 1 (length texts)))
+  (composer/show-status model (string (if one "What you added as it ran was" "The lines you added as it ran were")
+                                      " not sent: "
+                                      (cond restored (if one "it is back in the composer" "they are back in the composer")
+                                            one "↑ brings it back"
+                                            "↑ brings them back"))
+                        :held true :wrap true))
+
 (defn fold-event
   "Fold one stored EVENT into the model: the transcript reducers, then the
   turn's lifecycle and the bar's activity."
   [model event]
   (def kind (event "type"))
   (def turn-id (get-in event ["metadata" "turn_id"]))
+  # What was typed into the turn and not yet taken: its end drops the rows.
+  (def untaken (when (and (index-of kind ["turn.completed" "turn.failed" "turn.cancelled"])
+                          (model :turn-in-flight) (not (model :replaying)))
+                 (seq [r :in (or ((model :state) :tail-rows) [])
+                       :when (and (= :pending-input (r :kind)) (r :steer-p)
+                                  (not (empty? (string/trim (string (or (r :text) ""))))))]
+                   (string (r :text)))))
   (ig/apply-event (model :state) event)
   (case kind
     "turn.started"
@@ -743,6 +766,7 @@
     # (/changes): its birth's, then each move-sessions'.
     "session.created" (note-session-cwd model (get-in event ["payload" "cwd"]))
     "session.moved" (note-session-cwd model (get-in event ["payload" "cwd"])))
+  (unless (empty? (or untaken [])) (give-back-steers model untaken))
   model)
 
 (defn fold-delta

@@ -3192,4 +3192,23 @@ print(json.dumps({"seen": seen}))
       (check (not (find |(some (fn [label] (string/has-suffix? label $)) (if (string/has-prefix? "Certificate" text) [" valid" " to" "SHA-256"] [" TLS"])) lines)) said)
       (check (not (find |(string/has-prefix? "1.3" $) lines)) said))))
 
+(deftest "a turn stopped before it took a line typed into it gives the line back and says it was not sent"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 100 30))
+  (defn ended [kind id] (frame/fold-event model @{"type" kind "payload" @{} "metadata" @{"turn_id" id "occurred_at" "2026-12-11T00:00:00Z"}}))
+  (put model :turn-in-flight "t-1")
+  (ig/ingest-pending-input-fact (model :state) "also say kiwi" :prompt-id "c-s" :steer true)
+  (ended "turn.cancelled" "t-1")
+  (check (= "also say kiwi" (editor/value (model :editor))) (editor/value (model :editor)))
+  (check (= "What you added as it ran was not sent: it is back in the composer" (get-in model [:composer-status :text]))
+         (get-in model [:composer-status :text]))
+  (check (not (find |(= :pending-input ($ :kind)) (get-in model [:state :tail-rows]))) "the row under the bar goes")
+  # A draft already typed is never overwritten: the status says where the line is.
+  (put model :turn-in-flight "t-2")
+  (ig/ingest-pending-input-fact (model :state) "and say yo" :prompt-id "c-t" :steer true)
+  (ended "turn.failed" "t-2")
+  (check (= "also say kiwi" (editor/value (model :editor))) "the draft stays")
+  (check (= "What you added as it ran was not sent: ↑ brings it back" (get-in model [:composer-status :text]))
+         (get-in model [:composer-status :text])))
+
 (finish)
