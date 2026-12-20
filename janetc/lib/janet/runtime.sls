@@ -18,7 +18,7 @@
 ;; generated code runs at level 3; generated code only uses primitives it has guarded.
 (library (janet runtime)
   (export
-    jvar-entry! jnil jtruthy jnorm jmain set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
+    jvar-entry! jcell jcell-ref jcell-set! jinterpret-fibers! jnil jtruthy jnorm jmain set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
     jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
     jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted $tuple/brackets $pp
     $< $> $<= $>= $= $not= $/ $% $mod $div $band $bor $bxor $bnot $blshift $brshift $brushift $abstract? $memcmp $math/gamma $math/log-gamma $math/rng $math/rng-int $math/rng-uniform $math/rng-buffer $+ $- $* $call $apply-ds jerror-raise jerror-value
@@ -1647,7 +1647,7 @@
       [(f) ($fiber/new f ($kw "y"))]
       [(f flags)
        (unless (procedure? f) (jfail "fiber/new: expected function"))
-       (let ([fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])])
+       (let ([f (if interpret-fibers? (interp-closure f) f)] [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])])
          ;; :i shares the creator's environment table, :p gets a new one whose prototype is the
          ;; creator's; otherwise the fiber has none and dyn sees nothing (fiber.c).
          (make-jfiber f (mask-of fl) #f #f 'new #f jnil #f
@@ -1655,6 +1655,32 @@
                             [(memv #\p (string->list fl)) (let ([t (new-table)]) ($table/setproto t (ensure-env!)) t)]
                             [else #f])
                       #f #f))]))
+  ;; The interpreted-fiber switch ((setdyn :janetc-interpret-fibers true) at a program's top
+  ;; level; janetc then emits (jinterpret-fibers!)): fiber/new of a native closure with a
+  ;; recorded source form runs its bytecode copy on the interpreter, so the fiber can be
+  ;; marshalled while suspended (LB_FIBER). The funcenvs are built from the closure's captures:
+  ;; a var is the jcell native code also uses, so sharing holds; closures of one activation
+  ;; get one funcenv object (by activation token), as Janet's do.
+  (define interpret-fibers? #f)
+  (define (jinterpret-fibers!) (set! interpret-fibers? #t))
+  (define interp-envs (make-weak-eq-hashtable))
+  (define (interp-closure f)
+    (if (bc-function-info f)
+        f
+        (let-values ([(def specs) (guard (c [#t (values #f #f)]) (closure-parts f))])
+          (if (not def)
+              f
+              (bc-make-function def
+                (vector-map
+                  (lambda (spec)
+                    (let* ([token (car spec)] [size (cadr spec)] [slots (cddr spec)]
+                           [old (and token (with-mutex bc-functions-lock (hashtable-ref interp-envs token #f)))]
+                           [v (if (and old (fx= (vector-length old) size)) old (make-vector size jnil))])
+                      (for-each (lambda (s) (vector-set! v (car s) (cdr s))) slots)
+                      (when (and token (not (eq? v old)))
+                        (with-mutex bc-functions-lock (hashtable-set! interp-envs token v)))
+                      v))
+                  specs))))))
   ;; The program's own environment plays the part of the root fiber's.
   (define top-env (new-table))
   (define (current-env) (if current-fiber (jfiber-env current-fiber) top-env))
@@ -2367,6 +2393,12 @@
   ;; the function that created it, shared by reference as Janet's on-stack environments are.
   (define bc-functions (make-weak-eq-hashtable))
   (define bc-functions-lock (make-mutex))
+  ;; A local var of a program with the interpreted-fiber switch lives in a jcell, which
+  ;; closures' funcenvs hold in its slot (see interp-closure): the interpreter reads and writes
+  ;; through it, and marshal writes its value.
+  (define-record-type (jcellrec jcell jcell?) (fields (mutable v jcell-v jcell-v-set!)) (nongenerative janetc-jcell) (sealed #t))
+  (define (jcell-ref c) (jcell-v c))
+  (define (jcell-set! c x) (jcell-v-set! c x))
   (define (bc-function-info f)
     (and (procedure? f) (with-mutex bc-functions-lock (hashtable-ref bc-functions f #f))))
   (define (bc-make-function def envs)
@@ -2511,9 +2543,11 @@
                        (unless (< e (vector-length envs)) (jfail "invalid upvalue environment"))
                        (let ([env (vector-ref envs e)])
                          (unless (< i (vector-length env)) (jfail "invalid upvalue index"))
-                         (if (= op 45)
-                             (set-a! (vector-ref env i))
-                             (begin (vector-set! env i (S (bc-a w))) (loop (fx+ pc 1) stk)))))]
+                         (let ([x (vector-ref env i)])
+                           (if (= op 45)
+                               (set-a! (if (jcell? x) (jcell-v x) x))
+                               (begin (if (jcell? x) (jcell-v-set! x (S (bc-a w))) (vector-set! env i (S (bc-a w))))
+                                      (loop (fx+ pc 1) stk))))))]
             [(46) (set-d! self)]
             [(48) (let ([i (bc-e w)] [defs (bcdef-defs def)])
                     (unless (< i (vector-length defs)) (jfail "invalid funcdef"))
@@ -7492,7 +7526,10 @@
       (if (vector? spec)
           spec
           (let* ([token (car spec)] [size (cadr spec)] [slots (cddr spec)]
-                 [old (and token (hashtable-ref token-envs token #f))])
+                 [old (and token (or (hashtable-ref token-envs token #f)
+                                     ;; the funcenv an interpreted fiber's closure already uses
+                                     (let ([v (with-mutex bc-functions-lock (hashtable-ref interp-envs token #f))])
+                                       (and v (hashtable-set! token-envs token v) v))))])
             (if (and old (fx= (vector-length old) size)
                      (for-all (lambda (s) (eq? (vector-ref old (car s)) (cdr s))) slots))
                 old
@@ -7511,7 +7548,8 @@
               (hashtable-set! seen-envs v (hashtable-size seen-envs))
               (if on-stack
                   (begin (int! (cdr on-stack)) (int! (vector-length v)) (one (car on-stack)))
-                  (begin (int! 0) (int! (vector-length v)) (vector-for-each one v)))))))
+                  (begin (int! 0) (int! (vector-length v))
+                         (vector-for-each (lambda (e) (one (if (jcell? e) (jcell-v e) e))) v)))))))
     ;; marsh.c marshal_one_fiber. Frames are #(def envs self slots pc), innermost first.
     (define (fiber! x code flags frames)
       (let* ([env (jfiber-env x)]

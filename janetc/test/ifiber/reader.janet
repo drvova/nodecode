@@ -1,0 +1,8 @@
+(def m (unmarshal (slurp (string (os/getenv "JANETC_TEST_TMP" ".") "/ifiber.jimage"))))
+(defn show [& xs] (print (string/join (map string xs) " ")))
+(def f (m :f))
+(show (fiber/status f) ((m :peek)))
+(show ;(resume f))
+((m :bump) 1)
+(show ;(resume f))
+(show (fiber/status f) ((m :peek)))
