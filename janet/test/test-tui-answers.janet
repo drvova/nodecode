@@ -144,7 +144,7 @@
   (def model (frame-model))
   (editor/insert (model :editor) "keep me")
   (commands/execute-slash-command model "/done")
-  (check (= "Saved." (status-said model)))
+  (check (= "Saved" (status-said model)) "a status: no full stop")
   (check (get-in model [:composer-status :held]) "held, as a several-line answer is")
   (check (= "keep me" (composer-value model)) "the draft untouched")
   (slash/set-gateway-commands []))
@@ -387,6 +387,23 @@
   (commands/execute-slash-command model "/THREADS zz")
   (check (= "/THREADS takes no argument; /threads alone lists every open thread" (status-said model)) (status-said model))
   (check (= "/THREADS zz" (editor/value (model :editor))) "the line stays to fix")
+  (slash/set-gateway-commands []))
+
+(deftest "answers: a cell's one-line answer reads as the TUI's statuses do, capitalised with no full stop"
+  (slash/set-gateway-commands [@{"name" "paired"} @{"name" "boards"} @{"name" "where"} @{"name" "list"}])
+  (stub-gateway @{"/paired" @{"text" "nobody is paired and no code is waiting"}
+                  "/boards" @{"text" "No board is running."}
+                  "/where" @{"text" "channels.discord: off · /gateway setup discord sets it up"}
+                  "/list" @{"text" "one.\ntwo."}})
+  (def model (frame-model))
+  (commands/execute-slash-command model "/paired")
+  (check (= "Nobody is paired and no code is waiting" (status-said model)) (status-said model))
+  (commands/execute-slash-command model "/boards")
+  (check (= "No board is running" (status-said model)) (status-said model))
+  (commands/execute-slash-command model "/where")
+  (check (= "channels.discord: off · /gateway setup discord sets it up" (status-said model)) "a line opening on a name stays")
+  (commands/execute-slash-command model "/list")
+  (check (= "one.\ntwo." (status-said model)) "several lines stay as written")
   (slash/set-gateway-commands []))
 
 (finish)

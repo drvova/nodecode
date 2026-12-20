@@ -32,6 +32,7 @@
 (import ./frame)
 (import ./open-effect)
 (import ./model :as m)
+(import ../util)
 
 (var api-call
   "(fn [model method path body then]): the control surface off the loop,
@@ -81,6 +82,20 @@
 (defn- show [model text &named error-p title]
   (composer/show-status model text :error-p error-p :title title))
 
+(defn answer-status
+  "A cell's text ANSWER as the composer status says it: one line that opens
+  on a plain word reads as the TUI's own statuses do, its first letter up
+  and no full stop (`nobody is paired' -> `Nobody is paired', `No board is
+  running.' -> `No board is running'); a line opening on a name
+  (`channels.telegram: off') and a several-line answer stay as written."
+  [answer]
+  (def said (or (jstring answer "text") ""))
+  (if (string/find "\n" (string/trim said)) said
+    (let [text (string/trim said)
+          text (if (and (string/has-suffix? "." text) (not (string/has-suffix? ".." text)))
+                 (string/slice text 0 -2) text)]
+      (if (peg/match ~(* (some (range "az")) (set " ,;")) text) (util/capitalized text) text))))
+
 (defn- run-cmd
   "Run CMD, a command an update answered, through MODEL's program."
   [model cmd]
@@ -97,7 +112,7 @@
   "Keep a completed operation's acknowledgement under an untouched draft:
   held until the draft changes, like a multiline answer."
   [model answer]
-  (show model (jstring answer "text"))
+  (show model (answer-status answer))
   (when-let [s (model :composer-status)] (put s :held true))
   nil)
 
@@ -330,7 +345,7 @@
              (do
                (if (and (not failed) (answer-dismisses-dialog-p answer))
                  (show-dismissed-answer model answer)
-                 (show model (if failed (string line " failed: " failed) (jstring answer "text"))
+                 (show model (if failed (string line " failed: " failed) (answer-status answer))
                        :error-p (truthy? failed)))
                (unless (and (not failed) (or (answer-sets-draft-p answer) (answer-dismisses-dialog-p answer)))
                  (reopen-answer-dialog model stack)))))
@@ -360,7 +375,7 @@
         (do (perform-answer-effects model answer)
           (cond (jobject answer "dialog") (open-answer-dialog model answer :line line :trigger trigger)
                 (answer-dismisses-dialog-p answer) (show-dismissed-answer model answer)
-                (show model (jstring answer "text") :title line)))))
+                (show model (answer-status answer) :title line)))))
     :draft (command-draft model entry))
   nil)
 
