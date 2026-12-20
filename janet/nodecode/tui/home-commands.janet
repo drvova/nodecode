@@ -933,8 +933,9 @@
   # lower case as its usage writes it (/Profile says /profile).
   (def command (string "/" (string/ascii-lower (or (when line (get (string/split " " (string/slice (string/trim line) 1)) 0)) "profile"))))
   # A verb's own help, asked any way: `help VERB', `VERB --help' or
-  # `--help VERB'.  Help words alone (`-h', `help -h') open the verb list.
-  (def lower (map string/ascii-lower words))
+  # `--help VERB'.  Help words alone (`-h', `help -h', `?' as every other
+  # command takes it) open the verb list.
+  (def lower (if (deep= words @["?"]) @["help"] (map string/ascii-lower words)))
   (def asked (filter |(not (or (= "help" $) (verbs/help-flag? $))) lower))
   (def help-asked (or (= "help" (get lower 0)) (some verbs/help-flag? lower)))
   (def help-of (when help-asked (verbs/find-verb (get asked 0) profiles/profile-verbs)))

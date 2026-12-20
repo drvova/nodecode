@@ -2399,6 +2399,14 @@ print(json.dumps(res))
   (check (string/has-prefix? "usage: nodecode profile create" (profiles/profile-command ["-h" "create"]))
          "the command line reads the verb past the flag too"))
 
+(deftest "/profile ? opens the verb list, as ? asks for usage on every other command"
+  (def model (frame-model 100 30))
+  (each line ["/profile ?" "/profile  ? "]
+    (run-line model line)
+    (check (= "/profile help" (get (dialog/current model) :title)) line)
+    (check (not (string/find "No verb" (status-said model))) (status-said model))
+    (dialog/set-dialog model nil)))
+
 (deftest "/profile create --blnk x names the misspelled option, not the NAME after it"
   (def model (frame-model 100 30))
   (run-line model "/profile create --blnk x")
