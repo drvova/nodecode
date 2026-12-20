@@ -657,11 +657,11 @@
   (def saved channel-setup/make-call)
   (set channel-setup/make-call (fn [model] (discord-organism long-guide)))
   (defer (set channel-setup/make-call saved)
-    (def model (frame-model 80 24))
+    (def model (frame-model 80 21))
     (channel-setup/open-channel-setup model "discord")
     (settle model |(and $ ($ :input-label)))
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
-    (check (rows-carry? rows "6 more lines: a taller window shows them") (string/join rows "\n"))
+    (check (rows-carry? rows "4 more lines: a taller window shows them") (string/join rows "\n"))
     (check (not (rows-carry? rows "6. send it a message")) "the last step is one of them")
     (check (rows-carry? rows "Bot token") "the field keeps its row")
     # Full screen has no more rows to give here: said, and not that every
@@ -678,25 +678,21 @@
     (check (not (rows-carry? rows "more lines")) "nothing left out")
     (press tall :escape)))
 
-(deftest "a summary cut short names ctrl+f when full screen shows it all, and full screen does"
+(deftest "a summary cut short in a docked panel shows what full screen would, and names a taller window"
   (def model (frame-model 80 24))
   (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "hi" :text-rev 0})
   (put model :transcript-dirty true)
   (frame/update model (msg/window-size 80 24))
-  (var found nil)
-  (loop [n :range [2 30] :until found]
-    (def d (dialog/picker-dialog :title "T" :input "" :input-label "Name" :input-context "what it is"
-                                 :summary-rows (seq [i :range [0 n]] [(lay/seg :text (string "line " i) :tone :muted)])))
-    (dialog/set-dialog model d)
-    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
-    (when (rows-carry? rows "more lines: ctrl+f shows them") (set found n)))
-  (check found "some summary is cut short with ctrl+f named")
-  (frame/update model (msg/key "f" :mod msg/mod-ctrl))
-  (check (model :dialog-fullscreen) (string/format "%j" (model :composer-status)))
+  (def d (dialog/picker-dialog :title "T" :input "" :input-label "Name" :input-context "what it is"
+                               :summary-rows (seq [i :range [0 30]] [(lay/seg :text (string "line " i) :tone :muted)])))
+  (dialog/set-dialog model d)
+  (defn shown [] (length (filter |(peg/match '(* "    line ") $) (map mouse/plain-frame-row (frame/compose-frame model)))))
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
-  (check (rows-carry? rows (string "line " (dec found))) (string/join rows "\n"))
-  (check (not (rows-carry? rows "more lines")) (string/join rows "\n"))
+  (check (rows-carry? rows "more lines: a taller window shows them") (string/join rows "\n"))
   (check (rows-carry? rows "Name") "the field still shows")
+  (def docked (shown))
+  (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+  (check (= docked (shown)) (string/format "full screen shows no more: %d, %d" docked (shown)))
   (dialog/set-dialog model nil))
 
 (def long-guide-tails
@@ -707,7 +703,7 @@
   (def saved channel-setup/make-call)
   (set channel-setup/make-call (fn [model] (discord-organism long-guide)))
   (defer (set channel-setup/make-call saved)
-    (each [w h] [[80 24] [80 20] [80 22] [56 18] [56 26] [40 16] [40 22] [30 10] [30 14]]
+    (each [w h] [[80 21] [80 20] [80 22] [56 18] [56 26] [40 16] [40 22] [30 10] [30 14]]
       (def model (frame-model w h))
       (channel-setup/open-channel-setup model "discord")
       (settle model |(and $ ($ :input-label)))
@@ -830,5 +826,28 @@
            (string w "x" h ": the key page is shown"))
     (press model :escape)
     (press model :escape)))
+
+(deftest "gateway setup: a guide cut for the panel never shows less of itself on a taller window, on the landing or in a session"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism long-guide)))
+  (defer (set channel-setup/make-call saved)
+    (each [w session] [[80 false] [80 true] [56 false] [56 true]]
+      (def counts
+        (seq [h :range [18 31]]
+          (def model (frame-model w h))
+          (when session
+            (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "hi" :text-rev 0})
+            (put model :transcript-dirty true)
+            (frame/update model (msg/window-size w h)))
+          (channel-setup/open-channel-setup model "discord")
+          (settle model |(and $ ($ :input-label)))
+          (def guide (map |(string/trim (string/join (map (fn [s] (s :text)) $))) ((dialog/current model) :summary-rows)))
+          (def rows (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+          (check (rows-carry? rows "Bot token") (string/format "%dx%d: the field shows" w h))
+          (def n (length (filter |(and (not (empty? $)) (index-of $ guide)) rows)))
+          (press model :escape)
+          n))
+      (check (deep= counts (sorted counts))
+             (string/format "%d columns%s: guide rows shown from 18 rows up %j" w (if session ", a session" "") counts)))))
 
 (finish)

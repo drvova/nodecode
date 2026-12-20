@@ -991,9 +991,10 @@
 
 (defn docked-tight?
   "Whether MODEL's window is short enough that a docked panel drops its
-  blank padding rows: the list gets them."
-  [model]
-  (<= (max 4 (model :term-height)) 20))
+  blank padding rows: the list gets them.  With DIALOG, also whether its
+  summary was too long for the roomy panel (`docked-dialog-heights')."
+  [model &opt dialog]
+  (or (<= (max 4 (model :term-height)) 20) (truthy? (and dialog (dialog :tight-lent)))))
 
 (defn fit-summary-segs
   "SEGS, a summary row, within ROOM columns: whole trailing ` · ' parts
@@ -1298,16 +1299,15 @@
   [model]
   (if (m/shell-footer? (max 4 (model :term-height))) 1 0))
 
-(defn docked-dialog-heights
-  "[docked reach whole] for DIALOG in MODEL's window."
-  [model dialog]
+(defn- docked-heights-at
+  "[docked reach whole] for DIALOG in MODEL's window, its panel TIGHT or not."
+  [model dialog tight]
   (def height (max 4 (model :term-height)))
   # A short window lends the panel the header's padding rows (the panel
   # sits right under the header, tui/frame), and the panel drops its
   # blank padding rows: from 16 rows the header's one row stays, the
   # session named; under that, or on the landing screen (no session to
   # name), the list takes it too.
-  (def tight (docked-tight? model))
   # A turn running keeps that row too, for its live bar (tui/frame).
   (defn footed-reach [height]
     (- height (if tight (if (and (or (>= height 16) (model :turn-in-flight)) (not (paint/home-screen? model))) 4 3) (if (model :turn-in-flight) 5 4))))
@@ -1345,15 +1345,13 @@
           fullscreen (model :dialog-fullscreen)
           # The landing screen's panel reaches the rows up to the top (below).
           room (cond (or fullscreen lends) (max reach full) (and (not tight) (paint/home-screen? model)) (- height 3) reach)
-          chord (first (get (model :keymap) :toggle-dialog-fullscreen []))]
-      (def [over-here over-full] [(over room) (over full)])
+          over-here (over room)]
       (when (and (> summary 1) (pos? over-here) (nil? (dialog :header-rows)))
         (put dialog :summary-cap (max 1 (- summary over-here)))
-        # The way to the rest named only where it shows them all.
-        (put dialog :summary-more (cond (dialog :summary-scrolls) ": pgdn shows them"
-                                        (and chord (not fullscreen) (not (pos? over-full)))
-                                        (string ": " (string/ascii-lower (keys/key-chord-label chord)) " shows them")
-                                        ": a taller window shows them"))
+        # The way to the rest: a cut panel already lends the rows full
+        # screen would (`docked-dialog-heights'), so only a taller window
+        # shows more.
+        (put dialog :summary-more (if (dialog :summary-scrolls) ": pgdn shows them" ": a taller window shows them"))
         # A narrow panel keeps the count whole: the way to the rest goes.
         (when (> (lay/segs-display-width (last (summary-shown dialog)))
                  (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right 1))
@@ -1385,6 +1383,9 @@
   # mark its room.
   (def landing (and (not tight) (paint/home-screen? model)))
   (def reach (cond landing (- height 3) (and lends (> wants reach)) (max reach full) reach))
+  # The rows a lending panel's summary was measured for are its own: the
+  # tallest panel's cap would take back the body rows the cut left.
+  (def cap (if lends (max cap reach) cap))
   # Over a short transcript the panel may take the rows its text leaves
   # blank (a row to spare): a long list then shows more of itself, and no
   # line of the conversation is pushed off.
@@ -1408,6 +1409,21 @@
    (max reach full)
    (+ chrome hidden picture (max (dialog-content-rows dialog width) beside))])
 
+(defn docked-dialog-heights
+  "[docked reach whole] for DIALOG in MODEL's window.  A summary the roomy
+  panel would cut (a channel's guide) gets the short window's tight panel
+  at any height (`docked-tight?' then says so for DIALOG): its blank
+  padding rows and the rows up to the header go to the summary, so a
+  taller window never shows less of it."
+  [model dialog]
+  (put dialog :tight-lent nil)
+  (def short (docked-tight? model))
+  (def heights (docked-heights-at model dialog short))
+  (if (and (not short) (dialog :summary-cap) (nil? (dialog :header-rows))
+           (> (length (or (dialog :summary-rows) [])) 1))
+    (do (put dialog :tight-lent true) (docked-heights-at model dialog true))
+    heights))
+
 (defn dialog-fullscreen-hint "[chord verb] of the fullscreen toggle when it would show more." [model dialog]
   (when-let [chord (first (get (model :keymap) :toggle-dialog-fullscreen []))]
     (def verb (if (model :dialog-fullscreen) "restore"
@@ -1423,7 +1439,7 @@
   "[header footer]: the rows DIALOG's docked panel gives its header and its
   footer in MODEL's window; the footer 0 when it has none."
   [model dialog]
-  (def tight (docked-tight? model))
+  (def tight (docked-tight? model dialog))
   [(dialog-header-row-count dialog tight)
    (if (= :none (dialog :footer-hints)) 0 (if tight 1 3))])
 
@@ -1434,7 +1450,7 @@
   out: the row Enter takes says more).  A window that short shows that
   rather than the one-row stub."
   [model dialog rows]
-  (and (= rows 3) (zero? (docked-panel-top-rows model)) (docked-tight? model)
+  (and (= rows 3) (zero? (docked-panel-top-rows model)) (docked-tight? model dialog)
        (nil? (dialog :picture)) (nil? (dialog :header-rows))
        (not= :none (dialog :footer-hints))))
 
@@ -1566,7 +1582,7 @@
                    [(seg :text (string " " (unit 0) " ") :tone (theme/style-for-tone :key-chip) :target target)
                     (seg :text (string " " (unit 1)) :tone (tone target) :target target)])
                  [(seg :text unit :tone :muted)])))
-  (def tight (docked-tight? model))
+  (def tight (docked-tight? model dialog))
   (layout/column
     {}
     ;(if tight [] [(line nil [] surface)])
@@ -1586,7 +1602,7 @@
   (layout/column
     {}
     ;(seq [_ :range [0 (docked-panel-top-rows model)]] (line nil [] surface))
-    (docked-header dialog surface (docked-tight? model) width (docked-panel-compact? model dialog rows))
+    (docked-header dialog surface (docked-tight? model dialog) width (docked-panel-compact? model dialog rows))
     (layout/leaf @{:id :body :height :grow
                    :rows (fn [_ [_ _ w h] pen] (layout/strings (docked-body dialog surface w h) w h :pen pen))})
     ;(if (docked-panel-footer? model dialog rows) [(docked-footer model dialog width surface)] [])))
