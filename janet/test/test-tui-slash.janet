@@ -3523,4 +3523,25 @@
   (check (and now (not= page now)) "Enter opens what /themes opens")
   (check (string/find "Theme" (string (now :title))) (string/format "%j" (now :title))))
 
+(deftest "a docked panel over a short reply: no lone tail of a wrapped line stands between blanks above it"
+  (defn screen [w h open]
+    (def model (m/make-model :session-id "s-slash"))
+    (frame/update model (msg/window-size w h))
+    (def at "2026-12-20T04:38:00Z")
+    (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" "say hi"}] "disposition" "started" "role" "user"} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" "Hi! I'm Nodecode, ready to help. What would you like to work on?"}} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (open model)
+    (frame/compose-frame model)
+    (map lay/plain-frame-row (frame/compose-frame model)))
+  (each [w h open] [[80 20 |(frame/run-slash $ "/help")]
+                    [80 24 |(dialog/open-picker-dialog $ "Things" (seq [i :range [0 10]] (dialog/picker-row :label (string "item" i) :value i))
+                                                       (fn [&] nil) :footer-hints [["enter" "open"] ["esc" "close"]])]]
+    (def rows (screen w h open))
+    (check (not (find |(= "on?" (string/trim $)) rows)) (string/format "%dx%d: no lone \"on?\": %q" w h rows))
+    (def title (find-index |(string/find "say hi" $) rows))
+    (check (= 0 title) (string/format "%dx%d: the header on the top row, the blanks under it: %q" w h rows))))
+
 (finish)

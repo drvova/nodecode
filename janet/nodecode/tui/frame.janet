@@ -406,7 +406,9 @@
   # Under 14 rows the landing's panel reaches the top: no header over it,
   # its row blank where the panel leaves it.
   (def landing-top (and panel (not footed) (paint/home-screen? model)))
-  (def squeezed (and panel (< spare 3) (or landing-top (not (paint/home-screen? model)))))
+  # So is a band with nothing to show over the panel (tui/model).
+  (def squeezed (and panel (or (< spare 3) (and (nil? (model :band-lent)) (zero? ((model :band) :height))))
+                     (or landing-top (not (paint/home-screen? model)))))
   # Squeezed, the band is gone: a turn running keeps its live bar on the
   # last spare row, the one sign it runs (and that Esc stops it).
   (def live (when (and squeezed (pos? spare) (model :turn-in-flight)) (paint/live-status-line model text-width)))

@@ -243,6 +243,17 @@
   (def [_ _ spacer omitted] (if span (band-window-prompt-header w span) [0 0 0 0]))
   (max 0 (+ (- (w :count) (w :height)) spacer) (+ (if span (span 0) 0) (if (pos? omitted) 1 0))))
 
+(defn band-fragment?
+  "Whether a band HEIGHT rows tall over W, at its bottom, shows under two
+  rows of text (blank rows, bare edges and the turn's summary left out):
+  over a docked panel, at most the tail of a wrapped line between blanks,
+  which says nothing."
+  [w height]
+  (or (<= height 0)
+      (let [w (merge w {:height height})
+            top (band-window-max-offset w)]
+        (< (count |(not (summary-band-row? $)) (band-window-range w top (+ top height))) 2))))
+
 (defn band-window-offset "The first source row, clamped to the content." [w]
   (max 0 (min (w :top) (band-window-max-offset w))))
 
@@ -569,6 +580,9 @@
                        (and (model :turn-in-flight) (< base 3) (>= (+ base 3) 3)) :live))
   (put model :band-lent lent-kind)
   (def lent (cond (pos? menu) (dec menu) lent-kind 3 0))
-  (put band :height (max (if (or docked (= 5 menu)) 0 1) (+ base lent)))
+  (def height (max (if (or docked (= 5 menu)) 0 1) (+ base lent)))
+  # Over a docked panel, a band that would show under two rows of text
+  # (the tail of a wrapped line between blanks) shows none.
+  (put band :height (if (and docked (nil? lent-kind) (band-fragment? band height)) 0 height))
   (set-band-window-offset band (if (model :follow-bottom) (band-window-max-offset band) (band :top)))
   model)
