@@ -126,11 +126,14 @@
 (defn- present? [relative] (util/exists? (agent-home-path relative)))
 
 (defn find-world
-  "The world NAME names, or nil. Matched without case."
+  "The world NAME names, or nil: its name or its label (`Claude Code', the
+  one the /import list shows, or `claude-code'), matched without case."
   [name]
   (when (bytes? name)
     (def n (string/ascii-lower (string/trim (string name) " ")))
-    (find |(= n ($ :name)) agent-worlds)))
+    (find |(let [label (string/ascii-lower ($ :label))]
+             (or (= n ($ :name)) (= n label) (= n (string/replace-all " " "-" label))))
+          agent-worlds)))
 
 (defn world-names [] (map |($ :name) agent-worlds))
 

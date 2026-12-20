@@ -2133,6 +2133,7 @@
                                  # An agent named right, then words, and no folder of
                                  # that whole name here: the words are refused.
                                  (and (> (length words) 1) (worlds/find-world (first words))
+                                      (nil? (worlds/find-world said))
                                       (not (util/exists? (util/resolve-path said))))
                                  (refuse-args model "import" said
                                               (verbs/extra-words-text (first words) (array/slice words 1)

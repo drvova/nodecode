@@ -1124,4 +1124,10 @@ mcp_servers:
   (check (not (string/find "/'s " text)) text)
   (check (= "Claude Code's" (worlds/world-label "claude" :owner true)) "a named agent keeps its label"))
 
+(deftest "an agent is found by the label the /import list shows, as by its name"
+  (check (= "claude" ((worlds/find-world "Claude Code") :name)) "the label names the world")
+  (check (= "claude" ((worlds/find-world "claude-code") :name)) "and with a hyphen")
+  (check (= "claude" ((worlds/find-world "CLAUDE") :name)) "the name, without case")
+  (check (nil? (worlds/find-world "Claude Code extra")) "words past the label name no world"))
+
 (finish)

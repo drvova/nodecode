@@ -3397,4 +3397,17 @@ print(json.dumps(res))
   (history/replace-composer-text model "")
   (set home/admin-call was))
 
+(deftest "/import Claude Code, the name the /import list shows, reads that agent's home"
+  (def was home/admin-call)
+  (def asked @[])
+  (set home/admin-call (fn [model op args then] (array/push asked (get-in args [0 "source"]))))
+  (def model (frame-model 100 30))
+  (run-line model "/import Claude Code")
+  (check (= "Claude Code" (first asked)) (string "the import is asked for: " (string/format "%j" asked) " " (status-said model)))
+  (put model :import-reading nil)
+  (history/replace-composer-text model "")
+  (run-line model "/import claude extra")
+  (check (string/find "does not take “extra”" (status-said model)) (status-said model))
+  (set home/admin-call was))
+
 (finish)
