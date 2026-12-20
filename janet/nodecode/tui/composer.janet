@@ -400,8 +400,9 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     [s (string/slice line (inc s) col)]))
 
 (var catalog-source
-  "Where the @ lane's files come from: the workspace walked (a test sets its own)."
-  (fn [] (keys/workspace-file-catalog (os/cwd))))
+  "Where the @ lane's files in a FOLDER come from: the workspace walked (a
+  test sets its own)."
+  (fn [folder] (keys/workspace-file-catalog folder)))
 
 (defn path-token-parts
   "[folder-text fragment] of an @ FILTER that names a path outside the
@@ -422,13 +423,10 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   "The @ lane's rows for a path FILTER (see path-token-parts): the named
   folder's entries the fragment starts (else fuzzy-matches), folders first
   with their slash, dot names only for a dot fragment; nil when FILTER is
-  no path."
-  [typed]
+  no path.  A relative path is read from BASE, the session's folder."
+  [typed base]
   (when-let [[folder-text frag] (path-token-parts typed)]
-    (def home (or (os/getenv "HOME") (os/getenv "USERPROFILE") "~"))
-    (def folder (if (string/has-prefix? "~/" folder-text)
-                  (string home (string/slice folder-text 1))
-                  folder-text))
+    (def folder (util/resolve-path folder-text base))
     (def entries (or (try (path-listing-source folder) ([_] nil)) @[]))
     (def low (string/ascii-lower frag))
     (def shown (filter |(or (string/has-prefix? "." low) (not (string/has-prefix? "." ($ 0)))) entries))
@@ -456,16 +454,21 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 (defn file-suggestions
   "The @ lane's rows for FILTER: [path ...] ranked by the search score,
   the catalog walked afresh for each token and when it is seconds old.  A
-  filter naming a path (/, ~, ./, ../) lists that folder instead."
+  filter naming a path (/, ~, ./, ../) lists that folder instead.  Both
+  read the session's folder, where its tools run, not the shell's."
   [model filter]
-  (when-let [rows (path-suggestions filter)] (break rows))
+  (def folder (m/session-directory model))
+  (when-let [rows (path-suggestions filter folder)] (break rows))
   # A fresh @ (nothing typed after it yet) walks again, and so does a
   # catalog seconds old: files made since, by hand or by a turn, are offered
-  # and files since removed are not.
+  # and files since removed are not.  So does one walked in another folder
+  # (a session resumed or switched to that works elsewhere).
   (def now (os/clock :monotonic))
   (when (or (nil? (model :file-catalog)) (empty? filter)
+            (not= folder (model :file-catalog-folder))
             (> (- now (or (model :file-catalog-at) 0)) 3))
-    (put model :file-catalog (try (catalog-source) ([_] @[])))
+    (put model :file-catalog (try (catalog-source folder) ([_] @[])))
+    (put model :file-catalog-folder folder)
     (put model :file-catalog-at now))
   (def scored (seq [p :in (model :file-catalog)
                     :let [s (if (empty? filter) 0 (keys/search-score filter [p]))]
