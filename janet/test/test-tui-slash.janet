@@ -4209,4 +4209,22 @@
   (def one (dialog/picker-row :label "Judgments as probabilities"))
   (check (= "Judgments as probabil…" (shown one 22)) (shown one 22)))
 
+(deftest "sheet: /settings, walking up from part way down or from the last row, shows each section's name over its first row"
+  (each [w h] [[56 18] [56 19] [56 13] [80 20]]
+    (def model (frame-model w h))
+    (frame/run-slash model "/settings")
+    (def s (dialog/current model))
+    (def v (sheet/list-sheet-visible s))
+    # Part way down, and all the way: the view's top row differs.
+    (for _ 0 (if (= h 18) 10 (length v)) (press model :down) (sheet-rows model))
+    (while (> (s :sel) 1)
+      (press model :up)
+      (def rows (sheet-rows model))
+      (def at (s :sel))
+      (when (get (get v (dec at)) :heading)
+        (def i (find-index |(string/find (string "›" ((v at) :label)) $) rows))
+        (check (and i (pos? i) (string/find ((v (dec at)) :label) (rows (dec i))))
+               (string/format "%dx%d on %s:\n%s" w h ((v at) :label) (string/join rows "\n")))))
+    (press model :escape)))
+
 (finish)

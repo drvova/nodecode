@@ -395,7 +395,11 @@
     (when (and (get v at) ((v at) :heading))
       (set at first-row))
     (put sheet :sel at)
-    # On the first row the headings over it show too ("General" above it).
+    # A move up onto the list's top row brings the headings just over it
+    # into view ("Models" above "Default model"), as one that scrolls does
+    # (list/paint); on the first row they all show ("General" above it).
+    (when-let [h (and (neg? delta) (<= at (or (sheet :offset) 0)) (get (sheet :list-rect) 3))]
+      (put sheet :offset (list/headings-above v at at h)))
     (when (= at first-row) (put sheet :offset 0))
     (put sheet :detail-offset 0)))
 
