@@ -562,7 +562,9 @@
   # A row clear above and below the parts from 20 rows inside the edges.
   (sheet-lane pane edges {:width :grow :pad (if (and edges (>= height 22)) [1 0] 0)}
     ;(if (sheet :open)
-       [(detail sheet pane {:pad [0 (dec pad) 0 pad]}) (layout/space :height 2)]
+       # Down to the key row, as the list it stands in for: a short
+       # window's text gets every row before it scrolls.
+       [(detail sheet pane {:pad [0 (dec pad) 0 pad]})]
        [(sheet-leaf {:pad [0 0 0 pad]} header)
         (layout/space :height 1)
         (item-list sheet pane {:pad [0 (dec pad)]} true)])

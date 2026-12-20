@@ -3215,4 +3215,16 @@
   (check (string/find "details" (last (filter |(string/find "esc" $) rows))) (string/format "%j" rows))
   (press model :escape))
 
+(deftest "sheet: /settings at 30x10 lays a row's details down to the key row before it scrolls"
+  (def model (frame-model 30 10))
+  (frame/run-slash model "/settings")
+  (sheet-rows model)
+  (def d (dialog/current model))
+  (put d :sel (find-index |(= "Slack" ($ :label)) (sheet/list-sheet-visible d)))
+  (press model :right)
+  (def rows (sheet-rows model))
+  (check (rows-carry? rows "Now:") (string/format "%j" rows))
+  (check (not (rows-carry? rows "▾")) "no scroll mark while the text fits")
+  (press model :escape) (press model :escape))
+
 (finish)
