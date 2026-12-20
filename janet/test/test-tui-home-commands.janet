@@ -3244,13 +3244,15 @@ print(json.dumps(res))
   (set commands/admin-call admin)
   (set commands/api-call api))
 
-(deftest "/profile: a narrow roster keeps a home's state where it fits beside the name"
-  (with-home (fn [] (each [w h want] [[34 12 "* home  running here"] [40 16 "running here"]]
+(deftest "/profile: a narrow roster keeps a home's state in the column the other homes' states start in"
+  (with-home (fn [] (each [w h want] [[34 12 "* home     running"] [40 16 "* home     running here"]]
     (def model (frame-model w h))
     (run-line model "/profile")
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
     (def line (find |(string/find "* home" $) rows))
-    (check (and line (string/find want line)) (string/format "%dx%d: %j\n%s" w h line (string/join rows "\n")))
+    (def other (find |(string/find "  default  boots" $) rows))
+    (check (and line other (string/find want line) (= (string/find "running" line) (string/find "boots" other)))
+           (string/format "%dx%d: %j\n%s" w h line (string/join rows "\n")))
     (press model :escape)))))
 
 (deftest "/import of a folder reads it as the folder it is, named so"

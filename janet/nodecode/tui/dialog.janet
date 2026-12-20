@@ -682,7 +682,7 @@
       # A short label whose detail the column leaves no whole part of
       # tucks it two columns past itself where a part fits whole there
       # (`* home  running here'), rather than cut or drop it.
-      (def tuck (and (not header) (< label-width (columns 1)) (not (whole-in (- (room-past-key) (columns 1) 2)))
+      (def tuck (and (empty? aligned) (not header) (< label-width (columns 1))
                      (whole-in (- (room-past-key) label-width 2))))
       (set tucked (truthy? tuck))
       (set detail (or tuck aligned)))

@@ -4509,4 +4509,21 @@
   (check (not (find |(index-of (string/trim $ " │") ["it" "names it"]) rows)) shown)
   (press model :escape))
 
+(deftest "dialog: every row of a list starts its detail in one column, a long detail cut there rather than moved up beside a short label"
+  (defn detail-starts [rows]
+    # A list row: the `> ' or two-space marker, a label, two spaces or more, the detail.
+    (seq [r :in rows
+          :let [m (peg/match ~(* "    " (+ "> " "  ") (some (if-not "  " 1)) (some " ") (column) (if-not -1 1)) r)]
+          :when m]
+      (last m)))
+  (each [w h cmd least] [[80 24 "/help" 10] [56 18 "/gateway" 3] [56 18 "/help" 8]]
+    (def model (frame-model w h))
+    (frame/run-slash model cmd)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def list (filter |(peg/match ~(* "    " (+ "> " "  ") (+ "/" "Set up" "The ")) $) rows))
+    (def starts (detail-starts list))
+    (check (and (>= (length starts) least) (= 1 (length (distinct starts))))
+           (string/format "%dx%d %s: %j\n%s" w h cmd starts (string/join rows "\n")))
+    (press model :escape)))
+
 (finish)
