@@ -3543,7 +3543,9 @@
                     [80 24 |(dialog/open-picker-dialog $ "Things" (seq [i :range [0 10]] (dialog/picker-row :label (string "item" i) :value i))
                                                        (fn [&] nil) :footer-hints [["enter" "open"] ["esc" "close"]])]]
     (def rows (screen w h open))
-    (check (not (find |(= "on?" (string/trim $)) rows)) (string/format "%dx%d: no lone \"on?\": %q" w h rows))
+    (def tail (find-index |(= "on?" (string/trim $)) rows))
+    (check (or (nil? tail) (and (pos? tail) (string/find "work" (rows (dec tail)))))
+           (string/format "%dx%d: no lone \"on?\", only under the row it wraps from: %q" w h rows))
     (def title (find-index |(string/find "say hi" $) rows))
     (check (= 0 title) (string/format "%dx%d: the header on the top row, the blanks under it: %q" w h rows))))
 
@@ -3659,5 +3661,23 @@
     (check (= "/SE" (composer-value model)) "the draft itself is left as typed")
     (press model :tab)
     (check (= "/sessions" (composer-value model)) "Tab writes what the row read")))
+
+(deftest "a docked panel over a short reply shows the reply in the header's blanks rather than a column of blank rows"
+  (defn screen [w h cmd]
+    (def model (m/make-model :session-id "s-slash"))
+    (frame/update model (msg/window-size w h))
+    (def at "2026-12-20T04:38:00Z")
+    (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" "say hi"}] "disposition" "started" "role" "user"} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" "Hi! I am Nodecode.\nReady to help.\nWhat is next?"}} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/run-slash model cmd)
+    (frame/compose-frame model)
+    (map lay/plain-frame-row (frame/compose-frame model)))
+  (each [w h cmd] [[80 22 "/themes"] [80 18 "/themes"] [56 18 "/themes"] [120 18 "/themes"] [80 16 "/snapshots"]]
+    (def rows (screen w h cmd))
+    (check (find |(string/find "What is next?" $) rows) (string/format "%dx%d %s: the reply's last line shows: %q" w h cmd rows))
+    (check (find |(string/find "Ready to help." $) rows) (string/format "%dx%d %s: and the line over it: %q" w h cmd rows))))
 
 (finish)

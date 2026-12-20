@@ -587,7 +587,10 @@
   # band (tui/composer).
   # A turn running under a panel that leaves the band under 3 rows: the
   # blanks around the header go to it, so the live bar and the newest
-  # line keep a place.  (:band-lent says which, for the frame's column.)
+  # line keep a place.  So do they to a band that would show under two
+  # rows of text in its own rows but reads in theirs: the reply shows,
+  # not a column of blanks.  (:band-lent says which, for the frame's
+  # column.)
   (def docked (pos? (or (model :panel-height) 0)))
   (def base (- h (shell-overhead h (composer-visible-rows model)) panel-rows))
   (def menu (menu-lent-rows model (or (model :dropdown-height) 0)))
@@ -595,7 +598,9 @@
                        (not (shell-footer? h)) nil
                        (and (model :landing) docked) :landing
                        (not docked) nil
-                       (and (model :turn-in-flight) (< base 3) (>= (+ base 3) 3)) :live))
+                       (neg? base) nil
+                       (if (model :turn-in-flight) (< base 3)
+                         (and (band-fragment? band base) (not (band-fragment? band (+ base 3))))) :header))
   (put model :band-lent lent-kind)
   (def lent (cond (pos? menu) (dec menu) lent-kind 3 0))
   (def height (max (if (or docked (= 5 menu)) 0 1) (+ base lent)))

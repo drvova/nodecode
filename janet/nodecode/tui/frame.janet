@@ -421,8 +421,9 @@
              (= :landing (model :band-lent)) [band (blank)]
              # The menu short of rows: footed, the gap under the band is its too.
              (= :menu (model :band-lent)) (if footed [band] [band (blank)])
-             # A turn running under a panel: the header's blanks are the band's (tui/model).
-             (and panel footed (= :live (model :band-lent))) [header band]
+             # A turn running under a panel, or a band too short to read: the
+             # header's blanks are the band's (tui/model).
+             (and panel footed (= :header (model :band-lent))) [header band]
              [(blank) header (blank) band (blank)])
       tray-block
       composer-block
