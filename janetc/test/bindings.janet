@@ -58,13 +58,10 @@
 (with-dyns [:in f]
   (def b (getline))
   (pp b)
-  (pp (getline nil b))
+  (pp (getline "" b))
+  (pp (protect (getline nil b)))
   (pp (getline)))
 (file/close f)
-(def out @"")
-(def f2 (file/open target))
-(with-dyns [:in f2 :out out] (getline "> "))
-(pp out)
 (def err @"")
 (with-dyns [:err err]
   (def p (parser/new))

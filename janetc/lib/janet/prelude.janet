@@ -699,12 +699,20 @@
     :A+ '(some :A) :D+ '(some :D) :H+ '(some :H) :S+ '(some :S) :W+ '(some :W)
     :a* '(any :a) :d* '(any :d) :h* '(any :h) :s* '(any :s) :w* '(any :w)
     :A* '(any :A) :D* '(any :D) :H* '(any :H) :S* '(any :S) :W* '(any :W)})
-(defn getline [&opt prmpt buf env]
+(defn getline [& args]
+  # corelib.c janet_core_getline: a passed prompt or buffer is checked even when nil.
   # As janet_dynfile: a binding that is not a file falls back to the standard stream.
   (def inf (let [x (dyn :in)] (if (= (type x) :core/file) x stdin)))
   (def outf (let [x (dyn :out)] (if (= (type x) :core/file) x stdout)))
-  (default buf (buffer/new 10))
-  (when prmpt
+  (def n (length args))
+  (when (> n 3) (errorf "arity mismatch, expected at most 3, got %d" n))
+  (def buf (if (>= n 2)
+             (let [b (in args 1)]
+               (unless (buffer? b) (errorf "bad slot #1, expected buffer, got %v" b))
+               b)
+             (buffer/new 10)))
+  (when (>= n 1)
+    (def prmpt (in args 0))
     (unless (string? prmpt) (errorf "bad slot #0, expected string, got %v" prmpt))
     (file/write outf prmpt)
     (file/flush outf))
