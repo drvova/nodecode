@@ -325,6 +325,9 @@
                            "Authorization: Bearer " (b :secret) "\r\n\r\n"))
       (check (wait-until |(b :last-seen) 5) "the dead poll reached the bridge")
       (:close dead)
+      # The bridge has seen the hang-up (its poll unparked) before the
+      # command comes: a slow runner may need more than one turn of the loop.
+      (check (wait-until |(empty? (b :parked)) 5) "the dead poll's hang-up was seen")
       (def out @{})
       (ev/go (fn [] (put out :r (try (ch "bridge-send" b "tab.list" nil :timeout 5) ([e] e)))))
       (ev/sleep 0.3)
