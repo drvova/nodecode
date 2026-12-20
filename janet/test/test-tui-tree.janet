@@ -26,6 +26,7 @@
 (import /nodecode/ui/text :as uitext)
 (import /nodecode/tui/format)
 (import /nodecode/tui/editor)
+(import /nodecode/tui/transcript/ingest :as ig)
 
 (def home (scratch-home "tui-tree"))
 (os/setenv "HOME" home)
@@ -34,9 +35,12 @@
 (commands/put-handlers)
 (set dialog/picker-highlight-rest 0)
 
+# A session past its landing: /tree on a session with no prompt answers in
+# a line, with no dialog.
 (defn frame-model [&opt w h]
   (def model (m/make-model :session-id "s-tree"))
   (frame/update model (msg/window-size (or w 120) (or h 40)))
+  (ig/ingest-system-notice (model :state) "earlier turns" :retention :live-only)
   model)
 (defn press [model code] (frame/update model (msg/key code :text (if (bytes? code) code ""))))
 (defn labels [d] (map |($ :label) (dialog/picker-visible-rows d)))
@@ -1124,5 +1128,14 @@
     (when (string/find "HEAD" text)
       (if (string/find ask text) (set whole w)
         (check (nil? whole) (string/format "%d columns cut the ask it showed whole at %d: %s" w whole text))))))
+
+(deftest "tree: on the landing /tree answers in a line, as /fork does, with no empty dialog"
+  (each line ["/tree" "/rewind" "/checkpoints"]
+    (def model (m/make-model :session-id "s-tree-landing"))
+    (frame/update model (msg/window-size 100 30))
+    (commands/execute-slash-command model line)
+    (check (nil? (dialog/current model)) (string line ": no dialog"))
+    (check (= "Nothing in the tree yet: the session has no prompt" (get-in model [:composer-status :text]))
+           (string line ": " (get-in model [:composer-status :text])))))
 
 (finish)

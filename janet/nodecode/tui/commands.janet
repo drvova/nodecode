@@ -2034,7 +2034,11 @@
                 "export" (fn [model args]
                            (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))
                            [model nil])
-                "tree" (bare "tree" tree/open-tree-dialog)
+                # A session with no prompt has no tree: said in a line, as
+                # /fork and /evict say it, with no empty dialog to close.
+                "tree" (bare "tree" |(if (paint/home-screen? $)
+                                       (show $ "Nothing in the tree yet: the session has no prompt")
+                                       (tree/open-tree-dialog $)))
                 # A fork not yet sent holds no turn to move: said here, as /fork
                 # says it, for the gateway knows nothing of it.
                 "undo" (bare "undo" |(step-checkpoint $ "undo"))
