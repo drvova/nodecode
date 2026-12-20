@@ -269,8 +269,10 @@
     (put model :pastes @[]))
   (def [_ cmd] (frame/switch-session model sid))
   (when cmd (ev/go (fn [] (cmd))))
-  (cond drafted (show model "Left the unsent fork: your draft is kept in history (↑)")
-        dropped (show model "Left the unsent fork: nothing was kept")
+  # Named with /rename, it is said by that name.
+  (def left (if-let [t (and dropped (standby "title"))] (string "Left the unsent fork “" t "”") "Left the unsent fork"))
+  (cond drafted (show model (string left ": your draft is kept in history (↑)"))
+        dropped (show model (string left ": nothing was kept"))
         say (say model))
   nil)
 
@@ -299,6 +301,9 @@
             (fn [model v]
               (if (v :error) (if refuse (refuse (v :error)) (show model (v :error) :error-p true))
                 (do (when (= sid (m/session-id model)) (put model :session-title (v "title")))
+                  # A fork not yet sent is listed from the shell's own row: it takes the name too.
+                  (when (and (v "pending") (= sid (get (model :standby-fork) "id")))
+                    (put model :standby-fork (merge (model :standby-fork) {"title" (v "title")})))
                   (show model (named-text model (v "title")
                                           [;(if cut [" · cut at a word (64-character limit)"] [])
                                            ;(if (v "pending") [" · kept once you send a prompt"] [])]))

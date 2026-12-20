@@ -1981,6 +1981,8 @@ print(json.dumps(res))
   (set m/slash-fallback was))
 
 (deftest "/rename at 60 columns keeps `kept once you send a prompt' when the short name and the note fit"
+
+(deftest "/rename in an unsent fork: the sessions list and leaving it use the new name"
   (stub)
   (def was commands/api-call)
   (set commands/api-call home/api-call)
@@ -2023,5 +2025,17 @@ print(json.dumps(res))
   (run-line model "/import ~/other")
   (check (= 2 (length waiting)) "the next /import reads")
   (set home/admin-call was))
+
+  (def model (frame-model 100 30))
+  (put model :standby-fork {"id" "s-home" "parent_id" "s-up" "title" nil "message_count" 0 "unsent" true})
+  (run-line model "/rename Fork B")
+  (check (= "Named: Fork B · kept once you send a prompt" (status-said model)) (status-said model))
+  (def listed (commands/with-standby-fork model @[@{"id" "s-up" "title" "Forky" "depth" 0 "turn_count" 3}]))
+  (def rows (commands/session-tree-rows listed @{"s-up" true} "s-home" nil 60))
+  (def fork (find |(= "s-home" ($ :value)) rows))
+  (check (and fork (string/find "Fork B" (fork :label)) (= "Fork B" (fork :title))) (string "the fork's row: " (and fork (fork :label))))
+  (set commands/api-call was)
+  (commands/switch-to model "s-up")
+  (check (= "Left the unsent fork “Fork B”: nothing was kept" (status-said model)) (status-said model)))
 
 (finish)
