@@ -339,6 +339,22 @@
   (check (= "Nothing to evict yet: the session has no prompt" (status-said model)) "a typed amount too")
   (check (empty? calls) "and the gateway is not asked"))
 
+(deftest "/evict while a turn runs says so in the TUI's words, the line kept, and the gateway is not asked"
+  (stub)
+  (set answers @{["POST" "/api/gateway/sessions/s-home/evict"] @{:error "a turn is in flight; cancel or await it first"}})
+  (def model (frame-model))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (put model :turn-in-flight "t1")
+  (run-line model "/evict half")
+  (check (= "A turn is running: Esc stops it, then /evict half" (status-said model)) (status-said model))
+  (check (= "/evict half" (string/trim (editor/value (model :editor)))) "the line kept to send again")
+  (editor/reset (model :editor))
+  (run-line model "/evict")
+  (check (nil? (dialog/current model)) "no menu opens")
+  (check (= "A turn is running: Esc stops it, then /evict" (status-said model)) (status-said model))
+  (check (empty? calls) "the gateway is not asked")
+  (put model :turn-in-flight nil))
+
 (deftest "organism: /context's answer over a real store"
   (def st (store/open (util/path-join home-dir "ctx.jsonl")))
   (def sid "s-ctx")

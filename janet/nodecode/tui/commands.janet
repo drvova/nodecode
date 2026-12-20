@@ -2157,6 +2157,9 @@
                                                          (if (empty? t) (show model why) (composer/refuse-line model line why)))
                             (m/unsent-fork? model) (let [why (home/unsent-fork-text (said-name "evict") model)]
                                                      (if (empty? t) (show model why :wrap true) (composer/refuse-line model line why)))
+                            # Known here: the gateway would only refuse it, in its own words.
+                            (model :turn-in-flight) (let [why (tree/turn-running-text (string/trimr line))]
+                                                      (if (empty? t) (show model why) (composer/refuse-line model line why)))
                             (empty? t) (open-evict-dialog model)
                             (home/api-call model "POST" (string "/api/gateway/sessions/" (m/session-id model) "/evict")
                                       (if through {"through" through} {"percent" percent})
