@@ -5116,4 +5116,25 @@
   (at :click lx (+ top 2)) (at :release lx (+ top 3))
   (check (empty? picked) (string/format "press and release on different rows run nothing: %j" picked)))
 
+(deftest "dialog: a picker whose highlight repaints the app moves no selection under a passing pointer; a click picks"
+  (def model (frame-model 100 30))
+  (def seen @[])
+  (dialog/open-picker-dialog model "Themes" (seq [i :range [0 4]] (dialog/picker-row :label (string "theme" i) :value i))
+                             (fn [&] nil) :hover-keeps-selection true
+                             :on-highlight (fn [model row] (array/push seen (row :value))))
+  (def d (dialog/current model))
+  (array/clear seen)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def y (find-index |(string/find "theme2" $) rows))
+  (def x (string/find "theme2" (rows y)))
+  (frame/update model (msg/mouse :motion (+ x 2) (+ y 1)))
+  (check (and (zero? (d :selection)) (empty? seen)) (string/format "a passing pointer previews nothing: %j" seen))
+  (each kind [:click :release] (frame/update model (msg/mouse kind (+ x 2) (+ y 1) :button :left)))
+  (check (and (= 2 (d :selection)) (deep= @[2] seen)) (string/format "a click picks and previews it: %j" seen))
+  (press model :escape)
+  # /themes is such a picker.
+  (commands/open-themes-dialog model)
+  (check (get (dialog/current model) :hover-keeps-selection) "/themes keeps its selection under the pointer")
+  (press model :escape))
+
 (finish)

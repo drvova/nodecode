@@ -2679,7 +2679,10 @@
             (and (mm :button) (= :scrollbar (dialog :pressed)))
             (when-let [[top height] (dialog-body-band model dialog)]
               (dialog-scroll-to-bar model dialog (- y top) height))
-            (or (mm :button) (dialog-scrollbar-row model x y)) nil
+            # A dialog whose highlight changes the whole app (/themes'
+            # palette) is not previewed by a pointer passing over it: a
+            # click picks the row there.
+            (or (mm :button) (dialog :hover-keeps-selection) (dialog-scrollbar-row model x y)) nil
             (dialog-apply-hover model y))
           [model nil])
         :click
