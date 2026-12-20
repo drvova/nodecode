@@ -3187,4 +3187,25 @@
   (check (and (> (length ls) 1) (all |(and (string/has-prefix? "    " $) (not= 32 ($ 4))) (array/slice ls 1)))
          (string "its rows start two past the option's name: " (string/format "%j" ls))))
 
+(deftest "the footer's gauge, once it shows, stays at every wider width: a longer folder name joins only beside it"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (def was-cwd (os/cwd))
+  (def deep (util/path-join home "scratchpad" "agents" "r23d" "home" "work"))
+  (util/mkdirp deep)
+  (os/cd deep)
+  (var seen nil)
+  (loop [w :range [44 92 2]]
+    (def m (frame-model w 20))
+    (put m :target @{"provider" "mock" "model" "mock-large" "effort" "medium"})
+    (put (m :state) :session-usage @{:input 1 :output 1})
+    (put (m :state) :context-usage @{:input 5000 :cached 0 :cache-write 0 :provider "mock" :model "m"})
+    (def row (lay/plain-frame-row (footer-text m)))
+    (def gauge (string/find "━" row))
+    (when seen (check gauge (string/format "%d: the gauge shown from %d stays: %s" w seen row)))
+    (check (string/find "work" row) (string w ": the folder stays: " row))
+    (when (and gauge (not seen)) (set seen w)))
+  (check seen "the gauge shows at some width")
+  (os/cd was-cwd)
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
 (finish)

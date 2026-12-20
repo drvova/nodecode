@@ -22,8 +22,8 @@
 # Spacers are segments, painted by the pen; LEAD is the pen's :blank, the
 # room the lanes leave at the end its :pad.
 #
-#   (fit left right width &named lead trail min-gap flush align span fill)
-#                                     the laid bar: :segs :used :right :lead
+#   (fit left right width &named lead trail min-gap flush align span fill
+#        fallback-gap)                the laid bar: :segs :used :right :lead
 #   (render bar width pen)            its row string under a ui/layout pen
 #   (spans bar key)                   [from to value] of the segments
 #                                     carrying KEY (click targets)
@@ -43,8 +43,9 @@
   columns: a table of :segs (the segments in order, spacers included),
   :used (the columns LEAD and they take), :right (the alternative that
   stood, or nil) and :lead.  FILL, (fn [n]) -> segs or nil, draws the gap;
-  with no alternative fitting MIN-GAP the alternatives try FALLBACK-GAP,
-  and with none fitting that either it takes the room alone."
+  with no alternative fitting MIN-GAP the alternatives try FALLBACK-GAP (a
+  gap, or a list of narrowing gaps tried in turn), and with none fitting
+  those either it takes the room alone."
   [left right width &named lead trail min-gap flush align span fill fallback-gap]
   (default lead 0) (default trail 0) (default min-gap 0) (default flush true)
   (def left (text/clip-segs left (max 1 (- width lead)) :mark "…"))
@@ -54,7 +55,8 @@
   (def room (- width lead lw trail))
   (var chosen (first-fit min-gap))
   # An alternative at the narrower gap outranks the fill alone.
-  (when (and (not chosen) fallback-gap) (set chosen (first-fit fallback-gap)))
+  (each gap (if (indexed? fallback-gap) fallback-gap (if fallback-gap [fallback-gap] []))
+    (unless chosen (set chosen (first-fit gap))))
   (def alone (and (not chosen) fill (pos? room) (fill room)))
   (def segs @[])
   (var used (+ lead lw))

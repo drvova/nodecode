@@ -72,8 +72,8 @@
   "A chrome row for a WIDTH-column frame (ui/bar): LEFT segs from the gutter
   rail, the first of RIGHTS (alternative seg lists) that fits ending where
   the message boxes end, none when none fits."
-  [left rights width &named id fill min-gap]
-  (bar/node {:id id :left left :right rights :lead 3 :min-gap (or min-gap 2) :fill fill :fallback-gap (when min-gap 2)
+  [left rights width &named id fill min-gap fallback-gap]
+  (bar/node {:id id :left left :right rights :lead 3 :min-gap (or min-gap 2) :fill fill :fallback-gap (or fallback-gap (when min-gap 2))
              :trail (- width 2 (m/transcript-text-width width))}))
 
 (defn chrome-left-room
@@ -408,8 +408,12 @@
                      places)
               width :id :footer
               # A meter to show keeps its room: the folder is named shorter
-              # first (the gauge's columns and a blank each side).
+              # first (the gauge's columns and a blank each side).  Short
+              # of that, a longer name joins only beside the gauge's least
+              # (12 columns): the gauge outranks it, and then the folder
+              # the gauge's room.
               :min-gap (if gauge 16 2)
+              :fallback-gap (if gauge [12 2] 2)
               :fill (fn [n] (context-gauge-segs model n))))
 
 # ------------------------------------------------------------- the live bar
