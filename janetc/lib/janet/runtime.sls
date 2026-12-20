@@ -102,7 +102,10 @@
     (syntax-rules () [(_ e) (let ([v e]) (not (or (eq? v #f) (eq? v jnil))))]))
 
   ;; ---- keywords -----------------------------------------------------------
-  (define-record-type jkw (fields name) (sealed #t) (nongenerative janet-kw))
+  (define-record-type jkw (fields name hash) (sealed #t) (nongenerative janet-kw2))
+  ;; equal-hash gives every record the same hash, so tables keyed by keywords would degrade to
+  ;; a single chain. Keywords are interned, so a hash of the name, stored once, agrees with equal?.
+  (define (jhash x) (if (jkw? x) (jkw-hash x) (equal-hash x)))
   (define kw-table (make-hashtable string-hash string=?))
   ;; Shared by all threads: inserts take the lock, and a miss is checked again under it.
   (define kw-lock (make-mutex))
@@ -110,7 +113,7 @@
     (or (hashtable-ref kw-table name #f)
         (with-mutex kw-lock
           (or (hashtable-ref kw-table name #f)
-              (let ([k (make-jkw (string->immutable-string name))])
+              (let ([k (make-jkw (string->immutable-string name) (string-hash name))])
                 (hashtable-set! kw-table name k)
                 k)))))
 
@@ -227,8 +230,20 @@
         [(a) (op id a)]
         [(a b) (op a b)]
         [(a . rest) (fold-left op a rest)])))
-  (define $+ (fold-num '+ (lambda (a b) (jnorm (+ a b))) 0))
-  (define $* (fold-num '* (lambda (a b) (jnorm (* a b))) 1))
+  ;; Two or three fixnums (the common shapes of (+ a b c)) skip the fold and method dispatch.
+  (define-syntax define-fx-fold
+    (syntax-rules ()
+      [(_ name who prim id)
+       (define name
+         (let ([f (fold-num 'who (lambda (a b) (jnorm (prim a b))) id)])
+           (case-lambda
+             [(a b) (if (and (fixnum? a) (fixnum? b)) (jnorm (prim a b)) (f a b))]
+             [(a b c) (if (and (fixnum? a) (fixnum? b) (fixnum? c))
+                          (let ([ab (jnorm (prim a b))]) (if (fixnum? ab) (jnorm (prim ab c)) (f ab c)))
+                          (f a b c))]
+             [args (apply f args)])))]))
+  (define-fx-fold $+ + + 0)
+  (define-fx-fold $* * * 1)
   ;; The compiler turns (- x) into x times -1 (cfuns.c opreduce).
   (define $-
     (let ([sub (fold-num '- (lambda (a b) (jnorm (- a b))) 0)] [mul (binop "*" (lambda (a b) (jnorm (* a b))))])
@@ -505,15 +520,18 @@
   (define (struct-entries s)
     (let-values ([(ks vs) (hashtable-entries s)])
       (list-sort (lambda (x y) (fx< (jcompare (car x) (car y)) 0)) (map cons (vector->list ks) (vector->list vs)))))
-  (define (chain ok?)
+  (define-syntax chain
+    (syntax-rules ()
+      [(_ ok? fxop) (chain-of ok? (lambda (a b) (if (and (fixnum? a) (fixnum? b)) (fxop a b) (ok? (jcompare a b)))))]))
+  (define (chain-of ok? two)
     (case-lambda
-      [(a b) (ok? (jcompare a b))]
+      [(a b) (two a b)]
       [(a . rest) (let loop ([a a] [xs rest])
                     (or (null? xs) (and (ok? (jcompare a (car xs))) (loop (car xs) (cdr xs)))))]))
-  (define $< (chain (lambda (c) (fx< c 0))))
-  (define $> (chain (lambda (c) (fx> c 0))))
-  (define $<= (chain (lambda (c) (fx<= c 0))))
-  (define $>= (chain (lambda (c) (fx>= c 0))))
+  (define $< (chain (lambda (c) (fx< c 0)) fx<))
+  (define $> (chain (lambda (c) (fx> c 0)) fx>))
+  (define $<= (chain (lambda (c) (fx<= c 0)) fx<=))
+  (define $>= (chain (lambda (c) (fx>= c 0)) fx>=))
 
   ;; Structural for values (numbers, strings, tuples, structs); identity for mutable data.
   (define (jequal? a b)
@@ -566,7 +584,7 @@
             v))))
   ;; Janet numbers are all doubles, so 1 and 1.0 must name the same key.
   (define (jkey k) (if (and (flonum? k) (flinteger? k) (< (abs k) 1e15)) (exact k) k))
-  (define (new-table) (make-hashtable equal-hash equal?))
+  (define (new-table) (make-hashtable jhash equal?))
   ;; janet_table_put / janet_struct_put: nil and NaN keys are silently dropped.
   (define (ignored-key? k) (or (eq? k jnil) (and (flonum? k) (flnan? k))))
   (define (fill-table! h kvs)
@@ -2073,9 +2091,9 @@
                 (fxior (bc-doarg a 'slot 1 1 #f (arg 1)) (bc-doarg a 'constant 2 2 #f (arg 2)))]))))
   (define (bc-asm1 parent s flags)
     (let* ([def (make-bcdef jnil jnil 0 0 0 #f #f #f 0 '#() '#() '#() '#() #f #f #f #f)]
-           [a (make-bcasm parent def 0 0 (bc-get s "name") (make-hashtable equal-hash equal?)
-                          (make-hashtable equal-hash equal?) (make-hashtable equal-hash equal?)
-                          (make-hashtable equal-hash equal?))])
+           [a (make-bcasm parent def 0 0 (bc-get s "name") (make-hashtable jhash equal?)
+                          (make-hashtable jhash equal?) (make-hashtable jhash equal?)
+                          (make-hashtable jhash equal?))])
       (define (assert! c msg) (unless c (bc-asm-error a msg)))
       (define (int-or k d) (let ([x (bc-get s k)]) (if (bc-int? x) (exact x) d)))
       (assert! (hashtable? s) "expected struct or table for assembly source")
@@ -3996,7 +4014,7 @@
   ;; tagged captures are remembered for backref and backmatch.
   (define-record-type jpeg (fields pattern (mutable matcher)) (sealed #t) (nongenerative janet-peg))
   (define peg-builtins
-    (let* ([g (make-hashtable equal-hash equal?)]
+    (let* ([g (make-hashtable jhash equal?)]
           [r (lambda (k v) (hashtable-set! g ($kw k) v))])
       (for-each (lambda (e) (r (car e) (cadr e)))
         '(("d" (range "09")) ("a" (range "az" "AZ")) ("w" (range "az" "AZ" "09"))
@@ -4083,7 +4101,7 @@
 
   (define (peg-compile pat)
     (let ([rules (make-eq-hashtable)]   ; grammar table -> (key -> box of matcher)
-          [tagnums (make-hashtable equal-hash equal?)] [backref? #f])
+          [tagnums (make-hashtable jhash equal?)] [backref? #f])
       ;; Tags are numbered from 1 in order of first use, as emit_tag; only (debug) shows them.
       (define (tag! k) (unless (hashtable-contains? tagnums k) (hashtable-set! tagnums k (fx+ 1 (hashtable-size tagnums)))) k)
       (define (opt-tag rest) (if (and (pair? rest) (not (eq? (car rest) jnil))) (tag! (car rest)) jnil))
@@ -4100,7 +4118,7 @@
                 [else (loop (cdr gs))])))
       ;; One matcher per rule of a grammar; a box breaks the cycle of recursive rules.
       (define (rule-in g k p gs)
-        (let* ([per (or (hashtable-ref rules g #f) (let ([h (make-hashtable equal-hash equal?)]) (hashtable-set! rules g h) h))]
+        (let* ([per (or (hashtable-ref rules g #f) (let ([h (make-hashtable jhash equal?)]) (hashtable-set! rules g h) h))]
                [bx (hashtable-ref per k #f)])
           (if bx
               (lambda (st i) ((unbox bx) st i))
@@ -6876,8 +6894,8 @@
   (define (peg-op x) (let loop ([i 0]) (if (eq? (vector-ref peg-op-names i) x) i (loop (fx+ i 1)))))
   (define (peg->bytecode pat)
     (let ([bc (make-vector 16 0)] [n 0] [consts '()] [nconst 0]
-          [tags (make-hashtable equal-hash equal?)] [nexttag 1] [depth 1024]
-          [root (cons (make-hashtable equal-hash equal?) #f)])
+          [tags (make-hashtable jhash equal?)] [nexttag 1] [depth 1024]
+          [root (cons (make-hashtable jhash equal?) #f)])
       (define (push! w)
         (when (fx= n (vector-length bc))
           (let ([v (make-vector (fx* 2 n) 0)]) (do ([i 0 (fx+ i 1)]) ((fx= i n)) (vector-set! v i (vector-ref bc i))) (set! bc v)))
@@ -6922,7 +6940,7 @@
       (define (lookup-chain g k)
         (let loop ([g g]) (cond [(not g) #f] [(hashtable-ref (car g) k #f) => (lambda (v) (cons v g))] [else (loop (cdr g))])))
       (define (grammar-of tab g)
-        (let ([h (make-hashtable equal-hash equal?)])
+        (let ([h (make-hashtable jhash equal?)])
           (let-values ([(ks vs) (hashtable-entries tab)])
             (vector-for-each (lambda (k v) (when (jkw? k) (hashtable-set! h k v))) ks vs))
           (cons h g)))
