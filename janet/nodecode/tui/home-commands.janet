@@ -533,11 +533,10 @@
              (def command (btw-command text))
              (cond
                (or (empty? text) (find |($ :pending) thread)) (dialog/set-dialog model d)
-               # A command typed as a follow-up: said in the pane, the line kept.
+               # A command typed as a follow-up: the pane left closed and the
+               # line put back in the composer to run, as after /btw COMMAND.
                command
-               (do (dialog/set-dialog model d)
-                 (composer/show-status model (string "/" command " is a command, not a question: Esc closes /btw, then run it")
-                                       :error-p true :about d))
+               (composer/refuse-line model text (string "/" command " is a command, not a question: Enter runs it"))
                (open-btw model text (filter |(not ($ :error)) thread)))
              nil)
            :kind :btw :searchable true :search-placeholder "Ask a follow-up…"

@@ -3797,10 +3797,9 @@ print(json.dumps(res))
   (type-string model "/tree")
   (press model :enter)
   (check (= 1 (length calls)) "a command typed as a follow-up is not asked")
-  (check (= d (dialog/current model)) "the pane stays")
-  (check (= "/tree is a command, not a question: Esc closes /btw, then run it" (status-said model)) (status-said model))
-  (check (= "/tree" (d :search)) "the typed line is kept")
-  (press model :escape)
+  (check (nil? (dialog/current model)) "the pane closes")
+  (check (= "/tree is a command, not a question: Enter runs it" (status-said model)) (status-said model))
+  (check (= "/tree" (editor/value (model :editor))) "the typed line is put back in the composer, to run")
   (history/replace-composer-text model ""))
 
 (deftest "/clear on a session with nothing said yet stays, said so, and makes no other empty session"
