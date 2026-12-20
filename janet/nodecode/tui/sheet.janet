@@ -91,13 +91,16 @@
 (defn sheet-box
   "[x y w h edges]: where a sheet asking WANT-W x WANT-H stands on a WIDTH x
   HEIGHT frame -- centred over the rows above the footer, a row and a margin
-  clear of their edges -- or, under 50 columns or 16 rows, or WHOLE, every
-  one of those rows from the top."
-  [width height want-w want-h &named whole composer-rows]
+  clear of their edges -- or, under 50 columns or 16 rows, or WHOLE, or
+  when the box would cut what the sheet NEEDS (its rows, at most WANT-H),
+  every one of those rows from the top."
+  [width height want-w want-h &named whole composer-rows need]
   # Clear of the composer's box too (its rows and two pads): over it, the
   # box peeked out around the sheet as a second frame.
   (def bottom (if (m/shell-footer? height) (- height 3 (+ 2 (or composer-rows 1))) height))
-  (if (or whole (< width 50) (< bottom 16))
+  # A sheet cut short beside the composer's idle rows (keys go to the
+  # sheet) takes them instead, as a short window's does.
+  (if (or whole (< width 50) (< bottom 16) (> (min want-h (or need 0)) (- bottom 2)))
     # Edgeless from the top, nothing peeks out around it: the composer's
     # rows (keys go to the sheet) are the list's too.
     [0 0 width (if (m/shell-footer? height) (- height 3) height) false]
@@ -110,13 +113,14 @@
       [;(box :rect) true])))
 
 (defn paint-sheet
-  "SHEET for a WIDTH x HEIGHT frame, SIZE the [columns rows] it asks: WIDE
+  "SHEET for a WIDTH x HEIGHT frame, SIZE the [columns rows] it asks (and
+  the rows its content needs, when known): WIDE
   builds it from 84 columns, STACKED narrower, each (fn [sheet edges width
   height]) answering its ui/layout tree; a part with a caret leaves it in the sheet's
   :caret.  [rows x y caret]."
   [model sheet width height size wide stacked]
   (def [x y w h edges] (sheet-box width height (size 0) (size 1) :whole (model :dialog-fullscreen)
-                                   :composer-rows (m/composer-visible-rows model)))
+                                   :composer-rows (m/composer-visible-rows model) :need (get size 2)))
   (put sheet :hits (hit/regions))
   (put sheet :stacked (< w 84))
   # Wide, the detail always shows: a detail opened while narrow is not
@@ -636,7 +640,11 @@
                          :items items :detail detail :keys keys :sel 0 :offset 0 :detail-offset 0
                          :query "" :open nil :empty-label "Nothing here" ;kvs))
   (put sheet :paint (fn [model sheet width height]
-                      (paint-sheet model sheet width height [110 32] list-sheet-wide list-sheet-stacked)))
+                      # Every item and the rows round the list: the wide
+                      # sheet's title, search and their blanks, its pads
+                      # and its edges.
+                      (paint-sheet model sheet width height [110 32 (+ 9 (length (or (sheet :items) [])))]
+                                   list-sheet-wide list-sheet-stacked)))
   (put sheet :key list-sheet-key)
   (put sheet :paste (fn [model sheet text] (put sheet :query (string (sheet :query) text)) (put sheet :sel 0)))
   (put sheet :wheel (fn [model sheet delta x y]

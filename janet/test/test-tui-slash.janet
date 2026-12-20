@@ -3410,4 +3410,16 @@
   (check (nil? (slash/parse-slash-input "/etc/ what is in here")) "a folder that is no command is a path, a prompt")
   (check (nil? (slash/parse-slash-input "/help/topics")) "a path past the slash stays a path"))
 
+(deftest "sheet: a list the box beside the composer would cut takes the composer's rows, edgeless, and shows every item"
+  (def [_ y _ h edges] (sheet/sheet-box 80 24 110 32 :composer-rows 1 :need 29))
+  (check (and (= 0 y) (not edges) (= 21 h)) (string/format "80x24, 20 items: from the top, every row above the footer: %j" [y h edges]))
+  (def [_ _ _ _ few-edges] (sheet/sheet-box 80 24 110 32 :composer-rows 1 :need 12))
+  (check few-edges "a short list keeps its box clear of the composer")
+  (def model (frame-model 80 24))
+  (def s (sheet/open-list-sheet model "Things" (seq [i :range [0 18]] @{:label (string "thing " i)})
+                                (fn [item] @[]) [["enter" "pick"] ["esc" "close"]]))
+  (def rows (sheet-rows model))
+  (check (rows-carry? rows "thing 17") (string/join rows "\n"))
+  (press model :escape))
+
 (finish)
