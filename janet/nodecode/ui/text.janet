@@ -147,7 +147,14 @@
         (-- i))
       (string "…" (string/join kept "")))))
 
-(defn clip-path "PATH in WIDTH columns: its head, an … and whole trailing folders." [path width]
+(defn clip-path
+  "PATH in WIDTH columns: its head, an … and whole trailing folders.  A
+  file's name too long for the room alone keeps its start and its end
+  (`…/alpha-be…kappa-2.md'), so the name and its extension still show."
+  [path width]
+  (defn middle [name w]
+    (def front (div (dec w) 2))
+    (string (take-prefix name front) (clip-tail name (- w front))))
   (if (<= (display-width path) width) path
     # Windows paths cut at their own separator.
     (let [sep (if (and (string/find "\\" path) (not (string/find "/" path))) "\\" "/")
@@ -164,7 +171,10 @@
         (unless stop
           (def w (+ (display-width p) (if (empty? kept) 0 1)))
           (if (<= (+ used w) room) (do (array/insert kept 0 p) (+= used w)) (set stop true))))
-      (if (empty? kept) (clip path width) (string head "…" sep (string/join kept sep))))))
+      (cond (not (empty? kept)) (string head "…" sep (string/join kept sep))
+            (and (= 1 (length parts)) (empty? head) (>= width 5)) (middle path width)
+            (>= room 5) (string head "…" sep (middle (first parts) room))
+            (clip path width)))))
 
 (defn pad
   "TEXT clipped (an … at the cut) and padded with spaces to exactly WIDTH

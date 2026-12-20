@@ -2165,4 +2165,14 @@ print(json.dumps(res))
   (check (= "░░" (last squares)) "the free room the lightest")
   (dialog/set-dialog model nil))
 
+(deftest "/export's notice keeps a long file name's start and end, its -2 included"
+  (each [w h] [[60 16] [80 24]]
+    (def model (frame-model w h))
+    (def name "alpha-beta-gamma-delta-epsilon-zeta-eta-theta-iota-kappa-2.md")
+    (each path [(string "/tmp/scratch/agents/r25b/home/exp/" name) (string (os/cwd) "/" name)]
+      (def said (commands/export-notice model path))
+      (check (string/has-suffix? "kappa-2.md" said) said)
+      (check (string/find "…/alpha-" said) said)
+      (check (<= (text/display-width said) (composer/status-width model)) said))))
+
 (finish)
