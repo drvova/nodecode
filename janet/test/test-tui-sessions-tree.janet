@@ -998,4 +998,17 @@
   (def a (find |(= "a" ($ :value)) rows))
   (check (and a (string/find "1 fork" (a :detail)) (not (string/find "unsent" (a :detail)))) (string "its parent: " (and a (a :detail)))))
 
+(deftest "sessions: a folded tree under Today reads the age of the fork worked in today, not its 5-day-old root's"
+  (def now (* 1000 (os/time)))
+  (def es [@{"id" "r" "title" "Run ls then say done" "parent_id" :null "depth" 0 "updated_at" (iso (- now (* 5 86400000))) "working_directory" "/w"}
+           @{"id" "r1" "title" "the fork" "parent_id" "r" "depth" 1 "updated_at" (iso (- now 180000)) "working_directory" "/w"}])
+  (def sorted (commands/newest-trees-first es))
+  (def folded (commands/session-tree-rows sorted @{} nil now 60))
+  (check (= (commands/session-day-heading (- now 180000) now) ((first folded) :label)) "the tree sits under its fork's day")
+  (def root (find |(= "r" ($ :value)) folded))
+  (check (string/has-prefix? "3m ago" (root :detail)) (string "folded, the root reads its tree's age: " (root :detail)))
+  (def opened (commands/session-tree-rows sorted @{"r" true} nil now 60))
+  (check (string/has-prefix? "5d ago" ((find |(= "r" ($ :value)) opened) :detail)) "opened, the root reads its own age")
+  (check (string/has-prefix? "3m ago" ((find |(= "r1" ($ :value)) opened) :detail)) "and the fork its own"))
+
 (finish)

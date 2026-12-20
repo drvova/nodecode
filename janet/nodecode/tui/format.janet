@@ -50,10 +50,10 @@
    (string (weekday-names (d :week-day)) " " (inc (d :month-day)) " " (month-names (d :month)))])
 
 (defn age-ago
-  "How long ago ISO-8601 AT was: `just now', `12m ago', `3h ago', `2d ago';
-  empty when AT reads as no time."
+  "How long ago AT was, ISO-8601 or Unix milliseconds: `just now', `12m
+  ago', `3h ago', `2d ago'; empty when AT reads as no time."
   [at]
-  (def ms (and (string? at) (iso-8601-ms at)))
+  (def ms (cond (number? at) at (string? at) (iso-8601-ms at)))
   (if ms
     (let [s (max 0 (math/floor (- (os/time) (/ ms 1000))))]
       (cond (< s 60) "just now" (< s 3600) (string (div s 60) "m ago") (< s 86400) (string (div s 3600) "h ago")

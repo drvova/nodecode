@@ -447,7 +447,10 @@
     # The age first, at one width: two sessions with one title in one
     # folder differ by it, and every folder starts in one column after it.
     # The forks count follows the folder, where room is left for it.
-    (put r :detail (let [age (string/format "%-8s" (format/age-ago (e "updated_at")))
+    # A folded tree is aged by its newest member, as its day heading is:
+    # a fork worked in today makes a 5-day-old root read today.
+    (put r :detail (let [age (string/format "%-8s" (format/age-ago (or (and n (not (open (e "id"))) (e "tree_updated_ms"))
+                                                                        (e "updated_at"))))
                          forks (tail-text e n)
                          second (cond one-folder (string/format "%-8s" (msgs e))
                                       # Under six columns a folder is a lone "…" that names nothing: none.
