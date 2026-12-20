@@ -3163,6 +3163,21 @@
   (check (string/find "…" last-body) (string "the cut summary says so: " (string/format "%q" rows)))
   # A tab's key takes no column: the sentence wraps at the row's width.
   (check (string/find "These 7 days," (rows 1)) (string "the first row is no two-word fragment: " (string/format "%q" rows)))
+
+(deftest "/help at 60 columns: Right on a key's row reads its words whole, a cut Ctrl+C included"
+  (def model (frame-model 60 16))
+  (commands/open-help-dialog model)
+  (type-string model "ctrl")
+  (def d (dialog/current model))
+  (put d :selection (find-index |(= "Ctrl+C" ($ :label)) (dialog/picker-visible-rows d)))
+  (check (string/find "→  more" (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n")) "a key's row offers more")
+  (press model :right)
+  (check (= "Ctrl+C" ((dialog/current model) :title)) ((dialog/current model) :title))
+  (def page (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "twice quits" page) (string "the words read whole: " page))
+  (check (not (string/find "Usage:" page)) "a key has no usage line")
+  (press model :escape)
+  (check (= "Ctrl+C" ((dialog/picker-highlighted-row (dialog/current model)) :label)) "back on its row")
   (press model :escape))
 
 (finish)

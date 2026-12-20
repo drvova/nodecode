@@ -165,32 +165,34 @@
       (let [chords (keys/keybind-chords-label (model :keymap) action)
             # The key column holds one chord, so the descriptions stay in
             # one column; the others are named after the words.
-            [lead & more] (if chords (string/split " / " chords) [nil])]
+            [lead & more] (if chords (string/split " / " chords) [nil])
+            how (if chords (string "Press " chords ": " words) (string words ": no key is bound to it"))]
         (row :label (or lead "unbound")
              # Ctrl+D quits on an empty prompt only: over a draft it deletes.
              :detail (if (empty? more) words
                        (string words " · also " (string/join more ", ")
                                (if (and (= action :quit) (find |(= "Ctrl+D" $) more)) " (empty prompt)" "")))
              :search (or chords "")
-             :value {:key-help (if chords (string "Press " chords ": " words)
-                                 (string words ": no key is bound to it"))})))
+             # Enter says how; Right reads it whole, as a command's longer help.
+             :value {:key-help how} :help how)))
    # Esc is no keymap action (it cannot be rebound), yet a search for it finds it.
-   (row :label "Esc" :detail "Close a menu or dialog, else stop the turn"
-        :value {:key-help "Press Esc: close a menu or dialog, else stop the turn"})])
+   (let [how "Press Esc: close a menu or dialog, else stop the turn"]
+     (row :label "Esc" :detail "Close a menu or dialog, else stop the turn" :value {:key-help how} :help how))])
 
 (defn- open-command-help
   "Right on /help's row R: the command's usage line, then its longer
-  help a row a sentence, each wrapped at the panel's width on every paint
-  (a resize wraps them again), Esc or Left back on its row in HELP."
+  help (a key's words alone) a row a sentence, each wrapped at the panel's
+  width on every paint (a resize wraps them again), Esc or Left back on its
+  row in HELP."
   [model help r]
-  (def usage (row :label (r :usage) :tone :muted :wrap true))
+  (def usage (if (r :usage) [(row :label (r :usage) :tone :muted :wrap true)] []))
   (def lines (seq [para :in (string/split ". " (r :help))
                    :let [para (string/trimr para ".")]
                    :when (not (empty? para))]
                (row :label (string para ".") :wrap true)))
   (def back (fn [model] (dialog/back-to model help)))
   (dialog/come-back-to model help)
-  (dialog/open-picker-dialog model (r :label) [usage ;lines] nil
+  (dialog/open-picker-dialog model (r :label) [;usage ;lines] nil
                              :on-cancel back
                              :hint "esc back  ↑↓ scroll")
   # Left goes back as Esc does, as /settings' details page does.
