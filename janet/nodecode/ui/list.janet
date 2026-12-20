@@ -16,12 +16,14 @@
 #   (scroll-offset count sel offset h) the offset keeping SEL in H rows,
 #                                      moved as little as it can be
 #   (viewport total sel offset h)      [sel offset visible]
+#   (shown-rows items offset visible)  the rows that show: a heading last,
+#                                      its items below, is left blank
 #   (scrollbar-thumb track visible total scroll &named round-fn fits-nil)
 #   (scrollbar-cell top height row)    :thumb, :track or nil
 #   (scroll-marks canvas x top bottom offset rows count ink)
 #   (match-score query fields)         how well an item answers a query
 #   (rank items query fields-of)       the items answering, best first
-#   (paint canvas x y w h count sel offset paint-row &named marks-ink hits on-click)
+#   (paint canvas x y w h count sel offset paint-row &named marks-ink hits on-click items)
 
 (import ./canvas)
 (import ./hit)
@@ -63,6 +65,17 @@
     (let [visible (min total height)
           selected (min selected (dec total))]
       [selected (scroll-offset total selected offset visible) visible])))
+
+(defn shown-rows
+  "How many of the VISIBLE rows of a window from OFFSET over ITEMS show:
+  all but a last one that is a heading with items below it -- left blank,
+  the heading comes into view with its first item (alone it says
+  nothing).  A one-row window shows what it has."
+  [items offset visible]
+  (if (and (> visible 1) (get (get items (+ offset visible -1)) :heading)
+           (< (+ offset visible) (length items)))
+    (dec visible)
+    visible))
 
 (defn scrollbar-thumb
   "The thumb for a track of TRACK-HEIGHT rows over TOTAL-ROWS of content with
@@ -189,10 +202,12 @@
   "COUNT items in the W x H window from X, Y of canvas C, SEL chosen, from
   OFFSET as `scroll-offset` settles it: (PAINT-ROW index row selected) draws
   each; with HITS (ui/hit regions) a click on a row runs (ON-CLICK index);
-  scroll marks in MARKS-INK at the right edge.  The offset painted from."
-  [c x y w h count sel offset paint-row &named marks-ink hits on-click]
+  scroll marks in MARKS-INK at the right edge; given the ITEMS, a heading
+  that would end the window is left blank (`shown-rows').  The offset
+  painted from."
+  [c x y w h count sel offset paint-row &named marks-ink hits on-click items]
   (def offset (scroll-offset count sel offset h))
-  (for i 0 (min h (- count offset))
+  (for i 0 (if items (shown-rows items offset (min h (- count offset))) (min h (- count offset)))
     (def at (+ offset i))
     (paint-row at (+ y i) (= at sel))
     (when (and hits on-click) (hit/add hits (+ y i) x (+ x w) (fn [& _] (on-click at)))))

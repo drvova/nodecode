@@ -513,7 +513,7 @@
                                         (if (find |(and (indexed? $) (= "enter" ($ 0))) (or (sheet-keys sheet) []))
                                           @{:type :key :code :enter :mod 0 :text ""}
                                           (when (sheet :stacked) (put sheet :open true) nil)))))))
-                       :marks-ink (sheet-ink :muted :ground ground))))))
+                       :marks-ink (sheet-ink :muted :ground ground) :items v)))))
 
 (defn- rail-width
   "The rail's columns at a sheet WIDTH wide: a third (36 at most), or as

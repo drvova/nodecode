@@ -531,9 +531,7 @@
   # A taller view that would end on one leaves its last row blank rather
   # than move on past a row not yet seen: the heading comes into view with
   # its first row, the next page starting at it.
-  (when (and (> visible 1) (get (get rows (+ offset visible -1)) :heading)
-             (< (+ offset visible) (length rows)))
-    (-- visible))
+  (set visible (list/shown-rows rows offset visible))
   (put dialog :view-offset offset)
   [selection offset visible])
 

@@ -4005,4 +4005,17 @@
            (string/format "%d: the models' header names each part its row shows:\n%s\n%s" w mhead mrow))
     (press model :escape)))
 
+(deftest "settings: the sheet's list never ends on a bare heading, its row left blank till the heading's first item shows"
+  (each [w h] [[56 16] [56 17] [56 18] [56 19] [56 20] [40 16]]
+    (def model (frame-model w h))
+    (frame/run-slash model "/settings")
+    (def headings (seq [it :in (settings-sheet/settings-items model) :when (it :heading)] (it :label)))
+    (def rows (sheet-rows model))
+    (def footer (find-index |(string/find "esc  close" $) rows))
+    (def listed (filter |(not (empty? (string/trim (string/replace-all "▾" "" (string/replace-all "▴" "" $)))))
+                        (array/slice rows 2 footer)))
+    (def last-row (string/trim (string/replace-all "▾" "" (last listed))))
+    (check (not (index-of last-row headings)) (string/format "%dx%d: the list ends on %q" w h last-row))
+    (press model :escape)))
+
 (finish)
