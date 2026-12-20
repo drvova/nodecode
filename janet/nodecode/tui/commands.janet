@@ -1958,10 +1958,11 @@
                             # A session with no prompt has nothing to drop: said
                             # before any menu opens, as /export and /fork do.
                             # An amount typed keeps its line, as any refusal does.
-                            (paint/home-screen? model) (if (empty? t) (show model "Nothing to evict yet: the session has no prompt")
-                                                         (composer/refuse-line model line "Nothing to evict yet: the session has no prompt"))
-                            (m/unsent-fork? model) (if (empty? t) (show model (home/unsent-fork-text "evict" model) :wrap true)
-                                                     (composer/refuse-line model line (home/unsent-fork-text "evict" model)))
+                            # Each named by the word typed: /compact is told "Nothing to compact".
+                            (paint/home-screen? model) (let [why (string "Nothing to " (said-name "evict") " yet: the session has no prompt")]
+                                                         (if (empty? t) (show model why) (composer/refuse-line model line why)))
+                            (m/unsent-fork? model) (let [why (home/unsent-fork-text (said-name "evict") model)]
+                                                     (if (empty? t) (show model why :wrap true) (composer/refuse-line model line why)))
                             (empty? t) (open-evict-dialog model)
                             (home/api-call model "POST" (string "/api/gateway/sessions/" (m/session-id model) "/evict")
                                       (if through {"through" through} {"percent" percent})

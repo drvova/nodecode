@@ -1957,7 +1957,7 @@ print(json.dumps(res))
   (def lane-was commands/lane-call)
   (var navigated false)
   (set commands/lane-call (fn [&] (set navigated true)))
-  (each [line verb] [["/undo" "undo"] ["/redo" "redo"] ["/evict" "evict"] ["/compact" "evict"]]
+  (each [line verb] [["/undo" "undo"] ["/redo" "redo"] ["/evict" "evict"] ["/compact" "compact"]]
     (run-line model line)
     (check (= (string "Nothing to " verb " yet: this fork is kept once you send a prompt") (status-said model))
            (string line ": " (status-said model)))
@@ -2848,5 +2848,19 @@ print(json.dumps(res))
   (check (= "/channels: status does not take “x”: /channels status takes nothing after it"
             (verbs/extra-words-text "Status" ["x"] "/channels status takes nothing after it" :command "Channels"))
          "a cell's verb typed in capitals is said in lower case"))
+
+(deftest "/compact with nothing to drop is told \"Nothing to compact\", by the word typed"
+  (stub)
+  (def model (frame-model))
+  (run-line model "/compact")
+  (check (= "Nothing to compact yet: the session has no prompt" (status-said model)) (status-said model))
+  (run-line model "/compact half")
+  (check (= "Nothing to compact yet: the session has no prompt" (status-said model)) "a typed amount too")
+  (editor/reset (model :editor))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (put model :standby-fork @{"id" "s-home" "parent_id" "s-up" "message_count" 0 "unsent" true})
+  (run-line model "/compact half")
+  (check (string/has-prefix? "Nothing to compact yet: " (status-said model)) (string "an unsent fork: " (status-said model)))
+  (check (= "/compact half" (editor/value (model :editor))) "an amount typed keeps its line"))
 
 (finish)
