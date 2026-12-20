@@ -3514,4 +3514,31 @@ print(json.dumps({"seen": seen}))
     (def shown (string/split " " (string/trimr (string/slice tip 4) "…")))
     (check (find |(= $ (last shown)) words) (string/format "%dx%d: %q ends on a whole word" w h tip))))
 
+(deftest "letters typed into a list with no search are said aside, and the Enter after them picks nothing"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (defn press [code &opt md] (frame/update model (msg/key code :mod (or md 0))))
+  (var picked nil)
+  (dialog/open-picker-dialog model "Export as Markdown"
+                             [(dialog/picker-row :label "This folder" :value 1) (dialog/picker-row :label "Somewhere else" :value 2)]
+                             (fn [m v] (set picked v) nil))
+  (press "u" msg/mod-ctrl)
+  (each c ["/" "c" "l" "e" "a" "r"] (press c))
+  (check (string/find "takes no typing: esc closes it" (screen)) (screen))
+  (press :enter)
+  (check (nil? picked) "the Enter that ends the typing picks no row")
+  (check (dialog/current model) "the list stays open")
+  (check (string/find "takes no typing" (screen)) "and says why again")
+  (press :enter)
+  (check (= 1 picked) "an Enter on its own picks the highlighted row")
+  # Moving through the list first makes the Enter a choice again.
+  (set picked nil)
+  (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "One" :value 1) (dialog/picker-row :label "Two" :value 2)]
+                             (fn [m v] (set picked v) nil))
+  (press "x")
+  (press :down)
+  (press :enter)
+  (check (= 2 picked) "an arrow after the typing gives Enter back"))
+
 (finish)

@@ -2200,6 +2200,10 @@
     (dialog-body-viewport dialog visible)
     true))
 
+(def- no-search-typing-text
+  "What a list with no search says to keys typed into it."
+  "This list takes no typing: esc closes it, then type in the composer")
+
 (var connect-key-hook
   "(fn [model dialog k] -> truthy when the /models wizard took the key)."
   nil)
@@ -2220,7 +2224,12 @@
     (let [rows (picker-visible-rows dialog)
           count (length rows)
           delta (cond (or (= code :up) (and ctrl (= code "p"))) -1
-                      (or (= code :down) (and ctrl (= code "n"))) 1)]
+                      (or (= code :down) (and ctrl (= code "n"))) 1)
+          # Letters typed into a list with no search (meant for the
+          # composer) are kept from the next key: the Enter that ends them
+          # picks nothing.
+          typed-aside (dialog :typed-aside)]
+      (put dialog :typed-aside nil)
       (cond
         # A field keeps its keys, but PgUp/PgDn page a scrolling summary
         # over it (a channel's guide): the field has no use for them.
@@ -2270,6 +2279,8 @@
         # Rows that only inform: Enter has nothing to take, and keeps them.
         (and (= code :enter) (not (dialog :on-toggle)) (nil? (dialog :on-select)))
         nil
+        (and (= code :enter) typed-aside)
+        (composer/show-status model no-search-typing-text)
         (= code :enter)
         (do (unless (dialog :enter-keeps) (set-dialog model nil))
           (if (dialog :on-toggle)
@@ -2297,7 +2308,11 @@
         (let [d (if (= code :left) -1 1)]
           (when (< -1 (+ (dialog :tab) d) (length (dialog :tabs))) (picker-tab-mutate dialog d)))
         (and (dialog :searchable) (or (= code :backspace) (and ctrl (index-of code ["u" "w"])) (field/printable? code :ctrl ctrl :alt alt)))
-        (picker-search-key dialog code :ctrl ctrl :alt alt))
+        (picker-search-key dialog code :ctrl ctrl :alt alt)
+        # No search to take them: say so, rather than drop them unseen.
+        (and (not (dialog :searchable)) (field/printable? code :ctrl ctrl :alt alt))
+        (do (put dialog :typed-aside true)
+          (composer/show-status model no-search-typing-text)))
       (when (= dialog (current model)) (picker-notify-highlight model dialog))
       true)))
 
