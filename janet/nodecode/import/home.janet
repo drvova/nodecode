@@ -26,6 +26,7 @@
 (import ../util)
 (import ../json)
 (import ../layer)
+(import ../paths)
 (import ./text)
 (import ./toml)
 (import ./yaml)
@@ -518,6 +519,13 @@
         (def w (if-let [f (first (worlds/detect))] (f :world) (worlds/find-world "claude")))
         (text/fail "no home at " file ": it is your home folder, where each coding agent keeps its own: /import "
                    (w :name) " brings " (w :label) " over"))
+      # The home this import lands in, or a folder holding it: reading it
+      # would copy this home's own history and settings back into itself.
+      (when (util/dir? real)
+        (def here (dir-path (or (and (util/exists? (paths/home)) (os/realpath (paths/home))) (paths/home))))
+        (when (string/has-prefix? file here)
+          (text/fail "no home at " file ": " (if (= file here) "it is this home" "it holds this home")
+                     ", and /import reads another coding agent's home into this one")))
       # A folder that is no agent's home (/tmp, a work folder) is refused
       # before the walk goes five levels into whatever sits below it.
       (unless (or named (not (util/dir? real)) (home-at-top? file))

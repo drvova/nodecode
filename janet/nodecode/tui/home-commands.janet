@@ -964,6 +964,13 @@
   back, and FIELD (the folder dialog it was typed in) opens again with the
   path kept and the refusal under it."
   [model source named &opt typed field]
+  # A folder that is there is read, and named, as the folder it is: `..'
+  # as ~/work/home, the same path whatever the server's working folder.
+  (def real (when (and (string? source) (nil? (worlds/find-world source)))
+              (def p (util/resolve-path source))
+              (when (util/exists? p) (os/realpath p))))
+  (def source (or real source))
+  (def named (if real (util/home-abbreviated real) named))
   (def request {"source" source})
   # The admin calls answer in turn: a second read would wait behind the
   # first, its answer landing on whatever line stands then.
@@ -974,7 +981,7 @@
             (show model why :error-p true)))
     (do
       (put model :import-reading named)
-      (show model (string "import: reading " named "…"))
+      (show model (string "Reading " (text/clip-path named (- (composer/status-width model) 9)) "…"))
       (admin-call model "import" [request false]
                   (fn [model text error-p]
                     (put model :import-reading nil)
@@ -1022,7 +1029,7 @@
                           [(row :label "Close" :value false :detail "nothing here to bring over")])
                         (fn [model yes]
                           (when yes
-                            (show model "import: bringing it over…")
+                            (show model (string "Bringing " (text/clip-path named (- (composer/status-width model) 15)) " over…"))
                             (admin-call model "import" [request true]
                                         (fn [model text error-p] (show model text :error-p error-p :title "/import"))))
                           nil)

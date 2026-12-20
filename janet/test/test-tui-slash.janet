@@ -1803,7 +1803,7 @@
 
 (deftest "a status saying work is under way stands until its answer"
   (def model (frame-model 100 30))
-  (composer/show-status model "import: reading Claude Code…")
+  (composer/show-status model "Reading Claude Code…")
   (put-in model [:composer-status :born] (- (os/clock :monotonic) 60))
   (check (composer/active-status model) "still up a minute on")
   (composer/show-status model "done")

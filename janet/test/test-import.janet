@@ -1086,4 +1086,24 @@ mcp_servers:
   (def why (try (do (home/open-home "claude" (api/settings)) "opened") ([e] (string e))))
   (check (= "no Claude Code home here: looked for ~/.claude/ and ~/.claude.json" why) why))
 
+(deftest "this home, or a folder holding it, is refused as a source"
+  (def [home box] (fresh))
+  # A home with what an agent keeps at its top, as a nodecode home has.
+  (write-file home "config.jsonc" "{}\n")
+  (write-file home "AGENTS.md" "# Rules\n\nSmall diffs.\n")
+  (def here (string (os/realpath home) "/"))
+  (def why (try (do (home/open-home home (api/settings)) "opened") ([e] (string e))))
+  (check (= (string "no home at " here ": it is this home, and /import reads another coding agent's home into this one") why) why)
+  (util/mkdirp (util/path-join home "work"))
+  (def why (try (do (home/open-home (string home "/work/..") (api/settings)) "opened") ([e] (string e))))
+  (check (string/find "it is this home" why) (string "a path that comes back to it too: " why))
+  (def above (util/path-join box "above"))
+  (write-file above "AGENTS.md" "# Rules\n\nSmall diffs.\n")
+  (write-file above "home/config.jsonc" "{}\n")
+  (paths/set-home! (util/path-join above "home"))
+  (def why (try (do (home/open-home above (api/settings)) "opened") ([e] (string e))))
+  (check (string/find "it holds this home" why) why)
+  (check (has? (try (plan/make-plan (api/settings) :src above) ([e] (string e))) "it holds this home") "the plan is refused too")
+  (paths/set-home! home))
+
 (finish)
