@@ -1835,7 +1835,7 @@
   (check (empty? (connection/tls-peer-facts nil)) "a plain transport gives no facts")
   # Through a proxy the ✗ is the proxy's: it leads, the TLS to it after.
   (def proxied (connection/connection-rows :not-private (merge @{:host "api.anthropic.com" :https true :proxy "http://127.0.0.1:3128"} facts) nil nil))
-  (check (= [:no "Through proxy http://127.0.0.1:3128 · TLS\u00a01.3 · PQC to it"] (tuple ;(first proxied))) (string/format "%q" (first proxied))))
+  (check (= [:no "Through proxy http://127.0.0.1:3128 · TLS\u00a01.3 · PQC\u00a0to\u00a0it"] (tuple ;(first proxied))) (string/format "%q" (first proxied))))
 
 # ---------------------------------------------------------------- end to end
 
@@ -3214,7 +3214,10 @@ print(json.dumps({"seen": seen}))
       (def said (string/format "%d: %q" width lines))
       (check (not (find |(or (string/has-suffix? "·" $) (string/has-prefix? "·" (string/triml $))) lines)) said)
       (check (not (find |(some (fn [label] (string/has-suffix? label $)) (if (string/has-prefix? "Certificate" text) [" valid" " to" "SHA-256"] [" TLS"])) lines)) said)
-      (check (not (find |(string/has-prefix? "1.3" $) lines)) said))))
+      (check (not (find |(string/has-prefix? "1.3" $) lines)) said)
+      # `to it' stays with the wire it names, never a row of its own.
+      (when (string/has-prefix? "Through" text)
+        (check (not (find |(or (= "it" (string/trim $)) (string/has-prefix? "to" (string/trim $))) lines)) said)))))
 
 (deftest "a turn stopped before it took a line typed into it gives the line back and says it was not sent"
   (def model (m/make-model :session-id "s-1"))
