@@ -146,9 +146,12 @@
         (util/dir? (paths/profile-home name)) (profile-facts name (paths/profile-home name))))
 
 (defn require-profile
-  "NAME's record, or a refusal naming the nearest profile there is."
+  "NAME's record -- the home this process runs from outside the roster
+  (NODECODE_HOME elsewhere) among them, which the roster lists by its name
+  -- or a refusal naming the nearest profile there is."
   [name]
   (or (find-profile name)
+      (when (= name (paths/profile-name)) (profile-facts name (paths/home)))
       (let [guess (util/did-you-mean name (map |($ :name) (profiles)))]
         (fail "no profile " name (if guess (string "; did you mean " guess "?") "")))))
 
@@ -200,7 +203,7 @@
   (def clone (or clone :settings))
   (check-name name)
   (when (index-of name paths/reserved-profile-names)
-    (fail name " is reserved: the default home, its folder, or a launch verb"))
+    (fail "the name " name " is reserved: the default home, its folder, or a launch verb"))
   (unless (index-of clone [:blank :settings :all])
     (fail "clone is settings, all or blank, not " clone))
   (def home (paths/profile-home name))
@@ -271,16 +274,13 @@
 (defn deletable
   "NAME's record when it may be deleted, else a refusal saying why not."
   [name]
-  (defn running-here [] (fail name " is the profile running here; delete it from another"))
-  # The home this process runs from outside the roster (NODECODE_HOME
-  # elsewhere), which the roster lists by its name: refused as running.
-  (when (and (nil? (find-profile name)) (= name (paths/profile-name))) (running-here))
   (def record (require-profile name))
   (when (= name "default")
     (fail "the default profile is " (util/home-abbreviated (paths/default-home)) " itself: it is never deleted"))
-  (when (record :current) (running-here))
+  # Said so the sentence opens on no name: a name is lower case only.
+  (when (record :current) (fail "the profile " name " runs here; delete it from another"))
   (when (record :pid)
-    (fail name " is served by pid " (record :pid) (if (record :port) (string " on port " (record :port)) "")
+    (fail "the profile " name " is served by pid " (record :pid) (if (record :port) (string " on port " (record :port)) "")
           "; stop that organism first"))
   record)
 
@@ -296,7 +296,12 @@
 (defn use-profile
   "Make NAME the profile a launch that names none boots into. => NAME."
   [name]
-  (require-profile name)
+  (def record (require-profile name))
+  # The home NODECODE_HOME runs from outside the roster: a launch that
+  # names no profile looks only in the roster.
+  (unless (or (= name "default") (same-home? (record :home) (paths/profile-home name)))
+    (fail "the profile " name " runs from " (util/home-abbreviated (record :home)) ", outside "
+          (util/home-abbreviated (paths/profiles-dir)) ": a launch that names no profile cannot boot it"))
   (if (= name "default")
     (when (util/file? (paths/active-profile-path)) (os/rm (paths/active-profile-path)))
     (do (util/mkdirp (paths/default-home))
@@ -419,7 +424,7 @@
     (def name (or name (get (read-manifest folder) "name") (string/triml (first folders) ".")))
     (check-name name)
     (when (index-of name paths/reserved-profile-names)
-      (fail name " is reserved; --name NAME picks another"))
+      (fail "the name " name " is reserved; --name NAME picks another"))
     (def home (paths/profile-home name))
     (when (util/exists? home) (fail "a profile named " name " already exists; --name NAME picks another"))
     (try ((util/archive 'extract) entries home :strip 1 :only (first folders)) ([e] (fail e)))
@@ -465,7 +470,7 @@
                     (if (string/has-suffix? ".git" tail) (string/slice tail 0 -5) tail))))
     (check-name name)
     (when (index-of name paths/reserved-profile-names)
-      (fail name " is reserved; --name NAME picks another"))
+      (fail "the name " name " is reserved; --name NAME picks another"))
     (def home (paths/profile-home name))
     (when (util/exists? home) (fail "a profile named " name " already exists; --name NAME picks another"))
     (copy-tree repository home)
@@ -492,7 +497,7 @@
   (def home ((require-profile name) :home))
   (unless (and (json-object-file (util/path-join home "distribution.json"))
                (util/dir? (util/path-join home ".git")))
-    (fail name " was not installed from a distribution; nothing to pull"))
+    (fail "the profile " name " was not installed from a distribution; nothing to pull"))
   (def r (util/run ["git" "-C" home "pull" "--ff-only" "--autostash" "--quiet"]))
   (unless (zero? (r :code)) (fail "git pull in " name " failed: " (util/trim (r :err))))
   (or (last (filter |(not (empty? $)) (util/lines (r :out)))) "up to date"))
