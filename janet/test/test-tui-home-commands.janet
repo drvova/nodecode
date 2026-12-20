@@ -1754,7 +1754,7 @@ print(json.dumps(res))
   (defn head [w]
     (frame/update model (msg/window-size w 20))
     (or (find |(string/find "/1M" $) (array/slice (map mouse/plain-frame-row (frame/compose-frame model)) 0 3)) ""))
-  (check (string/find "0.6%/1M · $0.03" (head 60)) (string 60 ": " (head 60)))
+  (check (string/find "0.6%/1M · $0.03" (head 50)) (string 50 ": " (head 50)))
   (check (string/find "0.6%/1M · ↑ 20k · $0.03" (head 80)) (string 80 ": " (head 80)))
   (check (string/find "↑ 20k · ↓ 1.8k · $0.03" (head 100)) (string "the cache share goes before the ↓ count: " (head 100)))
   (check (and (string/find "0.6%/1M" (head 30)) (not (string/find "s-home" (head 30)))) (string "30: " (head 30)))
@@ -2134,6 +2134,31 @@ print(json.dumps(res))
       (check (not up-seen) (string/format "%d drops ↑ that %d showed: %q" w up-seen h))))
   (check (find (fn [[_ h]] (and (string/find "s-YF1TMPK6" h) (string/find "↑" h))) shown)
          (string/format "the id joins beside the whole lane on some width: %q" shown))
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
+(deftest "Developer's header: a wider window never drops a lane part for a word of the title"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (each [title input output] [["Generate mixed markdown formatting test document" 5300 0]
+                              ["Review the quarterly billing export pipeline notes" 29000 1200]]
+    (def model (frame-model 100 12))
+    (put model :session-title title)
+    (put model :session-id "s-YF1TMPK6")
+    (put model :tool-detail :developer)
+    (ig/apply-event (model :state) {"type" "turn.input_committed"
+                                    "payload" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}
+                                    "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+    (put (model :state) :session-usage @{:input input :output output :cached 0 :cost-known true :cost 0.02})
+    (put (model :state) :context-usage @{:input 5000 :cached 0 :cache-write 0 :provider "mock" :model "m"})
+    (defn head [w]
+      (frame/update model (msg/window-size w 12))
+      (string/trim (or (find |(string/find "/1M" $) (array/slice (map mouse/plain-frame-row (frame/compose-frame model)) 0 3)) "")))
+    (defn lane-parts [h] (if-let [at (string/find "/1M" h)] (length (string/find-all " · " (string/slice h at))) -1))
+    (var best nil)
+    (each w (range 40 141)
+      (def h (head w))
+      (def n (lane-parts h))
+      (check (or (nil? best) (>= n (best 1))) (string/format "%d shows %d lane parts, %d showed %d: %q" w n (best 0) (best 1) h))
+      (when (or (nil? best) (> n (best 1))) (set best [w n]))))
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
 (deftest "opening /context leaves a fresh measured occupancy unmarked: no ~ in the header or footer"

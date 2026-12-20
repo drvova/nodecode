@@ -172,7 +172,8 @@
   "How many of STEPS join a header title FULL in ROOM columns.  STEPS are
   [cost allowed] pairs, the columns taken beside the title from the bare
   lane (the first, always taken) to each optional part that joins after
-  it, and (allowed r) whether that part may join in R columns.  A part
+  it, and (allowed r t) whether that part may join in R columns, T the
+  title's width with the parts joined so far.  A part
   joins from the narrowest room where the title it leaves is no shorter
   than the title one column less showed, and stays at every wider one: a
   wider window never shows less of the title than a narrower one."
@@ -191,7 +192,8 @@
       (var shown 0)
       (for r 1 (inc room)
         (while (and (< (inc k) (length steps))
-                    (let [[cost allowed] (steps (inc k))] (and (allowed r) (>= (fit (- r cost)) shown))))
+                    (let [[cost allowed] (steps (inc k))]
+                      (and (allowed r (fit (- r ((steps k) 0)))) (>= (fit (- r cost)) shown))))
           (++ k))
         (set shown (fit (- r ((steps k) 0)))))
       (put header-step-memo :key key)
@@ -227,22 +229,33 @@
           # fixed width.
           room (- (m/transcript-text-width width) 1)
           full (session-display-title model (if dev sid ""))
-          # The lane's second part (the spend) and then Developer's id join
-          # the title as the window widens, each costing it columns: they
-          # join only while that half the row holds the lane and the title
-          # keeps fifteen columns (all of it, shorter), resp. a dozen.  The
-          # id is worth less than any lane part: it joins only beside the
-          # whole lane, so a wider window never drops a part for it.
+          # Each wider form of the lane (the spend, then the input sent,
+          # then the output) and then Developer's id join the title as the
+          # window widens, each costing it columns: a lane form joins only
+          # while half the row holds it and the title keeps fifteen columns
+          # (all of it, shorter), the id while the title keeps a dozen.
+          # Every form is a step, so a word the title gains never takes the
+          # columns a wider form was using.  The id is worth less than any
+          # lane part: it joins only beside the whole lane, so a wider
+          # window never drops a part for it.
           floor (min 15 (text/display-width full))
           one (if right (+ 3 (text/segs-width (last right))) 0)
-          two (when (and right (>= (length right) 2)) (text/segs-width (get right (- (length right) 2))))
-          spend (when two [(+ 3 two) (fn [r] (and (<= two (/ r 2)) (>= (- r 3 two) floor)))])
+          # A form joins at the columns of the narrowest form at least as
+          # full (the bar shows the first of them that fits), and also
+          # where it already fits beside the title the room leaves, so the
+          # title never grows into the columns it was using.
+          lane-steps (do (var cost one)
+                       (seq [i :down-to [(- (length (or right [])) 2) 0]
+                             :let [w (min ;(map text/segs-width (array/slice right 0 (inc i))))]
+                             :when (> (+ 2 w) cost)]
+                         (set cost (+ 2 w))
+                         [(+ 2 w) (fn [r t] (or (<= (+ t 2 w) r) (and (<= w (/ r 2)) (>= (- r 2 w) floor))))]))
           has-id (and dev (not= full sid))
           steps (filter identity
-                        [[one nil] spend
+                        [[one nil] ;lane-steps
                          (when has-id
                            (let [cost (+ (if right (+ 3 (text/segs-width (first right))) 0) 3 (length sid))]
-                             [cost (fn [r] (>= (- r cost) 12))]))])
+                             [cost (fn [r _] (>= (- r cost) 12))]))])
           k (header-title-step full room steps)
           id (and has-id (pos? k) (= k (dec (length steps))))
           cut (text/clip-at-word full (max 12 (- room ((steps k) 0))))
