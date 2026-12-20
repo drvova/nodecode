@@ -533,8 +533,9 @@
   # line keep a place.  (:band-lent says which, for the frame's column.)
   (def docked (pos? (or (model :panel-height) 0)))
   (def base (- h (shell-overhead h (composer-visible-rows model)) panel-rows))
-  (def lent-kind (cond (not (shell-footer? h)) nil
-                       (and (model :landing) (or docked (pos? (or (model :dropdown-height) 0)))) :landing
+  (def lent-kind (cond (and (model :landing) (pos? (or (model :dropdown-height) 0))) :landing
+                       (not (shell-footer? h)) nil
+                       (and (model :landing) docked) :landing
                        (not docked) nil
                        (and (model :turn-in-flight) (< base 3) (>= (+ base 3) 3)) :live))
   (put model :band-lent lent-kind)

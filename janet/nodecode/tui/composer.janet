@@ -534,8 +534,9 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   # rows at least all the same (the column drops its top, the header
   # first), so it never vanishes while it still drives the draft.
   # The landing heads no session: the header's three rows are the menu's
-  # too (tui/model lends them), so a short window lists more than four.
-  (def lent (if (and (model :landing) (m/shell-footer? height)) 3 0))
+  # too (tui/model lends them), so a short window lists more than four --
+  # under 14 rows as well, where they are most of what it has.
+  (def lent (if (model :landing) 3 0))
   (def room (max 0 (- (+ height lent) (m/shell-overhead height (m/composer-visible-rows model)) 1)
                  (if (m/shell-footer? height) (min 4 (- height 8)) 0)))
   (def panel (min (inc (min count dropdown-max-rows)) room))

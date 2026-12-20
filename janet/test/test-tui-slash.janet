@@ -3237,4 +3237,13 @@
   (check (not (rows-carry? rows "type  search")) (string/format "%j" (find |(string/find "clear search" $) rows)))
   (press model :escape) (press model :escape))
 
+(deftest "slash menu at 12 rows on the landing: the header's rows are the menu's, six rows listed"
+  (def model (frame-model 80 12))
+  (type-string model "/")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (= 12 (length rows)) "the frame keeps its height")
+  (check (= 6 ((model :dropdown-window) 1)) (string "rows listed: " (string/join rows "\n")))
+  (check (string/find "run /setup" (rows 10)) "the footer stays")
+  (press model :escape))
+
 (finish)
