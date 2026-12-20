@@ -374,7 +374,10 @@
                   (when (and (v "pending") (= sid (get (model :standby-fork) "id")))
                     (put model :standby-fork (merge (model :standby-fork) {"title" (v "title")})))
                   (show model (named-text model (v "title")
-                                          (if cut [" · cut at a word (64-character limit)"] [])
+                                          (case cut
+                                            :word [" · cut at a word (64-character limit)"]
+                                            :chars [" · cut to 64 characters"]
+                                            [])
                                           (if (v "pending") " · kept once you send a prompt")
                                           (util/blank? title))
                         :wrap true)

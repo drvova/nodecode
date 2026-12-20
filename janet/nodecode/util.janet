@@ -83,16 +83,18 @@
 
 (defn clip-words
   "TEXT on one line in at most MOST characters, cut after its last word that
-  fits; a first word longer than that is cut by characters: [line cut?]."
+  fits; a first word longer than that is cut by characters: [line cut],
+  CUT nil when TEXT fits, :word when cut at a word break, :chars when cut
+  inside a word."
   [text most]
   (def line (one-line text))
   # Byte offsets where each character starts.
   (def starts (seq [i :range [0 (length line)] :unless (= 0x80 (band (line i) 0xC0))] i))
   (if (<= (length starts) most)
-    [line false]
+    [line nil]
     (let [end (starts most)
           space (last (string/find-all " " (string/slice line 0 (inc end))))]
-      [(string/trimr (string/slice line 0 (or space end))) true])))
+      [(string/trimr (string/slice line 0 (or space end))) (if space :word :chars)])))
 
 (def- utf8-peg
   (peg/compile ~(* (any (+ (range "\x00\x7f") (* (range "\xc2\xdf") (range "\x80\xbf"))
