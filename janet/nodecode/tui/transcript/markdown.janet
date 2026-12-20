@@ -645,6 +645,26 @@
              (not (some |(> ($ :end) at) spans)))
       (array/push spans (mspan at (inc at) :hidden true))
       spans))
+  (defn list-item [line]
+    # LINE's list item as lline fields: its mark drawn, its hang, its spans.
+    (def [end task] (list-marker-end line))
+    (def indent (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i))
+    (cond
+      task
+      (let [done (= task :done)
+            head (string (string/repeat " " indent) (if done "▣" "□") " ")
+            t (string head (string/slice line end))]
+        @{:text t :dim done :hang (min (theme/text-display-width head) theme/max-markdown-hang)
+          :spans @[(mspan indent (+ indent (length "▣")) :tone (if done :markdown-line :list-mark) :bold (not done))
+                   ;(prose t (length head))]})
+      (<= 48 (in line indent) 57)
+      @{:text line :role [:ordinal 0] :hang (min end theme/max-markdown-hang)
+        :spans @[(mspan indent (or (string/find " " line indent) (length line)) :tone :list-mark) ;(prose line end)]}
+      (let [bullet (if (< indent 2) "•" "◦")
+            t (string (string/slice line 0 indent) bullet (string/slice line (inc indent)))
+            shift (- (length bullet) 1)]
+        @{:text t :hang (min end theme/max-markdown-hang)
+          :spans @[(mspan indent (+ indent (length bullet)) :tone :list-mark) ;(prose t (+ end shift))]})))
   (while (< index line-count)
     (def line (lines index))
     (when (and slab-ended (not (all theme/blank-byte? line))) (gap))
@@ -683,33 +703,21 @@
                 :hang (if banded 2 0) :hang-mark (when banded (seg :text "▌" :tone :subheading))
                 :ground (and banded [(if (= level 1) :title-band :heading-band) 1 :text 36])
                 :spans (inline-spans text 0)))
-        (list-marker-end line)
-        (let [[end task] (list-marker-end line)
-              indent (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i)]
-          (cond
-            task
-            (let [done (= task :done)
-                  head (string (string/repeat " " indent) (if done "▣" "□") " ")
-                  t (string head (string/slice line end))]
-              (emit :text t :dim done :hang (min (theme/text-display-width head) theme/max-markdown-hang)
-                    :spans @[(mspan indent (+ indent (length "▣")) :tone (if done :markdown-line :list-mark) :bold (not done))
-                             ;(prose t (length head))]))
-            (<= 48 (in line indent) 57)
-            (emit :text line :role [:ordinal 0] :hang (min end theme/max-markdown-hang)
-                  :spans @[(mspan indent (or (string/find " " line indent) (length line)) :tone :list-mark) ;(prose line end)])
-            (let [bullet (if (< indent 2) "•" "◦")
-                  t (string (string/slice line 0 indent) bullet (string/slice line (inc indent)))
-                  shift (- (length bullet) 1)]
-              (emit :text t :hang (min (- (+ end shift) shift) theme/max-markdown-hang)
-                    :spans @[(mspan indent (+ indent (length bullet)) :tone :list-mark) ;(prose t (+ end shift))]))))
+        (list-marker-end line) (emit ;(kvs (list-item line)))
         (blockquote-prefix-end line)
         (let [end (blockquote-prefix-end line)
               n (count |(= $ 62) (string/slice line 0 end))
               bars (string/repeat "▌ " n)
-              t (string bars (string/slice line end))]
-          (emit :text t :tone :muted :hang (min (* 2 n) theme/max-markdown-hang)
+              rest (string/slice line end)
+              # A list in a quote is a list: its mark and hang, the bars
+              # before them.
+              item (if (list-marker-end rest) (list-item rest) @{:text rest :hang 0 :spans (prose rest 0)})]
+          (put item :role nil)
+          (emit ;(kvs item) :text (string bars (item :text)) :tone :muted
+                :hang (min (+ (* 2 n) (item :hang)) theme/max-markdown-hang)
                 :hang-mark (seg :text bars :tone :markdown-bar)
-                :spans @[(mspan 0 (length bars) :tone :markdown-bar) ;(prose t (length bars))]))
+                :spans @[(mspan 0 (length bars) :tone :markdown-bar)
+                         ;(map |(shifted-span $ (length bars)) (item :spans))]))
         (let [[spans lead] (if shadow [(prose line 0) nil] (lead-spans line (prose line 0)))]
           (if lead
             (emit :text line :role :heading :hang 2 :gutter-tone :subheading

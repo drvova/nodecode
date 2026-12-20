@@ -3670,4 +3670,13 @@ print(json.dumps({"seen": seen}))
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
     (check (and (string/find "Tea time" (rows 0)) (= "" (string/trim (rows 1)))) (string/format "%dx7: the header keeps its blank: %q" w rows))))
 
+(deftest "markdown: a list in a blockquote draws its marks and hangs under its words"
+  (def ls (md/markdown-llines "> - First quoted item that is rather long and wraps around\n> - Second\n> plain" :width 30))
+  (def rows (map string/trimr ((lay/llines-rows ls 30) 1)))
+  (check (string/find "▌ • First quoted item" (rows 0)) (string "the bullet drawn after the bar:\n" (string/join rows "\n")))
+  (check (not (some |(string/find "- " $) rows)) "no raw '- ' mark is left")
+  (defn col [row word] (uitext/display-width (string/slice row 0 (string/find word row))))
+  (check (and (string/find "▌" (rows 1)) (= (col (rows 0) "First") (col (rows 1) "is"))) (string "a wrapped item hangs under its words, the bar kept:\n" (string/join rows "\n")))
+  (check (string/find "▌ plain" (last rows)) "plain quoted text stays as it was"))
+
 (finish)
