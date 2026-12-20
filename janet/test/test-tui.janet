@@ -1638,7 +1638,7 @@
   (shell/slash-command ctx "/answer 1")
   (shell/slash-command ctx "/answer 9")
   (check (deep= @[[:setup "telegram"] [:setup nil] [:answer "1"] [:answer "9"]] calls) (string/format "%j" calls))
-  (check (string/find "not one of its choices" (string/join said)) "a choice that is not one says so")
+  (check (string/find "/answer has no choice named “9”: it takes yes." (string/join said)) "a choice that is not one says so")
   (shell/slash-command ctx "/gateway setup a b")
   (check (string/find "takes one CHANNEL" (string/join said))))
 

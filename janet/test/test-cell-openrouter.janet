@@ -221,7 +221,7 @@
   (check (string/find "/openrouter code" (string/format "%j" (p :dialog))))
   (check (string/find "/openrouter logout" (string/format "%j" (p :dialog))))
   (check (string/find "No sign-in" ((run "code abc") :text)))
-  (check (string/find "not one of its choices" ((run "frobnicate") :text))))
+  (check (string/has-prefix? "/openrouter has no choice named “frobnicate”: it takes " ((run "frobnicate") :text))))
 
 (deftest "a vetoed variant is refused"
   (check (not= :loaded (start {"variant" "turbo"}))))

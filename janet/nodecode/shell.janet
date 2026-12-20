@@ -17,6 +17,7 @@
 # "images") are drawn inline where the terminal takes pictures.
 
 (import ./util)
+(import ./verbs)
 (import ./json)
 (import ./client)
 (import ./config)
@@ -169,7 +170,9 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
                        "rewind (to before its message)"
                        (if (row "checkpoint_id") ", files (rewind with the code changes)" "") "\n")))))
     "answer" (if (or (empty? ((ctx :questions))) (empty? args)) (out "no question is open\n")
-               (unless ((ctx :answer-question) (string/join args " ")) (out "not one of its choices\n")))
+               (let [typed (string/join args " ")]
+                 (unless ((ctx :answer-question) typed)
+                   (out (verbs/no-choice-text "answer" typed (or ((first ((ctx :questions))) "choices") [])) "\n"))))
     "cancel" (if-let [running ((ctx :running))] (send {"type" "cancel_turn" "turn_id" running}) (out "no turn is running\n"))
     "cells" (let [r ((ctx :command) {"type" "organism_report"})] (out (get-in r ["response" "cells"]) "\n"))
     "add" ((ctx :show-result) (send {"type" "admin" "op" "install" "args" args}))

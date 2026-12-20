@@ -391,7 +391,7 @@
       "" (let [t (status-text)] [t (panel t)])
       "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "snowflake")
       "status" (status-text)
-      [(string "snowflake: " verb " is not one of its choices") (panel (status-text))])
+      [(verbs/no-choice-text "snowflake" verb ["login" "code" "logout" "accounts" "status"]) (panel (status-text))])
     ([e] (let [t (signin/failure-text e)]
            (if (string/has-prefix? "snowflake: " t) t (string "snowflake: " t))))))
 

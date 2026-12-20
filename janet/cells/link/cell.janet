@@ -1192,7 +1192,7 @@
     (= head "allow") (allow (string/join (slice words 1)))
     (= head "deny") (deny)
     (= head "remove") (remove-one (get words 1))
-    (shown (string "link: " head " is not one of its choices"))))
+    (shown (verbs/no-choice-text "link" head ["status" "on" "off" "retry" "allow CODE" "deny" "remove ID"]))))
 
 (defn link-json
   "What /link shows, as the operator's page reads it; HERE the allowed

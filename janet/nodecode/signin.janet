@@ -19,6 +19,7 @@
 # refreshes the one in use without knowing there are others.
 
 (import ./util)
+(import ./verbs)
 (import ./json)
 (import ./paths)
 (import ./http)
@@ -761,4 +762,5 @@
                (when (= where :in-use) (after-change id login-id))
                (string command ": " n " deleted" (if next (string "; now using " next) "")))
     "remove" (accounts-command id (string "delete " rest) command :login-id login-id)
-    (shown (string command ": accounts " verb " is not one of its choices: use, add, rename, signout, delete"))))
+    (shown (verbs/no-choice-text (string command " accounts") verb
+                               ["list" "use NAME" "add NAME" "rename OLD NEW" "signout NAME" "delete NAME"]))))

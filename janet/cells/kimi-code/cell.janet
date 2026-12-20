@@ -395,7 +395,7 @@
       "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "kimi-code")
       "status" (status-text)
       "" (let [t (status-text)] [t (panel t)])
-      [(string "kimi-code: " verb " is not one of its choices") (panel (status-text))])
+      [(verbs/no-choice-text "kimi-code" verb ["login" "logout" "accounts" "status"]) (panel (status-text))])
     ([e] (string "kimi-code: " (signin/failure-text e)))))
 
 (define-cell kimi-code

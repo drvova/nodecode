@@ -595,7 +595,7 @@
       "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "github-copilot")
       "status" (status-text)
       "" (let [t (status-text)] [t (panel t)])
-      [(string "github-copilot: " verb " is not one of its choices") (panel (status-text))])
+      [(verbs/no-choice-text "github-copilot" verb ["login" "logout" "accounts" "status"]) (panel (status-text))])
     ([e] (string "github-copilot: " (signin/failure-text e)))))
 
 (define-cell github-copilot

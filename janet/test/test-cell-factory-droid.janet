@@ -323,7 +323,7 @@
   (check (string/find "/factory-droid login" d))
   (check (string/find "/factory-droid logout" d))
   (check (string/find "not signed in" (p :text)))
-  (check (string/find "not one of its choices" ((run "frobnicate") :text))))
+  (check (string/has-prefix? "/factory-droid has no choice named “frobnicate”: it takes " ((run "frobnicate") :text))))
 
 (deftest "a denied code fails the sign-in with a notice"
   (array/push polls :denied)

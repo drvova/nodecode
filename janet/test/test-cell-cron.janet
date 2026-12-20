@@ -656,7 +656,7 @@
 
 (deftest "/cron: a slip is refused naming its choices, and jobs answers the list itself"
   (runtime)
-  (check (= "/cron has no choice named “ZZ”: it takes jobs, show ID, run ID, pause ID, resume ID or remove ID" (caught |((m "slash") "ZZ" "s1"))))
+  (check (= "/cron has no choice named “ZZ”: it takes jobs, show ID, run ID, pause ID, resume ID or remove ID." (caught |((m "slash") "ZZ" "s1"))))
   (check (= "run takes a job's id: /cron run ID; there are no jobs" (caught |((m "slash") "run" "s1"))))
   (check (= "cron: no jobs; ask the agent for one, as in “every weekday at 9am, sum up my inbox”" ((m "slash") "list" "s1")))
   (add "30m" "Ping" :name "health")

@@ -438,7 +438,7 @@
 (deftest "/wake: a word it does not take is refused naming its choices, and its status speaks of /wake on"
   (runtime)
   (def refused (caught |((m "wake-slash") "zz" OPERATOR)))
-  (check (= "/wake has no choice named “zz”: it takes on, off, now or status" refused) (string/format "refused, not a panel: %j" refused))
+  (check (= "/wake has no choice named “zz”: it takes on, off, now or status." refused) (string/format "refused, not a panel: %j" refused))
   (check (string/find "“ZZ”" (caught |((m "wake-slash") "ZZ" OPERATOR))) "the word as typed")
   (check (string/find "wakes are off" ((m "wake-slash") "Status" OPERATOR)) "a verb in capitals is the verb")
   (def status ((m "wake-slash") "status" OPERATOR))

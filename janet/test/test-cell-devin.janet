@@ -344,7 +344,7 @@
   (check (p :dialog) "a panel")
   (def rows (get-in p [:dialog "rows"] (get-in p [:dialog :rows])))
   (check (string/find "/devin code" (string/format "%j" (p :dialog))) "a row asks for the address")
-  (check (string/find "not one of its choices" ((run "frobnicate") :text))))
+  (check (string/has-prefix? "/devin has no choice named “frobnicate”: it takes " ((run "frobnicate") :text))))
 
 (deftest "an expired sign-in is refused with what to do, and a key answers instead"
   (signed-in "tok-old" (- (signin/now) 10))

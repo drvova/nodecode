@@ -495,7 +495,7 @@
       "" (let [t (status-text)] [t (panel t)])
       "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "factory-droid")
       "status" (status-text)
-      [(string "factory-droid: " verb " is not one of its choices") (panel (status-text))])
+      [(verbs/no-choice-text "factory-droid" verb ["login" "logout" "accounts" "status"]) (panel (status-text))])
     ([e] (string "factory-droid: " (signin/failure-text e)))))
 
 (define-cell factory-droid

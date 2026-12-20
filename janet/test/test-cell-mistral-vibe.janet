@@ -152,7 +152,7 @@
   (check (p :dialog) "a panel")
   (check (string/find "no key yet" (p :text)))
   (check (string/find "/mistral-vibe login" (string/format "%j" (p :dialog))))
-  (check (string/find "not one of its words" ((run "frobnicate") :text))))
+  (check (string/has-prefix? "/mistral-vibe has no choice named “frobnicate”: it takes " ((run "frobnicate") :text))))
 
 (deftest "a denied sign-in keeps nothing"
   (array/push (console :polls) "denied")

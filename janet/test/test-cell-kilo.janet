@@ -130,7 +130,7 @@
   (def p (run ""))
   (check (p :dialog) "a panel")
   (check (string/find "not signed in" (p :text)))
-  (check (string/find "not one of its choices" ((run "frobnicate") :text))))
+  (check (string/has-prefix? "/kilo has no choice named “frobnicate”: it takes " ((run "frobnicate") :text))))
 
 (deftest "a denied code fails the sign-in with a notice"
   (array/push polls 403)

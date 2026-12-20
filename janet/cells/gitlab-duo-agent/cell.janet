@@ -337,7 +337,7 @@
       "code" (paste rest)
       "models" (models-command)
       "logout" (logout)
-      [(string "gitlab-duo-agent: " verb " is not one of its choices") (panel (status-text))])
+      [(verbs/no-choice-text "gitlab-duo-agent" verb ["login" "code" "models" "logout" "accounts" "status"]) (panel (status-text))])
     ([e] (string "gitlab-duo-agent: " (signin/failure-text e)))))
 
 # -------------------------------------------------------------- the cell

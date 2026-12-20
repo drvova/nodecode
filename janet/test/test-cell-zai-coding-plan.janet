@@ -184,7 +184,7 @@
   (check (and (string/find "/zai-coding-plan login" d) (string/find "/zai-coding-plan code" d)
               (string/find "/zai-coding-plan logout" d)))
   (check (string/find "No sign-in" ((run "code abc") :text)))
-  (check (string/find "not one of its choices" ((run "frobnicate") :text))))
+  (check (string/has-prefix? "/zai-coding-plan has no choice named “frobnicate”: it takes " ((run "frobnicate") :text))))
 
 (deftest "a refused exchange keeps nothing; a bare code#state is split"
   (put zai :token-answer {"code" 1001 "msg" "bad code"})

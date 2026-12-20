@@ -208,7 +208,7 @@
     "pair" (if (= 2 (length words)) (pair (words 1)) (error "pair takes the code: /channels pair CODE"))
     "unpair" (if (= 2 (length words)) (unpair (words 1)) (error "unpair takes the user id: /channels unpair USER"))
     "paired" (pairing-report)
-    (error (string (first words) " is not one of its choices: setup, pair, unpair, paired"))))
+    (error (verbs/no-choice-text "channels" (first words) ["setup" "pair CODE" "unpair USER" "paired"]))))
 
 (defn room-commands
   "What a room may run, [[name description] ...]: the kit's own commands,

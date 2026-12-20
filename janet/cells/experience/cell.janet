@@ -640,7 +640,7 @@
   (case word
     "" (let [line (summary-line)] [line (panel line)])
     "reflect" (with-dyns [:nc/ctx @{:session-id session-id}] (reflect :session session-id))
-    [(string "experience: " word " is not one of its choices") (panel (summary-line))]))
+    [(verbs/no-choice-text "experience" word ["reflect"]) (panel (summary-line))]))
 
 # --- the manual -----------------------------------------------------------------------------------
 

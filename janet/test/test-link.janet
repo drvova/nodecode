@@ -454,7 +454,7 @@
   (check (= conns (length relay-conns)) "nothing dialled")
   (check (string/has-prefix? "link: off" (slash "/link")) "bare, off stays off")
   (check (= "off" ((link-api) "state")))
-  (check (string/find "toggle is not one of its choices" (slash "/link toggle")))
+  (check (string/find "/link has no choice named “toggle”: it takes status, on, off, retry, allow CODE, deny or remove ID." (slash "/link toggle")))
   (def [status v2] (http "POST" "/api/link?op=nope"))
   (check (= 400 status))
   (check (= "invalid_request" (get-in v2 ["error" "code"]))))

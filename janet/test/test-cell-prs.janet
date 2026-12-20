@@ -308,7 +308,7 @@
   (check (string/find "a/b: 2 open" text) text)
   (check (string/find "#1  unranked  @alice" text))
   (check (deep= @["/prs poll"] (map |($ :line) (panel :rows))))
-  (check (string/find "nope is not one of its choices" (text-of ((cell-fn 'run-slash) "nope" nil))))
+  (check (= "/prs has no choice named “nope”: it takes poll." (text-of ((cell-fn 'run-slash) "nope" nil))))
   (check (= "prs: polling now" ((cell-fn 'run-slash) "poll" nil)))
   (array/clear (m :script))
   (repeat 20 (array/push (m :script) {:text "ok"})))

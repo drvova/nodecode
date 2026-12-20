@@ -620,7 +620,7 @@
   (check (= "MCP: no server named nope; configured: bad, dead, off, probe" (slash "tools nope")))
   (check (= "MCP: restart needs a server; name one: bad, dead, off, probe" (slash "restart")))
   (check (string/find "disabled in config" (slash "restart off")))
-  (check (= "MCP: frobnicate is not one of its choices" (slash "frobnicate")))
+  (check (= "/mcp has no choice named “frobnicate”: it takes status, on SERVER, off SERVER, restart SERVER, tools SERVER, login SERVER, logout SERVER or test SERVER." (slash "frobnicate")))
   (def status ((m "status")))
   (check (string/find "probe: ready, 10 tools, stdio janet" status))
   (check (string/find "server fixture 0.0.0" status))

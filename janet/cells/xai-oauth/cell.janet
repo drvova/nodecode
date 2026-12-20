@@ -163,7 +163,7 @@
       "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "xai-oauth")
       "status" (status)
       "" (let [t (status)] [t (panel t)])
-      (let [t (status)] [(string "xai-oauth: " verb " is not one of its choices") (panel t)]))
+      (let [t (status)] [(verbs/no-choice-text "xai-oauth" verb ["login" "logout" "accounts" "status"]) (panel t)]))
     ([e] (string "xai-oauth: " (signin/failure-text e)))))
 
 # ------------------------------------------------------------- the cell

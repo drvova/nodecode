@@ -153,7 +153,7 @@
       "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "kilo")
       "status" (status-text)
       "" (let [t (status-text)] [t (panel t)])
-      (let [t (status-text)] [(string "kilo: " verb " is not one of its choices") (panel t)]))
+      (let [t (status-text)] [(verbs/no-choice-text "kilo" verb ["login" "logout" "accounts" "status"]) (panel t)]))
     ([e] (string "kilo: " (signin/failure-text e)))))
 
 (define-cell kilo

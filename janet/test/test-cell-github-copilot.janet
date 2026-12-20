@@ -352,7 +352,7 @@
   (def prow (get-in p [:dialog "rows"]))
   (check (deep= @["/github-copilot login" "/github-copilot logout" "/github-copilot accounts"] (filter identity (map |(get-in $ ["run" "enter"]) prow))))
   (check (deep= @["/github-copilot login"] (filter identity (map |(get-in $ ["ask" "line"]) prow))))
-  (check (string/find "not one of its choices" ((run "frobnicate") :text))))
+  (check (string/has-prefix? "/github-copilot has no choice named “frobnicate”: it takes " ((run "frobnicate") :text))))
 
 (deftest "stopping the cell takes the provider back"
   (cells/unload-cell "github-copilot")

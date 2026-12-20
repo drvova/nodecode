@@ -147,7 +147,7 @@
   (check (has? text "https://www.php.net/") "the sources")
   (check (has? (slash "show nope" "s") "no advisory named nope"))
   (check (has? (slash "" "s") "php2shell") "bare /security lists them")
-  (check (has? (slash "nope" "s") "nope is not one of its choices"))
+  (check (has? (slash "nope" "s") "/security has no choice named “nope”: it takes show ID, check or refresh."))
   (outputs! ["php" "8.2.10" 0])
   (check (has? (slash "check /var/www/site example.com" "s") "checked: this machine, site folder /var/www/site, host example.com")))
 

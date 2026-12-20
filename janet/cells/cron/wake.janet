@@ -1047,7 +1047,7 @@ spoke.``)
         (= head "on") (wake :on)
         (= head "off") (wake :off)
         (= head "now") (wake :now)
-        (error (string "/wake has no choice named “" typed "”: it takes on, off, now or status")))
+        (error (verbs/no-choice-text "wake" typed ["on" "off" "now" "status"])))
       ([e] (let [t (string e)] (error (if (string/has-prefix? "CRON-ERROR: " t) (string/slice t 12) e)))))))
 
 # ------------------------------------------------------------ the route

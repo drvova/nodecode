@@ -41,6 +41,7 @@
 (import /nodecode/api)
 (import /nodecode/backup)
 (import /nodecode/profiles)
+(import /nodecode/verbs)
 (import /nodecode/organism)
 
 (def home-dir (scratch-home "tui-home-commands"))
@@ -2386,5 +2387,18 @@ print(json.dumps(res))
     (frame/update model (msg/key "a" :mod msg/mod-ctrl))
     (def row (find |(string/find "> this" $) (map mouse/plain-frame-row (frame/compose-frame model))))
     (check (and row (peg/match ~(* (thru "↓") :d+ (any " ") -1) row)) (string/format "%d: the marker shows: %q" w row))))
+
+(deftest "a slash command refuses a choice it lacks in one sentence, and offers a near one"
+  (check (= "/cron has no choice named “zz”: it takes jobs, show ID or remove ID."
+            (verbs/no-choice-text "cron" "zz" ["jobs" "show ID" "remove ID"]))
+         "no near choice: the list alone")
+  (check (= "/cron has no choice named “shw”: it takes jobs, show ID or remove ID. Did you mean “show”?"
+            (verbs/no-choice-text "/cron" "shw" ["jobs" "show ID" "remove ID"]))
+         "a near choice by its first word; the slash is the command's once")
+  (check (= "/kilo accounts has no choice named “Lst”: it takes list or use NAME. Did you mean “list”?"
+            (verbs/no-choice-text "kilo accounts" "Lst" ["list" "use NAME"]))
+         "a word in any case finds its choice, and is shown as typed")
+  (check (= "/prs has no choice named “x”: it takes poll." (verbs/no-choice-text "prs" "x" ["poll"]))
+         "one choice"))
 
 (finish)

@@ -646,7 +646,7 @@
   (check (p :dialog) "a panel")
   (check (string/find "not signed in" (p :text)))
   (check (string/find "/cursor login" (string/format "%j" (p :dialog))))
-  (check (string/find "not one of its choices" ((run "frobnicate") :text))))
+  (check (string/has-prefix? "/cursor has no choice named “frobnicate”: it takes " ((run "frobnicate") :text))))
 
 (deftest "stopping the cell takes the provider and its wire back"
   (cells/unload-cell "cursor")

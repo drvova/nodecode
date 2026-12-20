@@ -243,7 +243,7 @@
       "login" (let [a (login)] [a (panel (status-text))])
       "code" (paste rest)
       "logout" (logout)
-      [(string "openrouter: " verb " is not one of its choices") (panel (status-text))])
+      [(verbs/no-choice-text "openrouter" verb ["login" "code" "logout" "accounts" "status"]) (panel (status-text))])
     ([e] (string "openrouter: " (signin/failure-text e)))))
 
 (defn- string-list [cfg k]

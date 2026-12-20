@@ -282,7 +282,7 @@
   (check (string/find "/google-gemini-cli code" d))
   (check (string/find "/google-gemini-cli logout" d))
   (check (string/find "not signed in" (p :text)))
-  (check (string/find "not one of its choices" ((run "frobnicate") :text)))
+  (check (string/has-prefix? "/google-gemini-cli has no choice named “frobnicate”: it takes " ((run "frobnicate") :text)))
   (check (string/find "no sign-in is waiting" ((run "code abc") :text))))
 
 (deftest "stopping the cell takes the provider and its dialect back"

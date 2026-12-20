@@ -115,7 +115,7 @@
                   ["regex" (require "./regex")] ["usage" (require "./usage")]
                   ["catalog" (require "./catalog")] ["image" (require "./image/fit")]
                   ["account" (require "./account")] ["settings" (require "./settings")]
-                  ["pb" (require "./protobuf")]]
+                  ["pb" (require "./protobuf")] ["verbs" (require "./verbs")]]
   (provide prefix m))
 
 (defn kit

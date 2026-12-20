@@ -247,7 +247,7 @@
   (check (string/find "not signed in" (p :text)))
   (check (deep= @["/openai-codex-device login" "/openai-codex-device logout" "/openai-codex-device accounts"]
                 (seq [r :in (get-in p [:dialog "rows"])] (get-in r ["run" "enter"]))))
-  (check (string/find "not one of its choices" ((run "frobnicate") :text))))
+  (check (string/has-prefix? "/openai-codex-device has no choice named “frobnicate”: it takes " ((run "frobnicate") :text))))
 
 (deftest "stopping the cell takes the provider and its dialect back"
   (cells/unload-cell "openai-codex-device")

@@ -262,7 +262,7 @@
       "logout" (logout)
       "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "mistral-vibe")
       "status" (status-text)
-      (string "mistral-vibe: " verb " is not one of its words — /mistral-vibe, login, logout, status"))
+      (verbs/no-choice-text "mistral-vibe" verb ["login" "logout" "accounts" "status"]))
     ([e] (string "mistral-vibe: " (signin/failure-text e)))))
 
 (def manual

@@ -368,7 +368,7 @@
   (def rows (get-in p [:dialog "rows"]))
   (check (deep= @["/openai-codex login" "/openai-codex logout" "/openai-codex accounts"] (seq [r :in rows :when (r "run")] (get-in r ["run" "enter"]))))
   (check (deep= @["/openai-codex code"] (seq [r :in rows :when (r "ask")] (get-in r ["ask" "line"]))))
-  (check (string/find "not one of its choices" ((run "frobnicate") :text))))
+  (check (string/has-prefix? "/openai-codex has no choice named “frobnicate”: it takes " ((run "frobnicate") :text))))
 
 (deftest "a refused authorization fails the sign-in with a notice"
   (def a (run "login"))

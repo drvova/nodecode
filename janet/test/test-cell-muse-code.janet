@@ -198,7 +198,7 @@
   (check (deep= @["/muse-code login" "/muse-code logout" "/muse-code accounts"] (filter identity (map |(get-in $ ["run" "enter"]) (get-in p [:dialog "rows"])))))
   (check (string/find "signed out" ((run "logout") :text)))
   (check (nil? (signin/entry "muse-code")))
-  (check (string/find "not one of its choices" ((run "frobnicate") :text))))
+  (check (string/has-prefix? "/muse-code has no choice named “frobnicate”: it takes " ((run "frobnicate") :text))))
 
 (deftest "stopping the cell takes the provider back"
   (cells/unload-cell "muse-code")

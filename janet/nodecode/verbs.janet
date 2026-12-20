@@ -85,14 +85,19 @@
 
 (defn- quoted [s] (string/format "%j" s))
 
+(defn- joined
+  "WORDS joined as a sentence lists them: a, b or c."
+  [words]
+  (case (length words)
+    0 ""
+    1 (words 0)
+    (string (string/join (slice words 0 -2) ", ") " or " (last words))))
+
 (defn or-list
   "WORDS quoted and joined as upstream's ~{~s~#[~; or ~:;, ~]~} joins them:
   \"a\", \"b\" or \"c\"."
   [words]
-  (def q (map quoted words))
-  (case (length q)
-    1 (q 0)
-    (string (string/join (slice q 0 -2) ", ") " or " (last q))))
+  (joined (map quoted words)))
 
 (defn unknown-word-text
   "What a refusal of WORD says, in one line: `no KIND \"WORD\".', then `Did
@@ -177,3 +182,22 @@
   [command verb detail]
   (string detail " Run \"" command " help" (if verb (string " " verb) "") "\" to see "
           (if verb "its usage" "the verbs") "."))
+
+# ------------------------------------------------------- a slash refusal
+
+(defn- curly [s] (string "“" s "”"))
+
+(defn no-choice-text
+  "What every slash command says when TYPED is none of its CHOICES, in one
+  sentence: `/COMMAND has no choice named “TYPED”: it takes A, B or C.',
+  then ` Did you mean “X”?' when a choice's first word is a near spelling
+  of TYPED (nearest-words).  COMMAND is the name as typed, with or without
+  its slash; a choice may carry its argument (\"show ID\"), which the list
+  shows and the suggestion leaves out."
+  [command typed choices]
+  (def command (string "/" (string/triml (string command) "/")))
+  (def typed (string (or typed "")))
+  (def heads (map |(first (string/split " " $)) choices))
+  (def near (nearest-words (string/ascii-lower typed) heads))
+  (string command " has no choice named " (curly typed) ": it takes " (joined choices) "."
+          (if near (string " Did you mean " (joined (map curly near)) "?") "")))

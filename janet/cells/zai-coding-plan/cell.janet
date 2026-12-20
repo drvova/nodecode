@@ -345,7 +345,7 @@
       "login" (let [a (login)] [a (panel (status-text))])
       "code" (paste rest)
       "logout" (logout)
-      [(string "zai-coding-plan: " verb " is not one of its choices") (panel (status-text))])
+      [(verbs/no-choice-text "zai-coding-plan" verb ["login" "code" "logout" "accounts" "status"]) (panel (status-text))])
     ([e] (string "zai-coding-plan: " (signin/failure-text e)))))
 
 (define-cell zai-coding-plan

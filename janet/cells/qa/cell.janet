@@ -471,7 +471,7 @@
           (= head "notes") (notes)
           (= head "push") (push-notes true)
           (= head "clear") (clear-notes)
-          [(string "qa: " head " is not one of its choices") (panel (status-line))])
+          [(verbs/no-choice-text "qa" head ["show" "send" "notes" "push" "clear"]) (panel (status-line))])
     ([e] (string "qa: " e))))
 
 # --- the declaration ------------------------------------------------------------------------------

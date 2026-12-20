@@ -1799,7 +1799,9 @@ Catalog:``)
     (empty? head) (do-status)
     (= head "status") (do-status)
     (index-of head (registry-server-names)) (server-line (find-server head))
-    (not (index-of head ["on" "off" "restart" "tools" "login" "logout" "test"])) (string "MCP: " head " is not one of its choices")
+    (not (index-of head ["on" "off" "restart" "tools" "login" "logout" "test"]))
+    (verbs/no-choice-text "mcp" head ["status" "on SERVER" "off SERVER" "restart SERVER" "tools SERVER"
+                                      "login SERVER" "logout SERVER" "test SERVER"])
     (empty? rest) (string "MCP: " head " needs a server; name one: " (string/join (registry-server-names) ", "))
     (try
       (case head

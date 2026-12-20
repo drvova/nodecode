@@ -266,7 +266,7 @@
   (def d (string/format "%j" (p :dialog)))
   (check (and (string/find "/snowflake login" d) (string/find "/snowflake code" d) (string/find "/snowflake logout" d)))
   (check (string/find "no sign-in is waiting" ((run "code abc") :text)))
-  (check (string/find "not one of its choices" ((run "frobnicate") :text)))
+  (check (string/has-prefix? "/snowflake has no choice named “frobnicate”: it takes " ((run "frobnicate") :text)))
   (check (string/find "must use https" ((run "login http://x.snowflakecomputing.com") :text))))
 
 (deftest "stopping the cell takes the provider back"

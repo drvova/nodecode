@@ -144,7 +144,7 @@
       "logout" (logout)
       "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "cursor")
       "status" (status-text)
-      [(string id ": " verb " is not one of its choices") (panel (status-text))])
+      [(verbs/no-choice-text "cursor" verb ["login" "logout" "accounts" "status"]) (panel (status-text))])
     ([e] (string id ": " (signin/failure-text e)))))
 
 (define-cell cursor

@@ -1274,7 +1274,7 @@ offer the nodecode-security-audit cell.``)
               :host (find |(and (string/find "." $) (not (string/find "/" $))) (slice words 1)))
       (= "show" (string/ascii-lower head)) (show (get words 1 ""))
       (= "refresh" (string/ascii-lower head)) (do (refresh) (feed-status))
-      (string "security: " head " is not one of its choices (show ID, check, refresh)"))
+      (verbs/no-choice-text "security" head ["show ID" "check" "refresh"]))
     ([e fib] (if (= e registry/cancel-signal) (propagate e fib) (string "security: " e)))))
 
 # ------------------------------------------------------------- the cell

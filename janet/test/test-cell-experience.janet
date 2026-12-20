@@ -371,7 +371,7 @@
   (check (string/find "experience: " line))
   (check (peg/match ~(* (thru "recaps ") :d+ " landed, " :d+ " dropped") line) line)
   (check (deep= @["/experience reflect"] (map |($ :line) (panel :rows))))
-  (check (string/find "is not one of its choices" (text-of ((cell-fn 'run-slash) "maybe" so))))
+  (check (= "/experience has no choice named “maybe”: it takes reflect." (text-of ((cell-fn 'run-slash) "maybe" so))))
   (def by-hand ((cell-fn 'run-slash) "reflect" so))
   (check (string/find "reflecting on turn" by-hand) by-hand))
 

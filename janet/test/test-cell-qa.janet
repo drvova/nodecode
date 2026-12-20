@@ -217,7 +217,7 @@
   (check (string/find "sharing weekly with https://collector.test, next page in " line))
   (check (week-away? line) "the next page is a week away")
   (check (string/find "the next page" ((cell-fn 'run-slash) "show" sid)))
-  (check (string/find "bogus is not one of its choices" (((cell-fn 'run-slash) "bogus" sid) 0)))
+  (check (= "/qa has no choice named “bogus”: it takes show, send, notes, push or clear." (((cell-fn 'run-slash) "bogus" sid) 0)))
   (check (deep= @["/qa show" "/qa send" "/qa notes" "/qa push" "/qa clear"] (map |($ :line) (dialog :rows))))
   (check (empty? posts) "show and status send nothing"))
 

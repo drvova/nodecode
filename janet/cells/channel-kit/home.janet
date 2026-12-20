@@ -151,8 +151,7 @@
      (voice-replies-dialog room)]
     (voice-verbs verb) ((voice-verbs verb) (string/join (slice words 1) " ") room)
     # Refused, not answered: a room says `/voice: …' and a shell keeps the line.
-    (error (string verb " is not one of its choices: "
-                   (string/join [;(map first voice-replies) "replies" ;(sort (keys voice-verbs))] ", ")))))
+    (error (verbs/no-choice-text "voice" verb [;(map first voice-replies) "replies" ;(sort (keys voice-verbs))]))))
 
 # ------------------------------------------------------------ the home channel
 
@@ -209,7 +208,7 @@
   (cond
     # Refused, not answered: a room says `/sethome: …' and a shell keeps the line.
     (not (index-of verb ["" "here" "off"]))
-    (error (string words " is not one of its choices: here, off"))
+    (error (verbs/no-choice-text "sethome" words ["here" "off"]))
     (and (nil? held) (not (empty? verb)))
     (refuse-outside-room "the home channel is set" "/sethome")
     (nil? held)

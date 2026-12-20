@@ -147,7 +147,7 @@
   (check (string/find "voice for every answer" text))
   (check (= "●" ((find |(= "/voice tts" ($ :line)) (dialog :rows)) :mark)) "the room's mode is marked")
   (def [ok why] (try [true ((k 'voice-command) "join" room)] ([e] [false (string e)])))
-  (check (and (not ok) (= "join is not one of its choices: off, on, tts, replies" why)) (string "no voice lane, no join; the choices named: " why))
+  (check (and (not ok) (= "/voice has no choice named “join”: it takes off, on, tts or replies." why)) (string "no voice lane, no join; the choices named: " why))
   (put (k 'voice-verbs) "join" (fn [args r] (string "joined for " r)))
   (check (= (string "joined for " room) ((k 'voice-command) "join" room)) "a voice lane's verb runs")
   ((k 'set-voice-replies) room "off"))
@@ -371,7 +371,7 @@
 (deftest "/channels: a verb in any case runs; one it does not know is refused with its choices"
   (check-error "pair takes the code: /channels pair CODE" ((k 'channels-command) "PAIR" room))
   (def [ok why] (try [true ((k 'channels-command) "foo" room)] ([e] [false (string e)])))
-  (check (and (not ok) (= "foo is not one of its choices: setup, pair, unpair, paired" why)) (string "refused, the choices named: " why))
+  (check (and (not ok) (= "/channels has no choice named “foo”: it takes setup, pair CODE, unpair USER or paired." why)) (string "refused, the choices named: " why))
   (check (= "[setup CHANNEL|pair CODE|unpair USER|paired]" (get-in cells/state [:commands "channels" :args])) "its usage words")
   (check (= "[on|tts|off|replies]" (get-in cells/state [:commands "voice" :args])) "/voice names its choices"))
 

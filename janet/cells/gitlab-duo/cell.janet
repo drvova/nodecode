@@ -411,7 +411,7 @@
       "login" (let [a (login)] [a (panel (status-text))])
       "code" (paste rest)
       "logout" (logout)
-      [(string "gitlab-duo: " verb " is not one of its choices") (panel (status-text))])
+      [(verbs/no-choice-text "gitlab-duo" verb ["login" "code" "logout" "accounts" "status"]) (panel (status-text))])
     ([e] (string "gitlab-duo: " (signin/failure-text e)))))
 
 (defn- address [cfg key]

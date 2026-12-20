@@ -248,7 +248,7 @@
       "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "muse-code")
       "status" (status-text)
       "" (let [t (status-text)] [t (panel t)])
-      [(string "muse-code: " verb " is not one of its choices") (panel (status-text))])
+      [(verbs/no-choice-text "muse-code" verb ["login" "logout" "accounts" "status"]) (panel (status-text))])
     ([e] (string "muse-code: " (signin/failure-text e)))))
 
 (define-cell muse-code

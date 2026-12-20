@@ -1519,7 +1519,7 @@ Rules:
       "background" (if (string? session-id) (do-background session-id rest) "No session bound to this command")
       "doctor" (do-doctor)
       "onboard" (do-onboard)
-      (string "/chrome: " head " is not one of its choices\n" (panel session-id)))
+      (string (verbs/no-choice-text "chrome" head ["status" "background" "doctor" "onboard"]) "\n" (panel session-id)))
     ([e fib]
       (reraise-unless-chrome e fib)
       ((chrome-error e) 1))))

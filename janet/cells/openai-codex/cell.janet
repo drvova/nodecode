@@ -188,7 +188,7 @@
                    answer)
       "status" (string (status-text) "\n" (catalogue-status))
       "" (let [t (status-text)] [t (panel t)])
-      (let [t (status-text)] [(string "openai-codex: " verb " is not one of its choices") (panel t)]))
+      (let [t (status-text)] [(verbs/no-choice-text "openai-codex" verb ["login" "code" "logout" "accounts" "status"]) (panel t)]))
     ([e] (string "openai-codex: " (signin/failure-text e)))))
 
 # ------------------------------------------------------------- the cell

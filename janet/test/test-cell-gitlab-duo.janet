@@ -256,7 +256,7 @@
   (check (string/find "/gitlab-duo code" d))
   (check (string/find "/gitlab-duo logout" d))
   (check (string/find "Not signed in" (p :text)))
-  (check (string/find "not one of its choices" ((run "frobnicate") :text)))
+  (check (string/has-prefix? "/gitlab-duo has no choice named “frobnicate”: it takes " ((run "frobnicate") :text)))
   (check (string/find "No sign-in is waiting" ((run "code abc") :text))))
 
 (deftest "stopping the cell takes the provider back"

@@ -110,7 +110,7 @@
   (check (string/find "work deleted" (run "delete work")))
   (check (string/find "takes one account name" (refused |(run "use"))))
   (def [text3] (run "frobnicate"))
-  (check (string/find "not one of its choices" text3)))
+  (check (string/find " accounts has no choice named “frobnicate”: it takes list, use NAME, add NAME, rename OLD NEW, signout NAME or delete NAME." text3) text3))
 
 (deftest "a sign-in panel gains an Accounts row"
   (def p (signin/panel "Acme" "acme: signed in" [["Sign in" "/acme login" "at Acme"]

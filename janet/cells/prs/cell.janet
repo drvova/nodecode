@@ -738,7 +738,7 @@
     (empty? repos) "prs: no repository is watched; name one in config.jsonc, \"prs\": {\"repos\": [...]}"
     (= word "poll") (do (poke) "prs: polling now")
     (= word "") [(string/join (map watched-text repos) "\n") (panel repos)]
-    [(string "prs: " word " is not one of its choices") (panel repos)]))
+    [(verbs/no-choice-text "prs" word ["poll"]) (panel repos)]))
 
 # --- the manual -------------------------------------------------------------------------------
 

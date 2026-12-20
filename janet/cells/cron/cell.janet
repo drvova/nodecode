@@ -1211,7 +1211,7 @@
       (= head "pause") (pause id)
       (= head "resume") (with-dyns [:nc/ctx @{:session-id session-id}] (resume id))
       (= head "remove") (with-dyns [:nc/ctx @{:session-id session-id}] (remove id))
-      (error (string "/cron has no choice named “" typed "”: it takes jobs, show ID, run ID, pause ID, resume ID or remove ID")))
+      (error (verbs/no-choice-text "cron" typed ["jobs" "show ID" "run ID" "pause ID" "resume ID" "remove ID"])))
     ([e] (let [t (string e)] (error (if (string/has-prefix? "CRON-ERROR: " t) (string/slice t 12) e))))))
 
 # ------------------------------------------------------------------ manual

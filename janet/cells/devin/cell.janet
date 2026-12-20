@@ -106,7 +106,7 @@
       "logout" (logout)
       "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "devin")
       "status" (status-text)
-      [(string "devin: " verb " is not one of its choices") (panel (status-text))])
+      [(verbs/no-choice-text "devin" verb ["login" "code" "logout" "accounts" "status"]) (panel (status-text))])
     ([e] (string "devin: " (signin/failure-text e)))))
 
 # ------------------------------------------------------------------ cell
