@@ -2245,9 +2245,17 @@
       (put dialog :selection (if down (+ settled (max 0 (dec shows))) settled)))
     true))
 
-(def- no-search-typing-text
-  "What a list with no search says to keys typed into it."
-  "This list takes no typing: esc closes it, then type in the composer")
+(defn- no-search-typing-text
+  "What a list with no search says to keys typed into it, in the panel
+  footer's room on MODEL's window: a narrower one says less, but always
+  what to do."
+  [model]
+  (def room (docked-panel-room (or (model :term-width) 80)))
+  (def says ["This list takes no typing: esc closes it, then type in the composer"
+             "No typing here: esc, then type in the composer"
+             "esc, then type in the composer"
+             "No typing here: esc"])
+  (or (find |(<= (theme/text-display-width $) room) says) (last says)))
 
 (var connect-key-hook
   "(fn [model dialog k] -> truthy when the /models wizard took the key)."
@@ -2325,7 +2333,7 @@
         (and (= code :enter) (not (dialog :on-toggle)) (nil? (dialog :on-select)))
         nil
         (and (= code :enter) typed-aside)
-        (composer/show-status model no-search-typing-text)
+        (composer/show-status model (no-search-typing-text model))
         (= code :enter)
         (do (unless (dialog :enter-keeps) (set-dialog model nil))
           (if (dialog :on-toggle)
@@ -2357,7 +2365,7 @@
         # No search to take them: say so, rather than drop them unseen.
         (and (not (dialog :searchable)) (field/printable? code :ctrl ctrl :alt alt))
         (do (put dialog :typed-aside true)
-          (composer/show-status model no-search-typing-text)))
+          (composer/show-status model (no-search-typing-text model))))
       (when (= dialog (current model)) (picker-notify-highlight model dialog))
       true)))
 

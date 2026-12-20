@@ -3558,4 +3558,17 @@ print(json.dumps({"seen": seen}))
     (check (and alpha rule (<= (- rule alpha) 4))
            (string w ": the Alpha row takes at most 4 rows\n" (string/join texts "\n")))))
 
+(deftest "a list with no search, typed into on a narrow window, still says what to do: esc, then type in the composer"
+  (each [w h said] [[56 18 "No typing here: esc, then type in the composer"] [40 16 "esc, then type in the composer"]
+                    [30 10 "No typing here: esc"]]
+    (def model (m/make-model :session-id "s-1"))
+    (frame/update model (msg/window-size w h))
+    (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (dialog/open-picker-dialog model "Reasoning effort"
+                               [(dialog/picker-row :label "Default" :value 1) (dialog/picker-row :label "High" :value 2)]
+                               (fn [m v] nil))
+    (frame/update model (msg/key "o" :text "o"))
+    (check (string/find said (screen)) (string/format "%dx%d says %q whole:\n%s" w h said (screen)))
+    (frame/update model (msg/key :escape))))
+
 (finish)
