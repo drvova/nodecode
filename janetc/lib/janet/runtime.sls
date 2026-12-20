@@ -105,7 +105,24 @@
   (define-record-type jkw (fields name hash) (sealed #t) (nongenerative janet-kw2))
   ;; equal-hash gives every record the same hash, so tables keyed by keywords would degrade to
   ;; a single chain. Keywords are interned, so a hash of the name, stored once, agrees with equal?.
-  (define (jhash x) (if (jkw? x) (jkw-hash x) (equal-hash x)))
+  ;; equal-hash also gives every procedure and hashtable that one hash. Those, and records
+  ;; other than int/s64 and int/u64 (values, with their own equal? and hash below), are equal?
+  ;; only to themselves (Janet hashes them by identity too), so they get an
+  ;; identity hash: a number handed out on first use, held in a weak eq table.
+  (define (jhash x)
+    (cond [(jkw? x) (jkw-hash x)]
+          [(or (and (record? x) (not (jint? x))) (procedure? x) (hashtable? x)) (identity-hash x)]
+          [else (equal-hash x)]))
+  (define identity-hashes (make-weak-eq-hashtable))
+  (define identity-lock (make-mutex))
+  (define identity-next 0)
+  (define (identity-hash x)
+    (with-mutex identity-lock
+      (or (hashtable-ref identity-hashes x #f)
+          (let ([h identity-next])
+            (set! identity-next (fxlogand (fx+ h 1) (most-positive-fixnum)))
+            (hashtable-set! identity-hashes x h)
+            h))))
   (define kw-table (make-hashtable string-hash string=?))
   ;; Shared by all threads: inserts take the lock, and a miss is checked again under it.
   (define kw-lock (make-mutex))
@@ -148,6 +165,22 @@
           (jbuffer-bytes-set! buf nb)))
       (bytevector-copy! bv 0 (jbuffer-bytes buf) n m)
       (jbuffer-len-set! buf need)))
+  ;; Room for m more bytes; returns the bytevector to write into at jbuffer-len.
+  (define (jbuffer-reserve! buf m)
+    (let* ([n (jbuffer-len buf)] [need (+ n m)] [bs (jbuffer-bytes buf)])
+      (if (> need (bytevector-length bs))
+          (begin
+            (when (hashtable-contains? pinned-buffers buf) (jfail "buffer cannot reallocate pinned memory"))
+            (let ([nb (make-bytevector (max need (* 2 n) 8) 0)])
+              (bytevector-copy! bs 0 nb 0 n)
+              (jbuffer-bytes-set! buf nb)
+              nb))
+          bs)))
+  ;; jbuffer-append! of (s->bv s) without the intermediate bytevector.
+  (define (jbuffer-append-string! buf s)
+    (let* ([m (string-length s)] [bs (jbuffer-reserve! buf m)] [n (jbuffer-len buf)])
+      (do ([k 0 (fx+ k 1)]) ((fx= k m)) (bytevector-u8-set! bs (fx+ n k) (char->integer (string-ref s k))))
+      (jbuffer-len-set! buf (fx+ n m))))
   (define (jbuffer->string b)
     (let ([out (make-bytevector (jbuffer-len b))])
       (bytevector-copy! (jbuffer-bytes b) 0 out 0 (jbuffer-len b))
@@ -826,7 +859,11 @@
               parts)
     a)
   (define ($buffer/push-string b . ss)
-    (for-each (lambda (s) (jbuffer-append! b (s->bv (if (jbuffer? s) (jbuffer->string s) s)))) ss)
+    (for-each (lambda (s)
+                (if (string? s)
+                    (jbuffer-append-string! b s)
+                    (jbuffer-append! b (s->bv (if (jbuffer? s) (jbuffer->string s) s)))))
+              ss)
     b)
   (define ($first ds) ($get ds 0))
   (define ($last ds) (let ([n ($length ds)]) (if (fx= n 0) jnil ($get ds (fx- n 1)))))
@@ -1232,7 +1269,9 @@
   ;; Janet's string/print conversion (pp.c janet_to_string_b): nil is empty, keywords and symbols
   ;; lose their sigil, and reference types print as `<type 0xADDRESS>`; only describe shows contents.
   (define (to-string x)
-    (cond [(eq? x jnil) ""]
+    (cond [(string? x) x]
+          [(fixnum? x) (number->string x)]
+          [(eq? x jnil) ""]
           [(jkw? x) (jkw-name x)]
           [(jint? x) (number->string (jint-v x))]
           [else (or (scalar-string x) (opaque-name (ref-type-name x) x))]))
@@ -1274,7 +1313,12 @@
       (string-append "<" type " 0x"
                      (if (< (string-length hex) 12) (string-append (make-string (- 12 (string-length hex)) #\0) hex) hex)
                      ">")))
-  (define ($string . xs) (apply string-append (map to-string xs)))
+  (define $string
+    (case-lambda
+      [(a) (string-copy (to-string a))]
+      [(a b) (string-append (to-string a) (to-string b))]
+      [(a b c) (string-append (to-string a) (to-string b) (to-string c))]
+      [xs (apply string-append (map to-string xs))]))
   ;; cfun_io_print_impl_x (io.c): the destination is a buffer (appended to one item at a
   ;; time, so printing a buffer into itself sees its growth), a function (called with a fresh
   ;; buffer), a core/file, or nil for the default port; other abstract values swallow output.
@@ -1751,7 +1795,13 @@
   ;; by debug, yield or user5-user9 may be resumed.
   (define terminal-statuses '(dead error alive user0 user1 user2 user3 user4))
   (define ($fiber/can-resume? f) (not (memq (jfiber-status f) terminal-statuses)))
-  (define ($fiber/status f) ($kw (symbol->string (jfiber-status f))))
+  ;; The status keywords, looked up once rather than through the keyword table on every call.
+  (define fiber-status-kws
+    (map (lambda (s) (cons s ($kw (symbol->string s))))
+         '(dead alive pending new error debug suspended user0 user1 user2 user3 user4 user5 user6 user7 user8 user9)))
+  (define ($fiber/status f)
+    (let ([s (jfiber-status f)])
+      (cond [(assq s fiber-status-kws) => cdr] [else ($kw (symbol->string s))])))
   (define ($fiber/current) (or current-fiber jnil))
   (define ($fiber/root) (or root-fiber jnil))
   ;; `cancel` resumes a fiber with this token; the fiber raises the error where it is suspended.
@@ -4098,7 +4148,9 @@
                              (if (eq? (caar ts) jnil) 0 (hashtable-ref (pst-tagnums st) (caar ts) 0)) (cdar ts))
                     (each (cdr ts) (fx+ k 1)))))
               i)))))
-  (define (sub-string st a b) (bv->s (bv-sub (pst-bytes st) a b)))
+  (define (sub-string st a b)
+    (let* ([bytes (pst-bytes st)] [n (fx- b a)] [s (make-string n)])
+      (do ([k 0 (fx+ k 1)]) ((fx= k n) s) (string-set! s k (integer->char (bytevector-u8-ref bytes (fx+ a k)))))))
 
   (define (peg-compile pat)
     (let ([rules (make-eq-hashtable)]   ; grammar table -> (key -> box of matcher)
@@ -4170,6 +4222,20 @@
       ;; RULE_BETWEEN: an unbounded repetition stops at a zero-width match, dropping that
       ;; iteration and its captures; a bounded one counts it.
       (define (repeat m lo hi)
+        (if hi (repeat-bounded m lo hi) (repeat-unbounded m lo)))
+      ;; The unbounded case in one loop: each iteration's captures are dropped when it fails or
+      ;; matches empty, and the whole repetition's when it ends short of lo.
+      (define (repeat-unbounded m lo)
+        (lambda (st i)
+          (let ([c0 (pst-caps st)] [t0 (pst-tags st)])
+            (let loop ([i i] [k 0])
+              (let* ([c (pst-caps st)] [t (pst-tags st)] [j (m st i)])
+                (if (and j (not (fx= j i)))
+                    (loop j (fx+ k 1))
+                    (if (fx>= k lo)
+                        (begin (pst-caps-set! st c) (pst-tags-set! st t) i)
+                        (begin (pst-caps-set! st c0) (pst-tags-set! st t0) #f))))))))
+      (define (repeat-bounded m lo hi)
         (lambda (st i)
           (with-restore st
             (let loop ([i i] [k 0])
@@ -4190,11 +4256,15 @@
         (let ([sub (lambda (k) (c (list-ref a k) gs))])
           (case h
             [(range)
-             (let ([rs (map (lambda (r) (cons (char->integer (string-ref r 0)) (char->integer (string-ref r 1)))) a)])
+             ;; A 256-entry table, as set: one lookup per byte instead of a scan of the ranges.
+             (let ([v (make-vector 256 #f)])
+               (for-each (lambda (r)
+                           (do ([ch (char->integer (string-ref r 0)) (fx+ ch 1)])
+                               ((fx> ch (char->integer (string-ref r 1))))
+                             (when (fx< ch 256) (vector-set! v ch #t))))
+                         a)
                (lambda (st i)
-                 (and (fx< i (pst-n st))
-                      (let ([ch (bytevector-u8-ref (pst-bytes st) i)])
-                        (and (exists (lambda (r) (fx<= (car r) ch (cdr r))) rs) (fx+ i 1))))))]
+                 (and (fx< i (pst-n st)) (vector-ref v (bytevector-u8-ref (pst-bytes st) i)) (fx+ i 1))))]
             [(set)
              (let ([v (make-vector 256 #f)])
                (for-each (lambda (ch) (vector-set! v (char->integer ch) #t)) (string->list (car a)))
@@ -5247,7 +5317,11 @@
   (define ($buffer . xs) (string->jbuffer (apply $string xs)))
   (define ($buffer/push-byte b . xs)
     (buffer-check 'buffer/push-byte b)
-    (jbuffer-append! b (u8-list->bytevector (map (lambda (x) (bitwise-and x 255)) xs)))
+    (if (and (pair? xs) (null? (cdr xs)) (fixnum? (car xs)))
+        (let* ([bs (jbuffer-reserve! b 1)] [n (jbuffer-len b)])
+          (bytevector-u8-set! bs n (fxlogand (car xs) 255))
+          (jbuffer-len-set! b (fx+ n 1)))
+        (jbuffer-append! b (u8-list->bytevector (map (lambda (x) (bitwise-and x 255)) xs))))
     b)
   (define ($buffer/push b . xs)
     (buffer-check 'buffer/push b)
