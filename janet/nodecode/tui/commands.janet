@@ -2021,7 +2021,7 @@
                             (and (number? percent) (not valid))
                             (refuse-args model "evict" args (string "No amount named “" t "”: a percent is a whole number from 1 to 100"))
                             (not (or (empty? t) through valid))
-                            (refuse-args model "evict" args (string "No amount named “" t "”: /" (said-name "evict") " takes all, half, a quarter, three quarters, a percent or through tN"))
+                            (refuse-args model "evict" args (string "No amount named “" t "”: /" (said-name "evict") " takes all, half, a quarter, three quarters, a percent or through TURN (t3)"))
                             # A session with no prompt has nothing to drop: said
                             # before any menu opens, as /export and /fork do.
                             # An amount typed keeps its line, as any refusal does.
@@ -2146,9 +2146,14 @@
                               (do (channel-setup/open-channel-setup model (get words 1)) [model nil])
                               (= "setup" part)
                               (let [named (find |(= (cs/channel-id (string/ascii-lower (words 1))) ($ 0)) cs/offered)]
-                                (refuse-args model "gateway" args (verbs/extra-words-text "setup" (array/slice words 2)
-                                                                           (if named (string "/gateway setup " (named 0) " sets it up") "/gateway setup takes one channel")
-                                                                           :command "gateway"))
+                                # A channel named right is part of what setup took: the
+                                # words after it are what it does not take.
+                                (refuse-args model "gateway" args (if named
+                                                                    (verbs/extra-words-text (string "setup " (named 0)) (array/slice words 2)
+                                                                                            (string "/gateway setup " (named 0) " takes nothing after it")
+                                                                                            :command "gateway")
+                                                                    (verbs/extra-words-text "setup" (array/slice words 2) "/gateway setup takes one channel"
+                                                                                            :command "gateway")))
                                 [model nil])
                               # A channel named alone is set up, as the menu's row would.
                               (and (= 1 (length words)) channel)

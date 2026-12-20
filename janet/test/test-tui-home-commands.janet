@@ -2730,7 +2730,7 @@ print(json.dumps(res))
                        ["/profile delete nosuchprof" "No profile named “nosuchprof”: /profile lists them"]
                        ["/snapshots switch" "/snapshots: switch takes a NAME: /snapshots switch NAME, or /snapshots fresh"]
                        ["/snapshots delete a b" "/snapshots: delete does not take “b”: /snapshots delete takes one NAME"]
-                       ["/gateway setup telegram extra" "/gateway: setup does not take “extra”: /gateway setup telegram sets it up"]]
+                       ["/gateway setup telegram extra" "/gateway: setup telegram does not take “extra”: /gateway setup telegram takes nothing after it"]]
       (run-line model line)
       (check (= said (status-said model)) (string line ": " (status-said model)))
       (check (= line (editor/value (model :editor))) (string line " stays on the line"))

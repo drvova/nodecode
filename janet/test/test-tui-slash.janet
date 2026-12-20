@@ -2810,7 +2810,7 @@
 (deftest "slash: a refusal after an alias names the alias typed"
   (def model (frame-model 100 30))
   (commands/execute-slash-command model "/compact nope")
-  (check (= "No amount named “nope”: /compact takes all, half, a quarter, three quarters, a percent or through tN" (status-said model)) (status-said model))
+  (check (= "No amount named “nope”: /compact takes all, half, a quarter, three quarters, a percent or through TURN (t3)" (status-said model)) (status-said model))
   (editor/reset (model :editor))
   (def was commands/api-call)
   (set commands/api-call (fn [model method path body then & _] (then model @{"efforts" ["low" "high"]})))
@@ -3638,7 +3638,7 @@
   (def model (frame-model 100 30))
   (type-string model "/gateway setup telegram extra")
   (press model :enter)
-  (check (= "/gateway: setup does not take “extra”: /gateway setup telegram sets it up" (status-said model)) (status-said model))
+  (check (= "/gateway: setup telegram does not take “extra”: /gateway setup telegram takes nothing after it" (status-said model)) (status-said model))
   (check (= "/gateway setup telegram extra" (string/trim (editor/value (model :editor)))) "the line is kept"))
 
 (deftest "slash menu: Tab on a command that takes words leaves a space after it, its usage ghosted; one that takes none, its name alone"
