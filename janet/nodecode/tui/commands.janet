@@ -378,34 +378,38 @@
   refusal (else said as one); AFTER runs with the name once named."
   [model sid text &named refuse after]
   (def [title cut] (util/clip-words text 64))
-  (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
-            (fn [model v]
-              (if (v :error) (if refuse (refuse (v :error)) (show model (v :error) :error-p true))
-                (do (when (= sid (m/session-id model)) (put model :session-title (v "title")))
-                  # A fork not yet sent is listed from the shell's own row: it takes the name too.
-                  (when (= sid (get (model :standby-fork) "id"))
-                    (put model :standby-fork (merge (model :standby-fork) {"title" (v "title")}))
-                    # Stored already (a /context or /btw asked in it), the name lists it: kept.
-                    (unless (v "pending") (m/keep-unsent-fork model :named-only)))
-                  # The parent of the fork standing by: the fork's name and
-                  # its line say the parent's new name, as the list does.
-                  # Cleared, the parent goes by its first prompt, the fork's
-                  # first row.
-                  (when (= sid (get (model :standby-fork) "parent_id"))
-                    (def parent (or (format/text? (v "title")) (paint/session-display-title @{:state (model :state)} nil)))
-                    (when (model :fork-label) (put model :session-label (home/fork-label parent)))
-                    (ig/retitle-fork-point (model :state) parent))
-                  (show model |(named-text $ (v "title")
-                                          # Least needed first: the cut gives way before the shared name.
-                                          [;(case cut
-                                              :word [" · cut at a word (64-character limit)"]
-                                              :chars [" · cut to 64 characters"]
-                                              [])
-                                           ;(if (v "same_name") [" · another session has this name"] [])]
-                                          (if (v "pending") " · kept once you send a prompt")
-                                          (util/blank? title))
-                        :wrap true)
-                  (when after (after model (v "title"))))))))
+  # The name the open session goes by already: said so, and nothing sent.
+  (if (and (= sid (m/session-id model)) (not (util/blank? title)) (= title (model :session-title)))
+    (do (show model (string "Already named “" title "”" (if (m/unsent-fork? model) " · kept once you send a prompt" "")) :wrap true)
+      (when after (after model title)))
+    (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
+              (fn [model v]
+                (if (v :error) (if refuse (refuse (v :error)) (show model (v :error) :error-p true))
+                  (do (when (= sid (m/session-id model)) (put model :session-title (v "title")))
+                    # A fork not yet sent is listed from the shell's own row: it takes the name too.
+                    (when (= sid (get (model :standby-fork) "id"))
+                      (put model :standby-fork (merge (model :standby-fork) {"title" (v "title")}))
+                      # Stored already (a /context or /btw asked in it), the name lists it: kept.
+                      (unless (v "pending") (m/keep-unsent-fork model :named-only)))
+                    # The parent of the fork standing by: the fork's name and
+                    # its line say the parent's new name, as the list does.
+                    # Cleared, the parent goes by its first prompt, the fork's
+                    # first row.
+                    (when (= sid (get (model :standby-fork) "parent_id"))
+                      (def parent (or (format/text? (v "title")) (paint/session-display-title @{:state (model :state)} nil)))
+                      (when (model :fork-label) (put model :session-label (home/fork-label parent)))
+                      (ig/retitle-fork-point (model :state) parent))
+                    (show model |(named-text $ (v "title")
+                                            # Least needed first: the cut gives way before the shared name.
+                                            [;(case cut
+                                                :word [" · cut at a word (64-character limit)"]
+                                                :chars [" · cut to 64 characters"]
+                                                [])
+                                             ;(if (v "same_name") [" · another session has this name"] [])]
+                                            (if (v "pending") " · kept once you send a prompt")
+                                            (util/blank? title))
+                          :wrap true)
+                    (when after (after model (v "title")))))))))
 
 (defn rename-session
   "Ask for SID's new name in DIALOG's field (pre-filled with CURRENT), then
