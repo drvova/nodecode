@@ -853,6 +853,12 @@
           (put model :state (ig/make-state))
           (each k [:session-usage :session-usage-rounds]
             (put (model :state) k (get old k)))
+          # The model the window is measured for stays too, its count
+          # stale till /context's or a round of the new chain says it: a
+          # chain with no round (an /undo to the start) still has a window
+          # for the header's share and the footer's meter.
+          (when-let [u (get old :context-usage)]
+            (put (model :state) :context-usage @{:provider (u :provider) :model (u :model) :stale true}))
           (put model :expanded-tool-call nil)
           (put model :folds (table/weak-keys 64))
           (put model :mark nil) (put model :select nil)))

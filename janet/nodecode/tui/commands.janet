@@ -991,6 +991,9 @@
   moved; a refusal goes to REFUSE (fn [text]), the error status by default."
   [model cmd &opt refuse]
   (default refuse |(show model $ :error-p true))
+  # An unnamed session goes by its first prompt, which a move to the start
+  # takes off the screen: the header keeps the name it went by.
+  (def name (paint/session-display-title model nil))
   (lane-call model cmd (fn [model r]
                          (if (= "accepted" (r "status"))
                            # Held: the rewound prompt fills the composer,
@@ -1001,6 +1004,9 @@
                              (show model (navigated-text model cmd r) :held true)
                              # Back at the start, the session is still this one.
                              (put model :rewound-to-start (= "" (get-in r ["response" "turn_id"])))
+                             (when (and (model :rewound-to-start) name
+                                        (not (format/text? (model :session-title))) (not (format/text? (model :session-label))))
+                               (put model :session-label name))
                              (frame/note-rewound-start model)
                              # The head moved: the window holds another chain now.
                              (home/refresh-context-estimate model))

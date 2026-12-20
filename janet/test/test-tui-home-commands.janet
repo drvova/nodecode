@@ -2876,4 +2876,35 @@ print(json.dumps(res))
   (check (= "Named: Flows side" (status-said model)) "a name no other session has says nothing more")
   (set commands/api-call was))
 
+(deftest "/undo of an unnamed session's first turn keeps the name it went by in the header, and the footer's context meter"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"] @{"context" @{"total" 3200 "estimated" true}}})
+  (def model (frame-model 100 30))
+  (def lane-was commands/lane-call)
+  (set commands/lane-call (fn [model cmd then &]
+                            (then model @{"status" "accepted"
+                                          "response" @{"turn_id" "" "undone_prompt" "Run sleep 6 then say done" "redo_available" true "conflicts" 0}})))
+  (defn ev [type payload turn] {"type" type "payload" payload "metadata" {"turn_id" turn "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+                                        "accumulated_frames"
+                                        [{"event" (ev "turn.input_committed" {"content" "Run sleep 6 then say done" "role" "user"} "t1")}
+                                         {"event" (ev "turn.started" {"input" "Run sleep 6 then say done"} "t1")}
+                                         {"event" (ev "turn.usage" {"input-tokens" 5000 "output-tokens" 1 "model" "m-est" "provider" "mock"} "t1")}
+                                         {"event" (ev "turn.completed" {} "t1")}]}})
+  (check (paint/context-gauge-segs model 20) "the meter shows before the move")
+  (run-line model "/undo")
+  (put model :resync-pending true)
+  (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+                                        "accumulated_frames" []}})
+  (home/refresh-context-estimate model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def parts (map first (or (paint/header-status-parts model) [])))
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
+  (check (string/find "Run sleep 6 then say done" (first (filter |(string/find "~0.3%/1M" $) rows)))
+         (string/format "the header names it by its first prompt: %q" rows))
+  (check (find |(= "~0.3%/1M" $) parts) (string/format "its share of the window, not a bare count: %j" parts))
+  (check (paint/context-gauge-segs model 20) "the footer's meter stays")
+  (set commands/lane-call lane-was))
+
 (finish)
