@@ -22,7 +22,7 @@
 
 (var api-call "(fn [model method path body then]): tui/commands' control-surface call." nil)
 (var lane-call "(fn [model cmd then]): tui/commands' gateway lane call." nil)
-(var switch-to "(fn [model sid]): tui/commands' session switch." nil)
+(var switch-to "(fn [model sid &opt title]): tui/commands' session switch; TITLE, when given, is said and names the header." nil)
 
 (def- tones {"success" :success "tool" :tool "danger" :danger})
 

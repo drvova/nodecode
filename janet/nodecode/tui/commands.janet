@@ -2166,7 +2166,7 @@
   (set account-login/admin-call admin-call)
   (set account-meter/api-call api-call)
   (set account-meter/lane-call lane-call)
-  (set account-meter/switch-to switch-to)
+  (set account-meter/switch-to (fn [model sid &opt title] (switch-to model sid (when title |(say-opened $ title)))))
   (set cells-sheet/api-call api-call)
   (set cells-sheet/admin-call admin-call)
   (set cell-panels/api-call api-call)

@@ -1485,7 +1485,7 @@
 (deftest "usage: a tab per range, each its own read; Enter on a session opens it"
   (def asked (stub-account @{"/api/gateway/usage?range=all" @{:error "the store is busy"}}))
   (def switched @[])
-  (set account-meter/switch-to (fn [model sid] (array/push switched sid)))
+  (set account-meter/switch-to (fn [model sid &opt title] (array/push switched sid)))
   (def model (frame-model 140 44))
   (put model :client @{})
   (frame/run-slash model "/usage today")
@@ -1518,7 +1518,7 @@
   (check (rows-carry? (frame/compose-frame model) "Could not read usage") "a refused read says so")
   (press model :tab)
   (def visible (dialog/picker-visible-rows d))
-  (put d :selection (find-index |(deep= [:session "s-costly"] ($ :value)) visible))
+  (put d :selection (find-index |(= "s-costly" (get ($ :value) 1)) visible))
   (press model :enter)
   (check (deep= @["s-costly"] switched) "Enter opens the session")
   (check (nil? (dialog/current model)) "and closes the dialog")
@@ -4315,5 +4315,21 @@
     (when (and (item :heading) (not= "General" (item :label)))
       (def stem (string/ascii-lower (string/trimr (item :label) "s")))
       (check (string/find stem detail) (string "/help names " (item :label) ": " detail)))))
+
+(deftest "usage: Enter on a fork's row opens it named in the header by the title its row showed"
+  # The shell's own switch, not a stub: it says which session opened.
+  (commands/put-handlers)
+  (stub-account)
+  (def model (frame-model 140 44))
+  (put model :client @{})
+  (frame/run-slash model "/usage")
+  (def d (dialog/current model))
+  (put d :selection (find-index |(= "s-costly" (get ($ :value) 1)) (dialog/picker-visible-rows d)))
+  (press model :enter)
+  (check (= "s-costly" (model :session-id)) "the session opens")
+  # A fork's replay brings its parent's turns first.
+  (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "the parent's prompt" :text-rev 0})
+  (check (= "Costly 7d" (paint/session-display-title model nil)) (string "the header: " (paint/session-display-title model nil)))
+  (check (= "Opened “Costly 7d”" (status-said model)) (status-said model)))
 
 (finish)

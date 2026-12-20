@@ -164,11 +164,12 @@
                 |(string (format/usd-text (usage/field $ "cost_usd")) " · " (util/grouped (or (usage/field $ "calls") 0))
                          " · " (format/share-percent (usage/field $ "cached_share"))))
         ;(table (if cost "Costliest sessions" "Busiest sessions") "spend · folder · time" sessions
-                |(let [title (usage/field $ "title")] (if (and (string? title) (pos? (length title))) title (string (usage/field $ "id"))))
+                |(or (format/text? (usage/field $ "title")) (string (usage/field $ "id")))
                 |(string (if (usage/field $ "cost_usd") (format/usd-text (usage/field $ "cost_usd"))
                            (usage/counted (or (usage/field $ "calls") 0) "call"))
                          " · " (tail-of $) " · " (usage/ms-text (usage/field $ "ms")))
-                |[:session (usage/field $ "id")] true)
+                # The title goes with it: the header names the session so.
+                |[:session (usage/field $ "id") (format/text? (usage/field $ "title"))] true)
         ;(table "Folders" "spend · sessions · time" folders
                 tail-of
                 |(string (format/usd-text (usage/field $ "cost_usd")) " · " (util/grouped (or (usage/field $ "sessions") 0))
@@ -217,11 +218,12 @@
          own))))
 
 (defn usage-dialog-pick
-  "Enter on a /usage row: a session's row opens that session."
+  "Enter on a /usage row: a session's row opens that session, said and
+  named in the header by the title its row showed (a fork's own prompt)."
   [model value]
   (when (and (indexed? value) (= :session (first value)) (string? (get value 1)))
     (dialog/set-dialog model nil)
-    (when account-meter/switch-to (account-meter/switch-to model (value 1))))
+    (when account-meter/switch-to (account-meter/switch-to model (value 1) (get value 2))))
   nil)
 
 (defn open-usage
