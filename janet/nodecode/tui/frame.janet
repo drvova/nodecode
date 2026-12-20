@@ -373,9 +373,11 @@
   (def header (with-scope model |(paint/header-bar model width)))
   (def overlay (m/top-overlay model))
   (def panel (and overlay (overlay :panel) ((overlay :panel) model width bg)))
-  (put model :panel-height (if panel (max 0 (- (length panel) 2 (m/composer-visible-rows model))) 0))
-  (composer/note-status-rows model)
   (def footed (m/shell-footer? height))
+  # The panel stands for the composer's rows, and on a footed window for
+  # the box's two pad rows too: a short window's composer has none.
+  (put model :panel-height (if panel (max 0 (- (length panel) (if footed 2 0) (m/composer-visible-rows model))) 0))
+  (composer/note-status-rows model)
   (def dropdown (or (and (not panel) (composer/dropdown-rows model width bg)) @[]))
   # The todo tray stands over the composer while neither a docked panel
   # nor the dropdown wants the rows, leaving the band four at least.

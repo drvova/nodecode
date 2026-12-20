@@ -2977,6 +2977,24 @@ print(json.dumps({"seen": seen}))
     (check (and last-row (string/find "esc  close" (get rows (inc last-row) "")))
            (string "40x" h ": the keys right under the list: " (string/format "%q" rows)))))
 
+(deftest "a short docked dialog on a window under 14 rows keeps the header over the band"
+  (def model (m/make-model :session-id "s"))
+  (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "say hi" :text-rev 0})
+  (array/push (get-in model [:state :tail-rows])
+              @{:kind :text :role "assistant" :text-rev 0
+                :text "Hi! I'm Nodecode, up and running in your session folder. What would you like to work on?"})
+  (put model :transcript-dirty true)
+  (put model :session-title "Tea")
+  (frame/update model (msg/window-size 100 30))
+  (dialog/open-picker-dialog model "Transcript view" @[(dialog/picker-row :label "Standard" :value 1)
+                                                       (dialog/picker-row :label "Developer" :value 2)] nil)
+  (each [w h] [[56 12] [56 13] [80 12] [40 12] [40 13] [30 10] [30 11]]
+    (frame/update model (msg/window-size w h))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (find |(= "Tea" (string/trim $)) (array/slice rows 0 2))
+           (string/format "%dx%d: the header in the top rows: %q" w h rows))
+    (check (find |(string/find "esc  close" $) rows) (string/format "%dx%d: the panel whole: %q" w h rows))))
+
 (defn- type-into [model text]
   (each c text (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c)))))
 
