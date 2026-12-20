@@ -629,10 +629,14 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   # first), so it never vanishes while it still drives the draft.
   # Short of rows (and on the landing, which heads no session) it borrows
   # the header's, and footed the band's too (tui/model lends them), so a
-  # short window lists more than four, a taller one never fewer.
+  # short window lists more than four, a taller one never fewer.  Under
+  # 8 rows it keeps one row and its padding at least, under the one-row
+  # composer, the rows over it (the column drops them) given up: a menu
+  # the keys move and Enter takes is never one out of sight.
   (def want (inc (min count dropdown-max-rows)))
-  (def room (max 0 (+ (- height (m/shell-overhead height (m/composer-visible-rows model)) 1) (m/menu-lent-rows model want))
-                 (if (m/shell-footer? height) (min 4 (- height 8)) 0)))
+  (def rows (m/composer-visible-rows model))
+  (def room (max 0 (+ (- height (m/shell-overhead height rows) 1) (m/menu-lent-rows model want))
+                 (if (m/shell-footer? height) (min 4 (- height 8)) (min 2 (- height rows 2)))))
   (def panel (min want room))
   (when (>= panel 2) (dec panel)))
 

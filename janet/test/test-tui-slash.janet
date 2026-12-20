@@ -5257,4 +5257,18 @@
   (check (find |(string/find "enter  run" $) (rows)) "an edit takes the refusal down: run again")
   (put model :turn-in-flight nil))
 
+(deftest "slash menu on a 5-7 row window keeps a row in view, the row Down moves to and Enter takes"
+  (each h [5 6 7]
+    (each landing [true false]
+      (def model (frame-model 60 h))
+      (put model :landing landing)
+      (type-string model "/")
+      (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+      (check (rows-carry? rows "› /help") (string h " rows, landing " landing ": the menu shows\n" (string/join rows "\n")))
+      (press model :down)
+      (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+      (def picked (get-in (composer/selected-suggestion model) [:entry :name]))
+      (check (rows-carry? rows (string "› /" picked)) (string h " rows: Down's row is the one in view\n" (string/join rows "\n")))
+      (press model :escape))))
+
 (finish)
