@@ -4532,4 +4532,23 @@
   (check (= "/export: the quote before “unclosed” is never closed: close it after the path" why) why)
   (check (nil? ((commands/export-target "“curly" "s.md") 0)) "a curly quote too"))
 
+(deftest "/evict through t1 extra refuses the extra word, and /evict t1 offers through t1"
+  (def model (frame-model 100 30))
+  (ig/ingest-submitted-prompt (model :state) "hi")
+  (def was home/api-call)
+  (def posted @[])
+  (set home/api-call (fn [model method path body then & _] (array/push posted body) (then model @{"evicted_turn_count" 1})))
+  (defn run [line]
+    (editor/reset (model :editor))
+    (put model :composer-status nil)
+    (commands/execute-slash-command model line))
+  (run "/evict through t1 extra")
+  (check (= "/evict: through t1 does not take “extra”: /evict through t1 takes nothing after it" (status-said model)) (status-said model))
+  (run "/evict T1")
+  (check (= "No amount named “T1”: did you mean /evict through t1?" (status-said model)) (status-said model))
+  (check (empty? posted) "nothing refused is sent")
+  (run "/evict through t1")
+  (check (deep= {"through" "t1"} (first posted)) (string/format "%q" posted))
+  (set home/api-call was))
+
 (finish)

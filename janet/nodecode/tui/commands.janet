@@ -2076,8 +2076,11 @@
                           (def percent (unless through (amount t)))
                           (def line (typed-line "evict" args))
                           (def valid (and (int? percent) (< 0 percent 101)))
-                          # An amount named right, then words it does not take.
-                          (def [choice tail] (or (unless (or through valid)
+                          # An amount named right, or through a turn, then words it does not take.
+                          (def through-words (when through (filter |(not (empty? $)) (string/split " " through))))
+                          (def [choice tail] (or (when (> (length (or through-words [])) 1)
+                                                   [(string "through " (first through-words)) (array/slice through-words 1)])
+                                                 (unless (or through valid)
                                                    (verbs/leading-choice (filter |(not (empty? $)) (string/split " " t)) amount?))
                                                  []))
                           (cond
@@ -2085,11 +2088,14 @@
                             (refuse-args model "evict" args
                                          (verbs/extra-words-text choice tail
                                                                  (string "/" (said-name "evict") " " choice " takes nothing after it")
-                                                                 :command (said-name "evict")))
+                                                                 :command (said-name "evict") :as-written (truthy? through)))
                             (= "" through)
                             (refuse-args model "evict" args (string "/" (said-name "evict") " through takes a turn: /" (said-name "evict") " through t3"))
                             (and (number? percent) (not valid))
                             (refuse-args model "evict" args (string "No amount named “" t "”: a percent is a whole number from 1 to 100"))
+                            # A turn named alone: what it is short of.
+                            (peg/match ~(* (set "tT") :d+ -1) t)
+                            (refuse-args model "evict" args (string "No amount named “" t "”: did you mean /" (said-name "evict") " through " (string/ascii-lower t) "?"))
                             (not (or (empty? t) through valid))
                             (refuse-args model "evict" args (string "No amount named “" t "”: /" (said-name "evict") " takes all, half, a quarter, three quarters, a percent or through TURN (t3)"))
                             # A session with no prompt has nothing to drop: said
