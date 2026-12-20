@@ -1217,9 +1217,14 @@
                 label-widths (if (empty? sizing) (map |($ 1) widths) sizing)
                 columns @[(if tabbed 0 (max 0 ;(map |($ 0) widths)))
                           # Labels a few columns past most still align.
+                          # A search's answers are few: they all line up,
+                          # one named by its alias (`/clear (/new)') too.
                           (if most
                             (let [p90 ((sorted label-widths) (math/floor (* 0.9 (dec (length label-widths)))))]
-                              (max 0 ;(filter |(<= $ (+ p90 4)) label-widths)))
+                              (max 0 ;(filter |(<= $ (+ p90 4)) label-widths)
+                                   ;(if (empty? (or (dialog :search) "")) []
+                                      (seq [row :in rows :when (and (detailed? row) (not (row :no-size)))]
+                                        (lay/segs-display-width (picker-field-segs row :label (row :label) :system))))))
                             (max 0 ;label-widths))
                           (max 0 ;(map |($ 2) widths))
                           (cond most :most report :report)]

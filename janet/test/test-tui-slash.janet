@@ -3924,4 +3924,21 @@
   (check (= 2 (rail-gap 12)) (string "12 rows: " (rail-gap 12)))
   (check (= 4 (rail-gap 16)) (string "16 rows: the box's edge, two columns in: " (rail-gap 16))))
 
+(deftest "dialog: a /help row found by its alias lines its description up with the rest"
+  (each [w h query aliased] [[80 24 "new" "/clear (/new)"] [100 30 "quit" "/exit (/quit)"] [100 30 "rewind" "/tree (/rewind)"]]
+    (def model (frame-model w h))
+    (commands/open-help-dialog model)
+    (type-string model query)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    # Where each row's description starts: past its label and the gap.
+    (defn detail-col [row] (first (peg/match ~(* (any (set " >")) (some (if-not "  " 1)) (some " ") ($)) row)))
+    (def found (find |(string/find aliased $) rows))
+    (check found (string aliased " is listed"))
+    (def cols (distinct (seq [r :in rows
+                              :when (or (string/find "/changes" r) (string/find "/fork" r) (string/find "Ctrl+Q" r)
+                                        (string/find "/undo " r) (= r found))
+                              :let [c (detail-col r)] :when c] c)))
+    (check (= 1 (length cols)) (string query ": descriptions start at " (string/format "%j" cols)))
+    (press model :escape)))
+
 (finish)
