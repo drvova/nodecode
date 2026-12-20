@@ -1069,7 +1069,20 @@
     (set at (get (if (= at sid) s (store/session (st) at)) "parent")))
   (defn flush [] (unless (empty? tools) (array/push blocks (string/join tools "\n")) (array/clear tools)))
   (defn speaking [who] (unless (= who speaker) (set speaker who) (array/push blocks "**Nodecode**")))
+  # A fork's inherited turns end where its own begin: marked there, as the
+  # transcript marks it, with the turn it came off.
+  (def parent (s "parent"))
+  (def forked (and parent (s "anchor-turn-id")))
+  (def parent-title (when forked (util/one-line (or (get (store/session (st) parent) "title") ""))))
+  (def own (tabseq [e :in (events-of sid) :when (= "turn.started" (e "type"))] (e "turn_id") true))
+  (var fork-turns nil)
+  (defn fork-mark [rest]
+    (flush) (set speaker nil)
+    (set fork-turns (length turns))
+    (array/push blocks (string "---\n\n_Forked from \"" parent-title "\" after turn " fork-turns rest "_")))
   (each row (view :rows)
+    (when (and forked (nil? fork-turns) (row :turn-id) (own (row :turn-id)) (pos? (length turns)))
+      (fork-mark ": the turns below are this fork's own."))
     (unless (or (row :voided) (and running (= running (row :turn-id))))
       (case (row :kind)
         "text" (when (not (util/blank? (row :text)))
@@ -1116,20 +1129,20 @@
                                                       (row :error) " · failed"
                                                       "")))))))
   (flush)
+  (when (and forked (nil? fork-turns) (pos? (length turns)))
+    (fork-mark ": no turns of its own yet."))
   (def name (util/one-line (gateway/shown-name sid)))
-  (def parent (s "parent"))
   (def out @"")
   # A fork not yet sent has no start of its own: its turns stand alone.
   (def started (local-stamp (s :created-at)))
   # A fork's own start is when it was forked, after the turns it carries:
   # said on the line that says what it came off.
-  (def forked (and parent (s "anchor-turn-id")))
   (buffer/push out "# " (if (empty? name) sid name) "\n\n- Session: `" sid "` · " (or (s "cwd") "") "\n- "
                (if (and started (not forked)) (string "Started " started " · ") "")
                (string (length turns)) " turn" (if (= 1 (length turns)) "" "s") "\n")
   (when forked
-    (buffer/push out "- Forked " (if started (string started " ") "") "from \""
-                 (util/one-line (or (get (store/session (st) parent) "title") "")) "\" (`" parent "`)\n"))
+    (buffer/push out "- Forked " (if started (string started " ") "") "from \"" parent-title "\""
+                 (if fork-turns (string " after turn " fork-turns) "") " (`" parent "`)\n"))
   (each b blocks (buffer/push out "\n" b "\n"))
   (when running (buffer/push out "\n_A turn is running: this copy ends before it._\n"))
   (string out))

@@ -214,6 +214,25 @@
   (def file (api/markdown-file-name sid))
   (check (= "investigate-the-flaky-integration-tests-in-the-payments.md" file) (string "the file name cut at a word: " file)))
 
+(deftest "/export of a fork marks where its parent's turns end and its own begin"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "first parent prompt")
+  (ask sid "second parent prompt")
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "Export fork parent"})
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (def standing (api/session-markdown child))
+  (check (string/find "_Forked from \"Export fork parent\" after turn 2: no turns of its own yet._" standing)
+         (string "standing by, the mark comes last: " standing))
+  (gateway/materialize-standby child)
+  (ask child "say fig in one word")
+  (def md (api/session-markdown child))
+  (def mark (string/find "---\n\n_Forked from \"Export fork parent\" after turn 2: the turns below are this fork's own._" md))
+  (check (and mark (< (string/find "second parent prompt" md) mark (string/find "\n\nsay fig in one word" md)))
+         (string "the mark between the parent's turns and its own: " md))
+  (check (peg/find ~(* "- Forked " (thru " from \"Export fork parent\" after turn 2 (`")) md) (string "the header names the turn: " md))
+  (check (not (string/find "_Forked" (api/session-markdown sid))) "a session of its own has no mark"))
+
 (deftest "a fork standing by shows its parent's turns up to the turn it forks at"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid "parent's first prompt")
