@@ -46,7 +46,7 @@
     (entry "history" "Pick a past prompt into the composer" :keybind :history-dialog :guarded true)
     (entry "themes" "List themes or switch the active theme" :args "[THEME]")
     (entry "settings" "Browse and change settings" :guarded true
-           :help-detail "The settings this organism reads on one sheet in the middle of the window, each one's value on its row: the theme, the transcript view, the default model, its reasoning effort, the providers, the chat channels and the account. Enter opens the dialog that changes it")
+           :help-detail "The settings this organism reads on one sheet in the middle of the window, each one's value on its row: the theme, the transcript view, the default model, its reasoning effort, the providers, the chat channels, the notifications (popups and the bell at a turn's end) and the account. Enter opens the dialog that changes it")
     (entry "models" "Show or change the main, auxiliary and decider models" :args "[PROVIDER MODEL]" :guarded true :aliases ["model"]
            :help-detail "Opens on providers, each with its models; a provider not connected yet asks for its key first. Main is this session's model and the one new sessions start on; after choosing one, its reasoning effort view opens too. /model PROVIDER MODEL (or provider/model) sets this session's model at once, when the provider lists it")
     (entry "evict" "Drop the oldest turns from the model's context" :args "[all|half|quarter|three quarters|PERCENT|through TURN]" :aliases ["compact"]

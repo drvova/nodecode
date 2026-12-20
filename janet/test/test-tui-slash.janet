@@ -4309,4 +4309,11 @@
     (check (find |(string/find "/exit" $) rows) (string/format "%dx%d: and the menu lists /exit" w h))
     (press model :escape)))
 
+(deftest "/help's description of /settings names every section of the sheet past General"
+  (def detail (string/ascii-lower ((slash/find-builtin "settings") :help-detail)))
+  (each item (settings-sheet/settings-items (frame-model 120 34))
+    (when (and (item :heading) (not= "General" (item :label)))
+      (def stem (string/ascii-lower (string/trimr (item :label) "s")))
+      (check (string/find stem detail) (string "/help names " (item :label) ": " detail)))))
+
 (finish)
