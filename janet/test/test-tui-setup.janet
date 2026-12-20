@@ -959,4 +959,17 @@
              (string/format "%dx%d: %j\n%s" w h marker (string/join rows "\n")))
       (press model :escape))))
 
+(deftest "connect: a key step cut to one row shows the instruction's start, marked cut, not a bare count"
+  (configure {})
+  (def model (session-model 30 10))
+  (models/open-connect-dialog model (fn [model p] nil))
+  (choose model "google")
+  (def rows (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+  (def text (string/join rows "\n"))
+  (check (find |(and (string/has-prefix? "Paste your google" $) (string/has-suffix? "…" $)) rows) text)
+  (check (not (rows-carry? rows "more line")) text)
+  (check (rows-carry? rows "aistudio.google.com") (string "where to get a key still shows:\n" text))
+  (press model :escape)
+  (press model :escape))
+
 (finish)

@@ -782,8 +782,7 @@
 (defn- summary-cut
   "DIALOG's summary cut to :summary-cap, its window from OFFSET (the
   dialog's own unless given): [rows marker], the rows shown and the muted
-  line among them, nil when the summary shows whole.  See
-  `summary-shown'."
+  line among them, nil when none shows.  See `summary-shown'."
   [dialog &opt offset]
   (def rows (or (dialog :summary-rows) []))
   (def cap (min (length rows) (max 1 (or (dialog :summary-cap) (length rows)))))
@@ -792,6 +791,11 @@
                 0))
   (cond
     (= cap (length rows)) [rows nil]
+    # One row, and no key pages the rest: its start, marked cut, says
+    # more than a count of the rows nothing shows.
+    (and (= cap 1) (not (dialog :summary-scrolls)))
+    (let [head (first rows)]
+      [@[@[;head (seg :text "…" :tone (get (last head) :tone :muted))]] nil])
     (pos? offset)
     (let [end (summary-window-end dialog offset (dec cap))
           below (- (length rows) end)
@@ -817,7 +821,8 @@
   beats nothing.  A summary that scrolls (:summary-scrolls, moved by
   PgUp/PgDn) shows the rows from :summary-offset on, cut at a part's start
   too; scrolled to its end, the line counting the rows above comes first,
-  over the rows it counts.  A window a part's start cuts short is filled
+  over the rows it counts.  A summary cut to one row it cannot page
+  shows that row's start, marked cut.  A window a part's start cuts short is filled
   with blank rows before its line, so the panel keeps its height while the
   summary pages."
   [dialog]
@@ -1656,7 +1661,7 @@
         (def room (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right 1))
         (put dialog :summary-form
              (find (fn [form] (put dialog :summary-form form)
-                     (<= (lay/segs-display-width ((summary-cut dialog) 1)) room))
+                     (<= (lay/segs-display-width (or ((summary-cut dialog) 1) [])) room))
                    [[:long true] [:short true] [:short nil] [:short nil true] [nil true] [nil nil]])))))
   (cut-summary)
   # A cut into the summary's first part (the walk's state: a cell it
