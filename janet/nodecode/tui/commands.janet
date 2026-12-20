@@ -559,7 +559,8 @@
   (defn tail-text [e n] (if (and (not one-folder) (e "unsent")) "  unsent" (forks-text n)))
   # The folder gets one room on every row, so it reads the same on each
   # row it names: what the age and the widest forks count leave, or, when
-  # that names nothing, what the age leaves, the forks count dropped.
+  # that leaves any listed folder naming nothing, what the age leaves, the
+  # forks count dropped: a wider window never shows fewer folders.
   # Each folder's last folders that end another listed folder too: the
   # cut keeps the one before them, so two folders never read the same.
   (def folders (distinct (map |(folder-parts (get-in $ [1 "working_directory"])) listed)))
@@ -570,15 +571,22 @@
                           (= (parts (- (length parts) n 1)) (other (- (length other) n 1))))
                 (++ n))
               n)))
+  (defn folder-in [e room short]
+    (short-folder (e "working_directory") room (shared-end (folder-parts (e "working_directory"))) short))
   (def room (when detail-width
               (def widest (max 0 ;(map |(length (tail-text ($ 1) ($ 2))) listed)))
               (def beside (- detail-width 8 2 widest))
-              (if (>= beside 6) beside (- detail-width 8 2))))
-  (defn folder-text [e short]
-    (short-folder (e "working_directory") room (shared-end (folder-parts (e "working_directory"))) short))
+              (if (and (>= beside 6) (all |(not= "" (folder-in ($ 1) beside false)) listed))
+                beside
+                (- detail-width 8 2))))
+  (defn folder-text [e short] (folder-in e room short))
+  # Under six columns a folder is a lone "…" that names nothing; and where
+  # one listed folder names nothing, the column names none, so a row
+  # without one never reads as a session with no folder.
+  (def no-folder (and room (or (< room 6) (some |(= "" (folder-text ($ 1) false)) listed))))
   # One form on every row: where one folder keeps only …/one/…, the others
   # leave out their shared end too, rather than read …/one/…/last beside it.
-  (def short (and room (>= room 6) (some |(string/has-suffix? "/…" (folder-text ($ 1) false)) listed)))
+  (def short (and room (not no-folder) (some |(string/has-suffix? "/…" (folder-text ($ 1) false)) listed)))
   (each [r e n] listed
     # The age first, at one width: two sessions with one title in one
     # folder differ by it, and every folder starts in one column after it.
@@ -589,8 +597,7 @@
                                                                         (e "updated_at"))))
                          forks (tail-text e n)
                          second (cond one-folder (string/format "%-8s" (msgs e))
-                                      # Under six columns a folder is a lone "…" that names nothing: none.
-                                      (and room (< room 6)) ""
+                                      no-folder ""
                                       (folder-text e short))
                          full (string/trimr (string age "  " second forks))]
                      # Short of room, whole columns go, never part of one: the

@@ -1383,4 +1383,24 @@
     (check (not (and (string/has-suffix? "/…" q) (string/has-suffix? "/…/work" p)))
            (string/format "%d: one form on every row: %q %q" w p q))))
 
+(deftest "sessions: a wider window never drops the folder, from one row or from all"
+  # Two folders with one shared end, the forked session's the longer:
+  # the forks count's room gives way before a folder names nothing.
+  (def es [@{"id" "a" "title" "Say the word blue" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z"
+             "working_directory" "/tmp/agents/r45c/home/work"}
+           @{"id" "a1" "title" "fork" "parent_id" "a" "depth" 1 "updated_at" "2026-12-14T08:00:00Z"
+             "working_directory" "/tmp/agents/r45c/home/work"}
+           @{"id" "b" "title" "Run ls" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z"
+             "working_directory" "/tmp/tui/home/work"}])
+  (var shown-at nil)
+  (for width 14 50
+    (def rows (filter |($ :value) (commands/session-tree-rows es @{} nil NOW-MS width)))
+    (def named (map |(truthy? (string/find "/" ($ :detail))) rows))
+    (check (or (all truthy? named) (not (some truthy? named)))
+           (string "every row or none at " width ": " (string/join (map |($ :detail) rows) " | ")))
+    (if (all truthy? named)
+      (unless shown-at (set shown-at width))
+      (check (nil? shown-at) (string "shown from " shown-at ", gone at " width))))
+  (check shown-at "the folder shows once there is room"))
+
 (finish)
