@@ -1659,6 +1659,14 @@
   (def lead "Exported to ")
   (string lead (text/clip-path shown (max 20 (- (composer/status-width model) (length lead))))))
 
+(defn- nothing-to-export
+  "Why MODEL's session has nothing to export, or nil: no prompt yet, or a
+  fork not yet sent, which is not stored until a prompt keeps it, as /fork,
+  /undo and /evict say."
+  [model]
+  (cond (paint/home-screen? model) "Nothing to export yet: the session has no prompt"
+        (m/unsent-fork? model) (home/unsent-fork-text "export")))
+
 (defn run-export
   "/export ARGS: this shell's session as Markdown, in a file where this
   shell runs (markdown-export-path).  The gateway writes the text, this
@@ -1667,9 +1675,9 @@
   (def lane (model :client))
   # The line as typed, read now: the write answers after the handler.
   (def line (typed-line "export" (or args "")))
-  (if (paint/home-screen? model)
+  (if-let [why (nothing-to-export model)]
     # The path typed keeps its line, as /evict's amount does.
-    (composer/refuse-line model line "Nothing to export yet: the session has no prompt")
+    (composer/refuse-line model line why)
     (do
       (show model "export: writing…")
       (dialog/off-loop
@@ -1699,8 +1707,8 @@
   "/export typed alone: this folder, the session's (where its tools run
   and the footer names), or a folder or file it asks for."
   [model]
-  (if (paint/home-screen? model)
-    (show model "Nothing to export yet: the session has no prompt")
+  (if-let [why (nothing-to-export model)]
+    (show model why)
     (let [here (string (string/trimr (m/session-directory model) "/\\") "/")]
       (var choice nil)
       (set choice (dialog/open-picker-dialog

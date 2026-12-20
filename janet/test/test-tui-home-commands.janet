@@ -2097,4 +2097,17 @@ print(json.dumps(res))
   (check (string/find "/export notes.md" said) (string "the next step: " said))
   (check (not (string/find "mode wb" said)) (string "no open mode: " said)))
 
+(deftest "an unsent fork refuses /export, as /undo and /fork do: it is not stored until a prompt keeps it"
+  (stub)
+  (def model (frame-model))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (put model :standby-fork @{"id" "s-home" "parent_id" "s-up" "message_count" 0 "unsent" true})
+  (run-line model "/export")
+  (check (= "Nothing to export yet: this fork keeps its turns once you send a prompt" (status-said model)) (status-said model))
+  (check (nil? (dialog/current model)) "/export opens no menu")
+  (run-line model "/export notes.md")
+  (check (string/has-prefix? "Nothing to export yet: this fork" (status-said model)) (status-said model))
+  (check (= "/export notes.md" (editor/value (model :editor))) "a path typed keeps its line")
+  (history/replace-composer-text model ""))
+
 (finish)
