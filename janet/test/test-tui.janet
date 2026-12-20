@@ -3312,4 +3312,20 @@ print(json.dumps({"seen": seen}))
     (check (<= (length texts) 10) (string/format "%d: a header and 3 rows of a few lines each: %d\n%s" w (length texts) shown))
     (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width\n" shown))))
 
+(deftest "markdown: a 6-column table of short two-word phrases wraps them in a grid at 72 and 80 rather than turning to records"
+  (def rows [["Hot tea" "Light lunch" "Cool breeze" "Quiet night" "Soft dawn" "Warm soup"]
+             ["Fresh bread" "Busy street" "Long walk" "Bright stars" "Early bird" "Red sky"]
+             ["Morning Routine" "Coffee break" "Team meeting" "Late dinner" "Gentle rain" "Calm sea"]])
+  (def src (string "| Morning | Noon | Evening | Night | Dawn | Dusk |\n|---|---|---|---|---|---|\n"
+                   (string/join (map |(string "| " (string/join $ " | ") " |") rows) "\n")))
+  (each w [72 80]
+    (def ls (md/markdown-llines src :width w))
+    (def texts (map |($ :text) (filter |(not ($ :rule)) ls)))
+    (def shown (string/join texts "\n"))
+    (check (all |(string/find "│" $) texts) (string w ": a grid, not records\n" shown))
+    (check (string/has-prefix? "Morning" (first texts)) (string w ": the header row shows\n" shown))
+    (check (<= (length texts) 7) (string/format "%d: a header and 3 rows of two lines at most: %d\n%s" w (length texts) shown))
+    (check (find |(string/find "Light " $) texts) (string w ": a two-word cell wraps at its blank\n" shown))
+    (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width\n" shown))))
+
 (finish)

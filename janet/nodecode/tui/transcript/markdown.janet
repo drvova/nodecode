@@ -433,22 +433,34 @@
   value instead." 14)
 
 (def min-table-grid-column-width
-  "Narrowest a table's column wraps its cells in before the table becomes
-  records." 12)
+  "Narrowest a column of long cells wraps them in before the table becomes
+  records: a cell that fits two rows of fewer columns may wrap that
+  narrow." 12)
+
+(defn- two-row-width
+  "Fewest columns, from CELL's longest word up to CAP, that CELL wraps in
+  at most two rows."
+  [cell cap]
+  (var w (text/longest-word-width cell))
+  (while (and (< w cap) (> (length (text/break-fragments cell w w :soft true)) 2)) (++ w))
+  (min w cap))
 
 (defn table-column-floors
   "Each column's floor over ALL-ROWS: its longest word (`longest-word-width':
-  CJK prose breaks between any two characters), and at least
-  min-table-grid-column-width (or its widest cell when narrower), so no
-  word breaks inside a column.  In CONTENT-WIDTH a word's floor is held to
-  a third of it: a word that long (a URL) breaks inside its column, after
-  its / . - or _, rather than squeezing the prose beside it."
+  CJK prose breaks between any two characters), so no word breaks inside
+  a column, and at least min-table-grid-column-width -- less where every
+  cell then fits two rows (`Light' `lunch'), so a table of short phrases
+  wraps them rather than turning to records.  In CONTENT-WIDTH a word's
+  floor is held to a third of it: a word that long (a URL) breaks inside
+  its column, after its / . - or _, rather than squeezing the prose beside
+  it."
   [all-rows columns &opt content-width]
   (def word-cap (if content-width (max min-table-grid-column-width (math/floor (/ content-width 3))) math/inf))
   (seq [i :range [0 columns]]
     (def cells (map |(get $ i "") all-rows))
-    (max (min min-table-grid-column-width (max 0 ;(map theme/text-display-width cells)))
-         ;(map |(min word-cap (text/longest-word-width $)) cells))))
+    (max 0 ;(map |(max (two-row-width $ min-table-grid-column-width)
+                       (min word-cap (text/longest-word-width $)))
+                 cells))))
 
 (defn table-column-widths
   "Each column's width over ALL-ROWS, the widest of its cells (ui/table's
