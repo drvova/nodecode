@@ -135,4 +135,18 @@
     (check (deep= ["xdg-open" "https://x"] (sys/open-argv "https://x" :linux)) "a display: xdg-open"))
   (check (nil? (sys/open-target nil)) "no target, nothing opened"))
 
+(deftest "store: a head move and its workspace capture leave a session's place and age"
+  (def p (util/path-join home "moves.jsonl"))
+  (def s (store/open p))
+  (store/append s "s-old" "session.created" @{"cwd" "/x"})
+  (store/append s "s-old" "turn.completed" @{} :turn-id "t-1")
+  (store/append s "s-new" "session.created" @{"cwd" "/y"})
+  (def before ((store/session s "s-old") :updated-at))
+  (store/append s "s-old" "session.head_moved" @{"reason" "rewind"})
+  (store/append s "s-old" "session.workspace_captured" @{"boundary-kind" "preimage"})
+  (store/append s "s-old" "session.head_moved" @{"reason" "redo"})
+  (check (= before ((store/session s "s-old") :updated-at)) "the age is the last turn's")
+  (check (= "s-new" ((first (store/sessions s)) :id)) "the newer session stays on top")
+  (store/close s))
+
 (finish)

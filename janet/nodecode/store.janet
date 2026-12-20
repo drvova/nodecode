@@ -78,8 +78,11 @@
     (def s (get-in store [:sessions sid]))
     (array/push (s :seqs) (ev "seq"))
     # A name or a model picked is no activity: the session keeps its place
-    # and its age in the list (a rename never moves it to the top).
-    (unless (index-of (ev "type") ["session.title" "session.titled" "session.model_selected"])
+    # and its age in the list (a rename never moves it to the top).  Nor is
+    # a head move (/tree, /undo, /redo) or the workspace capture it writes:
+    # a session moved and moved back sits where it sat.
+    (unless (index-of (ev "type") ["session.title" "session.titled" "session.model_selected"
+                                   "session.head_moved" "session.workspace_captured"])
       (put s :updated-at (ev "occurred_at"))
       (put s :active-seq (ev "seq")))
     # A session a prompt was ever sent in: `nodecode -c' continues one.
