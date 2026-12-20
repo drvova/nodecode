@@ -2352,4 +2352,20 @@ print(json.dumps(res))
   (history/replace-composer-text model "")
   (set home/admin-call was))
 
+(deftest "header: on a narrow window the title is cut through a word before it falls far short of its room beside the lane"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (def model (frame-model 100 12))
+  (put model :session-title "Generate markdown with long unbreakable content")
+  (ig/apply-event (model :state) {"type" "turn.input_committed"
+                                  "payload" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}
+                                  "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (put (model :state) :session-usage @{:input 5300 :output 0 :cached 0 :cost-known true :cost 0.02})
+  (put (model :state) :context-usage @{:input 5000 :cached 0 :cache-write 0 :provider "mock" :model "m"})
+  (each w (range 23 34)
+    (frame/update model (msg/window-size w 12))
+    (def h (or (find |(string/find "/1M" $) (array/slice (map mouse/plain-frame-row (frame/compose-frame model)) 0 3)) ""))
+    (def gap (when-let [m (peg/match ~(* (any " ") (to "…") "…" (<- (any " ")) (to "/1M")) h)] (length (first m))))
+    (check (and gap (<= gap 4)) (string/format "%d: the title fills its room: %q" w h)))
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
 (finish)

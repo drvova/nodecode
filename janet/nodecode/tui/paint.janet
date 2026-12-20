@@ -258,12 +258,22 @@
                              [cost (fn [r _] (>= (- r cost) 12))]))])
           k (header-title-step full room steps)
           id (and has-id (pos? k) (= k (dec (length steps))))
-          cut (text/clip-at-word full (max 12 (- room ((steps k) 0))))
+          # The title cut at a word in AT columns, unless going back to
+          # the word's start leaves it under its fifteen and under the W
+          # columns it has: then through the word at W, `Generate mark…'
+          # beside the lane, not `Generate…' and a run of blanks.
+          fit (fn [at w]
+                (def word (text/clip-at-word full at))
+                (if (< (text/display-width word) (min floor w))
+                  (text/segs-text (text/clip-segs [@{:text full}] w :mark "…" :tight true))
+                  word))
+          beside (- room ((steps k) 0))
+          cut (fit (max 12 beside) beside)
           # Where even the bare lane cannot stand beside the least title
           # (a dozen columns), the bar would drop it: the title then takes
           # the whole room rather than the dozen the lane left it.
           right (and right (<= (+ (text/display-width cut) one -1) room) right)
-          title (if right cut (text/clip-at-word full room))
+          title (if right cut (fit room room))
           left (if id
                  [(seg :text title :tone :session-title) (seg :text " · " :tone :muted :dim true) (seg :text sid :tone :session-id)]
                  [(seg :text title :tone :session-title)])
