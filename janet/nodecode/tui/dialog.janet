@@ -196,7 +196,7 @@
          (seq [r :in rows]
          (def wrap (r :wrap))
          (def lines (cond (function? wrap) (wrap (r :label) (max 8 (- room lead)))
-                          wrap (text/wrap (r :label) (max 8 (- room lead)))
+                          wrap (text/wrap (r :label) (max 8 (- room lead)) :soft true)
                           [(r :label)]))
          # Each piece's rest is the label from where the piece starts, so
          # a ` · ' the wrap took at a break is there again (`to 2027-01-19
@@ -1104,7 +1104,7 @@
              (or (empty? (or (dialog :summary-rows) [])) (and memo (= (dialog :summary-rows) (memo 3))))
              (not (and memo (= sub (memo 0)) (= sub-room (memo 1)) (= (dialog :summary-tone) (memo 2)))))
     (def rows (if (> (theme/text-display-width sub) sub-room)
-                (map |[(seg :text $ :tone (dialog :summary-tone))] (text/wrap sub sub-room))
+                (map |[(seg :text $ :tone (dialog :summary-tone))] (text/wrap sub sub-room :soft true))
                 @[]))
     (put dialog :summary-rows rows)
     (put dialog :subtitle-wrap [sub sub-room (dialog :summary-tone) rows]))

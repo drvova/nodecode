@@ -3571,4 +3571,22 @@ print(json.dumps({"seen": seen}))
     (check (string/find said (screen)) (string/format "%dx%d says %q whole:\n%s" w h said (screen)))
     (frame/update model (msg/key :escape))))
 
+(deftest "a dialog's subtitle on a narrow window wraps a model id at its slash and a fact's address whole, never inside a word"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 30 10))
+  (defn screen [] (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+  (dialog/open-picker-dialog model "Reasoning effort"
+                             [(dialog/picker-row :label "Default" :value 1) (dialog/picker-row :label "High" :value 2)]
+                             (fn [m v] nil) :subtitle "acmecorp/large-model-name-5-5")
+  (def rows (screen))
+  (check (find |(= $ "acmecorp/") rows) (string/join rows "\n"))
+  (check (find |(= $ "large-model-name-5-5") rows) (string/join rows "\n"))
+  (frame/update model (msg/key :escape))
+  (dialog/open-picker-dialog model "Facts"
+                             [(dialog/picker-row :label "Through proxy http://127.0.0.1:44485 · TLS 1.3 to it" :heading true :wrap true)]
+                             nil)
+  (def rows (screen))
+  (check (find |(string/find "127.0.0.1:" $) rows) (string/join rows "\n"))
+  (frame/update model (msg/key :escape)))
+
 (finish)

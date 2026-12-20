@@ -765,4 +765,14 @@
   (def long "see (this is a rather long aside that cannot stay on one row of the text)")
   (check (= 4 (length (rows-of long 24))) (string/format "%j" (rows-of long 24))))
 
+(deftest "text: a soft wrap breaks a token after its / or : where the rest then fits the next row"
+  (check (deep= @["acmecorp/" "large-model-name-5-5"] (text/wrap "acmecorp/large-model-name-5-5" 22 :soft true))
+         (string/format "%j" (text/wrap "acmecorp/large-model-name-5-5" 22 :soft true)))
+  (check (deep= @["http://127.0.0.1:" "44485 now"] (text/wrap "http://127.0.0.1:44485 now" 20 :soft true))
+         (string/format "%j" (text/wrap "http://127.0.0.1:44485 now" 20 :soft true)))
+  (check (deep= @["/tmp/claude-0/s/" "277907002467/" "scratchpad/notes.txt"]
+                (text/wrap "/tmp/claude-0/s/277907002467/scratchpad/notes.txt" 24 :soft true))
+         (string/format "a long path breaks at its folders: %j"
+                        (text/wrap "/tmp/claude-0/s/277907002467/scratchpad/notes.txt" 24 :soft true))))
+
 (finish)

@@ -4588,11 +4588,11 @@
           (check (> off last-off) (string/format "%dx%d: PgDn moves down, %d after %d\n%s" w h off last-off s))))
       (set last-off off)
       (set paged (string paged "\n" s)))
-    (check (string/find "privacy.anthrop" paged) (string/format "%dx%d: paging reaches the last fact\n%s" w h paged))
+    (check (string/find "2026-10" paged) (string/format "%dx%d: paging reaches the last fact\n%s" w h paged))
     (check (string/find "Readable by" paged) (string/format "%dx%d: paging shows every fact" w h))
     (press model :home)
     (press model :end)
-    (check (string/find "privacy.anthrop" (screen)) (string/format "%dx%d: End shows the last fact\n%s" w h (screen)))
+    (check (string/find "2026-10" (screen)) (string/format "%dx%d: End shows the last fact\n%s" w h (screen)))
     (put connection/connection-checks key nil)
     (press model :escape)))
 

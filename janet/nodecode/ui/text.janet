@@ -351,17 +351,31 @@
         (def floor-at (max (+ start least) (if keep-word break-end 0)))
         # After , - / _ . or =, before ? or & (a URL's query), never between
         # the slashes of `://': within the last 32 columns, or anywhere past
-        # FLOOR-AT when REACH is :row.
+        # FLOOR-AT when REACH is :row.  A break after a / or a : (a model's
+        # provider, a host's port) whose rest of the word fits the next row
+        # comes first: `vendor/' `model-name-5-5', `http://127.0.0.1:'
+        # `44485', not `vendor/model-' `name-5-5'.
+        (defn rest-fits? [at]
+          (var w 0) (var i at)
+          (while (and (< i len) (not= 32 (in text i)) (<= w cont-width))
+            (def [c n] (char-width-at text i))
+            (when (shown? i) (+= w c))
+            (+= i n))
+          (<= w cont-width))
         (defn soft-at [&opt reach]
           (var found nil)
+          (var strong nil)
           (var at (dec index))
-          (while (and (> at (if (= reach :row) floor-at (max floor-at (- index 32)))) (nil? found))
-            (when (and (or (and (string/check-set ",-/_.=" (string/slice text (dec at) at)) (shown? (dec at)))
+          (while (and (> at (if (= reach :row) floor-at (max floor-at (- index 32)))) (nil? strong))
+            (def after (when (shown? (dec at)) (in text (dec at))))
+            (when (and (or (and after (string/check-set ",-/_.=" (string/from-bytes after)))
                            (and (string/check-set "?&" (string/slice text at (inc at))) (shown? at)))
                        (not (and (= 47 (in text (dec at))) (= 47 (in text at)))))
-              (set found at))
+              (unless found (set found at)))
+            (when (and (or (= after 47) (= after 58)) (not= 47 (in text at)) (rest-fits? at))
+              (set strong at))
             (-- at))
-          found)
+          (or strong found))
         # A break where the row runs out leaves at least four columns of
         # the word for the next row (on a row under twelve, a third of it):
         # `thin' `g' moves down as `th' `ing'.
