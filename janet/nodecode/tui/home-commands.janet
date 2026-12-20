@@ -64,9 +64,14 @@
 
 (defn unsent-fork-text
   "Why VERB (fork, undo, evict ...) has nothing to work on in a fork not
-  yet sent: its turns are its parent's until a prompt keeps them."
-  [verb]
-  (string "Nothing to " verb " yet: this fork is kept once you send a prompt"))
+  yet sent: its turns are its parent's until a prompt keeps them.  Where
+  MODEL's status row is too narrow for that, the shorter `send a prompt
+  first', so the instruction is never what is cut."
+  [verb &opt model]
+  (def long (string "Nothing to " verb " yet: this fork is kept once you send a prompt"))
+  (if (and model (> (text/display-width long) (composer/status-width model)))
+    (string "Nothing to " verb " yet: send a prompt first")
+    long))
 
 (defn fork-session
   "/fork: a new session at the current head of this one, switched to."
@@ -79,7 +84,7 @@
     (break))
   # A fork not yet sent is not stored: there is nothing to fork from.
   (when (m/unsent-fork? model)
-    (show model (unsent-fork-text "fork"))
+    (show model (unsent-fork-text "fork" model))
     (break))
   (api-call model "POST" "/api/gateway/sessions" {"session_id" (util/random-id "s-" 8) "parent" parent}
             (fn [model v]
@@ -95,8 +100,12 @@
                   (put model :standby-fork {"id" (v "session_id") "parent_id" parent "title" nil "message_count" 0 "unsent" true
                                             "working_directory" folder
                                             "updated_at" (util/iso-time)})
-                  (show model (string "Forked from " (if title (string "“" title "”") "an untitled session")
-                                      ": send a prompt to keep it")))))))
+                  (def keep ": send a prompt to keep it")
+                  (show model (cond (nil? title) (string "Forked from an untitled session" keep)
+                                    # Too narrow for any of the title: the instruction alone.
+                                    (< (- (composer/status-width model) (length "Forked from “”") (length keep)) 8)
+                                    (string "Forked" keep)
+                                    (composer/titled-status model "Forked from “" title (string "”" keep)))))))))
 
 # --------------------------------------------------------------- /context
 

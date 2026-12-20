@@ -151,6 +151,14 @@
   [model]
   (max 1 (- (m/composer-text-width (or (model :term-width) 80)) (length status-lead))))
 
+(defn titled-status
+  "LEAD, TITLE and TAIL as one status line: TITLE alone gives way, cut at a
+  word with an … to the status row's room (at least 8 columns), so TAIL --
+  what the user is to do -- is never the part cut."
+  [model lead title tail]
+  (def room (- (status-width model) (text/display-width lead) (text/display-width tail)))
+  (string lead (text/clip-at-word title (max 8 room)) tail))
+
 (defn composer-status-lines
   "[lines under status] of the status at WIDTH, or nil: every status over an
   empty composer, under a draft only a held one."

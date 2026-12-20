@@ -2436,4 +2436,28 @@ print(json.dumps(res))
   (history/replace-composer-text model "")
   (set commands/lane-call lane-was))
 
+(deftest "/fork under a long title keeps its instruction whole: the title gives way"
+  (stub)
+  (def was-switch home/switch-to)
+  (set home/switch-to (fn [model sid] nil))
+  (set answers @{["POST" "/api/gateway/sessions"] (fn [body] @{"session_id" (body "session_id")})})
+  (def title "A rather long session name that explains exactly what this experiment")
+  (each [w h] [[80 24] [56 20] [44 20]]
+    (def model (frame-model w h))
+    (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+    (put model :session-title title)
+    (run-line model "/fork")
+    (def shown (status-shown model))
+    (check (string/has-suffix? "send a prompt to keep it" shown) (string w "x" h ": " shown))
+    (check (not (string/find "…" (string/slice shown (- (length shown) 30)))) "the instruction is not cut")
+    # In the unsent fork, /fork says why it has nothing to do in full.
+    (put model :standby-fork @{"id" "s-new" "parent_id" "s-home" "message_count" 0 "unsent" true})
+    (put-in model [:client :session-id] "s-new")
+    (run-line model "/fork")
+    (def again (status-shown model))
+    (when (>= w 56)
+      (check (and (string/has-prefix? "Nothing to fork yet" (string/trim again)) (not (string/find "…" again)))
+             (string w "x" h ": " again))))
+  (set home/switch-to was-switch))
+
 (finish)

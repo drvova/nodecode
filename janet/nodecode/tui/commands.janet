@@ -325,7 +325,7 @@
   (while (and (not (empty? notes)) (< (room) wanted)) (set notes (slice notes 1)))
   # Saved empty, the name is cleared: say what names it now.
   (if (and (string? title) (pos? (length (string/trim title))))
-    (string "Named: " (text/segs-text (text/clip-segs [{:text title}] (max 8 (room)) :mark "…")) ;notes (or kept ""))
+    (composer/titled-status model "Named: " title (string ;notes (or kept "")))
     "Name cleared: the first prompt's line names the session"))
 
 (defn- name-session
@@ -1516,7 +1516,7 @@
   [model direction]
   (def line (typed-line direction ""))
   (defn refuse [text] (composer/refuse-line model line text))
-  (cond (m/unsent-fork? model) (show model (home/unsent-fork-text direction))
+  (cond (m/unsent-fork? model) (show model (home/unsent-fork-text direction model))
         # Known here: the gateway would only refuse it.
         (model :turn-in-flight) (refuse (tree/turn-running-text (string "/" direction)))
         (navigate model {"type" "navigate_checkpoint" "direction" direction} refuse)))
@@ -1705,7 +1705,7 @@
   /undo and /evict say."
   [model]
   (cond (paint/home-screen? model) "Nothing to export yet: the session has no prompt"
-        (m/unsent-fork? model) (home/unsent-fork-text "export")))
+        (m/unsent-fork? model) (home/unsent-fork-text "export" model)))
 
 (defn run-export
   "/export ARGS: this shell's session as Markdown, in a file where this
@@ -1878,8 +1878,8 @@
                             # An amount typed keeps its line, as any refusal does.
                             (paint/home-screen? model) (if (empty? t) (show model "Nothing to evict yet: the session has no prompt")
                                                          (composer/refuse-line model line "Nothing to evict yet: the session has no prompt"))
-                            (m/unsent-fork? model) (if (empty? t) (show model (home/unsent-fork-text "evict"))
-                                                     (composer/refuse-line model line (home/unsent-fork-text "evict")))
+                            (m/unsent-fork? model) (if (empty? t) (show model (home/unsent-fork-text "evict" model))
+                                                     (composer/refuse-line model line (home/unsent-fork-text "evict" model)))
                             (empty? t) (open-evict-dialog model)
                             (home/api-call model "POST" (string "/api/gateway/sessions/" (m/session-id model) "/evict")
                                       (if through {"through" through} {"percent" percent})
