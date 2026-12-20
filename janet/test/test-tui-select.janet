@@ -686,4 +686,20 @@
   (each h (range 3 11)
     (check (string/has-prefix? "◆ Forked from “Greeting main”" (bottom-line h)) (string/format "%d rows: %q" h (bottom-line h)))))
 
+(deftest "band: at the bottom a finished turn's prompt is never pinned over its own answer, its summary or an eviction's line under it"
+  (def p0 @{:kind :text :role "user"}) (def p1 @{:kind :text :role "user"}) (def p2 @{:kind :text :role "user"})
+  (def done @{:kind :finish-divider})
+  (def evicted @{:kind :finish-divider :eviction-summary true})
+  (each closing [[] [["◆ Context evicted · 1 turn" evicted] ""]]
+    (def rows [["" p0] ["earlier" p0] ["" p0] "" "a" "" ["Worked for 1s" done] ""
+               ["" p1] ["Run sleep 5 then say ok" p1] ["" p1] "" "✓ Waited 5s" "" "ok" "" ["Worked for 6.3s" done] ""
+               ;closing
+               ["" p2] ["say red" p2] ["" p2] "" "Red." "" ["Worked for 1.0s" done] ""])
+    (defn answer-rows [height]
+      (def w (m/band-window-goto-bottom (band-of height rows)))
+      (count |(index-of (string/trim ($ 1)) ["✓ Waited 5s" "ok" "Worked for 6.3s"]) (m/band-window-visible w)))
+    (def counts (seq [h :range [6 24]] (answer-rows h)))
+    (check (deep= counts (sorted counts))
+           (string/format "%d closing rows: the older turn's answer and summary rows by band height 6-23: %j" (length closing) counts))))
+
 (finish)

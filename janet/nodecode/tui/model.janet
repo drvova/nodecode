@@ -301,11 +301,15 @@
 (defn band-window-answer-passed?
   "Whether the answer in rows [FROM, TO) has text, all above the ROWS shown
   from START, and the next prompt at TO shows: an answer scrolled wholly
-  under its pinned prompt."
+  under its pinned prompt.  The rows shown before that prompt may hold
+  what closes the turn -- its summary, a fork's or an eviction's line --
+  none of them the answer."
   [w from to start rows]
   (and (< from (min to start))
        (< to (+ start rows))
-       (or (<= to start) (all blank-band-row? (band-window-range w start to)))
+       (or (<= to start)
+           (all |(or (summary-band-row? $) (= :finish-divider (get (get $ 2) :kind)))
+                (band-window-range w start to)))
        (not (all blank-band-row? (band-window-range w from (min to start))))))
 
 (defn- band-prompt-inline?
