@@ -59,6 +59,9 @@
 (defn type-string [model text] (each c text (press model (string/from-bytes c))))
 (defn run-line [model line] (press model "/") (type-string model (string/slice line 1)) (press model :enter))
 (defn status-said [model] (get-in model [:composer-status :text] ""))
+(defn status-shown "The composer status as painted over an empty composer." [model]
+  (def width (+ (length composer/status-lead) (composer/status-width model)))
+  (string/join (or (first (composer/composer-status-lines model width)) @[]) "\n"))
 (defn labels [model] (map |($ :label) (or (get (dialog/current model) :rows) [])))
 
 (def calls @[])
@@ -1594,7 +1597,7 @@ print(json.dumps(res))
   (composer/show-status model (string/join (map |(string "reason part " $ " of a refusal that runs long") (range 6)) " ") :error-p true)
   (check (nil? (dialog/current model)) "no sheet opens")
   (check (get-in model [:composer-status :error-p]) "the refusal keeps its tone")
-  (check (string/find "more lines" (status-said model)) (status-said model)))
+  (check (string/find "more lines" (status-shown model)) (status-shown model)))
 
 (deftest "/context on a narrow window closes its gaps, drops the share, then cuts a label"
   (stub)
@@ -1709,7 +1712,7 @@ print(json.dumps(res))
   (check (nil? (dialog/current model)) (string "no list opens: " (get (dialog/current model) :title)))
   (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
   (check (string/find "Nothing saved: cha" screen) screen)
-  (check (string/has-suffix? "…" (status-said model)) (status-said model))
+  (check (string/has-suffix? "…" (status-shown model)) (status-shown model))
   # An answer of several lines still opens the list.
   (composer/show-status model "one\ntwo\nthree")
   (check (= "Answer" (get (dialog/current model) :title)) "several lines open the Answer list"))

@@ -107,28 +107,21 @@
     # dialog is open: a list titled TITLE, the Answer picker.  One line
     # that only wraps on a narrow window (a note) is no list to search: it
     # is cut below.  A refusal stays here, red, under the line put back to
-    # fix (capped below): a sheet would hide that line.
+    # fix (cut where it is painted): a sheet would hide that line.
     (and answer-list-hook (nil? (model :dialog)) (not error-p) (string/find "\n" text)
          (> (length lines) (m/composer-max-rows (model :term-height))))
     (do (put model :composer-status nil)
       (answer-list-hook model text (or title "Answer")))
-    (let [cap (max 1 (m/composer-max-rows (model :term-height)))
-          # A one-row status (a short window) has no row for "… N more
-          # lines" under a line of the text: it is the text, cut where the
-          # row ends with an "…" (at the width it stands at, two cells past
-          # the cursor).
-          room (max 2 (- width (length status-lead)))
-          shown (cond (<= (length lines) cap) text
-                      (= 1 cap) (text/clip (string/join (status-text-lines text room) " ") room)
-                      (string (string/join (array/slice lines 0 (dec cap)) "\n")
-                              "\n… " (- (length lines) cap -1) " more lines"))]
-      (put model :composer-status
-           # Work under way ("import: reading Claude Code…") stands until
-           # its answer replaces it, however long that takes.
-           @{:text shown :error-p (truthy? error-p)
-             :held (truthy? (or held error-p (> (length lines) 1) (string/has-suffix? "…" shown)))
-             :draft (composer-draft model) :born (os/clock :monotonic) :epoch (or (model :key-epoch) 0)
-             :ambient (truthy? ambient)})))
+    (put model :composer-status
+         # The whole text: composer-status-lines cuts it to the window it is
+         # painted on, so a note said on a short window fits again on a
+         # wider one.  Work under way ("import: reading Claude Code…") stands
+         # until its answer replaces it, however long that takes: that is
+         # the caller's text ending in an "…", never a cut made to fit.
+         @{:text text :error-p (truthy? error-p)
+           :held (truthy? (or held error-p (string/find "\n" text) (string/has-suffix? "…" text)))
+           :draft (composer-draft model) :born (os/clock :monotonic) :epoch (or (model :key-epoch) 0)
+           :ambient (truthy? ambient)}))
   nil)
 
 (defn refuse-line
@@ -168,13 +161,22 @@
     (def room (max 1 (- width (length status-lead))))
     # Over an empty composer it stands two cells past the cursor, so it
     # reads as a placeholder and not as text typed there: a one-line note
-    # on one row, cut at a word with an … where the row ends, as the short
-    # window's one row has it.  A failure, or an answer of several lines,
-    # wraps: it is read through.
-    [(cond (not empty) (status-text-lines (s :text) width)
-           (or (s :error-p) (string/find "\n" (s :text)))
-           (map |(string status-lead $) (status-text-lines (s :text) room))
-           @[(string status-lead (text/clip-at-word (s :text) room))])
+    # on one row, cut at a word with an … where the row ends.  A failure,
+    # or an answer of several lines, wraps: it is read through.
+    # Past the rows the composer may grow to, the lines are cut, the last
+    # saying how many were left out; a one-row composer (a short window)
+    # has no row for that: its row is the text, cut with an "…" where the
+    # row ends (its text stands past the box's inset, as a draft's does).
+    (def cap (max 1 (m/composer-max-rows (model :term-height))))
+    (def lead (if empty status-lead ""))
+    (def lines (cond (not empty) (status-text-lines (s :text) width)
+                     (or (s :error-p) (string/find "\n" (s :text)))
+                     (map |(string status-lead $) (status-text-lines (s :text) room))
+                     @[(string status-lead (text/clip-at-word (s :text) room))]))
+    (def row (min room (status-width model)))
+    [(cond (= 1 cap) @[(string lead (text/clip (string/join (status-text-lines (s :text) row) " ") row))]
+           (<= (length lines) cap) lines
+           @[;(array/slice lines 0 (dec cap)) (string lead "… " (- (length lines) cap -1) " more lines")])
      (not empty) s]))
 
 (defn note-status-rows
