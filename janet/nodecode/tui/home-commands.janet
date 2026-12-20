@@ -967,14 +967,17 @@
   item's rows hang under its words, past its `[kind]' (a summary's under its
   value, past `summary: '), a path broken between its folders.  The report's
   own path is one row, shortened from its middle: a wrap would break its
-  file name."
+  file name.  So is the folder the import reads, on its `import: ' line,
+  the words after it wrapping on."
   [text room]
   (seq [l :in (string/split "\n" (string/trimr text))]
     (def rows
       (if-let [[p] (peg/match ~(* "report: " (<- (some 1)) -1) l)]
         [(string "report: " (text/clip-path p (- room 8)))]
+        (if-let [[p rest] (peg/match ~(* "import: " (<- (* (set "/~") (any (if-not " (dry run" 1)))) (<- (any 1)) -1) l)]
+          (text/wrap (string "import: " (text/clip-path p (- room 8)) rest) room :hang 8)
         (let [lead (or (peg/match ~(+ (* (any " ") "[" (thru "] ") ($)) (* (some (range "az")) ": " ($))) l) [0])]
-          (text/wrap l room :hang (min (first lead) (div room 2)) :soft true))))
+          (text/wrap l room :hang (min (first lead) (div room 2)) :soft true)))))
     (map |[(lay/seg :text $ :tone :muted)] rows)))
 
 (defn import-preview
@@ -1074,6 +1077,9 @@
                                     (def room (dialog/docked-panel-room panel))
                                     (unless (= room (d :plan-room))
                                       (put d :plan-room room)
+                                      # The folder beside the title, shortened from
+                                      # its middle to the row: a narrow window keeps it.
+                                      (put d :context (string " " (text/clip-path named (max 8 (- room (length " Import  "))))))
                                       (def parts (import-plan-parts text room))
                                       (put d :summary-breaks (reduce |(array/push $0 (+ (last $0) (length $1))) @[0] parts))
                                       (put d :summary-rows (array/concat @[] ;parts))))))

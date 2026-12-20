@@ -2259,7 +2259,10 @@ print(json.dumps(res))
     (def room (dialog/docked-panel-room w))
     (def rows (shown model))
     (check (all |(<= (text/display-width $) room) rows) (string/format "every row within %d at %d: %j" room w rows))
-    (check (not (find |(string/find "…" $) rows)) (string/format "nothing cut at %d: %j" w rows))
+    # The folder read, which the title names too, is shortened from its
+    # middle; nothing of what would land is cut.
+    (check (not (find |(string/find "…" $) (array/slice rows (or (find-index |(string/has-prefix? "summary: " $) rows) 0))))
+           (string/format "nothing cut at %d: %j" w rows))
     (def item (find-index |(string/has-prefix? "  [skills] would import" $) rows))
     (check item (string/format "the item leads its rows: %j" rows))
     (def hang (string/repeat " " (length "  [skills] ")))
@@ -3483,5 +3486,24 @@ print(json.dumps(res))
   (each r rows
     (check (or (string/has-suffix? "/" r) (string/has-suffix? "-" r) (string/has-suffix? "to" r) (string/has-suffix? ".md" r))
            (string "a row ends between words: " r))))
+
+(deftest "/import's preview at 60 columns keeps the folder beside its title, and its import line in two rows"
+  (def was home/admin-call)
+  (def src "/tmp/claude-0/s/277907002467/scratchpad/agents/r37b/home/fakeagent")
+  (set home/admin-call (fn [model op args then]
+                         (then model (string "import: " src "/ (dry run — nothing written)\n"
+                                             "summary: 1 to import · 0 skipped · 0 conflicts · 0 errors\n"
+                                             "  [skills] would import one skill") false)))
+  (def model (frame-model 60 24))
+  (run-line model (string "/import " src))
+  (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (def title (find |(string/find "Import" $) (string/split "\n" screen)))
+  (check (and title (string/find "fakeagent" title)) (string "the folder beside the title: " title "\n" screen))
+  (def rows (map |(string ;(map (fn [s] (s :text)) $)) ((dialog/current model) :summary-rows)))
+  (def at (find-index |(string/has-prefix? "import: " $) rows))
+  (check (string/has-prefix? "summary: " (get rows (+ at 2) "")) (string/format "the import line takes two rows: %j" rows))
+  (check (string/find "fakeagent/" (rows at)) (string/format "its folder's end kept: %j" rows))
+  (press model :escape)
+  (set home/admin-call was))
 
 (finish)
