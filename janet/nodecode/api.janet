@@ -2263,10 +2263,8 @@
   (def w (util/trim (or args "")))
   (def i (string/find " " w))
   (if (= "new" (string/ascii-lower (if i (string/slice w 0 i) w)))
-    (let [rest (util/trim (if i (string/slice w i) ""))
-          [name what] (cond (empty? rest) [nil nil] (string/find " " rest) [nil rest] [rest nil])]
-      (string "Say what it should do, starting “Make a cell " (if name (string "named " name " ") "")
-              "that " (or what "") "…”: the agent asks what it still needs, then builds it as a cell of its own, on at once."))
+    (string "Say what it should do, starting “" (tfmt/cell-sentence ;(tfmt/new-cell-words (if i (string/slice w i) "")))
+            "…”: the agent asks what it still needs, then builds it as a cell of its own, on at once.")
     (render-cells)))
 
 # Upstream tui/generations.lisp's history in words and as a card, for a

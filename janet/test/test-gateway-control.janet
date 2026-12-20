@@ -473,6 +473,7 @@
   (check (= "Say what it should do, starting “Make a cell named ledger that …”: the agent asks what it still needs, then builds it as a cell of its own, on at once."
             ((slash "/cells new ledger") "text")))
   (check (string/find "“Make a cell that tracks spend…”" ((slash "/cells new tracks spend") "text")))
+  (check (string/find "“Make a cell named “My Cell” that …”" ((slash "/cells new My Cell") "text")) "a room names a two-word cell as the shell does")
   (def none (slash "/generations"))
   (check (or (= "No generation sealed yet: the first is sealed once a launch's folder proves." (none "text"))
              (string/has-prefix? "Generations · " (none "text"))) (none "text"))

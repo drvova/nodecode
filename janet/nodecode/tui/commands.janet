@@ -2234,7 +2234,7 @@
                           (def verb (string/ascii-lower words))
                           (cond (empty? words) (do (cells-sheet/open-cells-sheet model) [model nil])
                                 (or (= verb "new") (string/has-prefix? "new " verb))
-                                (do (cells-sheet/cells-new model ;(cells-sheet/new-words (string/slice words 3))) [model nil])
+                                (do (cells-sheet/cells-new model ;(format/new-cell-words (string/slice words 3))) [model nil])
                                 (do (refuse-args model "cells" args "/cells takes new NAME, or new and what it should do; /cells alone opens the sheet") [model nil])))
                 "generations" (bare "generations" cells-sheet/open-generations-sheet)
                 "settings" (bare "settings" (fn [model] (open-settings model)))

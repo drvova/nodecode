@@ -91,27 +91,12 @@
   []
   @{:label "+ New cell" :value :new :new true :search "new cell"})
 
-(defn cell-sentence
-  "The sentence a new cell starts from: `Make a cell that ', NAME and WHAT
-  it does in it when given."
-  [&opt name what]
-  (string "Make a cell " (if name (string "named " name " ") "") "that " (or what "")))
-
-(defn new-words
-  "WORDS after /cells new as [NAME WHAT]: one word names the cell; more say
-  what it does."
-  [words]
-  (def w (string/trim (or words "")))
-  (cond (empty? w) [nil nil]
-        (string/find " " w) [nil w]
-        [w nil]))
-
 (defn cells-new
   "Start a cell by talking: close the sheet and leave the composer reading
   `Make a cell that ', for the operator to finish."
   [model &opt name what]
   (when (dialog/current model) (dialog/dismiss-dialog model nil))
-  (history/replace-composer-text model (cell-sentence name what))
+  (history/replace-composer-text model (format/cell-sentence name what))
   nil)
 
 (defn- short-pin [commit] (if (string? commit) (string/slice commit 0 (min 12 (length commit))) ""))

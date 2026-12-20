@@ -13,6 +13,7 @@
 
 (import ../util)
 (import ../json)
+(import ../verbs)
 
 (defn text?
   "S when it is a non-blank string, else nil (upstream's json-value :text)."
@@ -281,3 +282,30 @@
                  (string (f "label") (string/repeat " " (- width (length (f "label")))) "  " (f "detail")
                          (if (and (f "remedy") (not= "ok" (f "tone"))) (string " — " (f "remedy")) "")))
                "\n"))
+
+# A new cell's sentence, which /cells new starts in the composer and a
+# room's /cells new quotes.
+
+(defn cell-sentence
+  "The sentence a new cell starts from: `Make a cell that ', NAME and WHAT
+  it does in it when given; a NAME of several words in quotes, so the
+  sentence still reads."
+  [&opt name what]
+  (string "Make a cell " (if name (string "named " (if (string/find " " name) (verbs/curly name) name) " ") "")
+          "that " (or what "")))
+
+(defn new-cell-words
+  "WORDS after /cells new, the shell's and a room's alike, as [NAME WHAT]:
+  one word names the cell, and so does a quoted phrase (\"My Cell\" or
+  “My Cell”, what follows it saying what it does) or up to three words
+  each capitalised (My Cell); else the words say what it does."
+  [words]
+  (def w (string/trim (or words "")))
+  (def parts (string/split " " w))
+  (def quoted (peg/match ~(+ (* "\"" (<- (some (if-not "\"" 1))) "\"" (any " ") (<- (any 1)))
+                             (* "“" (<- (some (if-not "”" 1))) "”" (any " ") (<- (any 1)))) w))
+  (cond (empty? w) [nil nil]
+        quoted [(string/trim (quoted 0)) (if (empty? (quoted 1)) nil (quoted 1))]
+        (not (string/find " " w)) [w nil]
+        (and (<= (length parts) 3) (all |(peg/match ~(range "AZ") $) parts)) [w nil]
+        [nil w]))

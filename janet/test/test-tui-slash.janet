@@ -4650,4 +4650,14 @@
   (check (= "Run sleep 6 then say done" at-56) (string/format "the whole title at 56: %j" at-56))
   (check (= "Run sleep 6 then say done" (shown-title 120 36)) "and wide"))
 
+(deftest "/cells new with a name of two capitalised or quoted words names the cell, the sentence still reading"
+  (def model (frame-model 100 24))
+  (each [typed want] [["cells new My Cell" "Make a cell named “My Cell” that "]
+                      ["cells new \"Price Watch\" tracks the price of tea" "Make a cell named “Price Watch” that tracks the price of tea"]
+                      ["cells new weather" "Make a cell named weather that "]
+                      ["cells new tracks spend" "Make a cell that tracks spend"]]
+    (press model "/") (type-string model typed) (press model :enter)
+    (check (= want (composer-value model)) (string typed ": " (composer-value model)))
+    (history/replace-composer-text model "")))
+
 (finish)
