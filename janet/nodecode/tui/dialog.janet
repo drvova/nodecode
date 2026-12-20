@@ -529,6 +529,12 @@
   # view keeps the first heading in reach.)
   (when (and (report-rows? rows) (or (= 1 visible) (pos? offset)))
     (set offset (report-view-offset rows offset visible 1)))
+  # Nor does any other view: where it still would (a report's top, a
+  # list's section), its last row is left blank -- the heading comes into
+  # view with its first row.
+  (when (and (> visible 1) (get (get rows (+ offset visible -1)) :heading)
+             (< (+ offset visible) (length rows)))
+    (-- visible))
   (put dialog :view-offset offset)
   [selection offset visible])
 

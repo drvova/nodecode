@@ -2646,4 +2646,33 @@ print(json.dumps(res))
   (set commands/admin-call admin)
   (set commands/api-call api))
 
+(deftest "a docked view never ends on a heading whose rows are below it: /status at 80x24, a list's section"
+  (def lane commands/lane-call)
+  (def admin commands/admin-call)
+  (def api commands/api-call)
+  (set commands/lane-call
+       (fn [model msg then]
+         (then model {"response" {"version" "1" "pid" 1
+                                  "cells" "channel-kit 0.1.0 peripheral LOADED\nchannel-slack 0.1.0 peripheral LOADED\nchannel-telegram 0.1.0 peripheral LOADED\ncron 2.0.0 peripheral LOADED"}})))
+  (set commands/admin-call (fn [model verb args then] (then model "" nil)))
+  (set commands/api-call (fn [model method path body then] (then model @{"range" "today" "totals" @{"cost_usd" 0.01 "calls" 2}})))
+  (def model (frame-model 80 24))
+  (ig/ingest-submitted-prompt (model :state) "hello")
+  (commands/open-status-dialog model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def footer (find-index |(string/find "esc  close" $) rows))
+  (def last-body (last (filter |(not (empty? (string/trim $))) (array/slice rows 0 footer))))
+  (check (not= "Today" (string/trim last-body)) (string/format "the view's last row is no bare heading: %q" rows))
+  (press model :escape)
+  (set commands/lane-call lane)
+  (set commands/admin-call admin)
+  (set commands/api-call api)
+  # A list's section heading too: the row is left blank.
+  (def d (dialog/open-picker-dialog model "List" @[(dialog/picker-row :label "a" :value 1) (dialog/picker-row :label "b" :value 2)
+                                                   (dialog/picker-row :label "c" :value 3) (dialog/picker-row :label "Switch when" :heading true)
+                                                   (dialog/picker-row :label "d" :value 4)] nil))
+  (def [_ offset visible] (dialog/dialog-body-viewport d 4))
+  (check (and (= 0 offset) (= 3 visible)) (string/format "the heading waits for its row: %j" [offset visible]))
+  (press model :escape))
+
 (finish)
