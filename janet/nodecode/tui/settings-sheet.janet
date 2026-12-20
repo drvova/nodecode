@@ -184,14 +184,30 @@
                       (if (indexed? act) ((actions (act 0)) model (act 1)) ((actions act) model))
                       # Esc in what that opened, a walk of several steps
                       # too, comes back here on this row (after its own
-                      # cancel, a theme's preview put back), its search still typed.
+                      # cancel, a theme's preview put back), its search
+                      # still typed; so does the pick that closes it, the
+                      # row saying the new value.
                       (def opened (dialog/current model))
                       (def query (s :query))
                       (when (and opened (not= opened s))
-                        (put model :return-to (fn [model] (open-settings-sheet model actions (item :label) :query query))))))))))
-  (when at
+                        (def back (fn [model] (open-settings-sheet model actions (item :label) :query query)))
+                        (put model :return-to back)
+                        (put model :return-on-pick back))))))))
+  (defn seat [at]
     (when-let [i (find-index |(if (= at :channels) (and (indexed? ($ :act)) (= :channel (($ :act) 0))) (= at ($ :label)))
                              (sheet/list-sheet-visible s))]
       (put s :sel i)
       (sheet/list-sheet-move s 0)))
+  # A model or an effort lands after its pick, off the loop: the rows are
+  # read again once the target the footer reads has moved.
+  (def paint (s :paint))
+  (put s :target (model :target))
+  (put s :paint (fn [model s width height]
+                  (unless (= (s :target) (model :target))
+                    (put s :target (model :target))
+                    (def on (get (sheet/list-sheet-chosen s) :label))
+                    (put s :items (settings-items model))
+                    (when on (seat on)))
+                  (paint model s width height)))
+  (when at (seat at))
   nil)

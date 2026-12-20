@@ -2483,8 +2483,9 @@
 (defn picker-dialog-key
   "Route the key K to the open dialog; true when it consumed it.  When the
   key closes the last dialog of a chain that set :return-to (fn [model]),
-  Esc runs it (Settings coming back after a picker it opened); any other
-  close forgets it."
+  Esc runs it; any other close forgets it, but where :return-on-pick is
+  that same fn (a sheet that shows the value a pick changes: Settings
+  coming back after a picker it opened, on the new value)."
   [model k]
   (def back (model :return-to))
   (def had (current model))
@@ -2494,7 +2495,9 @@
   (put model :in-dialog-key nil)
   (when (and back had (nil? (current model)) (= back (model :return-to)))
     (put model :return-to nil)
-    (when (= :escape (k :code)) (back model)))
+    (when (or (= :escape (k :code)) (= back (model :return-on-pick)))
+      (put model :return-on-pick nil)
+      (back model)))
   r)
 
 (defn picker-dialog-paste
