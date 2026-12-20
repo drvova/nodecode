@@ -2907,4 +2907,30 @@ print(json.dumps(res))
   (check (paint/context-gauge-segs model 20) "the footer's meter stays")
   (set commands/lane-call lane-was))
 
+(deftest "/context over time at 40 and 30 columns: the head drops whole parts and each bar is drawn narrower, never cut"
+  (stub)
+  (def chart (string "1 round · peak 5.1k · now 5.1k · 0 evictions\n\n"
+                     "1     5.1k  ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇\n"
+                     "2     2.6k  ▇▇▇▇▇▇▇▇▇▇··········  ◆ after an eviction"))
+  (set answers @{["POST" "/api/gateway/slash"]
+                 (fn [body] (if (= "/context time" (body "line"))
+                              @{"text" chart}
+                              @{"text" "context" "context" context-data}))})
+  (each [w h] [[40 16] [30 10]]
+    (def model (frame-model w h))
+    (run-line model "/context")
+    (press model :end) (press model :enter)
+    (def screen (let [rows (map mouse/plain-frame-row (frame/compose-frame model))]
+                  (array/slice rows (find-index |(string/find "Context / over time" $) rows)
+                               (find-index |(string/find "esc  back" $) rows))))
+    (def all (string/join screen "\n"))
+    (def bars (filter |(string/find "▇" $) screen))
+    (check (= 1 (length (distinct (map |(text/display-width (first (peg/match ~(* (to "▇") (<- (some (+ "▇" "·")))) $))) bars))))
+           (string w ": the bars end in one column:\n" all))
+    (check (not (string/find "…" all)) (string w ": nothing cut with a mark:\n" all))
+    (check (find |(string/find "1 round · peak 5.1k" $) screen) all)
+    (check (find |(string/find "1     5.1k  ▇" $) screen) all)
+    (check (find |(string/find "◆" $) screen) (string w ": the eviction's mark stays:\n" all))
+    (press model :escape) (press model :escape)))
+
 (finish)

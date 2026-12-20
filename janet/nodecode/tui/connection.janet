@@ -364,8 +364,9 @@
   (def key [(get target "provider") (get target "model")])
   (def check (connection-checks key))
   (when (dictionary? check)
-    [{:heading true :tone (connection-level-tone (check :level))
-      # The verdict leads: it is what the box is for, and a narrow one cuts the end.
+    [{:heading true :tone (connection-level-tone (check :level)) :wrap true
+      # The verdict leads: it is what the box is for; a narrow box wraps
+      # it at its parts, as the rows under it.
       :label (string/join [(check :label) ;(if (key 1) [(key 1)] []) (check :name)] " · ")}
      ;(seq [[mark text] :in (check :rows)]
         {:heading true :label text :wrap true

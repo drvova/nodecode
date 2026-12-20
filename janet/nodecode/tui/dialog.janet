@@ -198,7 +198,20 @@
          (def lines (cond (function? wrap) (wrap (r :label) (max 8 (- room lead)))
                           wrap (text/wrap (r :label) (max 8 (- room lead)))
                           [(r :label)]))
-         (defn rest [i] (string/join [(lines i) ;(map string/trim (array/slice lines (inc i)))] " "))
+         # Each piece's rest is the label from where the piece starts, so
+         # a ` · ' the wrap took at a break is there again (`to 2027-01-19
+         # · SHA-256 …', not two facts run together); a wrap that rewords
+         # (a function's) has its pieces joined.
+         (def starts (do (var at 0)
+                       (seq [l :in lines]
+                         (def piece (string/trim l))
+                         (def i (and at (if (empty? piece) at (string/find piece (r :label) at))))
+                         (set at (and i (+ i (length piece))))
+                         i)))
+         (defn rest [i]
+           (if-let [at (get starts i)]
+             (string/slice (r :label) at)
+             (string/join [(lines i) ;(map string/trim (array/slice lines (inc i)))] " ")))
          (if (< (length lines) 2) [r]
            [(merge r {:label (first lines) :wrap-rest (rest 0)})
             ;(seq [[i l] :pairs (array/slice lines 1)]
@@ -539,10 +552,12 @@
   "DETAIL's leading whole parts, longest first, DETAIL itself left out: it
   breaks before each ` · ' and each two-space run past a word (a figure's
   words after it, `$0.02  at API prices'), so a narrow row drops a part
-  whole rather than cut inside it (a sheet's values too)."
-  [detail]
+  whole rather than cut inside it (a sheet's values too).  PARTS-ONLY
+  breaks before each ` · ' alone: a label's words may stand two spaces
+  apart (a chart's columns)."
+  [detail &opt parts-only]
   (def ends (sorted (filter |(and (pos? $) (not= 32 (in detail (dec $))))
-                            [;(string/find-all " · " detail) ;(string/find-all "  " detail)])))
+                            [;(string/find-all " · " detail) ;(if parts-only [] (string/find-all "  " detail))])))
   (reverse (distinct (map |(string/slice detail 0 $) ends))))
 
 (defn dialog-entry-segs
@@ -556,10 +571,14 @@
                      (row :tone) (row :tone)
                      :system))
   (var key-segs (picker-field-segs row :key key primary))
-  (var label-segs (or (row :label-segs) (picker-field-segs row :label (row :label) (if (pos? (length key)) :muted primary))))
   # A heading is bold, as a sheet's section names are: without colour
   # (NO_COLOR) its muted tone alone would read as one more row to pick.
-  (when (row :heading) (set label-segs (map |(merge $ {:bold true}) label-segs)))
+  (defn label-segs-of [text]
+    (def segs (picker-field-segs row :label text (if (pos? (length key)) :muted primary)))
+    (if (row :heading) (map |(merge $ {:bold true}) segs) segs))
+  (var label-segs (if-let [segs (row :label-segs)]
+                    (if (row :heading) (map |(merge $ {:bold true}) segs) segs)
+                    (label-segs-of (row :label))))
   # A name of any length (:no-size, a session's title) has a column of its
   # own, as wide as those names ask where the room allows (columns 5).
   # Its details' room bounds it (columns 7), the table's title over them
@@ -650,6 +669,11 @@
         (unless (< (- room (lay/segs-display-width badge)) 2) badge)))
     (def badge-width (if badge (lay/segs-display-width badge) 0))
     (when text (set label-segs (array/concat (array ;text) (or badge []))))
+    # A label of ` · ' parts too wide keeps its leading parts whole, as a
+    # detail does (`No backups yet', not `No backups yet · a…').
+    (when (and (not badge) (not (row :label-segs)) (> (lay/segs-display-width label-segs) room))
+      (when-let [head (find |(<= (theme/text-display-width $) room) (detail-heads (row :label) true))]
+        (set label-segs (label-segs-of head))))
     (set label-segs
          (if (and badge (> (lay/segs-display-width label-segs) room) (>= (- room badge-width) 2))
            (array/concat (lay/clip-segs text (- room badge-width) :mark "…" :tight (row :cut-tight)) badge)

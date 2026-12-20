@@ -334,18 +334,46 @@
     # evict changed the figures, so the list is read again.
     :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model ""))))))
 
+(defn- context-time-lines
+  "/context's over time LINES in ROOM columns: the rounds' bars (▇ then ·,
+  20 cells) drawn narrower, all to one scale, to fit rather than be cut,
+  an eviction's words after its bar going first (`◆' kept); any other line
+  as it is."
+  [lines room]
+  (def bars (map |(peg/match ~(* (<- (to "▇")) (<- (some "▇")) (<- (any "·")) (<- (any 1)) -1) $) lines))
+  (defn width [s] (theme/text-display-width s))
+  (def tail-of (fn [[head full empty tail]]
+                 (if (or (empty? tail) (<= (+ (width head) (width full) (width empty) (width tail)) room)) tail "  ◆")))
+  (def w (min ;(seq [b :in bars :when b]
+                 (def [head full empty] b)
+                 (max 1 (min (+ (width full) (width empty)) (- room (width head) (width (tail-of b))))))
+              math/inf))
+  (seq [[l b] :in (map tuple lines bars)]
+    (if-let [[head full empty] b]
+      (let [bar (+ (width full) (width empty))
+            n (max 1 (min w (math/round (* (width full) (/ w bar)))))]
+        (string head (string/repeat "▇" n) (string/repeat "·" (- w n)) (tail-of b)))
+      l)))
+
 (defn- open-context-time
   "/context's over time, a step of its own: each round's line, Esc back to
   /context on its row (rather than a line left in the composer)."
   [model v &opt back]
   (if (v :error) (show model (v :error) :error-p true)
     (do (put model :context-part :time)
+      (def lines (string/split "\n" (string/trimr (string (or (v "text") "")))))
       (dialog/open-picker-dialog
         model "Context / over time"
-        (seq [l :in (string/split "\n" (string/trimr (string (or (v "text") ""))))]
-          (row :label l))
+        (seq [l :in lines] (row :label l))
         nil
         :kind :context :empty-label "No rounds yet"
+        # Each bar as wide as the panel leaves it: a resize draws it again.
+        :on-width (fn [d panel]
+                    (def room (- (dialog/docked-panel-room panel true) 2))
+                    (unless (= room (d :bar-room))
+                      (put d :bar-room room)
+                      (put d :rows (seq [l :in (context-time-lines lines room)] (row :label l)))
+                      (dialog/forget-visible-memo d)))
         :hint "esc back  ↑↓ scroll"
         :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model "")))))))
 

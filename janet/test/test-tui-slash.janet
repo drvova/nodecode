@@ -4070,4 +4070,50 @@
   (press model :backspace)
   (check (composer/composer-suggestions model) "edited, the menu is back"))
 
+(deftest "/privacy at 40 columns: the verdict leads the headline, wrapped at its parts, and a source line leaves no dangling ·"
+  (def model (frame-model 40 16))
+  (put model :target @{"provider" "p-narrow" "model" "claude-sonnet-long-name"})
+  (def key ["p-narrow" "claude-sonnet-long-name"])
+  (put connection/connection-checks key
+       @{:level :not-private :name "Anthropic" :label "Not private"
+         :rows [[:no "Readable by Anthropic · US"] [nil "privacy.anthropic.com · checked 2026-11"]]})
+  (commands/open-privacy-dialog model)
+  (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "        Not private  " screen) screen)
+  (check (string/find "claude-sonnet-long-name" screen) "the model's name is wrapped under it, not cut")
+  (check (string/find "privacy.anthropic.com" screen) screen)
+  (check (not (string/find "·…" screen)) screen)
+  (put connection/connection-checks key nil)
+  (press model :escape))
+
+(deftest "/privacy at 40x16: a fact the view's last row cuts keeps its ` · ' parts apart, dropping the ones that do not fit whole"
+  (def model (frame-model 40 16))
+  (put model :target @{"provider" "p-cut" "model" "m-cut"})
+  (def key ["p-cut" "m-cut"])
+  (put connection/connection-checks key
+       @{:level :not-private :name "Anthropic" :label "Not private"
+         :rows [[nil "Certificate CN=api.anthropic.com · valid\u00a02026-12-20 to\u00a02027-01-19 · SHA-256\u00a09a1cff44a2cc5e74…"]]})
+  (commands/open-privacy-dialog model)
+  (frame/compose-frame model)
+  (def rows (dialog/picker-visible-rows (dialog/current model)))
+  (def to (find |(string/has-prefix? "to\u00a02027" ($ :label)) rows))
+  (check (and to (= "to\u00a02027-01-19 · SHA-256\u00a09a1cff44a2cc5e74…" (to :wrap-rest)))
+         (string/format "the rest from that row keeps the separator: %j" (map |($ :wrap-rest) rows)))
+  # Painted on the view's last row, the rest keeps its whole first part.
+  (def segs (dialog/dialog-entry-segs (merge to {:label (to :wrap-rest)}) false :room 28 :columns [0 28 0]))
+  (check (= "to\u00a02027-01-19" (string/trimr (string/join (map |($ :text) segs)))) (string/format "%j" segs))
+  (put connection/connection-checks key nil)
+  (press model :escape))
+
+(deftest "a dialog row's label of ` · ' parts too wide drops its last parts whole, not cut inside one"
+  (defn shown [r room] (string/trimr (string/join (map |($ :text) (dialog/dialog-entry-segs r false :room room :columns [0 room 0])))))
+  (def backup (dialog/picker-row :label "No backups yet · a failing model ends the turn" :heading true))
+  (check (= "No backups yet" (shown backup 22)) (shown backup 22))
+  (def head (dialog/picker-row :label "1 round · peak 5.1k · now 5.1k · 0 evictions"))
+  (check (= "1 round · peak 5.1k · now 5.1k" (shown head 32)) (shown head 32))
+  (check (= "1 round · peak 5.1k" (shown head 24)) (shown head 24))
+  # A label of one part is cut as before, its mark kept.
+  (def one (dialog/picker-row :label "Readable by the provider and its partners"))
+  (check (string/has-suffix? "…" (shown one 20)) (shown one 20)))
+
 (finish)
