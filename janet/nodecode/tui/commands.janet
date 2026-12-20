@@ -973,10 +973,16 @@
                              (home/refresh-context-estimate model))
                            # A turn running is said in the TUI's words, as its
                            # spinner's "esc stop"; else the gateway's, as a
-                           # sentence: "Nothing to redo".
-                           (refuse (if (index-of (r "code") ["turn_active" "turn_in_progress"])
-                                     (tree/turn-running-text (if-let [d (cmd "direction")] (string "/" d) "/tree"))
-                                     (util/capitalized (string (or (r "message") (r "status"))))))))))
+                           # sentence.  The end of the undo or redo line is
+                           # an everyday state, no failure: a note, the line gone.
+                           (cond
+                             (index-of (r "code") ["turn_active" "turn_in_progress"])
+                             (refuse (tree/turn-running-text (if-let [d (cmd "direction")] (string "/" d) "/tree")))
+                             (and (= "noop" (r "code")) (= "undo" (cmd "direction")))
+                             (show model "Nothing to undo: the session is at its start")
+                             (and (= "noop" (r "code")) (= "redo" (cmd "direction")))
+                             (show model "Nothing to redo: no rewind to return to")
+                             (refuse (util/capitalized (string (or (r "message") (r "status"))))))))))
 
 # --------------------------------------------------------------- /changes
 

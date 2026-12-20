@@ -2430,9 +2430,6 @@ print(json.dumps(res))
   (check (= "A turn is running: Esc stops it, then /undo" (status-said model)) (status-said model))
   (check (= "/undo" (string/trim (editor/value (model :editor)))) "kept after the gateway's refusal too")
   (history/replace-composer-text model "")
-  (set answer @{"status" "rejected" "code" "noop" "message" "nothing to redo"})
-  (run-line model "/redo")
-  (check (= "Nothing to redo" (status-said model)) (status-said model))
   (history/replace-composer-text model "")
   (set commands/lane-call lane-was))
 
@@ -2695,5 +2692,20 @@ print(json.dumps(res))
     (check (= "pair takes a code: /channels pair CODE" (verbs/missing-word-text "pair" "a code" "/channels pair CODE")))
     (check (= "/kilo has no choice named “zz”: it takes login or status." (verbs/no-choice-text "kilo" "zz" ["login" "status"]))
            "the choice refusal is the same sentence"))))
+
+(deftest "/undo and /redo at the end of their line say so as a note and clear the line"
+  (def model (frame-model))
+  (def lane-was commands/lane-call)
+  (var answer nil)
+  (set commands/lane-call (fn [model cmd then &] (then model answer)))
+  (each [verb said] [["redo" "Nothing to redo: no rewind to return to"]
+                     ["undo" "Nothing to undo: the session is at its start"]]
+    (set answer @{"status" "rejected" "code" "noop" "message" (string "nothing to " verb)})
+    (run-line model (string "/" verb))
+    (check (= said (status-said model)) (status-said model))
+    (check (not ((model :composer-status) :error-p)) "a note, not a failure")
+    (check (= "" (string/trim (editor/value (model :editor)))) "the line typed is gone")
+    (history/replace-composer-text model ""))
+  (set commands/lane-call lane-was))
 
 (finish)
