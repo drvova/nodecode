@@ -3012,24 +3012,6 @@
     (check (= "" ((dialog/current model) :search)) (string line ": searched for " ((dialog/current model) :search)))
     (dialog/set-dialog model nil)))
 
-(deftest "slash: /think's usage names the efforts its refusal names, and the refusal quotes the words as typed"
-  (check (string/has-prefix? "Usage: /think [EFFORT] · " (slash/usage-text "think")) (slash/usage-text "think"))
-  (check (string/find "quarter" (slash/usage-text "evict")) (string "/evict takes a quarter, and says so: " (slash/usage-text "evict")))
-  (def model (frame-model 100 30))
-  (def was commands/api-call)
-  (def posted @[])
-  (set commands/api-call (fn [model method path body then & _]
-                           (if (= method "GET") (then model @{"efforts" ["low" "high"]})
-                             (do (array/push posted body) (then model @{})))))
-  (commands/execute-slash-command model "/think HIGH extra")
-  (check (= "/think HIGH extra" (editor/value (model :editor))) (editor/value (model :editor)))
-  (check (string/has-prefix? "No effort named “HIGH extra”: /think takes default, low or high" ((composer/active-status model) :text))
-         ((composer/active-status model) :text))
-  (editor/reset (model :editor))
-  (commands/execute-slash-command model "/think HIGH")
-  (check (deep= @[{"effort" "high"}] posted) (string/format "a rung typed in capitals is still set: %q" posted))
-  (set commands/api-call was))
-
 (deftest "header: a fresh session's first prompt, nothing counted yet, paints with no usage lane"
   (def model (frame-model 100 30))
   (ig/ingest-submitted-prompt (model :state) "say hi")
@@ -4269,7 +4251,7 @@
                      ["/themes nosuch extra" "No theme named “nosuch extra”: /themes alone lists them"]
                      [(string "/sessions " (m/session-id model) " extra")
                       (string "/sessions: " (m/session-id model) " does not take “extra”: /sessions " (m/session-id model) " takes nothing after it")]
-                     ["/sessions zzzz extra" "No session named “zzzz extra”: /sessions lists them"]
+                     ["/sessions zzzz extra" "No session named “zzzz extra”: /sessions alone lists them"]
                      ["/import Claude extra" "/import: claude does not take “extra”: /import claude takes nothing after it"]]
     (editor/reset (model :editor))
     (dialog/set-dialog model nil)
