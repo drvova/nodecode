@@ -829,4 +829,13 @@
   (check (not (some |(string/has-prefix? "。" $) kin)) (string/format "no row starts on a full stop: %q" kin))
   (check (not (some |(string/has-suffix? "「" $) kin)) (string/format "no row ends on an opening bracket: %q" kin)))
 
+(deftest "text/wrap: a URL begun on a row keeps its host with its scheme, never 'https://' alone"
+  # The break after `://' was the last soft one in the row, so the
+  # scheme was left at the row's end and the host started the next.
+  (def rows (text/wrap "Nested: see https://docs.example.org/guides/advanced/configuration/networking/proxies#section-two-point-five" 32 :soft true))
+  (check (= "Nested: see" (first rows)) (string/format "the URL starts the next row: %q" rows))
+  (check (= "https://docs.example.org/" (get rows 1)) (string/format "scheme and host together: %q" rows))
+  (def short (text/wrap "see https://a.io/guides/advanced/configuration/networking/proxies" 32 :soft true))
+  (check (= "see https://a.io/guides/" (first short)) (string/format "a host that fits stays on the row: %q" short)))
+
 (finish)
