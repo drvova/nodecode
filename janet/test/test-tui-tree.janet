@@ -897,4 +897,29 @@
   (frame/update model (msg/key "u" :mod msg/mod-ctrl))
   (check (= "fix it\n" (editor/value (model :editor))) (string/format "%q" (editor/value (model :editor)))))
 
+(deftest "tree: beside a sibling tell the time column has no gaps: every row keeps its time, or none does"
+  (def siblings
+    @[@{"kind" "user_message" "turn_id" "t1" "log_position" 1 "on_head_chain" true "is_head" false
+        "turn_number" 1 "prompt" "say hi" "parent_turn_id" :null "depth" 0 "lanes" @[] "fork" false
+        "started_at" "2026-08-03T12:00:00.000Z" "ended_at" "2026-08-03T12:00:05.300Z" "ending" "completed"}
+      @{"kind" "user_message" "turn_id" "t2" "log_position" 2 "on_head_chain" false "is_head" false
+        "turn_number" 2 "prompt" "Run sleep 4 then say done" "steers" @["also say yo"] "parent_turn_id" "t1"
+        "depth" 1 "lanes" @[false] "fork" true
+        "started_at" "2026-08-03T12:01:00.000Z" "ended_at" "2026-08-03T12:01:05.100Z" "ending" "completed"}
+      @{"kind" "user_message" "turn_id" "t3" "log_position" 3 "on_head_chain" true "is_head" true
+        "turn_number" 2 "prompt" "Run sleep 4 then say done" "prompt_rest" "skip the sleep, say ok" "parent_turn_id" "t1"
+        "depth" 0 "lanes" @[] "fork" false
+        "started_at" "2026-08-03T12:02:00.000Z" "ended_at" "2026-08-03T12:02:00.400Z" "ending" "completed"}])
+  (each [w h] [[100 30] [56 20] [40 16] [34 16]]
+    (stub-gateway @{base [200 @{"checkpoints" siblings}]})
+    (def model (frame-model w h))
+    (commands/execute-slash-command model "/tree")
+    (def turns (filter (fn [r] (some |(string/find $ r) ["○" "◉" "●"])) (map mouse/plain-frame-row (frame/compose-frame model))))
+    (def timed (filter |(peg/find ~(* :d "." :d "s") $) turns))
+    (check (= 3 (length turns)) (string/format "%dx%d: three turn rows: %q" w h turns))
+    (check (or (= 3 (length timed)) (empty? timed)) (string/format "%dx%d: all times or none: %q" w h turns))
+    (check (find |(peg/find ~(+ " + also" " ⏎ skip") $) turns) (string/format "%dx%d: the tells still show: %q" w h turns))
+    (when (= w 56) (check (= 3 (length timed)) (string/format "56 columns keep the times, the tells cut for them: %q" turns)))
+    (press model :escape)))
+
 (finish)

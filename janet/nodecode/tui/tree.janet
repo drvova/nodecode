@@ -432,8 +432,11 @@
   WORDS while the label keeps twenty columns beside it (or fits whole in
   fewer), the label cut with its … for it; under 72 columns, where the
   calls column has gone for the label, only while the label fits whole.
+  COLUMN-NEED, given, is the room every row of the tree keeps for its label
+  beside the COLUMNS, whatever this row's label: the columns go on every
+  row at one width, never leaving gaps down the tree.
   => [segs ground]."
-  [left words-label suffix words columns room selected &named chip]
+  [left words-label suffix words columns room selected &named chip column-need]
   (def plain (if selected :system :muted))
   (def lead (lay/segs-display-width left))
   (def label-w (lay/segs-display-width words-label))
@@ -452,7 +455,10 @@
       (set words with-chip)))
   (while (and words (not (empty? words)) (< (- room lead 1 (right-width)) need))
     (array/pop words))
-  (when (< (- room lead 1 (right-width)) need) (set columns []))
+  (when (if column-need
+          (< (- room lead 1 (lay/segs-display-width columns)) column-need)
+          (< (- room lead 1 (right-width)) need))
+    (set columns []))
   (def right [;(if (and words (not (empty? words))) [;(lane-segs words) (seg :text "  " :tone plain)] [])
               ;columns])
   (def has-right (not (empty? right)))
@@ -491,8 +497,10 @@
   time (blank under a row of the same minute, REPEAT, unless selected), its
   graph CELLS, the fold's ARROW, its ask and, flush right, how it ended,
   the HEAD tag on the head's row, its calls and how long it ran.  The
-  selected row carries ROW's files chrome after the ask."
-  [row node cells &named clock repeated arrow head]
+  selected row carries ROW's files chrome after the ask.  TOLD, some row of
+  the tree has a sibling tell: every row gives up its time at the width the
+  tell needs, so the time column has no gaps."
+  [row node cells &named clock repeated arrow head told]
   (default arrow "  ")
   (fn [selected room]
     (def plain (if selected :system :muted))
@@ -543,7 +551,11 @@
     # A chip stands on its own ground, so its tone is the resolved style
     # (a keyword tone takes the row's).
     (def chip (when head [(seg :text " HEAD " :tone (theme/style-for-tone :sheet-chip-on) :bold true)]))
-    (metro-row left ask suffix (unless (empty? words) words) columns room selected :chip chip)))
+    # A tell shows from eight columns of the first line and ten of its own:
+    # cut for the time first, and narrower than that the time goes from
+    # every row of the tree, the tell kept.
+    (metro-row left ask suffix (unless (empty? words) words) columns room selected :chip chip
+               :column-need (when told 18))))
 
 (defn metro-call-paint
   "The painter of a call's /tree row, listing ENTRY, hung under its turn:
@@ -822,6 +834,7 @@
   (each node nodes
     (def k [(node :parent) (turn-ask (node :entry))])
     (put alike k (inc (or (alike k) 0))))
+  (def told (truthy? (find |(> $ 1) (values alike))))
   (eachp [i node] nodes
     (def id (node :id))
     (def kids (node :calls))
@@ -841,7 +854,7 @@
     (when (node :head-p) (put (r :value) :head-p true))
     (put r :paint (metro-node-paint r node (cells-of i node)
                                     :clock clock :repeated (= clock last-clock)
-                                    :head (= id head)
+                                    :head (= id head) :told told
                                     :arrow (cond (not kids) "  " opened "▾ " "▸ ")))
     (set last-clock clock)
     (array/push rows r)
