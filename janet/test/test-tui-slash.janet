@@ -2661,6 +2661,17 @@
   (check (not (os/stat (string (os/cwd) "/-h.md"))) "no -h.md written")
   (set commands/api-call was))
 
+(deftest "slash: words after -h or --help still ask for the usage, never a file named `-h extra'"
+  (def model (frame-model 100 30))
+  (each line ["/export -h extra" "/export --help me" "/EXPORT -H  two words"]
+    (editor/reset (model :editor))
+    (commands/execute-slash-command model line)
+    (check (= line (editor/value (model :editor))) (string line ": the line stays"))
+    (check (string/has-prefix? "Usage: /export [PATH] · " (status-said model)) (string line ": " (status-said model))))
+  (check (not (os/stat (string (os/cwd) "/-h extra.md"))) "no `-h extra.md' written")
+  (check (slash/help-word? "help") "help alone is a help word")
+  (check (not (slash/help-word? "help me with this")) "help then words stays words, a question or a name"))
+
 (deftest "slash: `/ words', a blank after the slash, is said and kept, not lost"
   (def model (frame-model 100 30))
   (type-string model "/ help me")
