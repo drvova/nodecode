@@ -4116,4 +4116,19 @@
   (def one (dialog/picker-row :label "Readable by the provider and its partners"))
   (check (string/has-suffix? "…" (shown one 20)) (shown one 20)))
 
+(deftest "sheet: /settings at 56x13, moving up onto a section's first row brings the section's name into view over it"
+  (def model (frame-model 56 13))
+  (frame/run-slash model "/settings")
+  (def s (dialog/current model))
+  # Down to the last row, so the list scrolls.
+  (def n (length (sheet/list-sheet-visible s)))
+  (while (< (s :sel) (dec n)) (press model :down) (sheet-rows model))
+  (def at (find-index |(= "Default model" ($ :label)) (sheet/list-sheet-visible s)))
+  (while (> (s :sel) at) (press model :up) (sheet-rows model))
+  (def rows (sheet-rows model))
+  (def i (find-index |(string/find "Default model" $) rows))
+  (check (and i (pos? i) (string/find "Models" (rows (dec i))))
+         (string/join rows "\n"))
+  (press model :escape))
+
 (finish)

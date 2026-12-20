@@ -57,6 +57,16 @@
   (def o (max 0 (min offset sel (max 0 (- count h)))))
   (if (>= sel (+ o h)) (- sel h -1) o))
 
+(defn headings-above
+  "OFFSET, a window of H rows over ITEMS that moved up to hold SEL at its
+  top, lowered over the headings just above it while SEL stays in view: a
+  section's first row comes with its name."
+  [items sel offset h]
+  (var offset offset)
+  (while (and (pos? offset) (get (get items (dec offset)) :heading) (< (- sel (dec offset)) h))
+    (-- offset))
+  offset)
+
 (defn viewport
   "[selected offset visible] for TOTAL rows in a HEIGHT-row window, SELECTED
   clamped and the window pulled just far enough to keep it in view."
@@ -203,10 +213,12 @@
   OFFSET as `scroll-offset` settles it: (PAINT-ROW index row selected) draws
   each; with HITS (ui/hit regions) a click on a row runs (ON-CLICK index);
   scroll marks in MARKS-INK at the right edge; given the ITEMS, a heading
-  that would end the window is left blank (`shown-rows').  The offset
-  painted from."
+  that would end the window is left blank (`shown-rows'), and one just
+  above a selection the window moved up to comes into view
+  (`headings-above').  The offset painted from."
   [c x y w h count sel offset paint-row &named marks-ink hits on-click items]
-  (def offset (scroll-offset count sel offset h))
+  (def offset (let [o (scroll-offset count sel offset h)]
+                (if (and items (> offset sel)) (headings-above items sel o h) o)))
   (for i 0 (if items (shown-rows items offset (min h (- count offset))) (min h (- count offset)))
     (def at (+ offset i))
     (paint-row at (+ y i) (= at sel))

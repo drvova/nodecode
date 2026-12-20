@@ -534,8 +534,7 @@
   (put dialog :view-height height)
   (var [selection offset visible] (dialog-list-viewport (length rows) (dialog :selection) (dialog :view-offset) height))
   (when (> (dialog :view-offset) selection)
-    (while (and (pos? offset) (get (get rows (dec offset)) :heading) (< (- selection (dec offset)) visible))
-      (-- offset)))
+    (set offset (list/headings-above rows selection offset visible)))
   # A one-row report view does not show a heading with its rows below it
   # (`report-view-offset'): it shows the heading's first row, not the
   # heading alone.  (The arrows step past it.)
