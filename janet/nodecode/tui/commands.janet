@@ -371,8 +371,10 @@
               (if (v :error) (if refuse (refuse (v :error)) (show model (v :error) :error-p true))
                 (do (when (= sid (m/session-id model)) (put model :session-title (v "title")))
                   # A fork not yet sent is listed from the shell's own row: it takes the name too.
-                  (when (and (v "pending") (= sid (get (model :standby-fork) "id")))
-                    (put model :standby-fork (merge (model :standby-fork) {"title" (v "title")})))
+                  (when (= sid (get (model :standby-fork) "id"))
+                    (put model :standby-fork (merge (model :standby-fork) {"title" (v "title")}))
+                    # Stored already (a /context or /btw asked in it), the name lists it: kept.
+                    (unless (v "pending") (m/keep-unsent-fork model :named-only)))
                   (show model (named-text model (v "title")
                                           # Least needed first: the cut gives way before the shared name.
                                           [;(case cut

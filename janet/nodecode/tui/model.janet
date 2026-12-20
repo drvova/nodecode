@@ -552,11 +552,14 @@
 
 (defn keep-unsent-fork
   "MODEL's open session, if the fork /fork just made, is kept from here on:
-  what was just asked in it -- its first prompt, a /context, a /btw --
-  makes the gateway store it, so leaving it no longer drops it and /fork,
-  /undo and the lists treat it as any session."
-  [model]
-  (when (unsent-fork? model) (put model :standby-fork nil)))
+  its first prompt makes the gateway store it, so leaving it no longer
+  drops it and /fork, /undo and the lists treat it as any session.
+  NAMED-ONLY (a /context, a /btw, a rename once stored): those store it
+  too, but the lists show a fork with no prompt only by its name, so an
+  unnamed one stays unsent -- dropped by leaving it, as said."
+  [model &opt named-only]
+  (when (and (unsent-fork? model) (or (not named-only) (let [t (get (model :standby-fork) "title")] (and (string? t) (not= "" (string/trim t))))))
+    (put model :standby-fork nil)))
 
 (defn session-directory
   "The folder MODEL's session works in, where its tools run: the one the

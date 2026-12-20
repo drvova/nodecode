@@ -226,8 +226,8 @@
 
 (defn- context-call [model args then]
   # The gateway stores a fork not yet sent once /context is asked in it
-  # (the turns it carries are then its own to evict): it is kept.
-  (m/keep-unsent-fork model)
+  # (the turns it carries are then its own to evict): a named one is kept.
+  (m/keep-unsent-fork model :named-only)
   (api-call model "POST" "/api/gateway/slash" {"line" (string "/context" (if (empty? args) "" (string " " args)))
                                                "session_id" (m/session-id model)}
             then))
@@ -517,8 +517,8 @@
   (btw-show-newest d thread width)
   (def earlier (array/slice thread 0 -2))
   # The gateway stores a fork not yet sent once /btw is asked in it (the
-  # side call's spend is written there): it is kept.
-  (m/keep-unsent-fork model)
+  # side call's spend is written there): a named one is kept.
+  (m/keep-unsent-fork model :named-only)
   (api-call model "POST" "/api/gateway/btw"
             {"session_id" (m/session-id model) "question" question
              "history" (seq [x :in (array/slice earlier (max 0 (- (length earlier) btw-history-count)))]
