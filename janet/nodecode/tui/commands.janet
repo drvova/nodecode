@@ -891,7 +891,13 @@
                      (when-let [r (dialog/picker-highlighted-row dialog)]
                        (def id (r :value))
                        (cond
-                         (and (= code :right) (r :forks) (not (open id))) (do (put open id true) (lay-out model id))
+                         (and (= code :right) (r :forks) (not (open id)))
+                         (do (put open id true) (lay-out model id)
+                           # The forks it opens come into view under it.
+                           (def rows (dialog/picker-visible-rows dialog))
+                           (var end (dialog :selection))
+                           (while (> (or (get-in rows [(inc end) :depth]) -1) (or (r :depth) 0)) (++ end))
+                           (dialog/picker-show-below model dialog end))
                          (and (= code :left) (open id)) (do (put open id nil) (lay-out model id))
                          (and (= code :left) (pos? (or (r :depth) 0)))
                          # Left on a fork folds the session it came off.

@@ -2360,6 +2360,16 @@
   (when-let [[_ y _ height] (dialog-list-rect model dialog)]
     [y height]))
 
+(defn picker-show-below
+  "Scroll DIALOG's list down, as far as need be, to show its visible rows
+  down to THROUGH under the selection, which stays in view: the rows a move
+  just opened under it come into sight, as many as fit."
+  [model dialog through]
+  (when-let [[_ height] (dialog-body-band model dialog)]
+    (def sel (dialog :selection))
+    (def off (or (dialog :view-offset) 0))
+    (put dialog :view-offset (max off (min sel (- through (dec height)))))))
+
 (defn- dialog-scrollbar-row
   "The row of the list's scrollbar under 0-based frame cell X, Y, counted
   from the band's top, or nil: off the bar, or the rows fit and there is

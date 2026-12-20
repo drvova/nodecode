@@ -1403,4 +1403,27 @@
       (check (nil? shown-at) (string "shown from " shown-at ", gone at " width))))
   (check shown-at "the folder shows once there is room"))
 
+(deftest "sessions: → on the last row in view brings the forks it opens into view"
+  (def was commands/api-call)
+  (def many @[;(seq [i :range [0 14]]
+                 @{"id" (string "s-" i) "title" (string "plain " i) "parent_id" :null "depth" 0
+                   "updated_at" today "working_directory" "/w"})
+              @{"id" "s-p" "title" "Printf demo" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
+              @{"id" "s-pf" "title" "Run sleep then say done" "parent_id" "s-p" "depth" 1 "updated_at" today "working_directory" "/w"}])
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) many))))
+  (def model (m/make-model :session-id "s-0"))
+  (frame/update model (msg/window-size 80 20))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (dialog/picker-reseat-selection d "s-p")
+  (check (string/find "Printf demo" (screen)) "the session in view")
+  (check (not (string/find "Run sleep" (screen))) "on the last row, its fork below the view")
+  (frame/update model (msg/key :right))
+  (check (string/find "Run sleep then say done" (screen)) "its fork comes into view")
+  (check (= "s-p" ((dialog/picker-highlighted-row d) :value)) "the session still highlighted")
+  (check (string/find "Printf demo" (screen)) "and still in view")
+  (set commands/api-call was)
+  (frame/update model (msg/key :escape)))
+
 (finish)
