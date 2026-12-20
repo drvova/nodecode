@@ -126,7 +126,7 @@
                     # to fix (frame), as a refusal of the TUI's own does.
                     ([e] (set failed true)
                          (def t (string e))
-                         (buffer/push buf (util/capitalized t))
+                         (buffer/push buf (util/capitalized (util/unstopped (string/trim t))))
                          nil)))
            (if (= r :quit)
              (program/send prog @{:type :quit-request})

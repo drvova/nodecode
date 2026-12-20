@@ -125,12 +125,13 @@
   nil)
 
 (defn refuse-line
-  "Say REFUSAL as a sentence and put LINE, the command as typed, back in an
-  empty composer to fix: a refused command line is never lost."
+  "Say REFUSAL as a status sentence, its first letter up and no closing
+  full stop, and put LINE, the command as typed, back in an empty composer
+  to fix: a refused command line is never lost."
   [model line refusal]
   (when (empty? (editor/value (model :editor)))
     (history/replace-composer-text model line))
-  (show-status model (util/capitalized (string/trim (string refusal))) :error-p true)
+  (show-status model (util/capitalized (util/unstopped (string/trim (string refusal)))) :error-p true)
   nil)
 
 (defn active-status

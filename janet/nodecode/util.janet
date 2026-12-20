@@ -170,6 +170,13 @@
   (def s (string (or s "")))
   (if (empty? s) s (string (string/ascii-upper (string/slice s 0 1)) (string/slice s 1))))
 
+(defn unstopped
+  "S with one closing full stop dropped, an ellipsis (`..') kept: how a
+  status or a refusal closes, as the TUI's own do."
+  [s]
+  (def s (string (or s "")))
+  (if (and (string/has-suffix? "." s) (not (string/has-suffix? ".." s))) (string/slice s 0 -2) s))
+
 (defn lines [s] (string/split "\n" (string s)))
 
 (defn count-occurrences [haystack needle]

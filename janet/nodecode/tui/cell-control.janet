@@ -93,9 +93,7 @@
   [answer]
   (def said (or (jstring answer "text") ""))
   (if (string/find "\n" (string/trim said)) said
-    (let [text (string/trim said)
-          text (if (and (string/has-suffix? "." text) (not (string/has-suffix? ".." text)))
-                 (string/slice text 0 -2) text)]
+    (let [text (util/unstopped (string/trim said))]
       (if (peg/match ~(* (some (range "az")) (+ (set ",;") (* " " (! " ")))) text) (util/capitalized text) text))))
 
 (defn- run-cmd

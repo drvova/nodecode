@@ -414,4 +414,18 @@
   (check (= "wake  paused  wake, 15m-4h  next - (paused)  last never fired" (status-said model)) (status-said model))
   (slash/set-gateway-commands []))
 
+(deftest "answers: a cell's refusal ends with no full stop, as the TUI's own refusals do; a question keeps its mark"
+  (slash/set-gateway-commands [@{"name" "sethome"}])
+  (set cc/api-call (fn [model method path body then]
+                     (then model @{:error (if (= (body "line") "/sethome zz")
+                                            "/sethome has no choice named “zz”: it takes here or off."
+                                            "/sethome has no choice named “hre”: it takes here or off. Did you mean “here”?")})))
+  (def model (frame-model))
+  (commands/execute-slash-command model "/sethome zz")
+  (check (= "/sethome has no choice named “zz”: it takes here or off" (status-said model)) (status-said model))
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/sethome hre")
+  (check (= "/sethome has no choice named “hre”: it takes here or off. Did you mean “here”?" (status-said model)) (status-said model))
+  (slash/set-gateway-commands []))
+
 (finish)
