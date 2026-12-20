@@ -723,14 +723,15 @@
 (defn- open-field
   "One field in the roster's pane under FIELD-LABEL: ENTER calls ACT with the
   text => the notice the roster comes back with; a refusal stays on the
-  field with the words in it; Esc goes back to the roster."
-  [model context field-label subtitle act &named input-context hint]
+  field with the words in it; Esc goes back to the roster, seated on
+  BACK, the row the field was opened from."
+  [model context field-label subtitle act &named input-context hint back]
   (def d (dialog/picker-dialog :title "Profiles" :kind :profiles :context context :subtitle subtitle
                                :input-label field-label :input "" :input-context (or input-context "")
                                :hint (or hint "enter go  esc back to the roster")))
   (put d :on-input
        (fn [model text]
-         (if (nil? text) (open-profiles model)
+         (if (nil? text) (open-profiles model :seat back)
            (let [[ok v] (try [true (act model (string/trim text))] ([e] [false (string e)]))]
              (if ok (open-profiles model :notice (v 1) :seat (v 0))
                (do (put d :input-context v) (dialog/set-dialog model d)))))))
@@ -739,8 +740,9 @@
 
 (defn open-profile-create
   "The field that names a new home: CLONE what it carries (:settings,
-  :blank or :all), FROM the profile it clones instead of this one."
-  [model &named clone from]
+  :blank or :all), FROM the profile it clones instead of this one; Esc
+  goes back to the roster seated on BACK."
+  [model &named clone from back]
   (def clone (or clone :settings))
   (open-field model (if from (string " New from " from) " New") "New profile" (create-subtitles clone)
               (fn [model name]
@@ -749,7 +751,7 @@
                               " — enter takes this shell there")])
               # What it carries is the subtitle's, said once; the keys are the footer's.
               :input-context (string "enter makes " (util/home-abbreviated (paths/profiles-dir)) "/<name>/")
-              :hint "enter create  esc back to the roster"))
+              :hint "enter create  esc back to the roster" :back back))
 
 (defn profile-delete
   "The roster's Delete: refused homes say why at once; any other is asked
@@ -806,11 +808,13 @@
           :use (done model (with-refusal |(profiles/profile-command ["use" name] :command "/profile")))
           :unuse (done model (with-refusal |(profiles/profile-command ["use" "default"] :command "/profile")))
           :export (open-field model (string " Export " name) "Archive path" "Where the tar.gz goes: a folder or a file"
-                              (fn [model path] [name (profiles/profile-command ["export" name path] :command "/profile")]))
+                              (fn [model path] [name (profiles/profile-command ["export" name path] :command "/profile")])
+                              :back name)
           :export-whole (open-field model (string " Export " name " whole") "Archive path"
                                     "Its keys and store ride with it: keep it where you keep passwords"
-                                    (fn [model path] [name (profiles/profile-command ["export" name path "--whole"] :command "/profile")]))
-          :from (open-profile-create model :from name)
+                                    (fn [model path] [name (profiles/profile-command ["export" name path "--whole"] :command "/profile")])
+                                    :back name)
+          :from (open-profile-create model :from name :back name)
           :update (done model (with-refusal |(profiles/profile-command ["update" name] :command "/profile")))
           :delete (profile-delete model name))
         nil)
@@ -822,13 +826,15 @@
 
 (defn- roster-act [model value]
   (case value
-    :new (open-profile-create model)
-    :new-blank (open-profile-create model :clone :blank)
-    :new-all (open-profile-create model :clone :all)
+    :new (open-profile-create model :back value)
+    :new-blank (open-profile-create model :clone :blank :back value)
+    :new-all (open-profile-create model :clone :all :back value)
     :import (open-field model " Bring in" "Archive" "The tar.gz an export wrote: the profile is named as it says"
-                        (fn [model path] [nil (profiles/profile-command ["import" path] :command "/profile")]))
+                        (fn [model path] [nil (profiles/profile-command ["import" path] :command "/profile")])
+                        :back value)
     :install (open-field model " Install" "Repository" "A git repository laid out as a home, with a profile.jsonc naming it"
-                         (fn [model url] [nil (profiles/profile-command ["install" url] :command "/profile")]))))
+                         (fn [model url] [nil (profiles/profile-command ["install" url] :command "/profile")])
+                         :back value)))
 
 (set open-profiles
      (fn [model &named seat notice error-p]

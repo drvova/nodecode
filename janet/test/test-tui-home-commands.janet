@@ -3558,4 +3558,16 @@ print(json.dumps(res))
       (check (string/find fact all-seen) (string/format "%dx%d: PgDn reaches %s: %j" w h fact seen)))
     (press model :escape)))
 
+(deftest "/profile: Esc from a field the roster opened comes back seated on the row that opened it"
+  (with-home (fn []
+    (def model (frame-model 80 24))
+    (run-line model "/profile")
+    (each v [:new :new-blank :new-all :import :install]
+      (dialog/picker-reseat-selection (dialog/current model) v) (press model :enter)
+      (check ((dialog/current model) :input-label) (string/format "%j opens a field" v))
+      (press model :escape)
+      (check (= v (dialog/picker-highlighted-value (dialog/current model)))
+             (string/format "Esc lands on %j, not %j" v (dialog/picker-highlighted-value (dialog/current model)))))
+    (press model :escape))))
+
 (finish)
