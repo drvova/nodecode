@@ -627,10 +627,18 @@
       (unless v (usage-fail f " needs a value."))
       (array/remove words i 2)
       v))
+  # An option the verb does not have is named as one, not read as a NAME.
+  (defn no-stray-option []
+    (when-let [o (find |(string/has-prefix? "--" $) words)]
+      (def near (verbs/nearest-words o (peg/match ~(any (+ (<- (* "--" (some (+ :w "-")))) 1))
+                                                  (get (verbs/find-verb verb profile-verbs) :arguments ""))))
+      (usage-fail verb " has no option " (string/format "%j" o)
+                  (if near (string " (did you mean " (verbs/or-list near) "?)") "") ".")))
   (defn nothing-more []
+    (no-stray-option)
     (unless (empty? words)
       (usage-fail verb " does not take " (string/join (map |(string/format "%j" $) words) " ") ".")))
-  (defn positional [what] (if (empty? words) (usage-fail verb " needs a " what ".") (let [w (first words)] (array/remove words 0) w)))
+  (defn positional [what] (no-stray-option) (if (empty? words) (usage-fail verb " needs a " what ".") (let [w (first words)] (array/remove words 0) w)))
   (defn last-positional [what] (def w (positional what)) (nothing-more) w)
   (case verb
     "list" (do (nothing-more) (list-text))

@@ -2303,4 +2303,15 @@ print(json.dumps(res))
   (check (string/has-prefix? "usage: nodecode profile create" (profiles/profile-command ["-h" "create"]))
          "the command line reads the verb past the flag too"))
 
+(deftest "/profile create --blnk x names the misspelled option, not the NAME after it"
+  (def model (frame-model 100 30))
+  (run-line model "/profile create --blnk x")
+  (check (= "Create has no option “--blnk” (did you mean “--blank”?): /profile help create shows its usage"
+            (status-said model)) (status-said model))
+  (check (not (find |(= "x" ($ :name)) (profiles/profiles))) "nothing created")
+  (history/replace-composer-text model "")
+  (run-line model "/profile use --x")
+  (check (= "Use has no option “--x”: /profile help use shows its usage" (status-said model)) (status-said model))
+  (history/replace-composer-text model ""))
+
 (finish)
