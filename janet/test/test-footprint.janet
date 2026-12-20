@@ -200,7 +200,12 @@
     # took the eager image to 2,769 tables: helpers moved into the eager
     # modules their copies' callers share, no module landed eager.  The
     # tables' limit moved to 2,810, its 40 tables of room kept.
-    (check (< (x :image) 5620000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
+    # The r25-r27 rounds (landing links under a docked panel, picker
+    # search by command, the import preview's wrap, records-layout tables,
+    # one choice refusal for every command) took the image to 5,624,721
+    # bytes on Windows, the eager part to 2,139,839: no module landed eager,
+    # the TUI's pack grew.  Its limit moved to 5,680,000, its room kept.
+    (check (< (x :image) 5680000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
     (check (< (x :eager) 2150000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2810) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
