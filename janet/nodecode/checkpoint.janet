@@ -563,6 +563,31 @@
   (cond (not (util/blank? (payload "wake"))) "wake"
         (= "wake" (payload "kind")) "wake"))
 
+(defn- turn-origins
+  "TURN-ID -> what started it, across SID's fork lineage, for every turn no
+  one asked: \"wake\" or \"reflection\". A turn absent was a prompt."
+  [st sid]
+  (def origins @{})
+  (each id (standing-chain st sid)
+    (each e (own-events st id)
+      (cond (= "turn.started" (e "type"))
+            (when-let [o (turn-origin (e "payload"))] (put origins (e "turn_id") o))
+            (and (index-of (e "type") store/terminal-kinds) (= "reflection" (get-in e ["payload" "recorder"])))
+            (put origins (e "turn_id") "reflection"))))
+  origins)
+
+(defn- prompted-count
+  "How many asked turns the chain up to T holds: T's number as /tree shows it."
+  [origins parents t]
+  (length (filter |(nil? (origins $)) (keys (chain-set-from parents t)))))
+
+(defn turn-number
+  "TURN-ID's number in SID's tree, as /tree names it (`turn 2'): the asked
+  turns up to it, it included. Nil for a turn no one asked."
+  [st sid turn-id]
+  (def origins (turn-origins st sid))
+  (unless (origins turn-id) (prompted-count origins (composed-parents st sid) turn-id)))
+
 (defn tool-command-string
   "The executable text a tool call's ARGUMENTS JSON carries: the first of
   command, cmd, code, form that is a string, each ($ \"name\") resolved from
@@ -596,11 +621,10 @@
   [st sid &named limit]
   (def [chain-set head] (visible-turn-set st sid))
   (def parents (composed-parents st sid))
-  (def origins @{})
+  (def origins (turn-origins st sid))
   (def endings @{})
   (def answers @{})
   (def calls @{})
-  (def recorders @{})
   # The calls a result came back for: one started and never answered was
   # cut off (the turn stopped while it ran), and is listed as such.
   (def resulted @{})
@@ -610,7 +634,6 @@
       (def t (e "turn_id"))
       (def p (e "payload"))
       (case (e "type")
-        "turn.started" (when-let [o (turn-origin p)] (put origins t o))
         "turn.tool_call_started" (put calls (p "call-id") {:command (tool-command-string (p "arguments"))
                                                            :started-at (e "occurred_at")})
         "turn.tool_result" (put resulted (p "call-id") true)
@@ -622,9 +645,7 @@
       (when (index-of (e "type") store/terminal-kinds)
         (def x (ending-of t))
         (put x :ended-at (e "occurred_at"))
-        (put x :ending (string/slice (e "type") (inc (string/find "." (e "type")))))
-        (when (= "reflection" (p "recorder")) (put recorders t true)))))
-  (eachk t recorders (put origins t "reflection"))
+        (put x :ending (string/slice (e "type") (inc (string/find "." (e "type"))))))))
   (defn rows-for [id chain]
     (seq [e :in (own-events st id)
           :when (index-of (e "type") ["turn.started" "turn.tool_result" "turn.tool_call_started"])
@@ -669,8 +690,7 @@
       (def origin (origins t))
       (put out :parent-turn-id (parents t))
       (put out :origin origin)
-      (put out :turn-number (when (nil? origin)
-                              (length (filter |(nil? (origins $)) (keys (chain-set-from parents t))))))
+      (put out :turn-number (when (nil? origin) (prompted-count origins parents t)))
       (put out :is-head (= t head))
       (when-let [x (endings t)]
         (put out :ended-at (x :ended-at))

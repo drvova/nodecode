@@ -1149,7 +1149,7 @@
   [row t room]
   (def title (string/trim (or (row :fork-title) "")))
   (def title-room (- room (- (theme/text-display-width t) (theme/text-display-width title))))
-  (def plain (merge row {:fork-turns 0}))
+  (def plain (merge row {:fork-turns 0 :fork-above false}))
   (def narrow (ig/fork-point-text plain "" true))
   (or (find |(and $ (<= (theme/text-display-width $) room))
             [t (when (>= title-room 4) (ig/fork-point-text row (text/clip title title-room)))

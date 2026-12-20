@@ -204,13 +204,19 @@
 
 (defn- forked-from
   "The session SID's history is inherited from, as a replay names it --
-  {\"session_id\" \"title\"} -- or nil for a session that began on its own."
+  {\"session_id\" \"title\" \"turn_id\" \"turns\"}, the last two the turn it
+  was forked after and that turn's number in /tree -- or nil for a session
+  that began on its own."
   [sid]
-  (def s (store/session (organism/store) sid))
+  (def st (organism/store))
+  (def s (store/session st sid))
   (def sb (get-in state [:standby sid]))
-  (when-let [parent (cond (and s (s "anchor-turn-id")) (s "parent")
-                          (and (nil? s) sb (sb :anchor)) (sb :parent))]
-    @{"session_id" parent "title" (shown-name parent)}))
+  (def [parent anchor] (cond (and s (s "anchor-turn-id")) [(s "parent") (s "anchor-turn-id")]
+                             (and (nil? s) sb (sb :anchor)) [(sb :parent) (sb :anchor)]
+                             [nil nil]))
+  (when parent
+    @{"session_id" parent "title" (shown-name parent)
+      "turn_id" anchor "turns" (checkpoint/turn-number st parent anchor)}))
 
 (defn- replay! [client sid &opt cursor]
   (def st (organism/store))

@@ -592,13 +592,16 @@
 # unsent nothing is kept and /tree lists nothing, so the prompt that keeps
 # it; once kept, that /tree marks the fork point (it lists this fork's
 # own turns and the ones it came off with, never the parent's others).
-# TITLE, when given, stands for the parent's (layout passes it cut to fit,
-# or "" to leave it out); SHORT, the narrowest wording.
+# A head moved above the turn it was forked after shows fewer of the
+# parent's turns than it came with: the line says so, not that it was
+# forked lower.  TITLE, when given, stands for the parent's (layout passes
+# it cut to fit, or "" to leave it out); SHORT, the narrowest wording.
 (defn fork-point-text [row &opt title short]
   (default title (row :fork-title))
   (def turns (row :fork-turns))
   (string "◆ Forked" (if (format/text? title) (string " from “" (string/trim title) "”") "")
           (if (and turns (pos? turns)) (string " after turn " turns) "")
+          (if (row :fork-above) " · continued from an earlier turn" "")
           (cond (and short (row :fork-unsent)) " · send to keep"
                 short " · see /tree"
                 (row :fork-unsent) " · send a prompt to keep it"
@@ -608,11 +611,12 @@
   "Mark where a fork's inherited turns end: a `◆ Forked from “TITLE” after
   turn TURNS' line after the last of them, its own turns below it.  A
   replay marks it once: one made again takes the old one's place.  UNSENT:
-  not kept till its first prompt.  PARENT: the parent's session id."
-  [state &named title turns unsent parent]
+  not kept till its first prompt.  PARENT: the parent's session id.
+  ABOVE: the head's line leaves before turn TURNS."
+  [state &named title turns unsent parent above]
   (remove-transcript-rows state |($ :fork-point))
   (def row @{:kind :finish-divider :role "system" :hydrated true :fork-point true :fork-parent parent
-             :fork-title title :fork-turns turns :fork-unsent (truthy? unsent)})
+             :fork-title title :fork-turns turns :fork-unsent (truthy? unsent) :fork-above (truthy? above)})
   (put row :text (fork-point-text row))
   (tail-row state row)
   state)

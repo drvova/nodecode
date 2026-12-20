@@ -28,6 +28,7 @@
 (import /nodecode/notify)
 (import /nodecode/api)
 (import /nodecode/fork)
+(import /nodecode/checkpoint)
 (import /nodecode/context)
 (import /nodecode/import/worlds)
 (import /test/mock)
@@ -714,7 +715,7 @@
           :when (= "turn.input_committed" (get-in f ["event" "type"]))]
       [(f "session_id") (get-in f ["event" "payload" "message"])]))
   (def standing (replayed child))
-  (check (deep= @{"session_id" sid "title" "Fig parent"} (standing "forked_from"))
+  (check (deep= @{"session_id" sid "title" "Fig parent"} @{"session_id" (get-in standing ["forked_from" "session_id"]) "title" (get-in standing ["forked_from" "title"])})
          (string/format "standing by: %j" (standing "forked_from")))
   (check (deep= @[[sid "the parent's prompt"]] (prompts-by-session standing)) "its parent's turn, under its parent's id")
   (gateway/materialize-standby child)
@@ -724,6 +725,31 @@
   (check (deep= @[[sid "the parent's prompt"] [child "the fork's own"]] (prompts-by-session kept))
          (string/format "then its own under its id: %j" (prompts-by-session kept)))
   (check (nil? ((replayed sid) "forked_from")) "a session that began on its own was forked from nothing"))
+
+(deftest "subscribe: a fork's replay names the turn it was forked after, its head moved above it or not"
+  (def sid (turn/new-session :cwd (workspace)))
+  (def t1 (ask sid "the parent's first"))
+  (def t2 (ask sid "the parent's second"))
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (defn replayed [id]
+    (def c (attach id))
+    (def r (wait-until |(find |(= "session_stream_resumed" (get-in $ ["payload" "type"])) (c :frames))))
+    ((c :close))
+    (r "payload"))
+  (def standing ((replayed child) "forked_from"))
+  (check (and (= 2 (standing "turns")) (= t2 (standing "turn_id"))) (string/format "standing by: %j" standing))
+  (gateway/materialize-standby child)
+  (ask child "the fork's own")
+  (check (= 2 (get-in (replayed child) ["forked_from" "turns"])) "kept, after turn 2")
+  # The fork's head moved to turn 1, above the turn it was forked after:
+  # the replay carries turn 1 alone and still names turn 2.
+  (checkpoint/move-head (st) child t1)
+  (def moved (replayed child))
+  (check (and (= 2 (get-in moved ["forked_from" "turns"])) (= t2 (get-in moved ["forked_from" "turn_id"])))
+         (string/format "moved above it: %j" (moved "forked_from")))
+  (check (not (find |(= t2 (get-in $ ["event" "metadata" "turn_id"])) (moved "accumulated_frames")))
+         "and turn 2 is not in the replay"))
 
 (deftest "subscribe: the replay says what the session spent, its own rounds: an undone turn's counted, a fork's parent's not"
   (defn usage-input [events]

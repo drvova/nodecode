@@ -3436,6 +3436,36 @@ print(json.dumps({"seen": seen}))
              (string/format "%d: the title is cut inside its quotes: %q" w line)))
     (check (and line (<= (uitext/display-width (string/trimr line)) w)) (string/format "%d: one row: %q" w line))))
 
+(deftest "frame: a fork's head moved above its fork point names the turn it was forked after, not the last one it shows"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 120 30))
+  (defn payload [p] (frame/update model @{:type :gateway-frame :frame {"payload" p}}) (frame/update model (msg/tick)))
+  (defn turn-evs [sid id text]
+    (map |@{"session_id" sid "event" $}
+         [(ev "turn.started" {"model" "m1" "provider" "mock"} id)
+          (ev "turn.input_committed" {"content" [{"type" "text" "text" text}] "disposition" "started" "role" "user"} id)
+          (ev "turn.completed" {"rounds" 1} id)]))
+  (defn rows [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn line [] (find |(string/find "◆ Forked" $) (rows)))
+  (def from {"session_id" "s-P" "title" "Say the word blue" "turn_id" "t2" "turns" 2})
+  # At the fork point: turn 2 is the last it carries.
+  (payload {"type" "session_stream_resumed" "session_id" "s-1" "replay_chunk_index" 0 "replay_chunk_final" true
+            "forked_from" from
+            "accumulated_frames" [;(turn-evs "s-P" "t1" "say blue") ;(turn-evs "s-P" "t2" "run sleep")
+                                  ;(turn-evs "s-1" "t3" "say yellow")]})
+  (check (and (line) (string/find "◆ Forked from “Say the word blue” after turn 2 · /tree marks the fork point" (line)))
+         (string/format "at the fork point: %q" (line)))
+  # Moved to turn 1: the replay carries turn 1 alone; the line still names
+  # turn 2 and says this line goes on from an earlier turn.
+  (payload {"type" "session_resync_required"})
+  (payload {"type" "session_stream_resumed" "session_id" "s-1" "replay_chunk_index" 0 "replay_chunk_final" true
+            "forked_from" from
+            "accumulated_frames" (turn-evs "s-P" "t1" "say blue")})
+  (check (and (line) (string/find "after turn 2 · continued from an earlier turn · /tree marks the fork point" (line))
+              (not (string/find "after turn 1" (line))))
+         (string/format "moved above it: %q" (line))))
+
 (deftest "frame: an unsent fork's line on a 30- or 40-column window still says to send a prompt"
   (each w [30 40]
     (def model (m/make-model :session-id "s-1"))

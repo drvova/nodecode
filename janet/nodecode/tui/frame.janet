@@ -910,16 +910,24 @@
       (when (and (nil? (p "resumed_after")) (= 0 (or (p "replay_chunk_index") 0)))
         (put model :replay-fork (when (dictionary? from) @{:turns 0})))
       (def fork (model :replay-fork))
+      # The turn it was forked after is named by the replay, /tree's
+      # number for it: a head moved above it carries fewer inherited turns,
+      # and the line says the branch goes on from before it.
       (defn mark-fork []
         (when (and fork (fork :inherited) (not (fork :marked)))
           (put fork :marked true)
-          (ig/ingest-fork-point (model :state) :title (get from "title") :turns (fork :turns) :parent (get from "session_id")
+          (def anchor (get from "turn_id"))
+          (ig/ingest-fork-point (model :state) :title (get from "title") :parent (get from "session_id")
+                                :turns (let [n (get from "turns")] (if (int? n) n (fork :turns)))
+                                :above (and anchor (not (fork :anchor-seen)))
                                 :unsent (m/unsent-fork? model))))
       (each fr (or (p "accumulated_frames") [])
         (when fork
           (if (and (fr "session_id") (not= (fr "session_id") (p "session_id")))
             (do (put fork :inherited true)
-              (when (= "turn.started" (get-in fr ["event" "type"])) (put fork :turns (inc (fork :turns)))))
+              (when (= "turn.started" (get-in fr ["event" "type"]))
+                (put fork :turns (inc (fork :turns)))
+                (when (= (get-in fr ["event" "metadata" "turn_id"]) (get from "turn_id")) (put fork :anchor-seen true))))
             (mark-fork)))
         (when-let [ev (get fr "event")] (fold-event model ev)))
       (when (or (nil? (p "replay_chunk_index")) (p "replay_chunk_final")) (mark-fork))
