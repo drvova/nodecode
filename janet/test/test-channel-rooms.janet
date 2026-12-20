@@ -371,8 +371,8 @@
 (deftest "/channels: a verb in any case runs; one it does not know is refused with its choices"
   (check-error "pair takes the code: /channels pair CODE" ((k 'channels-command) "PAIR" room))
   (def [ok why] (try [true ((k 'channels-command) "foo" room)] ([e] [false (string e)])))
-  (check (and (not ok) (= "/channels has no choice named “foo”: it takes setup, pair CODE, unpair USER or paired." why)) (string "refused, the choices named: " why))
-  (check (= "[setup CHANNEL|pair CODE|unpair USER|paired]" (get-in cells/state [:commands "channels" :args])) "its usage words")
+  (check (and (not ok) (= "/channels has no choice named “foo”: it takes status, setup, pair CODE, unpair USER or paired." why)) (string "refused, the choices named: " why))
+  (check (= "[status|setup CHANNEL|pair CODE|unpair USER|paired]" (get-in cells/state [:commands "channels" :args])) "its usage words")
   (check (= "[on|tts|off|replies]" (get-in cells/state [:commands "voice" :args])) "/voice names its choices"))
 
 (deftest "/voice and /agent outside a room refuse with where to ask, never a session id"
@@ -420,5 +420,15 @@
   (def [ok why] (try [true ((k 'channels-command) "setup telegram extra words" "s-not-a-room")] ([e] [false (string e)])))
   (check (and (not ok) (= "setup does not take “extra” “words”: /channels setup takes one channel" why))
          (string "the extra words are refused: " why)))
+
+(deftest "/channels pair, unpair, paired and status refuse words after what they take, and status is the bare report"
+  (def outside "s-not-a-room")
+  (defn why-of [args] (try (do ((k 'channels-command) args outside) nil) ([e] (string e))))
+  (check (= "pair does not take “extra”: /channels pair takes one code" (why-of "pair abc extra")) (why-of "pair abc extra"))
+  (check (= "unpair does not take “extra”: /channels unpair takes one user id" (why-of "unpair 123 extra")) (why-of "unpair 123 extra"))
+  (check (= "paired does not take “extra”: /channels paired takes nothing after it" (why-of "paired extra")) (why-of "paired extra"))
+  (check (= "Status does not take “x”: /channels status takes nothing after it" (why-of "Status x")) (why-of "Status x"))
+  (check (= "pair takes the code: /channels pair CODE" (why-of "pair")) "no code still asks for it")
+  (check (deep= ((k 'channels-command) "" outside) ((k 'channels-command) "status" outside)) "status answers as the bare command does"))
 
 (finish)

@@ -1181,7 +1181,7 @@
   "Refuse the words TAIL after VERB, which takes none of them; USAGE says
   what it takes."
   [verb tail usage]
-  (error (string verb " does not take " (string/join (map |(string "“" $ "”") tail) " ") ": " usage)))
+  (error (verbs/extra-words-text verb tail usage)))
 
 (defn slash
   "The answer to one /cron invocation.  A word it does not take, a verb

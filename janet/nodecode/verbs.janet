@@ -201,3 +201,10 @@
   (def near (nearest-words (string/ascii-lower typed) heads))
   (string command " has no choice named " (curly typed) ": it takes " (joined choices) "."
           (if near (string " Did you mean " (joined (map curly near)) "?") "")))
+
+(defn extra-words-text
+  "What a slash command says of the words TAIL after VERB, which takes none
+  of them, in one sentence: `VERB does not take “X” “Y”: USAGE', USAGE
+  what it does take (`/cron jobs takes nothing after it')."
+  [verb tail usage]
+  (string verb " does not take " (string/join (map curly tail) " ") ": " usage))
