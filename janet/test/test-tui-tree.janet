@@ -979,8 +979,8 @@
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
     (each n [4 6]
       (def row (find |(string/find (string "Run sleep " n) $) rows))
-      # At 46 the time stays beside it; at 40 the time column has gone for it.
-      (check (and row (string/find (string "Run sleep " n " then") row) (or (= w 40) (string/find "5.1s" row)))
+      # The time column goes before the ask is cut under twenty columns.
+      (check (and row (string/find (string "Run sleep " n " then") row))
              (string/format "%d: the ask reads past its first words: %q" w row)))
     (press model :escape)))
 
@@ -1052,5 +1052,39 @@
   (check (not (string/find "HEAD" text)) text)
   (check (not (string/find "turns ·" text)) (string "no count: " text))
   (check (string/find "This fork keeps its turns once you send a prompt" text) text))
+
+(deftest "tree: from 18 to 60 columns the time never joins at the cost of an ask, and a cut ask takes the room it has"
+  (defn turn [id n ask parent head ending]
+    @{"kind" "user_message" "turn_id" id "log_position" (* 10 n) "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "checkpoint_id" (string "cp" id)
+      "started_at" (string/format "2026-08-03T11:5%d:00.000Z" n) "ended_at" (string/format "2026-08-03T11:5%d:0%d.100Z" n n)
+      "ending" ending})
+  (def entries @[(turn "a" 1 "say hi in three words" nil false "completed")
+                 (turn "b" 2 "Run sleep 6 then say done" "a" false "cancelled")
+                 (turn "c" 3 "say the word kiwi" "b" false "completed")
+                 (turn "d" 4 "Run sleep 7 then say done" "c" true "completed")])
+  (def rows (filter |(and ($ :paint) (= "user_message" (get-in $ [:value :kind])))
+                    (tree/tree-fold-rows (tree/tree-fold-index entries))))
+  (defn text [r w] (string/join (map |($ :text) (first ((r :paint) false w)))))
+  (defn shown [t ask]
+    (var i 0)
+    (def at (or (string/find (string/slice ask 0 6) t) 0))
+    (while (and (< i (length ask)) (< (+ at i) (length t)) (= (ask i) (t (+ at i)))) (++ i))
+    i)
+  (each r rows
+    (def ask ((find |(= (get-in r [:value :turn-id]) ($ "turn_id")) entries) "prompt"))
+    (var before nil)
+    (for w 18 61
+      (def n (shown (text r w) ask))
+      (when before
+        (check (>= n (min before 20)) (string/format "%d columns: %q shows %d, at %d it showed %d: %s" w ask n (dec w) before (text r w))))
+      (set before n)))
+  # Every row has its time, or none does.
+  (for w 18 61
+    (def timed (map |(truthy? (peg/match ~(* (thru "s") (any " ") -1) (string/trimr (text $ w)))) rows))
+    (check (or (all truthy? timed) (all not timed)) (string/format "%d columns: %q" w (map |(text $ w) rows))))
+  # The cut's … stands against the ask: no blank column of the mark's own.
+  (check (string/find "say hi in three…" (text (first rows) 23)) (text (first rows) 23)))
 
 (finish)

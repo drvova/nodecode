@@ -421,13 +421,14 @@
     (array/concat out cell))
   out)
 
-# WORDS-LABEL, a /tree row's ask, cut to WIDTH columns.  A label's last
+# WORDS-LABEL, a /tree row's ask, cut to WIDTH columns, a bare … at the
+# cut (the row keeps its own gap before what stands right of it).  A label's last
 # segment marked :keep (what tells two sibling asks apart) stays whole
 # while the segments before it are cut, its tail cut instead for eight
 # columns of them; on a row too narrow for both it goes, never the first
 # line.
 (defn- metro-clip-label [words-label width]
-  (def mark dialog/dialog-row-overflow-mark)
+  (def mark "…")
   (def label-w (lay/segs-display-width words-label))
   (def keep (let [l (last words-label)] (when (and l (l :keep)) l)))
   (if (or (nil? keep) (<= label-w width))
@@ -566,10 +567,10 @@
   time (blank under a row of the same minute, REPEAT, unless selected), its
   graph CELLS, the fold's ARROW, its ask and, flush right, how it ended,
   the HEAD tag on the head's row, its calls and how long it ran.  The
-  selected row carries ROW's files chrome after the ask.  TOLD, some row of
-  the tree has a sibling tell: every row gives up its time at the width the
-  tell needs, so the time column has no gaps."
-  [row node cells &named clock repeated arrow head told clock-from]
+  selected row carries ROW's files chrome after the ask.  COLUMN-NEED, the
+  room every row of the tree keeps for its ask (`metro-row'): every row
+  gives up its time at one width, so the time column has no gaps."
+  [row node cells &named clock repeated arrow head column-need clock-from]
   (default arrow "  ")
   (fn [selected room]
     (def plain (if selected :system :muted))
@@ -629,11 +630,8 @@
     # A chip stands on its own ground, so its tone is the resolved style
     # (a keyword tone takes the row's).
     (def chip (when head [(seg :text " HEAD " :tone (theme/style-for-tone :sheet-chip-on) :bold true)]))
-    # A tell shows from eight columns of the first line and ten of its own:
-    # cut for the time first, and narrower than that the time goes from
-    # every row of the tree, the tell kept.
     (metro-row left ask suffix (unless (empty? words) words) columns room selected :chip chip
-               :column-need (when told 18))))
+               :column-need column-need)))
 
 (defn metro-call-paint
   "The painter of a call's /tree row, listing ENTRY, hung under its turn:
@@ -918,6 +916,11 @@
   (def told (truthy? (find |(> $ 1) (values alike))))
   (each node nodes
     (put node :ask-parts (turn-ask-parts (node :entry) (> (alike [(node :parent) (turn-ask (node :entry))]) 1))))
+  # The time joins every row at one width: where each ask keeps its whole
+  # text or twenty columns beside it, so a wider window never shows less
+  # of an ask than one a column narrower.  A tell shows from eight columns
+  # of the first line and ten of its own: eighteen at least.
+  (def column-need (max (if told 18 0) ;(seq [node :in nodes] (metro-label-room (metro-ask-segs node :muted false)))))
   # The clock joins every row at one width: where each turn row keeps its
   # ask's whole text or twenty columns beside the clock and its time (the
   # edge, the graph, the fold's arrow and the gaps around them before).
@@ -944,7 +947,7 @@
     (when (node :head-p) (put (r :value) :head-p true))
     (put r :paint (metro-node-paint r node (cells-of i node)
                                     :clock clock :repeated (= clock last-clock)
-                                    :head (= id head) :told told :clock-from clock-from
+                                    :head (= id head) :column-need column-need :clock-from clock-from
                                     :arrow (cond (not kids) "  " opened "▾ " "▸ ")))
     (set last-clock clock)
     (array/push rows r)
