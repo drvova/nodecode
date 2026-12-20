@@ -4177,4 +4177,24 @@
   (set commands/api-call was)
   (set home/api-call home-was))
 
+(deftest "slash: /rename drops one pair of quotes round the name, and /rename \"\" clears it"
+  (check (= "" (util/unquoted "\"\"")) "two quotes are empty")
+  (check (= "it's" (util/unquoted "it's")) "a lone quote stays")
+  (check (= "a \"b\"" (util/unquoted "a \"b\"")) "quotes inside stay")
+  (def model (frame-model 100 24))
+  (ig/ingest-submitted-prompt (model :state) "say hi")
+  (def was commands/api-call)
+  (def posted @[])
+  (set commands/api-call (fn [model method path body then & _]
+                           (array/push posted (body "title"))
+                           (then model @{"title" (if (empty? (body "title")) "say hi" (body "title"))})))
+  (each [line title] [["/rename \"Quoted name\"" "Quoted name"] ["/rename 'single'" "single"]
+                      ["/rename “curly”" "curly"] ["/rename \"\"" ""]]
+    (array/clear posted)
+    (editor/reset (model :editor))
+    (commands/execute-slash-command model line)
+    (check (deep= @[title] posted) (string/format "%s named %j" line posted)))
+  (check (string/has-prefix? "Name cleared" (status-said model)) (status-said model))
+  (set commands/api-call was))
+
 (finish)

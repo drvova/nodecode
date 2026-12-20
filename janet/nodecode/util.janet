@@ -38,6 +38,18 @@
 
 (defn blank? [s] (or (nil? s) (= "" (string/trim (string s)))))
 
+(defn unquoted
+  "S trimmed, less one pair of matching quotes round the whole of it
+  (\"…\", '…' or “…”), as a shell reads a quoted word: `\"\"' is empty."
+  [s]
+  (def s (string/trim (string s)))
+  (or (some (fn [[open close]]
+              (when (and (>= (length s) (+ (length open) (length close)))
+                         (string/has-prefix? open s) (string/has-suffix? close s))
+                (string/slice s (length open) (- (length s) (length close)))))
+            [["\"" "\""] ["'" "'"] ["“" "”"]])
+      s))
+
 (defn truncate
   "S cut to at most N characters, marking the cut."
   [s n]

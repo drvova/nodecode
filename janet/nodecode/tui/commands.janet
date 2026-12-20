@@ -1902,8 +1902,10 @@
                                                              (when (string/has-prefix? "Fork of " t)
                                                                (first (util/clip-words (util/first-line (string/trim t)) 64))))))
                              # A refusal keeps the line to fix, as the usage's does.
+                             # A name quoted as a shell quotes it loses the quotes:
+                             # `/rename ""' clears it, as the dialog's empty field does.
                              (let [line (typed-line "rename" args)]
-                               (name-session model sid args :refuse |(composer/refuse-line model line $))))
+                               (name-session model sid (util/unquoted args) :refuse |(composer/refuse-line model line $))))
                            [model nil])
                 "export" (fn [model args]
                            (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))
