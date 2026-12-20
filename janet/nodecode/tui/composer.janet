@@ -207,6 +207,9 @@
   kept to fix under it: what its cut row left out can be read."
   [model]
   (when-let [s (and answer-list-hook (active-status model))]
+    # It stays the composer's, under its line: the sheet's key row is not
+    # given to a cut copy of the text the sheet shows whole.
+    (put s :epoch -1)
     (answer-list-hook model (status-said model s) "Answer")
     true))
 
