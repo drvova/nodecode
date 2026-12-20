@@ -1058,4 +1058,33 @@
       (check (<= windows most) (string/format "%dx%d: %d windows, %d would do\n%s" w h windows most text))
       (press model :escape))))
 
+(deftest "gateway setup: PgUp shows a paged guide's windows PgDn showed, in turn back, and PgDn moves half a window or more, not a row"
+  # A first step that wraps one row taller than two 40x16 windows.
+  (def guide (string "api.slack.com/apps: Create New App, From a manifest, pick the workspace and paste manifest.json from the cell folder named channel-slack in your own nodecode home folder on this machine — it turns on Socket Mode, the bot user, the Messages tab, the scopes, the events and the /nodecode command;"
+                     "Install to Workspace, then copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions;"
+                     "under Basic Information, App-Level Tokens, generate one with the connections:write scope and copy it (xapp-);"
+                     "both are kept in files or environment variables, never in the config;"
+                     "/invite the bot into a channel, or open a DM with it;"
+                     "with the tokens saved, channels and people are picked by name."))
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism guide)))
+  (defer (set channel-setup/make-call saved)
+    (each [w h] [[40 16] [56 18]]
+      (def model (session-model w h))
+      (channel-setup/open-channel-setup model "discord")
+      (settle model |(and $ ($ :input-label)))
+      (defn offset [] (frame/compose-frame model) (or ((dialog/current model) :summary-offset) 0))
+      (def fits (do (frame/compose-frame model) (dec ((dialog/current model) :summary-cap))))
+      (def down @[(offset)])
+      (for _ 0 12 (press model :page-down) (unless (= (offset) (last down)) (array/push down (offset))))
+      (def up @[(offset)])
+      (for _ 0 12 (press model :page-up) (unless (= (offset) (last up)) (array/push up (offset))))
+      (check (>= (length down) 3) (string/format "%dx%d: the guide pages %j" w h down))
+      (check (deep= up (reverse down)) (string/format "%dx%d: PgDn %j, PgUp %j" w h down up))
+      # The last window ends where the guide does: it may move less.
+      (each i (range 1 (dec (length down)))
+        (check (>= (* 2 (- (down i) (down (dec i)))) fits)
+               (string/format "%dx%d: PgDn %j moves under half of a %d-row window" w h down fits)))
+      (press model :escape))))
+
 (finish)

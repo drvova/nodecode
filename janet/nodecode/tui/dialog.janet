@@ -861,9 +861,11 @@
   "Where PgDn takes DIALOG's summary from OFFSET, FITS rows a window: to
   the row after the ones that show (a cut at a part's start shows fewer
   than fit), or the start of the part they cut, never past the last
-  window.  The tail of a part taller than
-  the window is shown with the rows before it, a window ending where the
-  part does: alone, it would be a row or two over blank ones."
+  window.  A part taller than the window pages a window at a time, no
+  row shown twice, its tail opening the last window with the parts after
+  it that fit whole -- unless that window would hold less than half of
+  one (a row or two over blank ones): then its windows are spread evenly,
+  the last one ending where the part does."
   [dialog offset fits]
   (def breaks (or (dialog :summary-breaks) []))
   (def n (length (or (dialog :summary-rows) [])))
@@ -874,27 +876,34 @@
   # A part the window cut under the rows before it (the first window's,
   # filled) opens the next window whole, where it fits in one.
   (def start (last (filter |(< offset $ down) breaks)))
+  # Where a window at a time puts the part's last window, and what it holds.
+  (def last-window (if (<= (- next down) fits) down
+                     (+ down (* fits (math/ceil (/ (- next down fits) fits))))))
+  (def gap (- next fits offset))
   (max 0 (min (cond (or (empty? breaks) (index-of down breaks)) down
                     (and start (<= (- next start) fits)) start
-                    (< (- next down) fits) (max (inc offset) (- next fits))
-                    down)
+                    (or (> (* 2 (- (summary-window-end dialog last-window fits) last-window)) fits) (<= gap 0)) down
+                    (+ offset (math/ceil (/ gap (math/ceil (/ gap fits))))))
               (summary-last-offset dialog fits))))
+
+(defn- summary-page-offsets
+  "Where DIALOG's summary windows start, PgDn from its top to its end:
+  @[0] when it is not cut."
+  [dialog]
+  (def offsets @[0])
+  (when (and (dialog :summary-cap) (< (dialog :summary-cap) (length (or (dialog :summary-rows) []))))
+    (def fits (max 1 (dec (dialog :summary-cap))))
+    (forever
+      (def next (summary-page-down dialog (last offsets) fits))
+      (when (<= next (last offsets)) (break))
+      (array/push offsets next)))
+  offsets)
 
 (defn- summary-pages
   "How many windows DIALOG's summary pages through, PgDn from its top to
   its end; 1 when it is not cut."
   [dialog]
-  (if-not (and (dialog :summary-cap) (< (dialog :summary-cap) (length (or (dialog :summary-rows) []))))
-    1
-    (let [fits (max 1 (dec (dialog :summary-cap)))]
-      (var offset 0)
-      (var pages 1)
-      (forever
-        (def next (summary-page-down dialog offset fits))
-        (when (<= next offset) (break))
-        (set offset next)
-        (++ pages))
-      pages)))
+  (length (summary-page-offsets dialog)))
 
 (defn- summary-page-move
   "PgUp/PgDn (ACTION) over DIALOG's summary when it scrolls and is cut: a
@@ -902,14 +911,12 @@
   when it took the key."
   [dialog action]
   (when (and (dialog :summary-scrolls) (dialog :summary-cap) (or (number? action) (index-of action [:page-up :page-down])))
-    # Down as `summary-page-down' says, up by a window's worth to the
-    # start of the part there; the wheel by its rows.
+    # Down as `summary-page-down' says; up back to the window PgDn came
+    # from, so PgUp shows the windows PgDn did, in turn; the wheel by its rows.
     (def fits (max 1 (dec (dialog :summary-cap))))
     (def offset (or (dialog :summary-offset) 0))
-    (def breaks (or (dialog :summary-breaks) []))
     (def want (cond (number? action) (+ offset action)
-                    (= action :page-up) (let [w (- offset fits)]
-                                          (or (last (filter |(<= $ w) breaks)) w))
+                    (= action :page-up) (or (last (filter |(< $ offset) (summary-page-offsets dialog))) 0)
                     (summary-page-down dialog offset fits)))
     (put dialog :summary-offset (max 0 (min want (summary-last-offset dialog fits))))
     true))
