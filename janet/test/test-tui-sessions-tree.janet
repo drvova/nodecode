@@ -111,7 +111,9 @@
               [@{"id" "n1" "title" "fresh" "parent_id" :null "depth" 0 "updated_at" (iso now) "working_directory" "/w"}
                @{"id" "n2" "title" "older" "parent_id" :null "depth" 0 "updated_at" (iso (- now 300000)) "working_directory" "/v"}]
               @{} nil now))
-  (def [a b] [((rows 1) :detail) ((rows 2) :detail)])
+  # By id: a day heading comes between them when the clock has just passed midnight.
+  (defn detail-of [id] ((find |(= id ($ :value)) rows) :detail))
+  (def [a b] [(detail-of "n1") (detail-of "n2")])
   (check (not= (string/slice a 0 3) (string/slice b 0 3)) (string "two ages: " a " | " b))
   (check (= (string/find "/w" a) (string/find "/v" b)) (string "lined up: " a " | " b)))
 

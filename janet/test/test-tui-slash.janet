@@ -1148,7 +1148,10 @@
   (put model :target @{"provider" "openai" "model" "gpt-5"})
   (check (not (string/find "41.2k" (footer-text model))) "another provider pays its own turns")
   (put model :target @{"provider" "nodecode" "model" "cyber-v1" "effort" "medium"})
-  (def narrow (frame-model 60 24))
+  # The badge leads while it fits beside the folder and the gauge's room
+  # (the sessions hint goes before it), so where it goes hangs on the
+  # folder's name: at 40 columns it goes whatever the folder.
+  (def narrow (frame-model 40 24))
   (put narrow :target (model :target))
   (put narrow :account-meter (model :account-meter))
   (check (not (string/find "41.2k" (footer-text narrow))) "shed on a narrow window")
