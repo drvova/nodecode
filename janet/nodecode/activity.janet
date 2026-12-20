@@ -781,16 +781,43 @@
   (when (and (string? arguments) (string/has-suffix? "}" (string/trimr arguments)))
     (try (json/decode arguments) ([_] nil))))
 
+(defn quoted-string "V as a Janet string literal: its \\ and \" escaped." [v]
+  (string "\"" (string/replace-all "\"" "\\\"" (string/replace-all "\\" "\\\\" v)) "\""))
+
+(def- string-ref (peg/compile ~(* "($" (any (set " \t\n")) "\"" (<- (any (if-not "\"" 1))) "\")" ($))))
+
+(defn resolve-string-refs
+  "TEXT with each ($ \"name\") a call's STRINGS table holds replaced by
+  (SHOW value), by default the value as a Janet string literal, so the form
+  reads as the one that ran."
+  [text strings &opt show]
+  (default show quoted-string)
+  (if (or (not (dictionary? strings)) (not (string/find "($" text)))
+    text
+    (let [out @""]
+      (var i 0)
+      (while (< i (length text))
+        (def m (peg/match string-ref text i))
+        (def v (and m (strings (m 0))))
+        (if (bytes? v)
+          (do (buffer/push out (show v)) (set i (m 1)))
+          (do (buffer/push-byte out (in text i)) (++ i))))
+      (string out))))
+
 (defn tool-argument-text
   "The string value of the first of KEYS that tool ARGUMENTS -- complete or
-  streaming JSON -- names."
+  streaming JSON -- names, its ($ \"name\") references resolved from the
+  call's strings."
   [arguments keys]
+  (defn named [root]
+    (when-let [v (some |(let [v (root $)] (and (string? v) v)) keys)]
+      (resolve-string-refs v (root "strings"))))
   (when (dictionary? arguments)
-    (break (some |(let [v (arguments $)] (and (string? v) v)) keys)))
+    (break (named arguments)))
   (when (and (bytes? arguments) (pos? (length arguments)))
     (def root (whole-json (string arguments)))
     (if (dictionary? root)
-      (some |(let [v (root $)] (and (string? v) v)) keys)
+      (named root)
       (partial-json-string (string arguments) keys))))
 
 (defn tool-arguments-activity

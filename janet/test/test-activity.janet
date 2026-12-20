@@ -221,4 +221,13 @@
   (check (= "Ran git status" (title "(sh [\"git\" \"status\"])" @{"calls" @[@{"verb" "sh" "source" "git status"}]})))
   (check (= "Ran git status" (title "(sh [\"git\" \"status\"])"))))
 
+(deftest "activity: a call whose form takes its text from the strings table reads as the command it ran"
+  (defn title [form strings] (a/activity-title (a/tool-arguments-activity "eval" (json/encode {"form" form "strings" strings}))))
+  (check (= "Ran git status" (title `(sh ($ "c"))` {"c" "git status"})) "a shell line through strings is a command")
+  (def printf-title (title `(sh ($ "c"))` {"c" `printf "name\tsize\tdate\n"`}))
+  (check (and (string/find "printf" printf-title) (not (string/find "($" printf-title)))
+         (string "the strings reference resolved: " printf-title))
+  (check (= "(sh ($ \"x\"))" (a/tool-argument-text (json/encode {"form" `(sh ($ "x"))`}) a/tool-command-keys))
+         "a reference with no strings table stays as written"))
+
 (finish)

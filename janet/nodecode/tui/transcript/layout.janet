@@ -471,7 +471,7 @@
   through strings reads as a string, not as code run together."
   [v]
   (def ls (string/split "\n" (string/trimr v)))
-  (def quoted (string "\"" (string/replace-all "\"" "\\\"" (string/replace-all "\\" "\\\\" (first ls))) "\""))
+  (def quoted (activity/quoted-string (first ls)))
   (if (<= (length ls) 1)
     quoted
     (string (string/slice quoted 0 -2) "…\" +" (dec (length ls)) " lines")))
@@ -484,19 +484,8 @@
   (when (and (bytes? arguments) (pos? (length arguments)))
     (def root (try (json/decode arguments) ([_] nil)))
     (when (dictionary? root)
-      (when-let [text (some |(let [v (root $)] (when (bytes? v) v)) ["command" "cmd" "code" "form"])]
-        (def strings (root "strings"))
-        (def ref (peg/compile ~(* "($" (any (set " \t\n")) "\"" (<- (any (if-not "\"" 1))) "\")" ($))))
-        (def out @"")
-        (var i 0)
-        (while (< i (length text))
-          (def m (peg/match ref text i))
-          (def v (and m (dictionary? strings) (strings (m 0))))
-          (if (bytes? v)
-            (do (buffer/push out (string-preview v))
-              (set i (m 1)))
-            (do (buffer/push-byte out (in text i)) (++ i))))
-        (string out)))))
+      (when-let [text (some |(let [v (root $)] (when (bytes? v) v)) activity/tool-command-keys)]
+        (activity/resolve-string-refs text (root "strings") string-preview)))))
 
 (defn append-lline-run "Write TEXT onto LINE's end as a span of its own under STYLE." [line text & style]
   (when (pos? (length text))
