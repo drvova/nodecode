@@ -1228,4 +1228,27 @@
   (press model :escape)
   (press model :escape))
 
+(deftest "gateway setup: Ctrl+F on a paging guide names the keys that move it from where it shows"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism long-guide)))
+  (defer (set channel-setup/make-call saved)
+    (def model (frame-model 80 16))
+    (channel-setup/open-channel-setup model "discord")
+    (settle model |(and $ ($ :input-label)))
+    (defn said []
+      (frame/compose-frame model)
+      (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+      (get-in model [:composer-status :text]))
+    (check (= "The panel is at full height: pgdn shows the rest" (said)) "at the top: pgdn")
+    (var seen @[])
+    (for _ 0 20
+      (frame/compose-frame model)
+      (press model :page-down)
+      (array/push seen (said)))
+    (check (find |(= "The panel is at full height: pgup and pgdn show the rest" $) seen)
+           (string/format "in the middle: both keys %j" seen))
+    (check (= "The panel is at full height: pgup shows the rest" (last seen))
+           (string/format "at the end: pgup alone %j" seen))
+    (press model :escape)))
+
 (finish)

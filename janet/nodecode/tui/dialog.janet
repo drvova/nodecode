@@ -1006,6 +1006,14 @@
   [dialog]
   (length (summary-page-offsets dialog)))
 
+(defn summary-ways
+  "Which ways DIALOG's cut summary pages from the window it shows: [up
+  down], true where PgUp or PgDn moves it."
+  [dialog]
+  (def fits (max 1 (dec (or (dialog :summary-cap) 1))))
+  (def offset (max 0 (min (or (dialog :summary-offset) 0) (summary-last-offset dialog fits))))
+  [(pos? offset) (> (summary-page-down dialog offset fits) offset)])
+
 (defn- summary-page-move
   "PgUp/PgDn (ACTION) over DIALOG's summary when it scrolls and is cut: a
   window of it on.  True when it took the key."

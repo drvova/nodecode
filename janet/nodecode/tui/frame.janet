@@ -1166,8 +1166,11 @@
       # Said in the panel's key row: a narrow one takes a shorter form.
       (let [[docked _ whole] (dialog/docked-dialog-heights model dlg)
             room (dec (dialog/docked-panel-room (max 8 (model :term-width))))
+            # A paging summary names the keys that move it from where it is.
+            [up down] (if (dlg :summary-scrolls) (dialog/summary-ways dlg) [false true])
+            keys (cond (and up down) "pgup and pgdn show" up "pgup shows" "pgdn shows")
             forms (cond (and (dlg :summary-cap) (dlg :summary-scrolls))
-                        ["The panel is at full height: pgdn shows the rest" "At full height: pgdn shows more" "pgdn shows more"]
+                        [(string "The panel is at full height: " keys " the rest") (string "At full height: " keys " more") (string keys " more")]
                         (dlg :summary-cap) ["The panel is at full height: a taller window shows the rest"
                                             "At full height: a taller window shows more" "At full height"]
                         (> whole docked) ["The panel is at full height: ↑↓ scrolls" "At full height: ↑↓ scrolls" "↑↓ scrolls"]
