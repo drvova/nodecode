@@ -4239,7 +4239,7 @@
         (let loop ([gs gs])
           (cond [(null? gs)
                  (let ([b (hashtable-ref peg-builtins k #f)])
-                   (unless b (pfail "unknown rule ~a" ($describe k)))
+                   (unless b (pfail "unknown rule"))
                    (rule-in peg-builtins k b '()))]
                 [(table-lookup (car gs) k #f) => (lambda (p) (rule-in (car gs) k p gs))]
                 [else (loop (cdr gs))])))
@@ -4253,7 +4253,16 @@
                 (hashtable-set! per k bx)
                 (set-box! bx (c p gs))
                 (unbox bx)))))
+      ;; peg_panic names the form being compiled: the innermost pattern, or a rule's body
+      ;; once a keyword has been resolved.
+      (define form pat)
+      (define (pfail fmt . args)
+        (jfail "grammar error in ~a, ~a" ($string/format "%p" form) (apply format fmt args)))
       (define (c p gs)
+        (let ([outer form])
+          (set! form p)
+          (let ([m (c1 p gs)]) (set! form outer) m)))
+      (define (c1 p gs)
         (cond
           [(jbuffer? p) (c (jbuffer->string p) gs)]
           [(string? p)
@@ -4274,7 +4283,7 @@
           [(jkw? p) (rule p gs)]
           [(hashtable? p)
            (let ([main (table-lookup p ($kw "main") #f)])
-             (unless main (pfail "grammar has no :main rule"))
+             (unless main (pfail "grammar requires :main rule"))
              (rule-in p ($kw "main") main (cons p gs)))]
           ;; peg.c reads every tuple, whatever its brackets, as an operator form when its head
           ;; is a symbol or an integer (a repeat); other vectors are sequences here.
@@ -4442,9 +4451,18 @@
             [(error)
              (let ([m (if (null? a) (lambda (st i) i) (sub 0))])
                (lambda (st i)
-                 (let ([j (m st i)])
-                   (and j (pfail "match error at line ~a"
-                                 (let loop ([k 0] [l 1]) (if (fx= k i) l (loop (fx+ k 1) (if (fx= (bytevector-u8-ref (pst-bytes st) k) 10) (fx+ l 1) l)))))))))]
+                 ;; As RULE_ERROR: the body runs in normal capture mode and the last capture it
+                 ;; made, if any, is raised as is. A newline ends its own line (column after it).
+                 (let-values ([(j got) (peg-collect st (lambda () (m st i)) 'normal)])
+                   (and j (if (pair? got)
+                              (jerror-raise (list-ref got (fx- (length got) 1)))
+                              (let ([bytes (pst-bytes st)])
+                                (let loop ([k 0] [l 1] [nl -1])
+                                  (if (fx= k i)
+                                      (jfail "match error at line ~a, column ~a" l (fx- i nl))
+                                      (if (fx= (bytevector-u8-ref bytes k) 10)
+                                          (loop (fx+ k 1) (fx+ l 1) k)
+                                          (loop (fx+ k 1) l nl))))))))))]
             [(lenprefix)
              (let ([m (sub 0)] [body (sub 1)])
                (lambda (st i)
