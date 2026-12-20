@@ -70,8 +70,7 @@
           @{:title (if running "Running" "Ran") :family "shell"
             :commands [(string/replace-all "\\\"" "\"" command)]}
           @{:title (if running "Evaluating" "Evaluated") :family "eval"
-            :code (let [l (util/first-line (string/trim form))]
-                                     (if (> (length l) 80) (string (string/slice l 0 79) "…") l))})))))
+            :code (util/clip-ellipsis (util/first-line (string/trim form)) 80)})))))
 
 # ------------------------------------------------------------- texts
 

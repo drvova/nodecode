@@ -16,6 +16,7 @@
 
 (import ./activity)
 (import ./context)
+(import ./util)
 
 (defn recall-example
   "The recall a stub spells for the seqs strictly between AFTER and BEFORE."
@@ -71,7 +72,7 @@
   "One stub line for the eval whose result is at POSITION and whose form is FORM."
   [position form]
   (def note (activity/snippet-note form))
-  (activity/stub-clip (string "seq " position (if note (string " · " note) "")) context/eviction-stub-line-width))
+  (util/clip-ellipsis (string "seq " position (if note (string " · " note) "")) context/eviction-stub-line-width))
 
 (defn evicted-runs
   "The runs of evicted turns among ORDER, the visible turns in their order,

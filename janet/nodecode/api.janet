@@ -1038,8 +1038,7 @@
                                         (capture 1))))
                           form))
           form))
-    (def line (util/one-line filled))
-    (if (> (length line) 120) (string (string/slice line 0 119) "…") line)))
+    (util/one-line filled :cap 120)))
 
 (defn- call-line
   "Call ROW on one line, as the export lists it: its tool, what it did
@@ -2095,12 +2094,6 @@
   (when sid (put out "target" (read-section |(target-json sid))))
   out)
 
-(defn- capped
-  "V on one line, cut to CAP - 1 characters and the ellipsis when longer."
-  [v cap]
-  (def t (util/one-line (if (nil? v) "" v)))
-  (if (> (length t) cap) (string (string/slice t 0 (dec cap)) "…") t))
-
 (defn- status-error [v] (when (dictionary? v) (let [e (v "error")] (when (string? e) e))))
 (defn- field [o k] (when (dictionary? o) (let [v (get o k)] (unless (= :null v) v))))
 
@@ -2112,7 +2105,7 @@
   (def now (or now (os/time)))
   (def rows @[])
   (defn row [lbl detail &opt tone action]
-    (array/push rows [(capped lbl 1000) (capped detail 200) (or tone :muted) action]))
+    (array/push rows [(util/one-line lbl :cap 1000) (util/one-line detail :cap 200) (or tone :muted) action]))
   (defn section [lbl detail &opt action]
     (unless (empty? rows) (row "" ""))
     (row lbl detail :accent action))
@@ -2122,8 +2115,8 @@
   (defn tone [w] (cond (index-of w ["danger" "error"]) :danger (problem? w) :warn :muted))
   (defn fact-row [f]
     (row (field f "label")
-         (string (capped (field f "detail") 120)
-                 (if-let [r (field f "remedy")] (string " — " (capped r 70)) ""))
+         (string (util/one-line (field f "detail") :cap 120)
+                 (if-let [r (field f "remedy")] (string " — " (util/one-line r :cap 70)) ""))
          (tone (field f "tone"))
          [:command (cond (index-of (field f "key") ["cell" "cells"]) "cells"
                          (= "model" (field f "key")) "models"

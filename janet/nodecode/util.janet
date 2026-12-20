@@ -75,6 +75,29 @@
         (while (and (pos? end) (= 0x80 (band (text end) 0xC0))) (-- end))
         (string/slice text 0 end)))))
 
+(defn clip-chars
+  "TEXT's first N characters (codepoints): never a character cut in two,
+  whose stray byte would reach the store and every screen showing it."
+  [text n]
+  (var seen 0)
+  (var cut nil)
+  (for i 0 (length text)
+    # A continuation byte goes with the character it continues.
+    (unless (= 0x80 (band (text i) 0xC0))
+      (when (= seen n) (set cut i) (break))
+      (++ seen)))
+  (if cut (string/slice text 0 cut) text))
+
+(defn clip-ellipsis
+  "TEXT whole when it has at most CAP characters (codepoints), else cut to
+  fit CAP with its ELLIPSIS (…), never inside a character."
+  [text cap &opt ellipsis]
+  (defn chars [s] (count |(not= 0x80 (band $ 0xC0)) s))
+  (def mark (or ellipsis "…"))
+  (if (<= (chars text) cap)
+    text
+    (string (clip-chars text (max 0 (- cap (chars mark)))) mark)))
+
 (defn one-line
   "VALUE (nil as empty) on one line: every run of white space one space,
   trimmed.  With CAP, a line past CAP characters is cut to fit CAP with its
@@ -82,12 +105,7 @@
   [value &named cap ellipsis]
   (def text (cond (bytes? value) (string value) (nil? value) "" (string value)))
   (def line (string/join (filter |(not (empty? $)) (peg/match ~(any (+ (<- (some (if-not :s 1))) :s)) text)) " "))
-  (defn starts [s] (seq [i :range [0 (length s)] :unless (= 0x80 (band (s i) 0xC0))] i))
-  (def at (if cap (starts line) []))
-  (if (and cap (> (length at) cap))
-    (let [mark (or ellipsis "…")]
-      (string (string/slice line 0 (at (max 0 (- cap (length (starts mark)))))) mark))
-    line))
+  (if cap (clip-ellipsis line cap ellipsis) line))
 
 (defn paragraphs
   "TEXT's paragraphs, each on one line: hard-wrapped source text (a prompt)
@@ -119,19 +137,6 @@
 
 (defn utf8? "Whether BYTES are well-formed UTF-8." [bytes]
   (not (nil? (peg/match utf8-peg bytes))))
-
-(defn clip-chars
-  "TEXT's first N characters (codepoints): never a character cut in two,
-  whose stray byte would reach the store and every screen showing it."
-  [text n]
-  (var seen 0)
-  (var cut nil)
-  (for i 0 (length text)
-    # A continuation byte goes with the character it continues.
-    (unless (= 0x80 (band (text i) 0xC0))
-      (when (= seen n) (set cut i) (break))
-      (++ seen)))
-  (if cut (string/slice text 0 cut) text))
 
 (defn size-text
   "BYTES as a reader sizes a file by eye: B, whole KB, then MB, GB or TB to

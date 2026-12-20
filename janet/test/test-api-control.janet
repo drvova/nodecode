@@ -110,6 +110,14 @@
                   [(* 1024 1024 1024) "1 GB"] [(* 2.5 1024 1024 1024 1024) "2.5 TB"]]
     (check (= want (util/size-text n)) (string/format "%v is %s, not %s" n want (util/size-text n)))))
 
+(deftest "a clipped text keeps CAP characters with its ellipsis, never cutting one"
+  (check (= "abcde" (util/clip-ellipsis "abcde" 5)) "an exact fit is whole")
+  (check (= "abcd…" (util/clip-ellipsis "abcdef" 5)) "one character over is cut to fit the ellipsis")
+  (check (= "ab  \ncd" (util/clip-ellipsis "ab  \ncd" 7)) "white space is kept as it is")
+  (check (= "日本語のセッ…" (util/clip-ellipsis "日本語のセッション" 7)) "a multibyte character is never cut")
+  (check (= "日本語のセッション" (util/clip-ellipsis "日本語のセッション" 9)) "multibyte text that fits is whole")
+  (check (= "abc..." (util/clip-ellipsis "abcdefgh" 6 "...")) "a custom ellipsis counts its own characters"))
+
 (deftest "a count says its noun once, the same way everywhere"
   (check (= "1 file" (util/plural 1 "file")))
   (check (= "0 files" (util/plural 0 "file")))

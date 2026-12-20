@@ -613,9 +613,6 @@
 
 (def snippet-note-limit "How many characters of a snippet's note a title keeps." 240)
 
-(defn stub-clip "TEXT cut to WIDTH characters with an ellipsis, or whole." [text width]
-  (if (> (length text) width) (string (string/slice text 0 (dec width)) "…") text))
-
 (defn snippet-note
   "The note a snippet opens with: its leading comment lines (`#', or a
   model's `;;'), the marks and blanks stripped and joined by a space; nil
@@ -631,7 +628,7 @@
             (let [body (string/trim (string/triml line "#;") " \t")]
               (unless (empty? body) (array/push lines body)))
             (set done true))))
-  (unless (empty? lines) (stub-clip (string/join lines " ") snippet-note-limit)))
+  (unless (empty? lines) (util/clip-ellipsis (string/join lines " ") snippet-note-limit)))
 
 (defn snippet-head-line "TEXT's first line that is code -- not blank, not a comment." [text]
   (find |(and (pos? (length $)) (not (index-of ($ 0) [(chr "#") (chr ";")])))
@@ -872,7 +869,7 @@
   (defn text [v]
     (cond (string? v)
           (let [line (string/trim (string/replace-all "\n" " " (redact-url-credentials v)) " \t\r")]
-            (and (pos? (length line)) (stub-clip line 60)))
+            (and (pos? (length line)) (util/clip-ellipsis line 60)))
           (indexed? v)
           (when-let [line (and (pos? (length v)) (string? (v 0)) (text (v 0)))]
             (if (> (length v) 1) (string line " +" (dec (length v))) line))))
@@ -907,7 +904,7 @@
 (def activity-source-limit "How many characters of one source a title prints." 60)
 
 (defn activity-source-text "SOURCE as a title prints it for FAMILY." [family source]
-  (def cut (stub-clip (string/replace-all "\n" " " (string/trim source " \n")) activity-source-limit))
+  (def cut (util/clip-ellipsis (string/replace-all "\n" " " (string/trim source " \n")) activity-source-limit))
   (cond (= :pattern ((family-props family) :source)) (string "'" cut "'")
         (and (= family :wait) (number-text? cut)) (string cut "s")
         (and (= family :poll) (digits? cut)) "the background job's result"
@@ -998,7 +995,7 @@
   (def text (or (activity :note)
                 (let [t (or (activity-entries-title (activity :entries) :running true) "evaluating")]
                   (string (string/ascii-lower (string/slice t 0 1)) (string/slice t 1)))))
-  (stub-clip (string/replace-all "\n" " " text) 48))
+  (util/clip-ellipsis (string/replace-all "\n" " " text) 48))
 
 (defn tool-activity-verb
   "The verb a running call reads by and its family: [VERB KIND], `running
@@ -1044,5 +1041,5 @@
   else NAME."
   [name arguments]
   (or (when-let [a (try (tool-arguments-activity name arguments) ([_] nil))]
-        (stub-clip (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\n" " " (title a)))) " ") 120))
+        (util/clip-ellipsis (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\n" " " (title a)))) " ") 120))
       name))

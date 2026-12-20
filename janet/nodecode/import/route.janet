@@ -47,8 +47,7 @@
                             (fn [run] (if (and (>= (length run) 8) (some |(string/find run $) secrets)) "[redacted]" run))
                             out))
   (def one (string/join (filter |(not (empty? $)) (string/split "\n" out)) " "))
-  (def limit (or limit 160))
-  (if (> (length one) limit) (string (string/slice one 0 (- limit 1)) "…") one))
+  (util/clip-ellipsis one (or limit 160)))
 
 (defn- target-secrets [t]
   (def k (t "key"))
