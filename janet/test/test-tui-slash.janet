@@ -4539,7 +4539,7 @@
 (deftest "/export \"unclosed path: a quote opened and never closed is refused, no file written"
   (def [p why] (commands/export-target "\"unclosed path" "s.md"))
   (check (nil? p) "no path")
-  (check (= "/export: the quote before “unclosed” is never closed: close it after the path" why) why)
+  (check (= "/export: the quote before “unclosed path” is never closed: close it after the path" why) why)
   (check (nil? ((commands/export-target "“curly" "s.md") 0)) "a curly quote too"))
 
 (deftest "/evict through t1 extra refuses the extra word, and /evict t1 offers through t1"

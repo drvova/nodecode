@@ -221,6 +221,19 @@
   [command text]
   (if command (string "/" (string/ascii-lower (string/triml (string command) "/")) ": " text) text))
 
+(defn unclosed-quote-text
+  "What COMMAND (said-by) says of TEXT opening with a quote (\"…\", '…' or
+  “…”) it never closes, the whole of what follows the quote named, and
+  WHAT (\"path\", \"name\") the close goes after; nil when it closes or
+  opens with none.  A quote never closed is no part of a word: what was
+  meant is unsure."
+  [text what &opt command]
+  (def t (string/trim (string text)))
+  (when-let [[open close] (find |(string/has-prefix? ($ 0) t) util/quote-pairs)]
+    (unless (string/find close t (length open))
+      (said-by command (string "the quote before " (curly (string/trim (string/slice t (length open))))
+                               " is never closed: close it after the " what)))))
+
 (def- escaped-mark
   "A backslash before a space or a shell's mark, as a terminal writes a
   dropped path (`my\\ agent'): the mark it stands for."
@@ -239,12 +252,9 @@
                         (when-let [end (string/find close t (length open))]
                           [(string/slice t (length open) end) (string/trim (string/slice t (+ end (length close))))])))
                     util/quote-pairs))
-  # A quote opened and never closed is no part of a name: the path is unsure.
-  (def unclosed (unless quoted (find |(string/has-prefix? ($ 0) t) util/quote-pairs)))
+  (def unclosed (unless quoted (unclosed-quote-text t "path" command)))
   (cond
-    unclosed [nil (said-by command (string "the quote before "
-                                           (curly (first (string/split " " (string/slice t (length (unclosed 0))))))
-                                           " is never closed: close it after the path"))]
+    unclosed [nil unclosed]
     (and quoted (not (empty? (quoted 1))))
     [nil (said-by command (string (curly (quoted 1)) " is not part of the path: the path ends at its closing quote"))]
     quoted [(quoted 0) nil true]

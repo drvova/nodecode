@@ -2024,8 +2024,12 @@
                              # A refusal keeps the line to fix, as the usage's does.
                              # A name quoted as a shell quotes it loses the quotes:
                              # `/rename ""' clears it, as the dialog's empty field does.
+                             # A quote opened and never closed is refused, as /import and
+                             # /export refuse it: no stray quote opens the name.
                              (let [line (typed-line "rename" args)]
-                               (name-session model sid (util/unquoted args) :refuse |(composer/refuse-line model line $))))
+                               (if-let [why (verbs/unclosed-quote-text args "name" (said-name "rename"))]
+                                 (composer/refuse-line model line why)
+                                 (name-session model sid (util/unquoted args) :refuse |(composer/refuse-line model line $)))))
                            [model nil])
                 "export" (fn [model args]
                            (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))
