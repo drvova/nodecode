@@ -1979,4 +1979,18 @@ print(json.dumps(res))
   (check (deep= @["/snapshots fresh"] sent) (string/format "fresh alone goes on: %q" sent))
   (set m/slash-fallback was))
 
+(deftest "/rename at 60 columns keeps `kept once you send a prompt' when the short name and the note fit"
+  (stub)
+  (def was commands/api-call)
+  (set commands/api-call home/api-call)
+  (set answers @{["POST" "/api/gateway/sessions/s-home/title"] (fn [body] @{"title" (body "title") "pending" true})})
+  (def model (frame-model 60 16))
+  (run-line model "/rename Short name")
+  (check (= "Named: Short name · kept once you send a prompt" (status-said model)) (status-said model))
+  (history/replace-composer-text model "")
+  (run-line model "/rename A rather long session name that cannot share the row")
+  (check (string/has-prefix? "Named: A rather long session" (status-said model)) (status-said model))
+  (check (not (string/find "kept once" (status-said model))) (string "a long name keeps its room: " (status-said model)))
+  (set commands/api-call was))
+
 (finish)
