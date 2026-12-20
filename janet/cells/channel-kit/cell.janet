@@ -158,6 +158,10 @@
           word (when-let [w (first words)] (string/ascii-lower w))
           found (when word (find |(= word ($ 0)) known))]
       (cond
+        # One channel: words after it are refused, as /cron's and /wake's are.
+        (and found (> (length words) 1))
+        (errorf "setup does not take %s: /channels setup takes one channel"
+                (string/join (map |(string "“" $ "”") (array/slice words 1)) " "))
         (and found (found 1))
         (let [decl (sections (string "channels." word))]
           (string (section-summary decl (config/get-in (decl :path))) "\n" (section-text decl)))

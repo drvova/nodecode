@@ -3642,4 +3642,11 @@
   (press model :enter)
   (check (string/find "three quarters" (status-said model)) (status-said model)))
 
+(deftest "slash: /gateway setup with words past the channel names the channel typed in its example"
+  (def model (frame-model 100 30))
+  (type-string model "/gateway setup telegram extra")
+  (press model :enter)
+  (check (= "/gateway setup takes one CHANNEL: /gateway setup telegram" (status-said model)) (status-said model))
+  (check (= "/gateway setup telegram extra" (string/trim (editor/value (model :editor)))) "the line is kept"))
+
 (finish)

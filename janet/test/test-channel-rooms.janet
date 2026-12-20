@@ -416,4 +416,9 @@
   (check (= off ((k 'channels-command) "setup discord" outside)) "still off after a setup left it")
   (put sections "channels.discord" nil))
 
+(deftest "/channels setup outside a room refuses words after the channel, as /cron and /wake do"
+  (def [ok why] (try [true ((k 'channels-command) "setup telegram extra words" "s-not-a-room")] ([e] [false (string e)])))
+  (check (and (not ok) (= "setup does not take “extra” “words”: /channels setup takes one channel" why))
+         (string "the extra words are refused: " why)))
+
 (finish)

@@ -1971,7 +1971,9 @@
                               (and (= "setup" part) (<= (length words) 2))
                               (do (channel-setup/open-channel-setup model (get words 1)) [model nil])
                               (= "setup" part)
-                              (do (refuse-args model "gateway" args "/gateway setup takes one CHANNEL: /gateway setup slack") [model nil])
+                              (let [named (find |(= (cs/channel-id (string/ascii-lower (words 1))) ($ 0)) cs/offered)]
+                                (refuse-args model "gateway" args (string "/gateway setup takes one CHANNEL: /gateway setup " (if named (named 0) "slack")))
+                                [model nil])
                               # A channel named alone is set up, as the menu's row would.
                               (and (= 1 (length words)) channel)
                               (do (channel-setup/open-channel-setup model (words 0)) [model nil])
