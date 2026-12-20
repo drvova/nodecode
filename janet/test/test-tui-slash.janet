@@ -3898,4 +3898,17 @@
   (press model :escape)
   (press model :escape))
 
+(deftest "the compact title row drops a title it cannot keep a word of, the typed search shown whole"
+  (def model (frame-model 80 24))
+  (ig/ingest-submitted-prompt (model :state) "hello")
+  (frame/run-slash model "/help")
+  (type-string model "session")
+  (each w [20 22 24 26 30]
+    (frame/update model (msg/window-size w 6))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (rows-carry? rows " session") (string/format "%dx6: the search whole: %q" w rows))
+    (check (not (rows-carry? rows "Shortc…")) (string/format "%dx6: no title cut inside its word: %q" w rows)))
+  (press model :escape)
+  (press model :escape))
+
 (finish)

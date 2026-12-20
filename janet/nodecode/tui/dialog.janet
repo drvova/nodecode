@@ -1094,10 +1094,16 @@
 
 (defn- compact-title-in
   "The compact panel's title in its row of ROOM columns: a typed search
-  after it keeps 8 columns (or all of it, shorter), the title giving way."
+  after it keeps 8 columns (or all of it and the caret's, shorter), the
+  title giving way -- and going whole when it cannot keep its first word
+  (`session', not `Shortc…  …ssion')."
   [dialog room]
   (def search (or (dialog :search) ""))
-  (compact-title dialog (- room 2 (if (empty? search) 0 (+ 1 (min 8 (theme/text-display-width search)))))))
+  (if (empty? search) (compact-title dialog (- room 2))
+    (let [t (compact-title dialog (- room 3 (min 8 (inc (theme/text-display-width search)))))
+          word (first (string/split " " (last (compact-title-forms dialog))))
+          word (if (string/has-suffix? "…" word) (string/slice word 0 -4) word)]
+      (if (or (index-of t (compact-title-forms dialog)) (string/has-prefix? word t)) t ""))))
 
 (defn- compact-search-room
   "The columns the compact panel's title row leaves its search: ROOM, the
