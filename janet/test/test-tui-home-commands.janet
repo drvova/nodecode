@@ -3375,4 +3375,15 @@ print(json.dumps(res))
   (run-line model "/gc reset")
   (check (string/find "again from now" (status-shown model)) (status-shown model)))
 
+(deftest "/import of this home says it cannot import it, not that no agent home is there"
+  (def was home/admin-call)
+  (set home/admin-call (fn [model op args then]
+                         (then model "cannot import /x/home/: it is this home; /import reads another coding agent's home into this one" true)))
+  (def model (frame-model 100 30))
+  (run-line model "/import /x/home")
+  (check (= "Cannot import “/x/home”: it is this home; /import reads another coding agent's home into this one" (status-said model))
+         (status-said model))
+  (history/replace-composer-text model "")
+  (set home/admin-call was))
+
 (finish)

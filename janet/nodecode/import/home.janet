@@ -524,8 +524,8 @@
       (when (util/dir? real)
         (def here (dir-path (or (and (util/exists? (paths/home)) (os/realpath (paths/home))) (paths/home))))
         (when (string/has-prefix? file here)
-          (text/fail "no home at " file ": " (if (= file here) "it is this home" "it holds this home")
-                     ", and /import reads another coding agent's home into this one")))
+          (text/fail "cannot import " file ": " (if (= file here) "it is this home" "it holds this home")
+                     "; /import reads another coding agent's home into this one")))
       # A folder that is no agent's home (/tmp, a work folder) is refused
       # before the walk goes five levels into whatever sits below it.
       (unless (or named (not (util/dir? real)) (home-at-top? file))

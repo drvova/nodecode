@@ -1093,7 +1093,7 @@ mcp_servers:
   (write-file home "AGENTS.md" "# Rules\n\nSmall diffs.\n")
   (def here (string (os/realpath home) "/"))
   (def why (try (do (home/open-home home (api/settings)) "opened") ([e] (string e))))
-  (check (= (string "no home at " here ": it is this home, and /import reads another coding agent's home into this one") why) why)
+  (check (= (string "cannot import " here ": it is this home; /import reads another coding agent's home into this one") why) why)
   (util/mkdirp (util/path-join home "work"))
   (def why (try (do (home/open-home (string home "/work/..") (api/settings)) "opened") ([e] (string e))))
   (check (string/find "it is this home" why) (string "a path that comes back to it too: " why))
