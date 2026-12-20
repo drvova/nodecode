@@ -411,7 +411,7 @@
   :command ["threads" (fn [args sid] (board-command args sid))
             "Every open thread, by who moves next"]
   :command ["voice" (fn [args sid] (voice-command args sid))
-            "How this room's answers come back: words only (off), a voice message for voice notes (on) or for every answer (tts)"
+            "How this room's answers come back: words only (off), a voice message for voice notes (on) or for every answer (tts); replies says which is set"
             :args "[on|tts|off|replies]"]
   :route ["GET" "/api/channels" channels-route-get]
   :route ["POST" "/api/channels" channels-route-post]

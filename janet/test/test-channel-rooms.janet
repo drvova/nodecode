@@ -445,4 +445,9 @@
   (check (and (not ok) (= "/channels has no choice named “pa”: did you mean “pair” or “paired”? It takes status, setup, pair CODE, unpair USER or paired." why)) why)
   (check (= (string/format "%q" ((k 'channels-command) "status" room)) (string/format "%q" ((k 'channels-command) "sta" room))) "`sta' is status"))
 
+(deftest "/voice's catalog line says what each choice its usage offers does, replies too"
+  (def line (get-in cells/state [:commands "voice" :description]))
+  (each choice ["(off)" "(on)" "(tts)" "replies says which is set"]
+    (check (string/find choice line) (string choice " is glossed: " line))))
+
 (finish)
