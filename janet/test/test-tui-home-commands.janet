@@ -2791,4 +2791,14 @@ print(json.dumps(res))
   (set commands/admin-call admin)
   (set commands/api-call api))
 
+(deftest "a dialog's one-line intro wider than the panel wraps onto the rows it has, not cut: /import at 60 columns"
+  (each [w h] [[60 30] [60 12] [100 30]]
+    (def model (frame-model w h))
+    (ig/ingest-submitted-prompt (model :state) "hello")
+    (run-line model "/import")
+    (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (string/find "preview first, then apply" screen) (string w "x" h ": the intro whole:\n" screen))
+    (check (not (string/find "into this one:…" screen)) (string w "x" h ": not cut"))
+    (press model :escape)))
+
 (finish)
