@@ -1693,7 +1693,10 @@
   ;; and precision at most two digits. Upper-case pretty directives only add colour in Janet,
   ;; omitted here.
   (define ($string/format fmt . args)
-    (let ([fmt (if (string? fmt) fmt (bv->s (bytes-of 'string/format fmt)))] [out (open-output-string)])
+    (let ([fmt (cond [(string? fmt) fmt]
+                     ;; Janet takes only a string here (janet_getstring); janetc also takes other bytes.
+                     [(or (jbuffer? fmt) (symbol? fmt) (jkw? fmt)) (bv->s (bytes-of 0 fmt))]
+                     [else (jfail "bad slot #0, expected string, got ~a" ($describe fmt))])] [out (open-output-string)])
       (define n (string-length fmt))
       (define nargs (length args))
       (define (digits-at j)
@@ -1724,7 +1727,7 @@
                [(#\d #\i #\D #\I) (display (format-integer #\d flags width prec x) out)]
                [(#\x #\X #\o #\u) (display (format-integer c flags width prec x) out)]
                [(#\a #\A #\e #\E #\f #\g #\G) (display (format-real c flags width prec x (fx- (fx+ nargs 1) (length args))) out)]
-               [(#\s) (let* ([s (to-string x)]
+               [(#\s) (let* ([s (if (string? x) x (bv->s (bytes-of (fx- (fx+ nargs 1) (length args)) x)))]
                              [s (if (and prec (fx< prec (string-length s))) (substring s 0 prec) s)])
                         (display (pad-field flags width "" "" s #f) out))]
                [(#\V) (display (to-string x) out)]
@@ -3096,7 +3099,7 @@
   (define (file-in who f)
     (file-check f)
     (when (file-closed? f) (jfail "file is closed"))
-    (or (open-in f) (jfail "~a: file not open for reading" who)))
+    (or (open-in f) (jfail "file is not readable")))
   ;; io_assert_writeable.
   (define (file-out who f)
     (file-check f)
@@ -3306,7 +3309,7 @@
   (define-record-type jproc
     (fields pid in out err (mutable code) handle x?)
     (nongenerative janet-process))
-  (define (stream-check who s) (unless (jstream? s) (jfail "~a: expected core/stream, got ~a" who ($describe s))))
+  (define (stream-check who s) (unless (jstream? s) (jfail "bad slot #0, expected core/stream, got ~a" ($describe s))))
   (define $os/spawn
     (case-lambda
       [(args) ($os/spawn args jnil jnil)]
@@ -3792,10 +3795,15 @@
       (and (not (eqv? s (if windows? #xFFFFFFFFFFFFFFFF -1))) s)))
   (define (sock-close! fd)
     (if windows? ((foreign-procedure "closesocket" (uptr) int) fd) ((foreign-procedure "close" (uptr) int) fd)))
+  ;; net.c janet_get_sockettype: the type is slot 0 of net/socket and slot 2 elsewhere.
   (define (sock-type t who)
     (cond [(or (eq? t jnil) (and (jkw? t) (string=? (jkw-name t) "stream"))) 1]
           [(and (jkw? t) (string=? (jkw-name t) "datagram")) 2]
-          [else (jfail "~a: expected :stream or :datagram, got ~a" who ($describe t))]))
+          [(jkw? t) (jfail "expected socket type as :stream or :datagram, got ~a" ($describe t))]
+          [else (jfail "bad slot #~a, expected keyword, got ~a" (if (eq? who 'net/socket) 0 2) ($describe t))]))
+  ;; janet_get_addrinfo takes the host with janet_getcstring from slot 0.
+  (define (host-check host)
+    (unless (string? host) (jfail "bad slot #0, expected string, got ~a" ($describe host))))
   ;; The addresses of host:port as (family . sockaddr bytes), from getaddrinfo.
   (define (resolve who host port passive type . family)
     (net-init!)
@@ -3837,6 +3845,7 @@
   ;; otherwise returns the failed step. As in Janet, a server that binds no address raises
   ;; "could not bind to any sockets", and listen and outgoing-bind failures raise at once.
   (define (open-socket who host port passive type f)
+    (host-check host)
     (let loop ([as (resolve who host port passive type)] [msg #f])
       (when (null? as)
         (cond [passive (jfail "could not bind to any sockets")]
@@ -3884,6 +3893,7 @@
   ;; (net/connect host port &opt type bindhost bindport)
   (define ($net/connect host port . opt) (sandbox-assert sb-net-connect)
     (let* ([type (sock-type (if (pair? opt) (car opt) jnil) 'net/connect)]
+           [_ (unless (unix-host? host) (host-check host))]
            [bhost (if (fx>= (length opt) 2) (cadr opt) jnil)]
            [bport (if (fx>= (length opt) 3) (caddr opt) jnil)]
            [bind-to (and (not (and (eq? bhost jnil) (eq? bport jnil)))
@@ -3959,9 +3969,23 @@
           [c (string->utf8 (string-append addr "\x0;"))])
       (sock-inet-pton (if v6? (cond [windows? 23] [macos? 30] [else 10]) 2) c b)
       b))
+  ;; janet_getabstract then janet_stream_flags (ev.c), whose "bad stream" text names the flags
+  ;; the caller requires.
   (define (sock-check who s . kinds)
-    (unless (and (jsock? s) (memq (jsock-kind s) kinds)) (jfail "~a: expected a suitable core/stream, got ~a" who ($describe s)))
-    (unless (jsock-fd s) (jfail "stream is closed")))
+    (define (bad)
+      (jfail "bad stream, expected ~a"
+             (case who
+               [(net/accept net/accept-loop) "server socket"]
+               [(net/recv-from net/send-to) "datagram socket"]
+               [(net/read net/chunk) "readable socket"]
+               [(net/write) "writable socket"]
+               [(ev/read ev/chunk) "readable stream"]
+               [(ev/write) "writable stream"]
+               [else "socket"])))
+    (cond [(jsock? s) (unless (jsock-fd s) (jfail "stream is closed"))
+                      (unless (memq (jsock-kind s) kinds) (bad))]
+          [(jstream? s) (bad)]
+          [else (jfail "bad slot #0, expected core/stream, got ~a" ($describe s))]))
   (define (sock-readable? fd)
     (if windows?
         (let ([p (make-bytevector 16 0)])
@@ -4023,7 +4047,8 @@
     (let* ([type (sock-type (if (pair? opt) (car opt) jnil) 'net/address)]
            [as (if (unix-host? host)
                    (list (make-jaddr (unix-sockaddr 'net/address port)))
-                   (map (lambda (a) (make-jaddr (cdr a))) (resolve 'net/address host port #t type)))])
+                   (begin (host-check host)
+                          (map (lambda (a) (make-jaddr (cdr a))) (resolve 'net/address host port #t type))))])
       (if (and (fx>= (length opt) 2) (jtruthy (cadr opt))) (list->jarray as) (car as))))
   ;; [host port] of a sockaddr, numerically, as net/address-unpack.
   ;; A Unix address unpacks to [path], as janet_so_getname: an abstract name gets its @ back,
@@ -4085,9 +4110,9 @@
            [k ((foreign-procedure "sendto" (uptr u8* int int u8* int) int) (jsock-fd s) b (bytevector-length b) 0 a (bytevector-length a))])
       (when (fx< k 0) (jfail "~a" (sock-lasterr)))
       s))
-  (define ($net/read s n . opt) (apply $ev/read s n opt))
-  (define ($net/chunk s n . opt) (apply $ev/chunk s n opt))
-  (define ($net/write s data . opt) ($ev/write s data))
+  (define ($net/read s n . opt) (sock-check 'net/read s 'stream 'dgram) (apply $ev/read s n opt))
+  (define ($net/chunk s n . opt) (sock-check 'net/chunk s 'stream 'dgram) (apply $ev/chunk s n opt))
+  (define ($net/write s data . opt) (sock-check 'net/write s 'stream 'dgram) ($ev/write s data))
   (define ($net/close s) ($ev/close s))
   ;; (net/shutdown stream &opt mode): SHUT_RD/WR/RDWR are 0/1/2, as SD_RECEIVE/SEND/BOTH.
   (define ($net/shutdown s . opt)
@@ -4740,10 +4765,12 @@
                       (let ([t (new-table)])
                         ($table/setproto t (or (current-env) top-env))
                         (make-jfiber f (apply bits sig-error (map sig-user '(0 1 2 3 4))) #f #f 'new #f jnil #f t #f #f))]
-                     [else (jfail "ev/go: expected function or fiber, got ~a" ($describe f))])]
+                     [else (jfail "bad slot #0, expected fiber, got ~a" ($describe f))])]
            ;; A task without a supervisor of its own inherits the current task's.
            [sup (if (and (pair? opt) (pair? (cdr opt)) (not (eq? (cadr opt) jnil)))
-                    (begin (unless (jtchan? (cadr opt)) (chan-check 'ev/go (cadr opt))) (cadr opt))
+                    (begin (unless (or (jchan? (cadr opt)) (jtchan? (cadr opt)))
+                             (jfail "bad slot #2, expected core/channel, got ~a" ($describe (cadr opt))))
+                           (cadr opt))
                     (and root-fiber (jfiber-sup root-fiber)))])
       (when sup (jfiber-sup-set! fb sup))
       (schedule! fb v)
@@ -4764,12 +4791,13 @@
   ;; "deadline expired" (ev.c janet_loop1) if tocheck can still be resumed. With intr?, a
   ;; task that is busy and never waits is stopped too (see intr-deadlines).
   (define ($ev/deadline sec . opt)
-    (unless (real? sec) (jfail "ev/deadline: expected number, got ~a" ($describe sec)))
+    (unless (real? sec) (jfail "bad slot #0, expected number, got ~a" ($describe sec)))
     (let ([tocancel (if (and (pair? opt) (not (eq? (car opt) jnil))) (car opt) root-fiber)]
           [tocheck (if (and (pair? opt) (pair? (cdr opt)) (not (eq? (cadr opt) jnil))) (cadr opt) current-fiber)]
           [intr? (and (fx>= (length opt) 3) (not (memq (caddr opt) (list jnil #f))))]
           [at (+ (now) (max sec 0))])
-      (unless (and (jfiber? tocancel) (jfiber? tocheck)) (jfail "ev/deadline: expected fibers"))
+      (unless (jfiber? tocancel) (jfail "bad slot #1, expected fiber, got ~a" ($describe tocancel)))
+      (unless (jfiber? tocheck) (jfail "bad slot #2, expected fiber, got ~a" ($describe tocheck)))
       (add-timer! at (make-dline tocheck tocancel))
       (when intr?
         (set! intr-deadlines (cons (list at tocheck tocancel) intr-deadlines))
@@ -4809,14 +4837,14 @@
                    (if (or (null? ts) (< when (caar ts))) (cons (list when x) ts) (cons (car ts) (ins (cdr ts)))))))
   (define ($ev/call f . args) ($ev/go (lambda () (apply f args))))
   (define ($ev/sleep secs)
-    (unless (real? secs) (jfail "ev/sleep: expected number, got ~a" ($describe secs)))
+    (unless (real? secs) (jfail "bad slot #0, expected number, got ~a" ($describe secs)))
     (await (list 'sleep (+ (now) secs))))
   (define $ev/chan
     (case-lambda
       [() ($ev/chan 0)]
-      [(cap) (unless (and (fixnum? cap) (fx>= cap 0)) (jfail "ev/chan: expected non-negative capacity"))
+      [(cap) (unless (and (fixnum? cap) (fx>= cap 0)) (jfail "bad slot #0, expected non-negative 32 bit signed integer, got ~a" ($describe cap)))
              (make-jchan cap (q-new) (q-new) (q-new) #f)]))
-  (define (chan-check who c) (unless (jchan? c) (jfail "~a: expected core/channel, got ~a" who ($describe c))))
+  (define (chan-check who c) (unless (jchan? c) (jfail "bad slot #0, expected core/channel, got ~a" ($describe c))))
   (define (queue-push l x) (append l (list x)))
   (define ($ev/count c)
     (if (jtchan? c) (with-tchan c (q-count (jtchan-items c))) (begin (chan-check 'ev/count c) (q-count (jchan-items c)))))
@@ -4897,9 +4925,16 @@
   (define ($ev/select . clauses)
     (define (give-clause? cl) (and ($tuple? cl) (let ([c ($get cl 0)]) (or (jchan? c) (jtchan? c)))))
     (define (threaded? cl) (jtchan? (if (jtchan? cl) cl ($get cl 0))))
-    (for-each (lambda (cl) (unless (or (jchan? cl) (jtchan? cl) (give-clause? cl))
-                             (jfail "ev/select: expected channel or [channel value], got ~a" ($describe cl))))
-              clauses)
+    ;; As cfun_channel_choice: an indexed clause of length 2 has its channel checked as slot 0
+    ;; of the clause, anything else as the channel in argument slot i.
+    (let loop ([cs clauses] [i 0])
+      (unless (null? cs)
+        (let ([cl (car cs)])
+          (unless (or (jchan? cl) (jtchan? cl) (give-clause? cl))
+            (if (and (or ($tuple? cl) (jarray? cl)) (eqv? ($length cl) 2))
+                (jfail "bad slot #0, expected core/channel, got ~a" ($describe ($get cl 0)))
+                (jfail "bad slot #~a, expected core/channel, got ~a" i ($describe cl)))))
+        (loop (cdr cs) (fx+ i 1))))
     (coerce-fail "select from channel")
     (cond
      [(and (pair? clauses) (for-all threaded? clauses)) (tchan-select clauses)]
@@ -4964,7 +4999,7 @@
         (let* ([j (random (fx+ i 1))] [t (vector-ref v i)]) (vector-set! v i (vector-ref v j)) (vector-set! v j t)))
       (apply $ev/select (vector->list v))))
   (define ($ev/cancel fb err)
-    (unless (jfiber? fb) (jfail "ev/cancel: expected fiber"))
+    (unless (jfiber? fb) (jfail "bad slot #0, expected fiber, got ~a" ($describe fb)))
     (let ([w (jfiber-wait fb)])
       (when w (unpark! fb w))
       (schedule! fb (make-cancel-token err))
@@ -5117,7 +5152,7 @@
   (define $ev/thread-chan
     (case-lambda
       [() ($ev/thread-chan 0)]
-      [(cap) (unless (and (fixnum? cap) (fx>= cap 0)) (jfail "ev/thread-chan: expected non-negative capacity"))
+      [(cap) (unless (and (fixnum? cap) (fx>= cap 0)) (jfail "bad slot #0, expected non-negative 32 bit signed integer, got ~a" ($describe cap)))
              (make-jtchan (make-mutex) cap (q-new) #f)]))
   (define-syntax with-tchan
     (syntax-rules () [(_ c body ...) (with-mutex (jtchan-lock c) body ...)]))
@@ -5583,6 +5618,7 @@
       b))
   (define ($buffer/push-at b i . xs)
     (buffer-check 'buffer/push-at b)
+    (int32-arg 1 i)
     (unless (and (fixnum? i) (fx>= i 0) (fx<= i (jbuffer-len b)))
       (jfail "index out of range [0, ~a)" (jbuffer-len b)))
     (write-at! b i (lambda () (apply $buffer/push b xs))))
@@ -5749,12 +5785,13 @@
             (and (let find ([j 0]) (and (fx< j (bytevector-length allowed))
                                         (or (fx= (bytevector-u8-ref allowed j) (bytevector-u8-ref b i)) (find (fx+ j 1)))))
                  (loop (fx+ i 1)))))))
-  ;; buffer/push-uintN, -floatN, -word: order is :le, :be or :native (nil); the host is little-endian
-  ;; on every platform janetc targets.
+  ;; buffer/push-uintN, -floatN: order is :le, :be or :native (buffer.c should_reverse_bytes); the
+  ;; host is little-endian on every platform janetc targets.
   (define (byte-order who o)
-    (cond [(or (eq? o jnil) (and (jkw? o) (member (jkw-name o) '("le" "native")))) (endianness little)]
-          [(and (jkw? o) (string=? (jkw-name o) "be")) (endianness big)]
-          [else (jfail "~a: expected endianness :le, :be or :native, got ~a" who ($describe o))]))
+    (cond [(not (jkw? o)) (jfail "bad slot #1, expected keyword, got ~a" ($describe o))]
+          [(member (jkw-name o) '("le" "native")) (endianness little)]
+          [(string=? (jkw-name o) "be") (endianness big)]
+          [else (jfail "expected endianness :le, :be or :native, got ~a" ($describe o))]))
   (define (push-binary who size setter)
     (lambda (b order . xs)
       (buffer-check who b)
@@ -5767,16 +5804,21 @@
   (define $buffer/push-float32 (push-binary 'buffer/push-float32 4 (lambda (bv x e) (bytevector-ieee-single-set! bv 0 (inexact x) e))))
   (define $buffer/push-float64 (push-binary 'buffer/push-float64 8 (lambda (bv x e) (bytevector-ieee-double-set! bv 0 (inexact x) e))))
   (define ($buffer/push-word b . xs)
+    (buffer-check 'buffer/push-word b)
+    (let loop ([xs xs] [i 1])
+      (unless (null? xs) (num-check i (car xs)) (loop (cdr xs) (fx+ i 1))))
     (for-each (lambda (x)
                 (unless (and (number? x) (integer? x) (<= 0 x 4294967295))
                   (jfail "cannot convert ~a to machine word" ($describe x))))
               xs)
-    (apply $buffer/push-uint32 b jnil xs))
+    (apply $buffer/push-uint32 b ($kw "le") xs))
   (define (bit-op who f)
     (lambda (b i)
       (buffer-check who b)
+      (num-check 1 i)
+      (unless (and (fixnum? i) (fx>= i 0) (fx< (fxsrl i 3) (jbuffer-len b)))
+        (jfail "invalid bit index ~a" ($describe i)))
       (let ([byte (fxsrl i 3)] [bit (fxsll 1 (fxand i 7))])
-        (unless (fx< byte (jbuffer-len b)) (jfail "~a: index ~a out of range" who i))
         (f b byte bit))))
   (define $buffer/bit (bit-op 'buffer/bit (lambda (b byte bit) (not (fx= 0 (fxand bit (bytevector-u8-ref (jbuffer-bytes b) byte)))))))
   (define (bit-update who g)
@@ -6073,7 +6115,7 @@
   (define-record-type jlock (fields m (mutable owner) (mutable readers)) (nongenerative janet-lock))
   (define ($ev/lock) (make-jlock (make-mutex) #f 0))
   (define ($ev/rwlock) ($ev/lock))
-  (define (lock-check who l) (unless (jlock? l) (jfail "~a: expected lock, got ~a" who ($describe l))))
+  (define (lock-check who l) (unless (jlock? l) (jfail "bad slot #0, expected core/lock, got ~a" ($describe l))))
   (define ($ev/acquire-lock l)
     (lock-check 'ev/acquire-lock l)
     (let ([me (get-thread-id)])
