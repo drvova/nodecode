@@ -75,7 +75,8 @@
   label; :detail is what shows where no columns are laid), and :label-segs and
   :detail-segs, segments painting the label or the detail (their text the
   same) in their tones, :wrap (prose read whole: a label wider than the
-  panel goes on over :continuation rows, not cut), and :path, a folder said
+  panel goes on over :continuation rows, not cut; true breaks it between
+  words, a function (fn [label room] -> lines) its own way), and :path, a folder said
   after the detail, from ~ and shortened from its middle to the room the row
   leaves."
   [& kvs]
@@ -188,8 +189,11 @@
       ;(seq [r :in rows]
          (def lead (+ (if (and (not tabbed) (pos? (length (r :key)))) (+ 2 (theme/text-display-width (r :key))) 0)
                       (if (pos? (length (r :mark))) (inc (theme/text-display-width (r :mark))) 0)))
-         (def lines (if (r :wrap) (text/wrap (r :label) (max 8 (- room lead))) [(r :label)]))
-         (defn rest [i] (string/join (array/slice lines i) " "))
+         (def wrap (r :wrap))
+         (def lines (cond (function? wrap) (wrap (r :label) (max 8 (- room lead)))
+                          wrap (text/wrap (r :label) (max 8 (- room lead)))
+                          [(r :label)]))
+         (defn rest [i] (string/join [(lines i) ;(map string/trim (array/slice lines (inc i)))] " "))
          (if (< (length lines) 2) [r]
            [(merge r {:label (first lines) :wrap-rest (rest 0)})
             ;(seq [[i l] :pairs (array/slice lines 1)]
@@ -1932,12 +1936,11 @@
 (defn show-answer-list
   "TEXT too tall for the composer opened as a searchable list titled TITLE."
   [model text title]
-  (def width (m/composer-text-width (model :term-width)))
-  # A row per wrapped line, each carrying its whole line: a search finds
-  # the words inside a fact and shows all of its rows, in order.
-  (def rows (seq [line :in (string/split "\n" text)
-                  [i piece] :pairs (composer/status-text-lines line width)]
-              (picker-row :label piece :search (string/ascii-lower line) :continuation (pos? i))))
+  # A row per line, wrapped at the panel's width as the composer status
+  # wraps it (a value's rows hang under it), again after a resize: a search
+  # finds the words inside a fact and shows all of its rows, in order.
+  (def rows (seq [line :in (string/split "\n" text)]
+              (picker-row :label line :search (string/ascii-lower line) :wrap composer/status-text-lines)))
   (open-picker-dialog model (or title "Answer") rows nil
                       :searchable true :search-placeholder "Type to search the answer…"
                       :search-match (fn [row q] (truthy? (string/find (string/ascii-lower (string/trim q)) (row :search))))

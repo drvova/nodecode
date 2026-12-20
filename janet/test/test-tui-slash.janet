@@ -2342,6 +2342,7 @@
   (def model (frame-model 60 24))
   (def long-fact (string "Store: " (string/repeat "the history file holds every session and turn " 3)))
   (dialog/show-answer-list model (string/join ["Gateway: running on 127.0.0.1" long-fact "Model: none chosen" "Keys: two saved"] "\n") "Doctor")
+  (frame/compose-frame model)
   (def d (dialog/current model))
   (def all (length (dialog/picker-visible-rows d)))
   (check (> all 4) "the long fact wraps to rows of its own")
@@ -3264,5 +3265,30 @@
   (check (string/has-prefix? "Press Ctrl+Q: Quit." (r :help)) (r :help))
   (check (string/find "Ctrl+D also quits on an empty prompt" (r :help)) (r :help))
   (check (not (string/find "Ctrl+Q / Ctrl+D" (r :help))) (string "Ctrl+D is not said to quit always: " (r :help))))
+
+(deftest "a tall answer's rows are wrapped again at the new width after a resize, the option's rows still hanging"
+  (def text (string/join ["channels.telegram: still needed: token (an environment variable's name or a file)"
+                          "  token_env (name of an environment variable): environment variable holding the bot token"
+                          "  allowed_chats (list of strings): chat ids; a group's is negative, a private chat's is the user's id"] "\n"))
+  (defn shown [model] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn cut? [rows] (not (and (rows-carry? rows "a file)") (rows-carry? rows "the bot token") (rows-carry? rows "user's id"))))
+  (defn col [rows words] (some |(string/find words $) rows))
+  (def model (frame-model 100 30))
+  (dialog/show-answer-list model text "/channels")
+  (shown model)
+  (frame/update model (msg/window-size 60 16))
+  (def narrow (shown model))
+  (check (not (cut? narrow)) (string "at 60 every line reads to its end: " (string/join narrow "\n")))
+  (check (> (or (col narrow "user's id") 0) (col narrow "allowed_chats"))
+         (string "the option's last words hang under it: " (string/join narrow "\n")))
+  (press model :escape)
+  (def wide-model (frame-model 60 30))
+  (dialog/show-answer-list wide-model text "/channels")
+  (shown wide-model)
+  (frame/update wide-model (msg/window-size 100 30))
+  (def wide (shown wide-model))
+  (check (rows-carry? wide "environment variable holding the bot token")
+         (string "at 100 the option reads on one row: " (string/join wide "\n")))
+  (press wide-model :escape))
 
 (finish)
