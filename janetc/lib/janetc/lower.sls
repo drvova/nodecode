@@ -370,7 +370,7 @@
               (let-values ([(bs ns) (destructure (cadr ps) `($slice-from ,t ,i) env)])
                 (values (append (reverse binds) bs) (append ns names)))]
              [else
-              (let-values ([(bs ns) (destructure (car ps) `($get ,t ,i) env)])
+              (let-values ([(bs ns) (destructure (car ps) `($getindex ,t ,i) env)])
                 (loop (cdr ps) (+ i 1) (append (reverse bs) binds) (append ns names)))])))]
       [(jstruct? pat)
        (let ([t (temp "d")])

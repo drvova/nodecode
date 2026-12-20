@@ -23,7 +23,7 @@
     jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted $tuple/brackets $pp
     $< $> $<= $>= $= $not= $/ $% $mod $div $band $bor $bxor $bnot $blshift $brshift $brushift $abstract? $memcmp $math/gamma $math/log-gamma $math/rng $math/rng-int $math/rng-uniform $math/rng-buffer $+ $- $* $call $apply-ds jerror-raise jerror-value
     $make-struct $make-table $make-array $make-buffer $->list $each $eachk $eachp
-    $print $prin $string $describe $length $get $in $put $array/push $array/pop $array/peek
+    $print $prin $string $describe $length $get $getindex $in $put $array/push $array/pop $array/peek
     $array/concat $buffer/push-string $keys $values $pairs $map $filter $reduce $range $sum
     $inc $dec $not $nil? $number? $string? $keyword? $symbol? $array? $tuple? $table? $struct?
     $function? $fiber? $buffer? $even? $odd? $zero? $pos? $neg? $type $error $tuple $array
@@ -601,6 +601,15 @@
              [(abstract-get-able? ds) (let ([v (abstract-get ds k)]) (if (eq? v jnil) dflt v))]
              ;; Like janet_get: any other type has no keys, so the lookup misses.
              [else dflt])]))
+  ;; janet_getindex (GET_INDEX, used by bracket destructuring): a non-indexable value is an
+  ;; error, where get would quietly miss.
+  (define ($getindex ds i)
+    (cond [(or (jarray? ds) (vector? ds) (list? ds) (hashtable? ds) (string? ds) (jbuffer? ds)
+               (abstract-get-able? ds))
+           ($get ds i)]
+          [(or (symbol? ds) (jkw? ds))
+           (let ([bv (bytes-of 'in ds)]) (if (fx< i (bytevector-length bv)) (bytevector-u8-ref bv i) jnil))]
+          [else (jfail "expected string, symbol, keyword, array, tuple, table, struct or buffer, got ~a" ($describe ds))]))
   ;; janet_in: like get, but an integer key outside an indexed value's range is an error.
   (define $in
     (case-lambda
