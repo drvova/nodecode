@@ -3283,4 +3283,36 @@ print(json.dumps(res))
     (check (dialog/current model) "the verb alone opens its help")
     (press model :escape))))
 
+(deftest "a fork of a session after an /evict reads the parent's held count, ~ and all, not the round the eviction came after"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (stub)
+  (def was home/switch-to)
+  (set home/switch-to (fn [model sid] (frame/switch-session model sid)))
+  (set answers @{["POST" "/api/gateway/sessions"] (fn [body] @{"session_id" (body "session_id")})})
+  (def model (frame-model 100 30))
+  (defn ev [type payload turn] {"type" type "payload" payload "metadata" {"turn_id" turn "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (def frames [{"event" (ev "turn.input_committed" {"content" "one" "role" "user"} "t1")}
+               {"event" (ev "turn.started" {"input" "one"} "t1")}
+               {"event" (ev "turn.completed" {} "t1")}
+               {"event" (ev "turn.input_committed" {"content" "two" "role" "user"} "t2")}
+               {"event" (ev "turn.started" {"input" "two"} "t2")}
+               {"event" (ev "turn.usage" {"input-tokens" 5000 "output-tokens" 1 "model" "m-est" "provider" "mock"} "t2")}
+               {"event" (ev "turn.completed" {} "t2")}
+               {"event" (ev "context.evicted" {"turns" ["t1"] "evicted-tokens" 800} "t2")}])
+  (defn replay [] (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+                                                        "accumulated_frames" frames}}))
+  (replay)
+  # The /evict's count, as the parent holds it.
+  (put-in model [:state :context-usage :estimate] 4200)
+  (check (find |(= "~0.4%/1M" $) (map first (paint/header-status-parts model))) "the parent reads its held count")
+  (run-line model "/fork")
+  (array/clear calls)
+  (replay)
+  (def parts (map first (or (paint/header-status-parts model) [])))
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
+  (set home/switch-to was)
+  (check (m/unsent-fork? model) "the fork is open, unsent")
+  (check (find |(= "~0.4%/1M" $) parts) (string/format "the fork reads its parent's held count: %j" parts))
+  (check (not (find |(= "/api/gateway/slash" ($ 1)) calls)) "and asks no /context, which would store it"))
+
 (finish)

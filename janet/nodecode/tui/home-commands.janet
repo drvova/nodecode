@@ -89,8 +89,10 @@
   (api-call model "POST" "/api/gateway/sessions" {"session_id" (util/random-id "s-" 8) "parent" parent}
             (fn [model v]
               (if (v :error) (show model (string "Could not fork: " (v :error)) :error-p true)
-                # The parent's folder, read before the switch forgets it.
-                (let [folder (string/trimr (m/session-directory model) "/\\")]
+                # The parent's folder, and /context's count it holds (after
+                # an /evict), read before the switch forgets them.
+                (let [folder (string/trimr (m/session-directory model) "/\\")
+                      estimate (get-in model [:state :context-usage :estimate])]
                   (switch-to model (v "session_id"))
                   # Named for what it came off until its first prompt names it.
                   (put model :session-label (string "Fork of " (or title "(untitled)")))
@@ -99,7 +101,7 @@
                   # sessions list shows it from here, under its parent.
                   (put model :standby-fork {"id" (v "session_id") "parent_id" parent "title" nil "message_count" 0 "unsent" true
                                             "working_directory" folder
-                                            "updated_at" (util/iso-time)})
+                                            "updated_at" (util/iso-time) :context-estimate estimate})
                   (def keep ": send a prompt to keep it")
                   # Too narrow for any of the title: the instruction alone.
                   (show model (if (nil? title) (string "Forked from an untitled session" keep)
@@ -248,8 +250,11 @@
 (defn refresh-context-estimate
   "Ask /context's count now and hold it (note-context-estimate)."
   [model]
-  # Not in a fork not yet sent: asking would store it unasked.
-  (unless (m/unsent-fork? model)
+  # Not in a fork not yet sent: asking would store it unasked.  It holds
+  # its parent's turns, so the count its parent held when forked is its own.
+  (if (m/unsent-fork? model)
+    (when-let [n (get (model :standby-fork) :context-estimate)]
+      (note-context-estimate model {"total" n}))
     (context-call model "" (fn [model v] (when (dictionary? v) (note-context-estimate model (v "context")))))))
 
 (defn evicted
