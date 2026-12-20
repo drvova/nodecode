@@ -1039,7 +1039,8 @@ spoke.``)
   [args session-id]
   (def ws (words args))
   (def typed (first ws))
-  (def head (when typed (string/ascii-lower typed)))
+  # Begun (`st') as every command's choice is read.
+  (def head (when typed (or (first (verbs/resolve-choice typed ["status" "on" "off" "now"])) (string/ascii-lower typed))))
   (with-dyns [:nc/ctx @{:session-id session-id} :cron/wake-on "/wake on"]
     (try
       (cond

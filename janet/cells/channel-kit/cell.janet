@@ -205,7 +205,9 @@
   -- pair CODE, unpair USER, paired."
   [args &opt session-id]
   (def words (filter |(not (empty? $)) (string/split " " (string/trim (or args "")))))
-  (def verb (when-let [w (first words)] (string/ascii-lower w)))
+  # Begun (`sta') as every command's choice is read.
+  (def verb (when-let [w (first words)]
+              (or (first (verbs/resolve-choice w ["status" "setup" "pair" "unpair" "paired"])) (string/ascii-lower w))))
   (case verb
     nil [(channels-report) (channels-panel session-id)]
     "setup" (setup-command (array/slice words 1) session-id)

@@ -723,4 +723,13 @@
   (check (= "jobs does not take “extra”: /cron jobs takes nothing after it" (caught |((m "slash") "JOBS extra" "s1"))))
   (check (= "show takes a job's id: /cron show ID; the only job is “wake”" (caught |((m "slash") "Show" "s1")))))
 
+(deftest "/cron takes a verb begun as that verb, and a shared start names its verbs first"
+  (runtime)
+  (add "30m" "Ping" :name "health")
+  (check (string/find "health" ((m "slash") "jo" "s1")) "`jo' lists the jobs")
+  (check (string/has-prefix? "job health" ((m "slash") "sh health" "s1")) "`sh' shows one")
+  (check (string/has-prefix? "/cron has no choice named “re”: did you mean “resume” or “remove”? It takes "
+                             (caught |((m "slash") "re health" "s1")))
+         (caught |((m "slash") "re health" "s1"))))
+
 (finish)

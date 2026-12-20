@@ -435,4 +435,14 @@
   (def [ok why] (try [true ((k 'voice-command) "ZZ" room)] ([e] [false (string e)])))
   (check (and (not ok) (string/has-prefix? "/voice has no choice named “ZZ”: " why)) why))
 
+(deftest "/channels, /sethome and /voice take a choice begun as that choice"
+  # Outside a room `he' and `rep' are here and replies: refused for where they are set, not as words.
+  (def [_ why] (try [true ((k 'sethome-command) "he" "s-not-a-room")] ([e] [false (string e)])))
+  (check (string/has-prefix? "the home channel is set in a chat room" why) why)
+  (def [_ why] (try [true ((k 'voice-command) "rep" "s-not-a-room")] ([e] [false (string e)])))
+  (check (string/has-prefix? "voice messages are set in a chat room" why) why)
+  (def [ok why] (try [true ((k 'channels-command) "pa" room)] ([e] [false (string e)])))
+  (check (and (not ok) (= "/channels has no choice named “pa”: did you mean “pair” or “paired”? It takes status, setup, pair CODE, unpair USER or paired." why)) why)
+  (check (= (string/format "%q" ((k 'channels-command) "status" room)) (string/format "%q" ((k 'channels-command) "sta" room))) "`sta' is status"))
+
 (finish)

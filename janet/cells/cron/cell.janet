@@ -1200,9 +1200,10 @@
   [args session-id]
   (def ws (words args))
   (def typed (first ws))
-  (def head (when typed (string/ascii-lower typed)))
-  (def id (get ws 1))
   (def by-id ["show" "run" "pause" "resume" "remove"])
+  # Begun (`jo', `pa') as every command's choice is read.
+  (def head (when typed (or (first (verbs/resolve-choice typed ["jobs" "list" ;by-id])) (string/ascii-lower typed))))
+  (def id (get ws 1))
   (try
     (cond
       (nil? head) (summary-text)

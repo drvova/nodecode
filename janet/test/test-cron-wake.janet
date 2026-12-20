@@ -463,4 +463,11 @@
   (check (string/find "were never turned on" ((m "wake-slash") "status" OPERATOR)) "the refused on did not turn wakes on")
   (check (= "status does not take “zz”: /wake status takes nothing after it" (caught |((m "wake-slash") "Status zz" OPERATOR)))))
 
+(deftest "/wake takes a choice begun as that choice, and a shared start names its choices first"
+  (runtime)
+  (check (string/find "wakes are off" ((m "wake-slash") "st" OPERATOR)) "`st' is status")
+  (check (= "/wake has no choice named “o”: did you mean “on” or “off”? It takes on, off, now or status."
+            (caught |((m "wake-slash") "o" OPERATOR)))
+         "a start two choices share names those two"))
+
 (finish)

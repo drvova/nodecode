@@ -220,18 +220,19 @@
     [nil (nearest-words t choices)]))
 
 (defn no-choice-text
-  "What every slash command says when TYPED is none of its CHOICES, in one
-  sentence: `/COMMAND has no choice named “TYPED”: it takes A, B or C.',
-  then ` Did you mean “X”?' when a choice's first word is a near spelling
-  of TYPED (nearest-words).  COMMAND is the name as typed, with or without
+  "What every slash command says when TYPED is none of its CHOICES:
+  `/COMMAND has no choice named “TYPED”: it takes A, B or C.', or, when
+  TYPED begins choices or is a near spelling of one (resolve-choice),
+  `…: did you mean “X”? It takes A, B or C.', the hint where no-such-text
+  puts it for every command.  COMMAND is the name as typed, with or without
   its slash; a choice may carry its argument (\"show ID\"), which the list
   shows and the suggestion leaves out."
   [command typed choices]
   (def typed (string (or typed "")))
   (def heads (map |(first (string/split " " $)) choices))
-  (def near (nearest-words (string/ascii-lower typed) heads))
-  (string (no-such-text "choice" typed (string "it takes " (joined choices) ".") :command command)
-          (if near (string " Did you mean " (joined (map curly near)) "?") "")))
+  (def [one some] (resolve-choice typed heads))
+  (def near (if one [one] some))
+  (no-such-text "choice" typed (string (if near "It" "it") " takes " (joined choices) ".") :command command :near near))
 
 (defn said-by
   "TEXT as COMMAND's own refusal: `/COMMAND: TEXT', COMMAND in lower case

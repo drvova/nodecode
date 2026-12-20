@@ -134,7 +134,9 @@
   verbs (voice-verbs) run as it says."
   [args room]
   (def words (filter |(not (empty? $)) (string/split " " (string/trim (or args "")))))
-  (def verb (string/ascii-lower (or (first words) "")))
+  # Begun (`of', `rep') as every command's choice is read.
+  (def verb (or (first (verbs/resolve-choice (first words) [;(map first voice-replies) "replies" ;(keys voice-verbs)]))
+                (string/ascii-lower (or (first words) ""))))
   (def held (room-host room))
   (cond
     (and (nil? held) (or (= verb "") (= verb "replies") (index-of verb (map first voice-replies))))
@@ -203,7 +205,8 @@
   channel, `off' clears it. From a shell, where each home is."
   [args session-id]
   (def words (string/trim (or args "")))
-  (def verb (string/ascii-lower words))
+  # Begun (`he') as every command's choice is read.
+  (def verb (or (first (verbs/resolve-choice words ["here" "off"])) (string/ascii-lower words)))
   (def held (room-host session-id))
   (cond
     # Refused, not answered: a room says `/sethome: …' and a shell keeps the line.

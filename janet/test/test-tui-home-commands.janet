@@ -2547,14 +2547,17 @@ print(json.dumps(res))
   (check (= "/cron has no choice named “zz”: it takes jobs, show ID or remove ID."
             (verbs/no-choice-text "cron" "zz" ["jobs" "show ID" "remove ID"]))
          "no near choice: the list alone")
-  (check (= "/cron has no choice named “shw”: it takes jobs, show ID or remove ID. Did you mean “show”?"
+  (check (= "/cron has no choice named “shw”: did you mean “show”? It takes jobs, show ID or remove ID."
             (verbs/no-choice-text "/cron" "shw" ["jobs" "show ID" "remove ID"]))
          "a near choice by its first word; the slash is the command's once")
-  (check (= "/kilo accounts has no choice named “Lst”: it takes list or use NAME. Did you mean “list”?"
+  (check (= "/kilo accounts has no choice named “Lst”: did you mean “list”? It takes list or use NAME."
             (verbs/no-choice-text "kilo accounts" "Lst" ["list" "use NAME"]))
          "a word in any case finds its choice, and is shown as typed")
   (check (= "/prs has no choice named “x”: it takes poll." (verbs/no-choice-text "prs" "x" ["poll"]))
-         "one choice"))
+         "one choice")
+  (check (= "/wake has no choice named “o”: did you mean “on” or “off”? It takes on, off, now or status."
+            (verbs/no-choice-text "wake" "o" ["on" "off" "now" "status"]))
+         "a start two choices share names those two, as a built-in's refusal does"))
 
 (deftest "/status at 56x18 drops a cell's kind whole before it cuts its version"
   (def screen (status-screen 56 18 "channel-kit 0.1.0 peripheral LOADED\nchannel-telegram 0.1.0 peripheral LOADED\nchannel-slack 0.1.0 peripheral LOADED\n"))
