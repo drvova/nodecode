@@ -366,8 +366,11 @@
   "SEGS when they fit WIDTH, else the longest prefix that does, MARK (an …)
   painted at the cut when it fits, in the style of the segment cut.
   TIGHT cuts where the room ends, never back to a word's start: a column
-  follows, and the blanks a word's cut would leave before it say nothing."
-  [segs width &named mark tight]
+  follows, and the blanks a word's cut would leave before it say nothing.
+  WORDS goes back to a word's start however much room that leaves (a
+  heading names its section by whole words: `Judgments as…', not
+  `Judgments as probabil…')."
+  [segs width &named mark tight words]
   (cond
     (<= (segs-width segs) width)
     segs
@@ -392,7 +395,7 @@
                          # A whole word followed by its punctuation is no cut through one.
                          (not (index-of ((s :text) (length head)) (string/bytes " ,.;:)!?"))))
                 (when-let [sp (last (string/find-all " " head))]
-                  (when (>= (+ used (display-width (string/slice head 0 sp))) (* 0.6 budget))
+                  (when (or (and words (pos? (+ used sp))) (>= (+ used (display-width (string/slice head 0 sp))) (* 0.6 budget)))
                     (set head (string/slice head 0 sp)))))
               (when (pos? (length head)) (array/push kept (merge s {:text head})))
               # The mark goes against the last word kept: a cut on a blank

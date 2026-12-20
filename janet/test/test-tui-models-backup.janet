@@ -641,4 +641,13 @@
   (check (= "No model named “nosuch” under acme: /model alone lists them" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text]))
   (check (= "/MODEL acme nosuch" (string/trim (editor/value (model :editor)))) "the line comes back as typed"))
 
+(deftest "/models on a narrow window: Decider's heading too wide for the row is cut at a word"
+  (each w [30 32 33 34]
+    (def model (m/make-model :session-id "s-md30"))
+    (frame/update model (msg/window-size w 10))
+    (models/open-models-picker model :tab "decider")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (find |(string/find "Judgments as…" $) rows) (string/format "%d columns:\n%s" w (string/join rows "\n")))
+    (dialog/set-dialog model nil)))
+
 (finish)

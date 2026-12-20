@@ -4197,4 +4197,16 @@
   (check (string/has-prefix? "Name cleared" (status-said model)) (status-said model))
   (set commands/api-call was))
 
+(deftest "a dialog heading too wide for its row is cut back to a whole word"
+  (defn shown [r room] (string/trimr (string/join (map |($ :text) (dialog/dialog-entry-segs r false :room room :columns [0 room 0])))))
+  (def decider (dialog/picker-row :label "Judgments as probabilities" :heading true))
+  (check (= "Judgments as…" (shown decider 22)) (shown decider 22))
+  (check (= "Judgments as probabilities" (shown decider 30)) "whole where it fits")
+  # One word longer than the row still shows what fits, its mark kept.
+  (def word (dialog/picker-row :label "Supercalifragilistic" :heading true))
+  (check (= "Supercalif…" (shown word 11)) (shown word 11))
+  # A row that is not a heading keeps the room as before.
+  (def one (dialog/picker-row :label "Judgments as probabilities"))
+  (check (= "Judgments as probabil…" (shown one 22)) (shown one 22)))
+
 (finish)

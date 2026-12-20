@@ -676,7 +676,7 @@
     (set label-segs
          (if (and badge (> (lay/segs-display-width label-segs) room) (>= (- room badge-width) 2))
            (array/concat (lay/clip-segs text (- room badge-width) :mark "…" :tight (row :cut-tight)) badge)
-           (lay/clip-segs label-segs room :mark "…" :tight (row :cut-tight)))))
+           (lay/clip-segs label-segs room :mark "…" :tight (row :cut-tight) :words (row :heading)))))
   (def key-width (if columns (columns 0) (lay/segs-display-width key-segs)))
   (def label-width (if columns (columns 1) (lay/segs-display-width label-segs)))
   (def mark-width (if columns (columns 2) (theme/text-display-width (row :mark))))
