@@ -1221,9 +1221,14 @@
   (api-call model "GET" (string "/api/gateway/target?session_id=" sid) nil
             (fn [model v]
               (def efforts (or (and (not (v :error)) (v "efforts")) []))
+              (defn rung? [w] (def w (string/ascii-lower w)) (or (= w "default") (index-of w efforts)))
+              # A rung named right, then words it does not take.
+              (def [choice tail] (or (verbs/leading-choice (filter |(not (empty? $)) (string/split " " said)) rung?) []))
               (cond (v :error) (refuse (string "Couldn't read the target: " (v :error)))
                     (empty? efforts) (refuse "This model offers no reasoning control")
-                    (not (or (= word "default") (index-of word efforts)))
+                    (and choice (not (rung? said)))
+                    (refuse (verbs/extra-words-text choice tail (string typed " " choice " takes nothing after it") :command typed))
+                    (not (rung? said))
                     (refuse (string "No effort named “" said "”: " typed " takes "
                                     (string/join (array/slice ["default" ;efforts] 0 -2) ", ") " or " (last efforts)
                                     "; " typed " alone opens the list"))
@@ -1953,10 +1958,21 @@
                                          (string/trim (string/slice t 7))))
                           # The dialog's own words too: all, half, a quarter, three quarters.
                           (def named {"all" 100 "half" 50 "quarter" 25 "a quarter" 25 "three quarters" 75})
-                          (def percent (unless through (or (named (string/ascii-lower t)) (scan-number (string/trimr t "%")))))
+                          (defn amount [w] (or (named (string/ascii-lower w)) (scan-number (string/trimr w "%"))))
+                          (defn amount? [w] (def p (amount w)) (and (int? p) (< 0 p 101)))
+                          (def percent (unless through (amount t)))
                           (def line (typed-line "evict" args))
                           (def valid (and (int? percent) (< 0 percent 101)))
+                          # An amount named right, then words it does not take.
+                          (def [choice tail] (or (unless (or through valid)
+                                                   (verbs/leading-choice (filter |(not (empty? $)) (string/split " " t)) amount?))
+                                                 []))
                           (cond
+                            choice
+                            (refuse-args model "evict" args
+                                         (verbs/extra-words-text choice tail
+                                                                 (string "/" (said-name "evict") " " choice " takes nothing after it")
+                                                                 :command (said-name "evict")))
                             (= "" through)
                             (refuse-args model "evict" args (string "/" (said-name "evict") " through takes a turn: /" (said-name "evict") " through t3"))
                             (and (number? percent) (not valid))
@@ -2014,9 +2030,16 @@
                 "privacy" (bare "privacy" open-privacy-dialog)
                 "status" (bare "status" open-status-dialog)
                 "usage" (fn [model args]
-                          (if (and (not (empty? (string/trim args))) (nil? (usage/range-word args)))
-                            (refuse-args model "usage" args (string "No range named “" (string/trim args) "”: " usage/range-choices))
-                            (open-usage-dialog model args))
+                          (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
+                          # A range named right, then words it does not take.
+                          (def [choice tail] (or (verbs/leading-choice words usage/range-word) []))
+                          (cond
+                            (or (empty? words) (usage/range-word args)) (open-usage-dialog model args)
+                            choice (refuse-args model "usage" args
+                                                (verbs/extra-words-text choice tail
+                                                                        (string "/" (said-name "usage") " " choice " takes nothing after it")
+                                                                        :command (said-name "usage")))
+                            (refuse-args model "usage" args (string "No range named “" (string/trim args) "”: " usage/range-choices)))
                           [model nil])
                 "account" (bare "account" open-account-dialog)
                 "snapshots" (fn [model args]

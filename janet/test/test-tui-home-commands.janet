@@ -2933,4 +2933,24 @@ print(json.dumps(res))
     (check (find |(string/find "◆" $) screen) (string w ": the eviction's mark stays:\n" all))
     (press model :escape) (press model :escape)))
 
+(deftest "/context with a part named, then words, refuses those words, the part in lower case"
+  (def st (store/open (util/path-join home-dir "ctx-extra.jsonl")))
+  (def sid "s-ctx-extra")
+  (store/append st sid "session.created" @{"cwd" home-dir})
+  (each [typed said] [["TOOLS extra" "/context: tools does not take “extra”: /context tools takes nothing after it"]
+                      ["over time x y" "/context: over time does not take “x” “y”: /context over time takes nothing after it"]
+                      ["standing prompt z" "/context: standing prompt does not take “z”: /context standing prompt takes nothing after it"]]
+    (def a (context/context-answer st sid typed :system "s" :tools []))
+    (check (a "refused") typed)
+    (check (= said (a "text")) (a "text")))
+  (check (string/find "no part by that name" ((context/context-answer st sid "bogus extra") "text")) "no part named first: as before")
+  (store/close st)
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"] @{"refused" true "text" "/context: tools does not take “extra”: /context tools takes nothing after it"}})
+  (def model (frame-model))
+  (run-line model "/Context TOOLS extra")
+  (check (= "/Context TOOLS extra" (string/trim (editor/value (model :editor)))) (editor/value (model :editor)))
+  (check (= "/context: tools does not take “extra”: /context tools takes nothing after it" (status-said model)) (status-said model))
+  (check (get-in model [:composer-status :error-p]) "said as a refusal"))
+
 (finish)

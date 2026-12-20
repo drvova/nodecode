@@ -230,6 +230,18 @@
   [verb tail usage &named command]
   (said-by command (string (string/ascii-lower verb) " does not take " (string/join (map curly tail) " ") ": " usage)))
 
+(defn leading-choice
+  "The choice WORDS open with when they run past it: the longest run of
+  their first words, short of all of them, that NAMES? takes (`7 days' of
+  `7 days x'), as [CHOICE TAIL], CHOICE in lower case and TAIL the words
+  after it -- what extra-words-text says -- or nil when no run is a choice."
+  [words names?]
+  (var found nil)
+  (loop [k :down-to [(dec (length words)) 1] :until found]
+    (def lead (string/join (array/slice words 0 k) " "))
+    (when (names? lead) (set found [(string/ascii-lower lead) (array/slice words k)])))
+  found)
+
 (defn missing-word-text
   "What a slash command says when VERB lacks the word it takes, in one
   sentence: `VERB takes WHAT: USAGE' (`pair takes a code: /channels pair

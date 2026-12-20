@@ -4131,4 +4131,50 @@
          (string/join rows "\n"))
   (press model :escape))
 
+(deftest "slash: /think's usage names the efforts its refusal names, and a rung with words after it is refused for those words"
+  (check (string/has-prefix? "Usage: /think [EFFORT] · " (slash/usage-text "think")) (slash/usage-text "think"))
+  (check (string/find "quarter" (slash/usage-text "evict")) (string "/evict takes a quarter, and says so: " (slash/usage-text "evict")))
+  (def model (frame-model 100 30))
+  (def was commands/api-call)
+  (def posted @[])
+  (set commands/api-call (fn [model method path body then & _]
+                           (if (= method "GET") (then model @{"efforts" ["low" "high"]})
+                             (do (array/push posted body) (then model @{})))))
+  (commands/execute-slash-command model "/think HIGH extra")
+  (check (= "/think HIGH extra" (editor/value (model :editor))) (editor/value (model :editor)))
+  (check (= "/think: high does not take “extra”: /think high takes nothing after it" ((composer/active-status model) :text))
+         ((composer/active-status model) :text))
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/think HIGH")
+  (check (deep= @[{"effort" "high"}] posted) (string/format "a rung typed in capitals is still set: %q" posted))
+  (set commands/api-call was))
+
+(deftest "slash: /usage, /think and /evict with a right choice, then words, refuse those words"
+  (def model (frame-model 100 30))
+  (ig/ingest-submitted-prompt (model :state) "hi")
+  (def was commands/api-call)
+  (def home-was home/api-call)
+  (def posted @[])
+  (set commands/api-call (fn [model method path body then & _]
+                           (if (= method "GET") (then model @{"efforts" ["low" "high"]})
+                             (do (array/push posted body) (then model @{})))))
+  (set home/api-call (fn [model method path body then & _] (array/push posted body) (then model @{})))
+  (each [line said] [["/usage 7 days x" "/usage: 7 days does not take “x”: /usage 7 days takes nothing after it"]
+                     ["/usage Month extra" "/usage: month does not take “extra”: /usage month takes nothing after it"]
+                     ["/think HIGH extra" "/think: high does not take “extra”: /think high takes nothing after it"]
+                     ["/think Default x" "/think: default does not take “x”: /think default takes nothing after it"]
+                     ["/evict HALF extra" "/evict: half does not take “extra”: /evict half takes nothing after it"]
+                     ["/evict a quarter x" "/evict: a quarter does not take “x”: /evict a quarter takes nothing after it"]
+                     ["/evict 40% more" "/evict: 40% does not take “more”: /evict 40% takes nothing after it"]
+                     ["/usage fortnight x" "No range named “fortnight x”: /usage takes today, 7 days (week), 30 days (month) or all"]]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (put model :composer-status nil)
+    (commands/execute-slash-command model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line ": the line stays")))
+  (check (empty? posted) (string/format "nothing refused is sent: %q" posted))
+  (set commands/api-call was)
+  (set home/api-call home-was))
+
 (finish)

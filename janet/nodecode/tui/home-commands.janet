@@ -440,6 +440,8 @@
              # A part by no name: said as a refusal, the line back to fix.
              (and (not (empty? args)) (string/has-prefix? "context: no part" (or (v "text") "")))
              (composer/refuse-line model (or typed (string "/context " args)) (string "No part named “" args "”: /context takes prompt, tools, history or time"))
+             # A part named, then words it does not take: said as the answer words it.
+             (v "refused") (composer/refuse-line model (or typed (string "/context " args)) (v "text"))
              (show model (v "text") :title (string "/context" (if (empty? args) "" (string " " args)))))))))
 
 # ------------------------------------------------------------------- /btw

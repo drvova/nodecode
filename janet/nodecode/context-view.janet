@@ -19,6 +19,7 @@
 (import ./checkpoint)
 (import ./context)
 (import ./tui/format)
+(import ./verbs)
 
 (def context-parts
   "The parts /context splits the window into, as [key label tone]."
@@ -168,16 +169,27 @@
   [st sid args &named system sections tools running about target]
   # A part by its key or by the label /context's list shows it under
   # (`standing prompt', `standing'); `over time' as that row reads.
-  (def typed (string/join (filter |(not (empty? $)) (string/split " " (string/ascii-lower (string/trim (or args ""))))) " "))
+  (def words (filter |(not (empty? $)) (string/split " " (string/ascii-lower (string/trim (or args ""))))))
+  (defn part-named [typed]
+    (def asked (if (= typed "over time") "time" typed))
+    (find |(or (= asked (string ($ 0))) (= asked ($ 1)) (= asked (first (string/split " " ($ 1)))))
+          context-parts))
+  (defn names-part? [typed] (or (= typed "time") (= typed "over time") (part-named typed)))
+  (def typed (string/join words " "))
   (def asked (if (= typed "over time") "time" typed))
-  (def part (find |(or (= asked (string ($ 0))) (= asked ($ 1)) (= asked (first (string/split " " ($ 1)))))
-                  context-parts))
+  (def part (part-named typed))
+  # A part named right, then words it does not take.
+  (def extra (unless (names-part? typed) (verbs/leading-choice words names-part?)))
   (def asked (if part (string (part 0)) asked))
   (def [window grade] (context-window-view st target))
   (def b (context-breakdown st sid system tools running sections))
   (def [rounds trailing] (context-rounds st sid))
   (def evictions (+ (count |($ 1) rounds) (if trailing 1 0)))
   (cond
+    extra
+    (let [[choice tail] extra]
+      @{"refused" true
+        "text" (verbs/extra-words-text choice tail (string "/context " choice " takes nothing after it") :command "context")})
     (not (or part (empty? asked) (= asked "time")))
     @{"text" "context: no part by that name; it takes prompt, tools, history or time"}
     (= asked "time")
