@@ -3741,4 +3741,28 @@
   (check (rows-carry? rows (string "exp → " target)) (string/format "40x5: the row Enter takes whole (%s): %q" target rows))
   (press model :escape) (press model :escape))
 
+(deftest "dialog: on a later tab, a resize that wraps facts anew keeps the fourth fact selected"
+  (theme/set-color-profile! :none)
+  (def model (frame-model 40 16))
+  (def facts ["These 7 days, $0.29 across 20 sessions and more words besides." "63 model calls."
+              "12 calls were side work, a session's title or a note, $0.01."
+              "Reusing the prompt from cache saved about $0.27." "1 of 39 turns failed."])
+  (def rows (array/concat
+              @[]
+              (seq [[i f] :pairs facts] (dialog/picker-row :label (string "Today " f) :value [:today i] :key "today" :wrap true))
+              (seq [[i f] :pairs facts] (dialog/picker-row :label f :value [:week i] :key "7d" :wrap true))))
+  (def d (dialog/open-picker-dialog model "Usage" rows (fn [&] nil)))
+  (dialog/register-picker-tabs d [{:label "Today" :value "today"} {:label "7 days" :value "7d"}] 1)
+  (dialog/picker-seat-top d)
+  (frame/compose-frame model)
+  (repeat 3 (press model :down) (frame/compose-frame model))
+  (check (= [:week 3] (dialog/picker-highlighted-value d)) (string/format "the cache fact picked at 40: %q" (dialog/picker-highlighted-value d)))
+  (each [w h] [[44 16] [52 16] [60 16] [80 30] [100 30] [34 16] [60 16]]
+    (frame/update model (msg/window-size w h))
+    (def shown (map text/strip-escapes (frame/compose-frame model)))
+    (check (= [:week 3] (dialog/picker-highlighted-value d))
+           (string/format "%dx%d: still the cache fact: %q" w h (dialog/picker-highlighted-value d)))
+    (check (find |(and (string/find "> " $) (string/find "Reusing" $)) shown)
+           (string/format "%dx%d: its row is marked:\n%s" w h (string/join shown "\n")))))
+
 (finish)

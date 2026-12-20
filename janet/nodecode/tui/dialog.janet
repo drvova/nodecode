@@ -871,6 +871,9 @@
   current tab's rows, so it is measured at that tab."
   [dialog width]
   (def tabs (dialog :tabs))
+  # Fitted on the tab shown first: a new width moves the selection by the
+  # shown tab's facts, not by those of the first tab measured.
+  (fit-dialog-width dialog width)
   (if (or (nil? tabs) (dialog :on-tab)) (dialog-content-rows dialog width)
     (let [key [(dialog :rows) (length (dialog :rows)) (dialog :search) width]
           memo (dialog :tallest-tab-memo)]
