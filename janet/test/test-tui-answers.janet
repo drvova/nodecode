@@ -440,4 +440,22 @@
   (set cc/api-call was)
   (slash/set-gateway-commands []))
 
+(deftest "while a turn runs, a command line's keys say it runs, and the /exit the guard put back says it quits"
+  (def model (frame-model))
+  (put model :turn-in-flight "t-1")
+  (defn hint [] (string/join (map |($ :text) (composer/steer-key-segs model))))
+  (each line ["/details developer" "/themes zzz" "!ls"]
+    (editor/reset (model :editor))
+    (type-string model line)
+    (check (and (string/find "run" (hint)) (not (string/find "steer" (hint))) (not (string/find "queue" (hint))))
+           (string line ": " (hint))))
+  (editor/reset (model :editor))
+  (type-string model "say more")
+  (check (and (string/find "steer" (hint)) (string/find "queue" (hint))) (string "a prompt steers or queues: " (hint)))
+  (editor/reset (model :editor))
+  (type-string model "/exit")
+  (press model :enter)
+  (check (= "/exit" (composer-value model)) "the guard puts the line back")
+  (check (and (string/find "quit" (hint)) (not (string/find "run" (hint)))) (string "Enter on it quits: " (hint))))
+
 (finish)
