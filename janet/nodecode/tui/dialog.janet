@@ -1516,6 +1516,26 @@
   # channel's guide) takes the rows up to the header: they would show
   # only the transcript's last lines, and the guide fewer of its own.
   (def lends (and tight (> (length (or (dialog :summary-rows) [])) 1) (nil? (dialog :header-rows))))
+  # The landing screen shows nothing above the panel but its mark: a panel
+  # with more to show takes the rows up to the top (the mark gives way
+  # whole), so a taller window never lists fewer; a short one leaves the
+  # mark its room.
+  (def landing (and (not tight) (paint/home-screen? model)))
+  # Over a short transcript the panel may take the rows its text leaves
+  # blank (a row to spare): a long list then shows more of itself, and no
+  # line of the conversation is pushed off.
+  (def band (model :band))
+  (def spare (and (not tight) (not landing) band
+                  # A transcript longer than the window has no rows to spare
+                  # (and is not scanned on every frame).
+                  (<= (+ (length (or (band :plains) [])) (length (or (band :tail-plains) []))) (* 2 reach))
+                  (- reach (m/band-content-rows band) 1)))
+  # The tallest a panel not shown whole may be (a picture's or a report's
+  # may take the reach): the summary is cut to it, so the rows under it
+  # (its list, the key row) are never the ones that fall past the frame.
+  (def frame-cap (cond (or (dialog :picture) (index-of (dialog :kind) [:status :privacy])) reach
+                       (and spare (> spare dialog-frame-max-height)) (min reach spare)
+                       (min reach dialog-frame-max-height)))
   (defn cut-summary []
     (let [body (let [rows (dialog-body-height dialog (max 8 (model :term-width)))]
                  (if (dialog :input-label) rows (min 2 rows)))
@@ -1523,7 +1543,7 @@
           over (fn [room] (- (+ (dialog-header-row-count dialog tight) footer-rows body) room))
           fullscreen (model :dialog-fullscreen)
           # The landing screen's panel reaches the rows up to the top (below).
-          room (cond (or fullscreen lends) (max reach full) (and (not tight) (paint/home-screen? model)) (- height 3) reach)
+          room (cond (or fullscreen lends) (max reach full) landing (- height 3) frame-cap)
           over-here (over room)]
       (when (and (> summary 1) (pos? over-here) (nil? (dialog :header-rows)))
         (put dialog :summary-cap (max 1 (- summary over-here)))
@@ -1560,24 +1580,10 @@
   (def beside (if lead (math/ceil (/ (length (get-in dialog [:picture :rows])) 2)) 0))
   (def wants (+ chrome picture (max (dialog-body-height dialog width) beside)))
   (def cap (if (or whole (index-of (dialog :kind) [:status :privacy])) reach dialog-frame-max-height))
-  # The landing screen shows nothing above the panel but its mark: a panel
-  # with more to show takes the rows up to the top (the mark gives way
-  # whole), so a taller window never lists fewer; a short one leaves the
-  # mark its room.
-  (def landing (and (not tight) (paint/home-screen? model)))
   (def reach (cond landing (- height 3) (and lends (> wants reach)) (max reach full) reach))
   # The rows a lending panel's summary was measured for are its own: the
   # tallest panel's cap would take back the body rows the cut left.
   (def cap (if lends (max cap reach) cap))
-  # Over a short transcript the panel may take the rows its text leaves
-  # blank (a row to spare): a long list then shows more of itself, and no
-  # line of the conversation is pushed off.
-  (def band (model :band))
-  (def spare (and (not tight) (not landing) band
-                  # A transcript longer than the window has no rows to spare
-                  # (and is not scanned on every frame).
-                  (<= (+ (length (or (band :plains) [])) (length (or (band :tail-plains) []))) (* 2 reach))
-                  (- reach (m/band-content-rows band) 1)))
   (def cap (if (and spare (> spare cap)) (min reach spare) cap))
   (def docked (min reach wants (if landing reach cap)
                    (if (and tight tight-list) (+ chrome picture tight-list) reach)))

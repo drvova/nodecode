@@ -2995,4 +2995,26 @@ print(json.dumps(res))
     (set commands/api-call was))
   (stub))
 
+(deftest "/import's confirm over a session keeps its rows and its key row at every height"
+  (def was home/admin-call)
+  (def plan (string "import: Claude Code (dry run — nothing written)\n"
+                    "summary: 3 to import · 0 skipped · 0 conflicts · 0 errors\n"
+                    "  [skills] would import ~/.claude/skills → linked-skills/claude-skills — 1 skill, read where it is\n"
+                    "  [skills] would import ~/.claude/skills/synced/1d412a4b-c8c4-4bc5-9bf6-a76f2473bf7c_9bf5742c-a9c4-4d55-b40a-f6ac3e75c9b3 → linked-skills/claude-skills-synced-1d412a4b-c8c4-4bc5-9bf6-a76f2473bf7c-9bf5742c-a9c4-4d55-b40a-f6ac3e75c9b3 — 16 skills, read where they are\n"
+                    "  [sessions] would import projects/-home-user-nodecode/cc647d3d-4272-5e88-992e-1f80bd32a0f2.jsonl → claude-cc647d3d-4272-5e88-992e-1f80bd32a0f2 — 66 exchanges, 1 prompt without an answer dropped: <task-notification>\n"
+                    "report: /tmp/x/home/import/report-2026-12-20T10-07-41.280Z.txt"))
+  (set home/admin-call (fn [model op args then] (then model plan false)))
+  (each h [26 30 32 34 36 45]
+    (def model (frame-model 100 h))
+    (each t ["say ok" "Ok."] (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text t :text-rev 0}))
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size 100 h))
+    (run-line model "/import ~/.claude")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def text (string/join rows "\n"))
+    (each want ["Import  land it as planned" "Not now" "enter  select"]
+      (check (find |(string/find want $) rows) (string/format "100x%d shows %s:\n%s" h want text)))
+    (press model :escape))
+  (set home/admin-call was))
+
 (finish)
