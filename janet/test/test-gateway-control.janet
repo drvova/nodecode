@@ -998,6 +998,20 @@
   (check (string/find "**You** (added while it ran)\n\nalso tell me the date" md) md)
   (check (string/find "· 1 turn\n" md) md))
 
+(deftest "btw: the context lists each call on a line of its own, as the export does"
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(+ 1 2)"}}]})
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(error \"boom\")"}}]})
+  (array/push (m :script) {:text "Done."})
+  (def sid (turn/new-session :cwd (workspace)))
+  (def r (turn/submit sid (turn/content-of "Add one and two then say done")))
+  (def end (turn/await-turn sid (r :turn_id) 20))
+  (check (= "turn.completed" (get end "type")) (string/format "%j %j" end (map |($ "type") (store/session-events (st) sid))))
+  (def c (api/btw-context sid))
+  (def at (string/find "Call: `eval` (+ 1 2)" c))
+  (check (and at (< (string/find "Person: Add one and two" c) at (string/find "Assistant: Done." c))) (string "the call between the prompt and the answer: " c))
+  (check (string/find "Call: `eval` (error \"boom\") · failed" c) (string "a failed call says so: " c))
+  (check (string/find "(`Call: ...`, its output left out)" api/btw-instruction) "the instruction says calls are listed, their output not"))
+
 (deftest "a rename to a name another session has says so, case aside; a session renamed to its own name does not"
   (def a (turn/new-session :cwd (workspace)))
   (ask a "first prompt")

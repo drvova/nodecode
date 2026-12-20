@@ -1041,6 +1041,23 @@
     (def line (util/one-line filled))
     (if (> (length line) 120) (string (string/slice line 0 119) "…") line)))
 
+(defn- call-line
+  "Call ROW on one line, as the export lists it: its tool, what it did
+  (the files it changed, its command or code, else its title), and how it
+  ended when it did not end well."
+  [row]
+  (def face (rows/tool-face (row :tool-name) (or (row :tool-args) "") false))
+  (def title (or (export-diff-words row)
+                 (when-let [c (face :commands)] (first c))
+                 (when (face :code) (export-call-code row))
+                 (face :title)))
+  (string "`" (or (row :tool-name) "tool") "`"
+          (if (util/blank? title) "" (string " " (util/one-line title)))
+          (if (get-in row [:metadata "image"]) " · image" "")
+          (cond (= "stopped" (row :status)) " · stopped"
+                (row :error) " · failed"
+                "")))
+
 (defn session-markdown
   "SID as a Markdown document: its settled turns as the page shows them, a
   fork's parent turns above its own."
@@ -1116,18 +1133,7 @@
                    (def bare (if (and (string/has-prefix? "[" head) (string/has-suffix? "]" head)) (string/slice head 1 -2) head))
                    (array/push blocks (string "_Woke: " (util/one-line (tfmt/wake-words bare)) "_"))))
         "tool_call" (do (speaking :nodecode)
-                      (def face (rows/tool-face (row :tool-name) (or (row :tool-args) "") false))
-                      (def title (or (export-diff-words row)
-                                     (when-let [c (face :commands)] (first c))
-                                     (when (face :code) (export-call-code row))
-                                     (face :title)))
-                      (array/push tools (string "- `" (or (row :tool-name) "tool") "`"
-                                                (if (util/blank? title) "" (string " " (util/one-line title)))
-                                                (if (get-in row [:metadata "image"]) " · image" "")
-                                                # How a call ended when it did not end well.
-                                                (cond (= "stopped" (row :status)) " · stopped"
-                                                      (row :error) " · failed"
-                                                      "")))))))
+                      (array/push tools (string "- " (call-line row)))))))
   (flush)
   (when (and forked (nil? fork-turns) (pos? (length turns)))
     (fork-mark ": no turns of its own yet."))
@@ -1816,7 +1822,7 @@
 
 (def btw-instruction
   "The /btw call's whole instruction."
-  "You answer a quick side question about an ongoing coding session between a person and an assistant. The session's recent turns are given for reference; you cannot act, call tools or change anything. Answer the question directly and briefly, in Markdown, from what the session shows; say so when it does not tell.")
+  "You answer a quick side question about an ongoing coding session between a person and an assistant. The session's recent turns are given for reference, each tool call the assistant made on a line of its own (`Call: ...`, its output left out); you cannot act, call tools or change anything. Answer the question directly and briefly, in Markdown, from what the session shows; say so when it does not tell.")
 
 (defn- clip-front
   "TEXT's newest CAP bytes, never inside a character, \"…\" marking a cut."
@@ -1828,11 +1834,13 @@
 (defn btw-context
   "SID's recent turns as plain text: each prompt's and answer's words the
   conversation still holds -- its head's chain, a fork's inherited turns
-  ahead of its own -- cut from the front to the newest btw-context-cap
-  bytes."
+  ahead of its own -- and a line per call, as the export lists it, cut
+  from the front to the newest btw-context-cap bytes."
   [sid]
   (def [visible _] (checkpoint/visible-turn-set (st) sid))
+  # A call is a row its result fills in later: written out at the end.
   (def parts @[])
+  (def calls @{})
   (each e (checkpoint/composed-events (st) sid)
     (def p (or (e "payload") {}))
     (when (checkpoint/turn-visible? (e "turn_id") visible)
@@ -1842,8 +1850,18 @@
           (array/push parts (string "Person: " (p "message"))))
         "turn.assistant_message_completed"
         (let [t (util/text-of-blocks (p "blocks"))]
-          (unless (util/blank? t) (array/push parts (string "Assistant: " t)))))))
-  (clip-front (string/join parts "\n\n") btw-context-cap))
+          (unless (util/blank? t) (array/push parts (string "Assistant: " t)))
+          (each b (or (p "blocks") [])
+            (when (= "tool_call" (get b "type"))
+              (def row @{:tool-name (b "name") :tool-args (json/encode (or (b "input") @{}))})
+              (put calls (b "id") row)
+              (array/push parts row))))
+        "turn.tool_result"
+        (when-let [row (calls (p "call-id"))]
+          (put row :metadata (p "metadata"))
+          (put row :error (truthy? (p "failed")))
+          (when (dictionary? (get-in p ["metadata" "stopped"])) (put row :status "stopped"))))))
+  (clip-front (string/join (map |(if (string? $) $ (string "Call: " (call-line $))) parts) "\n\n") btw-context-cap))
 
 (defn btw-answer
   "Answer QUESTION about session SID on the auxiliary model, the session
