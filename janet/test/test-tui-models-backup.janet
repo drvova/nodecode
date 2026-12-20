@@ -585,4 +585,21 @@
   (press model :escape)
   (set models/api-call was))
 
+(deftest "/models' Backup tab that fits its window draws no scrollbar: the blank row ending a tab is no row of the list"
+  (def model (m/make-model :session-id "s-bk"))
+  (frame/update model (msg/window-size 56 18))
+  (def triggers (seq [id :in ["rate_limit" "outage" "slow_start" "broken_answer" "refusal"]]
+                  @{"id" id "label" (string/replace "_" " " id) "on" true}))
+  (def rows @[(dialog/picker-row :label "m1" :key "acme" :detail "200k context" :value ["acme" "m1"])
+              ;(models/backup-rows @{"chain" @[] "triggers" triggers})])
+  (def d (dialog/register-picker-tabs (dialog/open-picker-dialog model "Models" rows nil) models/models-tabs 3))
+  (check (not (get (last (dialog/picker-visible-rows d)) :heading)) "the list ends on its last trigger")
+  (def frame (map lay/plain-frame-row (frame/compose-frame model)))
+  (def strip (find-index |(string/find "Auxiliary" $) frame))
+  (def keys (find-index |(string/find "esc " $) frame))
+  (def panel (array/slice frame strip keys))
+  (check (find |(string/find "refusal" $) panel) (string/join frame "\n"))
+  (check (not (find |(string/find "█" $) panel)) (string/format "no scrollbar beside a list that fits:\n%s" (string/join frame "\n")))
+  (press model :escape))
+
 (finish)

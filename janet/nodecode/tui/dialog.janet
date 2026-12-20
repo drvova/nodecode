@@ -224,7 +224,14 @@
                       (list/rank shown search |(unless ($ :heading) [($ :label) ($ :key) ($ :detail) ;(if (bytes? ($ :search)) [($ :search)] [])])))
               out (wrapped-rows (if (empty? search) found
                                   [;found ;(filter |(and ($ :search-stays) (not (index-of $ found))) shown)])
-                                room (truthy? (dialog :tabs)))]
+                                room (truthy? (dialog :tabs)))
+              # A blank heading spaces the sections under it: with none
+              # under it (the end of a tab), it is no row of the list, and
+              # counted would make a list that fits look one row too long.
+              out (let [n (length out)
+                        blank? |(and ($ :heading) (empty? (or ($ :label) "")) (nil? ($ :label-segs)))
+                        keep (do (var k n) (while (and (pos? k) (blank? (out (dec k)))) (-- k)) k)]
+                    (if (= keep n) out (array/slice out 0 keep)))]
           (put dialog :visible-memo [rows search tab (length rows) (array ;out) room])
           (array ;out))))))
 
