@@ -1301,10 +1301,10 @@ print(json.dumps(res))
   (check (<= (length said) (+ 2 (m/composer-text-width 70))) said)
   (set commands/api-call was))
 
-(deftest "/status lists a cell by name, then its state, what it is and its version, in lower case"
+(deftest "/status lists a cell by name, then its state, its version and what it is, in lower case"
   (def rows (commands/cell-status-rows "channel-kit 0.1.0 peripheral LOADED\nnotes 2.0 organ FAILED\n"))
   (check (= "channel-kit" ((rows 0) :label)) ((rows 0) :label))
-  (check (= "loaded · peripheral · 0.1.0" ((rows 0) :detail)) ((rows 0) :detail))
+  (check (= "loaded · 0.1.0 · peripheral" ((rows 0) :detail)) ((rows 0) :detail))
   (check (= :danger ((rows 1) :tone)) "a failed cell stands out"))
 
 (var- status-api nil)
@@ -1329,7 +1329,7 @@ print(json.dumps(res))
   (def screen (status-screen 120 36 "channel-kit 0.1.0 peripheral LOADED\ncron 2.0.0 peripheral FAILED: cell.janet: unknown symbol foo-bar\n"))
   (check (string/find "Needs a look" screen) screen)
   (check (string/find "cron failed: cell.janet: unknown symbol foo-bar" screen) screen)
-  (check (string/find "failed · peripheral · 2.0.0" screen) screen)
+  (check (string/find "failed · 2.0.0 · peripheral" screen) screen)
   (check (not (string/find "· symbol ·" screen)) "the reason is not split into words"))
 
 (deftest "/status at 40 columns keeps each fact's value, cut inside it, not dropped"
@@ -2400,5 +2400,12 @@ print(json.dumps(res))
          "a word in any case finds its choice, and is shown as typed")
   (check (= "/prs has no choice named “x”: it takes poll." (verbs/no-choice-text "prs" "x" ["poll"]))
          "one choice"))
+
+(deftest "/status at 56x18 drops a cell's kind whole before it cuts its version"
+  (def screen (status-screen 56 18 "channel-kit 0.1.0 peripheral LOADED\nchannel-telegram 0.1.0 peripheral LOADED\nchannel-slack 0.1.0 peripheral LOADED\n"))
+  (def kit (find |(string/find "channel-kit" $) (string/split "\n" screen)))
+  (check (and kit (string/find "loaded · 0.1.0" kit)) (string/format "the version whole: %q" kit))
+  (check (not (string/find "0…" (or kit ""))) (string/format "never cut to 0…: %q" kit))
+  (check (not (string/find "…" (or kit ""))) (string/format "what is dropped is whole parts: %q" kit)))
 
 (finish)

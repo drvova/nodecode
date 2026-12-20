@@ -1206,13 +1206,14 @@
 
 (defn cell-status-rows
   "The organism report's cell lines (`channel-kit 0.1.0 peripheral LOADED')
-  as rows: the cell's name, then its state, what it is and its version --
-  the state first, so a narrow panel cuts the version, not the state."
+  as rows: the cell's name, then its state, its version and what it is --
+  in that order, so a narrow panel drops what it is (the same word on
+  most rows) first, then the version, never the state."
   [text]
   (seq [c :in (cell-status-lines text)]
     (if (c :state)
       (row :label (c :name)
-           :detail (string/join [(c :state) (c :kind) (c :version)] " · ")
+           :detail (string/join [(c :state) (c :version) (c :kind)] " · ")
            :tone (when (cell-failed? c) :danger))
       (row :label (c :line)))))
 

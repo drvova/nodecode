@@ -528,14 +528,18 @@
   # A detail left fewer than dialog-detail-least columns is left out.
   (defn detail-fits [left]
     (>= left (min dialog-detail-least (theme/text-display-width detail))))
-  # Or, a detail of ` · ' fields (most wanted first: a table's spend), the
-  # leading ones that fit whole in LEFT: `$0.004', not nothing.
+  # A detail of ` · ' fields (most wanted first: a table's spend) too
+  # wide for LEFT keeps the leading ones that fit whole -- `$0.004', not
+  # nothing, `loaded · 0.1.0', not `loaded · 0.…' -- and is cut only when
+  # not even its first one does.
   (defn detail-in [left]
-    (if (detail-fits left) detail
-      (let [fields (string/split " · " detail)]
-        (or (some |(let [t (string/join (array/slice fields 0 $) " · ")] (when (<= (theme/text-display-width t) left) t))
-                  (range (dec (length fields)) 0 -1))
-            ""))))
+    (def fields (string/split " · " detail))
+    (def whole (some |(let [t (string/join (array/slice fields 0 $) " · ")] (when (<= (theme/text-display-width t) left) t))
+                     (range (dec (length fields)) 0 -1)))
+    (cond (<= (theme/text-display-width detail) left) detail
+          whole whole
+          (detail-fits left) detail
+          ""))
 
   # A yielding row in a section of its own (columns 6): its column, or no detail.
   (def section (and columns (row :detail-yields) (not (row :no-size)) (get columns 6)))
