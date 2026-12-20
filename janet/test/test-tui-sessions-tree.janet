@@ -1129,4 +1129,31 @@
     (frame/update model (msg/key :escape)))
   (set commands/api-call was))
 
+(deftest "sessions: Tab keeps the highlighted session when the other tab lists it, else seats on the open one"
+  (def was commands/api-call)
+  (def here (string/trimr (os/cwd) "/\\"))
+  (def es [@{"id" "o1" "title" "elsewhere newest" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/other"}
+           @{"id" "h1" "title" "Flows main" "parent_id" :null "depth" 0 "updated_at" yesterday "working_directory" here}
+           @{"id" "h1f" "title" "Fig fork" "parent_id" "h1" "depth" 1 "updated_at" yesterday "working_directory" here}
+           @{"id" "h2" "title" "older here" "parent_id" :null "depth" 0 "updated_at" yesterday "working_directory" here}])
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) es)))))
+  (def model (m/make-model :session-id "h1f"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (check (= 0 (d :tab)) "opens on This folder")
+  (dialog/picker-reseat-selection d "h1f")
+  (frame/update model (msg/key :tab))
+  (check (= 1 (d :tab)) "Tab: All")
+  (check (= "h1f" (dialog/picker-highlighted-value d)) (string "the open fork still highlighted: " (dialog/picker-highlighted-value d)))
+  (dialog/picker-reseat-selection d "h2")
+  (frame/update model (msg/key :tab))
+  (check (= "h2" (dialog/picker-highlighted-value d)) "back on This folder, on the same session")
+  (frame/update model (msg/key :tab))
+  (dialog/picker-reseat-selection d "o1")
+  (frame/update model (msg/key :tab))
+  (check (= "h1f" (dialog/picker-highlighted-value d)) (string/format "a session This folder does not list: the open one %q %q" (dialog/picker-highlighted-value d) (map |($ :value) (dialog/picker-visible-rows d))))
+  (frame/update model (msg/key :escape))
+  (set commands/api-call was))
+
 (finish)

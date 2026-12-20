@@ -346,9 +346,11 @@
 (defn picker-tab-mutate
   "Move the strip DELTA tabs, wrapping; the list at its top, or on the row
   the dialog's :seat-value (fn [dialog] -> value) names when that tab shows
-  it (the model in use, back on /model's Main)."
+  it (the model in use, back on /model's Main).  The value highlighted on
+  the tab left is kept in :tab-left-value for it."
   [dialog delta]
   (when-let [tabs (dialog :tabs)]
+    (put dialog :tab-left-value (picker-highlighted-value dialog))
     (put dialog :tab (% (+ (% (+ (dialog :tab) delta) (length tabs)) (length tabs)) (length tabs)))
     (forget-visible-memo dialog)
     # A dialog whose rows differ by tab lays them out again (:on-tab).

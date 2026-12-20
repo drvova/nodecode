@@ -777,7 +777,12 @@
     (dialog/forget-visible-memo d))
   # Each tab's rows carry their own details: in one folder a row names its
   # length, not the folder every row shares.
+  # Tab keeps the session highlighted when the other tab lists it, else
+  # seats on the open one: the top row is no session Enter was aimed at.
   (put d :on-tab (fn [d] (unless (empty? entries) (rebuild model))))
+  (put d :seat-value (fn [d]
+                       (def shown (dialog/picker-visible-rows d))
+                       (find (fn [v] (and v (find |(= v ($ :value)) shown))) [(d :tab-left-value) (m/session-id model)])))
   (defn lay-out [model keep]
     (rebuild model)
     (if keep (dialog/picker-reseat-selection d keep) (dialog/picker-seat-top d))
