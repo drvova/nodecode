@@ -61,17 +61,19 @@
 
 (defn status-text-lines
   "TEXT's lines at WIDTH, each wrapped, a blank line kept; a `label  value'
-  line's rows past its first hang under its value."
+  line's rows past its first hang under its value.  A word wider than a
+  row (a path) breaks between its folders, not inside a name."
   [text width]
   (def width (max 1 width))
+  (defn wrapped [t w] (theme/wrapped-lines t w :soft true))
   (mapcat (fn [line]
-            (def w (theme/wrapped-lines line width))
+            (def w (wrapped line width))
             (def hang (if (> (length w) 1) (hang-column line width) 0))
             (cond (empty? w) @[""]
                   (zero? hang) w
-                  (let [rest (string/trim (string/slice line (length (first (theme/wrapped-lines line width)))))
+                  (let [rest (string/trim (string/slice line (length (first w))))
                         pad (string/repeat " " hang)]
-                    @[(first w) ;(map |(string pad $) (theme/wrapped-lines rest (- width hang)))])))
+                    @[(first w) ;(map |(string pad $) (wrapped rest (- width hang)))])))
           (string/split "\n" text)))
 
 (def status-lead "The gap between the cursor and a status over an empty composer." "  ")

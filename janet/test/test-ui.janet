@@ -802,4 +802,11 @@
   (check (deep= @["aaaa bbbb"] (rows "aaaa bbbb " 9)) "a blank past the end of the text makes no empty row")
   (check (deep= @["aaaa " "bbbb cc"] (rows "aaaa bbbb cc" 9 true)) "typed text keeps the blank on the row the caret stands on"))
 
+(deftest "text/clip-path: ../ steps so many they would leave a folder little room give way to their first"
+  (check (= "../…/exp-test-dir/" (text/clip-path "../../../agents/r39b/home/exp-test-dir/" 22))
+         (text/clip-path "../../../agents/r39b/home/exp-test-dir/" 22))
+  (def deep "../../../../../../../../../../tmp/x/r39b/home/nothing-here/deeper/and/still/folders/here")
+  (check (= "../…/deeper/and/still/folders/here" (text/clip-path deep 36)) (text/clip-path deep 36))
+  (check (= "../../…/home/fakeagent" (text/clip-path "../../agents/r38b/home/fakeagent" 25)) "a few steps are still kept"))
+
 (finish)

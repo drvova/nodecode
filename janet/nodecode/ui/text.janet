@@ -174,7 +174,9 @@
   file's name too long for the room alone keeps its start and its end
   (`…/alpha-be…kappa-2.md'), so the name and its extension still show.
   A relative path's head is its leading `../' and `./' steps, which say
-  where it starts (`../../…/home/fakeagent')."
+  where it starts (`../../…/home/fakeagent'); steps so many they leave
+  a folder little room give way to their first (`../…/exp-test-dir/'),
+  else to the … alone."
   [path width]
   (defn middle [name w]
     (def front (div (dec w) 2))
@@ -186,22 +188,32 @@
                      (string/has-prefix? sep path) sep
                      (peg/match ~(* :a ":" ,sep) path) (string/slice path 0 3)
                      (or (get (peg/match ~(<- (some (* (+ ".." ".") ,sep))) path) 0) ""))
-          parts (reverse (string/split sep (string/slice path (length head))))
-          room (- width (display-width head) 2)
-          kept @[]]
-      (var used 0)
-      (var stop false)
-      (each p parts
-        (unless stop
-          (def w (+ (display-width p) (if (empty? kept) 0 1)))
-          (if (<= (+ used w) room) (do (array/insert kept 0 p) (+= used w)) (set stop true))))
+          parts (reverse (string/split sep (string/slice path (length head))))]
+      # The trailing folders whole that fit beside HEAD (its own steps among
+      # the folders it stands for when shorter than the path's).
+      (defn trailing [head]
+        (def room (- width (display-width head) 2))
+        (def kept @[])
+        (var used 0)
+        (var stop false)
+        (each p parts
+          (unless stop
+            (def w (+ (display-width p) (if (empty? kept) 0 1)))
+            (if (<= (+ used w) room) (do (array/insert kept 0 p) (+= used w)) (set stop true))))
+        (when (some |(not (empty? $)) kept) (string head "…" sep (string/join kept sep))))
+      (def room (- width (display-width head) 2))
       # A lone name under the head has no folders an `…/' could stand
       # for: it keeps its start and end after the head (`~/.no…ode').
       (def own (- width (display-width head)))
-      (cond (not (empty? kept)) (string head "…" sep (string/join kept sep))
-            (and (= 1 (length parts)) (>= own 5)) (string head (middle (first parts) own))
-            (and (> (length parts) 1) (>= room 5)) (string head "…" sep (middle (first parts) room))
-            (clip path width)))))
+      (def steps (peg/match ~(<- (* (+ ".." ".") ,sep)) head))
+      # Steps wider than half the room would leave the folders little.
+      (def many-steps (and steps (> (display-width head) (div width 2))))
+      (or (unless many-steps (trailing head))
+          (cond many-steps nil
+                (and (= 1 (length parts)) (>= own 5)) (string head (middle (first parts) own))
+                (and (> (length parts) 1) (>= room 5) (not steps)) (string head "…" sep (middle (first parts) room)))
+          (when steps (or (trailing (first steps)) (trailing "")))
+          (clip path width)))))
 
 (defn pad
   "TEXT clipped (an … at the cut) and padded with spaces to exactly WIDTH

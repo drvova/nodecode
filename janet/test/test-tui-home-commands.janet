@@ -3704,4 +3704,31 @@ print(json.dumps(res))
     (press model :escape))
   (set home/admin-call was))
 
+(deftest "/export's notice at 40 columns keeps the folder's last step of a path typed with many ../ steps"
+  (def model (frame-model 40 16))
+  (put model :session-cwd "/tmp/s/tui/home/work")
+  (def said (commands/export-notice model "/tmp/s/agents/r39b/home/exp-test-dir/what-is-2-2-one-word-3.md"
+                                    "../../../agents/r39b/home/exp-test-dir/"))
+  (check (string/has-prefix? "Exported to " said) said)
+  (check (string/find "…/exp-test-dir/\nwhat-is-2-2-one-word-3.md" said) (string "the folder's last step stays: " said)))
+
+(deftest "/import's refusal of a path of many ../ steps keeps its trailing folders, and wraps between folders, never inside one"
+  (def was home/admin-call)
+  (def p "../../../../../../../../../../tmp/claude-0/s/277907002467/scratchpad/agents/r39b/home/nothing-here/deeper/and/deeper/still/more/folders/here")
+  (set home/admin-call (fn [model op args then] (then model (string "no home at " p ": nothing is there") true)))
+  (def model (frame-model 60 24))
+  (run-line model (string "/import " p))
+  (def said (status-said model))
+  (check (string/find "/folders/here”: nothing is there" said) (string "the trailing folders are kept: " said))
+  (check (string/has-prefix? "No agent home at “../…/" said) (string "the steps give way to their first: " said))
+  (history/replace-composer-text model "")
+  (def model (frame-model 100 24))
+  (run-line model (string "/import " p))
+  (def rows (composer/status-text-lines (status-said model) (composer/status-width model)))
+  (each r (array/slice rows 0 -2)
+    (check (or (string/has-suffix? "/" r) (string/has-suffix? " " r) (string/has-suffix? "”:" r) (string/has-suffix? "at" r))
+           (string/format "a row ends between folders at 100: %j" rows)))
+  (history/replace-composer-text model "")
+  (set home/admin-call was))
+
 (finish)
