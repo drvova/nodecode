@@ -936,17 +936,15 @@
                 :search-placeholder "Type to search profiles…" :empty-label "No profiles"
                 # → and Delete act on a home of its own: the row on it says them.
                 # The default home is never deleted: its row offers no Delete.
-                # The home running here (marked *) has nothing for Enter to do,
-                # and is never deleted.
+                # The home running here (marked *, or :here from outside the
+                # roster) has nothing for Enter to do and is never deleted, but
+                # → opens what it can do.
                 :hint-for (fn [dialog]
                             (def r (dialog/picker-highlighted-row dialog))
                             (def v (get r :value))
-                            (cond (= :here v) "esc close  ↑↓ navigate"
-                                  (and (string? v) (= "*" (r :mark))) "→ more  esc close  ↑↓ navigate"
+                            (cond (or (= :here v) (and (string? v) (= "*" (r :mark)))) "→ more  esc close  ↑↓ navigate"
                                   (= "default" v) "enter switch  → more  esc close  ↑↓ navigate"
                                   (string? v) "enter switch  → more  del/ctrl+x delete  esc close  ↑↓ navigate"
-                                  # Nothing to switch to, but what it can do is a home's.
-                                  (= :here v) "→ more  esc close  ↑↓ navigate"
                                   "enter choose  esc close  ↑↓ navigate"))))
        (put d :on-arrow (fn [model dialog code]
                           (def v (dialog/picker-highlighted-value dialog))
