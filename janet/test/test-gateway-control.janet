@@ -188,6 +188,9 @@
   (check (nil? (store/session (st) child)) "nothing stored while it stands by")
   (gateway/materialize-standby child)
   (check (= "forky" (api/shown-name child)) "the name kept is its name once it is durable")
+  (def again (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" "Side quest"}))
+  (check (and (= "Side quest" (again "title")) (not (again "pending")))
+         (string/format "a fork made durable before its first prompt is kept, and its rename says so: %j" again))
   # Kept, its own start is when it was forked, said beside what it came off.
   (def kept (api/session-markdown child))
   (check (not (string/find "Started" kept)) (string "no Started later than the turns under it: " kept))

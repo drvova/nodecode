@@ -388,7 +388,10 @@
              @{"session_id" sid "title" t "pending" true})
            (let [t (set-title! sid title)
                  # A session with no prompt yet is listed once it has one.
-                 unsent (when-let [s (store/session (st) sid)] (not (s :prompted)))]
+                 # A fork /context or /btw made durable is listed by its
+                 # name already (tui/commands' listable-sessions): it is kept.
+                 unsent (when-let [s (store/session (st) sid)]
+                          (not (or (s :prompted) (and (s "parent") (s "title")))))]
              (if unsent @{"session_id" sid "title" t "pending" true} @{"session_id" sid "title" t})))))
 
 # ------------------------------------------------------------- the target
