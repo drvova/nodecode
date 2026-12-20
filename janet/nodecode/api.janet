@@ -1070,8 +1070,12 @@
         "text" (when (not (util/blank? (row :text)))
                  (flush)
                  (if (= "user" (row :role))
-                   (do (set speaker :you) (put turns (row :turn-id) true)
-                     (array/push blocks (string "**You**" (if-let [t (local-stamp (stamps (row :turn-id)))] (string " · " t) "")))
+                   (do (set speaker :you)
+                     # A turn's later words are a steer, added while it
+                     # ran: no prompt, no turn, no time of their own.
+                     (array/push blocks (if (turns (row :turn-id)) "**You** (added while it ran)"
+                                          (string "**You**" (if-let [t (local-stamp (stamps (row :turn-id)))] (string " · " t) ""))))
+                     (put turns (row :turn-id) true)
                      (array/push blocks (row :text))
                      (def n (length (get-in row [:metadata "images"] [])))
                      (when (pos? n) (array/push blocks (string "_Sent with " n " picture" (if (= n 1) "" "s") "_"))))

@@ -921,6 +921,20 @@
   (check (deep= @["first to go" "kept one" "newest one" "evicted" "the fork's own"] (replayed child))
          (string/format "kept, the eviction stands once, before its first prompt: %j" (replayed child))))
 
+(deftest "an export writes a steer as added to its turn, not as a prompt of its own"
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(ev/sleep 0.5)\n1"}}]})
+  (array/push (m :script) {:text "done, and the date"})
+  (def sid (turn/new-session :cwd (workspace)))
+  (def r (turn/submit sid (turn/content-of "Run sleep then say done")))
+  (wait-until |(find |(= "turn.tool_call_started" ($ "type")) (store/session-events (st) sid)))
+  (check (= "accepted" ((turn/steer sid (r :turn_id) (turn/content-of "also tell me the date")) :status)))
+  (check (= "turn.completed" ((turn/await-turn sid (r :turn_id) 20) "type")))
+  (def md (api/session-markdown sid))
+  (check (string/find "also tell me the date" md) md)
+  (check (= 1 (length (string/find-all "**You** · " md))) (string "one prompt heading for the one turn: " md))
+  (check (string/find "**You** (added while it ran)\n\nalso tell me the date" md) md)
+  (check (string/find "· 1 turn\n" md) md))
+
 ((m :close))
 (deftest "the store's sessions: a rename is no activity, and a prompted session says so"
   (def st (store/open (util/path-join (scratch-home "store-activity") "history.jsonl")))
