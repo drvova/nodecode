@@ -583,4 +583,20 @@
     (check (index-of "• Waiting 6s · running" vis) (string/format "%d rows: the running call shows: %q" h vis))
     (check (= "waiting 6s · 3.4s" (last vis)) (string/format "%d rows: the status lane ends the band: %q" h vis))))
 
+(deftest "band: over a long answer scrolled under a long prompt's pin, a pin of any height shows the prompt's first line, never a bare marker"
+  (def p (prompt-ref))
+  (def body [["" p] ;(seq [i :range [0 25]] [(string "line " i) p]) ["" p]])
+  (def rows [;body "" ;(seq [i :range [0 80]] (string "a" i)) ""])
+  (var pins 0)
+  (each h (range 4 40)
+    (def w (band-of h rows))
+    (m/band-window-goto-bottom w)
+    (def vis (map |(string/trim ($ 1)) (m/band-window-visible w)))
+    (when-let [[_ pinned] (m/band-window-pinned w)]
+      (when (pos? pinned)
+        (++ pins)
+        (check (index-of "line 0" (array/slice vis 0 pinned))
+               (string/format "%d rows: the pin shows the prompt's first line: %q" h (array/slice vis 0 (inc pinned)))))))
+  (check (pos? pins) "some heights pin the prompt"))
+
 (finish)

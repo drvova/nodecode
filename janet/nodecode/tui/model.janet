@@ -152,15 +152,20 @@
   (+ end (if (and next (blank-band-row? next)) 1 0)))
 
 (defn- pin-cut
-  "[FROM HEAD LAST] of a prompt card pinned in ROWS rows from START that
-  cannot show whole (S its top pad row): HEAD rows from FROM, then the
-  marker, then the last line when LAST.  Rows are scarce under 4: the pad
-  goes first, then the last line -- the first line, where the clock is,
-  stays."
-  [s start rows]
+  "[FROM HEAD LAST MARKER] of a prompt card pinned in ROWS rows from START
+  that cannot show whole (its span [S E], S its top pad row): HEAD rows
+  from FROM, then the marker when MARKER, then the last line when LAST.
+  Rows are scarce under 4: the pad goes first, then the last line, then
+  the marker -- the first line, where the clock is, stays: a pin of one
+  row is that line, never a count with no word of the prompt.  (A
+  one-line prompt's marker row is its line.)"
+  [[s e] start rows]
+  (def marker (or (>= rows 2) (<= (- e s 2) 1)))
   (def last (>= rows 3))
   (def pad (and (= start s) (>= rows 4)))
-  [(if (and (= start s) (not pad)) (inc s) start) (max 0 (- rows 1 (if last 1 0))) last])
+  [(if (and (= start s) (not pad)) (inc s) start)
+   (if marker (max 0 (- rows 1 (if last 1 0))) rows)
+   last marker])
 
 (def band-short-rows
   "A band this short (a short window, or one under a docked panel) ends on
@@ -266,7 +271,7 @@
     (set rows (min rows (max 1 (- budget spacer))))
     (set spacer (min spacer (- budget rows))))
   (def omitted (if (and (pos? rows) (> (dec e) (+ start rows)))
-                 (let [[from head last] (pin-cut s start rows)]
+                 (let [[from head last] (pin-cut span start rows)]
                    (- (- e s 2) (- head (- (inc s) from)) (if last 1 0)))
                  0))
   [start rows (if (pos? rows) spacer 0) omitted])
@@ -430,9 +435,9 @@
     (def [start rows content-start] pinned)
     (def pspan (find |(and (<= ($ 0) start) (< start ($ 1))) (w :prompt-spans)))
     (def [_ _ spacer omitted] (band-window-prompt-header w pspan (band-window-at-bottom? w)))
-    (def [from head last] (if (pos? omitted) (pin-cut (pspan 0) start rows) [start rows false]))
+    (def [from head last marker] (if (pos? omitted) (pin-cut pspan start rows) [start rows false false]))
     (when (pos? head) (array/push prefix [from head]))
-    (when (pos? omitted)
+    (when marker
       # One line hidden is that line, in the marker's own row: a marker
       # would cover what it stands for and save nothing.
       (array/push prefix (if (= 1 omitted)
