@@ -349,21 +349,24 @@
 (defn- named-text
   "The status a rename says: the new title, then NOTES and KEPT (a note
   said last: a fork's name is lost unless a prompt is sent).  The notes are
-  always said; the name is cut once at a word with an … to the status row's
-  room, keeping its start, the part the header shows and the user knows it
-  by, while 24 columns of it (or all of it, shorter) still fit beside them.
-  Short of that the line is said whole, wrapping to a second row, rather
-  than cut to a few words.  CLEARED, the name was saved empty: TITLE is the
-  name the session goes by now."
+  always said, and so is the name, wrapping to a second row: a wider window
+  never shows less of it.  Only a line past two rows cuts the name, once at
+  a word with an … to the status row's room, keeping its start, the part
+  the header shows and the user knows it by, while 24 columns of it (or all
+  of it, shorter) still fit beside the notes; short of that it is said
+  whole rather than cut to a few words.  CLEARED, the name was saved empty:
+  TITLE is the name the session goes by now."
   [model title &opt notes kept cleared]
   (def [lead close] (if cleared ["Name cleared: now “" "”"] ["Named: " ""]))
   (def tail (string close ;(or notes []) (or kept "")))
-  (def room (- (composer/status-width model) (text/display-width lead) (text/display-width tail)))
+  (def width (composer/status-width model))
+  (def room (- width (text/display-width lead) (text/display-width tail)))
+  (def whole (string lead title tail))
   (cond
     (not (and (string? title) (pos? (length (string/trim title)))))
     "Name cleared: the first prompt's line names the session"
-    (< room (min 24 (text/display-width title)))
-    (string lead title tail)
+    (or (<= (length (composer/status-text-lines whole width)) 2) (< room (min 24 (text/display-width title))))
+    whole
     (composer/titled-status model lead title tail)))
 
 (defn- name-session

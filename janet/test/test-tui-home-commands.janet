@@ -1252,7 +1252,7 @@ print(json.dumps(res))
   (def sent (get-in (last calls) [2 "title"]))
   (check (= "A plain ascii session title that keeps going and going well past" sent) sent)
   (check (string/find "cut at a word (64-character limit)" (status-said model)) (status-said model))
-  (check (<= (text/display-width (status-said model)) (composer/status-width model)) (string "on one status row: " (status-said model)))
+  (check (= (string "Named: " sent " · cut at a word (64-character limit)") (status-said model)) (string "the name whole: " (status-said model)))
   (run-line model "/rename Short one")
   (check (= "Named: Short one" (status-said model)) "a title that fits says nothing of a cut")
   (check (deep= ["あいうえ" :chars] (util/clip-words "あいうえお" 4)) "characters, never bytes")
@@ -1277,18 +1277,11 @@ print(json.dumps(res))
     (def said (status-said model))
     (def name (string/slice said (length "Named: ") (or (string/find " · " said) (length said))))
     (check (string/find "cut at a word (64-character limit)" said) (string w ": the cut is said: " said))
-    (if (= w 60)
-      # No room for 24 columns of the name beside the note: the line wraps,
-      # the name whole, not cut to a few words.
-      (do (check (= name saved) (string w ": the name whole: " said))
-        (check (string/find "sixty four" (status-shown model)) (string "every word painted: " (status-shown model)))
-        (check (string/find "limit)" (status-shown model)) (status-shown model)))
-      # Beside the note, the name keeps its start, the part the header
-      # shows, cut at a word with an … (not 'Named: …name that keeps').
-      (let [shown (if (string/has-suffix? "…" name) (string/slice name 0 -4) name)]
-        (check (<= (text/display-width said) (composer/status-width model)) said)
-        (check (and (not (string/has-prefix? "…" name)) (string/has-prefix? shown saved)) (string w ": the name's start: " said))
-        (check (or (= shown saved) (= 32 (get saved (length shown)))) (string w ": cut at a word: " said)))))
+    # The line fits two rows: it wraps, the name whole at either width, not
+    # cut to a few words (a wider window never shows less of it).
+    (check (= name saved) (string w ": the name whole: " said))
+    (check (string/find "sixty four" (status-shown model)) (string "every word painted: " (status-shown model)))
+    (check (string/find "limit)" (status-shown model)) (status-shown model)))
   (set commands/api-call was))
 
 (deftest "/cancel with no turn running says so in a sentence; with one, it stops it"
@@ -1318,7 +1311,7 @@ print(json.dumps(res))
   (check (= "cancel" ((first (slash/suggestions "/can")) :name)) "the slash menu offers it")
   (put model :turn-in-flight nil))
 
-(deftest "a rename's status is cut once, to the room the status row has"
+(deftest "a rename's status that fits two rows says the name whole, cut nowhere"
   (stub)
   (def was commands/api-call)
   (set commands/api-call home/api-call)
@@ -1326,9 +1319,8 @@ print(json.dumps(res))
   (def model (frame-model 70 22))
   (run-line model (string "/rename " (string/repeat "ABCDEFGHIJ" 6) "FF"))
   (def said (status-said model))
-  (check (string/has-suffix? "…" said) said)
-  (check (not (string/find " …" said)) (string "one cut, no second ' …': " said))
-  (check (<= (length said) (+ 2 (m/composer-text-width 70))) said)
+  (check (= (string "Named: " (string/repeat "ABCDEFGHIJ" 6) "FF") said) said)
+  (check (not (string/find "…" (status-shown model))) (string "no cut: " (status-shown model)))
   (set commands/api-call was))
 
 (deftest "/status lists a cell by name, then its state, its version and what it is, in lower case"
@@ -3464,5 +3456,20 @@ print(json.dumps(res))
   (set home/admin-call was)
   (check (= (os/realpath (os/cwd)) (get (first asked) "source")) (string/format "the session's folder's parent: %j" asked))
   (check (= (util/path-join (os/cwd) "test") (get (first asked) "base")) "a path the import cannot find is read from there too"))
+
+(deftest "/rename of a spaceless name past 64 characters shows the whole cut name at 100 columns, as at 60"
+  (stub)
+  (def was commands/api-call)
+  (set commands/api-call home/api-call)
+  (set answers @{["POST" "/api/gateway/sessions/s-home/title"] (fn [body] @{"title" (body "title") "same_name" true})})
+  (def word "aaaaaaaaaabbbbbbbbbbccccccccccddddddddddeeeeeeeeeeffffffffffgggggggggghhhhhhhhhh")
+  (each w [60 100]
+    (def model (frame-model w 24))
+    (run-line model (string "/rename " word))
+    (def said (status-said model))
+    (check (= (string "Named: " (string/slice word 0 64) " · cut to 64 characters · another session has this name") said)
+           (string w ": the whole cut name and its notes: " said))
+    (check (not (string/find "…" (status-shown model))) (string w ": nothing more is cut: " (status-shown model))))
+  (set commands/api-call was))
 
 (finish)
