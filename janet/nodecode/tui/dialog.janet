@@ -639,6 +639,7 @@
           (detail-fits left) (if most (last heads) detail)
           ""))
 
+  (var tucked false)
   # A yielding row in a section of its own (columns 6): its column, or no detail.
   (def section (and columns (row :detail-yields) (not (row :no-size)) (get columns 6)))
   (def columns (if (number? section) (let [c (array ;columns)] (put c 1 section) c) columns))
@@ -675,12 +676,21 @@
     # detail-fits below) is left out before the label is cut, so the label
     # has the row.
     (when (and room (not run-on) (pos? (length detail)) (not (row :detail-segs)))
-      (set detail (detail-in (- (room-past-key) (columns 1) 2))))
+      (def whole [detail ;(detail-heads detail)])
+      (defn whole-in [left] (find |(<= (theme/text-display-width $) left) whole))
+      (def aligned (detail-in (- (room-past-key) (columns 1) 2)))
+      # A short label whose detail the column leaves no whole part of
+      # tucks it two columns past itself where a part fits whole there
+      # (`* home  running here'), rather than cut or drop it.
+      (def tuck (and (not header) (< label-width (columns 1)) (not (whole-in (- (room-past-key) (columns 1) 2)))
+                     (whole-in (- (room-past-key) label-width 2))))
+      (set tucked (truthy? tuck))
+      (set detail (or tuck aligned)))
     (def free (and room (zero? (length detail)) (not (row :detail-segs)) (room-past-key)))
     # Never past the row: a label column wider than what the row leaves
     # (no detail beside it at 40) is cut here, its badge kept, rather
     # than run off the panel's edge with it.
-    (def room (cond run-on label-width
+    (def room (cond (or run-on tucked) label-width
                     (and free (> free (columns 1))) free
                     (min (columns 1) (max 1 (room-past-key)))))
     # A badge (`current', `main') stays whole: the title gives way to it.
@@ -713,7 +723,7 @@
            (array/concat (lay/clip-segs text (- room badge-width) :mark "…" :tight (row :cut-tight)) badge)
            (lay/clip-segs label-segs room :mark "…" :tight (row :cut-tight) :words (row :heading)))))
   (def key-width (if columns (columns 0) (lay/segs-display-width key-segs)))
-  (def label-width (if columns (columns 1) (lay/segs-display-width label-segs)))
+  (def label-width (if (and columns (not tucked)) (columns 1) (lay/segs-display-width label-segs)))
   (def mark-width (if columns (columns 2) (theme/text-display-width (row :mark))))
   (defn pad [gap want have] (lay/spaces (+ gap (max 0 (- want have)))))
   (def segs @[])
@@ -1481,7 +1491,10 @@
               # show: they keep the least they are shown in, and the names
               # give way past that.
               (def badge-room (if (some |(and ($ :badge) (detailed? $)) (dialog :rows)) 10 0))
-              (def floor (min (max 0 ;(seq [[w row] :in (map tuple widths (dialog :rows)) :when (detailed? row)] (w 1)))
+              # (Only the labels that size the column count: a yielding
+              # row's long one -- the roster's `+ Install a distribution'
+              # beside its homes -- runs on past it, or drops its detail.)
+              (def floor (min (max 0 ;label-widths)
                               (+ 12 badge-room)
                               (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0)
                                  (if (report-rows? (dialog :rows)) (+ 2 dialog-detail-least) 8))))

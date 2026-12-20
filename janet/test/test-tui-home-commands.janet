@@ -559,7 +559,7 @@
     (def model (frame-model 70 20))
     (run-line model "/profile")
     (def line (find |(string/find "running here" $) (map mouse/plain-frame-row (frame/compose-frame model))))
-    (check (string/find "…/run/home" line) line)
+    (check (peg/match ~(* (thru "…/") (thru "run/home")) line) line)
     (press model :escape))))
 
 (deftest "/profile: the roster, a new profile, boot by default, export, delete"
@@ -3243,5 +3243,14 @@ print(json.dumps(res))
   (set commands/lane-call lane)
   (set commands/admin-call admin)
   (set commands/api-call api))
+
+(deftest "/profile: a narrow roster keeps a home's state where it fits beside the name"
+  (with-home (fn [] (each [w h want] [[34 12 "* home  running here"] [40 16 "running here"]]
+    (def model (frame-model w h))
+    (run-line model "/profile")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def line (find |(string/find "* home" $) rows))
+    (check (and line (string/find want line)) (string/format "%dx%d: %j\n%s" w h line (string/join rows "\n")))
+    (press model :escape)))))
 
 (finish)
