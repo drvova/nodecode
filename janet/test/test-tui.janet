@@ -3462,4 +3462,24 @@ print(json.dumps({"seen": seen}))
     (check (not (string/find "line" (string/join rows " "))) (string "no count narrower than 40: " said))
     (check (<= (length rows) 2) (string "at most two rows: " said))))
 
+(deftest "markdown: a wrapped grid keeps a short cell whole beside a long column that wraps either way"
+  # `项目甲' (6 columns) stays on one row at 60-140 columns rather than
+  # `项目' over `甲', and `In Progress' beside a long description.
+  (def zh (string "| 名称 | Link | 备注 |\n|---|---|---|\n"
+                  "| 项目甲 | https://example.com/a/very/long/path/that/keeps/going/and/going/index.html?query=1 | 这是第一个项目的备注，内容详细完整，请及时查看确认。 |\n"
+                  "| 项目乙 | https://example.com/docs/guide/advanced-configuration?query=1 | 这是第二个项目的备注，内容详细完整，请及时查看确认。 |"))
+  (each w [60 80 100 140]
+    (def texts (map |($ :text) (filter |(not ($ :rule)) (md/markdown-llines zh :width w))))
+    (def shown (string/join texts "\n"))
+    (check (all |(string/find "│" $) texts) (string w ": a grid\n" shown))
+    (each name ["项目甲" "项目乙"]
+      (check (some |(string/find name $) texts) (string w ": " name " whole\n" shown))))
+  (def en (string "| Name | Owner | Status | Description |\n|---|---|---|---|\n"
+                  "| Alpha Node | Jane Smith | In Progress | Handles all inbound routing for the eastern region and its failover links to the backup site |\n"
+                  "| Beta Node | John Doe | Done | Archived |"))
+  (def texts (map |($ :text) (filter |(not ($ :rule)) (md/markdown-llines en :width 120))))
+  (def shown (string/join texts "\n"))
+  (each cell ["Alpha Node" "Jane Smith" "In Progress"]
+    (check (some |(string/find cell $) texts) (string "120: " cell " whole\n" shown))))
+
 (finish)

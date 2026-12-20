@@ -36,8 +36,10 @@
   them: fixed and fitted columns as asked, :grow columns sharing what is
   left (the first taking the odd column); a fitted column narrows, last
   first, when they do not all fit, or under FAIR each fitted column keeps
-  its :min (a column's floor, its longest word say) and they share the rest
-  of the room in proportion to how much wider than that floor each is."
+  its :min (a column's floor, its longest word say), a short column takes
+  its whole width while the others still keep theirs, and they share the
+  rest of the room in proportion to how much wider than that floor each
+  is."
   [columns rows width &named gap fair]
   (default gap 2)
   (def n (length columns))
@@ -54,8 +56,17 @@
   (when (and fair (neg? left) (not (empty? fitted)))
     (def floors (tabseq [i :in fitted] i (min (out i) (or (get (columns i) :min) 0))))
     (def excess (tabseq [i :in fitted] i (- (out i) (floors i))))
+    (var spare (max 0 (+ left (sum excess))))
+    # A short column (12 wide at most, or 3 over its floor) takes its whole
+    # width first, the nearest whole first, while the rest keep their
+    # floors: `项目甲' and `In Progress' stay on one row beside a URL
+    # column that wraps either way.
+    (each i (sort-by |(excess $) (filter |(or (<= (out $) 12) (<= (excess $) 3)) fitted))
+      (when (<= (excess i) spare)
+        (-= spare (excess i))
+        (put floors i (out i))
+        (put excess i 0)))
     (def total (sum excess))
-    (def spare (max 0 (+ left total)))
     # Each its floor and its share of the spare, the odd columns going to
     # the widest first.
     (each i fitted (put out i (+ (floors i) (if (pos? total) (div (* spare (excess i)) total) 0))))
