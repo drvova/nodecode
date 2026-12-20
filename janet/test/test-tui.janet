@@ -3128,4 +3128,17 @@ print(json.dumps({"seen": seen}))
     (check (find |(string/has-prefix? " Description" $) texts) (string w ": the label whole on its row:\n" shown))
     (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width"))))
 
+(deftest "frame: a queued prompt's status and a refused command's say what happened, capitalised, no command names"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 100 30))
+  (defn frame-of [payload] @{:type :gateway-frame :frame {"payload" payload}})
+  (defn said [] (get-in model [:composer-status :text] ""))
+  (frame/update model (frame-of {"type" "gateway_turn_command_result"
+                                 "result" {"status" "queued" "command" "start_turn" "command_id" "c-q"}}))
+  (check (= "Queued behind the running turn" (said)) (said))
+  (each [command words] [["start_turn" "Not sent"] ["steer_turn" "Not added to the turn"] ["cancel_turn" "Could not stop"]]
+    (frame/update model (frame-of {"type" "gateway_turn_command_result"
+                                   "result" {"status" "rejected" "command" command "command_id" "c-r" "message" "no turn is running"}}))
+    (check (= (string words ": no turn is running") (said)) (said))))
+
 (finish)

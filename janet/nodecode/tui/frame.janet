@@ -853,10 +853,17 @@
               # An admin call's caller says its own refusal, in its own
               # place (a sheet's flash): the internal word would only echo it.
               (unless (= "admin" (r "command"))
-                (composer/show-status model (string (r "command") ": " (or (r "message") "rejected")) :error-p true)))
+                # What did not happen, in words, never the command's name.
+                (composer/show-status model (string (case (r "command")
+                                                      "start_turn" "Not sent"
+                                                      "steer_turn" "Not added to the turn"
+                                                      "cancel_turn" "Could not stop"
+                                                      "Not done")
+                                                    (if-let [why (r "message")] (string ": " why) ""))
+                                      :error-p true)))
             (and (= "start_turn" (r "command")) (= "queued" (r "status")))
             (do (ig/drop-submitted-prompt (model :state) (r "command_id"))
-              (composer/show-status model "queued behind the running turn"))))
+              (composer/show-status model "Queued behind the running turn"))))
     # The organism's open questions: each new one shown once; a typed line
     # naming a choice of the oldest answers it (submit).
     "organism.questions"
