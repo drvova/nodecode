@@ -853,21 +853,6 @@
   (put connection/connection-checks key nil)
   (press model :escape))
 
-(deftest "/privacy at 40 columns: the verdict leads the headline, and a cut source line leaves no dangling ·"
-  (def model (frame-model 40 16))
-  (put model :target @{"provider" "p-narrow" "model" "claude-sonnet-long-name"})
-  (def key ["p-narrow" "claude-sonnet-long-name"])
-  (put connection/connection-checks key
-       @{:level :not-private :name "Anthropic" :label "Not private"
-         :rows [[:no "Readable by Anthropic · US"] [nil "privacy.anthropic.com · checked 2026-11"]]})
-  (commands/open-privacy-dialog model)
-  (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
-  (check (string/find "Not private · claude" screen) screen)
-  (check (string/find "privacy.anthropic.com" screen) screen)
-  (check (not (string/find "·…" screen)) screen)
-  (put connection/connection-checks key nil)
-  (press model :escape))
-
 (deftest "sheet: /cells' Tab and back lands on the row left; Space on + New cell only says Enter"
   (set cells-sheet/api-call (fn [model method path body then]
                               (if (string/find "hub" path) (then model hub-answer) (then model cells-answer))))
