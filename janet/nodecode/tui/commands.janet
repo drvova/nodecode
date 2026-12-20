@@ -1825,6 +1825,12 @@
   (cond (paint/home-screen? model) "Nothing to export yet: the session has no prompt"
         (m/unsent-fork? model) (home/unsent-fork-text "export" model)))
 
+(defn- theme-names-matching
+  "The catalog's themes the words WORDS find, best first, as the /themes
+  picker's search finds them (a word inside a name: `kitty')."
+  [words]
+  (list/rank (themes/theme-catalog) words (fn [name] [name])))
+
 (defn run-export
   "/export ARGS: this shell's session as Markdown, in a file where this
   shell runs (markdown-export-path).  The gateway writes the text, this
@@ -1957,7 +1963,10 @@
                 "redo" (bare "redo" |(step-checkpoint $ "redo"))
                 "themes" (fn [model args]
                            (if (empty? args) (open-themes-dialog model)
-                             (try (let [name (themes/canonical-theme-name args)]
+                             (try (let [name (themes/canonical-theme-name args)
+                                        # No name begun: a word inside one, as the picker's search finds it.
+                                        found (theme-names-matching args)
+                                        name (if (and (= name args) (one? (length found))) (first found) name)]
                                     (themes/engage-theme :name name) (themes/save-theme-selection name)
                                     (put model :transcript-dirty true) (show model (string "Theme: " name)))
                                ([e] (def begun (themes/theme-names-begun args))
@@ -1975,6 +1984,11 @@
                                                     (string "“" args "” begins " (length begun) " themes: "
                                                             (string/join (array/slice begun 0 (min 3 (length begun))) ", ")
                                                             (if (> (length begun) 3) ", …" ""))
+                                                    (> (length (theme-names-matching args)) 1)
+                                                    (let [found (theme-names-matching args)]
+                                                      (string "“" args "” matches " (length found) " themes: "
+                                                              (string/join (array/slice found 0 (min 3 (length found))) ", ")
+                                                              (if (> (length found) 3) ", …" "")))
                                                     (string "No theme named “" args "”: /themes alone lists them"))
                                                   (string "/themes: " e))))))
                            [model nil])

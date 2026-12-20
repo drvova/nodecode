@@ -4451,4 +4451,21 @@
   (put connection/connection-checks key nil)
   (press model :escape))
 
+(deftest "/themes WORD finds a word inside a name, as the picker's search does"
+  (def was (themes/saved-theme-selection))
+  (def model (frame-model))
+  (type-string model "/themes kitty")
+  (press model :enter)
+  (check (= "Theme: Hello Kitty Lo-Fi" (status-said model)) (status-said model))
+  (type-string model "/themes Daylight")
+  (press model :enter)
+  (check (= "Theme: Blueprint Daylight" (status-said model)) (status-said model))
+  (type-string model "/themes o")
+  (press model :enter)
+  (check (string/has-prefix? "“o” matches " (status-said model)) (status-said model))
+  (check (= "/themes o" (string/trim (composer-value model))) "several found: the line is kept")
+  (history/replace-composer-text model "")
+  (themes/save-theme-selection was)
+  (themes/engage-theme))
+
 (finish)
