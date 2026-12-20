@@ -174,14 +174,13 @@
   (def rows (map string (frame/compose-frame model)))
   (def text (string/join rows "\n"))
   (def summary (take-while |(not (string/find "██" $)) (drop-while |(not (string/find "Model" $)) rows)))
-  # A row that lost parts says so at its end, and no part is cut through.
-  (check (and (pos? (length summary))
-              (all |(or (not (string/find "…" $)) (string/has-suffix? " …" (string/trimr $))) summary)
-              (find |(string/has-suffix? " …" (string/trimr $)) summary)) text)
+  # A row that lost parts keeps whole ones, unmarked as a list row's
+  # dropped parts are (/status), and no part is cut through.
+  (check (and (pos? (length summary)) (not (find |(string/find "…" $) summary))) text)
   (check (string/find "evicts at 80% (160k)" text) "where eviction starts stays")
-  (check (deep= @["a" " · b" " …"] (map |($ :text) (dialog/fit-summary-segs [{:text "a"} {:text " · b · c"}] 7))) "a part cut off a segment's tail, marked")
+  (check (deep= @["a" " · b"] (map |($ :text) (dialog/fit-summary-segs [{:text "a"} {:text " · b · c"}] 7))) "a part cut off a segment's tail, unmarked")
   (check (deep= @["a"] (map |($ :text) (dialog/fit-summary-segs [{:text "a"} {:text " · b"}] 2))) "a segment of one part goes whole")
-  (check (deep= @["learned window · evicts at 85% (850k)" " …"] (map |($ :text) (dialog/fit-summary-segs [{:text "learned window · evicts at 85% (850k), down to 50%"}] 40))) "a part's , clause goes before the part")
+  (check (deep= @["learned window · evicts at 85% (850k)"] (map |($ :text) (dialog/fit-summary-segs [{:text "learned window · evicts at 85% (850k), down to 50%"}] 40))) "a part's , clause goes before the part")
   (check (deep= @["abc · de"] (map |($ :text) (dialog/fit-summary-segs [{:text "abc · de"}] 8))) "a row that fits is untouched")
   (press model :escape))
 
