@@ -3687,4 +3687,11 @@ print(json.dumps({"seen": seen}))
          (string/format "the columns line up at 8-column stops: %q" out))
   (check (= "ab  c\n    é   x" (uitext/expand-tabs "ab\tc\n\té\tx" 4)) "stops count columns from each line's start"))
 
+(deftest "transcript: a reply that opens with a code block carries its time on the block's label row"
+  (each src ["```go\nfunc main() {}\n```\nok" "```\nplain code\n```"]
+    (def rows ((lay/llines-rows (lay/stamp-transcript-llines (md/markdown-llines src :width 60) "5:51 PM" 60) 60) 1))
+    (check (not (some |(= "5:51 PM" (string/trim $)) rows)) (string "no row holds only the time:\n" (string/join rows "\n")))
+    (check (and (string/find "▌" (rows 0)) (string/has-suffix? "5:51 PM" (string/trimr (rows 0))))
+           (string "the time at the right of the label row:\n" (string/join rows "\n")))))
+
 (finish)
