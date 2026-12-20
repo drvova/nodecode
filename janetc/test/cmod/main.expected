@@ -47,9 +47,46 @@ bad slot #0, expected array, got (1)
 bad slot #0, expected struct, got (1)
 bad slot #0, expected buffer, got "str"
 6 7
-abstract true
+mymod/counter true
 true 8
 bad slot #0, expected mymod/counter, got 3
 1
 2 1
 1
+mymod/counter 10 10  dflt
+11 11
+true 16
+100 101 101
+count=101 101
+<mymod/counter count=101>
+cannot set :other on a counter
+counter get panicked
+arity mismatch, expected 1, got 2
+-1 1 0 true true
+@[3 50 101]
+value 
+each 101
+@[:value]
+mymod/plain  no setter no length
+mymod/counter true
+6
+49
+@[:a "b" (1 2)]
+caught: boom from janet
+(:ok 42)
+(:error {:code 7})
+(:error "failed on purpose")
+4
+@[10 20 30 400]
+20
+true 81
+5
+true
+error in a callback from a native module: cannot pass a value of type fiber to a native function
+@[(:m 3) (:n 2)]
+red 3 
+2 1
+1 2  2
+1 2 {:y 2}
+red true
+

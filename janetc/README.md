@@ -370,23 +370,42 @@ module required at run time.
 What works:
 - Values crossing the boundary in both directions: numbers, strings, symbols, keywords, nil,
   booleans, tuples, arrays, tables, structs and buffers (nested, also shared or cyclic), C
-  functions and abstract values the module made. A C function returned by the module becomes a
-  callable function, and it converts back to the same C pointer when passed to C again.
+  functions, Janet functions and abstract values the module made. A C function returned by the
+  module becomes a callable function, and it converts back to the same C pointer when passed to
+  C again.
 - Arrays, tables and buffers are copied in and copied back: for a call, each one passed (directly
   or inside another value) gets a C copy, and after the call returns, or panics, the caller's
   value takes the copy's contents, so `janet_array_push`, `janet_table_put`,
   `janet_buffer_push_*` and direct writes to `data`/`count` are visible to the caller. A Chez
   value reached several ways is one C value within a call (`same?` style pointer checks hold),
   and a result that is a passed-in container is the caller's own value. A container the module
-  makes and returns becomes a new value. Table and struct prototypes do not cross.
+  makes and returns becomes a new value. Table and struct prototypes cross both ways (the C
+  `proto` field), including a prototype C sets or clears on a passed-in table.
 - Abstract values: `janet_abstract` (and `_begin`/`_end`) makes a value that the program sees as
-  an opaque value of type `:abstract` (not the type's name) and can pass back to C, where
-  `janet_getabstract` and `janet_checkabstract` check its type. Its memory is outside the call
-  arena. One that never reaches the program is finalized (the type's `gc`) and freed when the
-  call ends. One that does is finalized and freed at a native call after the program drops it
-  and the Chez collector notices. No other abstract type method (`get`, `put`, `tostring`,
-  `call`, compare, marshal, ...) is used, and core abstract types (files, int64, ...) cannot be
-  passed.
+  an abstract value whose `type` is the type's name (`:mymod/counter`), and can pass back to C,
+  where `janet_getabstract` and `janet_checkabstract` check its type. Its memory is outside the
+  call arena. One that never reaches the program is finalized (the type's `gc`) and freed when
+  the call ends. One that does is finalized and freed at a native call after the program drops
+  it and the Chez collector notices. The type's methods work as in Janet: `get` (`get`, `in`,
+  and method calls such as `(:inc counter)` through a cfunction it returns; without one a
+  lookup gives nil), `put` (else "no setter for ..."), `call` (calling the value), `tostring`
+  (`string`, `print`, and `<name text>` in `%q`/`describe`), `compare` (`compare`, `<`, `sort`,
+  and `=`, between values of one type; other types order by type), `length` and `next`
+  (`next`, `keys`, `each`). Each runs like a native call (a panic is a Janet error). `hash`,
+  `marshal`, `unmarshal`, `bytes` and `gcmark` are not used, and core abstract types (files,
+  int64, ...) cannot be passed.
+- Callbacks: a Janet function passed to C is a `JanetFunction` (`janet_getfunction`,
+  `janet_optfunction`) that `janet_call` and `janet_pcall` run. The shim enters Chez through a
+  locked `foreign-callable`: the arguments are converted, the containers of the calls in
+  progress are brought up to date in both directions around the callback (so C sees what the
+  function did to them, and the reverse), and every error is caught in Chez and returned, so
+  `janet_call` raises it from C (as a panic `try` can catch) and `janet_pcall` returns
+  `JANET_SIGNAL_ERROR` with the value; no `longjmp` crosses Chez frames. A callback may call
+  native functions again (calls nest, each with its own arena mark). The `JanetFunction`
+  lives in the call arena and is valid until the outermost native call returns; it converts
+  back to the same Janet function. `janet_pcall`'s fiber argument is set to NULL. The callback
+  must return normally: a fiber switch or `yield` across it, or a continuation that leaves
+  it, is not supported.
 - Registration: `janet_cfuns`, `janet_cfuns_ext`, `janet_cfuns_prefix`,
   `janet_cfuns_ext_prefix`, `janet_def`, `janet_def_sm`. Docstrings and source maps are dropped.
 - Construction: the `janet_wrap_*`/`janet_unwrap_*` macros for the types above,
@@ -419,9 +438,9 @@ What works:
   as `@"..."`, an abstract value as `<name 0x...>`, and arrays, tables and structs as
   `<array 0x...>` and so on, as Janet does.
 
-What does not work: fibers, pointers, Janet functions and core abstract types, in either
-direction (passing one raises "cannot pass a value of type ..."). Calling back into Janet (`janet_call`, `janet_pcall`, `janet_dyn`) does not work, nor do the GC
-API, `janet_gcroot`, the event loop, marshalling, or any other function of the C API. Such a
+What does not work: fibers, pointers and core abstract types, in either direction (passing one
+raises "cannot pass a value of type ..."). `janet_dyn`, `janet_mcall`, `janet_continue` and the
+fiber API do not work, nor do the GC API, `janet_gcroot`, the event loop, marshalling, or any other function of the C API. Such a
 module fails to load with an undefined symbol error from `dlopen`. Values the module makes during a call
 (other than abstract values) are freed after the call returns, and the C copies of passed
 containers are too, so a module must not keep them in static variables between calls; an
