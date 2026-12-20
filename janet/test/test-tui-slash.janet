@@ -5218,4 +5218,27 @@
   (check (= "Set how hard the model reasons" (e :description)) (e :description))
   (check (not (string/find "provider-native" (slash/usage-text "think"))) (slash/usage-text "think")))
 
+(deftest "usage: scrolled to the end at any height, a one-row section's heading never covers its row"
+  (def week (usage-answer "7d"))
+  (put week "sessions" (seq [i :range [0 9]]
+                         @{"id" (string "s-" i) "title" (string "Session " i) "folder" "/home/x/src/app"
+                           "ms" 900 "cost_usd" 0.1 "calls" 1}))
+  (put week "folders" @[@{"folder" "/home/x/src/app" "sessions" 9 "ms" 8100 "cost_usd" 0.9}
+                        @{"folder" "/home/x/src/lib" "sessions" 1 "ms" 900 "cost_usd" 0.1}])
+  (stub-account @{"/api/gateway/usage?range=7d" week})
+  (var reached false)
+  (each h (range 14 41)
+    (def model (frame-model 80 h))
+    (put model :client @{})
+    (frame/run-slash model "/usage")
+    (press model :end)
+    (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def heading (find-index |(string/has-prefix? "Models" (string/trim $)) frame))
+    (when heading
+      (unless (rows-carry? frame "Spend") (set reached true))
+      (check (string/find "cyber-v1" (get frame (inc heading) ""))
+             (string/format "at %d rows the Models heading heads its row:\n%s" h (string/join frame "\n"))))
+    (press model :escape))
+  (check reached "some height scrolled with the Models heading in view"))
+
 (finish)

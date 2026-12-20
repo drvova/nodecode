@@ -624,9 +624,12 @@
   "The index of the heading over the section a VISIBLE-row window from
   OFFSET over ROWS opens inside of, painted over the window's top row so
   no row shows under no date while the rest of its section scrolls; nil
-  where the window opens on a heading, in a report, or one row tall."
+  where the window opens on a heading, in a report, or one row tall, and
+  where its top row is its section's last (painted over, the section
+  would show no row at all: a bare heading over the next one)."
   [rows offset visible]
-  (when (and (> visible 1) (pos? offset) (not (report-rows? rows)) (not (get (get rows offset) :heading)))
+  (when (and (> visible 1) (pos? offset) (not (report-rows? rows)) (not (get (get rows offset) :heading))
+             (get rows (inc offset)) (not (get (get rows (inc offset)) :heading)))
     (def at (do (var j (dec offset)) (while (and (>= j 0) (not (get (get rows j) :heading))) (-- j)) j))
     (when (and (>= at 0) (not (empty? (string (get (rows at) :label) ""))) (not (get (get rows (inc at)) :heading)))
       at)))
