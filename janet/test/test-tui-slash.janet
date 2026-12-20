@@ -4781,4 +4781,22 @@
   (check (= "No amount named “t3”: did you mean /evict through t3?" (said "/evict t3")) (said "/evict t3"))
   (check (string/has-suffix? "a percent or through TURN (t3)" (said "/evict bogus")) (string "the example is a held turn: " (said "/evict bogus"))))
 
+(deftest "the header title moves a column at a time as its room shrinks, never across the row to the left"
+  (def model (frame-model 130 30))
+  (put model :session-title "say the word blue, nothing else")
+  (ig/ingest-submitted-prompt (model :state) "hi")
+  (put (model :state) :session-usage @{:input 400 :cached 260000 :cost-known true :cost 0.004})
+  (put (model :state) :context-usage @{:input 5000 :cached 0 :cache-write 0 :provider "mock" :model "m"})
+  (var was nil)
+  (loop [w :down-to [130 100]]
+    (frame/update model (msg/window-size w 30))
+    (def r (lay/plain-frame-row (get (frame/compose-frame model) (model :header-y))))
+    (def at (string/find "say the word blue, nothing else" r))
+    (check at (string w ": the title whole: " r))
+    (when at
+      (def lane (or (find-index |(not= 32 $) (string/slice r (+ at 31))) 0))
+      (check (>= lane 8) (string w ": clear of the lane: " r))
+      (when was (check (<= (- was at) 1) (string w ": from column " was " to " at ": " r)))
+      (set was at))))
+
 (finish)
