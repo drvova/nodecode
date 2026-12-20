@@ -905,13 +905,16 @@
                                    |(say-opened $ (let [t (v "title")] (when (and (string? t) (pos? (length (string/trim t)))) t))
                                                 sid (v "cwd")))
                       (frame/note-session-cwd model (v "cwd"))))))))
-  (defn refuse [&opt why] (composer/refuse-line model line (or why (verbs/no-such-text "session" typed "/sessions lists them"))))
+  # The verb typed alone lists them (`/sessions zzzq' is not told to type /sessions):
+  # read now, for the refusals come from a later callback.
+  (def lists (string "/" (said-name "sessions") " alone lists them"))
+  (defn refuse [&opt why] (composer/refuse-line model line (or why (verbs/no-such-text "session" typed lists))))
   (defn refuse-unknown []
     (if short
       # The s- every id starts with is not counted: say so when it was typed.
       (refuse (verbs/no-such-text "session" typed
                                   (string "type at least 4 characters of an id"
-                                          (if (string/has-prefix? "s-" (string/ascii-lower typed)) " after s-" "") "; /sessions lists them")))
+                                          (if (string/has-prefix? "s-" (string/ascii-lower typed)) " after s-" "") "; " lists)))
       (refuse)))
   (defn listed-name [e]
     (when-let [t (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")])]

@@ -2780,7 +2780,7 @@
   (commands/execute-slash-command model "/resume s-nope")
   (check (= "s-other" (model :session-id)) "an unknown id moves nothing")
   (check (= "/resume s-nope" (editor/value (model :editor))) "the line stays to fix")
-  (check (= "No session named “s-nope”: /sessions lists them" (status-said model)) (status-said model))
+  (check (= "No session named “s-nope”: /resume alone lists them" (status-said model)) (status-said model))
   (set commands/api-call was)
   (each line ["/add" "/remove x" "/rollback 99" "/state"]
     (def model (frame-model 100 30))

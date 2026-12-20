@@ -939,7 +939,7 @@
   (def model (m/make-model :session-id "s-b"))
   (frame/update model (msg/window-size 100 30))
   ((commands/handlers "sessions") model "nope")
-  (check (= "No session named “nope”: /sessions lists them" (said model)) (string "an unknown id is refused as typed: " (said model)))
+  (check (= "No session named “nope”: /sessions alone lists them" (said model)) (string "an unknown id is refused as typed: " (said model)))
   (set commands/api-call was))
 
 (deftest "sessions: /resume finds a session by the start of its id, when only one id starts so"
@@ -994,7 +994,7 @@
   (frame/update model (msg/window-size 100 30))
   ((commands/handlers "sessions") model "zz")
   (check (= "s-b" (model :session-id)) "two letters move nothing")
-  (check (= "No session named “zz”: type at least 4 characters of an id; /sessions lists them" (said model)) (said model))
+  (check (= "No session named “zz”: type at least 4 characters of an id; /sessions alone lists them" (said model)) (said model))
   (check (index-of "/api/gateway/sessions?limit=300" asked) "the list is read for a session named so")
   ((commands/handlers "sessions") model "zzq4")
   (check (= "s-ZZQ4PN8G" (model :session-id)) "four characters find it")
@@ -1052,7 +1052,7 @@
   (def model (m/make-model :session-id "s-b"))
   (frame/update model (msg/window-size 100 30))
   ((commands/handlers "sessions") model "s-N9Q")
-  (check (= "No session named “s-N9Q”: type at least 4 characters of an id after s-; /sessions lists them"
+  (check (= "No session named “s-N9Q”: type at least 4 characters of an id after s-; /sessions alone lists them"
             (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text] ""))
   (set commands/api-call was))
 
@@ -1111,7 +1111,7 @@
   (def other (run "s-FLOWBBBB" "Flows main"))
   (check (= "s-FLOWAAAA" (other :session-id)) (string "from one of the two, the other: " (said other)))
   (def none (run "s-b" "Nothing like it"))
-  (check (= "No session named “Nothing like it”: /sessions lists them" (said none)) (said none))
+  (check (= "No session named “Nothing like it”: /sessions alone lists them" (said none)) (said none))
   (set commands/api-call was))
 
 
@@ -1176,6 +1176,19 @@
   (check (= "hi again" ((dialog/current model) :input)) "a name given is pre-filled")
   (frame/update model (msg/key :escape))
   (frame/update model (msg/key :escape))
+  (set commands/api-call was))
+
+(deftest "sessions: an unknown name is told the verb alone lists them, never to type the command just typed"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (= path "/api/gateway/sessions?limit=300") @[] @{:error "not found"}))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  (each verb ["sessions" "resume"]
+    (commands/execute-slash-command model (string "/" verb " zzzq"))
+    (def said (get-in model [:composer-status :text] ""))
+    (check (= (string "No session named “zzzq”: /" verb " alone lists them") said) (string verb ": " said))
+    (editor/reset (model :editor)))
   (set commands/api-call was))
 
 (finish)
