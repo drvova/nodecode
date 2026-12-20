@@ -833,4 +833,26 @@
             (commands/navigated-text model redo @{"response" @{"redone_turns" 4}}))
          "the next /redo: the branch the move left, four turns of it"))
 
+(deftest "tree: a search matches the words as typed, not letters scattered through a row"
+  (def turns
+    @[@{"kind" "user_message" "turn_id" "t1" "log_position" 1 "on_head_chain" true "is_head" false
+        "turn_number" 1 "prompt" "Run sleep 4 then say done" "parent_turn_id" :null "depth" 0 "lanes" @[] "fork" false
+        "started_at" "2026-08-03T12:00:00.000Z" "ended_at" "2026-08-03T12:00:05.000Z" "ending" "completed"}
+      @{"kind" "user_message" "turn_id" "t2" "log_position" 2 "on_head_chain" true "is_head" true
+        "turn_number" 2 "prompt" "Run sleep 4 then say done" "steers" @["also say yo"] "parent_turn_id" "t1"
+        "depth" 0 "lanes" @[] "fork" false
+        "started_at" "2026-08-03T12:01:00.000Z" "ended_at" "2026-08-03T12:01:05.000Z" "ending" "completed"}])
+  (stub-gateway @{base [200 @{"checkpoints" turns}]})
+  (def model (frame-model 100 30))
+  (commands/execute-slash-command model "/tree")
+  (def d (dialog/current model))
+  (each c "yo" (press model (string/from-bytes c)))
+  (check (deep= @["t2"] (map |(get-in $ [:value :turn-id]) (turn-rows d)))
+         (string/format "only the steer that says yo: %j" (map |(get-in $ [:value :turn-id]) (turn-rows d))))
+  (check (string/has-prefix? " 1 matching · " (d :context)) (d :context))
+  (press model :backspace) (press model :backspace)
+  (each c "SAY DONE" (press model (string/from-bytes c)))
+  (check (= 2 (length (turn-rows d))) "words in any case find every row that holds them")
+  (press model :escape))
+
 (finish)

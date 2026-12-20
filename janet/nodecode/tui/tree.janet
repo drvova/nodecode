@@ -1007,6 +1007,14 @@
                                    (get dialog/footer-hint-sets :session-tree)))
            :kind :session-tree
            :on-arrow tree-fold-gesture
+           # A search finds the words typed as they stand in a row -- its
+           # ask, the prompt's other lines and steers, a call's command --
+           # as the sessions picker does: scattered letters are no match.
+           :search-match (fn [r q]
+                           (def q (string/ascii-lower (string/trim q)))
+                           (and (not (r :heading))
+                                (truthy? (find |(and (bytes? $) (string/find q (string/ascii-lower $)))
+                                               [(r :label) (r :search)]))))
            # The highlight fetch is a whole staged-diff read on the gateway,
            # so it is staged, never paid between the keystroke and the rows:
            # the selected row's files chrome lands on the frame clock.
