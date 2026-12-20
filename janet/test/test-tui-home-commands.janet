@@ -2565,4 +2565,43 @@ print(json.dumps(res))
   (set commands/admin-call admin)
   (set commands/api-call api))
 
+(deftest "an unsent fork's notes keep what to do whole at 56 and 40 columns: leaving it, /rename, /fork, /undo, /evict"
+  (stub)
+  (def was commands/api-call)
+  (set commands/api-call home/api-call)
+  (set answers @{["POST" "/api/gateway/sessions/s-home/title"] (fn [body] @{"title" (body "title") "pending" true})})
+  (defn shown [model] (string/join (map string/trim (string/split "\n" (status-shown model))) " "))
+  (defn unsent [w h]
+    (def model (frame-model w h))
+    (put model :standby-fork @{"id" "s-home" "parent_id" "s-up" "title" nil "message_count" 0 "unsent" true})
+    # The turns it carries from its parent.
+    (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+    model)
+  # At 56 the name gives way to what became of the fork.
+  (def model (unsent 56 20))
+  (run-line model "/rename Branch B")
+  (commands/switch-to model "s-up")
+  (check (= "Left the unsent fork: nothing was kept" (shown model)) (shown model))
+  # At 40 a note too long for its row wraps rather than lose its end.
+  (def model (unsent 40 16))
+  (run-line model "/rename X")
+  (check (= "Named: X · kept once you send a prompt" (shown model)) (shown model))
+  (each [line verb] [["/fork" "fork"] ["/undo" "undo"] ["/evict" "evict"]]
+    (run-line model line)
+    (check (= (string "Nothing to " verb " yet: send a prompt first") (shown model)) (string line ": " (shown model))))
+  (commands/switch-to model "s-up")
+  (check (= "Left the unsent fork: nothing was kept" (shown model)) (shown model))
+  (set commands/api-call was)
+  # /fork itself, too narrow for any of the title: the instruction alone, whole.
+  (def was-switch home/switch-to)
+  (set home/switch-to (fn [model sid] nil))
+  (set answers @{["POST" "/api/gateway/sessions"] (fn [body] @{"session_id" (body "session_id")})})
+  (def model (frame-model 40 16))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (put model :session-title "A rather long session name")
+  (run-line model "/fork")
+  (check (= "Forked: send a prompt to keep it" (shown model)) (shown model))
+  (set home/switch-to was-switch)
+  (stub))
+
 (finish)

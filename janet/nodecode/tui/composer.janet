@@ -91,8 +91,10 @@
   failure says its one-line summary in the Standard viewport (` · N more
   lines' after it), every line in Developer.  HELD holds any text so, a
   word about the draft itself standing under it.  AMBIENT news (a turn's
-  end) is no answer to the open dialog: it leaves that dialog's keys be."
-  [model text &named error-p title held ambient]
+  end) is no answer to the open dialog: it leaves that dialog's keys be.
+  WRAP: a one-line note whose end says what to do wraps to the rows it
+  needs on a narrow window, as a failure does, rather than be cut there."
+  [model text &named error-p title held ambient wrap]
   (def text (and (bytes? text) (string/trimr text)))
   (def text (if (and text error-p (not= :developer (model :tool-detail)))
               (let [[said hidden] (format/error-summary text)]
@@ -118,7 +120,7 @@
          # wider one.  Work under way ("import: reading Claude Code…") stands
          # until its answer replaces it, however long that takes: that is
          # the caller's text ending in an "…", never a cut made to fit.
-         @{:text text :error-p (truthy? error-p)
+         @{:text text :error-p (truthy? error-p) :wrap (truthy? wrap)
            :held (truthy? (or held error-p (string/find "\n" text) (string/has-suffix? "…" text)))
            :draft (composer-draft model) :born (os/clock :monotonic) :epoch (or (model :key-epoch) 0)
            :ambient (truthy? ambient)}))
@@ -155,10 +157,13 @@
 (defn titled-status
   "LEAD, TITLE and TAIL as one status line: TITLE alone gives way, cut at a
   word with an … to the status row's room (at least 8 columns), so TAIL --
-  what the user is to do -- is never the part cut."
-  [model lead title tail]
+  what the user is to do -- is never the part cut.  BARE, the line without
+  TITLE, is said instead where not even 8 columns of TITLE fit."
+  [model lead title tail &opt bare]
   (def room (- (status-width model) (text/display-width lead) (text/display-width tail)))
-  (string lead (text/clip-at-word title (max 8 room)) tail))
+  (if (and bare (< room 8))
+    bare
+    (string lead (text/clip-at-word title (max 8 room)) tail)))
 
 (defn composer-status-lines
   "[lines under status] of the status at WIDTH, or nil: every status over an
@@ -171,7 +176,8 @@
     # Over an empty composer it stands two cells past the cursor, so it
     # reads as a placeholder and not as text typed there: a one-line note
     # on one row, cut at a word with an … where the row ends.  A failure,
-    # or an answer of several lines, wraps: it is read through.
+    # an answer of several lines, or a note that ends in what to do (:wrap)
+    # wraps: it is read through.
     # Past the rows the composer may grow to, the lines are cut, the last
     # saying how many were left out; a one-row composer (a short window)
     # has no row for that: its row is the text, cut with an "…" where the
@@ -179,7 +185,7 @@
     (def cap (max 1 (m/composer-max-rows (model :term-height))))
     (def lead (if empty status-lead ""))
     (def lines (cond (not empty) (status-text-lines (s :text) width)
-                     (or (s :error-p) (string/find "\n" (s :text)))
+                     (or (s :error-p) (s :wrap) (string/find "\n" (s :text)))
                      (map |(string status-lead $) (status-text-lines (s :text) room))
                      @[(string status-lead (text/clip-at-word (s :text) room))]))
     (def row (min room (status-width model)))

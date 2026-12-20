@@ -52,9 +52,9 @@
 (var switch-to "(fn [model sid]): switch the shell to a session, set by commands.janet." nil)
 
 
-(defn- show [model text &named error-p title]
+(defn- show [model text &named error-p title wrap]
   (def t (string/trimr (string (or text ""))))
-  (unless (empty? t) (composer/show-status model t :error-p error-p :title title))
+  (unless (empty? t) (composer/show-status model t :error-p error-p :title title :wrap wrap))
   nil)
 
 (defn unoffered "What NAME answers a line it offers no row for." [name]
@@ -84,7 +84,7 @@
     (break))
   # A fork not yet sent is not stored: there is nothing to fork from.
   (when (m/unsent-fork? model)
-    (show model (unsent-fork-text "fork" model))
+    (show model (unsent-fork-text "fork" model) :wrap true)
     (break))
   (api-call model "POST" "/api/gateway/sessions" {"session_id" (util/random-id "s-" 8) "parent" parent}
             (fn [model v]
@@ -101,11 +101,10 @@
                                             "working_directory" folder
                                             "updated_at" (util/iso-time)})
                   (def keep ": send a prompt to keep it")
-                  (show model (cond (nil? title) (string "Forked from an untitled session" keep)
-                                    # Too narrow for any of the title: the instruction alone.
-                                    (< (- (composer/status-width model) (length "Forked from “”") (length keep)) 8)
-                                    (string "Forked" keep)
-                                    (composer/titled-status model "Forked from “" title (string "”" keep)))))))))
+                  # Too narrow for any of the title: the instruction alone.
+                  (show model (if (nil? title) (string "Forked from an untitled session" keep)
+                                (composer/titled-status model "Forked from “" title (string "”" keep) (string "Forked" keep)))
+                        :wrap true))))))
 
 # --------------------------------------------------------------- /context
 

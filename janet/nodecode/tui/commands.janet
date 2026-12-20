@@ -146,10 +146,10 @@
 
 (defn show
   "A command's answer TEXT: the composer status, the Answer picker titled
-  TITLE when it is too tall there."
-  [model text &named error-p title held]
+  TITLE when it is too tall there; WRAP as composer/show-status's."
+  [model text &named error-p title held wrap]
   (def t (string/trimr (string (or text ""))))
-  (unless (empty? t) (composer/show-status model t :error-p error-p :title title :held held))
+  (unless (empty? t) (composer/show-status model t :error-p error-p :title title :held held :wrap wrap))
   nil)
 
 # -------------------------------------------------------------- /help, `?`
@@ -330,10 +330,14 @@
     (put model :pastes @[]))
   (def [_ cmd] (frame/switch-session model sid))
   (when cmd (ev/go (fn [] (cmd))))
-  # Named with /rename, it is said by that name.
-  (def left (if-let [t (and dropped (standby "title"))] (string "Left the unsent fork “" t "”") "Left the unsent fork"))
-  (cond drafted (show model (string left ": your draft is kept in history (↑)"))
-        dropped (show model (string left ": nothing was kept"))
+  # Named with /rename, it is said by that name, which gives way to what
+  # became of it.
+  (defn left [tail]
+    (if-let [t (and dropped (standby "title"))]
+      (composer/titled-status model "Left the unsent fork “" t (string "”" tail) (string "Left the unsent fork" tail))
+      (string "Left the unsent fork" tail)))
+  (cond drafted (show model (left ": your draft is kept in history (↑)") :wrap true)
+        dropped (show model (left ": nothing was kept") :wrap true)
         say (say model))
   nil)
 
@@ -343,7 +347,7 @@
   it whole).  NOTES, least needed first, give way only while the name would
   not fit whole in fewer than 24 columns.  KEPT, a note said last, never
   gives way (a fork's name is lost unless a prompt is sent): the name is cut
-  shorter instead.  CLEARED, the name was saved empty: TITLE is the name
+  shorter instead, and on a row too narrow even so the line wraps.  CLEARED, the name was saved empty: TITLE is the name
   the session goes by now."
   [model title &opt notes kept cleared]
   (var notes (or notes []))
@@ -371,7 +375,8 @@
                   (show model (named-text model (v "title")
                                           (if cut [" · cut at a word (64-character limit)"] [])
                                           (if (v "pending") " · kept once you send a prompt")
-                                          (util/blank? title)))
+                                          (util/blank? title))
+                        :wrap true)
                   (when after (after model (v "title"))))))))
 
 (defn rename-session
@@ -1542,7 +1547,7 @@
   [model direction]
   (def line (typed-line direction ""))
   (defn refuse [text] (composer/refuse-line model line text))
-  (cond (m/unsent-fork? model) (show model (home/unsent-fork-text direction model))
+  (cond (m/unsent-fork? model) (show model (home/unsent-fork-text direction model) :wrap true)
         # Known here: the gateway would only refuse it.
         (model :turn-in-flight) (refuse (tree/turn-running-text (string "/" direction)))
         (navigate model {"type" "navigate_checkpoint" "direction" direction} refuse)))
@@ -1774,7 +1779,7 @@
   and the footer names), or a folder or file it asks for."
   [model]
   (if-let [why (nothing-to-export model)]
-    (show model why)
+    (show model why :wrap true)
     (let [here (string (string/trimr (m/session-directory model) "/\\") "/")]
       (var choice nil)
       (set choice (dialog/open-picker-dialog
@@ -1904,7 +1909,7 @@
                             # An amount typed keeps its line, as any refusal does.
                             (paint/home-screen? model) (if (empty? t) (show model "Nothing to evict yet: the session has no prompt")
                                                          (composer/refuse-line model line "Nothing to evict yet: the session has no prompt"))
-                            (m/unsent-fork? model) (if (empty? t) (show model (home/unsent-fork-text "evict" model))
+                            (m/unsent-fork? model) (if (empty? t) (show model (home/unsent-fork-text "evict" model) :wrap true)
                                                      (composer/refuse-line model line (home/unsent-fork-text "evict" model)))
                             (empty? t) (open-evict-dialog model)
                             (home/api-call model "POST" (string "/api/gateway/sessions/" (m/session-id model) "/evict")
