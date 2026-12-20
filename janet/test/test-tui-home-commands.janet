@@ -2512,4 +2512,28 @@ print(json.dumps(res))
   (set commands/admin-call admin)
   (set commands/api-call api))
 
+(deftest "/status: a costliest session's spend sits under its table's header, however long its title"
+  (def lane commands/lane-call)
+  (def admin commands/admin-call)
+  (def api commands/api-call)
+  (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "1" "pid" 1 "cells" ""}})))
+  (set commands/admin-call (fn [model verb args then] (then model "" nil)))
+  (set commands/api-call
+       (fn [model method path body then]
+         (then model @{"range" "today" "totals" @{"cost_usd" 0.006 "calls" 3 "sessions" 1 "turns" 1}
+                       "sessions" @[@{"id" "s-1" "title" "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi"
+                                      "cost_usd" 0.006 "folder" "/home/u/home/work" "ms" 15000}]})))
+  (each w [56 60 100]
+    (def model (frame-model w 50))
+    (commands/open-status-dialog model)
+    (def lines (map mouse/plain-frame-row (frame/compose-frame model)))
+    (defn col [line word] (when-let [at (string/find word line)] (text/display-width (string/slice line 0 at))))
+    (def header (some |(col $ "spend · folder · time") lines))
+    (def value (some |(when (string/find "alpha" $) (col $ "$0.006")) lines))
+    (check (and header (= header value)) (string/format "%d: the session's spend under its header (%j, %j): %s" w header value (string/join lines "\n")))
+    (press model :escape))
+  (set commands/lane-call lane)
+  (set commands/admin-call admin)
+  (set commands/api-call api))
+
 (finish)

@@ -96,12 +96,13 @@
          # /status's facts beside them keep their values: no columns of
          # its own lay the stats' label column wider.
          :detail-cols (unless report detail-cols) :detail-cols-words detail-cols-words))
-  # NO-SIZE: names of any length (a session's title) are cut at the column
-  # the others set, not widen it past the stats' names.
+  # NO-SIZE: names of any length (a session's title) have a column of
+  # their own, not widen the stats' past their names; the title row's
+  # header stands in it too, over the details it names.
   (defn table [title header items name-of detail &opt value no-size]
     (if (empty? items) []
       # A table's title row is its column header: the arrows pass it.
-      [(r title header :heading true)
+      [(r title header :heading true :no-size no-size)
        ;(seq [item :in items] (r (string "  " (name-of item)) (detail item) :value (when value (value item)) :no-size no-size))]))
   (def failure (cond (dialog/off-loop-failure usage) (dialog/off-loop-failure usage)
                      (and (dictionary? usage) (usage :error)) (usage :error)))
