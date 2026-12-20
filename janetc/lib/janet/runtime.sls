@@ -1024,16 +1024,22 @@
     (let ([n (jfn-name f)]) (if n (string-append "<function " n ">") ($describe f))))
   ;; The error for calling f with n arguments: vm.c's for a function (expected def->arity,
   ;; here the parameters the arity mask shows), janet_arity/janet_fixarity's for a builtin.
+  ;; corelib.c builds these with janet_quick_asm: they are functions, reported as vm.c does.
+  (define quick-asm-names '(apply cmp next propagate debug error yield cancel resume in get put length bnot))
   (define (arity-error-text f n)
     (let* ([m (procedure-arity-mask f)]
            [lo (let loop ([i 0]) (if (or (logbit? i m) (fx> i 64)) i (loop (fx+ i 1))))]
            [hi (if (< m 0) -1 (fx- (integer-length m) 1))]
            [ki (jkeys-fn-info f)])
-      (if (and (core-function? f) (not (jfn-name f)))
+      (if (and (core-function? f) (not (jfn-name f)) (not (memq (core-function-name f) quick-asm-names)))
           (cond [(fx= lo hi) (format "arity mismatch, expected ~a, got ~a" lo n)]
                 [(< n lo) (format "arity mismatch, expected at least ~a, got ~a" lo n)]
                 [else (format "arity mismatch, expected at most ~a, got ~a" hi n)])
-          (format "~a called with ~a argument~a, expected ~a" (fn-error-name f) n (if (eqv? n 1) "" "s")
+          (format "~a called with ~a argument~a, expected ~a"
+                  (if (and (core-function? f) (not (jfn-name f)))
+                      (format "<function ~a>" (core-function-name f))
+                      (fn-error-name f))
+                  n (if (eqv? n 1) "" "s")
                   (cond [ki (vector-ref ki 0)] [(fx>= hi 0) hi] [else lo])))))
   (define $arity-fail
     (case-lambda
@@ -1293,6 +1299,7 @@
           [(fx> i n) (jfail "~a: index ~a out of range" who i)]
           [else i]))
   (define ($string/slice s . opt)
+    (when (> (length opt) 2) (jfail "arity mismatch, expected at most 3, got ~a" (+ 1 (length opt))))
     ;; One character per byte, so a string slices directly; buffers and others go via bytes.
     (let* ([str (if (string? s) s (bv->s (bytes-of 'string/slice s)))] [n (string-length str)]
            [from (slice-index 'string/slice (if (pair? opt) (car opt) jnil) n 0)]
@@ -7555,6 +7562,9 @@
         [(seen x) => (lambda (id) (byte! LB-REFERENCE) (int! id))]
         [(and rreg (let ([r (table-lookup rreg (jkey x) jnil)]) (and (symbol? r) r)))
          => (lambda (name) (mark! x) (byte! LB-REGISTRY) (str! (symbol->string name)))]
+        ;; io.c cfun_io_marshal: files marshal only under JANET_MARSHAL_UNSAFE, which the
+        ;; marshal function never sets.
+        [(jfile? x) (jfail "cannot marshal file in safe mode")]
         [(number? x)
          (let ([bv (make-bytevector 8)])
            (bytevector-ieee-double-set! bv 0 (inexact x) (endianness little))

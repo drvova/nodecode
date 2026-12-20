@@ -26,7 +26,7 @@
 # At run time: apply, local defs and fn forms report Janet's messages.
 (pp (protect (apply f [1 2 3])))
 (pp (protect (apply v [1])))
-(pp (protect (apply string/slice [])))
+(pp (protect (apply string/slice ["abc" 0 1 2])))
 (pp (protect (apply length [1 2])))
 (defn loc [] (def l (fn named [a] a)) (l 1 2))
 (pp (protect (loc)))

@@ -33,7 +33,7 @@ true
 42
 true
 true
-no registry value and cannot marshal <core/file>
+cannot marshal file in safe mode
 unexpected end of source
 invalid reference 5
 unexpected end of source

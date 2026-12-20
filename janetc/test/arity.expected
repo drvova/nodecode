@@ -13,12 +13,12 @@
 "\"s\" expects 1 argument, got 2"
 "<function f> expects at most 1 argument, got 2"
 "arity mismatch, expected at least 1, got 0"
-"arity mismatch, expected 1, got 2"
+"<function length> expects at most 1 argument, got 2"
 "arity mismatch, expected 2, got 1"
 (false "<function f> called with 3 arguments, expected 1")
 (false "<function v> called with 1 argument, expected 2")
-(false "arity mismatch, expected at least 1, got 0")
-(false "arity mismatch, expected 1, got 2")
+(false "arity mismatch, expected at most 3, got 4")
+(false "<function length> called with 2 arguments, expected 1")
 (false "<function named> called with 2 arguments, expected 1")
 (false "<function inner> called with 1 argument, expected 2")
 (false "<function named2> called with 0 arguments, expected 2")

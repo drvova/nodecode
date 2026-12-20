@@ -1080,6 +1080,10 @@
     (let ([t (make-eq-hashtable)])
       (for-each (lambda (e) (hashtable-set! t (car e) (apply vector (symbol->string (car e)) (cdr e))))
         '(
+;; corelib.c janet_quick_asm: core functions Janet builds as bytecode.
+          (apply 1 1 -1 #f) (cmp 2 2 2 #f) (next 2 1 2 #f) (propagate 2 2 2 #f) (debug 1 0 1 #f)
+          (error 1 1 1 #f) (yield 1 0 1 #f) (cancel 2 2 2 #f) (resume 2 1 2 #f) (in 3 2 3 #f)
+          (get 3 2 3 #f) (put 3 3 3 #f) (length 1 1 1 #f) (bnot 1 1 1 #f)
           (defglobal 2 2 2 #f) (varglobal 2 2 2 #f) (nan? 1 1 1 #f) (number? 1 1 1 #f) (fiber? 1 1 1 #f)
           (string? 1 1 1 #f) (symbol? 1 1 1 #f) (keyword? 1 1 1 #f) (buffer? 1 1 1 #f)
           (function? 1 1 1 #f) (cfunction? 1 1 1 #f) (table? 1 1 1 #f) (struct? 1 1 1 #f)
