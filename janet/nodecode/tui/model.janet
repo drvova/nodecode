@@ -233,13 +233,17 @@
 
 (defn- band-summary-tail
   "The rows before the last END of W holding only the turn's summary and
-  blanks when they fill all of its height, else 0: a band of a row or two
-  would show the summary in place of the reply it sums up."
+  blanks when they fill all of its height, or when the reply's last
+  paragraph over them would show whole without them and cut with them,
+  else 0: a band of a row or two would show the summary in place of the
+  reply it sums up, and a short one the summary under half a paragraph."
   [w end]
   (def height (or (w :height) 0))
   (var n 0)
   (while (and (< n end) (summary-band-row? (band-window-row w (- end n 1)))) (++ n))
-  (if (>= n height) n 0))
+  (var r 0)
+  (while (and (< (+ n r) end) (not (blank-band-row? (band-window-row w (- end n r 1))))) (++ r))
+  (if (or (>= n height) (and (<= r height) (> (+ r n) height))) n 0))
 
 (defn band-window-answer-passed?
   "Whether the answer in rows [FROM, TO) has text, all above the ROWS shown
@@ -299,16 +303,33 @@
   (def spacer (if (and (pos? spacer) (not (band-window-pin-at whole (+ plain spacer) true))) 0 spacer))
   (max 0 (+ plain spacer) (+ (if span (span 0) 0) (if (pos? omitted) 1 0))))
 
+(defn band-whole?
+  "Whether a band HEIGHT rows tall over W, at its bottom, shows its newest
+  text whole: its first row of text opens a line (a blank row, or the
+  content's top, above it) and its last row is the content's last text,
+  the turn's summary included."
+  [w height]
+  (and (pos? height)
+       (let [w (merge w {:height height})
+             top (band-window-max-offset w)
+             first-at (find |(not (summary-band-row? (band-window-row w $))) (range top (min (+ top height) (w :count))))
+             last-at (- (w :count) (band-trailing-blanks w) 1)]
+         (and first-at
+              (or (zero? first-at) (blank-band-row? (band-window-row w (dec first-at))))
+              (< last-at (+ top height))))))
+
 (defn band-fragment?
   "Whether a band HEIGHT rows tall over W, at its bottom, shows under two
-  rows of text (blank rows, bare edges and the turn's summary left out):
-  over a docked panel, at most the tail of a wrapped line between blanks,
-  which says nothing."
+  rows of text (blank rows, bare edges and the turn's summary left out)
+  and not its newest text whole: over a docked panel, at most the tail of
+  a wrapped line between blanks, which says nothing.  A one-line reply
+  over its summary is not one."
   [w height]
   (or (<= height 0)
       (let [w (merge w {:height height})
             top (band-window-max-offset w)]
-        (< (count |(not (summary-band-row? $)) (band-window-range w top (+ top height))) 2))))
+        (and (< (count |(not (summary-band-row? $)) (band-window-range w top (+ top height))) 2)
+             (not (band-whole? w height))))))
 
 (defn band-window-offset "The first source row, clamped to the content." [w]
   (max 0 (min (w :top) (band-window-max-offset w))))
@@ -610,7 +631,9 @@
   # blanks around the header go to it, so the live bar and the newest
   # line keep a place.  So do they to a band that would show under two
   # rows of text in its own rows but reads in theirs: the reply shows,
-  # not a column of blanks.  (:band-lent says which, for the frame's
+  # not a column of blanks; and to one that would cut its newest text
+  # where theirs show it whole: a taller window never shows less of the
+  # reply than a shorter one.  (:band-lent says which, for the frame's
   # column.)
   (def docked (pos? (or (model :panel-height) 0)))
   (def base (- h (shell-overhead h (composer-visible-rows model)) panel-rows))
@@ -621,7 +644,8 @@
                        (not docked) nil
                        (neg? base) nil
                        (if (model :turn-in-flight) (< base 3)
-                         (and (band-fragment? band base) (not (band-fragment? band (+ base 3))))) :header))
+                         (or (and (band-fragment? band base) (not (band-fragment? band (+ base 3))))
+                             (and (not (band-whole? band base)) (band-whole? band (+ base 3))))) :header))
   (put model :band-lent lent-kind)
   (def lent (cond (pos? menu) (dec menu) lent-kind 3 0))
   (def height (max (if (or docked (= 5 menu)) 0 1) (+ base lent)))

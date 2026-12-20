@@ -500,4 +500,20 @@
     (check (= "" (last vis)) (string/format "%d rows: it ends on the one trailing row: %j" h vis))
     (check (= "Worked for 1.3s" (get vis (- h 2))) (string/format "%d rows: %j" h vis))))
 
+(deftest "band: a short band shows a reply's last paragraph whole rather than its summary under half of it"
+  (def done @{:kind :finish-divider})
+  (def rows ["ask" "" "Hi! I'm Nodecode, up and running." "What next?" "" ["Worked for 2.1s" done] ""])
+  (def w (band-of 3 rows))
+  (m/band-window-goto-bottom w)
+  (def shown (map |(get $ 1) (m/band-window-visible w)))
+  (check (deep= @["" "Hi! I'm Nodecode, up and running." "What next?"] shown) (string/format "three rows: the reply whole: %j" shown))
+  (check (not (m/band-fragment? w 3)) "a reply shown whole is no fragment")
+  (def w (band-of 4 rows))
+  (m/band-window-goto-bottom w)
+  (def shown (map |(get $ 1) (m/band-window-visible w)))
+  (check (deep= @["Hi! I'm Nodecode, up and running." "What next?" "" "Worked for 2.1s"] shown) (string/format "four rows: the summary too: %j" shown))
+  (def one (band-of 4 ["ask" "" "" "Hi!" "" ["Worked for 2.1s" done] ""]))
+  (check (m/band-whole? one 3) "a one-line reply over its summary is whole in three rows")
+  (check (not (m/band-fragment? one 3)) "and no fragment"))
+
 (finish)

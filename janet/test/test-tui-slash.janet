@@ -3825,4 +3825,28 @@
   (check (= "/exit takes no argument; /exit alone quits" ((composer/active-status model) :text)) ((composer/active-status model) :text))
   (editor/reset (model :editor)))
 
+(deftest "a docked panel over a short reply never cuts the reply's first line where the header's rows would show it whole, nor hides a reply that fits"
+  (defn screen [w h cmd]
+    (def model (m/make-model :session-id "s-slash"))
+    (frame/update model (msg/window-size w h))
+    (defn at [s] {"turn_id" "t1" "occurred_at" (string "2026-12-20T04:38:0" s "Z")})
+    (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" "say hi"}] "disposition" "started" "role" "user"} "metadata" (at "0.0")})
+    (ig/apply-event (model :state) {"type" "turn.started" "payload" {"model" "m1" "provider" "mock"} "metadata" (at "0.0")})
+    (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" "Hi! I'm Nodecode, up and running. What would you like to work on?"}} "metadata" (at "2.1")})
+    (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" (at "2.1")})
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/run-slash model cmd)
+    (frame/compose-frame model)
+    (map lay/plain-frame-row (frame/compose-frame model)))
+  # Three rows over /themes at 15 rows hold a two-line reply whole, not
+  # its summary too: the reply shows, the summary gives way.
+  (each [w h cmd summary] [[40 16 "/gateway" true] [80 17 "/themes" true] [120 15 "/themes" true]
+                           [80 15 "/themes" false] [56 15 "/themes" false]]
+    (def rows (screen w h cmd))
+    (check (find |(string/find "Hi! I'm Nodecode" $) rows) (string/format "%dx%d %s: the reply's first line shows: %q" w h cmd rows))
+    (check (find |(string/find "on?" $) rows) (string/format "%dx%d %s: and its last: %q" w h cmd rows))
+    (check (= summary (truthy? (find |(string/find "Worked for" $) rows)))
+           (string/format "%dx%d %s: the turn's summary under it %s: %q" w h cmd (if summary "too" "gives way") rows))))
+
 (finish)
