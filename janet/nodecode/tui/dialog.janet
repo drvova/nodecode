@@ -178,19 +178,23 @@
 
 (defn- wrapped-rows
   "ROWS with each :wrap row (a sentence, a reason: prose read whole) wider
-  than ROOM, the panel's, broken into :continuation rows under its label."
-  [rows room]
+  than ROOM, the panel's, broken into :continuation rows under its label,
+  each piece's :wrap-rest the words from it to the end.  TABBED: the key
+  names the row's tab, and takes no column."
+  [rows room &opt tabbed]
   (if (or (nil? room) (not (find |($ :wrap) rows))) rows
     (array/concat
       @[]
       ;(seq [r :in rows]
-         (def lead (+ (if (pos? (length (r :key))) (+ 2 (theme/text-display-width (r :key))) 0)
+         (def lead (+ (if (and (not tabbed) (pos? (length (r :key)))) (+ 2 (theme/text-display-width (r :key))) 0)
                       (if (pos? (length (r :mark))) (inc (theme/text-display-width (r :mark))) 0)))
          (def lines (if (r :wrap) (text/wrap (r :label) (max 8 (- room lead))) [(r :label)]))
+         (defn rest [i] (string/join (array/slice lines i) " "))
          (if (< (length lines) 2) [r]
-           [(merge r {:label (first lines)})
-            ;(seq [l :in (array/slice lines 1)]
-               (picker-row :label l :key (r :key) :tone (r :tone) :heading (r :heading) :continuation true))])))))
+           [(merge r {:label (first lines) :wrap-rest (rest 0)})
+            ;(seq [[i l] :pairs (array/slice lines 1)]
+               (picker-row :label l :key (r :key) :tone (r :tone) :heading (r :heading) :continuation true
+                           :wrap-rest (rest (inc i))))])))))
 
 (defn picker-visible-rows
   "The rows DIALOG shows: the selected tab's, then those the query answers,
@@ -216,7 +220,7 @@
                       (list/rank shown search |(unless ($ :heading) [($ :label) ($ :key) ($ :detail) ;(if (bytes? ($ :search)) [($ :search)] [])])))
               out (wrapped-rows (if (empty? search) found
                                   [;found ;(filter |(and ($ :search-stays) (not (index-of $ found))) shown)])
-                                room)]
+                                room (truthy? (dialog :tabs)))]
           (put dialog :visible-memo [rows search tab (length rows) (array ;out) room])
           (array ;out))))))
 
@@ -1202,6 +1206,11 @@
                 (seq [r :range [0 count]]
                   (def index (+ offset r))
                   (def entry (and (< index (+ offset visible)) (get rows index)))
+                  # A sentence the view's last row cuts reads on to an …
+                  # there, not a fragment that stops where its wrap fell.
+                  (def entry (if (and entry (= index (+ offset visible -1)) (get (get rows (inc index)) :continuation))
+                               (merge entry {:label (entry :wrap-rest)})
+                               entry))
                   (def index (if (and entry (entry :continuation)) (lead-of index) index))
                   (def row-room (- (docked-panel-room width thumb-height) lead-width))
                   (def paint (and entry (entry :paint)))

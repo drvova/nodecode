@@ -3126,7 +3126,7 @@
          (string "the usage line wraps at 80 columns: " (string/join wide "\n")))
   (frame/update model (msg/window-size 30 10))
   (def narrow (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
-  (check (not (string/find "…" narrow)) (string "and back at 30 no word is cut: " narrow))
+  (check (string/find "Name this" narrow) (string "and back at 30 its words wrap again, none lost: " narrow))
   (press model :left)
   (check (string/has-prefix? "Shortcuts" ((dialog/current model) :title)) "Left: back on the list")
   (check (= "/rename" ((dialog/picker-highlighted-row (dialog/current model)) :label)) "on its row")
@@ -3139,6 +3139,19 @@
   (check (= 16 (length rows)) "the frame keeps its height")
   (check (= 7 ((model :dropdown-window) 1)) (string "rows listed: " (string/join rows "\n")))
   (check (string/find "run /setup" (rows 14)) "the footer stays")
+  (press model :escape))
+
+(deftest "usage on a 6-row window: its summary wraps at the row's width, and the view's last row says where it cuts it"
+  (stub-account @{"/api/gateway/account?fresh=1" @{"signed_in" false "meter" :null "free" :null "usage" :null}})
+  (def model (frame-model 30 6))
+  (put model :client @{})
+  (frame/run-slash model "/usage")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  # The body's last row, over the keys: the sentence it cuts says so.
+  (def last-body (rows (dec (find-index |(string/find "tab  range" $) rows))))
+  (check (string/find "…" last-body) (string "the cut summary says so: " (string/format "%q" rows)))
+  # A tab's key takes no column: the sentence wraps at the row's width.
+  (check (string/find "These 7 days," (rows 1)) (string "the first row is no two-word fragment: " (string/format "%q" rows)))
   (press model :escape))
 
 (finish)
