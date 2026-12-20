@@ -417,6 +417,8 @@
       ;(cond squeezed [(if landing-top (blank) header) ;(seq [_ :range [0 (- (max 0 spare) (if live 1 0))]] (blank)) ;(if live [live-row] [])]
              # The landing under a panel or the menu: the band has the header's rows (tui/model).
              (= :landing (model :band-lent)) [band (blank)]
+             # The menu short of rows: footed, the gap under the band is its too.
+             (= :menu (model :band-lent)) (if footed [band] [band (blank)])
              # A turn running under a panel: the header's blanks are the band's (tui/model).
              (and panel footed (= :live (model :band-lent))) [header band]
              [(blank) header (blank) band (blank)])

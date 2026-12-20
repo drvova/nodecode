@@ -1370,6 +1370,28 @@
   (check (= ((shown 18) 0) ((shown 21) 0)) (string/format "18 rows list what 21 do: %j" counts))
   (check ((shown 19) 1) "at 19 rows the version and the tip still show"))
 
+(deftest "slash menu at 12-20 rows: short of rows it borrows the header's and the band's, so a taller window never lists fewer, in a session too"
+  (defn listed [h turn]
+    (def model (frame-model 80 h))
+    (when turn
+      (frame/update model @{:type :gateway-frame
+                            :frame {"payload" {"type" "session_stream_event"
+                                               "frame" {"event" {"type" "turn.input_committed"
+                                                                 "payload" {"content" "hi" "disposition" "started" "role" "user"}
+                                                                 "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}}}}}}))
+    (frame/compose-frame model)
+    (type-string model "/")
+    (frame/compose-frame model)
+    (def rows (frame/compose-frame model))
+    (check (= h (length rows)) (string h " rows: the frame keeps its height"))
+    ((model :dropdown-window) 1))
+  (each turn [false true]
+    (def counts (seq [h :range [12 21]] (listed h turn)))
+    (def where (if turn "a session" "the landing"))
+    (check (deep= counts (sorted counts)) (string/format "%s: a taller window never lists fewer: %j" where counts))
+    (check (>= (counts 2) 7) (string/format "%s at 14 rows lists seven at least: %j" where counts))
+    (check (= composer/dropdown-max-rows (last counts)) (string/format "%s at 20 rows lists them all: %j" where counts))))
+
 (deftest "the header's usage lane: a click on it opens /context"
   (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
   (def model (frame-model 120 24))
@@ -3218,12 +3240,12 @@
   (check (= "/rename" ((dialog/picker-highlighted-row (dialog/current model)) :label)) "on its row")
   (press model :escape))
 
-(deftest "slash menu at 16 rows on the landing: the header's rows are the menu's, seven rows listed"
+(deftest "slash menu at 16 rows on the landing: the header's rows are the menu's, eight rows listed"
   (def model (frame-model 80 16))
   (type-string model "/")
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
   (check (= 16 (length rows)) "the frame keeps its height")
-  (check (= 7 ((model :dropdown-window) 1)) (string "rows listed: " (string/join rows "\n")))
+  (check (= 8 ((model :dropdown-window) 1)) (string "rows listed: " (string/join rows "\n")))
   (check (string/find "run /setup" (rows 14)) "the footer stays")
   (press model :escape))
 

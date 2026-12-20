@@ -519,6 +519,19 @@
   [model]
   (or (model :band-y) 3))
 
+(defn menu-lent-rows
+  "Rows the slash menu borrows on MODEL's window when WANT rows (its rows
+  and the padding row under them) would not fit beside the header and a
+  row of the band -- always on the landing, which heads no session: the
+  header's three rows, and on a footed window the gap under the band and
+  the band's last row too.  0 when it borrows none."
+  [model want]
+  (def h (model :term-height))
+  (def own (- h (shell-overhead h (composer-visible-rows model)) 1))
+  (if (and (pos? want) (or (model :landing) (> want own)))
+    (if (shell-footer? h) 5 3)
+    0))
+
 (defn sync-viewport-geometry
   "Settle the editor's width and cap and the band's height for the current
   window and composer contents, a docked panel's and the todo tray's rows
@@ -532,21 +545,24 @@
   (def band (model :band))
   (def panel-rows (+ (or (model :panel-height) 0) (or (model :tray-height) 0)))
   # Under a docked panel the band may go to nothing: the header stays.
-  # The landing screen under a docked panel or the slash menu has no
-  # session to head: the header's row and its padding go to the band, so
-  # the mark keeps room (and the menu takes them, tui/composer).
+  # The landing screen under a docked panel has no session to head: the
+  # header's row and its padding go to the band, so the mark keeps room.
+  # The slash menu short of rows (on the landing, always) borrows them
+  # too (`menu-lent-rows'), and on a footed window the gap and the whole
+  # band (tui/composer).
   # A turn running under a panel that leaves the band under 3 rows: the
   # blanks around the header go to it, so the live bar and the newest
   # line keep a place.  (:band-lent says which, for the frame's column.)
   (def docked (pos? (or (model :panel-height) 0)))
   (def base (- h (shell-overhead h (composer-visible-rows model)) panel-rows))
-  (def lent-kind (cond (and (model :landing) (pos? (or (model :dropdown-height) 0))) :landing
+  (def menu (menu-lent-rows model (or (model :dropdown-height) 0)))
+  (def lent-kind (cond (pos? menu) :menu
                        (not (shell-footer? h)) nil
                        (and (model :landing) docked) :landing
                        (not docked) nil
                        (and (model :turn-in-flight) (< base 3) (>= (+ base 3) 3)) :live))
   (put model :band-lent lent-kind)
-  (def lent (if lent-kind 3 0))
-  (put band :height (max (if docked 0 1) (+ base lent)))
+  (def lent (cond (pos? menu) (dec menu) lent-kind 3 0))
+  (put band :height (max (if (or docked (= 5 menu)) 0 1) (+ base lent)))
   (set-band-window-offset band (if (model :follow-bottom) (band-window-max-offset band) (band :top)))
   model)
