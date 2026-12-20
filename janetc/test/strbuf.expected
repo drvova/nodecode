@@ -5,3 +5,4 @@ a, b, c
 x
 ab
 01234 3889
+item 1 of parts is not a byte sequence, got 7

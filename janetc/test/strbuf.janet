@@ -8,4 +8,5 @@
 (print "[" (string/join []) "]")
 (print (string/join ["x"] "-"))
 (print (string/join ["a" "b"]))
-(print (string/join (map string (range 5)) "") " " (length (string/join (range 1000) ",")))
+(print (string/join (map string (range 5)) "") " " (length (string/join (map string (range 1000)) ",")))
+(print (get (protect (string/join ["a" 7] ",")) 1))

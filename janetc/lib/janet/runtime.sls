@@ -1422,7 +1422,13 @@
   (define ($xprin to . xs) (print-to to #f (lazy-strings xs) #f))
   (define ($xprint to . xs) (print-to to #f (lazy-strings xs) #t))
   (define ($string/join parts . sep)
-    (let ([sep (if (null? sep) "" (car sep))] [ps (map to-string ($->list parts))])
+    (let ([sep (if (null? sep) "" (car sep))] [ps (let loop ([xs ($->list parts)] [i 0])
+                ;; string.c janet_string_join: every part must be a byte sequence.
+                (if (null? xs) '()
+                    (let ([x (car xs)])
+                      (unless (or (string? x) (jbuffer? x) (symbol? x) (jkw? x))
+                        (jfail "item ~a of parts is not a byte sequence, got ~a" i ($describe x)))
+                      (cons (to-string x) (loop (cdr xs) (fx+ i 1))))))])
       (cond [(null? ps) ""]
             [(null? (cdr ps)) (car ps)]
             [(string? sep)
