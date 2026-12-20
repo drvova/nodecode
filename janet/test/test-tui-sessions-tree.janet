@@ -1031,4 +1031,14 @@
   (check (= "…/r26c/home/work" (commands/short-folder a 20 2)) (commands/short-folder a 20 2))
   (check (= "…/r26c/…/work" (commands/short-folder a 14 2)) (commands/short-folder a 14 2)))
 
+(deftest "sessions: /resume s-N9Q says the 4 characters it wants come after s-"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (then model @{:error "not found"})))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  ((commands/handlers "sessions") model "s-N9Q")
+  (check (= "No session s-N9Q here: type at least 4 characters of an id after s-; /sessions lists them"
+            (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text] ""))
+  (set commands/api-call was))
+
 (finish)

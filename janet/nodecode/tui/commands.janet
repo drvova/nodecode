@@ -645,7 +645,9 @@
   (defn refuse [&opt why] (composer/refuse-line model line (or why (string "No session " typed " here: /sessions lists them"))))
   (defn by-prefix []
     (if (< (length usual) (+ 2 4))
-      (refuse (string "No session " typed " here: type at least 4 characters of an id; /sessions lists them"))
+      # The s- every id starts with is not counted: say so when it was typed.
+      (refuse (string "No session " typed " here: type at least 4 characters of an id"
+                      (if (string/has-prefix? "s-" (string/ascii-lower typed)) " after s-" "") "; /sessions lists them"))
       (api-call model "GET" "/api/gateway/sessions?limit=300" nil
                 (fn [model v]
                   (def ids (if (indexed? v) (seq [e :in v :let [id (get e "id")] :when (and (string? id) (string/has-prefix? usual id))] id) @[]))
