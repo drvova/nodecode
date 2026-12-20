@@ -149,15 +149,19 @@
   another / names no command but a path (`/etc/hosts explain this'), and
   `//' escapes a line meant as text: both are prompts.  A command's name
   with a slash after it and no such folder (`/help/') is a slip, kept as
-  the name typed so it is refused as an unknown command, not sent."
+  the name typed so it is refused as an unknown command, not sent; so
+  is one with words after that slash (`/status/x'), and a single word
+  with a slash after it (`/sts/'), when no such top folder is there."
   [text]
   (def t (string/trim (or text "")))
   (when (string/has-prefix? "/" t)
     (def rest (string/slice t 1))
     (def end (or (find-index |(index-of $ [32 9 10 13]) rest) (length rest)))
     (def name (string/slice rest 0 end))
-    (def slip (and (string/has-suffix? "/" name) (= 1 (length (string/find-all "/" name)))
-                   (find-command (string/slice name 0 -2)) (not (os/stat (string "/" name)))))
+    (def top (first (string/split "/" name)))
+    (def slip (and (string/find "/" name) (not (empty? top)) (not (os/stat (string "/" top)))
+                   (or (find-command top)
+                       (and (string/has-suffix? "/" name) (= 1 (length (string/find-all "/" name)))))))
     (when (or slip (not (string/find "/" name)))
       [(string/ascii-lower name) (string/trim (string/slice rest end)) name])))
 
@@ -243,7 +247,8 @@
   /export, /execs or /exit).  ESCAPE where the line could go as a prompt
   instead (the composer's): the `//' escape is named."
   [name &named escape]
-  (def near (when-let [n (and (not (empty? (or name ""))) (string/ascii-lower name))]
+  # A slip past a slash (`/status/x') is measured by its first word.
+  (def near (when-let [n (and (not (empty? (or name ""))) (first (string/split "/" (string/ascii-lower name))))]
               (or (verbs/nearest-words n (mapcat names-of [;slash-catalog ;gateway-commands]))
                   (let [begun (distinct (map |($ :name) (suggestions (string "/" n))))]
                     (when (<= 1 (length begun) 4) begun)))))

@@ -3408,7 +3408,21 @@
          (status-said model))
   (check (= "/help/" (composer-value model)) "the line stays to fix")
   (check (nil? (slash/parse-slash-input "/etc/ what is in here")) "a folder that is no command is a path, a prompt")
-  (check (nil? (slash/parse-slash-input "/help/topics")) "a path past the slash stays a path"))
+  (check (nil? (slash/parse-slash-input "/etc/hosts explain this")) "a path past a real folder stays a path"))
+
+(deftest "slash: /status/x, /sts/ and /HELP/ are refused as slips, named as typed, nothing sent"
+  (def model (frame-model 100 30))
+  (each [line said] [["/status/x" "Unknown command /status/x: did you mean /status? /help lists them; start with // to send it as text"]
+                     ["/sts/" "Unknown command /sts/: /help lists them; start with // to send it as text"]
+                     ["/HELP/" "Unknown command /HELP/: did you mean /help? /help lists them; start with // to send it as text"]]
+    (history/replace-composer-text model "")
+    (type-string model line)
+    (press model :enter)
+    (check (= said (status-said model)) (status-said model))
+    (check (= line (composer-value model)) (string line ": the line stays to fix")))
+  (history/replace-composer-text model "")
+  (check (nil? (slash/parse-slash-input "/tmp/notes/ what is in here")) "a real top folder stays a path")
+  (check (nil? (slash/parse-slash-input "/nowhere/deep/file.txt make this")) "a deeper path under no command stays a prompt"))
 
 (deftest "sheet: a list the box beside the composer would cut takes the composer's rows, edgeless, and shows every item"
   (def [_ y _ h edges] (sheet/sheet-box 80 24 110 32 :composer-rows 1 :need 29))

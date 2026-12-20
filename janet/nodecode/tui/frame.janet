@@ -569,8 +569,9 @@
       # `/ words', a blank after the slash, names no command either.
       (and slash-dispatch name (not (and pick (= :slash (pick :source))))
            (not (m/slash-commands name)) (not (slash/known-name? name))))
-    (let [[name] (slash/parse-slash-input text)]
-      (composer/show-status model (slash/unknown-text name :escape true) :error-p true)
+    # Named as typed (/HELP/), its case kept.
+    (let [[_ _ typed] (slash/parse-slash-input text)]
+      (composer/show-status model (slash/unknown-text typed :escape true) :error-p true)
       [model nil])
     (slash/parse-slash-input text)
     (let [pick (composer/selected-suggestion model)
