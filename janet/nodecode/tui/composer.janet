@@ -530,7 +530,10 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   # A short boxed shell leaves the band a row or two: the menu takes 4
   # rows at least all the same (the column drops its top, the header
   # first), so it never vanishes while it still drives the draft.
-  (def room (max 0 (- height (m/shell-overhead height (m/composer-visible-rows model)) 1)
+  # The landing heads no session: the header's three rows are the menu's
+  # too (tui/model lends them), so a short window lists more than four.
+  (def lent (if (and (model :landing) (m/shell-footer? height)) 3 0))
+  (def room (max 0 (- (+ height lent) (m/shell-overhead height (m/composer-visible-rows model)) 1)
                  (if (m/shell-footer? height) (min 4 (- height 8)) 0)))
   (def panel (min (inc (min count dropdown-max-rows)) room))
   (when (>= panel 2) (dec panel)))

@@ -383,6 +383,7 @@
   # The dropdown's rows come off the band too: else the column, full, drops
   # its top -- the header and the conversation above the last line.
   (put model :tray-height (+ (length tray) (length dropdown)))
+  (put model :dropdown-height (length dropdown))
   (m/sync-viewport-geometry model)
   # The landing screen is laid out for the band's height: a panel docked
   # since (a dialog opened over it) lays it out again, the mark whole.
@@ -414,8 +415,8 @@
   (def screen
     (layout/column {:keep :end}
       ;(cond squeezed [(if landing-top (blank) header) ;(seq [_ :range [0 (- (max 0 spare) (if live 1 0))]] (blank)) ;(if live [live-row] [])]
-             # The landing under a panel: the band has the header's rows (tui/model).
-             (and panel footed (= :landing (model :band-lent))) [band (blank)]
+             # The landing under a panel or the menu: the band has the header's rows (tui/model).
+             (and footed (= :landing (model :band-lent))) [band (blank)]
              # A turn running under a panel: the header's blanks are the band's (tui/model).
              (and panel footed (= :live (model :band-lent))) [header band]
              [(blank) header (blank) band (blank)])

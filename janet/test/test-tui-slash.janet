@@ -1822,6 +1822,9 @@
 
 (deftest "the slash menu takes its rows from the band, never the header"
   (def model (frame-model 80 24))
+  # A session's header, not the landing's (which heads nothing and lends its rows).
+  (defn ev [type payload] {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (frame/update model @{:type :gateway-frame :frame {"payload" {"type" "session_stream_event" "frame" {"event" (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"})}}}})
   (frame/compose-frame model)
   (def was ((model :band) :height))
   (type-string model "/")
@@ -2068,7 +2071,9 @@
   (each w [40 44 50 60 80]
     (def model (frame-model w 24))
     (press model "/")
-    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def all (map mouse/plain-frame-row (frame/compose-frame model)))
+    # The menu's rows, under the composer: the landing's above it are no menu.
+    (def rows (array/slice all (inc (find-index |(string/has-prefix? "   > /" $) all))))
     (def menu (filter |(peg/match '(* (any " ") (opt (+ "›" ">")) (any " ") "/" (range "az")) $) rows))
     (check (>= (length menu) 4) (string w ": the menu shows"))
     (each r menu
@@ -3125,6 +3130,15 @@
   (press model :left)
   (check (string/has-prefix? "Shortcuts" ((dialog/current model) :title)) "Left: back on the list")
   (check (= "/rename" ((dialog/picker-highlighted-row (dialog/current model)) :label)) "on its row")
+  (press model :escape))
+
+(deftest "slash menu at 16 rows on the landing: the header's rows are the menu's, seven rows listed"
+  (def model (frame-model 80 16))
+  (type-string model "/")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (= 16 (length rows)) "the frame keeps its height")
+  (check (= 7 ((model :dropdown-window) 1)) (string "rows listed: " (string/join rows "\n")))
+  (check (string/find "run /setup" (rows 14)) "the footer stays")
   (press model :escape))
 
 (finish)
