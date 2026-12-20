@@ -331,6 +331,13 @@ switch is a pair of one-shot continuation jumps. Fibers carry no exception handl
 continuation captured inside one global handler instead. 500,000 values take 0.11 s, of which
 28 ms is startup, so the `chan` gap is now mostly startup.
 
+`bench/check.sh [N]` is an opt-in regression check, not run by `test/run.sh` or CI: it builds
+each benchmark, takes the best of N (default 5) runs of user+sys CPU time, and fails when one is
+more than 30% and more than 20 ms slower than `bench/baseline.txt` (`BENCH_TOLERANCE`,
+`BENCH_FLOOR` adjust both). The baseline holds Chez 9.5 numbers from the development machine; after
+an intended speed change, or on another machine, run `bench/check.sh --update` on an idle machine
+and commit the file. For another Chez version set `BENCH_BASELINE` to a separate file.
+
 The runtime library is compiled once, into `janetc/.cache/<chez version>-<machine>` (or under
 `$JANETC_CACHE`), and recompiled only when `runtime.sls` is newer than the cached object; the
 driver loads it from there too. A build then takes about 1 s instead of 3.8 s. Without a writable
