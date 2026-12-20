@@ -4551,4 +4551,15 @@
   (check (deep= {"through" "t1"} (first posted)) (string/format "%q" posted))
   (set home/api-call was))
 
+(deftest "dialog: the Rename note reads to its end at 30 and 34 columns on a window with rows to spare"
+  (each [w h] [[30 40] [34 24] [30 24]]
+    (def model (frame-model w h))
+    (commands/rename-session model "s-slash" "old")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def shown (string/join rows "\n"))
+    (check (rows-carry? rows "One line, cut at a") (string w "x" h ": its start\n" shown))
+    (check (rows-carry? rows "names it") (string w "x" h ": its end\n" shown))
+    (check (rows-carry? rows "left") (string w "x" h ": what an empty name does\n" shown))
+    (press model :escape)))
+
 (finish)

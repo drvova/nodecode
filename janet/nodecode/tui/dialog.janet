@@ -170,7 +170,7 @@
            :empty-label "No items" :no-match-label nil :option-marker false :header-rows nil
            :title-tone :dialog-accent :summary-tone :muted :kind nil :on-tick nil :on-delete nil
            :on-toggle nil :marks @[] :input-label nil :input "" :input-secret false
-           :input-context "" :on-input nil :tabs nil :tab 0 :on-tab nil :picture nil :on-width nil})
+           :input-context "" :input-context-rows nil :on-input nil :tabs nil :tab 0 :on-tab nil :picture nil :on-width nil})
   (each [k v] (partition 2 kvs) (put d k v))
   d)
 
@@ -1050,12 +1050,13 @@
                              (if (pos? (length value)) (seg :text value :tone :composer) (seg :text "(empty)" :tone :muted))]
                             width surface)
           (docked-panel-row [] width surface)]
-        # The context wraps (three rows at most) rather than cut mid-word:
-        # its end is often the part that explains the field.
+        # The context wraps rather than cut mid-word: its end is often the
+        # part that explains the field.  It shows the rows the panel can
+        # spare (`docked-heights-at'), three at least.
         (if (and (pos? (length (dialog :input-context))) (not (dialog :input-context-yields)))
           (let [room (max 8 (- width docked-panel-pad-left docked-panel-pad-right docked-panel-content-col))]
             (map |(docked-panel-row [(seg :text $ :tone (or (dialog :input-context-tone) :muted))] width surface)
-                 (text/cap-lines (text/wrap (dialog :input-context) room) 3 room)))
+                 (text/cap-lines (text/wrap (dialog :input-context) room) (max 3 (or (dialog :input-context-rows) 3)) room)))
           @[])))))
 
 (defn- fit-dialog-width
@@ -1680,6 +1681,9 @@
   # (:on-width) has it wrapped before it is counted.
   (put dialog :summary-cap nil)
   (put dialog :input-context-yields nil)
+  # A field's note takes the rows the reach leaves under the header, the
+  # field and its blank row: a narrow panel's note reads to its end.
+  (put dialog :input-context-rows (- reach (dialog-header-row-count dialog tight) footer-rows 2))
   (def full (if (m/shell-footer? height) (- height 3 (if (model :turn-in-flight) 1 0)) reach))
   # A tight window's panel whose summary is more than the reach holds (a
   # channel's guide) takes the rows up to the header: they would show
