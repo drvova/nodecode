@@ -2268,16 +2268,20 @@
         :scroll-end [(dec total) max-offset]))
     # A report's view starts at a whole fact (`report-whole-start'), so its
     # end is where the last whole facts start.  Down, the next page starts
-    # at the fact the view's last row cut, and never above the view.  Up,
-    # it starts at a fact's first row, as the arrows do.
+    # at the fact the view's last row cut, and never above the view; in a
+    # fact taller than the view, at the row it cut (shown to an …, its
+    # words not read yet).  Up, it starts at a fact's first row, as the
+    # arrows do.
     (def window
       (cond (not report) window
             down (let [end (report-whole-start rows max-offset visible)
                        next (if (= action :scroll-end) end
                               (do (var t (+ off page))
-                                (when (and (< t total) (report-fact-fits? rows t visible))
+                                (when (and (< t total) (get (get rows t) :continuation))
                                   (var lead t)
-                                  (while (and (pos? lead) (get (get rows lead) :continuation)) (-- lead))
+                                  (if (report-fact-fits? rows t visible)
+                                    (while (and (pos? lead) (get (get rows lead) :continuation)) (-- lead))
+                                    (-- lead))
                                   (when (> lead off) (set t lead)))
                                 t))]
                    (max off (min end next)))

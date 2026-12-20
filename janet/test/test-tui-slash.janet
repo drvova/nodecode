@@ -4722,4 +4722,24 @@
   (put connection/connection-checks key nil)
   (press model :escape))
 
+(deftest "/privacy at 30x10: no row holds a ` · ' alone, and PgDn shows the words a fact taller than the view cut"
+  (def facts [[:no "Through proxy http://127.0.0.1:44485 · TLS 1.3 to it"]
+              [nil "Certificate CN=*.anthropic.com · valid\u00a02026-12-20 to\u00a02027-01-19 · SHA-256\u00a03ef56b8fb6dfbf6d…"]
+              [:no "Readable by Anthropic · US"] [:no "Kept 30 days, linked to your account (ZDR: enterprise only)"]
+              [nil "privacy.anthropic.com · 2026-10"]])
+  (def model (frame-model 30 10))
+  (put model :target @{"provider" "p-cut" "model" "m-cut"})
+  (def key ["p-cut" "m-cut"])
+  (put connection/connection-checks key @{:level :not-private :name "Anthropic" :label "Not private" :rows facts})
+  (commands/open-privacy-dialog model)
+  (defn screen [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (screen)
+  (def rows (dialog/picker-visible-rows (dialog/current model)))
+  (check (not (find |(= "·" (string/trim ($ :label))) rows)) (string/format "%j" (map |($ :label) rows)))
+  (def paged @[;(screen)])
+  (for _ 0 8 (press model :page-down) (array/concat paged (screen)))
+  (check (find |(string/find "Certificate CN=" $) paged) (string/join paged "\n"))
+  (put connection/connection-checks key nil)
+  (press model :escape))
+
 (finish)
