@@ -5212,4 +5212,10 @@
       (check (and row (string/find "›zeta-model" row)) (string/format "%d columns: the caret, then the value from its first letter: %q" w rows))
       (check (and row (string/find "…" row)) (string/format "%d columns: the value cut: %q" w row)))))
 
+(deftest "slash: /think and /effort say they set how hard the model reasons, in plain words"
+  (def e (slash/find-builtin "effort"))
+  (check (= "think" (e :name)) "effort is think's alias")
+  (check (= "Set how hard the model reasons" (e :description)) (e :description))
+  (check (not (string/find "provider-native" (slash/usage-text "think"))) (slash/usage-text "think")))
+
 (finish)
