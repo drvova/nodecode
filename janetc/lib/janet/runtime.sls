@@ -45,7 +45,7 @@
     $eprint $eprin $eprintf $eprinf $prinf $xprin $xprint $xprintf $xprinf $os/getenv $os/setenv $os/time $os/clock $os/exit $os/cwd $os/mkdir
     $os/rm $os/rename $os/dir $os/which $os/shell $os/execute $os/environ $flush $eflush
     $scan-number $keyword $symbol
-    janet-read janet-scan-number $parse $parse-all
+    janet-read parse-error-message janet-scan-number $parse $parse-all
     $parser/new $parser/consume $parser/byte $parser/eof $parser/insert $parser/has-more $parser/status
     $parser/error $parser/produce $parser/flush $parser/where $parser/clone $parser/state
     $filewatch/new $filewatch/add $filewatch/remove $filewatch/listen $filewatch/unlisten
@@ -1218,7 +1218,11 @@
   (define array-limit 160)
   (define dict-limit 30)
   (define dict-keysort-limit 2000)
-  (define (pretty x trunc? oneline? width depth)
+  ;; pp.c janet_pretty_colors, by Janet type, for the colored conversions (%P %Q %M %N).
+  (define (pretty-color x)
+    (cond [(number? x) "\x1B;[32m"] [(or (string? x) (jbuffer? x)) "\x1B;[35m"]
+          [(symbol? x) "\x1B;[34m"] [(jkw? x) "\x1B;[33m"] [else "\x1B;[36m"]))
+  (define (pretty x trunc? oneline? width depth color?)
     (let ([buf (make-bytevector 64)] [count 0] [align 0] [leaf-align 0] [depth depth]
           [seen (make-eq-hashtable)])
       (define (push-byte! b)
@@ -1244,7 +1248,21 @@
                      (collapse! (fx+ offset 1) removed)
                      (continue (fx+ columns al) (fx+ removed al) 0))]
                 [(fx= (bytevector-u8-ref buf offset) 32) (continue columns removed (fx+ al 1))]
+                ;; As pp.c, a color sequence (ESC[0m or ESC[3Nm) counts as one column.
+                [(and color? (fx= (bytevector-u8-ref buf offset) 109) (fx>= offset 3) (seq-at? (fx- offset 3) "\x1B;[0m"))
+                 (set! offset (fx- offset 3)) (continue (fx+ columns 1) removed 0)]
+                [(and color? (fx= (bytevector-u8-ref buf offset) 109) (fx>= offset 4) (seq-at? (fx- offset 4) "\x1B;[3"))
+                 (set! offset (fx- offset 4)) (continue (fx+ columns 1) removed 0)]
                 [else (continue columns removed 0)])))))
+      (define (seq-at? at str)
+        (let ([n (string-length str)])
+          (let loop ([i 0])
+            (or (fx= i n)
+                (and (fx= (bytevector-u8-ref buf (fx+ at i)) (char->integer (string-ref str i))) (loop (fx+ i 1)))))))
+      (define (colored! color thunk)
+        (when color? (push-string! color))
+        (thunk)
+        (when color? (push-string! "\x1B;[0m")))
       ;; Rewrite buf[from..] with each newline and the indentation after it replaced by one space.
       (define (collapse! from removed)
         (let ([old-count count])
@@ -1277,9 +1295,11 @@
         (cond
           [(and (not (or (eq? x jnil) (number? x) (symbol? x) (boolean? x))) (hashtable-ref seen x #f))
            => (lambda (id)
-                (push-string! "<cycle ")
-                (set! align (fx+ align 8 (push-string! (number->string id))))
-                (push-byte! 62))]
+                (colored! "\x1B;[36m"
+                  (lambda ()
+                    (push-string! "<cycle ")
+                    (set! align (fx+ align 8 (push-string! (number->string id))))
+                    (push-byte! 62))))]
           [else
            (let ([track? (not (or (eq? x jnil) (number? x) (symbol? x) (boolean? x)))])
              (when track? (hashtable-set! seen x (hashtable-size seen)))
@@ -1310,7 +1330,7 @@
                          [name (cond [(string? name) name] [(jkw? name) (jkw-name name)]
                                      [(symbol? name) (symbol->string name)] [(jbuffer? name) (jbuffer->string name)]
                                      [else #f])])
-                    (when name (set! align (fx+ align (push-string! name))))))
+                    (when name (colored! "\x1B;[34m" (lambda () (set! align (fx+ align (push-string! name))))))))
                 (push-byte! 123)
                 (set! align (fx+ align 1))
                 (let ([a align] [ks (vector->list (dict-keys x))])
@@ -1336,7 +1356,7 @@
                   (set! depth (fx+ depth 1)))
                 (push-byte! 125)
                 (set! align (fx+ align 1))]
-               [else (set! align (fx+ align (push-string! (leaf-description x))))])
+               [else (colored! (pretty-color x) (lambda () (set! align (fx+ align (push-string! (leaf-description x))))))])
              (when track? (hashtable-delete! seen x)))]))
       (one x)
       (backtrack!)
@@ -1735,11 +1755,12 @@
                [(#\q #\Q #\p #\P #\m #\M #\n #\N)
                 (let ([lc (char-downcase c)])
                   (display (pretty x (memv lc '(#\q #\p)) (memv lc '(#\q #\n))
-                                   (if (and width (fx> width 0)) width 80) (if (and prec (fx> prec 0)) prec 1024))
+                                   (if (and width (fx> width 0)) width 80) (if (and prec (fx> prec 0)) prec 1024)
+                                   (memv c '(#\P #\Q #\M #\N)))
                            out))]
                [(#\j) (let ([d (if (and prec (fx> prec 0)) prec 1024)])
                         (jdn-check x d)
-                        (display (parameterize ([pretty-jdn? #t]) (pretty x #f #t 80 d)) out))]
+                        (display (parameterize ([pretty-jdn? #t]) (pretty x #f #t 80 d #f)) out))]
                [else (jfail "invalid conversion '%~a' to 'format'" (substring fmt (fx+ i 1) (fxmin n (fx+ pe 1))))])
              (loop (fx+ pe 1) (cdr args)))]))))
   (define (lazy-format fmt args) (list (lambda () (apply $string/format fmt args))))
@@ -6215,7 +6236,19 @@
   ;; parse and parse-all as boot.janet: reading errors and a missing value raise Janet errors.
   (define (parse-forms who str)
     (unless (or (string? str) (jbuffer? str)) (jfail "~a: expected string, got ~a" who ($describe str)))
-    (janet-read (if (string? str) str (jbuffer->string str)) "" jerror-raise))
+    (let ([src (if (string? str) str (jbuffer->string str))])
+      (janet-read src "" (lambda (msg) (jerror-raise (or (parse-error-message src) msg))))))
+  ;; The error boot.janet's parse-all raises for src, from the parse.c port, or #f when it
+  ;; parses there. janetc reads source with its own reader, whose messages differ.
+  (define (parse-error-message src)
+    (let ([p ($parser/new)])
+      ($parser/consume p src)
+      (if (eq? (parser-status p) 'error)
+          ($parser/error p)
+          (begin
+            ($parser/eof p)
+            (let loop () (when ($parser/has-more p) ($parser/produce p) (loop)))
+            (and (eq? (parser-status p) 'error) ($parser/error p))))))
   ;; The reader gives a bracket tuple as a mutable vector (the compiler's form); parse's value
   ;; holds a runtime bracket tuple, keeping its source map. Containers are rebuilt only if changed.
   (define (parsed-value x)

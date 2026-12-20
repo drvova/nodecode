@@ -2,6 +2,7 @@
 # janetc build tag, where janet prints its frames and git hash.
 # The janet-compatible CLI janetc builds (cli/janet.janet) is (dyn :executable); its flags
 # follow cli-main in boot.janet. Also :err :out in os/spawn (os.c) and (dyn :args).
+# The parts that hold for real Janet as well are compared with it in cliport.janet.
 (def janet (dyn :executable))
 (def tmp (os/getenv "JANETC_TEST_TMP"))
 (defn run [input & args]

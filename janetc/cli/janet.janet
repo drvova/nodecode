@@ -29,9 +29,24 @@
   (def path-sep (if (index-of (os/which) [:windows :mingw]) ";" ":"))
   (setroot :syspath (first (string/split path-sep jp))))
 (var profile (getenv-alias "JANET_PROFILE"))
+(defn- apply-color [colorize]
+  (setroot :pretty-format (if colorize "%.20Q" "%.20q"))
+  (setroot :err-color (if colorize true))
+  (setroot :doc-color (if colorize true)))
+(apply-color (and (not (getenv-alias "NO_COLOR")) (os/isatty stdout) (os/isatty stderr)))
 
 # Every -e, -l and script shares one environment, as they share cli-main's in janet.
 (def env (make-env))
+# -e code runs in cli-main's own environment in janet, so dyn and macex in it see its defs.
+(fiber/setenv (fiber/current) env)
+
+(defn- source-of [path]
+  # boot.janet's dofile: a file that will not open is "not found".
+  (def f (file/open path :rb))
+  (unless f (error (string "could not find file " path)))
+  (def src (file/read f :all))
+  (file/close f)
+  src)
 
 (defn- report [err]
   (eprint "error: " (if (string? err) err (describe err)))
@@ -85,7 +100,13 @@
   [e subargs]
   (when-let [entry (get e 'main)
              main (get entry :value)]
-    (when (function? main) (main ;subargs) true)))
+    (when (function? main)
+      # main runs on a fiber whose environment is e, so its (dyn :args) is e's :args.
+      (def f (fiber/new (fn [&] (main ;subargs)) :y))
+      (fiber/setenv f e)
+      (var res nil)
+      (while (fiber/can-resume? f) (set res (resume f res)))
+      true)))
 
 (def- defining '{defn true defn- true defmacro true defmacro- true import true use true})
 
@@ -273,8 +294,8 @@
    "p" (fn [i] (set exit-on-error false) 1)
    "q" (fn [i] (set quiet true) 1)
    "k" (fn [i] (set compile-only true) (set exit-on-error false) 1)
-   "n" (fn [i] (setroot :pretty-format "%.20Q") 1)
-   "N" (fn [i] (setroot :pretty-format "%.20M") 1)
+   "n" (fn [i] (apply-color false) 1)
+   "N" (fn [i] (apply-color true) 1)
    "-" (fn [i] (set handleopts false) 1)
    "l" (fn [i]
          (def lib (in args (+ i 1)))
@@ -327,7 +348,7 @@
     (+= i (dohandler (string/slice arg 1) i))
     (do
       (def subargs (array/slice args i))
-      (if expect-image (run-image arg subargs) (run-source (slurp arg) arg subargs))
+      (if expect-image (run-image arg subargs) (run-source (source-of arg) arg subargs))
       (set i lenargs))))
 
 (when (or should-repl no-file)

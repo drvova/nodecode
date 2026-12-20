@@ -1035,7 +1035,16 @@
              (let ([reg (and runtime-macros?
                              (guard (c [#t #f]) `(jmacro-register! ',(cadr f) ,(lower (defn->fn f) env))))]
                    [rest (lower-body* more env top?)])
-               (if reg `(begin ,reg ,rest) rest))]
+               ;; Under eval, a top-level macro also gets its environment entry, as Janet's
+               ;; defmacro, so dyn and macex in later evaluated code see it.
+               (let* ([ent (and eval-env top? (= fn-depth 0)
+                                (guard (c [#t #f])
+                                  `(let ([t ($make-table)])
+                                     ($put t ',($kw "macro") #t)
+                                     ($put t ',($kw "value") ,(lower (defn->fn f) env))
+                                     ($put ',eval-env ',(cadr f) t))))]
+                      [pre (filter values (list reg ent))])
+                 (if (null? pre) rest `(begin ,@pre ,rest))))]
             [(and (pair? f) (memq (car f) '(import use)))
              (lower-body* (append (load-module f) more) env top?)]
             [(null? more) (with-scope-defs f env (lambda (env) (ct-sync top? env (lambda () (lower f env)))))]
@@ -2045,7 +2054,9 @@
                 (let-values ([(thunk msg) (apply eval-compile (car forms) env source)])
                   (if thunk (thunk) ($error msg)))))))
   (define ($eval-string src . env)
-    (eval-forms (read-janet-string (if (string? src) src ($string src)) "eval") (env-arg env)))
+    ;; Reading errors as boot.janet's parse-all reports them.
+    (let ([src (if (string? src) src ($string src))])
+      (eval-forms (janet-read src "eval" (lambda (msg) ($error (or (parse-error-message src) msg)))) (env-arg env))))
   ;; (dofile path-or-stream &named env): runs the source in env (default a fresh environment),
   ;; with :current-file set to the path as boot.janet's dofile does, and returns env.
   (define ($dofile f . opts)
