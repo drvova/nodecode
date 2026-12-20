@@ -275,16 +275,24 @@
   # row shorter -- the prompt's line first, then the spacer (where the
   # marker counts what it hides), then its other rows: a taller window
   # never shows fewer rows of the newest answer.
+  (var counted false)
   (when (and bottom (pos? rows) (not whole-under))
     (def [_ shorter-rows shorter-spacer] (band-window-prompt-header (merge w {:height (dec height)}) span true))
     (def budget (+ 1 shorter-rows shorter-spacer))
     (set rows (min rows (max 1 (- budget spacer))))
-    (set spacer (min spacer (- budget rows))))
+    (set spacer (min spacer (- budget rows)))
+    # A lone prompt line straight over a cut answer reads as the whole
+    # reply to a one-line prompt: its one row counts the rows it covers
+    # instead (the header names the prompt already).
+    (when (and (= rows 1) (zero? spacer) (or (nil? below) (> (+ rows below) height)))
+      (set rows 0)
+      (set spacer 1)
+      (set counted true)))
   (def omitted (if (and (pos? rows) (> (dec e) (+ start rows)))
                  (let [[from head last] (pin-cut span start rows)]
                    (- (- e s 2) (- head (- (inc s) from)) (if last 1 0)))
                  0))
-  [start rows (if (pos? rows) spacer 0) omitted])
+  [start rows (if (or (pos? rows) counted) spacer 0) omitted])
 
 (defn band-window-answer-passed?
   "Whether the answer in rows [FROM, TO) has text, all above the ROWS shown
@@ -315,7 +323,7 @@
     (def span (and i (spans i)))
     (when-let [span (and span (not (band-prompt-inline? w span top)) span)]
       (def [start pinned spacer omitted] (band-window-prompt-header w span bottom))
-      (when (and (pos? pinned) (not (and (pos? omitted) (not bottom) (< top (span 1)))))
+      (when (and (pos? (+ pinned spacer)) (not (and (pos? omitted) (not bottom) (< top (span 1)))))
         (def after (band-window-after-prompt w span))
         (def content-start (min (w :count) (max after (+ top pinned))))
         (def content-rows (min (- height pinned spacer) (- (w :count) content-start)))
@@ -406,7 +414,8 @@
 
 (defn band-window-pinned
   "[START ROWS CONTENT-START CONTENT-ROWS] of the pinned prompt, or nil
-  while its block scrolls inline."
+  while its block scrolls inline; ROWS 0 where the pin is only the count
+  of the answer rows it covers."
   [w]
   (def bottom (band-window-at-bottom? w))
   (def pin (band-window-pin-at w (band-window-offset w) bottom))

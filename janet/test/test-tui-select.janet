@@ -618,4 +618,22 @@
   (def shown (map |(get $ 1) (m/band-window-visible w)))
   (check (deep= @["✗ Waiting 5s ·" "stopped"] (array/slice shown 1)) (string/format "%j" shown)))
 
+(deftest "band: a pin cut to one row over a cut answer counts the rows it covers, never a lone prompt line"
+  # At 8 rows a four-line prompt's pin had its line only, straight over
+  # the reply's last paragraph: no `[+3 lines omitted]', no `↑ N lines
+  # above'.
+  (def p @{:kind :text :role "user"})
+  (def done @{:kind :finish-divider})
+  (def rows [["" p] ["x/y draft one" p] ["draft two" p] ["draft three" p] ["draft four" p] ["" p]
+             "" "Thought for 1s" "" "I don't recognise x/y as a command." "" "     ▌" "     ▌ draft one" "     ▌ draft two" "     ▌" ""
+             "What would you like me to do with it? I could save it" "as a note, turn it into a cell or /command"
+             "different command, send it again." "" ["Worked for 2.5s" done] ""])
+  (each h (range 4 24)
+    (def w (band-of h rows))
+    (m/band-window-goto-bottom w)
+    (def vis (map |(string/trim ($ 1)) (m/band-window-visible w)))
+    (when (index-of "x/y draft one" vis)
+      (check (or (index-of "Thought for 1s" vis) (find |(string/find "lines above" $) vis))
+             (string/format "%d rows: the pin says the answer is cut: %q" h vis)))))
+
 (finish)
