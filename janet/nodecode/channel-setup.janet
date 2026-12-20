@@ -28,6 +28,7 @@
 
 (import ./util)
 (import ./term/terminal)
+(import ./verbs)
 
 (def poll-seconds
   "How long a setup waits between asks while the platform has nothing to
@@ -187,7 +188,7 @@
            (and (setup :channel) (find |(= (setup :channel) ($ 0)) (setup :cells)))
            (install setup)
            (do (when (setup :channel)
-                 (say setup (string "No channel " (setup :channel) " here; pick one.") :system)
+                 (say setup (verbs/no-such-text "channel" (setup :channel) "pick one") :system)
                  (put setup :channel nil))
              (put setup :step :channel))))))
 

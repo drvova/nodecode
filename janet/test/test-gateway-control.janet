@@ -376,11 +376,11 @@
 (deftest "evict through tN: a turn by its place; a percent short of a turn says so"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid "one") (ask sid "two") (ask sid "three")
-  (def why (fn [f] (try (do (f) nil) ([e] (string (if (dictionary? e) (or (e :message) (e "message") (string/format "%j" e)) e))))))
+  (def why (fn [f] (try (do (f) nil) ([e] (string (if (dictionary? e) (or (e :message) (e "message") (get-in e [:refusal :body "error" "message"]) (string/format "%j" e)) e))))))
   (def short (why |(api/evict! sid 1 nil)))
   (check (and short (string/find "1% of 3 turns is less than one turn" short)) (string "1% says why: " short))
   (def far (why |(api/evict! sid nil "t9")))
-  (check (and far (string/find "No turn t9 here: the context holds t1 to t3" far)) (string "t9: " far))
+  (check (and far (string/find "No turn “t9” here: the context holds t1 to t3" far)) (string "t9: " far))
   (def newest (why |(api/evict! sid nil "t3")))
   (check (and newest (string/find "The newest turn, t3, is never evicted; through t2" newest)) (string "the newest stays: " newest))
   (def r (api/evict! sid nil "t2"))
@@ -388,7 +388,7 @@
   # Each turn keeps the number /context's history shows: a repeated line
   # names a turn already gone, and never reaches the next one.
   (def again (why |(api/evict! sid nil "t2")))
-  (check (and again (string/find "No turn t2 here: the context holds t3" again)) (string "a repeated line: " again))
+  (check (and again (string/find "No turn “t2” here: the context holds t3" again)) (string "a repeated line: " again))
   (def last-one (why |(api/evict! sid nil "t3")))
   (check (and last-one (string/find "Only t3 is in the context" last-one)) last-one)
   (check (not (string/find "/evict" last-one)) (string "names no command (/compact may be the one typed): " last-one))

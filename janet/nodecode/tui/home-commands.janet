@@ -984,7 +984,9 @@
                                                                     (if (and p (string/has-prefix? p n))
                                                                       [p (string/slice n (length p))] [named ""]))
                                                   reason (if q (string/replace q (clip q) reason) reason)]
-                                              (string "No agent home at " (clip at-path) after reason))
+                                              # The path as typed in quotes, as every refusal names a typed word:
+                                              # a path with spaces reads whole.
+                                              (string "No agent home at " (verbs/curly (string (clip at-path) after)) reason))
                                             (string "Could not import " named ": " text))]
                                   (cond
                                     typed (composer/refuse-line model typed why)

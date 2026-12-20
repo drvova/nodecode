@@ -970,7 +970,7 @@
       # `t3' or `3'.
       (let [n (when-let [m (peg/match ~(* (? "t") (<- :d+) -1) (string/ascii-lower (string through)))] (scan-number (m 0)))
             i (or (index-of through kept) (and n (find-index |(= n ($ :number)) units)))]
-        (unless i (refuse 400 "invalid_request" (string "No turn " through " here: the context holds " held)))
+        (unless i (refuse 400 "invalid_request" (string "No turn “" through "” here: the context holds " held)))
         # The newest turn stays, as the percent's count keeps it.
         (when (= i (dec (length kept))) (refuse 409 "nothing_to_evict" (newest-kept)))
         (array/slice kept 0 (inc i)))

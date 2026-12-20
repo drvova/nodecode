@@ -69,7 +69,7 @@
   (def setup (cs/new-setup call "irc"))
   (cs/start setup)
   (check (= :channel (setup :step)) "the list of channels")
-  (check (= "No channel irc here; pick one." (get-in setup [:said 0])))
+  (check (= "No channel named “irc”: pick one" (get-in setup [:said 0])))
   # In the order /gateway's menu offers them, not the cells' own.
   (check (deep= @["telegram" "slack" "discord"] (map first (setup :cells))))
   (check (string/find "1. Telegram  not installed" (cs/view setup)))
