@@ -3465,7 +3465,7 @@ print(json.dumps({"seen": seen}))
     (check (<= (length rows) 2) (string "at most two rows: " said))))
 
 (deftest "markdown: a wrapped grid keeps a short cell whole beside a long column that wraps either way"
-  # `项目甲' (6 columns) stays on one row at 60-140 columns rather than
+  # `项目甲' (6 columns) stays on one row at 80-140 columns rather than
   # `项目' over `甲', and `In Progress' beside a long description.
   (def zh (string "| 名称 | Link | 备注 |\n|---|---|---|\n"
                   "| 项目甲 | https://example.com/a/very/long/path/that/keeps/going/and/going/index.html?query=1 | 这是第一个项目的备注，内容详细完整，请及时查看确认。 |\n"
@@ -3474,8 +3474,10 @@ print(json.dumps({"seen": seen}))
     (def texts (map |($ :text) (filter |(not ($ :rule)) (md/markdown-llines zh :width w))))
     (def shown (string/join texts "\n"))
     (check (all |(string/find "│" $) texts) (string w ": a grid\n" shown))
-    (each name ["项目甲" "项目乙"]
-      (check (some |(string/find name $) texts) (string w ": " name " whole\n" shown))))
+    # At 60 keeping them whole would cost each row one more: they wrap.
+    (when (> w 60)
+      (each name ["项目甲" "项目乙"]
+        (check (some |(string/find name $) texts) (string w ": " name " whole\n" shown)))))
   (def en (string "| Name | Owner | Status | Description |\n|---|---|---|---|\n"
                   "| Alpha Node | Jane Smith | In Progress | Handles all inbound routing for the eastern region and its failover links to the backup site |\n"
                   "| Beta Node | John Doe | Done | Archived |"))
@@ -3541,5 +3543,19 @@ print(json.dumps({"seen": seen}))
   (press :down)
   (press :enter)
   (check (= 2 picked) "an arrow after the typing gives Enter back"))
+
+(deftest "markdown: a wrapped grid wraps short cells rather than make the long column twice as tall"
+  # At 60 columns `In Progress' and `Jane Smith' may wrap: kept whole
+  # they pushed the description to 11 columns and 7 rows.
+  (def en (string "| Name | Status | Owner | Description |\n|---|---|---|---|\n"
+                  "| Alpha Node | In Progress | Jane Smith | Handles the primary ingestion pipeline for all incoming events |\n"
+                  "| Beta | Done | Li | Short |"))
+  (each w [50 56 60]
+    (def lines (md/markdown-llines en :width w))
+    (def texts (map |($ :text) lines))
+    (def alpha (find-index |(string/find "Alpha" $) texts))
+    (def rule (find-index |($ :rule) lines))
+    (check (and alpha rule (<= (- rule alpha) 4))
+           (string w ": the Alpha row takes at most 4 rows\n" (string/join texts "\n")))))
 
 (finish)

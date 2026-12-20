@@ -37,7 +37,8 @@
   left (the first taking the odd column); a fitted column narrows, last
   first, when they do not all fit, or under FAIR each fitted column keeps
   its :min (a column's floor, its longest word say), a short column takes
-  its whole width while the others still keep theirs, and they share the
+  its whole width while the others still keep theirs and the rows, their
+  cells wrapped, grow no taller, and they share the
   rest of the room in proportion to how much wider than that floor each
   is."
   [columns rows width &named gap fair]
@@ -57,24 +58,40 @@
     (def floors (tabseq [i :in fitted] i (min (out i) (or (get (columns i) :min) 0))))
     (def excess (tabseq [i :in fitted] i (- (out i) (floors i))))
     (var spare (max 0 (+ left (sum excess))))
+    # Each fitted column its floor and its share of the spare in proportion
+    # to its excess, the odd columns going to the widest first.
+    (defn settle [floors excess spare]
+      (def ws (array/slice out))
+      (def total (sum excess))
+      (each i fitted (put ws i (+ (floors i) (if (pos? total) (div (* spare (excess i)) total) 0))))
+      (var odd (- room (sum ws)))
+      (each i (sort-by |(- (excess $)) (array ;fitted))
+        (when (and (pos? odd) (< (- (ws i) (floors i)) (excess i)))
+          (put ws i (inc (ws i)))
+          (-- odd)))
+      ws)
+    # The rows the cells take wrapped at WS, each row as tall as its
+    # tallest cell.
+    (defn height [ws]
+      (sum (map (fn [row] (max 1 ;(seq [i :in fitted]
+                                     (length (text/break-fragments (string (get row i "")) (max 1 (ws i)) (max 1 (ws i)) :soft true)))))
+                rows)))
     # A short column (12 wide at most, or 3 over its floor) takes its whole
     # width first, the nearest whole first, while the rest keep their
-    # floors: `项目甲' and `In Progress' stay on one row beside a URL
-    # column that wraps either way.
+    # floors -- where that makes the table no taller: `项目甲' and
+    # `In Progress' stay on one row beside a URL column that wraps either
+    # way, yet wrap rather than push a long column beside them to twice
+    # its rows.
     (each i (sort-by |(excess $) (filter |(or (<= (out $) 12) (<= (excess $) 3)) fitted))
       (when (<= (excess i) spare)
-        (-= spare (excess i))
-        (put floors i (out i))
-        (put excess i 0)))
-    (def total (sum excess))
-    # Each its floor and its share of the spare, the odd columns going to
-    # the widest first.
-    (each i fitted (put out i (+ (floors i) (if (pos? total) (div (* spare (excess i)) total) 0))))
-    (var odd (- room (sum out)))
-    (each i (sort-by |(- (excess $)) (array ;fitted))
-      (when (and (pos? odd) (< (- (out i) (floors i)) (excess i)))
-        (put out i (inc (out i)))
-        (-- odd)))
+        (def granted (merge floors {i (out i)}))
+        (def left-over (merge excess {i 0}))
+        (when (<= (height (settle granted left-over (- spare (excess i))))
+                  (height (settle floors excess spare)))
+          (-= spare (excess i))
+          (put floors i (out i))
+          (put excess i 0))))
+    (eachp [i w] (settle floors excess spare) (put out i w))
     (set left (- room (sum out))))
   # Too wide: fitted columns give way from the last.
   (var i (dec n))
