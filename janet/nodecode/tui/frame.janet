@@ -606,6 +606,14 @@
     (let [[_ _ typed] (slash/parse-slash-input text)]
       (composer/show-status model (slash/unknown-text typed :escape true) :error-p true)
       [model nil])
+    # A command picked from the menu that runs only with words (/btw
+    # QUESTION), and none typed: put in the composer, its usage ghosted, for
+    # them to be typed, as Tab and /help's Enter put it.
+    (let [pick (composer/selected-suggestion model)
+          [name args] (or (slash/parse-slash-input text) [nil])]
+      (and pick (= :slash (pick :source)) (not (slash/find-command name))
+           (util/blank? args) (slash/words-required? (pick :entry))))
+    (do (composer/accept-suggestion model) [model nil])
     (slash/parse-slash-input text)
     (let [pick (composer/selected-suggestion model)
           [name] (or (slash/parse-slash-input text) [nil])

@@ -4854,4 +4854,16 @@
   (check (string/find "this session's folder" detail) detail)
   (check (not (string/find "shell's folder" detail)) detail))
 
+(deftest "slash menu: Enter on a command that runs only with words puts it in the composer for them, as Tab does"
+  (def model (frame-model 100 30))
+  (type-string model "/bt")
+  (press model :enter)
+  (check (= "/btw " (composer-value model)) (string/format "the command waits for its question: %q" (composer-value model)))
+  (check (not (get-in model [:composer-status :error-p])) (string/format "no refusal: %q" (status-said model)))
+  # A command that runs bare still runs from the menu.
+  (def model (frame-model 100 30))
+  (type-string model "/hel")
+  (press model :enter)
+  (check (= "" (composer-value model)) (string/format "/help runs: %q" (composer-value model))))
+
 (finish)
