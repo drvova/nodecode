@@ -211,7 +211,12 @@
     # tables: no module landed eager, the TUI's pack and its eager callers
     # grew.  The limits moved to 5,740,000, 2,190,000 and 2,850, their room
     # kept.
-    (check (< (x :image) 5740000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
+    # The r34-r38 rounds (the shared clip and sign-in primitives, the exit
+    # guard for sessions left mid-turn, /privacy paging, the header's title
+    # stepping) took the image to 5,741,591 bytes on Windows, the eager part
+    # to 2,157,217 and 2,815 tables: no module landed eager.  The image's
+    # limit moved to 5,800,000, its room kept.
+    (check (< (x :image) 5800000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
     (check (< (x :eager) 2190000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2850) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
