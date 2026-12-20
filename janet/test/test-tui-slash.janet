@@ -5007,4 +5007,22 @@
     (def d (dialog/current model))
     (check (and d (= "Gateway" (d :title))) "and Esc there goes back to Gateway")))
 
+(deftest "/help: a command run from its more page closes Help as from the list, its dialog saying esc close"
+  (each [cmd title] [["settings" "Settings"] ["details" "Transcript view"]]
+    (each via-more [false true]
+      (def way (string "/" cmd (if via-more " from the more page" " from the list")))
+      (def model (frame-model 80 24))
+      (commands/open-help-dialog model)
+      (type-string model cmd)
+      (dialog/picker-reseat-selection (dialog/current model) (string "/" cmd))
+      (when via-more (press model :right))
+      (press model :enter)
+      (def d (dialog/current model))
+      (check (and d (= title (d :title))) (string way ": it opens: " (get d :title)))
+      (def screen (string/join [;(map mouse/plain-frame-row (frame/compose-frame model)) ;(sheet-rows model)] "\n"))
+      (check (and (string/find "esc  close" screen) (not (string/find "esc  back" screen)))
+             (string way ": the footer says esc close: " screen))
+      (press model :escape)
+      (check (nil? (dialog/current model)) (string way ": Esc closes, not back to Help")))))
+
 (finish)

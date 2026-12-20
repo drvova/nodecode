@@ -227,7 +227,8 @@
   "Right on /help's row R: the command's usage line, its other names and
   key, then its longer help (a key's words alone) a row a sentence, each
   wrapped at the panel's width on every paint (a resize wraps them again),
-  Enter running the command as the list's Enter does, Esc or Left back on
+  Enter running the command as the list's Enter does (its Esc closes, not
+  back to Help), Esc or Left back on
   its row in HELP."
   [model help r]
   (def usage (if (r :usage) [(row :label (r :usage) :tone :muted :wrap true)] []))
@@ -240,7 +241,12 @@
   (def command (when (string? (r :value)) (r :value)))
   (dialog/come-back-to model help)
   (dialog/open-picker-dialog model (r :label) [;usage ;also ;lines]
-                             (when command (fn [model _] (run-from-help model command) nil))
+                             # The command runs as from the list: Help is done, so the
+                             # way back to it is dropped, and the command's own Esc closes.
+                             (when command (fn [model _]
+                                             (put model :return-to (get (help :way-back) 0))
+                                             (run-from-help model command)
+                                             nil))
                              :on-cancel back
                              :hint (if command (string "enter " (help-enter-word r) "  esc back  ↑↓ scroll") "esc back  ↑↓ scroll"))
   # Left goes back as Esc does, as /settings' details page does.
