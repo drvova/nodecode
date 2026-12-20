@@ -437,7 +437,8 @@
   records." 12)
 
 (defn table-column-floors
-  "Each column's floor over ALL-ROWS: its longest word, and at least
+  "Each column's floor over ALL-ROWS: its longest word (`longest-word-width':
+  CJK prose breaks between any two characters), and at least
   min-table-grid-column-width (or its widest cell when narrower), so no
   word breaks inside a column.  In CONTENT-WIDTH a word's floor is held to
   a third of it: a word that long (a URL) breaks inside its column, after
@@ -447,7 +448,7 @@
   (seq [i :range [0 columns]]
     (def cells (map |(get $ i "") all-rows))
     (max (min min-table-grid-column-width (max 0 ;(map theme/text-display-width cells)))
-         ;(map |(min word-cap (theme/text-display-width $)) (mapcat |(string/split " " $) cells)))))
+         ;(map |(min word-cap (text/longest-word-width $)) cells))))
 
 (defn table-column-widths
   "Each column's width over ALL-ROWS, the widest of its cells (ui/table's
@@ -508,12 +509,12 @@
   (def natural (table-column-widths grid (length header)))
   # The room the cells have: the width less a │ and its blanks per column.
   (def room (and content-width (- content-width 1 (* 3 (length natural)))))
-  # A table whose words do not all fit whole becomes records; a grid
-  # shares its room from floors whose long words (a URL) are held to a
-  # third of the width, so such a word wraps in its column rather than
-  # squeezing the prose beside it to min-table-grid-column-width.
-  (def floors (table-column-floors grid (length header)))
-  (def widths (if room (table-column-widths grid (length header) room (table-column-floors grid (length header) content-width)) natural))
+  # A table whose columns cannot all keep their floors becomes records.
+  # A floor's long word (a URL) is held to a third of the width, so such a
+  # word wraps in its column rather than squeezing the prose beside it to
+  # min-table-grid-column-width, or turning the table into records.
+  (def floors (table-column-floors grid (length header) content-width))
+  (def widths (if room (table-column-widths grid (length header) room floors) natural))
   (if (and room (> (sum floors) room))
     # The labels' column is held to a third of the width, yet never under
     # the longest word of a label: a longer label wraps in it at its
@@ -522,7 +523,7 @@
     # (a narrow window), each label stands on a row of its own and its
     # value under it, two columns in: neither a label nor a value's words
     # are split into a column too narrow for them.
-    (let [longest-word (max 0 ;(map theme/text-display-width (mapcat |(string/split " " $) (grid 0))))
+    (let [longest-word (max 0 ;(map text/longest-word-width (grid 0)))
           label-width (min (max 0 ;(map theme/text-display-width (grid 0)))
                            (max min-table-key-value-width longest-word (math/floor (/ content-width 3))))
           stacked (> (+ label-width 3) (- content-width min-table-record-value-width))

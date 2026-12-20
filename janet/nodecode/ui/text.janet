@@ -87,6 +87,21 @@
     (+= w c) (+= i len))
   w)
 
+(defn longest-word-width
+  "Columns of the widest run TEXT has no break in: its words, parted at
+  blanks, a wide (CJK) character a word of its own -- such a sentence
+  breaks between any two."
+  [text]
+  (var most 0) (var run 0) (var i 0)
+  (def n (length text))
+  (while (< i n)
+    (def [c len] (char-width-at text i))
+    (cond (= 32 (in text i)) (set run 0)
+          (> c 1) (do (set run 0) (set most (max most c)))
+          (do (+= run c) (set most (max most run))))
+    (+= i len))
+  most)
+
 (defn take-prefix
   "The longest prefix of TEXT whose display width fits BUDGET."
   [text budget]

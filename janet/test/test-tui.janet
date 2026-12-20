@@ -3299,4 +3299,17 @@ print(json.dumps({"seen": seen}))
     (check (= rows-wanted (m/composer-visible-rows model)) (string/format "%dx%d: %d draft rows: %q" w h rows-wanted rows))
     (check (find |(string/find "third line" $) rows) (string/format "%dx%d: the caret's line shows: %q" w h rows))))
 
+(deftest "markdown: a table whose prose cells are CJK, with no spaces, wraps them in a grid at 80 rather than turning to records"
+  (def rows [["桜" "春に淡いピンク色の花を咲かせる日本を代表する花のひとつで古くから愛される"]
+             ["富士山" "日本で最も高い山で美しい円錐形の姿は多くの芸術作品に描かれてきた名峰です"]
+             ["抹茶" "茶葉を石臼で挽いた粉末状の緑茶で茶道や和菓子に広く使われる伝統的な飲み物"]])
+  (def src (string "| 名前 | 説明 |\n|---|---|\n" (string/join (map |(string "| " (string/join $ " | ") " |") rows) "\n")))
+  (each w [80 60]
+    (def ls (md/markdown-llines src :width w))
+    (def texts (map |($ :text) (filter |(not ($ :rule)) ls)))
+    (def shown (string/join texts "\n"))
+    (check (all |(string/find "│" $) texts) (string w ": a grid, not records\n" shown))
+    (check (<= (length texts) 10) (string/format "%d: a header and 3 rows of a few lines each: %d\n%s" w (length texts) shown))
+    (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width\n" shown))))
+
 (finish)
