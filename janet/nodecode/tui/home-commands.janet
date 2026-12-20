@@ -816,15 +816,16 @@
   (def words (filter |(not (empty? $)) (string/split " " args)))
   # The command word as typed (/profiles), so what it says names that.
   (def command (string "/" (or (when line (get (string/split " " (string/slice (string/trim line) 1)) 0)) "profile")))
-  # A verb's own help, asked either way: `help VERB', or `VERB --help'.
+  # A verb's own help, asked any way: `help VERB', `VERB --help' or
+  # `--help VERB'.  Help words alone (`-h', `help -h') open the verb list.
   (def lower (map string/ascii-lower words))
-  (def help-of (verbs/find-verb (cond (and (= 2 (length words)) (= "help" (lower 0))) (lower 1)
-                                      (and (some verbs/help-flag? lower) (not= "help" (get lower 0))) (get lower 0))
-                                profiles/profile-verbs))
+  (def asked (filter |(not (or (= "help" $) (verbs/help-flag? $))) lower))
+  (def help-asked (or (= "help" (get lower 0)) (some verbs/help-flag? lower)))
+  (def help-of (when help-asked (verbs/find-verb (get asked 0) profiles/profile-verbs)))
   (cond
     (and (= 1 (length words)) (record-of (words 0))) (open-profile-actions model (words 0))
     (and (= 1 (length words)) (= "list" (get (verbs/find-verb (lower 0) profiles/profile-verbs) :name))) (open-profiles model)
-    (and (= 1 (length words)) (index-of (string/ascii-lower (words 0)) ["help" "--help" "-h"])) (open-profile-help model command)
+    (and help-asked (empty? asked)) (open-profile-help model command)
     help-of (open-profile-verb-help model command (help-of :name))
     (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1) (or line (string "/profile " args)) command)
     (let [[ok v] (try [true (profiles/profile-command words :command command)] ([e] [false e]))]

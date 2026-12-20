@@ -153,7 +153,9 @@
   [words verbs &keys {:usage usage :noun noun :default dflt :command command}]
   (def words (if (string? words) (filter |(not (empty? $)) (string/split " " words)) (array ;words)))
   (defn named [word] (when word (find-verb (string/ascii-lower word) verbs)))
-  (def entry (named (first words)))
+  # A help flag is never the verb: `-h create' asks for create's help.
+  (def asked (filter |(not (help-flag? $)) words))
+  (def entry (named (first asked)))
   (def verb (if entry (entry :name) dflt))
   (defn help [about]
     (if about (verb-help-text about :command command) (usage command (verbs-text verbs))))
@@ -161,11 +163,11 @@
     [:refused (string detail " Run \"" command " help\" to see the verbs.")])
   (cond
     (and entry (= verb "help"))
-    (let [topic (get words 1)
+    (let [topic (get asked 1)
           about (named topic)]
       (if (or (nil? topic) about) [:help (help about)] (fail (unknown-word-text noun topic verbs))))
+    (and (not (empty? asked)) (nil? entry)) (fail (unknown-word-text noun (first asked) verbs))
     (some help-flag? words) [:help (help entry)]
-    (and (not (empty? words)) (nil? entry)) (fail (unknown-word-text noun (first words) verbs))
     [:verb verb (if (empty? words) @[] (array/slice words 1))]))
 
 (defn usage-fail

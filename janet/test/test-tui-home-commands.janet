@@ -2286,4 +2286,21 @@ print(json.dumps(res))
            (string line " is not cut: " (status-shown model)))
     (check (string/has-prefix? (string "Nothing to " verb " yet") (status-said model)) (status-said model))))
 
+(deftest "/profile -h create opens create's help, and help -h opens the verb list"
+  (def model (frame-model 100 30))
+  (each line ["/profile -h create" "/profile --help create" "/profile create -h"]
+    (run-line model line)
+    (check (= "/profile help create" (get (dialog/current model) :title)) line)
+    (dialog/set-dialog model nil))
+  (each line ["/profile help -h" "/profile -h"]
+    (run-line model line)
+    (check (= "/profile help" (get (dialog/current model) :title)) line)
+    (dialog/set-dialog model nil))
+  (run-line model "/profile -h zz")
+  (check (nil? (dialog/current model)) "no answer sheet for a verb nobody has")
+  (check (string/has-prefix? "No verb named “zz”" (status-said model)) (status-said model))
+  (history/replace-composer-text model "")
+  (check (string/has-prefix? "usage: nodecode profile create" (profiles/profile-command ["-h" "create"]))
+         "the command line reads the verb past the flag too"))
+
 (finish)
