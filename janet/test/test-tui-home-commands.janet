@@ -3366,10 +3366,12 @@ print(json.dumps(res))
 (deftest "/profile help VERB refuses words past the verb, as the verb itself does"
   (with-home (fn []
     (def model (frame-model 100 30))
-    (each line ["/profile help switch extra" "/profile switch --help extra" "/profile --help switch Extra"]
+    # Said in the words typed: no `help' the user never wrote.
+    (each [line lead] [["/profile help switch extra" "help switch"] ["/profile switch --help extra" "switch --help"]
+                       ["/profile --help switch Extra" "--help switch"] ["/profile use -h x" "use -h"] ["/profile use ? x" "use ?"]]
       (run-line model line)
       (def word (last (string/split " " line)))
-      (check (= (string "/profile: help switch does not take “" word "”: /profile help switch takes nothing after it") (status-said model))
+      (check (= (string "/profile: " lead " does not take “" word "”: /profile " lead " takes nothing after it") (status-said model))
              (string line ": " (status-said model)))
       (check (= line (editor/value (model :editor))) (string line " stays on the line"))
       (check (nil? (dialog/current model)) "no help pane opens")

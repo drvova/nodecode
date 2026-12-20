@@ -955,13 +955,15 @@
     (and (= 1 (length words)) (= "list" (get (verbs/find-verb (lower 0) profiles/profile-verbs) :name))) (open-profiles model)
     (and help-asked (empty? asked)) (open-profile-help model command)
     # A verb's help takes the verb alone: words past it are refused, as
-    # `/profile list extra' is.
+    # `/profile list extra' is, said in the words typed (`use -h').
     (and help-of (> (length asked) 1))
-    (composer/refuse-line model (or line (string "/profile " args))
-                          (verbs/extra-words-text (string "help " (help-of :name))
-                                                  (array/slice (filter |(not (or (= "help" (string/ascii-lower $)) (help-flag? (string/ascii-lower $)))) words) 1)
-                                                  (string command " help " (help-of :name) " takes nothing after it")
-                                                  :command (string/slice command 1)))
+    (let [verb-at (find-index |(not (or (= "help" $) (help-flag? $))) lower)
+          lead? (fn [i] (or (= i verb-at) (= "help" (lower i)) (help-flag? (lower i))))
+          lead (string/join (seq [i :range [0 (length words)] :when (lead? i)] (lower i)) " ")]
+      (composer/refuse-line model (or line (string "/profile " args))
+                            (verbs/extra-words-text lead (seq [i :range [0 (length words)] :unless (lead? i)] (words i))
+                                                    (string command " " lead " takes nothing after it")
+                                                    :command (string/slice command 1))))
     help-of (open-profile-verb-help model command (help-of :name))
     (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1) (or line (string "/profile " args)) command)
     (let [[ok v] (try [true (profiles/profile-command words :command command)] ([e] [false e]))]
