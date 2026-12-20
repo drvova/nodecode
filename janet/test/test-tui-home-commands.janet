@@ -2765,4 +2765,31 @@ print(json.dumps(res))
     (check (deep= (array ;names) seen) (string/format "%d rows %s: every row shows once paged %j" h (if selectable "picker" "report") seen))
     (press model :escape)))
 
+(deftest "/status: a costliest session's value starts in the column every other fact's does, a short title or a long one"
+  (def lane commands/lane-call)
+  (def admin commands/admin-call)
+  (def api commands/api-call)
+  (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "1" "pid" 1 "cells" ""}})))
+  (set commands/admin-call (fn [model verb args then] (then model "" nil)))
+  (each title ["say hi" "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi"]
+    (set commands/api-call
+         (fn [model method path body then]
+           (then model @{"range" "today" "totals" @{"cost_usd" 0.006 "calls" 3 "sessions" 1 "turns" 1}
+                         "sessions" @[@{"id" "s-1" "title" title "cost_usd" 0.006 "folder" "/home/u/home/work" "ms" 15000}]
+                         "folders" @[@{"folder" "/home/u/home/work" "cost_usd" 0.006 "sessions" 1 "ms" 15000}]})))
+    (each w [56 60 100]
+      (def model (frame-model w 50))
+      (commands/open-status-dialog model)
+      (def lines (map mouse/plain-frame-row (frame/compose-frame model)))
+      (defn col [line word] (when-let [at (string/find word line)] (text/display-width (string/slice line 0 at))))
+      (def spend (some |(when (string/find "Spend" $) (col $ "$0.006")) lines))
+      (def session (some |(when (string/find (string/slice title 0 3) $) (col $ "$0.006")) lines))
+      (def folders (some |(col $ "spend · sessions · time") lines))
+      (check (and spend (= spend session folders))
+             (string/format "%d %s: one value column (%j %j %j): %s" w (string/slice title 0 5) spend session folders (string/join lines "\n")))
+      (press model :escape)))
+  (set commands/lane-call lane)
+  (set commands/admin-call admin)
+  (set commands/api-call api))
+
 (finish)

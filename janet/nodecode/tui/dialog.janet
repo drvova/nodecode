@@ -550,7 +550,7 @@
 (defn dialog-entry-segs
   "One list row: the primary column in the accent while selected, the
   system tone otherwise, trailing fields muted, two spaces between columns."
-  [row selected &named marker tabbed room columns]
+  [row selected &named marker tabbed room columns header]
   (def key (if tabbed "" (row :key)))
   (var detail (string (row :detail) (if selected (row :suffix) "")))
   (def primary (cond (row :heading) :muted
@@ -564,11 +564,12 @@
   (when (row :heading) (set label-segs (map |(merge $ {:bold true}) label-segs)))
   # A name of any length (:no-size, a session's title) has a column of its
   # own, as wide as those names ask where the room allows (columns 5).
-  # Its details' room bounds it (columns 7); a table's title over them,
-  # a heading, is not cut for it.
-  (def columns (if (and columns (row :no-size) (get columns 5))
+  # Its details' room bounds it (columns 7), the table's title over them
+  # too: the header stands over the details it names, the title cut for
+  # it.  A report's (/status) is the label column every fact starts past.
+  (def columns (if (and columns (row :no-size) (get columns 5) (not= :report (get columns 3)))
                  (let [c (array ;columns) w (max (columns 1) (columns 5))]
-                   (put c 1 (if (or (row :heading) (nil? (get columns 7))) w (min w (columns 7)))) c)
+                   (put c 1 (if (nil? (get columns 7)) w (min w (columns 7)))) c)
                  columns))
   # A detail left fewer than dialog-detail-least columns is left out.
   (defn detail-fits [left]
@@ -577,11 +578,17 @@
   # spend) too wide for LEFT keeps the leading ones that fit whole --
   # `$0.004', not nothing, `loaded · 0.1.0', not `loaded · 0.…' -- and is
   # cut only when not even its first one does.
+  # Under a table's HEADER (its heading's detail, naming the parts), a
+  # row keeps no more parts than the header keeps whole in that room: no
+  # value shows without the word over it.
+  (defn parts [t] (inc (length (string/find-all " · " t))))
   (defn detail-in [left]
-    (def whole (find |(<= (theme/text-display-width $) left) (detail-heads detail)))
-    (cond (<= (theme/text-display-width detail) left) detail
-          whole whole
-          (detail-fits left) detail
+    (def most (when (and header (> (theme/text-display-width header) left))
+                (when-let [h (find |(<= (theme/text-display-width $) left) (detail-heads header))] (parts h))))
+    (def heads (filter |(or (nil? most) (<= (parts $) most)) [detail ;(detail-heads detail)]))
+    (def whole (find |(<= (theme/text-display-width $) left) heads))
+    (cond whole whole
+          (detail-fits left) (if most (last heads) detail)
           ""))
 
   # A yielding row in a section of its own (columns 6): its column, or no detail.
@@ -1252,9 +1259,9 @@
                                        w (theme/text-display-width (or (last (detail-heads d)) d))]
                                  :when (<= (+ w 3) (- room key-room 12))]
                              (+ w 3))))
-              (put columns 1 (min (columns 1) (max 1 (- room key-room
-                                                        (max (min detail-need (max 14 (math/floor (/ room 2))))
-                                                             ;(or facts []))))))
+              (def label-room (max 1 (- room key-room (max (min detail-need (max 14 (math/floor (/ room 2))))
+                                                           ;(or facts [])))))
+              (put columns 1 (min (columns 1) label-room))
               # A badged row (`current') keeps its whole title while the
               # details still keep what they need (14 columns at least): the badge is what marks it,
               # and a cut title beside it reads as two things.
@@ -1309,7 +1316,15 @@
                 # little, the names are cut, not the details' last parts
                 # (a session's time), while six letters of a name are left
                 # (columns 7); narrower, the names stay and the parts go.
-                (put columns 7 (when (>= bound 8) bound)))
+                (put columns 7 (when (>= bound 8) bound))
+                # A report's (/status) facts all start at one column: its
+                # no-size names widen the label column as far as the
+                # others' facts leave, to three fifths of the row at most
+                # (a long title does not push every fact over), and are
+                # cut to it.
+                (when report
+                  (put columns 1 (max (columns 1) (min (columns 5) (or (columns 7) (columns 5)) label-room
+                                                       (math/floor (/ (* 3 room) 5)))))))
               # Rows whose detail is columns (/context's tokens and share)
               # lay them out of their own: the gaps close first (each column
               # six wide down to its widest), then the last column goes
@@ -1363,6 +1378,13 @@
                 # A fact wrapped onto continuation rows is one row to the
                 # arrows (ui/list), and its whole group is lifted.
                 (defn lead-of [i] (var i i) (while (and (pos? i) (get (get rows i) :continuation)) (-- i)) i)
+                # A table's rows, under a heading whose detail names their
+                # ` · ' parts (/usage's `spend · calls'), take it as their header.
+                (defn header-of [i]
+                  (unless (get (get rows i) :heading)
+                    (def at (do (var j i) (while (and (pos? j) (not (get (get rows j) :heading))) (-- j)) j))
+                    (def h (get rows at))
+                    (when (and (h :heading) (string/find " · " (h :detail))) (h :detail))))
                 (seq [r :range [0 count]]
                   (def index (+ offset r))
                   (def entry (and (< index (+ offset visible)) (get rows index)))
@@ -1387,7 +1409,7 @@
                            segs)
                          (when (and surface ground) ((theme/style-for-tone ground) :bg))])
                       [(when entry
-                         (dialog-entry-segs entry (= index selection) :tabbed tabbed :columns columns
+                         (dialog-entry-segs entry (= index selection) :tabbed tabbed :columns columns :header (header-of index)
                                             :marker (or (nil? surface) (dialog :option-marker) (= :ansi (theme/effective-color-profile)))
                                             :room row-room))
                        # The cursor row lifted, as a sheet's is: a colour

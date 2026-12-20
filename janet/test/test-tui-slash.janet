@@ -3958,12 +3958,15 @@
     (repeat 12
       (array/concat seen (map mouse/plain-frame-row (frame/compose-frame model)))
       (press model :page-down))
-    (def sleep (find |(string/find "Run sleep" $) seen))
+    # A narrow panel cuts the names, not the details' parts (a session's time).
+    (def sleep (find |(string/find "Run sle" $) seen))
     (def tokyo (find |(string/find "Tokyo" $) seen))
     (check (and sleep (string/find "tui/home/work" sleep) (string/find "6.4s" sleep)) (string w "x" h ": " sleep))
     (check (and tokyo (string/find "r29a/home/work" tokyo) (string/find "17s" tokyo)) (string w "x" h ": " tokyo))
-    (check (some |(and (string/find "Costliest sessions" $) (string/find "spend · folder · time" $)) seen)
-           (string w "x" h ": the sessions' column header names their parts"))
+    # The header stands over the parts it names, its title cut for it.
+    (def header (find |(and (string/find "Costliest" $) (string/find "spend · folder · time" $)) seen))
+    (check (and header (= (string/find "spend" header) (string/find "$0.03" sleep)))
+           (string w "x" h ": the sessions' column header names their parts, over them: " header " / " sleep))
     (press model :escape)))
 
 (deftest "slash: a near spelling of a command with a slash after it (/sett/STAT, /stauts/x) is refused, not sent"
@@ -3979,5 +3982,27 @@
     (check (= line (composer-value model)) (string line ": the line stays to fix")))
   (history/replace-composer-text model "")
   (check (nil? (slash/parse-slash-input "/nowhere/deep/file.txt make this")) "a path under no command's spelling stays a prompt"))
+
+(deftest "usage at 56 columns: a table's header stands over its rows' values and names as many parts as they show"
+  (def answer (usage-answer "7d"))
+  (put answer "models" @[@{"model" "claude-sonnet-x-y" "calls" 63 "cached_share" 0.64 "cost_usd" 0.28}])
+  (put answer "sessions" @[@{"id" "s1" "title" "Reply with just the word" "folder" "/k/tui/home/work" "ms" 6400 "cost_usd" 0.03 "calls" 2}])
+  (stub-account @{"/api/gateway/usage?range=7d" answer})
+  (each w [56 120]
+    (def model (frame-model w 40))
+    (put model :client @{})
+    (frame/run-slash model "/usage")
+    (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+    (def lines (map mouse/plain-frame-row (frame/compose-frame model)))
+    (defn parts [line from] (length (string/split " · " (string/trim (string/slice line from)))))
+    (def head (find |(string/find "spend · folder" $) lines))
+    (def row (find |(string/find "Reply" $) lines))
+    (check (and head row (= (string/find "spend" head) (string/find "$0.03" row)))
+           (string/format "%d: the sessions' header over their values:\n%s\n%s" w head row))
+    (def mhead (find |(string/find "Models" $) lines))
+    (def mrow (find |(string/find "claude-sonnet" $) lines))
+    (check (and mhead mrow (= (parts mhead (string/find "spend" mhead)) (parts mrow (string/find "$0.28" mrow))))
+           (string/format "%d: the models' header names each part its row shows:\n%s\n%s" w mhead mrow))
+    (press model :escape)))
 
 (finish)
