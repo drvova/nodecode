@@ -1289,6 +1289,22 @@ print(json.dumps(res))
   (put model :turn-in-flight nil)
   (put model :stopping nil))
 
+(deftest "/cancel -h or with words is its usage or a refusal, and the running turn goes on"
+  (def model (frame-model))
+  (put model :turn-in-flight "t-1")
+  (each line ["/cancel -h" "/cancel help" "/CANCEL everything now"]
+    (editor/reset (model :editor))
+    (def [_ cmd] (commands/execute-slash-command model line))
+    (check (nil? cmd) (string line ": no stop is sent"))
+    (check (not (model :stopping)) (string line ": the turn is not stopping"))
+    (check (= line (editor/value (model :editor))) (string line ": the line stays to fix")))
+  (commands/execute-slash-command model "/cancel -h")
+  (check (string/has-prefix? "Usage: /cancel · Stop the running turn" (status-said model)) (status-said model))
+  (commands/execute-slash-command model "/cancel now")
+  (check (= "/cancel takes no argument; /cancel alone stops the running turn" (status-said model)) (status-said model))
+  (check (= "cancel" ((first (slash/suggestions "/can")) :name)) "the slash menu offers it")
+  (put model :turn-in-flight nil))
+
 (deftest "a rename's status is cut once, to the room the status row has"
   (stub)
   (def was commands/api-call)

@@ -1572,7 +1572,7 @@
 (def line-shell-commands
   "The names the line shell's own handlers answer (shell/slash-command) and
   this catalog has no dialog for."
-  @["cancel" "channels"])
+  @["channels"])
 
 (def handlers
   "Builtin name -> (fn [model args] -> [model cmd] or nil)."
@@ -1675,12 +1675,6 @@
          (cell-panels/panels ((slash/find-gateway-command name) :name)))
     (do ((cell-panels/panels ((slash/find-gateway-command name) :name)) model) [model nil])
     (slash/find-gateway-command name) (do (run-gateway-command model (slash/find-gateway-command name) args :typed typed) [model nil])
-    # /cancel stops the running turn as Esc does, queued prompts back in
-    # the composer; with none, it says so in a sentence.
-    (= "cancel" (string/ascii-lower name))
-    (if-let [cmd (frame/interrupt-turn model)]
-      [model cmd]
-      (do (show model (if (model :turn-in-flight) "Stopping the turn…" "No turn is running")) [model nil]))
     (fallback model line)))
 
 # /gateway opens /settings, defined further down with the pickers its rows open.
@@ -1909,6 +1903,15 @@
                            (do (open-help-dialog model)
                              (when-let [d (dialog/current model)] (dialog/picker-search-mutate d args))))
                          [model nil])
+                # /cancel stops the running turn as Esc does, queued prompts back in
+                # the composer; with none, it says so in a sentence.  Words after
+                # it are refused, never taken as the stop.
+                "cancel" (fn [model args]
+                           (if-let [refusal (slash/no-args-guard (said-name "cancel") args)]
+                             (do (refuse-args model "cancel" args refusal) [model nil])
+                             (if-let [cmd (frame/interrupt-turn model)]
+                               [model cmd]
+                               (do (show model (if (model :turn-in-flight) "Stopping the turn…" "No turn is running")) [model nil]))))
                 "history" (bare "history" open-prompt-history-dialog)
                 "changes" (bare "changes" open-changes-dialog)
                 "sessions" (fn [model args]

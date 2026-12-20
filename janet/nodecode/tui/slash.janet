@@ -37,6 +37,8 @@
            :help-detail "The band shows a pending exec in a five-line window; /execs opens the exec's retained output at panel height, live while it runs. Ctrl+X there interrupts it (the soft abort), Delete the same; Esc closes, or goes back to the list it was opened from. The last execs that ended here stay listed with how each ended and its last lines. With more than one exec, a picker opens first, running ones on top, and Enter opens one")
     (entry "answer" "Answer the oldest open question"
            :help-detail "A question put away with Esc stays open: /answer puts it back up, as a click on the status line's question count does. Typing a choice's number or words and pressing Enter answers it too")
+    (entry "cancel" "Stop the running turn, as Esc does"
+           :help-detail "Prompts queued behind the turn come back to the composer")
     (entry "tree" "Browse the session tree: continue from a turn, or rewind" :aliases ["checkpoints" "rewind"] :guarded true)
     (entry "undo" "Rewind the last turn" :guarded true)
     (entry "redo" "Return to the branch the last rewind left" :guarded true)
@@ -189,7 +191,8 @@
   no-arguments gate's line."
   {"clear" "starts a fresh session" "undo" "rewinds the last turn"
    "redo" "returns to the branch the last rewind left" "fork" "forks here"
-   "snapshot" "takes one" "backup" "makes one" "web" "opens a browser tab"})
+   "snapshot" "takes one" "backup" "makes one" "web" "opens a browser tab"
+   "cancel" "stops the running turn"})
 
 (defn help-word?
   "Whether ARGS asks for a command's usage: help, --help or -h alone, or
