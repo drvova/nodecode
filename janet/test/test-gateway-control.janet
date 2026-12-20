@@ -388,13 +388,27 @@
   # Each turn keeps the number /context's history shows: a repeated line
   # names a turn already gone, and never reaches the next one.
   (def again (why |(api/evict! sid nil "t2")))
-  (check (and again (string/find "No turn “t2” here: the context holds t3" again)) (string "a repeated line: " again))
+  (check (and again (string/find "Turn t2 is already evicted: the context holds t3" again)) (string "a repeated line: " again))
   (def last-one (why |(api/evict! sid nil "t3")))
   (check (and last-one (string/find "Only t3 is in the context" last-one)) last-one)
   (check (not (string/find "/evict" last-one)) (string "names no command (/compact may be the one typed): " last-one))
   (def half (why |(api/evict! sid nil nil)))
   (check (and half (string/find "Only t3 is in the context" half)) (string "half of one turn keeps the newest, said so: " half))
   (check (= half (util/capitalized half)) "a shell's capitalized refusal keeps the turn id t3, never T3"))
+
+(deftest "evict through a turn already evicted says it is evicted; a number past the newest turn is no turn here"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "one") (ask sid "two") (ask sid "three") (ask sid "four")
+  (def why (fn [f] (try (do (f) nil) ([e] (string (if (dictionary? e) (or (e :message) (e "message") (string/format "%j" e)) e))))))
+  (api/evict! sid nil "t2")
+  (def gone (why |(api/evict! sid nil "t1")))
+  (check (and gone (string/find "Turn t1 is already evicted: the context holds t3 to t4" gone)) (string "t1: " gone))
+  (def bare (why |(api/evict! sid nil "2")))
+  (check (and bare (string/find "Turn t2 is already evicted" bare)) (string "2: " bare))
+  (def far (why |(api/evict! sid nil "t9")))
+  (check (and far (string/find "No turn" far) (string/find "here: the context holds t3 to t4" far)) (string "t9: " far))
+  (def none (why |(api/evict! sid nil "t0")))
+  (check (and none (string/find "No turn" none) (string/find "t0" none)) (string "t0: " none)))
 
 (deftest "evict after /undo: the turn the head left is not counted, and the newest stays"
   (def sid (turn/new-session :cwd (workspace)))
