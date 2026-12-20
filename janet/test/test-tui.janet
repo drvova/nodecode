@@ -3211,4 +3211,19 @@ print(json.dumps({"seen": seen}))
   (check (= "What you added as it ran was not sent: ↑ brings it back" (get-in model [:composer-status :text]))
          (get-in model [:composer-status :text])))
 
+(deftest "markdown: a URL column wraps its address instead of squeezing a prose column beside it to 12"
+  (def fruits [["Apple" "Red" "A crisp and juicy fruit that grows on trees and is often pressed into sweet cider." "https://en.wikipedia.org/wiki/Apple"]
+               ["Banana" "Yellow" "A long curved fruit with soft sweet flesh that is easy to peel and carry as a snack." "https://en.wikipedia.org/wiki/Banana"]
+               ["Grape" "Purple" "A small juicy berry that grows in clusters on vines and is eaten fresh, dried as raisins, or made into wine." "https://en.wikipedia.org/wiki/Grape"]
+               ["Orange" "Orange" "A round citrus fruit with a bright peel and tangy segments, famous for its vitamin C and refreshing juice." "https://en.wikipedia.org/wiki/Orange_(fruit)"]])
+  (def src (string "| Name | Colour | Description | URL |\n|---|---|---|---|\n"
+                   (string/join (map |(string "| " (string/join $ " | ") " |") fruits) "\n")))
+  (each w [86 90 100]
+    (def texts (map |($ :text) (filter |(not ($ :rule)) (md/markdown-llines src :width w))))
+    (def shown (string/join texts "\n"))
+    (check (all |(string/find "│" $) texts) (string w ": a grid\n" shown))
+    (check (<= (length texts) 25) (string/format "%d: at most 6 rows a fruit, not 10: %d\n%s" w (length texts) shown))
+    (check (find |(string/find "wikipedia" $) texts) (string w ": the address shown\n" shown))
+    (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width"))))
+
 (finish)

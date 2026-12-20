@@ -439,12 +439,15 @@
 (defn table-column-floors
   "Each column's floor over ALL-ROWS: its longest word, and at least
   min-table-grid-column-width (or its widest cell when narrower), so no
-  word breaks inside a column."
-  [all-rows columns]
+  word breaks inside a column.  In CONTENT-WIDTH a word's floor is held to
+  a third of it: a word that long (a URL) breaks inside its column, after
+  its / . - or _, rather than squeezing the prose beside it."
+  [all-rows columns &opt content-width]
+  (def word-cap (if content-width (max min-table-grid-column-width (math/floor (/ content-width 3))) math/inf))
   (seq [i :range [0 columns]]
     (def cells (map |(get $ i "") all-rows))
     (max (min min-table-grid-column-width (max 0 ;(map theme/text-display-width cells)))
-         ;(map theme/text-display-width (mapcat |(string/split " " $) cells)))))
+         ;(map |(min word-cap (theme/text-display-width $)) (mapcat |(string/split " " $) cells)))))
 
 (defn table-column-widths
   "Each column's width over ALL-ROWS, the widest of its cells (ui/table's
@@ -505,8 +508,12 @@
   (def natural (table-column-widths grid (length header)))
   # The room the cells have: the width less a │ and its blanks per column.
   (def room (and content-width (- content-width 1 (* 3 (length natural)))))
+  # A table whose words do not all fit whole becomes records; a grid
+  # shares its room from floors whose long words (a URL) are held to a
+  # third of the width, so such a word wraps in its column rather than
+  # squeezing the prose beside it to min-table-grid-column-width.
   (def floors (table-column-floors grid (length header)))
-  (def widths (if room (table-column-widths grid (length header) room floors) natural))
+  (def widths (if room (table-column-widths grid (length header) room (table-column-floors grid (length header) content-width)) natural))
   (if (and room (> (sum floors) room))
     # The labels' column is held to a third of the width, yet never under
     # the longest word of a label: a longer label wraps in it at its
