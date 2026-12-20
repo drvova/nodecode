@@ -3903,4 +3903,21 @@ print(json.dumps(res))
   (def back (map mouse/plain-frame-row (frame/compose-frame model)))
   (check (some |(string/find "more line" $) back) (string "the refusal stands under its line again:\n" (string/join back "\n"))))
 
+(deftest "/profile: an empty field asks for what goes in it, and stays open"
+  (def model (frame-model))
+  (each [value label said] [[:new "New profile" "Type a name first"]
+                            [:new-blank "New profile" "Type a name first"]
+                            [:new-all "New profile" "Type a name first"]
+                            [:import "Archive" "Paste the archive's path first"]
+                            [:install "Repository" "Paste the repository's URL first"]]
+    (run-line model "/profile")
+    (dialog/picker-reseat-selection (dialog/current model) value)
+    (press model :enter)
+    (type-string model "  ")
+    (press model :enter)
+    (def d (dialog/current model))
+    (check (and d (= label (d :input-label))) (string/format "%j: the field stays: %j" value (and d (d :input-label))))
+    (check (= said (d :input-context)) (string/format "%j: %j" value (d :input-context)))
+    (press model :escape) (press model :escape)))
+
 (finish)

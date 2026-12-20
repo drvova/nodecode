@@ -741,14 +741,17 @@
   field with the words in it, said in the danger tone until the next edit
   puts the field's own line back; Esc goes back to the roster, seated on
   BACK, the row the field was opened from, SEARCH (the roster's query
-  then) still typed."
-  [model context field-label subtitle act &named input-context hint back search]
+  then) still typed.  An empty field is refused with EMPTY, the words that
+  ask for what goes in it, before ACT sees it."
+  [model context field-label subtitle act &named empty input-context hint back search]
   (def d (dialog/picker-dialog :title "Profiles" :kind :profiles :context context :subtitle subtitle
                                :input-label field-label :input "" :input-context (or input-context "")
                                :hint (or hint "enter go  esc back to the roster")))
   (put d :on-input
        (fn [model text]
-         (if (nil? text) (open-profiles model :seat back :search search)
+         (cond
+           (nil? text) (open-profiles model :seat back :search search)
+           (empty? (string/trim text)) (do (dialog/dialog-input-refuse d empty) (dialog/set-dialog model d))
            (let [[ok v] (try [true (act model (string/trim text))] ([e] [false (string e)]))]
              (if ok (open-profiles model :notice (v 1) :seat (v 0))
                (do (dialog/dialog-input-refuse d v) (dialog/set-dialog model d)))))))
@@ -767,6 +770,7 @@
                               (string/trimr (profiles/create-profile name :clone clone :from from) "/")
                               " — enter takes this shell there")])
               # What it carries is the subtitle's, said once; the keys are the footer's.
+              :empty "Type a name first"
               :input-context (string "enter makes " (util/home-abbreviated (paths/profiles-dir)) "/<name>/")
               :hint "enter create  esc back to the roster" :back back :search search))
 
@@ -826,11 +830,11 @@
           :unuse (done model (with-refusal |(profiles/profile-command ["use" "default"] :command "/profile")))
           :export (open-field model (string " Export " name) "Archive path" "Where the tar.gz goes: a folder or a file"
                               (fn [model path] [name (profiles/profile-command ["export" name path] :command "/profile")])
-                              :back name)
+                              :empty "Type where the archive goes first" :back name)
           :export-whole (open-field model (string " Export " name " whole") "Archive path"
                                     "Its keys and store ride with it: keep it where you keep passwords"
                                     (fn [model path] [name (profiles/profile-command ["export" name path "--whole"] :command "/profile")])
-                                    :back name)
+                                    :empty "Type where the archive goes first" :back name)
           :from (open-profile-create model :from name :back name)
           :update (done model (with-refusal |(profiles/profile-command ["update" name] :command "/profile")))
           :delete (profile-delete model name))
@@ -851,10 +855,10 @@
     :new-all (open-profile-create model :clone :all :back value :search search)
     :import (open-field model " Bring in" "Archive" "The tar.gz an export wrote: the profile is named as it says"
                         (fn [model path] [nil (profiles/profile-command ["import" path] :command "/profile")])
-                        :back value :search search)
+                        :empty "Paste the archive's path first" :back value :search search)
     :install (open-field model " Install" "Repository" "A git repository laid out as a home, with a profile.jsonc naming it"
                          (fn [model url] [nil (profiles/profile-command ["install" url] :command "/profile")])
-                         :back value :search search)))
+                         :empty "Paste the repository's URL first" :back value :search search)))
 
 (set open-profiles
      (fn [model &named seat notice error-p search]
