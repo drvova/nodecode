@@ -3482,4 +3482,19 @@ print(json.dumps({"seen": seen}))
   (each cell ["Alpha Node" "Jane Smith" "In Progress"]
     (check (some |(string/find cell $) texts) (string "120: " cell " whole\n" shown))))
 
+(deftest "the landing's /profile row keeps the whole profile name at 32-40 columns, its folder going first"
+  (def name (first (string/split " · " ((first (paint/home-meta-rows 200)) 1))))
+  (for w 32 41
+    (def model (m/make-model :session-id "s-1"))
+    (put model :target @{"provider" "mock" "model" "m1" "effort" "medium"})
+    (frame/update model (msg/window-size w 20))
+    (frame/update model (msg/tick))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def row (find |(string/find "/profile " $) rows))
+    (def said (string/format "%dx20:\n%s" w (string/join rows "\n")))
+    (check row (string "the /profile row shows at " said))
+    (when row
+      (def value (string/trim (string/slice row (+ (string/find "/profile" row) (length "/profile")))))
+      (check (string/has-prefix? name value) (string/format "%d: %q starts with %q" w value name)))))
+
 (finish)

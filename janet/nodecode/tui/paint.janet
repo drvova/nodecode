@@ -658,9 +658,13 @@
   (def lane (max 12 (min (- width home-meta-label-width 4) home-meta-value-width)))
   (def home (paths/home))
   (def shown (util/home-abbreviated home))
-  (def name (clip-text-to-width (paths/profile-name) (max 1 (- lane 3 8))))
+  # The name comes first; its folder follows in the columns it leaves, and
+  # goes with its ` · ' when those are too few to say more than `/…/'.
+  (def name (clip-text-to-width (paths/profile-name) lane))
+  (def room (- lane (theme/text-display-width name) 3))
+  (def folder (when (>= room (min 8 (theme/text-display-width shown))) (string " · " (clipped-path shown room))))
   (def folders (try (length (cells/discover)) ([_] 0)))
-  [["/profile" (string name " · " (clipped-path shown (max 8 (- lane (theme/text-display-width name) 3)))) :chrome "profile"]
+  [["/profile" (string name folder) :chrome "profile"]
    ["/cells" (string folders " installed") :chrome "cells"]
    ["/generations" (string (generation-count) " sealed") :chrome "generations"]])
 
