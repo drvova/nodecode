@@ -1395,7 +1395,7 @@ print(json.dumps(res))
   (def model (frame-model 60 20))
   (check (= "Exported to ./notes/s.md" (commands/export-notice model (string (os/cwd) "/notes/s.md"))))
   (def long (commands/export-notice model "/srv/a/very/deep/folder/structure/of/many/names/create-hello-py-that-prints-hi.md"))
-  (check (= "Exported to /srv/a/very/deep/folder/structure/of/many/names/\ncreate-hello-py-that-prints-hi.md" long) long)
+  (check (= "Exported to /srv/a/very/deep/folder/structure/\nof/many/names/\ncreate-hello-py-that-prints-hi.md" long) long)
   (check (= "Exported to ./notes/s.md" (do (put model :session-cwd "/srv/w") (commands/export-notice model "/srv/w/notes/s.md")))
          "./ is the session's folder"))
 
@@ -3471,5 +3471,17 @@ print(json.dumps(res))
            (string w ": the whole cut name and its notes: " said))
     (check (not (string/find "…" (status-shown model))) (string w ": nothing more is cut: " (status-shown model))))
   (set commands/api-call was))
+
+(deftest "/export's notice at 60 columns breaks a long folder between its steps and the name after a hyphen, never inside a word"
+  (def model (frame-model 60 24))
+  (def name "what-is-two-plus-two-a-question-asked-one-quiet-afternoon-2.md")
+  (def folder "/tmp/claude-0/s/277907002467/scratchpad/agents/r37b/home/exp-test-dir/")
+  (def said (commands/export-notice model (string folder name)))
+  (composer/show-status model said :wrap true)
+  (def rows (map string/trim (string/split "\n" (status-shown model))))
+  (check (= (string "Exported to " folder name) (string/join rows)) (string/join rows "\n"))
+  (each r rows
+    (check (or (string/has-suffix? "/" r) (string/has-suffix? "-" r) (string/has-suffix? "to" r) (string/has-suffix? ".md" r))
+           (string "a row ends between words: " r))))
 
 (finish)

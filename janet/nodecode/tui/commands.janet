@@ -1859,16 +1859,22 @@
   the session's folder (./x.md, the folder the footer names) or ~ when
   under either, whole.  Too long for one row, its file's name goes on a
   line of its own, as /backup's path does: the folder is the part that
-  differs, so neither is cut."
+  differs, so neither is cut.  Either too wide for a row wraps between its
+  folders, or after a - _ or . in the name, never inside a word."
   [model path]
   (def here (string (string/trimr (m/session-directory model) "/\\") "/"))
   (def shown (if (string/has-prefix? here path) (string "./" (string/slice path (length here)))
                (util/home-abbreviated path)))
   (def lead "Exported to ")
   (def name (util/basename shown))
-  (if (<= (text/display-width (string lead shown)) (composer/status-width model))
+  (def width (composer/status-width model))
+  (if (<= (text/display-width (string lead shown)) width)
     (string lead shown)
-    (string lead (string/slice shown 0 (- (length shown) (length name))) "\n" name)))
+    # The lead's spaces hold it to the folder: the folder starts beside it.
+    (string/join [;(text/wrap (string lead (string/slice shown 0 (- (length shown) (length name)))) width :soft true
+                              :glued (tabseq [i :range [0 (length lead)] :when (= 32 (lead i))] i true))
+                  ;(text/wrap name width :soft true)]
+                 "\n")))
 
 (defn- nothing-to-export
   "Why MODEL's session has nothing to export, or nil: no prompt yet, or a

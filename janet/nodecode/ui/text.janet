@@ -428,11 +428,11 @@
   row after a / , - _ or . (a path between its folders), as
   break-fragments does.  A ` · ' separator a break falls beside goes: the
   break parts the two facts, and a line ending on a bare `·' reads as one
-  cut."
-  [text width &named hang soft]
+  cut.  GLUED names spaces never broken at, as break-fragments takes it."
+  [text width &named hang soft glued]
   (def hang (min (or hang 0) (dec width)))
   (def pad (spaces hang))
-  (def fragments (break-fragments text width (- width hang) :soft soft))
+  (def fragments (break-fragments text width (- width hang) :soft soft :glued glued))
   (seq [[i [s e]] :pairs fragments]
     (var line (string/trimr (string/slice text s e) " "))
     # A break at a ` · ' separator leaves it on neither row.
