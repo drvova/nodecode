@@ -2003,11 +2003,15 @@
                              [model nil])
                 "clear" (bare "clear"
                               (fn [model]
-                                (lane-call model {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}
-                                           (fn [model r]
-                                             (if-let [sid (get-in r ["response" "session_id"])]
-                                               (switch-to model sid |(show $ "New session: ctrl+s lists the one before"))
-                                               (show model (or (r "message") "could not start a session") :error-p true))))))
+                                # Nothing said here yet, and no unsent fork to leave: another
+                                # empty session would be one ctrl+s never lists.
+                                (if (and (m/session-id model) (paint/home-screen? model) (not (model :standby-fork)))
+                                  (show model "Already a fresh session: nothing to clear")
+                                  (lane-call model {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}
+                                             (fn [model r]
+                                               (if-let [sid (get-in r ["response" "session_id"])]
+                                                 (switch-to model sid |(show $ "New session: ctrl+s lists the one before"))
+                                                 (show model (or (r "message") "could not start a session") :error-p true)))))))
                 "rename" (fn [model args]
                            (def sid (m/session-id model))
                            (if (empty? args)

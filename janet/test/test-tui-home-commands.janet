@@ -3760,4 +3760,23 @@ print(json.dumps(res))
   (press model :escape)
   (history/replace-composer-text model ""))
 
+(deftest "/clear on a session with nothing said yet stays, said so, and makes no other empty session"
+  (def was-lane commands/lane-call)
+  (def was-api commands/api-call)
+  (def made @[])
+  (set commands/lane-call (fn [model cmd then & _] (array/push made cmd) (then model @{"response" @{"session_id" "s-new"}})))
+  (set commands/api-call (fn [model method path body then & _] (then model @{"id" "s-new"})))
+  (def model (frame-model 100 24))
+  (run-line model "/clear")
+  (check (empty? made) "no session is made")
+  (check (= "s-home" (m/session-id model)) "the session stays")
+  (check (= "Already a fresh session: nothing to clear" (get-in model [:composer-status :text])) (get-in model [:composer-status :text]))
+  # With a turn, /clear leaves it for a new session, listed by ctrl+s.
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (run-line model "/clear")
+  (check (= "create_session" (get (first made) "type")) "a session is made")
+  (check (= "New session: ctrl+s lists the one before" (get-in model [:composer-status :text])) (get-in model [:composer-status :text]))
+  (set commands/lane-call was-lane)
+  (set commands/api-call was-api))
+
 (finish)
