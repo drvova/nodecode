@@ -1289,7 +1289,6 @@
   (def sid (m/session-id model))
   # Matched in lower case, quoted and kept as typed.
   (def said (string/trim words))
-  (def word (string/ascii-lower said))
   (def line (typed-line "think" said))
   # The command word as typed (/effort), read now: the answer comes later.
   (def typed (string "/" (said-name "think")))
@@ -1298,7 +1297,9 @@
             (fn [model v]
               (def efforts (or (and (not (v :error)) (v "efforts")) []))
               (def was (if (v "effort_set") (v "effort") :default))
-              (defn rung? [w] (def w (string/ascii-lower w)) (or (= w "default") (index-of w efforts)))
+              # A rung typed short too: hig, x.
+              (defn rung? [w] (first (verbs/resolve-choice w ["default" ;efforts])))
+              (def [word near] (verbs/resolve-choice said ["default" ;efforts]))
               # A rung named right, then words it does not take.
               (def [choice tail] (or (verbs/leading-choice (filter |(not (empty? $)) (string/split " " said)) rung?) []))
               (cond (v :error) (refuse (string "Couldn't read the target: " (v :error)))
@@ -1306,9 +1307,10 @@
                     (and choice (not (rung? said)))
                     (refuse (verbs/extra-words-text choice tail (string typed " " choice " takes nothing after it") :command typed))
                     (not (rung? said))
-                    (refuse (string "No effort named “" said "”: " typed " takes "
-                                    (string/join (array/slice ["default" ;efforts] 0 -2) ", ") " or " (last efforts)
-                                    "; " typed " alone opens the list"))
+                    (refuse (verbs/no-such-text "effort" said
+                                                (string typed " takes " (string/join (array/slice ["default" ;efforts] 0 -2) ", ")
+                                                        " or " (last efforts) "; " typed " alone opens the list")
+                                                :near near))
                     (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= word "default") :null word)}
                               (fn [model v] (if (v :error) (refuse (v :error))
                                               (do (paint/refresh-target model)
@@ -2086,12 +2088,9 @@
                            [model nil])
                 "details" (fn [model args]
                             (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
-                            (def word (string/ascii-lower (get words 0 "")))
-                            # A view's name typed short: dev, std.
-                            (def view (cond (empty? word) ""
-                                            (string/has-prefix? word "developer") "developer"
-                                            (string/has-prefix? word "standard") "standard"
-                                            word))
+                            # A view's name typed short too: dev, s.
+                            (def [view near] (verbs/resolve-choice (get words 0 "") ["developer" "standard"]))
+                            (def view (or view (if (empty? words) "" (get words 0))))
                             (cond
                               # A view named right, then words it does not take.
                               (and (index-of view ["developer" "standard"]) (> (length words) 1))
@@ -2102,7 +2101,7 @@
                               (= view "") (open-details-dialog model)
                               (= view "developer") (do (frame/toggle-tool-detail model :developer) (frame/render-state model))
                               (= view "standard") (do (frame/toggle-tool-detail model :standard) (frame/render-state model))
-                              (refuse-args model "details" args (string "No view named “" (string/trim args) "”: /details takes developer or standard")))
+                              (refuse-args model "details" args (verbs/no-such-text "view" (string/trim args) "/details takes developer or standard" :near near)))
                             [model nil])
                 "think" (fn [model args]
                           (if (empty? args) (open-effort-dialog model) (set-effort-named model args))
@@ -2113,8 +2112,11 @@
                           (def through (when (or (= "through" (string/ascii-lower t)) (string/has-prefix? "through " (string/ascii-lower t)))
                                          (string/trim (string/slice t 7))))
                           # The dialog's own words too: all, half, a quarter, three quarters.
+                          # Begun too (`ha'); `through' is among them so that `thr' is
+                          # asked about, not read as three quarters.
                           (def named {"all" 100 "half" 50 "quarter" 25 "a quarter" 25 "three quarters" 75})
-                          (defn amount [w] (or (named (string/ascii-lower w)) (scan-number (string/trimr w "%"))))
+                          (def amount-words ["all" "half" "quarter" "a quarter" "three quarters" "through"])
+                          (defn amount [w] (or (named (first (verbs/resolve-choice w amount-words))) (scan-number (string/trimr w "%"))))
                           (defn amount? [w] (def p (amount w)) (and (int? p) (< 0 p 101)))
                           (def percent (unless through (amount t)))
                           (def line (typed-line "evict" args))
@@ -2166,7 +2168,8 @@
                                                  (string "Turn " turn " is already evicted: the context holds " held-text)
                                                  (string "No turn “" turn "” here: the context holds " held-text))))
                             (not (or (empty? t) through valid))
-                            (refuse-args model "evict" args (string "No amount named “" t "”: /" (said-name "evict") " takes all, half, a quarter, three quarters, a percent or through TURN (" example ")"))
+                            (refuse-args model "evict" args (verbs/no-such-text "amount" t (string "/" (said-name "evict") " takes all, half, a quarter, three quarters, a percent or through TURN (" example ")")
+                                                                :near (get (verbs/resolve-choice t amount-words) 1)))
                             # A session with no prompt has nothing to drop: said
                             # before any menu opens, as /export and /fork do.
                             # An amount typed keeps its line, as any refusal does.
@@ -2229,17 +2232,18 @@
                                  (home/import-preview model path path (typed-line "import" said)))
                            [model nil])
                 "gc" (fn [model args] (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
-                                      (def choice (string/ascii-lower (get words 0 "")))
+                                      # A choice typed short too: sh, r.
+                                      (def [choice near] (verbs/resolve-choice (get words 0 "") ["show" "reset"]))
                                       (cond (empty? words) (home/open-gc model)
                                             # A choice named right, then words it does not take.
-                                            (and (index-of choice ["show" "reset"]) (> (length words) 1))
+                                            (and choice (> (length words) 1))
                                             (refuse-args model "gc" args
                                                          (verbs/extra-words-text choice (array/slice words 1)
                                                                                  (string "/" (said-name "gc") " " choice " takes nothing after it")
                                                                                  :command (said-name "gc")))
-                                            (index-of choice ["show" "reset"])
-                                            (show model (gc-report/gc-text args) :title (string "/gc " args) :wrap true)
-                                            (refuse-args model "gc" args (string "No choice named “" (string/trim args) "”: /gc takes show or reset; alone, it shows what it does")))
+                                            choice
+                                            (show model (gc-report/gc-text choice) :title (string "/gc " choice) :wrap true)
+                                            (refuse-args model "gc" args (verbs/no-such-text "choice" (string/trim args) "/gc takes show or reset; alone, it shows what it does" :near near)))
                        [model nil])
                 "privacy" (bare "privacy" open-privacy-dialog)
                 "status" (bare "status" open-status-dialog)
@@ -2253,13 +2257,16 @@
                                                 (verbs/extra-words-text choice tail
                                                                         (string "/" (said-name "usage") " " choice " takes nothing after it")
                                                                         :command (said-name "usage")))
-                            (refuse-args model "usage" args (string "No range named “" (string/trim args) "”: " usage/range-choices)))
+                            (refuse-args model "usage" args (verbs/no-such-text "range" (string/trim args) usage/range-choices
+                                                                 :near (get (verbs/resolve-choice args usage/range-words) 1))))
                           [model nil])
                 "account" (bare "account" open-account-dialog)
                 "snapshots" (fn [model args]
                               (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
-                              # The verb in any case, as command names are; the names as typed.
-                              (when (pos? (length words)) (put words 0 (string/ascii-lower (words 0))))
+                              # The verb in any case, as command names are, and begun (`fr',
+                              # `del'); the names as typed.
+                              (def [verb near] (verbs/resolve-choice (get words 0 "") ["list" "switch" "restore" "delete" "rename" "fresh"]))
+                              (when (pos? (length words)) (put words 0 (or verb (string/ascii-lower (words 0)))))
                               (cond (or (empty? words) (deep= words @["list"])) (do (open-snapshots-dialog model) [model nil])
                                     # A delete typed asks first, as the picker's Delete does.
                                     (and (= "delete" (words 0)) (= 2 (length words)))
@@ -2267,11 +2274,11 @@
                                     (index-of (words 0) ["switch" "restore" "delete" "rename"])
                                     (do (snapshot-verb-typed model words args) [model nil])
                                     (deep= words @["fresh"])
-                                    (fallback model (string "/snapshots " args))
+                                    (fallback model "/snapshots fresh")
                                     (= "fresh" (words 0))
                                     (do (refuse-args model "snapshots" args (verbs/extra-words-text "fresh" (array/slice words 1) "/snapshots fresh takes nothing after it" :command "snapshots")) [model nil])
                                     (do (refuse-args model "snapshots" args
-                                                     (verbs/no-such-text "action" (words 0) "/snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them"))
+                                                     (verbs/no-such-text "action" (words 0) "/snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them" :near near))
                                       [model nil])))
                 "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (show model text :error-p error-p)))))
                 # Words after /exit are a slip, not a reason to lose the session.

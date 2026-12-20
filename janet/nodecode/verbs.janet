@@ -200,6 +200,25 @@
           (if (and near (not (empty? near))) (string "did you mean " (joined (map curly near)) "? ") "")
           way))
 
+(defn resolve-choice
+  "The one of CHOICES that TYPED names, as every slash command reads a
+  choice: in any case, whole, or begun when it begins that choice alone
+  (`hig' high, `tod' today) => [CHOICE nil], CHOICE as CHOICES write it.
+  Else [nil NEAR]: NEAR the choices TYPED could mean -- those it begins,
+  when more than one does (`m' medium or max), else its nearest spellings
+  (nearest-words) -- nil when none is close; what no-such-text's :near
+  names."
+  [typed choices]
+  (def t (string/ascii-lower (string/trim (string (or typed "")))))
+  (defn lower [c] (string/ascii-lower c))
+  (def begun (filter |(string/has-prefix? t (lower $)) choices))
+  (cond
+    (empty? t) [nil nil]
+    (find |(= t (lower $)) choices) [(find |(= t (lower $)) choices) nil]
+    (one? (length begun)) [(first begun) nil]
+    (> (length begun) 1) [nil begun]
+    [nil (nearest-words t choices)]))
+
 (defn no-choice-text
   "What every slash command says when TYPED is none of its CHOICES, in one
   sentence: `/COMMAND has no choice named “TYPED”: it takes A, B or C.',

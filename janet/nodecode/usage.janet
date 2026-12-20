@@ -32,6 +32,7 @@
 # prints it (report-text).
 
 (import ./util)
+(import ./verbs)
 (import ./json)
 (import ./store)
 (import ./catalog)
@@ -538,15 +539,21 @@
 
 # ---------------------------------------------------------- the text
 
+(def range-words
+  "The words /usage's ranges are named by, as a short form begins them."
+  ["today" "7 days" "week" "30 days" "month" "all"])
+
 (defn range-word
   "The range ARGS names for /usage -- seven days when empty -- or nil."
   [args]
   # The tabs' own words ("7 days") are taken too, however spaced or run
-  # together ("7days").
+  # together ("7days"), and begun (`tod', `mon').
   (def w (string/replace-all " " "" (string/ascii-lower (string/trim (or args "") " \t"))))
-  (case w
-    "" "7d" "today" "today" "7d" "7d" "7" "7d" "7days" "7d" "week" "7d"
-    "30d" "30d" "30" "30d" "30days" "30d" "month" "30d" "all" "all" nil))
+  (or (case w
+        "" "7d" "today" "today" "7d" "7d" "7" "7d" "7days" "7d" "week" "7d"
+        "30d" "30d" "30" "30d" "30days" "30d" "month" "30d" "all" "all" nil)
+      (when-let [named (first (verbs/resolve-choice args range-words))]
+        (range-word named))))
 
 (def range-choices
   "The ranges /usage takes, as a refusal names them."

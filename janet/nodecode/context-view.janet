@@ -170,13 +170,16 @@
   # A part by its key or by the label /context's list shows it under
   # (`standing prompt', `standing'); `over time' as that row reads.
   (def words (filter |(not (empty? $)) (string/split " " (string/ascii-lower (string/trim (or args ""))))))
+  # Each typed short too (`too', `h'), as every choice is (verbs/resolve-choice).
+  (def part-words ["prompt" "standing prompt" "tools" "history" "time" "over time"])
+  (defn whole [typed] (or (first (verbs/resolve-choice typed part-words)) typed))
   (defn part-named [typed]
-    (def asked (if (= typed "over time") "time" typed))
+    (def asked (whole typed))
     (find |(or (= asked (string ($ 0))) (= asked ($ 1)) (= asked (first (string/split " " ($ 1)))))
           context-parts))
-  (defn names-part? [typed] (or (= typed "time") (= typed "over time") (part-named typed)))
+  (defn names-part? [typed] (or (index-of (whole typed) ["time" "over time"]) (part-named typed)))
   (def typed (string/join words " "))
-  (def asked (if (= typed "over time") "time" typed))
+  (def asked (if (index-of (whole typed) ["time" "over time"]) "time" typed))
   (def part (part-named typed))
   # A part named right, then words it does not take.
   (def extra (unless (names-part? typed) (verbs/leading-choice words names-part?)))
@@ -191,7 +194,8 @@
       @{"refused" true
         "text" (verbs/extra-words-text choice tail (string "/context " choice " takes nothing after it") :command "context")})
     (not (or part (empty? asked) (= asked "time")))
-    @{"text" "context: no part by that name; it takes prompt, tools, history or time"}
+    @{"text" "context: no part by that name; it takes prompt, tools, history or time"
+      "near" (get (verbs/resolve-choice typed part-words) 1)}
     (= asked "time")
     @{"over_time" true
       "text" (if (empty? rounds) "No provider round in the log yet"
