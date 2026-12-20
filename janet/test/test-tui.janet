@@ -3798,4 +3798,14 @@ print(json.dumps({"seen": seen}))
   (each l url-rows
     (check (find |(= url ($ :link)) (l :spans)) (string/format "each URL row is a link: %q" (l :text)))))
 
+(deftest "markdown: Go's func, Kotlin's fun and Swift's func are keywords in their code blocks"
+  (defn tone-of [src word]
+    (def l (find |(string/find word ($ :text)) (md/markdown-llines src :width 60)))
+    (def at (string/find word (l :text)))
+    (get (find |(= at ($ :start)) (l :spans)) :tone))
+  (check (= :syntax-keyword (tone-of "```go\nfunc main() {\n}\n```" "func")) "go: func")
+  (check (= :syntax-keyword (tone-of "```kotlin\nfun main() {\n}\n```" "fun")) "kotlin: fun")
+  (check (= :syntax-keyword (tone-of "```swift\nfunc main() {\n}\n```" "func")) "swift: func")
+  (check (not= :syntax-keyword (tone-of "```js\nfunc(1)\n```" "func")) "js: a func call stays a function name"))
+
 (finish)

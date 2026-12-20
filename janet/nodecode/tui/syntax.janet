@@ -33,6 +33,12 @@
   (word-set "assert" "def" "del" "elif" "except" "global" "lambda" "nonlocal" "pass" "raise"))
 (def shell-keyword-set
   (word-set "case" "coproc" "done" "elif" "esac" "fi" "select" "then" "time" "until"))
+(def go-keyword-set
+  (word-set "chan" "fallthrough" "func" "go" "goto" "map" "select"))
+(def kotlin-keyword-set
+  (word-set "data" "fun" "object" "override" "val" "when"))
+(def swift-keyword-set
+  (word-set "extension" "func" "guard" "init" "override" "protocol"))
 (def sql-keyword-set
   (word-set "alter" "by" "create" "delete" "desc" "distinct" "drop"
             "group" "having" "insert" "into" "join" "limit" "offset"
@@ -66,10 +72,12 @@
    [["bash" "sh" "shell" "zsh" "fish"]
     {:keywords shell-keyword-set :builtins shell-builtin-set :hash-comments true}]
    [["sql"] {:keywords sql-keyword-set :sql-like true}]
+   [["go" "golang"] {:keywords go-keyword-set}]
+   [["kotlin" "kt"] {:keywords kotlin-keyword-set}]
+   [["swift"] {:keywords swift-keyword-set}]
    [["ruby" "rb" "yaml" "yml" "toml" "make" "makefile" "r" "perl" "pl"] {:hash-comments true}]
    [["lua" "haskell" "hs"] {:sql-like true}]
-   [["c" "h" "cc" "cpp" "c++" "hpp" "cs" "csharp" "java" "kotlin" "kt" "scala" "swift"
-     "go" "golang" "rust" "rs" "js" "javascript" "jsx" "mjs" "ts" "typescript" "tsx"
+   [["c" "h" "cc" "cpp" "c++" "hpp" "cs" "csharp" "java" "scala" "rust" "rs" "js" "javascript" "jsx" "mjs" "ts" "typescript" "tsx"
      "json" "jsonc" "json5" "dart" "php" "css" "scss" "proto" "graphql"
      "lisp" "cl" "common-lisp" "elisp" "emacs-lisp" "scheme" "clojure" "clj" "racket"] {}]])
 
