@@ -1770,6 +1770,31 @@
         (let [path (tidy given)]
           (if (string/find "." (util/basename path)) path (string path ".md")))))
 
+(defn export-path-words
+  "What /export ARGS names: [PATH FORCE REFUSAL].  A trailing `!' is FORCE; a
+  path in quotes (\"…\", '…' or “…”) is PATH without them, so it may hold
+  spaces.  Words after the closing quote, or after a file or folder that is
+  there when the whole is not, are no part of a path: REFUSAL says so."
+  [args]
+  (def t (string/trim (or args "")))
+  (def force (string/has-suffix? "!" t))
+  (def t (if force (string/trimr (string/slice t 0 -2)) t))
+  (def quoted (some (fn [[open close]]
+                      (when (string/has-prefix? open t)
+                        (when-let [end (string/find close t (length open))]
+                          [(string/slice t (length open) end) (string/trim (string/slice t (+ end (length close))))])))
+                    util/quote-pairs))
+  (def words (string/split " " t))
+  (def there (unless (or quoted (os/stat (util/resolve-path t)))
+               (find |(os/stat (util/resolve-path (string/join (array/slice words 0 $) " ")))
+                     (range (dec (length words)) 0 -1))))
+  (defn refuse [tail how] [nil force (verbs/said-by "export" (string (verbs/curly tail) " is not part of the path: " how))])
+  (cond
+    (and quoted (not (empty? (quoted 1)))) (refuse (quoted 1) "the path ends at its closing quote")
+    quoted [(quoted 0) force nil]
+    there (refuse (string/trim (string/join (array/slice words there) " ")) "quote a path with spaces")
+    [t force nil]))
+
 (defn export-target
   "Where /export ARGS writes NAME, or [nil why]: a file named outright that
   already exists is kept unless ARGS end in `!' (WHY names it by its
@@ -1777,13 +1802,12 @@
   (a folder, or no ARGS) steps to `NAME-2.md', `-3' ... past files there.
   => [path nil] or [nil refusal]."
   [args name]
-  (def t (string/trim (or args "")))
-  (def force (string/has-suffix? "!" t))
-  (def t (if force (string/trimr (string/slice t 0 -2)) t))
-  (def path (markdown-export-path t name))
+  (def [t force refusal] (export-path-words args))
+  (def path (when t (markdown-export-path t name)))
   # Named outright, the path ends in the name typed; else the export chose it.
-  (def chosen (or (empty? t) (not (index-of (util/basename path) [(util/basename t) (string (util/basename t) ".md")]))))
+  (def chosen (when t (or (empty? t) (not (index-of (util/basename path) [(util/basename t) (string (util/basename t) ".md")])))))
   (cond
+    refusal [nil refusal]
     (not (os/stat path)) [path nil]
     force [path nil]
     chosen
@@ -1847,11 +1871,11 @@
   (def lane (model :client))
   # The line as typed, read now: the write answers after the handler.
   (def line (typed-line "export" (or args "")))
-  (if-let [why (nothing-to-export model)]
+  (if-let [why (or (nothing-to-export model) (get (export-path-words args) 2))]
     # The path typed keeps its line, as /evict's amount does.
     (composer/refuse-line model line why)
     (do
-      (show model "export: writing…")
+      (show model "Writing the export…")
       (dialog/off-loop
         model
         (fn []

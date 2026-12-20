@@ -4480,4 +4480,24 @@
            (string typed ": a row matched by its own name names no alias"))
     (history/replace-composer-text model "")))
 
+(deftest "/export reads a quoted path whole and refuses words that are no part of the path"
+  (def d (string home "/export-quoted"))
+  (util/mkdirp d)
+  (check (= (string d "/quoted path.md") ((commands/export-target (string "\"" d "/quoted path.md\"") "s.md") 0)) "a quoted path with spaces, without its quotes")
+  (check (= (string d "/q x.md") ((commands/export-target (string "“" d "/q x\u201d") "s.md") 0)) "curly quotes too, the name made Markdown")
+  (check (= (string d "/q.md") ((commands/export-target (string "'" d "/q.md'!") "s.md") 0)) "a ! after the quote still replaces")
+  (def [p why] (commands/export-target (string "\"" d "/quoted path.md\" extra") "s.md"))
+  (check (and (nil? p) (= "/export: “extra” is not part of the path: the path ends at its closing quote" why)) why)
+  (def [p why] (commands/export-target (string d " more words") "s.md"))
+  (check (and (nil? p) (= "/export: “more words” is not part of the path: quote a path with spaces" why)) why)
+  (check (= (string d "/new notes.md") ((commands/export-target (string d "/new notes.md") "s.md") 0)) "a new name with a space is still a name")
+  (check (not (os/stat (string d "/\"quoted path.md\" extra"))) "nothing written under the quotes")
+  # Typed, the line is refused before the session is asked for, and kept.
+  (def model (frame-model))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (type-string model "/export \"quoted path.md\" extra")
+  (press model :enter)
+  (check (= "/export: “extra” is not part of the path: the path ends at its closing quote" (status-said model)) (status-said model))
+  (check (= "/export \"quoted path.md\" extra" (editor/value (model :editor))) "the line stays to fix"))
+
 (finish)

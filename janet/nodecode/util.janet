@@ -38,6 +38,10 @@
 
 (defn blank? [s] (or (nil? s) (= "" (string/trim (string s)))))
 
+(def quote-pairs
+  "The quotes a typed word may stand in, each opening with its close."
+  [["\"" "\""] ["'" "'"] ["“" "”"]])
+
 (defn unquoted
   "S trimmed, less one pair of matching quotes round the whole of it
   (\"…\", '…' or “…”), as a shell reads a quoted word: `\"\"' is empty."
@@ -47,7 +51,7 @@
               (when (and (>= (length s) (+ (length open) (length close)))
                          (string/has-prefix? open s) (string/has-suffix? close s))
                 (string/slice s (length open) (- (length s) (length close)))))
-            [["\"" "\""] ["'" "'"] ["“" "”"]])
+            quote-pairs)
       s))
 
 (defn truncate
