@@ -140,18 +140,23 @@
   "How well an item exposing FIELDS (priority order) answers QUERY: a number
   to rank by, or nil when some query token answers no field.  A token found
   whole at a field's start ranks above one at a word start, above one
-  inside a word, above its letters in order (in the first field alone)."
+  inside a word, above its letters in order (in the first field alone).
+  A token led by `/' names a command: only a field that is one answers it,
+  so a command typed into a list of models finds nothing, not the word in
+  a row's detail."
   [search fields]
   (def tokens (array/slice (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (or search "")))) 0))
   (var total 0)
   (var rejected false)
   (loop [[count token] :pairs (array/slice tokens 0 (min 16 (length tokens))) :until rejected]
     (def scores @[])
+    (def command (string/has-prefix? "/" token))
     (eachp [index field] fields
       (def field (or field ""))
       (def at (find-ci token field))
       (def tier
         (cond (zero? (length field)) nil
+              (and command (not (string/has-prefix? "/" field))) nil
               (lead-tier token field at) (lead-tier token field at)
               at (if (word-start? field at) 3 2)
               (let [bare (strip-seps token) plain (strip-seps field)

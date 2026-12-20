@@ -1319,6 +1319,27 @@
   (check (not= "Docked" (get (model :dialog) :title)) "the panel is gone")
   (check (nil? (model :return-to)) "Esc later does not come back to it"))
 
+(deftest "a picker's search: a query led by / names a command, so a row's detail does not answer it"
+  (def picked @[])
+  (def d (dialog/picker-dialog :title "Models"
+                               :rows @[(dialog/picker-row :label "Model One" :detail "1M context" :value "one")
+                                       (dialog/picker-row :label "Model Two" :detail "200K context" :value "two")]
+                               :on-select (fn [model v] (array/push picked v) nil)))
+  (put d :search "context")
+  (check (= 2 (length (dialog/picker-visible-rows d))) "a bare word still finds the detail")
+  (put d :search "/context")
+  (check (empty? (dialog/picker-visible-rows d)) "a command typed in finds no model")
+  (def model (m/make-model :session-id "s-slash"))
+  (frame/update model (msg/window-size 80 24))
+  (dialog/set-dialog model d)
+  (dialog/picker-dialog-key model (msg/key :enter))
+  (check (empty? picked) "Enter picks nothing")
+  (def cmds (dialog/picker-dialog :title "Help"
+                                  :rows @[(dialog/picker-row :label "/context" :detail "what the context holds" :value "context")
+                                          (dialog/picker-row :label "/models" :detail "pick a model" :value "models")]))
+  (put cmds :search "/cont")
+  (check (deep= @["/context"] (map |($ :label) (dialog/picker-visible-rows cmds))) "a list of commands still answers it"))
+
 (deftest "the header's usage lane: a click on it opens /context"
   (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
   (def model (frame-model 120 24))
