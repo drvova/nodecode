@@ -5242,4 +5242,19 @@
     (press model :escape))
   (check reached "some height scrolled with the Models heading in view"))
 
+(deftest "while a turn runs, a command line its refusal stands under offers no enter run"
+  (def model (frame-model 100 30))
+  (ig/ingest-submitted-prompt (model :state) "Run sleep 20 then say done")
+  (put model :turn-in-flight "t1")
+  (defn rows [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (type-string model "/undo")
+  (check (find |(string/find "enter  run" $) (rows)) "before Enter it offers run")
+  (press model :enter)
+  (check (= "A turn is running: Esc stops it, then /undo" (status-said model)) (status-said model))
+  (check (= "/undo" (string/trim (editor/value (model :editor)))) (string/format "the line is kept: %q" (editor/value (model :editor))))
+  (check (not (find |(string/find "enter  run" $) (rows))) (string/join (rows) "\n"))
+  (press model "x")
+  (check (find |(string/find "enter  run" $) (rows)) "an edit takes the refusal down: run again")
+  (put model :turn-in-flight nil))
+
 (finish)

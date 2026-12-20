@@ -875,9 +875,11 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   "Enter steers, the queue key queues: filled caps before their verbs; a
   draft naming an open question's choice answers it; a command line (a
   slash command, or `!' and what runs here) runs at once on either key,
-  and the /exit the guard put back quits."
+  and the /exit the guard put back quits.  A command line its refusal
+  stands under offers no key: Enter would only say that refusal again."
   [model]
   (def draft (editor/value (model :editor)))
+  (def refused (when-let [s (active-status model)] (and (s :error-p) (= (s :draft) draft))))
   (mapcat (fn [[action verb]]
             (if-let [chord (first (get (model :keymap) action []))]
               [(seg :text (string " " (string/ascii-lower (keys/key-chord-label chord)) " ") :tone :key-chip)
@@ -886,7 +888,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           (cond
             (draft-answers-question? model draft) [[:submit "answer"]]
             (and (model :exit-armed-at) (= draft (model :exit-armed-line))) [[:submit "quit"]]
-            (or (slash/parse-slash-input draft) (string/has-prefix? "!" draft)) [[:submit "run"]]
+            (or (slash/parse-slash-input draft) (string/has-prefix? "!" draft)) (if refused [] [[:submit "run"]])
             [[:submit "steer"] [:submit-turn-queue "queue"]])))
 
 (defn view-key-segs
