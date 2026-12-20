@@ -3486,4 +3486,23 @@
   (click)
   (check (deep= @[:b] picked) "the click that brings the window back only picks"))
 
+(deftest "dialog: /help's page for a command names its other names and key, and Enter there runs it"
+  (def model (frame-model 100 30))
+  (defn help-of [label]
+    (commands/open-help-dialog model)
+    (def d (dialog/current model))
+    (put d :selection (find-index |(= label ($ :label)) (dialog/picker-visible-rows d)))
+    (press model :right)
+    (dialog/current model))
+  (def page (help-of "/sessions"))
+  (def text (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "Also /agents, /resume · press ctrl+s" text) text)
+  (check (string/find "enter  run" text) text)
+  (dialog/set-dialog model nil)
+  (def page (help-of "/themes"))
+  (press model :enter)
+  (def now (dialog/current model))
+  (check (and now (not= page now)) "Enter opens what /themes opens")
+  (check (string/find "Theme" (string (now :title))) (string/format "%j" (now :title))))
+
 (finish)

@@ -160,6 +160,12 @@
            # a description cut on a narrow window is read there.
            :help (or (e :help-detail) "")
            :usage (slash/usage-text (e :name))
+           # Its other names and its key, as the slash menu shows them.
+           :also (let [aliases (or (e :aliases) [])
+                       key (composer/suggestion-hotkey model {:entry e})]
+                   (string/join [;(if (empty? aliases) [] [(string "Also " (string/join (map |(string "/" $) aliases) ", "))])
+                                 ;(if key [(string (if (empty? aliases) "Press " "press ") key)] [])]
+                                " · "))
            :search (string/join [(or (e :help-detail) "") ;(map |(string "/" $) (or (e :aliases) []))] " ")))
    ;(seq [[action words] :in keys/keybind-actions]
       (let [chords (keys/keybind-chords-label (model :keymap) action)
@@ -186,21 +192,25 @@
      (row :label "Esc" :detail "Close a menu or dialog, else stop the turn" :value {:key-help how} :help how))])
 
 (defn- open-command-help
-  "Right on /help's row R: the command's usage line, then its longer
-  help (a key's words alone) a row a sentence, each wrapped at the panel's
-  width on every paint (a resize wraps them again), Esc or Left back on its
-  row in HELP."
+  "Right on /help's row R: the command's usage line, its other names and
+  key, then its longer help (a key's words alone) a row a sentence, each
+  wrapped at the panel's width on every paint (a resize wraps them again),
+  Enter running the command as the list's Enter does, Esc or Left back on
+  its row in HELP."
   [model help r]
   (def usage (if (r :usage) [(row :label (r :usage) :tone :muted :wrap true)] []))
+  (def also (if (empty? (or (r :also) "")) [] [(row :label (r :also) :tone :muted :wrap true)]))
   (def lines (seq [para :in (string/split ". " (r :help))
                    :let [para (string/trimr para ".")]
                    :when (not (empty? para))]
                (row :label (string para ".") :wrap true)))
   (def back (fn [model] (dialog/back-to model help)))
+  (def command (when (string? (r :value)) (r :value)))
   (dialog/come-back-to model help)
-  (dialog/open-picker-dialog model (r :label) [;usage ;lines] nil
+  (dialog/open-picker-dialog model (r :label) [;usage ;also ;lines]
+                             (when command (fn [model _] (cell-control/run-here model command) nil))
                              :on-cancel back
-                             :hint "esc back  ↑↓ scroll")
+                             :hint (if command "enter run  esc back  ↑↓ scroll" "esc back  ↑↓ scroll"))
   # Left goes back as Esc does, as /settings' details page does.
   (put (dialog/current model) :on-arrow (fn [model dialog code] (when (= code :left) (back model) true)))
   nil)
