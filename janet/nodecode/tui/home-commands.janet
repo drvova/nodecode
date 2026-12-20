@@ -43,6 +43,7 @@
 (import ./setup)
 (import ./paint)
 (import ./theme)
+(import ./slash)
 
 (def row dialog/picker-row)
 (def- seg lay/seg)
@@ -507,6 +508,15 @@
   (put d :selection at)
   (put d :view-offset at))
 
+(defn btw-command
+  "The command TEXT names when it is a command line (`/tree', `/resume
+  NAME') rather than a question, lower case as typed; else nil.  /btw
+  never sends one to the model: it would only answer, paid, that it runs
+  no commands.  A path, or a slash later in the text, is a question."
+  [text]
+  (when-let [[name _ typed] (slash/parse-slash-input text)]
+    (when (slash/known-name? name) (string/ascii-lower typed))))
+
 (defn open-btw
   "/btw QUESTION: the pane, its answer pending while the organism is asked,
   THREAD (the earlier exchanges, answered) above it.  The call runs on its
@@ -520,8 +530,14 @@
            model "/btw" (btw-rows thread width)
            (fn [model _]
              (def text (string/trim (d :search)))
-             (if (or (empty? text) (find |($ :pending) thread))
-               (dialog/set-dialog model d)
+             (def command (btw-command text))
+             (cond
+               (or (empty? text) (find |($ :pending) thread)) (dialog/set-dialog model d)
+               # A command typed as a follow-up: said in the pane, the line kept.
+               command
+               (do (dialog/set-dialog model d)
+                 (composer/show-status model (string "/" command " is a command, not a question: Esc closes /btw, then run it")
+                                       :error-p true :about d))
                (open-btw model text (filter |(not ($ :error)) thread)))
              nil)
            :kind :btw :searchable true :search-placeholder "Ask a follow-up…"

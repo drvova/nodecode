@@ -2169,6 +2169,11 @@
                 "context" (fn [model args] (home/open-context model (string/trim args) nil (typed-line "context" (string/trim args))) [model nil])
                 "btw" (fn [model args]
                         (cond (empty? (string/trim args)) (refuse-args model "btw" "" "/btw takes a QUESTION: /btw what did we decide?")
+                              # A command after /btw (typed onto the line a refusal left): the
+                              # command alone put back, to run, and no paid side call.
+                              (home/btw-command args)
+                              (composer/refuse-line model (string/trim args)
+                                                    (string "/" (home/btw-command args) " is a command, not a question: Enter runs it"))
                               # Said before the pane opens, the question kept, as /evict's amount is.
                               (paint/home-screen? model)
                               (refuse-args model "btw" (string/trim args) (string "Nothing to ask about yet: /" (said-name "btw") " answers over this session's turns, and it has none"))
