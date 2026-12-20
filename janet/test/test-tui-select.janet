@@ -555,4 +555,17 @@
     (check (= (if (<= h 10) 0 1) empty) (string/format "%d rows: %d blank rows past Worked for: %j" h empty vis))
     (check (= "Worked for 6.5s" (find |(not= "" $) (reverse vis))) (string/format "%d rows: %j" h vis))))
 
+(deftest "band: where the whole answer shows under a long prompt's pin, the pin keeps the prompt's first line over its marker at every height"
+  (def p (prompt-ref))
+  (def body [["" p] ;(seq [i :range [0 10]] [(string "line " i) p]) ["" p]])
+  (def rows [;body "" ;(seq [i :range [0 30]] (string "a" i)) ""])
+  (each h (range 28 40)
+    (def w (band-of h rows))
+    (m/band-window-goto-bottom w)
+    (def vis (map |(string/trim ($ 1)) (m/band-window-visible w)))
+    (when-let [[_ pinned] (m/band-window-pinned w)]
+      (when (pos? pinned)
+        (check (index-of "line 0" (array/slice vis 0 pinned))
+               (string/format "%d rows: the pin shows the prompt's first line: %q" h (array/slice vis 0 (inc pinned))))))))
+
 (finish)

@@ -242,10 +242,11 @@
   # prompt.
   # (One row shows a one-line prompt; a longer one needs two, its line
   # and the marker.)
+  (def need (if (<= (- e s 2) 1) 1 2))
   (def whole-under (and below (pos? rows) (> (+ rows spacer below) height)
-                         (<= (+ (if (<= (- e s 2) 1) 1 2) below) height)))
+                         (<= (+ need below) height)))
   (when whole-under
-    (set spacer (min 1 (- height 1 below)))
+    (set spacer (max 0 (min 1 (- height need below))))
     (set rows (- height spacer below)))
   # A short window keeps its rows for the answer: the pin is cut to leave
   # half the band at least, and 4 rows, to read; no room, no pin (the
