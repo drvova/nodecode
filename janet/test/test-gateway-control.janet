@@ -870,6 +870,29 @@
   (gateway/materialize-standby other)
   (check (= 2 (length (held other))) (string/format "the later eviction is not carried: %j" (held other))))
 
+(deftest "the prompt a turn pins is not charged to that turn: evicting it frees its words, and a fork's first turn is its own size"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "one") (ask sid "two") (ask sid "six")
+  (defn sizes [id] (map |($ :tokens) (context/turn-units (st) id nil)))
+  (def [first-turn second-turn] (sizes sid))
+  # The first turn took the conversation's pin: the standing prompt and
+  # the tools, sent as the system message, not as the turn's words.
+  (check (< first-turn (* 2 second-turn)) (string/format "the turn that pinned is no bigger than the next: %j" (sizes sid)))
+  (def ev (cells/api "POST" (string "/api/gateway/sessions/" sid "/evict") {"through" "t1"}))
+  (def fact (find |(context/eviction-fact? $) (reverse (store/session-events (st) sid))))
+  (check (< (get-in fact ["payload" "evicted-tokens"]) (* 2 second-turn))
+         (string/format "the eviction frees the turn's words only: %j" (fact "payload")))
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (gateway/materialize-standby child)
+  (ask child "ten")
+  (def body (string/format "%j" ((last (m :requests)) :json)))
+  (check (not (string/find "answer to one" body)) "the evicted turn is not sent again")
+  (def fork-sizes (sizes child))
+  (check (= 3 (length fork-sizes)) (string/format "the fork holds its parent's two and its own: %j" fork-sizes))
+  (check (< (last fork-sizes) (* 2 second-turn))
+         (string/format "the fork's first turn, which pins again, is its own size: %j" fork-sizes)))
+
 ((m :close))
 (deftest "the store's sessions: a rename is no activity, and a prompted session says so"
   (def st (store/open (util/path-join (scratch-home "store-activity") "history.jsonl")))

@@ -40,7 +40,7 @@
   (each e events
     (when-let [t (e "turn_id")]
       (when (visible t)
-        (put sizes t (+ (or (sizes t) 0) (context/estimate-tokens (e "payload"))))
+        (put sizes t (+ (or (sizes t) 0) (context/fact-tokens e)))
         (case (e "type")
           "turn.started" (unless (prompts t) (put prompts t (let [i (get-in e ["payload" "input"])] (if (string? i) i ""))))
           "turn.completed" (put ended t true)
@@ -122,7 +122,7 @@
     (def [visible _] (checkpoint/visible-turn-set st sid))
     (def evicted-raw
       (sum (seq [e :in events :let [t (e "turn_id")] :when (and t (evicted-since t) (visible t))]
-             (context/estimate-tokens (e "payload")))))
+             (context/fact-tokens e))))
     (def measured (and occupancy (not evicted-after) occupancy))
     (def factor (if occupancy (/ occupancy (+ estimate evicted-raw)) 1))
     (def total (if measured measured (math/round (* factor estimate))))

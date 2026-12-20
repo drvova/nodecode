@@ -245,7 +245,7 @@
       (when-let [t (e "turn_id")]
         (when (and (visible t) (not (evicted t)))
           (unless (sizes t) (array/push order t) (put sizes t 0))
-          (put sizes t (+ (sizes t) (context/estimate-tokens (e "payload")))))))
+          (put sizes t (+ (sizes t) (context/fact-tokens e))))))
     (var total (sum (values sizes)))
     (when (> total budget)
       (def out @[])

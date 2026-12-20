@@ -985,6 +985,16 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 (defn estimate-tokens [x]
   (math/ceil (/ (length (json/encode x)) 4)))
 
+(defn fact-tokens
+  "What fact E puts in the conversation's replay, in tokens (chars/4): its
+  payload, but of a prompt fact only the reminder it sends -- a pin rides
+  as the system message and the tools, counted there, not in the turn it
+  was taken on."
+  [e]
+  (if (= prompt-kind (e "type"))
+    (if-let [text (get-in e ["payload" "text"])] (estimate-tokens text) 0)
+    (estimate-tokens (e "payload"))))
+
 # ------------------------------------------------------------ the window
 
 # What acts once a line is crossed or the provider refuses -- the live
@@ -1046,7 +1056,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   (each e events
     (when-let [t (e "turn_id")]
       (when (visible t)
-        (put sizes t (+ (or (sizes t) 0) (estimate-tokens (e "payload")))))))
+        (put sizes t (+ (or (sizes t) 0) (fact-tokens e))))))
   (var total (sum (map |(or (sizes $) 0) (keys sizes))))
   (def out @[])
   (each t order
@@ -1072,7 +1082,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
     (each e (store/session-events st sid)
       (def t (e "turn_id"))
       (cond (wanted t) (do (unless start (set start (e "seq"))) (set end (e "seq"))
-                         (+= tokens (estimate-tokens (e "payload"))))
+                         (+= tokens (fact-tokens e)))
             (and t end (nil? after) (not (wanted t))) (set after (e "seq"))))
     (store/append st sid eviction-kind
                   @{"turns" turns "reason" reason "evicted-turn-count" (length turns)
