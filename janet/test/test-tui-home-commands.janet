@@ -3513,7 +3513,7 @@ print(json.dumps(res))
   (put model :standby-fork {"id" "s-home" "parent_id" "s-up" "title" nil "message_count" 0 "unsent" true})
   (put model :session-label (home/fork-label "say hi in three words"))
   (put model :fork-label true)
-  (ig/ingest-fork-point (model :state) :title "say hi in three words" :turns 3 :unsent true)
+  (ig/ingest-fork-point (model :state) :title "say hi in three words" :turns 3 :unsent true :parent "s-up")
   (defn line [] ((find |($ :fork-point) (ig/transcript-rows (model :state))) :text))
   (commands/rename-session model "s-up" "")
   (type-string model "Greeting main")
@@ -3527,6 +3527,37 @@ print(json.dumps(res))
   (press model :enter)
   (check (= "Fork of say hi in three words" (paint/session-display-title model nil)) (paint/session-display-title model nil))
   (check (string/find "“say hi in three words”" (line)) (line))
+  (set commands/api-call was))
+
+(deftest "renaming the parent of the kept fork in view renames the fork's line, as the sessions list does"
+  (stub)
+  (def was commands/api-call)
+  (set commands/api-call home/api-call)
+  (set answers @{["POST" "/api/gateway/sessions/s-up/title"] (fn [body] @{"title" (body "title")})
+                 ["POST" "/api/gateway/sessions/s-other/title"] (fn [body] @{"title" (body "title")})})
+  (def model (frame-model 100 30))
+  (defn turn [sid id text]
+    (map (fn [[type payload]] @{"session_id" sid
+                                "event" {"type" type "payload" payload
+                                         "metadata" {"turn_id" id "occurred_at" "2026-01-01T10:00:00.000Z"}}})
+         [["turn.started" {"model" "m1" "provider" "mock"}]
+          ["turn.input_committed" {"content" [{"type" "text" "text" text}] "disposition" "started" "role" "user"}]
+          ["turn.completed" {"rounds" 1}]]))
+  (fold model {"type" "session_stream_resumed" "session_id" "s-home" "replay_chunk_index" 0 "replay_chunk_final" true
+               "forked_from" {"session_id" "s-up" "title" "Say the word blue"}
+               "accumulated_frames" [;(turn "s-up" "t1" "say blue") ;(turn "s-home" "t2" "say yellow")]})
+  (defn line [] (get (find |($ :fork-point) (ig/transcript-rows (model :state))) :text))
+  (check (= "◆ Forked from “Say the word blue” after turn 1 · /tree marks the fork point" (line)) (line))
+  # Another session's name leaves the line be.
+  (commands/rename-session model "s-other" "")
+  (type-string model "Unrelated")
+  (press model :enter)
+  (check (string/find "“Say the word blue”" (line)) (string "another session renamed: " (line)))
+  (commands/rename-session model "s-up" "Say the word blue")
+  (each _ (range 20) (press model :backspace))
+  (type-string model "Blue words")
+  (press model :enter)
+  (check (= "◆ Forked from “Blue words” after turn 1 · /tree marks the fork point" (line)) (line))
   (set commands/api-call was))
 
 (deftest "a rename's status cut on a narrow window shows the whole name once the window widens"

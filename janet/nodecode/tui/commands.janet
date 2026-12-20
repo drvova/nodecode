@@ -391,14 +391,14 @@
                       (put model :standby-fork (merge (model :standby-fork) {"title" (v "title")}))
                       # Stored already (a /context or /btw asked in it), the name lists it: kept.
                       (unless (v "pending") (m/keep-unsent-fork model :named-only)))
-                    # The parent of the fork standing by: the fork's name and
-                    # its line say the parent's new name, as the list does.
-                    # Cleared, the parent goes by its first prompt, the fork's
-                    # first row.
+                    # The parent of the fork in view, kept or standing by: the
+                    # fork's line (and an unsent fork's name) say the parent's
+                    # new name, as the list does.  Cleared, the parent goes by
+                    # its first prompt, the fork's first row.
+                    (def parent (or (format/text? (v "title")) (paint/session-display-title @{:state (model :state)} nil)))
                     (when (= sid (get (model :standby-fork) "parent_id"))
-                      (def parent (or (format/text? (v "title")) (paint/session-display-title @{:state (model :state)} nil)))
-                      (when (model :fork-label) (put model :session-label (home/fork-label parent)))
-                      (ig/retitle-fork-point (model :state) parent))
+                      (when (model :fork-label) (put model :session-label (home/fork-label parent))))
+                    (ig/retitle-fork-point (model :state) sid parent)
                     (show model |(named-text $ (v "title")
                                             # Least needed first: the cut gives way before the shared name.
                                             [;(case cut

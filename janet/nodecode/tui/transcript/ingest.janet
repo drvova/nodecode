@@ -605,10 +605,10 @@
   "Mark where a fork's inherited turns end: a `◆ Forked from “TITLE” after
   turn TURNS' line after the last of them, its own turns below it.  A
   replay marks it once: one made again takes the old one's place.  UNSENT:
-  not kept till its first prompt."
-  [state &named title turns unsent]
+  not kept till its first prompt.  PARENT: the parent's session id."
+  [state &named title turns unsent parent]
   (remove-transcript-rows state |($ :fork-point))
-  (def row @{:kind :finish-divider :role "system" :hydrated true :fork-point true
+  (def row @{:kind :finish-divider :role "system" :hydrated true :fork-point true :fork-parent parent
              :fork-title title :fork-turns turns :fork-unsent (truthy? unsent)})
   (put row :text (fork-point-text row))
   (tail-row state row)
@@ -624,9 +624,9 @@
   state)
 
 (defn retitle-fork-point
-  "The fork's parent was renamed TITLE: its line names it so."
-  [state title]
-  (when-let [row (find |($ :fork-point) (transcript-rows state))]
+  "Session PARENT was renamed TITLE: the line of a fork of it names it so."
+  [state parent title]
+  (when-let [row (find |(and ($ :fork-point) (= parent ($ :fork-parent))) (transcript-rows state))]
     (put row :fork-title title)
     (put row :text (fork-point-text row))
     (put row :text-rev (inc (row :text-rev))))
