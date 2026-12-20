@@ -204,13 +204,19 @@
   channel, `off' clears it. From a shell, where each home is."
   [args session-id]
   (def words (string/trim (or args "")))
+  (def verb (string/ascii-lower words))
   (def held (room-host session-id))
   (cond
+    # Refused, not answered: a room says `/sethome: …' and a shell keeps the line.
+    (not (index-of verb ["" "here" "off"]))
+    (error (string words " is not one of its choices: here, off"))
+    (and (nil? held) (not (empty? verb)))
+    (refuse-outside-room "the home channel is set" "/sethome")
     (nil? held)
     (let [lines (seq [id :in (sort (keys hosts)) :let [host (hosts id) home (home-target host)]]
                   (string id ": " (if home (string "home is " (home-words home))
                                     "no home channel; /sethome in the one you want sets it")))]
-      (if (empty? lines) "no channel adapter is running: /channels sets one up" (string/join lines "\n")))
+      (if (empty? lines) "no channel adapter is running: /gateway setup sets one up" (string/join lines "\n")))
     (let [[host target] held]
       (cond
         (empty? words)
@@ -226,7 +232,7 @@
                                    :detail "they come here from now on" :mark (if here "●" ""))
                     (cells/run-row "No home channel" "/sethome off"
                                    :detail "the operator's shells alone hear them" :mark (if home "" "●"))])])
-        (= "off" (string/ascii-lower words))
+        (= "off" verb)
         (do (set-home host nil)
           "no home channel now: the bot reports to the operator's shells alone")
         (do (set-home host target)
