@@ -609,7 +609,7 @@
 (defn dialog-entry-segs
   "One list row: the primary column in the accent while selected, the
   system tone otherwise, trailing fields muted, two spaces between columns."
-  [row selected &named marker tabbed room columns header]
+  [row selected &named marker tabbed room columns header under]
   (def key (if tabbed "" (row :key)))
   (var detail (string (row :detail) (if selected (row :suffix) "")))
   # The detail the row asks for, to tell one cut or dropped for room.
@@ -646,13 +646,19 @@
   # Under a table's HEADER (its heading's detail, naming the parts), a
   # row keeps no more parts than the header keeps whole in that room: no
   # value shows without the word over it.
+  # The header itself (its rows' details UNDER it) names no more parts
+  # than every one of them shows: no word stands over an empty column.
   (defn parts [t] (inc (length (string/find-all " · " t))))
+  (defn parts-in [t left]
+    (if-let [h (find |(<= (theme/text-display-width $) left) [t ;(detail-heads t)])] (parts h) 0))
   (defn detail-in [left]
-    (def most (when (and header (> (theme/text-display-width header) left))
-                (when-let [h (find |(<= (theme/text-display-width $) left) (detail-heads header))] (parts h))))
+    (def most (cond (and header (> (theme/text-display-width header) left))
+                    (when-let [h (find |(<= (theme/text-display-width $) left) (detail-heads header))] (parts h))
+                    (and under (not (empty? under))) (min ;(map |(parts-in $ left) under))))
     (def heads (filter |(or (nil? most) (<= (parts $) most)) [detail ;(detail-heads detail)]))
     (def whole (find |(<= (theme/text-display-width $) left) heads))
-    (cond whole whole
+    (cond (= most 0) ""
+          whole whole
           (detail-fits left) (if most (last heads) detail)
           ""))
 
@@ -1532,13 +1538,20 @@
               (when-let [own (seq [[w r] :in (map tuple widths (dialog :rows)) :when (r :no-size)] [(w 1) r])
                          _ (pos? (length own))]
                 (def need (+ 2 (max 0 ;(map |(theme/text-display-width (string (or (($ 1) :detail) ""))) own))))
-                (def bound (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) need 1))
-                (put columns 5 (min (max 0 ;(map first own)) bound))
+                (def key-room (if (pos? (columns 0)) (+ 2 (columns 0)) 0))
+                (def bound (- room key-room need 1))
+                (def widest (max 0 ;(map first own)))
+                # A name keeps its first 24 columns (all of a shorter one),
+                # the details their first part beside it: the name is what
+                # tells the rows apart (a session's title).  A report's
+                # facts (/status) are what it shows: they keep their parts.
+                (def least (if report 0 (min widest 24)))
+                (put columns 5 (min widest (max bound (min least (- room key-room 2 dialog-detail-least)))))
                 # Where the other rows' column leaves their details too
                 # little, the names are cut, not the details' last parts
-                # (a session's time), while six letters of a name are left
+                # (a session's time), while the names keep that much
                 # (columns 7); narrower, the names stay and the parts go.
-                (put columns 7 (when (>= bound 8) bound))
+                (put columns 7 (when (>= bound (max 8 least)) bound))
                 # A report's (/status) facts all start at one column: its
                 # no-size names widen the label column a few columns past
                 # the other labels at most, as labels a few past most still
@@ -1607,6 +1620,12 @@
                     (def at (do (var j i) (while (and (pos? j) (not (get (get rows j) :heading))) (-- j)) j))
                     (def h (get rows at))
                     (when (and (h :heading) (string/find " · " (h :detail))) (h :detail))))
+                # ... and the details of the rows under such a heading.
+                (defn under-of [i]
+                  (def h (get rows i))
+                  (when (and (h :heading) (string/find " · " (h :detail)))
+                    (def end (do (var j (inc i)) (while (and (< j (length rows)) (not (get (rows j) :heading))) (++ j)) j))
+                    (seq [r :in (array/slice rows (inc i) end) :when (pos? (length (r :detail)))] (r :detail))))
                 (seq [r :range [0 count]]
                   (def index (+ offset r))
                   (def entry (and (< index (+ offset visible)) (get rows index)))
@@ -1631,7 +1650,7 @@
                            segs)
                          (when (and surface ground) ((theme/style-for-tone ground) :bg))])
                       [(when entry
-                         (dialog-entry-segs entry (= index selection) :tabbed tabbed :columns columns :header (header-of index)
+                         (dialog-entry-segs entry (= index selection) :tabbed tabbed :columns columns :header (header-of index) :under (under-of index)
                                             :marker (or (nil? surface) (dialog :option-marker) (= :ansi (theme/effective-color-profile)))
                                             :room row-room))
                        # The cursor row lifted, as a sheet's is: a colour

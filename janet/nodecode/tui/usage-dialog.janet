@@ -163,13 +163,16 @@
                 |(string (usage/field $ "model"))
                 |(string (format/usd-text (usage/field $ "cost_usd")) " · " (util/grouped (or (usage/field $ "calls") 0))
                          " · " (format/share-percent (usage/field $ "cached_share"))))
-        ;(table (if cost "Costliest sessions" "Busiest sessions") "spend · folder · time" sessions
-                |(or (format/text? (usage/field $ "title")) (string (usage/field $ "id")))
-                |(string (if (usage/field $ "cost_usd") (format/usd-text (usage/field $ "cost_usd"))
-                           (usage/counted (or (usage/field $ "calls") 0) "call"))
-                         " · " (tail-of $) " · " (usage/ms-text (usage/field $ "ms")))
-                # The title goes with it: the header names the session so.
-                |[:session (usage/field $ "id") (format/text? (usage/field $ "title"))] true)
+        # Sessions all in one folder do not each name it: the Folders
+        # table does.
+        ;(let [one-folder (and (> (length sessions) 1) (= 1 (length (distinct (map tail-of sessions)))))]
+           (table (if cost "Costliest sessions" "Busiest sessions") (if one-folder "spend · time" "spend · folder · time") sessions
+                  |(or (format/text? (usage/field $ "title")) (string (usage/field $ "id")))
+                  |(string (if (usage/field $ "cost_usd") (format/usd-text (usage/field $ "cost_usd"))
+                             (usage/counted (or (usage/field $ "calls") 0) "call"))
+                           (if one-folder "" (string " · " (tail-of $))) " · " (usage/ms-text (usage/field $ "ms")))
+                  # The title goes with it: the header names the session so.
+                  |[:session (usage/field $ "id") (format/text? (usage/field $ "title"))] true))
         ;(table "Folders" "spend · sessions · time" folders
                 tail-of
                 |(string (format/usd-text (usage/field $ "cost_usd")) " · " (util/grouped (or (usage/field $ "sessions") 0))

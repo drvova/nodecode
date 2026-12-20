@@ -3957,19 +3957,28 @@
     (frame/run-slash model "/usage")
     # Full height: a short window's docked panel shows few rows.
     (frame/update model (msg/key "f" :mod msg/mod-ctrl))
-    (def seen @[])
+    (def frames @[])
     (repeat 12
-      (array/concat seen (map mouse/plain-frame-row (frame/compose-frame model)))
+      (array/push frames (map mouse/plain-frame-row (frame/compose-frame model)))
       (press model :page-down))
-    # A narrow panel cuts the names, not the details' parts (a session's time).
-    (def sleep (find |(string/find "Run sle" $) seen))
+    (def seen (array/concat @[] ;frames))
+    # Wide, each row names its folder; at 56 the titles keep their room
+    # and the parts after the spend go whole, the header with them.
+    (def both (find (fn [f] (and (find |(string/find "Costliest" $) f) (find |(string/find "Run sle" $) f))) frames))
+    (def sleep (find |(string/find "Run sle" $) (or both seen)))
     (def tokyo (find |(string/find "Tokyo" $) seen))
-    (check (and sleep (string/find "tui/home/work" sleep) (string/find "6.4s" sleep)) (string w "x" h ": " sleep))
-    (check (and tokyo (string/find "r29a/home/work" tokyo) (string/find "17s" tokyo)) (string w "x" h ": " tokyo))
-    # The header stands over the parts it names, its title cut for it.
-    (def header (find |(and (string/find "Costliest" $) (string/find "spend · folder · time" $)) seen))
-    (check (and header (= (string/find "spend" header) (string/find "$0.03" sleep)))
+    (if (= w 120)
+      (do (check (and sleep (string/find "tui/home/work" sleep) (string/find "6.4s" sleep)) (string w "x" h ": " sleep))
+        (check (and tokyo (string/find "r29a/home/work" tokyo) (string/find "17s" tokyo)) (string w "x" h ": " tokyo)))
+      (check (and sleep (string/find "Run sleep and ls" sleep)) (string w "x" h ": the title keeps its room: " sleep)))
+    # The header stands over the parts it names.
+    (def header (find |(and (string/find "Costliest" $) (string/find "spend" $)) (or both seen)))
+    (defn col [line at] (text/display-width (string/slice line 0 at)))
+    (check (and header (= (col header (string/find "spend" header)) (col sleep (string/find "$0.03" sleep))))
            (string w "x" h ": the sessions' column header names their parts, over them: " header " / " sleep))
+    (check (= (length (string/split " · " (string/slice header (string/find "spend" header))))
+              (length (string/split " · " (string/trimr (string/slice sleep (string/find "$0.03" sleep)) " █"))))
+           (string w "x" h ": the header names as many parts as the rows show: " header " / " sleep))
     (press model :escape)))
 
 (deftest "slash: a near spelling of a command with a slash after it (/sett/STAT, /stauts/x) is refused, not sent"
@@ -4000,7 +4009,8 @@
     (defn parts [line from] (length (string/split " · " (string/trim (string/slice line from)))))
     (def head (find |(string/find "spend · folder" $) lines))
     (def row (find |(string/find "Reply" $) lines))
-    (check (and head row (= (string/find "spend" head) (string/find "$0.03" row)))
+    (defn col [line at] (text/display-width (string/slice line 0 at)))
+    (check (and head row (= (col head (string/find "spend" head)) (col row (string/find "$0.03" row))))
            (string/format "%d: the sessions' header over their values:\n%s\n%s" w head row))
     (def mhead (find |(string/find "Models" $) lines))
     (def mrow (find |(string/find "claude-sonnet" $) lines))
@@ -4611,5 +4621,33 @@
   (check (= "" ((dialog/current model) :query)) "Esc clears the search first")
   (press model :escape)
   (check (nil? (dialog/current model)) "then closes Settings"))
+
+(deftest "usage at 56 columns: Costliest sessions keeps more of each title than at 40, and sessions in one folder do not each name it"
+  (def answer (usage-answer "7d"))
+  (put answer "sessions" @[@{"id" "s1" "title" "Reply with just the word ok" "folder" "/k/home/work" "ms" 6400 "cost_usd" 0.03 "calls" 2}
+                           @{"id" "s2" "title" "Write a markdown table of fruits" "folder" "/k/home/work" "ms" 18000 "cost_usd" 0.03 "calls" 2}
+                           @{"id" "s3" "title" "Run sleep 6 then say done" "folder" "/k/home/work" "ms" 17000 "cost_usd" 0.02 "calls" 2}])
+  (put answer "folders" @[@{"folder" "/k/home/work" "sessions" 3 "ms" 41400 "cost_usd" 0.08}])
+  (stub-account (tabseq [r :in ["today" "7d" "30d" "all"]] (string "/api/gateway/usage?range=" r) answer))
+  (defn shown-title [w h]
+    (def model (frame-model w h))
+    (put model :client @{})
+    (frame/run-slash model "/usage")
+    (def seen @[])
+    (repeat 8
+      (array/concat seen (map mouse/plain-frame-row (frame/compose-frame model)))
+      (press model :page-down))
+    (press model :escape)
+    (def row (find |(string/find "Run sleep" $) seen))
+    (def header (find |(string/find "Costliest" $) seen))
+    (check (and header (not (string/find "folder" header))) (string/format "%dx%d: one folder, no folder column: %j" w h header))
+    (check (not (find |(and (string/find "Run sleep" $) (string/find "home/work" $)) seen)) (string/format "%dx%d: %j" w h row))
+    (string/trim (first (string/split "  " (string/trim (or row ""))))))
+  (def at-40 (shown-title 40 16))
+  (def at-56 (shown-title 56 18))
+  (check (>= (length (string/trimr at-56 "…")) (length (string/trimr at-40 "…")))
+         (string/format "56 shows %j, 40 shows %j" at-56 at-40))
+  (check (= "Run sleep 6 then say done" at-56) (string/format "the whole title at 56: %j" at-56))
+  (check (= "Run sleep 6 then say done" (shown-title 120 36)) "and wide"))
 
 (finish)
