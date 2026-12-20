@@ -1368,15 +1368,20 @@
 (defn shown-title
   "DIALOG's title as the header shows it: a count `(N)' of every row reads
   `(M of N)' while a search keeps M of them.  A row marked :uncounted (an
-  action beside the list, as /snapshots' Fresh from files) is in neither."
+  action beside the list, as /snapshots' Fresh from files) is in neither:
+  a search that keeps only such rows drops the count, never `(0 of N)'
+  over a row it lists."
   [dialog]
   (def title (dialog :title))
   (def total (length (filter |(not ($ :uncounted)) (or (dialog :rows) []))))
   (def suffix (string "(" total ")"))
   (if (and (dialog :searchable) (pos? (length (or (dialog :search) "")))
            (string/has-suffix? suffix title))
-    (let [shown (length (filter |(not (or ($ :heading) ($ :uncounted))) (picker-visible-rows dialog)))]
-      (string (string/slice title 0 (- (length title) (length suffix))) "(" shown " of " total ")"))
+    (let [kept (filter |(not ($ :heading)) (picker-visible-rows dialog))
+          shown (length (filter |(not ($ :uncounted)) kept))
+          bare (string/trimr (string/slice title 0 (- (length title) (length suffix))))]
+      (if (and (zero? shown) (not (empty? kept))) bare
+        (string bare " (" shown " of " total ")")))
     title))
 
 (def docked-tight-list-rows

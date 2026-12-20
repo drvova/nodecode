@@ -727,7 +727,7 @@
   (check (= "Snapshots (2)" (typed "")) "no search: the count alone")
   (check (= "Snapshots (0 of 2)" (typed "zzz")) (string/format "nothing matches: %q" (typed "zzz")))
   (check (= "Snapshots (1 of 2)" (typed "snap-b")) (string/format "one snapshot matches: %q" (typed "snap-b")))
-  (check (= "Snapshots (0 of 2)" (typed "fresh")) (string/format "Fresh from files is no snapshot: %q" (typed "fresh")))
+  (check (= "Snapshots" (typed "fresh")) (string/format "Fresh from files is no snapshot, and no (0 of 2) over it: %q" (typed "fresh")))
   (frame/update model (msg/key :escape))
   (set commands/admin-call was-call)
   (set commands/snapshot-names was-names))
