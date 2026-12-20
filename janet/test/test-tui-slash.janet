@@ -3439,4 +3439,15 @@
     (check (deep= counts (sorted counts)) (string/format "%d columns, %d lines: a taller window never lists fewer: %j" w lines counts))
     (check (= (counts 2) (counts 6)) (string/format "%d columns, %d lines: 17 rows list what 21 do: %j" w lines counts))))
 
+(deftest "the landing at 18 rows under /help: the one row the panel leaves above it shows the tip, not a blank"
+  (def model (m/make-model :session-id "s-slash"))
+  (frame/update model (msg/window-size 56 18))
+  (frame/run-slash model "/help")
+  (frame/render-state model)
+  (frame/compose-frame model)
+  (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+  (def title (find-index |(string/find "Shortcuts" $) rows))
+  (def tip (find-index |(string/find "Tip " $) rows))
+  (check (and tip (< tip title)) (string/join rows "\n")))
+
 (finish)

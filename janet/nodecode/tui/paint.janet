@@ -677,8 +677,7 @@
     (def version-line (line [(seg :text (string "v" (first (string/split "+" organism/version))) :tone :muted)]))
     # Under the mark's rows (a short window, or a panel docked over one) a
     # cut mark reads as stray blocks: the version and the tip stand alone
-    # (on two rows, with no blank between), and on one row the band is
-    # left blank.
+    # (on two rows, with no blank between), and on one row the tip alone.
     (when (< band-height 6)
       (put model :home-mark-row nil)
       (put model :home-links @[])
@@ -686,9 +685,10 @@
                        (layout/column {:pad [(max 0 (math/floor (/ (- band-height 3) 2))) 0 0 0]}
                          version-line (layout/space :height 1) tip-line)
                        (= band-height 2) (layout/column {} version-line tip-line)
+                       (= band-height 1) (layout/column {} tip-line)
                        (layout/column {})))
       (def painted (layout/strings small width (max 1 band-height) :pen (lay/pen (lay/canvas-fill-bg) :lines true)))
-      (when (and (>= band-height 2) tip-command)
+      (when (and (>= band-height 1) tip-command)
         (put model :home-links @[[(((layout/find small :tip) :rect) 1) tip-command]]))
       (break [painted (layout/strings small width (max 1 band-height) :pen layout/plain-pen)]))
     (def span (+ home-meta-label-width (max 0 ;(map |(theme/text-display-width ($ 1)) meta))))
