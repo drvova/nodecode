@@ -556,7 +556,12 @@
           "\n  report: " (if-let [r (job :report)]
                            (string "waiting to be sent to " (job :origin) " (since " (local-text (r :at)) ")")
                            "none pending")
-          "\n  prompt: " (job :prompt)))
+          # A prompt is often hard-wrapped source text: its paragraphs, each
+          # one line the reader wraps; several stand under the label.
+          (let [ps (util/paragraphs (job :prompt))]
+            (if (> (length ps) 1)
+              (string "\n  prompt:\n" (string/join (map |(string "    " $) ps) "\n\n"))
+              (string "\n  prompt: " ;ps)))))
 
 # ---------------------------------------------------------------- seams
 

@@ -73,6 +73,14 @@
       (string (string/slice line 0 (at (max 0 (- cap (length (starts mark)))))) mark))
     line))
 
+(defn paragraphs
+  "TEXT's paragraphs, each on one line: hard-wrapped source text (a prompt)
+  split at its blank lines, a single line break read as a space."
+  [text]
+  (filter |(not (empty? $))
+          (map one-line (string/split "\n\n" (peg/replace-all ~(* "\n" (any (set " \t\r")) "\n") "\n\n"
+                                                              (string/replace-all "\r" "" (or text "")))))))
+
 (defn clip-words
   "TEXT on one line in at most MOST characters, cut after its last word that
   fits; a first word longer than that is cut by characters: [line cut?]."

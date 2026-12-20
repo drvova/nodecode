@@ -174,8 +174,8 @@
    ["Prompt" :foreground]
    # A prompt is often hard-wrapped source text: its paragraphs, each a
    # row the pane wraps, a blank row between them.
-   ;(catseq [[i p] :pairs (string/split "\n\n" (string/replace-all "\r" "" (string/trim (or (r "prompt") ""))))]
-      [;(if (pos? i) [["" nil]] []) [(string/join (map string/trim (string/split "\n" p)) " ") :muted]])])
+   ;(catseq [[i p] :pairs (util/paragraphs (r "prompt"))]
+      [;(if (pos? i) [["" nil]] []) [p :muted]])])
 
 (defn open-cron-sheet
   "/cron: every job, the chosen one's record laid open."

@@ -692,4 +692,12 @@
   (check (= "/cron has no job named “nope”: the jobs are health" (caught |((m "slash") "run nope" "s1")))
          "an unknown id is refused before the verb runs, in curly quotes"))
 
+(deftest "/cron show: a hard-wrapped prompt reads as its paragraphs, each one line under the label"
+  (runtime)
+  (add "30m" "What did you\npromise and not yet do?\n\nThis wake may only read." :name "paras")
+  (def shown ((m "slash") "show paras" "s1"))
+  (check (string/has-suffix? "\n  prompt:\n    What did you promise and not yet do?\n\n    This wake may only read." shown) shown)
+  (add "30m" "Ping\nthe host" :name "one")
+  (check (string/has-suffix? "\n  prompt: Ping the host" ((m "slash") "show one" "s1")) "one paragraph stays beside its label"))
+
 (finish)
