@@ -995,7 +995,7 @@
   ((commands/handlers "sessions") model "zz")
   (check (= "s-b" (model :session-id)) "two letters move nothing")
   (check (= "No session named “zz”: type at least 4 characters of an id; /sessions lists them" (said model)) (said model))
-  (check (not (index-of "/api/gateway/sessions?limit=300" asked)) "the list is not even read")
+  (check (index-of "/api/gateway/sessions?limit=300" asked) "the list is read for a session named so")
   ((commands/handlers "sessions") model "zzq4")
   (check (= "s-ZZQ4PN8G" (model :session-id)) "four characters find it")
   (check (= "Opened s-ZZQ4PN8G (untitled, in /elsewhere/other)" (said model)) (said model))
@@ -1075,6 +1075,38 @@
   (for _ 0 5 (frame/update model (msg/key :backspace)))
   (typed "quest")
   (check (string/has-prefix? "▾ " ((root) :label)) (string "its matching fork listed under it: " ((root) :label)))
+  (set commands/api-call was))
+
+(deftest "sessions: /resume NAME opens the session listed by that name; two named so are told apart or refused"
+  (def was commands/api-call)
+  (def es [@{"id" "s-FLOWAAAA" "title" "Flows main"}
+           @{"id" "s-FLOWBBBB" "title" "flows main"}
+           @{"id" "s-RUNSLEEP" "title" :null "prompt" "Run sleep 8 then say done\nand more"}
+           @{"id" "s-HI000000" "title" "Hi"}])
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                                         (if-let [e (find |(= path (string "/api/gateway/sessions/" ($ "id"))) es)] (table/clone e)
+                                           @{:error "not found"})))))
+  (defn said [model] (get-in model [:composer-status :text] ""))
+  (defn run [here typed]
+    (def model (m/make-model :session-id here))
+    (frame/update model (msg/window-size 100 30))
+    ((commands/handlers "sessions") model typed)
+    model)
+  (def a (run "s-b" "run sleep 8 then say done"))
+  (check (= "s-RUNSLEEP" (a :session-id)) (string "a first prompt names it, case aside: " (said a)))
+  (def h (run "s-b" "hi"))
+  (check (= "s-HI000000" (h :session-id)) (string "a two-letter name opens: " (said h)))
+  (def p (run "s-b" "Run sleep"))
+  (check (= "s-RUNSLEEP" (p :session-id)) (string "the one name it begins: " (said p)))
+  (def two (run "s-b" "Flows main"))
+  (check (= "s-b" (two :session-id)) "two named so: nothing moves")
+  (check (= "2 sessions are named “Flows main”: /sessions lists them" (said two)) (said two))
+  (check (= "/sessions Flows main" (editor/value (two :editor))) "the line stays to fix")
+  (def other (run "s-FLOWBBBB" "Flows main"))
+  (check (= "s-FLOWAAAA" (other :session-id)) (string "from one of the two, the other: " (said other)))
+  (def none (run "s-b" "Nothing like it"))
+  (check (= "No session named “Nothing like it”: /sessions lists them" (said none)) (said none))
   (set commands/api-call was))
 
 (finish)

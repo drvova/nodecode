@@ -690,9 +690,13 @@
   Not found as typed, ID is tried as the shell writes ids, s- and
   upper case (`mdw6m2yq' finds s-MDW6M2YQ), then as the start of the
   one listed id it begins (`wcp9' finds s-WCP9PN8G), four characters at
-  least: a shorter start is too likely a slip to act on."
+  least: a shorter start is too likely a slip to act on.  Last it is
+  tried as the name a session is listed by (its title, else its first
+  prompt), ignoring case: the one session so named, else the one whose
+  name it begins.  Of two so named, the one not open here is meant."
   [model typed line]
   (def usual (string "s-" (string/ascii-upper (if (string/has-prefix? "s-" (string/ascii-lower typed)) (string/slice typed 2) typed))))
+  (def short (< (length usual) (+ 2 4)))
   (defn open-id [sid then-not-found]
     (if (= sid (m/session-id model))
       (show model "Already in this session")
@@ -705,20 +709,41 @@
                                                 sid (v "cwd")))
                       (frame/note-session-cwd model (v "cwd"))))))))
   (defn refuse [&opt why] (composer/refuse-line model line (or why (verbs/no-such-text "session" typed "/sessions lists them"))))
-  (defn by-prefix []
-    (if (< (length usual) (+ 2 4))
+  (defn refuse-unknown []
+    (if short
       # The s- every id starts with is not counted: say so when it was typed.
       (refuse (verbs/no-such-text "session" typed
                                   (string "type at least 4 characters of an id"
                                           (if (string/has-prefix? "s-" (string/ascii-lower typed)) " after s-" "") "; /sessions lists them")))
-      (api-call model "GET" "/api/gateway/sessions?limit=300" nil
-                (fn [model v]
-                  (def ids (if (indexed? v) (seq [e :in v :let [id (get e "id")] :when (and (string? id) (string/has-prefix? usual id))] id) @[]))
-                  (case (length ids)
-                    0 (refuse)
-                    1 (open-id (first ids) refuse)
-                    (refuse (string (length ids) " session ids start with " typed ": type more of the id")))))))
-  (open-id typed (if (= usual typed) by-prefix |(open-id usual by-prefix))))
+      (refuse)))
+  (defn listed-name [e]
+    (when-let [t (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")])]
+      (string/ascii-lower (util/first-line (string/trim t)))))
+  (defn by-name [entries]
+    (def want (string/ascii-lower typed))
+    (def named (seq [e :in entries :when (= want (listed-name e))] e))
+    (def begun (if (empty? named) (seq [e :in entries :let [n (listed-name e)] :when (and n (string/has-prefix? want n))] e) named))
+    # Two named so, one of them this session: the other is the one asked for.
+    (def others (filter |(not= (m/session-id model) ($ "id")) begun))
+    (def hits (if (= 1 (length others)) others begun))
+    (case (length hits)
+      0 (refuse-unknown)
+      1 (open-id ((first hits) "id") refuse)
+      (refuse (string (length hits) (if (empty? named) " session names start with “" " sessions are named “") typed
+                      (if (empty? named) "”: type more of the name" "”: /sessions lists them")))))
+  (defn by-prefix []
+    (api-call model "GET" "/api/gateway/sessions?limit=300" nil
+              (fn [model v]
+                (def entries (if (indexed? v) (filter |(string? (get $ "id")) v) @[]))
+                (def ids (if short @[] (seq [e :in entries :let [id (e "id")] :when (string/has-prefix? usual id)] id)))
+                (case (length ids)
+                  0 (by-name entries)
+                  1 (open-id (first ids) refuse)
+                  (refuse (string (length ids) " session ids start with " typed ": type more of the id"))))))
+  # A name with a space or a mark no id has is not asked for as an id.
+  (if (peg/match ~(* (some (+ :w (set "-_"))) -1) typed)
+    (open-id typed (if (= usual typed) by-prefix |(open-id usual by-prefix)))
+    (by-prefix)))
 
 (defn open-sessions-dialog
   "Every session in its fork tree, newest first, under the tabs This folder
