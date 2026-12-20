@@ -4250,4 +4250,21 @@ print(json.dumps(res))
   (check (string/has-prefix? "No part named “stup”: did you mean “setup”?" (status-said model)) (status-said model))
   (history/replace-composer-text model ""))
 
+(deftest "an opened refusal sheet squeezed to one row shows its text, not its title alone"
+  (def model (frame-model 30 10))
+  (history/replace-composer-text model "/snapshots bogus")
+  (composer/show-status model "No action named “bogus”: /snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them"
+                        :error-p true)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def y (find-index |(string/find "… read" $) rows))
+  (check y (string/join rows "\n"))
+  (frame/update model (msg/mouse :click (dec (string/find "read" (rows y))) (inc y) :button :left))
+  (check (dialog/current model) "a click opens the sheet")
+  (each [w h] [[20 5] [17 6] [30 5]]
+    (frame/update model (msg/window-size w h))
+    (def shown (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (some |(string/find "No act" $) shown) (string/format "%dx%d: the refusal's words show:\n%s" w h (string/join shown "\n")))
+    (check (not (some |(= "/snapshots" (string/trim $)) shown)) (string/format "%dx%d: no row of the title alone:\n%s" w h (string/join shown "\n"))))
+  (press model :escape))
+
 (finish)

@@ -2211,8 +2211,9 @@
   and what Esc does -- the keys still go to it, so the screen says where."
   [model dialog width]
   (def surface (docked-panel-surface-bg))
-  # An empty list says so, as its panel would.
-  (def target (if-let [r (picker-highlighted-row dialog)] (r :label) (dialog :empty-label)))
+  # An empty list says so, as its panel would.  A row wrapped at the
+  # panel's width reads on from its first piece (a sheet's sentence).
+  (def target (if-let [r (picker-highlighted-row dialog)] (or (r :wrap-rest) (r :label)) (dialog :empty-label)))
   (def [label value clip]
     (cond (dialog :input-label) (let [[label shown] (dialog-input-field dialog)]
                                   [label (if (empty? shown) "(empty)" shown) text/clip-tail])
@@ -2249,12 +2250,13 @@
                         (string q (text/clip then (- avail (theme/text-display-width q)))))
                       (string lead (clip value avail)))))
     [title typed esc (and then (string/has-suffix? then (or typed "")))])
-  # The keys land in the field or the search: it keeps eight columns (or
-  # all of it, shorter) ahead of the title, which gives way to them
-  # (`compact-title'); a title not typed beside stays whole.
+  # What the row shows -- the field or the search the keys land in, else
+  # the row Enter takes or the text a sheet holds -- keeps eight columns
+  # (or all of it, shorter) ahead of the title, which gives way to it
+  # (`compact-title'): a row of the title alone says nothing.
   (def typing (= clip text/clip-tail))
   (def [title typed esc whole]
-    (let [title (compact-title dialog (if typing (- full 2 keep) math/inf))
+    (let [title (compact-title dialog (if value (- full 2 keep) math/inf))
           with-esc (laid title true)
           # The row Enter takes says more than Esc's word: where both do
           # not fit whole, the word goes (`exp → /export', not `exp  esc
