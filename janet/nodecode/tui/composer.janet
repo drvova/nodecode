@@ -920,29 +920,34 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
            (when-let [b (and keys-node (keys-node :bar)) r (keys-node :rect)]
              [last-row (seq [[from to v] :in (bar/spans b :link)] [(+ (r 0) from) (+ (r 0) to) v])]))
       painted)
-    # The ghost is the caret's line's: at the end of the text, the one row shows it.
-    (let [segs (cond (and status (not under)) [(merge (run (first ta-lines) hint-tone) {:dim (not (status :error-p))})]
-                     ghost [;(text-run 0 (ghost-typed model (first ta-lines))) (seg :text ghost :tone :muted :dim true)]
-                     (text-run 0 (first ta-lines)))
-          s (first segs)
+    # A short window's draft takes the rows the band leaves blank
+    # (model/draft-max-rows), else one; a status stands on its one row.
+    # The ghost is the caret's line's: at the end of the text, the last row shows it.
+    (let [shown (if (and status (not under)) 1 (max 1 (min (length ta-lines) (m/composer-visible-rows model))))
           [above below] (editor/hidden-lines ed)
-          # The one row still says it is the prompt: a `>' in its indent, on
-          # the draft's first line, as the box draws it; on a later line,
+          # The first row still says it is the prompt: a `>' in its indent,
+          # on the draft's first line, as the box draws it; on a later line,
           # `↑N' there says N lines of the draft are above it, as the box's
           # "+N lines above" row does.
           mark (if (zero? above) ">" (string "↑" above))
-          # And `↓N' at its right end the lines below it, as the box's
-          # "+N lines below" row does: Enter sends those too.
-          right (when (pos? below) [[(seg :text (string "↓" below) :tone :muted)]])
-          segs (if (and s (>= indent (inc (theme/text-display-width mark))) (string/has-prefix? (lay/spaces indent) (s :text)))
-                 [(seg :text (string (lay/spaces (- indent 1 (theme/text-display-width mark))) mark " ") :tone (if steering :tool :muted))
-                  (merge s {:text (string/slice (s :text) indent)})
-                  ;(array/slice segs 1)]
-                 segs)]
+          # And `↓N' at the last row's right end the lines below it, as the
+          # box's "+N lines below" row does: Enter sends those too.
+          right (when (pos? below) [[(seg :text (string "↓" below) :tone :muted)]])]
+      (defn line-segs [i]
+        (def segs (cond (and status (not under)) [(merge (run (first ta-lines) hint-tone) {:dim (not (status :error-p))})]
+                        (and ghost (= i (dec shown))) [;(text-run i (ghost-typed model (get ta-lines i ""))) (seg :text ghost :tone :muted :dim true)]
+                        (text-run i (get ta-lines i ""))))
+        (def s (first segs))
+        (if (and (zero? i) s (>= indent (inc (theme/text-display-width mark))) (string/has-prefix? (lay/spaces indent) (s :text)))
+          [(seg :text (string (lay/spaces (- indent 1 (theme/text-display-width mark))) mark " ") :tone (if steering :tool :muted))
+           (merge s {:text (string/slice (s :text) indent)})
+           ;(array/slice segs 1)]
+          segs))
       # A status under the draft (a refusal that kept it) has the row
       # under it, cut to that row: never left unseen.
       (def under-row (when-let [l (first under-lines)] (bar/node {:left [(run l hint-tone)]})))
       (layout/strings (panel/panel {:ground surface}
-                        (bar/node {:left segs :right right :min-gap 1 :fallback-gap 0 :trail 1})
+                        ;(seq [i :range [0 shown]]
+                           (bar/node {:left (line-segs i) :right (when (= i (dec shown)) right) :min-gap 1 :fallback-gap 0 :trail 1}))
                         ;(if under-row [under-row] []))
-                      width (if under-row 2 1) :pen (lay/pen bg)))))
+                      width (+ shown (if under-row 1 0)) :pen (lay/pen bg)))))

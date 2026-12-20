@@ -618,15 +618,31 @@
 
 # ------------------------------------------------------------ live geometry
 
-(defn composer-visible-rows
-  "Rows the composer's text takes this frame: the editor's height, at
-  least one, under the cap.  A short window's one row takes a second while
-  a status stands under the draft: a refusal is never left unseen."
+(defn draft-max-rows
+  "The rows MODEL's draft may take: the composer's cap; on a short window,
+  while no status stands under it, the band rows its text leaves blank
+  too (all of them on the landing, whose mark and tips give way), up to
+  half the window and never more than the box of a footed window holds:
+  a draft of several lines shows them, not one row."
   [model]
   (def h (model :term-height))
-  (if (shell-footer? h)
-    (max 1 (min (composer-max-rows h) (max (editor/height (model :editor)) (or (model :status-rows) 0))))
-    (max 1 (min 2 (or (model :status-rows) 1)))))
+  (if (or (shell-footer? h) (model :status-rows))
+    (composer-max-rows h)
+    (let [band (- h (shell-overhead h 1) (or (model :panel-height) 0) (or (model :tray-height) 0))
+          text (if (model :landing) 0 (band-content-rows (model :band)))]
+      (max 1 (min (div h 2) (composer-max-rows 14) (+ 1 (- band text)))))))
+
+(defn composer-visible-rows
+  "Rows the composer's text takes this frame: the editor's height, at
+  least one, under the cap (on a short window the editor's own, set from
+  draft-max-rows).  A short window's one row takes a second while a status
+  stands under the draft: a refusal is never left unseen."
+  [model]
+  (def h (model :term-height))
+  (cond (shell-footer? h)
+        (max 1 (min (composer-max-rows h) (max (editor/height (model :editor)) (or (model :status-rows) 0))))
+        (model :status-rows) (max 1 (min 2 (model :status-rows)))
+        (editor/height (model :editor))))
 
 (defn band-top
   "The frame row (0-based) the transcript band starts on, as the last frame
@@ -660,7 +676,7 @@
   # (lines of the draft below) stands at the row's right end, never
   # pushed off by a row of text that reaches it.
   (put ed :width (if (shell-footer? h) (composer-text-width w) (max 1 (- w (composer-text-indent h) 2 3))))
-  (put ed :max-height (composer-max-rows h))
+  (put ed :max-height (draft-max-rows model))
   (def band (model :band))
   (def panel-rows (+ (or (model :panel-height) 0) (or (model :tray-height) 0)))
   # Under a docked panel the band may go to nothing: the header stays.

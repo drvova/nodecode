@@ -2800,6 +2800,9 @@ print(json.dumps({"seen": seen}))
 (deftest "a short window's one-row composer counts the draft lines above the one it shows"
   (def model (m/make-model :session-id "s"))
   (frame/update model (msg/window-size 60 10))
+  # The band's rows hold the transcript: the draft keeps to one row.
+  (ig/ingest-submitted-prompt (model :state) (string/join (seq [i :range [0 14]] (string "earlier line " i)) "\n"))
+    (frame/render-state model)
   (editor/insert (model :editor) (string/join (seq [i :range [0 10]] (string "row " i)) "\n"))
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
   (check (find |(string/has-prefix? "  ↑9 row 9" $) rows) (string "the lines above counted in the indent: " (string/format "%q" rows)))
@@ -2924,6 +2927,9 @@ print(json.dumps({"seen": seen}))
   (each [w h] [[40 8] [33 8] [33 10] [60 13]]
     (def model (m/make-model :session-id "s"))
     (frame/update model (msg/window-size w h))
+    # The band's rows hold the transcript: the draft keeps to one row.
+    (ig/ingest-submitted-prompt (model :state) (string/join (seq [i :range [0 14]] (string "earlier line " i)) "\n"))
+    (frame/render-state model)
     (editor/insert (model :editor) "first line\nsecond line\nthird line rm -rf build")
     (put (model :editor) :row 0) (put (model :editor) :col 0)
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
@@ -3238,5 +3244,28 @@ print(json.dumps({"seen": seen}))
     (check (or (string/find "↑ 1 ↓ 2 lines" (first rows)) (not (string/find "↑" (first rows)))) said))
   (check (string/find "· 3.0s" (string/trim (first ((lay/llines-rows @[(lay/run-tail-lline row 30)] 30) 1)))) "the time stays where the counts went")
   (check (string/find "↑ 1 ↓ 2 lines · 3.0s" (first ((lay/llines-rows @[(lay/run-tail-lline row 60)] 60) 1))) "whole where it fits"))
+
+(deftest "a short window's draft of several lines takes the band rows left blank, the landing's all of them, and one row where the transcript needs them"
+  (defn draft [model]
+    (editor/insert (model :editor) "first line of the draft that is long enough to wrap for sure\nsecond line\nthird line\nfourth line\nfifth"))
+  (each [w h] [[40 10] [40 12] [50 11]]
+    (def model (m/make-model))
+    (frame/update model (msg/window-size w h))
+    (draft model)
+    (frame/render-state model)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def said (string/format "%dx%d: %q" w h rows))
+    (check (find |(string/find "second line" $) rows) said)
+    (check (find |(string/find "third line" $) rows) said)
+    (check (find |(string/find "fifth" $) rows) (string "the caret's line shows: " said))
+    (check (<= (count |(string/find "line" $) rows) (min (div h 2) 4)) (string "never past half the window: " said)))
+  (def model (m/make-model :session-id "s"))
+  (frame/update model (msg/window-size 40 10))
+  (ig/ingest-submitted-prompt (model :state) (string/join (seq [i :range [0 14]] (string "earlier line " i)) "\n"))
+  (draft model)
+  (frame/render-state model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(peg/match ~(* "  ↑" :d+ " fifth") $) rows) (string/format "the transcript keeps its rows: %q" rows))
+  (check (not (find |(string/find "fourth line" $) rows)) (string/format "one draft row: %q" rows)))
 
 (finish)

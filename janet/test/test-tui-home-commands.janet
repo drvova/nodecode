@@ -2384,6 +2384,9 @@ print(json.dumps(res))
 (deftest "a short window's one composer row keeps its ↓N marker when the draft's first row reaches the right edge"
   (each w (range 30 61)
     (def model (frame-model w 10))
+    # The band's rows hold the transcript: the draft keeps to one row.
+    (ig/ingest-submitted-prompt (model :state) (string/join (seq [i :range [0 14]] (string "earlier line " i)) "\n"))
+    (frame/render-state model)
     (type-string model "this is a long single line draft that will need to wrap across several rows in the composer box")
     (frame/update model (msg/key "a" :mod msg/mod-ctrl))
     (def row (find |(string/find "> this" $) (map mouse/plain-frame-row (frame/compose-frame model))))

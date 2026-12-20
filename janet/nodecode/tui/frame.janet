@@ -237,6 +237,9 @@
   (put model :transcript-dirty false)
   (put model :home (and (paint/home-screen? model) (not (empty? lines))))
   (m/band-window-set-lines band lines plains refs tl tp tr)
+  # A short window's draft takes the band rows its new text leaves blank
+  # (model/draft-max-rows): the geometry is settled again for them.
+  (unless (m/shell-footer? (model :term-height)) (m/sync-viewport-geometry model))
   (when (model :follow-bottom) (m/band-window-goto-bottom band))
   (apply-transcript-pin model)
   model)
