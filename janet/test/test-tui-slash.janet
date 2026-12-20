@@ -520,7 +520,8 @@
 (deftest "dialog: the default key hint offers Enter only when a pick does something"
   (defn footer [model] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
   (def model (frame-model 120 24))
-  (dialog/open-picker-dialog model "Reasoning effort" [(dialog/picker-row :label "low" :value "low")] (fn [&] nil))
+  (dialog/open-picker-dialog model "Reasoning effort" [(dialog/picker-row :label "low" :value "low")
+                                                      (dialog/picker-row :label "high" :value "high")] (fn [&] nil))
   (check (string/find "enter  select" (footer model)) "a picker that selects says Enter does")
   (check (string/find "↑↓  navigate" (footer model)) "and the arrows the way the other pickers do")
   (def bare (frame-model 120 24))
@@ -2176,7 +2177,7 @@
   (put model :history-loaded true)
   (put model :prompt-history @["fix it" "write tests"])
   (commands/open-prompt-history-dialog model)
-  (defn keys-row [] (find |(string/find "navigate" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (defn keys-row [] (find |(string/find " esc" $) (map mouse/plain-frame-row (frame/compose-frame model))))
   (check (string/find "esc/ctrl+r  close" (or (keys-row) "")) (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
   (type-string model "fix")
   (check (string/find "esc  clear search" (keys-row)) (keys-row))

@@ -4451,4 +4451,25 @@ print(json.dumps(res))
   (check (and row (not (string/find "navigate" row)) (not (string/find "search" row))) row)
   (press model :escape))
 
+(deftest "a search that leaves one row drops ↑↓ navigate, though the panel's own keys name it"
+  (defn key-row [model]
+    (find |(string/find " esc " $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (def model (frame-model 80 24))
+  # /help's keys are a set written by hand, ↑↓ among them.
+  (frame/run-slash model "/help")
+  (check (string/find "↑↓  navigate" (or (key-row model) "")) "many rows: the arrows")
+  (type-string model "execs")
+  (def row (key-row model))
+  (check (and row (string/find "clear search" row) (not (string/find "navigate" row))) (string "/help, one row: " row))
+  (press model :escape) (press model :escape)
+  # A hint string naming the arrows, as /models' tabs give.
+  (dialog/open-picker-dialog model "Backup" [(dialog/picker-row :label "Add a backup…" :value :add)
+                                            (dialog/picker-row :label "other" :value :other)]
+                             (fn [model v] nil) :searchable true
+                             :hint "enter select  esc close  ↑↓ navigate  tab next tab")
+  (type-string model "backup")
+  (def row (key-row model))
+  (check (and row (string/find "tab  next tab" row) (not (string/find "navigate" row))) (string "a hint's arrows, one row: " row))
+  (press model :escape) (press model :escape))
+
 (finish)

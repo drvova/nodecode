@@ -2148,7 +2148,8 @@
 (defn- with-list-keys
   "UNITS, DIALOG's footer keys, with the two every list has said the same
   way on every list: ↑↓ navigate while more than one row can be walked to,
-  after Esc's key; type search while its field asks for a search and none
+  after Esc's key, and not while one or none can, though the panel's own
+  hint names it; type search while its field asks for a search and none
   is typed, after the arrows' (else Esc's).  A key UNITS name already
   stands where it is."
   [dialog units]
@@ -2156,8 +2157,13 @@
   (defn put-after [us k unit]
     (def i (inc (or (at us k) (dec (length us)))))
     [;(array/slice us 0 i) unit ;(array/slice us i)])
-  (def walkable (count |(and (not (nil? ($ :value))) (not ($ :heading))) (picker-visible-rows dialog)))
-  (def us (if (and (> walkable 1) (not (at units "↑↓"))) (put-after units "esc" ["↑↓" "navigate"]) units))
+  (def rows (picker-visible-rows dialog))
+  (def walkable (count |(and (not (nil? ($ :value))) (not ($ :heading))) rows))
+  # (A report's arrows scroll it, no row walked: its hint stands.)
+  (def us (cond (and (> walkable 1) (not (at units "↑↓"))) (put-after units "esc" ["↑↓" "navigate"])
+                (and (<= walkable 1) (not (report-rows? rows)))
+                (filter |(not (and (indexed? $) (= "↑↓" ($ 0)) (= "navigate" ($ 1)))) units)
+                units))
   (if (and (dialog :searchable) (empty? (or (dialog :search) "")) (not (at us "type"))
            (string/has-prefix? "Type to search" (search-ghost dialog)))
     (put-after us (if (at us "↑↓") "↑↓" "esc") ["type" "search"])
