@@ -1505,14 +1505,11 @@
              [bounds (if (= (length bounds) 1)
                          (if (memq cmp '(> >=)) (list (car bounds) 0) (cons 0 bounds))
                          bounds)]
-             [i (jgensym)] [end (jgensym)] [step (jgensym)]
-             [test (cond [(number? (cadr bounds)) `(,cmp ,i ,end)]
-                         [(memq cmp '(< <=)) `(if (nil? ,end) #t (,cmp ,i ,end))]
-                         [else `(if (nil? ,end) #f (,cmp ,i ,end))])])
+             [i (jgensym)])
         ;; As for-template, each iteration binds pat afresh, so closures capture its value.
-        `(do (var ,i ,(car bounds)) (def ,end ,(cadr bounds))
-             (def ,step ,(if (pair? (cddr bounds)) (caddr bounds) 1))
-             (%%while ,test (do (def ,pat ,i) ,inner) (set ,i (,op ,i ,step))))))
+        `(%%range ,i ,(car bounds) ,(cadr bounds) ,(if (pair? (cddr bounds)) (caddr bounds) 1)
+                  ,cmp ,op ,(cond [(number? (cadr bounds)) 'num] [(memq cmp '(< <=)) #t] [else #f])
+                  (do (def ,pat ,i) ,inner))))
     (let lvl ([specs specs] [block #f])
       (cond
         [(null? specs) `(do ,@body)]
@@ -1621,6 +1618,25 @@
   (define (lower-while a env)
     (let ([lp (temp "loop")])
       `(let ,lp () (if ,(truthy (lower (car a) env)) (begin ,(lower-body (cdr a) env) (,lp)) (void)))))
+  ;; A loop of the Janet-visible counter i from init (Scheme code) while (cmp i end), stepping
+  ;; by (op i step); end and step are Scheme variables, or step is the literal 1. While i and end
+  ;; are fixnums the test and step are inline fixnum ops: a normalized fixnum is within 2^53, so
+  ;; fx+/fx- cannot overflow, and with a step of 1 the next i stays between i and end, so needs no
+  ;; jnorm. Other bounds (flonums, NaN, nil, non-numbers) take the runtime comparison and $+/$-.
+  (define (counted-loop i init end step cmp op nil-end body env)
+    (let* ([lp (temp "loop")] [mi (mangle i)]
+           [fxcmp (cdr (assq cmp '((< . fx<) (<= . fx<=) (> . fx>) (>= . fx>=))))]
+           [rtcmp (cdr (assq cmp '((< . $<) (<= . $<=) (> . $>) (>= . $>=))))]
+           [slow `(,rtcmp ,mi ,end)]
+           [slow (if (eq? nil-end 'num) slow `(if ($nil? ,end) ,nil-end ,slow))]
+           [rtop (if (eq? op '+) '$+ '$-)] [fxop (if (eq? op '+) 'fx+ 'fx-)]
+           [next (if (eqv? step 1)
+                     `(if (and (fixnum? ,mi) (fixnum? ,end)) (,fxop ,mi 1) (,rtop ,mi 1))
+                     `(if (and (fixnum? ,mi) (fixnum? ,step)) (jnorm (,fxop ,mi ,step)) (,rtop ,mi ,step)))])
+      `(let ,lp ([,mi ,init])
+         (if (if (and (fixnum? ,mi) (fixnum? ,end)) (,fxcmp ,mi ,end) ,slow)
+             (begin ,(lower body (extend env (list i))) (,lp ,next))
+             (void)))))
   (define (lower-repeat a env)
     (let ([lp (temp "loop")] [i (temp "i")] [n (temp "n")])
       `(let ([,n ,(lower (car a) env)])
@@ -1703,12 +1719,18 @@
       [(for) (lambda (a env)
                (with-break (cdddr a)
                  (lambda ()
-                   (let* ([i (car a)] [lp (temp "loop")] [end (temp "end")] [env2 (extend env (list i))])
-                     `(let ([,end ,(lower (caddr a) env)])
-                        (let ,lp ([,(mangle i) ,(lower (cadr a) env)])
-                          (if ($< ,(mangle i) ,end)
-                              (begin ,(lower-body (cdddr a) env2) (,lp (+ ,(mangle i) 1)))
-                              (void))))))))]
+                   (let ([e (temp "end")])
+                     `(let ([,e ,(lower (caddr a) env)])
+                        ,(counted-loop (car a) (lower (cadr a) env) e 1 '< '+ 'num (cons 'do (cdddr a)) env))))))]
+      ;; (%%range i start end step cmp op nil-end body), from range-loop. nil-end is the test's
+      ;; value for a nil end, or num when end is a number literal.
+      [(%%range) (lambda (a env)
+                   (apply (lambda (i start end step cmp op nil-end body)
+                            (let ([i0 (temp "i")] [e (temp "end")] [s (temp "step")])
+                              `(let* ([,i0 ,(lower start env)] [,e ,(lower end env)]
+                                      [,s ,(if (eqv? step 1) 1 (lower step env))])
+                                 ,(counted-loop i i0 e (if (eqv? step 1) 1 s) cmp op nil-end body env))))
+                          a))]
       [(each eachk eachp)
        (lambda (a env) (with-break (cddr a) (lambda () (lower-each (rt-name name) a env))))]
       [(%%each) (lambda (a env) (lower-each '$each a env))]
