@@ -418,6 +418,9 @@
                          (number? t) (string t (if (= 1 t) " turn" " turns"))
                          (number? c) (string c (if (= 1 c) " msg" " msgs"))
                          "")))
+  # After the folder: the forks count, or, where the folder takes the
+  # messages' column, a fork not yet sent says so there.
+  (defn tail-text [e n] (if (and (not one-folder) (e "unsent")) "  unsent" (forks-text n)))
   # The folder gets one room on every row, so it reads the same on each
   # row it names: what the age and the widest forks count leave, or, when
   # that names nothing, what the age leaves, the forks count dropped.
@@ -432,7 +435,7 @@
                 (++ n))
               n)))
   (def room (when detail-width
-              (def widest (max 0 ;(map |(length (forks-text ($ 2))) listed)))
+              (def widest (max 0 ;(map |(length (tail-text ($ 1) ($ 2))) listed)))
               (def beside (- detail-width 8 2 widest))
               (if (>= beside 6) beside (- detail-width 8 2))))
   (each [r e n] listed
@@ -440,7 +443,7 @@
     # folder differ by it, and every folder starts in one column after it.
     # The forks count follows the folder, where room is left for it.
     (put r :detail (let [age (string/format "%-8s" (format/age-ago (e "updated_at")))
-                         forks (forks-text n)
+                         forks (tail-text e n)
                          second (cond one-folder (string/format "%-8s" (msgs e))
                                       # Under six columns a folder is a lone "…" that names nothing: none.
                                       (and room (< room 6)) ""

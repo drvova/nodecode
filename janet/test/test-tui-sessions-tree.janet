@@ -986,4 +986,16 @@
   (check (= "Opened s-ZZQ4PN8G (untitled, in /elsewhere/other)" (said model)) (said model))
   (set commands/api-call was))
 
+(deftest "sessions: in the All tab, where the folder takes the turns' column, an unsent fork still says unsent"
+  (def es [@{"id" "a" "title" "one" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w/tui/work" "turn_count" 2}
+           @{"id" "f" "parent_id" "a" "depth" 1 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w/tui/work"
+             "message_count" 0 "unsent" true}
+           @{"id" "b" "title" "two" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/v/r23/work" "turn_count" 1}])
+  (def rows (commands/session-tree-rows es @{"a" true} nil NOW-MS 60))
+  (def unsent (find |(= "f" ($ :value)) rows))
+  (check (and unsent (string/find "tui" (unsent :detail)) (string/find "unsent" (unsent :detail)))
+         (string "the unsent fork names its folder and says unsent: " (and unsent (unsent :detail))))
+  (def a (find |(= "a" ($ :value)) rows))
+  (check (and a (string/find "1 fork" (a :detail)) (not (string/find "unsent" (a :detail)))) (string "its parent: " (and a (a :detail)))))
+
 (finish)

@@ -1928,7 +1928,8 @@ print(json.dumps(res))
 
 (deftest "a session opened from another folder is named by its own folder: the footer, /export's This folder, a /fork"
   (stub)
-  (set home/switch-to (fn [model sid] nil))
+  # As the real switch does, the session's folder is forgotten.
+  (set home/switch-to (fn [model sid] (put model :session-cwd nil)))
   (set answers @{["POST" "/api/gateway/sessions"] (fn [body] @{"session_id" (body "session_id")})})
   (def model (frame-model 120 36))
   (def there (string home-dir "/elsewhere/work"))
