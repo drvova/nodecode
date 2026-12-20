@@ -200,7 +200,7 @@
     (when (span :hidden)
       (unless hidden (set hidden (array/new-filled (length text) false)))
       (for i (span :start) (min (span :end) (length text)) (put hidden i true))))
-  (theme/break-fragments text fw cw :soft true :hidden hidden))
+  (theme/break-fragments text fw cw :soft true :hidden hidden :glued (line :glued)))
 
 # The side tables below hang facts on a laid-out row, as upstream's do on
 # the row object (eq, weak keys).  A Janet table compares strings by value
@@ -946,7 +946,14 @@
     (def l (if (and (row :backgrounded) (not= "background" (row :tool-status)))
              (append-lline-run l " · background" :tone :muted)
              l))
-    (if took (append-lline-run l (string " · " took) :tone :muted) l))
+    (def l (if took (append-lline-run l (string " · " took) :tone :muted) l))
+    # A row too narrow for even its fewest parts wraps between them, never
+    # inside one (`↑ 1' `line'): past the words, only the blank after a
+    # ` · ' breaks.
+    (def t (l :text))
+    (put l :glued (tabseq [i :range [(- (length text) (length tail)) (length t)]
+                           :when (and (= 32 (in t i)) (not= "·" (string/slice t (max 0 (- i 2)) i)))]
+                    i true)))
   (def words (and words (util/one-line words)))
   # The row with COUNTS and TOOK, its words cut to fit; nil where they are
   # too short to cut.

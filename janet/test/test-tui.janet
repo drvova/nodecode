@@ -3439,4 +3439,15 @@ print(json.dumps({"seen": seen}))
     (def widest (max ;(map |(uitext/display-width ($ :text)) (filter |(not ($ :rule)) ls))))
     (check (= cw widest) (string/format "%d columns: the widest row is %d" cw widest))))
 
+(deftest "a running call's row too narrow for its parts wraps between them, its count beside its unit"
+  (def row (table :kind :tool-call :tool-name "eval" :tool-args "{\"code\":\"(sleep 3)\"}" :tool-status "running"
+                  :text "" :started-ms 1000))
+  (put lay/scope :now-ms 1500)
+  (each w (range 18 28)
+    (def rows (map string/trim ((lay/llines-rows @[(lay/run-tail-lline row w :role [:prose 2])] w) 1)))
+    (def said (string/format "%d: %q" w rows))
+    (check (find |(string/find "↑ 1 line" $) rows) (string "the count and its unit on one row: " said))
+    (check (not (find |(string/has-prefix? "·" $) rows)) (string "a row ends on its ` · ', never starts on it: " said)))
+  (put lay/scope :now-ms nil))
+
 (finish)
