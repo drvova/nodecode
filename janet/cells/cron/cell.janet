@@ -1163,26 +1163,28 @@
               (if (> (length ordered) 3) (string "\n+" (- (length ordered) 3) " more in /cron jobs") "")))))
 
 (defn slash
-  "The answer to one /cron invocation."
+  "The answer to one /cron invocation.  A word it does not take, a verb
+  without its job, or a verb the job refuses is raised: the shell keeps the
+  line to fix, a room says `/cron: …'."
   [args session-id]
   (def ws (words args))
-  (def head (first ws))
+  (def typed (first ws))
+  (def head (when typed (string/ascii-lower typed)))
   (def id (get ws 1))
   (try
     (cond
       (nil? head) (summary-text)
-      (index-of head ["jobs" "list"])
-      (do (organism/notice (jobs-text) :level :info)
-        (string "cron: " (plural (length jobs) "job") " posted"))
+      (index-of head ["jobs" "list"]) (if (empty? jobs) no-jobs-line (jobs-text))
       (and (nil? id) (index-of head ["show" "run" "pause" "resume" "remove"]))
-      (string "cron: " head " needs a job; name one: " (if (empty? jobs) "there are none" (string/join (map |($ :id) jobs) ", ")))
+      (error (string head " takes a job's id: /cron " head " ID; "
+                     (if (empty? jobs) "there are no jobs" (string "the jobs are " (string/join (map |($ :id) jobs) ", ")))))
       (= head "show") (show id)
       (= head "run") (with-dyns [:nc/ctx @{:session-id session-id}] (run id))
       (= head "pause") (pause id)
       (= head "resume") (with-dyns [:nc/ctx @{:session-id session-id}] (resume id))
       (= head "remove") (with-dyns [:nc/ctx @{:session-id session-id}] (remove id))
-      (string "cron: " head " is not one of its choices"))
-    ([e] (let [t (string e)] (if (string/has-prefix? "CRON-ERROR: " t) (string "cron: " (string/slice t 12)) (error e))))))
+      (error (string typed " is not one of its choices: jobs, show ID, run ID, pause ID, resume ID, remove ID")))
+    ([e] (let [t (string e)] (error (if (string/has-prefix? "CRON-ERROR: " t) (string/slice t 12) e))))))
 
 # ------------------------------------------------------------------ manual
 

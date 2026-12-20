@@ -411,11 +411,9 @@
             ((m "summary-text"))))
   (for i 0 4 (add "every 2h" "x" :name (string "j" i)))
   (check (string/find "\n+3 more in /cron jobs" ((m "summary-text"))))
-  (check (string/find "needs a job" ((m "slash") "pause" "s1")))
-  (check (= "cron: nope is not one of its choices" ((m "slash") "nope" "s1")))
-  (check (string/find "posted" ((m "slash") "jobs" "s1")))
+  (check (string/has-prefix? "pause takes a job's id: /cron pause ID; the jobs are inbox-digest, health" (caught |((m "slash") "pause" "s1"))))
   (check (string/has-prefix? "job inbox-digest" ((m "slash") "show inbox-digest" "s1")))
-  (check (string/find "no job" ((m "slash") "show nope" "s1")))
+  (check (string/find "no job" (caught |((m "slash") "show nope" "s1"))) "a job it does not know is refused")
   (runtime)
   (check (= "cron: no jobs; ask the agent for one, as in “every weekday at 9am, sum up my inbox”" (cells/run-command "cron" "" "s1"))))
 
@@ -655,5 +653,15 @@
   ((m "stop-cell"))
   (check (empty? (m "jobs")) "stop drops the in-image list")
   (check (= 1 ((m "load-jobs"))) "and the registry stays"))
+
+(deftest "/cron: a slip is refused naming its choices, and jobs answers the list itself"
+  (runtime)
+  (check (= "ZZ is not one of its choices: jobs, show ID, run ID, pause ID, resume ID, remove ID" (caught |((m "slash") "ZZ" "s1"))))
+  (check (= "run takes a job's id: /cron run ID; there are no jobs" (caught |((m "slash") "run" "s1"))))
+  (check (= "cron: no jobs; ask the agent for one, as in “every weekday at 9am, sum up my inbox”" ((m "slash") "list" "s1")))
+  (add "30m" "Ping" :name "health")
+  (def listed ((m "slash") "JOBS" "s1"))
+  (check (string/has-prefix? "health  active  every 30m" listed) (string "the jobs themselves, not news that they were posted: " listed))
+  (check (= "[jobs|show ID|run ID|pause ID|resume ID|remove ID]" (get-in cells/state [:commands "cron" :args])) "its usage names the verbs"))
 
 (finish)

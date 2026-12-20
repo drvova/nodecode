@@ -1089,7 +1089,8 @@ spoke.``)
   :hook ['tool-call "cron-wake" wake-gate]
   :help [:cron "cron/add schedules a prompt (\"every day at 9am\", \"in 45m\"); a fire's answer arrives as your next turn" primer]
   :route ["/api/cron/jobs" jobs-route]
-  :command ["cron" slash "Scheduled jobs: the list, a job's record, running, pausing, resuming or removing it"]
+  :command ["cron" slash "Scheduled jobs: the list, a job's record, running, pausing, resuming or removing it"
+            :args "[jobs|show ID|run ID|pause ID|resume ID|remove ID]"]
   :command ["wake" wake-slash "Wake-ups of its own: on, off, or one now" :args "[on|off|now|status]"]
   :expose ['cron/add add "(cron/add SCHEDULE PROMPT :name :cwd :timeout-minutes :model :provider :check): schedule a prompt."]
   :expose ['cron/jobs list-jobs "(cron/jobs): every job, one line each."]
