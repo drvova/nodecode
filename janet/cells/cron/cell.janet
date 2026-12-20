@@ -513,7 +513,13 @@
     (string (l :status) " " (string/slice (local-text (l :at)) 5) (if (l :line) (string " " (lisp-quote (l :line))) ""))
     "never fired"))
 
-(defn- next-text [job] (if (job :next-at) (at-text (job :next-at)) "-"))
+(defn- next-text
+  "When JOB fires next; a job that will not fire says why, as the /cron
+  panel does: `- (paused)'."
+  [job]
+  (if (and (= :active (job :state)) (job :next-at))
+    (at-text (job :next-at))
+    (string "- (" (job :state) ")")))
 
 (defn jobs-text
   "Every job, one line each, oldest first: what (cron/jobs) answers."

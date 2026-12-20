@@ -664,4 +664,15 @@
   (check (string/has-prefix? "health  active  every 30m" listed) (string "the jobs themselves, not news that they were posted: " listed))
   (check (= "[jobs|show ID|run ID|pause ID|resume ID|remove ID]" (get-in cells/state [:commands "cron" :args])) "its usage names the verbs"))
 
+(deftest "/cron jobs and show: a paused job names no next fire time"
+  (runtime)
+  (add "30m" "Ping" :name "health")
+  (verb "pause" "health")
+  (def listed ((m "slash") "jobs" "s1"))
+  (check (string/find "  next - (paused)  " listed) listed)
+  (def shown ((m "slash") "show health" "s1"))
+  (check (string/find "\n  next: - (paused)\n" shown) shown)
+  (verb "resume" "health")
+  (check (string/find "  next 2026-" ((m "slash") "jobs" "s1")) "an active job keeps its time"))
+
 (finish)
