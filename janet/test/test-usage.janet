@@ -176,4 +176,9 @@
                            :ms 0 :turns 0 :failed 0 :statuses @[]}))
   (check (= (/ 8867 (+ 8 8867 2602)) (o "cached_share")) (string/format "%j" (o "cached_share"))))
 
+(deftest "the usage sentences say failed turns only when one failed"
+  (defn said [failed] (usage/sentences @{"totals" @{"cost_usd" 0.004 "calls" 1 "sessions" 1 "turns" 1 "failed_turns" failed}}))
+  (check (not (find |(string/find "failed" $) (said 0))) (string/format "%j" (said 0)))
+  (check (index-of "1 of 1 turn failed." (said 1)) (string/format "%j" (said 1))))
+
 (finish)

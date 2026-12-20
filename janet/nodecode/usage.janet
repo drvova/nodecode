@@ -651,8 +651,9 @@
    [:unpriced (when (pos? unpriced)
                 (string (if (= unpriced 1) "1 call has" (string (util/grouped unpriced) " calls have"))
                         " no price" (if cost ", so the spend is a floor" "") "."))]
-   [:failed (when (pos? turns)
-              (string (util/grouped (or (field totals "failed_turns") 0)) " of " (counted turns "turn") " failed."))]])
+   [:failed (let [failed (or (field totals "failed_turns") 0)]
+              (when (and (pos? turns) (pos? failed))
+                (string (util/grouped failed) " of " (counted turns "turn") " failed.")))]])
 
 (registry/defl sentences
   "What follows the headline: the calls, the cache, the unpriced calls, the
