@@ -628,7 +628,10 @@
   (def h (model :term-height))
   (if (or (shell-footer? h) (model :status-rows))
     (composer-max-rows h)
-    (let [band (- h (shell-overhead h 1) (or (model :panel-height) 0) (or (model :tray-height) 0))
+    # The landing heads no session: the header's rows and the band's are
+    # the draft's too, all but the model line and the final blank.
+    (let [chrome (if (model :landing) 3 (shell-overhead h 1))
+          band (- h chrome (or (model :panel-height) 0) (or (model :tray-height) 0))
           text (if (model :landing) 0 (band-content-rows (model :band)))]
       (max 1 (min (div h 2) (composer-max-rows 14) (+ 1 (- band text)))))))
 

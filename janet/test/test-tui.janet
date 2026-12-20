@@ -3286,4 +3286,17 @@ print(json.dumps({"seen": seen}))
   (check (find |(peg/match ~(* "  ↑" :d+ " fifth") $) rows) (string/format "the transcript keeps its rows: %q" rows))
   (check (not (find |(string/find "fourth line" $) rows)) (string/format "one draft row: %q" rows)))
 
+
+(deftest "the landing on a tiny window gives a draft of several lines half the window"
+  (each [w h rows-wanted] [[30 7 3] [30 8 4] [20 6 3]]
+    (def model (m/make-model))
+    (frame/update model (msg/window-size w h))
+    (editor/insert (model :editor) "first line of the draft that is long enough to wrap for sure\nsecond line\nthird line\nfourth line\nfifth")
+    (frame/update model (msg/key :up))
+    (frame/update model (msg/key :up))
+    (frame/render-state model)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (= rows-wanted (m/composer-visible-rows model)) (string/format "%dx%d: %d draft rows: %q" w h rows-wanted rows))
+    (check (find |(string/find "third line" $) rows) (string/format "%dx%d: the caret's line shows: %q" w h rows))))
+
 (finish)
