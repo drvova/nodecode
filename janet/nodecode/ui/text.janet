@@ -224,6 +224,74 @@
       (put t c true))
     t))
 
+(defn- phrase-holds
+  "TEXT's phrases a row keeps whole, as [glued breaks] for break-fragments:
+  GLUED the spaces inside them, BREAKS the offsets just past a `|' a row
+  may end on.  A choice list in brackets (`[switch NAME|fresh]') breaks
+  after its `|'s, never inside one choice; a short parenthesis (`(ZDR:
+  enterprise only)') and a word with the capitals' placeholder it takes
+  (`switch NAME', `rename NAME NEW') stay on one row.  Each is held only
+  while it is at most WIDE columns: a longer one wraps as words do."
+  [text wide]
+  (def len (length text))
+  (def glued @{})
+  (def breaks @{})
+  (defn fits? [s e] (<= (display-width (string/slice text s e)) wide))
+  (defn glue-inside [s e]
+    # The spaces between S and E, not those at either end.
+    (var s s) (var e e)
+    (while (and (< s e) (= 32 (in text s))) (++ s))
+    (while (and (> e s) (= 32 (in text (dec e)))) (-- e))
+    (when (fits? s e)
+      (for i s e (when (= 32 (in text i)) (put glued i true)))))
+  (defn choices [o c]
+    (def pipes (seq [i :range [(inc o) c] :when (= 124 (in text i))] i))
+    (unless (empty? pipes)
+      (var from (inc o))
+      (each p pipes
+        (glue-inside from p)
+        (set from (inc p))
+        (if (= 32 (in text (dec p)))
+          (put glued (dec p) true)
+          (unless (= 32 (get text (inc p))) (put breaks (inc p) true))))
+      (glue-inside from c)))
+  (def opens @[])
+  (for i 0 len
+    (case (in text i)
+      91 (array/push opens i)
+      40 (array/push opens i)
+      93 (when-let [o (array/pop opens)] (when (= 91 (in text o)) (choices o i)))
+      41 (when-let [o (array/pop opens)]
+           (when (and (= 40 (in text o)) (fits? o (inc i)))
+             (glue-inside (inc o) i)))))
+  # A placeholder: capitals (digits or _ past the first), two or more, a
+  # word's start, not run on into lower case.
+  (defn upper? [c] (and c (<= 65 c 90)))
+  (defn placeholder? [s]
+    (var e s)
+    (while (and (< e len) (let [c (in text e)] (or (upper? c) (<= 48 c 57) (= c 95)))) (++ e))
+    (and (upper? (get text s)) (>= (- e s) 2)
+         (not (let [c (get text e)] (and c (<= 97 c 122))))))
+  (defn word-end [s] (var e s) (while (and (< e len) (not= 32 (in text e))) (++ e)) e)
+  (var s 0)
+  (while (< s len)
+    (if (= 32 (in text s))
+      (++ s)
+      (let [e (word-end s)
+            w (string/slice text s e)
+            lead (or (string/find "-" w) (string/find "/" w))]
+        # A verb (lower case, or an option's -- or a command's /) and the
+        # placeholders right after it.
+        (var last-end e)
+        (when (and (or (peg/find '(range "az") w) (= lead 0))
+                   (not (string/check-set ",;:.!?" (string/slice w -2))))
+          (while (and (< last-end len) (= 32 (in text last-end)) (placeholder? (inc last-end)))
+            (set last-end (word-end (inc last-end)))))
+        (when (and (> last-end e) (fits? s last-end))
+          (for i e last-end (when (= 32 (in text i)) (put glued i true))))
+        (set s e))))
+  [glued breaks])
+
 (defn break-fragments
   "Split TEXT (one logical line) into [start end] byte fragments: FIRST-WIDTH
   columns for the first, CONT-WIDTH for the rest.  HIDDEN, an indexed
@@ -235,10 +303,14 @@
   the fragments from it on, as the whole text's would be (the wrap is
   greedy, each fragment starting where the last ended).  GLUED, a table of
   byte offsets, names spaces that hold their neighbours together (a paste
-  marker's): never a break there."
-  [text first-width cont-width &named hidden soft from glued]
+  marker's): never a break there.  The phrases `phrase-holds' finds stay
+  whole too, unless LITERAL (typed text, rewrapped as it is typed)."
+  [text first-width cont-width &named hidden soft from glued literal]
   (def len (length text))
   (defn shown? [i] (not (and hidden (get hidden i))))
+  (def [held breaks] (if literal [nil nil] (phrase-holds text (min 24 (math/floor (/ cont-width 2))))))
+  (defn break-space? [at]
+    (and (= (in text at) 32) (shown? at) (not (and glued (get glued at))) (not (and held (get held at)))))
   (if (zero? len)
     @[[0 0]]
     (let [out @[]]
@@ -254,7 +326,7 @@
             (do (+= fw delta)
               (def at index)
               (+= index n)
-              (when (and (= (in text at) 32) (shown? at) (not (and glued (get glued at))))
+              (when (or (break-space? at) (and breaks (get breaks index)))
                 (set break-end index) (set break-fw fw)))))
         # A word wider than any row is broken where it starts: on this row,
         # after the words before it, never leaving them (a list's bullet)
@@ -263,8 +335,8 @@
         # it starts the next row: `the word' `Supercali…', not `the word S'.
         (defn wider-than-rows? [from]
           (var w 0) (var at from)
-          (while (and (< at len) (<= w cont-width)
-                      (not (and (= (in text at) 32) (shown? at) (not (and glued (get glued at))))))
+          (while (and (< at len) (<= w cont-width) (not (break-space? at))
+                      (not (and breaks (> at from) (get breaks at))))
             (def [c n] (char-width-at text at))
             (when (shown? at) (+= w c))
             (+= at n))

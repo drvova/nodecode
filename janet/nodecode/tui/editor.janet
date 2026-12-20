@@ -305,9 +305,9 @@
             kept (take-while |(<= ($ 1) safe) old)
             from (if (empty? kept) 0 ((last kept) 1))]
         (if (zero? from)
-          (theme/break-fragments line w w :glued (marker-glue line))
-          @[;kept ;(theme/break-fragments line w w :from from :glued (marker-glue line))]))
-      (theme/break-fragments line w w :glued (marker-glue line))))
+          (theme/break-fragments line w w :glued (marker-glue line) :literal true)
+          @[;kept ;(theme/break-fragments line w w :from from :glued (marker-glue line) :literal true)]))
+      (theme/break-fragments line w w :glued (marker-glue line) :literal true)))
   (put memo row [line frags])
   frags)
 

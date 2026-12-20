@@ -730,4 +730,39 @@
     (check (not (some |(peg/match banned $) (array/slice rs 1))) (string/format "%d: %j" w rs))
     (check (= zh (string/join rs)) "nothing lost")))
 
+(deftest "a wrap keeps a bracketed choice, a verb with its placeholder and a short parenthesis on one row"
+  # A row breaks after a choice's `|', never inside `three quarters' or
+  # between `switch' and `NAME', and before `(ZDR:', not after it.
+  (defn rows-of [s w] (text/wrap s w))
+  (defn split? [rows a b] (some |(and (string/has-suffix? a (rows $)) (string/has-prefix? b (get rows (inc $) "")))
+                                (range (length rows))))
+  (def evict "Usage: /evict [all|half|quarter|three quarters|PERCENT|through TURN] · Drop older turns")
+  (def snaps "No action named “bogus”: /snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them")
+  (def chans "Usage: /channels [status|setup CHANNEL|pair CODE|unpair USER|paired]")
+  (def create "Use /profile create NAME [--blank | --clone-all] [--from NAME]")
+  (def privacy "✗ Kept 30 days, linked to your account (ZDR: enterprise only)")
+  (for w 40 71
+    (def e (rows-of evict w))
+    (each [a b] [["three" "quarters"] ["through" "TURN"]]
+      (check (not (split? e a b)) (string/format "%d: %j" w e)))
+    (check (all |(or (not (string/find "[" $)) (string/has-suffix? "|" $) (string/find "]" $)) e)
+           (string/format "%d: a choice row ends after a `|': %j" w e))
+    (def s (rows-of snaps w))
+    (each [a b] [["switch" "NAME"] ["restore" "NAME,"] ["delete" "NAME"] ["rename" "NAME"] ["NAME" "NEW;"]]
+      (check (not (split? s a b)) (string/format "%d: %j" w s)))
+    (def c (rows-of chans w))
+    (each [a b] [["setup" "CHANNEL"] ["pair" "CODE"] ["unpair" "USER"]]
+      (check (not (split? c a b)) (string/format "%d: %j" w c)))
+    (def p (rows-of create w))
+    (each [a b] [["create" "NAME"] ["--blank" "|"] ["--from" "NAME]"]]
+      (check (not (split? p a b)) (string/format "%d: %j" w p)))
+    (def v (rows-of privacy w))
+    (each [a b] [["(ZDR:" "enterprise"] ["enterprise" "only)"]]
+      (check (not (split? v a b)) (string/format "%d: %j" w v))))
+  (check (deep= @["Usage: /evict [all|half|quarter|three quarters|" "PERCENT|through TURN] · Drop older turns"] (rows-of evict 50))
+         (string/format "%j" (rows-of evict 50)))
+  # Held only while short: a long parenthesis wraps as words do.
+  (def long "see (this is a rather long aside that cannot stay on one row of the text)")
+  (check (= 4 (length (rows-of long 24))) (string/format "%j" (rows-of long 24))))
+
 (finish)
