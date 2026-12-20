@@ -775,4 +775,17 @@
          (string/format "a long path breaks at its folders: %j"
                         (text/wrap "/tmp/claude-0/s/277907002467/scratchpad/notes.txt" 24 :soft true))))
 
+(deftest "wrap: a row a break starts at a ` · ' is measured from the word after it, never the `·' alone"
+  (def cert "Certificate CN=*.anthropic.com · valid\u00a02026-12-20 to\u00a02027-01-19 · SHA-256\u00a03ef56b8fb6dfbf6d…")
+  (for w 14 30
+    (def lines (text/wrap cert w :soft true))
+    (check (not (find |(= "·" (string/trim $)) lines)) (string/format "%d: %j" w lines))
+    (check (not (find |(string/has-prefix? "·" $) lines)) (string/format "%d: no row starts on the separator: %j" w lines)))
+  (check (deep= @["Certificate CN=" "*.anthropic.com" "valid\u00a02026-12-20" "to\u00a02027-01-19"]
+                (array/slice (text/wrap cert 17 :soft true) 0 4))
+         (string/format "%j" (text/wrap cert 17 :soft true)))
+  # At 9 columns `· Anthropic' would not fit a row, `Anthropic' does.
+  (check (deep= @["model-a" "Anthropic"] (text/wrap "model-a · Anthropic" 9 :soft true))
+         (string/format "%j" (text/wrap "model-a · Anthropic" 9 :soft true))))
+
 (finish)

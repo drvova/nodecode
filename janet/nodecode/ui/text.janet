@@ -433,6 +433,16 @@
   (def hang (min (or hang 0) (dec width)))
   (def pad (spaces hang))
   (def fragments (break-fragments text width (- width hang) :soft soft :glued glued))
+  # A row a break starts at a ` · ' does not show it: the row is measured
+  # from the word after it, so it never holds the `·' alone, nor gives
+  # its two columns away (`claude-sonnet-5-5', not `claude-sonnet-5-' `5').
+  (var i 1)
+  (while (< i (length fragments))
+    (def at ((fragments i) 0))
+    (when (string/has-prefix? "· " (string/slice text at))
+      (array/remove fragments i (- (length fragments) i))
+      (array/concat fragments (break-fragments text width (- width hang) :soft soft :glued glued :from (+ at (length "· ")))))
+    (++ i))
   (seq [[i [s e]] :pairs fragments]
     (var line (string/trimr (string/slice text s e) " "))
     # A break at a ` · ' separator leaves it on neither row.
