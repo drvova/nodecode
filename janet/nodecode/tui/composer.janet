@@ -96,8 +96,14 @@
   WRAP: a one-line note whose end says what to do wraps to the rows it
   needs on a narrow window, as a failure does, rather than be cut there.
   ABOUT: the open dialog the note speaks of (Ctrl+F's answer on its
-  height): it goes with that dialog, never left under the composer."
+  height): it goes with that dialog, never left under the composer.
+  TEXT may be a function of MODEL giving it (a title cut to the status
+  row's room, titled-status): it is asked again at the width the status is
+  painted at, so a status cut on a narrow window shows whole on a wider
+  one."
   [model text &named error-p title held ambient wrap about]
+  (def fit (when (function? text) text))
+  (def text (if fit (fit model) text))
   (def text (and (bytes? text) (string/trimr text)))
   (def text (if (and text error-p (not= :developer (model :tool-detail)))
               (let [[said hidden] (format/error-summary text)]
@@ -123,7 +129,7 @@
          # wider one.  Work under way ("import: reading Claude Code…") stands
          # until its answer replaces it, however long that takes: that is
          # the caller's text ending in an "…", never a cut made to fit.
-         @{:text text :error-p (truthy? error-p) :wrap (truthy? wrap)
+         @{:text text :fit fit :error-p (truthy? error-p) :wrap (truthy? wrap)
            :held (truthy? (or held error-p (string/find "\n" text) (string/has-suffix? "…" text)))
            :draft (composer-draft model) :born (os/clock :monotonic) :epoch (or (model :key-epoch) 0)
            :ambient (truthy? ambient) :about about}))
@@ -191,12 +197,13 @@
     # row ends (its text stands past the box's inset, as a draft's does).
     (def cap (max 1 (m/composer-max-rows (model :term-height))))
     (def lead (if empty status-lead ""))
-    (def lines (cond (not empty) (status-text-lines (s :text) width)
-                     (or (s :error-p) (s :wrap) (string/find "\n" (s :text)))
-                     (map |(string status-lead $) (status-text-lines (s :text) room))
-                     @[(string status-lead (text/clip-at-word (s :text) room))]))
+    (def said (if-let [fit (s :fit)] (string/trimr (fit model)) (s :text)))
+    (def lines (cond (not empty) (status-text-lines said width)
+                     (or (s :error-p) (s :wrap) (string/find "\n" said))
+                     (map |(string status-lead $) (status-text-lines said room))
+                     @[(string status-lead (text/clip-at-word said room))]))
     (def row (min room (status-width model)))
-    [(cond (= 1 cap) @[(string lead (text/clip (string/join (status-text-lines (s :text) row) " ") row))]
+    [(cond (= 1 cap) @[(string lead (text/clip (string/join (status-text-lines said row) " ") row))]
            (<= (length lines) cap) lines
            @[;(array/slice lines 0 (dec cap)) (string lead "… " (- (length lines) cap -1) " more lines")])
      (not empty) s]))

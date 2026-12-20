@@ -150,10 +150,11 @@
 
 (defn show
   "A command's answer TEXT: the composer status, the Answer picker titled
-  TITLE when it is too tall there; WRAP as composer/show-status's."
+  TITLE when it is too tall there; WRAP, and TEXT a function of the model,
+  as composer/show-status's."
   [model text &named error-p title held wrap]
-  (def t (string/trimr (string (or text ""))))
-  (unless (empty? t) (composer/show-status model t :error-p error-p :title title :held held :wrap wrap))
+  (def t (if (function? text) text (string/trimr (string (or text "")))))
+  (unless (= "" t) (composer/show-status model t :error-p error-p :title title :held held :wrap wrap))
   nil)
 
 # -------------------------------------------------------------- /help, `?`
@@ -338,7 +339,7 @@
   # became of it.
   (defn left [tail]
     (if-let [t (and dropped (standby "title"))]
-      (composer/titled-status model "Left the unsent fork “" t (string "”" tail) (string "Left the unsent fork" tail))
+      |(composer/titled-status $ "Left the unsent fork “" t (string "”" tail) (string "Left the unsent fork" tail))
       (string "Left the unsent fork" tail)))
   (cond drafted (show model (left ": your draft is kept in history (↑)") :wrap true)
         dropped (show model (left ": nothing was kept") :wrap true)
@@ -388,7 +389,7 @@
                     (def parent (or (format/text? (v "title")) (paint/session-display-title @{:state (model :state)} nil)))
                     (when (model :fork-label) (put model :session-label (home/fork-label parent)))
                     (ig/retitle-fork-point (model :state) parent))
-                  (show model (named-text model (v "title")
+                  (show model |(named-text $ (v "title")
                                           # Least needed first: the cut gives way before the shared name.
                                           [;(case cut
                                               :word [" · cut at a word (64-character limit)"]

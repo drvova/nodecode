@@ -53,8 +53,8 @@
 
 
 (defn- show [model text &named error-p title wrap]
-  (def t (string/trimr (string (or text ""))))
-  (unless (empty? t) (composer/show-status model t :error-p error-p :title title :wrap wrap))
+  (def t (if (function? text) text (string/trimr (string (or text "")))))
+  (unless (= "" t) (composer/show-status model t :error-p error-p :title title :wrap wrap))
   nil)
 
 (defn unoffered "What NAME answers a line it offers no row for." [name]
@@ -111,7 +111,7 @@
                   (def keep ": send a prompt to keep it")
                   # Too narrow for any of the title: the instruction alone.
                   (show model (if (nil? title) (string "Forked from an untitled session" keep)
-                                (composer/titled-status model "Forked from “" title (string "”" keep) (string "Forked" keep)))
+                                |(composer/titled-status $ "Forked from “" title (string "”" keep) (string "Forked" keep)))
                         :wrap true))))))
 
 # --------------------------------------------------------------- /context

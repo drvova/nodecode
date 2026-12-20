@@ -3463,4 +3463,17 @@ print(json.dumps(res))
   (check (string/find "“say hi in three words”" (line)) (line))
   (set commands/api-call was))
 
+(deftest "a rename's status cut on a narrow window shows the whole name once the window widens"
+  (stub)
+  (def was commands/api-call)
+  (set commands/api-call home/api-call)
+  (set answers @{["POST" "/api/gateway/sessions/s-home/title"] (fn [body] @{"title" (body "title")})})
+  (def model (frame-model 40 12))
+  (run-line model "/rename Output markdown verbatim with line breaks")
+  (check (string/find "…" (status-shown model)) (string "cut at 40: " (status-shown model)))
+  (frame/update model (msg/window-size 120 20))
+  (check (string/find "Named: Output markdown verbatim with line breaks" (status-shown model))
+         (string "whole at 120: " (status-shown model)))
+  (set commands/api-call was))
+
 (finish)
