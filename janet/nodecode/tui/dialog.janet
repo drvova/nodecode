@@ -562,10 +562,10 @@
     (def room (cond run-on label-width
                     (and free (> free (columns 1))) free
                     (min (columns 1) (max 1 (room-past-key)))))
-    # A badge (`current', `main') stays whole: the title gives way to it,
-    # down to a letter of it (a lone "…" for a badge says nothing).  Where
-    # that would leave the title under six columns, the badge's (…) goes
-    # first (`connected (env)' reads `connected').
+    # A badge (`current', `main') stays whole: the title gives way to it.
+    # Where that would leave the title under six columns, the badge's (…)
+    # goes first (`connected (env)' reads `connected'), then the badge: a
+    # title cut to a letter or a lone "…" beside it says nothing.
     (def badge (when (and (row :badge) (not (row :label-segs))) (picker-badge-segs (row :badge))))
     (def text (when badge (array/slice label-segs 0 (- (length label-segs) (length badge)))))
     (def badge
@@ -573,11 +573,12 @@
         (def [word tone] (row :badge))
         (def keep (min 6 (lay/segs-display-width text)))
         (def plain (string/trimr (string/slice word 0 (or (string/find " (" word) (length word)))))
-        (if (and (< (- room (lay/segs-display-width badge)) keep) (not= plain word))
-          (picker-badge-segs [plain tone])
-          badge)))
+        (def badge (if (and (< (- room (lay/segs-display-width badge)) keep) (not= plain word))
+                     (picker-badge-segs [plain tone])
+                     badge))
+        (unless (< (- room (lay/segs-display-width badge)) keep) badge)))
     (def badge-width (if badge (lay/segs-display-width badge) 0))
-    (when badge (set label-segs (array/concat (array ;text) badge)))
+    (when text (set label-segs (array/concat (array ;text) (or badge []))))
     (set label-segs
          (if (and badge (> (lay/segs-display-width label-segs) room) (>= (- room badge-width) 2))
            (array/concat (lay/clip-segs text (- room badge-width) :mark "…" :tight (row :cut-tight)) badge)
@@ -1019,7 +1020,7 @@
                              :bold (not= (dialog :title-tone) :dialog-accent))]))
                   ;(if (pos? (length (dialog :search)))
                             [(seg :text (string " " ((search-window dialog (compact-search-room dialog room)) 0)) :tone :composer)] [])]
-          surface :col 0)
+          surface :col 0 :mark dialog-row-overflow-mark)
   (layout/column
     {:height (dialog :header-rows)}
     (line :title
@@ -1033,7 +1034,9 @@
                                (seq [n :down-to [(length parts) 1]] (string/join (array/slice parts 0 n) " · ")))]
                 (if fits [(seg :text fits :tone :muted)] []))
               [])]
-          surface :col 0 :right (when (and tabs (pos? (length context))) [(seg :text context :tone :muted)]))
+          # A title too long for the row says it was cut: `Shortcuts (7' would read as seven.
+          surface :col 0 :mark dialog-row-overflow-mark
+          :right (when (and tabs (pos? (length context))) [(seg :text context :tone :muted)]))
     ;(if tight [] [(line nil [] surface)])
     ;(cond (and (bare-header? dialog) (nil? (dialog :header-rows))) []
            (pos? (length (dialog :summary-rows)))
