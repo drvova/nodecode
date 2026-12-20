@@ -93,6 +93,19 @@
   ;; Bindings Janet makes without JANET_SLOT_MUTABLE (def, parameters, defn names): their env
   ;; cells, so (set name v) is rejected with "cannot set constant" as specials.c does.
   (define const-cells (make-weak-eq-hashtable))
+  ;; Under the interpreted-fiber switch (see interp-fibers?): env entries of locals that live
+  ;; in a jcell, shared with the bytecode interpreter's funcenv slots.
+  (define cell-cells (make-weak-eq-hashtable))
+  (define (cell! env n)
+    (let loop ([e env] [n n]) (when (fx> n 0) (hashtable-set! cell-cells (car e) #t) (loop (cdr e) (fx- n 1))))
+    env)
+  (define (cell? env s) (let ([e (assq s env)]) (and e (hashtable-ref cell-cells e #f))))
+  ;; True while lowering the user code of a program with (setdyn :janetc-interpret-fibers true)
+  ;; at its top level: its local vars (and names declared by with-scope-defs) are jcells, so
+  ;; native code and fibers that fiber/new runs on the bytecode interpreter share them.
+  (define interp-fibers? #f)
+  (define interp-wanted #f)
+  (define (interp-cells?) (and interp-fibers? (not ct-lowering?) (not eval-env) (not free-symbol-hook)))
   (define (const! env n)
     (let loop ([e env] [n n]) (when (fx> n 0) (hashtable-set! const-cells (car e) #t) (loop (cdr e) (fx- n 1))))
     env)
@@ -242,6 +255,7 @@
                                  (let ([x (cdr p)])
                                    (and (memq (kind env (car p)) '(var ref))
                                         (or (number? x) (string? x) (jkw? x) (boolean? x) (eq? x jnil))
+                                        (not (cell? env (car p)))
                                         (if (eq? (kind env (car p)) 'ref)
                                             `(%ref-set! ,(mangle (car p)) ',x)
                                             `(set! ,(mangle (car p)) ',x)))))
@@ -565,7 +579,7 @@
              ;; refers to (lower-program drops %frame-entry unless the program uses debug/stack).
              [code `(%frame-entry ,(and self (not (memq self names)) (mangle self))
                                   ,(and self (symbol->string self))
-                                  (lambda () (list ,@(map (lambda (n) `(cons ',n ,(mangle n))) (frame-locals env code))))
+                                  (lambda () (list ,@(map (lambda (n) `(cons ',n ,(if (cell? env n) `(jcell-ref ,(mangle n)) (mangle n)))) (frame-locals env code))))
                                   ,(and pos (list (car pos) (cdr pos) (and (string? fn-source-file) fn-source-file)))
                                   ,code)]
              [code (if (null? binds) code `(let* ,binds ,code))]
@@ -770,7 +784,9 @@
     (let ([names (scope-defs x env)])
       (if (null? names)
           (build env)
-          `(let ,(map (lambda (n) `(,(mangle n) (void))) names) ,(build (extend env names 'pre))))))
+          (if (interp-cells?)
+              `(let ,(map (lambda (n) `(,(mangle n) (jcell (void)))) names) ,(build (cell! (extend env names 'pre) (length names))))
+              `(let ,(map (lambda (n) `(,(mangle n) (void))) names) ,(build (extend env names 'pre)))))))
   ;; def/var in expression position. If with-scope-defs declared its names, it assigns them;
   ;; otherwise (inside a form scope-defs does not enter) the binding stays local to the def.
   (define (expr-def f env)
@@ -780,7 +796,7 @@
             (let-values ([(binds _) (destructure pat v env)])
               `(let ([,v ,(lower val env)])
                  (let-values ([,ts (let* ,binds (values ,@(map mangle names)))])
-                   ,@(map (lambda (n t) `(set! ,(mangle n) ,t)) names ts))
+                   ,@(map (lambda (n t) (if (cell? env n) `(jcell-set! ,(mangle n) ,t) `(set! ,(mangle n) ,t))) names ts))
                  ,v)))
           (lower-body (list f) env))))
 
@@ -954,7 +970,11 @@
                             [entries (if (and top? (eq? (car f) 'def))
                                          (binding-entries names (reverse (cdr (reverse (cddr f)))) env2)
                                          '())]
-                            [last (caar (last-pair binds))])
+                            [last (caar (last-pair binds))]
+                            [cells? (and (eq? (car f) 'var) (pair? more) (interp-cells?)
+                                         (not (and top? (= fn-depth 0) ref-vars?)))]
+                            [_ (when cells? (cell! env2 (length names)))]
+                            [binds (if cells? (append binds (map (lambda (n) `(,(mangle n) (jcell ,(mangle n)))) names)) binds)])
                        `(let* ,binds ,(if (null? more)
                                           (if (null? entries) last `(begin ,@entries ,last))
                                           (with-entries entries (lower-body* more env2 top?))))))))))]
@@ -1009,7 +1029,7 @@
   (define (lower x env)
     (cond
       [(symbol? x)
-       (cond [(bound? env x) (note-ref! env x) (if (eq? (kind env x) 'ref) `(%ref-get ,(mangle x)) (mangle x))]
+       (cond [(bound? env x) (note-ref! env x) (cond [(eq? (kind env x) 'ref) `(%ref-get ,(mangle x))] [(cell? env x) `(jcell-ref ,(mangle x))] [else (mangle x)])]
              [(shadowed-builtin env x)]
              [(and (hashtable-ref builtins x #f) (not eval-isolated?)) (rt-name x)]
              [(and ct-lowering? (hashtable-ref macros x #f)) `(%%macro-ref ',x)]
@@ -1331,7 +1351,9 @@
              (note-ref! env target)
              (let ([t (temp "v")])
                `(let ([,t ,(lower val env)])
-                  ,(if (eq? (kind env target) 'ref) `(%ref-set! ,(mangle target) ,t) `(set! ,(mangle target) ,t))
+                  ,(cond [(eq? (kind env target) 'ref) `(%ref-set! ,(mangle target) ,t)]
+                         [(cell? env target) `(jcell-set! ,(mangle target) ,t)]
+                         [else `(set! ,(mangle target) ,t)])
                   ,t)))
            ;; A var of a module required at run time, or a top-level var under eval: its
            ;; environment entry's :ref array holds the value.
@@ -1584,7 +1606,7 @@
        (lambda (a env) (lower-body (list (cons name a)) env))]
       [(upscope) (lambda (a env) (lower-body a env))]
       ;; Placed by lower-program between the prelude and the program's forms.
-      [(|janetc user code|) (lambda (a env) (set! fn-source-marks? #t) (set! ref-vars? ref-vars-wanted) '(void))]
+      [(|janetc user code|) (lambda (a env) (set! fn-source-marks? #t) (set! ref-vars? ref-vars-wanted) (set! interp-fibers? interp-wanted) '(void))]
       ;; Placed before the import* of a native module; the driver links (janet cmod) for it.
       [(|janetc native module|) (lambda (a env) '(jcmod-install!))]
       ;; Emitted after the prelude definitions a program uses: (janetc register-core name)
@@ -1996,8 +2018,10 @@
     (let* ([dir (if (string=? dir "") "." dir)]
            [pforms (if prelude (prelude-forms prelude forms dir) '())]
            [forms (append pforms (core-registrations pforms) (list (list '|janetc user code|)) forms)]
-           [body (fluid-let ([current-dir dir] [fn-source-marks? #f] [ref-vars? #f]
-                             [ref-vars-wanted (eval-user? (append pforms forms))]
+           [interp? (interp-switch? forms)]
+           [body (fluid-let ([current-dir dir] [fn-source-marks? #f] [ref-vars? #f] [interp-fibers? #f]
+                             [interp-wanted interp?]
+                             [ref-vars-wanted (or interp? (eval-user? (append pforms forms)))]
                              [fn-source-file (if (pair? file) (car file) jnil)]
                              [runtime-macros? (exists (lambda (f) (memq 'macex1 (definer-names f))) pforms)])
                    (lower-body* forms '() #t))]
@@ -2023,6 +2047,7 @@
                        (cond [(eq? e '$marshal) #t]
                              [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
                              [else #f]))]
+           [marshal? (or marshal? interp?)]
            [sources? (or disasm? marshal?)]
            ;; A call's position is set once its arguments are evaluated, just before the call.
            [at-call (lambda (l c e)
@@ -2084,5 +2109,13 @@
       (let-values ([(names temps) (hashtable-entries kws)])
         `(jmain (lambda ()
                   (let ,(map (lambda (n t) `(,t ($kw ,n))) (vector->list names) (vector->list temps))
-                    ,body))
-                ,@file)))))
+                    ,(if interp? `(begin (jinterpret-fibers!) ,body) body)))
+                ,@file))))
+  ;; The interpreted-fiber switch: (setdyn :janetc-interpret-fibers true) among the program's
+  ;; top-level forms. Programs with it keep local vars in jcells and top-level vars in :ref
+  ;; arrays, and their fiber/new runs closures with recorded sources on the interpreter.
+  (define (interp-switch? forms)
+    (exists (lambda (f) (and (list? f) (= (length f) 3) (eq? (car f) 'setdyn)
+                             (jkw? (cadr f)) (string=? ($string (cadr f)) "janetc-interpret-fibers")
+                             (eq? (caddr f) #t)))
+            forms)))

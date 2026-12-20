@@ -76,6 +76,18 @@ if "$work/xproc-writer/writer" >/dev/null && "$work/xproc-reader/reader" >"$work
 else
   echo "FAIL marshal-xproc"; diff "$work/xproc.out" "$root/test/xproc/reader.expected" || true; status=1
 fi
+# Interpreted fibers (test/ifiber): writer.janet, under :janetc-interpret-fibers, suspends a
+# fiber sharing a var with native closures and marshals it; reader.janet resumes it.
+for p in writer reader; do
+  ${SCHEME:-scheme} --script "$root/janetc.ss" build "$root/test/ifiber/$p.janet" -o "$work/ifiber-$p" --exe >/dev/null
+done
+if "$work/ifiber-writer/writer" >"$work/ifiber-w.out" && "$work/ifiber-reader/reader" >"$work/ifiber-r.out" \
+   && diff "$work/ifiber-w.out" "$root/test/ifiber/writer.expected" >/dev/null \
+   && diff "$work/ifiber-r.out" "$root/test/ifiber/reader.expected" >/dev/null; then
+  echo "ok   interpreted-fibers"
+else
+  echo "FAIL interpreted-fibers"; status=1
+fi
 # A native C module (test/cmod/mymod.c, built against lib/cmod/janet.h) imported by
 # test/cmod/main.janet; needs a C compiler for the module and janetc's C shim.
 cc_cmd=${CC:-cc}
