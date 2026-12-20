@@ -1964,4 +1964,19 @@ print(json.dumps(res))
   (check (empty? calls) "nor to evict")
   (set commands/lane-call lane-was))
 
+(deftest "/snapshots fresh with words after it keeps the line and says fresh takes no NAME"
+  (def model (frame-model 100 30))
+  (def was m/slash-fallback)
+  (def sent @[])
+  (set m/slash-fallback (fn [model line] (array/push sent line) [model nil]))
+  (each line ["/snapshots fresh extra" "/SNAPSHOTS FRESH extra"]
+    (run-line model line)
+    (check (= "Fresh takes no NAME: /snapshots fresh" (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line " keeps the line"))
+    (history/replace-composer-text model ""))
+  (check (empty? sent) (string/format "nothing sent on: %q" sent))
+  (run-line model "/snapshots fresh")
+  (check (deep= @["/snapshots fresh"] sent) (string/format "fresh alone goes on: %q" sent))
+  (set m/slash-fallback was))
+
 (finish)

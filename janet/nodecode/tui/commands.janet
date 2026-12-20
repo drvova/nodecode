@@ -1854,8 +1854,10 @@
                                     (do (delete-snapshot-asked model (words 1) args) [model nil])
                                     (index-of (words 0) ["switch" "restore" "delete" "rename"])
                                     (do (snapshot-verb-typed model words args) [model nil])
-                                    (= "fresh" (words 0))
+                                    (deep= words @["fresh"])
                                     (fallback model (string "/snapshots " args))
+                                    (= "fresh" (words 0))
+                                    (do (refuse-args model "snapshots" args "Fresh takes no NAME: /snapshots fresh") [model nil])
                                     (do (refuse-args model "snapshots" args
                                                      (string "No action named “" (words 0) "”: /snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them"))
                                       [model nil])))
