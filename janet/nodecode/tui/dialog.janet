@@ -553,6 +553,13 @@
   (var [selection offset visible] (dialog-list-viewport (length rows) (dialog :selection) (dialog :view-offset) height))
   (when (> (dialog :view-offset) selection)
     (set offset (list/headings-above rows selection offset visible)))
+  # Nor does a section's first row show without its heading (a day's
+  # session under no date): the view takes the heading back while the
+  # selection stays in view, else steps past that row too.
+  (when (and (> visible 1) (pos? offset) (not (report-rows? rows))
+             (get (get rows (dec offset)) :heading) (not (get (get rows offset) :heading)))
+    (cond (< (- selection (dec offset)) visible) (-- offset)
+          (and (< offset selection) (<= (+ offset 1 visible) (length rows))) (++ offset)))
   # A one-row report view does not show a heading with its rows below it
   # (`report-view-offset'): it shows the heading's first row, not the
   # heading alone.  (The arrows step past it.)
