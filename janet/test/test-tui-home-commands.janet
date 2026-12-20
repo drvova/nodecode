@@ -3660,7 +3660,9 @@ print(json.dumps(res))
   (def dir (string home-dir "/import-quoted/my agent"))
   (util/mkdirp dir)
   (def real (os/realpath dir))
-  (each line [(string "/import '" dir "'") (string "/import \"" dir "\"") (string "/import " (string/replace-all " " "\\ " dir))]
+  # A backslashed space is a shell's escape only where a backslash parts no folders.
+  (each line [(string "/import '" dir "'") (string "/import \"" dir "\"")
+              ;(if util/windows? [] [(string "/import " (string/replace-all " " "\\ " dir))])]
     (array/clear asked)
     (def model (frame-model 100 30))
     (run-line model line)
