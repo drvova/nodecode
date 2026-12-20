@@ -620,6 +620,15 @@
     (put row :text-rev (inc (row :text-rev))))
   state)
 
+(defn retitle-fork-point
+  "The fork's parent was renamed TITLE: its line names it so."
+  [state title]
+  (when-let [row (find |($ :fork-point) (transcript-rows state))]
+    (put row :fork-title title)
+    (put row :text (fork-point-text row))
+    (put row :text-rev (inc (row :text-rev))))
+  state)
+
 (defn own-first-prompt
   "The prompt this session's own turns began with -- in a fork, the first
   after the line where its parent's end -- or nil before one."

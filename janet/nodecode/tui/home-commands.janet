@@ -73,6 +73,12 @@
     (string "Nothing to " verb " yet: send a prompt first")
     long))
 
+(defn fork-label
+  "An unsent fork's name: what it came off, PARENT's TITLE, until its first
+  prompt names it."
+  [title]
+  (string "Fork of " (or title "(untitled)")))
+
 (defn fork-session
   "/fork: a new session at the current head of this one, switched to."
   [model]
@@ -95,7 +101,7 @@
                       estimate (get-in model [:state :context-usage :estimate])]
                   (switch-to model (v "session_id"))
                   # Named for what it came off until its first prompt names it.
-                  (put model :session-label (string "Fork of " (or title "(untitled)")))
+                  (put model :session-label (fork-label title))
                   (put model :fork-label true)
                   # Kept by the gateway once a prompt is sent; till then the
                   # sessions list shows it from here, under its parent.
