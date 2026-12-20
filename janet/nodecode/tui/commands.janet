@@ -360,7 +360,7 @@
       # Where the end alone does not reach the folder that tells it apart,
       # that folder is kept and the shared end gives way: …/one/…/last,
       # else …/one/… when the room holds no more.
-      (def marked (when (and (pos? (or shared 0)) (>= telling 0) (>= telling i))
+      (def marked (when (and (pos? (or shared 0)) (>= telling 0) (<= telling i))
                     (find |(<= (text/display-width $) width)
                           [;(if (>= shared 2) [(string "…/" (parts telling) "/…/" (last parts))] [])
                            (string "…/" (parts telling) "/…")])))

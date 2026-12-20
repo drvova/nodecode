@@ -1022,4 +1022,13 @@
   (check (string/find "r24c" p) (string "the first names r24c: " p))
   (check (string/find "tui" q) (string "the second names tui: " q)))
 
+(deftest "sessions: a wide folder column shows the plain end when it already reaches the folder that tells two apart"
+  (def a "/tmp/claude-0/s/277907002467/scratchpad/agents/r26c/home/work")
+  (def b "/tmp/claude-0/s/277907002467/scratchpad/tui/home/work")
+  (check (= "…/scratchpad/agents/r26c/home/work" (commands/short-folder a 34 2)) (commands/short-folder a 34 2))
+  (check (= "…/scratchpad/agents/r26c/home/work" (commands/short-folder a 40 2)) (commands/short-folder a 40 2))
+  (check (= "…/scratchpad/tui/home/work" (commands/short-folder b 30 2)) (commands/short-folder b 30 2))
+  (check (= "…/r26c/home/work" (commands/short-folder a 20 2)) (commands/short-folder a 20 2))
+  (check (= "…/r26c/…/work" (commands/short-folder a 14 2)) (commands/short-folder a 14 2)))
+
 (finish)
