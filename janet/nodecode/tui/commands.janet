@@ -384,9 +384,15 @@
   refusal (else said as one); AFTER runs with the name once named."
   [model sid text &named refuse after]
   (def [title cut] (util/clip-words text 64))
+  (def cut-note (case cut
+                  :word " · cut at a word (64-character limit)"
+                  :chars " · cut to 64 characters"
+                  ""))
   # The name the open session goes by already: said so, and nothing sent.
+  # A longer name whose cut is that name says the cut, or the typed name
+  # would seem ignored.
   (if (and (= sid (m/session-id model)) (not (util/blank? title)) (= title (model :session-title)))
-    (do (show model (string "Already named “" title "”" (if (m/unsent-fork? model) " · kept once you send a prompt" "")) :wrap true)
+    (do (show model (string "Already named “" title "”" cut-note (if (m/unsent-fork? model) " · kept once you send a prompt" "")) :wrap true)
       (when after (after model title)))
     (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
               (fn [model v]
@@ -407,10 +413,7 @@
                     (ig/retitle-fork-point (model :state) sid parent)
                     (show model |(named-text $ (v "title")
                                             # Least needed first: the cut gives way before the shared name.
-                                            [;(case cut
-                                                :word [" · cut at a word (64-character limit)"]
-                                                :chars [" · cut to 64 characters"]
-                                                [])
+                                            [;(if cut [cut-note] [])
                                              ;(if (v "same_name") [" · another session has this name"] [])]
                                             (if (v "pending") " · kept once you send a prompt")
                                             (util/blank? title))
