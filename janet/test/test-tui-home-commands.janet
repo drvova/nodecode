@@ -3094,4 +3094,26 @@ print(json.dumps(res))
   (check (not= sel ((dialog/current model) :selection)) "Down still walks the parts")
   (press model :escape))
 
+(deftest "/rename in a session named only by its first prompt opens an empty field, a fork's own first prompt included"
+  (def model (frame-model))
+  (def state (model :state))
+  # A fork: its parent's turn, the line, then its own first prompt, which named it.
+  (ig/ingest-message-fact state "user" "say ok in one word" :turn-id "t1")
+  (ig/ingest-fork-point state :title "Flows main" :turns 1)
+  (ig/ingest-message-fact state "user" "say fig  in one word" :turn-id "t2")
+  (put model :session-title "say fig in one word")
+  (run-line model "/rename")
+  (check (= "Rename session" (get (dialog/current model) :title)) "the field opens")
+  (check (= "" (get (dialog/current model) :input)) (string "the prompt is no name to type onto: " (get (dialog/current model) :input)))
+  (press model :escape)
+  # The parent's first prompt names nothing here: a fork named so keeps it.
+  (put model :session-title "say ok in one word")
+  (run-line model "/rename")
+  (check (= "say ok in one word" (get (dialog/current model) :input)) "a name other than its own first prompt is pre-filled")
+  (press model :escape)
+  (put model :session-title "Fig fork")
+  (run-line model "/rename")
+  (check (= "Fig fork" (get (dialog/current model) :input)) "a name given is pre-filled")
+  (press model :escape))
+
 (finish)

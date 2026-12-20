@@ -52,6 +52,7 @@
 (import ./format)
 (import ./gateway :as gw)
 (import ./transcript/layout :as lay)
+(import ./transcript/ingest :as ig)
 (import ./transcript/markdown :as md)
 (import ./mouse)
 (import ./models)
@@ -391,9 +392,15 @@
 (defn rename-session
   "Ask for SID's new name in DIALOG's field (pre-filled with CURRENT), then
   name it; AFTER runs with the new name once named, and with nil when the
-  rename is cancelled (Esc) -- the list it came from takes the screen back."
-  [model sid current &opt after]
-  (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input (if (string? current) current "")
+  rename is cancelled (Esc) -- the list it came from takes the screen back.
+  A CURRENT that is only PROMPT's line -- the session's first prompt, which
+  names a session given no name -- is no name to type onto: the field opens
+  empty, which names it the same."
+  [model sid current &opt after &named prompt]
+  (def current (when (and (string? current)
+                          (not (and (string? prompt) (= (util/one-line prompt) (util/one-line current)))))
+                 current))
+  (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input (or current "")
                                :input-context "One line; past 64 characters it is cut at a word; left empty, the first prompt's line names it"
                                :hint (if after "enter save  esc back" "enter save  esc cancel")))
   (put d :on-input
@@ -807,11 +814,8 @@
                         (def sid (r :value))
                         # Back to this list as it stood: its tab, its search, the row renamed.
                         # Pre-filled with the name the row shows, a fork's `Fork of …' included,
-                        # unless that name is only its first prompt's line (a short prompt
-                        # names its session so): the field opens empty, which names it the same,
-                        # and the name typed is not stuck onto the prompt.
-                        (def prompt (let [p (get-in by-id [sid "prompt"])] (when (string? p) (util/one-line p))))
-                        (rename-session model sid (or (let [t (r :title)] (when (and (string? t) (not= prompt (util/one-line t))) t)) (r :shown))
+                        # unless that name is only its first prompt's line.
+                        (rename-session model sid (or (r :title) (r :shown))
                                         (fn [model title]
                                           (when-let [e (by-id sid)] (when (and title (table? e)) (put e "title" title)))
                                           # Renamed, the row may no longer answer the search:
@@ -820,7 +824,8 @@
                                             (dialog/picker-search-mutate d "")
                                             (open-ancestors open by-id sid))
                                           (dialog/set-dialog model d)
-                                          (lay-out model sid))))))
+                                          (lay-out model sid))
+                                        :prompt (get-in by-id [sid "prompt"])))))
   # The arrows only fold: Tab walks the tabs, so → on a row with no forks
   # does nothing rather than jump to another list.
   # The rows change only as the search starts or ends.
@@ -1933,7 +1938,8 @@
                                                            # A fork not yet named starts from the `Fork of …' its header shows.
                                                            (when-let [t (format/text? (model :session-label))]
                                                              (when (string/has-prefix? "Fork of " t)
-                                                               (first (util/clip-words (util/first-line (string/trim t)) 64))))))
+                                                               (first (util/clip-words (util/first-line (string/trim t)) 64)))))
+                                             nil :prompt (ig/own-first-prompt (model :state)))
                              # A refusal keeps the line to fix, as the usage's does.
                              # A name quoted as a shell quotes it loses the quotes:
                              # `/rename ""' clears it, as the dialog's empty field does.

@@ -600,6 +600,16 @@
                                  " · /tree shows both")})
   state)
 
+(defn own-first-prompt
+  "The prompt this session's own turns began with -- in a fork, the first
+  after the line where its parent's end -- or nil before one."
+  [state]
+  (def rows (transcript-rows state))
+  (def from (inc (or (find-last-index |($ :fork-point) rows) -1)))
+  (when-let [row (find |(and (= :text ($ :kind)) (= "user" ($ :role)) (not ($ :steer-p)))
+                       (array/slice rows from))]
+    (row :text)))
+
 (defn stamp-unpositioned-rows
   "Stamp POSITION, and AT-MS -- the producing fact's own clock -- onto every
   row the fold has not yet attributed: a row's timestamp is its fact's time,
