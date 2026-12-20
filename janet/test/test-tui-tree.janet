@@ -1041,4 +1041,16 @@
         (check (>= n (min before 20)) (string/format "%d columns: %q shows %d, at %d it showed %d: %s" w ask n (dec w) before text)))
       (set before n))))
 
+(deftest "tree: an unsent fork the gateway has stored (a /btw, a /context) still lists nothing till its first prompt"
+  (stub-gateway @{base [200 @{"checkpoints" listing}]})
+  (def fork (frame-model 120 40))
+  (put fork :standby-fork @{"id" "s-tree" "parent_id" "s-p" "unsent" true})
+  (commands/execute-slash-command fork "/tree")
+  (def fd (dialog/current fork))
+  (def text (string/join (map mouse/plain-frame-row (frame/compose-frame fork)) "\n"))
+  (check (empty? (fd :rows)) "no turns listed")
+  (check (not (string/find "HEAD" text)) text)
+  (check (not (string/find "turns ·" text)) (string "no count: " text))
+  (check (string/find "This fork keeps its turns once you send a prompt" text) text))
+
 (finish)

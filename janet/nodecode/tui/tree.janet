@@ -1060,6 +1060,12 @@
   the graph's measure as its context, the selection on the head, and the
   highlighted row's files staged."
   [model d entries]
+  # A fork /fork just made holds nothing till its first prompt keeps it,
+  # though a /btw or a /context has made the gateway store it already and
+  # list the parent's turns: the tree says unsent, as the divider, the
+  # picker and /undo do.
+  (def unsent (m/unsent-fork? model))
+  (def entries (if unsent @[] entries))
   (def state (tree-fold-index entries))
   (put state :searching (truthy? (pos? (length (string/trim (or (d :search) ""))))))
   (def rows (tree-fold-rows state))
@@ -1082,8 +1088,7 @@
                            (if searching
                              (string " " (count |(not ($ :heading)) (dialog/picker-visible-rows d)) " matching ·" measure)
                              measure))))
-  # A fork /fork just made holds nothing till its first prompt keeps it.
-  (put d :empty-label (if (and (empty? entries) (m/unsent-fork? model))
+  (put d :empty-label (if unsent
                         "This fork keeps its turns once you send a prompt; /tree lists them then"
                         "Nothing in the tree yet: the session has no prompt"))
   (dialog/forget-visible-memo d)
