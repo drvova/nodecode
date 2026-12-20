@@ -3116,4 +3116,19 @@ print(json.dumps(res))
   (check (= "Fig fork" (get (dialog/current model) :input)) "a name given is pre-filled")
   (press model :escape))
 
+(deftest "/context at 30x10 paged to its end says the rows above whole, its key with it"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"]
+                 (fn [body] @{"text" "context" "context" (merge context-data {"window_line" "default window · evicts at 80% (160k)"})})})
+  (def model (frame-model 30 10))
+  (put model :target @{"provider" "anthropic" "model" "claude-sonnet" "effort" "medium"})
+  (put-in model [:state :session-usage] @{:input 50 :cached 2000 :cost-known true :cost 0.01})
+  (run-line model "/context")
+  (for _ 0 8 (frame/compose-frame model) (press model :page-down))
+  (def rows (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+  (def marker (find |(string/has-prefix? "… " $) rows))
+  (check (and marker (peg/match ~(* "… " :d+ (? (+ " lines" " line")) " above" (? (+ ": pgup shows them" " · pgup")) -1) marker))
+         (string/format "%j\n%s" marker (string/join rows "\n")))
+  (press model :escape))
+
 (finish)

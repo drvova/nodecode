@@ -778,6 +778,34 @@
   (if (>= end n) n
     (or (last (filter |(< offset $ (inc end)) (or (dialog :summary-breaks) []))) end)))
 
+(defn- summary-cut
+  "DIALOG's summary cut to :summary-cap, its window from OFFSET (the
+  dialog's own unless given): [rows marker], the rows shown and the muted
+  line among them, nil when the summary shows whole.  See
+  `summary-shown'."
+  [dialog &opt offset]
+  (def rows (or (dialog :summary-rows) []))
+  (def cap (min (length rows) (max 1 (or (dialog :summary-cap) (length rows)))))
+  (def offset (if (dialog :summary-scrolls)
+                (max 0 (min (or offset (dialog :summary-offset) 0) (summary-last-offset dialog (dec cap))))
+                0))
+  (cond
+    (= cap (length rows)) [rows nil]
+    (pos? offset)
+    (let [end (summary-window-end dialog offset (dec cap))
+          below (- (length rows) end)
+          marker [(seg :text (summary-marker dialog below offset) :tone :muted)]]
+      [(if (pos? below)
+         @[;(array/slice rows offset end) marker]
+         @[marker ;(array/slice rows offset end)])
+       marker])
+    (let [fits (dec cap)
+          shown (if-let [breaks (dialog :summary-breaks)] (max 0 ;(filter |(<= $ fits) breaks)) fits)
+          shown (if (zero? shown) fits shown)
+          hidden (- (length rows) shown)
+          marker [(seg :text (summary-marker dialog hidden 0) :tone :muted)]]
+      [@[;(array/slice rows 0 shown) marker] marker])))
+
 (defn summary-shown
   "DIALOG's summary rows the panel has room for (:summary-cap, set where the
   panel is measured): the first ones, so the list keeps rows of its own,
@@ -790,24 +818,7 @@
   too; scrolled to its end, the line counting the rows above comes first,
   over the rows it counts."
   [dialog]
-  (def rows (or (dialog :summary-rows) []))
-  (def cap (min (length rows) (max 1 (or (dialog :summary-cap) (length rows)))))
-  (def offset (if (dialog :summary-scrolls) (max 0 (min (or (dialog :summary-offset) 0) (summary-last-offset dialog (dec cap)))) 0))
-  (cond
-    (= cap (length rows)) rows
-    (pos? offset)
-    (let [end (summary-window-end dialog offset (dec cap))
-          below (- (length rows) end)
-          marker [(seg :text (summary-marker dialog below offset) :tone :muted)]]
-      (if (pos? below)
-        @[;(array/slice rows offset end) marker]
-        @[marker ;(array/slice rows offset end)]))
-    (let [fits (dec cap)
-          shown (if-let [breaks (dialog :summary-breaks)] (max 0 ;(filter |(<= $ fits) breaks)) fits)
-          shown (if (zero? shown) fits shown)
-          hidden (- (length rows) shown)]
-      @[;(array/slice rows 0 shown)
-        [(seg :text (summary-marker dialog hidden 0) :tone :muted)]])))
+  (first (summary-cut dialog)))
 
 (defn- summary-page-move
   "PgUp/PgDn (ACTION) over DIALOG's summary when it scrolls and is cut: a
@@ -1629,7 +1640,7 @@
         (def room (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right 1))
         (put dialog :summary-form
              (find (fn [form] (put dialog :summary-form form)
-                     (<= (lay/segs-display-width (last (summary-shown dialog))) room))
+                     (<= (lay/segs-display-width ((summary-cut dialog) 1)) room))
                    [[:long true] [:short true] [:short nil] [nil true] [nil nil]])))))
   (cut-summary)
   # A cut into the summary's first part (the walk's state: a cell it

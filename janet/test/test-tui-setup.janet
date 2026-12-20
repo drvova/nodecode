@@ -902,4 +902,22 @@
   (put d :summary-offset 0)
   (check (= "… 7 more lines" (get-in (last (dialog/summary-shown d)) [0 :text])) "more than one says lines"))
 
+(deftest "a scrolled summary's marker is measured on itself: at the end, over the rows, it is whole"
+  (def tg (string "message @BotFather: /newbot, then copy the token it answers with — it is kept in a file or an environment variable, never in the config;"
+                  "for a group, /setprivacy Disable lets the bot read every group message (else keep require_mention true and mention it), then add the bot to the group;"
+                  "send the bot a message first: a chat is picked by name only once it has written to the bot, and not while a running lane is reading it."))
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism tg)))
+  (defer (set channel-setup/make-call saved)
+    (each [w h] [[40 16] [30 10]]
+      (def model (session-model w h))
+      (channel-setup/open-channel-setup model "discord")
+      (settle model |(and $ ($ :input-label)))
+      (for _ 0 20 (frame/compose-frame model) (press model :page-down))
+      (def rows (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+      (def marker (find |(string/has-prefix? "… " $) rows))
+      (check (and marker (peg/match ~(* "… " :d+ (? " lines") " above" (? (+ ": pgup shows them" " · pgup")) -1) marker))
+             (string/format "%dx%d: %j\n%s" w h marker (string/join rows "\n")))
+      (press model :escape))))
+
 (finish)
