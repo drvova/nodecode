@@ -903,7 +903,9 @@
   least: a shorter start is too likely a slip to act on.  Last it is
   tried as the name a session is listed by (its title, else its first
   prompt), ignoring case: the one session so named, else the one whose
-  name it begins.  Of two so named, the one not open here is meant."
+  name it begins, else the one whose name holds each of its words.  Of
+  two so found, the one not open here is meant; of more, the list opens
+  searched for them."
   [model typed line]
   (defn usual-of [t] (string "s-" (string/ascii-upper (if (string/has-prefix? "s-" (string/ascii-lower t)) (string/slice t 2) t))))
   (def usual (usual-of typed))
@@ -928,7 +930,7 @@
       # The s- every id starts with is not counted: say so when it was typed.
       (refuse (verbs/no-such-text "session" typed
                                   (string "type at least 4 characters of an id"
-                                          (if (string/has-prefix? "s-" (string/ascii-lower typed)) " after s-" "") "; " lists)))
+                                          (if (string/has-prefix? "s-" (string/ascii-lower typed)) " after s-" ", or part of a name") "; " lists)))
       (refuse)))
   (defn listed-name [e]
     (when-let [t (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")])]
@@ -937,9 +939,12 @@
     (def want (string/ascii-lower typed))
     (def named (seq [e :in entries :when (= want (listed-name e))] e))
     (def begun (if (empty? named) (seq [e :in entries :let [n (listed-name e)] :when (and n (string/has-prefix? want n))] e) named))
+    # Else each word found inside the name, as the list's search finds it.
+    (def wanted (filter |(not (empty? $)) (string/split " " want)))
+    (def found (if (empty? begun) (seq [e :in entries :let [n (listed-name e)] :when (and n (all |(string/find $ n) wanted))] e) begun))
     # Two named so, one of them this session: the other is the one asked for.
-    (def others (filter |(not= (m/session-id model) ($ "id")) begun))
-    (def hits (if (= 1 (length others)) others begun))
+    (def others (filter |(not= (m/session-id model) ($ "id")) found))
+    (def hits (if (= 1 (length others)) others found))
     # An id named right, then words: no session goes by the whole.
     (def words (filter |(not (empty? $)) (string/split " " typed)))
     (def id (when (> (length words) 1)
@@ -950,10 +955,8 @@
                                           :command (said-name "sessions") :as-written true))
           (refuse-unknown))
       1 (open-id ((first hits) "id") refuse)
-      (if (empty? named)
-        (refuse (string (length hits) " session names start with “" typed "”: type more of the name"))
-        # Two go by the name: the list shows them, searched for it, to pick one.
-        (open-sessions-dialog model typed))))
+      # Several go by the words: the list shows them, searched for them, to pick one.
+      (open-sessions-dialog model typed)))
   (defn by-prefix []
     (api-call model "GET" "/api/gateway/sessions?limit=300" nil
               (fn [model v]

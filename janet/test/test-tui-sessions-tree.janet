@@ -994,7 +994,7 @@
   (frame/update model (msg/window-size 100 30))
   ((commands/handlers "sessions") model "zz")
   (check (= "s-b" (model :session-id)) "two letters move nothing")
-  (check (= "No session named “zz”: type at least 4 characters of an id; /sessions alone lists them" (said model)) (said model))
+  (check (= "No session named “zz”: type at least 4 characters of an id, or part of a name; /sessions alone lists them" (said model)) (said model))
   (check (index-of "/api/gateway/sessions?limit=300" asked) "the list is read for a session named so")
   ((commands/handlers "sessions") model "zzq4")
   (check (= "s-ZZQ4PN8G" (model :session-id)) "four characters find it")
@@ -1189,6 +1189,29 @@
     (def said (get-in model [:composer-status :text] ""))
     (check (= (string "No session named “zzzq”: /" verb " alone lists them") said) (string verb ": " said))
     (editor/reset (model :editor)))
+  (set commands/api-call was))
+
+(deftest "sessions: /resume WORDS finds a name that holds them, and several open the list searched for them"
+  (def was commands/api-call)
+  (def es [@{"id" "s-QUICKFOX" "title" "the quick brown fox jumps over the lazy dog" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
+           @{"id" "s-SLEEP4AA" "title" "Run sleep 4 then count files" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
+           @{"id" "s-SLEEP8BB" "title" "Run sleep 8 then say ok" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}])
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                                         (or (when-let [e (find |(= path (string "/api/gateway/sessions/" ($ "id"))) es)] (table/clone e))
+                                             @{:error "not found"})))))
+  (defn said [model] (get-in model [:composer-status :text] ""))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  ((commands/handlers "sessions") model "quick brown")
+  (check (= "s-QUICKFOX" (model :session-id)) (string "words inside a name find it: " (said model)))
+  (each words ["Run sleep" "then"]
+    (def model (m/make-model :session-id "s-b"))
+    (frame/update model (msg/window-size 100 30))
+    ((commands/handlers "sessions") model words)
+    (check (= "s-b" (model :session-id)) "several move nothing")
+    (def d (dialog/current model))
+    (check (and d (= "Sessions" (d :title)) (= words (d :search))) (string words ": the list opens searched for them: " (said model))))
   (set commands/api-call was))
 
 (finish)
