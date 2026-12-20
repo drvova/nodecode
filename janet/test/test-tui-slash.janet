@@ -600,7 +600,7 @@
   (frame/compose-frame model)
   (check (s :stacked) "70 columns stack the detail over the list")
   (type-string model "al")
-  (check (deep= [["enter" "pick"] ["→" "details"] ["esc" "clear search"]] (tuple ;(sheet/sheet-keys s)))
+  (check (deep= [["→" "details"] ["enter" "pick"] ["esc" "clear search"]] (tuple ;(sheet/sheet-keys s)))
          (string/format "%q" (sheet/sheet-keys s)))
   (press model :escape)
   (check (and (dialog/current model) (= "" (s :query))) "Esc cleared the search, the sheet still open")
@@ -641,7 +641,7 @@
   (frame/compose-frame model)
   (def [rows left top] (s :layout))
   (def plain (map text/strip-escapes rows))
-  (check (deep= [["enter" "pick"] ["→" "details"] ["esc" "close"]] (tuple ;(sheet/sheet-keys s))) "→ says it lays the row open")
+  (check (deep= [["→" "details"] ["enter" "pick"] ["esc" "close"]] (tuple ;(sheet/sheet-keys s))) "→ says it lays the row open")
   (check (rows-carry? plain "type to search") "the header names the search")
   (def y (find-index |(string/find "beta" $) plain))
   (def x (theme/text-display-width (string/slice (plain y) 0 (string/find "beta" (plain y)))))
@@ -2375,7 +2375,7 @@
                                 [["space" "on/off"] ["enter" "install"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]))
   (put s :stacked true)
   (def ks (sheet/sheet-keys s))
-  (check (deep= ["→" "details"] (tuple ;(ks 1))) (string/format "%q" ks))
+  (check (deep= ["→" "details"] (tuple ;(ks 0))) (string/format "%q" ks))
   (press model :escape))
 
 (deftest "a turn ending under an open dialog leaves its keys; Completed waits in the composer"
@@ -3207,5 +3207,12 @@
   (check seen "the gauge shows at some width")
   (os/cd was-cwd)
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
+(deftest "sheet: /settings at 30x10 still says → opens a row's details"
+  (def model (frame-model 30 10))
+  (frame/run-slash model "/settings")
+  (def rows (sheet-rows model))
+  (check (string/find "details" (last (filter |(string/find "esc" $) rows))) (string/format "%j" rows))
+  (press model :escape))
 
 (finish)

@@ -186,11 +186,10 @@
                   # Stacked, the list alone shows: → lays the chosen row open, and says so,
                   ks (if (and (indexed? ks) (sheet :stacked) (not (sheet :open)) (sheet :detail)
                               (not (find |(and (indexed? $) (= "→" ($ 0))) ks)))
-                       # Second, after the row's own action: narrow, the keys
-                       # shed from the end (Esc kept), and the only way to the
-                       # detail must not be the one shed.
-                       (let [at (if (and (pos? (length ks)) (not= "esc" ((first ks) 0))) 1 0)]
-                         [;(array/slice ks 0 at) ["→" "details"] ;(array/slice ks at)])
+                       # First: narrow, the keys shed from the end (Esc kept), and
+                       # the only way to the detail must not be the one shed; the
+                       # row's own action is offered again on the detail's keys.
+                       [["→" "details"] ;ks]
                        ks)]
               # Esc as the key handler takes it: stacked with the detail open,
               # back to the list; else, while a query is typed, it clears that.
