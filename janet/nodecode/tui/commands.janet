@@ -2240,8 +2240,17 @@
                            # A path read as a shell reads one word: quotes round it,
                            # or backslashed spaces, as a dropped folder pastes.
                            (def [path why] (verbs/typed-path said "import"))
+                           (def bare-word (when (one? (length words)) (string/ascii-lower (first words))))
                            (cond (empty? said) (home/open-import model)
                                  why (refuse-args model "import" said why)
+                                 # The steps its description names, typed as words, and
+                                 # no folder of that name here: where each is done.
+                                 (and (index-of bare-word ["apply" "preview"])
+                                      (not (util/exists? (util/resolve-path path (m/session-directory model)))))
+                                 (refuse-args model "import" said
+                                              (string (if (= "apply" bare-word) "Nothing to apply yet" "Name what to preview")
+                                                      ": /" (said-name "import") " AGENT or /" (said-name "import")
+                                                      " FOLDER shows the preview, and its Import applies it"))
                                  # An agent named right, then words, and no folder of
                                  # that whole name here: the words are refused.
                                  (and (> (length words) 1) (worlds/find-world (first words))

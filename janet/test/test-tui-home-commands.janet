@@ -4302,4 +4302,18 @@ print(json.dumps(res))
          (string/format "%j" (labels model)))
   (press model :escape) (press model :escape))
 
+(deftest "/import apply and /import preview say where those steps are, rather than reading a folder of that name"
+  (def was home/admin-call)
+  (def ops @[])
+  (set home/admin-call (fn [model op args then] (array/push ops args) (then model "no home at /x" true)))
+  (def model (frame-model))
+  (each [line said] [["/import apply" "Nothing to apply yet: /import AGENT or /import FOLDER shows the preview, and its Import applies it"]
+                     ["/IMPORT Preview" "Name what to preview: /import AGENT or /import FOLDER shows the preview, and its Import applies it"]]
+    (run-line model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line ": the line stays to fix"))
+    (editor/reset (model :editor)))
+  (check (empty? ops) "no folder is read")
+  (set home/admin-call was))
+
 (finish)
