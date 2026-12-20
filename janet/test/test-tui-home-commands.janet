@@ -2368,4 +2368,15 @@ print(json.dumps(res))
     (check (and gap (<= gap 4)) (string/format "%d: the title fills its room: %q" w h)))
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
+(deftest "a short window shows a refusal under the draft it kept, on the row under the draft"
+  (each [w h] [[80 12] [80 13] [60 10] [40 12] [30 7] [20 6]]
+    (def model (frame-model w h))
+    (run-line model "/nosuch")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def at (find-index |(string/find "> /nosuch" $) rows))
+    (check at (string/format "%dx%d: the draft kept: %q" w h rows))
+    (check (and at (string/has-prefix? "Unknown" (string/trim (get rows (inc at) ""))))
+           (string/format "%dx%d: the refusal under it: %q" w h rows))
+    (check (= h (length rows)) (string/format "%dx%d: the frame keeps its rows" w h))))
+
 (finish)

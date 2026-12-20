@@ -798,7 +798,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 (defn composer-rows
   "The composer band: on 12+ rows the box (a pad row, the text rows, a pad
   row naming the keys while steering, the lines scrolled out of view
-  counted on the pads), else one full-width row.  Returns painted rows."
+  counted on the pads), else one full-width row (and the row under it for a status under the draft).  Returns painted rows."
   [model width height bg]
   (put model :composer-links nil)
   (def ed (model :editor))
@@ -912,5 +912,10 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                   (merge s {:text (string/slice (s :text) indent)})
                   ;(array/slice segs 1)]
                  segs)]
-      (layout/strings (panel/panel {:ground surface} (bar/node {:left segs :right right :min-gap 1 :fallback-gap 0 :trail 1}))
-                      width 1 :pen (lay/pen bg)))))
+      # A status under the draft (a refusal that kept it) has the row
+      # under it, cut to that row: never left unseen.
+      (def under-row (when-let [l (first under-lines)] (bar/node {:left [(run l hint-tone)]})))
+      (layout/strings (panel/panel {:ground surface}
+                        (bar/node {:left segs :right right :min-gap 1 :fallback-gap 0 :trail 1})
+                        ;(if under-row [under-row] []))
+                      width (if under-row 2 1) :pen (lay/pen bg)))))

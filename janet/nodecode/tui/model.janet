@@ -74,9 +74,11 @@
 (defn shell-overhead
   "Rows the chrome owns around the transcript: blank, header, padding, the
   gap, then the boxed composer's COMPOSER-ROWS between two pad rows, the
-  status gap, the footer and the final blank; 7 on short windows."
+  status gap, the footer and the final blank; on short windows the
+  blank, header and padding over the band, the gap, the composer's rows,
+  the footer and the final blank."
   [height &opt composer-rows]
-  (if (shell-footer? height) (+ 9 (max 1 (or composer-rows 1))) 7))
+  (+ (if (shell-footer? height) 9 6) (max 1 (or composer-rows 1))))
 
 (defn composer-max-rows
   "The composer growth cap: 30% of the window, at least 5, never past
@@ -505,12 +507,13 @@
 
 (defn composer-visible-rows
   "Rows the composer's text takes this frame: the editor's height, at
-  least one, under the cap."
+  least one, under the cap.  A short window's one row takes a second while
+  a status stands under the draft: a refusal is never left unseen."
   [model]
   (def h (model :term-height))
   (if (shell-footer? h)
     (max 1 (min (composer-max-rows h) (max (editor/height (model :editor)) (or (model :status-rows) 0))))
-    1))
+    (max 1 (min 2 (or (model :status-rows) 1)))))
 
 (defn band-top
   "The frame row (0-based) the transcript band starts on, as the last frame
