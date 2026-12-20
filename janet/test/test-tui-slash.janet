@@ -3575,4 +3575,28 @@
     (each word ["title" "note," "$0.01." "about" "$0.26."]
       (check (string/find word body) (string w ": " word " shown: " body)))))
 
+(deftest "dialog: a resize that wraps a fact anew keeps the same fact selected"
+  (theme/set-color-profile! :none)
+  (def model (frame-model 34 16))
+  (dialog/open-picker-dialog model "Usage"
+                             @[(dialog/picker-row :label "These 7 days, $0.29 across 20 sessions and more words." :value "a" :wrap true)
+                               (dialog/picker-row :label "68 model calls." :value "b")
+                               (dialog/picker-row :label "12 calls were side work, a session's title or a note, $0.01." :value "c" :wrap true)
+                               (dialog/picker-row :label "1 of 40 turns failed." :value "d")]
+                             (fn [&] nil))
+  (frame/compose-frame model)
+  (press model :down)
+  (frame/compose-frame model)
+  (check (= "b" (dialog/picker-highlighted-value (dialog/current model))) "68 model calls picked at 34")
+  (frame/update model (msg/window-size 100 30))
+  (def wide (map text/strip-escapes (frame/compose-frame model)))
+  (check (= "b" (dialog/picker-highlighted-value (dialog/current model))) "still 68 model calls at 100")
+  (check (find |(and (string/find "> " $) (string/find "68 model calls" $)) wide) (string/join wide "\n"))
+  (press model :down)
+  (frame/compose-frame model)
+  (frame/update model (msg/window-size 34 16))
+  (def narrow (map text/strip-escapes (frame/compose-frame model)))
+  (check (= "c" (dialog/picker-highlighted-value (dialog/current model))) "the side-work fact kept at 34")
+  (check (find |(and (string/find "> " $) (string/find "12 calls" $)) narrow) (string/join narrow "\n")))
+
 (finish)

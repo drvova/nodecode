@@ -827,7 +827,19 @@
   a pane whose rows are wrapped text (/btw) wraps them again at it."
   [dialog width]
   # A :wrap row's room: past the scrollbar and the marker, which may show.
-  (put dialog :wrap-room (- (docked-panel-room width true) 2))
+  (def room (- (docked-panel-room width true) 2))
+  (def was (dialog :wrap-room))
+  # The selection counts wrapped rows: re-wrapped at a new width, it is
+  # moved to the same fact's first row, not left on the row now at its
+  # number (another fact, or a continuation no `>' marks).
+  (if (and was (not= was room) (find |($ :wrap) (dialog :rows)))
+    (let [leads |(seq [[i r] :pairs $ :unless (r :continuation)] i)
+          before (leads (picker-visible-rows dialog))
+          nth (dec (length (filter |(<= $ (dialog :selection)) before)))]
+      (put dialog :wrap-room room)
+      (when-let [at (and (>= nth 0) (get (leads (picker-visible-rows dialog)) nth))]
+        (put dialog :selection at)))
+    (put dialog :wrap-room room))
   (when-let [f (dialog :on-width)] (f dialog width)))
 
 (defn dialog-content-rows "Body rows DIALOG's content fills at WIDTH." [dialog width]
