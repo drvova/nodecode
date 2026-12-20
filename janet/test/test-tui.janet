@@ -3373,4 +3373,16 @@ print(json.dumps({"seen": seen}))
             "accumulated_frames" (turn-evs "s-1" "t1" "say hi in one word")})
   (check (nil? (at "◆ Forked")) "none on a session of its own"))
 
+(deftest "the landing keeps its mark at 12, 14 and 15 rows, as at 13 and 16: the header's empty rows are its room"
+  (each [w h] [[80 12] [80 13] [80 14] [80 15] [80 16] [40 14]]
+    (def model (m/make-model :session-id "s-1"))
+    (put model :target @{"provider" "mock" "model" "m1" "effort" "medium"})
+    (frame/update model (msg/window-size w h))
+    (frame/update model (msg/tick))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def said (string/format "%dx%d:\n%s" w h (string/join rows "\n")))
+    (check (model :home-mark-row) (string "the mark's row is set at " said))
+    (check (find |(string/find "▄  ▄  ▄▄▄" $) rows) (string "the mark shows at " said))
+    (check (find |(string/find "Tip " $) rows) (string "and the tip under it at " said))))
+
 (finish)

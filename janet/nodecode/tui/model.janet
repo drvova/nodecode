@@ -693,8 +693,9 @@
   (def band (model :band))
   (def panel-rows (+ (or (model :panel-height) 0) (or (model :tray-height) 0)))
   # Under a docked panel the band may go to nothing: the header stays.
-  # The landing screen under a docked panel has no session to head: the
-  # header's row and its padding go to the band, so the mark keeps room.
+  # The landing screen has no session to head: under a docked panel, or
+  # short of the mark's rows, the header's row and its padding go to the
+  # band, so the mark keeps room.
   # The slash menu short of rows (on the landing, always) borrows them
   # too (`menu-lent-rows'), and on a footed window the gap and the whole
   # band (tui/composer).
@@ -716,8 +717,13 @@
   # Footed, a menu that borrows 3 keeps the header: its blanks and the gap are lent.
   (def lent-kind (cond (and (= 3 menu) (shell-footer? h)) :menu-pads
                        (pos? menu) :menu
+                       (and (model :landing) docked (shell-footer? h)) :landing
+                       # The landing draws no header: a band short of the six
+                       # rows the mark, the version and the tip take (tui/paint)
+                       # has the header's rows, so a taller window never drops
+                       # the mark a shorter one shows.
+                       (and (model :landing) (not docked) (< base 6)) :landing
                        (not (shell-footer? h)) nil
-                       (and (model :landing) docked) :landing
                        (not docked) nil
                        (neg? base) nil
                        (if (model :turn-in-flight) (< base 3)
