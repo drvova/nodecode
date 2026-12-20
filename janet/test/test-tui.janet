@@ -3838,4 +3838,23 @@ print(json.dumps({"seen": seen}))
       (def first-word (do (var i (+ (string/find "↦" next-row) (length "↦"))) (while (= 32 (in next-row i)) (++ i)) (col next-row i)))
       (check (= (col (rows at) (string/find "fmt" (rows at))) first-word) (string "the continuation stands under fmt: " shown)))))
 
+(deftest "an 8-row session window shows as many rows of the reply as a 7-row one"
+  # At 8 rows one band row was left past the chrome, so the header kept
+  # both its blanks and the band had one row; at 7 it had two.
+  (def model (m/make-model :session-id "s"))
+  (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "list" :text-rev 0})
+  (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "assistant" :text "- alpha-one\n- beta-two\n- gamma-three\n- delta-four" :text-rev 0})
+  (put model :transcript-dirty true)
+  (put model :session-title "Tea time")
+  (defn shown [h]
+    (frame/update model (msg/window-size 60 h))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    [(count (fn [r] (some (fn [word] (string/find word r)) ["alpha" "beta" "gamma" "delta"])) rows) rows])
+  (var last-n 0)
+  (each h [6 7 8 9 10]
+    (def [n rows] (shown h))
+    (check (>= n last-n) (string/format "60x%d shows no fewer reply rows than a shorter window (%d < %d): %q" h n last-n rows))
+    (check (string/find "Tea time" (rows (if (< h 9) 0 1))) (string/format "60x%d: the header where it belongs: %q" h rows))
+    (set last-n n)))
+
 (finish)

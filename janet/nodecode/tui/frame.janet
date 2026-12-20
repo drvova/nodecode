@@ -459,6 +459,8 @@
              (and panel footed (= :header (model :band-lent))) [header band]
              # Short, the header's blanks given up: the header over the band.
              (= :header-pads (model :band-lent)) [header band (blank)]
+             # One row short of them, the blank over the header.
+             (= :header-pad (model :band-lent)) [header (blank) band (blank)]
              [(blank) header (blank) band (blank)])
       tray-block
       composer-block

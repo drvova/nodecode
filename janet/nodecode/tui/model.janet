@@ -788,8 +788,11 @@
                        # A short window with no row of the band left past the
                        # chrome: the blanks around the header go, so the
                        # header heads the window over the band's one row
-                       # rather than a blank row heading it.
+                       # rather than a blank row heading it.  With one row
+                       # left, the blank over the header goes: the band has
+                       # two rows, as a window one row shorter gives it.
                        (and (not (shell-footer? h)) (not docked) (< base 1)) :header-pads
+                       (and (not (shell-footer? h)) (not docked) (= base 1)) :header-pad
                        (not (shell-footer? h)) nil
                        (not docked) nil
                        (neg? base) nil
@@ -798,6 +801,7 @@
   (put model :band-lent lent-kind)
   (def lent (cond (= :menu-pads lent-kind) 3 (pos? menu) (dec menu)
                   (= :header-pads lent-kind) 2
+                  (= :header-pad lent-kind) 1
                   (= :landing-gaps lent-kind) (if (model :cell-bar-shown) 4 5)
                   lent-kind 3 0))
   (def height (max (if (or docked (= 5 menu)) 0 1) (+ base lent)))
