@@ -1115,30 +1115,14 @@
 
 # ------------------------------------------------------------ /think, /effort
 
-(defn open-effort-dialog "The target's reasoning rungs, Default first: the pick applies from the next turn." [model]
-  (def sid (m/session-id model))
-  (def d (dialog/open-picker-dialog
-           model "Reasoning effort" @[]
-           (fn [model effort]
-             (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= effort :default) :null effort)}
-                       (fn [model v] (if (v :error) (show model (v :error) :error-p true)
-                                       (do (paint/refresh-target model)
-                                         (show model (string "Reasoning effort: " (if (= effort :default) "Default" effort)))))))
-             nil)
-           :empty-label "Reading the target…"))
-  (api-call model "GET" (string "/api/gateway/target?session_id=" sid) nil
-            (fn [model v]
-              (when (= d (dialog/current model))
-                (if (v :error) (put d :empty-label (v :error))
-                  (let [now (v "effort")]
-                    (put d :subtitle (string (or (v "provider") "") "/" (or (v "model") "")))
-                    (put d :rows (array (row :label "Default" :value :default :detail "the model's own")
-                                        ;(seq [e :in (or (v "efforts") [])]
-                                           (row :label e :value e :badge (when (= e now) ["current" :success])
-                                                :detail (when (= e "auto") "the decider picks the rung per turn")))))
-                    (put d :selection (max 0 (or (find-index |(= ($ :value) now) (d :rows)) 0)))))
-                (dialog/forget-visible-memo d))))
-  nil)
+(defn open-effort-dialog
+  "/effort, /think and /settings' Reasoning effort: the target's ladder as
+  /models shows it (models/open-effort-view), the pick applied from the next turn."
+  [model]
+  (models/open-effort-view
+    model (fn [model effort]
+            (models/apply-effort model effort
+                                 (fn [model ok] (when ok (show model (string "Reasoning effort: " (or effort "Default")))))))))
 
 (defn set-effort-named
   "/think WORDS: the rung WORDS name (Default too), set as the dialog would

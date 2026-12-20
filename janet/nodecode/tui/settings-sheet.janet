@@ -38,9 +38,14 @@
   (def t (try (provider/target) ([_] nil)))
   (or (and t (t "model")) "Not set"))
 
-(defn- effort-text []
+(defn- effort-text
+  "The rung chosen, else Default and the rung it resolves to, as the
+  ladder marks Default current."
+  []
   (def t (try (provider/target) ([_] nil)))
-  (or (and t (t "effort")) "Not set"))
+  (cond (nil? (and t (t "effort"))) "Not set"
+        (t "effort_set") (t "effort")
+        (string "Default (" (t "effort") ")")))
 
 (defn- connected-providers []
   (def all (try (provider/providers) ([_] @{})))
