@@ -3268,4 +3268,19 @@ print(json.dumps(res))
   (run-line model "/gc reset")
   (check (= "Collection counters reset: counting the stalls again from now" (status-said model)) (status-said model)))
 
+(deftest "/profile help VERB refuses words past the verb, as the verb itself does"
+  (with-home (fn []
+    (def model (frame-model 100 30))
+    (each line ["/profile help switch extra" "/profile switch --help extra" "/profile --help switch Extra"]
+      (run-line model line)
+      (def word (last (string/split " " line)))
+      (check (= (string "/profile: help switch does not take “" word "”: /profile help switch takes nothing after it") (status-said model))
+             (string line ": " (status-said model)))
+      (check (= line (editor/value (model :editor))) (string line " stays on the line"))
+      (check (nil? (dialog/current model)) "no help pane opens")
+      (history/replace-composer-text model ""))
+    (run-line model "/profile help switch")
+    (check (dialog/current model) "the verb alone opens its help")
+    (press model :escape))))
+
 (finish)
