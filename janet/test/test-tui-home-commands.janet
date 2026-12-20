@@ -2736,4 +2736,33 @@ print(json.dumps(res))
   (check (paint/home-screen? model) "a new session lands")
   (set commands/lane-call lane-was))
 
+(deftest "PgDn pages a docked list without skipping a row or a table's heading, a report or a picker"
+  (each [h selectable] [[10 false] [11 false] [16 false] [10 true] [11 true] [16 true]]
+    (def model (frame-model 40 h))
+    (def rows @[])
+    (var n 0)
+    (each sec ["Alpha" "Beta" "Gamma" "Delta" "Eps"]
+      (array/push rows (dialog/picker-row :label sec :heading true))
+      (repeat (+ 2 (% (length sec) 4))
+        (++ n)
+        (array/push rows (dialog/picker-row :label (string "r" n) :detail "x" :value (if selectable n)))))
+    (def names (map |($ :label) rows))
+    (dialog/open-picker-dialog model "Report" rows nil)
+    (press model :scroll-home)
+    (def seen @[])
+    (repeat 8
+      (def page (seq [r :in (frame/compose-frame model)
+                      :let [w (first (string/split " " (string/trim (string/trimr (mouse/plain-frame-row r) " █")) ))
+                            w (if (= w ">") (get (string/split " " (string/triml (string/slice (string/trim (mouse/plain-frame-row r)) 1))) 0) w)]
+                      :when (index-of w names)] w))
+      # Every page goes on from the row after the last one seen: none skipped.
+      (when-let [top (first page) at (index-of top names) prev (last seen)]
+        (check (<= at (inc (index-of prev names))) (string/format "%d rows: a page after %s starts at %s" h prev top)))
+      # A heading shows with its first row.
+      (check (not (get (find |(= ($ :label) (last page)) rows) :heading)) (string/format "%d rows: %j ends on a heading" h page))
+      (each w page (unless (index-of w seen) (array/push seen w)))
+      (press model :page-down))
+    (check (deep= (array ;names) seen) (string/format "%d rows %s: every row shows once paged %j" h (if selectable "picker" "report") seen))
+    (press model :escape)))
+
 (finish)

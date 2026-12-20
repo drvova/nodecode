@@ -523,15 +523,14 @@
   (when (> (dialog :view-offset) selection)
     (while (and (pos? offset) (get (get rows (dec offset)) :heading) (< (- selection (dec offset)) visible))
       (-- offset)))
-  # A report's view does not end on a heading with its rows below it
-  # (`report-view-offset'): one row shows the heading's first row, not
-  # the heading alone.  (The arrows step past it; at the top a taller
-  # view keeps the first heading in reach.)
-  (when (and (report-rows? rows) (or (= 1 visible) (pos? offset)))
+  # A one-row report view does not show a heading with its rows below it
+  # (`report-view-offset'): it shows the heading's first row, not the
+  # heading alone.  (The arrows step past it.)
+  (when (and (report-rows? rows) (= 1 visible))
     (set offset (report-view-offset rows offset visible 1)))
-  # Nor does any other view: where it still would (a report's top, a
-  # list's section), its last row is left blank -- the heading comes into
-  # view with its first row.
+  # A taller view that would end on one leaves its last row blank rather
+  # than move on past a row not yet seen: the heading comes into view with
+  # its first row, the next page starting at it.
   (when (and (> visible 1) (get (get rows (+ offset visible -1)) :heading)
              (< (+ offset visible) (length rows)))
     (-- visible))
@@ -1924,7 +1923,10 @@
     (def height (or (get (dialog-body-band model dialog) 1) total))
     (def visible (min total (max 1 height)))
     (def max-offset (max 0 (- total visible)))
-    (def page (max 1 visible))
+    # Down, a page is the rows that show (a heading held back to the next
+    # page shows one fewer): the next page starts at the first row not seen.
+    (def shown (get (dialog-body-viewport dialog visible) 2))
+    (def page (max 1 (if (index-of action [:page-down]) shown visible)))
     (def sel (dialog :selection))
     (def off (dialog :view-offset))
     (def [seat window]
@@ -1933,10 +1935,16 @@
         :page-down [(min (dec total) (+ sel page)) (min max-offset (+ off page))]
         :scroll-home [0 0]
         :scroll-end [(dec total) max-offset]))
-    # Down the list, a heading at the seat (a trailing spacer) gives way
-    # upward: stepping on past the end wraps to the top.
-    (put dialog :selection (past-headings (picker-visible-rows dialog) seat
-                                          (if (index-of action [:page-down :scroll-end]) -1 1)))
+    # A heading at the seat gives way to its first row; down the list, a
+    # heading with no row below it (a trailing spacer) gives way upward
+    # instead: stepping on past the end wraps to the top.  A report has no
+    # highlight to seat: its selection holds the window's top.
+    (def rows (picker-visible-rows dialog))
+    (def below (past-headings rows seat 1))
+    (put dialog :selection
+         (cond (report-rows? rows) window
+               (or (>= below seat) (not (index-of action [:page-down :scroll-end]))) below
+               (past-headings rows seat -1)))
     (put dialog :view-offset window)
     (dialog-body-viewport dialog visible)
     true))
