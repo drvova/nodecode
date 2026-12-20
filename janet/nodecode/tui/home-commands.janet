@@ -641,10 +641,15 @@
   many or one wanting (`/profile: switch takes a NAME: /profile switch
   NAME'), a verb nobody has and where the verbs are listed, a profile not
   there and where they are listed -- not the command line's `Run \"…\"'.
-  COMMAND is the command as typed (/profiles), /profile unless given."
-  [e &opt command]
+  COMMAND is the command as typed (/profiles), /profile unless given;
+  TYPED the verb word as typed, which names the verb when it is one of
+  its spellings (`show' for list)."
+  [e &opt command typed]
   (def command (or command "/profile"))
   (def v (when (dictionary? e) (verbs/find-verb (e :verb) profiles/profile-verbs)))
+  # The verb as the user spelled it, in lower case: an alias stays the alias.
+  (def said (if (and v typed (= (v :name) (get (verbs/find-verb (string/ascii-lower typed) profiles/profile-verbs) :name)))
+              (string/ascii-lower typed) (get v :name)))
   (def t (string (or (profiles/usage-refusal e) e)))
   # The verb whose usage the command line points at, if it points at one.
   (def verb (get (peg/match ~(* (thru (* " Run \"" ,command " help ")) (<- (to "\""))) t) 0))
@@ -653,11 +658,11 @@
   (def no-profile (peg/match ~(* "no profile " (<- (some (if-not (set " ;") 1))) (? (* "; did you mean " (<- (to "?")) "?")) -1) t))
   (cond
     (and v (e :extra))
-    (verbs/extra-words-text (v :name) (e :extra)
-                            (string command " " (v :name) " takes " (if (empty? (v :arguments)) "nothing after it" (v :arguments)))
+    (verbs/extra-words-text said (e :extra)
+                            (string command " " said " takes " (if (empty? (v :arguments)) "nothing after it" (v :arguments)))
                             :command command)
     (and v (e :missing))
-    (verbs/missing-word-text (v :name) (string "a " (e :missing)) (string command " " (v :name) " " (v :arguments)) :command command)
+    (verbs/missing-word-text said (string "a " (e :missing)) (string command " " said " " (v :arguments)) :command command)
     no-verb
     (let [[word near] no-verb]
       (verbs/no-such-text "verb" word (string command " help lists them")
@@ -897,7 +902,7 @@
     (let [[ok v] (try [true (profiles/profile-command words :command command)] ([e] [false e]))]
       (cond ok (show model v)
             (profiles/needs-yes? v) (profile-delete model (v :name))
-            (composer/refuse-line model (or line (string "/profile " args)) (profile-line-refusal v command))))))
+            (composer/refuse-line model (or line (string "/profile " args)) (profile-line-refusal v command (get words 0)))))))
 
 # ------------------------------------------------------------------- /web
 
