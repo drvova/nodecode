@@ -204,6 +204,15 @@
   (or (blank-band-row? entry) (bare-edge-band-row? entry)
       (and (dictionary? row) (= :finish-divider (row :kind)) (not (row :fork-point)) (not (row :eviction-summary)))))
 
+(defn- turn-closing-band-row?
+  "Whether a band row shows nothing of a reply: a SUMMARY-BAND-ROW?, or a
+  line that closes or marks a turn -- a fork's or an eviction's line, or
+  the `◆ Context retained from here' seam."
+  [entry]
+  (def row (get entry 2))
+  (or (summary-band-row? entry)
+      (and (dictionary? row) (truthy? (index-of (row :kind) [:finish-divider :eviction-divider])))))
+
 (defn- band-summary-tail
   "Of the rows before the last END of W holding only the turn's summary
   and blanks, those the reply's last paragraph over them leaves no room
@@ -308,8 +317,7 @@
   (and (< from (min to start))
        (< to (+ start rows))
        (or (<= to start)
-           (all |(or (summary-band-row? $) (= :finish-divider (get (get $ 2) :kind)))
-                (band-window-range w start to)))
+           (all turn-closing-band-row? (band-window-range w start to)))
        (not (all blank-band-row? (band-window-range w from (min to start))))))
 
 (defn- band-prompt-inline?
@@ -336,11 +344,12 @@
         (def content-start (min (w :count) (max after (+ top pinned))))
         (def content-rows (min (- height pinned spacer) (- (w :count) content-start)))
         (def answer-end (get-in spans [(inc i) 0]))
-        # At the bottom, rows under the pin holding only the turn's summary
-        # and blanks would hide the answer's end for nothing: no pin.
+        # At the bottom, rows under the pin holding only what closes the
+        # turn (its summary, a fork's or an eviction's line) and blanks
+        # would hide the answer's end for nothing: no pin.
         (def summary-only
           (and bottom
-               (all summary-band-row? (band-window-range w content-start (+ content-start content-rows)))))
+               (all turn-closing-band-row? (band-window-range w content-start (+ content-start content-rows)))))
         (unless (or summary-only
                     (and answer-end (band-window-answer-passed? w after answer-end content-start content-rows)))
           [start pinned content-start content-rows])))))
