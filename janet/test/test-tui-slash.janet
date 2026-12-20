@@ -4526,4 +4526,10 @@
            (string/format "%dx%d %s: %j\n%s" w h cmd starts (string/join rows "\n")))
     (press model :escape)))
 
+(deftest "/export \"unclosed path: a quote opened and never closed is refused, no file written"
+  (def [p why] (commands/export-target "\"unclosed path" "s.md"))
+  (check (nil? p) "no path")
+  (check (= "/export: the quote before “unclosed” is never closed: close it after the path" why) why)
+  (check (nil? ((commands/export-target "“curly" "s.md") 0)) "a curly quote too"))
+
 (finish)

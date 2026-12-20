@@ -1777,7 +1777,7 @@
 (defn export-path-words
   "What /export ARGS names: [PATH FORCE REFUSAL].  A trailing `!' is FORCE; a
   path in quotes (\"…\", '…' or “…”) is PATH without them, so it may hold
-  spaces.  Words after the closing quote, or after a file or folder that is
+  spaces.  A quote opened and never closed is refused.  Words after the closing quote, or after a file or folder that is
   there when the whole is not (from HERE, as markdown-export-path reads
   it), are no part of a path: REFUSAL says so."
   [args &opt here]
@@ -1789,12 +1789,17 @@
                         (when-let [end (string/find close t (length open))]
                           [(string/slice t (length open) end) (string/trim (string/slice t (+ end (length close))))])))
                     util/quote-pairs))
+  # A quote opened and never closed is no part of a name: the path is unsure.
+  (def unclosed (unless quoted (find |(string/has-prefix? ($ 0) t) util/quote-pairs)))
   (def words (string/split " " t))
-  (def there (unless (or quoted (os/stat (util/resolve-path t here)))
+  (def there (unless (or quoted unclosed (os/stat (util/resolve-path t here)))
                (find |(os/stat (util/resolve-path (string/join (array/slice words 0 $) " ") here))
                      (range (dec (length words)) 0 -1))))
   (defn refuse [tail how] [nil force (verbs/said-by "export" (string (verbs/curly tail) " is not part of the path: " how))])
   (cond
+    unclosed [nil force (verbs/said-by "export" (string "the quote before "
+                                                        (verbs/curly (first (string/split " " (string/slice t (length (unclosed 0))))))
+                                                        " is never closed: close it after the path"))]
     (and quoted (not (empty? (quoted 1)))) (refuse (quoted 1) "the path ends at its closing quote")
     quoted [(quoted 0) force nil]
     there (refuse (string/trim (string/join (array/slice words there) " ")) "quote a path with spaces")
