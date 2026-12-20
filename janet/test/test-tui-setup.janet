@@ -1185,4 +1185,22 @@
   (check (= "Settings" ((dialog/current model) :title)) "back to Settings")
   (press model :escape))
 
+(deftest "connect: Esc back from the key step keeps the way back to what opened Connect"
+  (configure {"providers" {"keyed" {"sdk" "openai" "base_url" "https://keyed.invalid/v1"}}})
+  (def model (frame-model))
+  (def outer (fn [model] (dialog/open-picker-dialog model "Opener" [(dialog/picker-row :label "x" :value 1)] (fn [&] nil))))
+  (outer model)
+  (put model :return-to outer)
+  (put model :in-dialog-key true)
+  (models/open-connect-dialog model (fn [model p] nil) :hint "enter select  esc back  ↑↓ navigate  type search")
+  (put model :in-dialog-key nil)
+  (def providers (dialog/current model))
+  (choose model "keyed")
+  (check (= "API key" ((dialog/current model) :input-label)) "the key step")
+  (press model :escape)
+  (check (= providers (dialog/current model)) "Esc is back on the providers")
+  (check (= outer (model :return-to)) "the way back to what opened Connect still stands")
+  (press model :escape)
+  (check (= "Opener" (get (dialog/current model) :title)) "so Esc on the providers goes back to it, not out"))
+
 (finish)

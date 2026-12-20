@@ -190,9 +190,8 @@
                       (def opened (dialog/current model))
                       (def query (s :query))
                       (when (and opened (not= opened s))
-                        (def back (fn [model] (open-settings-sheet model actions (item :label) :query query)))
-                        (put model :return-to back)
-                        (put model :return-on-pick back))))))))
+                        (put model :return-on-pick
+                             (dialog/come-back-to model (fn [model] (open-settings-sheet model actions (item :label) :query query)))))))))))
   (defn seat [at]
     (when-let [i (find-index |(if (= at :channels) (and (indexed? ($ :act)) (= :channel (($ :act) 0))) (= at ($ :label)))
                              (sheet/list-sheet-visible s))]

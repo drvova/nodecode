@@ -1028,7 +1028,7 @@
     (= "user_message" (value :kind))
     (do
       # Esc in the moves comes back to TREE, the row still highlighted.
-      (when tree (put model :return-to (fn [model] (dialog/set-dialog model tree))))
+      (dialog/come-back-to model tree)
       (open-checkpoint-dialog
       model value
       (fn [move restore-files]
@@ -1044,7 +1044,7 @@
     # A call row moves the head and, chosen so, the files: a confirm first,
     # as a turn row's, for files may go.
     (do
-      (when tree (put model :return-to (fn [model] (dialog/set-dialog model tree))))
+      (dialog/come-back-to model tree)
       (dialog/open-picker-dialog
         model "Checkpoint"
         [(dialog/picker-row :label "Go to this call + code changes" :detail "files as they were after it"

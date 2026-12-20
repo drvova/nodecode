@@ -4986,4 +4986,25 @@
   (themes/save-theme-selection saved)
   (themes/engage-theme))
 
+(deftest "sheet: Esc back to /settings from a step it opened keeps the way back to /gateway"
+  (def model (frame-model 80 24))
+  (def real commands/open-settings)
+  (varfn commands/open-settings [model &opt at]
+    (settings-sheet/open-settings-sheet
+      model (fn [act] (fn [model &opt _] (dialog/open-picker-dialog model "Step" [(dialog/picker-row :label "y" :value 1)] (fn [&] nil))))))
+  (defer (varfn commands/open-settings [model &opt at] (real model at))
+    (commands/open-gateway-dialog model)
+    (press model :down) (press model :down) (press model :down)
+    (press model :enter)
+    (check (= "Settings" ((dialog/current model) :title)) "the channels open Settings")
+    (press model :enter)
+    (check (= "Step" ((dialog/current model) :title)) "a row of Settings opens its step")
+    (press model :escape)
+    (check (= "Settings" ((dialog/current model) :title)) "Esc comes back to Settings")
+    (def frame (string/join (map text/strip-escapes (sheet-rows model)) "\n"))
+    (check (string/find "esc  back" frame) "Settings still says esc back")
+    (press model :escape)
+    (def d (dialog/current model))
+    (check (and d (= "Gateway" (d :title))) "and Esc there goes back to Gateway")))
+
 (finish)

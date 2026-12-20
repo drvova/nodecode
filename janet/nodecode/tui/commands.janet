@@ -1741,7 +1741,7 @@
         (channel-setup/open-channel-setup model v))
       # Esc in the setup comes back here, on the row that opened it.
       (when (dialog/current model)
-        (put model :return-to (fn [model] (open-gateway-dialog model v))))
+        (dialog/come-back-to model (fn [model] (open-gateway-dialog model v))))
       nil)
     :kind :gateway)
   (when select

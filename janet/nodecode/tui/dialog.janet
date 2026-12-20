@@ -390,16 +390,27 @@
   dialog)
 
 (defn come-back-to
-  "Esc in the step about to open, from PARENT (a dialog or sheet), seats
-  PARENT again as it was, its row still highlighted."
+  "Esc in the step about to open comes back to PARENT: a dialog or sheet
+  seats again as it was, its row still highlighted; a function (fn [model])
+  opens it afresh.  Either way PARENT keeps the way back it had, so Esc
+  there still goes on out of the chain.  The fn that comes back."
   [model parent]
-  (when parent (put model :return-to (fn [model] (set-dialog model parent)))))
+  (when parent
+    (def outer (model :return-to))
+    (unless (function? parent) (put parent :way-back [outer]))
+    (def back (fn [model]
+                (if (function? parent) (parent model) (set-dialog model parent))
+                (put model :return-to outer)))
+    (put model :return-to back)
+    back))
 
 (defn back-to
-  "Seat PARENT again now (a step's Stay or Keep): the step's way back is spent."
+  "Seat PARENT again now (a step's Stay or Keep): the step's way back is
+  spent, and PARENT's own, if a come-back-to put one aside, stands again."
   [model parent]
-  (put model :return-to nil)
-  (set-dialog model parent))
+  (def way-back (parent :way-back))
+  (set-dialog model parent)
+  (when way-back (put model :return-to (way-back 0))))
 
 (defn dismiss-dialog "Close the dialog, then call HANDLER (its on-cancel, or nil) on MODEL." [model handler]
   (set-dialog model nil)
