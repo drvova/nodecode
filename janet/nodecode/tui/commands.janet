@@ -395,6 +395,12 @@
                            (string "…/" (parts telling) "/…")])))
       (or marked (string "…/" tail)))))
 
+(defn- tree-row-label
+  "A sessions row's label: NAME indented to DEPTH, after ARROW, the fold
+  mark (`▾ ' its forks shown, `▸ ' folded, \"\" none to fold)."
+  [depth arrow name]
+  (string (string/repeat "  " depth) arrow name))
+
 (defn session-tree-rows
   "The sessions dialog's rows from ENTRIES, the directory in fork-tree order
   (GET /api/gateway/sessions: id, parent_id, depth, updated_at, ...): a
@@ -433,7 +439,7 @@
       (def title (let [t (e "title")] (if (and (string? t) (pos? (length t))) t
                                         (let [p (e "prompt")] (if (and (string? p) (pos? (length p))) p
                                                                 (or (fork-name e) "(untitled)"))))))
-      (def r (row :label (string (string/repeat "  " depth) (cond (nil? n) "" (open id) "▾ " "▸ ") title)
+      (def r (row :label (tree-row-label depth (cond (nil? n) "" (open id) "▾ " "▸ ") title) :name title
                   :value id :title (e "title") :depth depth :forks n :where (e "working_directory")
                   :prompts (e "prompts")
                   # Cut where its column ends: the age column lines up, so
@@ -740,6 +746,14 @@
                                 (unless (kept r) (put kept r true) (array/push out r)))
                               (array/push above r)))
                           (put d :search-context context)
+                          # Open (▾) only over a fork the search lists: a session
+                          # whose forks all miss reads folded.
+                          (eachp [i r] out
+                            (when (r :forks)
+                              (def next (get out (inc i)))
+                              (put r :label (tree-row-label (or (r :depth) 0)
+                                                            (if (and next (> (or (next :depth) 0) (or (r :depth) 0))) "▾ " "▸ ")
+                                                            (r :name)))))
                           # A session shown only for the fork under it reads muted.
                           (each r out (put r :tone (when (context r) :muted)))
                           out))

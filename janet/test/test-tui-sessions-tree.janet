@@ -1041,4 +1041,25 @@
             (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text] ""))
   (set commands/api-call was))
 
+(deftest "sessions: a search opens a session's arrow only over a fork it lists"
+  (def was commands/api-call)
+  (def es [@{"id" "p" "title" "Run sleep 8 then say done" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "message_count" 2}
+           @{"id" "p1" "title" "Fourth" "parent_id" "p" "depth" 1 "updated_at" today "working_directory" "/w" "message_count" 3}
+           @{"id" "p2" "title" "Side quest" "parent_id" "p" "depth" 1 "updated_at" today "working_directory" "/w" "message_count" 3}])
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) es))))
+  (def model (m/make-model :session-id "p"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (defn typed [text] (each c text (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c)))))
+  (defn root [] (find |(= "p" ($ :value)) (dialog/picker-visible-rows d)))
+  (typed "sleep")
+  (check (deep= @["p"] (map |($ :value) (dialog/picker-visible-rows d))) "only the session matches")
+  (check (string/has-prefix? "▸ " ((root) :label)) (string "no fork listed under it, so folded: " ((root) :label)))
+  (check (find |(string/find "▸ Run sleep" $) (map mouse/plain-frame-row (frame/compose-frame model))) "and painted so")
+  (for _ 0 5 (frame/update model (msg/key :backspace)))
+  (typed "quest")
+  (check (string/has-prefix? "▾ " ((root) :label)) (string "its matching fork listed under it: " ((root) :label)))
+  (set commands/api-call was))
+
 (finish)
