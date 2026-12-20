@@ -700,4 +700,21 @@
   (add "30m" "Ping\nthe host" :name "one")
   (check (string/has-suffix? "\n  prompt: Ping the host" ((m "slash") "show one" "s1")) "one paragraph stays beside its label"))
 
+(deftest "lifecycle: a fresh process's start reads the registry before any stop can write over it"
+  (put (m "settings") :ticker false)
+  (put (m "settings") :clock (fn [] NOW))
+  (put (m "settings") :file (util/path-join home "cron-restart.json"))
+  ((m "start-cell") {})
+  ((m "add-job") "every day at 9:00" "the morning brief" :name "brief")
+  ((m "persist-jobs"))
+  (check (= 1 ((m "load-jobs"))) "the job is written")
+  # A new process: nothing read yet, nothing written, no jobs in hand.
+  (set-var "jobs" @[])
+  (set-var "written-text" nil)
+  (set-var "loaded" false)
+  ((m "start-cell") {})
+  (check (= 1 (length (m "jobs"))) (string "the job survives the restart: " (slurp (util/path-join home "cron-restart.json"))))
+  ((m "stop-cell"))
+  (check (= 1 ((m "load-jobs"))) "and stays in the registry after a stop"))
+
 (finish)

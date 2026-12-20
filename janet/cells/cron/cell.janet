@@ -488,6 +488,10 @@
 (defn registry-path [] (or (settings :file) (paths/home "cron" "jobs.json")))
 
 (var- written-text nil)
+(var- loaded false)
+# True once this process has read the registry (`load-jobs`): only then do
+# the jobs in hand stand for it.  The stop that `start-cell` runs first, on
+# a fresh process, holds no jobs yet and must not write that over the file.
 
 (defn persist-jobs
   "Write the registry when it changed."
@@ -502,6 +506,7 @@
   "Replace the jobs with the registry's; their count."
   []
   (set written-text nil)
+  (set loaded true)
   (def path (registry-path))
   (def text (when (util/file? path) (slurp path)))
   (def document (when text (try (json/decode text) ([e] (eprint "cron registry: unreadable: " e) nil))))
@@ -1288,7 +1293,8 @@ line, and may pick its next wake with (cron/wake-next "2h" "why") inside the bou
   (when (and chan (zero? (ev/count chan))) (ev/give chan true))
   (set ticker-fiber nil)
   (when unlisten (unlisten) (set unlisten nil))
-  (when (store-open?) (persist-jobs))
+  (when (and loaded (store-open?)) (persist-jobs))
+  (set loaded false)
   (set inflight @[])
   (set checks @[])
   (set jobs @[])
