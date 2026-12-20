@@ -419,13 +419,18 @@
   (def live (when (and squeezed (pos? spare) (model :turn-in-flight)) (paint/live-status-line model text-width)))
   (def live-row (when live (layout/row {:height 1 :pad [0 0 0 2]}
                              (layout/leaf @{:width text-width :rows (fn [_ _ _] [(live 0)])}))))
+  (def cell-bar (when footed (cell-rows-bar model width)))
+  # Footed, the menu short of rows takes the header's row only when a cell's
+  # status rows stand over the footer: else the blank there is lent in its
+  # place, and the session's header stays over the menu.
+  (def menu-keeps-header (and footed (= :menu (model :band-lent)) (not (model :landing)) (nil? cell-bar)))
   (def screen
     (layout/column {:keep :end}
       ;(cond squeezed [(if landing-top (blank) header) ;(seq [_ :range [0 (- (max 0 spare) (if live 1 0))]] (blank)) ;(if live [live-row] [])]
              # The landing under a panel or the menu: the band has the header's rows (tui/model).
              (= :landing (model :band-lent)) [band (blank)]
              # The menu short of rows: footed, the gap under the band is its too.
-             (= :menu (model :band-lent)) (if footed [band] [band (blank)])
+             (= :menu (model :band-lent)) (cond menu-keeps-header [header band] footed [band] [band (blank)])
              # Footed, a menu a few rows short has the header's blanks and the gap: the header stays.
              (= :menu-pads (model :band-lent)) [header band]
              # A turn running under a panel, or a band too short to read: the
@@ -435,7 +440,9 @@
       tray-block
       composer-block
       dropdown-block
-      ;(if footed [(or (cell-rows-bar model width) (blank)) footer status-line] [footer (blank)])))
+      ;(cond menu-keeps-header [footer status-line]
+             footed [(or cell-bar (blank)) footer status-line]
+             [footer (blank)])))
   (def rows (layout/strings screen width height :pen (lay/pen bg)))
   (def composer-y ((composer-block :rect) 1))
   # The menu's first row, for the pointer (tui/mouse): none without one.

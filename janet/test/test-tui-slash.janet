@@ -4392,4 +4392,25 @@
     (put connection/connection-checks key nil)
     (press model :escape)))
 
+(deftest "the full slash menu on a footed window short of rows keeps the session's header: the blank over the footer is lent first"
+  (each [w h] [[80 14] [80 15] [80 16] [100 14] [60 15]]
+    (def model (frame-model w h))
+    (defn ev [type payload] {"type" type "payload" payload "metadata" {"turn_id" "t1"}})
+    (def st (model :state))
+    (ig/apply-event st (ev "turn.input_committed" {"content" "say ok" "disposition" "started" "role" "user"}))
+    (ig/apply-event st (ev "turn.started" {}))
+    (ig/apply-event st (ev "turn.completed" {"text" "Ok."}))
+    (put model :session-title "Again")
+    (frame/render-state model)
+    (frame/compose-frame model)
+    (type-string model "/")
+    (frame/compose-frame model)
+    (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+    (def listed ((model :dropdown-window) 1))
+    (check (= h (length rows)) (string w "x" h ": the frame keeps its height"))
+    (check (string/find "Again" (rows 0)) (string/format "%dx%d: the header on the top row:\n%s" w h (string/join rows "\n")))
+    (check (>= listed (if (= h 14) 7 8)) (string/format "%dx%d: the menu lists as many rows as before: %d" w h listed))
+    (check (not (empty? (string/trim (rows (- h 2))))) (string/format "%dx%d: the footer stays:\n%s" w h (string/join rows "\n")))
+    (press model :escape)))
+
 (finish)
