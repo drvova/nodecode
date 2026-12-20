@@ -868,6 +868,21 @@
 
 # ---------------------------------------------------------------- /import
 
+(defn- import-plan-parts
+  "The import's report TEXT at ROOM columns: a part, its rows, per line.  An
+  item's rows hang under its words, past its `[kind]' (a summary's under its
+  value, past `summary: '), a path broken between its folders.  The report's
+  own path is one row, shortened from its middle: a wrap would break its
+  file name."
+  [text room]
+  (seq [l :in (string/split "\n" (string/trimr text))]
+    (def rows
+      (if-let [[p] (peg/match ~(* "report: " (<- (some 1)) -1) l)]
+        [(string "report: " (text/clip-path p (- room 8)))]
+        (let [lead (or (peg/match ~(+ (* (any " ") "[" (thru "] ") ($)) (* (some (range "az")) ": " ($))) l) [0])]
+          (text/wrap l room :hang (min (first lead) (div room 2)) :soft true))))
+    (map |[(lay/seg :text $ :tone :muted)] rows)))
+
 (defn import-preview
   "Read SOURCE's plan (NAMED as the operator knows it) off the loop, show it,
   and land it on Import; TYPED, the /import line as typed, a refusal puts
@@ -909,7 +924,7 @@
                       # A plan that lands nothing (an empty folder) offers no
                       # Import: only the way out.
                       (def landing (pos? (first (setup/summary-counts text))))
-                      (dialog/open-picker-dialog
+                      (def d (dialog/open-picker-dialog
                         model "Import"
                         (if landing
                           [(row :label "Import" :value true :detail "land it as planned") (row :label "Not now" :value false)]
@@ -921,19 +936,22 @@
                                         (fn [model text error-p] (show model text :error-p error-p :title "/import"))))
                           nil)
                         :kind :import :context (string " " named)
+                        # A plan taller than the window scrolls: what Import
+                        # would land is read before it lands.
+                        :summary-scrolls true
                         # It lands keys, memory and skills: nothing until asked,
                         # so a stray Enter brings nothing over.
                         :selection (if landing 1 0)
-                        # Each line whole, wrapped to the dialog: a path cut short
-                        # says nothing of what would land.  The report's own path
-                        # is one line, shortened from its middle: a wrap would
-                        # break its file name.
-                        :summary-rows (let [room (max 20 (- (or (model :term-width) 80) 10))]
-                                        (seq [l :in (string/split "\n" (string/trimr text))
-                                              part :in (if-let [[p] (peg/match ~(* "report: " (<- (some 1)) -1) l)]
-                                                         [(string "report: " (text/clip-path p (- room 8)))]
-                                                         (let [w (text/wrap l room)] (if (empty? w) [""] w)))]
-                                          [(lay/seg :text part :tone :muted)]))))))))))
+                        # Each line whole, wrapped to the panel again after a
+                        # resize: a path cut short says nothing of what would land.
+                        :on-width (fn [d panel]
+                                    (def room (dialog/docked-panel-room panel))
+                                    (unless (= room (d :plan-room))
+                                      (put d :plan-room room)
+                                      (def parts (import-plan-parts text room))
+                                      (put d :summary-breaks (reduce |(array/push $0 (+ (last $0) (length $1))) @[0] parts))
+                                      (put d :summary-rows (array/concat @[] ;parts))))))
+                      ((d :on-width) d (max 8 (model :term-width))))))))))
 
 (defn open-import
   "/import: where to read from -- each coding agent's home found here, or a

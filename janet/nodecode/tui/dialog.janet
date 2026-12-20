@@ -631,17 +631,41 @@
   (:summary-more), never a cut nothing marks.  A summary of wrapped parts
   names where each starts (:summary-breaks, row indexes): the cut falls
   there, never inside a part but the first, whose start (the walk's state)
-  beats nothing."
+  beats nothing.  A summary that scrolls (:summary-scrolls, moved by
+  PgUp/PgDn) shows the rows from :summary-offset on."
   [dialog]
   (def rows (or (dialog :summary-rows) []))
   (def cap (min (length rows) (max 1 (or (dialog :summary-cap) (length rows)))))
-  (if (= cap (length rows)) rows
+  (def offset (if (dialog :summary-scrolls) (max 0 (min (or (dialog :summary-offset) 0) (- (length rows) (dec cap)))) 0))
+  (cond
+    (= cap (length rows)) rows
+    (pos? offset)
+    (let [fits (dec cap)
+          below (- (length rows) offset fits)]
+      @[;(array/slice rows offset (+ offset fits))
+        [(seg :text (if (pos? below) (string "… " below " more lines, " offset " above" (or (dialog :summary-more) ""))
+                      (string "… " offset " lines above: pgup shows them"))
+              :tone :muted)]])
     (let [fits (dec cap)
           shown (if-let [breaks (dialog :summary-breaks)] (max 0 ;(filter |(<= $ fits) breaks)) fits)
           shown (if (zero? shown) fits shown)
           hidden (- (length rows) shown)]
       @[;(array/slice rows 0 shown)
         [(seg :text (string "… " hidden " more lines" (or (dialog :summary-more) "")) :tone :muted)]])))
+
+(defn- summary-page-move
+  "PgUp/PgDn (ACTION) over DIALOG's summary when it scrolls and is cut: a
+  window of it on.  True when it took the key."
+  [dialog action]
+  (when (and (dialog :summary-scrolls) (dialog :summary-cap) (index-of action [:page-up :page-down]))
+    # Down by the rows that show (a cut at a part's start shows fewer
+    # than fit), up by a window's worth.
+    (def fits (max 1 (dec (dialog :summary-cap))))
+    (def offset (or (dialog :summary-offset) 0))
+    (put dialog :summary-offset (max 0 (min (- (length (dialog :summary-rows)) fits)
+                                            (if (= action :page-up) (- offset fits)
+                                              (+ offset (max 1 (dec (length (summary-shown dialog)))))))))
+    true))
 
 (defn bare-header?
   "Whether DIALOG's header has nothing under its title row: no search, no
@@ -1319,9 +1343,10 @@
       (when (and (> summary 1) (pos? over-here) (nil? (dialog :header-rows)))
         (put dialog :summary-cap (max 1 (- summary over-here)))
         # The way to the rest named only where it shows them all.
-        (put dialog :summary-more (if (and chord (not fullscreen) (not (pos? over-full)))
-                                    (string ": " (string/ascii-lower (keys/key-chord-label chord)) " shows them")
-                                    ": a taller window shows them"))
+        (put dialog :summary-more (cond (dialog :summary-scrolls) ": pgdn shows them"
+                                        (and chord (not fullscreen) (not (pos? over-full)))
+                                        (string ": " (string/ascii-lower (keys/key-chord-label chord)) " shows them")
+                                        ": a taller window shows them"))
         # A narrow panel keeps the count whole: the way to the rest goes.
         (when (> (lay/segs-display-width (last (summary-shown dialog)))
                  (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right 1))
@@ -1758,7 +1783,7 @@
                  (and (dialog :searchable) (not ctrl) (not alt) (index-of code [:home :end :delete]))))
         (picker-search-key dialog code :ctrl ctrl :alt alt)
         (when-let [edge (find |(key-matches model $ k) [:page-up :page-down :scroll-home :scroll-end])]
-          (picker-page-move model dialog edge) true) nil
+          (or (summary-page-move dialog edge) (picker-page-move model dialog edge)) true) nil
         (and (dialog :on-arrow) (index-of code [:left :right]) ((dialog :on-arrow) model dialog code)) nil
         (and (= code " ") (not ctrl) (not alt) (dialog :on-space) ((dialog :on-space) model dialog)) nil
         (= code :escape)

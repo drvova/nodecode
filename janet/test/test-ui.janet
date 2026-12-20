@@ -693,4 +693,10 @@
          "an overlong word starts a fresh row rather than one letter at a row's end")
   (check (deep= @["abcd" "efgh" "ij"] (text/wrap "abcdefghij" 4)) "a row of four still breaks where it runs out"))
 
+(deftest "text/wrap: a hang indents the rows past the first, soft breaks a path after a folder"
+  (check (deep= @["  [x] would" "      import" "      it"] (text/wrap "  [x] would import it" 12 :hang 6)))
+  (check (deep= @["copy /aa/" "     bb/cc/" "     dd"] (text/wrap "copy /aa/bb/cc/dd" 12 :hang 5 :soft true))
+         (string/format "%j" (text/wrap "copy /aa/bb/cc/dd" 12 :hang 5 :soft true)))
+  (check (deep= @["the quick" "brown fox"] (text/wrap "the quick brown fox" 10)) "no hang: as before"))
+
 (finish)
