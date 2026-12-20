@@ -171,9 +171,12 @@
         (unless stop
           (def w (+ (display-width p) (if (empty? kept) 0 1)))
           (if (<= (+ used w) room) (do (array/insert kept 0 p) (+= used w)) (set stop true))))
+      # A lone name under the head has no folders an `…/' could stand
+      # for: it keeps its start and end after the head (`~/.no…ode').
+      (def own (- width (display-width head)))
       (cond (not (empty? kept)) (string head "…" sep (string/join kept sep))
-            (and (= 1 (length parts)) (empty? head) (>= width 5)) (middle path width)
-            (>= room 5) (string head "…" sep (middle (first parts) room))
+            (and (= 1 (length parts)) (>= own 5)) (string head (middle (first parts) own))
+            (and (> (length parts) 1) (>= room 5)) (string head "…" sep (middle (first parts) room))
             (clip path width)))))
 
 (defn pad

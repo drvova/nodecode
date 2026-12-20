@@ -703,4 +703,9 @@
   (def lines (text/wrap "Common weaknesses and trade-offs" 10))
   (check (deep= @["Common" "weaknesses" "and" "trade-offs"] lines) (string/format "%j" lines)))
 
+(deftest "text/clip-path: a lone name under the head gets no '…/' for folders it does not have"
+  (check (= "~/.no…ode" (text/clip-path "~/.nodecode" 9)) (text/clip-path "~/.nodecode" 9))
+  (check (= "/.no…ode" (text/clip-path "/.nodecode" 8)) (text/clip-path "/.nodecode" 8))
+  (check (= "~/…/.no…ode" (text/clip-path "~/a/.nodecode" 11)) "a folder dropped still says so"))
+
 (finish)
