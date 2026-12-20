@@ -3704,4 +3704,24 @@ print(json.dumps({"seen": seen}))
   (check (= 5 (get-in code [:ground 1])) (string/format "its ground starts past the quote's bar: %q" (code :ground)))
   (check (= "after" (string/trim (last rows))) "the text after the quote is prose again"))
 
+(deftest "markdown: a table shown as records keeps its cells' links, bold and code on every value row"
+  (def ls (md/markdown-table-llines "| Name | Command | Docs | Status |" "|---|---|---|---|"
+            ["| **Core** | `npm run build --workspace=packages/core` | [Build guide](https://example.com/docs/build-guide-for-packages) | ok |"
+             "| Utils | x | https://docs.example.com/a/very/long/path/for/wrapping | ok |"]
+            :content-width 40))
+  (def texts (map |($ :text) ls))
+  (check (not (some |(string/find "│" $) texts)) (string "40 columns: records\n" (string/join texts "\n")))
+  (defn styled [piece]
+    (seq [l :in ls s :in (l :spans) :when (= piece (string/slice (l :text) (s :start) (s :end)))] s))
+  (check (find |(= :inline-strong ($ :tone)) (styled "Core")) (string/format "Core is bold: %q" (styled "Core")))
+  (check (find |(= :inline-code ($ :tone)) (styled "--workspace=packages/core"))
+         "the command's wrapped row keeps the code tone")
+  (check (find |(and (= :link ($ :tone)) (= "https://example.com/docs/build-guide-for-packages" ($ :link))) (styled "Build guide"))
+         (string/format "Build guide is a link to its target: %q" (styled "Build guide")))
+  (def url "https://docs.example.com/a/very/long/path/for/wrapping")
+  (def url-rows (filter |(or (string/find "docs.example" ($ :text)) (string/find "wrapping" ($ :text))) ls))
+  (check (= 2 (length url-rows)) (string/format "the bare URL wraps over two rows: %q" (map |($ :text) url-rows)))
+  (each l url-rows
+    (check (find |(= url ($ :link)) (l :spans)) (string/format "each URL row is a link: %q" (l :text)))))
+
 (finish)

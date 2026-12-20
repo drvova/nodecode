@@ -543,30 +543,31 @@
           value-indent (if stacked 3 (+ label-width 3))
           value-width (max 1 (- content-width value-indent))
           out @[]]
-      (defn record-lline [lead value]
+      (defn record-lline [lead [value value-spans]]
         (def pad (max 0 (- value-indent (theme/text-display-width lead))))
+        (def at (+ (length lead) pad))
         # Laid in columns as a grid is: the time stands on a row of
-        # its own above, never cutting the first value row short.
+        # its own above, never cutting the first value row short.  The
+        # value keeps its cell's links, bold and code as the grid does.
         (lline :text (string/trimr (string lead (if (empty? value) "" (string (string/repeat " " pad) value))) " ")
                :hang value-indent :grid true
-               :spans (if (pos? (length lead)) @[(mspan 1 (length lead) :bold true)] @[])))
-      (eachp [ri cells] (array/slice grid 1)
+               :spans (array/concat (if (pos? (length lead)) @[(mspan 1 (length lead) :bold true)] @[])
+                                    (map |(shifted-span $ at) (or value-spans [])))))
+      (eachp [ri cells] rows
         (unless (zero? ri) (array/push out (lline :tone :markdown-line :rule true)))
         (eachp [i lbl] (grid 0)
           (def labels (map |(string " " $) (text/wrap lbl (max 1 (if stacked (dec content-width) (- value-indent 3))))))
           # A word wider than the value column (a URL) breaks inside it,
-          # after its last / . - or _ where it can.
-          (def value (string/join (filter |(not (empty? $)) (string/split " " (get cells i ""))) " "))
-          # A blank between two words that each fill the column is a
-          # fragment of its own: it is no row.
-          (def values (filter |(not (empty? $))
-                              (map (fn [[a b]] (string/trim (string/slice value a b) " "))
-                                   (text/break-fragments value value-width value-width :soft true))))
+          # after its last / . - or _ where it can.  A blank between two
+          # words that each fill the column is a fragment of its own: it
+          # is no row.
+          (def values (filter |(not (empty? (first $)))
+                              (table-cell-rows (get cells i ["" @[]]) value-width)))
           (if stacked
-            (do (each l labels (array/push out (record-lline l "")))
+            (do (each l labels (array/push out (record-lline l ["" @[]])))
               (each v values (array/push out (record-lline "" v))))
             (for k 0 (max (length labels) (length values))
-              (array/push out (record-lline (get labels k "") (get values k "")))))))
+              (array/push out (record-lline (get labels k "") (get values k ["" @[]])))))))
       out)
     (let [alignments (table-alignments separator-line)
           wraps (not (deep= widths natural))
