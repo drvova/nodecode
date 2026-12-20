@@ -4425,4 +4425,12 @@
   (check (not (rows-carry? rows "Every row already shows")) (string/format "no note about a panel that is gone: %q" rows))
   (check (nil? (composer/active-status model)) "no status stands"))
 
+(deftest "dialog: /help at 40 columns keeps → more in its footer, the only way to a cut description"
+  (def model (frame-model 40 16))
+  (commands/open-help-dialog model)
+  (def rows (map |(text/strip-escapes (mouse/plain-frame-row $)) (frame/compose-frame model)))
+  (check (rows-carry? rows "→  more") (string/join rows "\n"))
+  (check (rows-carry? rows "esc  close") "Esc stays too")
+  (press model :escape))
+
 (finish)

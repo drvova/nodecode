@@ -1801,15 +1801,17 @@
 (defn- footer-unit-rank
   "Which of a footer's key UNITS (segments) holds its room first: Esc, the
   way out, and the key that leaves full screen (it names a mode the user
-  turned on), then Enter, the row's own action, then the keys this panel
+  turned on), then → more, the only way to the text a narrow panel cuts
+  from its rows, then Enter, the row's own action, then the keys this panel
   alone has (tab, →, ←, ←→), then the rest in order."
   [unit]
   (def cap (string/trim (get (first unit) :text "")))
   (cond (string/has-prefix? "esc" cap) 0
         (= " restore" (get (get unit 1) :text)) 0
-        (= "enter" cap) 1
-        (index-of cap ["tab" "→" "←" "←→"]) 2
-        3))
+        (and (= "→" cap) (= " more" (get (get unit 1) :text))) 1
+        (= "enter" cap) 2
+        (index-of cap ["tab" "→" "←" "←→"]) 3
+        4))
 
 (defn fitted-hint-segs
   "UNITS two columns apart, as many as ROOM holds, in their order: Esc's
