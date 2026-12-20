@@ -44,6 +44,7 @@
 (import ./paint)
 (import ./theme)
 (import ./slash)
+(import ./tree)
 
 (def row dialog/picker-row)
 (def- seg lay/seg)
@@ -88,6 +89,11 @@
   # A session with no prompt has nothing to fork: /export says the same.
   (when (paint/home-screen? model)
     (show model "Nothing to fork yet: the session has no prompt")
+    (break))
+  # Mid-turn the fork would copy the turn still painting as running, so a
+  # fork waits for it as /undo and /tree do.
+  (when (model :turn-in-flight)
+    (show model (tree/turn-running-text "/fork"))
     (break))
   # A fork not yet sent is not stored: there is nothing to fork from.
   (when (m/unsent-fork? model)
