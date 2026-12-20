@@ -657,7 +657,42 @@
                     (unless (or (eq? v jnil) (ignored-key? (car xs))) (hashtable-set! h (jkey (car xs)) v))
                     (loop (cddr xs)))])))
   (define ($make-table . kvs) (fill-table! (new-table) kvs))
-  (define ($make-struct . kvs) (hashtable-copy (fill-table! (new-table) kvs) #f))
+  ;; (freeze-new-table! h) returns an immutable hashtable with h's contents; h must not be used
+  ;; afterwards. Chez offers immutability only through hashtable-copy, which rehashes every
+  ;; entry into a second table. Instead this builds a new record header that shares h's bucket
+  ;; vector, through the hashtable record type's own constructor with the base type's
+  ;; mutable? field set to #f. That layout is Chez-internal (it differs between 9.5 and 10),
+  ;; so it is found by field name and checked once at load; on any surprise the copy is used.
+  (define freeze-new-table!
+    (let ([copy (lambda (h) (hashtable-copy h #f))])
+      (guard (c [#t copy])
+        (let* ([rtd (record-rtd (new-table))]
+               [rtds (let loop ([r rtd] [acc '()]) (if r (loop (record-type-parent r) (cons r acc)) acc))]
+               [fields (apply append
+                         (map (lambda (r)
+                                (let ([names (vector->list (record-type-field-names r))])
+                                  (map (lambda (i name) (cons name (record-accessor r i))) (iota (length names)) names)))
+                              rtds))]
+               [_ (unless (and (eq? (record-type-name (car rtds)) 'hashtable) (eq? (car (cadr fields)) 'mutable?))
+                    (error 'freeze "unexpected hashtable layout"))]
+               [ctor (record-constructor (make-record-constructor-descriptor rtd #f #f))]
+               [a (list->vector (map cdr fields))]
+               [acc (lambda (i) (vector-ref a i))]
+               [freeze
+                 (case (vector-length a)
+                   [(7) (let ([a0 (acc 0)] [a2 (acc 2)] [a3 (acc 3)] [a4 (acc 4)] [a5 (acc 5)] [a6 (acc 6)])
+                          (lambda (h) (ctor (a0 h) #f (a2 h) (a3 h) (a4 h) (a5 h) (a6 h))))]
+                   [(8) (let ([a0 (acc 0)] [a2 (acc 2)] [a3 (acc 3)] [a4 (acc 4)] [a5 (acc 5)] [a6 (acc 6)] [a7 (acc 7)])
+                          (lambda (h) (ctor (a0 h) #f (a2 h) (a3 h) (a4 h) (a5 h) (a6 h) (a7 h))))]
+                   [else (error 'freeze "unexpected hashtable layout")])]
+               [t (freeze (fill-table! (new-table) (list 'a 1 "b" 2 3 4 1.5 5)))])
+          (if (and (not (hashtable-mutable? t)) (fx= (hashtable-size t) 4)
+                   (eqv? (hashtable-ref t 'a #f) 1) (eqv? (hashtable-ref t "b" #f) 2)
+                   (eqv? (hashtable-ref t 3 #f) 4) (eqv? (hashtable-ref t (jkey 1.5) #f) 5)
+                   (guard (c [#t #t]) (hashtable-set! t 'z 1) #f))
+              freeze
+              copy)))))
+  (define ($make-struct . kvs) (freeze-new-table! (fill-table! (new-table) kvs)))
   (define ($make-array . xs) (list->jarray xs))
   (define ($make-buffer s) (string->jbuffer s))
   (define $table $make-table)
