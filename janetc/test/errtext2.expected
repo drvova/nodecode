@@ -1,0 +1,43 @@
+false expected non-negative number of repetitions
+false bad slot #1, expected 32 bit signed integer, got "x"
+false start index 5 out of range [-4,3]
+false end index -5 out of range [-4,3]
+false expected non-empty pattern
+false bad slot #1, expected string, symbol, keyword or buffer, got 1
+false expected non-negative start index
+false bad slot #0, expected string, symbol, keyword or buffer, got nil
+false bad slot #1, expected 32 bit signed integer, got :x
+true A
+false bad slot #1, expected number, got :x
+false bad slot #2, expected 32 bit signed integer, got nil
+true 3
+false bad slot #0, expected array, got :a
+false insertion index 5 out of range [0,2]
+false insertion index -2 out of range [0,2]
+false removal index 3 out of range [0,2]
+false expected non-negative integer for argument n, got -1
+false bad slot #1, expected 32 bit signed integer, got 1.5
+false bad slot #0, expected non-negative 32 bit signed integer, got -1
+false expected indexed type for argument 2, got 2
+false bad slot #2, expected 32 bit signed integer, got 1.5
+false bad slot #1, expected string, symbol, keyword or buffer, got true
+false n must be non-negative
+false bad slot #1, expected 32 bit signed integer, got :x
+false bad slot #1, expected table, got 1
+false bad slot #0, expected tuple, got 1
+false bad slot #0, expected number, got :x
+false bad slot #1, expected number, got nil
+false bad slot #1, expected number, got :x
+false bad slot #1, expected non-negative 32 bit signed integer, got -1
+false bad slot #0, expected number, got :x
+false fiber function must accept 0 or 1 arguments
+false bad slot #0, expected function, got 1
+false invalid flag z, expected a, t, d, e, u, y, w, r, i, or p
+false expected fiber, got 1
+false invalid flag q, expected w, a, or r
+false invalid flag z, expected +, b, or n
+false bad slot #0, expected core/file, got 1
+false expected one of :all, :line, got :foo
+false expected positive integer
+false expected one of :cur, :set, :end, got :bad
+false file is closed

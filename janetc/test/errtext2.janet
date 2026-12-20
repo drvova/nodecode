@@ -1,0 +1,57 @@
+# Argument-check error messages, as capi.c and the core modules word them.
+(defn t [f]
+  (def [ok v] (protect (f)))
+  (print ok " " v))
+# string
+(t |(string/repeat "ab" -1))
+(t |(string/repeat "ab" "x"))
+(t |(string/slice "abc" 5))
+(t |(string/slice "abc" 0 -5))
+(t |(string/find "" "abc"))
+(t |(string/find "a" 1))
+(t |(string/find "a" "abc" -1))
+(t |(string/has-prefix? nil "abc"))
+(t |(string/from-bytes 65 :x))
+(t |(string/from-bytes 321))
+(t |(string/format "%f" :x))
+(t |(string/format "%d %c" 1 nil))
+(t |(length (string/trim "\0a\0")))
+# array
+(t |(array/fill :a))
+(t |(array/insert @[1 2] 5 0))
+(t |(array/insert @[1 2] -5 0))
+(t |(array/remove @[1 2] 3))
+(t |(array/remove @[1 2] 0 -1))
+(t |(array/slice @[1 2 3] 1.5))
+(t |(array/new-filled -1))
+(t |(array/join @[] [1] 2))
+# buffer
+(t |(buffer/push @"" :a 1.5))
+(t |(buffer/push @"" true))
+(t |(buffer/popn @"ab" -1))
+(t |(buffer/push-byte @"" :x))
+# table, tuple
+(t |(table/setproto @{} 1))
+(t |(tuple/type 1))
+# math
+(t |(math/sin :x))
+(t |(math/pow 2 nil))
+(t |(range 1 :x))
+(t |(math/rng-int (math/rng 1) -1))
+# os
+(t |(os/sleep :x))
+# fiber
+(t |(fiber/new (fn [a b] a)))
+(t |(fiber/new 1))
+(t |(fiber/new (fn []) :z))
+(t |(resume 1))
+# file
+(t |(file/open "errtext2-unused" :q))
+(t |(file/open "errtext2-unused" :rz))
+(t |(file/close 1))
+(def f (file/temp))
+(t |(file/read f :foo))
+(t |(file/read f -1))
+(t |(file/seek f :bad))
+(file/close f)
+(t |(file/write f "x"))

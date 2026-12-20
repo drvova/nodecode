@@ -34,5 +34,5 @@
 (false "<function one> called with 2 arguments, expected 1")
 (false "<function f> called with 2 arguments, expected 1")
 (false "<function v> called with 1 argument, expected 2")
-(false "<function v> called with 0 arguments, expected 2")
+(false "fiber function must accept 0 or 1 arguments")
 (false "<function f> called with 2 arguments, expected 1")
