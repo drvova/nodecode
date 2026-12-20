@@ -45,8 +45,11 @@
 (print (ev/count c2) (ev/capacity c2) (ev/take c2))
 (def tc (ev/thread-chan 3))
 (ev/give tc :v)
-(def tc2 (rt tc))
-(print (ev/count tc2) (ev/capacity tc2) (ev/take tc2))
+# Bytes only: unmarshalling a thread channel needs a JANET_THREADS build (marsh.c
+# janet_unmarshal_abstract_threaded). ev.c janet_chan_pack stores :v as a marshalled buffer.
+(print (bytes tc))
+(ev/give tc 7)
+(print (bytes tc))
 (def p (rt (peg/compile ~{:main (some (+ :d (set "xy")))})))
 (print (type p) " " (deep= (peg/match p "1x2y") @[]) " " (peg/match p "z"))
 (def p2 (rt (peg/compile [3 "ab"])))
