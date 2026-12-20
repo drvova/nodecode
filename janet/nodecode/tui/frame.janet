@@ -436,6 +436,13 @@
   # status rows stand over the footer: else the blank there is lent in its
   # place, and the session's header stays over the menu.
   (def menu-keeps-header (and footed (= :menu (model :band-lent)) (not (model :landing)) (nil? cell-bar)))
+  # The band over the menu: a fragment of a line gone (tui/model), its rows
+  # are blank under the header, which heads the window as it does with no
+  # band lent.  HEADED: the header is over the band already.
+  (defn menu-band [headed]
+    (if-let [gone (model :band-gone)]
+      [header (layout/space :height (if headed gone (max 0 (dec gone))))]
+      (if headed [header band] [band])))
   (def screen
     (layout/column {:keep :end}
       ;(cond squeezed [(if landing-top (blank) header) ;(seq [_ :range [0 (- (max 0 spare) (if live 1 0))]] (blank)) ;(if live [live-row] [])]
@@ -444,9 +451,9 @@
              # Footed and short, its gap too, and the blank under the box.
              (= :landing-gaps (model :band-lent)) [band]
              # The menu short of rows: footed, the gap under the band is its too.
-             (= :menu (model :band-lent)) (cond menu-keeps-header [header band] footed [band] [band (blank)])
+             (= :menu (model :band-lent)) (cond menu-keeps-header (menu-band true) footed (menu-band false) [;(menu-band false) (blank)])
              # Footed, a menu a few rows short has the header's blanks and the gap: the header stays.
-             (= :menu-pads (model :band-lent)) [header band]
+             (= :menu-pads (model :band-lent)) (menu-band true)
              # A turn running under a panel, or a band too short to read: the
              # header's blanks are the band's (tui/model).
              (and panel footed (= :header (model :band-lent))) [header band]

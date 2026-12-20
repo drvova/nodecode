@@ -801,8 +801,12 @@
                   (= :landing-gaps lent-kind) (if (model :cell-bar-shown) 4 5)
                   lent-kind 3 0))
   (def height (max (if (or docked (= 5 menu)) 0 1) (+ base lent)))
-  # Over a docked panel, a band that would show under two rows of text
-  # (the tail of a wrapped line between blanks) shows none.
-  (put band :height (if (and docked (nil? lent-kind) (band-fragment? band height)) 0 height))
+  # Over a docked panel or the slash menu, a band that would show under two
+  # rows of text (the tail of a wrapped line between blanks) shows none.
+  # Over the menu its rows go blank under the header, which keeps the top
+  # (:band-gone, the rows given up, for tui/frame).
+  (def gone (and (or (and docked (nil? lent-kind)) (pos? menu)) (band-fragment? band height)))
+  (put model :band-gone (when (and gone (pos? menu)) height))
+  (put band :height (if gone 0 height))
   (set-band-window-offset band (if (model :follow-bottom) (band-window-max-offset band) (band :top)))
   model)

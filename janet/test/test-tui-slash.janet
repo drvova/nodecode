@@ -5025,4 +5025,26 @@
       (press model :escape)
       (check (nil? (dialog/current model)) (string way ": Esc closes, not back to Help")))))
 
+(deftest "slash menu at 12-17 rows: a band that would show a lone tail of the reply shows none, the header kept at the top"
+  (each h [12 13 14 15 16 17]
+    (def model (frame-model 80 h))
+    (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+    (defn ev [type payload] {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+    (each e [(ev "turn.started" {"model" "m1" "provider" "mock"})
+             (ev "turn.input_committed" {"content" "say hi" "disposition" "started" "role" "user"})
+             (ev "turn.assistant_message_completed"
+                 {"message" {"content" "Hi! I am Nodecode, up and running. What would you like to work on?"}})
+             (ev "turn.completed" {"rounds" 1})]
+      (frame/update model @{:type :gateway-frame :frame {"payload" {"type" "session_stream_event" "frame" {"event" e}}}}))
+    (frame/update model (msg/tick))
+    (frame/compose-frame model)
+    (type-string model "/")
+    (frame/compose-frame model)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def said (string/format "80x%d:\n%s" h (string/join rows "\n")))
+    (check (= h (length rows)) (string "the frame keeps its height at " said))
+    (check (not (find |(= "on?" (string/trim (string/replace "▐" "" $))) rows)) (string "no lone tail at " said))
+    (check (string/find "say hi" (first rows)) (string "the header heads the window at " said))
+    (check (string/find "mock m1" (rows (- h 2))) (string "the footer stays at the bottom at " said))))
+
 (finish)
