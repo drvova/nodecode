@@ -4596,4 +4596,20 @@
     (put connection/connection-checks key nil)
     (press model :escape)))
 
+(deftest "sheet: Esc back from what /settings opened keeps the search typed there, on the row it opened"
+  (def model (frame-model 80 24))
+  (frame/run-slash model "/settings")
+  (type-string model "trans")
+  (press model :enter)
+  (check (= "Transcript view" ((dialog/current model) :title)) "the search's row opens")
+  (press model :escape)
+  (def back (dialog/current model))
+  (check (and back (dialog/sheet? back) (= "Settings" (back :title))) "Esc comes back to Settings")
+  (check (= "trans" (back :query)) (string/format "the search is still typed: %j" (back :query)))
+  (check (= "Transcript view" ((sheet/list-sheet-chosen back) :label)) "on the row it opened from")
+  (press model :escape)
+  (check (= "" ((dialog/current model) :query)) "Esc clears the search first")
+  (press model :escape)
+  (check (nil? (dialog/current model)) "then closes Settings"))
+
 (finish)
