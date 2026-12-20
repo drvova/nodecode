@@ -254,16 +254,8 @@
 (defn command
   "/mistral-vibe: the key's state and its panel; login, logout, status."
   [args session-id]
-  (def [verb] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "" (let [t (status-text)] [t (panel t)])
-      "login" (login)
-      "logout" (logout)
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "mistral-vibe")
-      "status" (status-text)
-      (verbs/no-choice-text "mistral-vibe" verb ["login" "logout" "accounts" "status"]))
-    ([e] (string "mistral-vibe: " (signin/failure-text e)))))
+  (signin/command id args [["login" (fn [_] (login))] ["logout" (fn [_] (logout))]] status-text panel
+                  :bare-fallback true))
 
 (def manual
   "Mistral Vibe on api.mistral.ai: the provider `mistral-vibe' signs in with

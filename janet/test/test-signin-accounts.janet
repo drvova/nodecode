@@ -112,6 +112,30 @@
   (def [text3] (run "frobnicate"))
   (check (string/find " accounts has no choice named “frobnicate”: it takes list, use NAME, add NAME, rename OLD NEW, signout NAME or delete NAME." text3) text3))
 
+(deftest "/<cell>: one dispatch for every sign-in cell"
+  (defn panel [t] {:panel t})
+  (defn run [line &named bare]
+    (signin/command "acme" line
+                    [["login" (fn [rest] (string "login:" rest))]
+                     ["code" (fn [rest] (string "code:" rest))]
+                     ["logout" (fn [_] (signin/fail "acme: gone already"))]]
+                    (fn [] "acme: signed out") panel :command "ac" :dedupe-prefix bare :bare-fallback bare))
+  (check (deep= ["acme: signed out" {:panel "acme: signed out"}] (run "")))
+  (check (= "acme: signed out" (run "status")))
+  (check (= "login:x y" (run "Login  x y")) "the verb in any case, the rest trimmed")
+  (check (= "code:abc" (run "code abc")))
+  (check (string/find "ac accounts: " (first (run "accounts list"))) "accounts goes to accounts-command")
+  (def [text p] (run "frob"))
+  (check (= "/ac has no choice named “frob”: it takes login, code, logout, accounts or status." text) text)
+  (check (deep= {:panel "acme: signed out"} p) "beside the panel")
+  (check (string? (run "frob" :bare true)) "bare: the text alone")
+  (check (= "ac: acme: gone already" (run "logout")) "a failure says the command")
+  (check (= "acme: gone already" (signin/command "acme" "logout" [["logout" (fn [_] (signin/fail "acme: gone already"))]]
+                                                (fn [] "") panel :dedupe-prefix true))
+         "with dedupe-prefix, not twice")
+  (check (= "own" (signin/command "acme" "status" [["status" (fn [_] "own")]] (fn [] "") panel))
+         "a declared status replaces the shared one"))
+
 (deftest "a sign-in panel gains an Accounts row"
   (def p (signin/panel "Acme" "acme: signed in" [["Sign in" "/acme login" "at Acme"]
                                                  ["Sign out" "/acme logout" ""]]))

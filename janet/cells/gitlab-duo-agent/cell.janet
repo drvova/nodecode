@@ -327,18 +327,12 @@
 (defn command
   "/gitlab-duo-agent typed alone answers its panel; a row runs one of its lines."
   [args session-id]
-  (def [verb rest] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "" (let [t (status-text)] [t (panel t)])
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "gitlab-duo-agent")
-      "status" (status-text)
-      "login" (let [t (start-login)] [t (panel (status-text))])
-      "code" (paste rest)
-      "models" (models-command)
-      "logout" (logout)
-      [(verbs/no-choice-text "gitlab-duo-agent" verb ["login" "code" "models" "logout" "accounts" "status"]) (panel (status-text))])
-    ([e] (string "gitlab-duo-agent: " (signin/failure-text e)))))
+  (signin/command id args
+                  [["login" (fn [_] (let [t (start-login)] [t (panel (status-text))]))]
+                   ["code" paste]
+                   ["models" (fn [_] (models-command))]
+                   ["logout" (fn [_] (logout))]]
+                  status-text panel))
 
 # -------------------------------------------------------------- the cell
 

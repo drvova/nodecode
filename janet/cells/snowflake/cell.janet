@@ -382,18 +382,11 @@
 (defn command
   "/snowflake typed alone answers its panel; login [ACCOUNT], code ADDRESS, logout, status."
   [args session-id]
-  (def [verb rest] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "login" (let [a (login rest)] [a (panel (status-text))])
-      "code" (paste rest)
-      "logout" (logout)
-      "" (let [t (status-text)] [t (panel t)])
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "snowflake")
-      "status" (status-text)
-      [(verbs/no-choice-text "snowflake" verb ["login" "code" "logout" "accounts" "status"]) (panel (status-text))])
-    ([e] (let [t (signin/failure-text e)]
-           (if (string/has-prefix? "snowflake: " t) t (string "snowflake: " t))))))
+  (signin/command id args
+                  [["login" (fn [rest] (let [a (login rest)] [a (panel (status-text))]))]
+                   ["code" paste]
+                   ["logout" (fn [_] (logout))]]
+                  status-text panel :dedupe-prefix true))
 
 (define-cell snowflake
   :section ["snowflake"]

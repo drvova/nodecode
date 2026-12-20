@@ -97,17 +97,11 @@
 (defn command
   "/devin typed alone answers its panel; login, code ADDRESS, logout, status."
   [args session-id]
-  (def [verb rest] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "" (let [t (status-text)] [t (panel t)])
-      "login" (let [a (login)] [a (panel (status-text))])
-      "code" (paste rest)
-      "logout" (logout)
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "devin")
-      "status" (status-text)
-      [(verbs/no-choice-text "devin" verb ["login" "code" "logout" "accounts" "status"]) (panel (status-text))])
-    ([e] (string "devin: " (signin/failure-text e)))))
+  (signin/command id args
+                  [["login" (fn [_] (let [a (login)] [a (panel (status-text))]))]
+                   ["code" paste]
+                   ["logout" (fn [_] (logout))]]
+                  status-text panel))
 
 # ------------------------------------------------------------------ cell
 

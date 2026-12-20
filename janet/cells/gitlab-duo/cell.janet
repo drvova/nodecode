@@ -402,17 +402,11 @@
 (defn command
   "/gitlab-duo typed alone answers its panel; login, code ADDRESS, logout, status."
   [args session-id]
-  (def [verb rest] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "" (let [t (status-text)] [t (panel t)])
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "gitlab-duo")
-      "status" (status-text)
-      "login" (let [a (login)] [a (panel (status-text))])
-      "code" (paste rest)
-      "logout" (logout)
-      [(verbs/no-choice-text "gitlab-duo" verb ["login" "code" "logout" "accounts" "status"]) (panel (status-text))])
-    ([e] (string "gitlab-duo: " (signin/failure-text e)))))
+  (signin/command id args
+                  [["login" (fn [_] (let [a (login)] [a (panel (status-text))]))]
+                   ["code" paste]
+                   ["logout" (fn [_] (logout))]]
+                  status-text panel))
 
 (defn- address [cfg key]
   (def v (get cfg key))

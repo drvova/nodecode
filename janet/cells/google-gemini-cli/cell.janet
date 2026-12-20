@@ -466,17 +466,11 @@
 (defn command
   "/google-gemini-cli typed alone answers its panel; login, code ADDRESS, logout, status."
   [args session-id]
-  (def [verb rest] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "" (let [t (status-text)] [t (panel t)])
-      "login" (let [a (login)] [a (panel (status-text))])
-      "code" (paste rest)
-      "logout" (logout)
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "google-gemini-cli")
-      "status" (status-text)
-      [(verbs/no-choice-text "google-gemini-cli" verb ["login" "code" "logout" "accounts" "status"]) (panel (status-text))])
-    ([e] (string id ": " (signin/failure-text e)))))
+  (signin/command id args
+                  [["login" (fn [_] (let [a (login)] [a (panel (status-text))]))]
+                   ["code" paste]
+                   ["logout" (fn [_] (logout))]]
+                  status-text panel))
 
 (define-cell google-gemini-cli
   :section ["google-gemini-cli"]

@@ -764,3 +764,28 @@
     "remove" (accounts-command id (string "delete " rest) command :login-id login-id)
     (shown (verbs/no-choice-text (string command " accounts") verb
                                ["list" "use NAME" "add NAME" "rename OLD NEW" "signout NAME" "delete NAME"]))))
+
+(defn command
+  "/<COMMAND> ARGS of the cell signing in as provider ID (COMMAND defaults to
+  ID): alone, STATUS-TEXT's answer beside its PANEL, (fn [summary]); status,
+  that text; accounts REST, accounts-command; each of VERBS, an ordered list
+  of [verb (fn [rest] ...)], its own answer. A verb declared as accounts or
+  status replaces the shared one. Any other verb is refused naming the
+  declared verbs, then accounts and status, beside the panel (bare, with
+  BARE-FALLBACK). A failure answers `COMMAND: why' (DEDUPE-PREFIX: unless
+  the why says COMMAND already)."
+  [id args verbs status-text panel &named command dedupe-prefix bare-fallback]
+  (def command (or command id))
+  (def [verb rest] (verb-and-rest args))
+  (try
+    (if-let [own (find |(= verb ($ 0)) verbs)]
+      ((own 1) rest)
+      (case verb
+        "" (let [t (status-text)] [t (panel t)])
+        "status" (status-text)
+        "accounts" (accounts-command id rest command)
+        (let [names (seq [[v] :in verbs :unless (index-of v ["accounts" "status"])] v)
+              t (verbs/no-choice-text command verb [;names "accounts" "status"])]
+          (if bare-fallback t [t (panel (status-text))]))))
+    ([e] (let [prefix (string command ": ") why (failure-text e)]
+           (if (and dedupe-prefix (string/has-prefix? prefix why)) why (string prefix why))))))

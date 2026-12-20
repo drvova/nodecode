@@ -240,16 +240,7 @@
 (defn command
   "/muse-code typed alone answers its panel; login, logout, status."
   [args session-id]
-  (def [verb] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "login" (login)
-      "logout" (logout)
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "muse-code")
-      "status" (status-text)
-      "" (let [t (status-text)] [t (panel t)])
-      [(verbs/no-choice-text "muse-code" verb ["login" "logout" "accounts" "status"]) (panel (status-text))])
-    ([e] (string "muse-code: " (signin/failure-text e)))))
+  (signin/command id args [["login" (fn [_] (login))] ["logout" (fn [_] (logout))]] status-text panel))
 
 (define-cell muse-code
   :section ["muse-code"]

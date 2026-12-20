@@ -586,17 +586,10 @@
 (defn command
   "/github-copilot typed alone answers its panel; login [DOMAIN], logout, status."
   [args session-id]
-  (def [verb rest] (signin/verb-and-rest args))
-  (def arg (first (filter |(not (empty? $)) (string/split " " rest))))
-  (try
-    (case verb
-      "login" (login arg)
-      "logout" (logout)
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "github-copilot")
-      "status" (status-text)
-      "" (let [t (status-text)] [t (panel t)])
-      [(verbs/no-choice-text "github-copilot" verb ["login" "logout" "accounts" "status"]) (panel (status-text))])
-    ([e] (string "github-copilot: " (signin/failure-text e)))))
+  (signin/command id args
+                  [["login" (fn [rest] (login (first (filter |(not (empty? $)) (string/split " " rest)))))]
+                   ["logout" (fn [_] (logout))]]
+                  status-text panel))
 
 (define-cell github-copilot
   :section ["github-copilot"]

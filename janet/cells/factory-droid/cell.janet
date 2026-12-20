@@ -487,16 +487,7 @@
 (defn command
   "/factory-droid typed alone answers its panel; login, logout, status."
   [args session-id]
-  (def [verb] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "login" (login)
-      "logout" (logout)
-      "" (let [t (status-text)] [t (panel t)])
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "factory-droid")
-      "status" (status-text)
-      [(verbs/no-choice-text "factory-droid" verb ["login" "logout" "accounts" "status"]) (panel (status-text))])
-    ([e] (string "factory-droid: " (signin/failure-text e)))))
+  (signin/command id args [["login" (fn [_] (login))] ["logout" (fn [_] (logout))]] status-text panel))
 
 (define-cell factory-droid
   :section ["factory-droid"]

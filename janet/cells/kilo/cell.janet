@@ -144,17 +144,11 @@
 (defn command
   "/kilo typed alone answers its panel; login, logout, status."
   [args session-id]
-  (def [verb] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "login" (login)
-      "logout" (do (signin/cancel id) (signin/save id nil) (notice nil :key id)
-                 "kilo: signed out; the kilo token is gone from auth.json")
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "kilo")
-      "status" (status-text)
-      "" (let [t (status-text)] [t (panel t)])
-      (let [t (status-text)] [(verbs/no-choice-text "kilo" verb ["login" "logout" "accounts" "status"]) (panel t)]))
-    ([e] (string "kilo: " (signin/failure-text e)))))
+  (signin/command id args
+                  [["login" (fn [_] (login))]
+                   ["logout" (fn [_] (signin/cancel id) (signin/save id nil) (notice nil :key id)
+                               "kilo: signed out; the kilo token is gone from auth.json")]]
+                  status-text panel))
 
 (define-cell kilo
   :section ["kilo"]

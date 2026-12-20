@@ -336,17 +336,11 @@
 (defn command
   "/zai-coding-plan typed alone answers its panel; login, code TEXT, logout, status."
   [args session-id]
-  (def [verb rest] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "" (let [t (status-text)] [t (panel t)])
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "zai-coding-plan")
-      "status" (status-text)
-      "login" (let [a (login)] [a (panel (status-text))])
-      "code" (paste rest)
-      "logout" (logout)
-      [(verbs/no-choice-text "zai-coding-plan" verb ["login" "code" "logout" "accounts" "status"]) (panel (status-text))])
-    ([e] (string "zai-coding-plan: " (signin/failure-text e)))))
+  (signin/command id args
+                  [["login" (fn [_] (let [a (login)] [a (panel (status-text))]))]
+                   ["code" paste]
+                   ["logout" (fn [_] (logout))]]
+                  status-text panel))
 
 (define-cell zai-coding-plan
   :section ["zai-coding-plan"]

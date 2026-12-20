@@ -136,16 +136,7 @@
 (defn command
   "/cursor typed alone answers its panel; login, logout, status."
   [args session-id]
-  (def [verb] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "" (let [t (status-text)] [t (panel t)])
-      "login" (login)
-      "logout" (logout)
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "cursor")
-      "status" (status-text)
-      [(verbs/no-choice-text "cursor" verb ["login" "logout" "accounts" "status"]) (panel (status-text))])
-    ([e] (string id ": " (signin/failure-text e)))))
+  (signin/command id args [["login" (fn [_] (login))] ["logout" (fn [_] (logout))]] status-text panel))
 
 (define-cell cursor
   :section ["cursor"]

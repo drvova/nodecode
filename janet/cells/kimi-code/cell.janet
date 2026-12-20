@@ -387,16 +387,7 @@
 (defn command
   "/kimi-code typed alone answers its panel; login, logout, status."
   [args session-id]
-  (def [verb] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "login" (login)
-      "logout" (logout)
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "kimi-code")
-      "status" (status-text)
-      "" (let [t (status-text)] [t (panel t)])
-      [(verbs/no-choice-text "kimi-code" verb ["login" "logout" "accounts" "status"]) (panel (status-text))])
-    ([e] (string "kimi-code: " (signin/failure-text e)))))
+  (signin/command id args [["login" (fn [_] (login))] ["logout" (fn [_] (logout))]] status-text panel))
 
 (define-cell kimi-code
   :section ["kimi-code"]

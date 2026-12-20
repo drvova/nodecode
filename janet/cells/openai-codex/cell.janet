@@ -175,21 +175,18 @@
 (defn command
   "/openai-codex typed alone answers its panel; login, code ADDRESS, logout, status."
   [args session-id]
-  (def [verb rest] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "login" (let [a (login)] [a (panel (status-text))])
-      "code" (paste-code rest)
-      "logout" (do (signin/cancel id) (signin/save id nil) (forget-catalogue id) (say nil)
-                 "openai-codex: signed out; the token is gone from auth.json")
-      "accounts" (let [answer (signin/accounts-command id (get (signin/verb-and-rest args) 1) "openai-codex")]
-                   # another account may be offered another catalogue
-                   (forget-catalogue id)
-                   answer)
-      "status" (string (status-text) "\n" (catalogue-status))
-      "" (let [t (status-text)] [t (panel t)])
-      (let [t (status-text)] [(verbs/no-choice-text "openai-codex" verb ["login" "code" "logout" "accounts" "status"]) (panel t)]))
-    ([e] (string "openai-codex: " (signin/failure-text e)))))
+  (signin/command id args
+                  [["login" (fn [_] (let [a (login)] [a (panel (status-text))]))]
+                   ["code" paste-code]
+                   ["logout" (fn [_] (signin/cancel id) (signin/save id nil) (forget-catalogue id) (say nil)
+                               "openai-codex: signed out; the token is gone from auth.json")]
+                   ["accounts" (fn [rest]
+                                 (def answer (signin/accounts-command id rest "openai-codex"))
+                                 # another account may be offered another catalogue
+                                 (forget-catalogue id)
+                                 answer)]
+                   ["status" (fn [_] (string (status-text) "\n" (catalogue-status)))]]
+                  status-text panel))
 
 # ------------------------------------------------------------- the cell
 

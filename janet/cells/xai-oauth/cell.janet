@@ -155,16 +155,7 @@
 (defn command
   "/xai-oauth typed alone answers its panel; login, logout, status."
   [args session-id]
-  (def [verb] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "login" (login)
-      "logout" (logout)
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "xai-oauth")
-      "status" (status)
-      "" (let [t (status)] [t (panel t)])
-      (let [t (status)] [(verbs/no-choice-text "xai-oauth" verb ["login" "logout" "accounts" "status"]) (panel t)]))
-    ([e] (string "xai-oauth: " (signin/failure-text e)))))
+  (signin/command id args [["login" (fn [_] (login))] ["logout" (fn [_] (logout))]] status panel))
 
 # ------------------------------------------------------------- the cell
 

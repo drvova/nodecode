@@ -234,17 +234,11 @@
 (defn command
   "/openrouter typed alone answers its panel; login, code TEXT, logout, status."
   [args session-id]
-  (def [verb rest] (signin/verb-and-rest args))
-  (try
-    (case verb
-      "" (let [t (status-text)] [t (panel t)])
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "openrouter")
-      "status" (status-text)
-      "login" (let [a (login)] [a (panel (status-text))])
-      "code" (paste rest)
-      "logout" (logout)
-      [(verbs/no-choice-text "openrouter" verb ["login" "code" "logout" "accounts" "status"]) (panel (status-text))])
-    ([e] (string "openrouter: " (signin/failure-text e)))))
+  (signin/command id args
+                  [["login" (fn [_] (let [a (login)] [a (panel (status-text))]))]
+                   ["code" paste]
+                   ["logout" (fn [_] (logout))]]
+                  status-text panel))
 
 (defn- string-list [cfg k]
   (def v (get cfg k))
