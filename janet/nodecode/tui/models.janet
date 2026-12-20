@@ -51,8 +51,8 @@
    "openrouter" "openrouter.ai/keys"})
 
 
-(defn- show [model text &named error-p]
-  (composer/show-status model text :error-p error-p))
+(defn- show [model text &named error-p about]
+  (composer/show-status model text :error-p error-p :about about))
 
 # ------------------------------------------------------------- the key check
 
@@ -517,13 +517,16 @@
 (defn- write-backups
   "POST BODY to the failover route, say what it holds, and open /models on
   its Backup tab again, on the row whose value is SELECT when it is there,
-  the search SEARCH typed still narrowing it."
+  the search SEARCH typed still narrowing it.  What it holds goes with
+  that tab: never over the hints of a dialog opened from it (Add a backup)."
   [model body &opt select search]
   (api-call model "POST" "/api/gateway/failover" body
             (fn [model v]
+              (def tab (unless (model :dialog)
+                         (open-models-picker model :tab "backup" :select select :search search)
+                         (model :dialog)))
               (if (v :error) (show model (v :error) :error-p true)
-                (show model (backup-summary v)))
-              (unless (model :dialog) (open-models-picker model :tab "backup" :select select :search search)))))
+                (show model (backup-summary v) :about tab)))))
 
 (defn open-auxiliary-effort-picker
   "After an Auxiliary pick, the auxiliary model's reasoning ladder, the rung
