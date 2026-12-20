@@ -1829,13 +1829,13 @@
   (check (= "Google Trust Services" (facts :issuer)) "the issuer reads as its organization")
   (def rows (connection/connection-rows :not-private (merge @{:host "api.anthropic.com" :https true} facts) nil nil))
   (def texts (map 1 rows))
-  (check (find |(string/has-prefix? "TLS 1.3 · PQC, not intercepted" $) texts) "the version and a post-quantum group read on the wire row")
-  (check (find |(= $ "Certificate CN=api.anthropic.com · valid 2026-01-01 to 2027-01-01 · SHA-256\u00a00123456789abcdef…") texts)
+  (check (find |(string/has-prefix? "TLS\u00a01.3 · PQC, not intercepted" $) texts) "the version and a post-quantum group read on the wire row")
+  (check (find |(= $ "Certificate CN=api.anthropic.com · valid\u00a02026-01-01 to\u00a02027-01-01 · SHA-256\u00a00123456789abcdef…") texts)
          "the certificate row names the subject, validity and fingerprint")
   (check (empty? (connection/tls-peer-facts nil)) "a plain transport gives no facts")
   # Through a proxy the ✗ is the proxy's: it leads, the TLS to it after.
   (def proxied (connection/connection-rows :not-private (merge @{:host "api.anthropic.com" :https true :proxy "http://127.0.0.1:3128"} facts) nil nil))
-  (check (= [:no "Through proxy http://127.0.0.1:3128 · TLS 1.3 · PQC to it"] (tuple ;(first proxied))) (string/format "%q" (first proxied))))
+  (check (= [:no "Through proxy http://127.0.0.1:3128 · TLS\u00a01.3 · PQC to it"] (tuple ;(first proxied))) (string/format "%q" (first proxied))))
 
 # ---------------------------------------------------------------- end to end
 
@@ -3178,5 +3178,18 @@ print(json.dumps({"seen": seen}))
     (def lines (uitext/wrap text width))
     (check (not (find |(string/has-suffix? "SHA-256" (string/trimr $)) lines)) (string/format "%d: %q" width lines))
     (check (find |(string/find "9a1cff44a2cc5e74" $) lines) (string/format "%d: the fingerprint shown: %q" width lines))))
+
+(deftest "connection: /privacy wraps each value with its label, and no line ends or starts on a bare separator"
+  (def facts (connection/tls-peer-facts {:version "TLSv1.3" :subject "/CN=*.anthropic.com" :issuer "/C=US/O=Google Trust Services/CN=WE1"
+                                         :not-before "20261220000000Z" :not-after "20270119000000Z"
+                                         :fingerprint "9a1cff44a2cc5e740123456789abcdef"}))
+  (def rows (map 1 (connection/connection-rows :not-private (merge @{:host "api.anthropic.com" :https true :proxy "http://127.0.0.1:35101"} facts) nil nil)))
+  (each text (filter |(or (string/has-prefix? "Through" $) (string/has-prefix? "Certificate" $)) rows)
+    (each width (range 30 81)
+      (def lines (uitext/wrap text width))
+      (def said (string/format "%d: %q" width lines))
+      (check (not (find |(or (string/has-suffix? "·" $) (string/has-prefix? "·" (string/triml $))) lines)) said)
+      (check (not (find |(some (fn [label] (string/has-suffix? label $)) (if (string/has-prefix? "Certificate" text) [" valid" " to" "SHA-256"] [" TLS"])) lines)) said)
+      (check (not (find |(string/has-prefix? "1.3" $) lines)) said))))
 
 (finish)

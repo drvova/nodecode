@@ -286,12 +286,20 @@
   indents the lines past the first by that many columns (an item's words
   under its words, not under its marker); SOFT breaks a word wider than a
   row after a / , - _ or . (a path between its folders), as
-  break-fragments does."
+  break-fragments does.  A ` · ' separator a break falls beside goes: the
+  break parts the two facts, and a line ending on a bare `·' reads as one
+  cut."
   [text width &named hang soft]
   (def hang (min (or hang 0) (dec width)))
   (def pad (spaces hang))
-  (seq [[i [s e]] :pairs (break-fragments text width (- width hang) :soft soft)]
-    (def line (string/trimr (string/slice text s e) " "))
+  (def fragments (break-fragments text width (- width hang) :soft soft))
+  (seq [[i [s e]] :pairs fragments]
+    (var line (string/trimr (string/slice text s e) " "))
+    # A break at a ` · ' separator leaves it on neither row.
+    (when (and (< (inc i) (length fragments)) (string/has-suffix? " ·" line))
+      (set line (string/trimr (string/slice line 0 -3) " ")))
+    (when (and (pos? i) (string/has-prefix? "· " (string/triml line " ")))
+      (set line (string/slice (string/triml line " ") (length "· "))))
     # A row past the first starts at a word: the space a full row left
     # behind is not part of it (`weaknesses' `and', not ` and').
     (if (pos? i) (string pad (string/triml line " ")) line)))

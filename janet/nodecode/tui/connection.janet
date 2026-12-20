@@ -212,13 +212,14 @@
 (defn certificate-row
   "The peer certificate the handshake showed, as one source line: whom it
   names, until when, and the first bytes of its SHA-256 fingerprint; nil
-  when the probe read none.  A no-break space holds the fingerprint to its
-  label: a wrap moves them together, never leaving `SHA-256' at a line end."
+  when the probe read none.  A no-break space holds each value to its
+  label (`SHA-256', `valid', `to'): a wrap moves them together, never
+  leaving a label at a line end."
   [probe]
   (when (probe :fingerprint)
     [nil (string/join (filter identity
                               [(and (probe :subject) (string "Certificate " (string/triml (probe :subject) "/")))
-                               (and (probe :not-after) (string "valid " (clock-date (probe :not-before)) " to " (clock-date (probe :not-after))))
+                               (and (probe :not-after) (string "valid\u00a0" (clock-date (probe :not-before)) " to\u00a0" (clock-date (probe :not-after))))
                                (string "SHA-256\u00a0" (string/slice (probe :fingerprint) 0 16) "…")])
                       " · ")]))
 
@@ -231,7 +232,9 @@
   (def cloudflare (probe :cloudflare))
   (def stored (and terms (terms :stored)))
   (def tls (probe :tls))
-  (def wire (cond tls (string (string/replace "TLSv" "TLS " tls)
+  # A no-break space holds a version to its name: `TLS' never ends a line
+  # with `1.3' starting the next.
+  (def wire (cond tls (string (string/replace "TLSv" "TLS\u00a0" tls)
                               (if (peg/find ~(+ "mlkem" "MLKEM" "MlKem" "kyber" "Kyber" "KYBER") (or (probe :group) "")) " · PQC" ""))
                   (probe :https) "HTTPS"))
   (def issuer (probe :issuer))
