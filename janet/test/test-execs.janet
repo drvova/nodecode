@@ -37,10 +37,23 @@
 
 (defn finished [ev] (wait-until |(not= :running (ev :status)) 10) ev)
 
+# The gateway's watcher also collects frames, five times a second, and may
+# take one before a test does: a test reads both, what the watcher published
+# and what is still owed.
+(def watched @[])
+(organism/on-live (fn [payload _] (when (= "session_background_process_updated" (payload "type")) (array/push watched payload))))
+(defn frames-of [ev]
+  (def owed (execs/collect-updates))
+  (def all [;watched ;owed])
+  (array/clear watched)
+  (filter |(= (ev :id) (get-in $ ["process" "shell_session_id"])) all))
+
 (deftest "a frame carries the chunk since the last, a preview while running, and how it ended"
   (def ev (exec/start "(print \"one\") (ev/sleep 0.3) (print \"two\") :done" :session-id "s-frames"))
   (wait-until |(pos? (length (ev :output))))
-  (def first-frames (filter |(= (ev :id) (get-in $ ["process" "shell_session_id"])) (execs/collect-updates)))
+  # The watcher may already have sent the eval's silent first frame: only
+  # frames that carry output count here.
+  (def first-frames (filter |(not (empty? (get-in $ ["process" "output_b64"]))) (frames-of ev)))
   (check (= 1 (length first-frames)) "one frame for the new output")
   (def p (get-in first-frames [0 "process"]))
   (check (= "session_background_process_updated" (get-in first-frames [0 "type"])))
@@ -51,18 +64,18 @@
   (check (p "preview_b64") "a running eval carries its preview")
   (check (nil? (p "exit_code")) "no exit code while it runs")
   (finished ev)
-  (def last-frames (filter |(= (ev :id) (get-in $ ["process" "shell_session_id"])) (execs/collect-updates)))
+  (def last-frames (frames-of ev))
   (def q (get-in last-frames [0 "process"]))
   (check (= "exited" (q "status")))
   (check (= 4 (q "offset")) "the next chunk splices behind the first")
   (check (= "two\n" (string (util/base64-decode (q "output_b64")))))
   (check (= 0 (q "exit_code")))
-  (check (empty? (filter |(= (ev :id) (get-in $ ["process" "shell_session_id"])) (execs/collect-updates)))
+  (check (empty? (frames-of ev))
          "an ended eval says so once"))
 
 (deftest "a running eval that has printed nothing yet is framed once, at once"
   (def ev (exec/start "(ev/sleep 0.3) :quiet" :session-id "s-quiet"))
-  (defn mine [] (filter |(= (ev :id) (get-in $ ["process" "shell_session_id"])) (execs/collect-updates)))
+  (defn mine [] (frames-of ev))
   (def first-frames (mine))
   (check (= 1 (length first-frames)) "framed before any output")
   (check (= "running" (get-in first-frames [0 "process" "status"])))
