@@ -33,7 +33,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
+    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name $arity-fail $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/builtin-names $os/open $method
@@ -157,6 +157,11 @@
   ;; The value a `try` handler sees: the raised Janet value, or a message for host conditions.
   (define (jerror-value c)
     (cond [(jerror? c) (jerror-payload c)]
+          [(and (condition? c) (message-condition? c) (irritants-condition? c)
+                (equal? (condition-message c) "incorrect number of arguments ~s to ~s")
+                (let ([irr (condition-irritants c)]) (and (= (length irr) 2) (fixnum? (car irr)) (procedure? (cadr irr)))))
+           ;; Chez 10 names the count; Chez 9.5's message has only the procedure.
+           (arity-error-text (cadr (condition-irritants c)) (car (condition-irritants c)))]
           [(and (condition? c) (message-condition? c))
            (let ([msg (condition-message c)] [irr (if (irritants-condition? c) (condition-irritants c) '())])
              (string-append
@@ -842,6 +847,8 @@
   (define ($identity x) x)
   (define ($apply f . args)
     (let ([all (let loop ([xs args]) (if (null? (cdr xs)) ($->list (car xs)) (cons (car xs) (loop (cdr xs)))))])
+      (when (and (procedure? f) (not (logbit? (length all) (procedure-arity-mask f))))
+        ($arity-fail f (length all)))
       (apply $call f all)))
 
   ;; Janet lets data structures and keywords sit in call position.
@@ -1002,6 +1009,36 @@
   (define (core-function? f)
     (fill-core-registry!)
     (and (table-lookup $make-image-dict (jkey f) #f) #t))
+  (define (core-function-name f)
+    (fill-core-registry!)
+    (let ([n (table-lookup $make-image-dict (jkey f) #f)]) (and (symbol? n) n)))
+  ;; The Janet name of a compiled function (lowering binds a named fn as $:name), or #f.
+  (define (jfn-name f)
+    (let* ([o (and (procedure? f) (inspect/object f))]
+           [c (and o (eq? (o 'type) 'procedure) (o 'code))]
+           [n (and c (c 'name))])
+      (and (string? n) (fx> (string-length n) 2) (char=? (string-ref n 0) #\$) (char=? (string-ref n 1) #\:)
+           (substring n 2 (string-length n)))))
+  ;; A function's name as Janet's %v prints it in errors: <function name>, or its address.
+  (define (fn-error-name f)
+    (let ([n (jfn-name f)]) (if n (string-append "<function " n ">") ($describe f))))
+  ;; The error for calling f with n arguments: vm.c's for a function (expected def->arity,
+  ;; here the parameters the arity mask shows), janet_arity/janet_fixarity's for a builtin.
+  (define (arity-error-text f n)
+    (let* ([m (procedure-arity-mask f)]
+           [lo (let loop ([i 0]) (if (or (logbit? i m) (fx> i 64)) i (loop (fx+ i 1))))]
+           [hi (if (< m 0) -1 (fx- (integer-length m) 1))]
+           [ki (jkeys-fn-info f)])
+      (if (and (core-function? f) (not (jfn-name f)))
+          (cond [(fx= lo hi) (format "arity mismatch, expected ~a, got ~a" lo n)]
+                [(< n lo) (format "arity mismatch, expected at least ~a, got ~a" lo n)]
+                [else (format "arity mismatch, expected at most ~a, got ~a" hi n)])
+          (format "~a called with ~a argument~a, expected ~a" (fn-error-name f) n (if (eqv? n 1) "" "s")
+                  (cond [ki (vector-ref ki 0)] [(fx>= hi 0) hi] [else lo])))))
+  (define $arity-fail
+    (case-lambda
+      [(f n) (jerror-raise (arity-error-text f n))]
+      [(f n expected) (jfail "~a called with ~a argument~a, expected ~a" (fn-error-name f) n (if (eqv? n 1) "" "s") expected)]))
   (define (key<? a b)
     (let ([ra (type-rank a)] [rb (type-rank b)])
       (cond [(not (fx= ra rb)) (fx< ra rb)]
