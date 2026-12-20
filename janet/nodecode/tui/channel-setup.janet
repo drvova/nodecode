@@ -100,7 +100,7 @@
   [model setup]
   (when (and (setup :turned-on) (not (setup :kept)))
     (dialog/off-loop model (fn [] (cs/abandon setup))
-                     (fn [model r] (when (string? r) (composer/show-status model r))))))
+                     (fn [model r] (when (string? r) (composer/show-status model r :wrap true))))))
 
 (defn step-dialog
   "The open step of SETUP as a dialog."

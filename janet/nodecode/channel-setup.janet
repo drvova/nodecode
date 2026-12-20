@@ -236,12 +236,15 @@
                     (try [true (call setup "POST" "/api/gateway/cells" @{"name" cell "on" false})] ([e] [false e]))))
       (array/push (if ok off stayed) cell))
     # Something written but the channel not complete: what was typed is
-    # kept for the next setup, and the channel goes off till then.
-    (def lead (if (setup :wrote) "Not finished (what you entered is kept)" "Nothing saved"))
+    # kept for the next setup, and the channel goes off till then.  What
+    # went off comes first, the channel by its name (Discord): a narrow
+    # window's one status row cuts the sentence's end.
+    (def tail (if (setup :wrote) "not finished, what you entered is kept" "nothing saved"))
+    (defn named [cells] (string/join (map |(if (= $ (string cell-prefix (setup :channel))) (channel-label setup) $) cells) " and "))
     (cond
-      (empty? stayed) (string lead ": " (string/join off " and ") " " (if (= 1 (length off)) "is" "are") " off again")
-      (empty? off) (string lead ", yet " (string/join stayed " and ") " stays on: /cells turns it off")
-      (string lead ": " (string/join off " and ") " off again; " (string/join stayed " and ") " stays on for the channels that use it"))))
+      (empty? stayed) (string (named off) " " (if (= 1 (length off)) "is" "are") " off again: " tail)
+      (empty? off) (string (named stayed) " stays on: /cells turns it off; " tail)
+      (string (named off) " off again, " (named stayed) " stays on for the channels that use it: " tail))))
 
 (defn secrets
   "The secrets SECTION takes by reference, in its order, each {noun env

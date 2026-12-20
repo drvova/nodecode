@@ -1916,14 +1916,22 @@
                     (seg :text (string " " (unit 1)) :tone (tone target) :target target)])
                  [(seg :text unit :tone :muted)])))
   (def tight (docked-tight? model dialog))
+  # A status too long for the key row runs on over the blank under it
+  # (`Discord is off again:' / `nothing saved'), the panel's height kept;
+  # a tight panel has no blank to give, and cuts it.
+  (def said-lines (when said (text/wrap (string/replace-all "\n" " " (said :text)) (docked-panel-room width))))
+  (def said-seg |(seg :text $ :tone (if (said :error-p) :danger :muted)))
+  (def run-on (and said (not tight) (> (length said-lines) 1)))
   (layout/column
     {}
     ;(if tight [] [(line nil [] surface)])
-    (line :keys (if said
-                  [(seg :text (string/replace-all "\n" " " (said :text)) :tone (if (said :error-p) :danger :muted))]
-                  (fitted-hint-segs (tight-units units (docked-panel-room width)) (docked-panel-room width)))
+    (line :keys (cond run-on [(said-seg (first said-lines))]
+                      said [(said-seg (string/replace-all "\n" " " (said :text)))]
+                      (fitted-hint-segs (tight-units units (docked-panel-room width)) (docked-panel-room width)))
           surface :mark dialog-row-overflow-mark)
-    ;(if tight [] [(line nil [] surface)])))
+    ;(cond tight []
+            run-on [(line nil [(said-seg (string/join (array/slice said-lines 1) " "))] surface :mark dialog-row-overflow-mark)]
+            [(line nil [] surface)])))
 
 (defn- docked-panel
   "The open docked DIALOG's panel WIDTH wide and ROWS tall, a ui/layout

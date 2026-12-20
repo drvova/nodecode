@@ -1004,4 +1004,27 @@
         (check (= (bare want) (bare read)) (string/format "%d columns:\n%s\n%s" w want read))
         (press model :escape)))))
 
+(deftest "gateway setup: leaving a setup says what went off first, the channel by its name, the sentence whole on a narrow panel"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism)))
+  (defer (set channel-setup/make-call saved)
+    # WHOLE: where the sentence has the rows to show whole -- over the
+    # composer, or run on over the blank under a roomy panel's key row; a
+    # tight panel's one key row keeps what went off.
+    (each [w h back whole] [[40 16 true false] [40 30 true true] [40 16 false true] [33 14 true false]]
+      (def model (session-model w h))
+      (if back
+        (do (commands/open-gateway-dialog model) (choose model "Set up Discord"))
+        (channel-setup/open-channel-setup model "discord"))
+      (settle model |(and $ ($ :input-label)))
+      (press model :escape)
+      (var guard 0)
+      (while (and (nil? (model :composer-status)) (< (++ guard) 60)) (ev/sleep 0.05))
+      (def rows (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+      (def text (string/join rows "\n"))
+      (when back (check (= "Gateway" (get (dialog/current model) :title)) (string/format "%dx%d: back on the Gateway list" w h)))
+      (check (rows-carry? rows "Discord is off again:") (string/format "%dx%d: what went off\n%s" w h text))
+      (when whole (check (string/find "Discord is off again: nothing saved" (string/join rows " ")) (string/format "%dx%d: the sentence whole\n%s" w h text)))
+      (press model :escape))))
+
 (finish)

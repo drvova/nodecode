@@ -121,7 +121,7 @@
   (cs/start setup)
   (check (on? "channel-slack") "on, to read what it asks")
   (check (find |(string/find "leaving before you save turns it off" ($ 0)) (setup :done)) "and it says so, not that it is on for good")
-  (check (= "Nothing saved: channel-slack is off again" (cs/abandon setup)))
+  (check (= "Slack is off again: nothing saved" (cs/abandon setup)))
   (check (not (on? "channel-slack")) "off again")
   (check (nil? (cs/abandon setup)) "and once only"))
 
@@ -132,7 +132,7 @@
   (def setup (cs/new-setup call "slack"))
   (cs/start setup)
   (check (and (on? "channel-slack") (on? "channel-kit")) "the channel brings the kit on")
-  (check (= "Nothing saved: channel-slack and channel-kit are off again" (cs/abandon setup)) "both named")
+  (check (= "Slack and channel-kit are off again: nothing saved" (cs/abandon setup)) "both named")
   (check (not (on? "channel-kit")) "the kit off again")
   (check (not (on? "channel-slack")) "and the channel"))
 
@@ -147,7 +147,8 @@
   (check (= "app token" (get (cs/secret setup) 0))
          (string/format "the app token is asked: %q %q" (setup :step) (cs/secret setup)))
   (def left (cs/abandon setup))
-  (check (and left (string/has-prefix? "Not finished (what you entered is kept)" left)) (string "leaving says what is kept: " left))
+  (check (and left (string/has-prefix? "Slack" left) (string/has-suffix? " off again: not finished, what you entered is kept" left))
+         (string "leaving says what went off, then what is kept: " left))
   (check (not (on? "channel-slack")) "and the channel is off again"))
 
 # A loopback Slack Web API: every method answers ok, so the check reads
