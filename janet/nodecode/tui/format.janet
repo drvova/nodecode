@@ -49,6 +49,15 @@
   [[(d :year) (inc (d :month)) (inc (d :month-day))]
    (string (weekday-names (d :week-day)) " " (inc (d :month-day)) " " (month-names (d :month)))])
 
+(defn format-clock-stamp
+  "EPOCH-MS as a message's clock: `11:29 AM' on NOW-MS's day (default now),
+  `Mon 14 Dec, 4:07 AM' on an earlier or later one."
+  [epoch-ms &opt now-ms]
+  (def day (local-date (math/floor (/ epoch-ms 1000))))
+  (if (= (day 0) ((local-date (math/floor (/ (or now-ms (* 1000 (os/time))) 1000))) 0))
+    (format-clock-minute epoch-ms)
+    (string (day 1) ", " (format-clock-minute epoch-ms))))
+
 (defn age-ago
   "How long ago AT was, ISO-8601 or Unix milliseconds: `just now', `12m
   ago', `3h ago', `2d ago'; empty when AT reads as no time."

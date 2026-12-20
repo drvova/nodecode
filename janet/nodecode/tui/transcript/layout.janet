@@ -1056,10 +1056,11 @@
 
 (defn transcript-clock
   "A row's clock: its fact's own time, or a stable first-paint time for
-  live ephemera."
+  live ephemera; dated when not today's, so a resumed session's turns are
+  not read as today's."
   [row]
   (unless (row :at-ms) (put row :at-ms (math/floor (* 1000 (os/clock :realtime)))))
-  (format/format-clock-minute (row :at-ms)))
+  (format/format-clock-stamp (row :at-ms)))
 
 (defn stamp-transcript-llines
   "LINES with CLOCK muted at the right end of the first one's first row (a

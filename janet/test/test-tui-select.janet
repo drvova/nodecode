@@ -14,6 +14,7 @@
 (import /nodecode/tui/transcript/layout :as lay)
 (import /nodecode/tui/transcript/ingest :as ig)
 (import /nodecode/tui/timestamps :as ts)
+(import /nodecode/tui/format)
 (import /nodecode/tui/frame)
 (import /nodecode/term/message :as msg)
 (import /nodecode/tui/editor)
@@ -397,5 +398,25 @@
   (m/band-window-goto-bottom w)
   (def shown (map |(get $ 1) (m/band-window-visible w)))
   (check (deep= @["done" "" "Worked for 3.1s · 1 tool call"] shown) (string/format "three rows keep the summary under the reply: %j" shown)))
+
+(deftest "timestamps: a turn from an earlier day is stamped with its date, today's with the time alone"
+  (def model (m/make-model :session-id "s-day"))
+  (def st (model :state))
+  (def at "2026-01-01T10:00:00.000Z")
+  (def ms (format/iso-8601-ms at))
+  (ig/apply-event st {"type" "turn.input_committed"
+                      "payload" {"content" [{"type" "text" "text" "hello there"}] "disposition" "started" "role" "user"}
+                      "metadata" {"turn_id" "t1" "occurred_at" at "log_position" 1}})
+  (frame/update model (msg/window-size 100 24))
+  (frame/render-state model)
+  (def w (model :band))
+  (def user (find |(= "user" ($ :role)) (ig/transcript-rows st)))
+  (def stamp (string ((format/local-date (math/floor (/ ms 1000))) 1) ", " (format/format-clock-minute ms)))
+  (def line (find-index |(and (= user (get (m/band-window-row w $) 2)) (string/find "hello" (select/line-text-with-clock model $)))
+                         (range (w :count))))
+  (check (and line (string/has-suffix? stamp (string/trimr (select/line-text-with-clock model line))))
+         (string "the prompt's row ends on its date and time: " (and line (select/line-text-with-clock model line))))
+  (check (= (format/format-clock-minute ms) (format/format-clock-stamp ms (+ ms 60000))) "the same day: the time alone")
+  (check (= stamp (format/format-clock-stamp ms (+ ms (* 5 86400000)))) "five days on: the date first"))
 
 (finish)
