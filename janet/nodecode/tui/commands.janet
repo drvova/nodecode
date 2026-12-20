@@ -1653,9 +1653,11 @@
   shell the file, so a shell attached from elsewhere keeps the file."
   [model args]
   (def lane (model :client))
+  # The line as typed, read now: the write answers after the handler.
+  (def line (typed-line "export" (or args "")))
   (if (paint/home-screen? model)
     # The path typed keeps its line, as /evict's amount does.
-    (composer/refuse-line model (string "/export " args) "Nothing to export yet: the session has no prompt")
+    (composer/refuse-line model line "Nothing to export yet: the session has no prompt")
     (do
       (show model "export: writing…")
       (dialog/off-loop
@@ -1677,7 +1679,7 @@
         (fn [model v]
           (if-let [why (dialog/off-loop-failure v)]
             # The line goes back to fix, as a refused command's does.
-            (composer/refuse-line model (string "/export " (or args "")) (string "Could not export: " why))
+            (composer/refuse-line model line (string "Could not export: " why))
             (show model (export-notice model v)))))))
   nil)
 
@@ -1833,7 +1835,7 @@
                                             (questions/open-question model q)
                                             (show model "No question is waiting for an answer"))))
                 "fork" (bare "fork" home/fork-session)
-                "context" (fn [model args] (home/open-context model (string/trim args)) [model nil])
+                "context" (fn [model args] (home/open-context model (string/trim args) nil (typed-line "context" (string/trim args))) [model nil])
                 "btw" (fn [model args]
                         (if (empty? (string/trim args)) (refuse-args model "btw" "" "/btw takes a QUESTION: /btw what did we decide?")
                           (home/open-btw model (string/trim args)))
@@ -1845,7 +1847,7 @@
                 "web" (bare "web" home/run-web)
                 "import" (fn [model args]
                            (if (empty? (string/trim args)) (home/open-import model)
-                             (home/import-preview model (string/trim args) (string/trim args) true))
+                             (home/import-preview model (string/trim args) (string/trim args) (typed-line "import" (string/trim args))))
                            [model nil])
                 "gc" (fn [model args] (cond (empty? (string/trim args)) (home/open-gc model)
                                             (index-of (string/ascii-lower (string/trim args)) ["show" "reset"])

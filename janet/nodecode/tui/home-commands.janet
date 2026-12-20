@@ -327,8 +327,9 @@
         :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model "")))))))
 
 (set open-context
-     # BACK, the dialog it was opened from (/evict's), is where a part's Esc goes.
-     (fn [model args &opt back]
+     # BACK, the dialog it was opened from (/evict's), is where a part's Esc goes;
+     # TYPED, the /context line as typed, is put back when no part has its name.
+     (fn [model args &opt back typed]
        (context-call
          model args
          (fn [model v]
@@ -385,7 +386,7 @@
                                       (dialog/forget-visible-memo ctx)))))))
              # A part by no name: said as a refusal, the line back to fix.
              (and (not (empty? args)) (string/has-prefix? "context: no part" (or (v "text") "")))
-             (composer/refuse-line model (string "/context " args) (string "No part named “" args "”: /context alone lists them"))
+             (composer/refuse-line model (or typed (string "/context " args)) (string "No part named “" args "”: /context alone lists them"))
              (show model (v "text") :title (string "/context" (if (empty? args) "" (string " " args)))))))))
 
 # ------------------------------------------------------------------- /btw
@@ -859,16 +860,16 @@
 
 (defn import-preview
   "Read SOURCE's plan (NAMED as the operator knows it) off the loop, show it,
-  and land it on Import; TYPED, a refusal puts the /import line back, and
-  FIELD (the folder dialog it was typed in) opens again with the path kept
-  and the refusal under it."
+  and land it on Import; TYPED, the /import line as typed, a refusal puts
+  back, and FIELD (the folder dialog it was typed in) opens again with the
+  path kept and the refusal under it."
   [model source named &opt typed field]
   (def request {"source" source})
   # The admin calls answer in turn: a second read would wait behind the
   # first, its answer landing on whatever line stands then.
   (if-let [reading (model :import-reading)]
     (let [why (string "Still reading " reading ": run this /import once that one answers")]
-      (cond typed (composer/refuse-line model (string "/import " named) why)
+      (cond typed (composer/refuse-line model typed why)
             field (do (dialog/dialog-input-refuse field why) (dialog/set-dialog model field))
             (show model why :error-p true)))
     (do
@@ -883,7 +884,7 @@
                                                     (if-let [at (string/find ": " text)] (string/slice text at) ""))
                                             (string "Could not import " named ": " text))]
                                   (cond
-                                    typed (composer/refuse-line model (string "/import " named) why)
+                                    typed (composer/refuse-line model typed why)
                                     # The reading's status goes: the field says why
                                     # (unless another dialog opened meanwhile).
                                     (and field (nil? (dialog/current model)))

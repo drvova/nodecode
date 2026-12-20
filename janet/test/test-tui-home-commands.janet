@@ -2078,4 +2078,17 @@ print(json.dumps(res))
     (check (string/find "unloads" text) (string w ": " text))
     (press model :escape) (press model :escape)))
 
+(deftest "/EXPORT, /IMPORT and /CONTEXT refused put the line back as typed, its case kept"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"] @{"text" "context: no part by that name; /context alone shows them all"}})
+  (def admin-was home/admin-call)
+  (set home/admin-call (fn [model op args then] (then model "no home at /x/nope" true)))
+  (def model (frame-model))
+  (each line ["/EXPORT foo.md" "/IMPORT nope" "/CONTEXT zz"]
+    (run-line model line)
+    (check (= line (string/trim (editor/value (model :editor)))) (string line " came back as " (editor/value (model :editor))))
+    (check (get-in model [:composer-status :error-p]) (string line " is said as a refusal"))
+    (history/replace-composer-text model ""))
+  (set home/admin-call admin-was))
+
 (finish)
