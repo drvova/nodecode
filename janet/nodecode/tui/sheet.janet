@@ -159,16 +159,16 @@
 
 (defn sheet-type-query
   "Whether key K edits SHEET's search query at its caret (ui/field): a
-  printable character (Space only with SPACE); while a query is going,
+  printable character (a Space too); while a query is going,
   Backspace, Delete, Ctrl+U/W/K, Ctrl+A/E/B/F, Alt+B/F/D and, but on a
   stacked sheet (where they open and close the item), Left and Right.
   SEARCH gets the edited query."
-  [sheet k search &named space]
+  [sheet k search]
   (def code (k :code))
   (def ctrl (msg/mod-contains (k :mod) msg/mod-ctrl))
   (def alt (msg/mod-contains (k :mod) msg/mod-alt))
   (def query (or (sheet :query) ""))
-  (when (or (and (field/printable? code :ctrl ctrl :alt alt) (or space (not= code " ")))
+  (when (or (field/printable? code :ctrl ctrl :alt alt)
             (and (pos? (length query))
                  (or (index-of code [:backspace :delete])
                      (and ctrl (index-of code ["u" "w" "k" "a" "e" "b" "f"]))
@@ -359,14 +359,15 @@
 (defn list-sheet-visible
   "SHEET's items its query keeps, best match first (a name's before a
   description's scattered letters), the list's order among equals; no
-  headings while a query is typed."
+  headings while a query is typed.  The value a row shows (its badge)
+  answers a search too, last."
   [sheet]
   (def q (sheet :query))
   (def items (sheet :items))
   (if (empty? q) items
     (let [scored (seq [[i it] :pairs items
                        :when (not (it :heading))
-                       :let [s (keys/search-score q [(it :label) (or (it :search) "")])]
+                       :let [s (keys/search-score q [(it :label) (or (it :search) "") (get-in it [:badge 0] "")])]
                        :when s]
                    [s i it])]
       (map |($ 2) (sort scored (fn [a b] (if (= (a 0) (b 0)) (< (a 1) (b 1)) (> (a 0) (b 0)))))))))

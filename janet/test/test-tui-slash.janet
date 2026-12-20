@@ -4911,4 +4911,19 @@
   (put connection/connection-checks key nil)
   (press model :escape))
 
+(deftest "sheet: /settings' search keeps the space between two words"
+  (def model (frame-model 100 34))
+  (frame/run-slash model "/settings")
+  (type-string model "not set")
+  (def d (dialog/current model))
+  (check (= "not set" (d :query)) (string/format "the query as typed: %j" (d :query)))
+  (def labels (map |($ :label) (sheet/list-sheet-visible d)))
+  (each ch ["Telegram" "Slack" "Discord"]
+    (check (find |(= ch $) labels) (string/format "%s, Not set, shows: %j" ch labels)))
+  (press model :escape)
+  (frame/run-slash model "/settings")
+  (type-string model "turn end")
+  (check (= "Turn end" ((sheet/list-sheet-chosen (dialog/current model)) :label)) "two words of a label find it")
+  (press model :escape))
+
 (finish)
