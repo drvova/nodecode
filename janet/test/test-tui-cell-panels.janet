@@ -246,4 +246,22 @@
   (check (not (find |(string/find "␊" $) rows)) "no newline glyph")
   (press model :escape))
 
+(deftest "/cron at 100 columns: a long folder is cut by its end on one row, and x remove shows in the keys"
+  (def job @{"id" "wake" "name" "wake" "session" "cron-wake" "state" "paused" "fires" 0
+             "schedule" @{"kind" "interval" "display" "wake, 15m-4h"} "prompt" "Look around."
+             "cwd" "/tmp/claude-0/s/277907002467/scratchpad/agents/r26b/home/work"})
+  (slash/set-gateway-commands [{"name" "cron" "description" "Scheduled jobs"}])
+  (set cell-panels/api-call (fn [model method path body then] (then model @{"jobs" @[job]})))
+  (def model (frame-model 100 30))
+  (slash-line model "/cron")
+  (def rows (sheet-rows model))
+  (def at (find-index |(string/find "folder   " $) rows))
+  (check at "the folder row")
+  (check (string/find "home/work" (rows at)) (string "the folder keeps its end on its row: " (rows at)))
+  (check (string/find "…" (rows at)) "cut in the middle, marked")
+  (check (string/find "session" (rows (inc at))) (string "no continuation row under the label: " (rows (inc at))))
+  (check (rows-carry? rows " x  remove") (string/format "x remove is offered: %j" rows))
+  (check (rows-carry? rows " space  resume") "Space names what it does to a paused job")
+  (press model :escape))
+
 (finish)

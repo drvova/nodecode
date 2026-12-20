@@ -156,13 +156,15 @@
   (def r (item :row))
   (def at (item :at))
   (defn fact [k text] [(string/format "%-9s%s" k text) :muted])
+  (defn lead [k] (string/format "%-9s" k))
   [(fact "state" (string (r "state") " · fired " (util/plural (or (r "fires") 0) "time")))
    (fact "schedule" (get-in r ["schedule" "display"]))
    (fact "next" (if (and (= "active" (r "state")) (r "next_at"))
                   (string (local-text (r "next_at")) " (" (left-text (r "next_at") at) ")")
                   (string "- (" (r "state") ")")))
    (fact "last" (string (last-phrase r) (if-let [l (get-in r ["last" "line"])] (string " " (util/one-line l :cap 120)) "")))
-   ;(if-let [d (r "cwd")] [(fact "folder" (util/home-abbreviated d))] [])
+   # The folder is cut by its end to the pane, never broken mid-name.
+   ;(if-let [d (r "cwd")] [[(lead "folder") :muted (util/home-abbreviated d)]] [])
    (fact "session" (r "session"))
    ;(if-let [t (r "timeout")] [(fact "timeout" (util/duration-text t))] [])
    ;(if-let [c (r "check")] [(fact "check" c)] [])
@@ -229,6 +231,11 @@
                          :subtitle "Its session keeps its history."
                          :on-cancel (fn [model] (dialog/set-dialog model s))))
                      true)))
+  # Space names what it does to the chosen job, so the four keys fit a
+  # narrow pane and x, the only way to remove one, is not the one shed.
+  (put s :keys-for (fn [s] (when-let [item (sheet/list-sheet-chosen s)]
+                             [["space" (if (= "active" (get-in item [:row "state"])) "pause" "resume")]
+                              ["enter" "run now"] ["x" "remove"] ["esc" "close"]])))
   (api-call model "GET" "/api/cron/jobs" nil load)
   nil)
 
