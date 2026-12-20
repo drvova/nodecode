@@ -482,8 +482,10 @@
   (def label-w (lay/segs-display-width words-label))
   (var words (if words (array ;words) nil))
   (var columns columns)
+  # The words lane stands two columns from the ask, as from the columns
+  # after it: counted here with the one every right lane keeps.
   (defn right-width []
-    (+ (if (and words (not (empty? words))) (+ (lane-width words) 2) 0) (lay/segs-display-width columns)))
+    (+ (if (and words (not (empty? words))) (+ (lane-width words) 3) 0) (lay/segs-display-width columns)))
   # A word whose first segment offers :shorter texts (a fork's note,
   # `forked → Fig fork', then `1 fork') takes the next before it goes.
   (defn shorten [ws]
@@ -496,7 +498,7 @@
   # The words take their short forms while the label is cut, before the
   # chip or the label gives way: a long form shows only beside the whole
   # label, so a wider window never shows less of the ask.
-  (defn label-room [ws] (- room lead 1 (+ (if (empty? ws) 0 (+ (lane-width ws) 2)) (lay/segs-display-width columns))))
+  (defn label-room [ws] (- room lead 1 (+ (if (empty? ws) 0 (+ (lane-width ws) 3)) (lay/segs-display-width columns))))
   (when words
     (while (and (< (label-room words) label-w) (shorten words))))
   (when chip
@@ -533,7 +535,8 @@
   (def right [;(if words? [;(lane-segs words) (seg :text "  " :tone plain)] [])
               ;columns])
   (def has-right (not (empty? right)))
-  (def open (max 0 (- room lead (lay/segs-display-width right) (if has-right 1 0))))
+  (def gap (cond words? 2 has-right 1 0))
+  (def open (max 0 (- room lead (lay/segs-display-width right) gap)))
   # The files chrome gives way before the ask: whole, then its count alone
   # ("  ·  1 file change"), then not at all -- the ask keeps most of the row.
   (def want (min label-w (max 12 (math/floor (* 0.6 open)))))
@@ -544,7 +547,7 @@
   (def tail (and suffix (paint/clip-text-to-width suffix (max 0 (- open (lay/segs-display-width shown))))))
   (def body [;left ;shown ;(if (and tail (pos? (length tail))) [(seg :text tail :tone :muted)] [])])
   [[;body
-    (seg :text (string/repeat " " (max (if has-right 1 0) (- room (lay/segs-display-width body) (lay/segs-display-width right))))
+    (seg :text (string/repeat " " (max gap (- room (lay/segs-display-width body) (lay/segs-display-width right))))
          :tone plain)
     ;right]
    (and selected :panel-lift)])

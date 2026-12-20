@@ -1087,4 +1087,19 @@
   # The cut's … stands against the ask: no blank column of the mark's own.
   (check (string/find "say hi in three…" (text (first rows) 23)) (text (first rows) 23)))
 
+(deftest "tree: a fork's note stands two columns from the ask at every width, never glued to it"
+  (defn turn [id n ask parent head &opt forks]
+    @{"kind" "user_message" "turn_id" id "log_position" n "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "started_at" (string/format "2026-08-03T12:0%d:00.000Z" n) "ended_at" (string/format "2026-08-03T12:0%d:00.800Z" n)
+      "ending" "completed" "forks" forks})
+  (def rows (tree/tree-fold-rows (tree/tree-fold-index
+                                   @[(turn "a" 1 "say the word blue, nothing else" nil true
+                                           @[@{"session_id" "s-Y" "title" "Yellow fork"}])])))
+  (def head (find |(and ($ :paint) (= "a" (get-in $ [:value :turn-id]))) rows))
+  (for w 72 131
+    (def text (string/join (map |($ :text) (first ((head :paint) true w)))))
+    (check (peg/find ~(* (+ "else" "…") "  " (any " ") (+ "forked" "1 fork")) text)
+           (string w ": two columns between the ask and the note: " text))))
+
 (finish)
