@@ -1198,6 +1198,19 @@
         :finish-divider (let [t (if (row :worked) (ig/turn-worked-text (row :worked)) (string/trim text))
                               build |(lline :text $ :tone :muted :role :status :hang 2 :spans (diamond-spans $))
                               room ((lline-widths (build t) width) 0)
+                              # A fork's line too wide cuts the parent's title inside
+                              # its quotes, so "after turn N" and what to do next stay;
+                              # narrower, the title goes, then "after turn N": what to
+                              # do next is the part it keeps longest.
+                              t (if (and (row :fork-point) (> (theme/text-display-width t) room))
+                                  (let [title (string/trim (or (row :fork-title) ""))
+                                        title-room (- room (- (theme/text-display-width t) (theme/text-display-width title)))
+                                        bare (ig/fork-point-text row "")]
+                                    (cond
+                                      (>= title-room 4) (ig/fork-point-text row (text/clip title title-room))
+                                      (<= (theme/text-display-width bare) room) bare
+                                      (ig/fork-point-text (merge row {:fork-turns 0}) "")))
+                                  t)
                               parts (string/split " · " t)
                               # Too wide for one row: whole " · " parts go from the end
                               # (the time and the calls stay longest), never a lone word

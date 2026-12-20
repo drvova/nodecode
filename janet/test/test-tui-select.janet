@@ -684,7 +684,7 @@
     (check (string/has-prefix? "◆ Context evicted · 1 turn" (bottom-line h)) (string/format "%d rows: %q" h (bottom-line h))))
   (ig/ingest-fork-point st :title "Greeting main" :turns 1 :unsent true)
   (each h (range 3 11)
-    (check (string/has-prefix? "◆ Forked from “Greeting main”" (bottom-line h)) (string/format "%d rows: %q" h (bottom-line h)))))
+    (check (string/has-prefix? "◆ Forked" (bottom-line h)) (string/format "%d rows: %q" h (bottom-line h)))))
 
 (deftest "band: at the bottom a finished turn's prompt is never pinned over its own answer, its summary or an eviction's line under it"
   (def p0 @{:kind :text :role "user"}) (def p1 @{:kind :text :role "user"}) (def p2 @{:kind :text :role "user"})

@@ -592,8 +592,10 @@
 # unsent nothing is kept and /tree lists nothing, so the prompt that keeps
 # it; once kept, that /tree marks the fork point (it lists this fork's
 # own turns and the ones it came off with, never the parent's others).
-(defn- fork-point-text [row]
-  (def title (row :fork-title))
+# TITLE, when given, stands for the parent's (layout passes it cut to fit,
+# or "" to leave it out).
+(defn fork-point-text [row &opt title]
+  (default title (row :fork-title))
   (def turns (row :fork-turns))
   (string "◆ Forked" (if (format/text? title) (string " from “" (string/trim title) "”") "")
           (if (and turns (pos? turns)) (string " after turn " turns) "")

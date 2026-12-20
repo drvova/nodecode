@@ -3413,6 +3413,31 @@ print(json.dumps({"seen": seen}))
   (check (and (line) (string/find "◆ Forked from “Flows main” after turn 1 · /tree marks the fork point" (line)))
          (string/format "kept: %q" (line))))
 
+(deftest "frame: an unsent fork's line under a long parent title cuts the title, never 'send a prompt to keep it'"
+  (def title "Blue words session with a rather long name that will get cut at")
+  (each w [44 60 80 100 120]
+    (def model (m/make-model :session-id "s-1"))
+    (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+    (frame/update model (msg/window-size w 30))
+    (put model :standby-fork @{"id" "s-1" "parent_id" "s-P" "title" nil "message_count" 0 "unsent" true})
+    (frame/update model @{:type :gateway-frame
+                          :frame {"payload" {"type" "session_stream_resumed" "session_id" "s-1" "replay_chunk_index" 0
+                                             "replay_chunk_final" true
+                                             "forked_from" {"session_id" "s-P" "title" title}
+                                             "accumulated_frames"
+                                             (map |@{"session_id" "s-P" "event" $}
+                                                  [(ev "turn.started" {"model" "m1" "provider" "mock"} "t1")
+                                                   (ev "turn.input_committed" {"content" [{"type" "text" "text" "say hi"}]
+                                                                               "disposition" "started" "role" "user"} "t1")
+                                                   (ev "turn.completed" {"rounds" 1} "t1")])}}})
+    (frame/update model (msg/tick))
+    (def line (find |(string/find "◆ Forked" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+    (check (and line (string/find "send a prompt to keep it" line)) (string/format "%d: the hint stays: %q" w line))
+    (when (>= w 80)
+      (check (and line (string/find "after turn 1" line) (string/find "…”" line))
+             (string/format "%d: the title is cut inside its quotes: %q" w line)))
+    (check (and line (<= (uitext/display-width (string/trimr line)) w)) (string/format "%d: one row: %q" w line))))
+
 (deftest "the landing never shows fewer fact rows on a taller window, footed or not"
   (each w [40 80]
     # The footer arrives at 14 rows and takes 3: the short landing has the
