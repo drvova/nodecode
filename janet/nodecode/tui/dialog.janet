@@ -516,8 +516,7 @@
   DELTA where the view would end on a heading whose rows are below it: a
   heading says nothing without them."
   [rows offset visible delta]
-  (if (and (pos? visible) (get (get rows (+ offset visible -1)) :heading)
-           (< (+ offset visible) (length rows)))
+  (if (list/heading-last? rows offset visible)
     (max 0 (min (- (length rows) visible) (+ offset delta)))
     offset))
 

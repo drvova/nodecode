@@ -16,6 +16,8 @@
 #   (scroll-offset count sel offset h) the offset keeping SEL in H rows,
 #                                      moved as little as it can be
 #   (viewport total sel offset h)      [sel offset visible]
+#   (heading-last? items offset visible) whether the window ends on a
+#                                      heading with its items below
 #   (shown-rows items offset visible)  the rows that show: a heading last,
 #                                      its items below, is left blank
 #   (scrollbar-thumb track visible total scroll &named round-fn fits-nil)
@@ -76,14 +78,22 @@
           selected (min selected (dec total))]
       [selected (scroll-offset total selected offset visible) visible])))
 
+(defn heading-last?
+  "Whether a VISIBLE-row window from OFFSET over ITEMS ends on a heading
+  whose items are below it.  A heading followed by another (a report all
+  of headings, /privacy's facts) heads nothing: it is a row like any."
+  [items offset visible]
+  (def below (get items (+ offset visible)))
+  (truthy? (and (pos? visible) (get (get items (+ offset visible -1)) :heading)
+                below (not (get below :heading)))))
+
 (defn shown-rows
   "How many of the VISIBLE rows of a window from OFFSET over ITEMS show:
   all but a last one that is a heading with items below it -- left blank,
   the heading comes into view with its first item (alone it says
   nothing).  A one-row window shows what it has."
   [items offset visible]
-  (if (and (> visible 1) (get (get items (+ offset visible -1)) :heading)
-           (< (+ offset visible) (length items)))
+  (if (and (> visible 1) (heading-last? items offset visible))
     (dec visible)
     visible))
 

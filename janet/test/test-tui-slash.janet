@@ -4227,4 +4227,30 @@
                (string/format "%dx%d on %s:\n%s" w h ((v at) :label) (string/join rows "\n")))))
     (press model :escape)))
 
+(deftest "/privacy on a 7- or 8-row window opens on its verdict, and the arrows show every row in turn"
+  (def facts [[:no "Through proxy http://127.0.0.1:43007"] [nil "Certificate CN=api.anthropic.com"]
+              [:no "Readable by Anthropic"] [:no "Kept 30 days"] [nil "privacy.anthropic.com"]])
+  (def words ["Not private · m-7 · Anthropic" ;(map |($ 1) facts)])
+  (each [h session] [[7 false] [8 false] [7 true] [8 true]]
+    (def model (frame-model 60 h))
+    (when session
+      (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "hi" :text-rev 0})
+      (put model :transcript-dirty true)
+      (frame/update model (msg/window-size 60 h)))
+    (put model :target @{"provider" "p-7" "model" "m-7"})
+    (def key ["p-7" "m-7"])
+    (put connection/connection-checks key @{:level :not-private :name "Anthropic" :label "Not private" :rows facts})
+    (commands/open-privacy-dialog model)
+    (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (def where (string/format "60x%d%s" h (if session ", a session" "")))
+    (check (string/find (words 0) (screen)) (string/format "%s opens on the verdict:\n%s" where (screen)))
+    # Down a row at a time: each fact comes into view, none passed by.
+    (var seen (screen))
+    (for _ 0 (length words) (press model :down) (set seen (string seen "\n" (screen))))
+    (each w words (check (string/find w seen) (string/format "%s: down shows %s" where w)))
+    (for _ 0 (length words) (press model :up))
+    (check (string/find (words 0) (screen)) (string/format "%s: up comes back to the verdict:\n%s" where (screen)))
+    (put connection/connection-checks key nil)
+    (press model :escape)))
+
 (finish)
