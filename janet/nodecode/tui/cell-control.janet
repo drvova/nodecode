@@ -87,14 +87,16 @@
   on a plain word reads as the TUI's own statuses do, its first letter up
   and no full stop (`nobody is paired' -> `Nobody is paired', `No board is
   running.' -> `No board is running'); a line opening on a name
-  (`channels.telegram: off') and a several-line answer stay as written."
+  (`channels.telegram: off'), a row of columns set apart by two spaces
+  (`wake  paused  …', a job's id first) and a several-line answer stay as
+  written."
   [answer]
   (def said (or (jstring answer "text") ""))
   (if (string/find "\n" (string/trim said)) said
     (let [text (string/trim said)
           text (if (and (string/has-suffix? "." text) (not (string/has-suffix? ".." text)))
                  (string/slice text 0 -2) text)]
-      (if (peg/match ~(* (some (range "az")) (set " ,;")) text) (util/capitalized text) text))))
+      (if (peg/match ~(* (some (range "az")) (+ (set ",;") (* " " (! " ")))) text) (util/capitalized text) text))))
 
 (defn- run-cmd
   "Run CMD, a command an update answered, through MODEL's program."

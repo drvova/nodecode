@@ -406,4 +406,12 @@
   (check (= "one.\ntwo." (status-said model)) "several lines stay as written")
   (slash/set-gateway-commands []))
 
+(deftest "answers: a one-line row of columns keeps its first word as written, a job's id not capitalised"
+  (slash/set-gateway-commands [@{"name" "cron"}])
+  (stub-gateway @{"/cron jobs" @{"text" "wake  paused  wake, 15m-4h  next - (paused)  last never fired"}})
+  (def model (frame-model))
+  (commands/execute-slash-command model "/cron jobs")
+  (check (= "wake  paused  wake, 15m-4h  next - (paused)  last never fired" (status-said model)) (status-said model))
+  (slash/set-gateway-commands []))
+
 (finish)
