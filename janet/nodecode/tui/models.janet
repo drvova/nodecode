@@ -570,6 +570,14 @@
               (if (v :error) (do (show model (v :error) :error-p true) (then model false))
                 (do (paint/refresh-target model) (then model true))))))
 
+(defn effort-landed-text
+  "What a landed EFFORT is said as: the rung, or for Default (nil) the
+  rung the model's own comes to, as the footer now shows it."
+  [model effort]
+  (if effort (string "Reasoning effort: " effort)
+    (let [own ((paint/footer-identity model) 2)]
+      (string "Reasoning effort: default" (if own (string " (the model's own: " own ")") "")))))
+
 (defn open-effort-view
   "The target's reasoning ladder: ON-EFFORT (model effort) takes the pick,
   Default the model's own (nil)."

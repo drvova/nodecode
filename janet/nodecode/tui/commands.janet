@@ -1213,7 +1213,7 @@
   (models/open-effort-view
     model (fn [model effort]
             (models/apply-effort model effort
-                                 (fn [model ok] (when ok (show model (string "Reasoning effort: " (or effort "Default")))))))))
+                                 (fn [model ok] (when ok (show model (models/effort-landed-text model effort))))))))
 
 (defn set-effort-named
   "/think WORDS: the rung WORDS name (Default too), set as the dialog would
@@ -1244,7 +1244,7 @@
                     (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= word "default") :null word)}
                               (fn [model v] (if (v :error) (refuse (v :error))
                                               (do (paint/refresh-target model)
-                                                (show model (string "Reasoning effort: " (if (= word "default") "Default" word))))))))))
+                                                (show model (models/effort-landed-text model (if (= word "default") nil word))))))))))
   nil)
 
 # ------------------------------------------------------------------ /evict

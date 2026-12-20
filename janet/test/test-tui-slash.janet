@@ -4238,4 +4238,18 @@
     (put connection/connection-checks key nil)
     (press model :escape)))
 
+(deftest "slash: /effort default says default in lower case and the rung the model's own comes to"
+  (def model (frame-model 100 30))
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _]
+                           (if (= method "GET") (then model @{"efforts" ["low" "medium" "high"]})
+                             (then model @{}))))
+  (commands/execute-slash-command model "/effort default")
+  (def said ((composer/active-status model) :text))
+  (def own ((paint/footer-identity model) 2))
+  (check (= said (if own (string "Reasoning effort: default (the model's own: " own ")") "Reasoning effort: default")) said)
+  (commands/execute-slash-command model "/think high")
+  (check (= "Reasoning effort: high" ((composer/active-status model) :text)) "a rung is said as it is")
+  (set commands/api-call was))
+
 (finish)
