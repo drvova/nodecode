@@ -823,7 +823,7 @@
                                 profiles/profile-verbs))
   (cond
     (and (= 1 (length words)) (record-of (words 0))) (open-profile-actions model (words 0))
-    (and (= 1 (length words)) (= "list" (string/ascii-lower (words 0)))) (open-profiles model)
+    (and (= 1 (length words)) (= "list" (get (verbs/find-verb (lower 0) profiles/profile-verbs) :name))) (open-profiles model)
     (and (= 1 (length words)) (index-of (string/ascii-lower (words 0)) ["help" "--help" "-h"])) (open-profile-help model command)
     help-of (open-profile-verb-help model command (help-of :name))
     (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1) (or line (string "/profile " args)) command)

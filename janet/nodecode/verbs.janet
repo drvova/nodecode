@@ -97,10 +97,12 @@
 (defn unknown-word-text
   "What a refusal of WORD says, in one line: `no KIND \"WORD\".', then `Did
   you mean \"X\"?' when the public entries of VERBS hold a spelling close to
-  it."
+  it, an alias offered as the name help shows."
   [kind word verbs]
   (def public (filter |(not ($ :internal)) verbs))
-  (def near (nearest-words word [;(map |($ :name) public) ;(mapcat |($ :aliases) public)]))
+  (def name-of (tabseq [v :in public s :in [(v :name) ;(v :aliases)]] s (v :name)))
+  (def near (when-let [n (nearest-words word [;(map |($ :name) public) ;(mapcat |($ :aliases) public)])]
+              (distinct (map name-of n))))
   (string "no " kind " " (quoted word) "."
           (if near (string " Did you mean " (or-list near) "?") "")))
 

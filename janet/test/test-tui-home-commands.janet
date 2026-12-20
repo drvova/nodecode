@@ -2175,4 +2175,18 @@ print(json.dumps(res))
       (check (string/find "…/alpha-" said) said)
       (check (<= (text/display-width said) (composer/status-width model)) said))))
 
+(deftest "/profile takes new, add, ls, show, rm and remove for its verbs, and a slip offers the verb's name"
+  (def model (frame-model 100 30))
+  (run-line model "/profile new")
+  (check (= "Create needs a NAME: /profile help create shows its usage" (status-said model)) (status-said model))
+  (history/replace-composer-text model "")
+  (run-line model "/profile rm")
+  (check (string/has-prefix? "Delete needs a NAME" (status-said model)) (status-said model))
+  (history/replace-composer-text model "")
+  (check (= (profiles/profile-command ["list"]) (profiles/profile-command ["ls"])) "ls lists")
+  (check (= (profiles/profile-command ["list"]) (profiles/profile-command ["show"])) "show lists")
+  (check (= "no profile verb \"lst\". Did you mean \"list\"? Run \"nodecode profile help\" to see the verbs."
+            (try (profiles/profile-command ["lst"]) ([e] (profiles/usage-refusal e))))
+         "an alias near the word is offered as the verb's own name"))
+
 (finish)
