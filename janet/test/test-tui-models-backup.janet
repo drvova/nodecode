@@ -558,4 +558,31 @@
   (check (= "Model: acme/m2" (get-in model [:composer-status :text] "")) (string "the pick said once it closes: " (get-in model [:composer-status :text] "")))
   (set models/api-call was))
 
+(deftest "/models effort view: with no rung chosen, Default is current and selected"
+  (def was models/api-call)
+  (var set? false)
+  (def posts @[])
+  (set models/api-call (fn [model method path body then]
+                         (cond (string/has-prefix? "/api/gateway/target" path)
+                               (then model @{"provider" "acme" "model" "m2" "effort" "medium" "effort_set" set?
+                                             "efforts" @["low" "medium" "high"]})
+                               (string/has-suffix? "/effort" path)
+                               (do (array/push posts (body "effort")) (then model @{}))
+                               (then model @{}))))
+  (def model (m/make-model :session-id "s-ed"))
+  (frame/update model (msg/window-size 100 40))
+  (models/open-effort-view model (fn [model effort] (array/push posts [:picked effort])))
+  (def d (dialog/current model))
+  (def row (dialog/picker-highlighted-row d))
+  (check (= :default (row :value)) (string/format "selected: %q" (row :label)))
+  (check (= "current" (get-in row [:badge 0])) "Default carries the badge")
+  (check (nil? (get-in (find |(= "medium" ($ :value)) (d :rows)) [:badge])) "not the rung it resolves to")
+  (press model :enter)
+  (check (deep= @[[:picked nil]] posts) (string/format "Enter keeps Default: %q" posts))
+  (set set? true)
+  (models/open-effort-view model (fn [model effort] nil))
+  (check (= "medium" ((dialog/picker-highlighted-row (dialog/current model)) :value)) "a chosen rung is current")
+  (press model :escape)
+  (set models/api-call was))
+
 (finish)

@@ -264,14 +264,15 @@
 (defn target
   "The provider, model and effort a turn runs on: OVERRIDES, then the
   NODECODE_* variables, then general.default_model (top-level provider/model
-  are read too)."
+  are read too).  effort_set says whether any of them names the effort."
   [&opt overrides]
   (def o (or overrides {}))
   (def c (config/load))
   (def dm (or (get-in c ["general" "default_model"]) {}))
   (def name (or (get o "provider") (env-or "NODECODE_PROVIDER") (dm "provider") (get c "provider")))
   (def model (or (get o "model") (env-or "NODECODE_MODEL") (dm "model") (get c "model")))
-  (def effort (or (get o "effort") (env-or "NODECODE_REASONING_EFFORT") (dm "effort") (get c "effort") "medium"))
+  (def chosen-effort (or (get o "effort") (env-or "NODECODE_REASONING_EFFORT") (dm "effort") (get c "effort")))
+  (def effort (or chosen-effort "medium"))
   (def spec0 (when name (or (get (providers) name) (when (default-endpoints name) {})
                             (catalog-provider-spec name))))
   (def d (when spec0 (dialect-of name spec0 model)))
@@ -279,7 +280,8 @@
               (merge spec0 {"sdk" d
                             "base_url" (or (spec0 "base_url") (default-endpoints d))
                             "endpoint" (env-or "NODECODE_ENDPOINT")})))
-  @{"provider" name "model" model "effort" effort "spec" spec
+  # effort_set: a rung was chosen somewhere; without one it is Default's.
+  @{"provider" name "model" model "effort" effort "effort_set" (truthy? chosen-effort) "spec" spec
     "unconfigured" (or (nil? name) (nil? model) (nil? spec) (nil? (spec "base_url")))})
 
 # ------------------------------------------------- provider listings

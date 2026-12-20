@@ -577,9 +577,12 @@
             (fn [model v]
               (when (= d (dialog/current model))
                 (if (v :error) (put d :empty-label (v :error))
-                  (let [now (v "effort")]
+                  # No rung chosen is Default, current: an Enter there keeps it so,
+                  # rather than pin the rung Default resolves to.
+                  (let [now (if (v "effort_set") (v "effort") :default)]
                     (put d :subtitle (string (or (v "provider") "") "/" (or (v "model") "")))
-                    (put d :rows @[(row :label "Default" :value :default :detail "the model's own")
+                    (put d :rows @[(row :label "Default" :value :default :detail "the model's own"
+                                        :badge (when (= now :default) ["current" :success]))
                                    ;(seq [e :in (or (v "efforts") [])]
                                       (row :label e :value e :badge (when (= e now) ["current" :success])
                                            :detail (when (= e "auto") "the decider picks the rung per turn")))])

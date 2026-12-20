@@ -426,6 +426,8 @@
     "pin" (if (or (pin "provider") (pin "model"))
             @{"provider" (or (pin "provider") :null) "model" (or (pin "model") :null)} :null)
     "effort" (or (t "effort") :null)
+    # Whether a rung was chosen: without one the session runs on Default.
+    "effort_set" (t "effort_set")
     "efforts" (side/effort-choices :provider (t "provider") :model (t "model"))
     "running" (if running @{"effort" (or (t "effort") :null)} :null)
     "refusal" (cond (nil? (t "provider")) "no provider is chosen: pick a model"

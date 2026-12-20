@@ -127,4 +127,13 @@
                 {"choices" [{"delta" {"content" "lo"}}]}]))
   (check (deep= @["think more" "Hello"] (map |($ "text") (m "content"))) "thinking chunks, then text"))
 
+(deftest "the target says whether a rung was chosen, apart from Default's"
+  (cfg {"general" {"default_model" {"provider" "anthropic" "model" "m1"}}})
+  (def t (provider/target))
+  (check (= "medium" (t "effort")) "Default resolves to a rung")
+  (check (= false (t "effort_set")) "but none was chosen")
+  (check (= true ((provider/target {"effort" "high"}) "effort_set")) "a pin's rung is chosen")
+  (cfg {"general" {"default_model" {"provider" "anthropic" "model" "m1" "effort" "low"}}})
+  (check (= true ((provider/target) "effort_set")) "so is the default's"))
+
 (finish)
