@@ -3148,4 +3148,17 @@ print(json.dumps({"seen": seen}))
     (def texts (map |($ :text) (filter |(not ($ :rule)) (md/markdown-llines src :width w))))
     (check (not (find empty? texts)) (string w ": no blank row in a record:\n" (string/join texts "\n")))))
 
+(deftest "markdown: a narrow table's records keep a value's ordinary words whole, standing the label above its value"
+  (def cells ["Migration of the platform" "A long description of reworking the onboarding experience"
+              "Platform Infrastructure" "Depends on the migration finishing first"])
+  (def src (string "| Name | Description | Owner | Notes | Updated | Region |\n|---|---|---|---|---|---|\n| "
+                   (string/join cells " | ") " | soon | everywhere |"))
+  (def words (mapcat |(string/split " " $) cells))
+  (each w [22 24 26 28 30 32 34 36 40]
+    (def texts (map |($ :text) (filter |(not ($ :rule)) (md/markdown-llines src :width w))))
+    (def shown (string/join texts "\n"))
+    (each t (mapcat |(string/split " " $) texts)
+      (when (and (pos? (length t)) (find |(string/find t $) words) (not (index-of t ["Name" "Description" "Owner" "Notes" "Updated" "Region"])))
+        (check (index-of t words) (string w ": " t " is a whole word:\n" shown))))))
+
 (finish)

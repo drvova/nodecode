@@ -427,6 +427,11 @@
 
 (def min-table-key-value-width 8)
 
+(def min-table-record-value-width
+  "Narrowest value column a record keeps beside its labels: under it most
+  words of a value would break mid-word, so each label stands above its
+  value instead." 14)
+
 (def min-table-grid-column-width
   "Narrowest a table's column wraps its cells in before the table becomes
   records." 12)
@@ -506,14 +511,14 @@
     # The labels' column is held to a third of the width, yet never under
     # the longest word of a label: a longer label wraps in it at its
     # words, bold on each of its rows, and the values keep the rest.
-    # Where that would leave the values under min-table-key-value-width
+    # Where that would leave the values under min-table-record-value-width
     # (a narrow window), each label stands on a row of its own and its
-    # value under it, two columns in: a label is never split letter by
-    # letter into a column too narrow for it.
+    # value under it, two columns in: neither a label nor a value's words
+    # are split into a column too narrow for them.
     (let [longest-word (max 0 ;(map theme/text-display-width (mapcat |(string/split " " $) (grid 0))))
           label-width (min (max 0 ;(map theme/text-display-width (grid 0)))
                            (max min-table-key-value-width longest-word (math/floor (/ content-width 3))))
-          stacked (> (+ label-width 3) (- content-width min-table-key-value-width))
+          stacked (> (+ label-width 3) (- content-width min-table-record-value-width))
           value-indent (if stacked 3 (+ label-width 3))
           value-width (max 1 (- content-width value-indent))
           out @[]]
