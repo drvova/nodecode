@@ -4280,4 +4280,32 @@
   (set models/api-call mwas)
   (set commands/api-call cwas))
 
+(deftest "dialog: a report scrolled down never starts on a wrapped sentence's tail, and Up shows the sentence whole"
+  (def sentence "1 call was side work, a session's title or a / note, which cost a little on its own, $0.001.")
+  (var checked 0)
+  (each h (range 14 34)
+    (def model (frame-model 60 h))
+    (dialog/open-picker-dialog model "Status"
+                               [(dialog/picker-row :label "Today" :heading true)
+                                (dialog/picker-row :label sentence :wrap true)
+                                ;(seq [i :range [0 14]] (dialog/picker-row :label (string "Row " i) :detail "a figure"))]
+                               (fn [model v] nil) :kind :status)
+    (def d (dialog/current model))
+    (defn top [] (frame/compose-frame model) (get (dialog/picker-visible-rows d) (d :view-offset)))
+    (top)
+    # Down, a row at a time, to the end and past it.
+    (loop [_ :range [0 30]]
+      (press model :down)
+      (def r (top))
+      (check (not (get r :continuation)) (string/format "%d rows: the view starts on a whole row, not %j" h (get r :label))))
+    (def rows (dialog/picker-visible-rows d))
+    # Up, back to the top: the sentence comes into view at its first row.
+    (loop [_ :range [0 30]]
+      (press model :up)
+      (def r (top))
+      (check (not (get r :continuation)) (string/format "%d rows: going up the view starts on a whole row, not %j" h (get r :label))))
+    (when (get (get rows 2) :continuation) (++ checked))
+    (dialog/set-dialog model nil))
+  (check (pos? checked) "the sentence wrapped at 60 columns"))
+
 (finish)

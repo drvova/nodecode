@@ -514,11 +514,16 @@
 (defn- report-view-offset
   "OFFSET of a report's VISIBLE-row view over ROWS, moved a row more toward
   DELTA where the view would end on a heading whose rows are below it: a
-  heading says nothing without them."
+  heading says nothing without them.  Moved up onto a fact's wrapped rest
+  (a :continuation), it starts at the fact's first row: the view steps by
+  whole facts, as dialog-body-viewport settles it going down."
   [rows offset visible delta]
-  (if (list/heading-last? rows offset visible)
-    (max 0 (min (- (length rows) visible) (+ offset delta)))
-    offset))
+  (var offset (if (list/heading-last? rows offset visible)
+                (max 0 (min (- (length rows) visible) (+ offset delta)))
+                offset))
+  (when (neg? delta)
+    (while (and (pos? offset) (get (get rows offset) :continuation)) (-- offset)))
+  offset)
 
 (defn dialog-body-viewport
   "[selection offset visible] for DIALOG's list in a HEIGHT-row body; the
@@ -539,6 +544,15 @@
   # heading alone.  (The arrows step past it.)
   (when (and (report-rows? rows) (= 1 visible))
     (set offset (report-view-offset rows offset visible 1)))
+  # A report's view never starts inside a fact wrapped onto several rows
+  # (its tail alone reads as a fragment): it starts at the next whole one,
+  # its last rows left blank, as the list's end allows.  (Going up, the
+  # arrows start it at the fact's first row: report-view-offset.)
+  (when (and (report-rows? rows) (pos? offset) (get (get rows offset) :continuation))
+    (def next (do (var i offset) (while (and (< i (length rows)) (get (get rows i) :continuation)) (++ i)) i))
+    (if (< next (length rows))
+      (do (set offset next) (set visible (min visible (- (length rows) next))))
+      (while (and (pos? offset) (get (get rows offset) :continuation)) (-- offset))))
   # A taller view that would end on one leaves its last row blank rather
   # than move on past a row not yet seen: the heading comes into view with
   # its first row, the next page starting at it.
