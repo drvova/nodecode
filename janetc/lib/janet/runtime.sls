@@ -52,7 +52,9 @@
     $cmp $compare $next $math/floor $math/ceil $math/trunc $math/round $math/abs $math/sqrt $math/cbrt
     $math/exp $math/exp2 $math/expm1 $math/log $math/log10 $math/log2 $math/log1p $math/sin $math/cos $math/tan
     $math/asin $math/acos $math/atan $math/sinh $math/cosh $math/tanh $math/atan2 $math/pow $math/hypot $math/gcd
-    $math/lcm $math/pi $math/e $math/inf $math/-inf $math/nan $math/int-min $math/int-max $math/int32-min
+    $math/lcm $math/acosh $math/asinh $math/atanh $math/erf $math/erfc $math/next $math/frexp $math/ldexp
+    $buffer/fill $cfunction? $struct/rawget $fiber/maxstack $fiber/setmaxstack $os/arch $os/compiler $os/cpu-count
+    $os/link $os/symlink $os/readlink $os/umask $janet/config-bits $math/pi $math/e $math/inf $math/-inf $math/nan $math/int-min $math/int-max $math/int32-min
     $math/int32-max $math/random $math/seedrandom $nan? $array/new $array/weak $array/new-filled $array/clear $array/ensure
     $array/trim $array/fill $array/insert $array/remove $array/join $array/slice $tuple/slice $tuple/join $tuple/type
     $tuple/sourcemap $tuple/setmap $buffer/from-bytes $buffer/push-at $buffer/format-at $buffer/blit
@@ -1902,6 +1904,18 @@
       (cond [(assq s fiber-status-kws) => cdr] [else ($kw (symbol->string s))])))
   (define ($fiber/current) (or current-fiber jnil))
   (define ($fiber/root) (or root-fiber jnil))
+  ;; janetc fibers have no Janet value stack: maxstack is recorded and reported only.
+  (define fiber-maxstacks (make-weak-eq-hashtable))
+  (define ($fiber/maxstack f)
+    (unless (jfiber? f) (jfail "bad slot #0, expected fiber, got ~a" ($describe f)))
+    (hashtable-ref fiber-maxstacks f 2147483647))
+  (define ($fiber/setmaxstack f n)
+    (unless (jfiber? f) (jfail "bad slot #0, expected fiber, got ~a" ($describe f)))
+    (unless (and (fixnum? n) (<= -2147483648 n 2147483647))
+      (jfail "bad slot #1, expected 32 bit signed integer, got ~a" ($describe n)))
+    (when (< n 0) (jfail "expected positive integer"))
+    (hashtable-set! fiber-maxstacks f n)
+    f)
   ;; `cancel` resumes a fiber with this token; the fiber raises the error where it is suspended.
   (define-record-type cancel-token (fields error) (sealed #t))
   ;; A fiber's body carries no exception handler of its own: a handler in a fiber's dynamic
@@ -5249,6 +5263,39 @@
   (define ($math/hypot a b) (let ([a (flo 'math/hypot a)] [b (flo 'math/hypot b)]) (jnum (flsqrt (fl+ (fl* a a) (fl* b b))))))
   (define ($math/gcd a b) (gcd a b))
   (define ($math/lcm a b) (lcm a b))
+  ;; libm functions with no Chez equivalent, looked up on first use. On macOS and Windows
+  ;; they live in the C library itself.
+  (define libm-ready #f)
+  (define (load-libm!)
+    (unless libm-ready
+      (load-libc!)
+      (for-each (lambda (n) (guard (c [#t #f]) (load-shared-object n))) '("libm.so.6" "libm.so"))
+      (set! libm-ready #t)))
+  (define-syntax define-libm
+    (syntax-rules ()
+      [(_ name cname (type ...) ret)
+       (define name (let ([p #f]) (lambda args (unless p (load-libm!) (set! p (foreign-procedure cname (type ...) ret))) (apply p args))))]))
+  (define-libm c-acosh "acosh" (double) double)
+  (define-libm c-asinh "asinh" (double) double)
+  (define-libm c-atanh "atanh" (double) double)
+  (define-libm c-erf "erf" (double) double)
+  (define-libm c-erfc "erfc" (double) double)
+  (define-libm c-nextafter "nextafter" (double double) double)
+  (define-libm c-frexp "frexp" (double u8*) double)
+  (define-libm c-ldexp "ldexp" (double int) double)
+  (defmath ($math/acosh math/acosh) c-acosh)
+  (defmath ($math/asinh math/asinh) c-asinh)
+  (defmath ($math/atanh math/atanh) c-atanh)
+  (defmath ($math/erf math/erf) c-erf)
+  (defmath ($math/erfc math/erfc) c-erfc)
+  (define ($math/next x y) (jnum (c-nextafter (flo 'math/next x) (flo 'math/next y))))
+  (define ($math/frexp x)
+    (let* ([e (make-bytevector 4 0)] [m (c-frexp (flo 'math/frexp x) e)])
+      (vector (jnum m) (bytevector-s32-native-ref e 0))))
+  (define ($math/ldexp m e)
+    (unless (and (fixnum? e) (<= -2147483648 e 2147483647))
+      (jfail "bad slot #1, expected 32 bit signed integer, got ~a" ($describe e)))
+    (jnum (c-ldexp (flo 'math/ldexp m) e)))
   (define $math/pi (acos -1.0))
   (define $math/e (exp 1.0))
   (define $math/inf +inf.0)
@@ -5261,6 +5308,8 @@
   (define $math/int-max 9007199254740992)
   (define $math/int32-min -2147483648)
   (define $math/int32-max 2147483647)
+  ;; JANET_CURRENT_CONFIG_BITS of a default 64-bit build: nanboxed, multi-threaded, no pointer shift.
+  (define $janet/config-bits 1)
   ;; Janet's core/rng (math.c): Marsaglia's xorwow with Janet's seeding, so seeded sequences
   ;; match Janet's. The default generator behind math/random starts from seed 0 as in vm.c.
   (define-record-type jrng (fields (mutable a) (mutable b) (mutable c) (mutable d) (mutable counter))
@@ -5454,6 +5503,17 @@
     (jbuffer-len-set! b (max 0 (fx- (jbuffer-len b) n))) b)
   (define ($buffer/slice b . opt) (string->jbuffer (apply $string/slice b opt)))
   (define ($buffer/trim b) (buffer-check 'buffer/trim b) b)
+  (define ($buffer/fill b . opt)
+    (buffer-check 'buffer/fill b)
+    (let ([byte (if (pair? opt)
+                    (let ([v (car opt)])
+                      (unless (and (fixnum? v) (<= -2147483648 v 2147483647))
+                        (jfail "bad slot #1, expected 32 bit signed integer, got ~a" ($describe v)))
+                      (fxand v 255))
+                    0)])
+      (let ([bv (jbuffer-bytes b)])
+        (do ([i 0 (fx+ i 1)]) ((fx= i (jbuffer-len b))) (bytevector-u8-set! bv i byte)))
+      b))
   (define ($buffer/format b fmt . xs) (apply $buffer/push-string b (list (apply $string/format fmt xs))))
   (define ($buffer/from-bytes . xs)
     (let ([out ($buffer/new (length xs))]) (apply $buffer/push-byte out xs)))
@@ -5519,6 +5579,7 @@
       (unless (eq? proto jnil) (with-mutex protos-lock (hashtable-set! protos s proto)))
       s))
   (define ($struct/getproto s) (struct-check 'struct/getproto s) (hashtable-ref protos s jnil))
+  (define ($struct/rawget s k) (struct-check 'struct/rawget s) (hashtable-ref s (jkey k) jnil))
   (define ($getproto d) (if (hashtable? d) (hashtable-ref protos d jnil) jnil))
   (define ($struct/to-table s . rec)
     (struct-check 'struct/to-table s)
@@ -5707,6 +5768,46 @@
                  mode)])
       (chmod (jnative (to-string p)) m)
       jnil))
+  (define (c-errno-string)
+    ((foreign-procedure "strerror" (int) string)
+     (foreign-ref 'int ((foreign-procedure (if macos? "__error" "__errno_location") () void*)) 0)))
+  (define ($os/link old new . opt)
+    (sandbox-assert sb-fs-write)
+    (when windows? (jfail "not supported on Windows or Plan 9"))
+    (load-libc!)
+    (let* ([o (jnative (to-string old))] [n (jnative (to-string new))]
+           [r ((foreign-procedure (if (and (pair? opt) (jtruthy (car opt))) "symlink" "link") (string string) int) o n)])
+      (when (fx= r -1) (jfail "~a: ~a -> ~a" (c-errno-string) o n))
+      jnil))
+  (define ($os/symlink old new) (sandbox-assert sb-fs-write) ($os/link old new #t))
+  (define ($os/readlink p)
+    (sandbox-assert sb-fs-read)
+    (when windows? (jfail "not supported on Windows"))
+    (load-libc!)
+    (let* ([path (jnative (to-string p))] [buf (make-bytevector 4096 0)]
+           [n ((foreign-procedure "readlink" (string u8* size_t) ssize_t) path buf 4096)])
+      (when (or (< n 0) (>= n 4096)) (jfail "~a: ~a" (c-errno-string) path))
+      (from-native (utf8->string (let ([b (make-bytevector n)]) (bytevector-copy! buf 0 b 0 n) b)))))
+  (define ($os/umask mask)
+    (sandbox-assert sb-fs-write)
+    (load-libc!)
+    ((foreign-procedure (if windows? "_umask" "umask") (int) int) (unix-mode "os/umask" mask)))
+  ;; The ISA and C compiler of the Chez build running the program, in os.c's names.
+  (define ($os/arch)
+    (let ([mt (symbol->string (machine-type))])
+      ($kw (cond [(string-search mt "a6") "x64"] [(string-search mt "i3") "x86"]
+                 [(string-search mt "arm64") "aarch64"] [(string-search mt "arm32") "arm"]
+                 [(string-search mt "rv64") "riscv64"] [(string-search mt "ppc32") "ppc"]
+                 [else "unknown"]))))
+  (define ($os/compiler) ($kw (if windows? "msvc" (if macos? "clang" "gcc"))))
+  (define ($os/cpu-count . dflt)
+    (if (fx> (length dflt) 1) (jfail "arity mismatch, expected at most 1, got ~a" (length dflt)))
+    (cond [windows? (let ([v (getenv "NUMBER_OF_PROCESSORS")]) (or (and v (string->number v)) (if (pair? dflt) (car dflt) jnil)))]
+          [else
+           (load-libc!)
+           ;; sysconf(_SC_NPROCESSORS_ONLN): 84 on Linux, 58 on macOS and the BSDs.
+           (let ([n ((foreign-procedure "sysconf" (int) long) (if (string=? (jkw-name (os-name)) "linux") 84 58))])
+             (if (> n 0) n (if (pair? dflt) (car dflt) jnil)))]))
   (define ($os/realpath p) (sandbox-assert sb-fs-read)
     (if windows?
         (from-native (let ([q (jnative (to-string p))]) (if (path-absolute? q) q (string-append (current-directory) "\\" q))))
@@ -7403,6 +7504,10 @@
   ;; The names Janet 1.43.1 registers as C functions (JANET_CORE_REG in src/core/*.c),
   ;; parsed on first use by marshal.
   (define janet-cfunction-names #f)
+  ;; True for the runtime procedures that are C functions in Janet (type still answers
+  ;; :function for them, as for every janetc procedure).
+  (define ($cfunction? x)
+    (and (procedure? x) (let ([n (core-function-name x)]) (and n (janet-cfunction-name? n) #t))))
   (define (janet-cfunction-name? name)
     (unless janet-cfunction-names
       (let ([h (make-eq-hashtable)] [p (open-string-input-port "abstract? array array/clear array/concat array/ensure array/fill array/insert array/join
