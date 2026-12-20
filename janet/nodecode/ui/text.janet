@@ -281,7 +281,8 @@
       out)))
 
 (defn wrap
-  "TEXT broken at WIDTH columns, each line's trailing blanks trimmed.  HANG
+  "TEXT broken at WIDTH columns, each line's trailing blanks trimmed, and the
+  leading blanks of every line past the first.  HANG
   indents the lines past the first by that many columns (an item's words
   under its words, not under its marker); SOFT breaks a word wider than a
   row after a / , - _ or . (a path between its folders), as
@@ -291,7 +292,9 @@
   (def pad (spaces hang))
   (seq [[i [s e]] :pairs (break-fragments text width (- width hang) :soft soft)]
     (def line (string/trimr (string/slice text s e) " "))
-    (if (and (pos? i) (pos? hang)) (string pad (string/triml line " ")) line)))
+    # A row past the first starts at a word: the space a full row left
+    # behind is not part of it (`weaknesses' `and', not ` and').
+    (if (pos? i) (string pad (string/triml line " ")) line)))
 
 (defn cap-lines
   "LINES, at most MOST of them, the last cut to WIDTH columns with an … when

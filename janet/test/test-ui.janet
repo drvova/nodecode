@@ -699,4 +699,8 @@
          (string/format "%j" (text/wrap "copy /aa/bb/cc/dd" 12 :hang 5 :soft true)))
   (check (deep= @["the quick" "brown fox"] (text/wrap "the quick brown fox" 10)) "no hang: as before"))
 
+(deftest "a wrapped row never starts with the space a full row left behind"
+  (def lines (text/wrap "Common weaknesses and trade-offs" 10))
+  (check (deep= @["Common" "weaknesses" "and" "trade-offs"] lines) (string/format "%j" lines)))
+
 (finish)
