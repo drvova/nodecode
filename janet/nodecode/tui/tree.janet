@@ -252,6 +252,13 @@
 
 (def- metro-clock-width "Columns of a row's clock: `12:59 PM'." 8)
 
+(defn- metro-clock-room
+  "The columns a /tree row ROOM wide gives its clock and the gap after it:
+  none under 48, where the ask needs them more -- the rows already stand
+  in order -- so turn, call and day rows keep one column."
+  [room]
+  (if (>= room 48) (+ 2 metro-clock-width) 0))
+
 (defn metro-clock
   "The local time of epoch milliseconds MS as the transcript says it
   (`6:10 PM'); nil for nil."
@@ -420,7 +427,8 @@
   the label goes under twelve columns (twenty with a tell).  A label's last
   segment marked :keep (what tells two sibling asks apart) stays whole
   while the segments before it are cut, its tail cut instead for eight
-  columns of them, down to a lone … only on a row too narrow for both.  A CHIP (a cell) stands after the
+  columns of them; on a row too narrow for both it goes, never the first
+  line.  A CHIP (a cell) stands after the
   WORDS while the label keeps twenty columns beside it (or fits whole in
   fewer), the label cut with its … for it; under 72 columns, where the
   calls column has gone for the label, only while the label fits whole.
@@ -460,14 +468,15 @@
     (if (or (nil? keep) (<= label-w width))
       (lay/clip-segs words-label width :mark mark)
       # The kept part brings its own leading blank: the cut before it wears a
-      # bare ….  With no room for a word of the first line, the tell's tail
-      # is cut for eight columns of it while the tell keeps eight too; only
-      # narrower does the … alone stand for the first line.
+      # bare ….  The first line keeps eight columns, the tell's tail cut for
+      # them while the tell keeps ten (` + then … '); narrower still the
+      # tell goes and the first line has the row: never a bare … for it.
       (let [before (array/slice words-label 0 -2)
-            room (- width (theme/text-display-width (keep :text)))
-            room (if (and (< room 4) (>= (- width 8) 8)) 8 room)
-            cut (if (>= room 4) (lay/clip-segs before room :mark "…") [(merge (first before) {:text "…"})])]
-        (lay/clip-segs [;cut keep] width :mark mark))))
+            first-w (lay/segs-display-width before)
+            room (max (- width (theme/text-display-width (keep :text))) (min 8 first-w (- width 10)))]
+        (if (>= room (min 8 first-w))
+          (lay/clip-segs [;(lay/clip-segs before room :mark "…") keep] width :mark mark)
+          (lay/clip-segs before width :mark mark)))))
   (def shown (clip-label (if suffix (- open (theme/text-display-width suffix)) open)))
   (def tail (and suffix (paint/clip-text-to-width suffix (max 0 (- open (lay/segs-display-width shown))))))
   (def body [;left ;shown ;(if (and tail (pos? (length tail))) [(seg :text tail :tone :muted)] [])])
@@ -493,9 +502,11 @@
     (def calls (length (or (node :calls) [])))
     (def left [(selection-edge-seg selected plain)
                (seg :text " " :tone plain)
-               (seg :text (string/format (string "%" metro-clock-width "s") (if (and clock (or selected (not repeated))) clock ""))
-                    :tone (if selected :system quiet))
-               (seg :text "  " :tone plain)
+               ;(if (pos? (metro-clock-room room))
+                  [(seg :text (string/format (string "%" metro-clock-width "s") (if (and clock (or selected (not repeated))) clock ""))
+                        :tone (if selected :system quiet))
+                   (seg :text "  " :tone plain)]
+                  [])
                ;(metro-cell-segs cells)
                (seg :text " " :tone plain)
                (seg :text arrow :tone quiet)])
@@ -544,7 +555,7 @@
     (def span (metro-span-ms entry))
     (def left [(selection-edge-seg selected plain)
                # Under the turn's clock and the gap after it.
-               (seg :text (string/repeat " " (+ 3 metro-clock-width)) :tone plain)
+               (seg :text (string/repeat " " (+ 1 (metro-clock-room room))) :tone plain)
                ;(metro-cell-segs cells)
                (seg :text " " :tone plain)
                (seg :text "    ┆ " :tone :scrollbar-rail)])
@@ -564,7 +575,7 @@
   [day cells]
   (def r (dialog/picker-row :label day :heading true))
   (put r :paint (fn [selected room]
-                  (def left [(seg :text (string/repeat " " (+ 4 metro-clock-width)) :tone :muted)
+                  (def left [(seg :text (string/repeat " " (+ 2 (metro-clock-room room))) :tone :muted)
                              ;(metro-cell-segs cells)
                              (seg :text "   " :tone :muted)])
                   (metro-row left [(seg :text day :tone :muted :bold true)] nil nil [] room false)))

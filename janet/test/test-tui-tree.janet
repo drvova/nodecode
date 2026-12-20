@@ -695,9 +695,9 @@
         "depth" 0 "lanes" @[] "fork" false
         "started_at" "2026-08-03T12:02:00.000Z" "ended_at" "2026-08-03T12:02:05.000Z" "ending" "completed"}])
   # At 60 columns the first line keeps eight columns and the steer its
-  # start; at 40 a … stands for the first line, the steer's first word kept.
+  # start; at 40 the clock column gives its room to the asks.
   (each [w h steer next] [[80 24 "Run sleep 3… + then also say grape" "⏎ and say kiwi"]
-                          [60 20 "Run sle… + then also…" "⏎ and say kiwi"] [40 16 "… + then…" "… ⏎ and"]]
+                          [60 20 "Run sle… + then also…" "⏎ and say kiwi"] [40 16 "Run sle… + then also…" "Run slee… ⏎ and say kiwi"]]
     (stub-gateway @{base [200 @{"checkpoints" siblings}]})
     (def model (frame-model w h))
     (commands/execute-slash-command model "/tree")
@@ -854,5 +854,29 @@
   (each c "SAY DONE" (press model (string/from-bytes c)))
   (check (= 2 (length (turn-rows d))) "words in any case find every row that holds them")
   (press model :escape))
+
+(deftest "tree: on a very narrow window a steered turn keeps words of its ask, its clock and then its tell giving way"
+  (def siblings
+    @[@{"kind" "user_message" "turn_id" "t1" "log_position" 1 "on_head_chain" true "is_head" false
+        "turn_number" 1 "prompt" "say hi" "parent_turn_id" :null "depth" 0 "lanes" @[] "fork" false
+        "started_at" "2026-08-03T12:00:00.000Z" "ended_at" "2026-08-03T12:00:05.000Z" "ending" "completed"}
+      @{"kind" "user_message" "turn_id" "t2" "log_position" 2 "on_head_chain" false "is_head" false
+        "turn_number" 2 "prompt" "Run sleep 4 then say done" "steers" @["also say yo"] "parent_turn_id" "t1"
+        "depth" 1 "lanes" @[false] "fork" true
+        "started_at" "2026-08-03T12:01:00.000Z" "ended_at" "2026-08-03T12:01:05.000Z" "ending" "completed"}
+      @{"kind" "user_message" "turn_id" "t3" "log_position" 3 "on_head_chain" true "is_head" true
+        "turn_number" 2 "prompt" "Run sleep 4 then say done" "prompt_rest" "/redo" "parent_turn_id" "t1"
+        "depth" 0 "lanes" @[] "fork" false
+        "started_at" "2026-08-03T12:02:00.000Z" "ended_at" "2026-08-03T12:02:05.000Z" "ending" "completed"}])
+  (each [w h steered] [[40 16 "Run sleep… + also say yo"] [30 16 "Run sleep 4…"]]
+    (stub-gateway @{base [200 @{"checkpoints" siblings}]})
+    (def model (frame-model w h))
+    (commands/execute-slash-command model "/tree")
+    (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def row (find |(string/find "○" $) frame))
+    (check (and row (string/find steered row)) (string/format "%dx%d: the steered turn's words: %q" w h row))
+    (check (not (find |(string/find "12:0" $) (filter |(string/find "◉" $) frame)))
+           (string/format "%dx%d: no clock column: %q" w h row))
+    (press model :escape)))
 
 (finish)
