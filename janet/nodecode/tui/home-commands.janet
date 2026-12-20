@@ -659,7 +659,7 @@
       (show model (refusal-text e) :error-p true))
     (do (set relaunch-profile name)
       (when-let [prog (model :program)] (program/send prog @{:type :quit-request}))
-      (show model (string "switching to " name ": this shell comes back in that home")))))
+      (show model (string "Switching to " name ": this shell comes back in that home")))))
 
 (def- create-subtitles
   # What it carries first, the roster's words, so a narrow window cuts the
@@ -784,7 +784,9 @@
                 model "Profiles" (profile-roster-rows)
                 (fn [model value]
                   (cond (string? value) (switch-here model value)
-                        (= value :here) (show model (string "this shell already runs in " (paths/home)))
+                        # Nothing to switch to: the roster stays, its row showing the folder.
+                        (= value :here) (open-profiles model :seat :here
+                                                       :notice (string "Already running here: " (paths/profile-name)))
                         (roster-act model value))
                   nil)
                 :kind :profiles :searchable true :context " Homes"

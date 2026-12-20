@@ -625,7 +625,7 @@
   (check (string/find "profile: the default profile is" (status-said model)) (status-said model))
   # Enter on a home relaunches this shell there once the loop ends.
   (press model :enter)
-  (check (= "switching to default: this shell comes back in that home" (status-said model)) (status-said model))
+  (check (= "Switching to default: this shell comes back in that home" (status-said model)) (status-said model))
   (check (= "default" home/relaunch-profile))
   (set home/relaunch-profile nil)
   (check (deep= ["/bin/nodecode" "-p" "work" "--x"] (profiles/switch-plan "work" ["/bin/nodecode" "-p" "old" "--x"]))
@@ -2817,5 +2817,16 @@ print(json.dumps(res))
   (check (deep= ["ab" :word] (util/clip-words "ab cd" 4)) "a word break is said as one")
   (check (deep= ["ab" nil] (util/clip-words "ab" 4)) "a text that fits is not cut")
   (set commands/api-call was))
+
+(deftest "/profile: Enter on the home running here keeps the roster open and says so in a sentence"
+  (with-home (fn []
+    (def model (frame-model 60 30))
+    (run-line model "/profile")
+    (dialog/picker-reseat-selection (dialog/current model) :here)
+    (press model :enter)
+    (check (= :profiles ((dialog/current model) :kind)) "the roster stays open")
+    (check (= :here (dialog/picker-highlighted-value (dialog/current model))) "seated on the same row")
+    (check (= (string "Already running here: " (paths/profile-name)) (status-said model)) (status-said model))
+    (press model :escape))))
 
 (finish)
