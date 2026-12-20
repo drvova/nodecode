@@ -2062,7 +2062,7 @@ print(json.dumps(res))
   (defn head [w]
     (frame/update model (msg/window-size w 12))
     (or (find |(string/find "/1M" $) (array/slice (map mouse/plain-frame-row (frame/compose-frame model)) 0 3)) ""))
-  (def shown (seq [w :range [60 101 2]] [w (string/trim (head w))]))
+  (def shown (seq [w :range [30 101]] [w (string/trim (head w))]))
   (check (find (fn [[_ h]] (string/find "↑ 10.3k · ↓ 58 · $0.005" h)) shown)
          (string/format "a width shows ↑ short beside ↓: %q" shown))
   (each [w h] shown
@@ -2112,5 +2112,28 @@ print(json.dumps(res))
   (check (string/has-prefix? "Nothing to export yet: this fork" (status-said model)) (status-said model))
   (check (= "/export notes.md" (editor/value (model :editor))) "a path typed keeps its line")
   (history/replace-composer-text model ""))
+
+(deftest "Developer's header: a wider window never drops a lane part for the session id"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (def model (frame-model 100 12))
+  (put model :session-title "Generate mixed-format response with long content")
+  (put model :session-id "s-YF1TMPK6")
+  (put model :tool-detail :developer)
+  (ig/apply-event (model :state) {"type" "turn.input_committed"
+                                  "payload" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}
+                                  "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (put (model :state) :session-usage @{:input 5400 :output 0 :cached 0 :cost-known true :cost 0.02})
+  (put (model :state) :context-usage @{:input 5000 :cached 0 :cache-write 0 :provider "mock" :model "m"})
+  (defn head [w]
+    (frame/update model (msg/window-size w 12))
+    (string/trim (or (find |(string/find "/1M" $) (array/slice (map mouse/plain-frame-row (frame/compose-frame model)) 0 3)) "")))
+  (def shown (seq [w :range [70 141]] [w (head w)]))
+  (var up-seen nil)
+  (each [w h] shown
+    (if (string/find "↑" h) (set up-seen w)
+      (check (not up-seen) (string/format "%d drops ↑ that %d showed: %q" w up-seen h))))
+  (check (find (fn [[_ h]] (and (string/find "s-YF1TMPK6" h) (string/find "↑" h))) shown)
+         (string/format "the id joins beside the whole lane on some width: %q" shown))
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
 (finish)

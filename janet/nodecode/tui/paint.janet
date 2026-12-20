@@ -230,7 +230,9 @@
           # The lane's second part (the spend) and then Developer's id join
           # the title as the window widens, each costing it columns: they
           # join only while that half the row holds the lane and the title
-          # keeps fifteen columns (all of it, shorter), resp. a dozen.
+          # keeps fifteen columns (all of it, shorter), resp. a dozen.  The
+          # id is worth less than any lane part: it joins only beside the
+          # whole lane, so a wider window never drops a part for it.
           floor (min 15 (text/display-width full))
           one (if right (+ 3 (text/segs-width (last right))) 0)
           two (when (and right (>= (length right) 2)) (text/segs-width (get right (- (length right) 2))))
@@ -239,7 +241,7 @@
           steps (filter identity
                         [[one nil] spend
                          (when has-id
-                           (let [cost (+ (if spend (spend 0) one) 3 (length sid))]
+                           (let [cost (+ (if right (+ 3 (text/segs-width (first right))) 0) 3 (length sid))]
                              [cost (fn [r] (>= (- r cost) 12))]))])
           k (header-title-step full room steps)
           id (and has-id (pos? k) (= k (dec (length steps))))
