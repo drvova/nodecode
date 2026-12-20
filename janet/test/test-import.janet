@@ -1049,4 +1049,23 @@ mcp_servers:
   (write-file skills-only "skills/lint/SKILL.md" "---\nname: lint\ndescription: lint it\n---\nRun it.\n")
   (check (deep= @["lint"] (fact-ids (home-facts skills-only) :skill)) "and so does a skills folder"))
 
+(deftest "the home folder itself is refused at once: each agent is imported by name"
+  (def [home box] (fresh))
+  (make-codex box)
+  # What a home folder holds besides: ~/.claude.json (the newest agent named) and a store five levels down.
+  (write-file box ".claude.json" "{\"theme\": \"dark\"}\n")
+  (write-file box ".pki/nssdb/a/b/c/cert9.db" "x")
+  (def why (try (do (home/open-home box (api/settings)) "opened") ([e] (string e))))
+  (check (= (string "no home at " box "/: it is your home folder, where each coding agent keeps its own: /import claude brings Claude Code over") why) why)
+  (check (has? (try (plan/make-plan (api/settings) :src (string box "/")) ([e] (string e))) "it is your home folder") "the plan is refused too")
+  # An agent's own folder under it still reads.
+  (check (not (empty? ((home/open-home (util/path-join box ".codex") (api/settings)) :roots)))))
+
+(deftest "the report says its summary right under the source, before the items"
+  (def [home box] (fresh))
+  (make-codex box)
+  (def lines (string/split "\n" (plan/report-text (plan/make-plan (api/settings) :src "codex"))))
+  (check (string/has-prefix? "import: " (lines 0)) (lines 0))
+  (check (string/has-prefix? "summary: " (lines 1)) (string/join lines "\n")))
+
 (finish)

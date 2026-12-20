@@ -856,55 +856,65 @@
   and the refusal under it."
   [model source named &opt typed field]
   (def request {"source" source})
-  (show model (string "import: reading " named "…"))
-  (admin-call model "import" [request false]
-              (fn [model text error-p]
-                (if error-p (let [why (if (string/has-prefix? "no home at " text)
-                                        # The reason after the path, when the import gives one.
-                                        (string "No agent home at " named
-                                                (if-let [at (string/find ": " text)] (string/slice text at) ""))
-                                        (string "Could not import " named ": " text))]
-                              (cond
-                                typed (composer/refuse-line model (string "/import " named) why)
-                                # The reading's status goes: the field says why
-                                # (unless another dialog opened meanwhile).
-                                (and field (nil? (dialog/current model)))
-                                (do (composer/show-status model nil)
-                                    (dialog/dialog-input-refuse field why)
-                                    (dialog/set-dialog model field))
-                                (show model why :error-p true)))
-                  (do
-                  # The preview answers the reading: its status goes (show
-                  # skips an empty text, so it is cleared here).
-                  (composer/show-status model nil)
-                  # A plan that lands nothing (an empty folder) offers no
-                  # Import: only the way out.
-                  (def landing (pos? (first (setup/summary-counts text))))
-                  (dialog/open-picker-dialog
-                    model "Import"
-                    (if landing
-                      [(row :label "Import" :value true :detail "land it as planned") (row :label "Not now" :value false)]
-                      [(row :label "Close" :value false :detail (string "nothing in " named " to bring over"))])
-                    (fn [model yes]
-                      (when yes
-                        (show model "import: bringing it over…")
-                        (admin-call model "import" [request true]
-                                    (fn [model text error-p] (show model text :error-p error-p :title "/import"))))
-                      nil)
-                    :kind :import :context (string " " named)
-                    # It lands keys, memory and skills: nothing until asked,
-                    # so a stray Enter brings nothing over.
-                    :selection (if landing 1 0)
-                    # Each line whole, wrapped to the dialog: a path cut short
-                    # says nothing of what would land.  The report's own path
-                    # is one line, shortened from its middle: a wrap would
-                    # break its file name.
-                    :summary-rows (let [room (max 20 (- (or (model :term-width) 80) 10))]
-                                    (seq [l :in (string/split "\n" (string/trimr text))
-                                          part :in (if-let [[p] (peg/match ~(* "report: " (<- (some 1)) -1) l)]
-                                                     [(string "report: " (text/clip-path p (- room 8)))]
-                                                     (let [w (text/wrap l room)] (if (empty? w) [""] w)))]
-                                      [(lay/seg :text part :tone :muted)]))))))))
+  # The admin calls answer in turn: a second read would wait behind the
+  # first, its answer landing on whatever line stands then.
+  (if-let [reading (model :import-reading)]
+    (let [why (string "Still reading " reading ": run this /import once that one answers")]
+      (cond typed (composer/refuse-line model (string "/import " named) why)
+            field (do (dialog/dialog-input-refuse field why) (dialog/set-dialog model field))
+            (show model why :error-p true)))
+    (do
+      (put model :import-reading named)
+      (show model (string "import: reading " named "…"))
+      (admin-call model "import" [request false]
+                  (fn [model text error-p]
+                    (put model :import-reading nil)
+                    (if error-p (let [why (if (string/has-prefix? "no home at " text)
+                                            # The reason after the path, when the import gives one.
+                                            (string "No agent home at " named
+                                                    (if-let [at (string/find ": " text)] (string/slice text at) ""))
+                                            (string "Could not import " named ": " text))]
+                                  (cond
+                                    typed (composer/refuse-line model (string "/import " named) why)
+                                    # The reading's status goes: the field says why
+                                    # (unless another dialog opened meanwhile).
+                                    (and field (nil? (dialog/current model)))
+                                    (do (composer/show-status model nil)
+                                        (dialog/dialog-input-refuse field why)
+                                        (dialog/set-dialog model field))
+                                    (show model why :error-p true)))
+                      (do
+                      # The preview answers the reading: its status goes (show
+                      # skips an empty text, so it is cleared here).
+                      (composer/show-status model nil)
+                      # A plan that lands nothing (an empty folder) offers no
+                      # Import: only the way out.
+                      (def landing (pos? (first (setup/summary-counts text))))
+                      (dialog/open-picker-dialog
+                        model "Import"
+                        (if landing
+                          [(row :label "Import" :value true :detail "land it as planned") (row :label "Not now" :value false)]
+                          [(row :label "Close" :value false :detail (string "nothing in " named " to bring over"))])
+                        (fn [model yes]
+                          (when yes
+                            (show model "import: bringing it over…")
+                            (admin-call model "import" [request true]
+                                        (fn [model text error-p] (show model text :error-p error-p :title "/import"))))
+                          nil)
+                        :kind :import :context (string " " named)
+                        # It lands keys, memory and skills: nothing until asked,
+                        # so a stray Enter brings nothing over.
+                        :selection (if landing 1 0)
+                        # Each line whole, wrapped to the dialog: a path cut short
+                        # says nothing of what would land.  The report's own path
+                        # is one line, shortened from its middle: a wrap would
+                        # break its file name.
+                        :summary-rows (let [room (max 20 (- (or (model :term-width) 80) 10))]
+                                        (seq [l :in (string/split "\n" (string/trimr text))
+                                              part :in (if-let [[p] (peg/match ~(* "report: " (<- (some 1)) -1) l)]
+                                                         [(string "report: " (text/clip-path p (- room 8)))]
+                                                         (let [w (text/wrap l room)] (if (empty? w) [""] w)))]
+                                          [(lay/seg :text part :tone :muted)]))))))))))
 
 (defn open-import
   "/import: where to read from -- each coding agent's home found here, or a

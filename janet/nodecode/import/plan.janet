@@ -1292,10 +1292,12 @@
   (if (empty? names) "nothing" (text/and-list names)))
 
 (defn report-text
-  "The report, one line per item under the summary."
+  "The report: the source, the summary, then one line per item."
   [plan]
   (def out @"")
   (buffer/push out "import: " (plan-source-line plan) (if (plan :applied) "" " (dry run — nothing written)") "\n")
+  # The summary right under the source: a long report is cut from its foot.
+  (buffer/push out "summary: " (summary-line plan) "\n")
   (unless (empty? (plan :running))
     (buffer/push out "another gateway: running — " (string/join (plan :running) "; ") "\n"))
   (each item (plan :items)
@@ -1309,7 +1311,6 @@
   (each h (plan :homes)
     (each note (h :notes) (buffer/push out "  [note] " (home/home-world-name h) ": " note "\n")))
   (each note (plan :notes) (buffer/push out "  [note] " note "\n"))
-  (buffer/push out "summary: " (summary-line plan) "\n")
   (when (plan :report-path)
     (buffer/push out "report: " (util/home-abbreviated (plan :report-path)) "\n"))
   (string out))

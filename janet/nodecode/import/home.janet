@@ -498,6 +498,15 @@
                                             (= (string/trimr (os/realpath r) "/") (string/trimr file "/"))))
                                      (w :roots)))
                       worlds/agent-worlds)]
+      # The home folder holds every agent's home at its top, and the walk
+      # would read five levels of everything else in it: each agent is
+      # imported by its own name.
+      (when (and (nil? named)
+                 (some |(and (util/dir? $) (= (string/trimr (os/realpath $) "/") (string/trimr file "/")))
+                       [(worlds/agent-home) (util/home-dir)]))
+        (def w (if-let [f (first (worlds/detect))] (f :world) (worlds/find-world "claude")))
+        (text/fail "no home at " file ": it is your home folder, where each coding agent keeps its own: /import "
+                   (w :name) " brings " (w :label) " over"))
       # A folder that is no agent's home (/tmp, a work folder) is refused
       # before the walk goes five levels into whatever sits below it.
       (unless (or named (not (util/dir? real)) (home-at-top? file))

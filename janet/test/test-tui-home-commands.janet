@@ -2004,4 +2004,23 @@ print(json.dumps(res))
     (check (not (string/find "`" ((dialog/current model) :subtitle))) "the name rule quoted as the refusal says it")
     (press model :escape) (press model :escape))))
 
+(deftest "a second /import while one still reads is refused at once, on its own line"
+  (def was home/admin-call)
+  (def waiting @[])
+  (set home/admin-call (fn [model op args then] (array/push waiting [args then])))
+  (def model (frame-model 100 30))
+  (run-line model "/import ~/big")
+  (check (= "import: reading ~/big…" (status-said model)) (status-said model))
+  (run-line model "/import ~/no pe")
+  (check (= 1 (length waiting)) "the second read is not queued behind the first")
+  (check (= "Still reading ~/big: run this /import once that one answers" (status-said model)) (status-said model))
+  (check (= "/import ~/no pe" (editor/value (model :editor))) "the line refused stays to fix")
+  (history/replace-composer-text model "")
+  # Once the first answers, /import reads again.
+  (((first waiting) 1) model "no home at /x/big" true)
+  (history/replace-composer-text model "")
+  (run-line model "/import ~/other")
+  (check (= 2 (length waiting)) "the next /import reads")
+  (set home/admin-call was))
+
 (finish)
