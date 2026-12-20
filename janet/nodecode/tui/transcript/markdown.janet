@@ -680,6 +680,8 @@
       (cond
         (and fence (not (fence-close? line fence)))
         (let [[_ _ language indent] fence
+              # Code is tab-indented as an editor shows it: 4-column stops.
+              line (text/expand-tabs line 4)
               lead (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i)
               mark (string/slice line (min indent lead))]
           (if (index-of (string/ascii-lower language) ["diff" "patch"])

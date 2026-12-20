@@ -976,7 +976,7 @@
            [l ;(if open
                  (map |(lline :text $ :tone :danger :dim true :gutter-tone :danger
                               :role (if (indexed? role) [:tool-cont (role 1)] :tool-cont))
-                      (string/split "\n" (string/trim text)))
+                      (string/split "\n" (text/expand-tabs (string/trim text) 8)))
                  [])]))
     []))
 
@@ -1020,7 +1020,8 @@
   (def stop (and (dictionary? (row :metadata)) (dictionary? ((row :metadata) "stopped")) ((row :metadata) "stopped")))
   (def raw (string/trim (string (or (row :text) ""))))
   # An empty string a call returned prints as "": nothing to show.
-  (def body (if (= raw "\"\"") "" raw))
+  # A tab stands at the terminal's 8-column stops, so columns line up.
+  (def body (if (= raw "\"\"") "" (text/expand-tabs raw 8)))
   (def lines (if (empty? body) @[] (string/split "\n" body)))
   (def error-p (row :error-p))
   (def llines (seq [[i l] :pairs lines]

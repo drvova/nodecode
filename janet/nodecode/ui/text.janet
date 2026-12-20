@@ -13,6 +13,7 @@
 #   (display-text s)          s, controls pictured
 #   (char-width-at s i)       [columns bytes] of the codepoint at byte i
 #   (display-width s)         columns s paints
+#   (expand-tabs s stop)      s with its tabs widened to STOP-column stops
 #   (take-prefix s n)         the longest prefix of s fitting n columns
 #   (clip s n)                s in n columns, an … at the cut
 #   (clip-at-word s n)        s in n columns, cut back to a word's start
@@ -87,6 +88,22 @@
     (def [c len] (char-width-at text i))
     (+= w c) (+= i len))
   w)
+
+(defn expand-tabs
+  "TEXT with each tab widened with spaces to the next multiple of STOP
+  columns, counted from the start of its line, as a terminal shows it."
+  [text stop]
+  (if (not (string/find "\t" text))
+    text
+    (let [out @""]
+      (var col 0) (var i 0)
+      (while (< i (length text))
+        (def b (in text i))
+        (cond (= b 9) (let [n (- stop (% col stop))] (buffer/push out (string/repeat " " n)) (+= col n) (++ i))
+              (= b 10) (do (buffer/push-byte out b) (set col 0) (++ i))
+              (let [[c len] (char-width-at text i)]
+                (buffer/push out (string/slice text i (+ i len))) (+= col c) (+= i len))))
+      (string out))))
 
 (defn longest-word-width
   "Columns of the widest run TEXT has no break in: its words, parted at

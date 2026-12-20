@@ -3679,4 +3679,12 @@ print(json.dumps({"seen": seen}))
   (check (and (string/find "▌" (rows 1)) (= (col (rows 0) "First") (col (rows 1) "is"))) (string "a wrapped item hangs under its words, the bar kept:\n" (string/join rows "\n")))
   (check (string/find "▌ plain" (last rows)) "plain quoted text stays as it was"))
 
+(deftest "transcript: a tab stands at its tab stop: 4 columns in a code block, 8 in a call's output"
+  (def code (map |($ :text) (md/markdown-llines "```go\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n```" :width 60)))
+  (check (find |(= `    fmt.Println("hi")` $) code) (string/format "the tab indents 4 columns: %q" code))
+  (def out (map |($ :text) (lay/tool-output-llines @{:kind :tool-call :text "name\tsize\tdate\nalpha\t12\tmon\nbeta-long-name\t3\ttue"} 100)))
+  (check (deep= @["name    size    date" "alpha   12      mon" "beta-long-name  3       tue"] out)
+         (string/format "the columns line up at 8-column stops: %q" out))
+  (check (= "ab  c\n    é   x" (uitext/expand-tabs "ab\tc\n\té\tx" 4)) "stops count columns from each line's start"))
+
 (finish)
