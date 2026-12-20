@@ -36,13 +36,18 @@
   ;; not shadow them, either in the output or in the compile-time environment macros run in.
   (define (rt-name s) (string->symbol (string-append "$" (symbol->string s))))
   (define (mangle s) (string->symbol (string-append "$:" (symbol->string s))))
-  (define builtins
+  ;; Built on first use: enumerating the runtime's environment costs milliseconds, which
+  ;; every compiled program would otherwise pay at startup whether or not it calls eval.
+  (define builtins-table #f)
+  (define (builtins)
+    (or builtins-table
     (let ([h (make-eq-hashtable)])
       (for-each (lambda (s) (let ([str (symbol->string s)])
                               (when (and (> (string-length str) 1) (char=? (string-ref str 0) #\$))
                                 (hashtable-set! h (string->symbol (substring str 1 (string-length str))) #t))))
                 (environment-symbols (environment '(janet runtime))))
-      h))
+      (set! builtins-table h)
+      h)))
   ;; Most builtins are procedures and are called directly; a few (root-env, math/pi) are data,
   ;; which a call must look up through $apply-ds instead.
   (define builtin-procs (make-eq-hashtable))
@@ -220,7 +225,7 @@
     (eval '(define-syntax %frames-set! (syntax-rules () [(_ v) (void)])) ct-env)
     (vector-for-each
       (lambda (name) (guard (c [#t (void)]) (register-value! (ct-eval (rt-name name)) name)))
-      (hashtable-keys builtins)))
+      (hashtable-keys (builtins))))
   (define (ct-eval expr) (eval expr ct-env))
   (define (define-macro! name fn-form env)
     (let ([m (ct-eval (fluid-let ([ct-lowering? #t]) (lower fn-form env)))])
@@ -290,7 +295,7 @@
             [else x])))
   ;; A procedure value found in code (unquoted into a macro expansion) -> a reference to a name bound to it.
   (define (value-ref v env)
-    (let ([n (find (lambda (n) (or (bound? env n) (hashtable-ref builtins n #f)))
+    (let ([n (find (lambda (n) (or (bound? env n) (hashtable-ref (builtins) n #f)))
                    (hashtable-ref value-names v '()))])
       (cond [n (if (bound? env n) (mangle n) (rt-name n))]
             [(hashtable-ref macro-values v #f)
@@ -1056,7 +1061,7 @@
       [(symbol? x)
        (cond [(bound? env x) (note-ref! env x) (cond [(eq? (kind env x) 'ref) `(%ref-get ,(mangle x))] [(cell? env x) `(jcell-ref ,(mangle x))] [else (mangle x)])]
              [(shadowed-builtin env x)]
-             [(and (hashtable-ref builtins x #f) (not eval-isolated?)) (rt-name x)]
+             [(and (hashtable-ref (builtins) x #f) (not eval-isolated?)) (rt-name x)]
              [(and ct-lowering? (hashtable-ref macros x #f)) `(%%macro-ref ',x)]
              [(memq x eval-names) (rt-name x)]
              [(and free-symbol-hook (free-symbol-hook x))]
@@ -1250,7 +1255,7 @@
                                [else (let ([lo (- (integer-length (logand m (- m))) 1)]) (vector (jfn-name v) lo lo -1 #f))])))]
                   [(or (number? v) (string? v) (jkw? v) (boolean? v) (symbol? v)) (list v)]
                   [else #f]))]
-         [(and (hashtable-ref builtins head #f) (not eval-isolated?) (not (shadowed-builtin env head)))
+         [(and (hashtable-ref (builtins) head #f) (not eval-isolated?) (not (shadowed-builtin env head)))
           (hashtable-ref boot-fn-arities head #f)]
          [else #f])]
       [(or (number? head) (string? head) (jkw? head) (boolean? head)) (list head)]
@@ -1277,7 +1282,7 @@
              [(fn-form-arity head env)
               => (lambda (info) (and (or (< n (vector-ref info 2)) (and (>= (vector-ref info 3) 0) (> n (vector-ref info 3))))
                                      (vector-ref info 1)))]
-             [(and (symbol? head) (hashtable-ref builtins head #f) (not eval-isolated?) (not (shadowed-builtin env head))
+             [(and (symbol? head) (hashtable-ref (builtins) head #f) (not eval-isolated?) (not (shadowed-builtin env head))
                    (builtin-procedure? head))
               (let ([v (guard (c [#t #f]) (eval (rt-name head) (environment '(janet runtime))))])
                 (and (procedure? v) (not (logbit? n (procedure-arity-mask v))) #t))]
@@ -1339,7 +1344,7 @@
          (let* ([a (temp "x")] [b (temp "y")] [spec (cdr (assq head fast-ops))] [fast `(,(car spec) ,a ,b)])
            `(let* ([,a ,(car largs)] [,b ,(cadr largs)])
               (if (and (fixnum? ,a) (fixnum? ,b)) ,(if (cdr spec) `(jnorm ,fast) fast) (,(rt-name head) ,a ,b))))]
-        [(and (symbol? head) (not (bound? env head)) (hashtable-ref builtins head #f) (not eval-isolated?) (builtin-procedure? head)
+        [(and (symbol? head) (not (bound? env head)) (hashtable-ref (builtins) head #f) (not eval-isolated?) (builtin-procedure? head)
               (not (shadowed-builtin env head)))
          ;; %bcall gives calls of runtime builtins the trace/debug/fbreak entry hook that
          ;; compiled named functions have (see lower-program).
@@ -1881,7 +1886,7 @@
   ;; Names the environment binds to the builtin's own value keep the direct builtin call.
   ;; Returns code reading the binding, or #f.
   (define (shadowed-builtin env x)
-    (and (jtable? eval-env) (not (bound? env x)) (hashtable-ref builtins x #f)
+    (and (jtable? eval-env) (not (bound? env x)) (hashtable-ref (builtins) x #f)
          (let ([e ($get eval-env x)])
            (and (jtable? e)
                 (not (jtruthy ($get e ($kw "macro"))))
@@ -1993,14 +1998,14 @@
         [(memq name core-specials) (values #f #f)]
         [(special name) (values 'special #f)]
         [else
-         (unless (or (hashtable-ref macros name #f) (hashtable-ref builtins name #f))
+         (unless (or (hashtable-ref macros name #f) (hashtable-ref (builtins) name #f))
            (guard (c [#t (void)])
              (fluid-let ([free-symbol-hook (eval-hook env)] [fn-depth 0] [ct-lowering? #f] [current-dir "."] [eval-env #f])
                (eval-load-prelude! (list name)))))
          (cond [(hashtable-ref macros name #f) => (lambda (m) (values 'macro m))]
                [(hashtable-ref eval-loaded name #f)
                 (guard (c [#t (values #f #f)]) (values 'def (ct-eval (mangle name))))]
-               [(or (hashtable-ref builtins name #f) (memq name eval-names))
+               [(or (hashtable-ref (builtins) name #f) (memq name eval-names))
                 (guard (c [#t (values #f #f)]) (values 'def (ct-eval (rt-name name))))]
                [else (values #f #f)])])))
   (define (env-arg rest)

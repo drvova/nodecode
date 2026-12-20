@@ -321,7 +321,15 @@ binary on the same machine; both print the same checksums:
 
 About 28 ms of every janetc run is startup: the executable embeds Chez's `petite.boot` (the
 runtime without the compiler) and builds its heap from it. Loading `petite.boot` alone takes
-about 25 ms; an uncompressed copy saves about 2 ms at 3.7 times the size, so it is not used. PEG patterns compile once into
+about 25 ms; an uncompressed copy saves about 2 ms at 3.7 times the size, so it is not used. Where a hello program's start goes
+(Chez 9.5, instruction counts): decoding the boot image's objects about 50%, the collection
+`Sbuild_heap` runs once the image is loaded 28%, LZ4 11%, Scheme code (library bodies and the
+program) 6%. Of the whole, `petite.boot` is about two thirds and the runtime library most of
+the rest; the lowering library adds about 3%, now that it builds its table of runtime names
+on first use rather than at load. With Chez 10, `build --exe` converts the boot image to vfasl,
+which loads whole heap segments at once: hello starts in about 38 ms instead of 56 ms, and the
+executable grows from 3.7 MB to 5.4 MB (an uncompressed vfasl image would start in about 32 ms
+but take 19 MB). PEG patterns compile once into
 closures (on `peg/compile`, or on first use of a pattern value); the matching loop of the
 `peg` benchmark itself takes about 8 ms.
 Channels follow `ev.c`'s scheduling order exactly (`ev/take` always suspends, so every take is a
