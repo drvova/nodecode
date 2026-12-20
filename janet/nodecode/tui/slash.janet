@@ -235,11 +235,14 @@
 (defn unknown-text
   "The words for a command nobody answers to (none named: `/ words'), with
   the names closest to it when a slip explains it (`/stauts': did you mean
-  /status?).  ESCAPE where the line could go as a prompt instead (the
-  composer's): the `//' escape is named."
+  /status?), else the few it begins, as the slash menu offers them (`/ex':
+  /export, /execs or /exit).  ESCAPE where the line could go as a prompt
+  instead (the composer's): the `//' escape is named."
   [name &named escape]
   (def near (when-let [n (and (not (empty? (or name ""))) (string/ascii-lower name))]
-              (verbs/nearest-words n (mapcat names-of [;slash-catalog ;gateway-commands]))))
+              (or (verbs/nearest-words n (mapcat names-of [;slash-catalog ;gateway-commands]))
+                  (let [begun (distinct (map |($ :name) (suggestions (string "/" n))))]
+                    (when (<= 1 (length begun) 4) begun)))))
   (defn listed [names]
     (def l (map |(string "/" $) names))
     (if (one? (length l)) (l 0) (string (string/join (slice l 0 -2) ", ") " or " (last l))))

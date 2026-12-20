@@ -3246,4 +3246,15 @@
   (check (string/find "run /setup" (rows 10)) "the footer stays")
   (press model :escape))
 
+(deftest "slash: an unknown command that begins a few known ones names them, as the menu offers them"
+  (def model (frame-model 60 16))
+  (type-string model "/ex")
+  (press model :escape)
+  (press model :enter)
+  (def said (status-said model))
+  (check (string/has-prefix? "Unknown command /ex: did you mean /" said) said)
+  (each n ["/export" "/execs" "/exit"] (check (string/find n said) (string n ": " said)))
+  (check (= "/ex" (composer-value model)) "the line stays to fix")
+  (check (= "Unknown command /e: /help lists them" (slash/unknown-text "e")) (string "too many to name: " (slash/unknown-text "e"))))
+
 (finish)
