@@ -264,4 +264,20 @@
   (check (rows-carry? rows " space  resume") "Space names what it does to a paused job")
   (press model :escape))
 
+(deftest "/cron at 60x20: x remove stays in the keys, the list's and the opened record's, before enter run now"
+  (def job @{"id" "wake" "name" "wake" "session" "cron-wake" "state" "paused" "fires" 0
+             "schedule" @{"kind" "interval" "display" "wake, 15m-4h"} "prompt" "Look around."
+             "cwd" "/tmp/claude-0/s/277907002467/scratchpad/agents/r26b/home/work"})
+  (slash/set-gateway-commands [{"name" "cron" "description" "Scheduled jobs"}])
+  (set cell-panels/api-call (fn [model method path body then] (then model @{"jobs" @[job]})))
+  (def model (frame-model 60 20))
+  (slash-line model "/cron")
+  (def rows (sheet-rows model))
+  (check (rows-carry? rows " x  remove") (string/format "the list offers x remove: %j" rows))
+  (press model :right)
+  (def opened (sheet-rows model))
+  (check (rows-carry? opened " x  remove") (string/format "the opened record offers x remove: %j" opened))
+  (press model :escape)
+  (press model :escape))
+
 (finish)

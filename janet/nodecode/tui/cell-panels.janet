@@ -231,11 +231,12 @@
                          :subtitle "Its session keeps its history."
                          :on-cancel (fn [model] (dialog/set-dialog model s))))
                      true)))
-  # Space names what it does to the chosen job, so the four keys fit a
-  # narrow pane and x, the only way to remove one, is not the one shed.
+  # Space names what it does to the chosen job, so the keys fit a narrow
+  # pane; a narrower one sheds them from the end (Esc kept), so x, the only
+  # way to remove a job, stands before Enter: run now goes first.
   (put s :keys-for (fn [s] (when-let [item (sheet/list-sheet-chosen s)]
                              [["space" (if (= "active" (get-in item [:row "state"])) "pause" "resume")]
-                              ["enter" "run now"] ["x" "remove"] ["esc" "close"]])))
+                              ["x" "remove"] ["enter" "run now"] ["esc" "close"]])))
   (api-call model "GET" "/api/cron/jobs" nil load)
   nil)
 
