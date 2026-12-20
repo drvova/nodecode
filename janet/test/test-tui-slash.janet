@@ -3387,4 +3387,16 @@
          (string "at 100 the option reads on one row: " (string/join wide "\n")))
   (press wide-model :escape))
 
+(deftest "/export's 'already there' refusal names the file once and leads with the fix"
+  (def d (string home "/export-there"))
+  (util/mkdirp d)
+  (spit (string d "/a.md") "old")
+  (def [p why] (commands/export-target (string d "/a.md") "s.md"))
+  (check (nil? p))
+  (check (= "a.md is already there; end the path with ! to replace it" why) why)
+  (spit (string d "/plain.md") "x")
+  (check (= "plain.md is already there; end the path with ! to replace it"
+            ((commands/export-target (string d "/plain") "s.md") 1))
+         "a bare name is named as the file it means"))
+
 (finish)

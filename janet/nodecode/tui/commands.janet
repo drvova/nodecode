@@ -1598,7 +1598,8 @@
 
 (defn export-target
   "Where /export ARGS writes NAME, or [nil why]: a file named outright that
-  already exists is kept unless ARGS end in `!'; a name the export chose
+  already exists is kept unless ARGS end in `!' (WHY names it by its
+  file's name, the path being on the line given back); a name the export chose
   (a folder, or no ARGS) steps to `NAME-2.md', `-3' ... past files there.
   => [path nil] or [nil refusal]."
   [args name]
@@ -1619,9 +1620,9 @@
       (var n 2)
       (while (os/stat (string stem "-" n ext)) (++ n))
       [(string stem "-" n ext) nil])
-    # The file as it was typed: the folder it resolves in is the one typed in.
-    (let [shown (if (= (util/basename path) (util/basename t)) t (string t ".md"))]
-      [nil (string shown " is already there: /export " t "! replaces it")])))
+    # The typed line, given back, shows the path: the refusal names the
+    # file and leads with the fix, so a narrow row still shows it.
+    [nil (string (util/basename path) " is already there; end the path with ! to replace it")]))
 
 (defn export-write-refusal
   "Why PATH could not be written, in words, its place shown once: the part
