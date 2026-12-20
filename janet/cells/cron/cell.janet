@@ -1168,6 +1168,12 @@
                            "\n")
               (if (> (length ordered) 3) (string "\n+" (- (length ordered) 3) " more in /cron jobs") "")))))
 
+(defn- refuse-tail
+  "Refuse the words TAIL after VERB, which takes none of them; USAGE says
+  what it takes."
+  [verb tail usage]
+  (error (string verb " does not take " (string/join (map |(string "“" $ "”") tail) " ") ": " usage)))
+
 (defn slash
   "The answer to one /cron invocation.  A word it does not take, a verb
   without its job, or a verb the job refuses is raised: the shell keeps the
@@ -1177,13 +1183,18 @@
   (def typed (first ws))
   (def head (when typed (string/ascii-lower typed)))
   (def id (get ws 1))
+  (def by-id ["show" "run" "pause" "resume" "remove"])
   (try
     (cond
       (nil? head) (summary-text)
+      (and (index-of head ["jobs" "list"]) (> (length ws) 1))
+      (refuse-tail typed (array/slice ws 1) (string "/cron " head " takes nothing after it"))
       (index-of head ["jobs" "list"]) (if (empty? jobs) no-jobs-line (jobs-text))
-      (and (nil? id) (index-of head ["show" "run" "pause" "resume" "remove"]))
+      (and (nil? id) (index-of head by-id))
       (error (string head " takes a job's id: /cron " head " ID; "
                      (if (empty? jobs) "there are no jobs" (string "the jobs are " (string/join (map |($ :id) jobs) ", ")))))
+      (and (index-of head by-id) (> (length ws) 2))
+      (refuse-tail typed (array/slice ws 2) (string "/cron " head " takes one job's id"))
       (= head "show") (show id)
       (= head "run") (with-dyns [:nc/ctx @{:session-id session-id}] (run id))
       (= head "pause") (pause id)

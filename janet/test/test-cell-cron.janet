@@ -675,4 +675,12 @@
   (verb "resume" "health")
   (check (string/find "  next 2026-" ((m "slash") "jobs" "s1")) "an active job keeps its time"))
 
+(deftest "/cron: words after a verb's last argument are refused, nothing run"
+  (runtime)
+  (add "30m" "Ping" :name "health")
+  (check (= "jobs does not take “extra”: /cron jobs takes nothing after it" (caught |((m "slash") "jobs extra" "s1"))))
+  (check (= "pause does not take “now” “please”: /cron pause takes one job's id" (caught |((m "slash") "pause health now please" "s1"))))
+  (check (= :active ((first (m "jobs")) :state)) "the refused pause did not pause")
+  (check (string/find "paused" ((m "slash") "pause health" "s1")) "the verb alone still runs"))
+
 (finish)

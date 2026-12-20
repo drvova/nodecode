@@ -1034,12 +1034,15 @@ spoke.``)
   word it does not take, or a verb the wake refuses, is raised: the shell
   keeps the line to fix, a room says `/wake: …'."
   [args session-id]
-  (def typed (first (words args)))
+  (def ws (words args))
+  (def typed (first ws))
   (def head (when typed (string/ascii-lower typed)))
   (with-dyns [:nc/ctx @{:session-id session-id} :cron/wake-on "/wake on"]
     (try
       (cond
         (nil? head) (let [status (wake :status)] [status (wake-panel status)])
+        (and (index-of head ["status" "on" "off" "now"]) (> (length ws) 1))
+        (refuse-tail typed (array/slice ws 1) (string "/wake " head " takes nothing after it"))
         (= head "status") (wake :status)
         (= head "on") (wake :on)
         (= head "off") (wake :off)

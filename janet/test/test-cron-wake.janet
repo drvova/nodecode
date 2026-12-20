@@ -446,4 +446,10 @@
   (check (string/find "(cron/wake :on)" (wake :status)) "the model's status still names its call")
   (check (= "[on|off|now|status]" (get-in cells/state [:commands "wake" :args])) "its usage names the verbs"))
 
+(deftest "/wake: words after a verb are refused, and the wake stays as it was"
+  (runtime)
+  (check (= "on does not take “extra”: /wake on takes nothing after it" (caught |((m "wake-slash") "on extra" OPERATOR))))
+  (check (string/find "were never turned on" ((m "wake-slash") "status" OPERATOR)) "the refused on did not turn wakes on")
+  (check (= "Status does not take “zz”: /wake status takes nothing after it" (caught |((m "wake-slash") "Status zz" OPERATOR)))))
+
 (finish)
