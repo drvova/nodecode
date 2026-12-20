@@ -172,6 +172,21 @@
                ;; Chez messages are format strings over their irritants; fall back if they are not.
                (guard (_ [#t (format "~a ~s" msg irr)]) (apply format msg irr))))]
           [else c]))
+  ;; Chez 9.5 reports a wrong argument count as "incorrect number of arguments to ~s", though
+  ;; its C error path (schsig.c handle_call_error) hands $c-error the count: (4 count proc arg1).
+  ;; Chez 10 names it; on 9.x, wrap $c-error once so that condition matches Chez 10's and
+  ;; jerror-value gives vm.c's message. Calls themselves cost nothing more.
+  (define (install-arity-count-error!)
+    (let-values ([(major minor sub) (scheme-version-number)])
+      (when (< major 10)
+        (let ([old (#%$top-level-value '$c-error)])
+          (#%$set-top-level-value! '$c-error
+            (lambda (arg . rest)
+              (if (and (pair? arg) (eqv? (car arg) 4) (list? arg) (fx>= (length arg) 3)
+                       (fixnum? (cadr arg)) (procedure? (caddr arg)))
+                  (#%$oops #f "incorrect number of arguments ~s to ~s" (cadr arg) (caddr arg))
+                  (apply old arg rest))))))))
+  (define arity-count-error-installed (begin (install-arity-count-error!) #t))
   (define (jfail fmt . args) (jerror-raise (apply format fmt args)))
   ;; ---- sandbox (corelib.c janet_core_sandbox, vm.c janet_sandbox_assert) ----------
   ;; The JANET_SANDBOX_* bits of janet.h. Flags only accumulate; a denied capability raises

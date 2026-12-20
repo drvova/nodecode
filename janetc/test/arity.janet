@@ -46,3 +46,11 @@
 (g2 [1 2] [])
 (g2 [1 2] [] nil)
 (untrace g2)
+# A compiled function called with the wrong count by a builtin or through a value: vm.c's message.
+(pp (protect (map f [1 2] [3 4])))
+(pp (protect (filter (fn two [a b] a) [1 2])))
+(pp (protect (sort @[3 1 2] (fn one [a] a))))
+(pp (protect (reduce f 0 [1])))
+(pp (protect (keep v [1])))
+(pp (protect (resume (fiber/new v))))
+(pp (protect ((if (> (length (dyn :args)) -1) f g) 1 2)))
