@@ -487,4 +487,17 @@
   (check opener "with an opener the click opens it")
   (check (nil? (model :composer-status)) "and says nothing"))
 
+(deftest "band: at the bottom of a finished transcript no blank rows stand past its end when the earlier prompt draws no pin"
+  (def p1 (prompt-ref)) (def p2 (prompt-ref))
+  (def done @{:kind :finish-divider})
+  (def rows [["Run sleep 4 then say done" p1] ["line 2" p1] ["line 3" p1] ["line 4" p1] ["line 5" p1] ["line 6" p1]
+             "" "✓ Waited 4s" "" "Done." "" ["Worked for 6.3s" done] "" ["say hi" p2] "" "Hi!" "" ["Worked for 1.3s" done] ""])
+  (each h (range 11 19)
+    (def w (band-of h rows))
+    (m/band-window-goto-bottom w)
+    (def vis (map |(get $ 1) (m/band-window-visible w)))
+    (check (= h (length vis)) (string/format "%d rows: the window is filled, not scrolled past the end: %j" h vis))
+    (check (= "" (last vis)) (string/format "%d rows: it ends on the one trailing row: %j" h vis))
+    (check (= "Worked for 1.3s" (get vis (- h 2))) (string/format "%d rows: %j" h vis))))
+
 (finish)

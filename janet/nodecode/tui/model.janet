@@ -241,17 +241,63 @@
   (while (and (< n end) (summary-band-row? (band-window-row w (- end n 1)))) (++ n))
   (if (>= n height) n 0))
 
-(defn band-window-max-offset
-  "The last scroll offset, including the pinned prompt's separator budget."
+(defn band-window-answer-passed?
+  "Whether the answer in rows [FROM, TO) has text, all above the ROWS shown
+  from START, and the next prompt at TO shows: an answer scrolled wholly
+  under its pinned prompt."
+  [w from to start rows]
+  (and (< from (min to start))
+       (< to (+ start rows))
+       (or (<= to start) (all blank-band-row? (band-window-range w start to)))
+       (not (all blank-band-row? (band-window-range w from (min to start))))))
+
+(defn- band-window-pin-at
+  "[START ROWS CONTENT-START CONTENT-ROWS] of the prompt W pins with TOP its
+  offset (BOTTOM, the last one), or nil while its block scrolls inline."
+  [w top bottom]
+  (def height (w :height))
+  (when (pos? height)
+    (def spans (or (w :prompt-spans) []))
+    (def i (ig/find-last-index |(<= ($ 0) top) spans))
+    (when-let [span (and i (spans i))]
+      (def [start pinned spacer omitted] (band-window-prompt-header w span bottom))
+      (when (and (pos? pinned) (not (and (pos? omitted) (not bottom) (< top (span 1)))))
+        (def after (band-window-after-prompt w span))
+        (def content-start (min (w :count) (max after (+ top pinned))))
+        (def content-rows (min (- height pinned spacer) (- (w :count) content-start)))
+        (def answer-end (get-in spans [(inc i) 0]))
+        # At the bottom, rows under the pin holding only the turn's summary
+        # and blanks would hide the answer's end for nothing: no pin.
+        (def summary-only
+          (and bottom
+               (all summary-band-row? (band-window-range w content-start (+ content-start content-rows)))))
+        (unless (or summary-only
+                    (and answer-end (band-window-answer-passed? w after answer-end content-start content-rows)))
+          [start pinned content-start content-rows])))))
+
+(defn- band-window-ending
+  "W with its count ending where its bottom ends: a short band leaves out
+  its trailing blank rows, and a summary filling it, as band-short-rows says."
   [w]
   (def short (<= (or (w :height) 0) band-short-rows))
   (def blanks (if short (band-trailing-blanks w) 0))
   (def trim (+ blanks (if short (band-summary-tail w (- (w :count) blanks)) 0)))
-  (def w (if (pos? trim) (merge w {:count (- (w :count) trim)}) w))
-  (def end (max 0 (- (w :count) (w :height))))
+  (if (pos? trim) (merge w {:count (- (w :count) trim)}) w))
+
+(defn band-window-max-offset
+  "The last scroll offset, including the pinned prompt's separator budget."
+  [w]
+  (def whole w)
+  (def w (band-window-ending w))
+  (def plain (- (w :count) (w :height)))
+  (def end (max 0 plain))
   (def span (ig/find-last |(<= ($ 0) end) (or (w :prompt-spans) [])))
   (def [_ _ spacer omitted] (if span (band-window-prompt-header w span true) [0 0 0 0]))
-  (max 0 (+ (- (w :count) (w :height)) spacer) (+ (if span (span 0) 0) (if (pos? omitted) 1 0))))
+  # The separator's rows are kept only for a pin drawn there: with none
+  # (the answer it pins scrolled wholly above, the newest prompt showing)
+  # they would scroll the window past the content's end.
+  (def spacer (if (and (pos? spacer) (not (band-window-pin-at whole (+ plain spacer) true))) 0 spacer))
+  (max 0 (+ plain spacer) (+ (if span (span 0) 0) (if (pos? omitted) 1 0))))
 
 (defn band-fragment?
   "Whether a band HEIGHT rows tall over W, at its bottom, shows under two
@@ -293,41 +339,16 @@
 (defn band-window-at-bottom? "Whether the window shows the last row." [w]
   (>= (band-window-offset w) (band-window-max-offset w)))
 
-(defn band-window-answer-passed?
-  "Whether the answer in rows [FROM, TO) has text, all above the ROWS shown
-  from START, and the next prompt at TO shows: an answer scrolled wholly
-  under its pinned prompt."
-  [w from to start rows]
-  (and (< from (min to start))
-       (< to (+ start rows))
-       (or (<= to start) (all blank-band-row? (band-window-range w start to)))
-       (not (all blank-band-row? (band-window-range w from (min to start))))))
-
 (defn band-window-pinned
   "[START ROWS CONTENT-START CONTENT-ROWS] of the pinned prompt, or nil
   while its block scrolls inline."
   [w]
-  (def height (w :height))
-  (def top (band-window-offset w))
-  (when (pos? height)
-    (def spans (or (w :prompt-spans) []))
-    (def bottom (band-window-at-bottom? w))
-    (def i (ig/find-last-index |(<= ($ 0) top) spans))
-    (when-let [span (and i (spans i))]
-      (def [start pinned spacer omitted] (band-window-prompt-header w span bottom))
-      (when (and (pos? pinned) (not (and (pos? omitted) (not bottom) (< top (span 1)))))
-        (def after (band-window-after-prompt w span))
-        (def content-start (min (w :count) (max after (+ top pinned))))
-        (def content-rows (min (- height pinned spacer) (- (w :count) content-start)))
-        (def answer-end (get-in spans [(inc i) 0]))
-        # At the bottom, rows under the pin holding only the turn's summary
-        # and blanks would hide the answer's end for nothing: no pin.
-        (def summary-only
-          (and bottom
-               (all summary-band-row? (band-window-range w content-start (+ content-start content-rows)))))
-        (unless (or summary-only
-                    (and answer-end (band-window-answer-passed? w after answer-end content-start content-rows)))
-          [start pinned content-start content-rows])))))
+  (def bottom (band-window-at-bottom? w))
+  (def pin (band-window-pin-at w (band-window-offset w) bottom))
+  # At the bottom a pin is drawn only where the rows under it reach the
+  # content's end (band-window-max-offset kept its separator's rows).
+  (unless (and pin bottom (< (+ (pin 2) (pin 3)) ((band-window-ending w) :count)))
+    pin))
 
 (defn band-window-pieces
   "The window's runs: [start count] of content rows, :spacer, [:hidden N]

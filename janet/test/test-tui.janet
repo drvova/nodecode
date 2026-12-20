@@ -1780,6 +1780,8 @@
   (check (model :expanded-tool-call) "the click opened the run")
   (def opened (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
   (check (string/find "▾" opened) "the run's disclosure turned")
+  # Where the run stands now: the window may have moved as it opened.
+  (def y (inc (find-index |(string/find "▾ Ran 1 command" $) (map mouse/plain-frame-row (frame/compose-frame model)))))
   (frame/update model (msg/mouse :click 6 y :button :left))
   (frame/update model (msg/mouse :release 6 y :button :left))
   (check (nil? (model :expanded-tool-call)) "the second click closed it"))
