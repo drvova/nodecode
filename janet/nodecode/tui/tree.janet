@@ -462,14 +462,16 @@
       true))
   # The room the label keeps beside the chip: twenty columns (all of a
   # shorter one), under 72 columns all of it.  The words take their short
-  # forms for it, the chip's and the label's, before either gives way.
+  # forms while the label is cut, before the chip or the label gives way:
+  # a long form shows only beside the whole label, so a wider window never
+  # shows less of the ask.
   (def chip-need (if (>= room 72) (min 20 label-w) label-w))
   (defn label-room [ws] (- room lead 1 (+ (if (empty? ws) 0 (+ (lane-width ws) 2)) (lay/segs-display-width columns))))
   (when words
-    (while (and (< (label-room words) chip-need) (shorten words))))
+    (while (and (< (label-room words) label-w) (shorten words))))
   (when chip
     (def with-chip (array ;(or words []) chip))
-    (while (and (< (label-room with-chip) chip-need) (shorten with-chip)))
+    (while (and (< (label-room with-chip) label-w) (shorten with-chip)))
     (when (>= (label-room with-chip) chip-need)
       (set words with-chip)))
   (while (and words (not (empty? words)) (< (- room lead 1 (right-width)) need))

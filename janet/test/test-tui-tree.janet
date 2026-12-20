@@ -984,4 +984,25 @@
              (string/format "%d: the ask reads past its first words: %q" w row)))
     (press model :escape)))
 
+(deftest "tree: off the head, a fork's note is cut before the ask, so a wider window never shows less of the ask"
+  (defn turn [id n ask parent head ending &opt forks]
+    @{"kind" "user_message" "turn_id" id "log_position" n "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "started_at" (string/format "2026-08-03T12:0%d:00.000Z" n) "ended_at" (string/format "2026-08-03T12:0%d:03.100Z" n)
+      "ending" ending "forks" forks "calls" @[]})
+  (def rows (tree/tree-fold-rows (tree/tree-fold-index
+                                   @[(turn "a" 1 "say hi in one word" nil false "completed")
+                                     (turn "b" 2 "say ok in one word" "a" true "completed")
+                                     (turn "c" 3 "Run sleep 6 then say done" "b" false "cancelled"
+                                           @[@{"session_id" "s-F" "title" "say fig in one word"}])])))
+  (def row (find |(and ($ :paint) (= "c" (get-in $ [:value :turn-id]))) rows))
+  # Between the count alone (88) and the whole title (100) the note is cut
+  # before the ask is, so every width shows the whole ask.
+  (each w [88 92 96 100 104 110 130]
+    (def text (string/join (map |($ :text) (first ((row :paint) false w)))))
+    (check (string/find "Run sleep 6 then say done" text) (string w ": the ask whole: " text))
+    (check (string/find "fork" text) (string w ": the fork still marked: " text)))
+  (check (string/find "forked → say fig in one word" (string/join (map |($ :text) (first ((row :paint) false 130)))))
+         "with room, the fork by name"))
+
 (finish)
