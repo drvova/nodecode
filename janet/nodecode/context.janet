@@ -1082,6 +1082,20 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
                   :turn-id tid)
     turns))
 
+(defn carry-evictions
+  "Give fork SID the evictions its parent's head saw when the fork was
+  taken (the parent's log up to SEEN) that its fork cursor cuts off: a
+  fork composes its parent only up to the turn it left at, and an eviction
+  written after that turn would not reach it, so its context would hold
+  the evicted turns again.  Each is written to SID's own log as it was."
+  [st sid seen]
+  (def [parent _ cursor] (checkpoint/fork-edge st sid))
+  (when (and parent cursor seen (> seen cursor))
+    (def [visible _] (checkpoint/visible-turn-set st sid))
+    (each e (store/session-events st parent cursor)
+      (when (and (<= (e "seq") seen) (eviction-fact? e) (checkpoint/turn-visible? (e "turn_id") visible))
+        (store/append st sid (e "type") (e "payload") :turn-id (e "turn_id"))))))
+
 # --- the live turn's relief
 #
 # A live turn is never evicted whole: when the older turns are gone and the

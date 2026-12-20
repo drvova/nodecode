@@ -43,6 +43,7 @@
 (import ./mailbox)
 (import ./websocket)
 (import ./checkpoint)
+(import ./context)
 (import ./rows)
 (import ./questions)
 (import ./fork)
@@ -344,6 +345,8 @@
                       :anchor-turn-id (sb :anchor)
                       :fork-cursor (when (and (sb :parent) (sb :anchor))
                                      (checkpoint/turn-end-log-position st (sb :parent) (sb :anchor))))
+    # The evictions its parent's head saw when it was forked stay made.
+    (context/carry-evictions st sid (sb :seen))
     (when-let [pin (sb :pin)]
       (store/append st sid "session.model_selected" pin))
     (when-let [title (sb :title)]

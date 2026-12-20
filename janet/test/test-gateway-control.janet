@@ -28,6 +28,7 @@
 (import /nodecode/notify)
 (import /nodecode/api)
 (import /nodecode/fork)
+(import /nodecode/context)
 (import /nodecode/import/worlds)
 (import /test/mock)
 
@@ -850,6 +851,24 @@
          "decoded as a lane frame is, the null is gone: refused")
   (cells/api "POST" "/api/gateway/auxiliary-model" (json/decode "{\"model\": null}" true))
   (check (= :null ((cells/api "GET" "/api/gateway/auxiliary-model") "model")) "kept, it clears: Same as main"))
+
+(deftest "a fork keeps the evictions its parent made before it was forked: the evicted turns stay out of its context"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "first to go") (ask sid "second to go") (ask sid "kept one") (ask sid "newest one")
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/evict") {"through" "t2"})
+  (defn held [id] (map |($ :turn-id) (context/turn-units (st) id nil)))
+  (check (= 2 (length (held sid))) (string/format "the parent holds two turns: %j" (held sid)))
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (gateway/materialize-standby child)
+  (check (deep= (held sid) (held child)) (string/format "the fork holds what its parent holds: %j" (held child)))
+  # An eviction the parent makes after the fork is its own.
+  (def other (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" other "parent" sid})
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/evict") {"through" "t3"})
+  (check (= 1 (length (held sid))) "the parent drops one more")
+  (gateway/materialize-standby other)
+  (check (= 2 (length (held other))) (string/format "the later eviction is not carried: %j" (held other))))
 
 ((m :close))
 (deftest "the store's sessions: a rename is no activity, and a prompted session says so"

@@ -302,6 +302,8 @@
     (refuse 400 "effort_unsupported" why))
   (put-in gateway/state [:standby id]
           @{:cwd cwd :parent parent :anchor anchor :kind "client"
+            # The parent's log as the fork saw it: its evictions so far carry.
+            :seen (when parent (store/session-cursor (st) parent))
             :pin (unless (empty? target)
                    (let [t (provider/target target)]
                      @{"provider" (t "provider") "model" (t "model") "effort" (target "effort")}))})
