@@ -166,12 +166,18 @@
             # The key column holds one chord, so the descriptions stay in
             # one column; the others are named after the words.
             [lead & more] (if chords (string/split " / " chords) [nil])
-            how (if chords (string "Press " chords ": " words) (string words ": no key is bound to it"))]
+            # Ctrl+D quits on an empty prompt only: over a draft it deletes.
+            empty-only (and (= action :quit) chords (find |(= "Ctrl+D" $) (string/split " / " chords)))
+            others (and empty-only (filter |(not= "Ctrl+D" $) (string/split " / " chords)))
+            how (cond (nil? chords) (string words ": no key is bound to it")
+                      (not empty-only) (string "Press " chords ": " words)
+                      (empty? others) (string "Press Ctrl+D on an empty prompt: " words " (over a draft it deletes)")
+                      (string "Press " (string/join others " / ") ": " words
+                              ". Ctrl+D also quits on an empty prompt (over a draft it deletes)"))]
         (row :label (or lead "unbound")
-             # Ctrl+D quits on an empty prompt only: over a draft it deletes.
              :detail (if (empty? more) words
                        (string words " · also " (string/join more ", ")
-                               (if (and (= action :quit) (find |(= "Ctrl+D" $) more)) " (empty prompt)" "")))
+                               (if (and empty-only (find |(= "Ctrl+D" $) more)) " (empty prompt)" "")))
              :search (or chords "")
              # Enter says how; Right reads it whole, as a command's longer help.
              :value {:key-help how} :help how)))

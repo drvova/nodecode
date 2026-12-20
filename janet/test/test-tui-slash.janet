@@ -3257,4 +3257,12 @@
   (check (= "/ex" (composer-value model)) "the line stays to fix")
   (check (= "Unknown command /e: /help lists them" (slash/unknown-text "e")) (string "too many to name: " (slash/unknown-text "e"))))
 
+(deftest "/help: Ctrl+Q's longer help says Ctrl+D quits on an empty prompt only, as its row does"
+  (def model (frame-model 100 30))
+  (def r (find |(= "Ctrl+Q" ($ :label)) (commands/help-dialog-rows model)))
+  (check (string/find "(empty prompt)" (r :detail)) (r :detail))
+  (check (string/has-prefix? "Press Ctrl+Q: Quit." (r :help)) (r :help))
+  (check (string/find "Ctrl+D also quits on an empty prompt" (r :help)) (r :help))
+  (check (not (string/find "Ctrl+Q / Ctrl+D" (r :help))) (string "Ctrl+D is not said to quit always: " (r :help))))
+
 (finish)
