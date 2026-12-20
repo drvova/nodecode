@@ -1828,7 +1828,7 @@
   (def rows (connection/connection-rows :not-private (merge @{:host "api.anthropic.com" :https true} facts) nil nil))
   (def texts (map 1 rows))
   (check (find |(string/has-prefix? "TLS 1.3 · PQC, not intercepted" $) texts) "the version and a post-quantum group read on the wire row")
-  (check (find |(= $ "Certificate CN=api.anthropic.com · valid 2026-01-01 to 2027-01-01 · SHA-256 0123456789abcdef…") texts)
+  (check (find |(= $ "Certificate CN=api.anthropic.com · valid 2026-01-01 to 2027-01-01 · SHA-256\u00a00123456789abcdef…") texts)
          "the certificate row names the subject, validity and fingerprint")
   (check (empty? (connection/tls-peer-facts nil)) "a plain transport gives no facts")
   # Through a proxy the ✗ is the proxy's: it leads, the TLS to it after.
@@ -3160,5 +3160,15 @@ print(json.dumps({"seen": seen}))
     (each t (mapcat |(string/split " " $) texts)
       (when (and (pos? (length t)) (find |(string/find t $) words) (not (index-of t ["Name" "Description" "Owner" "Notes" "Updated" "Region"])))
         (check (index-of t words) (string w ": " t " is a whole word:\n" shown))))))
+
+(deftest "connection: /privacy wraps the fingerprint with its SHA-256 label, never the label alone at a line end"
+  (def facts (connection/tls-peer-facts {:version "TLSv1.3" :subject "/CN=*.anthropic.com" :issuer "/C=US/O=Google Trust Services/CN=WE1"
+                                         :not-before "20261220000000Z" :not-after "20270119000000Z"
+                                         :fingerprint "9a1cff44a2cc5e740123456789abcdef"}))
+  (def text (find |(string/has-prefix? "Certificate" $) (map 1 (connection/connection-rows :not-private (merge @{:host "api.anthropic.com" :https true} facts) nil nil))))
+  (each width [80 76 70 50 40]
+    (def lines (uitext/wrap text width))
+    (check (not (find |(string/has-suffix? "SHA-256" (string/trimr $)) lines)) (string/format "%d: %q" width lines))
+    (check (find |(string/find "9a1cff44a2cc5e74" $) lines) (string/format "%d: the fingerprint shown: %q" width lines))))
 
 (finish)

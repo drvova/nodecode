@@ -212,13 +212,14 @@
 (defn certificate-row
   "The peer certificate the handshake showed, as one source line: whom it
   names, until when, and the first bytes of its SHA-256 fingerprint; nil
-  when the probe read none."
+  when the probe read none.  A no-break space holds the fingerprint to its
+  label: a wrap moves them together, never leaving `SHA-256' at a line end."
   [probe]
   (when (probe :fingerprint)
     [nil (string/join (filter identity
                               [(and (probe :subject) (string "Certificate " (string/triml (probe :subject) "/")))
                                (and (probe :not-after) (string "valid " (clock-date (probe :not-before)) " to " (clock-date (probe :not-after))))
-                               (string "SHA-256 " (string/slice (probe :fingerprint) 0 16) "…")])
+                               (string "SHA-256\u00a0" (string/slice (probe :fingerprint) 0 16) "…")])
                       " · ")]))
 
 (defn connection-rows
