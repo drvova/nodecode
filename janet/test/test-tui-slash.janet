@@ -4468,4 +4468,16 @@
   (themes/save-theme-selection was)
   (themes/engage-theme))
 
+(deftest "slash menu: on a narrow window a row found by its alias still names that alias"
+  (each [typed row alias others] [["/ch" "/tree" "(/checkpoints)" "/rewind"] ["/res" "/sessions" "(/resume)" "/agents"]]
+    (def model (frame-model 60 24))
+    (type-string model typed)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def found (find |(and (string/find row $) (string/find alias $)) rows))
+    (check found (string/format "60 columns, %s: %s %s shows: %s" typed row alias (string/join rows "\n")))
+    (check (and found (not (string/find others found))) (string typed ": only the alias matched, the others give way"))
+    (check (not (find |(string/find "(/" $) (filter |(and (string/find "/changes" $) (not (string/find "/tree" $))) rows)))
+           (string typed ": a row matched by its own name names no alias"))
+    (history/replace-composer-text model "")))
+
 (finish)

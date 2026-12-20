@@ -493,6 +493,9 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           # promises, else the /name.
           :completion (string "/" (or via (e :name)))
           :alias (if (empty? (e :aliases)) "" (string/join (map |(string "/" $) (e :aliases)) ", "))
+          # The alias the typed prefix matched: kept where the others give way,
+          # the reason the row is offered.
+          :via (when via (string "/" via))
           # A setting's command leads with its value now, as prime's menu does.
           :detail (if-let [v (slash-current-value model e)] (string v " · " (e :description)) (e :description))
           :remainder (let [n (or via (e :name))]
@@ -667,8 +670,11 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           (let [sigil (string/slice (r :text) 0 (- (length (r :text)) (length (r :path))))]
             (string sigil (text/clip-path (r :path) (max 8 (- room (theme/text-display-width sigil))))))
           (r :text)))
+      # The aliases a row names: all of them, or where they give way, only
+      # the one its typed prefix matched (`/tree (/checkpoints)').
+      (defn alias-shown [r aliases] (if (and aliases (pos? (length (r :alias)))) (r :alias) (r :via)))
       (defn label-width* [r aliases] (+ (theme/text-display-width (r :text))
-                                        (if (and aliases (pos? (length (r :alias)))) (+ 3 (theme/text-display-width (r :alias))) 0)))
+                                        (if-let [a (alias-shown r aliases)] (+ 3 (theme/text-display-width a)) 0)))
       # Measured over every row, not the window: the columns hold still
       # while the menu scrolls.
       (defn widest-of [aliases] (max 0 ;(map |(label-width* $ aliases) rows)))
@@ -698,7 +704,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           (layout/row {}
             (bar/node {:left [(seg :text (string (lay/spaces (max 0 (- indent 2))) (if selected "› " "  ")) :tone (if selected :dialog-accent :user-block) :target target)
                               (seg :text (row-label r (- text-width (max 0 (- indent 2)) 2)) :tone :syntax-command :target target)
-                              ;(if (and aliases (pos? (length (r :alias)))) [(seg :text (string " (" (r :alias) ")") :tone :muted :target target)] [])
+                              ;(if-let [a (alias-shown r aliases)] [(seg :text (string " (" a ")") :tone :muted :target target)] [])
                               (seg :text (lay/spaces gap) :tone :user-block :target target)
                               (seg :text (if details (r :detail) "") :tone (if selected :user-block :muted) :target target)]
                        # A row with no key takes the key lane for its words.
