@@ -516,4 +516,43 @@
   (check (m/band-whole? one 3) "a one-line reply over its summary is whole in three rows")
   (check (not (m/band-fragment? one 3)) "and no fragment"))
 
+(deftest "band: a short band one row or two short of the whole turn keeps the prompt's line over the answer, the blank under it giving way"
+  (def p (prompt-ref))
+  (def done @{:kind :finish-divider})
+  (def rows [["" p] ["say hi in one line" p] ["" p] "" "Hi! I'm Nodecode." "" ["Worked for 0.7s" done] ""])
+  (each [h want] [[4 @["say hi in one line" "Hi! I'm Nodecode." "" "Worked for 0.7s"]]
+                  [5 @["say hi in one line" "" "Hi! I'm Nodecode." "" "Worked for 0.7s"]]
+                  [6 @["say hi in one line" "" "" "Hi! I'm Nodecode." "" "Worked for 0.7s"]]]
+    (def w (band-of h rows))
+    (m/band-window-goto-bottom w)
+    (def shown (map |(get $ 1) (m/band-window-visible w)))
+    (check (deep= want shown) (string/format "%d rows: %j" h shown))))
+
+(deftest "band: a turn that fits the band is drawn as written, never pinned with its gap squeezed and blank rows under it"
+  (def p (prompt-ref))
+  (def done @{:kind :finish-divider})
+  (def rows [["" p] ["say hi in one line" p] ["" p] "" "Hi! I'm Nodecode." "" ["Worked for 0.7s" done] ""])
+  (each h (range 7 13)
+    (def w (band-of h rows))
+    (m/band-window-goto-bottom w)
+    (check (nil? (m/band-window-pinned w)) (string h " rows: no pin"))
+    (def shown (map |(get $ 1) (m/band-window-visible w)))
+    (def at (find-index |(= "say hi in one line" $) shown))
+    (check (and at (deep= @["" "" "Hi! I'm Nodecode." "" "Worked for 0.7s"] (array/slice shown (inc at) (+ at 6))))
+           (string/format "%d rows: the two gap rows under the prompt: %j" h shown))))
+
+(deftest "band: at the bottom of a finished transcript the window ends on one trailing row at every height, a pin or none"
+  (def p0 (prompt-ref)) (def p1 (prompt-ref)) (def p2 (prompt-ref))
+  (def done @{:kind :finish-divider})
+  (def rows [["" p0] ["show a table" p0] ["" p0] "" ;(seq [i :range [0 12]] (string "| t" i " |")) "" ["Worked for 11.8s" done] ""
+             ["" p1] ["Run sleep 4 then say done" p1] ["line 2" p1] ["line 3" p1] ["line 4" p1] ["line 5" p1] ["line 6" p1] ["" p1]
+             "" "✓ Waited 4s" "" ["" p2] ["say hi" p2] ["" p2] "" "hi" "" ["Worked for 6.5s" done] ""])
+  (each h (range 4 30)
+    (def w (band-of h rows))
+    (m/band-window-goto-bottom w)
+    (def vis (map |(get $ 1) (m/band-window-visible w)))
+    (def empty (+ (- h (length vis)) (length (take-while |(= "" $) (reverse vis)))))
+    (check (= (if (<= h 10) 0 1) empty) (string/format "%d rows: %d blank rows past Worked for: %j" h empty vis))
+    (check (= "Worked for 6.5s" (find |(not= "" $) (reverse vis))) (string/format "%d rows: %j" h vis))))
+
 (finish)

@@ -162,57 +162,21 @@
   (def pad (and (= start s) (>= rows 4)))
   [(if (and (= start s) (not pad)) (inc s) start) (max 0 (- rows 1 (if last 1 0))) last])
 
-(defn band-window-prompt-header
-  "SPAN's pinned header: [START ROWS SPACER OMITTED]; BOTTOM when W shows
-  its last row."
-  [w span &opt bottom]
-  (def height (w :height))
-  (def [s e] span)
-  (def start (+ s (if (= height 1) 1 0)))
-  (def full (- e start))
-  (def below (when (<= (- (w :count) e) height) (- (w :count) (band-window-after-prompt w span))))
-  (var rows (min full height (cond (nil? below) max-pinned-prompt-rows
-                                   (<= (+ full 1 below) height) full
-                                   (max max-pinned-prompt-rows (- height 2 below)))))
-  (var spacer (if (pos? rows) (min (- height rows) (if (< (+ start rows) e) 2 1)) 0))
-  (when (and (not (empty? (w :tail))) (>= (+ rows spacer) height)) (set rows 0))
-  # A short window keeps its rows for the answer: the pin is cut to leave
-  # half the band at least, and 4 rows, to read; no room, no pin (the
-  # header names the prompt already).
-  (def allowed (- height spacer (max 4 (div height 2))))
-  (when (> rows allowed) (set rows (if (< allowed 2) 0 allowed)))
-  # At the bottom a pin takes at most one row more than in a window one
-  # row shorter -- the prompt's line first, then the spacer (where the
-  # marker counts what it hides), then its other rows: a taller window
-  # never shows fewer rows of the newest answer.
-  (when (and bottom (pos? rows))
-    (def [_ shorter-rows shorter-spacer] (band-window-prompt-header (merge w {:height (dec height)}) span true))
-    (def budget (+ 1 shorter-rows shorter-spacer))
-    (set rows (min rows (max 1 (- budget spacer))))
-    (set spacer (min spacer (- budget rows))))
-  (def omitted (if (and (pos? rows) (> (dec e) (+ start rows)))
-                 (let [[from head last] (pin-cut s start rows)]
-                   (- (- e s 2) (- head (- (inc s) from)) (if last 1 0)))
-                 0))
-  [start rows (if (pos? rows) spacer 0) omitted])
-
 (def band-short-rows
   "A band this short (a short window, or one under a docked panel) ends on
   its last text: its trailing blank rows would take rows the reply needs."
   10)
 
 (defn- band-trailing-blanks
-  "The rows ending W's content (its tail lanes, then its lines) that show
-  nothing to read: blank, or only a code block's or quote's ▌ edge."
+  "The rows ending W's content, up to its count (its tail lanes, then its
+  lines), that show nothing to read: blank, or only a code block's or
+  quote's ▌ edge."
   [w]
   (var n 0)
-  (var done false)
-  (def tail (or (w :tail-plains) []))
-  (def lines (or (w :plains) []))
-  (loop [i :down-to [(dec (+ (length lines) (length tail))) 0] :until done]
-    (def p (if (>= i (length lines)) (tail (- i (length lines))) (lines i)))
-    (if (or (nil? p) (blank-band-row? [nil (string p)]) (bare-edge-band-row? [nil (string p)]))
-      (++ n) (set done true)))
+  (while (and (< n (w :count))
+              (let [row (band-window-row w (- (w :count) n 1))]
+                (or (blank-band-row? row) (bare-edge-band-row? row))))
+    (++ n))
   n)
 
 (defn band-content-rows
@@ -245,6 +209,64 @@
   (while (and (< (+ n r) end) (not (blank-band-row? (band-window-row w (- end n r 1))))) (++ r))
   (if (or (>= n height) (and (<= r height) (> (+ r n) height))) n 0))
 
+(defn- band-window-ending
+  "W with its count ending where its bottom ends: a short band leaves out
+  its trailing blank rows, and a summary filling it, as band-short-rows
+  says.  A W ended already ends there again."
+  [w]
+  (def short (<= (or (w :height) 0) band-short-rows))
+  (def blanks (if short (band-trailing-blanks w) 0))
+  (def trim (+ blanks (if short (band-summary-tail w (- (w :count) blanks)) 0)))
+  (if (pos? trim) (merge w {:count (- (w :count) trim)}) w))
+
+(defn band-window-prompt-header
+  "SPAN's pinned header: [START ROWS SPACER OMITTED]; BOTTOM when W shows
+  its last row."
+  [w span &opt bottom]
+  (def height (w :height))
+  (def [s e] span)
+  (def start (+ s (if (= height 1) 1 0)))
+  (def full (- e start))
+  # The answer is measured to where the band ends (band-window-ending),
+  # as the max offset measures it.
+  (def end-count ((band-window-ending w) :count))
+  (def below (when (<= (- end-count e) height) (- end-count (band-window-after-prompt w span))))
+  (var rows (min full height (cond (nil? below) max-pinned-prompt-rows
+                                   (<= (+ full 1 below) height) full
+                                   (max max-pinned-prompt-rows (- height 2 below)))))
+  (var spacer (if (pos? rows) (min (- height rows) (if (< (+ start rows) e) 2 1)) 0))
+  (when (and (not (empty? (w :tail))) (>= (+ rows spacer) height)) (set rows 0))
+  # An answer that shows whole under the prompt's line keeps that line
+  # over it, the blank between them giving way last: a short band one
+  # row short of the whole turn loses the gap under the prompt, not the
+  # prompt.
+  # (One row shows a one-line prompt; a longer one needs two, its line
+  # and the marker.)
+  (def whole-under (and below (pos? rows) (> (+ rows spacer below) height)
+                         (<= (+ (if (<= (- e s 2) 1) 1 2) below) height)))
+  (when whole-under
+    (set spacer (min 1 (- height 1 below)))
+    (set rows (- height spacer below)))
+  # A short window keeps its rows for the answer: the pin is cut to leave
+  # half the band at least, and 4 rows, to read; no room, no pin (the
+  # header names the prompt already).
+  (def allowed (- height spacer (max 4 (div height 2))))
+  (when (and (not whole-under) (> rows allowed)) (set rows (if (< allowed 2) 0 allowed)))
+  # At the bottom a pin takes at most one row more than in a window one
+  # row shorter -- the prompt's line first, then the spacer (where the
+  # marker counts what it hides), then its other rows: a taller window
+  # never shows fewer rows of the newest answer.
+  (when (and bottom (pos? rows) (not whole-under))
+    (def [_ shorter-rows shorter-spacer] (band-window-prompt-header (merge w {:height (dec height)}) span true))
+    (def budget (+ 1 shorter-rows shorter-spacer))
+    (set rows (min rows (max 1 (- budget spacer))))
+    (set spacer (min spacer (- budget rows))))
+  (def omitted (if (and (pos? rows) (> (dec e) (+ start rows)))
+                 (let [[from head last] (pin-cut s start rows)]
+                   (- (- e s 2) (- head (- (inc s) from)) (if last 1 0)))
+                 0))
+  [start rows (if (pos? rows) spacer 0) omitted])
+
 (defn band-window-answer-passed?
   "Whether the answer in rows [FROM, TO) has text, all above the ROWS shown
   from START, and the next prompt at TO shows: an answer scrolled wholly
@@ -255,6 +277,14 @@
        (or (<= to start) (all blank-band-row? (band-window-range w start to)))
        (not (all blank-band-row? (band-window-range w from (min to start))))))
 
+(defn- band-prompt-inline?
+  "Whether SPAN's prompt block shows whole in W from offset TOP, only its
+  blank pad above it: it scrolls inline, as a pin would show no more of
+  it and take the blank under it from the answer."
+  [w [s e] top]
+  (and (<= s top) (<= e (+ top (w :height)))
+       (all blank-band-row? (band-window-range w s top))))
+
 (defn- band-window-pin-at
   "[START ROWS CONTENT-START CONTENT-ROWS] of the prompt W pins with TOP its
   offset (BOTTOM, the last one), or nil while its block scrolls inline."
@@ -263,7 +293,8 @@
   (when (pos? height)
     (def spans (or (w :prompt-spans) []))
     (def i (ig/find-last-index |(<= ($ 0) top) spans))
-    (when-let [span (and i (spans i))]
+    (def span (and i (spans i)))
+    (when-let [span (and span (not (band-prompt-inline? w span top)) span)]
       (def [start pinned spacer omitted] (band-window-prompt-header w span bottom))
       (when (and (pos? pinned) (not (and (pos? omitted) (not bottom) (< top (span 1)))))
         (def after (band-window-after-prompt w span))
@@ -279,15 +310,6 @@
                     (and answer-end (band-window-answer-passed? w after answer-end content-start content-rows)))
           [start pinned content-start content-rows])))))
 
-(defn- band-window-ending
-  "W with its count ending where its bottom ends: a short band leaves out
-  its trailing blank rows, and a summary filling it, as band-short-rows says."
-  [w]
-  (def short (<= (or (w :height) 0) band-short-rows))
-  (def blanks (if short (band-trailing-blanks w) 0))
-  (def trim (+ blanks (if short (band-summary-tail w (- (w :count) blanks)) 0)))
-  (if (pos? trim) (merge w {:count (- (w :count) trim)}) w))
-
 (defn band-window-max-offset
   "The last scroll offset, including the pinned prompt's separator budget."
   [w]
@@ -300,7 +322,10 @@
   # The separator's rows are kept only for a pin drawn there: with none
   # (the answer it pins scrolled wholly above, the newest prompt showing)
   # they would scroll the window past the content's end.
-  (def spacer (if (and (pos? spacer) (not (band-window-pin-at whole (+ plain spacer) true))) 0 spacer))
+  (def spacer (if (and (pos? spacer)
+                       (or (band-prompt-inline? w span (max 0 plain))
+                           (not (band-window-pin-at whole (+ plain spacer) true))))
+                 0 spacer))
   (max 0 (+ plain spacer) (+ (if span (span 0) 0) (if (pos? omitted) 1 0))))
 
 (defn band-whole?
@@ -370,6 +395,23 @@
   # content's end (band-window-max-offset kept its separator's rows).
   (unless (and pin bottom (< (+ (pin 2) (pin 3)) ((band-window-ending w) :count)))
     pin))
+
+(defn band-reading
+  "How much a band HEIGHT rows tall over W shows at its bottom: 0 a
+  fragment (band-fragment?), 1 text cut at its top, 2 the newest reply
+  whole (band-whole?), 3 that under its prompt pinned (the blank between
+  them squeezed), 4 under its prompt inline -- the whole turn as written."
+  [w height]
+  (cond (band-fragment? w height) 0
+        (not (band-whole? w height)) 1
+        (let [w (merge w {:height height})
+              top (band-window-max-offset w)
+              [s e] (or (last (or (w :prompt-spans) [])) [0 0])
+              pin (band-window-pinned (merge w {:top top}))]
+          (cond (= s e) 4
+                (and pin (<= s (pin 0)) (< (pin 0) e)) 3
+                (all blank-band-row? (band-window-range w (max s top) (min e (+ top height)))) 2
+                4))))
 
 (defn band-window-pieces
   "The window's runs: [start count] of content rows, :spacer, [:hidden N]
@@ -631,10 +673,10 @@
   # blanks around the header go to it, so the live bar and the newest
   # line keep a place.  So do they to a band that would show under two
   # rows of text in its own rows but reads in theirs: the reply shows,
-  # not a column of blanks; and to one that would cut its newest text
-  # where theirs show it whole: a taller window never shows less of the
-  # reply than a shorter one.  (:band-lent says which, for the frame's
-  # column.)
+  # not a column of blanks; and to one that shows more of the newest
+  # turn in them (band-reading) -- its reply whole, then its prompt too:
+  # a taller window never shows less of it than a shorter one.
+  # (:band-lent says which, for the frame's column.)
   (def docked (pos? (or (model :panel-height) 0)))
   (def base (- h (shell-overhead h (composer-visible-rows model)) panel-rows))
   (def menu (menu-lent-rows model (or (model :dropdown-height) 0)))
@@ -644,8 +686,7 @@
                        (not docked) nil
                        (neg? base) nil
                        (if (model :turn-in-flight) (< base 3)
-                         (or (and (band-fragment? band base) (not (band-fragment? band (+ base 3))))
-                             (and (not (band-whole? band base)) (band-whole? band (+ base 3))))) :header))
+                         (> (band-reading band (+ base 3)) (band-reading band base))) :header))
   (put model :band-lent lent-kind)
   (def lent (cond (pos? menu) (dec menu) lent-kind 3 0))
   (def height (max (if (or docked (= 5 menu)) 0 1) (+ base lent)))
