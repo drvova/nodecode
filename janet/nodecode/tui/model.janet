@@ -512,6 +512,13 @@
     (max 1 (min (composer-max-rows h) (max (editor/height (model :editor)) (or (model :status-rows) 0))))
     1))
 
+(defn band-top
+  "The frame row (0-based) the transcript band starts on, as the last frame
+  laid it out: under the header and its blanks, or higher when the landing
+  or a running turn has the header's rows (:band-lent)."
+  [model]
+  (or (model :band-y) 3))
+
 (defn sync-viewport-geometry
   "Settle the editor's width and cap and the band's height for the current
   window and composer contents, a docked panel's and the todo tray's rows

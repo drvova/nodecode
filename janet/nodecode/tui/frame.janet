@@ -428,6 +428,9 @@
   (def composer-y ((composer-block :rect) 1))
   # The menu's first row, for the pointer (tui/mouse): none without one.
   (put model :dropdown-y (unless (empty? dropdown) ((dropdown-block :rect) 1)))
+  # The band's first row, for the pointer, the selection and the light
+  # (m/band-top): a squeezed band is not in the column.
+  (put model :band-y (when-let [r (band :rect)] (r 1)))
   (put model :footer-links (when footer (bar/spans (footer :bar) :link)))
   # The composer's key hints (its view toggle), on the row they are drawn.
   (let [[row links] (if panel [nil nil] (or (model :composer-links) [nil nil]))]

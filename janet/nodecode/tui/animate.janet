@@ -19,6 +19,7 @@
 
 (import ./theme)
 (import ./select)
+(import ./model :as m)
 (import ./transcript/layout :as lay)
 (import ./transcript/fades)
 
@@ -26,7 +27,6 @@
 (def ember-breath-ms "Milliseconds one breath of a quiet running line takes." 2400)
 (def ember-breath-heat "How hot a breath runs at its peak, a flare's being 1." 0.3)
 (def glint-ms "Milliseconds a glint takes to cross a chip that has just arrived." 800)
-(def band-top "The frame row the band starts on." 3)
 (def inset "Columns the band insets its rows." 2)
 
 (defn- words-span
@@ -46,6 +46,7 @@
   [model visible]
   (def now (fades/now-ms))
   (def embers @[]) (def fading @[]) (def glints @[])
+  (def band-top (m/band-top model))
   (eachp [r entry] visible
     (def painted (get entry 0))
     (def y (+ band-top r))

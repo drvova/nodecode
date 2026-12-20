@@ -47,34 +47,45 @@
 (import ./paint)
 (import ./timestamps)
 (import ./editor)
+(import ./dialog)
 
 (def wheel-rows "Transcript rows one wheel notch moves." 3)
-(def band-top "The frame row (0-based) the transcript band starts on." 3)
 
 (def plain-frame-row "ROW with its escape sequences removed (layout.janet's)." lay/plain-frame-row)
 
 (defn band-line-at
   "The band content index under frame cell Y (1-based mouse row), or nil."
   [model y]
-  (def row (- (dec y) band-top))
+  (def row (- (dec y) (m/band-top model)))
   (def w (model :band))
   (when (and (>= row 0) (< row (w :height)))
     (m/band-window-row-index w row true)))
+
+(defn- home-row-at
+  "The landing screen's row (as paint laid it out) under frame row Y
+  (1-based), or nil.  A panel docked over the landing scrolls its band, so
+  the drawn rows are the band window's, not the layout's."
+  [model y]
+  (when (model :home)
+    (def row (- (dec y) (m/band-top model)))
+    (def w (model :band))
+    (when (and (>= row 0) (< row (w :height)))
+      (m/band-window-row-index w row))))
 
 (defn mark-at?
   "Whether frame row Y (1-based) is one of the home screen's mark rows."
   [model y]
   (def first-row (model :home-mark-row))
-  (truthy? (and (model :home) first-row
-                (<= first-row (- y 1 select/band-top) (+ first-row (length paint/home-mark) -1)))))
+  (def row (home-row-at model y))
+  (truthy? (and first-row row (<= first-row row (+ first-row (length paint/home-mark) -1)))))
 
 (defn home-link-at
   "The landing screen's link on frame row Y (1-based) -- a fact row's
   command, or the one the tip names -- as [:command NAME], or nil."
   [model y]
-  (when (model :home)
-    (when-let [hit (find |(= ($ 0) (- y 1 select/band-top)) (or (model :home-links) []))]
-      [:command (hit 1)])))
+  (when-let [row (home-row-at model y)
+             hit (find |(= ($ 0) row) (or (model :home-links) []))]
+    [:command (hit 1)]))
 
 (defn item-at "The transcript item (row or run) owning frame row Y, or nil." [model y]
   (when-let [i (band-line-at model y)]
@@ -111,7 +122,7 @@
   (def track (w :height))
   (def max-off (m/band-window-max-offset w))
   (when (pos? max-off)
-    (def row (max 0 (min (dec track) (- (dec y) band-top))))
+    (def row (max 0 (min (dec track) (- (dec y) (m/band-top model)))))
     (m/set-band-window-offset w (math/round (/ (* row max-off) (max 1 (dec track)))))
     (put model :follow-bottom (m/band-window-at-bottom? w))))
 
@@ -261,7 +272,14 @@
         (footer-link-at model x y)
         (let [link (footer-link-at model x y)]
           (if (and (indexed? link) (= :command (first link)))
-            (let [[_ cmd] (frame/run-slash model (string "/" (link 1)))]
+            (let [_ (when-let [open (model :dialog)]
+                      # The command starts afresh: the open panel goes as
+                      # Esc takes it (its on-cancel: a setup's cell off
+                      # again), and so does a parent that seats again.
+                      (dialog/dismiss-dialog model (open :on-cancel))
+                      (dialog/set-dialog model nil)
+                      (put model :return-to nil))
+                  [_ cmd] (frame/run-slash model (string "/" (link 1)))]
               (frame/render-state model)
               [model cmd false])
             [model (open-target link) true]))

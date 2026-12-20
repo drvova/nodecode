@@ -26,7 +26,6 @@
 (import ./transcript/pictures)
 
 (def max-cached-images "Pictures one shell holds at once." 16)
-(def band-top "The frame row (0-based) the transcript band starts on." 3)
 
 (defn image-protocol
   "How MODEL's terminal takes a picture: :kitty once it answered the kitty
@@ -213,7 +212,7 @@
                              [nil band]))
           (def rows (min (- span skip) (- (w :height) row)))
           (def height (and img (= protocol :kitty) (< 0 rows span) (img :height)))
-          (def top (+ band-top row))
+          (def top (+ (m/band-top model) row))
           (when (and img (pos? rows)
                      (or (not= protocol :kitty) (= rows span) height)
                      (or (= protocol :blocks) (not (toast-rows-cover? model top rows))))

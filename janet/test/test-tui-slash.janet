@@ -1297,6 +1297,28 @@
   (check (nil? (tip-link ["Try \"" "a prompt" "\""])) "a tip naming no command is no link")
   (check (nil? (mouse/footer-link-at model 40 2)) "nor is a row of the mark"))
 
+(deftest "the landing screen under a docked panel: its links are where they are drawn, and one closes the panel as Esc does"
+  (def model (m/make-model :session-id "s-slash"))
+  (frame/update model (msg/window-size 120 36))
+  (defn row-of [rows text] (find-index |(string/find text (lay/plain-frame-row $)) rows))
+  (def bare (row-of (frame/compose-frame model) "/profile  "))
+  (def cancelled @[])
+  (dialog/set-dialog model (dialog/picker-dialog :title "Docked" :rows (seq [i :range [0 12]] (dialog/picker-row :label (string "row " i) :value i))
+                                                 :on-cancel (fn [model] (array/push cancelled true))))
+  (frame/render-state model)
+  (frame/compose-frame model)
+  (def rows (frame/compose-frame model))
+  (def drawn (row-of rows "/profile  "))
+  (check (and bare drawn (< drawn bare)) "the panel moves the landing block up")
+  (check (deep= [:command "profile"] (mouse/footer-link-at model 40 (inc drawn))) "a click on the drawn /profile is /profile")
+  (check (nil? (mouse/footer-link-at model 40 (inc bare))) "the row it stood on with no panel is no link")
+  (frame/update model (msg/mouse :click 40 (inc bare) :button :left))
+  (check (= "Docked" (get (model :dialog) :title)) "a click on that blank row leaves the panel open")
+  (frame/update model (msg/mouse :click 40 (inc drawn) :button :left))
+  (check (= 1 (length cancelled)) "the panel goes through its on-cancel, as Esc takes it")
+  (check (not= "Docked" (get (model :dialog) :title)) "the panel is gone")
+  (check (nil? (model :return-to)) "Esc later does not come back to it"))
+
 (deftest "the header's usage lane: a click on it opens /context"
   (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
   (def model (frame-model 120 24))

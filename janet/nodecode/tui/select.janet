@@ -27,7 +27,6 @@
 (import ../ui/canvas :as ui-canvas)
 (import ../term/screen)
 
-(def band-top "The frame row (0-based) the transcript band starts on." 3)
 (def double-click-ms "How soon a second press on the same cell marks its word." 400)
 (def drag-scroll-period-ms "How often a drag held past the band's edge scrolls it." 50)
 (def selection-overlay-alpha "Opacity (percent) of the selection wash." 35)
@@ -39,6 +38,7 @@
   transcript's words: the band's rows, inside the inset and the gutter."
   [model]
   (def w (model :band))
+  (def band-top (m/band-top model))
   [band-top (+ band-top (w :height) -1) 2 (+ 2 (m/transcript-text-width (model :term-width)) -1)])
 
 (defn line-text
