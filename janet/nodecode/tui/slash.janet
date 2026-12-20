@@ -150,6 +150,18 @@
   [word]
   (verbs/nearest-words (string/ascii-lower word) (mapcat names-of [;slash-catalog ;gateway-commands])))
 
+(def- wide-spaces
+  "The Unicode spaces a line pasted from a page or a chat carries where a
+  space is meant (no-break, en to hair, narrow no-break, ideographic, the
+  zero-width one): each ends a command's name as a space does."
+  ["\u00a0" "\u1680" "\u2000" "\u2001" "\u2002" "\u2003" "\u2004" "\u2005" "\u2006"
+   "\u2007" "\u2008" "\u2009" "\u200a" "\u200b" "\u202f" "\u205f" "\u3000"])
+
+(defn- plain-spaced "TEXT with each wide space a plain one." [text]
+  (var t (string (or text "")))
+  (each w wide-spaces (when (string/find w t) (set t (string/replace-all w " " t))))
+  t)
+
 (defn parse-slash-input
   "[name args typed] of a slash TEXT, NAME lowercased without its slash,
   ARGS the trimmed tail, TYPED the name as typed (a refused line goes back
@@ -162,7 +174,7 @@
   command's name before it (`/sett/STAT', `/stauts/x'), and a single word
   with a slash after it (`/sts/'), when no such top folder is there."
   [text]
-  (def t (string/trim (or text "")))
+  (def t (string/trim (plain-spaced text)))
   (when (string/has-prefix? "/" t)
     (def rest (string/slice t 1))
     (def end (or (find-index |(index-of $ [32 9 10 13]) rest) (length rest)))
@@ -241,7 +253,7 @@
   those only an alias matches, each in catalog order; nil once the text
   holds a blank."
   [text]
-  (def value (or text ""))
+  (def value (plain-spaced text))
   (when (and (string/has-prefix? "/" value) (not (find |(index-of $ [32 9 10 13]) value)))
     (def p (string/slice value 1))
     (def matched (filter (fn [e] (some |(prefix? p $) (names-of e))) [;slash-catalog ;gateway-commands]))

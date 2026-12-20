@@ -4757,4 +4757,11 @@
   (check (not (string/find "Opens on providers" detail)) detail)
   (press model :escape))
 
+(deftest "a no-break space after a command's name ends the name, as a space does"
+  (check (deep= ["status" "" "status"] (slash/parse-slash-input "/status\u00a0")) "a trailing no-break space is padding")
+  (check (deep= ["status" "extra" "STATUS"] (slash/parse-slash-input "/STATUS\u00a0extra")) "the words after it are the arguments")
+  (check (deep= ["think" "high" "think"] (slash/parse-slash-input "/think\u202fhigh")) "a narrow no-break space too")
+  (check (nil? (slash/suggestions "/status\u00a0")) "the menu closes as it does at a space")
+  (check (not (nil? (slash/suggestions "/stat"))) "a name being typed still opens the menu"))
+
 (finish)
