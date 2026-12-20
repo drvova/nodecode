@@ -3652,4 +3652,22 @@ print(json.dumps({"seen": seen}))
   (check (string/has-suffix? "resources early." (first plains)) (string/format "the first row ends on `early.': %j" plains))
   (check (= " " (lay/plain-row-continues (plains 1))) "the copy puts the blank the wrap took out back"))
 
+(deftest "a 6-row session window heads its first row with the header, never a blank"
+  # Six rows hold the header over the band's one row only without the
+  # blanks around it: the column dropped its top, the header with it, and
+  # left the blank under it as the first row.
+  (each w [80 30]
+    (def model (m/make-model :session-id "s"))
+    (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "hi there" :text-rev 0})
+    (put model :transcript-dirty true)
+    (put model :session-title "Tea time")
+    (frame/update model (msg/window-size w 6))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (string/find "Tea time" (rows 0)) (string/format "%dx6: the header on the first row: %q" w rows))
+    (check (string/find "hi there" (rows 1)) (string/format "%dx6: the band under it: %q" w rows))
+    (check (string/find ">" (rows 3)) (string/format "%dx6: the composer where it was: %q" w rows))
+    (frame/update model (msg/window-size w 7))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (and (string/find "Tea time" (rows 0)) (= "" (string/trim (rows 1)))) (string/format "%dx7: the header keeps its blank: %q" w rows))))
+
 (finish)

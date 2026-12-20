@@ -445,6 +445,8 @@
              # A turn running under a panel, or a band too short to read: the
              # header's blanks are the band's (tui/model).
              (and panel footed (= :header (model :band-lent))) [header band]
+             # Short, the header's blanks given up: the header over the band.
+             (= :header-pads (model :band-lent)) [header band (blank)]
              [(blank) header (blank) band (blank)])
       tray-block
       composer-block

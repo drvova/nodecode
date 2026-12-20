@@ -769,6 +769,11 @@
                        # (tui/paint centres the mark in it), so a taller window
                        # never drops the mark or a fact row a shorter one shows.
                        (and (model :landing) (not docked)) :landing
+                       # A short window with no row of the band left past the
+                       # chrome: the blanks around the header go, so the
+                       # header heads the window over the band's one row
+                       # rather than a blank row heading it.
+                       (and (not (shell-footer? h)) (not docked) (< base 1)) :header-pads
                        (not (shell-footer? h)) nil
                        (not docked) nil
                        (neg? base) nil
@@ -776,6 +781,7 @@
                          (> (max ;(seq [k :range [1 4]] (band-reading band (+ base k)))) (band-reading band base))) :header))
   (put model :band-lent lent-kind)
   (def lent (cond (= :menu-pads lent-kind) 3 (pos? menu) (dec menu)
+                  (= :header-pads lent-kind) 2
                   (= :landing-gaps lent-kind) (if (model :cell-bar-shown) 4 5)
                   lent-kind 3 0))
   (def height (max (if (or docked (= 5 menu)) 0 1) (+ base lent)))
