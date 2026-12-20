@@ -811,7 +811,12 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   (def status-info (composer-status-lines model columns))
   (def [status-lines under status] (or status-info [nil nil nil]))
   (def hint-tone (if (and status (status :error-p)) :danger :muted))
-  (def ta-lines (editor/visible-lines ed))
+  # One draft line out of view is shown, in the pad row its "+1 line"
+  # marker would take: the marker would cover what it stands for.
+  (def [above below] (editor/hidden-lines ed))
+  (def one-hidden (and (not status) (m/shell-footer? height) (= 1 (+ above below))))
+  (def view (if one-hidden (merge ed {:max-height (inc (editor/height ed))}) ed))
+  (def ta-lines (editor/visible-lines view))
   (def ta-lines (if (and status (not under)) status-lines ta-lines))
   # Under the line put back to fix, the status has the rows that line
   # leaves: cut short there, its last row says how much more there is.
@@ -830,7 +835,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   # A lane token paints recognised or unresolved (composer-lanes.janet).
   (def lane-spans (if (and (not status) (not (model :dialog))) (lanes/visible-lane-spans model ta-lines) []))
   # A lane's own span wins where it meets a prompt token.
-  (def token-spans (if (and status (not under)) [] (draft-token-spans ed)))
+  (def token-spans (if (and status (not under)) [] (draft-token-spans view)))
   (defn text-run [i line]
     (def spans (hl/merge-spans (get lane-spans i []) (get token-spans i [])))
     (if (empty? spans) [(run line)]
@@ -841,10 +846,11 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     (let [keys (cond (model :select) (map |(seg :text ($ :text) :tone ($ :tone)) (select/select-key-segs (model :select)))
                      steering (steer-key-segs model)
                      (and (not typed) (not (model :dialog))) (let [k (view-key-segs model)] (unless (empty? k) k)))
-          visible-count (min (length ta-lines) (- (m/composer-visible-rows model) (length under-lines)))
-          [above below] (editor/hidden-lines ed)
+          visible-count (min (length ta-lines) (+ (- (m/composer-visible-rows model) (length under-lines)) (if one-hidden 1 0)))
+          [above below] (if one-hidden [0 0] [above below])
           pad (fn [n where] (if (pos? n) [(run (string "+" n " line" (if (= n 1) "" "s") " " where) :muted)] []))]
-      (array/push rows (pad above "above"))
+      (def top-pad (not (and one-hidden (= 1 ((editor/hidden-lines ed) 0)))))
+      (when top-pad (array/push rows (pad above "above")))
       (for i 0 (max 1 visible-count)
         (def line (get ta-lines i ""))
         (array/push rows
@@ -852,10 +858,10 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                           (and ghost (= i (dec visible-count))) [;(text-run i line) (seg :text ghost :tone :muted :dim true)]
                           (text-run i line))))
       (each l under-lines (array/push rows [(run l hint-tone)]))
-      (array/push rows (pad below "below"))
+      (unless (and one-hidden top-pad) (array/push rows (pad below "below")))
       # The prompt's mark: a `>' two columns before the draft's first line,
       # only while it shows (scrolled off, the "+N lines above" row says so).
-      (def first-text 1)
+      (def first-text (if top-pad 1 0))
       (when-let [_ (zero? above)
                  segs (get rows first-text)
                  s (first segs)]
