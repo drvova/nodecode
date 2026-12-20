@@ -439,4 +439,14 @@
   (check (= 5 (m/band-window-row-index w 2)) "the row index agrees")
   (check (not (find |(= "  ▌" $) vis)) (string/format "no bare edge shown: %q" vis)))
 
+(deftest "band: a short band over a reply ending in a code block ends on its last code row, past the turn's summary"
+  (def done @{:kind :finish-divider})
+  (def rows ["ask" "" "Here is the function:" "" "  ▌ def f():" "  ▌     return 1" "  ▌" ""
+             ["Worked for 4.5s · 5.7k tokens" done] ""])
+  (each h [1 2 3]
+    (def w (band-of h rows))
+    (m/band-window-goto-bottom w)
+    (def shown (map |(get $ 1) (m/band-window-visible w)))
+    (check (= "  ▌     return 1" (last shown)) (string/format "%d rows end on the code: %j" h shown))))
+
 (finish)

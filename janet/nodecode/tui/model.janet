@@ -214,10 +214,10 @@
     (- (length ps) first-at (length (take-while |(not (text? $)) (reverse ps)))))) 
 
 (defn summary-band-row?
-  "Whether a band row shows nothing of the reply: blank, or the turn's
-  `Worked for' summary."
+  "Whether a band row shows nothing of the reply: blank, a code block's or
+  quote's bare ▌ edge, or the turn's `Worked for' summary."
   [entry]
-  (or (blank-band-row? entry) (= :finish-divider (get (get entry 2) :kind))))
+  (or (blank-band-row? entry) (bare-edge-band-row? entry) (= :finish-divider (get (get entry 2) :kind))))
 
 (defn- band-summary-tail
   "The rows before the last END of W holding only the turn's summary and
