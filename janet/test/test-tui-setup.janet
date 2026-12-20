@@ -902,6 +902,44 @@
   (put d :summary-offset 0)
   (check (= "… 7 more lines" (get-in (last (dialog/summary-shown d)) [0 :text])) "more than one says lines"))
 
+(deftest "gateway setup: paging a guide keeps the panel's height and the field's note as they were, never a part's tail alone"
+  (def tg (string "message @BotFather: /newbot, then copy the token it answers with — it is kept in a file or an environment variable, never in the config;"
+                  "for a group, /setprivacy Disable lets the bot read every group message (else keep require_mention true and mention it), then add the bot to the group;"
+                  "send the bot a message first: a chat is picked by name only once it has written to the bot, and not while a running lane is reading it."))
+  # The channel's cell already on: the guide is the whole summary.
+  (defn organism [method path body]
+    (cond
+      (= path "/api/gateway/cells") (if (= method "GET") @{"cells" @[@{"name" "channel-discord" "on" true}]} @{})
+      (= path "/api/gateway/config")
+      @{"sections" @[@{"key" "channels.discord" "path" @["channels" "discord"] "check" true "enabled" true "guide" tg
+                       "secret" @{"noun" "token" "env" "token_env" "file" "token_file"} "fields" @[]}]}
+      (error (string "no stub for " method " " path))))
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] organism))
+  (defer (set channel-setup/make-call saved)
+    (each [w h] [[40 16] [30 10]]
+      (def model (session-model w h))
+      (channel-setup/open-channel-setup model "discord")
+      (settle model |(and $ ($ :input-label)))
+      (defn rows [] (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+      (defn at [rs text] (find-index |(string/find text $) rs))
+      # The guide's rows: between the title and the field, the marker not one.
+      (defn guide [rs] (count |(not (or (empty? $) (string/has-prefix? "… " $)))
+                              (array/slice rs (inc (at rs "Set up Discord")) (at rs "Token  ("))))
+      (def first-rows (rows))
+      (def top (at first-rows "Set up Discord"))
+      (def note (truthy? (at first-rows "0600 file")))
+      (def most (guide first-rows))
+      (for page 1 20
+        (press model :page-down)
+        (def rs (rows))
+        (def text (string/join rs "\n"))
+        (check (= top (at rs "Set up Discord")) (string/format "%dx%d page %d: the panel keeps its height\n%s" w h page text))
+        (check (= note (truthy? (at rs "0600 file"))) (string/format "%dx%d page %d: the field's note as it was\n%s" w h page text))
+        (check (>= (guide rs) (min most 4)) (string/format "%dx%d page %d: a window of the guide, not a row of it\n%s" w h page text)))
+      (check (at (rows) "reading it.") (string/format "%dx%d: PgDn reaches the end\n%s" w h (string/join (rows) "\n")))
+      (press model :escape))))
+
 (deftest "a scrolled summary's marker is measured on itself: at the end, over the rows, it is whole"
   (def tg (string "message @BotFather: /newbot, then copy the token it answers with — it is kept in a file or an environment variable, never in the config;"
                   "for a group, /setprivacy Disable lets the bot read every group message (else keep require_mention true and mention it), then add the bot to the group;"

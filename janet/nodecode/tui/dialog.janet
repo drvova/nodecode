@@ -816,9 +816,16 @@
   beats nothing.  A summary that scrolls (:summary-scrolls, moved by
   PgUp/PgDn) shows the rows from :summary-offset on, cut at a part's start
   too; scrolled to its end, the line counting the rows above comes first,
-  over the rows it counts."
+  over the rows it counts.  A window a part's start cuts short is filled
+  with blank rows before its line, so the panel keeps its height while the
+  summary pages."
   [dialog]
-  (first (summary-cut dialog)))
+  (def [shown marker] (summary-cut dialog))
+  (def cap (dialog :summary-cap))
+  (if (and marker (dialog :summary-scrolls) (< (length shown) cap))
+    (let [at (if (= marker (first shown)) (length shown) (dec (length shown)))]
+      @[;(array/slice shown 0 at) ;(seq [_ :range [0 (- cap (length shown))]] []) ;(array/slice shown at)])
+    shown))
 
 (defn- summary-page-move
   "PgUp/PgDn (ACTION) over DIALOG's summary when it scrolls and is cut: a
@@ -828,15 +835,23 @@
   (when (and (dialog :summary-scrolls) (dialog :summary-cap) (or (number? action) (index-of action [:page-up :page-down])))
     # Down to the row after the ones that show (a cut at a part's start
     # shows fewer than fit), up by a window's worth to the start of the
-    # part there; the wheel by its rows.
+    # part there; the wheel by its rows.  The tail of a part taller than
+    # the window is shown with the rows before it, a window ending where
+    # the part does: alone, it would be a row or two over blank ones.
     (def fits (max 1 (dec (dialog :summary-cap))))
     (def offset (or (dialog :summary-offset) 0))
+    (def breaks (or (dialog :summary-breaks) []))
+    (def n (length (or (dialog :summary-rows) [])))
     (def want (cond (number? action) (+ offset action)
                     (= action :page-up) (let [w (- offset fits)]
-                                          (or (last (filter |(<= $ w) (or (dialog :summary-breaks) []))) w))
-                    (if (zero? offset)
-                      (+ offset (max 1 (dec (length (summary-shown dialog)))))
-                      (summary-window-end dialog offset fits))))
+                                          (or (last (filter |(<= $ w) breaks)) w))
+                    (let [down (if (zero? offset)
+                                 (max 1 (dec (length (first (summary-cut dialog)))))
+                                 (summary-window-end dialog offset fits))
+                          next (or (find |(> $ down) breaks) n)]
+                      (if (and (not (empty? breaks)) (not (index-of down breaks)) (< (- next down) fits))
+                        (max (inc offset) (- next fits))
+                        down))))
     (put dialog :summary-offset (max 0 (min want (summary-last-offset dialog fits))))
     true))
 
@@ -1648,7 +1663,9 @@
   # note only explains the field.  On a tight window any cut does, where
   # the summary then shows more: a guide's step tells more than the note.
   (def first-part (get (dialog :summary-breaks) 1))
-  (def kept |(dec (length (summary-shown dialog))))
+  # Measured on the summary's first window, unfilled: the note's yield
+  # and the panel's height stay while the summary pages.
+  (def kept |(dec (length (first (summary-cut dialog 0)))))
   (when (and (dialog :summary-cap) first-part (or lends (< (kept) first-part))
              (pos? (length (or (dialog :input-context) ""))) (not= :danger (dialog :input-context-tone)))
     (def before (kept))
