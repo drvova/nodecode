@@ -2272,7 +2272,7 @@
                 "usage" (fn [model args]
                           (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
                           # A range named right, then words it does not take.
-                          (def [choice tail] (or (verbs/leading-choice words usage/range-word) []))
+                          (def [choice tail] (or (verbs/leading-choice words usage/range-lead) []))
                           (cond
                             (or (empty? words) (usage/range-word args)) (open-usage-dialog model args)
                             choice (refuse-args model "usage" args

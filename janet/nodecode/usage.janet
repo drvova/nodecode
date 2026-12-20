@@ -543,17 +543,33 @@
   "The words /usage's ranges are named by, as a short form begins them."
   ["today" "7 days" "week" "30 days" "month" "all"])
 
-(defn range-word
-  "The range ARGS names for /usage -- seven days when empty -- or nil."
+(defn- range-spelled
+  "The range ARGS spells whole -- seven days when empty -- or nil: the
+  tabs' own words (\"7 days\") too, however spaced or run together
+  (\"7days\")."
   [args]
-  # The tabs' own words ("7 days") are taken too, however spaced or run
-  # together ("7days"), and begun (`tod', `mon').
-  (def w (string/replace-all " " "" (string/ascii-lower (string/trim (or args "") " \t"))))
-  (or (case w
-        "" "7d" "today" "today" "7d" "7d" "7" "7d" "7days" "7d" "week" "7d"
-        "30d" "30d" "30" "30d" "30days" "30d" "month" "30d" "all" "all" nil)
+  (case (string/replace-all " " "" (string/ascii-lower (string/trim (or args "") " \t")))
+    "" "7d" "today" "today" "7d" "7d" "7" "7d" "7days" "7d" "week" "7d"
+    "30d" "30d" "30" "30d" "30days" "30d" "month" "30d" "all" "all" nil))
+
+(defn range-word
+  "The range ARGS names for /usage -- seven days when empty -- or nil:
+  spelled whole, or begun (`tod', `mon')."
+  [args]
+  (or (range-spelled args)
       (when-let [named (first (verbs/resolve-choice args range-words))]
-        (range-word named))))
+        (range-spelled named))))
+
+(defn range-lead
+  "The range LEAD, the first words of a longer /usage line, names, or nil:
+  as range-word, save a begun range of more words than LEAD (`3' of `30
+  days'): the words after it are that range typed wrong (`3 days'), not
+  words past a range."
+  [lead]
+  (or (range-spelled lead)
+      (when-let [named (first (verbs/resolve-choice lead range-words))
+                 _ (<= (length (string/split " " named)) (length (string/split " " (string/trim lead))))]
+        (range-spelled named))))
 
 (def range-choices
   "The ranges /usage takes, as a refusal names them."

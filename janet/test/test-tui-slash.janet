@@ -5162,4 +5162,17 @@
   (type-string model "/snap x") (press model :enter)
   (check (string/has-prefix? "Unknown command /snap: did you mean /snapshot or /snapshots?" (status-said model)) (status-said model)))
 
+(deftest "slash: /usage 3 days is no range, not 3 then words past it; a begun range still refuses the words after it"
+  (def model (frame-model 100 30))
+  (each [line said] [["/usage 3 days" "No range named “3 days”: did you mean “7 days” or “30 days”? /usage takes today, 7 days (week), 30 days (month) or all"]
+                     ["/usage 3 weeks" "No range named “3 weeks”: /usage takes today, 7 days (week), 30 days (month) or all"]
+                     ["/usage tod x" "/usage: tod does not take “x”: /usage tod takes nothing after it"]
+                     ["/usage 30 x" "/usage: 30 does not take “x”: /usage 30 takes nothing after it"]]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (put model :composer-status nil)
+    (commands/execute-slash-command model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (nil? (dialog/current model)) (string line ": opens nothing"))))
+
 (finish)
