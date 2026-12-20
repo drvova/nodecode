@@ -280,15 +280,17 @@
   "The status a rename says: the new title, then NOTES, cut once at a word
   with an … to the status row's room (the header and the sessions list show
   it whole).  NOTES, least needed first, give way only while the name would
-  not fit whole in fewer than 24 columns."
-  [model title &opt notes]
+  not fit whole in fewer than 24 columns.  KEPT, a note said last, never
+  gives way (a fork's name is lost unless a prompt is sent): the name is cut
+  shorter instead."
+  [model title &opt notes kept]
   (var notes (or notes []))
-  (defn room [] (- (composer/status-width model) (length "Named: ") (text/display-width (string ;notes))))
+  (defn room [] (- (composer/status-width model) (length "Named: ") (text/display-width (string ;notes (or kept "")))))
   (def wanted (min 24 (text/display-width (if (string? title) title ""))))
   (while (and (not (empty? notes)) (< (room) wanted)) (set notes (slice notes 1)))
   # Saved empty, the name is cleared: say what names it now.
   (if (and (string? title) (pos? (length (string/trim title))))
-    (string "Named: " (text/segs-text (text/clip-segs [{:text title}] (max 8 (room)) :mark "…")) ;notes)
+    (string "Named: " (text/segs-text (text/clip-segs [{:text title}] (max 8 (room)) :mark "…")) ;notes (or kept ""))
     "Name cleared: the first prompt's line names the session"))
 
 (defn- name-session
@@ -305,8 +307,8 @@
                   (when (and (v "pending") (= sid (get (model :standby-fork) "id")))
                     (put model :standby-fork (merge (model :standby-fork) {"title" (v "title")})))
                   (show model (named-text model (v "title")
-                                          [;(if cut [" · cut at a word (64-character limit)"] [])
-                                           ;(if (v "pending") [" · kept once you send a prompt"] [])]))
+                                          (if cut [" · cut at a word (64-character limit)"] [])
+                                          (if (v "pending") " · kept once you send a prompt")))
                   (when after (after model (v "title"))))))))
 
 (defn rename-session

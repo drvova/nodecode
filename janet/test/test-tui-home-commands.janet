@@ -1980,7 +1980,7 @@ print(json.dumps(res))
   (check (deep= @["/snapshots fresh"] sent) (string/format "fresh alone goes on: %q" sent))
   (set m/slash-fallback was))
 
-(deftest "/rename at 60 columns keeps `kept once you send a prompt' when the short name and the note fit"
+(deftest "/rename at 60 columns keeps `kept once you send a prompt', a longer name cut to make room"
   (stub)
   (def was commands/api-call)
   (set commands/api-call home/api-call)
@@ -1990,8 +1990,13 @@ print(json.dumps(res))
   (check (= "Named: Short name · kept once you send a prompt" (status-said model)) (status-said model))
   (history/replace-composer-text model "")
   (run-line model "/rename A rather long session name that cannot share the row")
-  (check (string/has-prefix? "Named: A rather long session" (status-said model)) (status-said model))
-  (check (not (string/find "kept once" (status-said model))) (string "a long name keeps its room: " (status-said model)))
+  (check (string/has-prefix? "Named: A rather" (status-said model)) (status-said model))
+  (check (string/has-suffix? "… · kept once you send a prompt" (status-said model)) (string "a long name is cut, the note kept: " (status-said model)))
+  (history/replace-composer-text model "")
+  # A medium name too: the note that the name is lost without a prompt stays.
+  (run-line model "/rename Refactor the parser module")
+  (check (string/has-suffix? " · kept once you send a prompt" (status-said model)) (status-said model))
+  (check (<= (length (status-said model)) (composer/status-width model)) (string "it fits the row: " (status-said model)))
   (set commands/api-call was))
 
 (deftest "/profile at 80 columns: New profile's row and field still say credentials are shared"
