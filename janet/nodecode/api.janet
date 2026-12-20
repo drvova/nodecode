@@ -2450,7 +2450,7 @@
                           :detail "its keys and a copy of its store with it"
                           :placeholder "where the tar.gz goes" :verb "export")
            (cells/ask-row "New profile from it" "Name" (string "/profile create --from " name)
-                          :detail "a clone of this home rather than the one running"
+                          :detail (if (r :current) "a clone of the home running here" "a clone of this home rather than the one running")
                           :placeholder "a-z, 0-9, - and _" :verb "create")
            ;(if (profile-git-home? r)
               [(cells/run-row "Pull its distribution" (string "/profile update " name) :detail "your edits ride on top")] [])

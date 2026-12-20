@@ -4499,4 +4499,9 @@ print(json.dumps(res))
     (check (= "Already running here: work" (status-said model)) (status-said model))
     (press model :escape)))
 
+(deftest "/profile: New profile from it on the home running here says a clone of the home running here"
+  (defn detail-of [r] (get (find |(= :from ($ 2)) (home/profile-actions r)) 1))
+  (check (= "a clone of the home running here" (detail-of @{:name "h" :home home-dir :current true})) (detail-of @{:name "h" :home home-dir :current true}))
+  (check (= "a clone of this home rather than the one running" (detail-of @{:name "p" :home home-dir})) "another home keeps rather than the one running"))
+
 (finish)

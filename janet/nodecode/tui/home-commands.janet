@@ -860,7 +860,7 @@
              (profiles/bootable? r) ["Boot it by default" "from the next launch that names no profile" :use])
            ["Export its home…" "settings and cells, without its store and keys" :export]
            ["Export it whole…" "its keys and a copy of its store with it" :export-whole]
-           ["New profile from it…" "a clone of this home rather than the one running" :from]
+           ["New profile from it…" (if (r :current) "a clone of the home running here" "a clone of this home rather than the one running") :from]
            # A home that is a git checkout: a distribution `update' pulls.
            (when (and (r :home) (util/dir? (util/path-join (r :home) ".git")))
              ["Pull its distribution" "your edits ride on top" :update])
