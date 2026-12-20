@@ -2088,6 +2088,9 @@
                           (def percent (unless through (amount t)))
                           (def line (typed-line "evict" args))
                           (def valid (and (int? percent) (< 0 percent 101)))
+                          # The example names a turn this session has: the one before
+                          # the newest (the newest is never evicted), t1 alone.
+                          (def example (string "t" (max 1 (dec (length (distinct (keep |($ :turn-id) (ig/transcript-rows (model :state)))))))))
                           # An amount named right, or through a turn, then words it does not take.
                           (def through-words (when through (filter |(not (empty? $)) (string/split " " through))))
                           (def [choice tail] (or (when (> (length (or through-words [])) 1)
@@ -2102,14 +2105,14 @@
                                                                  (string "/" (said-name "evict") " " choice " takes nothing after it")
                                                                  :command (said-name "evict") :as-written (truthy? through)))
                             (= "" through)
-                            (refuse-args model "evict" args (string "/" (said-name "evict") " through takes a turn: /" (said-name "evict") " through t3"))
+                            (refuse-args model "evict" args (string "/" (said-name "evict") " through takes a turn: /" (said-name "evict") " through " example))
                             (and (number? percent) (not valid))
                             (refuse-args model "evict" args (string "No amount named “" t "”: a percent is a whole number from 1 to 100"))
                             # A turn named alone: what it is short of.
                             (peg/match ~(* (set "tT") :d+ -1) t)
                             (refuse-args model "evict" args (string "No amount named “" t "”: did you mean /" (said-name "evict") " through " (string/ascii-lower t) "?"))
                             (not (or (empty? t) through valid))
-                            (refuse-args model "evict" args (string "No amount named “" t "”: /" (said-name "evict") " takes all, half, a quarter, three quarters, a percent or through TURN (t3)"))
+                            (refuse-args model "evict" args (string "No amount named “" t "”: /" (said-name "evict") " takes all, half, a quarter, three quarters, a percent or through TURN (" example ")"))
                             # A session with no prompt has nothing to drop: said
                             # before any menu opens, as /export and /fork do.
                             # An amount typed keeps its line, as any refusal does.

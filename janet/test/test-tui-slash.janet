@@ -2810,7 +2810,7 @@
 (deftest "slash: a refusal after an alias names the alias typed"
   (def model (frame-model 100 30))
   (commands/execute-slash-command model "/compact nope")
-  (check (= "No amount named “nope”: /compact takes all, half, a quarter, three quarters, a percent or through TURN (t3)" (status-said model)) (status-said model))
+  (check (= "No amount named “nope”: /compact takes all, half, a quarter, three quarters, a percent or through TURN (t1)" (status-said model)) (status-said model))
   (editor/reset (model :editor))
   (def was commands/api-call)
   (set commands/api-call (fn [model method path body then & _] (then model @{"efforts" ["low" "high"]})))
@@ -2846,7 +2846,7 @@
   (check (deep= {"through" "t1"} (first posted)) (string/format "%q" posted))
   (array/clear posted)
   (run "/evict through")
-  (check (= "/evict through takes a turn: /evict through t3" (status-said model)) (status-said model))
+  (check (= "/evict through takes a turn: /evict through t1" (status-said model)) (status-said model))
   (run "/evict 150%")
   (check (= "No amount named “150%”: a percent is a whole number from 1 to 100" (status-said model)) (status-said model))
   (check (= "/evict 150%" (editor/value (model :editor))) "the line stays")
@@ -4659,5 +4659,20 @@
     (press model "/") (type-string model typed) (press model :enter)
     (check (= want (composer-value model)) (string typed ": " (composer-value model)))
     (history/replace-composer-text model "")))
+
+(deftest "/evict's example names a turn the session holds, not a fixed t3"
+  (def model (frame-model 100 30))
+  (defn turn [id] (array/push ((model :state) :tail-rows) @{:kind :text :role "user" :turn-id id :text "q"}
+                              @{:kind :text :role "assistant" :turn-id id :text "a"}))
+  (turn "t1")
+  (commands/execute-slash-command model "/evict bogus")
+  (check (string/has-suffix? "a percent or through TURN (t1)" (status-said model)) (status-said model))
+  (editor/reset (model :editor))
+  (turn "t2") (turn "t3")
+  (commands/execute-slash-command model "/evict bogus")
+  (check (string/has-suffix? "a percent or through TURN (t2)" (status-said model)) (string "the one before the newest: " (status-said model)))
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/evict through")
+  (check (= "/evict through takes a turn: /evict through t2" (status-said model)) (status-said model)))
 
 (finish)
