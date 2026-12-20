@@ -48,12 +48,15 @@
 (defn composer-draft "The composer's text." [model] (editor/value (model :editor)))
 
 (defn- hang-column
-  "Where LINE's value starts when it reads `label  value' (a label, two or
-  more blanks, then words) inside the first half of WIDTH, else 0."
+  "Where LINE's rows past its first start: under its value when it reads
+  `label  value' (a label, two or more blanks, then words), two past its own
+  indent when it is indented (an option under its section); 0 when that is
+  not inside the first half of WIDTH."
   [line width]
-  (if-let [m (peg/match ~(* (some (if-not "  " 1)) (some " ") ($)) line)]
-    (let [at (m 0)] (if (and (< at (/ width 2)) (< at (length line))) at 0))
-    0))
+  (def at (if-let [[indent] (peg/match ~(* (some " ") ($) 1) line)]
+            (+ indent 2)
+            (if-let [m (peg/match ~(* (some (if-not "  " 1)) (some " ") ($)) line)] (m 0) 0)))
+  (if (and (< at (/ width 2)) (< at (length line))) at 0))
 
 (defn status-text-lines
   "TEXT's lines at WIDTH, each wrapped, a blank line kept; a `label  value'

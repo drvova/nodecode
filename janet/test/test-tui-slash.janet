@@ -3181,4 +3181,10 @@
   (check (= "Ctrl+C" ((dialog/picker-highlighted-row (dialog/current model)) :label)) "back on its row")
   (press model :escape))
 
+(deftest "an indented answer line, an option under its section, hangs its rows past its own indent"
+  (def ls (composer/status-text-lines "  allowed_chats (list of strings): chat ids; a group's is negative, a private chat's is the user's id" 50))
+  (check (string/has-prefix? "  allowed_chats " (ls 0)) (string/format "%j" ls))
+  (check (and (> (length ls) 1) (all |(and (string/has-prefix? "    " $) (not= 32 ($ 4))) (array/slice ls 1)))
+         (string "its rows start two past the option's name: " (string/format "%j" ls))))
+
 (finish)
