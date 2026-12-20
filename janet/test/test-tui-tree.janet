@@ -1102,4 +1102,27 @@
     (check (peg/find ~(* (+ "else" "…") "  " (any " ") (+ "forked" "1 fork")) text)
            (string w ": two columns between the ask and the note: " text))))
 
+(deftest "tree: the HEAD row of a turn with no call never shows less of its ask in a wider window"
+  (defn turn [id n ask parent head]
+    @{"kind" "user_message" "turn_id" id "log_position" (* 10 n) "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "checkpoint_id" (string "cp" id)
+      "started_at" (string/format "2026-08-03T11:5%d:00.000Z" n) "ended_at" (string/format "2026-08-03T11:5%d:00.400Z" n)
+      "ending" "completed"})
+  (def ask "say the word blue, nothing else")
+  (def rows (filter |(and ($ :paint) (= "user_message" (get-in $ [:value :kind])))
+                    (tree/tree-fold-rows (tree/tree-fold-index
+                                           @[(turn "a" 1 "say hi in one word" nil false)
+                                             (turn "b" 2 "Run sleep 6 then say done" "a" false)
+                                             (turn "c" 3 ask "b" true)]))))
+  (def head (last rows))
+  # Where the ask is whole one column narrower, the blank calls column
+  # gives way before the HEAD chip cuts it.
+  (var whole nil)
+  (for w 60 101
+    (def text (string/join (map |($ :text) (first ((head :paint) false w)))))
+    (when (string/find "HEAD" text)
+      (if (string/find ask text) (set whole w)
+        (check (nil? whole) (string/format "%d columns cut the ask it showed whole at %d: %s" w whole text))))))
+
 (finish)

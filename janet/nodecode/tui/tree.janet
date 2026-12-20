@@ -504,6 +504,11 @@
   (when chip
     (def with-chip (array ;(or words []) chip))
     (while (and (< (label-room with-chip) label-w) (shorten with-chip)))
+    # A blank calls column (a turn with no call) is the label's before the
+    # chip cuts it, as under 72 columns where the column is gone.
+    (when (and (< (label-room with-chip) label-w) (get (first columns) :spare)
+               (empty? (string/trim ((first columns) :text))))
+      (set columns (array/slice columns 1)))
     (when (if (>= room 72) (keeps? (label-room with-chip)) (>= (label-room with-chip) label-w))
       (set words with-chip)))
   (while (and words (not (empty? words)) (not (keeps? (- room lead 1 (right-width)))))
