@@ -4356,4 +4356,18 @@ print(json.dumps(res))
       (check (string/find "−447  → 1.5k" picked) (string/format "wide, the history left too: %q" picked))
       (check (string/find "evict through" screen) screen))))
 
+(deftest "/snapshot's answer wraps to its way back, in the shell's words"
+  (def model (frame-model 60 20))
+  (def was commands/admin-call)
+  (var asked nil)
+  (set commands/admin-call (fn [model op args then] (set asked op)
+                             (then model "Snapshot 2026-12-20-2224 taken in 0.06s (1.3 MB): /snapshots switch 2026-12-20-2224 goes back to it" false)))
+  (run-line model "/snapshot")
+  (set commands/admin-call was)
+  (check (= "image-save" asked) (string asked))
+  (check (get-in model [:composer-status :wrap]) "a note that ends in what to do wraps")
+  (def shown (string/join (map string/trim (string/split "\n" (status-shown model))) " "))
+  (check (string/find "/snapshots switch 2026-12-20-2224 goes back to it" shown) shown)
+  (history/replace-composer-text model ""))
+
 (finish)

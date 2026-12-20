@@ -2321,7 +2321,8 @@
                                     (do (refuse-args model "snapshots" args
                                                      (verbs/no-such-text "action" (words 0) "/snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them" :near near))
                                       [model nil])))
-                "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (show model text :error-p error-p)))))
+                # It ends in the way back: wrapped, never cut before it.
+                "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p :wrap true)))))
                 # Words after /exit are a slip, not a reason to lose the session.
                 # With a turn running (here, or in a session left mid-turn) it asks
                 # a second /exit, as Ctrl+Q does:

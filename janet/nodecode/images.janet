@@ -253,10 +253,10 @@
                   "bytes" size "unsaved" unsaved})
   (write-private (manifest-path name) (json/encode manifest 2))
   (put organism/state :image @{:name name :saved saved})
-  # `snapshots switch NAME' reads the same in the shell (/snapshots) and
-  # on the command line (nodecode snapshots).
+  # The way back in the shell's words, as this module's other answers give
+  # it (/snapshots lists them).
   (string "Snapshot " name " taken in " (string/format "%.2f" (- (util/monotonic) started)) "s ("
-          (util/size-text (manifest "bytes")) "): snapshots switch " name " goes back to it"
+          (util/size-text (manifest "bytes")) "): /snapshots switch " name " goes back to it"
           (if (empty? unsaved) ""
             (string "\nnot kept, it cannot be frozen (" (length unsaved) "):"
                     (string/join (map |(string "\n  " ($ "kind") " " ($ "name") ": " ($ "reason")) unsaved))))))

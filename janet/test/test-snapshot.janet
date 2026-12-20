@@ -39,7 +39,7 @@
   (def said (images/save-image "first"))
   (check (string/find "Snapshot first taken" said) said)
   (check (string/find "s (" said) "the time with its unit against it")
-  (check (string/find "): snapshots switch first goes back to it" said) said)
+  (check (string/find "): /snapshots switch first goes back to it" said) said)
   (check (util/file? (images/image-path "first")) "the image is written under the home")
   (check (util/file? (images/manifest-path "first")) "with its manifest")
   (check-mode (images/image-directory "first") 8r700 "its directory is private")
