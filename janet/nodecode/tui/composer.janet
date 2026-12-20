@@ -188,12 +188,26 @@
   (def hint (string said ": click to read"))
   (if (<= (text/display-width hint) room) hint said))
 
+(defn cut-row-text
+  "SAID on one row of ROOM columns, and whether it was cut: cut, it ends on
+  an … and that a click shows the rest, where that leaves the words room."
+  [said room]
+  (def joined (string/join (status-text-lines said room) " "))
+  (def hint " click to read")
+  (def words (- room (text/display-width hint)))
+  (cond (<= (text/display-width joined) room) [joined false]
+        (>= words 12) [(string (text/clip joined words) hint) true]
+        [(text/clip joined room) true]))
+
+(defn- status-said "S's text, asked again of MODEL when it is a function of it." [model s]
+  (if-let [fit (s :fit)] (string/trimr (fit model)) (s :text)))
+
 (defn read-status-whole
   "Open the standing composer status whole in the Answer sheet, its line
   kept to fix under it: what its cut row left out can be read."
   [model]
   (when-let [s (and answer-list-hook (active-status model))]
-    (answer-list-hook model (if-let [fit (s :fit)] (string/trimr (fit model)) (s :text)) "Answer")
+    (answer-list-hook model (status-said model s) "Answer")
     true))
 
 (defn composer-status-lines
@@ -212,18 +226,19 @@
     # wraps: it is read through.
     # Past the rows the composer may grow to, the lines are cut, the last
     # saying how many were left out; a one-row composer (a short window)
-    # has no row for that: its row is the text, cut with an "…" where the
-    # row ends (its text stands past the box's inset, as a draft's does).
+    # has no row for that: its row is the text, cut with an "…" and that a
+    # click reads it where the row ends (its text stands past the box's
+    # inset, as a draft's does).
     (def cap (max 1 (m/composer-max-rows (model :term-height))))
     (def lead (if empty status-lead ""))
-    (def said (if-let [fit (s :fit)] (string/trimr (fit model)) (s :text)))
+    (def said (status-said model s))
     (def lines (cond (not empty) (status-text-lines said width)
                      (or (s :error-p) (s :wrap) (string/find "\n" said))
                      (map |(string status-lead $) (status-text-lines said room))
                      @[(string status-lead (text/clip-at-word said room))]))
-    (def row (min room (status-width model)))
-    (def cut (and (> cap 1) (> (length lines) cap)))
-    [(cond (= 1 cap) @[(string lead (text/clip (string/join (status-text-lines said row) " ") row))]
+    (def one (when (= 1 cap) (cut-row-text said (min room (status-width model)))))
+    (def cut (if one (one 1) (> (length lines) cap)))
+    [(cond one @[(string lead (one 0))]
            (not cut) lines
            @[;(array/slice lines 0 (dec cap)) (string lead (more-lines-text (- (length lines) cap -1) (- width (length lead))))])
      (not empty) s cut]))
@@ -907,10 +922,14 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   (def ta-lines (if (and status (not under)) status-lines ta-lines))
   # Under the line put back to fix, the status has the rows that line
   # leaves: cut short there, its last row says how much more there is.
+  # A draft that fills the composer leaves its status one row: the status
+  # runs on there, cut with an "…", and a click reads it whole.
   (def under-room (max 1 (- (m/composer-max-rows height) (max 1 (editor/height ed)))))
-  (def under-cut (and under (> (length status-lines) under-room) (not= 1 under-room)))
+  (def under-one (when (and under (= 1 under-room) (> (length status-lines) 1)) (cut-row-text (status-said model status) columns)))
+  (def under-cut (if under-one (under-one 1) (and under (> (length status-lines) under-room))))
   (def under-lines
     (cond (not under) @[]
+          under-one @[(under-one 0)]
           (not under-cut) (array/slice status-lines 0 (min (length status-lines) under-room))
           (let [kept (array/slice status-lines 0 (dec under-room))
                 already (when-let [[n] (and status-cut (peg/match ~(* "… " (number :d+) " more line") (last status-lines)))] (dec n))
@@ -1008,8 +1027,10 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
            ;(array/slice segs 1)]
           segs))
       # A status under the draft (a refusal that kept it) has the row
-      # under it, cut to that row: never left unseen.
+      # under it, cut to that row: never left unseen.  Cut, a click on its
+      # row reads it whole (tui/mouse).
       (def under-row (when-let [l (first under-lines)] (bar/node {:left [(run l hint-tone)]})))
+      (when status-cut (put model :composer-more-row (if under-row shown 0)))
       (layout/strings (panel/panel {:ground surface}
                         ;(seq [i :range [0 shown]]
                            (bar/node {:left (line-segs i) :right (when (= i (dec shown)) right) :min-gap 1 :fallback-gap 0 :trail 1}))

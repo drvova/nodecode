@@ -3855,4 +3855,33 @@ print(json.dumps(res))
   (check (not= :danger (d :input-context-tone)) "in its own tone")
   (press model :escape) (press model :escape))
 
+(deftest "a refusal cut to the one row of a window under 14 rows ends on 'click to read', and a click reads it whole"
+  (each [w h] [[60 12] [40 12]]
+    (def model (frame-model w h))
+    (history/replace-composer-text model "/snapshots x")
+    (composer/show-status model "No action named “x”: /snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them" :error-p true)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def y (find-index |(string/find "No action" $) rows))
+    (check (and y (string/has-suffix? "… click to read" (string/trimr (rows y))))
+           (string/format "%dx%d: the cut row says a click reads it:\n%s" w h (string/join rows "\n")))
+    (frame/update model (msg/mouse :click 10 (inc y) :button :left))
+    (check (string/find "lists them" (string/join (labels model) " ")) (string/format "%dx%d: the whole refusal in the sheet: %q" w h (labels model)))
+    (press model :escape)
+    (check (nil? (dialog/current model)) "esc closes it")
+    (check (= "/snapshots x" (editor/value (model :editor))) "the line is still there to fix")))
+
+(deftest "a refusal under a typed command that fills the composer runs on to its row's end with 'click to read'"
+  (def model (frame-model 60 16))
+  (def line (string "/think" (string/repeat " words" 30)))
+  (history/replace-composer-text model line)
+  (composer/show-status model (string "No effort named “" (string/slice line 7) "”: it takes low, medium, high or max; /think alone opens the list") :error-p true)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def y (find-index |(string/find "No effort named" $) rows))
+  (check (and y (string/has-suffix? "… click to read" (string/trimr (rows y))))
+         (string "the refusal's one row ends on its read hint:\n" (string/join rows "\n")))
+  (frame/update model (msg/mouse :click 10 (inc y) :button :left))
+  (check (string/find "opens the list" (string/join (labels model) " ")) (string/format "a click reads it whole: %q" (labels model)))
+  (press model :escape)
+  (check (= line (editor/value (model :editor))) "the line is still there to fix"))
+
 (finish)
