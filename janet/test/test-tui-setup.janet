@@ -710,8 +710,12 @@
       (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
       (def text (string/join rows "\n"))
       (check (rows-carry? rows "more lines") (string/format "%dx%d cut: %s" w h text))
+      # The one cut inside a step: a first window that would hold only the
+      # line saying the channel is on shows the first step's start under
+      # it, PgDn opening on that step whole.
+      (def state-only (rows-carry? rows "✓ channel-discord"))
       (eachp [i tail] long-guide-tails
-        (when (rows-carry? rows (string (inc i) ". "))
+        (when (and (rows-carry? rows (string (inc i) ". ")) (not (and state-only (zero? i) (not (rows-carry? rows "2. ")))))
           (check (string/find (last (string/split " " tail)) text) (string/format "%dx%d step %d whole: %s" w h (inc i) text))))
       (when (rows-carry? rows "side first:")
         (check (rows-carry? rows "1. ") (string/format "%dx%d no heading over no step: %s" w h text)))
@@ -1025,6 +1029,33 @@
       (when back (check (= "Gateway" (get (dialog/current model) :title)) (string/format "%dx%d: back on the Gateway list" w h)))
       (check (rows-carry? rows "Discord is off again:") (string/format "%dx%d: what went off\n%s" w h text))
       (when whole (check (string/find "Discord is off again: nothing saved" (string/join rows " ")) (string/format "%dx%d: the sentence whole\n%s" w h text)))
+      (press model :escape))))
+
+(deftest "gateway setup: a paged guide opens every window on a step's start, the first one on the guide, with no blank rows a step would fill"
+  (def discord (string "discord.com/developers/applications: New Application, and give it a name;"
+                       "on its Bot page: Reset Token, then Copy — nothing else on Discord's side: the check below switches on Message Content and makes the invite link"))
+  (def tg (string "message @BotFather: /newbot, then copy the token it answers with — it is kept in a file or an environment variable, never in the config;"
+                  "for a group, /setprivacy Disable lets the bot read every group message (else keep require_mention true and mention it), then add the bot to the group;"
+                  "send the bot a message first: a chat is picked by name only once it has written to the bot, and not while a running lane is reading it."))
+  (def saved channel-setup/make-call)
+  (defer (set channel-setup/make-call saved)
+    # [guide w h the last step's start and end, the most windows]
+    (each [guide w h start end most] [[discord 40 16 "2. on its Bot page" "makes the invite link" 3]
+                                      [tg 56 18 "3. send the bot" "reading it." 2]]
+      (set channel-setup/make-call (fn [model] (discord-organism guide)))
+      (def model (session-model w h))
+      (channel-setup/open-channel-setup model "discord")
+      (settle model |(and $ ($ :input-label)))
+      (defn rows [] (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+      (def first-rows (rows))
+      (check (rows-carry? first-rows "1. ") (string/format "%dx%d: the first window shows the guide\n%s" w h (string/join first-rows "\n")))
+      (var windows 1)
+      (while (and (not (rows-carry? (rows) end)) (< windows 10))
+        (press model :page-down)
+        (++ windows))
+      (def text (string/join (rows) "\n"))
+      (check (rows-carry? (rows) start) (string/format "%dx%d: the last step shows from its start\n%s" w h text))
+      (check (<= windows most) (string/format "%dx%d: %d windows, %d would do\n%s" w h windows most text))
       (press model :escape))))
 
 (finish)

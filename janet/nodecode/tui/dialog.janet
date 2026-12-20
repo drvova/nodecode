@@ -815,7 +815,12 @@
        marker])
     (let [fits (dec cap)
           shown (if-let [breaks (dialog :summary-breaks)] (max 0 ;(filter |(<= $ fits) breaks)) fits)
-          shown (if (zero? shown) fits shown)
+          # A window that pages and would hold only the first part (the
+          # walk's state) over blank rows shows the next part's start
+          # under it: PgDn then opens on that part whole.
+          shown (if (or (zero? shown)
+                        (and (dialog :summary-scrolls) (= shown (get (dialog :summary-breaks) 1))))
+                  fits shown)
           hidden (- (length rows) shown)
           marker [(seg :text (summary-marker dialog hidden 0) :tone :muted)]]
       [@[;(array/slice rows 0 shown) marker] marker])))
@@ -842,31 +847,60 @@
       @[;(array/slice shown 0 at) ;(seq [_ :range [0 (- cap (length shown))]] []) ;(array/slice shown at)])
     shown))
 
+(defn- summary-page-down
+  "Where PgDn takes DIALOG's summary from OFFSET, FITS rows a window: to
+  the row after the ones that show (a cut at a part's start shows fewer
+  than fit), or the start of the part they cut, never past the last
+  window.  The tail of a part taller than
+  the window is shown with the rows before it, a window ending where the
+  part does: alone, it would be a row or two over blank ones."
+  [dialog offset fits]
+  (def breaks (or (dialog :summary-breaks) []))
+  (def n (length (or (dialog :summary-rows) [])))
+  (def down (if (zero? offset)
+              (max 1 (dec (length (first (summary-cut dialog 0)))))
+              (summary-window-end dialog offset fits)))
+  (def next (or (find |(> $ down) breaks) n))
+  # A part the window cut under the rows before it (the first window's,
+  # filled) opens the next window whole, where it fits in one.
+  (def start (last (filter |(< offset $ down) breaks)))
+  (max 0 (min (cond (or (empty? breaks) (index-of down breaks)) down
+                    (and start (<= (- next start) fits)) start
+                    (< (- next down) fits) (max (inc offset) (- next fits))
+                    down)
+              (summary-last-offset dialog fits))))
+
+(defn- summary-pages
+  "How many windows DIALOG's summary pages through, PgDn from its top to
+  its end; 1 when it is not cut."
+  [dialog]
+  (if-not (and (dialog :summary-cap) (< (dialog :summary-cap) (length (or (dialog :summary-rows) []))))
+    1
+    (let [fits (max 1 (dec (dialog :summary-cap)))]
+      (var offset 0)
+      (var pages 1)
+      (forever
+        (def next (summary-page-down dialog offset fits))
+        (when (<= next offset) (break))
+        (set offset next)
+        (++ pages))
+      pages)))
+
 (defn- summary-page-move
   "PgUp/PgDn (ACTION) over DIALOG's summary when it scrolls and is cut: a
   window of it on; ACTION a number (the wheel's), that many rows.  True
   when it took the key."
   [dialog action]
   (when (and (dialog :summary-scrolls) (dialog :summary-cap) (or (number? action) (index-of action [:page-up :page-down])))
-    # Down to the row after the ones that show (a cut at a part's start
-    # shows fewer than fit), up by a window's worth to the start of the
-    # part there; the wheel by its rows.  The tail of a part taller than
-    # the window is shown with the rows before it, a window ending where
-    # the part does: alone, it would be a row or two over blank ones.
+    # Down as `summary-page-down' says, up by a window's worth to the
+    # start of the part there; the wheel by its rows.
     (def fits (max 1 (dec (dialog :summary-cap))))
     (def offset (or (dialog :summary-offset) 0))
     (def breaks (or (dialog :summary-breaks) []))
-    (def n (length (or (dialog :summary-rows) [])))
     (def want (cond (number? action) (+ offset action)
                     (= action :page-up) (let [w (- offset fits)]
                                           (or (last (filter |(<= $ w) breaks)) w))
-                    (let [down (if (zero? offset)
-                                 (max 1 (dec (length (first (summary-cut dialog)))))
-                                 (summary-window-end dialog offset fits))
-                          next (or (find |(> $ down) breaks) n)]
-                      (if (and (not (empty? breaks)) (not (index-of down breaks)) (< (- next down) fits))
-                        (max (inc offset) (- next fits))
-                        down))))
+                    (summary-page-down dialog offset fits)))
     (put dialog :summary-offset (max 0 (min want (summary-last-offset dialog fits))))
     true))
 
@@ -1680,14 +1714,21 @@
   (def first-part (get (dialog :summary-breaks) 1))
   # Measured on the summary's first window, unfilled: the note's yield
   # and the panel's height stay while the summary pages.
+  # A guide that pages yields it too where that pages it in fewer
+  # windows: a step taller than the window then shows whole, and two
+  # steps share a window that left blank rows under one.
   (def kept |(dec (length (first (summary-cut dialog 0)))))
-  (when (and (dialog :summary-cap) first-part (or lends (< (kept) first-part))
+  (when (and (dialog :summary-cap) first-part
              (pos? (length (or (dialog :input-context) ""))) (not= :danger (dialog :input-context-tone)))
     (def before (kept))
-    (put dialog :input-context-yields true)
-    (put dialog :summary-cap nil)
-    (cut-summary)
-    (when (<= (kept) before) (put dialog :input-context-yields nil) (put dialog :summary-cap nil) (cut-summary)))
+    (def first-cut (or lends (< before first-part)))
+    (def pages (and (dialog :summary-scrolls) (summary-pages dialog)))
+    (when (or first-cut pages)
+      (put dialog :input-context-yields true)
+      (put dialog :summary-cap nil)
+      (cut-summary)
+      (unless (or (and first-cut (> (kept) before)) (and pages (< (summary-pages dialog) pages)))
+        (put dialog :input-context-yields nil) (put dialog :summary-cap nil) (cut-summary))))
   (def chrome (+ (dialog-header-row-count dialog tight) footer-rows))
   (def hidden (- (length (or (dialog :summary-rows) [])) (length (summary-shown dialog))))
   (def width (max 8 (model :term-width)))
