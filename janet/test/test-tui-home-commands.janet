@@ -1263,7 +1263,7 @@ print(json.dumps(res))
   (check (string/find "cut at a word (64-character limit)" (status-said model)) (status-said model))
   (set commands/api-call was))
 
-(deftest "a long rename's status shows where the name was cut, and at 60 columns says the name and its cut whole over two rows"
+(deftest "a long rename's status keeps the name's start, cut at a word, and at 60 columns says the name and its cut whole over two rows"
   (stub)
   (def was commands/api-call)
   (set commands/api-call home/api-call)
@@ -1282,12 +1282,12 @@ print(json.dumps(res))
       (do (check (= name saved) (string w ": the name whole: " said))
         (check (string/find "sixty four" (status-shown model)) (string "every word painted: " (status-shown model)))
         (check (string/find "limit)" (status-shown model)) (status-shown model)))
-      # Beside the note, the name keeps its end: where it was cut, no … of the row's own after it.
-      (let [shown (string/slice name (length "…"))]
+      # Beside the note, the name keeps its start, the part the header
+      # shows, cut at a word with an … (not 'Named: …name that keeps').
+      (let [shown (if (string/has-suffix? "…" name) (string/slice name 0 -4) name)]
         (check (<= (text/display-width said) (composer/status-width model)) said)
-        (check (and (string/has-prefix? "…" name) (string/has-suffix? shown saved)) (string w ": the name's end: " said))
-        (check (= 32 (get saved (- (length saved) (length shown) 1))) (string w ": from a word's start: " said))
-        (check (not (string/has-suffix? "…" name)) (string w ": " said)))))
+        (check (and (not (string/has-prefix? "…" name)) (string/has-prefix? shown saved)) (string w ": the name's start: " said))
+        (check (or (= shown saved) (= 32 (get saved (length shown)))) (string w ": cut at a word: " said)))))
   (set commands/api-call was))
 
 (deftest "/cancel with no turn running says so in a sentence; with one, it stops it"
@@ -3333,11 +3333,14 @@ print(json.dumps(res))
     (os/mkdir (string (os/cwd) "/build"))
     (os/mkdir base)
     (os/mkdir (string base "/real"))
+    # The build folder may itself be a link (a worktree's): the folder read
+    # is the real one under it.
+    (def real-base (os/realpath base))
     (unless (os/stat (string base "/link")) (os/symlink (string base "/real") (string base "/link")))
     (set home/admin-call (fn [model op args then] (array/push asked (get-in args [0 "source"]))))
     (def model (frame-model 100 30))
     (run-line model (string "/import " base "/link"))
-    (check (= (string base "/real") (first asked)) (string "the folder itself goes to the import: " (first asked)))
+    (check (= (string real-base "/real") (first asked)) (string "the folder itself goes to the import: " (first asked)))
     (check (= (string "Reading " (util/home-abbreviated (string base "/link")) "…") (status-said model)) (status-said model))
     (os/rm (string base "/link"))
     (os/rmdir (string base "/real"))
@@ -3409,33 +3412,6 @@ print(json.dumps(res))
   (run-line model "/import claude extra")
   (check (string/find "does not take “extra”" (status-said model)) (status-said model))
   (set home/admin-call was))
-
-(deftest "a long rename's status keeps the name's start, and at 60 columns the cut's note gives the name room"
-  (stub)
-  (def was commands/api-call)
-  (set commands/api-call home/api-call)
-  (set answers @{["POST" "/api/gateway/sessions/s-home/title"] (fn [body] @{"title" (body "title")})})
-  (def long "/rename A very long session name that goes well beyond the sixty four character limit for sure")
-  (each w [100 60]
-    (def model (frame-model w 20))
-    (run-line model long)
-    (def saved (get-in (last calls) [2 "title"]))
-    (def said (status-said model))
-    (def name (string/slice said (length "Named: ") (or (string/find " · " said) (length said))))
-    (check (<= (text/display-width said) (composer/status-width model)) said)
-    (if (= w 60)
-      # The note gone, the name keeps its start, cut at a word.
-      (let [name (if (string/has-suffix? "…" name) (string/slice name 0 -4) name)]
-        (check (string/has-prefix? name saved) (string w ": " said))
-        (check (or (= name saved) (= 32 (get saved (length name)))) (string w ": cut at a word: " said))
-        (check (and (not (string/find "64-character" said)) (>= (length name) 20)) (string "the name keeps the room: " said)))
-      # Beside the note, the name keeps its start, the part the header
-      # shows, cut at a word with an … (not 'Named: …name that keeps').
-      (let [shown (if (string/has-suffix? "…" name) (string/slice name 0 -4) name)]
-        (check (string/find "cut at a word (64-character limit)" said) said)
-        (check (and (not (string/has-prefix? "…" name)) (string/has-prefix? shown saved)) (string w ": the name's start: " said))
-        (check (or (= shown saved) (= 32 (get saved (length shown)))) (string w ": cut at a word: " said)))))
-  (set commands/api-call was))
 
 (deftest "renaming the parent of an unsent fork renames the fork's header and its line, as the sessions list does"
   (stub)
