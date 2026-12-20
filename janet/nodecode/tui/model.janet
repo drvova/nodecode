@@ -235,7 +235,6 @@
                                    (<= (+ full 1 below) height) full
                                    (max max-pinned-prompt-rows (- height 2 below)))))
   (var spacer (if (pos? rows) (min (- height rows) (if (< (+ start rows) e) 2 1)) 0))
-  (when (and (not (empty? (w :tail))) (>= (+ rows spacer) height)) (set rows 0))
   # An answer that shows whole under the prompt's line keeps that line
   # over it, the blank between them giving way last: a short band one
   # row short of the whole turn loses the gap under the prompt, not the
@@ -245,6 +244,10 @@
   (def need (if (<= (- e s 2) 1) 1 2))
   (def whole-under (and below (pos? rows) (> (+ rows spacer below) height)
                          (<= (+ need below) height)))
+  # A pin filling the band would hide the live lanes under it (a running
+  # turn's status): no pin -- unless the whole answer, those lanes too,
+  # shows under it.
+  (when (and (not whole-under) (not (empty? (w :tail))) (>= (+ rows spacer) height)) (set rows 0))
   (when whole-under
     (set spacer (max 0 (min 1 (- height need below))))
     (set rows (- height spacer below)))

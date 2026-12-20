@@ -568,4 +568,19 @@
         (check (index-of "line 0" (array/slice vis 0 pinned))
                (string/format "%d rows: the pin shows the prompt's first line: %q" h (array/slice vis 0 (inc pinned))))))))
 
+(deftest "band: while a turn runs on a short band, a two-row prompt shows whole over its running call and status, not its last word alone"
+  (def p (prompt-ref))
+  (def a @{:kind :text :role "assistant"})
+  (def lines @[" " "Run sleep 6 then say ok in one" "word" " " "" "  • Waiting 6s · running"])
+  (def refs @[p p p p a a])
+  (each h [4 5]
+    (def w (m/make-band-window :height h))
+    (m/band-window-set-lines w lines lines refs @["waiting 6s · 3.4s"] @["waiting 6s · 3.4s"] @[@{:kind :status}])
+    (m/band-window-goto-bottom w)
+    (def vis (map |(string/trim ($ 1)) (m/band-window-visible w)))
+    (check (= "Run sleep 6 then say ok in one" (first vis)) (string/format "%d rows: the prompt's first row leads: %q" h vis))
+    (check (index-of "word" vis) (string/format "%d rows: and its second: %q" h vis))
+    (check (index-of "• Waiting 6s · running" vis) (string/format "%d rows: the running call shows: %q" h vis))
+    (check (= "waiting 6s · 3.4s" (last vis)) (string/format "%d rows: the status lane ends the band: %q" h vis))))
+
 (finish)
