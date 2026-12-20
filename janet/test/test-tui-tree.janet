@@ -879,4 +879,22 @@
            (string/format "%dx%d: no clock column: %q" w h row))
     (press model :escape)))
 
+(deftest "after a rewind of a steered turn, Ctrl+U clears the draft that came back whole, so / then starts a command"
+  (def model (frame-model))
+  (def undo {"type" "navigate_checkpoint" "direction" "undo"})
+  (commands/navigated-text model undo @{"status" "accepted"
+                                        "response" @{"undone_prompt" "Run sleep 4 then say done"
+                                                     "undone_steers" @["also say yo"] "conflicts" 0 "redo_available" true}})
+  (frame/update model (msg/key "u" :mod msg/mod-ctrl))
+  (check (= "" (editor/value (model :editor))) (string/format "the whole draft goes: %q" (editor/value (model :editor))))
+  (press model "/")
+  (check (= "/" (editor/value (model :editor))) "the next / is a command's")
+  (editor/reset (model :editor))
+  # An edited draft is the user's own: Ctrl+U kills to the line's start as ever.
+  (commands/navigated-text model undo @{"status" "accepted"
+                                        "response" @{"undone_prompt" "fix it" "undone_steers" @["and test"] "conflicts" 0}})
+  (press model "!")
+  (frame/update model (msg/key "u" :mod msg/mod-ctrl))
+  (check (= "fix it\n" (editor/value (model :editor))) (string/format "%q" (editor/value (model :editor)))))
+
 (finish)

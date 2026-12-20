@@ -1129,6 +1129,14 @@
       (put model :rewound-draft nil)
       (editor/reset ed)
       (editor/insert ed "/"))
+    # Ctrl+U over it clears it whole: it came back as one piece (a prompt and
+    # its steers, a line each), and a line of it left behind turns the next
+    # /redo into words of a prompt.  It waits in the history too.
+    (and (= code "u") ctrl (not alt) (model :rewound-draft)
+         (= (model :rewound-draft) (editor/value ed)))
+    (do (history/note-cleared-draft model (composer/expand-composer-pastes model (editor/value ed)))
+      (put model :rewound-draft nil)
+      (editor/reset ed))
     (and (= code :escape) (= 0 md))
     # An open menu goes first: Esc there means "not this", never "stop".
     # A lone `/' (Ctrl+P's, or typed) goes with its menu: kept, it only
