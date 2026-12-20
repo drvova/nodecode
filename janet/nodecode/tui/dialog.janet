@@ -535,11 +535,11 @@
   (put dialog :view-offset offset)
   [selection offset visible])
 
-(defn- detail-heads
+(defn detail-heads
   "DETAIL's leading whole parts, longest first, DETAIL itself left out: it
   breaks before each ` · ' and each two-space run past a word (a figure's
   words after it, `$0.02  at API prices'), so a narrow row drops a part
-  whole rather than cut inside it."
+  whole rather than cut inside it (a sheet's values too)."
   [detail]
   (def ends (sorted (filter |(and (pos? $) (not= 32 (in detail (dec $))))
                             [;(string/find-all " · " detail) ;(string/find-all "  " detail)])))

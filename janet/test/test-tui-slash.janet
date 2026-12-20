@@ -4018,4 +4018,17 @@
     (check (not (index-of last-row headings)) (string/format "%dx%d: the list ends on %q" w h last-row))
     (press model :escape)))
 
+(deftest "settings: a narrow sheet drops a value's last parts whole: 'Providers  1 connected', not '1 connected ·…'"
+  (def saved (config/get-in ["providers"]))
+  (config/set-in! ["providers" "llocal"] @{"sdk" "openai-completions" "base_url" "http://127.0.0.1:1/v1" "models" ["x"]})
+  (config/set-in! ["providers" "anthropic"] @{"api_key" "x"})
+  (config/invalidate)
+  (defer (do (config/set-in! ["providers"] (or saved :remove)) (config/invalidate))
+    (def model (frame-model 30 10))
+    (frame/run-slash model "/settings")
+    (def row (find |(string/find "Providers" $) (sheet-rows model)))
+    (check (and row (string/find "connected" row) (not (string/find "·" row)) (not (string/find "…" row)))
+           (string/format "whole parts: %q" row))
+    (press model :escape)))
+
 (finish)

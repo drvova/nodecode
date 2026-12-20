@@ -415,9 +415,13 @@
       (def lw (theme/text-display-width (item :label)))
       # Two columns between the label and its value, so the two never read as one phrase.
       (def room (- w 4 lw))
+      # A value of parts (`1 connected · 1 local') keeps the leading ones
+      # that fit whole, and is cut only when not even its first one does.
       (def badge (when-let [b (item :badge)]
                    (if (and (> (theme/text-display-width (b 0)) room) (>= room 4))
-                     [(text/clip (b 0) room) (b 1)]
+                     [(or (find |(<= (theme/text-display-width $) room) (dialog/detail-heads (b 0)))
+                          (text/clip (b 0) room))
+                      (b 1)]
                      b)))
       (def bw (if badge (+ 1 (theme/text-display-width (badge 0))) 0))
       (canvas/write canvas (inc x) r (text/clip (item :label) (max 1 (- w 2 bw)))
