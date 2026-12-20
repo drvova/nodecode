@@ -4504,4 +4504,19 @@ print(json.dumps(res))
   (check (= "a clone of the home running here" (detail-of @{:name "h" :home home-dir :current true})) (detail-of @{:name "h" :home home-dir :current true}))
   (check (= "a clone of this home rather than the one running" (detail-of @{:name "p" :home home-dir})) "another home keeps rather than the one running"))
 
+(deftest "/profile: the home running here from outside the roster offers → more, and Esc comes back to its row"
+  (with-home (fn []
+    (def model (frame-model 100 30))
+    (run-line model "/profile")
+    (dialog/picker-reseat-selection (dialog/current model) :here)
+    (def hint (((dialog/current model) :hint-for) (dialog/current model)))
+    (check (string/find "→ more" hint) hint)
+    (press model :right)
+    (check (index-of "Export its home…" (labels model)) (string/format "%j" (labels model)))
+    (check (index-of "New profile from it…" (labels model)) "the clone of the home running here is offered")
+    (press model :escape)
+    (check (deep= @[(paths/profile-name) "default"] (array/slice (labels model) 0 2)) "back on the roster")
+    (check (= :here (dialog/picker-highlighted-value (dialog/current model))) "seated on its row")
+    (press model :escape))))
+
 (finish)

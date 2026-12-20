@@ -945,12 +945,19 @@
                                   (and (string? v) (= "*" (r :mark))) "→ more  esc close  ↑↓ navigate"
                                   (= "default" v) "enter switch  → more  esc close  ↑↓ navigate"
                                   (string? v) "enter switch  → more  del/ctrl+x delete  esc close  ↑↓ navigate"
+                                  # Nothing to switch to, but what it can do is a home's.
+                                  (= :here v) "→ more  esc close  ↑↓ navigate"
                                   "enter choose  esc close  ↑↓ navigate"))))
        (put d :on-arrow (fn [model dialog code]
                           (def v (dialog/picker-highlighted-value dialog))
-                          (when (and (= code :right) (string? v)) (open-profile-actions model v) true)))
+                          (when (= code :right)
+                            (cond (string? v) (do (open-profile-actions model v) true)
+                                  (= :here v) (do (open-profile-actions model (paths/profile-name)) true)))))
        (put d :on-delete (fn [model v] (when (string? v) (profile-delete model v)) nil))
-       (when seat (dialog/picker-reseat-selection d seat))
+       # The home running here from outside the roster is seated by its
+       # name too, as its actions and fields come back to it.
+       (when seat (dialog/picker-reseat-selection
+                    d (if (and (= seat (paths/profile-name)) (not (find |(= seat ($ :value)) (d :rows)))) :here seat)))
        (when notice (show model notice :error-p error-p))
        nil))
 
