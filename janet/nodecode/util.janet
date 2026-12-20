@@ -418,6 +418,21 @@
            (or (path-separator? (get path (length directory)))
                (and (pos? (length directory)) (path-separator? (last directory)))))))
 
+(defn relative-path
+  "The absolute PATH written from the absolute folder BASE: a `../' for
+  each step of BASE past where the two part, then the rest of PATH, its
+  trailing separator kept (`../../agents/x/').  Worked out from the words
+  alone: neither is read."
+  [path base]
+  (defn steps [p] (filter |(not (empty? $)) (string/split "/" (string/replace-all "\\" "/" (path-key p)))))
+  (def shown (filter |(not (empty? $)) (string/split "/" (if windows? (string/replace-all "\\" "/" path) path))))
+  (def a (steps path))
+  (def b (steps base))
+  (var common 0)
+  (while (and (< common (length a)) (< common (length b)) (= (a common) (b common))) (++ common))
+  (def out (string/join [;(seq [_ :range [common (length b)]] "..") ;(array/slice shown common)] "/"))
+  (string (if (empty? out) "." out) (if (path-separator? (last path)) "/" "")))
+
 (defn home-abbreviated
   "PATH with the operator's home (home-dir) written `~', the inverse of
   expand-home: the home itself `~', a path beneath it `~/...' (on Windows

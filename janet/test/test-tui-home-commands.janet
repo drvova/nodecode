@@ -1420,11 +1420,11 @@ print(json.dumps(res))
   (check (= wide (text/display-width (gauge-row))) "back to its width")
   (press model :escape))
 
-(deftest "/export's notice: from the session's folder ./, else ~, its folder and file's name whole"
+(deftest "/export's notice: from the session's folder ./, else ~, its file's name whole and its folder's last steps"
   (def model (frame-model 60 20))
   (check (= "Exported to ./notes/s.md" (commands/export-notice model (string (os/cwd) "/notes/s.md"))))
   (def long (commands/export-notice model "/srv/a/very/deep/folder/structure/of/many/names/create-hello-py-that-prints-hi.md"))
-  (check (= "Exported to /srv/a/very/deep/folder/structure/\nof/many/names/\ncreate-hello-py-that-prints-hi.md" long) long)
+  (check (= "Exported to /…/folder/structure/of/many/names/\ncreate-hello-py-that-prints-hi.md" long) long)
   (check (= "Exported to ./notes/s.md" (do (put model :session-cwd "/srv/w") (commands/export-notice model "/srv/w/notes/s.md")))
          "./ is the session's folder"))
 
@@ -2256,7 +2256,8 @@ print(json.dumps(res))
       (composer/show-status model said :wrap true)
       (def shown (status-shown model))
       (def joined (string/join (map string/trim (string/split "\n" shown)) ""))
-      (check (not (string/find "…" shown)) shown)
+      # The folder may be cut in its middle; the name never is.
+      (check (not (string/find "…" (string/join (slice (string/split "\n" shown) 1)))) shown)
       (check (string/find (if (= path elsewhere) "/exp-test-dir/" "./") joined) shown)
       (check (string/has-suffix? name joined) shown))))
 
@@ -3504,17 +3505,30 @@ print(json.dumps(res))
     (check (not (string/find "…" (status-shown model))) (string w ": nothing more is cut: " (status-shown model))))
   (set commands/api-call was))
 
-(deftest "/export's notice at 60 columns breaks a long folder between its steps and the name after a hyphen, never inside a word"
+(deftest "/export's notice at 60 columns cuts a long folder in its middle to one row, and breaks the name after a hyphen, never inside a word"
   (def model (frame-model 60 24))
   (def name "what-is-two-plus-two-a-question-asked-one-quiet-afternoon-2.md")
   (def folder "/tmp/claude-0/s/277907002467/scratchpad/agents/r37b/home/exp-test-dir/")
   (def said (commands/export-notice model (string folder name)))
   (composer/show-status model said :wrap true)
   (def rows (map string/trim (string/split "\n" (status-shown model))))
-  (check (= (string "Exported to " folder name) (string/join rows)) (string/join rows "\n"))
+  (check (= 3 (length rows)) (string/join rows "\n"))
+  (check (= "Exported to /…/agents/r37b/home/exp-test-dir/" (first rows)) (string/join rows "\n"))
+  (check (= name (string/join (slice rows 1))) (string/join rows "\n"))
   (each r rows
-    (check (or (string/has-suffix? "/" r) (string/has-suffix? "-" r) (string/has-suffix? "to" r) (string/has-suffix? ".md" r))
+    (check (or (string/has-suffix? "/" r) (string/has-suffix? "-" r) (string/has-suffix? ".md" r))
            (string "a row ends between words: " r))))
+
+(deftest "/export's notice names a path typed from the session's folder as typed, not absolute"
+  (def model (frame-model 60 24))
+  (put model :session-cwd "/tmp/s/tui/home/work")
+  (check (= "Exported to ../../../agents/r38b/exp/\nwhat-is-2-2-one-word.md"
+            (commands/export-notice model "/tmp/s/agents/r38b/exp/what-is-2-2-one-word.md" "../../../agents/r38b/exp/"))
+         (commands/export-notice model "/tmp/s/agents/r38b/exp/what-is-2-2-one-word.md" "../../../agents/r38b/exp/"))
+  (check (= "Exported to /tmp/s/agents/x.md" (commands/export-notice model "/tmp/s/agents/x.md" "/tmp/s/agents/x.md"))
+         "a path typed whole is said whole")
+  (check (= "Exported to ./notes/x.md" (commands/export-notice model "/tmp/s/tui/home/work/notes/x.md" "notes/"))
+         "one under the session's folder keeps its ./"))
 
 (deftest "/import's preview at 60 columns keeps the folder beside its title, and its import line in two rows"
   (def was home/admin-call)

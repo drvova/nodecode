@@ -1866,23 +1866,27 @@
 
 (defn export-notice
   "Where an export went, for MODEL's status (said with :wrap): PATH from
-  the session's folder (./x.md, the folder the footer names) or ~ when
-  under either, whole.  Too long for one row, its file's name goes on a
-  line of its own, as /backup's path does: the folder is the part that
-  differs, so neither is cut.  Either too wide for a row wraps between its
-  folders, or after a - _ or . in the name, never inside a word."
-  [model path]
+  the session's folder (./x.md, the folder the footer names), as a path
+  from it when TYPED (the path /export was given) was one (../../x/), else
+  with ~ for the home, whole when it fits a row.  Too long for one, its
+  file's name goes on a line of its own, as /backup's path does, wrapped
+  after a - _ or . if it must, never cut; the folder keeps the row beside
+  the lead, cut in its middle to fit (/…/home/exp-test-dir/), its
+  start and its last steps kept."
+  [model path &opt typed]
   (def here (string (string/trimr (m/session-directory model) "/\\") "/"))
-  (def shown (if (string/has-prefix? here path) (string "./" (string/slice path (length here)))
-               (util/home-abbreviated path)))
+  (def typed (string/trim (or typed "")))
+  (def shown (cond (string/has-prefix? here path) (string "./" (string/slice path (length here)))
+                   (and (not (empty? typed)) (not (util/absolute? (util/expand-home typed))))
+                   (util/relative-path path here)
+                   (util/home-abbreviated path)))
   (def lead "Exported to ")
   (def name (util/basename shown))
   (def width (composer/status-width model))
   (if (<= (text/display-width (string lead shown)) width)
     (string lead shown)
-    # The lead's spaces hold it to the folder: the folder starts beside it.
-    (string/join [;(text/wrap (string lead (string/slice shown 0 (- (length shown) (length name)))) width :soft true
-                              :glued (tabseq [i :range [0 (length lead)] :when (= 32 (lead i))] i true))
+    (string/join [(string lead (text/clip-path (string/slice shown 0 (- (length shown) (length name)))
+                                               (max 8 (- width (length lead)))))
                   ;(text/wrap name width :soft true)]
                  "\n")))
 
@@ -1935,7 +1939,7 @@
           (if-let [why (dialog/off-loop-failure v)]
             # The line goes back to fix, as a refused command's does.
             (composer/refuse-line model line (string "Could not export: " why))
-            (show model (export-notice model v) :wrap true))))))
+            (show model (export-notice model v (get (export-path-words args here) 0)) :wrap true))))))
   nil)
 
 (defn open-export-dialog
