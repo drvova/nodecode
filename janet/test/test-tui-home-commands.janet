@@ -4130,4 +4130,32 @@ print(json.dumps(res))
     (check (string/find "~/.nodecode itself: it is never deleted" (status-said model)) (status-said model))
     (history/replace-composer-text model "")))
 
+(deftest "the sheet a cut refusal opens docks over the line put back to fix, which stays in view"
+  # The sheet stood where the composer was, so '> /snapshots x' was hidden
+  # until Esc, though the refusal is about that very line.
+  (each [w h] [[60 12] [100 16] [40 16]]
+    (def model (frame-model w h))
+    (history/replace-composer-text model "/snapshots x")
+    (composer/show-status model (string "No action named “x”: /snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them"
+                                        (if (> w 60) (string/repeat "; a name is one word of letters, digits, dashes or underscores, as /snapshots lists it" 3) ""))
+                          :error-p true)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def y (find-index |(or (string/find "click to read" $) (string/find "more line" $)) rows))
+    (check y (string/format "%dx%d: the refusal is cut:\n%s" w h (string/join rows "\n")))
+    (frame/update model (msg/mouse :click 10 (inc y) :button :left))
+    (check (dialog/current model) (string/format "%dx%d: a click opens the sheet" w h))
+    (def shown (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def title (find-index |(= "/snapshots" (string/trim $)) shown))
+    (def keys (find-index |(and (string/find "esc" $) (string/find "close" $)) shown))
+    (def line (find-index |(string/find "/snapshots x" $) shown))
+    (check (and title keys) (string/format "%dx%d: the sheet shows its title and keys:\n%s" w h (string/join shown "\n")))
+    (check (and line keys (> line keys)) (string/format "%dx%d: the line put back stands under the sheet:\n%s" w h (string/join shown "\n")))
+    (check (not (some |(string/find "No action named “x”:…" $) shown))
+           (string/format "%dx%d: no cut copy of the refusal under it:\n%s" w h (string/join shown "\n")))
+    (check (= h (length shown)) "the frame keeps its height")
+    (press model :escape)
+    (check (nil? (dialog/current model)) "esc closes it")
+    (def back (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (some |(or (string/find "click to read" $) (string/find "more line" $)) back) (string/format "%dx%d: the refusal stands under its line again:\n%s" w h (string/join back "\n")))))
+
 (finish)

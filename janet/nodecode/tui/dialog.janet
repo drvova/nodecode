@@ -32,6 +32,7 @@
 (import ./keys)
 (import ./model :as m)
 (import ./composer)
+(import ./editor)
 (import ./paint)
 (import ./transcript/layout :as lay)
 
@@ -1789,12 +1790,23 @@
   [model]
   (if (m/shell-footer? (max 4 (model :term-height))) 1 0))
 
+(defn kept-draft-rows
+  "The composer rows a panel docked over the draft (:keeps-draft) leaves
+  in view under it: the draft's rows, and on a footed window the box's pad
+  rows round them; 0 for a panel that stands for the composer."
+  [model dialog]
+  (if (get dialog :keeps-draft)
+    (+ (max 1 (editor/height (model :editor))) (if (m/shell-footer? (max 4 (model :term-height))) 2 0))
+    0))
+
 (defn- docked-heights-at
   "[docked reach whole body] for DIALOG in MODEL's window, its panel TIGHT
   or not, BODY the rows the docked panel leaves its body; a tight panel's
-  list at most TIGHT-LIST rows."
+  list at most TIGHT-LIST rows.  The composer rows it keeps in view
+  (`kept-draft-rows') are no panel's."
   [model dialog tight &opt tight-list]
   (def height (max 4 (model :term-height)))
+  (def draft-rows (kept-draft-rows model dialog))
   # A short window lends the panel the header's padding rows (the panel
   # sits right under the header, tui/frame, the session still named),
   # and the panel drops its blank padding rows.
@@ -1806,10 +1818,11 @@
   # it starts right under the header and has no blank top row
   # (`docked-panel-top-rows').  It never shows more than 14 rows do: a
   # taller window never lists fewer.
-  (def reach (if (m/shell-footer? height)
-               (footed-reach height)
-               (min (- height (if (paint/home-screen? model) 1 2) (if (model :turn-in-flight) 1 0))
-                    (dec (footed-reach 14)))))
+  (def reach (- (if (m/shell-footer? height)
+                  (footed-reach height)
+                  (min (- height (if (paint/home-screen? model) 1 2) (if (model :turn-in-flight) 1 0))
+                       (dec (footed-reach 14))))
+                draft-rows))
   # The rows round the header and the body: the footer's, the panel's
   # blank top row (none under 14 rows) and the row past its last
   # (`dialog-panel-rows' draws one fewer than it spans).
@@ -1825,7 +1838,7 @@
   # A field's note takes the rows the reach leaves under the header, the
   # field and its blank row: a narrow panel's note reads to its end.
   (put dialog :input-context-rows (- reach (dialog-header-row-count dialog tight) footer-rows 2))
-  (def full (if (m/shell-footer? height) (- height 3 (if (model :turn-in-flight) 1 0)) reach))
+  (def full (if (m/shell-footer? height) (- height 3 draft-rows (if (model :turn-in-flight) 1 0)) reach))
   # A tight window's panel whose summary is more than the reach holds (a
   # channel's guide) takes the rows up to the header: they would show
   # only the transcript's last lines, and the guide fewer of its own.
@@ -1857,7 +1870,7 @@
           over (fn [room] (- (+ (dialog-header-row-count dialog tight) footer-rows body) room))
           fullscreen (model :dialog-fullscreen)
           # The landing screen's panel reaches the rows up to the top (below).
-          room (cond (or fullscreen lends) (max reach full) landing (- height 3) frame-cap)
+          room (cond (or fullscreen lends) (max reach full) landing (- height 3 draft-rows) frame-cap)
           over-here (over room)]
       (when (and (> summary 1) (pos? over-here) (nil? (dialog :header-rows)))
         (put dialog :summary-cap (max 1 (- summary over-here)))
@@ -1901,7 +1914,7 @@
   (def beside (if lead (math/ceil (/ (length (get-in dialog [:picture :rows])) 2)) 0))
   (def wants (+ chrome picture (max (dialog-body-height dialog width) beside)))
   (def cap (if (or whole (index-of (dialog :kind) [:status :privacy])) reach dialog-frame-max-height))
-  (def reach (cond landing (- height 3) (and lends (> wants reach)) (max reach full) reach))
+  (def reach (cond landing (- height 3 draft-rows) (and lends (> wants reach)) (max reach full) reach))
   # The rows a lending panel's summary was measured for are its own: the
   # tallest panel's cap would take back the body rows the cut left.
   (def cap (if lends (max cap reach) cap))
@@ -2661,8 +2674,10 @@
 (defn show-answer-list
   "TEXT too tall for the composer opened as a searchable list titled TITLE.
   ERROR-P: TEXT is a refusal or failure read whole, in the danger tone and
-  with no search -- it is a few lines to read, not an answer to search."
-  [model text title &named error-p]
+  with no search -- it is a few lines to read, not an answer to search.
+  KEEPS-DRAFT: the panel docks over the composer's draft, which stays in
+  view (`kept-draft-rows'): TEXT speaks of that line."
+  [model text title &named error-p keeps-draft]
   # A row per line, wrapped at the panel's width as the composer status
   # wraps it (a value's rows hang under it), again after a resize: a search
   # finds the words inside a fact and shows all of its rows, in order.
@@ -2670,8 +2685,8 @@
               (picker-row :label line :search (string/ascii-lower line) :wrap composer/status-text-lines
                           :tone (when error-p :danger))))
   (if error-p
-    (open-picker-dialog model (or title "Answer") rows nil)
-    (open-picker-dialog model (or title "Answer") rows nil
+    (open-picker-dialog model (or title "Answer") rows nil :keeps-draft (truthy? keeps-draft))
+    (open-picker-dialog model (or title "Answer") rows nil :keeps-draft (truthy? keeps-draft)
                         :searchable true :search-placeholder "Type to search the answer…"
                         :search-match (fn [row q] (truthy? (string/find (string/ascii-lower (string/trim q)) (row :search))))
                         :hint "esc close  ↑↓ navigate  type search")))

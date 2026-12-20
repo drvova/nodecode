@@ -377,6 +377,11 @@
   (def overlay (m/top-overlay model))
   (def panel (and overlay (overlay :panel) ((overlay :panel) model width bg)))
   (def footed (m/shell-footer? height))
+  (composer/note-status-rows model)
+  # A panel docked over the draft (the whole of a cut refusal, read beside
+  # the line put back to fix) leaves the composer's rows in view under it.
+  (def kept (when (and panel (get (model :dialog) :keeps-draft)) (composer/composer-rows model width height bg)))
+  (def panel (if kept [;panel ;kept] panel))
   # The panel stands for the composer's rows, and on a footed window for
   # the box's two pad rows too: a short window's composer has none.
   (put model :panel-height (if panel (max 0 (- (length panel) (if footed 2 0) (m/composer-visible-rows model))) 0))
@@ -384,7 +389,6 @@
   # the short landing otherwise lends its band (tui/model).
   (def cell-bar (when footed (cell-rows-bar model width)))
   (put model :cell-bar-shown (truthy? cell-bar))
-  (composer/note-status-rows model)
   (def dropdown (or (and (not panel) (composer/dropdown-rows model width bg)) @[]))
   # The todo tray stands over the composer while neither a docked panel
   # nor the dropdown wants the rows, leaving the band four at least.

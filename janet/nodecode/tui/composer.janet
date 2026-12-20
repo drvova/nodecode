@@ -79,9 +79,10 @@
 (def status-lead "The gap between the cursor and a status over an empty composer." "  ")
 
 (var answer-list-hook
-  "(fn [model text title &named error-p]) opening TEXT too tall for the
-  composer as a list (tui/dialog.janet's Answer picker); ERROR-P, a
-  refusal or failure read whole."
+  "(fn [model text title &named error-p keeps-draft]) opening TEXT too
+  tall for the composer as a list (tui/dialog.janet's Answer picker);
+  ERROR-P, a refusal or failure read whole; KEEPS-DRAFT, docked over the
+  composer's draft, which stays in view under it."
   nil)
 
 (defn show-status
@@ -206,9 +207,10 @@
 
 (defn read-status-whole
   "Open the standing composer status whole in the Answer sheet, its line
-  kept to fix under it: what its cut row left out can be read.  A refusal
-  or failure is titled by the command it answers (`Error' under any other
-  line) and keeps its danger tone."
+  kept to fix under it, in view: what its cut row left out can be read
+  beside the line it speaks of.  A refusal or failure is titled by the
+  command it answers (`Error' under any other line) and keeps its danger
+  tone."
   [model]
   (when-let [s (and answer-list-hook (active-status model))]
     # It stays the composer's, under its line: the sheet's key row is not
@@ -216,17 +218,19 @@
     (put s :epoch -1)
     (def command (get (peg/match ~(* (any :s) (<- (* "/" (some (if-not :s 1))))) (or (s :draft) "")) 0))
     (def title (cond (not (s :error-p)) "Answer" command command "Error"))
-    (answer-list-hook model (status-said model s) title :error-p (s :error-p))
+    (answer-list-hook model (status-said model s) title :error-p (s :error-p)
+                      :keeps-draft (pos? (length (composer-draft model))))
     true))
 
 (defn composer-status-lines
   "[lines under status cut] of the status at WIDTH, or nil: every status over
   an empty composer, under a draft only a held one.  CUT: its last line says
-  how many more there are."
+  how many more there are.  None while a panel docked over the draft
+  shows the status whole (`read-status-whole')."
   [model width]
   (def s (active-status model))
   (def empty (= "" (composer-draft model)))
-  (when (and s (or empty (s :held)))
+  (when (and s (or empty (s :held)) (not (get (model :dialog) :keeps-draft)))
     (def room (max 1 (- width (length status-lead))))
     # Over an empty composer it stands two cells past the cursor, so it
     # reads as a placeholder and not as text typed there: a one-line note
