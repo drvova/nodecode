@@ -50,6 +50,14 @@
   (m/band-window-goto-bottom tall)
   (check (= 2 (m/band-window-offset tall)) "a taller band keeps its trailing room"))
 
+(deftest "band: a short band ends on a code block's last code row, not on its bare closing edge"
+  (def w (band-of 1 ["intro" "  ▌ x = 1" "  ▌" ""]))
+  (m/band-window-goto-bottom w)
+  (check (= 1 (m/band-window-offset w)) "the one row shows the code, not a lone ▌")
+  (def two (band-of 2 ["intro" "  ▌ x = 1" "  ▌" ""]))
+  (m/band-window-goto-bottom two)
+  (check (= 0 (m/band-window-offset two)) "two rows: the text above the code and its last row"))
+
 (deftest "band: a projection's prompt blocks are spans of the lines they own"
   (def p1 (prompt-ref)) (def p2 (prompt-ref))
   (def spans (m/refs-prompt-spans [p1 p1 @{:role "assistant" :kind :text} p2 @{:role "user" :kind :text :recorded true}]))

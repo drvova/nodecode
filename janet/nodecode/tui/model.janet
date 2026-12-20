@@ -190,17 +190,17 @@
   10)
 
 (defn- band-trailing-blanks
-  "The blank rows ending W's content (its tail lanes, then its lines), at
-  most W's height."
+  "The rows ending W's content (its tail lanes, then its lines) that show
+  nothing to read: blank, or only a code block's or quote's ▌ edge."
   [w]
   (var n 0)
   (var done false)
   (def tail (or (w :tail-plains) []))
   (def lines (or (w :plains) []))
-  (def cap (or (w :height) 0))
   (loop [i :down-to [(dec (+ (length lines) (length tail))) 0] :until done]
     (def p (if (>= i (length lines)) (tail (- i (length lines))) (lines i)))
-    (if (and (< n cap) (or (nil? p) (empty? (string/trim (string p))))) (++ n) (set done true)))
+    (if (or (nil? p) (blank-band-row? [nil (string p)]) (bare-edge-band-row? [nil (string p)]))
+      (++ n) (set done true)))
   n)
 
 (defn band-content-rows
