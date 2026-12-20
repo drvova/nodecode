@@ -1156,4 +1156,26 @@
   (frame/update model (msg/key :escape))
   (set commands/api-call was))
 
+(deftest "sessions: F2 on a session named only by its first prompt opens an empty field; a given name is pre-filled"
+  (def was commands/api-call)
+  (def here (string/trimr (os/cwd) "/\\"))
+  # A short first prompt names its session: the gateway lists it as the title.
+  (def es [@{"id" "p1" "title" "say fig in one word" "prompt" "say fig  in one word" "parent_id" :null "depth" 0 "updated_at" today "working_directory" here}
+           @{"id" "n1" "title" "hi again" "prompt" "say hi" "parent_id" :null "depth" 0 "updated_at" yesterday "working_directory" here}])
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) es)))))
+  (def model (m/make-model :session-id "x"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (dialog/picker-reseat-selection d "p1")
+  (frame/update model (msg/key :f2))
+  (check (= "" ((dialog/current model) :input)) (string "the prompt is no name to type onto: " ((dialog/current model) :input)))
+  (frame/update model (msg/key :escape))
+  (dialog/picker-reseat-selection d "n1")
+  (frame/update model (msg/key :f2))
+  (check (= "hi again" ((dialog/current model) :input)) "a name given is pre-filled")
+  (frame/update model (msg/key :escape))
+  (frame/update model (msg/key :escape))
+  (set commands/api-call was))
+
 (finish)

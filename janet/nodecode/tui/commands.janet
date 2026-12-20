@@ -806,8 +806,12 @@
                       (when-let [r (dialog/picker-highlighted-row dialog)]
                         (def sid (r :value))
                         # Back to this list as it stood: its tab, its search, the row renamed.
-                        # Pre-filled with the name the row shows, a fork's `Fork of …' included.
-                        (rename-session model sid (or (let [t (r :title)] (when (string? t) t)) (r :shown))
+                        # Pre-filled with the name the row shows, a fork's `Fork of …' included,
+                        # unless that name is only its first prompt's line (a short prompt
+                        # names its session so): the field opens empty, which names it the same,
+                        # and the name typed is not stuck onto the prompt.
+                        (def prompt (let [p (get-in by-id [sid "prompt"])] (when (string? p) (util/one-line p))))
+                        (rename-session model sid (or (let [t (r :title)] (when (and (string? t) (not= prompt (util/one-line t))) t)) (r :shown))
                                         (fn [model title]
                                           (when-let [e (by-id sid)] (when (and title (table? e)) (put e "title" title)))
                                           # Renamed, the row may no longer answer the search:
