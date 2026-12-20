@@ -586,6 +586,21 @@
   (check (= "Name cleared: the first prompt's line names the session" (get-in model [:composer-status :text])) (get-in model [:composer-status :text]))
   (set commands/api-call was))
 
+(deftest "rename: a name saved empty says it was cleared and names what the session goes by now"
+  (def was commands/api-call)
+  # The gateway answers a cleared name with the one its first prompt makes.
+  (set commands/api-call (fn [model method path body then & _] (then model @{"title" "Run sleep 6 then say done"})))
+  (def model (m/make-model :session-id "s1"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/put-handlers)
+  (put model :session-title "Old name")
+  ((commands/handlers "rename") model "")
+  (check (= "Old name" ((dialog/current model) :input)) "prefilled")
+  (frame/update model (msg/key "u" :mod msg/mod-ctrl))
+  (frame/update model (msg/key :enter))
+  (check (= "Name cleared: now “Run sleep 6 then say done”" (get-in model [:composer-status :text])) (get-in model [:composer-status :text]))
+  (set commands/api-call was))
+
 (deftest "sessions: while a search is typed the arrows and Home move its caret; a rename brings the list back whole"
   (def was commands/api-call)
   (set commands/api-call (fn [model method path body then & _]

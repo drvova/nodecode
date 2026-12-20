@@ -343,15 +343,16 @@
   it whole).  NOTES, least needed first, give way only while the name would
   not fit whole in fewer than 24 columns.  KEPT, a note said last, never
   gives way (a fork's name is lost unless a prompt is sent): the name is cut
-  shorter instead."
-  [model title &opt notes kept]
+  shorter instead.  CLEARED, the name was saved empty: TITLE is the name
+  the session goes by now."
+  [model title &opt notes kept cleared]
   (var notes (or notes []))
-  (defn room [] (- (composer/status-width model) (length "Named: ") (text/display-width (string ;notes (or kept "")))))
+  (def [lead close] (if cleared ["Name cleared: now “" "”"] ["Named: " ""]))
+  (defn room [] (- (composer/status-width model) (text/display-width lead) (text/display-width (string close ;notes (or kept "")))))
   (def wanted (min 24 (text/display-width (if (string? title) title ""))))
   (while (and (not (empty? notes)) (< (room) wanted)) (set notes (slice notes 1)))
-  # Saved empty, the name is cleared: say what names it now.
   (if (and (string? title) (pos? (length (string/trim title))))
-    (composer/titled-status model "Named: " title (string ;notes (or kept "")))
+    (composer/titled-status model lead title (string close ;notes (or kept "")))
     "Name cleared: the first prompt's line names the session"))
 
 (defn- name-session
@@ -369,7 +370,8 @@
                     (put model :standby-fork (merge (model :standby-fork) {"title" (v "title")})))
                   (show model (named-text model (v "title")
                                           (if cut [" · cut at a word (64-character limit)"] [])
-                                          (if (v "pending") " · kept once you send a prompt")))
+                                          (if (v "pending") " · kept once you send a prompt")
+                                          (util/blank? title)))
                   (when after (after model (v "title"))))))))
 
 (defn rename-session
