@@ -1368,7 +1368,7 @@
         # Tight, the list stops at the rows a window just tall enough not
         # to be tight shows: a taller window never shows a shorter list.
         # The landing screen's 20-row window lends its panel two rows more.
-        (if tight (+ chrome picture docked-tight-list-rows (if (paint/home-screen? model) 2 0)) reach))
+        (if tight (+ chrome picture docked-tight-list-rows (if (paint/home-screen? model) 3 0)) reach))
    # Full screen reaches every row between the header and the footer: no
    # transcript margin kept, no composer rows (a running turn keeps its
    # live bar's).

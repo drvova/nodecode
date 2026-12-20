@@ -1355,6 +1355,21 @@
   (def models (footer 40 16 "/models"))
   (check (and models (string/find "tab " models)) "/models at 40 columns keeps tab, its own key, beside esc"))
 
+(deftest "the landing screen at 16-21 rows: /help lists as many at 18 as at 21, never fewer on a taller window, and the tip keeps two rows"
+  (defn shown [h]
+    (def model (m/make-model :session-id "s-slash"))
+    (frame/update model (msg/window-size 56 h))
+    (frame/run-slash model "/help")
+    (frame/render-state model)
+    (frame/compose-frame model)
+    (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+    [(length (filter |(peg/match '(* "    " (+ "> " "  ") "/") $) rows))
+     (truthy? (find |(string/find "Tip " $) rows))])
+  (def counts (seq [h :range [16 22]] ((shown h) 0)))
+  (check (deep= counts (sorted counts)) (string/format "a taller window never lists fewer: %j" counts))
+  (check (= ((shown 18) 0) ((shown 21) 0)) (string/format "18 rows list what 21 do: %j" counts))
+  (check ((shown 19) 1) "at 19 rows the version and the tip still show"))
+
 (deftest "the header's usage lane: a click on it opens /context"
   (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
   (def model (frame-model 120 24))
