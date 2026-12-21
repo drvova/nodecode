@@ -3951,4 +3951,22 @@ print(json.dumps({"seen": seen}))
   (def row (first ((lay/llines-rows (lay/stamp-transcript-llines (md/markdown-llines "I added subtract(a, b) to calc.py with the same style." :width 46) clock 46) 46) 1)))
   (check (not (string/find clock row)) (string "46: the row keeps its words: " row)))
 
+(deftest "a prompt added to the running turn says so by its clock once a round takes it, the turn's own prompt not"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 100 30))
+  (defn fact [kind payload] @{:type :gateway-frame :frame {"payload" {"type" "session_stream_event" "frame"
+                                {"event" {"type" kind "payload" payload
+                                          "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:01.000Z"}}}}}})
+  (defn screen [] (frame/update model (msg/tick)) (map mouse/plain-frame-row (frame/compose-frame model)))
+  (frame/update model (fact "turn.input_committed" {"content" "Run sleep 5 then say done" "disposition" "started" "role" "user"}))
+  (frame/update model (fact "turn.started" {"model" "m1" "provider" "mock"}))
+  (frame/update model (fact "turn.input_committed" {"content" "also say ok after" "disposition" "steered" "role" "user" "kind" "steer"}))
+  (frame/update model (fact "turn.completed" {"rounds" 1}))
+  (def rows (screen))
+  (def steer (find |(string/find "also say ok after" $) rows))
+  (def first-prompt (find |(string/find "Run sleep 5 then say done" $) rows))
+  (check (and steer (string/find "added while it ran ·" steer)) (string/format "the steer says it joined: %q" steer))
+  (check (and first-prompt (not (string/find "added while it ran" first-prompt))) (string/format "the turn's prompt: %q" first-prompt)))
+
 (finish)

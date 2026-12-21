@@ -1293,8 +1293,10 @@
                             [(lline :text t :tone :muted :role :status :hang 2 :dim true :spans (diamond-spans t))])
         :pending-input nil
         nil))
+    # A prompt added to a running turn says so by its clock, as /export
+    # and /tree do: it is no turn of its own.
     (if (message-timestamp-row? row)
-      (stamp-transcript-llines (or lines @[]) (transcript-clock row) width)
+      (stamp-transcript-llines (or lines @[]) (string (if (row :steer-p) "added while it ran · " "") (transcript-clock row)) width)
       lines)))
 
 (defn row-llines-with-eviction

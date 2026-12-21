@@ -810,7 +810,7 @@
         (clear-pending-input state (or (meta event "command_id") prompt-id) content))
       (ingest-message-fact state (or (p "role") "user") content :turn-id turn-id :prompt-id prompt-id
                            :command-id (meta event "command_id") :recorded (= disposition "recorded")
-                           :steer (and (= disposition "started") (p "steer"))
+                           :steer (= disposition "steered")
                            :metadata (p "metadata")))))
 
 (defn- fold-answer [state event]
