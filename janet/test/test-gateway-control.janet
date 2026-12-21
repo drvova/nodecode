@@ -1077,6 +1077,22 @@
   (check (nil? ((cells/api "POST" (string "/api/gateway/sessions/" fork "/title") {"title" ""}) "same_name"))
          "a name cleared shares nothing"))
 
+(deftest "evict then /undo of the turn it kept: the evicted turn is back in the context; /redo evicts it again"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "say the word blue") (ask sid "say the word teal")
+  (defn units [] (map |($ "prompt") (get-in (api/context-slash-answer sid "history") ["context" "units"])))
+  (api/evict! sid nil "t1")
+  (check (deep= @["say the word teal"] (units)) (string/format "t1 evicted: %j" (units)))
+  (slash "/undo" sid)
+  # The newest turn is never evicted: undone past the turn it kept, the
+  # eviction no longer stands.
+  (check (deep= @["say the word blue"] (units)) (string/format "t1 back after /undo: %j" (units)))
+  (defn wire [] (json/encode (context/messages (st) sid)))
+  (check (string/find "say the word blue" (wire)) "the model reads t1 again")
+  (slash "/redo" sid)
+  (check (deep= @["say the word teal"] (units)) (string/format "t1 evicted again after /redo: %j" (units)))
+  (check (not (string/find "say the word blue" (wire))) "and the model no longer reads it"))
+
 ((m :close))
 (deftest "the store's sessions: a rename is no activity, and a prompted session says so"
   (def st (store/open (util/path-join (scratch-home "store-activity") "history.jsonl")))

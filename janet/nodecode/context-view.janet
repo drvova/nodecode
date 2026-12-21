@@ -32,8 +32,8 @@
   turns count: its requests send them."
   [st sid running]
   (def events (checkpoint/composed-events st sid))
-  (def evicted (context/evicted-turns events))
   (def [visible _] (checkpoint/visible-turn-set st sid))
+  (def evicted (context/evicted-turns events visible))
   (def order (context/turn-order events))
   (def sizes @{})
   (def prompts @{})
@@ -117,10 +117,9 @@
     (def evicted-since @{})
     (when newest
       (each e events
-        (when (and (context/eviction-fact? e) (> (e "seq") (newest "seq")))
+        (when (and (context/eviction-stands? e visible) (> (e "seq") (newest "seq")))
           (each t (or (get-in e ["payload" "turns"]) []) (put evicted-since t true)))))
-    (def evicted-after (and newest (find |(and (context/eviction-fact? $) (> ($ "seq") (newest "seq"))) events)))
-    (def [visible _] (checkpoint/visible-turn-set st sid))
+    (def evicted-after (and newest (find |(and (context/eviction-stands? $ visible) (> ($ "seq") (newest "seq"))) events)))
     (def evicted-raw
       (sum (seq [e :in events :let [t (e "turn_id")] :when (and t (evicted-since t) (visible t))]
              (context/fact-tokens e))))

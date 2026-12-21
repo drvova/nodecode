@@ -37,6 +37,16 @@
 (defn eviction-fact? "Whether E is an eviction of whole turns." [e]
   (truthy? (index-of (get e "type") eviction-kinds)))
 
+(defn eviction-stands?
+  "Whether E is an eviction of whole turns that holds on the head chain
+  VISIBLE (a set of turn ids): the turn that evicted, when one did, and the
+  turn it kept after the evicted ones are on it.  An /undo past the turn
+  kept brings the evicted turns back, so the newest turn is never evicted."
+  [e visible]
+  (and (eviction-fact? e)
+       (checkpoint/turn-visible? (e "turn_id") visible)
+       (checkpoint/turn-visible? (get-in e ["payload" "retained-turn-id"]) visible)))
+
 (defn harness-block
   "The exact injected shape of one harness section: TEXT verbatim under its
   NAME (upstream's HARNESS-SECTION-BLOCK)."
@@ -290,7 +300,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   (def [visible _] (checkpoint/visible-turn-set st sid))
   (var floor 0)
   (each e (checkpoint/composed-events st sid)
-    (when (and (eviction-fact? e) (or (nil? (e "turn_id")) (visible (e "turn_id"))))
+    (when (eviction-stands? e visible)
       (set floor (e "seq"))))
   floor)
 
@@ -450,11 +460,13 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 # ------------------------------------------------------------ the replay
 
 (defn evicted-turns
-  "Every turn an eviction fact among EVENTS took: turn -> the fact's seq."
-  [events]
+  "Every turn an eviction fact among EVENTS took: turn -> the fact's seq.
+  Given VISIBLE, the head chain's turn set, only the evictions that stand
+  on it (eviction-stands?)."
+  [events &opt visible]
   (def out @{})
   (each e events
-    (when (eviction-fact? e)
+    (when (if visible (eviction-stands? e visible) (eviction-fact? e))
       (each t (or (get-in e ["payload" "turns"]) []) (put out t (e "seq")))))
   out)
 
@@ -571,7 +583,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   # own; of the turn tree, only the head's chain (checkpoint.janet).
   (def all-events (checkpoint/composed-events st sid))
   (def [visible _] (checkpoint/visible-turn-set st sid))
-  (def evicted (evicted-turns all-events))
+  (def evicted (evicted-turns all-events visible))
   (def reliefs (turn-reliefs all-events))
   # What a stub says of each evicted turn: its span, the definitions and
   # the snippets it recorded.
@@ -1049,8 +1061,8 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   [st sid running-turn budget]
   # A fork's carried turns are in its window too, and leave it the same way.
   (def events (checkpoint/composed-events st sid))
-  (def evicted (evicted-turns events))
   (def [visible _] (checkpoint/visible-turn-set st sid))
+  (def evicted (evicted-turns events visible))
   (def order (filter |(and (not= $ running-turn) (not (evicted $)) (visible $)) (turn-order events)))
   (def sizes @{})
   (each e events
@@ -1084,11 +1096,17 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
       (cond (wanted t) (do (unless start (set start (e "seq"))) (set end (e "seq"))
                          (+= tokens (fact-tokens e)))
             (and t end (nil? after) (not (wanted t))) (set after (e "seq"))))
+    # The turn the head chain keeps after the evicted ones: the eviction
+    # stands while it does (eviction-stands?).
+    (def [visible _] (checkpoint/visible-turn-set st sid))
+    (def order (filter visible (turn-order (checkpoint/composed-events st sid))))
+    (def retained (when-let [i (index-of (last turns) order)] (get order (inc i))))
     (store/append st sid eviction-kind
                   @{"turns" turns "reason" reason "evicted-turn-count" (length turns)
                     "evicted-tokens" (if (number? noted) noted tokens)
                     "evicted-start-sequence" start "evicted-end-sequence" end
-                    "retained-from-sequence" (or after (inc (or end 0)))}
+                    "retained-from-sequence" (or after (inc (or end 0)))
+                    "retained-turn-id" retained}
                   :turn-id tid)
     turns))
 

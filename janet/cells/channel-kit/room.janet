@@ -237,8 +237,7 @@
     (def st (organism/store))
     (def events (checkpoint/composed-events st room))
     (def [visible _] (checkpoint/visible-turn-set st room))
-    (def evicted @{})
-    (each e events (when (context/eviction-fact? e) (each t (or (get-in e ["payload" "turns"]) []) (put evicted t true))))
+    (def evicted (context/evicted-turns events visible))
     (def sizes @{})
     (def order @[])
     (each e events
