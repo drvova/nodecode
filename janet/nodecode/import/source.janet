@@ -35,9 +35,12 @@
   is kept under, REF what #REF names, PATH the folder of it named after the
   repository; nil when TEXT names none -- a world, or a path that is there.
   An https URL that is no repository's is an error, never a path.  OWNER/REPO
-  is GitHub's only where it can be no path: neither it nor its first folder
-  is there (`projects/agnt' in a folder holding projects/ is a folder not
-  there, never a clone), read against BASE (default the working folder)."
+  -- two parts, no more: a third is a folder, `github:' or a URL names a
+  repository's folder -- is GitHub's only where it can be no path: neither
+  it nor its first folder is there (`projects/agnt' in a folder holding
+  projects/ is a folder not there, never a clone), read against BASE
+  (default the working folder); such a source keeps what was typed and the
+  folder looked in as :bare and :base, which its clone's failure names."
   [s &opt base]
   (def s (if (string? s) (string/trim s " \t") ""))
   (unless (empty? s)
@@ -68,10 +71,11 @@
             (text/fail s " names no repository: https://HOST/OWNER/REPO, or a GitHub /tree/REF/FOLDER URL")))
       (string/has-prefix? "github:" s)
       (or (github (segments (string/slice s 7) "/")) (text/fail s " names no repository: github:OWNER/REPO"))
-      (and (not (index-of (s 0) [46 47 126])) (string/find "/" s)
+      (and (not (index-of (s 0) [46 47 126])) (= 2 (length (segments s "/")))
            (not (util/exists? (util/resolve-path s base)))
            (not (util/dir? (util/resolve-path (first (segments s "/")) base))))
-      (github (segments s "/")))))
+      (when-let [src (github (segments s "/"))]
+        (merge src @{:bare s :base (or base (os/cwd))})))))
 
 (defn narrowed-kinds
   "ONLY, the kinds asked of a repository source, narrowed to the ones a
@@ -110,19 +114,22 @@
 (defn- clone-failure
   "Why SOURCE's clone failed, in a sentence for its reader, from git's
   stderr ERR: not there or not readable, its host not reached, else git's
-  own first complaint."
+  own first complaint.  A bare OWNER/REPO was a folder not there first:
+  said so, and where it was looked for."
   [src err]
   (def e (string/ascii-lower err))
   (def host (get (segments (string/slice (src :url) (length "https://")) "/") 0 ""))
-  (cond
-    (some |(string/find $ e) ["could not read username" "repository not found" "not found" "error: 404"
-                               "error: 401" "error: 403" "authentication failed"])
-    (string (src :url) " could not be read: no such repository, or it is private")
-    (some |(string/find $ e) ["unable to access" "could not resolve host" "failed to connect" "connect tunnel failed"])
-    (string (src :url) " could not be read: " host " could not be reached")
-    (let [lines (filter |(not (empty? $)) (map string/trim (string/split "\n" err)))]
-      (string (src :url) " could not be cloned: "
-              (string/replace "fatal: " "" (or (find |(string/has-prefix? "fatal: " $) lines) (last lines) "git gave no reason"))))))
+  (string
+    (if-let [typed (src :bare)] (string "no folder at “" typed "” in " (util/home-abbreviated (src :base)) ", and ") "")
+    (cond
+      (some |(string/find $ e) ["could not read username" "repository not found" "not found" "error: 404"
+                                 "error: 401" "error: 403" "authentication failed"])
+      (string (src :url) " could not be read: no such repository, or it is private")
+      (some |(string/find $ e) ["unable to access" "could not resolve host" "failed to connect" "connect tunnel failed"])
+      (string (src :url) " could not be read: " host " could not be reached")
+      (let [lines (filter |(not (empty? $)) (map string/trim (string/split "\n" err)))]
+        (string (src :url) " could not be cloned: "
+                (string/replace "fatal: " "" (or (find |(string/has-prefix? "fatal: " $) lines) (last lines) "git gave no reason")))))))
 
 (defn fetch-source
   "SOURCE cloned at the commit its ref names -- its default branch's head

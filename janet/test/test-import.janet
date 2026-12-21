@@ -1152,4 +1152,23 @@ mcp_servers:
   (check (not (string/find "fatal:" e)) (string "no raw git words: " e))
   (check (not (string/find "git clone failed" e)) e))
 
+(deftest "a bare OWNER/REPO that no folder or repository answers says no folder is there, and where it looked; a third part is a folder"
+  (def [home box] (fresh))
+  (check (nil? (source/parse-source "a/b/c" box)) "three parts are a path, never github.com/a/b")
+  (def src (source/parse-source "nope/deeper" box))
+  (check (= "nope/deeper" (src :bare)) "what was typed is kept")
+  (unless util/windows?
+    # A git that answers as GitHub does for a repository nobody can read.
+    (def bin (util/path-join box "bin"))
+    (util/mkdirp bin)
+    (spit (util/path-join bin "git") "#!/bin/sh\necho \"fatal: could not read Username for 'https://github.com': terminal prompts disabled\" >&2\nexit 128\n")
+    (os/chmod (util/path-join bin "git") 8r755)
+    (def path (os/getenv "PATH"))
+    (os/setenv "PATH" (string bin ":" path))
+    (def e (string (try (plan/make-plan (api/settings) :src "nope/deeper" :base box) ([e] e))))
+    (os/setenv "PATH" path)
+    (check (= (string "no folder at “nope/deeper” in " (util/home-abbreviated box)
+                      ", and https://github.com/nope/deeper could not be read: no such repository, or it is private")
+              e) e)))
+
 (finish)
