@@ -224,6 +224,8 @@
   (def flash (sheet :flash))
   (sheet-leaf (or props {})
               (fn [c x y w _]
+                # A flash cut to the row is kept whole in the composer (settle-sheet).
+                (put sheet :flash-cut (and flash (> (text/display-width (flash 0)) w)))
                 (hints/paint c y x (+ x w) (sheet-keys sheet)
                              :flash flash :flash-ink (and flash (flash 0) (sheet-ink (flash 1) :ground ground))
                              :cap-ink (sheet-ink :key-chip) :word-ink (sheet-ink :muted :ground ground)
@@ -283,11 +285,18 @@
     (put sheet :returns (truthy? (model :return-to)))
     # A line said under this press (a pick made in a step the sheet opened,
     # the sheet back on the row it changed) is said on its key row: the
-    # composer it was said in is behind the sheet.
-    (when-let [s (dialog/press-status model)]
-      (sheet-flash sheet (s :text) (if (s :error-p) :danger :success))
-      (composer/show-status model nil))
+    # composer it was said in is behind the sheet.  One too wide for the
+    # key row, cut there, stays whole in the composer, read after Esc.
+    (def said (when-let [s (dialog/press-status model)]
+                (unless (s :on-sheet)
+                  (sheet-flash sheet (s :text) (if (s :error-p) :danger :success))
+                  s)))
+    (put sheet :flash-cut nil)
     (def [rows x y cursor] ((sheet :paint) model sheet width height))
+    (when said
+      (if (sheet :flash-cut)
+        (do (put said :on-sheet true) (put said :held true))
+        (composer/show-status model nil)))
     (put sheet :layout [rows x y (max 0 ;(map |(theme/text-display-width (text/strip-escapes $)) rows))])
     (put model :parked-cursor cursor)
     true))

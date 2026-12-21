@@ -852,4 +852,12 @@
     (check (string/has-prefix? "• https://" (first rows)) (string/format "%d: the URL starts on the bullet's row: %q" w rows))
     (check (all |(<= (text/display-width $) w) rows) (string/format "%d: no row past the width: %q" w rows))))
 
+(deftest "a key-row flash wider than the row takes it alone, cut"
+  (def c (canvas/make 26 1))
+  (hints/paint c 0 0 26 [["→" "details"] ["esc" "close"]] :flash ["Default model: Claude Opus 5" :ok])
+  (check (= "Default model: Claude Opu…" ((plain-rows c) 0)) ((plain-rows c) 0))
+  (def c2 (canvas/make 30 1))
+  (hints/paint c2 0 0 30 [["esc" "close"]] :flash ["Saved" :ok])
+  (check (= " esc  close              Saved" ((plain-rows c2) 0)) "one that fits stands beside the keys"))
+
 (finish)

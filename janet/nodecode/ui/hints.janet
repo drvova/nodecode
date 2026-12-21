@@ -66,10 +66,12 @@
   "KEYS, [KEY WORD] pairs, on ROW of canvas C from column FROM: each a cap \" KEY \"
   in CAP-INK and \" WORD\" in WORD-INK, two columns apart, as many whole as
   fit before TO -- shed from the end, but an esc key, the way out, kept
-  wherever it stands -- and FLASH [text ink] flush against TO.  ON-KEY (fn
+  wherever it stands -- and FLASH [text ink] flush against TO, alone and
+  cut with an … when it is wider than the row.  ON-KEY (fn
   [key start end]) hears where each cap and word was drawn."
   [c row from to keys &named flash cap-ink word-ink flash-ink on-key]
-  (def flash-text (and flash (flash 0)))
+  # A flash wider than the row takes it alone, cut: never neither it nor the keys.
+  (def flash-text (when-let [t (and flash (flash 0))] (text/clip t (- to from))))
   (def room (- to from (if flash-text (+ 2 (text/display-width flash-text)) 0)))
   (defn width [[key word]] (+ (text/display-width key) 3 (text/display-width word)))
   # The way out's room is held first; the rest take what is left, in order.
@@ -84,6 +86,6 @@
       (set at (canvas/write c at row (string " " key " ") cap-ink))
       (set at (canvas/write c at row (string " " word) word-ink))
       (when on-key (on-key key start at))))
-  (when (and flash-text (<= from (- to (text/display-width flash-text))))
+  (when flash-text
     (canvas/write c (- to (text/display-width flash-text)) row flash-text (or flash-ink (get flash 1))))
   c)
