@@ -471,6 +471,17 @@
           (string "~" (if windows? (string/replace-all "\\" "/" rest) rest)))
         path))
 
+(defn path-as-typed
+  "The absolute PATH said back to whoever typed TYPED to name it: from the
+  folder BASE (default the working directory) when TYPED was relative
+  (`../x/' gives ../x/file), else with ~ for the home, as home-abbreviated
+  writes it."
+  [path typed &opt base]
+  (def typed (string/trim (or typed "")))
+  (if (and (not (empty? typed)) (not (absolute? (expand-home typed))))
+    (relative-path path (or base (os/cwd)))
+    (home-abbreviated path)))
+
 (defn real-path
   "P with every link on the way to it followed, or nil when nothing is there
   (lib/os.lisp real-path).  On Windows the file's own handle says where it

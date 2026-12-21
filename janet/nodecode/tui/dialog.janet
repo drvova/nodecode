@@ -2318,7 +2318,8 @@
   # A status too long for the key row runs on over the blank under it
   # (`Discord is off again:' / `nothing saved'), the panel's height kept;
   # a tight panel has no blank to give, and cuts it.
-  (def said-lines (when said (text/wrap (string/replace-all "\n" " " (said :text)) (docked-panel-room width))))
+  # A path too wide for the row breaks between its folders.
+  (def said-lines (when said (composer/status-text-lines (string/replace-all "\n" " " (said :text)) (docked-panel-room width))))
   (def said-seg |(seg :text $ :tone (if (said :error-p) :danger :muted)))
   (def run-on (and said (not tight) (> (length said-lines) 1)))
   (def room (docked-panel-room width))

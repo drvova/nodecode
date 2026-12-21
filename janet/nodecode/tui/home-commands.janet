@@ -1068,7 +1068,8 @@
                                                   :command (string/slice command 1) :as-written true))
     (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1) (or line (string "/profile " args)) command)
     (let [[ok v] (try [true (profiles/profile-command words :command command :runs shell-runs)] ([e] [false e]))]
-      (cond ok (show model v)
+      # Wrapped as /export's answer is: an archive's path is read whole.
+      (cond ok (show model v :wrap true)
             (profiles/needs-yes? v) (profile-delete model (v :name))
             (composer/refuse-line model (or line (string "/profile " args)) (profile-line-refusal v command (get words 0)))))))
 

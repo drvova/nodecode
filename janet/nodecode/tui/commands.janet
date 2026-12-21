@@ -2044,10 +2044,8 @@
   (def here (string (string/trimr (m/session-directory model) "/\\") "/"))
   (def typed (string/trim (or typed "")))
   (string "Exported to "
-          (cond (string/has-prefix? here path) (string "./" (string/slice path (length here)))
-                (and (not (empty? typed)) (not (util/absolute? (util/expand-home typed))))
-                (util/relative-path path here)
-                (util/home-abbreviated path))))
+          (if (string/has-prefix? here path) (string "./" (string/slice path (length here)))
+            (util/path-as-typed path typed here))))
 
 (defn- holds-no-turn?
   "Whether MODEL's transcript holds no turn, though it shows something: a

@@ -753,7 +753,9 @@
                (delete-profile name)
                (answer "deleted " name))
     "export" (let [whole (flag "--whole") name (positional "NAME") path (last-positional "PATH")]
-               (answer "exported " name " to " (util/home-abbreviated (export name path :whole whole))
+               # Said as typed, from the working folder when the path was
+               # one: the archive's name, picked here, is read in full.
+               (answer "exported " name " to " (util/path-as-typed (export name path :whole whole) path)
                        (if whole ", its store and keys with it: keep it where you keep passwords" "")))
     "import" (let [name (option "--name") path (last-positional "PATH")
                    imported (import-archive path :name name)]
