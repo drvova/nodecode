@@ -1029,17 +1029,23 @@
   ends inside a step carries no blank rows, none shows a row another
   showed, and each but the last moves PgDn half a window or more -- but
   past a short part, rather than open the next part that fits whole
-  midway."
+  midway.  So too a part a full window would leave under half a window
+  of, ahead of a part that fits whole: it is split evenly over two
+  windows, and the next part opens a window of its own."
   [dialog offset fits]
   (def breaks (or (dialog :summary-breaks) []))
   (def n (length (or (dialog :summary-rows) [])))
   (def end (+ offset fits))
   (def at (last (filter |(< offset $ (inc end)) breaks)))
+  (def part-end (or (find |(> $ end) breaks) n))
   (cond (>= end n) n
         (and at (or (>= (* 2 (- at offset)) fits)
                     (and (index-of offset breaks)
                          (<= (- (or (find |(> $ at) breaks) n) at) fits))))
         at
+        (and (not at) (< part-end n) (< (* 2 (- part-end end)) fits)
+             (<= (- (or (find |(> $ part-end) breaks) n) part-end) fits))
+        (+ offset (math/ceil (/ (- part-end offset) 2)))
         end))
 
 (var- summary-page-offsets nil)

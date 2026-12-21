@@ -1485,4 +1485,35 @@
       (check (not (rows-carry? rows "(empty)")) (string/format "%dx%d: never (empty)\n%s" w h text))
       (press model :escape))))
 
+(deftest "gateway setup: PgDn through Telegram's own guide at 40x16 moves half a window or more each time"
+  (def guide (string "message @BotFather: /newbot, then copy the token it answers with — it is kept in a file or an environment variable, never in the config;"
+                     " for a group, /setprivacy Disable lets the bot read every group message (else keep require_mention true and mention it), then add the bot to the group;"
+                     " send the bot a message first: a chat is picked by name only once it has written to the bot, and not while a running lane is reading it."))
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call
+       (fn [model] (fn [method path body]
+                     (cond
+                       (= path "/api/gateway/cells") @{"cells" @[@{"name" "channel-telegram" "on" true}]}
+                       (and (= method "GET") (= path "/api/gateway/config"))
+                       @{"sections" @[@{"key" "channels.telegram" "path" @["channels" "telegram"] "check" true "enabled" true
+                                        "guide" guide
+                                        "secret" @{"noun" "token" "env" "token_env" "file" "token_file"} "fields" @[]}]}
+                       (error (string "no stub for " method " " path))))))
+  (defer (set channel-setup/make-call saved)
+    (def model (session-model 40 16))
+    (channel-setup/open-channel-setup model "telegram")
+    (settle model |(and $ ($ :input-label)))
+    (defn offset [] (frame/compose-frame model) (or ((dialog/current model) :summary-offset) 0))
+    (def fits (do (frame/compose-frame model) (dec ((dialog/current model) :summary-cap))))
+    (def down @[(offset)])
+    (for _ 0 12 (press model :page-down) (unless (= (offset) (last down)) (array/push down (offset))))
+    (check (>= (length down) 3) (string/format "the guide pages %j" down))
+    (each i (range 1 (length down))
+      (check (>= (* 2 (- (down i) (down (dec i)))) fits)
+             (string/format "PgDn %j moves under half of a %d-row window" down fits)))
+    (def up @[(offset)])
+    (for _ 0 12 (press model :page-up) (unless (= (offset) (last up)) (array/push up (offset))))
+    (check (deep= up (reverse down)) (string/format "PgDn %j, PgUp %j" down up))
+    (press model :escape)))
+
 (finish)
