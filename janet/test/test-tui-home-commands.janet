@@ -4909,11 +4909,16 @@ print(json.dumps(res))
 (deftest "/status names the default model /settings shows, and this session's model beside it when a pin moved it"
   (def screen (status-screen 100 30 "" :default "claude-haiku-x" :session "claude-fable-x"))
   (check (peg/find '(* "Default model" :s+ "claude-haiku-x · anthropic") screen) screen)
-  (check (peg/find '(* "This session's model" :s+ "claude-fable-x · anthropic") screen) screen)
+  (check (peg/find '(* "Session model" :s+ "claude-fable-x · anthropic") screen) screen)
   (check (not (peg/find '(* "Default model" :s+ "claude-fable-x") screen)) "the session's model is not called the default")
   (def same (status-screen 100 30 "" :default "claude-haiku-x"))
   (check (peg/find '(* "Default model" :s+ "claude-haiku-x · anthropic") same) same)
-  (check (not (string/find "This session's model" same)) "no second row when the session runs on the default"))
+  (check (not (string/find "Session model" same)) "no second row when the session runs on the default"))
+
+(deftest "/status names the session's model row whole at 56 and 40 columns"
+  (each [w h] [[56 18] [40 16]]
+    (def screen (status-screen w h "" :default "claude-haiku-x" :session "claude-fable-x"))
+    (check (peg/find '(* "Session model" :s+ "claude") screen) (string w ": " screen))))
 
 (deftest "/profile Export refuses a file already there, as /export does, and ! replaces it"
   (def name "exp-over")

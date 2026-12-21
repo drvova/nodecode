@@ -1607,7 +1607,7 @@
                                 ;(if (and (get target "model")
                                           (or (not= (get target "model") (get default "model"))
                                               (not= (get target "provider") (get default "provider"))))
-                                   [(row :label "This session's model" :detail (target-text target))]
+                                   [(row :label "Session model" :detail (target-text target))]
                                    [])
                                 (row :label "Cells" :heading true)
                                 ;(let [cells (cell-status-rows (rep "cells"))]
