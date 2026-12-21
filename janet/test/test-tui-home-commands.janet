@@ -4611,4 +4611,17 @@ print(json.dumps(res))
   (check (= "No agent or folder named “codx”: did you mean “codex”? /import alone lists the agents found here" (status-said model)) (status-said model))
   (history/replace-composer-text model ""))
 
+(deftest "/export Somewhere else: Enter on an empty Path is refused in the field, nothing written"
+  (def model (frame-model 100 30))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (run-line model "/export")
+  (press model :down) (press model :enter)
+  (def field (dialog/current model))
+  (check (= "Path" (field :input-label)) "the path field")
+  (press model :enter)
+  (check (= field (dialog/current model)) "the field stays open")
+  (check (= "Type a folder or a file first, or Esc to go back" (field :input-context)) (string (field :input-context)))
+  (check (= :danger (field :input-context-tone)) "said as a refusal")
+  (put model :dialog nil))
+
 (finish)

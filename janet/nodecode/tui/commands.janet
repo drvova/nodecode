@@ -2061,9 +2061,12 @@
                                           :input-context "A folder or a file, from this session's folder"
                                           :hint "enter save  esc back")]
               (put d :on-input (fn [model text]
-                                 # Esc: back on the two choices.
-                                 (if (nil? text) (dialog/back-to model choice) (dialog/set-dialog model nil))
-                                 (when text (run-export model text))))
+                                 (cond
+                                   # Esc: back on the two choices.
+                                   (nil? text) (dialog/back-to model choice)
+                                   # Empty is not this folder: that is the other choice.
+                                   (util/blank? text) (dialog/dialog-input-refuse d "Type a folder or a file first, or Esc to go back")
+                                   (do (dialog/set-dialog model nil) (run-export model text)))))
               (dialog/set-dialog model d)))
           nil)
         :subtitle "The prompts, the answers, the plans and a line per call, in a file named after the session"
