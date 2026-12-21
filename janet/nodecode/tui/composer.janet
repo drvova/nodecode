@@ -943,11 +943,25 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   (def status-info (composer-status-lines model columns))
   (def [status-lines under status status-cut] (or status-info [nil nil nil nil]))
   (def hint-tone (if (and status (status :error-p)) :danger :muted))
-  # One draft line out of view is shown, in the pad row its "+1 line"
-  # marker would take: the marker would cover what it stands for.
+  (def indent (m/composer-text-indent height))
+  (def keys (when (m/shell-footer? height)
+              (cond (model :select) (map |(seg :text ($ :text) :tone ($ :tone)) (select/select-key-segs (model :select)))
+                    steering (steer-key-segs model)
+                    (and (not typed) (not (model :dialog))) (let [k (view-key-segs model)] (unless (empty? k) k)))))
+  # The box's pad row beside draft lines out of view holds the next of
+  # them: a "+N lines" row there would take a row the draft can use.  The
+  # rest still out of view are counted in the text's own rows, as the
+  # short window's one row does: `↑N' in the indent, `↓N' at the right
+  # end.  A count too wide for the indent keeps its row; so do the keys.
   (def [above below] (editor/hidden-lines ed))
-  (def one-hidden (and (not status) (m/shell-footer? height) (= 1 (+ above below))))
-  (def view (if one-hidden (merge ed {:max-height (inc (editor/height ed))}) ed))
+  (def lend (and (not status) (m/shell-footer? height)))
+  (def top-lent (if (and lend (pos? above)
+                         (or (= 1 above) (>= indent (inc (theme/text-display-width (string "↑" (dec above)))))))
+                  1 0))
+  (def bottom-lent (if (and lend (pos? below) (not keys)) 1 0))
+  (def view (if (pos? (+ top-lent bottom-lent))
+              (merge ed {:max-height (+ (editor/height ed) top-lent bottom-lent) :offset (- (ed :offset) top-lent)})
+              ed))
   (def ta-lines (editor/visible-lines view))
   (def ta-lines (if (and status (not under)) status-lines ta-lines))
   # Under the line put back to fix, the status has the rows that line
@@ -966,7 +980,6 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                 more (+ (- (length status-lines) (length kept)) (or already 0))]
             @[;kept (more-lines-text more columns)])))
   (def ghost (composer-ghost-remainder model))
-  (def indent (m/composer-text-indent height))
   (defn run [line &opt run-tone] (seg :text (string (lay/spaces indent) line) :tone (or run-tone tone)))
   # A lane token paints recognised or unresolved (composer-lanes.janet).
   (def lane-spans (if (and (not status) (not (model :dialog))) (lanes/visible-lane-spans model ta-lines) []))
@@ -979,13 +992,10 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
        ;(lanes/lane-span-segs line spans (fn [t tn] (seg :text t :tone (or tn tone))))]))
   (def rows @[])
   (if (m/shell-footer? height)
-    (let [keys (cond (model :select) (map |(seg :text ($ :text) :tone ($ :tone)) (select/select-key-segs (model :select)))
-                     steering (steer-key-segs model)
-                     (and (not typed) (not (model :dialog))) (let [k (view-key-segs model)] (unless (empty? k) k)))
-          visible-count (min (length ta-lines) (+ (- (m/composer-visible-rows model) (length under-lines)) (if one-hidden 1 0)))
-          [above below] (if one-hidden [0 0] [above below])
+    (let [visible-count (min (length ta-lines) (+ (- (m/composer-visible-rows model) (length under-lines)) top-lent bottom-lent))
+          [above below] [(- above top-lent) (- below bottom-lent)]
           pad (fn [n where] (if (pos? n) [(run (string "+" n " line" (if (= n 1) "" "s") " " where) :muted)] []))]
-      (def top-pad (not (and one-hidden (= 1 ((editor/hidden-lines ed) 0)))))
+      (def top-pad (zero? top-lent))
       (when top-pad (array/push rows (pad above "above")))
       (for i 0 (max 1 visible-count)
         (def line (get ta-lines i ""))
@@ -993,23 +1003,29 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                     (cond (and status (not under)) [(merge (run line hint-tone) {:dim (not (status :error-p))})]
                           (and ghost (= i (dec visible-count))) [;(text-run i (ghost-typed model line)) (seg :text ghost :tone :muted :dim true)]
                           (text-run i line))))
+      (def last-text (dec (length rows)))
       (each l under-lines (array/push rows [(run l hint-tone)]))
       # A status cut short ends on its count of more lines: a click there
       # reads it whole (tui/mouse).
       (when (or under-cut (and status (not under) status-cut (= visible-count (length ta-lines))))
         (put model :composer-more-row (dec (length rows))))
-      (unless (and one-hidden top-pad) (array/push rows (pad below "below")))
-      # The prompt's mark: a `>' two columns before the draft's first line,
-      # only while it shows (scrolled off, the "+N lines above" row says so).
+      (when (zero? bottom-lent) (array/push rows (pad below "below")))
+      # The prompt's mark two columns before the draft's first line while
+      # it shows; on a lent row, `↑N', the lines of the draft above it.
       (def first-text (if top-pad 1 0))
-      (when-let [_ (zero? above)
+      (def mark (cond (zero? above) ">" (not top-pad) (string "↑" above)))
+      (when-let [_ mark
                  segs (get rows first-text)
                  s (first segs)]
-        (when (and (>= indent 2) (string/has-prefix? (lay/spaces indent) (s :text)))
+        (def mw (theme/text-display-width mark))
+        (when (and (>= indent (inc mw)) (string/has-prefix? (lay/spaces indent) (s :text)))
           (put rows first-text
-               [(seg :text (string (lay/spaces (- indent 2)) "> ") :tone (if steering :tool :muted))
+               [(seg :text (string (lay/spaces (- indent 1 mw)) mark " ") :tone (if steering :tool :muted))
                 (merge s {:text (string/slice (s :text) indent)})
                 ;(array/slice segs 1)])))
+      # `↓N' at the last draft row's right end: the lines below it, which
+      # Enter sends too.
+      (def more-below (when (and (pos? below) (pos? bottom-lent)) [(seg :text (string "↓" below) :tone :muted)]))
       # The box on its surface, the steer rail left of it; the last row
       # names the keys at its right while they fit.
       (def last-row (dec (length rows)))
@@ -1021,10 +1037,13 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           (layout/row {:width 2 :pad [0 0 0 1]} (layout/block (array/new-filled (length rows) side) :width 1))
           (panel/panel {:ground surface :width (m/composer-box-width width)}
             ;(seq [[i segs] :pairs rows]
-               (if (and keys (= i last-row))
+               (cond
+                 (and keys (= i last-row))
                  (layout/row {}
                    (bar/node {:left segs :min-width (+ 2 (lay/segs-display-width segs))})
                    keys-node)
+                 (and more-below (= i last-text))
+                 (bar/node {:left segs :right [more-below] :min-gap 1 :fallback-gap 0 :trail 1})
                  (bar/node {:left segs})))))
         width (length rows) :pen (lay/pen bg)))
       # Its keys' click targets, in the composer's own columns and row
