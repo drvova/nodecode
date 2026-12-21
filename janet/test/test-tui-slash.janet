@@ -5271,4 +5271,17 @@
       (check (rows-carry? rows (string "› /" picked)) (string h " rows: Down's row is the one in view\n" (string/join rows "\n")))
       (press model :escape))))
 
+(deftest "/usage with one session in range still offers the arrows that walk its overflowing rows"
+  (def one (usage-answer "7d"))
+  (put one "sessions" @[((one "sessions") 0)])
+  (put-in one ["totals" "sessions"] 1)
+  (stub-account @{"/api/gateway/usage?range=7d" one "/api/gateway/account?fresh=1" @{:error "not signed in"}})
+  (each [w h] [[80 24] [56 18]]
+    (def model (frame-model w h))
+    (put model :client @{})
+    (frame/run-slash model "/usage 7d")
+    (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (rows-carry? frame "navigate") (string w "x" h ": the key row names the arrows:\n" (string/join frame "\n")))
+    (press model :escape)))
+
 (finish)

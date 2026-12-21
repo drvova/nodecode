@@ -2158,7 +2158,9 @@
     (def i (inc (or (at us k) (dec (length us)))))
     [;(array/slice us 0 i) unit ;(array/slice us i)])
   (def rows (picker-visible-rows dialog))
-  (def walkable (count |(and (not (nil? ($ :value))) (not ($ :heading))) rows))
+  # The rows the arrows land on: past headings and a wrapped row's rest,
+  # a row with no value too (/usage's stats are walked like its sessions).
+  (def walkable (count |(not (or ($ :heading) ($ :continuation))) rows))
   # (A report's arrows scroll it, no row walked: its hint stands.)
   (def us (cond (and (> walkable 1) (not (at units "↑↓"))) (put-after units "esc" ["↑↓" "navigate"])
                 (and (<= walkable 1) (not (report-rows? rows)))
