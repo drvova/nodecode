@@ -184,6 +184,13 @@
 (defn- tab-value [dialog]
   (when-let [tabs (dialog :tabs) tab (get tabs (dialog :tab))] (tab :value)))
 
+(defn- search-ghost
+  "What DIALOG's empty search field says may be typed: its tab's own words
+  (what that tab's search looks through), its own, else Type to search…"
+  [dialog]
+  (def p (or (get (get (dialog :tabs) (dialog :tab)) :search-placeholder) (dialog :search-placeholder)))
+  (if (pos? (length p)) p "Type to search…"))
+
 (defn- wrap-columns
   "[KEYS MARKS] the key and mark columns the painter lays for ROWS, a
   dialog's, as wide as the widest of each (a tabbed key takes none)."
@@ -409,13 +416,17 @@
   "Move the strip DELTA tabs, wrapping; the list at its top, or on the row
   the dialog's :seat-value (fn [dialog] -> value) names when that tab shows
   it (the model in use, back on /model's Main).  The value highlighted on
-  the tab left is kept in :tab-left-value for it."
+  the tab left is kept in :tab-left-value for it.  A search typed on a tab
+  that looks through other things (its own :search-placeholder, /models'
+  Backup) is left with it."
   [dialog delta]
   (when-let [tabs (dialog :tabs)]
     (put dialog :tab-left-value (picker-highlighted-value dialog))
     # A click on the tab left is no first click on this one's row.
     (put dialog :last-click nil)
+    (def searched (search-ghost dialog))
     (put dialog :tab (% (+ (% (+ (dialog :tab) delta) (length tabs)) (length tabs)) (length tabs)))
+    (unless (= searched (search-ghost dialog)) (put dialog :search ""))
     (forget-visible-memo dialog)
     # A dialog whose rows differ by tab lays them out again (:on-tab).
     (when-let [f (dialog :on-tab)] (f dialog))
@@ -1556,13 +1567,6 @@
   [;(if (pos? lo) [(seg :text "… " :tone :muted :target [:dialog-tab (dec lo)])] [])
    ;(seq [i :range [lo (inc hi)] s :in (if (= i lo) [(segs (* 2 i))] [(segs (dec (* 2 i))) (segs (* 2 i))])] s)
    ;(if (< hi (dec n)) [(seg :text " …" :tone :muted :target [:dialog-tab (inc hi)])] [])])
-
-(defn- search-ghost
-  "What DIALOG's empty search field says may be typed: its tab's own words
-  (what that tab's search looks through), its own, else Type to search…"
-  [dialog]
-  (def p (or (get (get (dialog :tabs) (dialog :tab)) :search-placeholder) (dialog :search-placeholder)))
-  (if (pos? (length p)) p "Type to search…"))
 
 (defn- third-row-segs [dialog room]
   (cond (not (dialog :searchable))

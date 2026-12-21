@@ -1432,4 +1432,20 @@
   (dialog/set-dialog model nil)
   (cells/api "POST" "/api/gateway/failover" {"chain" []}))
 
+(deftest "/models: a model search typed on Main is left there when Tab moves to Backup, which searches backups"
+  (def model (m/make-model :session-id "s-ms"))
+  (frame/update model (msg/window-size 120 36))
+  (models/open-models-picker model)
+  (each c ["z" "z" "9"] (press model c))
+  (check (= "zz9" ((dialog/current model) :search)) "typed into Main's search")
+  (press model :tab)
+  (check (= "zz9" ((dialog/current model) :search)) "Auxiliary lists the same models: the search stays")
+  (press model :tab) (press model :tab)
+  (def d (dialog/current model))
+  (check (= 3 (d :tab)) "on Backup")
+  (check (= "" (d :search)) (string "the model search is not a backups search: " (d :search)))
+  (check (not (find |(string/find "Nothing matches" $) (visible model))) (string/format "%j" (visible model)))
+  (check (find |(= "Add a backup…" $) (visible model)))
+  (dialog/set-dialog model nil))
+
 (finish)
