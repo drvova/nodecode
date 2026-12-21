@@ -54,7 +54,7 @@
     $math/asin $math/acos $math/atan $math/sinh $math/cosh $math/tanh $math/atan2 $math/pow $math/hypot $math/gcd
     $math/lcm $math/acosh $math/asinh $math/atanh $math/erf $math/erfc $math/next $math/frexp $math/ldexp
     $buffer/fill $cfunction? $struct/rawget $fiber/maxstack $fiber/setmaxstack $os/arch $os/compiler $os/cpu-count
-    $os/link $os/symlink $os/readlink $os/umask $janet/config-bits $math/pi $math/e $math/inf $math/-inf $math/nan $math/int-min $math/int-max $math/int32-min
+    $os/link $os/symlink $os/readlink $os/umask $os/setlocale $os/posix-fork $os/posix-chroot $ev/give-supervisor $ev/all-tasks $ev/to-file $debug/lineage $debug/arg-stack $janet/config-bits $math/pi $math/e $math/inf $math/-inf $math/nan $math/int-min $math/int-max $math/int32-min
     $math/int32-max $math/random $math/seedrandom $nan? $array/new $array/weak $array/new-filled $array/clear $array/ensure
     $array/trim $array/fill $array/insert $array/remove $array/join $array/slice $tuple/slice $tuple/join $tuple/type
     $tuple/sourcemap $tuple/setmap $buffer/from-bytes $buffer/push-at $buffer/format-at $buffer/blit
@@ -2103,10 +2103,27 @@
   (define (emit-checked sig val)
     (let ([v (emit sig val)])
       (if (cancel-token? v) ($error (cancel-token-error v)) v)))
+  ;; The fibers resume has entered and not yet left, innermost first: the child links
+  ;; (fiber->child) that debug/lineage follows.
+  (define-thread-local fiber-chain 12 '())
+  (define ($debug/lineage fb)
+    (unless (jfiber? fb) (jfail "bad slot #0, expected fiber, got ~a" ($describe fb)))
+    ;; Outermost first. The root task is entered by the event loop, not by resume.
+    (let* ([chain (reverse fiber-chain)]
+           [chain (if (and root-fiber (not (memq root-fiber chain))) (cons root-fiber chain) chain)]
+           [tail (or (memq fb chain) (list fb))]
+           [a ($make-array)])
+      (for-each (lambda (f) ($array/push a f)) tail)
+      a))
+  ;; janetc fibers keep no Janet value stack, so no arguments are ever pending on one.
+  (define ($debug/arg-stack fb)
+    (unless (jfiber? fb) (jfail "bad slot #0, expected fiber, got ~a" ($describe fb)))
+    ($make-array))
   (define (resume-raw fb val)
-    (let ([st (jfiber-status fb)] [prev current-fiber])
+    (let ([st (jfiber-status fb)] [prev current-fiber] [chain fiber-chain])
       (when (memq st terminal-statuses) (jfail "cannot resume fiber with status :~a" st))
       (set! current-fiber fb)
+      (set! fiber-chain (cons fb chain))
       (unless root-fiber (set! root-fiber fb))
       (let ([r (call/1cc
                  (lambda (ret)
@@ -2114,6 +2131,7 @@
                    (jfiber-status-set! fb 'alive)
                    (if (eq? st 'new) (fiber-start fb val) ((jfiber-k fb) val))))])
         (set! current-fiber prev)
+        (set! fiber-chain chain)
         (when (eq? root-fiber fb) (unless prev (set! root-fiber #f)))
         r)))
   (define (resume-with fb val)
@@ -3768,6 +3786,12 @@
             (put-bytevector out (bytes-of 'ev/write data))
             (flush-output-port out)
             jnil))))
+  ;; (ev/to-file stream): a core/file over the stream's own ports. Janet dups the descriptor;
+  ;; here closing either closes both.
+  (define ($ev/to-file s)
+    (cond [(jstream? s) (make-jfile (jstream-in s) (jstream-out s))]
+          [(jsock? s) (jfail "cannot make file from stream")]
+          [else (jfail "bad slot #0, expected core/stream, got ~a" ($describe s))]))
   (define ($ev/close s)
     (if (jsock? s)
         (begin (when (jsock-fd s) (sock-close! (jsock-fd s)) (jsock-fd-set! s #f)) jnil)
@@ -4824,6 +4848,8 @@
   (define-thread-local parked 6 0)
   (define (schedule! fb v)
     (unless (jfiber-canceled? fb)
+      ;; ev.c janet_schedule_general: a fiber's first schedule makes it an active task.
+      (when (fx= (jfiber-sched fb) 0) (active-task-add! fb))
       (when (jfiber-wait fb) (set! parked (fx- parked 1)))
       (jfiber-wait-set! fb #f)
       (let* ([id (fx+ (jfiber-sched fb) 1)] [cell (list (cons* fb v id))])
@@ -4832,6 +4858,23 @@
         (if (null? ready) (begin (set! ready cell) (set! ready-tail cell))
             (begin (set-cdr! ready-tail cell) (set! ready-tail cell))))))
   (define (await req) (emit-checked sig-await req))
+  ;; ev.c active_tasks: an eq-hashtable of this thread's tasks, made on first use.
+  (define-thread-local active-tasks 11 #f)
+  (define (active-task-add! fb)
+    (unless active-tasks (set! active-tasks (make-eq-hashtable)))
+    (eq-hashtable-set! active-tasks fb #t))
+  (define (active-task-remove! fb) (when active-tasks (eq-hashtable-delete! active-tasks fb)))
+  ;; (ev/all-tasks): in no particular order, as Janet's comes in hash-table order.
+  (define ($ev/all-tasks)
+    (let ([a ($make-array)])
+      (when active-tasks (vector-for-each (lambda (fb) ($array/push a fb)) (hashtable-keys active-tasks)))
+      a))
+  ;; (ev/give-supervisor tag & payload): the tuple goes to the current task's supervisor
+  ;; channel, waiting if it is full, as janet_channel_push mode 0.
+  (define ($ev/give-supervisor tag . payload)
+    (let ([sup (and root-fiber (jfiber-sup root-fiber))])
+      (when sup ($ev/give sup (list->vector (cons tag payload))))
+      jnil))
   (define (task-of-current)
     (let loop ([f current-fiber]) (and f f)))
   (define ($ev/go f . opt)
@@ -5162,7 +5205,9 @@
              (let* ([e (car ready)] [fb (car e)])
                (set! ready (cdr ready))
                (jfiber-canceled?-set! fb #f)
-               (when (fx= (cddr e) (jfiber-sched fb)) (step! fb (cadr e) root))
+               (when (fx= (cddr e) (jfiber-sched fb))
+                 (step! fb (cadr e) root)
+                 (unless (fiber-unfinished? fb) (active-task-remove! fb)))
                (loop))]
             [(and (pair? timers) (<= (car (car timers)) (now)))
              (let ([t (car timers)])
@@ -5276,7 +5321,8 @@
   (define (reset-loop-state!)
     (set! current-fiber #f) (set! root-fiber #f) (set! base-launch #f)
     (set! ready '()) (set! ready-tail '()) (set! timers '()) (set! parked 0) (set! pollers '())
-    (set! intr-deadlines '()) (set! closed-copies #f))
+    (set! intr-deadlines '()) (set! closed-copies #f)
+    (set! active-tasks #f) (set! fiber-chain '()))
   ;; The new thread's body: runs main as the only task of a fresh event loop. done is a
   ;; thread channel that receives one value when the loop ends.
   (define (thread-main main value task-id? sup done)
@@ -5989,6 +6035,57 @@
     (sandbox-assert sb-fs-write)
     (load-libc!)
     ((foreign-procedure (if windows? "_umask" "umask") (int) int) (unix-mode "os/umask" mask)))
+  (define ($os/setlocale . opt)
+    (sandbox-assert sb-locale)
+    (when (fx> (length opt) 2) (jfail "arity mismatch, expected 0 to 2, got ~a" (length opt)))
+    (load-libc!)
+    (let* ([name (if (or (null? opt) (eq? (car opt) jnil)) #f (jnative (to-string (car opt))))]
+           [cat (if (or (fx< (length opt) 2) (eq? (cadr opt) jnil)) "all"
+                    (let ([c (cadr opt)])
+                      (if (and (jkw? c) (member (jkw-name c) '("all" "collate" "ctype" "monetary" "numeric" "time")))
+                          (jkw-name c)
+                          (jfail "expected one of :all, :collate, :ctype, :monetary, :numeric, or :time, got ~a" ($describe c)))))]
+           ;; The LC_* constants of glibc, macOS and the BSDs, and Windows.
+           [n (cdr (assoc cat (cond [macos? '(("all" . 0) ("collate" . 1) ("ctype" . 2) ("monetary" . 3) ("numeric" . 4) ("time" . 5))]
+                                    [windows? '(("all" . 0) ("collate" . 1) ("ctype" . 2) ("monetary" . 3) ("numeric" . 4) ("time" . 5))]
+                                    [else '(("all" . 6) ("collate" . 3) ("ctype" . 0) ("monetary" . 4) ("numeric" . 1) ("time" . 2))])))]
+           [r ((foreign-procedure "setlocale" (int void*) void*) n
+               (if name (let* ([b (string->utf8 name)] [m (foreign-alloc (fx+ 1 (bytevector-length b)))])
+                          (do ([i 0 (fx+ i 1)]) ((fx= i (bytevector-length b))) (foreign-set! 'unsigned-8 m i (bytevector-u8-ref b i)))
+                          (foreign-set! 'unsigned-8 m (bytevector-length b) 0)
+                          m)
+                   0))])
+      (if (eqv? r 0) jnil
+          (let loop ([i 0])
+            (if (fx= 0 (foreign-ref 'unsigned-8 r i))
+                (let ([b (make-bytevector i)])
+                  (do ([j 0 (fx+ j 1)]) ((fx= j i)) (bytevector-u8-set! b j (foreign-ref 'unsigned-8 r j)))
+                  (from-native (utf8->string b)))
+                (loop (fx+ i 1)))))))
+  ;; (os/posix-fork): nil in the child, else a core/process for the child's pid. Program
+  ;; output is flushed first, so the child does not repeat buffered text.
+  (define ($os/posix-fork)
+    (sandbox-assert sb-subprocess)
+    (when windows? (jfail "not supported on Windows"))
+    (load-libc!)
+    (flush-output-port (current-output-port))
+    (flush-output-port (current-error-port))
+    (let loop ()
+      (let ([r ((foreign-procedure "fork" () int))])
+        (cond [(and (fx= r -1) (eqv? (last-errno) 4)) (loop)]
+              [(fx= r -1) (jfail "~a" (last-errno-string))]
+              [(fx= r 0) jnil]
+              [else (make-jproc r jnil jnil jnil #f #f #f)]))))
+  (define ($os/posix-chroot dir)
+    (sandbox-assert sb-chroot)
+    (when windows? (jfail "not supported on Windows or Plan 9"))
+    (load-libc!)
+    (let ([d (jnative (to-string dir))])
+      (let loop ()
+        (let ([r ((foreign-procedure "chroot" (string) int) d)])
+          (cond [(and (fx= r -1) (eqv? (last-errno) 4)) (loop)]
+                [(fx= r -1) (jfail "~a" (last-errno-string))]
+                [else jnil])))))
   ;; The ISA and C compiler of the Chez build running the program, in os.c's names.
   (define ($os/arch)
     (let ([mt (symbol->string (machine-type))])

@@ -1493,3 +1493,469 @@
   [&keys configs]
   (each bundle (bundle/topolist)
     (bundle/reinstall bundle ;(kvs configs))))
+
+# ---- modules and documentation (boot.janet) ------------------------------------------
+# module/paths, module/find and the tables below are boot.janet's. janetc's import and
+# require do their own search (see README, Modules) and do not consult them.
+(defn- check-dyn-relative [x] (if (string/has-prefix? "@" x) x))
+(defn- check-relative [x] (if (string/has-prefix? "." x) x))
+(defn- check-preloadable [x] (if-not (or (string/has-prefix? "/" x) (string/find "." x) (string/find "@" x)) x))
+(defn- check-is-dep [x] (unless (or (string/has-prefix? "/" x) (string/has-prefix? "@" x) (string/has-prefix? "." x)) x))
+(defn- check-project-relative [x] (if (string/has-prefix? "/" x) x))
+(def module/cache @{})
+(def module/loading @{})
+(defn- module-add-paths-to [mp ext loader]
+  (defn- find-prefix
+    [pre]
+    (or (find-index |(and (string? ($ 0)) (string/has-prefix? pre ($ 0))) mp) 0))
+  (def dyn-index (find-prefix ":@all:"))
+  (array/insert mp dyn-index [(string ":@all:" ext) loader check-dyn-relative])
+  (def all-index (find-prefix ".:all:"))
+  (array/insert mp all-index [(string ".:all:" ext) loader check-project-relative])
+  (def sys-index (find-prefix ":sys:"))
+  (array/insert mp sys-index [(string ":sys:/:all:" ext) loader check-is-dep])
+  (def curall-index (find-prefix ":cur:/:all:"))
+  (array/insert mp curall-index [(string ":cur:/:all:" ext) loader check-relative])
+  mp)
+(defn- module-add-file-extension-to [mp ext loader]
+  (assert (string/has-prefix? "." ext) "file extension must have . prefix")
+  (array/insert mp 0 [":all:" loader (fn :check-ext [x] (string/has-suffix? ext x))])
+  mp)
+# The prelude splices definitions only, so boot.janet's top-level setup calls run here.
+(def module/paths
+  (do
+    (def mp @[])
+    (module-add-paths-to mp ":native:" :native)
+    (module-add-paths-to mp "/init.janet" :source)
+    (module-add-paths-to mp ".janet" :source)
+    (module-add-paths-to mp ".jimage" :image)
+    (module-add-file-extension-to mp ".janet" :source)
+    (module-add-file-extension-to mp ".jimage" :source)
+    (module-add-file-extension-to mp ".so" :native)
+    (module-add-file-extension-to mp ".dll" :native)
+    (array/insert mp 0
+                  [(fn is-cached [path] (if (in (dyn *module-cache* module/cache) path) path))
+                   :preload
+                   check-preloadable])
+    mp))
+(defn module/add-paths [ext loader]
+  (module-add-paths-to (dyn *module-paths* module/paths) ext loader))
+(defn module/add-file-extension [ext loader]
+  (module-add-file-extension-to (dyn *module-paths* module/paths) ext loader))
+(defn module/add-syspath
+  [path]
+  (def copies @[])
+  (var last-index 0)
+  (def mp (dyn *module-paths* module/paths))
+  (eachp [index entry] mp
+    (def pattern (first entry))
+    (when (and (string? pattern) (string/has-prefix? ":sys:/" pattern))
+      (set last-index index)
+      (array/push copies [(string/replace ":sys:" path pattern) ;(drop 1 entry)])))
+  (array/insert mp (+ 1 last-index) ;copies)
+  mp)
+(defn- mod-filter
+  [x path]
+  (case (type x)
+    :nil path
+    :string (string/has-suffix? x path)
+    (x path)))
+(defn module/find
+  [path &opt find-all]
+  (var ret nil)
+  (def mp (dyn *module-paths* module/paths))
+  (def all-matches (if find-all @[]))
+  (each [p mod-kind checker] mp
+    (when (mod-filter checker path)
+      (if (function? p)
+        (when-let [res (p path)]
+          (set ret [res mod-kind])
+          (if find-all (array/push all-matches ret) (break)))
+        (do
+          (def fullpath (string (module/expand-path path p)))
+          (when (fexists fullpath)
+            (set ret [fullpath mod-kind])
+            (if find-all (array/push all-matches ret) (break)))))))
+  (if find-all (break all-matches))
+  (if ret ret
+    (let [expander (fn :expander [[t _ chk]]
+                     (when (string? t)
+                       (when (mod-filter chk path)
+                         (module/expand-path path t))))
+          paths (filter identity (map expander mp))
+          str-parts (interpose "\n    " paths)]
+      [nil (string "could not find module " path ":\n    " ;str-parts)])))
+# :native and :image are boot.janet's; janetc's `native` is missing, so :native fails.
+(def module/loaders
+  @{:native (fn native-loader [path &] (error "native modules can only be imported at build time in janetc"))
+    :source (fn source-loader [path args]
+              (def ml (dyn *module-loading* module/loading))
+              (put ml path true)
+              (defer (put ml path nil)
+                (dofile path ;args)))
+    :preload (fn preload-loader [path & args]
+               (def mc (dyn *module-cache* module/cache))
+               (when-let [m (in mc path)]
+                 (if (function? m)
+                   (set (mc path) (m path ;args))
+                   m)))
+    :image (fn image-loader [path &] (load-image (slurp path)))})
+
+(defn doc-format
+  `Reformat a docstring to wrap a certain width. Docstrings can either be plaintext
+  or a subset of markdown. This allows a long single line of prose or formatted text to be
+  a well-formed docstring. Returns a buffer containing the formatted text.`
+  [str &opt width indent colorize]
+
+  (default indent 4)
+  (def max-width (- (or width (dyn *doc-width* 80)) 8))
+  (def has-color (if (not= nil colorize)
+                   colorize
+                   (dyn *doc-color*)))
+
+  # Terminal codes for emission/tokenization
+  (def delimiters
+    (if has-color
+      {:code ["\e[97m" "\e[39m"]
+       :italics ["\e[3m" "\e[23m"]
+       :bold ["\e[1m" "\e[22m"]}
+      {:code ["`" "`"]
+       :italics ["*" "*"]
+       :bold ["**" "**"]}))
+  (def modes @{})
+  (defn toggle-mode [mode]
+    (def active (get modes mode))
+    (def delims (get delimiters mode))
+    (put modes mode (not active))
+    (delims (if active 1 0)))
+
+  # Parse state
+  (var cursor 0) # indexes into string for parsing
+  (var stack @[]) # return value for this block.
+
+  # Traversal helpers
+  (defn c [] (get str cursor))
+  (defn cn [n] (get str (+ n cursor)))
+  (defn c++ [] (let [ret (get str cursor)] (++ cursor) ret))
+  (defn c+=n [n] (let [ret (get str cursor)] (+= cursor n) ret))
+  # skip* functions return number of characters matched and advance the cursor.
+  (defn skipwhite []
+    (def x cursor)
+    (while (= (c) (chr " ")) (++ cursor))
+    (- cursor x))
+  (defn skipline []
+    (def x cursor)
+    (while (let [y (c)] (and y (not= y (chr "\n")))) (++ cursor))
+    (c++)
+    (- cursor x))
+
+  # Detection helpers - return number of characters matched
+  (defn ul? []
+    (let [x (c) x1 (cn 1)]
+      (and
+        (= x1 (chr " "))
+        (or (= x (chr "*")) (= x (chr "-")))
+        2)))
+  (defn ol? []
+    (def old cursor)
+    (while (and (>= (c) (chr "0")) (<= (c) (chr "9"))) (c++))
+    (let [c1 (c) c2 (cn 1) c* cursor]
+      (set cursor old)
+      (if (and (= c1 (chr ".")) (= c2 (chr " ")))
+        (- c* cursor -2))))
+  (defn fcb? [] (if (= (chr "`") (c) (cn 1) (cn 2)) 3))
+  (defn nl? [] (= (chr "\n") (c)))
+
+  # Parse helper
+  # parse-* functions push nodes to `stack`, and return
+  # the indentation they leave the cursor on.
+
+  (var parse-blocks nil) # mutual recursion
+  (defn getslice [from to]
+    (def to (min to (length str)))
+    (string/slice str from to))
+  (defn push [x] (array/push stack x))
+
+  (defn parse-list [bullet-check initial indent]
+    (def temp-stack @[initial])
+    (def old-stack stack)
+    (set stack temp-stack)
+    (var current-indent indent)
+    (while (and (c) (>= current-indent indent))
+      (def item-indent
+        (when-let [x (bullet-check)]
+          (c+=n x)
+          (+ indent (skipwhite) x)))
+      (unless item-indent
+        (set current-indent (skipwhite))
+        (break))
+      (def item-stack @[])
+      (set stack item-stack)
+      (set current-indent (parse-blocks item-indent))
+      (set stack temp-stack)
+      (push item-stack))
+    (set stack old-stack)
+    (push temp-stack)
+    current-indent)
+
+  (defn add-codeblock [indent start end]
+    (def replace-chunk (string "\n" (string/repeat " " indent)))
+    (push @[:cb (string/replace-all replace-chunk "\n" (getslice start end))])
+    (skipline)
+    (skipwhite))
+
+  (defn parse-fcb [indent]
+    (c+=n 3)
+    (skipline)
+    (c+=n indent)
+    (def start cursor)
+    (var end cursor)
+    (while (c)
+      (if (fcb?) (break))
+      (skipline)
+      (set end cursor)
+      (skipwhite))
+    (add-codeblock indent start end))
+
+  (defn parse-icb [indent]
+    (var current-indent indent)
+    (def start cursor)
+    (var end cursor)
+    (while (c)
+      (skipline)
+      (set end cursor)
+      (set current-indent (skipwhite))
+      (if (< current-indent indent) (break)))
+    (add-codeblock indent start end))
+
+  (defn tokenize-line [line]
+    (def tokens @[])
+    (def token @"")
+    (var token-length 0)
+    (defn delim [mode]
+      (def d (toggle-mode mode))
+      (if-not has-color (+= token-length (length d)))
+      (buffer/push token d))
+    (defn endtoken []
+      (if (first token) (array/push tokens [(string token) token-length]))
+      (buffer/clear token)
+      (set token-length 0))
+    (forv i 0 (length line)
+      (def b (get line i))
+      (cond
+        (or (= b (chr "\n")) (= b (chr " "))) (endtoken)
+        (= b (chr "`")) (delim :code)
+        (not (modes :code))
+        (cond
+          (= b (chr `\`)) (do
+                            (++ token-length)
+                            (buffer/push token (get line (++ i))))
+          (= b (chr "*"))
+          (if (= (chr "*") (get line (+ i 1)))
+            (do (++ i)
+              (delim :bold))
+            (delim :italics))
+          (do (++ token-length) (buffer/push token b)))
+        (do (++ token-length) (buffer/push token b))))
+    (endtoken)
+    (tuple/slice tokens))
+
+  (set
+    parse-blocks
+    (fn parse-blocks [indent]
+      (var new-indent indent)
+      (var p-start nil)
+      (var p-end nil)
+      (defn p-line []
+        (unless p-start
+          (set p-start cursor))
+        (skipline)
+        (set p-end cursor)
+        (set new-indent (skipwhite)))
+      (defn finish-p []
+        (when (and p-start (> p-end p-start))
+          (push (tokenize-line (getslice p-start p-end)))
+          (set p-start nil)))
+      (while (and (c) (>= new-indent indent))
+        (cond
+          (nl?) (do (finish-p) (c++) (set new-indent (skipwhite)))
+          (ul?) (do (finish-p) (set new-indent (parse-list ul? :ul new-indent)))
+          (ol?) (do (finish-p) (set new-indent (parse-list ol? :ol new-indent)))
+          (fcb?) (do (finish-p) (set new-indent (parse-fcb new-indent)))
+          (>= new-indent (+ 4 indent)) (do (finish-p) (set new-indent (parse-icb new-indent)))
+          (p-line)))
+      (finish-p)
+      new-indent))
+
+  # Handle first line specially for defn, defmacro, etc.
+  (when (= (chr "(") (in str 0))
+    (skipline)
+    (def first-line (string/slice str 0 (- cursor 1)))
+    (def fl-open (if has-color "\e[97m" ""))
+    (def fl-close (if has-color "\e[39m" ""))
+    (push [[(string fl-open first-line fl-close) (length first-line)]]))
+
+  (parse-blocks 0)
+
+  # Emission state
+  (def buf @"")
+  (var current-column 0)
+
+  # Emission
+  (defn emit-indent [indent]
+    (def delta (- indent current-column))
+    (when (< 0 delta)
+      (buffer/push buf (string/repeat " " delta))
+      (set current-column indent)))
+
+  (defn emit-nl [&opt indent]
+    (buffer/push buf "\n")
+    (set current-column 0))
+
+  (defn emit-word [word indent &opt len]
+    (def last-byte (last buf))
+    (when (and
+            last-byte
+            (not= last-byte (chr "\n"))
+            (not= last-byte (chr " ")))
+      (buffer/push buf " ")
+      (++ current-column))
+    (default len (length word))
+    (when (and indent (> (+ 1 current-column len) max-width))
+      (emit-nl)
+      (emit-indent indent))
+    (buffer/push buf word)
+    (+= current-column len))
+
+  (defn emit-code
+    [code indent]
+    (def replacement (string "\n" (string/repeat " " (+ 4 indent))))
+    (emit-indent (+ 4 indent))
+    (buffer/push buf (string/replace-all "\n" replacement code))
+    (if (= (chr "\n") (last code))
+      (set current-column 0)
+      (emit-nl)))
+
+  (defn emit-node
+    [el indent]
+    (emit-indent indent)
+    (if (tuple? el)
+      (let [rep (string "\n" (string/repeat " " indent))]
+        (each [word len] el
+          (emit-word
+            (string/replace-all "\n" rep word)
+            indent
+            len))
+        (emit-nl))
+      (case (first el)
+        :ul (for i 1 (length el)
+              (if (> i 1) (emit-indent indent))
+              (emit-word "* " nil)
+              (each subel (get el i) (emit-node subel (+ 2 indent))))
+        :ol (for i 1 (length el)
+              (if (> i 1) (emit-indent indent))
+              (def lab (string/format "%d. " i))
+              (emit-word lab nil)
+              (each subel (get el i) (emit-node subel (+ (length lab) indent))))
+        :cb (emit-code (get el 1) indent))))
+
+  (each el stack
+    (emit-nl)
+    (emit-node el indent))
+
+  buf)
+
+(defn- print-index
+  "Print bindings in the current environment given a filter function."
+  [fltr]
+  (def bindings (filter fltr (all-bindings)))
+  (def dynamics (map describe (filter fltr (all-dynamics))))
+  (print)
+  (print (doc-format (string "Bindings:\n\n" (string/join bindings " ")) nil nil false))
+  (print)
+  (print (doc-format (string "Dynamics:\n\n" (string/join dynamics " ")) nil nil false))
+  (print "\n    Use (doc sym) for more information on a binding.\n"))
+
+(defn- print-module-entry
+  [x]
+  (def bind-type
+    (string "    "
+            (cond
+              (x :redef) (type (in (x :ref) 0))
+              (x :ref) (string :var " (" (type (in (x :ref) 0)) ")")
+              (x :macro) :macro
+              (x :module) (string :module " (" (x :kind) ")")
+              (type (x :value)))
+            "\n"))
+  (def sm (x :source-map))
+  (def d (x :doc))
+  (print "\n\n"
+         bind-type
+         (when-let [[path line col] sm]
+           (string "    " path (when (and line col) (string " on line " line ", column " col))))
+         (when sm "\n")
+         (if d (doc-format d) "\n    no documentation found.\n")
+         "\n"))
+
+(defn- print-special-form-entry
+  [x]
+  (print "\n\n"
+         "    special form\n\n"
+         "    (" x " ...)\n\n"
+         "    See https://janet-lang.org/docs/specials.html\n\n"))
+
+(defn doc*
+  "Get the documentation for a symbol in a given environment. Function form of `doc`."
+  [&opt sym]
+
+  (cond
+    (string? sym)
+    (print-index (fn [x] (string/find sym x)))
+
+    sym
+    (do
+      (def x (dyn sym))
+      (if (not x)
+        (if (index-of sym '[break def do fn if quasiquote quote
+                            set splice unquote upscope var while])
+          (print-special-form-entry sym)
+          (do
+            (def [fullpath mod-kind] (module/find (string sym)))
+            (if-let [mod-env (in module/cache fullpath)]
+              (print-module-entry {:module true
+                                   :kind mod-kind
+                                   :source-map [fullpath nil nil]
+                                   :doc (in mod-env :doc)})
+              (print "symbol " sym " not found."))))
+        (print-module-entry x)))
+
+    # else
+    (print-index identity)))
+
+(defmacro doc
+  ``
+  Shows documentation for `what` or lists binding names. If `what` is
+  a symbol, shows documentation for that symbol. If `what` is a
+  string, shows all lexical and dynamic binding names in the current
+  environment containing the string. If `what` is not provided, shows
+  all binding names.
+  ``
+  [&opt what]
+  ~(,doc* ',what))
+
+(defn doc-of
+  `Searches all loaded modules in module/cache for a given binding and prints out its documentation.
+  This does a search by value instead of by name. Returns nil.`
+  [x]
+  (var found false)
+  (loop [module-set :in [[root-env] module/cache]
+         module :in module-set
+         value :in module]
+    (let [check (or (get value :ref) (get value :value))]
+      (when (= check x)
+        (print-module-entry value)
+        (set found true)
+        (break))))
+  (if-not found
+    (print "documentation for value " x " not found.")))
+
