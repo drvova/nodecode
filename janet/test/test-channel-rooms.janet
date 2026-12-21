@@ -332,7 +332,9 @@
     (find |(and (= (string id) (string (get-in $ [:json "message_id"])))
                 (string/find words (string (get-in $ [:json "rich_message" "html"] "") (md-of $))))
           (channel-mock/calls tg "/editMessageText")))
-  (array/push (provider :script) {:tools [{:name "eval" :input {"form" "(ev/sleep 2)"}}]})
+  # The call runs long enough that a slow machine still restarts the channels
+  # while the turn runs: a turn already done leaves no line to pause.
+  (array/push (provider :script) {:tools [{:name "eval" :input {"form" "(ev/sleep 6)"}}]})
   (array/push (provider :script) {:text "Counted to three, slowly."})
   (deliver (message 80 "count slowly"))
   (check (wait-until running-lane 15) "the turn runs, its line posted")
