@@ -447,7 +447,8 @@
   with no prompt of its own goes by, named or not, the name an empty field
   leaves it: pre-filled to edit when it has no other, but saved unchanged
   it would freeze (and cut) that name -- nothing is saved, and a fork
-  named otherwise has its name cleared."
+  named otherwise has its name cleared.  A line typed as the command
+  itself, `/rename NAME' out of habit, names it NAME, as /rename would."
   [model sid current &opt after &named prompt derived]
   (def current (when (and (string? current)
                           (not (and (string? prompt) (= (util/one-line prompt) (util/one-line current)))))
@@ -461,6 +462,9 @@
   (put d :on-input
        (fn [model text]
          (dialog/set-dialog model nil)
+         (def text (if-let [[name args] (and text (slash/parse-slash-input text))]
+                     (if (= "rename" (get (slash/find-command name) :name)) (util/unquoted args) text)
+                     text))
          (cond
            (nil? text) (when after (after model nil))
            (and derived (= (util/one-line text) (util/one-line derived)) (or (nil? current) (= current derived)))

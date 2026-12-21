@@ -5439,4 +5439,28 @@ print(json.dumps(res))
     (check (seen word) (string/format "%q shows on some row: %q" word (sorted (keys seen)))))
   (press model :escape))
 
+(deftest "the Rename field takes a typed `/rename NAME' as NAME, not as a name starting /rename"
+  (stub)
+  (def was commands/api-call)
+  (set commands/api-call home/api-call)
+  (set answers @{["POST" "/api/gateway/sessions/s-home/title"] (fn [body] @{"title" (body "title")})})
+  (def model (frame-model 100 30))
+  (commands/rename-session model "s-home" "")
+  (type-string model "/rename Fork branch one")
+  (press model :enter)
+  (check (= "Fork branch one" (get-in (last calls) [2 "title"])) (string/format "%q" (last calls)))
+  (check (= "Named: Fork branch one" (status-said model)) (status-said model))
+  # Quoted as /rename takes it, the quotes go too.
+  (commands/rename-session model "s-home" "Fork branch one")
+  (each _ (range 20) (press model :backspace))
+  (type-string model "/rename \"Second name\"")
+  (press model :enter)
+  (check (= "Second name" (get-in (last calls) [2 "title"])) (string/format "%q" (last calls)))
+  # A name that only mentions the command is kept whole.
+  (commands/rename-session model "s-home" "")
+  (type-string model "Why /rename fails")
+  (press model :enter)
+  (check (= "Why /rename fails" (get-in (last calls) [2 "title"])) (string/format "%q" (last calls)))
+  (set commands/api-call was))
+
 (finish)
