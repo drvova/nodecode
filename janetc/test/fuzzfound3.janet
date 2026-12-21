@@ -69,7 +69,8 @@
 # The C library's tgamma and lgamma.
 (t |(math/gamma 0.5))
 (t |(math/gamma -3.5))
-(t |(math/gamma 100.5))
+# Large results differ in the last digit between C libraries (glibc, ucrt), so this one is a tolerance check.
+(t |(< (math/abs (- (/ (math/gamma 100.5) 9.32096310408272e+156) 1)) 1e-13))
 (t |(math/log-gamma -0.5))
 (t |(math/log-gamma 10))
 

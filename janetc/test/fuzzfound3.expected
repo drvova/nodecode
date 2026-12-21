@@ -48,7 +48,7 @@ false expected array, table or buffer
 (false "arity mismatch, expected at least 1, got 0")
 (true 1.77245385090552)
 (true 0.270088205852269)
-(true 9.32096310408272e+156)
+(true true)
 (true 1.26551212348465)
 (true 12.8018274800815)
 (false "bad slot #0, expected number, got false")
