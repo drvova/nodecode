@@ -589,7 +589,9 @@
        # window's text gets every row before it scrolls.
        [(detail sheet pane {:pad [0 (dec pad) 0 pad]})]
        [(sheet-leaf {:pad [0 0 0 pad]} header)
-        (layout/space :height 1)
+        # Under ten rows the list takes the blank under the title: a row
+        # of the list is worth more there than the air.
+        ;(if (>= height 10) [(layout/space :height 1)] [])
         (item-list sheet pane {:pad [0 (dec pad)]} true)])
     (key-row sheet pane {:pad [0 pad]})))
 

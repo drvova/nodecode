@@ -5776,4 +5776,15 @@
   (check (= "/quit takes no argument; /quit alone quits" (status-said model)) (status-said model))
   (check (= "/quit x" (composer-value model)) (string "the line kept as the alias: " (composer-value model))))
 
+(deftest "sheet: /settings on a short window spends no row on a blank under its title or a lone ▾"
+  (each [w h] [[60 7] [30 7] [60 8]]
+    (def model (frame-model w h))
+    (frame/run-slash model "/settings")
+    (def rows (map string/trimr (sheet-rows model)))
+    (def said (string/format "%dx%d:\n%s" w h (string/join rows "\n")))
+    (check (string/find "Settings" (first rows)) (string "the title first at " said))
+    (check (not= "" (string/trim (get rows 1 ""))) (string "no blank under the title at " said))
+    (check (not (some |(= "▾" (string/trim $)) rows)) (string "the ▾ beside a setting at " said))
+    (check (rows-carry? rows "Default model") (string "the list reaches the Models settings at " said))))
+
 (finish)

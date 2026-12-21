@@ -229,9 +229,12 @@
   [c x y w h count sel offset paint-row &named marks-ink hits on-click items]
   (def offset (let [o (scroll-offset count sel offset h)]
                 (if (and items (> offset sel)) (headings-above items sel o h) o)))
-  (for i 0 (if items (shown-rows items offset (min h (- count offset))) (min h (- count offset)))
+  (def shown (if items (shown-rows items offset (min h (- count offset))) (min h (- count offset))))
+  (for i 0 shown
     (def at (+ offset i))
     (paint-row at (+ y i) (= at sel))
     (when (and hits on-click) (hit/add hits (+ y i) x (+ x w) (fn [& _] (on-click at)))))
-  (when marks-ink (scroll-marks c (+ x w -1) y (+ y h -1) offset h count marks-ink))
+  # The ▾ beside the last row painted: a heading left blank under it
+  # would hold the mark alone.
+  (when marks-ink (scroll-marks c (+ x w -1) y (+ y (max 1 shown) -1) offset h count marks-ink))
   offset)
