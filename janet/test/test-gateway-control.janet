@@ -1101,6 +1101,19 @@
   (check (and short (string/find "25% of 2 turns is less than one turn: name more, or through t1" short)) (string "25% says why: " short))
   (check (not (string/find "tN" short)) short))
 
+(deftest "a fork's name cleared goes back to Fork of its parent's whole name, not one cut at 64 characters"
+  (def parent-name "Greeting experiments with a rather long session name that runs")
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "parent prompt")
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" parent-name})
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (check (= (string "Fork of " parent-name) (gateway/shown-name child)) (gateway/shown-name child))
+  (gateway/materialize-standby child)
+  (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" "Forked try"})
+  (def v (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" ""}))
+  (check (= (string "Fork of " parent-name) (v "title")) (string/format "the cleared name is said whole: %j" v)))
+
 ((m :close))
 (deftest "the store's sessions: a rename is no activity, and a prompted session says so"
   (def st (store/open (util/path-join (scratch-home "store-activity") "history.jsonl")))
@@ -1115,18 +1128,5 @@
   (check (deep= @["s-new" "s-old"] (map |($ :id) (store/sessions st))) "a rename leaves it where it was")
   (check (= before (get (store/session st "s-old") :updated-at)) "and its age as it was")
   (check (= "Renamed" (get (store/session st "s-old") "title")) "named all the same"))
-
-(deftest "a fork's name cleared goes back to Fork of its parent's whole name, not one cut at 64 characters"
-  (def parent-name "Greeting experiments with a rather long session name that runs")
-  (def sid (turn/new-session :cwd (workspace)))
-  (ask sid "parent prompt")
-  (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" parent-name})
-  (def child (util/random-id "s-" 8))
-  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
-  (check (= (string "Fork of " parent-name) (gateway/shown-name child)) (gateway/shown-name child))
-  (gateway/materialize-standby child)
-  (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" "Forked try"})
-  (def v (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" ""}))
-  (check (= (string "Fork of " parent-name) (v "title")) (string/format "the cleared name is said whole: %j" v)))
 
 (finish)
