@@ -616,7 +616,10 @@
   (def [_ tell] (or (node :ask-parts) (turn-ask-parts (node :entry))))
   (def word (cond (= ending "failed") (seg :text "failed" :tone :diff-removed)
                   (= ending "cancelled") (seg :text "stopped" :tone quiet)
-                  (and (node :start) (nil? ending)) (seg :text "open" :tone quiet)))
+                  # The turn in flight reads as the transcript reads it;
+                  # one that started and never ended, and runs no more, says so.
+                  (node :running) (seg :text "running" :tone quiet)
+                  (and (node :start) (nil? ending)) (seg :text "unfinished" :tone quiet)))
   # Steered while it ran: said beside how it ended, the first to give way.
   # A row whose tell is its steer (` + also say kiwi') says so already.
   (def steers (length (entry-steers (node :entry))))
@@ -1162,6 +1165,13 @@
   (def unsent (m/unsent-fork? model))
   (def entries (if unsent @[] entries))
   (def state (tree-fold-index entries))
+  # The turn in flight: the one the frame names, else (its id not known
+  # yet) the head's, the turn a prompt always runs on.
+  (when-let [running (model :turn-in-flight)]
+    (each node (state :nodes)
+      (when (and (node :start) (nil? (node :ending))
+                 (if (string? running) (= running (node :id)) (node :head-p)))
+        (put node :running true))))
   (put state :searching (truthy? (pos? (length (string/trim (or (d :search) ""))))))
   (def rows (tree-fold-rows state))
   (put d :tree-fold state)
@@ -1255,7 +1265,7 @@
                     (do (put d :empty-label (string "tree: " (or (get-in body ["error" "message"]) status)))
                       (dialog/forget-visible-memo d)))))))
   # A turn that ends while it is open reads the tree again, the highlight
-  # kept on its row: the turn shows its calls and its time, not `open'.
+  # kept on its row: the turn shows its calls and its time, not `running'.
   (put d :refresh (fn [model] (load model (get (dialog/picker-highlighted-row d) :value))))
   (load model)
   nil)
