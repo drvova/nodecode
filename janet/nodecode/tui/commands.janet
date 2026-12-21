@@ -2561,7 +2561,11 @@
                                     (index-of (words 0) ["list" "fresh"])
                                     (do (refuse-args model "snapshots" args (verbs/extra-words-text (words 0) (array/slice words 1) (string "/snapshots " (words 0) " takes nothing after it") :command "snapshots")) [model nil])
                                     (do (refuse-args model "snapshots" args
-                                                     (verbs/no-such-text "action" (words 0) "/snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them" :near near))
+                                                     (verbs/no-such-text "action" (words 0)
+                                                                        # Its usage line's choices, so the two never drift.
+                                                                        (string "/snapshots takes " (verbs/joined (string/split "|" (string/trim ((slash/find-command "snapshots") :args) "[]")))
+                                                                                "; alone, it lists them")
+                                                                        :near near))
                                       [model nil])))
                 # It ends in the way back: wrapped, never cut before it.
                 "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p :wrap true)))))

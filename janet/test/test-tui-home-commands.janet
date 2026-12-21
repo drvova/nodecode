@@ -5340,4 +5340,11 @@ print(json.dumps(res))
   (check (= 62 first-whole) (string/format "the whole title first shows at 62 columns, not %q" first-whole))
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
+(deftest "/snapshots with a word it does not take lists its actions with one final or, as its usage line does"
+  (def model (frame-model 100 20))
+  (run-line model "/snapshots zz")
+  (check (= "No action named “zz”: /snapshots takes switch NAME, fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them"
+            (status-said model))
+         (status-said model)))
+
 (finish)
