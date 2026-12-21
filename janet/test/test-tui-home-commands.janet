@@ -5563,4 +5563,12 @@ print(json.dumps(res))
       (press model :escape))
     (press model :escape))))
 
+(deftest "/snapshots with an unknown action quotes the word as typed, case and all"
+  (def model (frame-model 100 24))
+  (run-line model "/snapshots ZZZ qq")
+  (check (string/has-prefix? "No action named “ZZZ”: /snapshots takes switch NAME" (status-said model)) (status-said model))
+  (history/replace-composer-text model "")
+  (run-line model "/snapshots LIST x")
+  (check (string/has-prefix? "/snapshots list takes nothing after it" (status-said model)) (string "a verb in capitals still names it: " (status-said model))))
+
 (finish)

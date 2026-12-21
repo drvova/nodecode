@@ -2583,7 +2583,7 @@
                               # The verb in any case, as command names are, and begun (`fr',
                               # `del'); the names as typed.
                               (def [verb near] (verbs/resolve-choice (get words 0 "") ["list" "switch" "restore" "delete" "rename" "fresh"]))
-                              (when (pos? (length words)) (put words 0 (or verb (string/ascii-lower (words 0)))))
+                              (when verb (put words 0 verb))
                               (cond (or (empty? words) (deep= words @["list"])) (do (open-snapshots-dialog model) [model nil])
                                     # A delete typed asks first, as the picker's Delete does.
                                     (and (= "delete" (words 0)) (= 2 (length words)))
