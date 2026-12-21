@@ -2342,22 +2342,27 @@
                                               (string (if (= "apply" bare-word) "Nothing to apply yet" "Name what to preview")
                                                       ": /" (said-name "import") " AGENT or /" (said-name "import")
                                                       " FOLDER shows the preview, and its Import applies it"))
-                                 # One plain word, no agent's name and no folder here: a
-                                 # slip on an agent's name (`codx'), named as every
-                                 # command's choice is.
-                                 (and bare-word (nil? (worlds/find-world said))
-                                      (not (peg/match ~(+ "." (to (set "/\\~:"))) said))
+                                 # Plain words, the first no agent's name, and no folder
+                                 # here: a slip on an agent's name (`codx', `cladue
+                                 # code'), named as every command's choice is.
+                                 (and (not (empty? words)) (nil? (worlds/find-world (first words))) (nil? (worlds/find-world said))
+                                      (not (peg/match ~(+ "." (to (set "/\\~:\"'"))) said))
                                       (not (util/exists? (util/resolve-path path (m/session-directory model)))))
-                                 (let [near (let [[name near] (verbs/resolve-choice said (worlds/world-names))]
+                                 (let [near (let [[name near] (verbs/resolve-choice (first words) (worlds/world-names))]
                                               (if name [name] near))
                                        found-here (string "/" (said-name "import") " alone lists the agents found here")]
                                    # No near name: the agents it takes, for that list
-                                   # holds only the ones found on this machine.
+                                   # holds only the ones found on this machine.  Words
+                                   # after a near name are more than an agent takes.
                                    (refuse-args model "import" said
                                                 (verbs/no-such-text "agent or folder" said
-                                                                    (if near found-here
-                                                                      (string "/" (said-name "import") " takes an agent ("
-                                                                              (verbs/joined (worlds/world-names)) ") or a folder; " found-here))
+                                                                    (cond (nil? near)
+                                                                          (string "/" (said-name "import") " takes an agent ("
+                                                                                  (verbs/joined (worlds/world-names)) ") or a folder; " found-here)
+                                                                          bare-word found-here
+                                                                          (one? (length near))
+                                                                          (string "/" (said-name "import") " " (first near) " takes nothing after it")
+                                                                          found-here)
                                                                     :near near)))
                                  # An agent named right, then words, and no folder of
                                  # that whole name here: the words are refused.

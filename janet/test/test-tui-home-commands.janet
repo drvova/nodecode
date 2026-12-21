@@ -4663,4 +4663,20 @@ print(json.dumps(res))
   (put model :dialog nil)
   (set answers @{}))
 
+(deftest "/import with a slip on an agent's name and more words names the agent, not a path"
+  (def model (frame-model 100 30))
+  (run-line model "/import cladue code")
+  (check (= "No agent or folder named “cladue code”: did you mean “claude”? /import claude takes nothing after it" (status-said model))
+         (status-said model))
+  (check (= "/import cladue code" (editor/value (model :editor))) "the line stays")
+  (history/replace-composer-text model "")
+  (run-line model "/import nosuchagent at all")
+  (def said (status-said model))
+  (check (string/has-prefix? "No agent or folder named “nosuchagent at all”: /import takes an agent (" said) said)
+  (history/replace-composer-text model "")
+  # A path is still read as a path.
+  (run-line model "/import ./no such folder")
+  (check (not (string/find "No agent or folder named" (or (status-said model) ""))) (status-said model))
+  (history/replace-composer-text model ""))
+
 (finish)
