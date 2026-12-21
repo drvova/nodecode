@@ -844,4 +844,12 @@
   (check (= "a… b" (text/put-at-column "a日b" 1 "…")) "a wide character gives way to the glyph and a blank")
   (check (= "abc" (text/put-at-column "abc" 5 "…")) "past the last column, the row as it is"))
 
+(deftest "text/wrap: a bullet's URL whose host is wider than any row starts beside the bullet"
+  # Moving the scheme and host down a row did not make them fit there
+  # either: the bullet was left alone, then `https://' alone under it.
+  (for w 14 23
+    (def rows (text/wrap "• https://example.com/a/very/long/path/one/two" w :hang 2 :soft true))
+    (check (string/has-prefix? "• https://" (first rows)) (string/format "%d: the URL starts on the bullet's row: %q" w rows))
+    (check (all |(<= (text/display-width $) w) rows) (string/format "%d: no row past the width: %q" w rows))))
+
 (finish)

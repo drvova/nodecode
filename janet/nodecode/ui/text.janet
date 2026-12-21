@@ -403,17 +403,21 @@
                                           (and (<= (display-width t) 3) (not (string/find " " t))))))
         # A URL begun on the row keeps its scheme and host together there
         # (`https://docs.example.org/'), never the scheme alone at the row's
-        # end.  URL: [the scheme's end, the host's] when the next word is one.
+        # end -- unless they are wider than any row, where moving them down
+        # would only leave the row's words (a bullet) alone above them: the
+        # URL starts there and may break after its scheme.
+        # URL: [the scheme's end, the host's] when the next word is one.
         (def url (and break-end
                       (peg/match ~(* (some (+ (range "az" "AZ" "09") (set "+.-"))) "://" ($)
                                      (any (if-not (set "/ ") 1)) (? "/") ($))
                                  text break-end)))
+        (def wide-host (and url (> (display-width (string/slice text break-end (url 1))) cont-width)))
         (def keep-word (and break-end (> break-end start) (< index len) (wider-than-rows? break-end)
                             (or marker-only (>= (- width break-fw) least))
-                            (or (nil? url) (<= (display-width (string/slice text break-end (url 1))) (- width break-fw)))))
+                            (or (nil? url) wide-host (<= (display-width (string/slice text break-end (url 1))) (- width break-fw)))))
         # Never fewer than eight columns before a break inside a word, or a
         # third of a narrower row: `data-' `team' in eight, not `data-tea' `m'.
-        (def floor-at (max (+ start least) (if keep-word (if url (url 0) break-end) 0)))
+        (def floor-at (max (+ start least) (if keep-word (if (and url (not wide-host)) (url 0) break-end) 0)))
         # After , - / _ . or =, before ? or & (a URL's query), never between
         # the slashes of `://': within the last 32 columns, or anywhere past
         # FLOOR-AT when REACH is :row.  A break after a / or a : (a model's
