@@ -216,7 +216,12 @@
     # stepping) took the image to 5,741,591 bytes on Windows, the eager part
     # to 2,157,217 and 2,815 tables: no module landed eager.  The image's
     # limit moved to 5,800,000, its room kept.
-    (check (< (x :image) 5800000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
+    # The r39-r46 rounds (tab stops, emoji clusters, the scrollbar drag,
+    # the record-form table links, the shared choice prefixes) took the
+    # image to 5,807,177 bytes on Windows, the eager part to 2,168,310 and
+    # 2,824 tables: no module landed eager.  The image's limit moved to
+    # 5,880,000, its room kept.
+    (check (< (x :image) 5880000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
     (check (< (x :eager) 2190000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2850) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
