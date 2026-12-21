@@ -4867,4 +4867,28 @@ print(json.dumps(res))
     (when (= w2 100)
       (check (string/find there r) (string "at 100 columns the whole folder: " r)))))
 
+(deftest "a rewind to the start counts the turns /redo brings back: the turn for one, the 3 turns for three"
+  (def lane-was commands/lane-call)
+  (defn ev [type payload turn] {"type" type "payload" payload "metadata" {"turn_id" turn "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (each [n said] [[1 "Rewound to the start · /redo or /tree brings the turn back"]
+                  [3 "Rewound to the start · /redo or /tree brings the 3 turns back"]]
+    (def model (frame-model 100 30))
+    (set commands/lane-call (fn [model cmd then &]
+                              (then model @{"status" "accepted"
+                                            "response" @{"turn_id" "" "undone_prompt" "say hi" "redo_available" true
+                                                         "conflicts" 0 "undone_turns" n}})))
+    (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+                                          "title" "Main"
+                                          "accumulated_frames"
+                                          [{"event" (ev "turn.input_committed" {"content" "say hi" "role" "user"} "t1")}
+                                           {"event" (ev "turn.started" {"input" "say hi"} "t1")}
+                                           {"event" (ev "turn.completed" {} "t1")}]}})
+    (run-line model "/undo")
+    (put model :resync-pending true)
+    (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+                                          "title" "Main" "accumulated_frames" []}})
+    (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (string/find said screen) (string n ": " screen)))
+  (set commands/lane-call lane-was))
+
 (finish)

@@ -937,8 +937,8 @@
   (when undone-wake (put response "undone_wake" true))
   # Whether /redo can go back to where the head was, and on a redo how many
   # turns it put back on the head line: a /tree Continue leaves several.
+  # A rewind says how many turns it left, the ones /redo brings back.
   (when (redo-origin st sid) (put response "redo_available" true))
-  (when redo
-    (put response "redone_turns"
-         (length (keys (moved-turns parents previous new-head)))))
+  (put response (if redo "redone_turns" "undone_turns")
+       (length (keys (moved-turns parents previous new-head))))
   {:response response :outcome outcome})

@@ -882,10 +882,15 @@
   "A session whose head an /undo or a /tree rewind moved back to its start
   (MODEL's :rewound-to-start) still holds its turns: its empty transcript
   says so in a line, so the screen is that session's, header and meter on
-  it, not a new session's landing."
+  it, not a new session's landing.  It counts the turns the rewind left
+  where the gateway said how many (a number in :rewound-to-start)."
   [model]
-  (when (and (model :rewound-to-start) (paint/home-screen? model))
-    (ig/ingest-system-notice (model :state) "Rewound to the start · /redo or /tree brings the turns back"
+  (def n (model :rewound-to-start))
+  (when (and n (paint/home-screen? model))
+    (ig/ingest-system-notice (model :state)
+                             (string "Rewound to the start · /redo or /tree brings "
+                                     (cond (= n 1) "the turn" (number? n) (string "the " (util/plural n "turn")) "the turns")
+                                     " back")
                              :retention :live-only)
     (put model :transcript-dirty true)))
 

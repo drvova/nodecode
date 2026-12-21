@@ -248,6 +248,19 @@
   (check (= 2 ((back :response) "redone_turns")) (string/format "two turns came back: %j" (back :response)))
   (check (nil? ((back :response) "redo_available")) "and nothing more to redo"))
 
+(deftest "a rewind counts the turns it left: one for an undo, the whole chain for a rewind to the first prompt"
+  (def w (workspace))
+  (def s (turn/new-session :cwd w))
+  (array/push (m :script) {:text "a"}) (def a (ask s "first"))
+  (array/push (m :script) {:text "b"}) (ask s "second")
+  (array/push (m :script) {:text "c"}) (ask s "third")
+  (def one (turn/navigate s @{"direction" "undo"}))
+  (check (= 1 ((one :response) "undone_turns")) (string/format "an undo leaves one turn: %j" (one :response)))
+  (turn/navigate s @{"direction" "redo"})
+  (def all (turn/navigate s @{"target_turn_id" a "boundary" "user_message"}))
+  (check (= "" ((all :response) "turn_id")) "back at the start")
+  (check (= 3 ((all :response) "undone_turns")) (string/format "a rewind to the first prompt leaves three: %j" (all :response))))
+
 (deftest "redo of a session's first turn puts its edit back"
   (def w (workspace))
   (spit (util/path-join w "calc.py") "def add(a, b):\n    return a + b\n")
