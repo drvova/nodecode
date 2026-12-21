@@ -1109,7 +1109,7 @@
          (if (or (some |(not= "limit" $) (keys q))
                  (and limit-text (not (and (int? limit) (pos? limit)))))
            (error-response 400 "invalid_request" "limit must be a single positive integer")
-           (checkpoint/listing-json (organism/store) sid limit))))
+           (checkpoint/listing-json (organism/store) sid shown-name limit))))
 
 (route "checkpoints/*/files"
        (fn [req sid cp]

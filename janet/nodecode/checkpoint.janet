@@ -780,15 +780,17 @@
 (defn listing-json
   "GET /api/gateway/sessions/<id>/checkpoints: the tree picker projection.
   A turn a fork of SID was taken at lists the forks, oldest first, each
-  {session_id title}: the name it goes by, its title else its first prompt.
-  A fork with neither (left before its first prompt, though a /context or
-  /btw stored it) is listed nowhere, as the sessions list lists it not."
-  [st sid &opt limit]
+  {session_id title}: TITLE the name NAME-OF gives it, the one the sessions
+  list and its header go by (a fork rewound past its own prompts goes by
+  `Fork of' its parent's).  A fork never named or prompted (left before its
+  first prompt, though a /context or /btw stored it) is listed nowhere, as
+  the sessions list lists it not."
+  [st sid name-of &opt limit]
   (def forks @{})
   (each s (reverse (store/sessions st))
     (when-let [at (and (= sid (s "parent")) (s "anchor-turn-id"))
-               name (or (s "title") (store/first-prompt-line (own-events st (s :id))))]
-      (array/push (or (forks at) (do (put forks at @[]) (forks at))) @{"session_id" (s :id) "title" name})))
+               _ (or (s "title") (store/first-prompt-line (own-events st (s :id))))]
+      (array/push (or (forks at) (do (put forks at @[]) (forks at))) @{"session_id" (s :id) "title" (name-of (s :id))})))
   (defn row [e]
     (def out (entry-json e))
     (when-let [f (and (= "user_message" (e :kind)) (forks (e :turn-id)))] (put out "forks" f))

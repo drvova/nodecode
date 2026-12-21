@@ -168,7 +168,7 @@
   (store/append (st) w "turn.input_committed" {"message" "then also say grape" "disposition" "steered" "kind" "steer"} :turn-id "tl")
   (store/append (st) w "turn.input_committed" {"message" "[eval 1 exited: exited]" "disposition" "steered" "kind" "wake"} :turn-id "tl")
   (store/append (st) w "turn.completed" {} :turn-id "tl")
-  (def row (find |(= "user_message" ($ "kind")) ((checkpoint/listing-json (st) w) "checkpoints")))
+  (def row (find |(= "user_message" ($ "kind")) ((checkpoint/listing-json (st) w gateway/shown-name) "checkpoints")))
   (check (deep= @["then also say grape"] (row "steers")) (string/format "the steer, not the wake: %j" (row "steers")))
   (check (= "Run sleep 3 then say done" (row "prompt")) "the first line")
   (check (= "/redo" (row "prompt_rest")) (string/format "the rest: %j" (row "prompt_rest"))))
@@ -423,7 +423,7 @@
   (def nums (map |($ :turn-number) (filter |(= "user_message" ($ :kind)) (checkpoint/session-checkpoints (st) child))))
   (check (deep= @[1 2 3] nums) "the listing composes the lineage")
   (def asks (map |[($ "prompt") ($ "inherited")]
-                 (filter |(= "user_message" ($ "kind")) ((checkpoint/listing-json (st) child) "checkpoints"))))
+                 (filter |(= "user_message" ($ "kind")) ((checkpoint/listing-json (st) child gateway/shown-name) "checkpoints"))))
   (check (deep= @[["parent one" true] ["parent two" true] ["child one" nil]] asks)
          (string/format "the turns copied from the parent are marked: %j" asks)))
 
@@ -438,16 +438,31 @@
                                :fork-cursor (store/cursor (st)) :anchor-turn-id p2))
   (array/push (m :script) {:text "c1"})
   (ask child "side quest prompt")
-  (def rows (filter |(= "user_message" ($ "kind")) ((checkpoint/listing-json (st) parent) "checkpoints")))
+  (def rows (filter |(= "user_message" ($ "kind")) ((checkpoint/listing-json (st) parent gateway/shown-name) "checkpoints")))
   (def at (find |(= p2 ($ "turn_id")) rows))
   (check (deep= @[@{"session_id" child "title" "side quest prompt"}] (get at "forks"))
          (string/format "the turn forked at names the fork by its first prompt: %j" (get at "forks")))
   (check (nil? (get (find |(= p1 ($ "turn_id")) rows) "forks")) "a turn no fork was taken at lists none")
   (turn/set-session-title child "Side quest")
-  (check (= "Side quest" (get-in (find |(= p2 ($ "turn_id")) ((checkpoint/listing-json (st) parent) "checkpoints")) ["forks" 0 "title"]))
+  (check (= "Side quest" (get-in (find |(= p2 ($ "turn_id")) ((checkpoint/listing-json (st) parent gateway/shown-name) "checkpoints")) ["forks" 0 "title"]))
          "a named fork by its name")
-  (check (not (find |(get $ "forks") ((checkpoint/listing-json (st) child) "checkpoints")))
+  (check (not (find |(get $ "forks") ((checkpoint/listing-json (st) child gateway/shown-name) "checkpoints")))
          "the fork's own listing marks no fork of the parent's"))
+
+(deftest "a parent's listing names a fork rewound past its own prompt Fork of its parent, as the sessions list does"
+  (def pws (workspace))
+  (def parent (turn/new-session :cwd pws))
+  (array/push (m :script) {:text "p1"})
+  (def p1 (ask parent "say hi"))
+  (def child (turn/new-session :cwd pws :parent parent :kind "fork"
+                               :fork-cursor (store/cursor (st)) :anchor-turn-id p1))
+  (array/push (m :script) {:text "c1"})
+  (ask child "say fork")
+  (defn fork-title [] (get-in (find |(= p1 ($ "turn_id")) ((checkpoint/listing-json (st) parent gateway/shown-name) "checkpoints"))
+                              ["forks" 0 "title"]))
+  (check (= "say fork" (fork-title)) (string "named by its prompt: " (fork-title)))
+  (check (= "accepted" ((turn/navigate child @{"direction" "undo"}) :status)) "the fork's prompt undone")
+  (check (= "Fork of say hi" (fork-title)) (string "then by its parent, not the prompt undone: " (fork-title))))
 
 (deftest "a parent's listing leaves out a fork no prompt was sent in and no name given, as the sessions list does"
   (def pws (workspace))
@@ -460,7 +475,7 @@
   (def named (turn/new-session :cwd pws :parent parent :kind "fork"
                                :fork-cursor (store/cursor (st)) :anchor-turn-id p1))
   (turn/set-session-title named "Named fork")
-  (def at (find |(= p1 ($ "turn_id")) ((checkpoint/listing-json (st) parent) "checkpoints")))
+  (def at (find |(= p1 ($ "turn_id")) ((checkpoint/listing-json (st) parent gateway/shown-name) "checkpoints")))
   (check (deep= @[@{"session_id" named "title" "Named fork"}] (get at "forks"))
          (string/format "only the named fork is listed: %j" (get at "forks")))
   (check (not= bare named)))
@@ -589,7 +604,7 @@
   (def cut (find |(= "c1" ($ :tool-call-id)) rows))
   (check cut "the cut-off call is listed")
   (check (and cut (= "cancelled" (cut :ending)) (= "sh" (cut :tool-name))) (string/format "%j" cut))
-  (def json (checkpoint/listing-json (st) w))
+  (def json (checkpoint/listing-json (st) w gateway/shown-name))
   (check (find |(and (= "tool_result" ($ "kind")) (= "cancelled" ($ "ending"))) (json "checkpoints")) "on the wire too"))
 
 (def port (gateway/start))
