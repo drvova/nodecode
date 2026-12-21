@@ -142,6 +142,12 @@
     "history" (let [n (length (data "units"))] (string (part "label") " · " n " turn" (if (= 1 n) "" "s")))
     (part "label")))
 
+(defn- opens-nothing?
+  "Whether /context's row VALUE over DATA opens nothing: the free room, or
+  history while it holds no turns."
+  [data value]
+  (or (= value :free) (and (= value "history") (empty? (or (data "units") [])))))
+
 (defn context-rows
   "The /context picker's rows: each part (history always), the free room,
   the over-time row when the log holds rounds.  A part's square is its
@@ -430,10 +436,11 @@
              (set ctx (dialog/open-picker-dialog
                model "Context" rows
                (fn [model key]
-                 (cond (= key :time) (context-call model "time" (fn [model v] (open-context-time model v ctx)))
+                 (cond (= key :time) (do (context-call model "time" (fn [model v] (open-context-time model v ctx))) nil)
                        (= key :free) nil
-                       (open-context-part model data key ctx))
-                 nil)
+                       # History with no turns: nothing to open, said in place.
+                       (opens-nothing? cur key) "No turns yet"
+                       (do (open-context-part model data key ctx) nil)))
                :kind :context
                :summary (data "summary") :summary-tone (keyword (data "summary_tone"))
                :summary-rows (context-summary-rows model data)
@@ -447,11 +454,12 @@
                              (put d :gauge-room room)
                              (put d :summary-rows (context-summary-rows model cur room))))
                :selection (or (and back (find-index |(= back ($ :value)) rows)) 0)
-               # The free row opens nothing: Enter keeps the list there, and
-               # is offered only on a row it opens.
+               # The free row, and history with no turns, open nothing:
+               # Enter keeps the list there, and is offered only on a row
+               # it opens.
                :enter-keeps true
                :hint "enter open  esc close  ↑↓ navigate"
-               :hint-for (fn [d] (if (= :free (get (dialog/picker-highlighted-row d) :value))
+               :hint-for (fn [d] (if (opens-nothing? cur (get (dialog/picker-highlighted-row d) :value))
                                    "esc close  ↑↓ navigate" "enter open  esc close  ↑↓ navigate"))))
              # A turn that ends while it is open reads the figures again, in
              # place: the header and the footer move on, and so does it.

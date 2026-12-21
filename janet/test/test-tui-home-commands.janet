@@ -306,6 +306,27 @@
   (press model :escape)
   (check (nil? (dialog/current model)) "one Esc closes it"))
 
+(deftest "/context: history with no turns offers no Enter, and Enter there says so in place"
+  (stub)
+  (def empty-data (merge context-data {"units" @[] "total" 10000
+                                       "parts" @[;(array/slice (context-data "parts") 0 2)
+                                                 @{"key" "history" "label" "history" "tone" "thought" "tokens" 0 "items" @[]}]}))
+  (set answers @{["POST" "/api/gateway/slash"]
+                 (fn [body] (case (body "line")
+                              "/context" @{"text" "context" "context" empty-data}
+                              "/context history" @{"text" "history" "context" empty-data "part" "history"}))})
+  (def model (frame-model))
+  (run-line model "/context")
+  (def d (dialog/current model))
+  (dialog/picker-reseat-selection d "history")
+  (check (= "history · 0 turns" ((dialog/picker-highlighted-row d) :label)) ((dialog/picker-highlighted-row d) :label))
+  (check (not (string/find "enter" ((d :hint-for) d))) ((d :hint-for) d))
+  (press model :enter)
+  (check (= d (dialog/current model)) "the list stays: no empty view opens")
+  (check (= "No turns yet" (status-said model)) (status-said model))
+  (dialog/picker-reseat-selection d "tools")
+  (check (string/find "enter open" ((d :hint-for) d)) "a part with entries still offers Enter"))
+
 (deftest "/evict: a percent, `through TURN', and what it does not offer"
   (stub)
   (set answers @{["POST" "/api/gateway/sessions/s-home/evict"] @{"evicted_turn_count" 2}})
