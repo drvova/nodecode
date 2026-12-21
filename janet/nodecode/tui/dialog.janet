@@ -1666,12 +1666,16 @@
               (def badged (max 0 ;(seq [[w row] :in (map tuple widths (dialog :rows))
                                         :when (and (row :badge) (detailed? row))]
                                     (w 1))))
+              (defn detail-width [r] (theme/text-display-width (string (or (r :detail) "") (or (r :suffix) ""))))
+              (def beside-badged (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) badged 2))
               (when (and (> badged (columns 1))
                          # Not at the cost of the other rows' details: their
                          # counts cut to "2 …" read as nothing.
-                         (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) badged 2)
-                             (max 14 (min 32 (+ 3 (max 0 ;(seq [r :in (dialog :rows) :when (not (r :badge))]
-                                                            (theme/text-display-width (string (or (r :detail) "") (or (r :suffix) ""))))))))))
+                         (>= beside-badged
+                             (max 14 (min 32 (+ 3 (max 0 ;(seq [r :in (dialog :rows) :when (not (r :badge))] (detail-width r)))))))
+                         # Nor of its own, whole: a folded session's `1 fork'
+                         # is what says → opens it.
+                         (>= beside-badged (max 0 ;(seq [r :in (dialog :rows) :when (and (r :badge) (detailed? r))] (detail-width r)))))
                 (put columns 1 badged))
               # Where most rows' details yield (the models, the
               # snapshots), they are the list itself, not a headline over

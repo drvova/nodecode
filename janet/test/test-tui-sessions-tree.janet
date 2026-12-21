@@ -1577,4 +1577,21 @@
   (def fork (find |(= "f" ($ :value)) (commands/session-tree-rows es @{"p" true} nil NOW-MS)))
   (check (= (string "Fork of " long) (fork :shown)) (string "not cut at 64 characters: " (fork :shown))))
 
+(deftest "sessions: a folded current session with a long name keeps its turns and forks count at every width"
+  (def was commands/api-call)
+  (def at (iso (- (* 1000 (os/time)) 60000)))
+  (def es [@{"id" "p" "title" "Greeting experiments with a rather long session name that runs" "parent_id" :null "depth" 0
+             "turn_count" 4 "updated_at" at "working_directory" "/w"}
+           @{"id" "f" "title" "Forked try" "parent_id" "p" "depth" 1 "turn_count" 1 "updated_at" at "working_directory" "/w"}
+           @{"id" "o" "title" "short one" "parent_id" :null "depth" 0 "turn_count" 2 "updated_at" at "working_directory" "/w"}])
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) es)))))
+  (for w 90 121
+    (def model (m/make-model :session-id "p"))
+    (frame/update model (msg/window-size w 30))
+    (commands/open-sessions-dialog model)
+    (def row (or (find |(string/find "Greeting" $) (map lay/plain-frame-row (frame/compose-frame model))) ""))
+    (check (and (string/find "4 turns" row) (string/find "1 fork" row)) (string w ": the details whole: " row))
+    (frame/update model (msg/key :escape)))
+  (set commands/api-call was))
+
 (finish)
