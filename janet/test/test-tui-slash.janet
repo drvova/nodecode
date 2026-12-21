@@ -5867,4 +5867,23 @@
   (check (empty? called) (string/format "nothing read or run: %q" called))
   (set commands/api-call was))
 
+(deftest "sheet: an opened detail page on a window under ten rows spends no row on blanks"
+  (each [w h] [[60 7] [30 8]]
+    (def model (frame-model w h))
+    (frame/run-slash model "/settings")
+    # Painted first: the stacked sheet takes → once it knows it is stacked.
+    (sheet-rows model)
+    (press model :right)
+    (def rows (map string/trimr (sheet-rows model)))
+    (def said (string/format "%dx%d:\n%s" w h (string/join rows "\n")))
+    (check (string/find "Theme" (first rows)) (string "the item's name first at " said))
+    (check (not= "" (string/trim (get rows 1 ""))) (string "no blank under the name at " said))
+    (def now (find-index |(string/find "Now:" $) rows))
+    (check (and now (not= "" (string/trim (get rows (dec now) "")))) (string "no blank above what it is now at " said)))
+  (def model (frame-model 60 12))
+  (frame/run-slash model "/settings")
+  (sheet-rows model)
+  (press model :right)
+  (check (= "" (string/trim (get (sheet-rows model) 1 "x"))) "a taller window keeps the air under the name"))
+
 (finish)
