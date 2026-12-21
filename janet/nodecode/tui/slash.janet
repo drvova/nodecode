@@ -253,7 +253,8 @@
    "redo" "returns to the branch the last rewind left" "fork" "forks here"
    "snapshot" "takes a snapshot of this organism" "backup" "backs this home up" "web" "opens a browser tab"
    "cancel" "stops the running turn" "answer" "opens the oldest open question"
-   "execs" "lists this window's execs" "logout" "signs you out of nodecode.ai on this machine"
+   "execs" "lists this window's execs" "login" "starts a sign-in to nodecode.ai"
+   "logout" "signs you out of nodecode.ai on this machine"
    "doctor" "lists what this organism is missing"})
 
 (defn words-required?

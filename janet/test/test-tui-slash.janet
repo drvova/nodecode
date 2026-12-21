@@ -6491,4 +6491,8 @@
   (check (= "/backup takes no argument; /backup alone backs this home up" (slash/no-args-guard "backup" "zzz"))
          (slash/no-args-guard "backup" "zzz")))
 
+(deftest "/login with words says that /login alone starts a sign-in, not that it opens something"
+  (check (= "/login takes no argument; /login alone starts a sign-in to nodecode.ai" (slash/no-args-guard "login" "x"))
+         (slash/no-args-guard "login" "x")))
+
 (finish)
