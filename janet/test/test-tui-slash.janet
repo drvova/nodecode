@@ -2288,7 +2288,7 @@
   (type-string model "next idea")
   (press model :up)
   (check (= "next idea" (composer-value model)) "the draft stays")
-  (check (string/find "No earlier prompt starts \"next idea\"" (status-said model)) (status-said model))
+  (check (string/find "No earlier prompt starts with “next idea”" (status-said model)) (status-said model))
   )
 
 (deftest "dialog: under a docked panel the band's scroll bar steps aside for the panel's"

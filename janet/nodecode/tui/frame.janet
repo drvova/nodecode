@@ -28,6 +28,7 @@
 (import ../config)
 (import ../term/terminal)
 (import ../util)
+(import ../verbs)
 (import ./theme)
 (import ../ui/layout)
 (import ../ui/bar)
@@ -1404,7 +1405,7 @@
     # short window's one-row composer still steps through a longer draft.
     (and (matches :history-previous) (not empty) (nil? (model :history-index))
          (= 1 (length (editor/visual-rows ed))) (history/composer-cursor-at-end? ed))
-    (composer/show-status model (string "No earlier prompt starts \"" (util/one-line (editor/value ed) :cap 32) "\"") :held true)
+    (composer/show-status model (string "No earlier prompt starts with " (verbs/curly (util/one-line (editor/value ed) :cap 32))) :held true)
     (when-let [action (cond (matches :page-up) :page-up (matches :page-down) :page-down
                             (not empty) nil
                             (matches :scroll-home) :home (matches :scroll-end) :end)]
