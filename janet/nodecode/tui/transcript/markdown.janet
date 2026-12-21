@@ -272,6 +272,28 @@
   (and (< (inc at) end) (= (in text at) 92)
        (string/check-set "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~" (string/from-bytes (in text (inc at))))))
 
+(defn- code-span-close
+  "Where the backtick closing a code span opened at POS sits, or nil when
+  no span opens there."
+  [text pos]
+  (when (= (in text pos) 96)
+    (when-let [close (string/find "`" text (inc pos))]
+      (when (> close (inc pos)) close))))
+
+(defn- marker-close
+  "Where MARKER next stands in TEXT from FROM, outside code spans and
+  backslash escapes, or nil: a code span binds tighter than emphasis."
+  [marker text from]
+  (def len (length text))
+  (var i from) (var found nil)
+  (while (and (< i len) (nil? found))
+    (if-let [close (code-span-close text i)]
+      (set i (inc close))
+      (cond (escape? text i len) (+= i 2)
+            (prefix-at? text i marker) (set found i)
+            (++ i))))
+  found)
+
 (defn- color-open
   "[end rgb] of a strict <span style=\"color:#rrggbb\"> opener at POS."
   [text pos]
@@ -285,8 +307,7 @@
     (var depth 1) (var i body-start) (var result nil) (var dead false)
     (while (and (< i (length text)) (nil? result) (not dead))
       (cond (= (in text i) 92) (+= i 2)
-            (and (= (in text i) 96) (string/find "`" text (inc i)) (> (string/find "`" text (inc i)) (inc i)))
-            (set i (inc (string/find "`" text (inc i))))
+            (code-span-close text i) (set i (inc (code-span-close text i)))
             (prefix-at? text i "</span>")
             (do (-- depth) (if (zero? depth) (set result [body-start i (+ i 7) rgb]) (+= i 7)))
             (color-open text i)
@@ -333,8 +354,7 @@
     (array/push spans (mspan close-pos (+ close-pos close-len) :hidden true))
     (set pos (+ close-pos close-len)))
   (defn fenced [marker & style]
-    (var at (string/find marker text (+ pos (length marker))))
-    (while (and at (= 92 (in text (dec at)))) (set at (string/find marker text (inc at))))
+    (def at (marker-close marker text (+ pos (length marker))))
     (if (and at (> at (+ pos (length marker))))
       (paired (length marker) at (length marker) ;style)
       (++ pos)))
@@ -352,20 +372,20 @@
         (array/push spans (mspan be end :hidden true))
         (set pos end))
       (= ch 96)
-      (let [close (string/find "`" text (inc pos))]
-        (if (and close (> close (inc pos)))
+      (let [close (code-span-close text pos)]
+        (if close
           (do (array/push spans (mspan pos (inc pos) :hidden true))
             (array/concat spans (code-spans text (inc pos) close))
             (array/push spans (mspan close (inc close) :hidden true))
             (set pos (inc close)))
           (++ pos)))
-      (and (prefix-at? text pos "***") (string/find "***" text (+ pos 3)))
+      (and (prefix-at? text pos "***") (marker-close "***" text (+ pos 3)))
       (fenced "***" :tone :inline-strong :bold true :italic true :ground :chip)
       (prefix-at? text pos "**") (fenced "**" :tone :inline-strong :bold true :ground :chip)
       (= ch 42) (fenced "*" :italic true)
       (prefix-at? text pos "~~") (fenced "~~" :strike true)
       (and (= ch 95) (or (= pos start) (not (alnum? (in text (dec pos))))))
-      (let [close (string/find "_" text (inc pos))]
+      (let [close (marker-close "_" text (inc pos))]
         (if (and close (> close (inc pos)) (or (= (inc close) len) (not (alnum? (in text (inc close))))))
           (paired 1 close 1 :italic true)
           (++ pos)))

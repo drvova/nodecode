@@ -4060,4 +4060,24 @@ print(json.dumps({"seen": seen}))
   (let [[text spans] (spans-of "[https://a.com](https://b.com)")]
     (check (= "https://b.com" (((piece spans "https://a.com") 1) :link)) "a link's label never changes where it goes")))
 
+(deftest "markdown: an emphasis marker inside a code span does not close the emphasis around it"
+  (defn spans-of [src]
+    (def l (first (md/markdown-llines src :width 60)))
+    (def [text spans] (md/compact-inline-text (l :text) (l :spans)))
+    [text (seq [s :in spans] [(string/slice text (s :start) (s :end)) s])])
+  (defn piece [spans word] (find |(= word ($ 0)) spans))
+  (let [[text spans] (spans-of "- _under `code_x` score_ ok")
+        code (piece spans "code_x")]
+    (check (string/has-suffix? " under code_x score ok" text) (string "both underscores hidden: " text))
+    (check (and code (= :inline-code ((code 1) :tone)) ((code 1) :italic)) (string/format "the code is italic: %q" code))
+    (check ((get (piece spans "under ") 1 {}) :italic) "the words before the code are italic")
+    (check ((get (piece spans " score") 1 {}) :italic) "the words after the code are italic"))
+  (let [[text spans] (spans-of "Try **Use `**kwargs`** now")
+        code (piece spans "kwargs")]
+    (check (= "Try Use **kwargs now" text) (string "only the bold markers hidden: " text))
+    (check (and code (= :inline-code ((code 1) :tone)) ((code 1) :bold)) (string/format "the code is bold: %q" code))
+    (check (not ((get (piece spans " now") 1 {}) :bold)) "the bold ends after the code"))
+  (let [[text spans] (spans-of "*a `b*c` d* e")]
+    (check (= "a b*c d e" text) (string "an italic around code with a star: " text))))
+
 (finish)
