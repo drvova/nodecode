@@ -262,22 +262,34 @@
         (rename-file tmp dst)))
     dst))
 
+;; Chez 10: petite.boot converted to vfasl, kept beside the cached runtime objects.
+(define (vfasl-petite-boot chez so-file)
+  (let ([src (string-append chez "/petite.boot")]
+        [dst (string-append (or runtime-cache (string-append (path-parent so-file) "/obj"))
+                            "/petite-vfasl.boot")])
+    (unless (and (file-exists? dst)
+                 (time>=? (file-modification-time dst) (file-modification-time src)))
+      (let ([tmp (format "~a.~a.tmp" dst (random 1000000000))])
+        ((top-level-value 'vfasl-convert-file) src tmp '())
+        (rename-file tmp dst)))
+    dst))
+
 (define (build-exe so-file boot-file exe-file eval?)
   (let* ([chez (chez-lib-dir)]
          [c-file (string-append (path-root exe-file) "-main.c")])
     ;; One self-contained boot file: base heaps first, then the program, which runs while the heap is built.
-    ;; On Chez 10 the boot file is converted to vfasl, which the kernel loads by copying whole
-    ;; heap segments instead of decoding one object at a time: hello starts in about 38 ms instead
-    ;; of 56 ms, for a boot image about 1.6 MB larger. Chez 9.5 has no vfasl.
-    (if (top-level-bound? 'vfasl-convert-file)
-        (let ([fasl-boot (string-append (path-root boot-file) "-fasl.boot")])
-          (make-boot-file fasl-boot '() (string-append chez "/petite.boot") so-file)
-          (when (file-exists? boot-file) (delete-file boot-file))
-          ((top-level-value 'vfasl-convert-file) fasl-boot boot-file '())
-          (delete-file fasl-boot))
-        (make-boot-file boot-file '()
-                        (if eval? (string-append chez "/petite.boot") (stripped-petite-boot chez so-file))
-                        so-file))
+    ;; On Chez 10 the base heap (petite.boot) is converted to vfasl, which the kernel loads by
+    ;; copying whole heap segments instead of decoding one object at a time. The program part (the
+    ;; runtime libraries and the program) stays plain fasl: Chez 10.3's vfasl writer copies a
+    ;; closure's code before it records the closure as copied, so a static closure (no free
+    ;; variables) whose code refers to the closure itself, directly or through other static
+    ;; closures (recursion), is copied twice and the copies are not eq? (trace, tables keyed by
+    ;; functions). Chez 9.5 has no vfasl.
+    (make-boot-file boot-file '()
+                    (cond [(top-level-bound? 'vfasl-convert-file) (vfasl-petite-boot chez so-file)]
+                          [eval? (string-append chez "/petite.boot")]
+                          [else (stripped-petite-boot chez so-file)])
+                    so-file)
     (call-with-output-file c-file
       (lambda (p) (display (launcher-source boot-file) p))
       'replace)
