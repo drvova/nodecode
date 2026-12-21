@@ -208,8 +208,8 @@
   the name typed so it is refused as an unknown command, not sent; so
   is one with words after that slash (`/status/x'), a near spelling of a
   command's name before it (`/sett/STAT', `/stauts/x'), a command's first
-  letters before it (`/se/import zzz', not a letter that begins too
-  many to name, `/c/Users/me'), and a single word with a slash after it
+  letters before it (`/se/import zzz', never one letter: `/c/Users/me' and
+  `/d/x' are drive paths), and a single word with a slash after it
   (`/sts/'), when no such top folder is there."
   [text]
   (def t (string/trim (plain-spaced text)))
@@ -218,7 +218,7 @@
     (def end (or (find-index |(index-of $ [32 9 10 13]) rest) (length rest)))
     (def name (string/slice rest 0 end))
     (def top (first (string/split "/" name)))
-    (def slip (and (string/find "/" name) (not (empty? top)) (not (os/stat (string "/" top)))
+    (def slip (and (string/find "/" name) (> (length top) 1) (not (os/stat (string "/" top)))
                    (or (let [begun (length (begun-names top))]
                          (if (zero? begun) (near-names top) (<= begun 4)))
                        (and (string/has-suffix? "/" name) (= 1 (length (string/find-all "/" name)))))))
