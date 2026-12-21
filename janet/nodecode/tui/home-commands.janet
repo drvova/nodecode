@@ -609,17 +609,16 @@
 (defn backup-done-text
   "What /backup says once its job FOLDER/... is done: where it went, its
   size, and that it holds this home's keys."
-  [listing &opt width]
+  [listing]
   (def job (listing "job"))
   (def folder (string/trimr (or (listing "folder") "") "/"))
-  # The path on a line of its own, so a wrapped status never breaks it,
-  # and from ~ when it is under the account's home: short enough to fit.
+  # The path whole on a line of its own, from ~ when it is under the
+  # account's home: the status wraps it between its folders, and a status
+  # cut to the composer's rows reads whole on a click.
   (def path (string folder "/" (name-of (job "text"))))
   (string "Backed up" (if-let [s (size-of (job "text"))] (string " (" s ")") "")
           "; it holds this home's keys, so keep it where you keep passwords:\n"
-          # Still too long for the row, the folders give way, never the file's name.
-          (let [shown (util/home-abbreviated path)]
-            (if width (text/clip-path shown (max 20 width)) shown))))
+          (util/home-abbreviated path)))
 
 (var backup-poll-seconds "How often /backup reads the job while it runs." 0.5)
 
@@ -637,7 +636,7 @@
                   (= "running" (and job (job "state")))
                   (dialog/off-loop model (fn [] (ev/sleep backup-poll-seconds)) (fn [model _] (watch model)))
                   (= "failed" (and job (job "state"))) (show model (string "backup: " (job "error")) :error-p true)
-                  job (show model (backup-done-text v (composer/status-width model)))
+                  job (show model (backup-done-text v))
                   (show model "backup: the organism answered no job" :error-p true)))))
   (api-call model "POST" "/api/gateway/backups" {}
             (fn [model v]

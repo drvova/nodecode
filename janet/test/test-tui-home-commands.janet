@@ -1453,13 +1453,24 @@ print(json.dumps(res))
   (check (peg/find '(* "Version" :s+ "0.9.1") screen) screen)
   (check (peg/find '(* "Defaul" (? "t") (? "…") :s+ "claude") screen) screen))
 
-(deftest "/backup: a path too long for the row keeps the file's whole name"
-  (def text (home/backup-done-text {"folder" "/srv/data/very/deep/folder/of/many/names/backups"
-                                    "job" {"text" "nodecode-nchome-20261214-221500.tar.gz · 1.2 MB"}} 50))
-  (def path (last (string/split "\n" text)))
-  (check (string/has-suffix? "/backups/nodecode-nchome-20261214-221500.tar.gz" path) path)
-  (check (string/find "…" path) "the folders before give way")
-  (check (<= (length path) 52) path))
+(deftest "/backup: a path too long for the row is said whole, wrapped between its folders"
+  (def folder "/srv/data/very/deep/folder/of/many/names/backups")
+  (def name "nodecode-nchome-20261214-221500.tar.gz")
+  (def path (string folder "/" name))
+  (def was home/api-call)
+  (set home/api-call (fn [model method p body then]
+                       (then model (if (= method "POST") @{}
+                                     @{"folder" folder "job" @{"state" "done" "text" (string name " · 1.2 MB")}}))))
+  (def model (frame-model 60 24))
+  (run-line model "/backup")
+  (check (= path (last (string/split "\n" (status-said model)))) (status-said model))
+  (def rows (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+  (def at (find-index |(string/find "Backed up" $) rows))
+  (check at (string/join rows "\n"))
+  (def said (string/join (array/slice rows at (+ at 5)) ""))
+  (check (string/find path said) (string "the whole path is on screen: " (string/join rows "\n")))
+  (check (not (string/find "…" said)) said)
+  (set home/api-call was))
 
 (deftest "/context: the gauge follows the panel's width through a resize, never cut"
   (stub)
