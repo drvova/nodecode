@@ -1010,7 +1010,7 @@
   one listed id it begins (`wcp9' finds s-WCP9PN8G), four characters at
   least: a shorter start is too likely a slip to act on.  Last it is
   tried as the name a session is listed by (its title, else its first
-  prompt), ignoring case: the one session so named, else the one whose
+  prompt, else a fork's `Fork of …'), ignoring case: the one session so named, else the one whose
   name it begins, else the one whose name holds each of its words.  Of
   two so found, the one not open here is meant; of more, the list opens
   searched for them."
@@ -1034,8 +1034,11 @@
   (def said (said-name "sessions"))
   (def lists (string "/" said " alone lists them"))
   (defn refuse [&opt why] (composer/refuse-line model line (or why (verbs/no-such-text "session" typed lists))))
+  (var by-id @{})
+  # A fork with no prompt of its own by the `Fork of …' its row shows.
   (defn listed-name [e]
-    (when-let [t (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")])]
+    (when-let [t (or (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")])
+                     (session-fork-name by-id e))]
       (string/ascii-lower (util/first-line (string/trim t)))))
   (defn refuse-unknown [&opt entries]
     (if short
@@ -1048,6 +1051,7 @@
                                   :near (verbs/nearest-words (string/ascii-lower typed)
                                                              (filter identity (map listed-name (or entries []))))))))
   (defn by-name [entries]
+    (set by-id (tabseq [e :in entries] (e "id") e))
     (def want (string/ascii-lower typed))
     (def named (seq [e :in entries :when (= want (listed-name e))] e))
     (def begun (if (empty? named) (seq [e :in entries :let [n (listed-name e)] :when (and n (string/has-prefix? want n))] e) named))

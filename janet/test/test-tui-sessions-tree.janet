@@ -1697,4 +1697,20 @@
   (frame/update other (msg/key :escape))
   (set commands/api-call was))
 
+(deftest "sessions: /resume NAME finds an unnamed fork by the `Fork of …' name its row shows"
+  (def was commands/api-call)
+  (def long "Greeting experiments with a rather long session name that runs")
+  (def es [@{"id" "s-PARENT00" "title" long}
+           @{"id" "s-62KNHC97" "parent_id" "s-PARENT00" "depth" 1}])
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                                         (if-let [e (find |(= path (string "/api/gateway/sessions/" ($ "id"))) es)]
+                                           (merge e {"title" (or (e "title") (string "Fork of " long))})
+                                           @{:error "not found"})))))
+  (def model (m/make-model :session-id "s-PARENT00"))
+  (frame/update model (msg/window-size 100 30))
+  ((commands/handlers "sessions") model "Fork of Greeting")
+  (check (= "s-62KNHC97" (model :session-id)) (string "found by its listed name: " (get-in model [:composer-status :text] "")))
+  (set commands/api-call was))
+
 (finish)
