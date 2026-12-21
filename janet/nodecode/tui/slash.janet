@@ -241,6 +241,23 @@
                                               ["NAME" "ID" "PATH" "FOLDER" "WORDS"]))
                        (string/split "|" (string/trim a "[] ")))))))
 
+(defn arg-choices
+  "The fixed words entry E's :args writes out, as [WORDS MORE] in their
+  order: each choice's lowercase words before any placeholder (`today',
+  `7 days', `switch' of `switch NAME'), MORE true when a placeholder
+  follows them.  A choice that opens on a placeholder (`NAME', `…') gives
+  none."
+  [e]
+  (def out @[])
+  (when-let [a (and e (e :args))]
+    (each choice (string/split "|" (string/trim a "[] "))
+      (def words (filter |(not (empty? $)) (string/split " " choice)))
+      (def n (or (find-index |(not (peg/match ~(* (some (+ (range "az" "09") "-")) -1) $)) words) (length words)))
+      (def said (string/join (array/slice words 0 n) " "))
+      (unless (or (empty? said) (find |(= said ($ 0)) out))
+        (array/push out [said (< n (length words))]))))
+  out)
+
 (defn help-word?
   "Whether ARGS asks for a command's usage: help or ? alone, or a help flag
   (verbs/help-flag?: --help, -h, -help), alone, before words, or a help

@@ -1961,6 +1961,26 @@
     (check after (string w "x" h ": /se shows ctrl+s"))
     (check (and after (>= after 2)) (string w "x" h ": " after " blanks after ctrl+s, not two"))))
 
+(deftest "Tab completes a command's fixed words, as it does command names"
+  (each [typed want] [["/details d" "/details developer"] ["/usage t" "/usage today"]
+                      ["/gc r" "/gc reset"] ["/compact thr" "/compact three quarters"]
+                      ["/snapshots sw" "/snapshots switch "] ["/themes ko" "/themes Komorebi"]]
+    (def model (frame-model 100 30))
+    (type-string model typed)
+    (check (rows-carry? (frame/compose-frame model) (string/trimr want)) (string typed ": the menu offers " want))
+    (press model :tab)
+    (check (= want (composer-value model)) (string typed " + Tab: " (composer-value model))))
+  # Two words begun: both offered, the menu's first taken.
+  (def model (frame-model 100 30))
+  (type-string model "/evict th")
+  (def rows (frame/compose-frame model))
+  (check (and (rows-carry? rows "/evict three quarters") (rows-carry? rows "/evict through")) "both offered")
+  # A word typed whole, or none begun, opens no menu.
+  (each typed ["/details developer" "/details x" "/import fo"]
+    (def model (frame-model 100 30))
+    (type-string model typed)
+    (check (nil? (composer/composer-suggestions model)) (string typed ": no menu"))))
+
 (deftest "a panel offers its scroll keys only while rows overflow"
   (defn keys-row [n]
     (def model (frame-model 100 30))

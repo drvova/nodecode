@@ -29,6 +29,7 @@
 (import ./keys)
 (import ./model :as m)
 (import ./slash)
+(import ./themes)
 (import ./composer-lanes :as lanes)
 (import ./prompt-highlight :as hl)
 (import ./select)
@@ -596,6 +597,27 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           # The typed text in the case Tab writes it, painted under the ghost.
           :typed-as (string "/" (string/ascii-lower typed))}))))
 
+(defn arg-suggestion-rows
+  "The slash lane's rows for a command's fixed words: the composer's TEXT a
+  command's /name, a blank and the first letters of one of the words its
+  usage writes out (`/details d', `/usage 7') or of a theme's name
+  (`/themes ko'), one row per word they begin; nil when none."
+  [model text]
+  (when-let [[name partial] (and (not (index-of (last text) [32 9 10 13])) (slash/parse-slash-input text))
+             e (and (not (empty? partial)) (slash/find-command name))]
+    (def typed (string/ascii-lower partial))
+    (def choices (if (= "themes" (e :name))
+                   (map |[$ false] (themes/theme-catalog))
+                   (slash/arg-choices e)))
+    (def rows (seq [[word more] :in choices
+                    :let [w (string/ascii-lower word)]
+                    :when (and (string/has-prefix? typed w) (or more (not= typed w)))]
+                # The command as typed, an alias say (`/compact half').
+                (def line (string "/" name " " word))
+                @{:source :slash :text line :completion line :words more :detail "" :alias ""
+                  :remainder (string/slice word (length partial))}))
+    (unless (empty? rows) rows)))
+
 (defn composer-suggestions
   "The dropdown's rows for the composer's live text, or nil: the slash
   catalog owns a `/` draft outright, the @ file lane takes the rest."
@@ -605,6 +627,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   # menu over them until the line is edited.
   (unless (or (= (model :suggestion-dismissed) text) (model :dialog) (model :history-index))
     (or (slash-suggestion-rows model text)
+        (and (editor-at-end? (model :editor)) (arg-suggestion-rows model text))
         (when-let [[lane token] (and (editor-at-end? (model :editor)) (lanes/composer-active-lane model text))]
           (def rows (lanes/lane-token-suggestions model lane token text))
           (unless (empty? rows) (array/slice rows 0 (min (length rows) 64))))
@@ -621,8 +644,8 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 
 (defn accept-suggestion
   "Complete the highlighted row: a slash row rewrites the composer with its
-  /name (the alias typed, when only an alias matched), and a space when it
-  takes words, an @ row replaces the token with its path and a
+  /name (the alias typed, when only an alias matched), or with its command
+  and the fixed word picked, and a space when it takes words, an @ row replaces the token with its path and a
   space (a folder's path, ending in a slash, none: its entries follow).  True when one was accepted."
   [model]
   (when-let [pick (selected-suggestion model)]
@@ -631,7 +654,8 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       # A command that takes words gets a space after its name, so the
       # words typed next are its own and its usage ghosts at once; a space
       # typed there next is not doubled (frame), as after an @ row.
-      :slash (let [words (get-in pick [:entry :args])]
+      # A command's fixed word gets one when more follow it (`switch NAME').
+      :slash (let [words (or (get-in pick [:entry :args]) (pick :words))]
                (editor/reset ed)
                (editor/insert ed (if words (string (pick :completion) " ") (pick :completion)))
                (put model :auto-space (when words [(ed :row) (ed :col) (ed :epoch)])))
