@@ -1381,4 +1381,40 @@
     (check (deep= up (reverse down)) (string/format "PgDn %j, PgUp %j" down up))
     (press model :escape)))
 
+(deftest "gateway setup: a paged guide's window that ends inside a step is full, no blank rows under it"
+  (def tg (string "message @BotFather: /newbot, then copy the token it answers with — it is kept in a file or an environment variable, never in the config;"
+                  "for a group, /setprivacy Disable lets the bot read every group message (else keep require_mention true and mention it), then add the bot to the group;"
+                  "send the bot a message first: a chat is picked by name only once it has written to the bot, and not while a running lane is reading it."))
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism tg)))
+  (defer (set channel-setup/make-call saved)
+    # 40x16 with the empty field refused: a 5-row window over steps of 7, 6 and 6 rows.
+    (def model (session-model 40 16))
+    (channel-setup/open-channel-setup model "discord")
+    (settle model |(and $ ($ :input-label)))
+    (press model :enter)
+    (defn rows [] (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+    (defn at [rs text] (find-index |(string/find text $) rs))
+    # The guide's window, blank rows kept: between the title and its marker line.
+    (defn window [] (def rs (rows))
+      (filter |(not (string/has-prefix? "… " $))
+              (array/slice rs (inc (at rs "Set up Discord")) (at rs "token  ("))))
+    (defn offset [] (frame/compose-frame model) (or ((dialog/current model) :summary-offset) 0))
+    (def windows @[(window)])
+    (def down @[(offset)])
+    (for _ 0 12
+      (press model :page-down)
+      (unless (= (offset) (last down))
+        (array/push down (offset))
+        (array/push windows (window))))
+    (each i (range 0 (dec (length windows)))
+      (def w (windows i))
+      (def next-first (first (filter |(not (empty? $)) (windows (inc i)))))
+      # Blank rows only where the next window opens on a step.
+      (when (some empty? w)
+        (check (peg/match '(+ (* :d+ ". ") "On ") next-first)
+               (string/format "window %d (%j) ends inside a step over blank rows:\n%s" i down (string/join w "\n")))))
+    (check (<= (length down) 5) (string/format "the guide pages in whole windows: %j" down))
+    (press model :escape)))
+
 (finish)

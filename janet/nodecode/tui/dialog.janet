@@ -932,40 +932,26 @@
             :short (if (dialog :summary-scrolls) (string " · " key) "")
             "")))
 
-(var- summary-stops nil)
-
 (defn- summary-window-end
-  "Where DIALOG's summary window from OFFSET, FITS rows tall, ends: at a
-  part's start, or a stop inside a part taller than the window
-  (`summary-stops'); CUTS, where given, the rows it may end at instead."
-  [dialog offset fits &opt cuts]
+  "Where DIALOG's summary window from OFFSET, FITS rows tall, ends: at the
+  last part's start (:summary-breaks) it holds, where the window is half
+  full or more there, or where it opens on a part and the part after fits
+  whole in the next window; else full, inside a part.  So a window that
+  ends inside a step carries no blank rows, none shows a row another
+  showed, and each but the last moves PgDn half a window or more -- but
+  past a short part, rather than open the next part that fits whole
+  midway."
+  [dialog offset fits]
+  (def breaks (or (dialog :summary-breaks) []))
   (def n (length (or (dialog :summary-rows) [])))
   (def end (+ offset fits))
-  (if (>= end n) n
-    (or (last (filter |(< offset $ (inc end)) (or cuts (summary-stops dialog fits)))) end)))
-
-# The rows DIALOG's summary windows, FITS rows tall, may start and end at:
-# each part's start (:summary-breaks), and inside a part taller than the
-# window, where its windows split it.  Those are a window at a time, the
-# tail opening the last one with the parts after it that fit whole --
-# unless that window would hold less than half of one (a row or two over
-# blank ones): then the part is split evenly, so no window shows a row
-# another showed, and each holds half a window or more.
-(set summary-stops
-  (fn summary-stops [dialog fits]
-    (def breaks (or (dialog :summary-breaks) []))
-    (def n (length (or (dialog :summary-rows) [])))
-    (def out @[])
-    (eachp [i b] breaks
-      (array/push out b)
-      (def len (- (get breaks (inc i) n) b))
-      (when (> len fits)
-        (def k (math/ceil (/ len fits)))
-        (def tail (+ b (* (dec k) fits)))
-        (def held (- (summary-window-end dialog tail fits breaks) tail))
-        (for j 1 k
-          (array/push out (if (>= (* 2 held) fits) (+ b (* j fits)) (+ b (math/ceil (/ (* j len) k))))))))
-    out))
+  (def at (last (filter |(< offset $ (inc end)) breaks)))
+  (cond (>= end n) n
+        (and at (or (>= (* 2 (- at offset)) fits)
+                    (and (index-of offset breaks)
+                         (<= (- (or (find |(> $ at) breaks) n) at) fits))))
+        at
+        end))
 
 (var- summary-page-offsets nil)
 
@@ -1015,9 +1001,10 @@
        marker])
     (let [fits (dec cap)
           # A summary that pages ends its first window where PgDn opens the
-          # next (`summary-stops'), so none shows a row twice.
+          # next (`summary-window-end'), so none shows a row twice.
           shown (if-let [breaks (dialog :summary-breaks)]
-                  (max 0 ;(filter |(<= $ fits) (if (dialog :summary-scrolls) (summary-stops dialog fits) breaks)))
+                  (if (dialog :summary-scrolls) (summary-window-end dialog 0 fits)
+                    (max 0 ;(filter |(<= $ fits) breaks)))
                   fits)
           # A window that pages and would hold only the first part (the
           # walk's state) over blank rows shows the next part's start
@@ -1054,8 +1041,8 @@
 
 (defn- summary-page-down
   "Where PgDn takes DIALOG's summary from OFFSET, FITS rows a window: to
-  the row after the ones that show (a window ends at a part's start, or
-  where `summary-stops' splits a part taller than it), or the start of the
+  the row after the ones that show (where `summary-window-end' ends the
+  window), or the start of the
   part they cut where that part fits whole in one window; OFFSET itself
   where the window shows the summary's end already."
   [dialog offset fits]
