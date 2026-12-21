@@ -170,6 +170,17 @@
   (string/join (seq [b :in (or blocks []) :when (and (dictionary? b) (= kind (get b "type")))] (or (b "text") ""))
                (or separator "")))
 
+(defn without-text-header
+  "RESULT, a tool's answer to the model, without the size line an eval's
+  printed output opens with (`[text: 3 lines, 95 characters]', exec's
+  TEXT-BLOCK): the model reads it, a person reading the output need not."
+  [result]
+  (def result (string result))
+  (def nl (string/find "\n" result))
+  (if (and nl (string/has-prefix? "[text: " result) (= (chr "]") (get result (dec nl))))
+    (string/slice result (inc nl))
+    result))
+
 (defn first-line [s]
   (def s (string s))
   (if-let [i (string/find "\n" s)] (string/slice s 0 i) s))

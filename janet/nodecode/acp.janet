@@ -357,20 +357,10 @@
     "status" "in_progress"
     "rawInput" (if (dictionary? arguments) arguments args-text)})
 
-(defn- result-text
-  "RESULT, a tool's answer to the model, as a person reads it: without the
-  size line an eval's printed output opens with (`[text: 3 lines, 95
-  characters]`), which the model reads and an editor's output pane need not."
-  [result]
-  (def nl (string/find "\n" result))
-  (if (and nl (string/has-prefix? "[text: " result) (= (chr "]") (get result (dec nl))))
-    (string/slice result (inc nl))
-    result))
-
 (defn- tool-result
   "The tool_call_update a turn.tool_result PAYLOAD closes its call with."
   [payload]
-  (def result (result-text (if (string? (payload "result")) (payload "result") "")))
+  (def result (util/without-text-header (if (string? (payload "result")) (payload "result") "")))
   (def shown (if (> (length result) tool-output-chars)
                (string (string/slice result 0 tool-output-chars) "\n... ("
                        (util/grouped (- (length result) tool-output-chars)) " more characters)")

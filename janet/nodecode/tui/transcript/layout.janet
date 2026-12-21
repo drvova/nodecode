@@ -963,7 +963,8 @@
                  first-line
                  (activity/tool-arguments-words name (row :tool-args))))
   (def up (if command (line-count command) 0))
-  (def down (if (ember-call? row) 0 (line-count (row :text))))
+  # The `[text: N lines, …]' header the model reads is not a line of output.
+  (def down (if (ember-call? row) 0 (line-count (util/without-text-header (or (row :text) "")))))
   # The noun agrees with the count next to it: `↑ 3 ↓ 1 line'.
   (def counts (cond (and (pos? up) (pos? down)) (string "↑ " up " ↓ " down " line" (if (= 1 down) "" "s"))
                     (pos? up) (string "↑ " up " line" (if (= 1 up) "" "s"))

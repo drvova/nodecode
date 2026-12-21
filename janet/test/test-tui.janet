@@ -4215,4 +4215,13 @@ print(json.dumps({"seen": seen}))
              (string/format "%d: the item's paragraph wraps under its start: %q" w prows)))
     (check (= :prose ((find |(= "After." ($ :text)) lines) :role)) (string "the list ends: " said))))
 
+(deftest "a listed call's ↓ count leaves out the [text: …] header the model reads"
+  (put lay/scope :now-ms nil)
+  (defn down [text]
+    ((lay/call-line-parts (table :kind :tool-call :tool-name "eval" :tool-status "complete"
+                                 :tool-args "{\"code\":\"(sh \\\"pwd\\\")\"}" :text text)) 4))
+  (check (= "↑ 1 ↓ 1 line" (down "[text: 1 line, 15 characters]\n/home/user/work\n")) "pwd: one line of output")
+  (check (= "↑ 1 ↓ 3 lines" (down "[text: 3 lines, 20 characters]\na.md\nb.py\nc.txt\n")) "ls: three file names")
+  (check (= "↑ 1 ↓ 2 lines" (down "[text] is a word\nnext")) "a result that only looks like one keeps every line"))
+
 (finish)
