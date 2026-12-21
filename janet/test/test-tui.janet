@@ -3969,4 +3969,12 @@ print(json.dumps({"seen": seen}))
   (check (and steer (string/find "added while it ran ·" steer)) (string/format "the steer says it joined: %q" steer))
   (check (and first-prompt (not (string/find "added while it ran" first-prompt))) (string/format "the turn's prompt: %q" first-prompt)))
 
+(deftest "transcript: a reply that opens with a list carries its time on the list's first row"
+  (each src ["1. In the 1830s and 1840s, telegraph systems laid the groundwork for sending text over wires.\n2. Next"
+             "- A bullet that opens the reply\n- Another"]
+    (def rows ((lay/llines-rows (lay/stamp-transcript-llines (md/markdown-llines src :width 100) "5:55 AM" 100) 100) 1))
+    (check (not (some |(= "5:55 AM" (string/trim $)) rows)) (string "no row holds only the time:\n" (string/join rows "\n")))
+    (check (string/has-suffix? "5:55 AM" (string/trimr (rows 0)))
+           (string "the time at the right of the first item's row:\n" (string/join rows "\n")))))
+
 (finish)

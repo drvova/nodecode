@@ -1123,7 +1123,7 @@
 
 (defn stamp-transcript-llines
   "LINES with CLOCK muted at the right end of the first one's first row (a
-  heading's too, and a code block's label row), or on a row of its own
+  heading's too, a list item's, and a code block's label row), or on a row of its own
   above a rule, an image, a grid or a block that cannot be cut short;
   none where it would leave the first row's words under half its columns."
   [lines clock width]
@@ -1131,8 +1131,9 @@
     lines
     (let [first-line (first lines)
           aside (seg :text clock :tone :muted)
+          role (first-line :role)
           beside (and (not (first-line :rule)) (not (first-line :image)) (not (first-line :grid))
-                      (index-of (first-line :role) [:prose :status :heading :code]))
+                      (index-of (if (indexed? role) (role 0) role) [:prose :status :heading :code :ordinal]))
           own (unless beside (lline :text "" :tone (first-line :tone) :fill (first-line :fill)))]
       (cond (not (aside-fits? (or own first-line) clock width)) lines
             beside [(copy-lline first-line :aside aside) ;(array/slice lines 1)]
