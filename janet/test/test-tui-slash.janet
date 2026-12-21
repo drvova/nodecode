@@ -6317,4 +6317,25 @@
   (dialog/set-dialog model nil)
   (set commands/api-call was))
 
+(deftest "Tab after a /profile verb that takes a NAME offers the profiles that verb can take"
+  (defn offered [typed]
+    (def model (frame-model 100 30))
+    (type-string model typed)
+    # A blank asks Tab for the words; first letters open the menu as typed.
+    (when (string/has-suffix? " " typed) (press model :tab))
+    (map |($ :completion) (or (composer/composer-suggestions model) [])))
+  (def home (paths/profile-home "work"))
+  (util/mkdirp home)
+  (def running (paths/profile-name))
+  (each verb ["use" "switch" "delete" "export" "update"]
+    (def rows (offered (string "/profile " verb " ")))
+    (check (find |(= (string "/profile " verb " work") $) rows) (string verb ": " (string/format "%j" rows))))
+  (def switch (offered "/profile switch "))
+  (check (not (find |(= (string "/profile switch " running) $) switch)) (string "the running profile is left out: " (string/format "%j" switch)))
+  (check (find |(= (string "/profile use " running) $) (offered "/profile use ")) "use takes the running one")
+  (check (not (find |(= "/profile delete default" $) (offered "/profile delete "))) "delete never offers default")
+  (check (empty? (offered "/profile create ")) "a new name is not offered an old one")
+  (check (find |(= "/profile switch work" $) (offered "/profile switch w")) "first letters of a name complete")
+  (os/rmdir home))
+
 (finish)

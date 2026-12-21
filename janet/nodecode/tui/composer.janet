@@ -33,6 +33,7 @@
 (import ./composer-lanes :as lanes)
 (import ../channel-setup :as cs)
 (import ../profiles)
+(import ../paths)
 (import ../images)
 (import ../import/worlds)
 (import ./prompt-highlight :as hl)
@@ -605,20 +606,37 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           :typed-as (string "/" (string/ascii-lower typed))}))))
 
 (defn- hole-names
-  "The names command E's placeholder HOLE stands for, where they are known,
-  read where its refusal reads them: a theme's (`/themes [THEME]'), a chat
-  channel's (`setup [CHANNEL]'), an agent's (`/import [AGENT]'), a profile's
-  or its verbs (`/profile [NAME|VERB]'), a snapshot's (`/snapshots switch
-  NAME'); else nil."
-  [e hole]
+  "The names command E's placeholder HOLE stands for after its words WORDS,
+  where they are known, read where its refusal reads them: a theme's
+  (`/themes [THEME]'), a chat channel's (`setup [CHANNEL]'), an agent's
+  (`/import [AGENT]'), a profile's or its verbs (`/profile [NAME|VERB]',
+  `/profile switch NAME', the running profile left out where the verb
+  refuses it, none for the new name `create' takes), a snapshot's
+  (`/snapshots switch NAME'); else nil."
+  [e hole words]
   (case hole
     "THEME" (themes/theme-catalog)
     "CHANNEL" (map first cs/offered)
     "AGENT" (worlds/world-names)
     "VERB" (when (= "profile" (e :name)) (profiles/profile-verb-names))
     "NAME" (case (e :name)
-             "profile" (try (profiles/profile-names) ([_] nil))
+             "profile" (unless (= words "create")
+                         (def refused (case words "switch" [(paths/profile-name)] "delete" [(paths/profile-name) "default"] []))
+                         (filter |(not (index-of $ refused)) (try (profiles/profile-names) ([_] @[]))))
              "snapshots" (try (images/saved-image-names) ([_] nil)))))
+
+(defn- arg-forms
+  "slash/arg-choices of command E, /profile's VERB placeholder spelled out
+  as each verb and the first word its arguments take (`switch NAME',
+  `export NAME', `list'), read from the verb table its help prints."
+  [e]
+  (mapcat (fn [[words more hole]]
+            (if (and (= "profile" (e :name)) (= "VERB" hole) (empty? words))
+              (seq [v :in profiles/profile-verbs :when (not (v :internal))
+                    :let [arg (first (filter |(not (empty? $)) (string/split " " (or (v :arguments) ""))))]]
+                [(v :name) (truthy? arg) (when arg (string/trim arg "[]"))])
+              [[words more hole]]))
+          (slash/arg-choices e)))
 
 (defn arg-suggestion-rows
   "The slash lane's rows for a command's fixed words: the composer's TEXT a
@@ -637,9 +655,9 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     (def partial (if (and blank (not (empty? said))) (string said " ") said))
     (def typed (string/ascii-lower partial))
     # A placeholder's names follow its words once they are typed whole.
-    (def choices (distinct (seq [[words more hole] :in (slash/arg-choices e)
+    (def choices (distinct (seq [[words more hole] :in (arg-forms e)
                                  :let [lead (if (empty? words) "" (string words " "))
-                                       names (when (string/has-prefix? lead typed) (hole-names e hole))]
+                                       names (when (string/has-prefix? lead typed) (hole-names e hole words))]
                                  c :in (if names (map |[(string lead $) false] names) (if (empty? words) [] [[words more]]))]
                              c)))
     (def rows (seq [[word more] :in choices
