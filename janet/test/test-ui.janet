@@ -695,7 +695,7 @@
 
 (deftest "text/wrap: a hang indents the rows past the first, soft breaks a path after a folder"
   (check (deep= @["  [x] would" "      import" "      it"] (text/wrap "  [x] would import it" 12 :hang 6)))
-  (check (deep= @["copy /aa/" "     bb/cc/" "     dd"] (text/wrap "copy /aa/bb/cc/dd" 12 :hang 5 :soft true))
+  (check (deep= @["copy /aa/bb/" "     cc/dd"] (text/wrap "copy /aa/bb/cc/dd" 12 :hang 5 :soft true))
          (string/format "%j" (text/wrap "copy /aa/bb/cc/dd" 12 :hang 5 :soft true)))
   (check (deep= @["the quick" "brown fox"] (text/wrap "the quick brown fox" 10)) "no hang: as before"))
 
@@ -770,7 +770,7 @@
          (string/format "%j" (text/wrap "acmecorp/large-model-name-5-5" 22 :soft true)))
   (check (deep= @["http://127.0.0.1:" "44485 now"] (text/wrap "http://127.0.0.1:44485 now" 20 :soft true))
          (string/format "%j" (text/wrap "http://127.0.0.1:44485 now" 20 :soft true)))
-  (check (deep= @["/tmp/claude-0/s/" "277907002467/" "scratchpad/notes.txt"]
+  (check (deep= @["/tmp/claude-0/s/" "277907002467/scratchpad/" "notes.txt"]
                 (text/wrap "/tmp/claude-0/s/277907002467/scratchpad/notes.txt" 24 :soft true))
          (string/format "a long path breaks at its folders: %j"
                         (text/wrap "/tmp/claude-0/s/277907002467/scratchpad/notes.txt" 24 :soft true))))
@@ -834,7 +834,7 @@
   # scheme was left at the row's end and the host started the next.
   (def rows (text/wrap "Nested: see https://docs.example.org/guides/advanced/configuration/networking/proxies#section-two-point-five" 32 :soft true))
   (check (= "Nested: see" (first rows)) (string/format "the URL starts the next row: %q" rows))
-  (check (= "https://docs.example.org/" (get rows 1)) (string/format "scheme and host together: %q" rows))
+  (check (= "https://docs.example.org/guides/" (get rows 1)) (string/format "scheme and host together, the row filled: %q" rows))
   (def short (text/wrap "see https://a.io/guides/advanced/configuration/networking/proxies" 32 :soft true))
   (check (= "see https://a.io/guides/" (first short)) (string/format "a host that fits stays on the row: %q" short)))
 
@@ -896,5 +896,19 @@
   (check (<= (- (max ;ws) (min ;ws)) 3) (string/format "the room shared: %q" ws))
   (check (deep= @[2 3 3 3 3] (seq [r :in grid] (max ;(map |(rows-of (r $) (ws $)) (range 7)))))
          (string/format "no row taller: %q" ws)))
+
+(deftest "text/wrap: a soft break may fall at the row's last column, never one fragment early"
+  (check (deep= @["https://example.com/" "a/very/long/path/" "segment"]
+                (text/wrap "https://example.com/a/very/long/path/segment" 20 :soft true))
+         (string/format "the host whole: %j" (text/wrap "https://example.com/a/very/long/path/segment" 20 :soft true)))
+  (check (deep= @["and/going/index.html" "?query=3&other=4"]
+                (text/wrap "and/going/index.html?query=3&other=4" 20 :soft true))
+         (string/format "before the query: %j" (text/wrap "and/going/index.html?query=3&other=4" 20 :soft true)))
+  # A soft break never leaves under four columns for the next row, and a
+  # key's value goes down whole when it fits there.
+  (check (deep= @["valid\u00a02026-" "12-20"] (text/wrap "valid\u00a02026-12-20" 14 :soft true))
+         (string/format "%j" (text/wrap "valid\u00a02026-12-20" 14 :soft true)))
+  (check (deep= @["Certificate CN=" "*.example.co.uk"] (text/wrap "Certificate CN=*.example.co.uk" 17 :soft true))
+         (string/format "%j" (text/wrap "Certificate CN=*.example.co.uk" 17 :soft true))))
 
 (finish)

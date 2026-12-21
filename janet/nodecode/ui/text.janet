@@ -424,31 +424,42 @@
         # provider, a host's port) whose rest of the word fits the next row
         # comes first: `vendor/' `model-name-5-5', `http://127.0.0.1:'
         # `44485', not `vendor/model-' `name-5-5'.
-        (defn rest-fits? [at]
+        # The columns of the word from AT on, counted to one past a row.
+        (defn rest-width [at]
           (var w 0) (var i at)
           (while (and (< i len) (not= 32 (in text i)) (<= w cont-width))
             (def [c n] (char-width-at text i))
             (when (shown? i) (+= w c))
             (+= i n))
-          (<= w cont-width))
+          w)
+        # A break where the row runs out leaves at least four columns of
+        # the word for the next row (on a row under twelve, a third of it):
+        # `thin' `g' moves down as `th' `ing'; a soft break leaves less
+        # only where no other is in the row: `valid 2026-' `12-20', not
+        # `valid 2026-12-' `20', but `anthropic.' `com' over `anthropi' `c.com'.
+        (def tail (min 4 least))
+        # The row's last column is a candidate too: `https://example.com/'
+        # fills a 20-column row, never `https://example.' `com/'.  A break
+        # after = (a key's value: `CN=' `*.example.com') counts with / and
+        # : when the rest fits the next row.
         (defn soft-at [&opt reach]
           (var found nil)
+          (var short nil)
           (var strong nil)
-          (var at (dec index))
+          (var at index)
           (while (and (> at (if (= reach :row) floor-at (max floor-at (- index 32)))) (nil? strong))
             (def after (when (shown? (dec at)) (in text (dec at))))
+            (def rest (rest-width at))
             (when (and (or (and after (string/check-set ",-/_.=" (string/from-bytes after)))
                            (and (string/check-set "?&" (string/slice text at (inc at))) (shown? at)))
                        (not (and (= 47 (in text (dec at))) (= 47 (in text at)))))
-              (unless found (set found at)))
-            (when (and (or (= after 47) (= after 58)) (not= 47 (in text at)) (rest-fits? at))
+              (if (>= rest tail)
+                (unless found (set found at))
+                (unless short (set short at))))
+            (when (and (or (= after 47) (= after 58) (= after 61)) (not= 47 (in text at)) (<= rest cont-width))
               (set strong at))
             (-- at))
-          (or strong found))
-        # A break where the row runs out leaves at least four columns of
-        # the word for the next row (on a row under twelve, a third of it):
-        # `thin' `g' moves down as `th' `ing'.
-        (def tail (min 4 least))
+          (or strong found short))
         (defn hard-at []
           (var rest 0) (var at index)
           (while (and (< at len) (< rest tail) (not (= (in text at) 32)))
