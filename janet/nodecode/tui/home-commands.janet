@@ -820,7 +820,8 @@
   field with the words in it, said in the danger tone until the next edit
   puts the field's own line back; Esc goes back to the roster, seated on
   BACK, the row the field was opened from, SEARCH (the roster's query
-  then) still typed.  An empty field is refused with EMPTY, the words that
+  then) still typed, or, when BACK is a function, calls it with the model
+  to reopen the page the field was opened from.  An empty field is refused with EMPTY, the words that
   ask for what goes in it, before ACT sees it.  INPUT-CONTEXT, the line
   under the field, may be a function of its text, said again as it is
   typed."
@@ -834,7 +835,7 @@
   (put d :on-input
        (fn [model text]
          (cond
-           (nil? text) (open-profiles model :seat back :search search)
+           (nil? text) (if (function? back) (back model) (open-profiles model :seat back :search search))
            (empty? (string/trim text)) (do (dialog/dialog-input-refuse d empty) (dialog/set-dialog model d))
            (let [[ok v] (try [true (act model (string/trim text))] ([e] [false (profile-line-refusal e)]))]
              (if ok (open-profiles model :notice (v 1) :seat (v 0))
@@ -845,7 +846,7 @@
 (defn open-profile-create
   "The field that names a new home: CLONE what it carries (:settings,
   :blank or :all), FROM the profile it clones instead of this one; Esc
-  goes back to the roster seated on BACK, SEARCH still typed."
+  goes back as open-field's BACK says, SEARCH still typed."
   [model &named clone from back search]
   (def clone (or clone :settings))
   (open-field model (if from (string " New from " from) " New") (create-labels clone) (create-subtitles clone)
@@ -923,12 +924,14 @@
   (fn [model text] [nil (profiles/profile-command [;words text] :command "/profile")]))
 
 (defn open-profile-actions
-  "Right on the home NAME: what can be done to it; Esc goes back to the
-  roster, seated on it."
-  [model name]
+  "Right on the home NAME: what can be done to it, seated on the action
+  SEAT when given; Esc goes back to the roster, seated on it.  A field it
+  opens comes back here on Esc, seated on the action that opened it."
+  [model name &named seat]
   (when-let [r (profiles/resolve-profile name)]
     (defn done [model notice] (open-profiles model :seat name :notice notice))
-    (dialog/open-picker-dialog
+    (defn back-to [action] (fn [model] (open-profile-actions model name :seat action)))
+    (def d (dialog/open-picker-dialog
       model "Profiles"
       (seq [[words detail action] :in (profile-actions r)] (row :label words :detail detail :value action))
       (fn [model action]
@@ -938,12 +941,12 @@
           :unuse (done model (with-refusal |(profiles/profile-command ["use" "default"] :command "/profile")))
           :export (open-field model (string " Export " name) "Archive path" "Where the tar.gz goes: a folder or a file"
                               (fn [model path] [name (profiles/profile-command ["export" name path] :command "/profile")])
-                              :empty "Type where the archive goes first" :back name)
+                              :empty "Type where the archive goes first" :back (back-to :export))
           :export-whole (open-field model (string " Export " name " whole") "Archive path"
                                     "Its keys and store ride with it: keep it where you keep passwords"
                                     (fn [model path] [name (profiles/profile-command ["export" name path "--whole"] :command "/profile")])
-                                    :empty "Type where the archive goes first" :back name)
-          :from (open-profile-create model :from name :back name)
+                                    :empty "Type where the archive goes first" :back (back-to :export-whole))
+          :from (open-profile-create model :from name :back (back-to :from))
           :update (done model (with-refusal |(profiles/profile-command ["update" name] :command "/profile")))
           :delete (profile-delete model name))
         nil)
@@ -951,6 +954,7 @@
       :hint "enter select  esc/← back  ↑↓ navigate"
       :on-arrow (fn [model dialog code] (when (= code :left) (open-profiles model :seat name) true))
       :on-cancel (fn [model] (open-profiles model :seat name))))
+    (when seat (dialog/picker-reseat-selection d seat)))
   nil)
 
 (defn- roster-act

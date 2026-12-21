@@ -5547,4 +5547,20 @@ print(json.dumps(res))
   (put model :turn-in-flight nil)
   (put model :exit-armed-at nil))
 
+(deftest "/profile: Esc on a field a home's actions opened goes back to those actions, seated on that action"
+  (with-home (fn []
+    (def model (frame-model 100 30))
+    (each [action context] [[:export " Export default"] [:export-whole " Export default whole"] [:from " New from default"]]
+      (home/open-profile-actions model "default")
+      (dialog/picker-reseat-selection (dialog/current model) action)
+      (press model :enter)
+      (check (= context ((dialog/current model) :context)) (string/format "%j" ((dialog/current model) :context)))
+      (press model :escape)
+      (def d (dialog/current model))
+      (check (= " default" (d :context)) (string/format "%j: back on %j, not the actions" action (d :context)))
+      (check (index-of "Export its home…" (labels model)) (string/format "%j" (labels model)))
+      (check (= action (dialog/picker-highlighted-value d)) (string/format "%j: seated on %j" action (dialog/picker-highlighted-value d)))
+      (press model :escape))
+    (press model :escape))))
+
 (finish)
