@@ -2365,12 +2365,19 @@
 (defn picker-show-below
   "Scroll DIALOG's list down, as far as need be, to show its visible rows
   down to THROUGH under the selection, which stays in view: the rows a move
-  just opened under it come into sight, as many as fit."
+  just opened under it come into sight, as many as fit.  A view that would
+  start on a section's first row starts a row further down: the viewport
+  takes a heading back over its first row (dialog-body-viewport), which
+  would push the last of them out again."
   [model dialog through]
   (when-let [[_ height] (dialog-body-band model dialog)]
+    (def rows (picker-visible-rows dialog))
     (def sel (dialog :selection))
     (def off (or (dialog :view-offset) 0))
-    (put dialog :view-offset (max off (min sel (- through (dec height)))))))
+    (var at (max off (min sel (- through (dec height)))))
+    (when (and (> at off) (< at sel) (get (get rows (dec at)) :heading) (not (get (get rows at) :heading)))
+      (++ at))
+    (put dialog :view-offset at)))
 
 (defn- dialog-scrollbar-row
   "The row of the list's scrollbar under 0-based frame cell X, Y, counted

@@ -1445,4 +1445,33 @@
   (check (nil? ((row "q") :badge)) "a session open over its matching fork, not holding the open one, has none")
   (set commands/api-call was))
 
+(deftest "sessions: → on the last row in view under a day's heading still brings its fork into view"
+  (def was commands/api-call)
+  (defn day [n i] (iso (- NOW-MS (* n 86400000) (* i 60000))))
+  (def many @[@{"id" "s-0" "title" "plain 0" "parent_id" :null "depth" 0 "updated_at" (day 0 0) "working_directory" "/w" "message_count" 2}
+              ;(seq [i :range [1 10]]
+                 @{"id" (string "s-" i) "title" (string "plain " i) "parent_id" :null "depth" 0 "message_count" 2
+                   "updated_at" (day 1 i) "working_directory" "/w"})
+              @{"id" "s-p" "title" "Printf demo" "parent_id" :null "depth" 0 "updated_at" (day 6 0) "working_directory" "/w" "message_count" 2}
+              @{"id" "s-pf" "title" "Run sleep 6 then say done" "parent_id" "s-p" "depth" 1 "updated_at" (day 6 0) "working_directory" "/w" "message_count" 2}
+              ;(seq [i :range [0 3]]
+                 @{"id" (string "o-" i) "title" (string "old " i) "parent_id" :null "depth" 0 "message_count" 2
+                   "updated_at" (day 8 i) "working_directory" "/w"})])
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) many))))
+  (def model (m/make-model))
+  (frame/update model (msg/window-size 80 24))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (frame/update model (msg/key :tab))
+  (each c "printf" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (frame/update model (msg/key :escape))
+  (check (= "s-p" ((dialog/picker-highlighted-row d) :value)) "the search left on the session")
+  (check (not (string/find "Run sleep" (screen))) (string "its fork below the view: " (screen)))
+  (frame/update model (msg/key :right))
+  (check (string/find "Run sleep 6 then say done" (screen)) (string "its fork comes into view: " (screen)))
+  (check (string/find "Printf demo" (screen)) "and the session stays in view")
+  (set commands/api-call was)
+  (frame/update model (msg/key :escape)))
+
 (finish)
