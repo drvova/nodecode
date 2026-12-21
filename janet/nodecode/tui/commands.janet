@@ -2381,6 +2381,10 @@
                           (defn amount? [w] (def p (amount w)) (and (int? p) (< 0 p 101)))
                           (def percent (unless through (amount t)))
                           (def line (typed-line "evict" args))
+                          # Why nothing can go: said whole, on as many rows as it
+                          # takes, since the reason is its point; a line typed with
+                          # words is refused and kept, as any refusal is.
+                          (defn nothing [why] (if (empty? t) (show model why :wrap true) (composer/refuse-line model line why)))
                           (def valid (and (int? percent) (< 0 percent 101)))
                           # The turns the context holds, numbered as /context's history
                           # numbers them: every turn the transcript shows, less those an
@@ -2409,21 +2413,17 @@
                             # does not have.  An amount typed keeps its line, as any
                             # refusal does.  Each named by the word typed: /compact
                             # is told "Nothing to compact".
-                            (paint/home-screen? model) (let [why (string "Nothing to " (said-name "evict") " yet: the session has no prompt")]
-                                                         (if (empty? t) (show model why) (composer/refuse-line model line why)))
+                            (paint/home-screen? model) (nothing (string "Nothing to " (said-name "evict") " yet: the session has no prompt"))
                             # A fork not yet sent says why it has nothing of its own.
-                            (m/unsent-fork? model) (let [why (home/unsent-fork-text (said-name "evict") model)]
-                                                     (if (empty? t) (show model why :wrap true) (composer/refuse-line model line why)))
+                            (m/unsent-fork? model) (nothing (home/unsent-fork-text (said-name "evict") model))
                             # One turn held is the newest, which is never evicted:
                             # whatever was typed, nothing can go, so no example
                             # names it and no menu opens.
                             # A stored session holding no turn (a fork rewound to its
                             # start): no menu opens only to say so after a pick.
-                            (holds-no-turn? model) (let [why (string "Nothing to " (said-name "evict") " yet: the session has no turn")]
-                                                     (if (empty? t) (show model why) (composer/refuse-line model line why)))
+                            (holds-no-turn? model) (nothing (string "Nothing to " (said-name "evict") " yet: the session has no turn"))
                             (one? (length held))
-                            (let [why (string "Only " (tn (first held)) " is in the context, and the newest turn is never evicted")]
-                              (if (empty? t) (show model why) (composer/refuse-line model line why)))
+                            (nothing (string "Only " (tn (first held)) " is in the context, and the newest turn is never evicted"))
                             choice
                             (refuse-args model "evict" args
                                          (verbs/extra-words-text choice tail

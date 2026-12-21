@@ -6473,4 +6473,15 @@
     (check (string/find "did you mean /" (status-said model)) (string "/a/b names the commands it begins: " (status-said model)))
     (check (= "/a/b" (composer-value model)) "the line stays to fix")))
 
+(deftest "/evict and /compact on a one-turn context at 60 columns say why nothing goes whole, on two rows, not cut"
+  (each command ["/evict" "/compact"]
+    (def model (frame-model 60 24))
+    (array/push ((model :state) :tail-rows) @{:kind :text :role "user" :turn-id "t1" :text "q"}
+                @{:kind :text :role "assistant" :turn-id "t1" :text "a"})
+    (commands/execute-slash-command model command)
+    (def shown (string/join (map |(string/trimr (mouse/plain-frame-row $)) (frame/compose-frame model)) "\n"))
+    (check (string/find "Only t1 is in the context, and the newest" shown) (string command ": its start\n" shown))
+    (check (string/find "never evicted" shown) (string command ": its point, not cut\n" shown))
+    (check (nil? (dialog/current model)) (string command ": no menu opens"))))
+
 (finish)
