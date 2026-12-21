@@ -1355,4 +1355,18 @@
   (cells/api "POST" "/api/gateway/failover" {"chain" []})
   ((mk :close)))
 
+(deftest "short labels whose details tuck past them tuck at one column, past the widest of them"
+  (def model (m/make-model :session-id "s-mb-tuck"))
+  (frame/update model (msg/window-size 40 24))
+  (dialog/open-picker-dialog model "Models"
+    [(dialog/picker-row :label "1. Claude Haiku 5.5" :detail "anthropic · not used yet" :value 1)
+     (dialog/picker-row :label "2. Claude Opus 5.5" :detail "anthropic · not used yet" :value 2)
+     (dialog/picker-row :label "Claude Sonnet 5.5" :badge ["main" :accent] :detail "on" :value 4)
+     (dialog/picker-row :label "✓ rate limit" :detail "on · enter turns it off" :value 3)] nil)
+  (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+  (def at (seq [r :in rows :when (string/find ". Claude" r)] (string/find "anthropic" r)))
+  (check (= 2 (length at)) (string/join rows "\n"))
+  (check (and (= 2 (length at)) (= (at 0) (at 1))) (string/format "one column: %j\n%s" at (string/join rows "\n")))
+  (dialog/set-dialog model nil))
+
 (finish)

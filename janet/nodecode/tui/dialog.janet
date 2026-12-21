@@ -807,6 +807,7 @@
           (detail-fits left) (if most (last heads) detail)
           ""))
 
+  # The column a tucked detail's label ends at, or false.
   (var tucked false)
   # A yielding row in a section of its own (columns 6): its column, or no detail.
   (def section (and columns (row :detail-yields) (not (row :no-size)) (get columns 6)))
@@ -850,9 +851,20 @@
       # A short label whose detail the column leaves no whole part of
       # tucks it two columns past itself where a part fits whole there
       # (`* home  running here'), rather than cut or drop it.
+      # Every short label that tucks tucks at one column, past the widest
+      # of them: `1. Claude Haiku 5.5  anthropic' over `2. Claude Opus 5.5
+      # anthropic', not each two past its own.
+      (defn fit-in [heads left] (find |(<= (theme/text-display-width $) left) heads))
+      (def at-column (- (room-past-key) (columns 1) 2))
+      (def tuck-at (max label-width
+                        ;(seq [[w heads] :in (or (get columns 8) [])
+                                :when (and (not (fit-in heads at-column))
+                                           (< at-column (min dialog-detail-least (theme/text-display-width (first heads))))
+                                           (fit-in heads (- (room-past-key) w 2)))]
+                           w)))
       (def tuck (and (empty? aligned) (not header) (< label-width (columns 1))
-                     (whole-in (- (room-past-key) label-width 2))))
-      (set tucked (truthy? tuck))
+                     (whole-in (- (room-past-key) tuck-at 2))))
+      (set tucked (and tuck tuck-at))
       (set detail (or tuck aligned)))
     (def free (and room (zero? (length detail)) (not (row :detail-segs)) (room-past-key)))
     # Never past the row: a label column wider than what the row leaves
@@ -893,7 +905,9 @@
            (array/concat (lay/clip-segs text (- room badge-width) :mark "…" :tight (row :cut-tight)) badge)
            (lay/clip-segs label-segs room :mark "…" :tight (row :cut-tight) :words (row :heading)))))
   (def key-width (if columns (columns 0) (lay/segs-display-width key-segs)))
-  (def label-width (if (and columns (not tucked)) (columns 1) (lay/segs-display-width label-segs)))
+  (def label-width (cond (and columns (not tucked)) (columns 1)
+                         tucked tucked
+                         (lay/segs-display-width label-segs)))
   (def mark-width (if columns (columns 2) (theme/text-display-width (row :mark))))
   (defn pad [gap want have] (lay/spaces (+ gap (max 0 (- want have)))))
   (def segs @[])
@@ -1851,7 +1865,15 @@
                 (def col (max (columns 1) ;yielding))
                 (def want (min 14 (max 0 ;(seq [r :in (dialog :rows) :when (and (r :detail-yields) (detailed? r) (not (r :no-size)))]
                                              (theme/text-display-width (r :detail))))))
-                (put columns 6 (if (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) col 2) want) col :drop))))
+                (put columns 6 (if (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) col 2) want) col :drop)))
+              # The short labels whose details may tuck past them (columns
+              # 8, [label-width detail-heads] each): those that do, tuck at
+              # one column, past the widest of them (picker-row-segs).
+              (put columns 8 (seq [[w r] :in (map tuple widths (dialog :rows))
+                                   :when (and (detailed? r) (not (r :detail-yields)) (not (r :no-size))
+                                              (not (r :detail-segs)) (not (r :heading)) (< (w 1) (columns 1)))
+                                   :let [d (string (or (r :detail) ""))]]
+                               [(w 1) [d ;(detail-heads d)]])))
             (if (zero? total)
               (let [field-label (empty-list-text dialog)]
                 # Wrapped over the body's rows, an … where they run out.
