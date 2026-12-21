@@ -6217,4 +6217,13 @@
   (check (nil? row) (string "the typed letters repaint as Tab writes them: " row))
   (check (rows-carry? (frame/compose-frame model) "/themes Komorebi") "the line reads /themes Komorebi"))
 
+(deftest "/cells new takes a capitalised description into its sentence lowercase, an acronym kept"
+  (each [typed want] [["cells new Watch disk space" "Make a cell that watch disk space"]
+                      ["cells new Tracks the price of tea" "Make a cell that tracks the price of tea"]
+                      ["cells new PR reviews for me" "Make a cell that PR reviews for me"]
+                      ["cells new GitHub issues digest" "Make a cell that GitHub issues digest"]]
+    (def model (frame-model 100 24))
+    (press model "/") (type-string model typed) (press model :enter)
+    (check (= want (composer-value model)) (string typed ": " (composer-value model)))))
+
 (finish)
