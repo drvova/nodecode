@@ -2712,7 +2712,7 @@ print(json.dumps({"seen": seen}))
   (defn top-line []
     (def band (model :band))
     (def plains (band :plains))
-    (find |(string/find "line " (string $)) (array/slice plains (min (length plains) (m/band-window-offset band)))))
+    (find |(string/find "line " (string $)) (array/slice plains (min (length plains) (m/band-window-content-top band)))))
   (replay)
   (frame/scroll-transcript model :page-up)
   (frame/scroll-transcript model :page-up)
@@ -2739,7 +2739,7 @@ print(json.dumps({"seen": seen}))
   (defn top-line []
     (def band (model :band))
     (def plains (band :plains))
-    (find |(string/find "line " (string $)) (array/slice plains (min (length plains) (m/band-window-offset band)))))
+    (find |(string/find "line " (string $)) (array/slice plains (min (length plains) (m/band-window-content-top band)))))
   (frame/scroll-transcript model :page-up)
   (def before (top-line))
   (frame/update model (msg/window-size 200 60))
@@ -4289,7 +4289,7 @@ print(json.dumps({"seen": seen}))
   (defn top-line []
     (def band (model :band))
     (def plains (band :plains))
-    (find |(string/find "fruit " (string $)) (array/slice plains (min (length plains) (m/band-window-offset band)))))
+    (find |(string/find "fruit " (string $)) (array/slice plains (min (length plains) (m/band-window-content-top band)))))
   (frame/scroll-transcript model :page-up)
   (frame/scroll-transcript model :page-up)
   (def before (top-line))
@@ -4349,13 +4349,13 @@ print(json.dumps({"seen": seen}))
                              "payload" {"message" {"content" answer}}
                              "metadata" {"turn_id" (string "t" n) "log_position" (inc n) "occurred_at" "2026-01-01T10:00:01.000Z"}}))
   (frame/render-state model)
-  (defn top [] (let [band (model :band)] (string (get (band :plains) (m/band-window-offset band)))))
+  (defn top [] (let [band (model :band)] (string (get (band :plains) (m/band-window-content-top band)))))
   (defn open-on [words]
     (def band (model :band))
     # As a scroll does, the place pinned before is spent.
     (put model :transcript-pin nil)
     (put model :follow-bottom false)
-    (m/set-band-window-offset band (find-index |(string/find words (string $)) (band :plains))))
+    (m/band-window-open-on band (find-index |(string/find words (string $)) (band :plains))))
   (open-on "The word Supercal")
   (each [w h] [[100 36] [60 36] [60 24] [60 20] [120 36]]
     (frame/update model (msg/window-size w h))
@@ -4365,5 +4365,37 @@ print(json.dumps({"seen": seen}))
   (check (string/find "This cell" (top)) (string/format "80x36: the table's first row now a record, its first row at the top: %q" (top)))
   (frame/update model (msg/window-size 120 36))
   (check (string/find "This cell" (top)) (string/format "120x36: and the row again: %q" (top))))
+
+(deftest "scrolled up to a paragraph, a resize to a window that pins the prompt over it keeps the paragraph as the first row drawn"
+  (def model (m/make-model :session-id "s-p"))
+  (frame/update model (msg/window-size 120 24))
+  (def prompt (string "Reply with exactly this markdown and nothing else, every line of it as written here:\n"
+                      (string/join (seq [k :range [0 8]] (string "line " k " of the prompt asks for words that wrap on a narrow window")) "\n")
+                      "\nand end with pneumonoultramicroscopicsilicovolcanoconiosis twice."))
+  (def reply (string "# Words\n\n"
+                     (string/join (seq [k :range [0 6]] (string "Paragraph " k " runs on with plain words so that it wraps at a narrow width and reads as prose.")) "\n\n")
+                     "\n\nThis paragraph tests long words: pneumonoultramicroscopicsilicovolcanoconiosis and more plain words after it.\n\n"
+                     (string/join (seq [k :range [0 4]] (string "Closing paragraph " k " has a few more plain words.")) "\n\n")))
+  (each [n text answer] [[10 prompt reply] ;(seq [k :range [0 16]] [(+ 12 (* 2 k)) (string "Run sleep " k " then say done") "done"])]
+    (frame/fold-event model {"type" "turn.input_committed" "session_id" "s-p"
+                             "payload" {"content" [{"type" "text" "text" text}] "disposition" "started" "role" "user"}
+                             "metadata" {"turn_id" (string "t" n) "log_position" n "occurred_at" "2026-01-01T10:00:00.000Z"}})
+    (frame/fold-event model {"type" "turn.assistant_message_completed" "session_id" "s-p"
+                             "payload" {"message" {"content" answer}}
+                             "metadata" {"turn_id" (string "t" n) "log_position" (inc n) "occurred_at" "2026-01-01T10:00:01.000Z"}}))
+  (frame/render-state model)
+  (defn drawn [] (let [band (model :band)] (string (get (band :plains) (m/band-window-content-top band)))))
+  (def band (model :band))
+  (put model :transcript-pin nil)
+  (put model :follow-bottom false)
+  (m/band-window-open-on band (find-index |(string/find "This paragraph tests" (string $)) (band :plains)))
+  (check (string/find "This paragraph tests" (drawn)) (string/format "120x24: the paragraph drawn first: %q" (drawn)))
+  (each [w h] [[60 24] [60 20] [120 24]]
+    (frame/update model (msg/window-size w h))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (string/find "This paragraph tests" (drawn))
+           (string/format "%dx%d: the paragraph is the first row drawn, under any pin:\n%s" w h (string/join rows "\n")))
+    (check (some |(string/find "This paragraph tests" $) rows)
+           (string/format "%dx%d: and it shows:\n%s" w h (string/join rows "\n")))))
 
 (finish)

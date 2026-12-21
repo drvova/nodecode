@@ -218,33 +218,37 @@
         (def into (if (and was-rows (pos? was-rows) (not= was-rows rows-now))
                     (math/floor (* into (/ rows-now was-rows)))
                     into))
+        # That line is the first row drawn: a pinned prompt over it (one a
+        # narrower window pins) moves the offset up by the rows it covers.
         (put model :follow-bottom false)
-        (m/set-band-window-offset band (+ start (max 0 (min into (dec rows-now))))))))
+        (m/band-window-open-on band (+ start (max 0 (min into (dec rows-now))))))))
   model)
 
 (defn transcript-top-position
   "The log position of the first found block at or under the band's top
-  row, or nil: what a pin opens the transcript on again."
+  row -- the first drawn, under any pinned prompt -- or nil: what a pin
+  opens the transcript on again."
   [model]
   (def band (model :band))
   (def refs (band :refs))
   (var found nil)
-  (loop [i :range [(m/band-window-offset band) (length refs)] :until found]
+  (loop [i :range [(m/band-window-content-top band) (length refs)] :until found]
     (def r (refs i))
     (when (and (dictionary? r) (not (r :group)) (number? (r :log-position)))
       (set found (r :log-position))))
   found)
 
 (defn transcript-top-anchor
-  "[position unit rows-into unit-rows key] for the band's top row: the
-  found block at or under it, the unit of its text the top is in
+  "[position unit rows-into unit-rows key] for the band's top row, the
+  first drawn under any pinned prompt: the found block at or under it,
+  the unit of its text the top is in
   (block-units), how many of that unit's rows are above the top, how many
   it has and the words it opens on (unit-key) -- where a pin opens the
   transcript on again to the line; nil when no block is there."
   [model]
   (def band (model :band))
   (def refs (band :refs))
-  (def offset (m/band-window-offset band))
+  (def offset (m/band-window-content-top band))
   (when-let [position (transcript-top-position model)]
     (def r (get refs offset))
     (if (and (dictionary? r) (= position (r :log-position)))

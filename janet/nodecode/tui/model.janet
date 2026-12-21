@@ -720,6 +720,24 @@
   (when (and (indexed? p) (number? (first p)) (pos? (p 1)))
     [(p 0) (+ (p 0) (p 1) -1)]))
 
+(defn band-window-content-top
+  "The first content row W draws under its pinned prompt and the count
+  under it; with no pin (or no content drawn under it), the offset."
+  [w]
+  (def top (band-window-offset w))
+  (if (band-window-pinned w) (get (band-content-run w top) 0 top) top))
+
+(defn band-window-open-on
+  "Scroll W so the first content row it draws is ROW: under a pinned
+  prompt and its count, which cover the rows the offset names, the offset
+  goes up by the rows they cover.  Where no offset draws ROW first (a
+  run that opens past it), the nearest row before it."
+  [w row]
+  (var at (max 0 row))
+  (while (and (pos? at) (> (band-window-content-top (set-band-window-offset w at)) row))
+    (-- at))
+  (set-band-window-offset w at))
+
 (defn band-window-page
   "Move a page down (DIR 1) or up (-1) by the rows the window shows of the
   content, not its height: the pinned prompt's header covers the top of
