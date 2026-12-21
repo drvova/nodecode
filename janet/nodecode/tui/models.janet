@@ -202,7 +202,7 @@
          (fn [model key]
            (cond
              (nil? key) (back model)
-             (empty? (string/trim key)) (dialog/dialog-input-refuse d "No secret entered: paste the key, or Esc to go back")
+             (empty? (string/trim key)) (dialog/dialog-input-refuse d "Paste the key first")
              (do
                (def checking (checking-dialog model name))
                (dialog/off-loop model (fn [] (key-check name spec (string/trim key)))
