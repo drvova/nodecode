@@ -6185,4 +6185,36 @@
   (check (nil? (dialog/current model)) "esc closes the list")
   (check (not (model :dialog-fullscreen)) "closing ends full screen"))
 
+(deftest "Tab completes a channel after setup, and lists every word after a blank"
+  (def model (frame-model 100 30))
+  (type-string model "/gateway setup t")
+  (check (rows-carry? (frame/compose-frame model) "/gateway setup telegram") "the menu offers telegram")
+  (press model :tab)
+  (check (= "/gateway setup telegram" (composer-value model)) (composer-value model))
+  # A blank after the name: Tab lists the words, a second Tab takes the first.
+  (def model (frame-model 100 30))
+  (type-string model "/details ")
+  (check (nil? (composer/composer-suggestions model)) "no menu before Tab")
+  (press model :tab)
+  (def rows (frame/compose-frame model))
+  (check (and (rows-carry? rows "/details developer") (rows-carry? rows "/details standard")) "Tab lists both")
+  (press model :tab)
+  (check (= "/details developer" (composer-value model)) (composer-value model))
+  # After setup and a blank, the channels.
+  (def model (frame-model 100 30))
+  (type-string model "/gateway setup ")
+  (press model :tab)
+  (def rows (frame/compose-frame model))
+  (check (and (rows-carry? rows "/gateway setup slack") (rows-carry? rows "/gateway setup discord")) "Tab lists the channels")
+  # A letter typed moves off the blank: the menu is the letter's.
+  (type-string model "s")
+  (check (= 1 (length (composer/composer-suggestions model))) "only slack begins with s"))
+
+(deftest "the ghost of a command's word reads in the case Tab writes it"
+  (def model (frame-model 100 30))
+  (type-string model "/THEMES KO")
+  (def row (find |(string/find "KO" $) (map text/strip-escapes (frame/compose-frame model))))
+  (check (nil? row) (string "the typed letters repaint as Tab writes them: " row))
+  (check (rows-carry? (frame/compose-frame model) "/themes Komorebi") "the line reads /themes Komorebi"))
+
 (finish)

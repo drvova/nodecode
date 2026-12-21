@@ -31,6 +31,7 @@
 (import ./slash)
 (import ./themes)
 (import ./composer-lanes :as lanes)
+(import ../channel-setup :as cs)
 (import ./prompt-highlight :as hl)
 (import ./select)
 (import ./transcript/layout :as lay)
@@ -597,26 +598,59 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           # The typed text in the case Tab writes it, painted under the ghost.
           :typed-as (string "/" (string/ascii-lower typed))}))))
 
+(defn- hole-names
+  "The names a command's placeholder HOLE stands for, where they are known:
+  a theme's (`/themes [THEME]'), a chat channel's (`setup [CHANNEL]'); else nil."
+  [hole]
+  (case hole
+    "THEME" (themes/theme-catalog)
+    "CHANNEL" (map first cs/offered)))
+
 (defn arg-suggestion-rows
   "The slash lane's rows for a command's fixed words: the composer's TEXT a
   command's /name, a blank and the first letters of one of the words its
-  usage writes out (`/details d', `/usage 7') or of a theme's name
-  (`/themes ko'), one row per word they begin; nil when none."
+  usage writes out (`/details d', `/usage 7') or of a name its placeholder
+  stands for (`/themes ko', `/gateway setup t'), one row per word they
+  begin; nil when none.  TEXT ending in a blank (`/details ', `/gateway
+  setup ') offers every word that can follow, once Tab has asked for them
+  there (open-arg-menu)."
   [model text]
-  (when-let [[name partial] (and (not (index-of (last text) [32 9 10 13])) (slash/parse-slash-input text))
-             e (and (not (empty? partial)) (slash/find-command name))]
+  (def blank (index-of (last text) [32 9 10 13]))
+  (when-let [[name said] (and (or (not blank) (= (model :arg-menu) text)) (slash/parse-slash-input text))
+             e (and (or blank (not (empty? said))) (slash/find-command name))]
+    # The words typed after the name, a blank ending them kept: what
+    # follows it is the next word's.
+    (def partial (if (and blank (not (empty? said))) (string said " ") said))
     (def typed (string/ascii-lower partial))
-    (def choices (if (= "themes" (e :name))
-                   (map |[$ false] (themes/theme-catalog))
-                   (slash/arg-choices e)))
+    # A placeholder's names follow its words once they are typed whole.
+    (def choices (seq [[words more hole] :in (slash/arg-choices e)
+                       :let [lead (if (empty? words) "" (string words " "))
+                             names (when (string/has-prefix? lead typed) (hole-names hole))]
+                       c :in (if names (map |[(string lead $) false] names) (if (empty? words) [] [[words more]]))]
+                   c))
     (def rows (seq [[word more] :in choices
                     :let [w (string/ascii-lower word)]
                     :when (and (string/has-prefix? typed w) (or more (not= typed w)))]
                 # The command as typed, an alias say (`/compact half').
                 (def line (string "/" name " " word))
                 @{:source :slash :text line :completion line :words more :detail "" :alias ""
-                  :remainder (string/slice word (length partial))}))
+                  :remainder (string/slice word (length partial))
+                  # The typed letters in the case Tab writes them, painted
+                  # under the ghost (`/THEMES KO' reads `/themes Ko').
+                  :typed-as (string "/" name " " (string/slice word 0 (length partial)))}))
     (unless (empty? rows) rows)))
+
+(defn open-arg-menu
+  "Tab over a draft ending in a blank after a command's name or its words
+  (`/details ', `/gateway setup '), no menu open: open one with every word
+  that can follow.  True when it opened."
+  [model]
+  (def text (composer-draft model))
+  (when (and (editor-at-end? (model :editor)) (pos? (length text)) (index-of (last text) [32 9]))
+    (put model :arg-menu text)
+    (if (arg-suggestion-rows model text)
+      (do (put model :suggestion-selection 0) true)
+      (do (put model :arg-menu nil) nil))))
 
 (defn composer-suggestions
   "The dropdown's rows for the composer's live text, or nil: the slash
@@ -742,7 +776,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   `ssions'), so the row reads what Tab will write."
   [model line]
   (def as (get (selected-suggestion model) :typed-as))
-  (if (and as (= (string/ascii-lower line) as)) as line))
+  (if (and as (= (string/ascii-lower line) (string/ascii-lower as))) as line))
 
 (defn suggestion-hotkey
   "The chord ROW's command also answers to, or nil."

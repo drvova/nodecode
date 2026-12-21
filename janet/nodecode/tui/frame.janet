@@ -1338,6 +1338,9 @@
                         (and (= code :end) (not ctrl) (not alt)) :last
                         (matches :accept-suggestion) :tab)]
            (and dk (composer/composer-dropdown-key model dk)))) nil
+    # Tab after a command's name and a blank (`/details '), no menu open,
+    # lists the words that can follow, as Tab after a letter does.
+    (and (matches :accept-suggestion) (composer/open-arg-menu model)) nil
     # Accept-suggestion on an empty composer takes the status row that
     # offers something (cell-row-action): its draft goes into the composer,
     # or its slash line runs as a bound chord's does.
@@ -1398,6 +1401,9 @@
   # draft moves off it, a `/' typed again opens the menu again.
   (when-let [gone (model :suggestion-dismissed)]
     (unless (= gone (editor/value ed)) (put model :suggestion-dismissed nil)))
+  # So does the menu Tab opened over a blank (open-arg-menu).
+  (when-let [opened (model :arg-menu)]
+    (unless (= opened (editor/value ed)) (put model :arg-menu nil)))
   [model cmd])
 
 (set dialog/key-handler handle-key)

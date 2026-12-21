@@ -242,11 +242,13 @@
                        (string/split "|" (string/trim a "[] ")))))))
 
 (defn arg-choices
-  "The fixed words entry E's :args writes out, as [WORDS MORE] in their
-  order: each choice's lowercase words before any placeholder (`today',
-  `7 days', `switch' of `switch NAME'), MORE true when a placeholder
-  follows them.  A choice that opens on a placeholder (`NAME', `…') gives
-  none."
+  "The fixed words entry E's :args writes out, as [WORDS MORE HOLE] in
+  their order: each choice's lowercase words before any placeholder
+  (`today', `7 days', `switch' of `switch NAME'), MORE true when a
+  placeholder follows them, HOLE that placeholder without its brackets
+  (`NAME', `CHANNEL' of `setup [CHANNEL]'), else nil.  A choice that opens
+  on a placeholder gives WORDS empty (`THEME' of `[THEME]'), so a
+  catalogue of its names can be offered there."
   [e]
   (def out @[])
   (when-let [a (and e (e :args))]
@@ -254,8 +256,9 @@
       (def words (filter |(not (empty? $)) (string/split " " choice)))
       (def n (or (find-index |(not (peg/match ~(* (some (+ (range "az" "09") "-")) -1) $)) words) (length words)))
       (def said (string/join (array/slice words 0 n) " "))
-      (unless (or (empty? said) (find |(= said ($ 0)) out))
-        (array/push out [said (< n (length words))]))))
+      (def hole (when-let [w (get words n)] (string/trim w "[]")))
+      (unless (or (and (empty? said) (nil? hole)) (find |(= said ($ 0)) out))
+        (array/push out [said (truthy? hole) hole]))))
   out)
 
 (defn help-word?
