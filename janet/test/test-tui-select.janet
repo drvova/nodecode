@@ -1397,4 +1397,38 @@
         (check (or (zero? (m/band-window-offset w)) (< (drawn) (before 1)))
                (string/format "%dx%d: PgUp from offset %d drew from row %d again (offset %d)" width h (before 0) (before 1) (m/band-window-offset w)))))))
 
+(deftest "band: the count of the lines above counts wrapped lines once, at any width, pinned or not"
+  (def para |(string "Para " $ " runs on long enough to wrap at a narrow width and once more at the narrowest one."))
+  # [count paragraph] over each window whose count stands over a
+  # paragraph's first row.
+  (defn counts [width h asked]
+    (def st (ig/make-state))
+    (when asked
+      (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}
+                          "payload" {"content" "Write thirty paragraphs" "disposition" "started" "role" "user"}}))
+    (ig/ingest-message-fact st "assistant" (string/join (seq [i :range [0 30]] (para i)) "\n\n") :turn-id "t1")
+    (def [lines plains refs _ facts] (lay/transcript-line-table (lay/project-state st :width width)))
+    (def w (m/make-band-window :height h))
+    (put w :width width)
+    (m/band-window-set-lines w lines plains refs nil nil nil facts)
+    (def found @[])
+    (for off 0 (inc (m/band-window-max-offset w))
+      (m/set-band-window-offset w off)
+      (def vis (map |(string/trim ($ 1)) (m/band-window-visible w)))
+      (def k (find-index |(string/has-prefix? "↑" $) vis))
+      (when-let [_ k n (scan-number (get (peg/match ~(* "↑ " (<- :d+)) (vis k)) 0 ""))
+                 para (scan-number (get (peg/match ~(* "Para " (<- :d+) " ") (get vis (inc k) "")) 0 ""))]
+        (array/push found [n para])))
+    # With no pin the count is of the band's lines above: the rows over
+    # the first paragraph too.
+    [found (if asked 0 (find-index |(string/find "Para 0 " $) plains))])
+  (each [asked h] [[true 8] [true 12] [false 8]]
+    (each width [40 60 100]
+      (def [here lead] (counts width h asked))
+      (when (or asked (not= width 60))
+        (check (not (empty? here)) (string/format "%dx%d: a count over a paragraph" width h)))
+      # Each paragraph above is a line and the blank under it another.
+      (def wrong (find (fn [[n k]] (not= n (+ lead (* 2 k)))) here))
+      (check (nil? wrong) (string/format "%dx%d prompt %q: [count paragraph] %q, %d lines over the first paragraph" width h asked wrong lead)))))
+
 (finish)
