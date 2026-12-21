@@ -721,13 +721,17 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       (def box (if (m/shell-footer? (model :term-height)) (m/composer-box-width width) (- width margin)))
       (def surface (unless (= (theme/effective-color-profile) :none) ((theme/style-for-tone :user-block) :bg)))
       (def scrolls (> count visible))
-      (def room (- box (if scrolls 5 0)))
+      (def names-width (max 0 ;(map |(theme/text-display-width ($ :text)) rows)))
+      # The scroll rail's lane keeps two blanks each side; a menu too narrow
+      # for its names beside them keeps one before the rail and none after
+      # (20 columns: `/sessions' whole, not `/sessio…').
+      (def rail-pad (if (< (- box 5 (max 0 (- indent 2)) 2) names-width) [0 1 0 0] [0 2 0 2]))
+      (def room (- box (if scrolls (+ 1 (rail-pad 1) (rail-pad 3)) 0)))
       (def keyed (map |(suggestion-hotkey model $) rows))
       (def keyed-width (max 0 ;(map |(if $ (theme/text-display-width $) 0) keyed)))
       # The keys give way before a name is cut: a narrow menu shows
       # `/sessions' whole and no `ctrl+s', not `/…  ctrl+s'.
-      (def keys-fit (>= (- room (+ 2 keyed-width) (max 0 (- indent 2)) 2)
-                        (max 0 ;(map |(theme/text-display-width ($ :text)) rows))))
+      (def keys-fit (>= (- room (+ 2 keyed-width) (max 0 (- indent 2)) 2) names-width))
       (def all-hotkeys (if keys-fit keyed (map (fn [_] nil) keyed)))
       (def hotkeys (array/slice all-hotkeys top (+ top visible)))
       (def key-width (if keys-fit keyed-width 0))
@@ -793,7 +797,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           (layout/row {:ground surface :width box}
             (layout/column {:width :grow} ;body (bar/node {:left []}))
             ;(if scrolls
-               [(layout/row {:width 5 :pad [0 2 0 2]}
+               [(layout/row {:width (- box room) :pad rail-pad}
                   (panel/rail {:visible visible :total count :offset top :thumb (seg :text "▐" :tone :muted)}))]
                [])))
         width (inc visible) :pen (lay/pen bg)))))
