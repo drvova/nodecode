@@ -4550,4 +4550,13 @@ print(json.dumps(res))
     (history/replace-composer-text model ""))
   (check (string/has-prefix? "Usage: /profile [NAME|VERB] · " (slash/usage-text "profile")) (slash/usage-text "profile")))
 
+(deftest "/snapshots list with words after it refuses those words, as /snapshots fresh x does"
+  (def model (frame-model 100 30))
+  (each [line said] [["/snapshots list x" "/snapshots: list does not take “x”: /snapshots list takes nothing after it"]
+                     ["/snapshots fresh x" "/snapshots: fresh does not take “x”: /snapshots fresh takes nothing after it"]]
+    (run-line model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line " keeps the line"))
+    (history/replace-composer-text model "")))
+
 (finish)

@@ -2348,8 +2348,9 @@
                                     (do (snapshot-verb-typed model words args) [model nil])
                                     (deep= words @["fresh"])
                                     (do (switch-fresh model) [model nil])
-                                    (= "fresh" (words 0))
-                                    (do (refuse-args model "snapshots" args (verbs/extra-words-text "fresh" (array/slice words 1) "/snapshots fresh takes nothing after it" :command "snapshots")) [model nil])
+                                    # list and fresh take nothing: the words past them are refused.
+                                    (index-of (words 0) ["list" "fresh"])
+                                    (do (refuse-args model "snapshots" args (verbs/extra-words-text (words 0) (array/slice words 1) (string "/snapshots " (words 0) " takes nothing after it") :command "snapshots")) [model nil])
                                     (do (refuse-args model "snapshots" args
                                                      (verbs/no-such-text "action" (words 0) "/snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them" :near near))
                                       [model nil])))
