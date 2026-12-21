@@ -1183,8 +1183,12 @@
         "tool_call" (do (speaking :nodecode)
                       (array/push tools (string "- " (call-line row)))))))
   (flush)
+  # None of its own on this path: none yet, or those it has wait on a
+  # branch the head moved off (a /tree Continue, an /undo).
   (when (and forked (nil? fork-turns) (pos? (length turns)))
-    (fork-mark ": no turns of its own yet."))
+    (def n (length own))
+    (fork-mark (if (zero? n) ": no turns of its own yet."
+                 (string ": its own " (util/plural n "turn") (if (= 1 n) " is" " are") " on a branch /tree shows, not on this path."))))
   (def name (util/one-line (gateway/shown-name sid)))
   (def out @"")
   # A fork not yet sent has no start of its own: its turns stand alone.

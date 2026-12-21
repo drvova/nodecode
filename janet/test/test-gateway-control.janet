@@ -195,6 +195,23 @@
   (check (string/find "Person: Say the word red" (api/btw-context child)))
   (check (string/find "green" (api/btw-context sid)) "the parent still holds it"))
 
+(deftest "/export of a fork whose own turns wait on a branch says they are there, not that it has none yet"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "Say the word blue")
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "Blue parent"})
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (gateway/materialize-standby child)
+  (ask child "Say the word green")
+  (ask child "Say the word yellow")
+  # Back to the fork point: its two turns wait on the branch the head left.
+  (slash "/undo" child)
+  (slash "/undo" child)
+  (def md (api/session-markdown child))
+  (check (not (string/find "Say the word green" md)) md)
+  (check (string/find "_Forked from \"Blue parent\" after turn 1: its own 2 turns are on a branch /tree shows, not on this path._" md) md)
+  (check (not (string/find "no turns of its own yet" md)) md))
+
 (deftest "a fork standing by keeps a name for its first prompt, and is named Fork of its parent till then"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid "parent prompt")
