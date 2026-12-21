@@ -280,4 +280,16 @@
   (press model :escape)
   (press model :escape))
 
+(deftest "/cron's search field names what it searches, as every picker's does"
+  (slash/set-gateway-commands [{"name" "cron" "description" "Scheduled jobs"}])
+  (set cell-panels/api-call (fn [model method path body then] (then model cron-answer)))
+  (def model (frame-model 100 30))
+  (slash-line model "/cron")
+  (check (rows-carry? (sheet-rows model) "Type to search jobs…") (string/join (sheet-rows model) "\n"))
+  (press model :escape)
+  # A list sheet that names nothing says the words every picker's field opens with.
+  (def s (sheet/open-list-sheet model "Things" @[] (fn [_] []) [["esc" "close"]]))
+  (check (rows-carry? (sheet-rows model) "Type to search…") (string/join (sheet-rows model) "\n"))
+  (press model :escape))
+
 (finish)

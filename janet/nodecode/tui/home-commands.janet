@@ -632,6 +632,7 @@
                 (do (composer/show-status model nil)
                   (dialog/open-picker-dialog model "Doctor" (doctor-rows (or (v "facts") [])) nil
                                              :kind :doctor :searchable true :hint "esc close"
+                                             :search-placeholder "Type to search checks…"
                                              :empty-label "Nothing to report"))))))
 
 # ---------------------------------------------------------------- /backup

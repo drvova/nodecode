@@ -5162,4 +5162,14 @@ print(json.dumps(res))
     (check (string/has-prefix? "enter select" (d :hint)) (d :hint))
     (press model :escape))))
 
+(deftest "/doctor's search field names what it searches, as every picker's does"
+  (stub)
+  (set answers @{["POST" "/api/gateway/doctor"]
+                 @{"facts" @[@{"label" "git" "detail" "missing" "tone" "warn" "remedy" "install git"}]}})
+  (def model (frame-model 100 30))
+  (run-line model "/doctor")
+  (def text (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "Type to search checks…" text) text)
+  (press model :escape))
+
 (finish)

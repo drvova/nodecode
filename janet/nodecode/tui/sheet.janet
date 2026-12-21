@@ -573,7 +573,8 @@
                     (fn [c x y w _]
                       (canvas/write c x y (text/clip (sheet :title) w) (sheet-ink :title :ground rail :bold true))))
         (layout/space :height 1)
-        (search-field sheet "Type to search" (sheet-ground :composer))
+        (search-field sheet (let [p (sheet :search-placeholder)] (if (pos? (length p)) p "Type to search…"))
+                      (sheet-ground :composer))
         (layout/space :height 1)
         (item-list sheet rail))
     (sheet-lane pane edges {:width :grow :pad [1 2 0 3]}
@@ -671,7 +672,9 @@
 (defn open-list-sheet
   "A list sheet titled TITLE: ITEMS ({:label :badge :tone :heading ...}),
   DETAIL (fn [item] -> [[text tone] ...]), KEYS for the key row, and
-  :on-enter :on-space :on-key (fn [model sheet item-or-key]) among KVS."
+  :on-enter :on-space :on-key (fn [model sheet item-or-key]) and
+  :search-placeholder (what the empty search field says: `Type to search
+  jobs…') among KVS."
   [model title items detail keys & kvs]
   (def sheet (open-sheet model title
                          :items items :detail detail :keys keys :sel 0 :offset 0 :detail-offset 0

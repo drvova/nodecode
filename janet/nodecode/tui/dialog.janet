@@ -1479,10 +1479,10 @@
 
 (defn- search-ghost
   "What DIALOG's empty search field says may be typed: its tab's own words
-  (what that tab's search looks through), its own, else Type to search."
+  (what that tab's search looks through), its own, else Type to search…"
   [dialog]
   (def p (or (get (get (dialog :tabs) (dialog :tab)) :search-placeholder) (dialog :search-placeholder)))
-  (if (pos? (length p)) p "Type to search"))
+  (if (pos? (length p)) p "Type to search…"))
 
 (defn- third-row-segs [dialog room]
   (cond (not (dialog :searchable))

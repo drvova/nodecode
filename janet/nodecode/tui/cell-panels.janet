@@ -74,7 +74,7 @@
   [model]
   (def s (sheet/open-list-sheet model "MCP" @[] server-detail
                                 [["enter" "restart"] ["t" "test"] ["l" "sign in"] ["o" "sign out"] ["esc" "close"]]
-                                :empty-label "Reading the servers…"))
+                                :empty-label "Reading the servers…" :search-placeholder "Type to search servers…"))
   (defn load [model answer]
     (when (= s (dialog/current model))
       (if (answer :error)
@@ -183,7 +183,7 @@
   (def clock (or clock os/time))
   (def s (sheet/open-list-sheet model "Cron" @[] job-detail
                                 [["space" "pause/resume"] ["enter" "run now"] ["x" "remove"] ["esc" "close"]]
-                                :empty-label "Reading the jobs…"))
+                                :empty-label "Reading the jobs…" :search-placeholder "Type to search jobs…"))
   (defn load [model answer]
     (when (= s (dialog/current model))
       (if (answer :error)
