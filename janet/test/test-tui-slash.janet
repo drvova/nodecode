@@ -5770,4 +5770,10 @@
     (check (string/find "say hi" (first rows)) (string "the header heads the window at " said))
     (check (find |(string/find "› /help" $) rows) (string "the menu's row shows at " said))))
 
+(deftest "slash: letters an alias begins run as that alias, the name the menu matched, not the command's own name"
+  (def model (frame-model 100 30))
+  (type-string model "/qui x") (press model :enter)
+  (check (= "/quit takes no argument; /quit alone quits" (status-said model)) (status-said model))
+  (check (= "/quit x" (composer-value model)) (string "the line kept as the alias: " (composer-value model))))
+
 (finish)

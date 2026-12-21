@@ -662,10 +662,11 @@
           [name args] (or (slash/parse-slash-input text) [nil])
           picked (and pick (= :slash (pick :source)) (not (slash/find-command name)))
           # A name begun alone, a blank or words after it (/stat x): that
-          # command's, as the menu's one row runs it without them.
+          # command's, as the menu's one row runs it without them, by the
+          # name or alias the letters began (/eff x runs as /effort x).
           begun (unless picked (begun-command name))
           text (cond picked (pick :text)
-                     begun (string "/" (begun :name) (if (empty? args) "" (string " " args)))
+                     begun (string "/" (slash/begun-name begun name) (if (empty? args) "" (string " " args)))
                      text)]
       (history/note-submitted-prompt model text)
       (editor/reset ed)

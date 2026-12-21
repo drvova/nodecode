@@ -277,6 +277,13 @@
     (def rest (filter |(not (index-of $ whole)) matched))
     [;whole ;(filter |(prefix? p ($ :name)) rest) ;(filter |(not (prefix? p ($ :name))) rest)]))
 
+(defn begun-name
+  "The name of entry E that PREFIX begins, as the slash menu matched it:
+  its own name when that begins with PREFIX, else the first alias that
+  does (`eff' -> effort, not think)."
+  [e prefix]
+  (find |(prefix? prefix $) (names-of e)))
+
 (defn begun-entry
   "The one catalog entry NAME begins, by its name or an alias (`stat' ->
   status), as the slash menu offers it; nil when NAME begins none, or
@@ -304,7 +311,7 @@
   [name &named escape]
   # A slip past a slash (`/status/x') is measured by its first word.
   (def n (when (not (empty? (or name ""))) (first (string/split "/" (string/ascii-lower name)))))
-  (def begun (if n (distinct (map (fn [e] (find |(prefix? n $) (names-of e))) (suggestions (string "/" n)))) []))
+  (def begun (if n (distinct (map |(begun-name $ n) (suggestions (string "/" n)))) []))
   # Letters that begin a command are its start, not a slip of another's.
   (def meant (cond (empty? begun) (when n (near-names n))
                    (<= (length begun) 4) begun))
