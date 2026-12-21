@@ -605,10 +605,12 @@
                    (when (node :fork-point) [(seg :text "fork point" :tone quiet)])
                    # Where a fork of this session left it: one by name, more by count.
                    # Short of room its title is cut, then the count alone says it.
+                   # A fork with no name of its own goes by `Fork of' this
+                   # session's: the count says as much.
                    (when-let [f (node :forks)]
                      (def count (util/plural (length f) "fork"))
                      (def title (util/first-line (string (get (first f) "title" ""))))
-                     (def forms (if (one? (length f))
+                     (def forms (if (and (one? (length f)) (not (string/has-prefix? "Fork of " title)))
                                   (distinct (seq [w :in [24 16 8]
                                                   :let [[t cut] (util/clip-words title w)]]
                                               (string "forked → " t (if cut "…" ""))))

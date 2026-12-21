@@ -1253,4 +1253,21 @@
       (check (string/find "fork" forked) (string w ": the fork's note kept: " forked))
       (check (string/find "stopped" stopped) (string w ": the stopped word kept: " stopped)))))
 
+(deftest "tree: a fork with no name of its own is counted, never named by the `Fork of' its parent's name gives it"
+  (defn turn [id n ask parent head forks]
+    @{"kind" "user_message" "turn_id" id "log_position" (* 10 n) "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "started_at" (string/format "2026-08-03T11:5%d:00.000Z" n) "ended_at" (string/format "2026-08-03T11:5%d:06.300Z" n)
+      "ending" "completed" "forks" forks})
+  (defn note [title]
+    (def rows (tree/tree-fold-rows (tree/tree-fold-index
+                                     @[(turn "a" 1 "say hi" nil false nil)
+                                       (turn "b" 2 "Run sleep 5 then say done" "a" true @[@{"session_id" "s-F" "title" title}])])))
+    (def r (find |(and ($ :paint) (= "b" (get-in $ [:value :turn-id]))) rows))
+    (seq [w :range [60 131]] (string/join (map |($ :text) (first ((r :paint) false w))))))
+  (each text (note "Fork of Greeting experiments with a rather long session name that runs")
+    (check (not (string/find "Fork of" text)) (string "no `Fork of' note: " text))
+    (check (string/find "1 fork" text) (string "counted: " text)))
+  (check (string/find "forked → Forked try" (last (note "Forked try"))) "a named fork still by name"))
+
 (finish)
