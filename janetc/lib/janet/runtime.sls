@@ -1043,7 +1043,12 @@
   (define ($pairs ds)
     (if (jfiber? ds) (list->jarray (map (lambda (v) (vector 0 v)) ($->list ds))) (list->jarray (map (lambda (k) (vector k ($get ds k))) (keys-of ds)))))
 
-  (define ($array/push a . xs) (array-check 'array/push a) (for-each (lambda (x) (jarray-push! a x)) xs) a)
+  ;; The one-value shape is a loop's hot path: at optimize-level 2 the general case's checking
+  ;; call and rest list cost about a third of bench/collections.
+  (define $array/push
+    (case-lambda
+      [(a x) (if (jarray? a) (begin (jarray-push! a x) a) (begin (array-check 'array/push a) a))]
+      [(a . xs) (array-check 'array/push a) (for-each (lambda (x) (jarray-push! a x)) xs) a]))
   (define ($array/pop a)
     (array-check 'array/pop a)
     (let ([n (jarray-count a)])
