@@ -17,6 +17,7 @@
 
 (import ../json)
 (import ../channel-setup :as cs)
+(import ../verbs)
 (import ./gateway :as gw)
 (import ./dialog)
 (import ./composer)
@@ -94,7 +95,18 @@
                      # Closed while it worked (Esc, or another dialog over
                      # it): the walk stays closed.
                      (when (= busy (dialog/current model))
-                       (if (= r :closed) (dialog/set-dialog model nil) (refresh model setup))))))
+                       (cond
+                         (= r :closed) (dialog/set-dialog model nil)
+                         # A channel typed on the line that is none on offer:
+                         # refused there, the line kept to fix, not asked.
+                         (and (setup :line) (setup :unknown))
+                         (let [[word near] (setup :unknown)]
+                           (dialog/set-dialog model nil)
+                           (composer/refuse-line model (setup :line)
+                                                 (verbs/no-such-text "channel" (or (setup :typed) word)
+                                                                     (string "/gateway setup takes " (verbs/joined (map first (setup :cells))))
+                                                                     :near near)))
+                         (refresh model setup))))))
 
 (defn- leave
   "Esc out of SETUP: a cell it switched on with nothing saved goes off."
@@ -225,8 +237,11 @@
      (fn [model setup] (dialog/set-dialog model (step-dialog model setup))))
 
 (varfn open-channel-setup
-  "/gateway setup [CHANNEL]: the walk over the organism's control surface."
-  [model &opt channel]
+  "/gateway setup [CHANNEL]: the walk over the organism's control surface.
+  LINE, the command as typed: a CHANNEL that is none on offer is refused
+  on it, the line kept, rather than asked for."
+  [model &opt channel line]
   (def setup (cs/new-setup (make-call model) channel))
+  (when line (put setup :line line) (put setup :typed channel))
   (act model setup cs/start)
   nil)

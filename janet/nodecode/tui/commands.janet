@@ -2433,7 +2433,7 @@
                             (cond
                               (empty? words) (do (open-gateway-dialog model) [model nil])
                               (and (= "setup" part) (<= (length words) 2))
-                              (do (channel-setup/open-channel-setup model (get words 1)) [model nil])
+                              (do (channel-setup/open-channel-setup model (get words 1) (when (get words 1) (typed-line "gateway" args))) [model nil])
                               (= "setup" part)
                               (let [named (find |(= (cs/channel-id (string/ascii-lower (words 1))) ($ 0)) cs/offered)]
                                 # A channel named right is part of what setup took: the

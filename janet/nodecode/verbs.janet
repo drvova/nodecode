@@ -85,7 +85,7 @@
 
 (defn- quoted [s] (string/format "%j" s))
 
-(defn- joined
+(defn joined
   "WORDS joined as a sentence lists them: a, b or c."
   [words]
   (case (length words)

@@ -31,6 +31,7 @@
 (import /nodecode/tui/account-login)
 (import /nodecode/tui/channel-setup)
 (import /nodecode/tui/sheet)
+(import /nodecode/tui/editor)
 (import /nodecode/tui/transcript/layout :as lay)
 (import /nodecode/tui/transcript/ingest :as ig)
 (import /test/mock)
@@ -1281,5 +1282,26 @@
              (string/format "a row with more after it says so: %q" row)))
     (check (find |(string/has-suffix? "· pgdn" $) seen) (string/format "a row with room names pgdn: %j" (distinct seen)))
     (press model :escape)))
+
+(deftest "gateway setup: a channel typed that is none on offer is refused on the line, which stays to fix"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call
+       (fn [model] (fn [method path body]
+                     (if (= path "/api/gateway/cells")
+                       @{"cells" @[@{"name" "channel-telegram" "on" false} @{"name" "channel-slack" "on" false}
+                                   @{"name" "channel-discord" "on" false}]}
+                       (error (string "no stub for " method " " path))))))
+  (defer (set channel-setup/make-call saved)
+    (def model (frame-model 100 30))
+    (each [line said] [["/gateway setup nope" "No channel named “nope”: /gateway setup takes telegram, slack or discord"]
+                       ["/gateway setup slak" "No channel named “slak”: did you mean “slack”? /gateway setup takes telegram, slack or discord"]]
+      (put model :composer-status nil)
+      (frame/run-slash model line)
+      (var guard 0)
+      (while (and (dialog/current model) (< (++ guard) 60)) (ev/sleep 0.05))
+      (check (nil? (dialog/current model)) (string line ": no picker asks which"))
+      (check (= said (get-in model [:composer-status :text])) (string line ": " (get-in model [:composer-status :text])))
+      (check (= line (editor/value (model :editor))) (string line ": the line stays to fix"))
+      (history/replace-composer-text model ""))))
 
 (finish)

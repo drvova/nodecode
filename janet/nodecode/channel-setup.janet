@@ -182,13 +182,19 @@
                     :when (and (string? name) (string/has-prefix? cell-prefix name) (not= name kit-cell))]
                 [(string/slice name (length cell-prefix)) row]))
          (sort-by |(or (find-index (fn [[id _]] (= id ($ 0))) offered) (length offered)) (setup :cells))
+         # The channel named in any case, or begun (`tel'), as every
+         # command's choice is read.
+         (def [named near] (verbs/resolve-choice (setup :channel) (map first (setup :cells))))
          (cond
            (empty? (setup :cells))
            (do (put setup :step :done) (say setup "No channel adapter is on offer here."))
-           (and (setup :channel) (find |(= (setup :channel) ($ 0)) (setup :cells)))
-           (install setup)
+           named
+           (do (put setup :channel named) (install setup))
            (do (when (setup :channel)
-                 (say setup (verbs/no-such-text "channel" (setup :channel) "pick one") :system)
+                 # Kept, with its near names, for a UI that refuses the word
+                 # where it was typed rather than asking.
+                 (put setup :unknown [(setup :channel) near])
+                 (say setup (verbs/no-such-text "channel" (setup :channel) "pick one" :near near) :system)
                  (put setup :channel nil))
              (put setup :step :channel))))))
 
