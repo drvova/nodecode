@@ -5268,4 +5268,28 @@ print(json.dumps(res))
   (def plain (dialog/picker-row :label "Runtime" :heading true))
   (check (= :muted ((first (dialog/dialog-entry-segs plain false)) :tone)) "a heading is muted otherwise"))
 
+(deftest "/import github:OWNER/REPO that cannot be read names the repository once"
+  (def was home/admin-call)
+  (set home/admin-call (fn [model op args then]
+                         (then model "https://github.com/nope/deeper could not be read: no such repository, or it is private" true)))
+  (def model (frame-model 100 30))
+  (run-line model "/import github:nope/deeper")
+  (check (= "“https://github.com/nope/deeper” could not be read: no such repository, or it is private" (status-said model))
+         (status-said model))
+  (set home/admin-call was))
+
+(deftest "/import OWNER/REPO that is no folder names the folder looked in as the footer does, at 60 columns"
+  (def was home/admin-call)
+  (def folder "/tmp/claude-0/s/277907002467/scratchpad/agents/r58b/home/work")
+  (set home/admin-call (fn [model op args then]
+                         (then model (string "no folder at “nope/deeper” in " folder
+                                             ", and https://github.com/nope/deeper could not be read: no such repository, or it is private") true)))
+  (def model (frame-model 60 24))
+  (run-line model "/import nope/deeper")
+  (def said (status-said model))
+  (check (string/has-prefix? "No folder at “nope/deeper” in /…/" said) said)
+  (check (string/find "home/work, and https://github.com/nope/deeper could not be read" said) said)
+  (check (not (string/find "scratchpad" said)) said)
+  (set home/admin-call was))
+
 (finish)

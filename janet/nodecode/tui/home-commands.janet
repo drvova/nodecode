@@ -1210,13 +1210,22 @@
       (admin-call model "import" [request false]
                   (fn [model text error-p]
                     (put model :import-reading nil)
-                    (if error-p (let [why (cond (some |(string/has-prefix? $ text) ["no home at " "cannot import "])
-                                            # The reason after the path.  The paths stand whole
-                                            # while the line fits the status's two rows; past
-                                            # that they give way, as little as fits, their
-                                            # leading ../ steps kept.
-                                            (let [width (composer/status-width model)
-                                                  reason (if-let [at (string/find ": " text)] (string/slice text at) "")
+                    (if error-p (let [width (composer/status-width model)
+                                      # SAID at the most room in which its paths stand whole
+                                      # within the status's two rows; past that they give
+                                      # way, as little as fits, their leading ../ steps kept.
+                                      fitted (fn [said]
+                                               (var room (* 2 width))
+                                               (while (and (> room 20) (> (length (composer/status-text-lines (said room) width)) 2))
+                                                 (-= room 4))
+                                               (said (max 20 room)))
+                                      # The folder a bare OWNER/REPO was looked for in first.
+                                      looked (get (peg/match ~(* "no folder at " (thru "” in ") (<- (to ", and "))) text) 0)
+                                      # A clone's failure names the repository it read.
+                                      repo (peg/match ~(* (<- (* "https://" (to " "))) (<- (* " could not be " (any 1))) -1) text)
+                                      why (cond (some |(string/has-prefix? $ text) ["no home at " "cannot import "])
+                                            # The reason after the path.
+                                            (let [reason (if-let [at (string/find ": " text)] (string/slice text at) "")
                                                   q (get (peg/match ~(* (thru "did you mean ") (<- (to "? the words"))) reason) 0)
                                                   # Typed past a path that is there, only that
                                                   # path gives way: the words after it stay whole.
@@ -1230,12 +1239,11 @@
                                                          (def clip |(text/clip-path (util/home-abbreviated $) room))
                                                          (string (if (string/has-prefix? "no home at " text) "No agent home at " "Cannot import ")
                                                                  (verbs/curly (string (clip at-path) after))
-                                                                 (if q (string/replace q (clip q) reason) reason)))
-                                                  fits |(<= (length (composer/status-text-lines (said $) width)) 2)]
-                                              # Two rows' worth holds any path whole that fits.
-                                              (var room (* 2 width))
-                                              (while (and (> room 20) (not (fits room))) (-= room 4))
-                                              (said (max 20 room)))
+                                                                 (if q (string/replace q (clip q) reason) reason)))]
+                                              (fitted said))
+                                            # The folder as the footer names it, where the line
+                                            # would not fit its two rows with it whole.
+                                            looked (fitted |(util/capitalized (string/replace looked (text/clip-path looked $) text)))
                                             # A home missing (`no Codex home here: looked
                                             # for ~/.codex/') is a sentence of its own.
                                             (string/has-prefix? "no " text) (util/capitalized text)
@@ -1244,6 +1252,8 @@
                                             # quotes, as every refusal names a typed word.
                                             (string/has-prefix? (string named " ") text)
                                             (string (verbs/curly named) (string/slice text (length named)))
+                                            # So is the repository a github:OWNER/REPO reads.
+                                            repo (string (verbs/curly (repo 0)) (repo 1))
                                             (string "Could not import " named ": " text))]
                                   (cond
                                     typed (composer/refuse-line model typed why)
