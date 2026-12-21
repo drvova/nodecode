@@ -336,11 +336,16 @@
   move gives and the name the header shows.  A fork no prompt was sent in
   is dropped by leaving it, so every way out says that over SAY's status.
   A draft typed in it has no session to wait in: it goes to the composer's
-  history (Up), as a cleared one does."
+  history (Up), as a cleared one does.  So is a session named with /rename
+  before its first prompt and left with no draft to wait in it: the rename
+  said its name is kept once a prompt is sent, so leaving says it was not."
   [model sid &opt say]
   (def standby (model :standby-fork))
   (def dropped (and standby (= (m/session-id model) (standby "id")) (not= sid (standby "id"))))
   (def ed (model :editor))
+  (def here (m/session-id model))
+  (def unsent-name (and (not dropped) (not= sid here) (= here (model :name-pending)) (paint/home-screen? model)
+                        (editor/empty-editor? ed) (format/text? (model :session-title))))
   (def drafted (and dropped (not (util/blank? (editor/value ed)))))
   (when drafted
     (history/note-cleared-draft model (composer/expand-composer-pastes model (editor/value ed)))
@@ -358,7 +363,10 @@
   # header; what became of the fork is said over its status.
   (when say (say model))
   (cond drafted (show model (left ": your draft is kept in history (↑)") :wrap true)
-        dropped (show model (left ": nothing was kept") :wrap true))
+        dropped (show model (left ": nothing was kept") :wrap true)
+        unsent-name (show model |(composer/titled-status $ "Left “" unsent-name "”: nothing was kept"
+                                                         "Left the empty session: nothing was kept")
+                          :wrap true))
   nil)
 
 (defn- named-text
@@ -403,7 +411,10 @@
     (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
               (fn [model v]
                 (if (v :error) (if refuse (refuse (v :error)) (show model (v :error) :error-p true))
-                  (do (when (= sid (m/session-id model)) (put model :session-title (v "title")))
+                  (do (when (= sid (m/session-id model))
+                        (put model :session-title (v "title"))
+                        # Kept once a prompt is sent: leaving before that says it was not.
+                        (put model :name-pending (when (v "pending") sid)))
                     # A fork not yet sent is listed from the shell's own row: it takes the name too.
                     (when (= sid (get (model :standby-fork) "id"))
                       (put model :standby-fork (merge (model :standby-fork) {"title" (v "title")}))
