@@ -4851,4 +4851,20 @@ print(json.dumps(res))
   (check (find |(= "~0.3%/1M" $) parts) (string/format "the header's share of the window: %j" parts))
   (check (paint/context-gauge-segs model 20) "the footer's meter"))
 
+(deftest "/export's This folder is cut where painted: a resize keeps the folder's end, a wider window shows more"
+  (stub)
+  (defn folder-row [model]
+    (find |(string/find "This folder" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (def there "/srv/s/277907002467/scratchpad/agents/r52b/home/work")
+  (each [[w h] [w2 h2]] [[[100 30] [50 20]] [[40 16] [100 30]]]
+    (def model (frame-model w h))
+    (frame/note-session-cwd model there)
+    (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+    (run-line model "/export")
+    (frame/update model (msg/window-size w2 h2))
+    (def r (string/trimr (or (folder-row model) "")))
+    (check (string/has-suffix? "/home/work/" r) (string w " then " w2 " columns, the folder's end: " r))
+    (when (= w2 100)
+      (check (string/find there r) (string "at 100 columns the whole folder: " r)))))
+
 (finish)

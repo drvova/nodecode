@@ -77,7 +77,9 @@
   :detail-segs, segments painting the label or the detail (their text the
   same) in their tones, :wrap (prose read whole: a label wider than the
   panel goes on over :continuation rows, not cut; true breaks it between
-  words, a function (fn [label room] -> lines) its own way), and :path, a folder said
+  words, a function (fn [label room] -> lines) its own way), :detail-path (a
+  detail that is a folder: cut where it is painted, to the room the row
+  has then, keeping its last folders, `…/home/work/'), and :path, a folder said
   after the detail, from ~ and shortened from its middle to the room the row
   leaves."
   [& kvs]
@@ -785,6 +787,11 @@
     (def whole (find |(<= (theme/text-display-width $) left) heads))
     (cond (= most 0) ""
           whole whole
+          # A folder keeps its end, the part that names it, at the room this
+          # paint gives (a resize cuts it afresh), `…/tail' as the sessions
+          # list writes one.
+          (and (row :detail-path) (detail-fits left))
+          (let [p (text/clip-path detail left)] (if (string/has-prefix? "/…/" p) (string/slice p 1) p))
           (detail-fits left) (if most (last heads) detail)
           ""))
 

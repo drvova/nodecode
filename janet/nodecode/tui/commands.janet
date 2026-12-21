@@ -2113,13 +2113,9 @@
       (var choice nil)
       (set choice (dialog/open-picker-dialog
         model "Export as Markdown"
-        # The folder by its end, the part that names it, cut to the detail
-        # column a panel this wide gives (about half).
+        # The folder by its end, the part that names it, cut where painted.
         [(row :label "This folder" :value :here
-              :detail (let [p (text/clip-path (util/home-abbreviated here)
-                                               (max 16 (div (- (or (model :term-width) 80) 12) 2)))]
-                        # `…/tail', as the sessions list writes a cut folder.
-                        (if (string/has-prefix? "/…/" p) (string/slice p 1) p)))
+              :detail (util/home-abbreviated here) :detail-path true)
          (row :label "Somewhere else…" :value :ask :detail "a folder, or the file to write")]
         (fn [model v]
           (if (= v :here)
