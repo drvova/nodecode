@@ -504,7 +504,7 @@
                           (unless (empty? tray) (hit/add hits ((tray-block :rect) 1) 0 width :toggle-todo-tray))
                           hits))
   # The pointer's place in the draft (tui/mouse.janet): none under a panel.
-  (def origin-row (+ composer-y (if footed 1 0)))
+  (def origin-row (+ composer-y (or (model :composer-draft-row) 0)))
   (def origin-col (+ (m/composer-left-margin height) (m/composer-text-indent height)))
   (put model :composer-origin (unless panel [origin-row origin-col]))
   # A docked panel's caret is placed from its top: this frame's.

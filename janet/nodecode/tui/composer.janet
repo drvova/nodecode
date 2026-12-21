@@ -964,20 +964,38 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
               (cond (model :select) (map |(seg :text ($ :text) :tone ($ :tone)) (select/select-key-segs (model :select)))
                     steering (steer-key-segs model)
                     (and (not typed) (not (model :dialog))) (let [k (view-key-segs model)] (unless (empty? k) k)))))
-  # The box's pad row beside draft lines out of view holds the next of
-  # them: a "+N lines" row there would take a row the draft can use.  The
-  # rest still out of view are counted in the text's own rows, as the
-  # short window's one row does: `↑N' in the indent, `↓N' at the right
-  # end.  A count too wide for the indent keeps its row; so do the keys.
+  # The box's pad rows hold draft lines out of view while there are any:
+  # a "+N lines" row there would take a row the draft can use.  Both pads
+  # go to the draft, the next lines on each side that has them -- the
+  # caret on the last line, both to the lines above it.  The rest still
+  # out of view are counted in the text's own rows, as the short window's
+  # one row does: `↑N' in the indent, `↓N' at the right end.  A count too
+  # wide for the indent keeps the top pad; the keys keep the bottom one.
   (def [above below] (editor/hidden-lines ed))
   (def lend (and (not status) (m/shell-footer? height)))
-  (def top-lent (if (and lend (pos? above)
-                         (or (= 1 above) (>= indent (inc (theme/text-display-width (string "↑" (dec above)))))))
-                  1 0))
-  (def bottom-lent (if (and lend (pos? below) (not keys)) 1 0))
-  (def view (if (pos? (+ top-lent bottom-lent))
-              (merge ed {:max-height (+ (editor/height ed) top-lent bottom-lent) :offset (- (ed :offset) top-lent)})
+  (def bottom-ok (and lend (not keys)))
+  (defn plan
+    "[UP DOWN TOP-TEXT BOTTOM-TEXT]: the lines shown past the caret's view
+    above and below it, and which pad rows hold draft text."
+    [top-ok]
+    (def slots (+ (if top-ok 1 0) (if bottom-ok 1 0)))
+    (def n (min slots (+ above below)))
+    # One each while both sides have lines out of view, else both to the one that has.
+    (def up (min above (- n (min below (- n (min above 1))))))
+    (def top-text (and top-ok (pos? n) (or (= n slots) (pos? up))))
+    [up (- n up) top-text (and bottom-ok (pos? n) (or (= n slots) (not top-text)))])
+  (def [up down top-slot bottom-slot]
+    (let [p (plan lend)
+          left (- above (p 0))]
+      (if (and (p 2) (pos? left) (< indent (inc (theme/text-display-width (string "↑" left)))))
+        (plan false)
+        p)))
+  (def view (if (pos? (+ up down))
+              (merge ed {:max-height (+ (editor/height ed) up down) :offset (- (ed :offset) up)})
               ed))
+  # The box row the caret's view starts on, for the caret and the pointer
+  # (frame's :composer-origin): under the top pad and the lines lent above it.
+  (put model :composer-draft-row (if (m/shell-footer? height) (+ (if top-slot 0 1) up) 0))
   (def ta-lines (editor/visible-lines view))
   (def ta-lines (if (and status (not under)) status-lines ta-lines))
   # Under the line put back to fix, the status has the rows that line
@@ -1008,10 +1026,10 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
        ;(lanes/lane-span-segs line spans (fn [t tn] (seg :text t :tone (or tn tone))))]))
   (def rows @[])
   (if (m/shell-footer? height)
-    (let [visible-count (min (length ta-lines) (+ (- (m/composer-visible-rows model) (length under-lines)) top-lent bottom-lent))
-          [above below] [(- above top-lent) (- below bottom-lent)]
+    (let [visible-count (min (length ta-lines) (+ (- (m/composer-visible-rows model) (length under-lines)) up down))
+          [above below] [(- above up) (- below down)]
           pad (fn [n where] (if (pos? n) [(run (string "+" n " line" (if (= n 1) "" "s") " " where) :muted)] []))]
-      (def top-pad (zero? top-lent))
+      (def top-pad (not top-slot))
       (when top-pad (array/push rows (pad above "above")))
       (for i 0 (max 1 visible-count)
         (def line (get ta-lines i ""))
@@ -1025,7 +1043,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       # reads it whole (tui/mouse).
       (when (or under-cut (and status (not under) status-cut (= visible-count (length ta-lines))))
         (put model :composer-more-row (dec (length rows))))
-      (when (zero? bottom-lent) (array/push rows (pad below "below")))
+      (unless bottom-slot (array/push rows (pad below "below")))
       # The prompt's mark two columns before the draft's first line while
       # it shows; on a lent row, `↑N', the lines of the draft above it.
       (def first-text (if top-pad 1 0))
@@ -1041,7 +1059,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                 ;(array/slice segs 1)])))
       # `↓N' at the last draft row's right end: the lines below it, which
       # Enter sends too.
-      (def more-below (when (and (pos? below) (pos? bottom-lent)) [(seg :text (string "↓" below) :tone :muted)]))
+      (def more-below (when (and (pos? below) bottom-slot) [(seg :text (string "↓" below) :tone :muted)]))
       # The box on its surface, the steer rail left of it; the last row
       # names the keys at its right while they fit.
       (def last-row (dec (length rows)))
