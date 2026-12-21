@@ -1574,4 +1574,13 @@
     (check (rows-carry? rows "Paste another token") (string "the row stays:\n" text))
     (press model :escape)))
 
+(deftest "logout with no account signed in, at 60 columns, says the whole line and its way to /login on two rows"
+  (set account-login/api-call (fn [model method path body then] (then model @{"signed_in" false "machine_linked" false})))
+  (def model (frame-model 60 24))
+  (frame/run-slash model "/logout")
+  (def shown (string/join (map |(string/trimr (mouse/plain-frame-row $)) (frame/compose-frame model)) " "))
+  (check (string/find "nothing to sign out of; /login signs in" (string/join (filter |(not (empty? $)) (string/split " " shown)) " "))
+         (string "not cut:\n" shown))
+  (check (not (string/find "sign…" shown)) (string "no cut word:\n" shown)))
+
 (finish)

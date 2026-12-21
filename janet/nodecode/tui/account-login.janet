@@ -30,7 +30,7 @@
 (var api-call "(fn [model method path body then]): tui/commands' control-surface call." nil)
 (var admin-call "(fn [model op args then]): tui/commands' admin call." nil)
 
-(defn- show [model text &named error-p] (composer/show-status model text :error-p error-p))
+(defn- show [model text &named error-p wrap] (composer/show-status model text :error-p error-p :wrap wrap))
 
 (defn login-summary
   "What the waiting panel says, as parts of rows wrapped to ROOM columns:
@@ -135,7 +135,7 @@
     (api-call model "GET" "/api/gateway/account" nil
               (fn [model v]
                 (if (and (dictionary? v) (not (v :error)) (= false (v "signed_in")) (not (v "machine_linked")))
-                  (show model "Not signed in to nodecode.ai: nothing to sign out of; /login signs in")
+                  (show model "Not signed in to nodecode.ai: nothing to sign out of; /login signs in" :wrap true)
                   (open-logout-confirm model))))
     (open-logout-confirm model))
   nil)
