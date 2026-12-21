@@ -269,9 +269,15 @@
   (def o (or overrides {}))
   (def c (config/load))
   (def dm (or (get-in c ["general" "default_model"]) {}))
-  (def name (or (get o "provider") (env-or "NODECODE_PROVIDER") (dm "provider") (get c "provider")))
-  (def model (or (get o "model") (env-or "NODECODE_MODEL") (dm "model") (get c "model")))
-  (def chosen-effort (or (get o "effort") (env-or "NODECODE_REASONING_EFFORT") (dm "effort") (get c "effort")))
+  (def default-name (or (dm "provider") (get c "provider")))
+  (def default-model (or (dm "model") (get c "model")))
+  (def name (or (get o "provider") (env-or "NODECODE_PROVIDER") default-name))
+  (def model (or (get o "model") (env-or "NODECODE_MODEL") default-model))
+  # The config's rung is the default model's: a turn on another model
+  # (a session's pin, NODECODE_MODEL) runs on that model's own Default.
+  (def chosen-effort (or (get o "effort") (env-or "NODECODE_REASONING_EFFORT")
+                         (when (and (= name default-name) (= model default-model))
+                           (or (dm "effort") (get c "effort")))))
   (def effort (or chosen-effort "medium"))
   (def spec0 (when name (or (get (providers) name) (when (default-endpoints name) {})
                             (catalog-provider-spec name))))

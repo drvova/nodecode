@@ -136,4 +136,14 @@
   (cfg {"general" {"default_model" {"provider" "anthropic" "model" "m1" "effort" "low"}}})
   (check (= true ((provider/target) "effort_set")) "so is the default's"))
 
+(deftest "the default model's rung is not taken by a session pinned to another model"
+  (cfg {"general" {"default_model" {"provider" "anthropic" "model" "m1" "effort" "high"}}})
+  (def other (provider/target {"provider" "anthropic" "model" "m2"}))
+  (check (= false (other "effort_set")) "a pin to another model runs on its own Default")
+  (check (= "medium" (other "effort")) (string (other "effort")))
+  (def same (provider/target {"provider" "anthropic" "model" "m1"}))
+  (check (= "high" (same "effort")) "a pin naming the default's model keeps its rung")
+  (check (= "low" ((provider/target {"provider" "anthropic" "model" "m2" "effort" "low"}) "effort"))
+         "the pin's own rung answers for it"))
+
 (finish)
