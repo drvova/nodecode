@@ -41,3 +41,48 @@ false expected one of :all, :line, got :foo
 false expected positive integer
 false expected one of :cur, :set, :end, got :bad
 false file is closed
+false file is not readable
+false file is not writeable
+false index out of range [0, 2)
+false index out of range [0, 2)
+false bad slot #1, expected 32 bit signed integer, got :x
+true kb
+false bad slot #0, expected buffer, got "ab"
+false bad slot #1, expected number, got :x
+false expected endianness :le, :be or :native, got :q
+false dest-start index -9 out of range [-1,0]
+false invalid bit index 100
+false n must be non-negative
+false can not convert string "x" to 64 bit signed integer
+false can not convert keyword :y to a 64 bit unsigned integer
+false bad slot #1, expected string, symbol, keyword or buffer, got 1
+false can not convert number 1.5 to 64 bit signed integer
+true 1
+false not enough values for format
+false can not convert number inf to a 64 bit unsigned integer
+false bad slot #0, expected string, got 1
+false expected socket type as :stream or :datagram, got :q
+false bad slot #0, expected string, got 1
+false expected socket type as :stream or :datagram, got :foo
+false expected socket type as :stream or :datagram, got :foo
+false bad slot #0, expected core/stream, got 1
+false bad slot #0, expected core/stream, got :x
+false bad slot #0, expected core/stream, got 1
+false unknown socket option :bogus
+false bad slot #2, expected 32 bit signed integer, got :x
+false bad stream, expected readable socket
+false stream is closed
+false bad slot #0, expected non-negative 32 bit signed integer, got -1
+false bad slot #0, expected non-negative 32 bit signed integer, got :x
+false bad slot #0, expected core/channel, got 1
+false bad slot #0, expected core/channel, got :c
+false bad slot #0, expected core/channel, got 1
+false bad slot #0, expected number, got :x
+false bad slot #0, expected fiber, got 1
+false bad slot #0, expected fiber, got 1
+false bad slot #0, expected number, got :x
+false bad slot #0, expected non-negative 32 bit signed integer, got -2
+false bad slot #0, expected core/channel, got 1
+false bad slot #0, expected core/stream, got 1
+false arity mismatch, expected 0, got 1
+false bad slot #0, expected core/lock, got 1
