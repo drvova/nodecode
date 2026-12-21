@@ -5846,4 +5846,22 @@
   (check (= "No verb named “списк”: /profile help lists them"
             (home/profile-line-refusal (string "no profile verb " (string/format "%j" "списк") ". Run \"/profile help\" to see the verbs.")))))
 
+(deftest "slash: a help flag after a verb's word is the command's usage, never a channel, a snapshot or a word too many"
+  (check (slash/help-word? "setup -h") "after one word")
+  (check (slash/help-word? "jobs --help") "the long flag too")
+  (check (not (slash/help-word? "what does ls -h")) "past a verb's one word it stays words")
+  (def model (frame-model 100 30))
+  (def was commands/api-call)
+  (def called @[])
+  (set commands/api-call (fn [model method path body then & _] (array/push called path) (then model @{:error "unexpected"})))
+  (each [line usage] [["/gateway setup -h" "Usage: /gateway [setup [CHANNEL]]"]
+                      ["/snapshots switch -h" "Usage: /snapshots ["]
+                      ["/import claude -h" "Usage: /import [AGENT|FOLDER]"]
+                      ["/context history --help" "Usage: /context [prompt|tools|history|time]"]]
+    (editor/reset (model :editor))
+    (commands/execute-slash-command model line)
+    (check (string/has-prefix? usage (status-said model)) (string line ": " (status-said model))))
+  (check (empty? called) (string/format "nothing read or run: %q" called))
+  (set commands/api-call was))
+
 (finish)
