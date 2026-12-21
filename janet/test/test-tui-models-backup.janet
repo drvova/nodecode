@@ -817,4 +817,19 @@
   (check (= "Already in use" ((composer/active-status model) :text)) ((composer/active-status model) :text))
   (press model :escape))
 
+(deftest "/models Backup: the key row says what Enter does on each row"
+  (cells/api "POST" "/api/gateway/failover" {"chain" [{"provider" "acme" "model" "m2"}] "on" ["outage"]})
+  (def model (m/make-model :session-id "s-mk"))
+  (frame/update model (msg/window-size 100 30))
+  (defn keys-row [] (string/join (frame/compose-frame model) "\n"))
+  (models/open-models-picker model :tab "backup")
+  (each [row says] [["✓ outage" "enter  turn off"] ["  refusal" "enter  turn on"] ["1. m2" "enter  take out"]
+                    ["Add a backup…" "enter  add"] ["Test backups" "enter  test"]]
+    (highlight model row)
+    (press model :down) (press model :up)
+    (def shown (keys-row))
+    (check (and (string/find says shown) (not (string/find "enter  select" shown))) (string row ": " says "\n" shown)))
+  (press model :escape)
+  (cells/api "POST" "/api/gateway/failover" {"chain" [] "on" ["rate_limit" "outage" "slow_start" "broken_answer" "refusal"]}))
+
 (finish)

@@ -747,15 +747,25 @@
                      # Main, Auxiliary, Decider, Backup: Tab walks them (setup
                      # has the main one alone).
                      (if setup "enter select  esc close  ↑↓ navigate" "enter select  esc close  ↑↓ navigate  tab next tab"))
-             # On the auxiliary model or decider in use Enter has nothing
-             # to do.
+             # Enter says what it does on the tabs' own rows: a switch turns
+             # on or off, a backup goes out; on the auxiliary model or
+             # decider in use it has nothing to do.
              :hint-for (fn [d]
                          (def r (dialog/picker-highlighted-row d))
                          (def v (get r :value))
                          (def hint (d :hint))
-                         (if (and (indexed? v) (index-of (first v) [:aux :decider]) (r :badge))
-                           (string/replace "enter select  " "" hint)
-                           hint))
+                         (def verb
+                           (cond (not (indexed? v)) nil
+                                 (and (index-of (first v) [:aux :decider]) (r :badge)) ""
+                                 (not= :backup (first v)) nil
+                                 (case (v 1)
+                                   :toggle (if (get (find |(= (v 2) ($ "id")) (or (get state "triggers") [])) "on") "turn off" "turn on")
+                                   :remove "take out"
+                                   :add "add"
+                                   :test "test")))
+                         (cond (nil? verb) hint
+                               (empty? verb) (string/replace "enter select  " "" hint)
+                               (string/replace "enter select" (string "enter " verb) hint)))
              :on-cancel (and then (fn [model] (then model nil)))))
     (defn restock [&opt seat]
       (def keep (unless seat (dialog/picker-highlighted-row d)))
