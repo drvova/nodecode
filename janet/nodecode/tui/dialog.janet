@@ -75,7 +75,8 @@
   narrow panel closes their gaps, then drops the last whole, then cuts the
   label; :detail is what shows where no columns are laid), and :label-segs and
   :detail-segs, segments painting the label or the detail (their text the
-  same) in their tones, :wrap (prose read whole: a label wider than the
+  same) in their tones, :label-muted (a label painted muted as a keyed
+  row's is, a keyed row's wrapped piece), :wrap (prose read whole: a label wider than the
   panel goes on over :continuation rows, not cut; true breaks it between
   words, a function (fn [label room] -> lines) its own way), :detail-path (a
   detail that is a folder: cut where it is painted, to the room the row
@@ -219,8 +220,11 @@
            [(merge r {:label (first lines) :wrap-rest (rest 0)})
             ;(seq [[i l] :pairs (array/slice lines 1)]
                # The key names a tabbed row's tab, so its pieces keep it; else
-               # the key is the fact's column, said once on its lead row.
+               # the key is the fact's column, said once on its lead row, and
+               # each piece is painted as the lead's label is (muted past a
+               # key), so a sentence keeps one colour wherever it wraps.
                (picker-row :label l :key (if tabbed (r :key) "") :tone (r :tone) :heading (r :heading) :continuation true
+                           :label-muted (or (r :label-muted) (and (not tabbed) (pos? (length (r :key)))))
                            :wrap-rest (rest (inc i))))]))))))
 
 (defn picker-search-fields
@@ -756,7 +760,7 @@
   # A heading is bold, as a sheet's section names are: without colour
   # (NO_COLOR) its muted tone alone would read as one more row to pick.
   (defn label-segs-of [text]
-    (def segs (picker-field-segs row :label text (if (pos? (length key)) :muted primary)))
+    (def segs (picker-field-segs row :label text (if (or (pos? (length key)) (row :label-muted)) :muted primary)))
     (if (row :heading) (map |(merge $ {:bold true}) segs) segs))
   (var label-segs (if-let [segs (row :label-segs)]
                     (if (row :heading) (map |(merge $ {:bold true}) segs) segs)

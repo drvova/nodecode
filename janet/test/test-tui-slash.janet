@@ -5928,4 +5928,22 @@
   (check (string/has-prefix? "Shortcuts" ((dialog/current model) :title)) "← goes back to the list")
   (press model :escape))
 
+(deftest "dialog: a keyed row's wrapped detail keeps the label's muted colour on every row"
+  (def model (frame-model 40 20))
+  (def d (dialog/open-picker-dialog model "Doctor"
+                                    @[(dialog/picker-row :key "✗ channels.slack" :tone :warning :wrap true
+                                                         :label "still needed: bot token · app token · allowed_channels or allowed_users — /settings sets it")
+                                      (dialog/picker-row :key "✓ gateway" :wrap true
+                                                         :label "off — nothing keeps this organism running once its last shell closes")]
+                                    (fn [&] nil)))
+  (frame/compose-frame model)
+  (def rows (dialog/picker-visible-rows d))
+  (check (find |($ :continuation) rows) (string/format "the facts wrap: %j" (map |($ :label) rows)))
+  (each r rows
+    (def label (string/trim (r :label)))
+    (def segs (dialog/dialog-entry-segs r false :room 34 :columns @[18 16 0]))
+    (def tones (distinct (map |($ :tone) (filter |(and (pos? (length (string/trim ($ :text))))
+                                                       (string/find (string/trim ($ :text)) label)) segs))))
+    (check (deep= @[:muted] tones) (string/format "%j painted %j" label tones))))
+
 (finish)
