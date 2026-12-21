@@ -1129,4 +1129,33 @@
   (check (= before (get (store/session st "s-old") :updated-at)) "and its age as it was")
   (check (= "Renamed" (get (store/session st "s-old") "title")) "named all the same"))
 
+(deftest "the default model's effort is its own: a session pinned elsewhere keeps its rung, /api/gateway/model sets the default's"
+  (def before (config/get-in ["general" "default_model"]))
+  (config/set-in! ["providers" "mock" "models"] [{"id" "m1"} {"id" "m2"}])
+  (config/set-in! ["general" "default_model"] @{"provider" "mock" "model" "m1" "effort" "off"})
+  (def sid (turn/new-session :cwd (workspace)))
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/model") {"provider" "mock" "model" "m2"})
+  # The default moved back to m1: the session stays pinned to m2.
+  (cells/api "POST" "/api/gateway/model" {"provider" "mock" "model" "m1"})
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" "high"})
+  (check (= "high" ((cells/api "GET" (string "/api/gateway/target?session_id=" sid)) "effort")) "the session runs at its rung")
+  (check (= "off" (config/get-in ["general" "default_model" "effort"]))
+         (string/format "the default's rung is not another model's: %j" (config/get-in ["general" "default_model"])))
+  (def landed (cells/api "POST" "/api/gateway/model" {"effort" "low"}))
+  (check (= "saved" (landed "shared_config")) (string/format "%j" landed))
+  (check (= "low" (config/get-in ["general" "default_model" "effort"])) "the default's own rung")
+  (check (= "m1" (config/get-in ["general" "default_model" "model"])) "on the default's model")
+  (check (= "high" ((cells/api "GET" (string "/api/gateway/target?session_id=" sid)) "effort")) "the pinned session keeps its rung")
+  (check (refused |(cells/api "POST" "/api/gateway/model" {"effort" "extreme"})) "a rung the default's ladder lacks")
+  (check (= "low" (config/get-in ["general" "default_model" "effort"])) "a refused rung moves nothing")
+  (cells/api "POST" "/api/gateway/model" {"effort" :null})
+  (check (nil? (config/get-in ["general" "default_model" "effort"])) "null is the model's own")
+  # A session on the default's model still carries its rung to the default.
+  (def same (turn/new-session :cwd (workspace)))
+  (cells/api "POST" (string "/api/gateway/sessions/" same "/effort") {"effort" "medium"})
+  (check (= "medium" (config/get-in ["general" "default_model" "effort"])) "the default follows a session on its model")
+  (config/set-in! ["providers" "mock" "models"] nil)
+  (config/set-in! ["general" "default_model"] nil)
+  (config/set-in! ["general" "default_model"] before))
+
 (finish)

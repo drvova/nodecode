@@ -5725,4 +5725,32 @@
     (check (string/find "say hi" (first rows)) (string "the header heads the window at " said))
     (check (find |(string/find "› /help" $) rows) (string "the menu's row shows at " said))))
 
+(deftest "/settings Reasoning effort opens the default model's ladder and lands the rung on the default alone"
+  (def before (config/get-in ["general" "default_model"]))
+  (config/set-in! ["general" "default_model"] @{"provider" "anthropic" "model" "the-default"})
+  (def was models/api-call)
+  (def calls @[])
+  (set models/api-call (fn [model method path body then]
+                         (array/push calls [method path body])
+                         (if (= method "GET")
+                           (then model @{"provider" "anthropic" "model" "the-default" "effort" "medium" "effort_set" false
+                                         "efforts" @["low" "medium" "high"]})
+                           (then model @{}))))
+  (def model (frame-model 80 24))
+  # This session runs on another model than the default.
+  (put model :target @{"provider" "anthropic" "model" "the-session" "effort" "medium"})
+  (commands/open-settings model "Reasoning effort")
+  (press model :enter)
+  (def ladder (dialog/current model))
+  (check (deep= ["GET" "/api/gateway/target" nil] (first calls)) (string/format "the default's ladder is read: %j" calls))
+  (check (string/has-suffix? ", the default model" (or (ladder :subtitle) "")) (string/format "%j" (ladder :subtitle)))
+  (while (not= "high" ((dialog/picker-highlighted-row ladder) :value)) (press model :down))
+  (press model :enter)
+  (def post (find |(= "POST" ($ 0)) calls))
+  (check (deep= ["POST" "/api/gateway/model" {"effort" "high"}] post) (string/format "the default's rung alone: %j" post))
+  (dialog/set-dialog model nil)
+  (put model :return-to nil) (put model :return-on-pick nil)
+  (set models/api-call was)
+  (config/set-in! ["general" "default_model"] before))
+
 (finish)

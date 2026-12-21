@@ -601,9 +601,11 @@
 
 (defn apply-effort
   "Land EFFORT (nil: the model's own) on this session from its next turn,
-  and as the default; THEN gets (model ok)."
-  [model effort then]
-  (api-call model "POST" (string "/api/gateway/sessions/" (m/session-id model) "/effort") {"effort" (or effort :null)}
+  and as the default when the session runs on the default's model; with
+  DEFAULT, on the default model alone (/settings).  THEN gets (model ok)."
+  [model effort then &named default]
+  (api-call model "POST" (if default "/api/gateway/model" (string "/api/gateway/sessions/" (m/session-id model) "/effort"))
+            {"effort" (or effort :null)}
             (fn [model v]
               (if (v :error) (do (show model (v :error) :error-p true) (then model false))
                 (do (paint/refresh-target model) (then model true))))))
@@ -625,8 +627,10 @@
   the rung set when it opened (:default for none), once read.  STEP, a
   walk's step (setup's): Enter on the rung set already takes it, and the
   walk goes on.  AUX, the auxiliary model's name, makes it that model's
-  ladder instead: its Default is its lightest rung."
-  [model on-effort &named context hint on-cancel step aux]
+  ladder instead: its Default is its lightest rung.  DEFAULT makes it the
+  configured default model's ladder (/settings), whatever this session
+  runs on."
+  [model on-effort &named context hint on-cancel step aux default]
   (var d nil)
   # The rung the target runs at now, as the route says it (Default's too).
   (var runs nil)
@@ -646,7 +650,9 @@
            :kind :think :empty-label (if aux "Reading the auxiliary model…" "Reading the target…") :context (or context "")
            :hint (or hint "enter choose  esc close  ↑↓ navigate") :on-cancel on-cancel
            :hint-for (fn [d] (if (on-current?) (hint-without-enter (d :hint)) (d :hint)))))
-  (api-call model "GET" (if aux "/api/gateway/auxiliary-model" (string "/api/gateway/target?session_id=" (m/session-id model))) nil
+  (api-call model "GET" (cond aux "/api/gateway/auxiliary-model"
+                              default "/api/gateway/target"
+                              (string "/api/gateway/target?session_id=" (m/session-id model))) nil
             (fn [model v]
               (when (= d (dialog/current model))
                 (if (v :error) (put d :empty-label (v :error))
@@ -660,7 +666,7 @@
                     (put d :effort-now now)
                     (put d :subtitle (string (or (model-name (v "provider") (v "model"))
                                                 (string (or (v "provider") "") "/" (or (v "model") "")))
-                                            (if aux ", the auxiliary model" "")))
+                                            (cond aux ", the auxiliary model" default ", the default model" "")))
                     (put d :rows @[(row :label "Default" :value :default
                                         :detail (cond aux (string (first efforts) ", the lightest it offers")
                                                       (and (= now :default) (v "effort")) (string "the model's own: " (v "effort"))

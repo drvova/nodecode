@@ -132,7 +132,7 @@
     @{:label "Default model" :badge [(model-text) :muted] :now (target-text) :act :models
       :doc "The model a new session starts on (general.default_model). Enter opens the models picker."}
     @{:label "Reasoning effort" :badge [(effort-text) :muted] :act :effort
-      :doc "How hard the model thinks before it answers, on the target's own ladder."}
+      :doc "How hard the default model thinks before it answers, on its own ladder. /effort sets this session's."}
     @{:label "Providers" :badge [(providers-text providers) :muted] :act :connect
       :search (string/join providers " ")
       :doc (string "Providers ready: " (if (empty? providers) "none yet" (string/join providers ", "))

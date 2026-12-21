@@ -448,6 +448,12 @@
   (when sid (put p "session_id" sid))
   (organism/publish p nil))
 
+(defn- names?
+  "Whether REQ's JSON body names KEY, a null included (decoded, a null is
+  no member at all)."
+  [req key]
+  (truthy? (string/find (string "\"" key "\"") (string (or (req :body) "")))))
+
 (defn- set-default! [provider-name model effort]
   (def dm (table ;(kvs (or (config/get-in ["general" "default_model"]) {}))))
   (when provider-name (put dm "provider" provider-name))
@@ -493,12 +499,18 @@
            (refuse 400 "effort_unsupported" why))
          (def old (pin-of sid))
          (pin! sid @{"provider" (old "provider") "model" (old "model") "effort" effort})
-         # the default follows: a rung, or Default (null), the model's own --
-         # a default effort left behind would answer for the session's none
-         (if effort
-           (set-default! nil nil effort)
-           (when (config/get-in ["general" "default_model" "effort"])
-             (config/set-in! ["general" "default_model" "effort"] :remove)))
+         # the default follows when the session runs on the default's model:
+         # a rung, or Default (null), the model's own -- a default effort left
+         # behind would answer for the session's none.  A session pinned to
+         # another model keeps its rung to itself: it was checked against that
+         # model's ladder, not the default's.
+         (def runs (provider/target (tabseq [[k v] :pairs old :when v] k v)))
+         (def d (provider/target))
+         (when (and (= (runs "provider") (d "provider")) (= (runs "model") (d "model")))
+           (if effort
+             (set-default! nil nil effort)
+             (when (config/get-in ["general" "default_model" "effort"])
+               (config/set-in! ["general" "default_model" "effort"] :remove))))
          (broadcast-model-changed sid)
          (target-json sid)))
 
@@ -516,17 +528,30 @@
          (case (method req)
            "GET" (model-json)
            "POST" (let [body (request-json req)
-                        p (body "provider") m (body "model") ep (body "endpoint")]
+                        p (body "provider") m (body "model") ep (body "endpoint")
+                        # The default's own rung (null: the model's own), checked
+                        # against the default's ladder, the model this call lands
+                        # included: no session's model has a say in it.
+                        effort-named (names? req "effort") effort (body "effort")]
                     (each v [p m ep]
                       (unless (or (nil? v) (and (string? v) (not (empty? v))))
                         (refuse 400 "invalid_request" "provider, model, and endpoint must be non-empty strings")))
-                    (unless (or p m ep)
-                      (refuse 400 "invalid_request" "at least one of provider, model, endpoint is required"))
+                    (unless (or (nil? effort) (string? effort))
+                      (refuse 400 "invalid_request" "effort must be a string or null"))
+                    (unless (or p m ep effort-named)
+                      (refuse 400 "invalid_request" "at least one of provider, model, endpoint, effort is required"))
                     (when-let [why (target-refusal p)] (refuse 400 "unknown_provider" why))
                     (when m
                       (when-let [why (model-unoffered (or p ((provider/target) "provider")) m)]
                         (refuse 400 "unknown_provider" why)))
-                    (def [ok why] (try (do (set-default! p m nil)
+                    (when effort-named
+                      (when-let [why (let [d (provider/target (tabseq [[k v] :pairs {"provider" p "model" m} :when v] k v))]
+                                       (side/effort-refusal effort :provider (d "provider") :model (d "model")))]
+                        (refuse 400 "effort_unsupported" why)))
+                    (def [ok why] (try (do (set-default! p m effort)
+                                         (when (and effort-named (nil? effort)
+                                                    (config/get-in ["general" "default_model" "effort"]))
+                                           (config/set-in! ["general" "default_model" "effort"] :remove))
                                          (when ep
                                            (def lane (or p ((provider/target) "provider")
                                                          (refuse 400 "invalid_request" "an endpoint needs a provider")))
@@ -1711,12 +1736,6 @@
                          "reason" (or reason :null) "seconds" seconds})}))
 
 # ------------------------------------------------- the auxiliary model, the decider
-
-(defn- names?
-  "Whether REQ's JSON body names KEY, a null included (decoded, a null is
-  no member at all)."
-  [req key]
-  (truthy? (string/find (string "\"" key "\"") (string (or (req :body) "")))))
 
 (defn auxiliary-json
   "The auxiliary target as the wire says it: the configured pin with its

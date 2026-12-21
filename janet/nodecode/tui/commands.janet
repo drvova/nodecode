@@ -1417,15 +1417,19 @@
 # ------------------------------------------------------------ /think, /effort
 
 (defn open-effort-dialog
-  "/effort, /think and /settings' Reasoning effort: the target's ladder as
-  /models shows it (models/open-effort-view), the pick applied from the next turn."
-  [model]
+  "/effort and /think: this session's ladder as /models shows it
+  (models/open-effort-view), the pick applied from the next turn.  With
+  DEFAULT, /settings' Reasoning effort: the default model's ladder, the
+  pick its rung alone."
+  [model &named default]
   (var d nil)
   (set d (models/open-effort-view
            model (fn [model effort]
                    (def was (d :effort-now))
                    (models/apply-effort model effort
-                                        (fn [model ok] (when ok (show model (models/effort-landed-text model effort was) :wrap true)))))))
+                                        (fn [model ok] (when ok (show model (models/effort-landed-text model effort was) :wrap true)))
+                                        :default default))
+           :default default))
   nil)
 
 (defn set-effort-named
@@ -1934,7 +1938,7 @@
   @{:theme (fn [model] (open-themes-dialog model))
     :details (fn [model] (open-details-dialog model))
     :models (fn [model] (models/open-models-picker model :lands :default))
-    :effort (fn [model] (open-effort-dialog model))
+    :effort (fn [model] (open-effort-dialog model :default true))
     # A key saved says so; a provider ready already has nothing to change.
     :connect (fn [model] (models/open-connect-dialog model nil))
     :channel (fn [model ch] (channel-setup/open-channel-setup model ch))
