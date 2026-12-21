@@ -2965,7 +2965,7 @@
   (def rows (frame/compose-frame model))
   (def typed (find |(string/find "/mo" (text/strip-escapes $)) rows))
   (check (string/find "\e[2mdels" typed) (string/format "the untyped rest is dim: %j" typed))
-  (def menu (find |(string/find "/models (" (text/strip-escapes $)) rows))
+  (def menu (find |(and (string/find "/models" (text/strip-escapes $)) (string/find "Show or change" (text/strip-escapes $))) rows))
   (check (string/find "› /models" (text/strip-escapes menu)) (string "the highlighted row is marked ›: " menu))
   (check (not (string/find "> /models" (text/strip-escapes menu))) "never the prompt's >"))
 
@@ -6349,5 +6349,19 @@
   (check (deep= (offered "/themes k") theme-rows) "the same rows as /themes k")
   (def bare (offered "/theme "))
   (check (and (not (empty? bare)) (all |(string/has-prefix? "/themes " $) bare)) (string/format "/theme : %j" bare)))
+
+(deftest "slash menu at 100: the aliases give way before they cut a description that fits at 90"
+  (each w [90 100]
+    (def model (frame-model w 30))
+    (press model "/")
+    (def seen @{})
+    (for _ 0 40
+      (each r (map mouse/plain-frame-row (frame/compose-frame model))
+        (each name ["/btw " "/privacy "]
+          (when (string/find name r) (put seen name r))))
+      (press model :down))
+    (check (string/find "outside its turns" (or (seen "/btw ") "")) (string w ": /btw's description whole: " (seen "/btw ")))
+    (check (string/find "and how it gets there" (or (seen "/privacy ") "")) (string w ": /privacy's description whole: " (seen "/privacy ")))
+    (press model :escape)))
 
 (finish)

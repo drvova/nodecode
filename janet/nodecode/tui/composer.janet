@@ -894,11 +894,11 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       (defn detail-room [aliases] (- text-room (max 0 (- indent 2)) 2 (widest-of aliases) 2))
       # Narrow, the aliases go before the descriptions are cut to a word,
       # and a description with no room to say anything goes whole.
-      # The aliases stay only while the descriptions keep their words (40
-      # columns of them, or all a shorter widest one asks): one long alias
-      # row would cut every description to a fragment.
+      # The aliases stay only where they cost no description a word: all of
+      # the widest fits beside them, or as much as fits without them.  A
+      # wider window never shows less of a description than a narrower one.
       (def detail-widest (max 0 ;(map |(theme/text-display-width (or ($ :detail) "")) rows)))
-      (def aliases (>= (detail-room true) (max 12 (min detail-widest 40))))
+      (def aliases (>= (detail-room true) (min detail-widest (detail-room false))))
       (def details (>= (detail-room aliases) 12))
       (defn label-width [r] (label-width* r aliases))
       (def widest (widest-of aliases))
