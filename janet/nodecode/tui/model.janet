@@ -437,9 +437,6 @@
   (set-band-window-offset w (w :top))
   w)
 
-(defn band-window-scroll "Move DELTA rows, negative for up." [w delta]
-  (set-band-window-offset w (+ (band-window-offset w) delta)))
-
 (defn band-window-goto-top [w] (set-band-window-offset w 0))
 (defn band-window-goto-bottom [w] (set-band-window-offset w (band-window-max-offset w)))
 (defn band-window-at-bottom? "Whether the window shows the last row." [w]
@@ -628,6 +625,21 @@
   (if (and (w :fragment) (band-window-at-bottom? w))
     [[:hidden (- (w :count) (band-trailing-blanks w))]]
     (band-window-runs w)))
+
+(defn band-window-scroll
+  "Move DELTA rows, negative for up -- on past them, a row at a time, while
+  the window would still draw what it drew (a window cut inside a record
+  or a wrapped line opens past its rows): every move shows a change, and
+  the offset, which the scrollbar's thumb follows, is the one drawn."
+  [w delta]
+  (def was (band-window-pieces w))
+  (def max-off (band-window-max-offset w))
+  (def step (cmp delta 0))
+  (set-band-window-offset w (+ (band-window-offset w) delta))
+  (while (and (not= 0 step) (<= 0 (+ (band-window-offset w) step) max-off)
+              (deep= was (band-window-pieces w)))
+    (put w :top (+ (band-window-offset w) step)))
+  w)
 
 (defn- word-tail-band-row?
   "Whether W's row I is a word's wrapped tail: it continues the row above

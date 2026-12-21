@@ -1232,4 +1232,29 @@
     # The band's own blank under the summary, and the two over the composer.
     (check (and worked composer (<= (- composer worked 1) 3)) (string "no blank rows under the summary at " said))))
 
+(deftest "band: every wheel notch over a table shown as records moves the text, up from the bottom and down from the top"
+  (def letters ["A" "B" "C" "D" "E" "F" "G" "H" "I"])
+  (def header (seq [l :in letters] (string "Col " l)))
+  (def table (string "| " (string/join header " | ") " |\n|" (string/repeat "---|" 9) "\n"
+                     (string/join (seq [ch :in ["a" "b" "c" "d" "e" "f"]] (string "| " (string/join (seq [_ :in letters] (string/repeat ch 12)) " | ") " |")) "\n")))
+  (def model (m/make-model :session-id "s-wheel"))
+  (frame/update model (msg/window-size 40 30))
+  (def at "2026-12-20T04:38:00Z")
+  (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" "Show a table"}] "disposition" "started" "role" "user"} "metadata" {"turn_id" "t1" "occurred_at" at}})
+  (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" (string "Intro words.\n\n" table "\n\nThat is all.")}} "metadata" {"turn_id" "t1" "occurred_at" at}})
+  (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" "t1" "occurred_at" "2026-12-20T04:38:04Z"}})
+  (put model :transcript-dirty true)
+  (frame/update model (msg/window-size 40 30))
+  (defn text [] (string/join (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)) "\n"))
+  (each dir [:line-up :line-down]
+    (var notch 0)
+    (var was (text))
+    (def edge (if (= dir :line-up) |(= 0 ((model :band) :top)) |(m/band-window-at-bottom? (model :band))))
+    (while (and (not (edge)) (< notch 40))
+      (frame/scroll-transcript model dir mouse/wheel-rows)
+      (++ notch)
+      (def now (text))
+      (check (not= was now) (string/format "%s notch %d moved the text:\n%s" dir notch now))
+      (set was now))))
+
 (finish)
