@@ -4330,4 +4330,40 @@ print(json.dumps({"seen": seen}))
     (def [x] (editor/cursor-screen-position (model :editor)))
     (check (= x least) (string/format "%dx%d: the caret after the text, at column %q" w h x))))
 
+(deftest "scrolled up in a reply of prose, code and a table, a resize keeps the line at the top: a paragraph's first row, a table row's record"
+  (def model (m/make-model :session-id "s-a"))
+  (frame/update model (msg/window-size 120 36))
+  (def reply (string "# Rendering\n\n- first point about the pipeline\n- second point about its tables\n\n"
+                     "```python\ndef run(argument_number_one, argument_number_two):\n    return argument_number_one + argument_number_two\n```\n\n"
+                     "| Column One | Column Two | Column Three | Column Four | Column Five | Column Six |\n|---|---|---|---|---|---|\n"
+                     "| This cell contains a long line of words | Another cell that also goes on a while | A third cell filled with descriptive words | Fourth | Fifth cell text | Sixth |\n"
+                     "| Row two first cell has a good number of words in it | Row two second cell | Row two third | Four | Five | Six |\n"
+                     "| Row three first cell | Row three second cell with words | Row three third | Four | Five | Six |\n\n"
+                     "The word Supercalifragilisticexpialidocious appears here, and again a long run of plain words follows it so the paragraph wraps at every width, and a last word ends this paragraph.\n\n```\n"
+                     (string/join (seq [k :range [0 20]] (string "step " k)) "\n") "\n```"))
+  (each [n text answer] [[10 "explain" reply] ;(seq [k :range [0 12]] [(+ 12 (* 2 k)) (string "Run sleep " k " then say done") "done"])]
+    (frame/fold-event model {"type" "turn.input_committed" "session_id" "s-a"
+                             "payload" {"content" [{"type" "text" "text" text}] "disposition" "started" "role" "user"}
+                             "metadata" {"turn_id" (string "t" n) "log_position" n "occurred_at" "2026-01-01T10:00:00.000Z"}})
+    (frame/fold-event model {"type" "turn.assistant_message_completed" "session_id" "s-a"
+                             "payload" {"message" {"content" answer}}
+                             "metadata" {"turn_id" (string "t" n) "log_position" (inc n) "occurred_at" "2026-01-01T10:00:01.000Z"}}))
+  (frame/render-state model)
+  (defn top [] (let [band (model :band)] (string (get (band :plains) (m/band-window-offset band)))))
+  (defn open-on [words]
+    (def band (model :band))
+    # As a scroll does, the place pinned before is spent.
+    (put model :transcript-pin nil)
+    (put model :follow-bottom false)
+    (m/set-band-window-offset band (find-index |(string/find words (string $)) (band :plains))))
+  (open-on "The word Supercal")
+  (each [w h] [[100 36] [60 36] [60 24] [60 20] [120 36]]
+    (frame/update model (msg/window-size w h))
+    (check (string/find "The word Supercal" (top)) (string/format "%dx%d: the paragraph's first row at the top: %q" w h (top))))
+  (open-on "This cell")
+  (frame/update model (msg/window-size 80 36))
+  (check (string/find "This cell" (top)) (string/format "80x36: the table's first row now a record, its first row at the top: %q" (top)))
+  (frame/update model (msg/window-size 120 36))
+  (check (string/find "This cell" (top)) (string/format "120x36: and the row again: %q" (top))))
+
 (finish)

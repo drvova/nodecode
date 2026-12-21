@@ -143,35 +143,83 @@
   (when (model :follow-bottom) (m/band-window-goto-bottom band))
   model)
 
+(defn- block-units
+  "The rows of the band's block [FROM, TO) that open a unit of its text, a
+  place that stays one at every width: a line's first row (never a row
+  its wrap goes on in), a table row's or record's first, a blank.  A
+  table's header is not one: a narrow window shows its rows as records,
+  without it -- its rows go with the unit before."
+  [band from to]
+  (def facts (or (band :facts) []))
+  (defn opens? [k] (let [f (get facts k)] (not (and f (or (f :continues) (f :follows))))))
+  (def starts (filter |(or (= $ from) (opens? $)) (range from to)))
+  (seq [[n k] :pairs starts
+        :let [next (get starts (inc n))]
+        :unless (and (pos? n) next (not (get-in facts [k :headed])) (get-in facts [next :headed]))]
+    k))
+
+(defn- unit-key
+  "The words the band's row K opens on, its plain row trimmed: what finds
+  its unit again once rewrapped."
+  [band k]
+  (string/trim (string (get (band :plains) k ""))))
+
+(defn- unit-opens-on?
+  "Whether the band's row K opens on KEY's words (unit-key): the same row,
+  or one wrapped at another width, its words a start of KEY's or theirs
+  of its."
+  [band k key]
+  (def t (unit-key band k))
+  (if (or (empty? t) (empty? key))
+    (= t key)
+    (or (string/has-prefix? t key) (string/has-prefix? key t))))
+
+(defn- block-span
+  "[FROM TO]: the rows of the band's block row I is in, its rows sharing
+  I's log position."
+  [refs i]
+  (def pos ((refs i) :log-position))
+  (defn same? [k] (and (< -1 k (length refs)) (dictionary? (refs k)) (= pos ((refs k) :log-position))))
+  (var from i) (while (same? (dec from)) (-- from))
+  (var to i) (while (same? to) (++ to))
+  [from to])
+
 (defn apply-transcript-pin
   "Hold the band on the found block MODEL's pin names: its first row at the
   window's top, once the projection holds it (fact-block.lisp's
   APPLY-TRANSCRIPT-PIN).  A scroll, a submit or a switch spends the pin."
   [model]
-  (when-let [[sid position into was-rows] (model :transcript-pin)]
+  (when-let [[sid position unit into was-rows key] (model :transcript-pin)]
     (when (= sid (model :session-id))
       (def band (model :band))
       (def refs (band :refs))
       (when-let [i (find-index |(and (dictionary? $) (not ($ :group)) (number? ($ :log-position))
                                       (>= ($ :log-position) position))
                                refs)]
-        # INTO rows down the block, as far as the block reaches: the line
-        # that was at the top, not the block's first.  A block rewrapped
-        # (WAS-ROWS rows before a resize) scales INTO to its rows now, so a
-        # long answer keeps its place in the text, not its row count.
-        (var at i)
-        (def pos ((refs i) :log-position))
-        (def rows-now (do (var n 0)
-                        (while (and (< (+ i n) (length refs)) (dictionary? (refs (+ i n))) (= pos ((refs (+ i n)) :log-position))) (++ n))
-                        n))
-        (def into (if (and into was-rows (pos? was-rows) (not= was-rows rows-now))
-                    (math/round (* into (/ rows-now was-rows)))
+        # The unit of the block's text that was at the top (block-units),
+        # and INTO rows down it: the line that was there, not the block's
+        # first, whatever the rewrap did to the rows above it.  Rows shown
+        # or hidden above it (a view's thinking) move it: the unit nearest
+        # its place that opens on the words KEY opened on is it.  A unit
+        # rewrapped (WAS-ROWS rows before) scales INTO to its rows now.
+        (def [from to] (block-span refs i))
+        (def units (block-units band from to))
+        (def at (min (or unit 0) (dec (length units))))
+        (def u (or (when key
+                     (var best nil)
+                     (eachp [n k] units
+                       (when (and (unit-opens-on? band k key) (or (nil? best) (< (math/abs (- n at)) (math/abs (- best at)))))
+                         (set best n)))
+                     best)
+                   at))
+        (def start (units u))
+        (def rows-now (- (get units (inc u) to) start))
+        (def into (or into 0))
+        (def into (if (and was-rows (pos? was-rows) (not= was-rows rows-now))
+                    (math/floor (* into (/ rows-now was-rows)))
                     into))
-        (repeat (or into 0)
-          (when (and (< (inc at) (length refs)) (dictionary? (refs (inc at))) (= pos ((refs (inc at)) :log-position)))
-            (++ at)))
         (put model :follow-bottom false)
-        (m/set-band-window-offset band at))))
+        (m/set-band-window-offset band (+ start (max 0 (min into (dec rows-now))))))))
   model)
 
 (defn transcript-top-position
@@ -188,10 +236,11 @@
   found)
 
 (defn transcript-top-anchor
-  "[position rows-into block-rows] for the band's top row: the found block
-  at or under it, how many of its rows are above the top and how many it
-  has -- where a pin opens the transcript on again to the line; nil when
-  no block is there."
+  "[position unit rows-into unit-rows key] for the band's top row: the
+  found block at or under it, the unit of its text the top is in
+  (block-units), how many of that unit's rows are above the top, how many
+  it has and the words it opens on (unit-key) -- where a pin opens the
+  transcript on again to the line; nil when no block is there."
   [model]
   (def band (model :band))
   (def refs (band :refs))
@@ -199,12 +248,11 @@
   (when-let [position (transcript-top-position model)]
     (def r (get refs offset))
     (if (and (dictionary? r) (= position (r :log-position)))
-      (do (var i offset)
-        (while (and (pos? i) (dictionary? (refs (dec i))) (= position ((refs (dec i)) :log-position))) (-- i))
-        (var j offset)
-        (while (and (< (inc j) (length refs)) (dictionary? (refs (inc j))) (= position ((refs (inc j)) :log-position))) (++ j))
-        [position (- offset i) (- (inc j) i)])
-      [position 0])))
+      (let [[from to] (block-span refs offset)
+            units (block-units band from to)
+            u (dec (count |(<= $ offset) units))]
+        [position u (- offset (units u)) (- (get units (inc u) to) (units u)) (unit-key band (units u))])
+      [position 0 0])))
 
 (defn hold-transcript-top
   "Scrolled up, pin the line at the band's top so a re-layout (a resize, a
