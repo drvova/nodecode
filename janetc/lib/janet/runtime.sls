@@ -335,7 +335,7 @@
   (define $-
     (let ([sub (fold-num '- (lambda (a b) (if (or (flonum? a) (flonum? b)) (fl-op fl- a b) (jnorm (- a b)))) 0)])
       ;; MULTIPLY_IMMEDIATE goes to janet_mcall, which names only the operand's :* method.
-      (case-lambda [(a) (cond [(flonum? a) (fl* a -1.0)] [(eq? a 0) -0.0] [(number? a) (- a)]
+      (case-lambda [(a) (cond [(flonum? a) (fl* a -1.0)] [(eqv? a 0) -0.0] [(number? a) (- a)]
                               [(method-lookup a "*") => (lambda (m) ($call m a -1))]
                               [else (jfail "could not find method :* for ~a" ($describe a))])]
                    [(a . rest) (apply sub a rest)])))
@@ -346,7 +346,7 @@
       (lambda (a b)
         (cond [(or (flonum? a) (flonum? b)) (fl/ (inexact a) (inexact b))]
               [(and (exact? b) (zero? b)) (/ (inexact a) 0.0)]
-              [(and (eq? a 0) (< b 0)) -0.0]
+              [(and (eqv? a 0) (< b 0)) -0.0]
               [else (let ([r (/ a b)]) (if (and (exact? r) (not (integer? r))) (inexact r) r))]))))
   (define $/
     (case-lambda [(a) (div2 1 a)] [(a . rest) (fold-left div2 a rest)]))
@@ -382,7 +382,8 @@
     (binop "div"
       (lambda (a b)
         (if (and (exact? a) (exact? b) (not (zero? b)) (< (abs a) 2251799813685248))
-            (if (and (eq? a 0) (< b 0)) -0.0 (jnorm (floor (/ a b))))
+            ;; 0 over a negative divisor is floor(-0.0), negative zero.
+            (if (and (eqv? a 0) (< b 0)) -0.0 (jnorm (floor (/ a b))))
             (jnum (flfloor (fl/ (inexact a) (inexact b))))))))
   ;; Two fixnums with a nonzero divisor stay fixnums in Janet's integer range; they skip the fold
   ;; and method dispatch.
@@ -836,7 +837,7 @@
              (when (fx>= k n) (jbuffer-append! ds (make-bytevector (fx- (fx+ k 1) n) 0))))
            (bytevector-u8-set! (jbuffer-bytes ds) k (bitwise-and (jkey v) 255))]
           [(jext? ds) (let ([f (jext-op ds 1)]) (if f (f ds k v) (jfail "no setter for ~a " ($describe ds))))]
-          [else (jfail "put: cannot mutate ~a" ($describe ds))])
+          [else (jfail "expected array, table or buffer, got ~a" ($describe ds))])
     ds)
 
   (define ($length ds)
@@ -849,7 +850,7 @@
           [(symbol? ds) (bytevector-length (s->bv (symbol->string ds)))]
           [(jkw? ds) (bytevector-length (s->bv (jkw-name ds)))]
           [(and (jext? ds) (jext-op ds 5)) => (lambda (f) (f ds))]
-          [else (jfail "length: no length for ~a" ($describe ds))]))
+          [else (jfail "expected string, symbol, keyword, array, tuple, table, struct or buffer, got ~a" ($describe ds))]))
 
   ;; Values of an indexed or associative collection as a Scheme list (iteration order for tables is unspecified).
   (define ($->list ds)
@@ -1017,13 +1018,21 @@
   (define ($last ds) (let ([n ($length ds)]) (if (fx= n 0) jnil ($get ds (fx- n 1)))))
   (define ($empty? ds) (fx= ($length ds) 0))
 
+  ;; Callbacks run left to right, as Janet's loops do; Chez's map and filter leave the order open.
+  (define (map-in-order f l)
+    (let loop ([l l] [acc '()]) (if (null? l) (reverse acc) (loop (cdr l) (cons (f (car l)) acc)))))
   (define $map
     (case-lambda
-      [(f ds) (list->jarray (map f ($->list ds)))]
-      [(f . dss) (let ([ls (map $->list dss)])
-                   (let ([n (apply min (map length ls))])
-                     (list->jarray (apply map f (map (lambda (l) (list-head l n)) ls)))))]))
-  (define ($filter p ds) (list->jarray (filter (lambda (x) (jtruthy (p x))) ($->list ds))))
+      [(f ds) (list->jarray (map-in-order f ($->list ds)))]
+      [(f . dss) (let loop ([ls (map $->list dss)] [acc '()])
+                   (if (ormap null? ls)
+                       (list->jarray (reverse acc))
+                       (loop (map cdr ls) (cons (apply f (map car ls)) acc))))]))
+  (define ($filter p ds)
+    (list->jarray (let loop ([l ($->list ds)] [acc '()])
+                    (cond [(null? l) (reverse acc)]
+                          [(jtruthy (p (car l))) (loop (cdr l) (cons (car l) acc))]
+                          [else (loop (cdr l) acc)]))))
   (define ($reduce f init ds) (fold-left f init ($->list ds)))
   ;; janet_core_range: the element count is computed up front, so a zero step gives an empty
   ;; array and an oversized range errors before allocating.
@@ -1069,9 +1078,10 @@
       a))
   (define ($sorted ds . less)
     (let ([a (list->jarray ($->list ds))]) (sort-help! a 0 (- ($length a) 1) (and (pair? less) (car less)))))
+  ;; Like boot.janet, anything with length, in and put sorts in place: fewer than two elements
+  ;; are returned untouched, and a longer immutable value fails at its first put.
   (define ($sort a . less)
-    (unless (jarray? a) (jfail "sort: expected array, got ~a" ($describe a)))
-    (sort-help! a 0 (- (jarray-count a) 1) (and (pair? less) (car less))))
+    (sort-help! a 0 (- ($length a) 1) (and (pair? less) (car less))))
   ;; boot.janet: accum starts at 0 and each value is added on its right, (+ 0 x) included.
   (define ($sum ds) (fold-left (lambda (a x) ($+ a x)) 0 ($->list ds)))
   ;; As Janet's do-extreme: no arguments gives nil.
@@ -1110,7 +1120,7 @@
           [(or (hashtable? (car args)) (jarray? (car args)) (vector? (car args)) (pair? (car args)) (null? (car args))
                (string? (car args)) (jbuffer? (car args)) (abstract-get-able? (car args)) (jext? (car args)))
            ($get (car args) f)]
-          [else (jfail "expected lengthable, got ~a" ($describe (car args)))]))
+          [else (jfail "expected string, symbol, keyword, array, tuple, table, struct or buffer, got ~a" ($describe (car args)))]))
   (define (abstract-get-able? x) (or (jproc? x) (jstream? x) (jsock? x) (jaddr? x) (jfile? x) (jrng? x) (jpeg? x) (jchan? x) (jtchan? x) (jint? x) (jparser? x)))
 
   ;; ---- predicates & types ---------------------------------------------------
@@ -1278,7 +1288,9 @@
            [lo (let loop ([i 0]) (if (or (logbit? i m) (fx> i 64)) i (loop (fx+ i 1))))]
            [hi (if (< m 0) -1 (fx- (integer-length m) 1))]
            [ki (jkeys-fn-info f)])
-      (if (and (core-function? f) (not (jfn-name f)) (not (memq (core-function-name f) quick-asm-names)))
+      ;; Builtins that boot.janet defines (inc, odd?, ...) are functions in Janet too.
+      (if (and (core-function? f) (not (jfn-name f)) (not (memq (core-function-name f) quick-asm-names))
+               (core-function-name f) (janet-cfunction-name? (core-function-name f)))
           (cond [(fx= lo hi) (format "arity mismatch, expected ~a, got ~a" lo n)]
                 [(< n lo) (format "arity mismatch, expected at least ~a, got ~a" lo n)]
                 [else (format "arity mismatch, expected at most ~a, got ~a" hi n)])
@@ -5579,7 +5591,7 @@
              [(jext? ds) (let ([f (jext-op ds 6)]) (if f (f ds k) jnil))]
              [else (let ([i (if (eq? k jnil) 0 (+ k 1))]) (if (< i ($length ds)) i jnil))])]))
   (define (flo who x) (num-check who x) (inexact x))
-  ;; Math results are doubles; integral ones are kept exact within 2^53 so they print and
+  ;; Math results are doubles; integral ones but -0.0 are kept exact within 2^53 so they print and
   ;; index like Janet's.
   (define (jnum x)
     (if (and (flonum? x) (flinteger? x) (fl< (flabs x) 9007199254740992.0) (not (eqv? x -0.0))) (exact x) x))
@@ -5660,14 +5672,14 @@
   (defmath ($math/sinh math/sinh) c-sinh)
   (defmath ($math/cosh math/cosh) c-cosh)
   (defmath ($math/tanh math/tanh) c-tanh)
-  (define ($math/next x y) (jnum (c-nextafter (flo 'math/next x) (flo 'math/next y))))
+  (define ($math/next x y) (jnum (c-nextafter (flo 0 x) (flo 1 y))))
   (define ($math/frexp x)
-    (let* ([e (make-bytevector 4 0)] [m (c-frexp (flo 'math/frexp x) e)])
+    (let* ([e (make-bytevector 4 0)] [m (c-frexp (flo 0 x) e)])
       (vector (jnum m) (bytevector-s32-native-ref e 0))))
   (define ($math/ldexp m e)
     (unless (and (fixnum? e) (<= -2147483648 e 2147483647))
       (jfail "bad slot #1, expected 32 bit signed integer, got ~a" ($describe e)))
-    (jnum (c-ldexp (flo 'math/ldexp m) e)))
+    (jnum (c-ldexp (flo 0 m) e)))
   (define $math/pi (acos -1.0))
   (define $math/e (exp 1.0))
   (define $math/inf +inf.0)
@@ -5764,8 +5776,27 @@
           [(and (fl<= x 0.0) (flinteger? x)) +inf.0]
           [(fl< x 0.5) (fl- (fllog (fl/ $math/pi (flabs (flsin (fl* $math/pi x))))) (log-gamma (fl- 1.0 x)))]
           [else (log-gamma+ x)]))
-  (define ($math/gamma x) (jnum (gamma (flo 0 x))))
-  (define ($math/log-gamma x) (jnum (log-gamma (flo 0 x))))
+  ;; Janet calls the C library's tgamma and lgamma; their last digit differs from the series
+  ;; above, so the C ones are used when the math library loads, the series otherwise.
+  (define libm-gamma #f)
+  (define (libm-proc name)
+    (unless libm-gamma
+      (set! libm-gamma
+        (or (ormap (lambda (lib) (guard (c [#t #f]) (load-shared-object lib) #t))
+                   (if windows? '("ucrtbase.dll" "msvcrt.dll") '("libm.so.6" "libm.so" "/usr/lib/libSystem.B.dylib")))
+            'none)))
+    (and (foreign-entry? name)
+         (if (string=? name "tgamma")
+             (foreign-procedure "tgamma" (double) double)
+             (foreign-procedure "lgamma" (double) double))))
+  (define c-tgamma #f)
+  (define c-lgamma #f)
+  (define ($math/gamma x)
+    (unless c-tgamma (set! c-tgamma (or (libm-proc "tgamma") gamma)))
+    (jnum (c-tgamma (flo 0 x))))
+  (define ($math/log-gamma x)
+    (unless c-lgamma (set! c-lgamma (or (libm-proc "lgamma") log-gamma)))
+    (jnum (c-lgamma (flo 0 x))))
   (define ($nan? x) (and (flonum? x) (flnan? x)))
 
   ;; Arrays. Indices follow Janet's slice rule where Janet uses it (array/insert, array/slice).
@@ -5853,9 +5884,18 @@
     (cond [(or (string? ds) (jkw? ds) (symbol? ds)) ($reverse (string->jbuffer (to-string ds)))]
           [(jbuffer? ds) (string->jbuffer (list->string (reverse (string->list (jbuffer->string ds)))))]
           [else (list->jarray (reverse ($->list ds)))]))
+  ;; In place, as boot.janet's swap loop: fewer than two elements are returned untouched, and a
+  ;; longer immutable value fails at its first put.
   (define ($reverse! a)
     (cond [(jarray? a) (let ([v (list->vector (reverse ($->list a)))]) (jarray-data-set! a v) a)]
-          [else ($reverse a)]))
+          [(jbuffer? a)
+           (let ([b (jbuffer-bytes a)] [n (jbuffer-len a)])
+             (do ([i 0 (fx+ i 1)] [j (fx- n 1) (fx- j 1)]) ((fx>= i j) a)
+               (let ([t (bytevector-u8-ref b i)])
+                 (bytevector-u8-set! b i (bytevector-u8-ref b j))
+                 (bytevector-u8-set! b j t))))]
+          [(< ($length a) 2) a]
+          [else ($put a 0 ($in a (- ($length a) 1)))]))
 
   ;; Buffers.
   ;; Slot 0 in every caller (janet_getbuffer(argv, 0)); who is unused.
@@ -5904,7 +5944,13 @@
         (do ([i 0 (fx+ i 1)]) ((fx= i (jbuffer-len b))) (bytevector-u8-set! bv i byte)))
       b))
   (define ($buffer/format b fmt . xs) (apply $buffer/push-string b (list (apply $string/format fmt xs))))
+  ;; janet_getinteger(argv, i): the slot number counts from the first byte.
   (define ($buffer/from-bytes . xs)
+    (let loop ([ys xs] [i 0])
+      (unless (null? ys)
+        (unless (and (number? (car ys)) (integer? (car ys)) (<= -2147483648 (car ys) 2147483647))
+          (jfail "bad slot #~a, expected 32 bit signed integer, got ~a" i ($describe (car ys))))
+        (loop (cdr ys) (fx+ i 1))))
     (let ([out ($buffer/new (length xs))]) (apply $buffer/push-byte out xs)))
   ;; Writes at `at` in place, as if the buffer ended there, keeping its old length when the
   ;; new data ends before it (buffer.c buffer/push-at and buffer/format-at).
@@ -5950,9 +5996,15 @@
   (define ($table/new n)
     (unless (and (fixnum? (jkey n)) (fx<= 0 (jkey n) 2147483647)) (jfail "bad slot #0, expected non-negative 32 bit signed integer, got ~a" ($string/format "%v" n)))
     (new-table))
-  (define ($table/clone t) (hashtable-copy t #t))
-  (define ($table/clear t) (hashtable-clear! t) t)
-  (define ($table/rawget t k) (hashtable-ref t (jkey k) jnil))
+  (define (table-arg t)
+    (unless (table? t) (jfail "bad slot #0, expected table, got ~a" ($describe t))))
+  (define ($table/clone t)
+    (table-arg t)
+    (let ([c (hashtable-copy t #t)] [p ($table/getproto t)])
+      (unless (eq? p jnil) ($table/setproto c p))
+      c))
+  (define ($table/clear t) (table-arg t) (hashtable-clear! t) t)
+  (define ($table/rawget t k) (table-arg t) (hashtable-ref t (jkey k) jnil))
   ;; (table/to-struct tab &opt proto): the struct gets proto, a struct, as its prototype.
   (define ($table/to-struct t . opt)
     (let ([proto (if (pair? opt) (car opt) jnil)] [s (hashtable-copy t #f)])
@@ -6059,19 +6111,19 @@
             [else (emit-checked sig x)])))
   ;; (walk f form): f applied to each element, the container kind preserved.
   (define ($walk f form)
-    (cond [(pair? form) (map (lambda (e) ($call f e)) form)]
+    (cond [(pair? form) (map-in-order (lambda (e) ($call f e)) form)]
           ;; boot.janet keep-syntax!: a bracket tuple stays one, and keeps its source map.
           [(vector? form)
-           (let ([v (vector-map (lambda (e) ($call f e)) form)])
+           (let ([v (list->vector (map-in-order (lambda (e) ($call f e)) (vector->list form)))])
              (if (bracket-tuple? form)
                  (let ([b (vector->immutable-vector v)] [m (with-mutex protos-lock (hashtable-ref tuple-maps form #f))])
                    (when m (with-mutex protos-lock (hashtable-set! tuple-maps b m)))
                    b)
                  v))]
-          [(jarray? form) (list->jarray (map (lambda (e) ($call f e)) ($->list form)))]
+          [(jarray? form) (list->jarray (map-in-order (lambda (e) ($call f e)) ($->list form)))]
           [(hashtable? form)
            (let ([t (new-table)])
-             (vector-for-each (lambda (k) (let ([k2 ($call f k)] [v2 ($call f (hashtable-ref form k jnil))])
+             (vector-for-each (lambda (k) (let* ([k2 ($call f k)] [v2 ($call f (hashtable-ref form k jnil))])
                                             (unless (or (ignored-key? k2) (eq? v2 jnil)) (hashtable-set! t (jkey k2) v2))))
                               (hashtable-keys form))
              (if (table? form) t (hashtable-copy t #f)))]
@@ -6091,16 +6143,25 @@
           [(string=? (jkw-name o) "be") (endianness big)]
           [else (jfail "expected endianness :le, :be or :native, got ~a" ($describe o))]))
   (define (push-binary who size setter)
-    (lambda (b order . xs)
+    (lambda (b order x)
       (buffer-check who b)
-      (let ([e (byte-order who order)])
-        (for-each (lambda (x) (let ([bv (make-bytevector size 0)]) (setter bv x e) (jbuffer-append! b bv))) xs))
+      (let ([e (byte-order who order)] [bv (make-bytevector size 0)])
+        (setter bv x e)
+        (jbuffer-append! b bv))
       b))
-  (define $buffer/push-uint16 (push-binary 'buffer/push-uint16 2 (lambda (bv x e) (bytevector-u16-set! bv 0 (bitwise-and (exact (truncate x)) #xffff) e))))
-  (define $buffer/push-uint32 (push-binary 'buffer/push-uint32 4 (lambda (bv x e) (bytevector-u32-set! bv 0 (bitwise-and (exact (truncate x)) #xffffffff) e))))
-  (define $buffer/push-uint64 (push-binary 'buffer/push-uint64 8 (lambda (bv x e) (bytevector-u64-set! bv 0 (if (jint? x) (wrap-u64 (jint-v x)) (bitwise-and (exact (truncate x)) #xffffffffffffffff)) e))))
-  (define $buffer/push-float32 (push-binary 'buffer/push-float32 4 (lambda (bv x e) (bytevector-ieee-single-set! bv 0 (inexact x) e))))
-  (define $buffer/push-float64 (push-binary 'buffer/push-float64 8 (lambda (bv x e) (bytevector-ieee-double-set! bv 0 (inexact x) e))))
+  ;; janet_getuinteger16 / janet_getuinteger: integral numbers in range, else a slot error.
+  (define (get-uint who bits x)
+    (unless (and (number? x) (integer? x) (<= 0 x (- (expt 2 bits) 1)))
+      (jfail "bad slot #2, expected ~a bit unsigned integer, got ~a" bits ($describe x)))
+    (exact x))
+  (define (get-number x)
+    (unless (number? x) (jfail "bad slot #2, expected number, got ~a" ($describe x)))
+    x)
+  (define $buffer/push-uint16 (push-binary 'buffer/push-uint16 2 (lambda (bv x e) (bytevector-u16-set! bv 0 (get-uint 'buffer/push-uint16 16 x) e))))
+  (define $buffer/push-uint32 (push-binary 'buffer/push-uint32 4 (lambda (bv x e) (bytevector-u32-set! bv 0 (get-uint 'buffer/push-uint32 32 x) e))))
+  (define $buffer/push-uint64 (push-binary 'buffer/push-uint64 8 (lambda (bv x e) (bytevector-u64-set! bv 0 (int-unwrap 'u64 x) e))))
+  (define $buffer/push-float32 (push-binary 'buffer/push-float32 4 (lambda (bv x e) (bytevector-ieee-single-set! bv 0 (inexact (get-number x)) e))))
+  (define $buffer/push-float64 (push-binary 'buffer/push-float64 8 (lambda (bv x e) (bytevector-ieee-double-set! bv 0 (inexact (get-number x)) e))))
   (define ($buffer/push-word b . xs)
     (buffer-check 'buffer/push-word b)
     (let loop ([xs xs] [i 1])

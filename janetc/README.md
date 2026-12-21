@@ -753,9 +753,9 @@ extra arguments, and replace copies the text before the start; as there, a tuple
   `printf` exactly on 199,786 random doubles. A NaN prints with its sign bit as glibc's `printf`
   does, in `print` and in `string/format`'s `%f`/`%g`/`%e`: `math/nan` (C's `NAN`) is `nan`, and
   x86's default NaN from `(/ 0 0)` is `-nan`; on macOS, whose libc ignores the sign, every NaN is `nan`. Literals `-0`, `-0.0` and `-0x0` read as negative
-  zero (`(/ 1 -0.0)` is `-inf`, `%f` gives `-0.000000`), though zero still prints as `0`. Still
-  open: `(- 0)` on an integer-valued zero gives positive zero (Janet gives `-0`), and `%j` prints
-  numbers as `print` does rather than with `%.17g`.
+  zero (`(/ 1 -0.0)` is `-inf`, `%f` gives `-0.000000`), though zero still prints as `0`. `(- 0)`,
+  `(/ 0 -5)` and `(div 0 -5)` give negative zero as in Janet, as do `math/floor` and its kin on
+  small negative values, and a zero product with a negative factor such as `(* 0 -5)`.
 - On macOS the `janetc-macos` workflow runs the golden tests on hosted Apple Silicon (`macos-15`) and
   Intel (`macos-15-intel`) Macs with Homebrew Chez Scheme, as `.so` and as a standalone executable.
 - On Windows the `janetc-windows` workflow builds Chez Scheme 10.3.0 from source with MSYS2 UCRT64

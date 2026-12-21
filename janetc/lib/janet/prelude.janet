@@ -30,21 +30,22 @@
 
 # ---- functions -----------------------------------------------------------------------
 (defn errorf [fmt & args] (error (string/format fmt ;args)))
+# As boot.janet: no functions gives nil.
 (defn comp [& functions]
   (case (length functions)
-    0 identity
+    0 nil
     1 (in functions 0)
     (do
       (def fs (reverse functions))
-      (fn [& args]
+      (fn comp [& args]
         (var r (apply (in fs 0) args))
         (for i 1 (length fs) (set r ((in fs i) r)))
         r))))
-(defn complement [f] (fn [& args] (not (apply f args))))
+(defn complement [f] (fn complement [x] (not (f x))))
 (defn partial [f & more]
-  (if (zero? (length more)) f (fn [& r] (f ;more ;r))))
+  (if (zero? (length more)) f (fn partial [& r] (f ;more ;r))))
 (defn juxt* [& funs]
-  (fn [& args]
+  (fn juxt* [& args]
     (def ret @[])
     (each f funs (array/push ret (apply f args)))
     (tuple ;ret)))
@@ -427,19 +428,20 @@
   (def args (gensym))
   (each f funs (array/push parts ~(apply ,f ,args)))
   ~(fn [& ,args] [,;parts]))
+# As boot.janet, any falsey step (false as well as nil) stops the pipeline.
 (defmacro -?> [x & forms]
   (var acc x)
   (each n forms
     (def s (gensym))
     (def [h t] (if (= :tuple (type n)) [(in n 0) (tuple/slice n 1)] [n []]))
-    (set acc ~(do (def ,s ,acc) (if (= nil ,s) nil (,h ,s ,;t)))))
+    (set acc ~(do (def ,s ,acc) (if ,s (,h ,s ,;t)))))
   acc)
 (defmacro -?>> [x & forms]
   (var acc x)
   (each n forms
     (def s (gensym))
     (def [h t] (if (= :tuple (type n)) [(in n 0) (tuple/slice n 1)] [n []]))
-    (set acc ~(do (def ,s ,acc) (if (= nil ,s) nil (,h ,;t ,s)))))
+    (set acc ~(do (def ,s ,acc) (if ,s (,h ,;t ,s)))))
   acc)
 (defmacro with-dyns [bindings & body]
   (def olds @[])
