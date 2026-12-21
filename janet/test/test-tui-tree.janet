@@ -1418,4 +1418,34 @@
     (when (>= w 51)
       (check (string/find "stopped" stopped) (string/format "%d: the stopped word kept: %q" w stopped)))))
 
+(deftest "tree: where every row has given up its time, a turn keeps its words in the room the time leaves"
+  (defn turn [id n ask parent head ending &named forks depth secs]
+    @{"kind" "user_message" "turn_id" id "log_position" (* 10 n) "on_head_chain" (not depth) "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" (or depth 0) "lanes" @[] "fork" (truthy? depth)
+      "checkpoint_id" (string "cp" id)
+      "started_at" (string/format "2026-08-03T05:5%d:00.000Z" n) "ended_at" (string/format "2026-08-03T05:5%d:0%s" n (or secs "4.100Z"))
+      "ending" ending "forks" forks})
+  (defn call [id n]
+    @{"kind" "tool_result" "turn_id" id "log_position" (inc (* 10 n)) "on_head_chain" true "tool_name" "bash"
+      "tool_command" "sleep 5" "tool_call_id" (string "c" id) "depth" 0 "lanes" @[] "fork" false})
+  (def rows (tree/tree-fold-rows (tree/tree-fold-index
+              @[(turn "a" 1 "say hi" nil false "completed" :secs "1.000Z")
+                (turn "b" 2 "Run sleep 5 then say done" "a" false "completed" :secs "6.300Z")
+                (call "b" 2)
+                (turn "c" 3 "Run sleep 8 then say done" "b" true "cancelled")
+                (call "c" 3)
+                (turn "d" 4 "say ok" "b" false "completed" :depth 1 :secs "0.400Z")
+                (turn "e" 5 "Run sleep six now" "d" false "cancelled" :depth 1 :secs "5.800Z")
+                (call "e" 5)])))
+  (defn text [id w]
+    (def r (find |(and ($ :paint) (= id (get-in $ [:value :turn-id])) (= "user_message" (get-in $ [:value :kind]))) rows))
+    (string/join (map |($ :text) (first ((r :paint) false w)))))
+  (for w 36 41
+    (def short (text "e" w))
+    (check (not (string/find "5.8s" short)) (string w ": every row's time gone: " short))
+    (check (string/find "Run sleep six now" short) (string w ": the ask whole: " short))
+    (check (string/find "stopped " short) (string/format "%d: the stopped word kept, one blank after it: %q" w short)))
+  # The long ask cut to twenty columns leaves its word room once the time has gone.
+  (check (string/find "Run sleep 8 then say…  stopped" (text "c" 40)) (text "c" 40)))
+
 (finish)

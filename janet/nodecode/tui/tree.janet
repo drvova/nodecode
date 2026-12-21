@@ -509,8 +509,11 @@
   (defn spare-head [] (metro-blank-head columns (and words (not (empty? words)))))
   # The words lane stands two columns from the ask, as from the columns
   # after it: counted here with the one every right lane keeps.
+  # With no column after them the words keep one column before the edge,
+  # as the time does, not the two that part them from a column.
+  (defn tail-gap [] (if (empty? columns) 1 2))
   (defn right-width []
-    (- (+ (if (and words (not (empty? words))) (+ (lane-width words) 3) 0) (lay/segs-display-width columns))
+    (- (+ (if (and words (not (empty? words))) (+ (lane-width words) 1 (tail-gap)) 0) (lay/segs-display-width columns))
        (spare-head)))
   # A word whose first segment offers :shorter texts (a fork's note,
   # `forked → Fig fork', then `1 fork') takes the next before it goes.
@@ -524,7 +527,12 @@
   # The words take their short forms while the label is cut, before the
   # chip or the label gives way: a long form shows only beside the whole
   # label, so a wider window never shows less of the ask.
-  (defn label-room [ws] (- room lead 1 (+ (if (empty? ws) 0 (+ (lane-width ws) 3)) (lay/segs-display-width columns)) (- (spare-head))))
+  (defn label-room [ws] (- room lead 1 (+ (if (empty? ws) 0 (+ (lane-width ws) 1 (tail-gap))) (lay/segs-display-width columns)) (- (spare-head))))
+  # Where every row gives up its time (COLUMN-NEED), it goes before the
+  # words are weighed: no word goes for a time the row will not show.
+  (when (and column-need
+             (< (- room lead 1 (lay/segs-display-width (filter |(not ($ :spare)) columns))) column-need))
+    (set columns []))
   (when words
     (while (and (< (label-room words) label-w) (shorten words))))
   (when chip
@@ -562,7 +570,7 @@
       (when (< (- room lead 1 (right-width)) (min label-w 12))
         (set columns []))))
   (def words? (and words (not (empty? words))))
-  (def words-w (if words? (+ (lane-width words) 2) 0))
+  (def words-w (if words? (+ (lane-width words) (tail-gap)) 0))
   (def asked (+ label-w (if suffix (theme/text-display-width suffix) 0)))
   (var reclaim (max 0 (min (spare-head)
                            (- asked (max 0 (- room lead words-w (lay/segs-display-width columns)
@@ -572,7 +580,7 @@
                  # Only the head: past the first thing a column says, nothing is taken.
                  (set reclaim (if (= n (length (c :text))) (- reclaim n) 0))
                  (merge c {:text (string/slice (c :text) n)})))
-  (def right [;(if words? [;(lane-segs words) (seg :text "  " :tone plain)] [])
+  (def right [;(if words? [;(lane-segs words) (seg :text (string/repeat " " (tail-gap)) :tone plain)] [])
               ;columns])
   (def has-right (not (empty? right)))
   (def gap (cond words? 2 has-right 1 0))
