@@ -609,16 +609,15 @@
                 (do (paint/refresh-target model) (then model true))))))
 
 (defn effort-landed-text
-  "What a landed EFFORT is said as: the rung, or for Default (nil) the
-  rung the model's own comes to, as the footer now shows it.  WAS, the
-  rung set before it (:default for none) when known: the same one is said
-  as already set."
+  "What a landed EFFORT is said as: the rung, or for Default (nil) Default,
+  as the ladder's row and /settings' name it; the rung the model's own
+  comes to is on that row and in the footer, and a line long enough to
+  name it too would push the keys off /settings' key row at 80 columns.
+  WAS, the rung set before it (:default for none) when known: the same one
+  is said as already set."
   [model effort &opt was]
   (def already (and was (= was (or effort :default))))
-  (string (if already "Reasoning effort is already " "Reasoning effort: ")
-          (or effort
-              (let [own ((paint/footer-identity model) 2)]
-                (string "default" (if own (string " (the model's own: " own ")") ""))))))
+  (string (if already "Reasoning effort is already " "Reasoning effort: ") (or effort "Default")))
 
 (defn open-effort-view
   "The target's reasoning ladder: ON-EFFORT (model effort) takes the pick,

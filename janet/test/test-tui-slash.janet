@@ -4272,7 +4272,7 @@
     (put connection/connection-checks key nil)
     (press model :escape)))
 
-(deftest "slash: /effort default says default in lower case and the rung the model's own comes to"
+(deftest "slash: /effort default says Default, as the ladder's row and /settings' do"
   (def model (frame-model 100 30))
   (def was commands/api-call)
   # A rung set before: Default is a change.
@@ -4281,8 +4281,7 @@
                              (then model @{}))))
   (commands/execute-slash-command model "/effort default")
   (def said ((composer/active-status model) :text))
-  (def own ((paint/footer-identity model) 2))
-  (check (= said (if own (string "Reasoning effort: default (the model's own: " own ")") "Reasoning effort: default")) said)
+  (check (= said "Reasoning effort: Default") said)
   (commands/execute-slash-command model "/think high")
   (check (= "Reasoning effort: high" ((composer/active-status model) :text)) "a rung is said as it is")
   (set commands/api-call was))
@@ -5627,6 +5626,31 @@
   (frame/switch-session model "s-pinned")
   (check (= "new-default" (get (paint/footer-identity model) 1)) "a failed read falls back to the default")
   (set paint/api-call was)
+  (config/set-in! ["general" "default_model"] before))
+
+(deftest "/settings Reasoning effort: Default's flash says Default and leaves the keys on the key row at 80 columns"
+  (def before (config/get-in ["general" "default_model"]))
+  (config/set-in! ["general" "default_model"] @{"provider" "anthropic" "model" "some-model" "effort" "low"})
+  (def was models/api-call)
+  (set models/api-call (fn [model method path body then]
+                         (if (= method "GET")
+                           (then model @{"provider" "anthropic" "model" "some-model" "effort" "low" "effort_set" true
+                                         "efforts" @["low" "medium" "high"]})
+                           (do (config/set-in! ["general" "default_model" "effort"] nil) (then model @{})))))
+  (def model (frame-model 80 24))
+  (commands/open-settings model "Reasoning effort")
+  (press model :enter)
+  (def ladder (dialog/current model))
+  (while (not= :default ((dialog/picker-highlighted-row ladder) :value)) (press model :up))
+  (press model :enter)
+  (def s (dialog/current model))
+  (frame/compose-frame model)
+  (def shown (string/join (map text/strip-escapes (((dialog/current model) :layout) 0)) "\n"))
+  (check (= "Reasoning effort: Default" (get-in s [:flash 0])) (string/format "%j" (s :flash)))
+  (check (peg/find '(* "enter" :s+ "change") shown) (string "Enter stays on the key row under the flash:\n" shown))
+  (dialog/set-dialog model nil)
+  (put model :return-to nil) (put model :return-on-pick nil)
+  (set models/api-call was)
   (config/set-in! ["general" "default_model"] before))
 
 (finish)
