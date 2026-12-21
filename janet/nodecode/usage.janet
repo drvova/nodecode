@@ -623,16 +623,27 @@
 (defn range-phrase [range]
   (case range "today" "today" "30d" "these 30 days" "all" "all told" "these 7 days"))
 
+(defn nothing-ran?
+  "Whether the usage read counts no model call and no session in its range."
+  [usage]
+  (def totals (field usage "totals"))
+  (and (zero? (or (field totals "calls") 0)) (zero? (or (field totals "sessions") 0))
+       (empty? (or (field usage "sessions") []))))
+
 (defn headline
   "The sentence the usage read leads with: the range, the spend or the
-  calls, and the sessions."
+  calls, and the sessions; a range nothing ran in said so, no counts of
+  nothing."
   [usage]
   (def totals (field usage "totals"))
   (def cost (field totals "cost_usd"))
-  (def phrase (range-phrase (field usage "range")))
-  (string (util/capitalized phrase) ", "
-          (if cost (format/usd-text cost) (counted (or (field totals "calls") 0) "model call"))
-          " across " (counted (or (field totals "sessions") 0) "session") "."))
+  (def range (field usage "range"))
+  (if (nothing-ran? usage)
+    (case range "today" "Nothing ran today." "all" "Nothing has run yet."
+      (string "Nothing ran in " (range-phrase range) "."))
+    (string (util/capitalized (range-phrase range)) ", "
+            (if cost (format/usd-text cost) (counted (or (field totals "calls") 0) "model call"))
+            " across " (counted (or (field totals "sessions") 0) "session") ".")))
 
 (def- months ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"])
 

@@ -110,6 +110,13 @@
   (cond
     (nil? usage) @[(put (r "Adding it up…" "") :pending true)]
     failure @[(r "Could not read usage" (string failure) :mark "×" :tone :danger)]
+    # A range nothing ran in says so in its headline alone: no table of
+    # zeros under it.
+    (and (not report) (usage/nothing-ran? usage))
+    @[;(or (account-slab-rows model range) [])
+      (put (r (usage/headline usage) (if-let [since (usage/since-text usage)] (string "since " since) "")
+              :mark "■" :tone :accent :detail-yields true)
+           :wrap true)]
     (let [totals (usage/field usage "totals")
           cost (usage/field totals "cost_usd")
           models (or (usage/field usage "models") [])
@@ -248,7 +255,6 @@
               (mapcat |(usage-dialog-rows model ($ 0) nil) usage-tabs)
               usage-dialog-pick
               :kind :usage :context "every session" :enter-keeps true
-              :empty-label "Nothing ran in this range"
               :hint "tab range  esc close  ↑↓ navigate"
               # Enter is offered only on a row it opens: a session's, not
               # the one already open.

@@ -5307,4 +5307,20 @@
   (press model :enter)
   (check (deep= @["s-cheap"] switched) "and Enter opens it"))
 
+(deftest "/usage on a range nothing ran in says so in one line, no table of zeros"
+  (def empty-range @{"range" "7d" "from" "2026-12-15T00:00:00Z"
+                     "totals" @{"calls" 0 "sessions" 0 "turns" 0 "failed_turns" 0}
+                     "models" @[] "sessions" @[] "folders" @[]})
+  (stub-account @{"/api/gateway/usage?range=7d" empty-range "/api/gateway/account?fresh=1" @{:error "not signed in"}})
+  (def model (frame-model 80 24))
+  (put model :client @{})
+  (frame/run-slash model "/usage 7d")
+  (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def shown (string/join frame "\n"))
+  (check (rows-carry? frame "Nothing ran in these 7 days.") shown)
+  (check (rows-carry? frame "since Dec 15") shown)
+  (each gone ["0 model calls" "Model calls" "Spend" "Failed turns"]
+    (check (not (rows-carry? frame gone)) (string "no " gone ":\n" shown)))
+  (check (= "Nothing has run yet." (usage/headline (merge empty-range @{"range" "all"}))) "All says it plainly too"))
+
 (finish)
