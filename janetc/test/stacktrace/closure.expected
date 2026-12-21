@@ -1,0 +1,3 @@
+error: could not find method :+ for 3 or :r+ for nil
+  in check [closure.janet] (tail call) on line 4, column 5
+  in run [closure.janet] (tail call) on line 7, column 12

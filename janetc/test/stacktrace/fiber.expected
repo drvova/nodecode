@@ -1,0 +1,5 @@
+error: fail 7
+  in <anonymous> [fiber.janet] on line 3, column 29
+  in child [fiber.janet] on line 5, column 23
+  in parent [fiber.janet] on line 7, column 3
+  in thunk [fiber.janet] (tail call) on line 9, column 13

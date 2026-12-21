@@ -219,8 +219,10 @@
                                (let* (b ...) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name (list t ...))) (f t ...))]))
           ct-env)
     ;; Compile-time code records no debug/stack frames.
-    (eval '(define-syntax %frame-entry (syntax-rules () [(_ f n t p c) c])) ct-env)
+    (eval '(define-syntax %frame-entry (syntax-rules () [(_ f n t p c u) c])) ct-env)
     (eval '(define-syntax %at (syntax-rules () [(_ l c e) e])) ct-env)
+    (eval '(define-syntax %at0 (syntax-rules () [(_ l c e) e])) ct-env)
+    (eval '(define-syntax %top-tail (syntax-rules () [(_ e) e])) ct-env)
     (eval '(define-syntax %frames-get (syntax-rules () [(_) #f])) ct-env)
     (eval '(define-syntax %frames-set! (syntax-rules () [(_ v) (void)])) ct-env)
     (vector-for-each
@@ -607,7 +609,9 @@
                                   ,(and self (symbol->string self))
                                   (lambda () (list ,@(map (lambda (n) `(cons ',n ,(if (cell? env n) `(jcell-ref ,(mangle n)) (mangle n)))) (frame-locals env code))))
                                   ,(and pos (list (car pos) (cdr pos) (and (string? fn-source-file) fn-source-file)))
-                                  ,code)]
+                                  ,code
+                                  ;; the program's source file, for stack traces (#f in the prelude)
+                                  ,(and fn-source-marks? (not ct-lowering?) (string? fn-source-file) fn-source-file))]
              [code (if (null? binds) code `(let* ,binds ,code))]
              [traced? (and self (not (memq self names)))]
              [trace (lambda (args) `(%trace-entry ,(mangle self) ,(symbol->string self) ,args))]
@@ -1073,17 +1077,28 @@
                  (if (null? pre) rest `(begin ,@pre ,rest))))]
             [(and (pair? f) (memq (car f) '(import use)))
              (lower-body* (append (load-module f) more) env top?)]
-            [(null? more) (with-scope-defs f env (lambda (env) (ct-sync top? env (lambda () (lower f env)))))]
+            [(null? more) (with-scope-defs f env (lambda (env) (ct-sync top? env (lambda () (lower-top f (car forms) env top?)))))]
             [(and top? (redef-setting f env))
              => (lambda (v) (let ([e (lower f env)])
                               (set! redef? (eq? v 'on))
                               `(begin ,e ,(lower-body* more env top?))))]
             [else (with-scope-defs f env
                     (lambda (env)
-                      (let* ([e (ct-sync top? env (lambda () (lower f env)))] [rest (lower-body* more env top?)])
+                      (let* ([e (ct-sync top? env (lambda () (lower-top f (car forms) env top?)))] [rest (lower-body* more env top?)])
                         (if (and (pair? rest) (eq? (car rest) 'begin))
                             `(begin ,e ,@(cdr rest))
                             `(begin ,e ,rest)))))])))))
+
+  ;; A top-level program form f (orig before macro expansion). Janet compiles a top-level form
+  ;; that is a plain call without a tail call, and any other form with its tail calls as such
+  ;; (%top-tail, for stack traces).
+  (define (lower-top f orig env top?)
+    (let ([e (lower f env)])
+      (if (and top? (= fn-depth 0) fn-source-marks? (not ct-lowering?) (not eval-env)
+               (pair? f) (not (def-form? f)) (not (defn-form? f))
+               (not (and (eq? f orig) (not (eq? (car f) 'apply)) (not (and (symbol? (car f)) (or (memq (car f) core-specials) (not (bound? env (car f)))) (special (car f)))))))
+          `(%top-tail ,e)
+          e)))
 
   ;; ---- expressions -----------------------------------------------------------------------
   (define (truthy e) `(jtruthy ,e))
@@ -1155,16 +1170,19 @@
       (cond
         [(macro-form? x env) (lower (expand-macros x env) env)]
         [(and (symbol? head) (or (memq head core-specials) (not (bound? env head))) (special head)) => (lambda (h) (set! last-special-form x) (h args env))]
-        [(jkw? head) (let ([las (map (lambda (a) (lower a env)) args)])
-                       (call-arity-check! head args env)
-                       (ordered '$method (cons (kw-ref head) las)))]
         [else
-         ;; A call in a program form records its position for debug/stack (%at, kept by
-         ;; lower-program only when the program uses debug/stack).
+         ;; A call in a program form records its position for stack traces (%at in a
+         ;; function, %at0 in a top-level form; see lower-program).
          (let ([p (form-pos x)])
            (when p (set! last-pos p))
-           (let ([c (lower-call head args env)])
-             (if (and p (> fn-depth 0)) `(%at ,(car p) ,(cdr p) ,c) c)))])))
+           (let ([c (if (jkw? head)
+                        (let ([las (map (lambda (a) (lower a env)) args)])
+                          (call-arity-check! head args env)
+                          (ordered '$method (cons (kw-ref head) las)))
+                        (lower-call head args env))])
+             (cond [(not p) c]
+                   [(> fn-depth 0) `(%at ,(car p) ,(cdr p) ,c)]
+                   [else `(%at0 ,(car p) ,(cdr p) ,c)])))])))
 
   ;; [a ;b] and @[;b c]: elements, with ;x spliced in, left to right.
   ;; An empty [] is the same constant as '(), as Janet's constant pool makes them one value.
@@ -2194,9 +2212,16 @@
                              [else #f]))]
            [marshal? (or marshal? interp?)]
            [sources? (or disasm? marshal?)]
+           ;; Programs without debug/stack record frames only for uncaught-error stack traces
+           ;; (jframe-push! in the runtime), keeping tail calls.
+           [tframed? (not framed?)]
+           [cur-me #f]
+           [boot-frames? (dyn-switch? forms "janetc-boot-frames")]
+           ;; Inside a lambda of janetc's own, not a Janet function's body (see jtf-call-safe).
+           [in-raw #f]
            ;; A call's position is set once its arguments are evaluated, just before the call.
-           [at-call (lambda (l c e)
-                      (let ([set `(jframe-pos! ,l ,c)])
+           [at-call (lambda (l c e . set)
+                      (let ([set (if (pair? set) (car set) `(jframe-pos! ,l ,c))])
                         (cond [(and (pair? e) (eq? (car e) 'let*) (pair? (cddr e)))
                                (let ([r (reverse (cddr e))])
                                  `(let* ,(cadr e) ,@(reverse (cdr r)) (begin ,set ,(car r))))]
@@ -2205,8 +2230,110 @@
                                       [bs (filter values (map (lambda (t a) (and (not (eq? t a)) `(,t ,a))) ts (cdr e)))])
                                  `(let* ,bs (begin ,set (,(car e) ,@ts))))]
                               [else `(begin ,set ,e)])))]
+           ;; Inlined fast paths (fixnum arithmetic and tests) cannot fail, so a call's
+           ;; position is set only on the paths that call into the runtime.
+           [pure? (lambda (e)
+                    (let p ([e e])
+                      (cond [(not (pair? e)) #t]
+                            [(eq? (car e) 'quote) #t]
+                            [(memq (car e) '(+ - * fx+ fx- fx* fx< fx> fx<= fx>= fx= fixnum? and not jnorm jtruthy))
+                             (and (list? e) (for-all p (cdr e)))]
+                            [else #f])))]
+           [tf-at (lambda (l c e set)
+                    (let at ([e e])
+                      (cond [(pure? e) e]
+                            [(and (pair? e) (eq? (car e) 'let*) (pair? (cdr e)) (list? (cadr e)) (pair? (cddr e)) (list? (cddr e)))
+                             (let ([r (reverse (cddr e))]) `(let* ,(cadr e) ,@(reverse (cdr r)) ,(at (car r))))]
+                            [(and (pair? e) (eq? (car e) 'if) (= (length e) 4) (pure? (cadr e)))
+                             `(if ,(cadr e) ,(at (caddr e)) ,(at (cadddr e)))]
+                            [else (at-call l c e set)])))]
+           ;; A call Janet makes as a tail call when it is one: to a Janet function (a global
+           ;; or local binding, or a computed callee) or through apply; builtins and inlined
+           ;; operations run in the caller's frame, as C functions and instructions in Janet.
+           ;; Runtime builtins that are boot.janet functions in Janet, so Janet tail-calls them.
+           [boot-fns '($array? $buffer? $cfunction? $compare $dec $empty? $even? $fiber? $filter $first
+                       $function? $identity $inc $keys $keyword? $last $map $max $min $nan? $neg? $nil?
+                       $number? $odd? $pairs $parse $parse-all $pos? $pp $reduce $reverse $reverse! $slurp
+                       $sort $sorted $spit $string? $struct? $sum $symbol? $table? $tuple? $values $walk $zero?)]
+           [tail-callee? (lambda (f)
+                           (and (symbol? f)
+                                (or (memq f '($apply $method)) (memq f boot-fns)
+                                    (let ([n (symbol->string f)])
+                                      (and (fx>= (string-length n) 3)
+                                           (or (and (char=? (string-ref n 0) #\$) (char=? (string-ref n 1) #\:))
+                                               (and (char=? (string-ref n 0) #\%) (char=? (string-ref n 1) #\f)
+                                                    (char-numeric? (string-ref n 2)))))))))]
+           [hoist (lambda (e k)
+                    (let* ([ts (map (lambda (a) (if (and (pair? a) (not (eq? (car a) 'quote))) (temp "a") a)) (cdr e))]
+                           [bs (filter values (map (lambda (t a) (and (not (eq? t a)) `(,t ,a))) ts (cdr e)))])
+                      (if (null? bs) (k (car e) ts) `(let* ,bs ,(k (car e) ts)))))]
+           [scope-form? (lambda (e) (and (pair? e) (memq (car e) '(let let* letrec letrec*)) (pair? (cdr e))
+                                         (list? (cadr e)) (pair? (cddr e)) (list? (cddr e))))]
+           ;; The walked call e in tail position: tail-set before a tail call, call-set before
+           ;; another call, finish around the latter's value.
+           [tail-call (lambda (e tail-set call-set finish)
+                        (let tc ([e e])
+                          (cond [(pure? e) (finish e)]
+                                [(scope-form? e)
+                                 (let ([r (reverse (cddr e))]) `(,(car e) ,(cadr e) ,@(reverse (cdr r)) ,(tc (car r))))]
+                                [(and (pair? e) (eq? (car e) 'if) (= (length e) 4)) `(if ,(cadr e) ,(tc (caddr e)) ,(tc (cadddr e)))]
+                                [(and (pair? e) (eq? (car e) 'begin) (pair? (cdr e)) (list? e))
+                                 (let ([r (reverse (cdr e))]) `(begin ,@(reverse (cdr r)) ,(tc (car r))))]
+                                [(and (pair? e) (list? e) (tail-callee? (car e)))
+                                 (hoist e (lambda (f ts) `(begin ,tail-set (,f ,@ts))))]
+                                [(and (pair? e) (list? e) (symbol? (car e))
+                                      (not (memq (car e) '(quote lambda case-lambda set! let let* letrec letrec* if begin))))
+                                 (hoist e (lambda (f ts) (finish `(begin ,call-set (,f ,@ts)))))]
+                                [else (finish `(begin ,call-set ,e))])))]
            [body (let walk ([e body])
-                   (cond [(and (pair? e) (eq? (car e) '%frame-entry))
+                   ;; A function body's tail positions (me: its frame list): a call there is
+                   ;; made by tail-call, any other value restores the caller's list.
+                   (define (fn-tail e me)
+                     (define (restore x)
+                       (if (pair? x)
+                           (let ([r (temp "r")]) `(let ([,r ,x]) (jtf-exit ,me) ,r))
+                           `(begin (jtf-exit ,me) ,x)))
+                     (cond [(and (pair? e) (eq? (car e) 'begin) (pair? (cdr e)) (list? e))
+                            (let ([r (reverse (cdr e))]) `(begin ,@(map walk (reverse (cdr r))) ,(fn-tail (car r) me)))]
+                           [(and (pair? e) (eq? (car e) 'if) (= (length e) 4))
+                            `(if ,(walk (cadr e)) ,(fn-tail (caddr e) me) ,(fn-tail (cadddr e) me))]
+                           [(scope-form? e)
+                            (let ([r (reverse (cddr e))])
+                              `(,(car e) ,(walk (cadr e)) ,@(map walk (reverse (cdr r))) ,(fn-tail (car r) me)))]
+                           [(and (pair? e) (eq? (car e) '%at))
+                            (let ([l (cadr e)] [c (caddr e)])
+                              (tail-call (walk (cadddr e)) `(jtf-tail ,me '(,l . ,c)) `(jtf-call ,me '(,l . ,c)) restore))]
+                           [else (restore (walk e))]))
+                   ;; A top-level form's tail positions: calls there are tail calls of the thunk.
+                   (define (top-tail e)
+                     (cond [(and (pair? e) (eq? (car e) 'begin) (pair? (cdr e)) (list? e))
+                            (let ([r (reverse (cdr e))]) `(begin ,@(map walk (reverse (cdr r))) ,(top-tail (car r))))]
+                           [(and (pair? e) (eq? (car e) 'if) (= (length e) 4))
+                            `(if ,(walk (cadr e)) ,(top-tail (caddr e)) ,(top-tail (cadddr e)))]
+                           [(scope-form? e)
+                            (let ([r (reverse (cddr e))])
+                              `(,(car e) ,(walk (cadr e)) ,@(map walk (reverse (cdr r))) ,(top-tail (car r))))]
+                           [(and (pair? e) (eq? (car e) '%at0))
+                            (let ([l (cadr e)] [c (caddr e)])
+                              (tail-call (walk (cadddr e)) `(jtf-tail 0 '(,l . ,c)) `(jtf-call 0 '(,l . ,c)) (lambda (x) x)))]
+                           [else (walk e)]))
+                   (cond [(and (pair? e) (eq? (car e) '%frame-entry) tframed?)
+                          (let ([me (temp "fi")] [src (and (not boot-frames?) (list-ref e 6))])
+                            `(let ([,me (jtf-enter ',(vector (caddr e) src #f) ',(vector (caddr e) src #t))])
+                               ,(fluid-let ([cur-me me] [in-raw #f]) (fn-tail (list-ref e 5) me))))]
+                         [(and (pair? e) (memq (car e) '(lambda case-lambda)) tframed?)
+                          (fluid-let ([in-raw #t]) (cons (car e) (walk (cdr e))))]
+                         [(and (pair? e) (eq? (car e) '%at) tframed?)
+                          (if cur-me
+                              (tf-at (cadr e) (caddr e) (walk (cadddr e)) `(,(if in-raw 'jtf-call-safe 'jtf-call) ,cur-me '(,(cadr e) . ,(caddr e))))
+                              (walk (cadddr e)))]
+                         [(and (pair? e) (eq? (car e) '%at0))
+                          (if tframed?
+                              (tf-at (cadr e) (caddr e) (walk (cadddr e)) `(,(if in-raw 'jtf-call-safe 'jtf-call) 0 '(,(cadr e) . ,(caddr e))))
+                              (walk (cadddr e)))]
+                         [(and (pair? e) (eq? (car e) '%top-tail))
+                          (if tframed? (top-tail (cadr e)) (walk (cadr e)))]
+                         [(and (pair? e) (eq? (car e) '%frame-entry))
                           (let ([code (walk (list-ref e 5))])
                             (if framed?
                                 (let ([s (temp "fs")] [r (temp "r")] [p (list-ref e 4)])
@@ -2218,8 +2345,8 @@
                                 code))]
                          [(and (pair? e) (eq? (car e) '%at))
                           (if framed? (at-call (cadr e) (caddr e) (walk (cadddr e))) (walk (cadddr e)))]
-                         [(equal? e '(%frames-get)) (if framed? '(jframes-get) #f)]
-                         [(and (pair? e) (eq? (car e) '%frames-set!)) (if framed? `(jframes-set! ,(cadr e)) '(void))]
+                         [(equal? e '(%frames-get)) (if framed? '(jframes-get) '(jtf-sp))]
+                         [(and (pair? e) (eq? (car e) '%frames-set!)) (if framed? `(jframes-set! ,(cadr e)) `(jtf-sp-set! ,(cadr e)))]
                          [(and (pair? e) (eq? (car e) '%trace-entry))
                           (if traced?
                               `(if (eq? (unbox jtrace-on) 0) (void) (jtrace-call ,@(walk (cdr e))))
@@ -2254,13 +2381,19 @@
       (let-values ([(names temps) (hashtable-entries kws)])
         `(jmain (lambda ()
                   (let ,(map (lambda (n t) `(,t ($kw ,n))) (vector->list names) (vector->list temps))
-                    ,(if interp? `(begin (jinterpret-fibers!) ,body) body)))
+                    ,(let ([body (if tframed?
+                                     `(begin (jframe-top-init! ,(and (not boot-frames?) (pair? file) (string? (car file)) (car file))) ,body)
+                                     body)])
+                       (if interp? `(begin (jinterpret-fibers!) ,body) body))))
                 ,@file))))
   ;; The interpreted-fiber switch: (setdyn :janetc-interpret-fibers true) among the program's
   ;; top-level forms. Programs with it keep local vars in jcells and top-level vars in :ref
   ;; arrays, and their fiber/new runs closures with recorded sources on the interpreter.
-  (define (interp-switch? forms)
+  (define (interp-switch? forms) (dyn-switch? forms "janetc-interpret-fibers"))
+  ;; (setdyn :janetc-boot-frames true) marks a program that stands in for boot.janet code
+  ;; (cli/janet.janet): its frames are left out of stack traces, as Janet's own are.
+  (define (dyn-switch? forms name)
     (exists (lambda (f) (and (list? f) (= (length f) 3) (eq? (car f) 'setdyn)
-                             (jkw? (cadr f)) (string=? ($string (cadr f)) "janetc-interpret-fibers")
+                             (jkw? (cadr f)) (string=? ($string (cadr f)) name)
                              (eq? (caddr f) #t)))
             forms)))
