@@ -3867,8 +3867,10 @@ print(json.dumps({"seen": seen}))
   (check (not (string/find "Mon 14 Dec" narrow)) (string "no dated stamp at 40: " narrow))
   (check (string/find "calc.py defines a function" narrow) (string "the row filled with words: " narrow))
   (check (string/find "2:15 AM" (first-row "2:15 AM" 40)) "a time alone still fits at 40")
-  (def wide (first-row "Mon 14 Dec, 2:15 AM" 60))
-  (check (string/find "Mon 14 Dec, 2:15 AM" wide) (string "at 60 the date stands: " wide)))
+  # At 60 the date would leave `calc.py defines a function', just under
+  # half the row; at 64 the words beside it fill more than half.
+  (def wide (first-row "Mon 14 Dec, 2:15 AM" 64))
+  (check (string/find "Mon 14 Dec, 2:15 AM" wide) (string "at 64 the date stands: " wide)))
 
 (deftest "a short session window shows no fewer rows of the reply as it grows, its summary under them or not"
   # At 10 rows the band's three showed the reply's last row over its
@@ -3901,5 +3903,21 @@ print(json.dumps({"seen": seen}))
     (check (and at (pos? at) (= "" (string/trim (texts (dec at)))))
            (string/format "%d: a blank row before the list: %q" w texts))
     (check (string/find "none" (texts (- at 2))) (string/format "%d: the table's last row just above: %q" w texts))))
+
+(deftest "a dated stamp stands beside a first row only where the words that land on it keep half its columns"
+  (def clock "Mon 14 Dec, 2:15 AM")
+  (each src ["I added `subtract(a, b)` to calc.py with the same style as add."
+             "Read calc.py and tell me in two sentences what it does."
+             "Write a markdown explainer about tables."]
+    (for w 40 61
+      (def row (first ((lay/llines-rows (lay/stamp-transcript-llines (md/markdown-llines src :width w) clock w) w) 1)))
+      (def room (- w ((theme/body-gutter :prose) 2) theme/transcript-right-padding))
+      (when-let [at (string/find clock row)]
+        (def words (string/trim (string/slice row 0 at)))
+        (check (>= (uitext/display-width words) (div room 2))
+               (string/format "%d: %q beside the date" w row)))))
+  # The 50-column window of the report: no `I added' alone before the date.
+  (def row (first ((lay/llines-rows (lay/stamp-transcript-llines (md/markdown-llines "I added subtract(a, b) to calc.py with the same style." :width 46) clock 46) 46) 1)))
+  (check (not (string/find clock row)) (string "46: the row keeps its words: " row)))
 
 (finish)

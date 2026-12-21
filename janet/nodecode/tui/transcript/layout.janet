@@ -182,34 +182,53 @@
 
 (def aside-min-width "Narrowest frame a line's aside stands in." 40)
 
-(defn- aside-fits?
-  "Whether an aside reading TEXT stands at the right of a ROLE line's first
-  row at WIDTH: a frame 40 wide at least, and the row's words keeping half
-  its columns, so a dated stamp never leaves a word or two beside it."
-  [role text width]
-  (def room (- width ((theme/body-gutter role) 2) theme/transcript-right-padding))
-  (and (>= width aside-min-width)
-       (>= (- room 2 (theme/text-display-width text)) (div room 2))))
-
-(defn lline-aside-shown [line width]
-  (and (line :aside) (aside-fits? (line :role) ((line :aside) :text) width) (line :aside)))
-
-(defn lline-widths "[first-row-width continuation-width] for LINE at WIDTH." [line width]
-  (def [_ _ first-indent cont-indent] (theme/body-gutter (line :role)))
-  (def aside (lline-aside-shown line width))
-  [(max 1 (- width first-indent theme/transcript-right-padding
-             (if aside (+ 2 (theme/text-display-width (aside :text))) 0)))
-   (max 1 (- width cont-indent (or (line :hang) 0) theme/transcript-right-padding))])
-
-(defn lline-fragments "LINE's rows at WIDTH as [start end] byte ranges." [line width]
-  (def [fw cw] (lline-widths line width))
+(defn- fragments-at
+  "LINE's rows as [start end] byte ranges, its first row FW columns wide
+  and the rest CW, and the bytes its hidden spans take out (or nil)."
+  [line fw cw]
   (def text (line :text))
   (var hidden nil)
   (each span (line :spans)
     (when (span :hidden)
       (unless hidden (set hidden (array/new-filled (length text) false)))
       (for i (span :start) (min (span :end) (length text)) (put hidden i true))))
-  (theme/break-fragments text fw cw :soft true :hidden hidden :glued (line :glued)))
+  [(theme/break-fragments text fw cw :soft true :hidden hidden :glued (line :glued)) hidden])
+
+(defn- continuation-width "Columns LINE's rows after its first wrap at, at WIDTH." [line width]
+  (def [_ _ _ cont-indent] (theme/body-gutter (line :role)))
+  (max 1 (- width cont-indent (or (line :hang) 0) theme/transcript-right-padding)))
+
+(defn- aside-fits?
+  "Whether an aside reading TEXT stands at the right of LINE's first row at
+  WIDTH: a frame 40 wide at least, and the words that land on that row
+  beside it (all of the line, or half its columns at least), so a dated
+  stamp never leaves a word or two beside it."
+  [line text width]
+  (def room (- width ((theme/body-gutter (line :role)) 2) theme/transcript-right-padding))
+  (def fw (- room 2 (theme/text-display-width text)))
+  (and (>= width aside-min-width)
+       (>= fw (div room 2))
+       (let [[frags hidden] (fragments-at line (max 1 fw) (continuation-width line width))
+             [s e] (first frags)
+             shown (string/trimr (string/slice (line :text) s e))]
+         (or (< (length frags) 2)
+             (>= (- (theme/text-display-width shown)
+                    (if hidden (count truthy? (array/slice hidden s (+ s (length shown)))) 0))
+                 (div room 2))))))
+
+(defn lline-aside-shown [line width]
+  (and (line :aside) (aside-fits? line ((line :aside) :text) width) (line :aside)))
+
+(defn lline-widths "[first-row-width continuation-width] for LINE at WIDTH." [line width]
+  (def [_ _ first-indent _] (theme/body-gutter (line :role)))
+  (def aside (lline-aside-shown line width))
+  [(max 1 (- width first-indent theme/transcript-right-padding
+             (if aside (+ 2 (theme/text-display-width (aside :text))) 0)))
+   (continuation-width line width)])
+
+(defn lline-fragments "LINE's rows at WIDTH as [start end] byte ranges." [line width]
+  (def [fw cw] (lline-widths line width))
+  ((fragments-at line fw cw) 0))
 
 # The side tables below hang facts on a laid-out painted row, as
 # upstream's do on the row object (eq, weak keys).  A Janet table compares
@@ -1108,14 +1127,16 @@
   above a rule, an image, a grid or a block that cannot be cut short;
   none where it would leave the first row's words under half its columns."
   [lines clock width]
-  (if (or (empty? lines) (not (aside-fits? ((first lines) :role) clock width)))
+  (if (empty? lines)
     lines
     (let [first-line (first lines)
-          aside (seg :text clock :tone :muted)]
-      (if (and (not (first-line :rule)) (not (first-line :image)) (not (first-line :grid))
-               (index-of (first-line :role) [:prose :status :heading :code]))
-        [(copy-lline first-line :aside aside) ;(array/slice lines 1)]
-        [(lline :text "" :tone (first-line :tone) :fill (first-line :fill) :aside aside) ;lines]))))
+          aside (seg :text clock :tone :muted)
+          beside (and (not (first-line :rule)) (not (first-line :image)) (not (first-line :grid))
+                      (index-of (first-line :role) [:prose :status :heading :code]))
+          own (unless beside (lline :text "" :tone (first-line :tone) :fill (first-line :fill)))]
+      (cond (not (aside-fits? (or own first-line) clock width)) lines
+            beside [(copy-lline first-line :aside aside) ;(array/slice lines 1)]
+            [(put own :aside aside) ;lines]))))
 
 (defn thinking? "Whether ROW is a thought still arriving." [row]
   (and (not (row :hydrated)) (not (row :voided)) (nil? (row :thought-ms))))
