@@ -2288,18 +2288,22 @@
 (defn picker-typed-command
   "The command line typed into DIALOG's search where no row answers it
   (`/usage' in /models, `/help' in /settings, typed after one Esc too
-  few): a line for the composer, which Enter runs; else nil.  A row the
-  query finds (/help's `/rename') is the search's, and Enter takes it."
+  few), or with words after the command (`/usage 30 days', whose words a
+  row's text may hold): a line for the composer, which Enter runs, words
+  and all; else nil.  A row the bare name finds (/help's `/rename') is the
+  search's, and Enter takes it."
   [dialog]
   (def sheet (sheet? dialog))
   (def line (string/trim (or (dialog (if sheet :query :search)) "")))
   (when (and (if sheet (and sheet-visible-hook (indexed? (dialog :items))) (dialog :searchable))
              (not (dialog :input-label))
-             (string/has-prefix? "/" line)
-             (not (find |(not (or ($ :heading) ($ :search-stays)))
-                        (if sheet (sheet-visible-hook dialog) (picker-visible-rows dialog)))))
-    (when-let [[name] (slash/parse-slash-input line)]
-      (when (or (m/slash-commands name) (slash/known-name? name)) line))))
+             (string/has-prefix? "/" line))
+    (when-let [[name args] (slash/parse-slash-input line)]
+      (when (and (or (m/slash-commands name) (slash/known-name? name))
+                 (or (not (empty? args))
+                     (not (find |(not (or ($ :heading) ($ :search-stays)))
+                                (if sheet (sheet-visible-hook dialog) (picker-visible-rows dialog))))))
+        line))))
 
 (defn with-typed-command-key
   "Key row UNITS with Enter as DIALOG's search makes it: while a command

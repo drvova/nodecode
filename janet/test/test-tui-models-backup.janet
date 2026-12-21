@@ -1301,4 +1301,16 @@
     (check (and keyrow (not (string/find "enter  add" keyrow))) (string/format "on %s, no row's Enter: %j" tab keyrow))
     (dialog/set-dialog model nil)))
 
+(deftest "a command line with words typed into /help's search runs whole on Enter, though a row's text holds the words"
+  (def model (m/make-model :session-id "s-mb-help-words"))
+  (frame/update model (msg/window-size 80 24))
+  (frame/run-slash model "/help")
+  (each c "/usage 30 days" (press model (string/from-bytes c)))
+  (check (not (empty? (dialog/picker-visible-rows (dialog/current model)))) "a row's description holds the words")
+  (def keyrow (find |(string/find "esc  clear search" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (check (and keyrow (string/find "enter  run /usage" keyrow)) (string/format "the key row: %j" keyrow))
+  (press model :enter)
+  (check (= "/usage 30 days" (first (model :prompt-history))) (string/format "ran whole: %j" (first (model :prompt-history))))
+  (dialog/set-dialog model nil))
+
 (finish)
