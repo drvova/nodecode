@@ -131,6 +131,12 @@
           :when (and (paths/profile-name? name) (util/dir? (paths/profile-home name)))]
       (profile-facts name (paths/profile-home name)))))
 
+(defn profile-names
+  "Every profile's name, this one's too: the homes a word after /profile
+  may name."
+  []
+  (distinct [;(map |($ :name) (profiles)) (paths/profile-name)]))
+
 (defn check-name
   "NAME, or a refusal when it is no profile name: one that is only in
   capitals where a name has none (`Work') is told the name it would be."
@@ -685,6 +691,11 @@
    (verbs/make-verb "update" "pull NAME's distribution" :arguments "NAME"
                     :detail "git pull --ff-only --autostash in its home: the distribution's files move, your edits ride over the top, the cells and the store are never touched.")
    (verbs/make-verb "help" "this text, or one verb's" :arguments "[VERB]")])
+
+(defn profile-verb-names
+  "The verbs a profile command takes, in help's order: those help names."
+  []
+  (seq [v :in profile-verbs :when (not (v :internal))] (v :name)))
 
 (defn profile-usage
   "The profile verbs' help: COMMAND's usage line and the verbs' list TEXT."

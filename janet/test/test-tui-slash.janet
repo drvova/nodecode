@@ -6263,4 +6263,24 @@
     (press model "/") (type-string model typed) (press model :enter)
     (check (= want (composer-value model)) (string typed ": " (composer-value model)))))
 
+(deftest "Tab offers an agent to /import, a profile or its verb to /profile, a snapshot to /snapshots switch"
+  (defn offered [typed &opt tab]
+    (def model (frame-model 100 30))
+    (type-string model typed)
+    (when tab (press model :tab))
+    (map |($ :completion) (or (composer/composer-suggestions model) [])))
+  (def agents (offered "/import cl"))
+  (check (and (find |(= "/import claude" $) agents) (find |(= "/import cline" $) agents)) (string/format "%j" agents))
+  (check (find |(= "/profile switch" $) (offered "/profile sw")) "a profile verb")
+  (def bare (offered "/profile " true))
+  (check (and (find |(= "/profile default" $) bare) (find |(= "/profile list" $) bare)) (string/format "%j" bare))
+  (def snap (util/path-join (paths/home "snapshots") "2026-12-21-1622"))
+  (os/mkdir (paths/home "snapshots"))
+  (os/mkdir snap)
+  (spit (util/path-join snap "organism.jimage") "")
+  (def snaps (offered "/snapshots switch " true))
+  (check (find |(= "/snapshots switch 2026-12-21-1622" $) snaps) (string/format "%j" snaps))
+  (os/rm (util/path-join snap "organism.jimage"))
+  (os/rmdir snap))
+
 (finish)

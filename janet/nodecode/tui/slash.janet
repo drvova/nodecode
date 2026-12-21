@@ -248,7 +248,8 @@
   placeholder follows them, HOLE that placeholder without its brackets
   (`NAME', `CHANNEL' of `setup [CHANNEL]'), else nil.  A choice that opens
   on a placeholder gives WORDS empty (`THEME' of `[THEME]'), so a
-  catalogue of its names can be offered there."
+  catalogue of its names can be offered there; each such placeholder is
+  kept (`NAME' and `VERB' of `[NAME|VERB]')."
   [e]
   (def out @[])
   (when-let [a (and e (e :args))]
@@ -257,7 +258,8 @@
       (def n (or (find-index |(not (peg/match ~(* (some (+ (range "az" "09") "-")) -1) $)) words) (length words)))
       (def said (string/join (array/slice words 0 n) " "))
       (def hole (when-let [w (get words n)] (string/trim w "[]")))
-      (unless (or (and (empty? said) (nil? hole)) (find |(= said ($ 0)) out))
+      (unless (or (and (empty? said) (nil? hole))
+                  (find |(and (= said ($ 0)) (or (not (empty? said)) (= hole ($ 2)))) out))
         (array/push out [said (truthy? hole) hole]))))
   out)
 

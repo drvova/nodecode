@@ -32,6 +32,9 @@
 (import ./themes)
 (import ./composer-lanes :as lanes)
 (import ../channel-setup :as cs)
+(import ../profiles)
+(import ../images)
+(import ../import/worlds)
 (import ./prompt-highlight :as hl)
 (import ./select)
 (import ./transcript/layout :as lay)
@@ -599,12 +602,20 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           :typed-as (string "/" (string/ascii-lower typed))}))))
 
 (defn- hole-names
-  "The names a command's placeholder HOLE stands for, where they are known:
-  a theme's (`/themes [THEME]'), a chat channel's (`setup [CHANNEL]'); else nil."
-  [hole]
+  "The names command E's placeholder HOLE stands for, where they are known,
+  read where its refusal reads them: a theme's (`/themes [THEME]'), a chat
+  channel's (`setup [CHANNEL]'), an agent's (`/import [AGENT]'), a profile's
+  or its verbs (`/profile [NAME|VERB]'), a snapshot's (`/snapshots switch
+  NAME'); else nil."
+  [e hole]
   (case hole
     "THEME" (themes/theme-catalog)
-    "CHANNEL" (map first cs/offered)))
+    "CHANNEL" (map first cs/offered)
+    "AGENT" (worlds/world-names)
+    "VERB" (when (= "profile" (e :name)) (profiles/profile-verb-names))
+    "NAME" (case (e :name)
+             "profile" (try (profiles/profile-names) ([_] nil))
+             "snapshots" (try (images/saved-image-names) ([_] nil)))))
 
 (defn arg-suggestion-rows
   "The slash lane's rows for a command's fixed words: the composer's TEXT a
@@ -623,11 +634,11 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     (def partial (if (and blank (not (empty? said))) (string said " ") said))
     (def typed (string/ascii-lower partial))
     # A placeholder's names follow its words once they are typed whole.
-    (def choices (seq [[words more hole] :in (slash/arg-choices e)
-                       :let [lead (if (empty? words) "" (string words " "))
-                             names (when (string/has-prefix? lead typed) (hole-names hole))]
-                       c :in (if names (map |[(string lead $) false] names) (if (empty? words) [] [[words more]]))]
-                   c))
+    (def choices (distinct (seq [[words more hole] :in (slash/arg-choices e)
+                                 :let [lead (if (empty? words) "" (string words " "))
+                                       names (when (string/has-prefix? lead typed) (hole-names e hole))]
+                                 c :in (if names (map |[(string lead $) false] names) (if (empty? words) [] [[words more]]))]
+                             c)))
     (def rows (seq [[word more] :in choices
                     :let [w (string/ascii-lower word)]
                     :when (and (string/has-prefix? typed w) (or more (not= typed w)))]

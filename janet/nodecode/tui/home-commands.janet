@@ -730,8 +730,6 @@
   (peg/replace-all ~(+ (<- (* "\"" (any (+ (* "\\" 1) (if-not "\"" 1))) "\"")) (* "`" (<- (to "'")) "'"))
                    (fn [_ w] (string "“" (if (string/has-prefix? "\"" w) (word w) w) "”")) text))
 
-(defn- profile-verb-names [] (seq [v :in profiles/profile-verbs :when (not (v :internal))] (v :name)))
-
 (defn profile-line-refusal
   "A refusal of /profile's words in the TUI's own form, each with its way
   forward, as verbs.janet words every slash command's: a verb's words too
@@ -764,11 +762,11 @@
     (let [[word] no-verb
           # The verbs it begins, or its nearest spellings, as every command's
           # choice names them (`us' is no near miss of list).
-          verb-near (get (verbs/resolve-choice word (profile-verb-names)) 1)]
+          verb-near (get (verbs/resolve-choice word (profiles/profile-verb-names)) 1)]
       (if (= word typed)
         # The line's first word, where a home's name opens that home: the
         # homes it begins or nearly spells are named too, first.
-        (let [names (distinct [;(map |($ :name) (profiles/profiles)) (paths/profile-name)])
+        (let [names (profiles/profile-names)
               [home near] (verbs/resolve-choice word names)]
           (verbs/no-such-text "profile or verb" word (string command " lists the homes, " command " help the verbs")
                               :near [;(if home [home] (or near [])) ;(or verb-near [])]))
@@ -1068,7 +1066,7 @@
   (when-let [w (get words 0)
              _ (not (profiles/resolve-profile w))
              _ (not (verbs/find-verb (string/ascii-lower w) profiles/profile-verbs))
-             verb (first (verbs/resolve-choice w (profile-verb-names)))]
+             verb (first (verbs/resolve-choice w (profiles/profile-verb-names)))]
     (put words 0 verb))
   # The command word as typed (/profiles), so what it says names that, in
   # lower case as its usage writes it (/Profile says /profile).
