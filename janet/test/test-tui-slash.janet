@@ -5375,4 +5375,25 @@
     (check (rows-carry? rows "› /sessions") (string w ": the selected row whole:\n" shown))
     (check (rows-carry? rows "/help") (string w ": /help whole:\n" shown))))
 
+(deftest "slash: /resume and /agents with an id, then words, refuse in the alias typed though the answer comes later"
+  (def model (frame-model 100 30))
+  (def cwas commands/api-call)
+  # The gateway answers after the command has returned, as it does off the loop.
+  (def later @[])
+  (set commands/api-call (fn [model method path body then & _]
+                           (array/push later |(then model (if (string/has-prefix? path "/api/gateway/sessions?") @[] @{:error "not found"})))))
+  (def sid (m/session-id model))
+  (each [line said] [[(string "/resume " sid " extra")
+                      (string "/resume: " sid " does not take “extra”: /resume " sid " takes nothing after it")]
+                     [(string "/agents " sid " x")
+                      (string "/agents: " sid " does not take “x”: /agents " sid " takes nothing after it")]]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (put model :composer-status nil)
+    (commands/execute-slash-command model line)
+    (while (not (empty? later)) ((array/pop later)))
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line ": the line stays")))
+  (set commands/api-call cwas))
+
 (finish)

@@ -986,7 +986,8 @@
                       (frame/note-session-cwd model (v "cwd"))))))))
   # The verb typed alone lists them (`/sessions zzzq' is not told to type /sessions):
   # read now, for the refusals come from a later callback.
-  (def lists (string "/" (said-name "sessions") " alone lists them"))
+  (def said (said-name "sessions"))
+  (def lists (string "/" said " alone lists them"))
   (defn refuse [&opt why] (composer/refuse-line model line (or why (verbs/no-such-text "session" typed lists))))
   (defn refuse-unknown []
     (if short
@@ -1014,8 +1015,8 @@
               (find |(index-of $ [(first words) (usual-of (first words))]) [(m/session-id model) ;(map |($ "id") entries)])))
     (case (length hits)
       0 (if id
-          (refuse (verbs/extra-words-text id (array/slice words 1) (string "/" (said-name "sessions") " " id " takes nothing after it")
-                                          :command (said-name "sessions") :as-written true))
+          (refuse (verbs/extra-words-text id (array/slice words 1) (string "/" said " " id " takes nothing after it")
+                                          :command said :as-written true))
           (refuse-unknown))
       1 (open-id ((first hits) "id") refuse)
       # Several go by the words: the list shows them, searched for them, to pick one.
