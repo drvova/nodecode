@@ -1346,4 +1346,22 @@
     (check (find |(peg/match ~(* "[+" :d+ " rows omitted]" -1) $) rows)
            (string/format "%dx%d: the marker counts the rows hidden: %q" width h rows))))
 
+(deftest "band: a short band at its bottom keeps a stopped turn's Stopped after line under its reply"
+  (def st (ig/make-state))
+  (def at "2026-12-20T04:38:00Z")
+  (ig/apply-event st {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" "Tell me about ponds"}] "disposition" "started" "role" "user"} "metadata" {"turn_id" "t1" "occurred_at" at}})
+  (ig/apply-event st {"type" "turn.started" "payload" {"model" "m1" "provider" "mock"} "metadata" {"turn_id" "t1" "occurred_at" at}})
+  (ig/apply-delta st {"type" "text" "text" "Ponds are small bodies of still water that host many kinds of life.\n\nHere are two reasons they matter:\n\n- They hold rain water and slow down floods in the spring.\n- They feed frogs, birds and many insects all year."} "t1")
+  (ig/apply-event st {"type" "turn.cancelled" "payload" {} "metadata" {"turn_id" "t1" "occurred_at" "2026-12-20T04:38:01.800Z"}})
+  (each width [30 40 60]
+    (def [lines plains refs _ facts] (lay/transcript-line-table (lay/project-state st :width width)))
+    (each h (range 3 11)
+      (def w (m/make-band-window :height h))
+      (put w :width width)
+      (m/band-window-set-lines w lines plains refs nil nil nil facts)
+      (m/band-window-goto-bottom w)
+      (def vis (map |(string/trim ($ 1)) (m/band-window-visible w)))
+      (check (= "Stopped after 1.8s" (last (filter |(not (empty? $)) vis)))
+             (string/format "%dx%d: the band says the reply was cut short: %q" width h vis)))))
+
 (finish)
