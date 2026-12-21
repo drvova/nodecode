@@ -1189,7 +1189,7 @@
   (frame/update model (msg/window-size 100 40))
   (models/land-model model ["acme" "m2"] :session nil :name "M2")
   (set models/api-call was)
-  (check (= "Model: M2 · Reasoning effort back to Default (it has no minimal)" (get-in model [:composer-status :text] ""))
+  (check (= "Model: M2 · reasoning effort back to Default (it has no minimal)" (get-in model [:composer-status :text] ""))
          (get-in model [:composer-status :text] "")))
 
 (finish)
