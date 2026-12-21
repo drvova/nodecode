@@ -594,15 +594,32 @@
 
 # ---------------------------------------------------------------- /doctor
 
+(defn doctor-rows
+  "The doctor's FACTS (label, detail, tone, remedy) as its report's rows:
+  what needs doing first, each marked ✗ in its tone with its remedy after
+  it, then the checks that passed, marked ✓; the labels a column, a long
+  detail wrapped under its own."
+  [facts]
+  (defn tone-of [f] (case (get f "tone" "ok") "ok" nil "warn" :warn :danger))
+  (def problems (filter tone-of facts))
+  (seq [f :in [;problems ;(filter |(not (tone-of $)) facts)]
+        :let [tone (tone-of f)]]
+    (row :key (string (f "label")) :wrap true :tone tone
+         :label (string (f "detail") (if (and tone (f "remedy")) (string " — " (f "remedy")) ""))
+         :mark (if tone "✗" "✓") :mark-tone (or tone :success))))
+
 (defn run-doctor
   "/doctor: the gateway's look, asked for off the loop; `doctor: looking…'
-  meanwhile."
+  meanwhile, then its report: what needs doing first, marked."
   [model]
   (show model "doctor: looking…")
   (api-call model "POST" "/api/gateway/doctor" {}
             (fn [model v]
               (if (v :error) (show model (string "doctor: " (v :error)) :error-p true)
-                (show model (format/report-text (or (v "facts") [])) :title "Doctor")))))
+                (do (composer/show-status model nil)
+                  (dialog/open-picker-dialog model "Doctor" (doctor-rows (or (v "facts") [])) nil
+                                             :kind :doctor :searchable true :hint "esc close"
+                                             :empty-label "Nothing to report"))))))
 
 # ---------------------------------------------------------------- /backup
 

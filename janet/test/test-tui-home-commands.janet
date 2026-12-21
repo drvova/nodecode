@@ -540,7 +540,9 @@
   (run-line model "/doctor")
   (def text (string (format/report-text ((answers ["POST" "/api/gateway/doctor"]) "facts"))))
   (check (= "default model  mock/m1\ngit            missing — install git" text) text)
-  (check (string/find "install git" (string/format "%j" (model :composer-status))) "the answer lands"))
+  (check (= "Doctor" (get (dialog/current model) :title)) "the report opens")
+  (check (find |(= "missing — install git" ($ :label)) ((dialog/current model) :rows)) "the remedy on the problem's row")
+  (press model :escape))
 
 (defn real-routes
   "The organism's own routes, in process, as the shell's api-call answers:
@@ -5085,5 +5087,30 @@ print(json.dumps(res))
   (history/replace-composer-text model "")
   (util/rm-rf (paths/profile-home "capsy"))
   (os/rm archive))
+
+(deftest "/doctor marks what needs doing and puts it first: a problem is never drawn as a passing check"
+  (stub)
+  (set answers @{["POST" "/api/gateway/doctor"]
+                 @{"facts" @[@{"label" "cells" "detail" "4 loaded, none failed" "tone" "ok"}
+                             @{"label" "gateway" "detail" "off — nothing keeps this organism running once its last shell closes" "tone" "warn" "remedy" "nodecode gateway on keeps it running"}
+                             @{"label" "git" "detail" "/usr/bin/git" "tone" "ok" "remedy" "never said"}
+                             @{"label" "session store" "detail" "unreadable" "tone" "danger" "remedy" "the log does not read back whole"}]}})
+  (each [w h] [[100 50] [60 24]]
+    (def model (frame-model w h))
+    (run-line model "/doctor")
+    (def d (dialog/current model))
+    (check (= "Doctor" (get d :title)) (string/format "%q" (get d :title)))
+    (def rows (d :rows))
+    (check (deep= @["gateway" "session store" "cells" "git"] (map |($ :key) rows)) "problems first, in their order")
+    (check (deep= @["✗" "✗" "✓" "✓"] (map |($ :mark) rows)) "a problem marked, a passing check marked")
+    (check (deep= @[:warn :danger :success :success] (map |($ :mark-tone) rows)) "each mark in its tone")
+    (check (deep= @[:warn :danger nil nil] (map |($ :tone) rows)) "a problem's words in its tone")
+    (check (= "/usr/bin/git" ((rows 3) :label)) "a passing check carries no remedy")
+    (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (string/find "✗" screen) screen)
+    (check (string/find "keeps it running" screen) (string "the remedy is shown at " w ":\n" screen))
+    (check (not (peg/find ~(* "\n" (some " ") "gateway  ") screen)) (string "a wrapped detail's rows do not say the label again at " w ":\n" screen))
+    (check (< (string/find "✗ gateway" screen) (string/find "✓ cells" screen)) (string "the problem is drawn first at " w ":\n" screen))
+    (press model :escape)))
 
 (finish)

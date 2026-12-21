@@ -218,7 +218,9 @@
          (if (< (length lines) 2) [r]
            [(merge r {:label (first lines) :wrap-rest (rest 0)})
             ;(seq [[i l] :pairs (array/slice lines 1)]
-               (picker-row :label l :key (r :key) :tone (r :tone) :heading (r :heading) :continuation true
+               # The key names a tabbed row's tab, so its pieces keep it; else
+               # the key is the fact's column, said once on its lead row.
+               (picker-row :label l :key (if tabbed (r :key) "") :tone (r :tone) :heading (r :heading) :continuation true
                            :wrap-rest (rest (inc i))))]))))))
 
 (defn picker-search-fields
