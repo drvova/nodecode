@@ -716,11 +716,18 @@
     (and v (e :missing))
     (verbs/missing-word-text said (string "a " (e :missing)) (string command " " said " " (v :arguments)) :command command)
     no-verb
-    (let [[word] no-verb]
-      # The verbs it begins, or its nearest spellings, as every command's
-      # choice names them (`us' is no near miss of list).
-      (verbs/no-such-text "verb" word (string command " help lists them")
-                          :near (get (verbs/resolve-choice word (profile-verb-names)) 1)))
+    (let [[word] no-verb
+          # The verbs it begins, or its nearest spellings, as every command's
+          # choice names them (`us' is no near miss of list).
+          verb-near (get (verbs/resolve-choice word (profile-verb-names)) 1)]
+      (if (= word typed)
+        # The line's first word, where a home's name opens that home: the
+        # homes it begins or nearly spells are named too, first.
+        (let [names (distinct [;(map |($ :name) (profiles/profiles)) (paths/profile-name)])
+              [home near] (verbs/resolve-choice word names)]
+          (verbs/no-such-text "profile or verb" word (string command " lists the homes, " command " help the verbs")
+                              :near [;(if home [home] (or near [])) ;(or verb-near [])]))
+        (verbs/no-such-text "verb" word (string command " help lists them") :near verb-near)))
     no-profile
     (let [[name guess] no-profile]
       (verbs/no-such-text "profile" name (string command " lists them") :near (when guess [guess])))

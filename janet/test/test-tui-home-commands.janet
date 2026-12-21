@@ -1614,7 +1614,7 @@ print(json.dumps(res))
   (check (= "/profile: list does not take “extra”: /profile list takes nothing after it" (home/profile-line-refusal @{:usage "list does not take \"extra\". Run \"/profile help list\" to see its usage." :verb "list" :extra ["extra"]}))
          "the TUI's quotes, no full stop, and where the verb's usage is read")
   (run-line model "/profiles zzz")
-  (check (= "No verb named “zzz”: /profiles help lists them" (status-said model)) (string "the alias typed is named: " (status-said model)))
+  (check (= "No profile or verb named “zzz”: /profiles lists the homes, /profiles help the verbs" (status-said model)) (string "the alias typed is named: " (status-said model)))
   (check (= "/profiles zzz" (editor/value (model :editor))))
   (history/replace-composer-text model "")
   (def was commands/snapshot-names)
@@ -4223,11 +4223,11 @@ print(json.dumps(res))
   (history/replace-composer-text model "")
   # `i' begins import and install: both named, and nothing else.
   (run-line model "/profile i")
-  (check (= "No verb named “i”: did you mean “import” or “install”? /profile help lists them" (status-said model)) (status-said model))
+  (check (= "No profile or verb named “i”: did you mean “import” or “install”? /profile lists the homes, /profile help the verbs" (status-said model)) (status-said model))
   (history/replace-composer-text model "")
   # A near spelling is still named.
   (run-line model "/profile lsit")
-  (check (= "No verb named “lsit”: did you mean “list”? /profile help lists them" (status-said model)) (status-said model))
+  (check (= "No profile or verb named “lsit”: did you mean “list”? /profile lists the homes, /profile help the verbs" (status-said model)) (status-said model))
   (history/replace-composer-text model "")
   # A delete begun still asks first.
   (run-line model "/profile del nosuch")
@@ -4536,5 +4536,18 @@ print(json.dumps(res))
   (check (not (index-of "Boot it by default" fallback)) (string/format "%j" fallback))
   (check (index-of "Stop booting it by default" (labels-of @{:name "work" :sticky true})) "another home booting by default can stop")
   (check (index-of "Boot it by default" (labels-of @{:name "default"})) "default, while another boots, can take it back"))
+
+(deftest "/profile with a home's name misspelt names the home it nearly spells, as a profile or verb"
+  (def model (frame-model 100 30))
+  (each [line said] [["/profile defualt" "No profile or verb named “defualt”: did you mean “default”? /profile lists the homes, /profile help the verbs"]
+                     ["/profile defaul" "No profile or verb named “defaul”: did you mean “default”? /profile lists the homes, /profile help the verbs"]
+                     ["/profile nosuch" "No profile or verb named “nosuch”: /profile lists the homes, /profile help the verbs"]
+                     # A verb's help takes a verb, not a home: that word stays a verb.
+                     ["/profile -h defualt" "No verb named “defualt”: /profile help lists them"]]
+    (run-line model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line " stays on the line"))
+    (history/replace-composer-text model ""))
+  (check (string/has-prefix? "Usage: /profile [NAME|VERB] · " (slash/usage-text "profile")) (slash/usage-text "profile")))
 
 (finish)

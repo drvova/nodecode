@@ -82,7 +82,7 @@
            :help-detail "The model pin this shell will actually bind, every cell folder that failed and why; then it looks: the store read back whole, the build, git, config.jsonc -- each with the remedy where there is one")
     (entry "backup" "Back this home up whole: sessions, config, keys, memory, skills, cells"
            :help-detail "One archive in this home's backups/ folder (~/.nodecode/backups/ by default), readable by you alone: a copy of the store taken while it runs, config.jsonc, auth.json and secrets/, memory, skills, SOUL.md and the cell folders. It holds your keys; the web page's Settings pane lists, downloads and restores them")
-    (entry "profile" "Profiles: walk your homes and switch to one, or run a verb on them" :args "[VERB]" :own-help true :aliases ["profiles"]
+    (entry "profile" "Profiles: walk your homes and switch to one, or run a verb on them" :args "[NAME|VERB]" :own-help true :aliases ["profiles"]
            :help-detail "A profile is a home of its own -- config, secrets, store, layer -- under ~/.nodecode/profiles/<name>/. /profile opens the roster: Enter relaunches this shell in the home you picked; Right on a home offers the rest -- run it here, boot it by default, delete it -- and the row under the homes makes another")
     (entry "gateway" "Set up a chat channel (Telegram, Slack, Discord) or see which run" :args "[setup [CHANNEL]]"
            :help-detail "Where it stands, and a chat channel -- Telegram, Slack, Discord -- set up step by step: the bot's token, the people it answers, a test message")
