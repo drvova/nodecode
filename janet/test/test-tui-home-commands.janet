@@ -1310,7 +1310,7 @@ print(json.dumps(res))
   (def labels (map |($ :label) (dialog/picker-visible-rows (dialog/current model))))
   (each gone ["Today, $0.006 across 1 session." "2 model calls." "0 of 1 turn failed."]
     (check (not (index-of gone labels)) (string/format "%s is said by the rows: %j" gone labels)))
-  (each kept ["Spend" "Model calls" "Failed turns" "1 call was side work, a session's title or a note, $0.002."
+  (each kept ["Spend" "Model calls" "Failed turns" "1 call was side work (a /btw answer, a session's title, a note or a cache refresh), $0.002."
               "Reusing the prompt from cache saved about $0.006."]
     (check (index-of kept labels) (string/format "%s: %j" kept labels)))
   (press model :escape)

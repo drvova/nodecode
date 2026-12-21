@@ -671,7 +671,7 @@
   [[:calls (when cost (string (counted calls "model call") "."))]
    [:side (when (and (number? side-count) (pos? side-count))
             (string (if (= side-count 1) "1 call was" (string (util/grouped side-count) " calls were"))
-                    " side work, a session's title or a note"
+                    " side work (a /btw answer, a session's title, a note or a cache refresh)"
                     (if (number? (field side "cost_usd")) (string ", " (format/usd-text (field side "cost_usd"))) "") "."))]
    (cond (and (number? saved) (> saved 0.005))
          [:cache-saved (string "Reusing the prompt from cache saved about " (format/usd-text saved) ".")]

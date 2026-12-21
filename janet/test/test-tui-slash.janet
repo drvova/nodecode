@@ -2876,7 +2876,9 @@
   (frame/compose-frame model)
   (def shown (map |($ :label) (dialog/picker-visible-rows d)))
   (def at (find-index |(string/has-prefix? "13 calls were" $) shown))
-  (check (and at (not (string/has-suffix? "." (shown at))) (= "note, $0.002." (last (string/split "or a " (string (shown at) " " (shown (inc at)))))))
+  (check (and at (not (string/has-suffix? "." (shown at)))
+              (string/find "13 calls were side work (a /btw answer, a session's title, a note or a cache refresh), $0.002."
+                           (string/join (array/slice shown at (min (length shown) (+ at 3))) " ")))
          (string/format "the sentence goes on on the next row: %j" shown))
   (press model :escape))
 
@@ -5066,8 +5068,9 @@
     (def at (find-index |(string/find "13 calls were side work" $) frame))
     (def shown (string w ":\n" (string/join frame "\n")))
     (check at shown)
-    (def words (string/join (map |(string/trim (string/replace "█" "" $)) (array/slice frame at (+ at 2))) " "))
-    (check (and (not (string/find "…" words)) (string/find "13 calls were side work, a session's title or a note, $0.01." words))
+    (def words (string/join (map |(string/trim (string/replace "█" "" $)) (array/slice frame at (min (length frame) (+ at 3)))) " "))
+    (check (and (not (string/find "…" words))
+                (string/find "13 calls were side work (a /btw answer, a session's title, a note or a cache refresh), $0.01." words))
            shown)))
 
 (deftest "dialog: a first click on a row after a tab switch only picks it, though the tab left had the same row clicked"
@@ -5530,7 +5533,7 @@
       (check (not= now before) (string/format "40x%d: a Down press left the panel as it was:\n%s" h now))
       (set seen (string seen now))
       (set before now))
-    (each words ["session's title or a note," "<$0.001." "Reusing the prompt from" "Spend"]
+    (each words ["title, a note or a cache" "refresh), <$0.001." "Reusing the prompt from" "Spend"]
       (check (string/find words seen) (string/format "40x%d: going down never showed %q" h words)))
     (press model :escape)))
 

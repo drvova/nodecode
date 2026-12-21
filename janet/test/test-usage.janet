@@ -181,4 +181,10 @@
   (check (not (find |(string/find "failed" $) (said 0))) (string/format "%j" (said 0)))
   (check (index-of "1 of 1 turn failed." (said 1)) (string/format "%j" (said 1))))
 
+(deftest "the usage's side work sentence names a /btw answer and a cache refresh among what it counts"
+  (def said (find |(string/has-prefix? "1 call was side work" $)
+                  (usage/sentences @{"range" "7d" "totals" @{"cost_usd" 0.01 "calls" 3}
+                                     "side_calls" @{"calls" 1 "cost_usd" 0.000686}})))
+  (check (= "1 call was side work (a /btw answer, a session's title, a note or a cache refresh), <$0.001." said) said))
+
 (finish)
