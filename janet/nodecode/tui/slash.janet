@@ -281,20 +281,25 @@
 (defn unknown-text
   "The words for a command nobody answers to (none named: `/ words'), with
   the names closest to it when a slip explains it (`/stauts': did you mean
-  /status?), else the few it begins, as the slash menu offers them (`/ex':
-  /export, /execs or /exit).  ESCAPE where the line could go as a prompt
+  /status?), else the few it begins, each by the name or alias it begins
+  as the slash menu matched it (`/re': /rename, /redo, /resume or
+  /rewind: type more of it).  ESCAPE where the line could go as a prompt
   instead (the composer's): the `//' escape is named."
   [name &named escape]
   # A slip past a slash (`/status/x') is measured by its first word.
-  (def near (when-let [n (and (not (empty? (or name ""))) (first (string/split "/" (string/ascii-lower name))))]
-              (or (near-names n)
-                  (let [begun (distinct (map |($ :name) (suggestions (string "/" n))))]
-                    (when (<= 1 (length begun) 4) begun)))))
+  (def n (when (not (empty? (or name ""))) (first (string/split "/" (string/ascii-lower name)))))
+  (def near (when n (near-names n)))
+  (def begun (when (and n (not near))
+               (let [b (distinct (map (fn [e] (find |(prefix? n $) (names-of e))) (suggestions (string "/" n))))]
+                 (when (<= 1 (length b) 4) b))))
   (defn listed [names]
     (def l (map |(string "/" $) names))
     (if (one? (length l)) (l 0) (string (string/join (slice l 0 -2) ", ") " or " (last l))))
   (string (cond (empty? (or name ""))
                 "No command after /: /help lists them"
-                near (string "Unknown command /" name ": did you mean " (listed near) "? /help lists them")
+                # The first letters of several, nothing past them: more of it picks one.
+                (and begun (> (length begun) 1) (= n (string/ascii-lower name)))
+                (string "/" name " could be " (listed begun) ": type more of it")
+                (or near begun) (string "Unknown command /" name ": did you mean " (listed (or near begun)) "? /help lists them")
                 (string "Unknown command /" name ": /help lists them"))
           (if escape "; start with // to send it as text" "")))

@@ -3341,7 +3341,7 @@
   (press model :escape)
   (press model :enter)
   (def said (status-said model))
-  (check (string/has-prefix? "Unknown command /ex: did you mean /" said) said)
+  (check (string/has-prefix? "/ex could be /" said) said)
   (each n ["/export" "/execs" "/exit"] (check (string/find n said) (string n ": " said)))
   (check (= "/ex" (composer-value model)) "the line stays to fix")
   (check (= "Unknown command /e: /help lists them" (slash/unknown-text "e")) (string "too many to name: " (slash/unknown-text "e"))))
@@ -5168,7 +5168,7 @@
   (check (string/has-prefix? "/status takes no argument" (status-said model)) (status-said model))
   (editor/reset (model :editor))
   (type-string model "/snap x") (press model :enter)
-  (check (string/has-prefix? "Unknown command /snap: did you mean /snapshot or /snapshots?" (status-said model)) (status-said model)))
+  (check (string/has-prefix? "/snap could be /snapshot or /snapshots: type more of it" (status-said model)) (status-said model)))
 
 (deftest "slash: /usage 3 days is no range, not 3 then words past it; a begun range still refuses the words after it"
   (def model (frame-model 100 30))
@@ -5574,5 +5574,15 @@
       (check (string/find "esc" (get rows (+ at 2) "")) (string/format "%s: the keys under that:\n%s" where (string/join rows "\n"))))
     (put connection/connection-checks key nil)
     (press model :escape)))
+
+(deftest "slash: a prefix several commands share names each by the name or alias it begins, and asks for more"
+  (def model (frame-model 80 24))
+  (type-string model "/re")
+  (press model :escape)
+  (press model :enter)
+  (check (= "/re could be /rename, /redo, /resume or /rewind: type more of it; start with // to send it as text"
+            (status-said model))
+         (status-said model))
+  (check (= "/re" (composer-value model)) "the line stays to fix"))
 
 (finish)
