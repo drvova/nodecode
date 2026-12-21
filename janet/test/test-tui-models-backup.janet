@@ -1369,4 +1369,25 @@
   (check (and (= 2 (length at)) (= (at 0) (at 1))) (string/format "one column: %j\n%s" at (string/join rows "\n")))
   (dialog/set-dialog model nil))
 
+(deftest "/models' Test backups at 56 columns: each backup's row keeps its test answer, the provider giving way first"
+  (def mk (mock/start))
+  (array/push (mk :script) {:text "OK"})
+  (array/push (mk :script) {:status 401})
+  (config/set-in! ["providers" "mockprovider"] {"sdk" "openai-completions" "base_url" (string (mk :url) "/v1") "api_key" "k"})
+  (cells/api "POST" "/api/gateway/failover" {"chain" [{"provider" "mockprovider" "model" "good-model-name"}
+                                                      {"provider" "mockprovider" "model" "bad-model-name"}]})
+  (def model (m/make-model :session-id "s-mb-test-narrow"))
+  (frame/update model (msg/window-size 56 18))
+  (models/open-models-picker model :tab "backup")
+  (highlight model "Test backups")
+  (press model :enter)
+  (def shown (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def good (find |(string/find "1. good-model-name" $) shown))
+  (def bad (find |(string/find "2. bad-model-name" $) shown))
+  (check (and good (string/find "tested ✓" good)) (string/join shown "\n"))
+  (check (and bad (string/find "tested ✗" bad)) (string/join shown "\n"))
+  (dialog/set-dialog model nil)
+  (cells/api "POST" "/api/gateway/failover" {"chain" []})
+  ((mk :close)))
+
 (finish)

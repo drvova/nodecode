@@ -467,19 +467,21 @@
     (os/mktime {:year y :month (dec mo) :month-day (dec d) :hours h :minutes mi :seconds sec})))
 
 (defn backup-record-words
-  "What history says of ENTRY, one backup of the route's chain: how long ago
-  a turn last used it, how many chain moves it rescued, and how its newest
-  test (Test backups) went."
+  "What history says of ENTRY, one backup of the route's chain: how its
+  newest test (Test backups) went, how long ago a turn last used it, and how
+  many chain moves it rescued.  The test goes first: a narrow row keeps a
+  detail's first parts, and the answer just asked for is the one to keep."
   [entry]
   (def at (iso-seconds (entry "answered_at")))
   (def tried (or (entry "tried") 0))
   (def tested (get entry "tested"))
-  (string (if at (string "last used " (util/duration-text (- (os/time) at) :coarse true) " ago") "not used yet")
-          (if (pos? tried) (string " · rescued " (or (entry "rescued") 0) "/" tried) "")
-          (if (dictionary? tested)
-            (string " · tested " (if (tested "ok") (string "✓ " (string/format "%.1f" (or (tested "seconds") 0)) " s")
-                                   (string "✗ " (tested "reason"))))
-            "")))
+  (string (if (dictionary? tested)
+            (string "tested " (if (tested "ok") (string "✓ " (string/format "%.1f" (or (tested "seconds") 0)) " s")
+                                (string "✗ " (tested "reason")))
+                    " · ")
+            "")
+          (if at (string "last used " (util/duration-text (- (os/time) at) :coarse true) " ago") "not used yet")
+          (if (pos? tried) (string " · rescued " (or (entry "rescued") 0) "/" tried) "")))
 
 (defn backup-name
   "Backup B ({\"provider\" \"model\"}) as MODEL-ROWS (the picker's own rows)
@@ -503,7 +505,8 @@
       (state :error) [(own :label "Could not read backups" :detail (state :error))]
       [;(seq [[i b] :pairs (or (state "chain") [])]
           (own :label (string (inc i) ". " (named b))
-               :detail (string (b "provider") " · " (backup-record-words b))
+               # The provider last: the label names the model already.
+               :detail (string (backup-record-words b) " · " (b "provider"))
                # The backup itself, not only its place: the one that takes
                # its place is another row (a click that ran one is not
                # taken for a click on the next).
