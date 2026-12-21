@@ -462,13 +462,17 @@
                 4))))
 
 (defn- past-bare-edges
-  "The first row from AT that is no bare ▌ edge (bare-edge-band-row?): a
-  cut window never opens on one -- a code block's empty last row, shown
-  without its code, reads as a stray glyph -- and those rows count with
-  the rows above."
+  "The first row from AT that is no bare ▌ edge (bare-edge-band-row?) and
+  does not only follow the row above (its facts' :follows): a cut window
+  never opens on one -- a code block's empty last row, shown without its
+  code, reads as a stray glyph, as do a table's rule and a table row's
+  wrapped tail without its first row -- and those rows count with the
+  rows above."
   [w at]
   (var at at)
-  (while (and (< (inc at) (w :count)) (bare-edge-band-row? (band-window-row w at))) (++ at))
+  (while (and (< (inc at) (w :count))
+              (let [row (band-window-row w at)] (or (bare-edge-band-row? row) (get-in row [3 :follows]))))
+    (++ at))
   at)
 
 (defn band-window-pieces

@@ -28,7 +28,8 @@
 
 (defn lline
   "One logical line ready for layout: text, base style, spans, gutter role,
-  hang (and its mark), ground, aside, fill, shadow, rule, grid, image."
+  hang (and its mark), ground, aside, fill, shadow, rule, grid, image,
+  follows (layout's plain-facts)."
   [& kvs]
   (def t @{:text "" :tone :foreground :spans @[] :role :prose :hang 0})
   (each [k v] (partition 2 kvs) (unless (nil? v) (put t k v)))
@@ -550,11 +551,11 @@
         # its own above, never cutting the first value row short.  The
         # value keeps its cell's links, bold and code as the grid does.
         (lline :text (string/trimr (string lead (if (empty? value) "" (string (string/repeat " " pad) value))) " ")
-               :hang value-indent :grid true
+               :hang value-indent :grid true :follows (empty? lead)
                :spans (array/concat (if (pos? (length lead)) @[(mspan 1 (length lead) :bold true)] @[])
                                     (map |(shifted-span $ at) (or value-spans [])))))
       (eachp [ri cells] rows
-        (unless (zero? ri) (array/push out (lline :tone :markdown-line :rule true)))
+        (unless (zero? ri) (array/push out (lline :tone :markdown-line :rule true :follows true)))
         (eachp [i lbl] (grid 0)
           (def labels (map |(string " " $) (text/wrap lbl (max 1 (if stacked (dec content-width) (- value-indent 3))))))
           # A word wider than the value column (a URL) breaks inside it,
@@ -589,13 +590,13 @@
       (defn grid-llines [cells & style]
         (def wrapped (seq [[i w] :pairs widths] (table-cell-rows (get cells i ["" @[]]) w)))
         (seq [k :range [0 (max 1 ;(map length wrapped))]]
-          (grid-lline (map |(get $ k ["" @[]]) wrapped) ;style)))
+          (grid-lline (map |(get $ k ["" @[]]) wrapped) :follows (pos? k) ;style)))
       (each head (grid-llines header :tone :heading :bold true)
         (put head :ground [:heading-band 3 (+ 3 (theme/text-display-width (head :text))) nil])
         (array/push out head))
       # Rows that wrap are told apart by a rule between them.
       (eachp [ri cells] rows
-        (when (and wraps (pos? ri)) (array/push out (lline :tone :markdown-line :rule true)))
+        (when (and wraps (pos? ri)) (array/push out (lline :tone :markdown-line :rule true :follows true)))
         (array/concat out (grid-llines cells)))
       out)))
 

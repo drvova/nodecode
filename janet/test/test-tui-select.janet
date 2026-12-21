@@ -21,6 +21,7 @@
 (import /nodecode/tui/mouse)
 (import /nodecode/tui/history)
 (import /nodecode/term/screen)
+(import /nodecode/tui/transcript/markdown :as md)
 
 (theme/set-color-profile! :none)
 
@@ -794,5 +795,25 @@
   (check (= "line 0" (vis (dec row))) "the first line over the marker")
   (check (= "| H | theta-" (vis (inc row))) (string/format "the last line's first row under it: %q" vis))
   (check (not (index-of "|" vis)) "no lone fragment"))
+
+(deftest "band: a window cut at its top never opens on a table's rule or a grid row's wrapped tail"
+  (def src (string "| Key | Name | City | Notes |\n|---|---|---|---|\n"
+                   "| A | alpha-one | Lisbon | a fairly long note about the first row that wraps in its column |\n"
+                   "| B | beta-two | Porto | short |\n"
+                   "| C | gamma-three | Faro | another fairly long note that wraps in its column too |"))
+  (def [painted plains facts] (lay/llines-rows (md/markdown-llines src :width 60) 60))
+  (def n (length plains))
+  (def refs (array/new-filled n @{:kind :text :role "assistant"}))
+  (check (some |(get $ :follows) facts) (string/format "the grid wraps, its tails marked: %q" plains))
+  (for top 1 n
+    (def w (m/make-band-window :height 3))
+    (m/band-window-set-lines w painted plains refs nil nil nil facts)
+    (m/set-band-window-offset w top)
+    (def first-row (m/band-window-row-index w 0))
+    (when first-row
+      (def plain (string/trim (plains first-row)))
+      (check (not (get (facts first-row) :follows)) (string/format "offset %d opens on %q: %q" top plain plains))
+      (check (not (and (string/has-prefix? "─" plain) (empty? (string/replace-all "─" "" plain))))
+             (string/format "offset %d opens on a lone rule: %q" top plains)))))
 
 (finish)
