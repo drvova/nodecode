@@ -1636,4 +1636,27 @@
   (check (= "s-b" (model :session-id)) "nothing moves")
   (set commands/api-call was))
 
+(deftest "sessions: switching into a session that holds a draft says which opened and that the draft is back"
+  (def listed (map |(table/clone $) [@{"id" "s-p" "title" "say hi" "parent_id" :null "depth" 0
+                                       "updated_at" today "working_directory" "/w"}
+                                     @{"id" "s-f" "title" "Forked try" "parent_id" "s-p" "depth" 1
+                                       "updated_at" today "working_directory" "/w" "turn_count" 1}]))
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model listed))))
+  (def model (m/make-model :session-id "s-p"))
+  (frame/update model (msg/window-size 100 30))
+  (put (model :prompt-stashes) "s-f" @{:text "fork draft" :row 0 :col 10 :pastes @[] :images @[]})
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (frame/update model (msg/key :right))
+  (dialog/picker-reseat-selection d "s-f")
+  (frame/update model (msg/key :enter))
+  (check (= "fork draft" (editor/value (model :editor))) "the draft comes back")
+  (def said (get-in model [:composer-status :text] ""))
+  (check (= "Opened “Forked try” · draft restored" said) (string "both said on one row: " said))
+  (def lines (get (composer/composer-status-lines model 100) 0))
+  (check (and lines (string/find "Opened “Forked try”" (string/join lines " ")))
+         (string/format "shown under the draft: %j" lines))
+  (set commands/api-call was))
+
 (finish)
