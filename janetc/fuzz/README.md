@@ -2,7 +2,10 @@
 
 `gen.janet` writes a deterministic Janet program of many small random cases (numbers with
 int/float edge cases, NaN, -0.0 and 2^53, strings and buffers, arrays, tables and structs,
-destructuring, closures, fibers and yield, errors and protect, pegs, string/format). Each case
+destructuring, closures, fibers and yield, errors and protect, pegs, string/format, and through
+`gen-lib` the library functions the rest never reach: buffer bits and binary pushes, array,
+table and struct helpers, keyword and symbol slices, the less common math functions,
+combinators, threading macros and walkers). Each case
 prints `## i` and then its value (dictionaries as sorted pairs) or its error.
 
 `run.sh` builds the generator once with janetc, then for each seed generates a program, runs
@@ -27,4 +30,12 @@ not track which operands are constants at run time).
 The generator avoids known, accepted differences: bit operations on out-of-range numbers
 (a C cast, undefined behaviour), sorting arrays holding NaN (the two sort algorithms place it
 differently), and reading a local `var` in the same call that later changes it (Janet reads
-the register when the call is made).
+the register when the call is made). Not avoided but known: a zero product of integer-valued numbers, as in
+`(* 0 -5)`, is positive zero in janetc and negative zero in Janet; it shows only through
+`math/atan2`, a division by it, or `%f`.
+
+Coverage of the templates is measured statically: a name counts as covered when it appears in
+a string literal of `gen.janet`. Of the 608 Janet root bindings that janetc defines in
+runtime.sls or prelude.janet, the templates named 155 before `gen-lib` and 350 after it. Most
+of the 258 left are I/O, OS, networking, event loop, bundle, debugger and module bindings,
+which a deterministic single-process program cannot compare.
