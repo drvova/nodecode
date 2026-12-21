@@ -3891,4 +3891,15 @@ print(json.dumps({"seen": seen}))
     (check (some |(string/find "Tea time" $) rows) (string/format "60x%d: the header stays: %q" h rows))
     (set last-n n)))
 
+(deftest "markdown: a table stands a blank row apart from the list or quote after it, in grid and in record form"
+  (def src (string "| Key | Region | Owner | Status | Latency ms | Notes |\n|---|---|---|---|---|---|\n"
+                   "| 2 | us-east-1 | team-identity | ok | 12 | none |\n"
+                   "1. First item with a link\n> Quote: end"))
+  (each w [120 40]
+    (def texts (map |($ :text) (filter |(not ($ :rule)) (md/markdown-llines src :width w))))
+    (def at (find-index |(string/find "First item" $) texts))
+    (check (and at (pos? at) (= "" (string/trim (texts (dec at)))))
+           (string/format "%d: a blank row before the list: %q" w texts))
+    (check (string/find "none" (texts (- at 2))) (string/format "%d: the table's last row just above: %q" w texts))))
+
 (finish)

@@ -700,7 +700,10 @@
             rows (do (def r @[]) (var i (inc index))
                    (while (and (< i line-count) (string/find "|" (lines i))) (array/push r (lines i)) (++ i)) r)]
         (+= index (inc (length rows)))
-        (array/concat result (markdown-table-llines line separator rows :content-width content-width)))
+        (array/concat result (markdown-table-llines line separator rows :content-width content-width))
+        # Like a fence, a table ends its block: what follows it, a list or
+        # a quote, stands a row apart rather than reading as its last row.
+        (set slab-ended true))
       (cond
         # The quote a fence stands in ends: so does the fence, and the line
         # is read again outside it.
