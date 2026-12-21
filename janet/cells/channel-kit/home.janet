@@ -139,7 +139,9 @@
                 (string/ascii-lower (or (first words) ""))))
   (def held (room-host room))
   (cond
-    (and (nil? held) (or (= verb "") (= verb "replies") (index-of verb (map first voice-replies))))
+    # Outside a room any word but a voice lane's verb is refused as the
+    # room's, a slip too: its choices would all be refused here.
+    (and (nil? held) (not (voice-verbs verb)))
     (refuse-outside-room "voice messages are set" "/voice")
     (= verb "")
     (let [lead (when-let [f (voice-status :line)] (f room))]
@@ -209,11 +211,13 @@
   (def verb (or (first (verbs/resolve-choice words ["here" "off"])) (string/ascii-lower words)))
   (def held (room-host session-id))
   (cond
+    # Outside a room any word is refused as the room's, a slip too: its
+    # choices would all be refused here.
+    (and (nil? held) (not (empty? verb)))
+    (refuse-outside-room "the home channel is set" "/sethome")
     # Refused, not answered: a room says `/sethome: …' and a shell keeps the line.
     (not (index-of verb ["" "here" "off"]))
     (error (verbs/no-choice-text "sethome" words ["here" "off"]))
-    (and (nil? held) (not (empty? verb)))
-    (refuse-outside-room "the home channel is set" "/sethome")
     (nil? held)
     (let [lines (seq [id :in (sort (keys hosts)) :let [host (hosts id) home (home-target host)]]
                   (string id ": " (if home (string "home is " (home-words home))

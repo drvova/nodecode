@@ -148,6 +148,8 @@
   (check (= "●" ((find |(= "/voice tts" ($ :line)) (dialog :rows)) :mark)) "the room's mode is marked")
   (def [ok why] (try [true ((k 'voice-command) "join" room)] ([e] [false (string e)])))
   (check (and (not ok) (= "/voice has no choice named “join”: it takes off, on, tts or replies." why)) (string "no voice lane, no join; the choices named: " why))
+  (def [ok why] (try [true ((k 'voice-command) "ZZ" room)] ([e] [false (string e)])))
+  (check (and (not ok) (string/has-prefix? "/voice has no choice named “ZZ”: " why)) (string "a word it does not take is quoted as typed: " why))
   (put (k 'voice-verbs) "join" (fn [args r] (string "joined for " r)))
   (check (= (string "joined for " room) ((k 'voice-command) "join" room)) "a voice lane's verb runs")
   ((k 'set-voice-replies) room "off"))
@@ -430,10 +432,6 @@
   (check (= "status does not take “x”: /channels status takes nothing after it" (why-of "Status x")) (why-of "Status x"))
   (check (= "pair takes a code: /channels pair CODE" (why-of "pair")) "no code still asks for it")
   (check (deep= ((k 'channels-command) "" outside) ((k 'channels-command) "status" outside)) "status answers as the bare command does"))
-
-(deftest "/voice quotes a word it does not take as typed"
-  (def [ok why] (try [true ((k 'voice-command) "ZZ" room)] ([e] [false (string e)])))
-  (check (and (not ok) (string/has-prefix? "/voice has no choice named “ZZ”: " why)) why))
 
 (deftest "/channels, /sethome and /voice take a choice begun as that choice"
   # Outside a room `he' and `rep' are here and replies: refused for where they are set, not as words.

@@ -308,8 +308,18 @@
 (deftest "/sethome with no adapter points at /gateway setup, and a word it does not take is refused"
   (check (= "no channel adapter is running: /gateway setup sets one up" ((k 'sethome-command) "" "s-shell")))
   (def [ok why] (try [true ((k 'sethome-command) "zz" "s-shell")] ([e] [false (string e)])))
-  (check (and (not ok) (= "/sethome has no choice named “zz”: it takes here or off." why)) (string/format "%j" why))
+  (check (and (not ok) (string/has-prefix? "the home channel is set in a chat room" why)) (string/format "%j" why))
   (def [ok why] (try [true ((k 'sethome-command) "HERE" "s-shell")] ([e] [false (string e)])))
   (check (and (not ok) (string/has-prefix? "the home channel is set in a chat room" why)) (string/format "%j" why)))
+
+(deftest "outside a chat room /voice and /sethome refuse a slip as the room's, not with choices refused here too"
+  (each args ["onn" "zz" "on" "replies"]
+    (def [ok why] (try [true ((k 'voice-command) args "s-shell")] ([e] [false (string e)])))
+    (check (and (not ok) (= "voice messages are set in a chat room (Telegram, Slack, Discord): type /voice there; /gateway sets a channel up" why))
+           (string/format "/voice %s: %j" args why)))
+  (each args ["x" "here"]
+    (def [ok why] (try [true ((k 'sethome-command) args "s-shell")] ([e] [false (string e)])))
+    (check (and (not ok) (string/has-prefix? "the home channel is set in a chat room" why))
+           (string/format "/sethome %s: %j" args why))))
 
 (finish)
