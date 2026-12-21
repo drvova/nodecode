@@ -638,6 +638,13 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
               [[words more hole]]))
           (slash/arg-choices e)))
 
+(defn- typed-command
+  "The entry the command word NAME runs as: its name or an alias, else the
+  one entry its first letters begin alone (`theme' -> /themes), as submit
+  runs it."
+  [name]
+  (or (slash/find-command name) (slash/begun-entry name)))
+
 (defn arg-suggestion-rows
   "The slash lane's rows for a command's fixed words: the composer's TEXT a
   command's /name, a blank and the first letters of one of the words its
@@ -648,8 +655,11 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   there (open-arg-menu)."
   [model text]
   (def blank (index-of (last text) [32 9 10 13]))
-  (when-let [[name said] (and (or (not blank) (= (model :arg-menu) text)) (slash/parse-slash-input text))
-             e (and (or blank (not (empty? said))) (slash/find-command name))]
+  (when-let [[typed-name said] (and (or (not blank) (= (model :arg-menu) text)) (slash/parse-slash-input text))
+             e (and (or blank (not (empty? said))) (typed-command typed-name))]
+    # A name begun alone (`/theme k') completes as the command Enter runs
+    # (`/themes Komorebi'), by the name or alias the letters began.
+    (def name (if (slash/find-command typed-name) typed-name (slash/begun-name e typed-name)))
     # The words typed after the name, a blank ending them kept: what
     # follows it is the next word's.
     (def partial (if (and blank (not (empty? said))) (string said " ") said))
@@ -799,7 +809,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
         (when (pos? (length r)) r))
       (when-let [[name args] (and (index-of (last draft) [32 9]) (slash/parse-slash-input draft))
                  _ (empty? args)
-                 e (slash/find-command name)]
+                 e (typed-command name)]
         (e :args)))))
 
 (defn- ghost-typed

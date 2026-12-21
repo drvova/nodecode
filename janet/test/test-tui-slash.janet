@@ -6338,4 +6338,16 @@
   (check (find |(= "/profile switch work" $) (offered "/profile switch w")) "first letters of a name complete")
   (os/rmdir home))
 
+(deftest "a command typed by its first letters gets its words completed, as the command Enter runs"
+  (defn offered [typed]
+    (def model (frame-model 100 30))
+    (type-string model typed)
+    (when (string/has-suffix? " " typed) (press model :tab))
+    (map |($ :completion) (or (composer/composer-suggestions model) [])))
+  (def theme-rows (offered "/theme k"))
+  (check (and (not (empty? theme-rows)) (all |(string/has-prefix? "/themes K" $) theme-rows)) (string/format "/theme k: %j" theme-rows))
+  (check (deep= (offered "/themes k") theme-rows) "the same rows as /themes k")
+  (def bare (offered "/theme "))
+  (check (and (not (empty? bare)) (all |(string/has-prefix? "/themes " $) bare)) (string/format "/theme : %j" bare)))
+
 (finish)
