@@ -12,7 +12,8 @@
 # A dialect turns (system, messages, tools, target) into an HTTP request and
 # folds the server-sent events of its response into one assistant message,
 # calling on-delta with {"kind" "text"|"thinking"|"tool_call" ...} as text
-# arrives.
+# arrives, and with {"kind" "usage" "usage" {...}} when the stream reports
+# its token counts before the end (no token: it opens no answer).
 
 (import ./util)
 (import ./json)
@@ -1278,12 +1279,22 @@
   (def usage @{})
   (var stop nil)
   (var err nil)
+  (defn counted []
+    {"input_tokens" (or (usage "input_tokens") 0)
+     "output_tokens" (or (usage "output_tokens") 0)
+     "cache_read" (or (usage "cache_read_input_tokens") 0)
+     "cache_write" (or (usage "cache_creation_input_tokens") 0)})
+  # The counts so far ride a usage delta: a round cut off mid-answer is
+  # billed for its prompt all the same (turn.janet's keep-partial-usage).
+  (defn note-usage [u]
+    (merge-into usage (or u {}))
+    (on-delta {"kind" "usage" "usage" (counted)}))
   {:on-event
    (fn [e]
      (def d (try (json/decode (e :data)) ([_] nil)))
      (when d
        (case (d "type")
-         "message_start" (merge-into usage (or (get-in d ["message" "usage"]) {}))
+         "message_start" (note-usage (get-in d ["message" "usage"]))
          "content_block_start"
          (let [i (d "index") cb (d "content_block")]
            (put blocks i
@@ -1313,7 +1324,7 @@
              (put (blocks i) "input" (if (empty? pj) @{} (json/decode pj)))))
          "message_delta"
          (do (when-let [sr (get-in d ["delta" "stop_reason"])] (set stop sr))
-           (merge-into usage (or (d "usage") {})))
+           (note-usage (d "usage")))
          "error" (set err (or (get-in d ["error" "message"]) (e :data)))
          nil)))
    :result
@@ -1321,10 +1332,7 @@
      (when err (error {:provider-error err :retryable (truthy? (string/find "overloaded" (string/ascii-lower err)))}))
      {"content" (map |(blocks $) (sort (keys blocks)))
       "stop_reason" stop
-      "usage" {"input_tokens" (+ (or (usage "input_tokens") 0))
-               "output_tokens" (or (usage "output_tokens") 0)
-               "cache_read" (or (usage "cache_read_input_tokens") 0)
-               "cache_write" (or (usage "cache_creation_input_tokens") 0)}})})
+      "usage" (counted)})})
 
 # ---------------------------------------------------- openai completions
 
@@ -1712,7 +1720,8 @@
                         :proxy proxy}))
   (var token false)
   (def folder ((d :folder) (fn [x]
-                             (unless token (set token true) (when watch (put watch :token true)))
+                             (unless (or token (= "usage" (x "kind")))
+                               (set token true) (when watch (put watch :token true)))
                              (on-delta x))))
   # The root: the fiber the event loop resumes (`try` and the deadline run
   # the stream in child fibers, and a cancel aimed at a child is lost).
@@ -1824,7 +1833,7 @@
   (def guard (loop-guard/attempt-guard tt))
   (def observed
     (fn [d]
-      (unless (streamed :first) (put streamed :first (util/monotonic)))
+      (unless (or (streamed :first) (= "usage" (d "kind"))) (put streamed :first (util/monotonic)))
       (case (d "kind")
         "text" (buffer/push (streamed :text) (or (d "text") ""))
         "thinking" (buffer/push (streamed :reasoning) (or (d "text") "")))

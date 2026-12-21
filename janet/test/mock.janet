@@ -11,7 +11,8 @@
 #   :stop "length"                        the stop reason a reply ends on
 #   :reasoning "..."                      reasoning_content first (chat completions);
 #                                         a signed thinking block (anthropic, :signature)
-# :chunk-delay (seconds) spaces the stream's chunks.
+# :chunk-delay (seconds) spaces the stream's chunks; :hang-after N sends
+# only the first N events (with :hang, a stream cut off mid-answer).
 
 (import /nodecode/json)
 (import /nodecode/util)
@@ -166,7 +167,8 @@
                                         "\r\n" body)))
             (do
               (net/write stream "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n")
-              (each [name data] (events dialect reply)
+              (each [name data] (let [all (events dialect reply)]
+                                  (if-let [n (reply :hang-after)] (array/slice all 0 (min n (length all))) all))
                 (when (reply :chunk-delay) (ev/sleep (reply :chunk-delay)))
                 (write-chunk stream (string (if name (string "event: " name "\n") "")
                                             "data: " (if (string? data) data (json/encode data)) "\n\n")))

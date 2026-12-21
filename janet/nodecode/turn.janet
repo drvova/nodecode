@@ -622,22 +622,40 @@
     # like any other failure (upstream's overflow arm falls through).
     (var overflow-recoveries 0)
     (defn stream-round [msgs]
+      # What the request has cost so far, billed should a cancel cut it
+      # (keep-partial-usage): the counts the stream reported, the answer's
+      # characters, and the request's own estimate for a stream that
+      # reports nothing before its end.
+      (def spent @{:provider (t "provider") :model (t "model") :chars 0
+                   :prompt (fn [] (provider/estimate-tokens system msgs tools))})
+      (put turn :partial-round spent)
       # a cache refresh due meanwhile waits: this round reads the prefix
       (cache-warming/with-round-in-flight sid
         (fn []
           (provider/complete t system msgs tools
                              (fn [d]
-                               (def now (util/monotonic))
-                               (unless (clock :first) (put clock :first now))
-                               (put clock :last now)
-                               (when (and (= "text" (d "kind")) (turn :partial))
-                                 (buffer/push (turn :partial) (or (d "text") "")))
-                               (publish d))
+                               (if (= "usage" (d "kind"))
+                                 (put spent :usage (d "usage"))
+                                 (do
+                                   (def now (util/monotonic))
+                                   (unless (clock :first) (put clock :first now))
+                                   (put clock :last now)
+                                   (when (index-of (d "kind") ["text" "thinking" "tool_input"])
+                                     (put spent :chars (+ (spent :chars) (length (or (d "text") "")))))
+                                   (when (and (= "text" (d "kind")) (turn :partial))
+                                     (buffer/push (turn :partial) (or (d "text") "")))
+                                   (publish d))))
                              :session sid :recovers (< overflow-recoveries context/max-overflow-recoveries)
                              :on-event (fn [e]
                                          (table/clear clock)
                                          # a new attempt streams the answer afresh
-                                         (when (index-of (e :kind) [:retry :voided]) (put turn :partial @""))
+                                         (when (index-of (e :kind) [:retry :voided])
+                                           (put turn :partial @"")
+                                           (put spent :usage nil)
+                                           (put spent :chars 0))
+                                         (when (= :fallback (e :kind))
+                                           (put spent :provider (e :provider))
+                                           (put spent :model (e :model)))
                                          (case (e :kind)
                                            :retry (append sid "turn.provider_retry"
                                                           (tabseq [k :in [:attempt :scope :stream-attempt :request-retries-used
@@ -732,6 +750,8 @@
                 "cost_known" (not (nil? cost)) "cost_usd" (or cost 0) "finish-reason" (if (empty? calls) "stop" "tool_calls")
                 "model" (result "model") "provider" (result "provider") "reasoning-effort" (t "effort")
                 "voided" false "estimated" false "usage" u} tid))
+    # Billed whole: a cancel from here on adds nothing for this round.
+    (put turn :partial-round nil)
     # A round the server processed proves the window at least as large as
     # its prompt and output: the learned floor (context/observe-window-floor).
     (unless prefill
@@ -895,6 +915,41 @@
             @{"role" "assistant" "message" (assistant-wire blocks) "blocks" blocks
               "stop_reason" "cancelled" "interrupted" true} (turn :id))))
 
+(defn- keep-partial-usage
+  "What a cancelled round had cost when the cancel came, billed as its
+  turn.usage (estimated): the prompt counts the stream reported, else the
+  request's estimate, and the answer streamed so far at four characters a
+  token -- or the turn's footer and the session's spend leave out a round
+  that was paid for. Nothing when the round had heard nothing back."
+  [sid turn]
+  (when-let [spent (turn :partial-round)]
+    (put turn :partial-round nil)
+    (def reported (spent :usage))
+    (when (or reported (pos? (spent :chars)))
+      (def p (spent :provider))
+      (def m (spent :model))
+      (def n |(or (get reported $) 0))
+      (def streamed (math/ceil (/ (spent :chars) 4)))
+      (def input (if reported (n "input_tokens")
+                   (math/round (* (provider/estimate-ratio p m)
+                                  (try ((spent :prompt)) ([e] (tasks/log "the prompt of " sid " was not estimated: " e) 0))))))
+      (def output (max streamed (n "output_tokens")))
+      # Priced only on the prompt counts the provider sent: an estimate
+      # knows nothing of the cache, and would bill a cached prompt whole.
+      (def cost (when reported
+                  (catalog/round-cost (try (catalog/price m p) ([_] nil))
+                                      :input-tokens input :output-tokens output
+                                      :cached-input-tokens (n "cache_read") :cache-write-tokens (n "cache_write"))))
+      (append sid "turn.usage"
+              @{"input-tokens" input "output-tokens" output
+                "cached-input-tokens" (n "cache_read") "cache-write-tokens" (n "cache_write")
+                "total-tokens" (+ input output)
+                "cost_known" (not (nil? cost)) "cost_usd" (or cost 0) "finish-reason" "cancelled"
+                "model" m "provider" p "voided" false "estimated" true
+                "usage" @{"input_tokens" input "output_tokens" output
+                          "cache_read" (n "cache_read") "cache_write" (n "cache_write")}}
+              (turn :id)))))
+
 (defn- finish-turn [sid turn status err]
   (def r (rt sid))
   (put r :turn nil)
@@ -906,6 +961,7 @@
   (case status
     :failed (append sid "turn.failed" @{"error" (string (if (dictionary? err) (or (err :provider-error) err) err))} (turn :id))
     :cancelled (do (keep-partial sid turn)
+                 (try (keep-partial-usage sid turn) ([e] (tasks/log "the spend of " (turn :id) " was not kept: " e)))
                  (append sid "turn.cancelled" @{"retracted" (truthy? (turn :retract)) "reason" (turn :cancel-reason)} (turn :id))
                  (try (retract-if-asked sid turn) ([e] (eprint "retract: " e))))
     nil)
