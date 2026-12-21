@@ -1076,4 +1076,31 @@
     (dialog/set-dialog model nil)
     (put model :return-to nil) (put model :return-on-pick nil)))
 
+(deftest "/models effort view: its subtitle names the model by its name in the list, the id only where none names it"
+  (def was models/api-call)
+  (def before (config/get-in ["providers" "acme"]))
+  (config/set-in! ["providers" "acme"] @{"sdk" "openai-completions" "base_url" "http://127.0.0.1:9"
+                                         "models" @[@{"id" "m2" "name" "Acme Two"}]})
+  (var answer-model "m2")
+  (set models/api-call (fn [model method path body then]
+                         (then model (if (string/has-prefix? "/api/gateway/auxiliary-model" path)
+                                       @{"provider" "acme" "model" "m2" "effort" "low" "effort_set" false
+                                         "efforts" @["low" "high"]}
+                                       @{"provider" "acme" "model" answer-model "effort" "medium" "effort_set" false
+                                         "efforts" @["low" "medium" "high"]}))))
+  (def model (m/make-model :session-id "s-name"))
+  (frame/update model (msg/window-size 30 10))
+  (models/open-effort-view model (fn [model effort] nil))
+  (check (= "Acme Two" ((dialog/current model) :subtitle)) (string "named: " ((dialog/current model) :subtitle)))
+  (press model :escape)
+  (models/open-effort-view model (fn [model effort] nil) :aux "Acme Two")
+  (check (= "Acme Two, the auxiliary model" ((dialog/current model) :subtitle)) "the auxiliary model's ladder too")
+  (press model :escape)
+  (set answer-model "m9")
+  (models/open-effort-view model (fn [model effort] nil))
+  (check (= "acme/m9" ((dialog/current model) :subtitle)) "a model no list names keeps its id")
+  (press model :escape)
+  (config/set-in! ["providers" "acme"] before)
+  (set models/api-call was))
+
 (finish)

@@ -39,10 +39,7 @@
   says names it so too), the id where no list names it."
   []
   (def t (try (provider/target) ([_] nil)))
-  (def listed (when (and t (t "model"))
-                (find |(and (= (t "provider") ($ "provider")) (= (t "model") ($ "model")))
-                      (first (try (provider/model-choices) ([_] [[]]))))))
-  (or (get listed "name") (and t (t "model")) "Not set"))
+  (or (and t (models/model-name (t "provider") (t "model"))) (and t (t "model")) "Not set"))
 
 (defn- effort-text
   "The rung chosen, else Default and the rung it resolves to, as the

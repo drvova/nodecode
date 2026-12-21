@@ -50,6 +50,13 @@
    "google" "aistudio.google.com"
    "openrouter" "openrouter.ai/keys"})
 
+(defn model-name
+  "Model MDL of provider P by its name in the models picker, as its rows and
+  the lines a pick says name it; nil where no list names it."
+  [p mdl]
+  (def listed (when mdl (find |(and (= p ($ "provider")) (= mdl ($ "model")))
+                              (first (try (provider/model-choices) ([_] [[]]))))))
+  (get listed "name"))
 
 (defn- show [model text &named error-p about]
   (composer/show-status model text :error-p error-p :about about))
@@ -652,7 +659,9 @@
                         efforts (filter |(not (and aux (= $ "auto"))) (or (v "efforts") []))]
                     (set runs (v "effort"))
                     (put d :effort-now now)
-                    (put d :subtitle (string (or (v "provider") "") "/" (or (v "model") "") (if aux ", the auxiliary model" "")))
+                    (put d :subtitle (string (or (model-name (v "provider") (v "model"))
+                                                (string (or (v "provider") "") "/" (or (v "model") "")))
+                                            (if aux ", the auxiliary model" "")))
                     (put d :rows @[(row :label "Default" :value :default
                                         :detail (cond aux (string (first efforts) ", the lightest it offers")
                                                       (and (= now :default) (v "effort")) (string "the model's own: " (v "effort"))
