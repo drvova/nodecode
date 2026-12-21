@@ -134,21 +134,31 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   top-level `(eval 'form)` or `(eval name)` (name a top-level `def` of a quoted form) whose form
   is a `def`, `var` or `defn` is compiled in place, so later code sees the binding; under
   `(dyn :debug)` such a `defn` records `:source-form`.
-  Macros expand in source order. A function or macro value unquoted into an expansion
-  (`(,assert-no-tail x)`, `(as-macro ,assert x)`) becomes a reference to a builtin, top-level
-  `defn` or top-level `def` bound to it; any other closure cannot be embedded and is an error.
-- **varfn.** `(varfn name ...)` defines a `var` holding the function, or sets the `var` when one
-  is in scope, which is what boot.janet's environment-table rebinding amounts to in a compiled
-  program; metadata modifiers are dropped.
+  Macros expand in source order. `(defn name :macro ...)` and `(def name :macro (fn ...))` at top
+  level define macros too. A macro may put any value into its expansion. A program is written to
+  a file, so there the value becomes a reference: to the builtin or the top-level definition it
+  came from, or else to a program-level variable, set before the top-level form to a copy built
+  from the compile-time value (one per value, so identity and sharing hold). A closure is
+  compiled natively from its source form over the values it captured, a captured `var` being
+  shared by the closures of one activation; tables, arrays and buffers are rebuilt (cycles
+  included); abstract values (pegs, channels) go through `marshal`. A fiber made at compile time,
+  or an abstract value janetc cannot marshal (`core/rng`), is a build error. A quoted array, table or buffer
+  literal is likewise one object, the same at each evaluation, as in Janet.
+- **varfn.** boot.janet's: the form rebinds the function in the name's environment entry
+  (`@{:ref @[f]}` with the metadata) as it runs, and the top-level forms after it see the name as
+  a var read from that array. So a name used in the form that holds the `varfn` is unknown, a
+  name already defined by `def` or `defn` keeps its value, and a `varfn` run inside a function
+  rebinds the program's var. When it is not certain that an earlier form ran a `varfn` (it was
+  nested in one), later uses of the name are looked up in the environment as they run.
 - **sort.** `sort`, `sort-by`, `sorted` and `sorted-by` are boot.janet's quicksort, so elements
   that compare equal end up in Janet's order.
 - **Runtime macro expansion.** `macex` and `macex1` are boot.janet's, in the prelude. When a
-  program uses them, the compiler also compiles every `defmacro` of the program (and of the
-  prelude part it uses) into it and registers it by name, so `(dyn 'name)` gives
-  `@{:macro true :value f}` and `macex1` expands it; programs that do not mention them carry no
-  macro code. Core macros that janetc expands inside the compiler (`short-fn`, `when`, `unless`,
-  `cond`, `and`, `or`, `let`, `comment`, `->`, `->>`, `import`) have boot.janet ports used only by `macex1`;
-  other compiler-internal forms (`loop`, `seq`, `each`, `case`, `defn`, ...) are left unexpanded.
+  program uses them, or runtime eval, the compiler also compiles its `defmacro`s into it and puts
+  them in the environment, so `(dyn 'name)` gives `@{:macro true :value f}` and `macex1` and
+  `eval` expand them; other programs carry no macro code. janetc compiles the core macros itself
+  or from templates of its own; ports of their boot.janet definitions (`macex-boot-macros` in the
+  prelude) give `macex1` and `dyn` Janet's expansions. They cover every macro of boot.janet
+  except `ffi/defbind` and `ffi/defbind-alias`, as janetc has no FFI.
   A quoted `'[]` is an empty bracket tuple, kept apart from `()` (as `walk` and the parser keep it).
 - **Limited VM introspection.** `debug/stack` returns a frame per active natively compiled
   function, innermost first, with `:name`, `:function` (named functions) and `:locals` (the
@@ -210,9 +220,11 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   core names. `dofile` takes a path or a stream and returns the new environment; `import*` runs a
   module once (unless `:fresh`) and merges its public bindings with a prefix. Limits: compiled
   code still binds names statically, so a top-level name a later `eval` redefines is not seen by
-  compiled code; the program's own macros exist only at build time; functions from `eval` marshal only within the running
+  compiled code; functions from `eval` marshal only within the running
   program (see `marshal` below).
-  A program that names one of these functions (or calls `dyn` on a quoted symbol) keeps each of
+  Code given to `eval` or `compile` may hold any value (functions, tables, fibers, channels,
+  ...): it is a constant there, the same object; an unquoted table, array or buffer is, as in
+  Janet, a constructor. A program that names one of these functions (or calls `dyn` on a quoted symbol) keeps each of
   its own top-level `var`s in a Janet var entry `@{:ref @[v]}` with its attributes, as
   `specials.c` varleaf does: the program reads and writes the ref array, so `(eval '(set c 5))`
   changes the program's `c`, and `eval` and `(dyn 'c)` see the program's later `set`s. Other
@@ -234,9 +246,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   entry for an unknown symbol, as in `compile.c`; `defglobal` and `varglobal` are boot.janet's.
 - **Special forms and macro values.** As in Janet, `def var fn do if quote quasiquote unquote
   splice set break while upscope` keep their meaning in head position even where a local of
-  that name is bound. A macro name used as a value (`~(,defn 1 2)`) is its expander function;
-  for a macro janetc lowers as a special form (`defn`, `when`, `and`, ...) that function returns
-  the form unchanged, which janetc lowers as the macro, rather than Janet's expansion. `()`, `[]`
+  that name is bound. A macro name used as a value is its expander function, boot.janet's for a
+  core macro: `(,when a b)` calls it when the code runs and gives the expansion, and
+  `(as-macro ,when a b)` expands it. `()`, `[]`
   and `'()` evaluate to one shared empty tuple, as Janet's constant pool makes them one constant;
   `'[]` is a distinct empty bracket tuple. An odd trailing `&keys` or
   `&named` key is dropped (`fiber.c`).

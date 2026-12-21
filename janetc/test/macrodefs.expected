@@ -1,0 +1,14 @@
+3
+1
+1
+3
+6
+(:mine 1)
+true
+10
+"(dd x & y)\n\nDocs."
+true
+"(de x & y)\n\nDocs2."
+7
+"eval"
+1

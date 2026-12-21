@@ -1,0 +1,29 @@
+<function +> <function not=> <cfunction print> <function map> <cfunction string/format> <cfunction indexed?> <cfunction slice> <function eval> <cfunction compile> <function when> <function defn> <function match> <function ev/spawn>
+<cfunction print> <function inc> <function if-let> <function -> <cfunction array/push>
+(<function +> <cfunction print> {:a <function when>})
+<cfunction table> <cfunction struct> <cfunction array> <cfunction tuple> <cfunction ev/acquire-lock> <cfunction ev/acquire-wlock> <cfunction ev/release-lock> <cfunction ev/release-wlock> <function compare>
+<function f> <function g> <function named> <function label>
+<function inner> <function kw> <function comp> <function partial> <function juxt> <function complement>
+<function evaled> <function kw>
+<function named-in-module> <function priv>
+true
+2
+(if a (do b))
+(set x (<function +> x 1))
+(<cfunction ev/go> (fn :spawn [&] (print 1)))
+@["a"]
+1
+98
+:none
+"bc"
+"bc"
+"a-b-c"
+(f (splice x))
+(f (splice (1 2)) 3 4)
+(false "expected integer key for tuple in range [0, 1), got 1")
+(false "expected integer key for string in range [0, 1), got 1")
+(false "expected string, symbol, keyword, array, tuple, table, struct or buffer, got 0")
+"unknown symbol nope"
+"expected symbol or tuple for l-value to set"
+"expected 2 element tuple for l-value to set"
+"unexpected type in destructuring, got <function f>"

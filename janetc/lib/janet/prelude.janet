@@ -427,7 +427,7 @@
   (def parts @[])
   (def args (gensym))
   (each f funs (array/push parts ~(apply ,f ,args)))
-  ~(fn [& ,args] [,;parts]))
+  ~(fn :juxt [& ,args] [,;parts]))
 # As boot.janet, any falsey step (false as well as nil) stops the pipeline.
 (defmacro -?> [x & forms]
   (var acc x)
@@ -475,7 +475,7 @@
 (defmacro prompt [tag & body]
   (with-syms [res target payload fib]
     ~(do
-       (def ,fib (fiber/new (fn [] [,tag (do ,;body)]) :i0))
+       (def ,fib (fiber/new (fn :prompt [] [,tag (do ,;body)]) :i0))
        (def ,res (resume ,fib))
        (def [,target ,payload] ,res)
        (if (= ,tag ,target) ,payload (propagate ,res ,fib)))))
@@ -597,7 +597,7 @@
 (defmacro protect [& body]
   (def f (gensym))
   (def r (gensym))
-  ~(let [,f (fiber/new (fn [] ,;body) :ie)
+  ~(let [,f (fiber/new (fn :protect [] ,;body) :ie)
          ,r (resume ,f)]
      [(not= :error (fiber/status ,f)) ,r]))
 (defmacro chr [c]
@@ -624,7 +624,7 @@
   (def f (gensym))
   ~(do
      ,;saveold
-     (def ,f (fiber/new (fn [] ,;setnew ,;body) :ti))
+     (def ,f (fiber/new (fn :with-vars [] ,;setnew ,;body) :ti))
      (def ,ret (resume ,f))
      ,;restoreold
      (if (= (fiber/status ,f) :dead) ,ret (propagate ,ret ,f))))
@@ -632,14 +632,12 @@
   ~(when-let [,binding ,ctor] (with [,binding ,binding ,dtor] ,;body)))
 (defmacro if-with [[binding ctor dtor] truthy &opt falsey]
   ~(if-let [,binding ,ctor] (with [,binding ,binding ,dtor] ,truthy) ,falsey))
-# Janet passes the table as fiber/new's environment argument; janetc's fiber/new takes no
-# third argument, so the environment is attached with fiber/setenv before the first resume.
 (defmacro with-env [env & body]
-  ~(resume (fiber/setenv (fiber/new (fn [] ,;body) "") ,env)))
+  ~(resume (fiber/new (fn :with-env [] ,;body) "" ,env)))
 (defmacro delay [& forms]
   (def state (gensym))
   (def loaded (gensym))
-  ~((fn []
+  ~((fn :delay []
       (var ,state nil)
       (var ,loaded nil)
       (fn []
@@ -665,7 +663,7 @@
 (defmacro %= [x & ns] ~(set ,x (% ,x ,;ns)))
 (defmacro toggle [value] ~(set ,value (not ,value)))
 (defmacro as-macro [f & args] (f ;args))
-(defmacro fiber-fn [flags & body] ~(fiber/new (fn fiber-fn [] ,;body) ,flags))
+(defmacro fiber-fn [flags & body] ~(fiber/new (fn :fiber-fn [] ,;body) ,flags))
 (defmacro defdyn [alias & more]
   (assert (symbol? alias) "alias must be a symbol")
   (assert (> (length alias) 2) "name must have leading and trailing '*' characters")
@@ -673,6 +671,57 @@
   (def prefix (dyn :defdyn-prefix))
   (def kw (keyword prefix (slice alias 1 -2)))
   ~(def ,alias :dyn ,;more ,kw))
+# boot.janet's defn and the parts of its varfn, for varfn and macex.
+(defn- macex-defn [name & more]
+  (def len (length more))
+  (def modifiers @[])
+  (var docstr "")
+  (defn fstart [i]
+    (def ith (in more i))
+    (def t (type ith))
+    (if (= t :tuple)
+      i
+      (do
+        (if (= t :string) (set docstr ith) (array/push modifiers ith))
+        (if (< i len) (fstart (+ i 1))))))
+  (def start (fstart 0))
+  (def args (in more start))
+  (var index 0)
+  (def arglen (length args))
+  (def buf (buffer "(" name))
+  (while (< index arglen)
+    (buffer/push-string buf " ")
+    (buffer/format buf "%j" (in args index))
+    (set index (+ index 1)))
+  (array/push modifiers (string buf ")\n\n" docstr))
+  (if (dyn :debug) (array/push modifiers {:source-form (dyn :macro-form)}))
+  ~(def ,name ,;modifiers (fn ,name ,;(tuple/slice more start))))
+(defn- macex-varfn [name & body]
+  (def expansion (macex-defn name ;body))
+  (def fbody (last expansion))
+  (def modifiers (tuple/slice expansion 2 -2))
+  (def metadata @{})
+  (each m modifiers
+    (cond
+      (keyword? m) (put metadata m true)
+      (string? m) (put metadata :doc m)
+      (dictionary? m) (merge-into metadata m)
+      (error (string "invalid metadata " m))))
+  [name fbody metadata])
+# As boot.janet: rebinds the function in the environment's entry as the form runs. The
+# forms after it see the name as a var (lower.sls, after-varfns).
+(defmacro varfn [name & body]
+  (def [_ fbody metadata] (macex-varfn name ;body))
+  (def entry (gensym))
+  (def old-entry (gensym))
+  (def f (gensym))
+  ~(let [,old-entry (dyn ',name)
+         ,entry (if ,old-entry ,old-entry @{:ref @[nil]})]
+     (setdyn ',name ,entry)
+     (def ,f ,fbody)
+     (put-in ,entry [:ref 0] ,f)
+     (merge-into ,entry ',metadata)
+     ,f))
 (defmacro ev/with-lock [lock & body]
   (def l (gensym))
   ~(do (def ,l ,lock) (ev/acquire-lock ,l) (defer (ev/release-lock ,l) ,;body)))
@@ -818,18 +867,33 @@
     (set (results i) (fiber/last-value (in results i))))
   results)
 (defmacro ev/gather [& bodies]
-  ~(ev/go-gather ,(seq [body :in bodies] ~(fn [] ,body))))
+  ~(ev/go-gather ,(seq [body :in bodies] ~(fn :ev/gather [] ,body))))
 # ---- images --------------------------------------------------------------------------
 # make-image-dict and load-image-dict are runtime tables holding every core and used
 # prelude function under its Janet name (runtime.sls, the core registry).
 (defn make-image [env] (marshal env make-image-dict))
 (defn load-image [image] (unmarshal image load-image-dict))
 # ---- runtime macro expansion ---------------------------------------------------------
-# A compiled program has no compile-time environment, so `macex1` finds macros in two places:
-# `dyn`, which reports the program's own and prelude `defmacro`s as @{:macro true :value f}
-# (the compiler registers them only when the program mentions macex or macex1), and the
-# table below of core macros that janetc otherwise expands inside the compiler. These are
-# ports of the boot.janet definitions.
+# janetc compiles most of boot.janet's macros itself, or from the definitions above, which
+# expand to code it lowers well. The definitions below are boot.janet's own, as functions:
+# they are what (dyn 'when) and a macro's name used as a value give in a running program, so
+# macex1, macex and a direct call of the macro's function return Janet's expansion. They are
+# linked only into programs that mention macex1 or macex, and otherwise read by runtime eval
+# when needed (lower.sls, jboot-macros!). Templates that name a macro by symbol in boot.janet
+# (if-let, defer) build the symbol, so they do not pull in the prelude's macro of that name.
+(defn- macex-assert [x &opt err]
+  (def v (gensym))
+  ~(do
+     (def ,v ,x)
+     (if ,v
+       ,v
+       (,error ,(if err err (string/format "assert failure in %j" x))))))
+(defn- macex-defdyn [alias & more]
+  (if-not (symbol? alias) (error "alias must be a symbol"))
+  (if-not (> (length alias) 2) (error "name must have leading and trailing '*' characters"))
+  (if-not (= 42 (get alias 0) (get alias (- (length alias) 1))) (error "name must have leading and trailing '*' characters"))
+  (def kw (keyword (dyn :defdyn-prefix) (string/slice alias 1 -2)))
+  ~(def ,alias :dyn ,;more ,kw))
 (defn- macex-cond [& clauses]
   (defn aux [i]
     (def restlen (- (length clauses) i))
@@ -837,6 +901,36 @@
       (if (= restlen 1) (in clauses i)
         (tuple 'if (in clauses i) (in clauses (+ i 1)) (aux (+ i 2))))))
   (aux 0))
+(defn- macex-case [dispatch & clauses]
+  (def atm (idempotent? dispatch))
+  (def sym (if atm dispatch (gensym)))
+  (defn aux [i]
+    (def restlen (- (length clauses) i))
+    (if (= restlen 0) nil
+      (if (= restlen 1) (in clauses i)
+        (tuple 'if (tuple = sym (in clauses i))
+               (in clauses (+ i 1))
+               (aux (+ i 2))))))
+  (if atm
+    (aux 0)
+    (tuple 'do
+           (tuple 'def sym dispatch)
+           (aux 0))))
+(defn- macex-let [bindings & body]
+  (if (odd? (length bindings)) (error "expected even number of bindings to let"))
+  (def len (length bindings))
+  (var i 0)
+  (var accum @['do])
+  (while (< i len)
+    (array/push accum (tuple 'def (get bindings i) (get bindings (+ i 1))))
+    (+= i 2))
+  (array/concat accum body)
+  (tuple/slice accum 0))
+(defn- macex-protect [& body]
+  (let [f (gensym) r (gensym)]
+    ~(let [,f (,fiber/new (fn :protect [] ,;body) :ie)
+           ,r (,resume ,f)]
+       [(,not= :error (,fiber/status ,f)) ,r])))
 (defn- macex-and [& forms]
   (var ret true)
   (def len (length forms))
@@ -862,40 +956,6 @@
                (do (def $fi (gensym))
                  (tuple 'do (tuple 'def $fi fi) (tuple 'if $fi $fi ret))))))
   ret)
-(defn- macex-let [bindings & body]
-  (if (odd? (length bindings)) (error "expected even number of bindings to let"))
-  (def len (length bindings))
-  (var i 0)
-  (var accum @['do])
-  (while (< i len)
-    (array/push accum (tuple 'def (in bindings i) (in bindings (+ i 1))))
-    (+= i 2))
-  (array/concat accum body)
-  (tuple/slice accum 0))
-(defn- macex-thread [last?]
-  (fn [x & forms]
-    (defn fop [prev n]
-      (def [h t] (if (= :tuple (type n)) [(in n 0) (array/slice n 1)] [n @[]]))
-      (keep-syntax! n (if last? (array/concat @[h] t @[prev]) (array/concat @[h prev] t))))
-    (reduce fop x forms)))
-# Ports of boot.janet's case, try, the assignment operators and the loop family, for macex
-# only: janetc compiles these forms itself. Where boot.janet splices a macro value with
-# as-macro (,let ,when ,loop ...), these name the macro, which macex expands the same way.
-(defn- macex-case [dispatch & clauses]
-  (def atm (idempotent? dispatch))
-  (def sym (if atm dispatch (gensym)))
-  (defn aux [i]
-    (def restlen (- (length clauses) i))
-    (if (= restlen 0) nil
-      (if (= restlen 1) (in clauses i)
-        (tuple 'if (tuple = sym (in clauses i))
-               (in clauses (+ i 1))
-               (aux (+ i 2))))))
-  (if atm
-    (aux 0)
-    (tuple 'do
-           (tuple 'def sym dispatch)
-           (aux 0))))
 (defn- macex-try [body catch]
   # Not `assert`: a program may define its own assert macro, which would capture this call.
   (unless (and (not (empty? catch)) (indexed? (catch 0))) (error "the first element of `catch` must be a tuple or array"))
@@ -910,7 +970,67 @@
            ,(if fib ~(def ,fib ,f))
            ,;(tuple/slice catch 1))
          ,r))))
-(defn- macex-assign [op] (fn [x & ns] ~(set ,x (,op ,x ,;ns))))
+(defn- macex-with-syms [syms & body]
+  (def accum @[])
+  (each s syms (array/push accum s [gensym]))
+  ~(let (,;accum) ,;body))
+(defn- macex-defer-impl [name form body]
+  (def f (gensym))
+  (def r (gensym))
+  ~(do
+     (def ,f (,fiber/new (fn ,name [] ,;body) :ti))
+     (def ,r (,resume ,f))
+     ,form
+     (if (= (,fiber/status ,f) :dead)
+       ,r
+       (,propagate ,r ,f))))
+(defn- macex-edefer [form & body]
+  (def f (gensym))
+  (def r (gensym))
+  ~(do
+     (def ,f (,fiber/new (fn :edefer [] ,;body) :ti))
+     (def ,r (,resume ,f))
+     (if (= (,fiber/status ,f) :dead)
+       ,r
+       (do ,form (,propagate ,r ,f)))))
+(defn- macex-prompt [tag & body]
+  (def res (gensym))
+  (def target (gensym))
+  (def payload (gensym))
+  (def fib (gensym))
+  ~(do
+     (def ,fib (,fiber/new (fn :prompt [] [,tag (do ,;body)]) :i0))
+     (def ,res (,resume ,fib))
+     (def [,target ,payload] ,res)
+     (if (,= ,tag ,target)
+       ,payload
+       (,propagate ,res ,fib))))
+(defn- macex-chr [c]
+  (unless (and (string? c) (= (length c) 1))
+    (error (string/format "expected string of length 1, got %v" c)))
+  (c 0))
+(defn- macex-with [[binding ctor dtor] & body]
+  ~(do
+     (def ,binding ,ctor)
+     ,(macex-defer-impl :with [(or dtor :close) binding] body)))
+(defn- macex-if-let [bindings tru &opt fal]
+  (def len (length bindings))
+  (if (= 0 len) (error "expected at least 1 binding"))
+  (if (odd? len) (error "expected an even number of bindings"))
+  (def fal2 (macex fal))
+  (defn aux [i]
+    (if (>= i len)
+      tru
+      (do
+        (def bl (in bindings i))
+        (def br (in bindings (+ 1 i)))
+        (if (symbol? bl)
+          ~(if (def ,bl ,br) ,(aux (+ 2 i)) ,fal2)
+          (let [sym (gensym)]
+            ~(if (def ,sym ,br)
+               (do (def ,bl ,sym) ,(aux (+ 2 i)))
+               ,fal2))))))
+  (aux 0))
 (defn- macex-for-var-template [i start stop step comparison delta body]
   (def s (gensym))
   (def st (if (idempotent? step) step (gensym)))
@@ -952,27 +1072,29 @@
             :pairs ~[,k (,in ,ds ,k)]))
        ,;body
        (set ,k (,next ,ds ,k)))))
-(defn- macex-loop1 [body head i]
+# boot is the table of ports below: boot.janet writes (as-macro ,let ...), with the macro
+# itself, where janetc's own templates name it.
+(defn- macex-loop1 [boot body head i]
   (if (<= (length head) i)
     ~(do ,;body)
     (do
-      (def binding (in head i))
+      (def binding (get head i))
       (def verb (get head (+ i 1)))
       (if (keyword? binding)
-        (let [rest (macex-loop1 body head (+ i 2))]
+        (let [rest (macex-loop1 boot body head (+ i 2))]
           (case binding
             :until ~(do (if ,verb (break) nil) ,rest)
             :while ~(do (if ,verb nil (break)) ,rest)
-            :let ~(let ,verb (do ,rest))
+            :let ~(as-macro ,(boot 'let) ,verb (do ,rest))
             :after ~(do ,rest ,verb nil)
             :before ~(do ,verb ,rest nil)
             :repeat (let [iter (gensym)]
-                      ~(do (var ,iter ,verb) (while (,> ,iter 0) ,rest (-- ,iter))))
-            :when ~(when ,verb ,rest)
-            :unless ~(unless ,verb ,rest)
+                      ~(do (var ,iter ,verb) (while (,> ,iter 0) ,rest (as-macro ,(boot '--) ,iter))))
+            :when ~(as-macro ,(boot 'when) ,verb ,rest)
+            :unless ~(as-macro ,(boot 'unless) ,verb ,rest)
             (error (string "unexpected loop modifier " binding))))
         (let [object (get head (+ i 2))
-              rest (macex-loop1 body head (+ i 3))]
+              rest (macex-loop1 boot body head (+ i 3))]
           (case verb
             :range (macex-range-template binding object :range rest + <)
             :range-to (macex-range-template binding object :range rest + <=)
@@ -984,75 +1106,221 @@
             :iterate (let [it (gensym)]
                        ~(do (var ,it nil) (while (set ,it ,object) (def ,binding ,it) ,rest)))
             (error (string "unexpected loop verb " verb))))))))
-# Defined with macex1 and macex in one group of defns, as they call each other.
-(defn- macex-core-macro [h]
-  (case h
-    'short-fn macex-short-fn
-    'when (fn [condition & body] ~(if ,condition (do ,;body)))
-    'unless (fn [condition & body] ~(if ,condition nil (do ,;body)))
-    'cond macex-cond
-    'and macex-and
-    'or macex-or
-    'let macex-let
-    'comment (fn [&] nil)
-    '-> (macex-thread false)
-    '->> (macex-thread true)
-    'import macex-import
-    'case macex-case
-    'try macex-try
-    '++ (fn [x] ~(set ,x (,+ ,x ,1)))
-    '-- (fn [x] ~(set ,x (,- ,x ,1)))
-    '+= (macex-assign +)
-    '-= (macex-assign -)
-    '*= (macex-assign *)
-    '/= (macex-assign /)
-    'def- (fn [name & more] ~(def ,name :private ,;more))
-    'var- (fn [name & more] ~(var ,name :private ,;more))
-    'defn- (fn [name & more] ~(defn ,name :private ,;more))
-    'defmacro- (fn [name & more] ~(defn ,name :macro :private ,;more))
-    'defmacro (fn [name & more] ~(defn ,name :macro ,;more))
-    'defn macex-defn
-    'as-macro (fn [f & args] (f ;args))
-    'for (fn [i start stop & body] (macex-for-template i start stop 1 < + body))
-    'each (fn [binding x & body] (macex-each-template binding x :each body))
-    'eachk (fn [binding x & body] (macex-each-template binding x :keys body))
-    'eachp (fn [binding x & body] (macex-each-template binding x :pairs body))
-    'repeat (fn [n & body]
-              (def iter (gensym))
-              ~(do (var ,iter ,n) (while (,> ,iter 0) ,;body (-- ,iter))))
-    'loop (fn [head & body] (macex-loop1 body head 0))
-    'seq (fn [head & body]
-           (def accum (gensym))
-           ~(do (def ,accum @[]) (loop ,head (,array/push ,accum (do ,;body))) ,accum))
-    'generate (fn [head & body] ~(,fiber/new (fn :generate [] (loop ,head (,yield (do ,;body)))) :yi))
-    'coro (fn [& body] (tuple fiber/new (tuple 'fn :coro '[] ;body) :yi))))
-# boot.janet's defn: the modifiers, then the signature and docstring, then (fn name ...).
-(defn- macex-defn [name & more]
-  (def len (length more))
-  (def modifiers @[])
-  (var docstr "")
-  (var start 0)
-  (while (and (< start len) (not (tuple? (in more start))))
-    (def ith (in more start))
-    (if (string? ith) (set docstr ith) (array/push modifiers ith))
-    (++ start))
-  (def args (in more start))
-  (def buf (buffer "(" name))
-  (each a args (buffer/push-string buf " ") (buffer/format buf "%j" a))
-  (array/push modifiers (string buf ")\n\n" docstr))
-  ~(def ,name ,;modifiers (fn ,name ,;(tuple/slice more start))))
-(defn- macex-import [path & args]
-  (assertf (even? (length args)) "args should have even length: %n" args)
-  (def argm
-    (mapcat (fn [[k v]]
-              (assertf (keyword? k) "expected keyword, got %s: %n" (type k) k)
-              [k (case k :as (string v) :only ~(quote ,v) v)])
-            (partition 2 args)))
-  (tuple import* (string path) ;argm))
+(defn- macex-check-body [body]
+  (if (= (length body) 0) (maclintf :normal "empty loop body")))
+(defn- macex-juxt [& funs]
+  (def parts @['tuple])
+  (def $args (gensym))
+  (each f funs
+    (array/push parts (tuple apply f $args)))
+  (tuple 'fn :juxt (tuple '& $args) (tuple/slice parts 0)))
+(defn- macex-tracev [x]
+  (def [l c] (tuple/sourcemap (dyn :macro-form ())))
+  (def cf (dyn :current-file))
+  (def fmt-1 (if cf (string/format "trace [%s]" cf) "trace"))
+  (def fmt-2 (if (or (neg? l) (neg? c)) ":" (string/format " on line %d, column %d:" l c)))
+  (def fmt (string fmt-1 fmt-2 " %j is "))
+  (def s (gensym))
+  ~(upscope
+     (def ,s ,x)
+     (,eprinf ,fmt ',x)
+     (,eprintf (,dyn :pretty-format "%q") ,s)
+     ,s))
+(defn- macex-thread [last?]
+  (fn [x & forms]
+    (defn fop [prev n]
+      (def [h t] (if (= :tuple (type n)) [(in n 0) (array/slice n 1)] [n @[]]))
+      (keep-syntax! n (if last? (array/concat @[h] t @[prev]) (array/concat @[h prev] t))))
+    (reduce fop x forms)))
+(defn- macex-short-thread [boot last?]
+  (fn [x & forms]
+    (defn fop [prev n]
+      (def [h t] (if (= :tuple (type n)) [(in n 0) (array/slice n 1)] [n @[]]))
+      (def sym (gensym))
+      (def parts (if last? (array/concat @[h] t @[sym]) (array/concat @[h sym] t)))
+      ~(as-macro ,(boot 'let) [,sym ,prev] (if ,sym ,(keep-syntax! n parts))))
+    (reduce fop x forms)))
+(defn- macex-as [binder]
+  (fn [x as & forms]
+    (var prev x)
+    (each form forms
+      (def sym (gensym))
+      (def next-prev (postwalk (fn [y] (if (= y as) sym y)) form))
+      (set prev ~(,binder [,sym ,prev] ,next-prev)))
+    prev))
+(defn- macex-with-dyns [bindings & body]
+  (def dyn-forms
+    (seq [i :range [0 (length bindings) 2]]
+      ~(setdyn ,(bindings i) ,(bindings (+ i 1)))))
+  ~(,resume (,fiber/new (fn :with-dyns [] ,;dyn-forms ,;body) :p)))
+(defn- macex-with-vars [vars & body]
+  (def len (length vars))
+  (unless (even? len) (error "expected even number of argument to vars"))
+  (def temp (seq [i :range [0 len 2]] (gensym)))
+  (def saveold (seq [i :range [0 len 2]] ['def (temp (/ i 2)) (vars i)]))
+  (def setnew (seq [i :range [0 len 2]] ['set (vars i) (vars (+ i 1))]))
+  (def restoreold (seq [i :range [0 len 2]] ['set (vars i) (temp (/ i 2))]))
+  (def ret (gensym))
+  (def f (gensym))
+  ~(do
+     ,;saveold
+     (def ,f (,fiber/new (fn :with-vars [] ,;setnew ,;body) :ti))
+     (def ,ret (,resume ,f))
+     ,;restoreold
+     (if (= (,fiber/status ,f) :dead) ,ret (,propagate ,ret ,f))))
+(defn- macex-match [x & cases]
+  # Partition body into sections.
+  (def oddlen (odd? (length cases)))
+  (def else (if oddlen (last cases)))
+  (def patterns (partition 2 (if oddlen (tuple/slice cases 0 -2) cases)))
+  # Keep an array for accumulating the compilation output
+  (def x-sym (if (idempotent? x) x (gensym)))
+  (def accum @[])
+  (if (not= x x-sym) (array/push accum ['def x-sym x]))
+  # Table of gensyms
+  (def symbols @{[nil nil] x-sym})
+  (def length-symbols @{})
+  (defn emit [x] (array/push accum x))
+  (defn emit-branch [condition result] (array/push accum :branch condition result))
+  (defn get-sym [parent-sym key]
+    (def symbol-key [parent-sym key])
+    (or (get symbols symbol-key)
+        (let [s (gensym)]
+          (put symbols symbol-key s)
+          (emit ['def s [get parent-sym key]])
+          s)))
+  (defn get-length-sym [parent-sym]
+    (or (get length-symbols parent-sym)
+        (let [s (gensym)]
+          (put length-symbols parent-sym s)
+          (emit ['def s ['if [indexed? parent-sym] [length parent-sym]]])
+          s)))
+  (defn arr? [pattern]
+    (def t (type pattern))
+    (or (= t :array) (and (= t :tuple) (= (tuple/type pattern) :brackets))))
+  (defn visit-pattern-1 [b2g parent-sym key pattern]
+    (if (= pattern '_) (break))
+    (def s (get-sym parent-sym key))
+    (def t (type pattern))
+    (cond
+      # match local binding
+      (= t :symbol)
+      (let [x (in b2g pattern)]
+        (if x (array/push x s) (put b2g pattern @[s])))
+      # match quoted literal
+      (and (= t :tuple) (= 2 (length pattern)) (= 'quote (pattern 0)))
+      (break)
+      # match data structure template
+      (or (= t :struct) (= t :table))
+      (eachp [i sub-pattern] pattern
+        (visit-pattern-1 b2g s i sub-pattern))
+      (arr? pattern)
+      (do
+        (get-length-sym s)
+        (eachp [i sub-pattern] pattern
+          (when (= sub-pattern '&)
+            (when (<= (length pattern) (+ i 1))
+              (error "expected symbol following & in pattern"))
+            (when (< (+ i 2) (length pattern))
+              (error (string/format "expected a single symbol follow '& in pattern, found %q" (slice pattern (+ i 1)))))
+            (when (not= (type (pattern (+ i 1))) :symbol)
+              (error (string/format "expected symbol following & in pattern, found %q" (pattern (+ i 1)))))
+            (put b2g (pattern (+ i 1)) @[[slice s i]])
+            (break))
+          (when (= sub-pattern '$)
+            (when (not= (length pattern) (+ i 1))
+              (error "expected $ to be last symbol in pattern"))
+            (break))
+          (visit-pattern-1 b2g s i sub-pattern)))
+      # match global unification
+      (and (= t :tuple) (= 2 (length pattern)) (= '@ (pattern 0)))
+      (break)
+      # match predicated binding
+      (and (= t :tuple) (>= (length pattern) 2))
+      (visit-pattern-1 b2g parent-sym key (pattern 0))))
+  (defn visit-pattern-2 [anda gun preds parent-sym key pattern]
+    (if (= pattern '_) (break))
+    (def s (get-sym parent-sym key))
+    (def t (type pattern))
+    (def isarr (arr? pattern))
+    (when isarr
+      (array/push anda (get-length-sym s))
+      (def amp-index (find-index (fn [x] (= x '&)) pattern))
+      (def dollar-index (find-index (fn [x] (= x '$)) pattern))
+      (def pattern-len (or dollar-index amp-index (length pattern)))
+      (array/push anda [(if dollar-index = <=) pattern-len (get-length-sym s)]))
+    (cond
+      # match data structure template
+      (or (= t :struct) (= t :table))
+      (eachp [i sub-pattern] pattern
+        (array/push anda [not= nil (get-sym s i)])
+        (visit-pattern-2 anda gun preds s i sub-pattern))
+      isarr
+      (eachp [i sub-pattern] pattern
+        # stop recursing to sub-patterns if the rest sigil is found
+        (when (or (= sub-pattern '$) (= sub-pattern '&))
+          (break))
+        (visit-pattern-2 anda gun preds s i sub-pattern))
+      # match local binding
+      (= t :symbol) (break)
+      # match quoted literal
+      (and (= t :tuple) (= 2 (length pattern)) (= 'quote (pattern 0)))
+      (array/push anda ['= s pattern])
+      # match global unification
+      (and (= t :tuple) (= 2 (length pattern)) (= '@ (pattern 0)))
+      (let [x (in gun (pattern 1))]
+        (if x (array/push x s) (put gun (pattern 1) @[s])))
+      # match predicated binding
+      (and (= t :tuple) (>= (length pattern) 2))
+      (do
+        (array/push preds ;(tuple/slice pattern 1))
+        (visit-pattern-2 anda gun preds parent-sym key (pattern 0)))
+      # match literal
+      (array/push anda ['= s pattern])))
+  # Compile the patterns
+  (each [pattern expression] patterns
+    (def b2g @{})
+    (def gun @{})
+    (def preds @[])
+    (visit-pattern-1 b2g nil nil pattern)
+    (def anda @['and])
+    (visit-pattern-2 anda gun preds nil nil pattern)
+    # Local unification
+    (def unify @[])
+    (each syms b2g
+      (when (< 1 (length syms))
+        (array/push unify [= ;syms])))
+    # Global unification
+    (eachp [binding syms] gun
+      (array/push unify [= binding ;syms]))
+    (sort unify)
+    (array/concat anda unify)
+    # Final binding
+    (def defs (seq [[k v] :in (sort (pairs b2g))] ['def k (first v)]))
+    (def unused-defs (seq [[k v] :in (sort (pairs b2g))] ['def k :unused (first v)]))
+    # Predicates
+    (unless (empty? preds)
+      (array/push anda ~(do ,;unused-defs (and ,;preds))))
+    (emit-branch (tuple/slice anda) ['do ;(if (next preds) unused-defs defs) expression]))
+  # Expand branches
+  (def stack @[else])
+  (each el (reverse accum)
+    (if (= :branch el)
+      (let [condition (array/pop stack)
+            truthy (array/pop stack)
+            if-form ~(if ,condition ,truthy
+                       ,(case (length stack)
+                          0 nil
+                          1 (stack 0)
+                          ~(do ,;(reverse stack))))]
+        (array/remove stack 0 (length stack))
+        (array/push stack if-form))
+      (array/push stack el)))
+  ~(do ,;(reverse stack)))
 (defn- macex-short-fn [arg &opt name]
   (var max-param-seen -1)
   (var vararg false)
-  (defn saw-special-arg [num] (set max-param-seen (max max-param-seen num)))
+  (defn saw-special-arg [num] (if (> num max-param-seen) (set max-param-seen num)))
   (def prefix (gensym))
   (defn on-binding [x]
     (if (string/has-prefix? '$ x)
@@ -1063,8 +1331,8 @@
           (def num (scan-number (string/slice x 1)))
           (if num
             (do
-              (assertf (nat? num) "expected indexed parameter, got %s" x)
-              (assertf (<= num 9999) "too many short-fn parameters (%s)" x)
+              (unless (nat? num) (error (string/format "expected indexed parameter, got %s" x)))
+              (unless (<= num 9999) (error (string/format "too many short-fn parameters (%s)" x)))
               (saw-special-arg num)
               (symbol prefix x))
             x)))
@@ -1073,6 +1341,34 @@
   (def name-splice (if name [name] [:short-fn]))
   (def fn-args (seq [i :range [0 (+ 1 max-param-seen)]] (symbol prefix '$ i)))
   ~(fn ,;name-splice [,;fn-args ,;(if vararg ['& (symbol prefix '$&)] [])] ,expanded))
+(defn- macex-import [path & args]
+  (unless (even? (length args)) (error (string/format "args should have even length: %n" args)))
+  (def argm @[])
+  (forv i 0 (/ (length args) 2)
+    (def k (args (* 2 i)))
+    (def v (args (+ 1 (* 2 i))))
+    (unless (keyword? k) (error (string/format "expected keyword, got %s: %n" (type k) k)))
+    (array/push argm k (case k :as (string v) :only ~(quote ,v) v)))
+  (tuple import* (string path) ;argm))
+(defn- macex-acquire-release [acq rel lock body]
+  (def l (gensym))
+  ~(do
+     (def ,l ,lock)
+     (,acq ,l)
+     (,(symbol "defer") (,rel ,l)
+       ,;body)))
+(defn- macex-delay [& forms]
+  (def state (gensym))
+  (def loaded (gensym))
+  ~((fn :delay []
+      (var ,state nil)
+      (var ,loaded nil)
+      (fn []
+        (if ,loaded
+          ,state
+          (do
+            (set ,loaded true)
+            (set ,state (do ,;forms))))))))
 (defn macex1 [x &opt on-binding]
   (when on-binding
     (when (symbol? x)
@@ -1129,11 +1425,9 @@
     (def entry (or (dyn h) {}))
     (def m (do (def r (get entry :ref)) (if r (in r 0) (get entry :value))))
     (def m? (in entry :macro))
-    (def core (macex-core-macro h))
     (cond
       s (keep-syntax t (s t))
       m? (do (setdyn :macro-form t) (m ;(tuple/slice t 1)))
-      core (do (setdyn :macro-form t) (core ;(tuple/slice t 1)))
       (keep-syntax! t (map recur t))))
   (case (type x)
     :tuple (if (= (tuple/type x) :brackets)
@@ -2111,3 +2405,122 @@
   (if-not found
     (print "documentation for value " x " not found.")))
 
+# The table of boot.janet's macros, by name, installed once (lower.sls, core-registrations).
+(defn- macex-boot-macros []
+  (def boot @{})
+  (defn each-of [kind] (fn [binding x & body] (macex-each-template binding x kind body)))
+  (defn assign [op] (fn [x & ns] ~(set ,x (,op ,x ,;ns))))
+  (defn collect [init add]
+    (fn [head & body]
+      (def $accum (gensym))
+      (macex-check-body body)
+      ~(do (def ,$accum ,(init)) (as-macro ,(boot 'loop) ,head (,add ,$accum (do ,;body))) ,$accum)))
+  (defn with-lock [acq rel] (fn [lock & body] (macex-acquire-release acq rel lock body)))
+  (each [name f]
+    [['defn macex-defn]
+     ['defmacro (fn [name & more] (macex-defn name :macro ;more))]
+     ['as-macro (fn [f & args] (f ;args))]
+     ['defmacro- (fn [name & more] (macex-defn name :macro :private ;more))]
+     ['defn- (fn [name & more] (macex-defn name :private ;more))]
+     ['def- (fn [name & more] ~(def ,name :private ,;more))]
+     ['var- (fn [name & more] ~(var ,name :private ,;more))]
+     ['toggle (fn [value] ~(set ,value (,not ,value)))]
+     ['++ (fn [x] ~(set ,x (,+ ,x ,1)))]
+     ['-- (fn [x] ~(set ,x (,- ,x ,1)))]
+     ['+= (assign +)] ['-= (assign -)] ['*= (assign *)] ['/= (assign /)] ['%= (assign %)]
+     ['assert macex-assert]
+     ['defdyn macex-defdyn]
+     ['assertf (fn [x fmt & args]
+                 (def v (gensym))
+                 ~(do
+                    (def ,v ,x)
+                    (if ,v
+                      ,v
+                      (,errorf ,fmt ,;args))))]
+     ['default (fn [sym val] ~(def ,sym :shadow (if (,= nil ,sym) ,val ,sym)))]
+     ['comment (fn [&] nil)]
+     ['if-not (fn [condition then &opt else] ~(if ,condition ,else ,then))]
+     ['when (fn [condition & body] ~(if ,condition (do ,;body)))]
+     ['unless (fn [condition & body] ~(if ,condition nil (do ,;body)))]
+     ['cond macex-cond] ['case macex-case] ['let macex-let] ['protect macex-protect]
+     ['and macex-and] ['or macex-or] ['try macex-try] ['with-syms macex-with-syms]
+     ['defer (fn [form & body] (macex-defer-impl :defer form body))]
+     ['edefer macex-edefer] ['prompt macex-prompt] ['chr macex-chr]
+     ['label (fn [name & body]
+               ~(do
+                  (def ,name @"")
+                  ,(macex-prompt name ;body)))]
+     ['with macex-with] ['if-let macex-if-let]
+     ['when-with (fn [[binding ctor dtor] & body]
+                   ~(as-macro ,(boot 'if-let) [,binding ,ctor]
+                              ,(macex-defer-impl :when-with [(or dtor :close) binding] body)))]
+     ['if-with (fn [[binding ctor dtor] truthy &opt falsey]
+                 ~(as-macro ,(boot 'if-let) [,binding ,ctor]
+                            ,(macex-defer-impl :if-with [(or dtor :close) binding] [truthy])
+                            ,falsey))]
+     ['forv (fn [i start stop & body] (macex-for-var-template i start stop 1 < + body))]
+     ['for (fn [i start stop & body] (macex-for-template i start stop 1 < + body))]
+     ['eachk (each-of :keys)] ['eachp (each-of :pairs)] ['each (each-of :each)]
+     ['repeat (fn [n & body]
+                (def iter (gensym))
+                ~(do (var ,iter ,n) (while (,> ,iter 0) ,;body (as-macro ,(boot '--) ,iter))))]
+     ['forever (fn [& body] ~(while true ,;body))]
+     ['loop (fn [head & body] (macex-loop1 boot body head 0))]
+     ['seq (collect (fn [] @[]) array/push)]
+     ['catseq (collect (fn [] @[]) array/concat)]
+     ['tabseq (fn [head key-body & value-body]
+                (def $accum (gensym))
+                ~(do (def ,$accum @{}) (as-macro ,(boot 'loop) ,head (,put ,$accum ,key-body (do ,;value-body))) ,$accum))]
+     ['generate (fn [head & body]
+                  (macex-check-body body)
+                  ~(,fiber/new (fn :generate [] (as-macro ,(boot 'loop) ,head (,yield (do ,;body)))) :yi))]
+     ['coro (fn [& body] (tuple fiber/new (tuple 'fn :coro '[] ;body) :yi))]
+     ['fiber-fn (fn [flags & body] (tuple fiber/new (tuple 'fn :fiber-fn '[] ;body) flags))]
+     ['when-let (fn [bindings & body] ~(as-macro ,(boot 'if-let) ,bindings (do ,;body)))]
+     ['juxt macex-juxt] ['tracev macex-tracev]
+     ['-> (macex-thread false)] ['->> (macex-thread true)]
+     ['-?> (macex-short-thread boot false)] ['-?>> (macex-short-thread boot true)]
+     ['as-> (macex-as 'let)] ['as?-> (macex-as (symbol "if-let"))]
+     ['with-dyns macex-with-dyns]
+     ['with-env (fn [env & body] ~(,resume (,fiber/new (fn :with-env [] ,;body) : ,env)))]
+     ['with-vars macex-with-vars] ['match macex-match]
+     ['varfn (fn [name & body]
+               (def [_ fbody metadata] (macex-varfn name ;body))
+               (def entry (gensym))
+               (def old-entry (gensym))
+               (def f (gensym))
+               ~(as-macro ,(boot 'let) [,old-entry (,dyn ',name)]
+                          (def ,entry (as-macro ,(boot 'or) ,old-entry @{:ref @[nil]}))
+                          (,setdyn ',name ,entry)
+                          (def ,f ,fbody)
+                          (,put-in ,entry [:ref 0] ,f)
+                          (,merge-into ,entry ',metadata)
+                          ,f))]
+     ['short-fn macex-short-fn]
+     ['comptime (fn [x] (eval x))]
+     ['compif (fn [cnd tru &opt fals] (if (eval cnd) tru fals))]
+     ['compwhen (fn [cnd & body] (if (eval cnd) ~(upscope ,;body)))]
+     ['import macex-import]
+     ['use (fn [& modules]
+             (def imports @[])
+             (each m modules (array/push imports ~(,import* ,(string m) :prefix "")))
+             ~(do ,;imports))]
+     ['doc (fn [&opt what] ~(,doc* ',what))]
+     ['ev/spawn (fn [& body] ~(,ev/go (fn :spawn [&] ,;body)))]
+     ['ev/do-thread (fn [& body] ~(,ev/thread (fn :do-thread [&] ,;body)))]
+     ['ev/spawn-thread (fn [& body] ~(,ev/thread (fn :spawn-thread [&] ,;body) nil :n))]
+     ['ev/with-lock (with-lock ev/acquire-lock ev/release-lock)]
+     ['ev/with-rlock (with-lock ev/acquire-rlock ev/release-rlock)]
+     ['ev/with-wlock (with-lock ev/acquire-wlock ev/release-wlock)]
+     ['ev/with-deadline (fn [sec & body]
+                          (def f (gensym))
+                          ~(as-macro ,(boot 'let) [,f (as-macro ,(boot 'coro) ,;body)]
+                                     (,ev/deadline ,sec nil ,f)
+                                     (,resume ,f)))]
+     ['ev/gather (fn [& bodies]
+                   (def thunks @[])
+                   (each body bodies (array/push thunks ~(fn :ev/gather [] ,body)))
+                   ~(,ev/go-gather ,thunks))]
+     ['delay macex-delay]]
+    (put boot name f))
+  boot)

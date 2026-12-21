@@ -34,7 +34,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! $method/tail $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name $arity-fail $setdyn $fiber/getenv $fiber/setenv
+    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! $method/tail $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jmacro-entry! jboot-macros! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-prefixes! jfn-plain-name jfn-named! jvar-ref jlate-ref jlate-set! $arity-fail $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/builtin-names $os/open $method
@@ -842,6 +842,8 @@
              [(jfiber? ds) (if (eqv? k 0) (jfiber-last ds) dflt)]
              [(abstract-get-able? ds) (let ([v (abstract-get ds k)]) (if (eq? v jnil) dflt v))]
              [(jext? ds) (let ([g (jext-op ds 0)]) (if g (let ([v (g ds k)]) (if (eq? v jnil) dflt v)) dflt))]
+             [(symbol? ds) ($get (symbol->string ds) k dflt)]
+             [(jkw? ds) ($get (jkw-name ds) k dflt)]
              ;; Like janet_get: any other type has no keys, so the lookup misses.
              [else dflt])]))
   ;; janet_getindex (GET_INDEX, used by bracket destructuring): a non-indexable value is an
@@ -1171,11 +1173,11 @@
           [(and (jext? f) (jext-op f 2)) => (lambda (c) (apply c f args))]
           [(not (and (pair? args) (null? (cdr args))))
            (jfail "~a called with ~a arguments, possibly expected 1" ($describe f) (length args))]
-          [(or (hashtable? f) (jarray? f) (vector? f) (pair? f) (null? f) (string? f) (jbuffer? f) (symbol? f) (jproc? f) (jstream? f) (jsock? f) (jfile? f) (jext? f)) ($get f (car args))]
+          [(or (hashtable? f) (jarray? f) (vector? f) (pair? f) (null? f) (string? f) (jbuffer? f) (jproc? f) (jstream? f) (jsock? f) (jfile? f) (jext? f)) ($in f (car args))]
           ;; janet_in on the argument: it must be a data structure.
           [(or (hashtable? (car args)) (jarray? (car args)) (vector? (car args)) (pair? (car args)) (null? (car args))
                (string? (car args)) (jbuffer? (car args)) (abstract-get-able? (car args)) (jext? (car args)))
-           ($get (car args) f)]
+           ($in (car args) f)]
           [else (jfail "expected string, symbol, keyword, array, tuple, table, struct or buffer, got ~a" ($describe (car args)))]))
   (define (abstract-get-able? x) (or (jproc? x) (jstream? x) (jsock? x) (jaddr? x) (jfile? x) (jrng? x) (jpeg? x) (jchan? x) (jtchan? x) (jint? x) (jparser? x)))
 
@@ -1310,7 +1312,18 @@
           [(jint? x) (string-append "<" (int-type-name x) " " (number->string (jint-v x)) ">")]
           [(and (jext? x) (jext-op x 3)) => (lambda (f) (string-append "<" (jext-name x) " " (f x) ">"))]
           [(scalar-string x) => (lambda (s) s)]
+          [(procedure? x) (function-text x)]
           [else (opaque-name (ref-type-name x) x)]))
+  ;; pp.c janet_to_string_b: a function prints as <function name> and a C function as
+  ;; <cfunction name>; only a function without a name shows its address.
+  (define (function-text f)
+    (let ([n (jfn-name f)])
+      (cond [(and n (let ([s (string->symbol n)]) (and (janet-cfunction-name? s) (eq? (core-function-name f) s))))
+             (string-append "<cfunction " n ">")]
+            [n (string-append "<function " n ">")]
+            [(core-function-name f)
+             => (lambda (n) (string-append (if (janet-cfunction-name? n) "<cfunction " "<function ") (symbol->string n) ">"))]
+            [else (opaque-name "function" f)])))
 
   ;; janet_compare's total order: by type (JanetType enum order), then by value; reference
   ;; types by identity, for which the stand-in address serves.
@@ -1327,14 +1340,38 @@
     (let ([n (table-lookup $make-image-dict (jkey f) #f)]) (and (symbol? n) n)))
   ;; The Janet name of a compiled function (lowering binds a named fn as $:name), or #f.
   (define (jfn-name f)
-    (let* ([o (and (procedure? f) (inspect/object f))]
-           [c (and o (eq? (o 'type) 'procedure) (o 'code))]
-           [n (and c (c 'name))])
-      (and (string? n) (fx> (string-length n) 2) (char=? (string-ref n 0) #\$) (char=? (string-ref n 1) #\:)
-           (substring n 2 (string-length n)))))
-  ;; A function's name as Janet's %v prints it in errors: <function name>, or its address.
-  (define (fn-error-name f)
-    (let ([n (jfn-name f)]) (if n (string-append "<function " n ">") ($describe f))))
+    (or (and (procedure? f) (hashtable-ref fn-names f #f))
+        (let* ([o (and (procedure? f) (inspect/object f))]
+               [c (and o (eq? (o 'type) 'procedure) (o 'code))]
+               [n (and c (c 'name))]
+               [len (if (string? n) (string-length n) 0)])
+          (define (from i) (jfn-plain-name (substring n i len)))
+          (cond [(and (fx> len 2) (char=? (string-ref n 0) #\$) (char=? (string-ref n 1) #\:))
+                 ;; (fn :name ...) is bound as $::name.
+                 (from (if (and (fx> len 3) (char=? (string-ref n 2) #\:)) 3 2))]
+                ;; A closure is %janet-envs-N:name (see lower.sls, build-lambda).
+                [(and (fx> len 12) (string=? (substring n 0 12) "%janet-envs-"))
+                 (let loop ([i 12])
+                   (cond [(fx>= (fx+ i 1) len) #f] [(char=? (string-ref n i) #\:) (from (fx+ i 1))] [else (loop (fx+ i 1))]))]
+                [else #f]))))
+  ;; The name in its own file of a function lowering renamed: a module's top-level name
+  ;; has the import's prefix, and a private one the form "where private name".
+  (define fn-prefixes '())
+  (define (jfn-prefixes! ps) (set! fn-prefixes ps))
+  (define (jfn-plain-name n)
+    (let* ([len (string-length n)] [mark " private "] [k (string-length mark)])
+      (let loop ([i 0])
+        (cond [(fx<= (fx+ i k) len)
+               (if (and (char=? (string-ref n i) #\space) (string=? (substring n i (fx+ i k)) mark))
+                   (substring n (fx+ i k) len)
+                   (loop (fx+ i 1)))]
+              [(find (lambda (p) (let ([m (string-length p)]) (and (fx< m len) (string=? p (substring n 0 m))))) fn-prefixes)
+               => (lambda (p) (substring n (string-length p) len))]
+              [else n]))))
+  ;; Names given to functions whose code is named otherwise: the ports of boot.janet's macros.
+  (define fn-names (make-weak-eq-hashtable))
+  (define (jfn-named! f name) (hashtable-set! fn-names f name) f)
+  (define (fn-error-name f) ($describe f))
   ;; The error for calling f with n arguments: vm.c's for a function (expected def->arity,
   ;; here the parameters the arity mask shows), janet_arity/janet_fixarity's for a builtin.
   ;; corelib.c builds these with janet_quick_asm: they are functions, reported as vm.c does.
@@ -1561,6 +1598,7 @@
           [(jkw? x) (jkw-name x)]
           [(jint? x) (number->string (jint-v x))]
           [(and (jext? x) (jext-op x 3)) => (lambda (f) (f x))]
+          [(procedure? x) (function-text x)]
           [else (or (scalar-string x) (opaque-name (ref-type-name x) x))]))
   ;; Addresses, as Janet prints them. Janet's objects never move, so an object prints the same
   ;; address for its whole life and no two live objects share one. Chez's collector moves
@@ -1630,7 +1668,8 @@
   (define ($xprin to . xs) (print-to to #f (lazy-strings xs) #f))
   (define ($xprint to . xs) (print-to to #f (lazy-strings xs) #t))
   (define ($string/join parts . sep)
-    (let ([sep (if (null? sep) "" (car sep))] [ps (let loop ([xs ($->list parts)] [i 0])
+    (let ([sep (cond [(null? sep) ""] [(symbol? (car sep)) (symbol->string (car sep))] [(jkw? (car sep)) (jkw-name (car sep))] [else (car sep)])]
+          [ps (let loop ([xs ($->list parts)] [i 0])
                 ;; string.c janet_string_join: every part must be a byte sequence.
                 (if (null? xs) '()
                     (let ([x (car xs)])
@@ -2256,6 +2295,9 @@
   (define $fiber/new
     (case-lambda
       [(f) ($fiber/new f ($kw "y"))]
+      [(f flags env)
+       (unless (or (table? env) (eq? env jnil)) (jfail "bad slot #2, expected table, got ~a" ($describe env)))
+       (let ([fb ($fiber/new f flags)]) (unless (eq? env jnil) (jfiber-env-set! fb env)) fb)]
       [(f flags)
        (unless (procedure? f) (jfail "bad slot #0, expected function, got ~a" ($describe f)))
        ;; fiber.c checks min_arity at fiber/new time, not at the first resume.
@@ -2300,15 +2342,36 @@
   (define (current-env) (if current-fiber (jfiber-env current-fiber) top-env))
   (define (ensure-env!)
     (or (current-env) (let ([t (new-table)]) (jfiber-env-set! current-fiber t) t)))
-  ;; Macros the compiled program defines, when it uses macex/macex1 (the compiler then emits
-  ;; a registration per defmacro): symbol -> the binding table Janet keeps in its environment,
-  ;; @{:macro true :value f}, which `dyn` returns for that symbol unless it is rebound.
+  ;; Core macros, when the program uses macex/macex1: symbol -> the binding table Janet keeps
+  ;; in its root environment, @{:macro true :value f}, which `dyn` returns for that symbol
+  ;; unless it is rebound.
   (define macro-table (make-eq-hashtable))
-  (define (jmacro-register! name f)
-    (let ([t (new-table)])
+  ;; boot.janet's macros as functions (the prelude's boot-macros), with their names: what
+  ;; (dyn 'when) gives and macex1 expands, and what a core macro's name evaluates to.
+  ;; Installed once, by the first program or eval code that needs them; a macro the program
+  ;; has defined under the same name keeps its entry.
+  (define boot-macro-values (make-eq-hashtable))
+  (define boot-macro-names (make-weak-eq-hashtable))
+  (define (jboot-macros! table)
+    (when (fx= (hashtable-size boot-macro-values) 0)
+      (let-values ([(ks vs) (hashtable-entries table)])
+        (vector-for-each
+          (lambda (k f)
+            (hashtable-set! fn-names f (symbol->string k))
+            (hashtable-set! boot-macro-names f k)
+            (hashtable-set! boot-macro-values k f)
+            (unless (hashtable-contains? macro-table k) (jmacro-register! k f)))
+          ks vs))))
+  (define (jboot-macro name) (hashtable-ref boot-macro-values name #f))
+  (define (jboot-macro-name f) (hashtable-ref boot-macro-names f #f))
+  (define (jmacro-register! name f) (hashtable-set! macro-table name (macro-entry f '())))
+  (define (macro-entry f attrs)
+    (let ([t (apply $make-table attrs)])
       (hashtable-set! t ($kw "macro") #t)
       (hashtable-set! t ($kw "value") f)
-      (hashtable-set! macro-table name t)))
+      t))
+  ;; The program's own macros are in its environment, as Janet's defmacro puts them.
+  (define (jmacro-entry! name f . attrs) ($setdyn name (macro-entry f attrs)))
   ;; Functions with &keys or &named parameters -> #(arity named-keys), named-keys a list of
   ;; keywords (&named) or #f (&keys), for the compiler's call lints (compile.c janetc_call).
   (define keys-fns (make-weak-eq-hashtable))
@@ -2328,6 +2391,24 @@
     (let ([r (make-jarray (vector v) 1)])
       ($setdyn name (apply $make-table (append kvs (list ($kw "ref") r))))
       r))
+  ;; The array holding a var that varfn made, for the forms after it (lower.sls, after-varfns).
+  (define (jvar-ref name)
+    (let ([e (env-entry name)]) (if (table? e) ($get e ($kw "ref")) jnil)))
+  ;; A name's entry in the current environment, or in the program's when the current fiber's
+  ;; has none: compiled code refers to the program's bindings wherever it runs.
+  (define (env-entry name)
+    (let ([e ($dyn name)]) (if (table? e) e (table-lookup top-env name jnil))))
+  ;; A name some varfn may have bound by the time it is used.
+  (define (jlate-ref name)
+    (let ([e (env-entry name)])
+      (cond [(not (table? e)) (jfail "unknown symbol ~a" name)]
+            [(jarray? ($get e ($kw "ref"))) ($get ($get e ($kw "ref")) 0)]
+            [else ($get e ($kw "value"))])))
+  (define (jlate-set! name v)
+    (let ([e (env-entry name)])
+      (if (and (table? e) (jarray? ($get e ($kw "ref"))))
+          ($put ($get e ($kw "ref")) 0 v)
+          (jfail "unknown symbol ~a" name))))
   (define ($fiber/getenv f) (or (jfiber-env f) jnil))
   (define ($fiber/setenv f t)
     (jfiber-env-set! f (if (eq? t jnil) #f (begin (unless (table? t) (jfail "bad slot #1, expected table, got ~a" ($describe t))) t)))
@@ -5103,7 +5184,11 @@
 
   (define (peg-input who x)
     (cond [(string? x) (s->bv x)] [(jbuffer? x) (bytes-of who x)]
-          [else (jfail "~a: expected string or buffer, got ~a" who ($describe x))]))
+          ;; janet_getbytes: symbols and keywords are byte sequences too.
+          [(symbol? x) (peg-input who (symbol->string x))]
+          [(jkw? x) (peg-input who (jkw-name x))]
+          [else (jfail "bad slot #~a, expected string, symbol, keyword or buffer, got ~a"
+                       (if (memq who '(peg/replace peg/replace-all)) 2 1) ($describe x))]))
   (define ($peg/match p text . opt)
     (with-pinned text (lambda () (apply peg-match p text opt))))
   (define (peg-match p text . opt)
@@ -5740,7 +5825,7 @@
 
   ;; ---- core library tail (C functions of Janet's corelib, math, array, buffer, table) -------
   (define ($cmp a b) (jcompare a b))
-  (define $compare $cmp)
+  (define ($compare a b) ($cmp a b))
   ;; janet_next: keys in iteration order; nil starts and ends the walk.
   (define $next
     (case-lambda
@@ -6042,9 +6127,8 @@
     (with-mutex protos-lock (hashtable-set! tuple-maps t (cons line col)))
     t)
   (define ($slice ds . opt)
-    (cond [(or (string? ds) (jbuffer? ds)) (apply $string/slice ds opt)]
-          [(jkw? ds) (apply $keyword/slice ds opt)]
-          [(symbol? ds) (string->symbol (apply $string/slice (symbol->string ds) opt))]
+    ;; corelib.c: any byte sequence slices to a string.
+    (cond [(or (string? ds) (jbuffer? ds) (jkw? ds) (symbol? ds)) (apply $string/slice ds opt)]
           [else (list->vector (slice-list 'slice ds opt))]))
   (define ($reverse ds)
     ;; As boot.janet: bytes reverse into a buffer, anything else into an array.
@@ -6704,8 +6788,9 @@
                                (and (not (jlock-owner l)) (fx= (jlock-readers l) 0) (begin (jlock-owner-set! l me) #t)))))
       l))
   (define ($ev/release-lock l) (lock-check 'ev/release-lock l) (with-mutex (jlock-m l) (jlock-owner-set! l #f)) l)
-  (define $ev/acquire-wlock $ev/acquire-lock)
-  (define $ev/release-wlock $ev/release-lock)
+  ;; Procedures of their own, so each has its name.
+  (define ($ev/acquire-wlock l) ($ev/acquire-lock l))
+  (define ($ev/release-wlock l) ($ev/release-lock l) l)
   (define ($ev/acquire-rlock l)
     (lock-check 'ev/acquire-rlock l)
     (let ([me (get-thread-id)])
@@ -8297,7 +8382,9 @@
         (for-each
           (lambda (s)
             (let ([str (symbol->string s)])
-              (when (and (fx> (string-length str) 1) (char=? (string-ref str 0) #\$))
+              (when (and (fx> (string-length str) 1) (char=? (string-ref str 0) #\$)
+                         ;; Internal names for table, struct and array.
+                         (not (memq s '($make-table $make-struct $make-array))))
                 (let ([v (guard (c [#t #f]) (top-level-value s e))])
                   (when (procedure? v)
                     (let ([name (string->symbol (substring str 1 (string-length str)))])
@@ -8415,7 +8502,7 @@
                                            (fold-left (lambda (m u) (max m (fx+ (cadr u) 1))) 0 mine))])
                            (vector-set! specs k (cons* token size slots))))
                        (values def specs))))])))))
-  ;; Janet's env count for a closure: lowering names a lambda %janet-envs-N when it refers to
+  ;; Janet's env count for a closure: lowering names a lambda %janet-envs-N:name when it refers to
   ;; the locals of N enclosing functions (Chez may drop the captured variables themselves).
   (define (free-count x)
     (let* ([o (and (procedure? x) (inspect/object x))]
@@ -8424,7 +8511,10 @@
            [pre "%janet-envs-"])
       (or (and (string? name) (fx> (string-length name) (string-length pre))
                (string=? (substring name 0 (string-length pre)) pre)
-               (let ([n (string->number (substring name (string-length pre) (string-length name)))])
+               (let ([n (let loop ([i (string-length pre)])
+                          (if (or (fx= i (string-length name)) (char=? (string-ref name i) #\:))
+                              (string->number (substring name (string-length pre) i))
+                              (loop (fx+ i 1))))])
                  (and (fixnum? n) (fxmin 127 n))))
           0)))
   ;; Janet's fiber status codes (JANET_STATUS_*), for the flags word of a marshalled fiber.

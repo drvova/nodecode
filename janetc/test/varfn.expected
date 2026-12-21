@@ -1,0 +1,43 @@
+(:second 1)
+(:second 2)
+<function named-in-module> <function priv> <function hook>
+:end
+(:new 3)
+:set
+2
+:set
+:from-eval
+(:mie 1)
+:generated
+:late
+:late-set
+:late-again
+(:late-again :third)
+10
+(1 2 (3 4))
+3
+"(dv q)\n\ndocs here"
+true
+true
+"unknown symbol zz"
+"unknown symbol zz"
+"unknown symbol zz"
+"(macro) expected integer key for tuple in range [0, 0), got 0"
+"macro arity mismatch, expected at least 1, got 0"
+"expected function parameters"
+:rebound-inside
+2
+:spawned
+@[:spawned :spawned]
+(1 2 3)
+<function fixed>
+1
+1
+<function map>
+@[2 3]
+(true true "(bar a &opt b)\n\ndoc" 1 1)
+(true "(bar a)\n\n" true)
+(false "(macro) invalid metadata 1")
+3
+:shadow
+:shadow

@@ -1,0 +1,18 @@
+# (defn name :macro ...) and (def name :macro ...) define macros; the program's macros have
+# environment entries, so runtime eval expands them.
+(defn mm :macro [x] ~(+ 1 ,x))
+(pp (mm 2))
+(def md :macro "doc" (fn [x] ~(do ,x ,x)))
+(md (print 1))
+(pp (eval '(md 3)))
+(eval '(defn me :macro [x] ~(+ 1 ,x)))
+(pp (eval '(me 5)))
+(eval '(defn assert [& x] [:mine ;x]))
+(pp (eval '(assert 1)))
+(pp (get (dyn 'mm) :macro))
+(let [mm 3] (pp (mm 9)))
+(defmacro dd "Docs." :tag [x & y] x)
+(pp (get (dyn 'dd) :doc)) (pp (get (dyn 'dd) :tag))
+(eval '(defmacro de "Docs2." [x & y] x))
+(pp (get (dyn 'de) :doc)) (pp ((get (dyn 'de) :value) 7)) (pp (get (get (dyn (quote de)) :source-map) 0))
+(pp (macex1 '(dd 1 2)))

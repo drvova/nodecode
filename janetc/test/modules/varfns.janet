@@ -1,0 +1,6 @@
+(varfn hook [x] [:orig x])
+(defn call-hook [x] (hook x))
+(defn- priv [] :p)
+(def pfn priv)
+(defn named-in-module [] 1)
+(varfn hook [x] [:second x])
