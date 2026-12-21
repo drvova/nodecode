@@ -680,6 +680,8 @@
     # Why the list could not be read, said over its rows (the Connect row
     # stays, so the list is never empty and the empty label never shows).
     (var load-error (when (model :disconnected) "the organism is not connected"))
+    # Whether the list has been read: before, no models is no news.
+    (var listed false)
     (var d nil)
     # Setup's model step has no tabs: it picks the main model alone.
     (defn on-tab [] (if setup "main" (get-in d [:tabs (or (d :tab) 0) :value])))
@@ -806,6 +808,14 @@
                      setup @[;(if load-error [(row :label (string "Couldn't load models: " load-error) :heading true :tone :danger)] [])
                              ;(by-heading (if provider (filter |(not ($ :heading)) model-rows) model-rows))]
                      @[;(if load-error [(row :label (string "Couldn't load models: " load-error) :heading true :tone :danger)] [])
+                       # A provider that lists none says so, and what to do,
+                       # over the Connect row: not a list that looks broken.
+                       ;(if (and provider listed (not load-error) (not (find |(not ($ :heading)) model-rows)))
+                          [(row :label (if (local-provider? (get (provider/providers) provider {}))
+                                         (string "No models from " provider ": start it on this machine, then open /models again")
+                                         (string "No models listed under " provider))
+                                :heading true :tone :muted)]
+                          [])
                        ;(auxiliary-rows aux model-rows) ;(decider-rows decider)
                        (row :label "Connect a provider…" :value :connect :detail "save a provider's key")
                        ;model-rows ;(backup-rows state model-rows)]))
@@ -848,6 +858,7 @@
     (defn take-models [model v]
       (when (= d (dialog/current model))
         (set load-error (v :error))
+        (set listed true)
         (def rows (if (v :error) @[] (models-rows v)))
         (set model-rows (if provider (filter |(or (= provider ($ :key)) (and ($ :heading) (= provider ($ :label)))) rows) rows))
         (mark-rows)

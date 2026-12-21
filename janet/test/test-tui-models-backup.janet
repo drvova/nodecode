@@ -242,6 +242,31 @@
   (check (= "/api/gateway/models" (last paths)) "the list read again after it")
   (check (< 1 (length (filter |(= "/api/gateway/models" $) paths))) "twice in all"))
 
+(deftest "/models of a provider that lists no models says so over the Connect row, and what to do for a local one"
+  (def model (m/make-model :session-id "s-mb-none"))
+  (frame/update model (msg/window-size 80 24))
+  (models/open-models-picker model :provider "nobody")
+  (def d (dialog/current model))
+  (def rows (dialog/picker-visible-rows d))
+  (check (= "No models listed under nobody" ((first rows) :label)) (string/format "%j" (map |($ :label) rows)))
+  (check ((first rows) :heading) "a row that cannot be picked")
+  (check (= :connect ((dialog/picker-highlighted-row d) :value)) "the highlight on the Connect row, past it")
+  (dialog/set-dialog model nil)
+  (def saved (slurp (paths/config-path)))
+  (spit (paths/config-path) `{"general": {"default_model": {"provider": "acme", "model": "m1"}},
+  "providers": {"acme": {"sdk": "openai-completions", "base_url": "https://a.example.invalid/v1", "models": ["m1", "m2"]},
+                "loc": {"sdk": "openai-completions", "base_url": "http://127.0.0.1:9/v1", "models": []}}}`)
+  (config/invalidate)
+  (models/open-models-picker model :provider "loc")
+  (def first-row (first (dialog/picker-visible-rows (dialog/current model))))
+  (check (= "No models from loc: start it on this machine, then open /models again" (first-row :label)) (first-row :label))
+  (dialog/set-dialog model nil)
+  (spit (paths/config-path) saved)
+  (config/invalidate)
+  (models/open-models-picker model :provider "acme")
+  (check (not (find |(string/has-prefix? "No models" $) (visible model))) "a provider with models says nothing of the kind")
+  (dialog/set-dialog model nil))
+
 (deftest "/models: away from the organism the list says why it is empty, at once"
   (array/clear calls)
   (def model (m/make-model :session-id "s-mb"))
