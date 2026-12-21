@@ -5352,4 +5352,25 @@
   (check (= :developer (model :tool-detail)) "and lands")
   (put model :tool-detail :standard))
 
+(deftest "slash menu: at 20 to 28 columns the keys give way, so /help and /sessions show whole"
+  # 20 columns leave eight for a name beside the scroll rail: /sessions
+  # loses its last letter there, but no key takes the rest.
+  (def model (frame-model 20 14))
+  (type-string model "/")
+  (press model :down)
+  (press model :down)
+  (def narrow (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (and (rows-carry? narrow "› /sessio") (rows-carry? narrow "/help") (not (rows-carry? narrow "ctrl+s")))
+         (string "20: the names before the keys:\n" (string/join narrow "\n")))
+  (each w [22 24 26 28]
+    (def model (frame-model w 14))
+    (type-string model "/")
+    (press model :down)
+    (press model :down)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def shown (string/join rows "\n"))
+    (check (not (find |(string/find "…" $) rows)) (string w ": no name cut:\n" shown))
+    (check (rows-carry? rows "› /sessions") (string w ": the selected row whole:\n" shown))
+    (check (rows-carry? rows "/help") (string w ": /help whole:\n" shown))))
+
 (finish)

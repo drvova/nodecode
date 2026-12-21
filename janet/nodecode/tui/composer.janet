@@ -720,11 +720,18 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       # has no box and spans the window, the window's: one frame either way.
       (def box (if (m/shell-footer? (model :term-height)) (m/composer-box-width width) (- width margin)))
       (def surface (unless (= (theme/effective-color-profile) :none) ((theme/style-for-tone :user-block) :bg)))
-      (def all-hotkeys (map |(suggestion-hotkey model $) rows))
-      (def hotkeys (array/slice all-hotkeys top (+ top visible)))
-      (def key-width (max 0 ;(map |(if $ (theme/text-display-width $) 0) all-hotkeys)))
       (def scrolls (> count visible))
-      (def text-room (max 1 (- box (if scrolls 5 0) (if (pos? key-width) (+ 2 key-width) 0))))
+      (def room (- box (if scrolls 5 0)))
+      (def keyed (map |(suggestion-hotkey model $) rows))
+      (def keyed-width (max 0 ;(map |(if $ (theme/text-display-width $) 0) keyed)))
+      # The keys give way before a name is cut: a narrow menu shows
+      # `/sessions' whole and no `ctrl+s', not `/…  ctrl+s'.
+      (def keys-fit (>= (- room (+ 2 keyed-width) (max 0 (- indent 2)) 2)
+                        (max 0 ;(map |(theme/text-display-width ($ :text)) rows))))
+      (def all-hotkeys (if keys-fit keyed (map (fn [_] nil) keyed)))
+      (def hotkeys (array/slice all-hotkeys top (+ top visible)))
+      (def key-width (if keys-fit keyed-width 0))
+      (def text-room (max 1 (- room (if (pos? key-width) (+ 2 key-width) 0))))
       # A file's path too long for the menu keeps its name: the folders
       # between give way (`@packages/…/sidebar/Item.tsx').
       (defn row-label [r room]
