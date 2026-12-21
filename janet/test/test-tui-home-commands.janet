@@ -4568,4 +4568,13 @@ print(json.dumps(res))
     (check (= line (editor/value (model :editor))) (string line " keeps the line"))
     (history/replace-composer-text model "")))
 
+(deftest "/import with a slip on an agent's name names the agent it nearly spells, and where the agents are listed"
+  (def model (frame-model 100 30))
+  (each [line said] [["/import codx" "No agent or folder named “codx”: did you mean “codex”? /import alone lists the agents found here"]
+                     ["/import nosuchagent" "No agent or folder named “nosuchagent”: /import alone lists the agents found here"]]
+    (run-line model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line " keeps the line"))
+    (history/replace-composer-text model "")))
+
 (finish)
