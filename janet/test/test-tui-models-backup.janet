@@ -287,7 +287,7 @@
   (def s (dialog/current model))
   (check (and s (dialog/sheet? s)) "back on the sheet")
   (frame/compose-frame model)
-  (check (= "Model: acme/m2" (get-in s [:flash 0])) (string/format "the pick said on the sheet's key row: %j" (s :flash)))
+  (check (= "m2 is the default model" (get-in s [:flash 0])) (string/format "the pick said on the sheet's key row, by its name in the list: %j" (s :flash)))
   (check (nil? (composer/active-status model)) "not left in the composer behind it")
   (dialog/set-dialog model nil)
   (put model :return-to nil) (put model :return-on-pick nil)

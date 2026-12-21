@@ -284,8 +284,9 @@
   picked-or-nil said).  QUIET says nothing on success and hands THEN the
   line it held as SAID: the next view (setup's next step, the effort view)
   would lose its hints under a status, so it says it after.  The model the
-  session already runs on is said as already on it."
-  [model tokens lands then &named quiet]
+  session already runs on is said as already on it; a new default by NAME,
+  the model's name in the list, as its already-default line says it."
+  [model tokens lands then &named quiet name]
   (def [p mdl] tokens)
   (def [now-p now-mdl] (paint/footer-identity model))
   (def already (and (= lands :session) (= p now-p) (= mdl now-mdl)))
@@ -297,7 +298,10 @@
                 (leave-backups
                   model tokens
                   (fn [model left]
-                    (let [said (string (if already "Already on " "Model: ") p "/" mdl (if left " (taken out of the backups: a backup must be another model)" ""))
+                    (let [said (string (cond (= lands :default) (string (or name (string p "/" mdl)) " is the default model")
+                                             already (string "Already on " p "/" mdl)
+                                             (string "Model: " p "/" mdl))
+                                       (if left " (taken out of the backups: a backup must be another model)" ""))
                           held (and quiet (not= "failed" (v "shared_config")))]
                       (paint/refresh-target model)
                       (unless held
@@ -792,7 +796,8 @@
                                                      (when ok (show model (string said " · reasoning effort: " (or effort "Default")))))))
                                    :on-cancel (fn [model] (show model said)))))
                              :quiet true)
-                 (land-model model tokens lands then :quiet setup))
+                 (land-model model tokens lands then :quiet setup
+                             :name (get (find |(deep= tokens ($ :value)) model-rows) :label)))
                nil)
              :kind :models :searchable true :search (or search "") :search-placeholder "Type to search models…"
              :empty-label "Loading the model list…"
