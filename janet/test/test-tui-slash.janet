@@ -6445,4 +6445,20 @@
   (when (os/stat "/etc")
     (check (nil? (slash/parse-slash-input "/etc/hosts explain this")) "a path past a real folder stays a path")))
 
+(deftest "slash menu at 200 columns: a key sits by its row's words though a row with no key far down the list says much more"
+  (def voice "How this room's answers come back: words only (off), a voice message for voice notes (on) or for every answer (tts); replies says which is set")
+  (slash/set-gateway-commands [{"name" "voice" "description" voice}])
+  (def model (frame-model 200 30))
+  (type-string model "/")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def row (find |(string/find "Show commands and key bindings" $) rows))
+  (def said-end (and row (+ (string/find "Show commands and key bindings" row) (length "Show commands and key bindings"))))
+  (def gap (and row (string/find "?" row said-end)))
+  (check (and gap (< (- gap said-end) 40)) (string "the ? sits near its words, not far out:\n" row))
+  (history/replace-composer-text model "")
+  (type-string model "/vo")
+  (def shown (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find voice shown) (string "/voice's words stay whole:\n" shown))
+  (slash/set-gateway-commands []))
+
 (finish)

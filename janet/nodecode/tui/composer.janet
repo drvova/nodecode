@@ -902,10 +902,13 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       (def details (>= (detail-room aliases) 12))
       (defn label-width [r] (label-width* r aliases))
       (def widest (widest-of aliases))
-      # The text column as wide as its widest row asks, no wider: on a wide
-      # window the keys sit by the words they go with, the slack after them.
+      # The text column as wide as its widest row with a key asks, no wider:
+      # on a wide window the keys sit by the words they go with, the slack
+      # after them.  A row with no key runs on past them (its :width below),
+      # so one long description far down the list moves no key.
+      (def key-rows (let [k (seq [[i r] :pairs rows :when (get all-hotkeys i)] r)] (if (empty? k) rows k)))
       (def text-width (min (+ (max 0 (- indent 2)) 2 widest 2
-                              (max 0 ;(map |(theme/text-display-width (or ($ :detail) "")) rows)))
+                              (max 0 ;(map |(theme/text-display-width (or ($ :detail) "")) key-rows)))
                            text-room))
       (def body
         (seq [[i r] :pairs window]
@@ -920,8 +923,8 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                               ;(if-let [a (alias-shown r aliases)] [(seg :text (string " (" a ")") :tone :muted :target target)] [])
                               (seg :text (lay/spaces gap) :tone :user-block :target target)
                               (seg :text (if details (r :detail) "") :tone (if selected :user-block :muted) :target target)]
-                       # A row with no key takes the key lane for its words.
-                       :width (if h text-width (+ text-width lane))})
+                       # A row with no key takes the key lane and the slack for its words.
+                       :width (if h text-width (+ text-room lane))})
             # A row with a key keeps the lane (two columns of lead), so its
             # description never runs into the key and all cut at one column.
             ;(if (and h (pos? key-width))
