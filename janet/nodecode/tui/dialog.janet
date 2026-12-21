@@ -1112,11 +1112,14 @@
                   (if (dialog :summary-scrolls) (summary-window-end dialog 0 fits)
                     (max 0 ;(filter |(<= $ fits) breaks)))
                   fits)
-          # A window that pages and would hold only the first part (the
-          # walk's state) over blank rows shows the next part's start
-          # under it: PgDn then opens on that part whole.
+          # A window that pages and would hold only the walk's state (its
+          # first :summary-state-parts parts) over blank rows shows the
+          # next part's start under it: PgDn then opens on that part
+          # whole.  A guide's own first step ends its window whole.
+          state (or (dialog :summary-state-parts) 0)
           shown (if (or (zero? shown)
-                        (and (dialog :summary-scrolls) (= shown (get (dialog :summary-breaks) 1))))
+                        (and (dialog :summary-scrolls) (pos? state)
+                             (= shown (get (dialog :summary-breaks) state))))
                   fits shown)
           hidden (- (length rows) shown)
           marker [(seg :text (summary-marker dialog hidden 0) :tone :muted)]]
@@ -1129,7 +1132,9 @@
   (`summary-marker'), never a cut nothing marks.  A summary of wrapped parts
   names where each starts (:summary-breaks, row indexes): the cut falls
   there, never inside a part but the first, whose start (the walk's state)
-  beats nothing.  A summary that scrolls (:summary-scrolls, moved by
+  beats nothing; where the first :summary-state-parts parts are a walk's
+  state, a paging first window shows the next part's start under them.
+  A summary that scrolls (:summary-scrolls, moved by
   PgUp/PgDn) shows the rows from :summary-offset on, cut at a part's start
   too; scrolled to its end, the line counting the rows above comes first,
   over the rows it counts.  A summary cut to one row shows that row and

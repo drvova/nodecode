@@ -1518,4 +1518,35 @@
     (check (deep= up (reverse down)) (string/format "PgDn %j, PgUp %j" down up))
     (press model :escape)))
 
+(deftest "gateway setup: Telegram's own guide at 56x18 ends its first window between whole steps, and PgDn shows no row twice"
+  (def guide (string "message @BotFather: /newbot, then copy the token it answers with — it is kept in a file or an environment variable, never in the config;"
+                     " for a group, /setprivacy Disable lets the bot read every group message (else keep require_mention true and mention it), then add the bot to the group;"
+                     " send the bot a message first: a chat is picked by name only once it has written to the bot, and not while a running lane is reading it."))
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call
+       (fn [model] (fn [method path body]
+                     (cond
+                       (= path "/api/gateway/cells") @{"cells" @[@{"name" "channel-telegram" "on" true}]}
+                       (and (= method "GET") (= path "/api/gateway/config"))
+                       @{"sections" @[@{"key" "channels.telegram" "path" @["channels" "telegram"] "check" true "enabled" true
+                                        "guide" guide
+                                        "secret" @{"noun" "token" "env" "token_env" "file" "token_file"} "fields" @[]}]}
+                       (error (string "no stub for " method " " path))))))
+  (defer (set channel-setup/make-call saved)
+    (def model (session-model 56 18))
+    (channel-setup/open-channel-setup model "telegram")
+    (settle model |(and $ ($ :input-label)))
+    (defn shown [] (frame/compose-frame model)
+      (seq [r :in (dialog/summary-shown (dialog/current model))
+            :let [t (string/trim (string/join (map |(get $ :text "") r)))]
+            :unless (or (empty? t) (string/has-prefix? "…" t))] t))
+    (def one (shown))
+    (press model :page-down)
+    (def two (shown))
+    (def text (string/format "page 1 %j\npage 2 %j" one two))
+    (check (not (find |(string/find "group" $) one)) (string/format "page 1 stops before step 2\n%s" text))
+    (check (find |(string/has-prefix? "2. " $) two) (string/format "page 2 opens on step 2\n%s" text))
+    (check (not (find |(index-of $ one) two)) (string/format "no row on both pages\n%s" text))
+    (press model :escape)))
+
 (finish)
