@@ -1364,4 +1364,37 @@
       (check (= "Stopped after 1.8s" (last (filter |(not (empty? $)) vis)))
              (string/format "%dx%d: the band says the reply was cut short: %q" width h vis)))))
 
+(deftest "band: PgDn and PgUp through stacked table records and a wrapped code line move the page on every press"
+  (def code-line (string "    result = compute_something(argument_number_one, argument_number_two, argument_number_three, "
+                         (string/repeat "x" 50) ")"))
+  (def record "| Header cell with words %s | records from upstream systems of this stage | more text here | yet more words | stage text | final words here |\n")
+  (def src (string "Intro paragraph.\n\n```python\ndef f():\n" code-line "\n    return result\n```\n\n"
+                   "| Column One | Another fairly long header | Third | Fourth col | Fifth | Sixth |\n|---|---|---|---|---|---|\n"
+                   (string/format record "A") (string/format record "B") (string/format record "C") "\nDone."))
+  (each width [38 40 48 50]
+    (def st (ig/make-state))
+    (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}
+                        "payload" {"content" "Reply with a python code block and a table" "disposition" "started" "role" "user"}})
+    (ig/ingest-message-fact st "assistant" src :turn-id "t1")
+    (def [lines plains refs _ facts] (lay/transcript-line-table (lay/project-state st :width width)))
+    (each h (range 10 28)
+      (def w (m/make-band-window :height h))
+      (put w :width width)
+      (m/band-window-set-lines w lines plains refs nil nil nil facts)
+      # The first content row drawn: the pinned prompt's rows aside.
+      (defn drawn [] (let [p (last (m/band-window-pieces w))] (if (indexed? p) (p 0) -1)))
+      (m/band-window-goto-top w)
+      (var guard 0)
+      (while (and (not (m/band-window-at-bottom? w)) (< (++ guard) 40))
+        (def before [(m/band-window-offset w) (drawn)])
+        (m/band-window-page w 1)
+        (check (> (drawn) (before 1))
+               (string/format "%dx%d: PgDn from offset %d drew from row %d again (offset %d)" width h (before 0) (before 1) (m/band-window-offset w))))
+      (set guard 0)
+      (while (and (pos? (m/band-window-offset w)) (< (++ guard) 40))
+        (def before [(m/band-window-offset w) (drawn)])
+        (m/band-window-page w -1)
+        (check (or (zero? (m/band-window-offset w)) (< (drawn) (before 1)))
+               (string/format "%dx%d: PgUp from offset %d drew from row %d again (offset %d)" width h (before 0) (before 1) (m/band-window-offset w)))))))
+
 (finish)

@@ -726,21 +726,33 @@
     (let [[first-row last-row] run
           max-off (band-window-max-offset w)]
       (var at cur)
+      # A page moves what is drawn: offsets inside a stacked record or a
+      # wrapped line open past its rows (`band-window-pieces'), so several
+      # offsets draw the same page, and stepping to another of them would
+      # leave the reader where they were.
       (if (pos? dir)
         # The furthest offset whose content starts at or before the row
-        # last seen, past the first so the page moves.
+        # last seen, past the first so the page moves.  None (the record
+        # after the page opens past that row): the first offset whose
+        # content starts past the page's first row.
         (let [target (max last-row (inc first-row))]
           (loop [t :down-to [(min max-off target) (inc cur)] :until (not= at cur)]
             (def r (band-content-run w t))
-            (when (and r (<= (r 0) target)) (set at t)))
-          (when (= at cur) (set at (min max-off (inc cur)))))
+            (when (and r (< first-row (r 0) (inc target))) (set at t)))
+          (loop [t :range-to [(inc cur) max-off] :until (not= at cur)]
+            (def r (band-content-run w t))
+            (when (and r (> (r 0) first-row)) (set at t)))
+          (when (= at cur) (set at max-off)))
         # The nearest offset back whose content ends before the row first
-        # seen gives one row too many: the page is the offset after it.
+        # seen gives one row too many: the page is the offset after it,
+        # unless that one draws from the same first row.
         (do (var t (dec cur))
           (while (>= t 0)
             (def r (band-content-run w t))
             (if (and r (< (r 1) first-row)) (break) (-- t)))
-          (set at (max 0 (min (dec cur) (inc t))))))
+          (set at (max 0 (min (dec cur) (inc t))))
+          (def r (band-content-run w at))
+          (when (and r (>= t 0) (>= (r 0) first-row)) (set at t))))
       (set-band-window-offset w at))))
 
 (var omitted-row
