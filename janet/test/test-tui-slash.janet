@@ -4293,7 +4293,7 @@
   (each [line said] [["/models acme rocket-5-5 extra" "/models: acme rocket-5-5 does not take “extra”: /models acme rocket-5-5 takes nothing after it"]
                      ["/models Rocket-5-5 more words" "/models: rocket-5-5 does not take “more” “words”: /models rocket-5-5 takes nothing after it"]
                      ["/models nosuchprov model" "No provider named “nosuchprov”: /models alone lists them"]
-                     ["/models rocket 9" "No model matches “rocket 9”: /models alone lists them"]
+                     ["/models rocket 9" "No model named “rocket 9”: /models alone lists them"]
                      ["/themes komorebi extra" "/themes: komorebi does not take “extra”: /themes komorebi takes nothing after it"]
                      ["/themes nosuch extra" "No theme named “nosuch extra”: /themes alone lists them"]
                      [(string "/sessions " (m/session-id model) " extra")
@@ -5434,5 +5434,25 @@
     (check (string/has-prefix? (string "Usage: " (first (string/split " " line)) " [ID|NAME] · ") (status-said model))
            (string line ": " (status-said model))))
   (check (string/find "its name" (or ((slash/find-command "sessions") :help-detail) "")) "the help says a name opens it too"))
+
+(deftest "slash: /model with a slip on a provider's or a model's name asks after the nearest, as other commands do"
+  (def model (frame-model 100 30))
+  (def mwas models/api-call)
+  (set models/api-call (fn [model method path body then]
+                         (then model @{"models" @[@{"provider" "acme" "model" "rocket-5-5" "name" "Rocket 5.5"}
+                                                  @{"provider" "acme" "model" "rocket-4" "name" "Rocket 4"}
+                                                  @{"provider" "zeta" "model" "comet-2" "name" "Comet 2"}]})))
+  (each [line said] [["/model rokcet" "No model named “rokcet”: did you mean “rocket-5-5”? /model alone lists them"]
+                     ["/model rokcet-4" "No model named “rokcet-4”: did you mean “rocket-4”? /model alone lists them"]
+                     ["/model acmee" "No model named “acmee”: did you mean “acme”? /model alone lists them"]
+                     ["/model acmee rocket-4" "No provider named “acmee”: did you mean “acme”? /model alone lists them"]
+                     ["/model rocket 9" "No model named “rocket 9”: /model alone lists them"]]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (put model :composer-status nil)
+    (commands/execute-slash-command model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line ": the line stays")))
+  (set models/api-call mwas))
 
 (finish)

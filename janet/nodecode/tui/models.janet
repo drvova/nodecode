@@ -362,25 +362,42 @@
                                           all)]
                         (when (= 1 (length named)) (first named)))))
                 (def exact (exact-for words typed))
-                (def found (seq [m :in all
-                                 :let [hay (tokens (string (m "provider") " " (m "model")))]
-                                 :when (in-order? hay wanted)]
-                             [m (- (length hay) (length wanted))]))
-                # Of several, the one the words name with least left over
-                # (`sonnet 5' is claude-sonnet-5, not claude-sonnet-5-5).
-                (def least (min ;(map last found) math/inf))
-                (def closest (filter |(= least (last $)) found))
-                # Words with no version (`opus') name a family when every
-                # model they match is one family, its words the same once the
-                # versions are set aside: its first in the listing's order,
-                # the newest.  A word every family shares (`claude') names none.
-                (def versioned (some |(peg/match ~(some :d) $) wanted))
-                (defn family [m] (string/join (filter |(not (peg/match ~(some :d) $)) (tokens (string (m "provider") " " (m "model")))) " "))
-                (def one-family (= 1 (length (distinct (map |(family (first $)) found)))))
-                (def hits (cond exact [exact]
-                                (and (not versioned) one-family) [(first (first found))]
-                                (and versioned (= 1 (length closest))) [(first (first closest))]
-                                (map first found)))
+                # The models loose WANTED words name.
+                (defn named-by [wanted]
+                  (def found (seq [m :in all
+                                   :let [hay (tokens (string (m "provider") " " (m "model")))]
+                                   :when (in-order? hay wanted)]
+                               [m (- (length hay) (length wanted))]))
+                  # Of several, the one the words name with least left over
+                  # (`sonnet 5' is claude-sonnet-5, not claude-sonnet-5-5).
+                  (def least (min ;(map last found) math/inf))
+                  (def closest (filter |(= least (last $)) found))
+                  # Words with no version (`opus') name a family when every
+                  # model they match is one family, its words the same once the
+                  # versions are set aside: its first in the listing's order,
+                  # the newest.  A word every family shares (`claude') names none.
+                  (def versioned (some |(peg/match ~(some :d) $) wanted))
+                  (defn family [m] (string/join (filter |(not (peg/match ~(some :d) $)) (tokens (string (m "provider") " " (m "model")))) " "))
+                  (def one-family (= 1 (length (distinct (map |(family (first $)) found)))))
+                  (cond (and (not versioned) one-family) [(first (first found))]
+                        (and versioned (= 1 (length closest))) [(first (first closest))]
+                        (map first found)))
+                (def hits (if exact [exact] (named-by wanted)))
+                # Words no model's name holds, each read as its nearest
+                # spelling there (`sonet' sonnet; a version is left as typed):
+                # the models, or the provider, a slip likely meant, at most 3.
+                (def providers (distinct (map |($ "provider") all)))
+                (def all-tokens (distinct (mapcat |(tokens (string ($ "provider") " " ($ "model"))) all)))
+                (def respelt (map |(if (or (index-of $ all-tokens) (peg/match ~(some :d) $)) $
+                                     (or (first (verbs/nearest-words $ all-tokens)) $))
+                                  wanted))
+                (def near (when (not= respelt wanted)
+                            (if-let [prov (and (one? (length respelt)) (find |(= (respelt 0) (lower $)) providers))]
+                              [prov]
+                              (let [ms (named-by respelt)
+                                    one (= 1 (length (distinct (map |($ "provider") ms))))]
+                                (map |(if one ($ "model") (string ($ "provider") "/" ($ "model")))
+                                     (array/slice ms 0 (min 3 (length ms))))))))
                 # The provider P names, in any case, as the listing spells it.
                 (def p-named (when p (get (find |(= (lower p) (lower ($ "provider"))) all) "provider")))
                 (def choice (verbs/leading-choice words |(exact-for (string/split " " $) (string/ascii-lower $))))
@@ -398,8 +415,9 @@
                                                       :command said))
                       # PROVIDER MODEL whose first word is in no model's name: no such provider.
                       (and (empty? hits) p (not (some |(in-order? (tokens (string ($ "provider") " " ($ "model"))) (tokens p)) all)))
-                      (refuse (string "No provider named “" p "”: /" said " alone lists them"))
-                      (empty? hits) (refuse (string "No model matches “" (string/trim args) "”: /" said " alone lists them"))
+                      (refuse (verbs/no-such-text "provider" p (string "/" said " alone lists them")
+                                                  :near (get (verbs/resolve-choice p providers) 1)))
+                      (empty? hits) (refuse (verbs/no-such-text "model" (string/trim args) (string "/" said " alone lists them") :near near))
                       # What to do first, so a narrow status row still shows it;
                       # the ids bare when they share one provider.
                       (let [one (= 1 (length (distinct (map |($ "provider") hits))))]
