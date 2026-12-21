@@ -701,6 +701,11 @@
                                                       (if picked
                                                         (write-backups model {"chain" [;chain {"provider" (picked 0) "model" (picked 1)}]})
                                                         (open-models-picker model :tab "backup"))))))
+                 # The auxiliary model or the decider in use: nothing to
+                 # change.  The list stays on it, saying so, to pick another.
+                 (and (indexed? tokens) (index-of (first tokens) [:aux :decider])
+                      (get (find |(deep= tokens ($ :value)) (d :rows)) :badge))
+                 (do (dialog/set-dialog model d) (show model "Already in use"))
                  (and (indexed? tokens) (= :aux (first tokens)))
                  (do (dialog/set-dialog model nil)
                    (land-auxiliary model (if (= :default (tokens 1)) :default [(tokens 1) (tokens 2)])))
@@ -742,6 +747,15 @@
                      # Main, Auxiliary, Decider, Backup: Tab walks them (setup
                      # has the main one alone).
                      (if setup "enter select  esc close  ↑↓ navigate" "enter select  esc close  ↑↓ navigate  tab next tab"))
+             # On the auxiliary model or decider in use Enter has nothing
+             # to do.
+             :hint-for (fn [d]
+                         (def r (dialog/picker-highlighted-row d))
+                         (def v (get r :value))
+                         (def hint (d :hint))
+                         (if (and (indexed? v) (index-of (first v) [:aux :decider]) (r :badge))
+                           (string/replace "enter select  " "" hint)
+                           hint))
              :on-cancel (and then (fn [model] (then model nil)))))
     (defn restock [&opt seat]
       (def keep (unless seat (dialog/picker-highlighted-row d)))

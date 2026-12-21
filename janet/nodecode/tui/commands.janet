@@ -1266,20 +1266,32 @@
   (put model :transcript-dirty true)
   (if (= name was) (string name " is already the theme") (string "Theme: " name)))
 
+(defn- current-row-keys
+  "A picker's footer keys over D's highlighted row: Enter's, unless the row
+  is the one in use (its badge), where Enter has nothing to change; then
+  Esc's."
+  [d]
+  [;(if (get (dialog/picker-highlighted-row d) :badge) [] [["enter" "select"]]) ["esc" "close"]])
+
 (defn open-themes-dialog
   "Every theme, the engaged one marked: the highlight previews it, Enter
-  keeps it (and saves the selection), Esc goes back."
+  keeps it (and saves the selection), Esc goes back.  Enter on the theme
+  already in use says so and the list stays, to pick another."
   [model]
   (def was themes/engaged-name)
   (def names (try (themes/theme-catalog) ([e] (show model (string "themes: " e) :error-p true) nil)))
   (when names
     (def current (or was (themes/configured-theme-name)))
-    (def d (dialog/open-picker-dialog
+    (var d nil)
+    (set d (dialog/open-picker-dialog
              model (string "Themes (" (length names) ")")
              (seq [n :in names] (row :label n :value n :badge (when (= n current) ["current" :success])))
              (fn [model name]
-               (try (land-theme model name current)
-                 ([e] (string "themes: " e))))
+               (if (= name current)
+                 (do (dialog/back-to model d) (string current " is already the theme"))
+                 (try (land-theme model name current)
+                   ([e] (string "themes: " e)))))
+             :footer-hints current-row-keys
              # Opened on the current theme: the preview of row 0 at open
              # painted every screen in another palette.
              :selection (or (index-of current names) 0)
@@ -1293,13 +1305,20 @@
 
 # ---------------------------------------------------------------- /details
 
-(defn open-details-dialog "Developer or Standard viewport, the one in use marked." [model]
+(defn open-details-dialog
+  "Developer or Standard viewport, the one in use marked: Enter on it says
+  so and the list stays."
+  [model]
   (def now (or (model :tool-detail) :standard))
-  (def d (dialog/open-picker-dialog
+  (var d nil)
+  (set d (dialog/open-picker-dialog
            model "Transcript view"
            [(row :label "Standard" :value :standard :detail "each call as tool name plus comment" :badge (when (= now :standard) ["current" :success]))
             (row :label "Developer" :value :developer :detail "routine calls grouped, output previewed" :badge (when (= now :developer) ["current" :success]))]
-           (fn [model v] (frame/toggle-tool-detail model v) (frame/render-state model) nil)))
+           (fn [model v]
+             (when (= v now) (dialog/back-to model d))
+             (frame/toggle-tool-detail model v) (frame/render-state model) nil)
+           :footer-hints current-row-keys))
   (put d :selection (if (= now :developer) 1 0))
   nil)
 
