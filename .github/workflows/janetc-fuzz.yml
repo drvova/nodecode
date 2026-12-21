@@ -1,0 +1,57 @@
+# janetc differential fuzzing on hosted Linux: builds the reference Janet 1.43.1 from its
+# release tag, then runs janetc/fuzz/run.sh for a fixed list of seeds and fails on any
+# output that differs from Janet's. Differing programs are uploaded as an artifact.
+name: janetc-fuzz
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "janetc/**"
+      - ".github/workflows/janetc-fuzz.yml"
+
+# One run per branch at a time; a newer push cancels the current run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # v1.43.1 is a lightweight tag; the commit is checked so a moved tag fails the job.
+  JANET_TAG: "v1.43.1"
+  JANET_COMMIT: "b80a5a9d941028f20b87d22905c2bc8276f6b634"
+  # Fixed seeds FUZZ_FIRST_SEED .. +FUZZ_BATCHES-1 keep runs reproducible; each seed is one
+  # program of FUZZ_CASES cases. One run.sh call builds the generator once.
+  FUZZ_FIRST_SEED: "1"
+  FUZZ_BATCHES: "4"
+  FUZZ_CASES: "100"
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Chez Scheme
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y chezscheme
+          scheme --version
+      - name: Build Janet ${{ env.JANET_TAG }}
+        run: |
+          git clone --depth 1 --branch "$JANET_TAG" https://github.com/janet-lang/janet "$RUNNER_TEMP/janet"
+          cd "$RUNNER_TEMP/janet"
+          test "$(git rev-parse HEAD)" = "$JANET_COMMIT"
+          make -j"$(nproc)"
+          ./build/janet -v
+          echo "JANET=$RUNNER_TEMP/janet/build/janet" >> "$GITHUB_ENV"
+      - name: Fuzz janetc against Janet
+        env:
+          FUZZ_OUT: ${{ runner.temp }}/fuzz-out
+        run: janetc/fuzz/run.sh "$FUZZ_FIRST_SEED" "$FUZZ_BATCHES" "$FUZZ_CASES"
+      - name: Upload differing programs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-out
+          path: ${{ runner.temp }}/fuzz-out
+          if-no-files-found: ignore
