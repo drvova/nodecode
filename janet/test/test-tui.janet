@@ -4188,4 +4188,31 @@ print(json.dumps({"seen": seen}))
   (check (and last-text (peg/match ~(* (thru "↓") :d+ -1) (string/trimr last-text)))
          (string "its last row shown ends on the count of the rows below: " said)))
 
+(deftest "markdown: a fence indented to a numbered item's column is the item's code slab, its long line wrapping under the code"
+  # `1. x' then `    ```bash': the fence stood 4 columns in, past the 3
+  # a fence may, and drew as text, its marks shown and its wraps at the margin.
+  (def t (string "1. First item with a code block:\n\n    ```bash\n    echo \"" (string/repeat "abcdefghi " 11) "xyz\"\n    ```\n\n"
+                 "2. Second item\n\n    A continuation paragraph of the second item, long enough to wrap at forty columns.\n\nAfter."))
+  (each w [100 60 40]
+    (def lines (md/markdown-llines t :width w))
+    (def said (string/format "%d: %q" w (map |($ :text) lines)))
+    (check (not (some |(string/find "```" ($ :text)) lines)) (string "no fence marks shown: " said))
+    (def lab (find |(= "bash" (string/trim ($ :text))) lines))
+    (check (and lab (= :code (lab :role))) (string "the bash label on a slab: " said))
+    (def code (find |(string/find "echo" ($ :text)) lines))
+    (check (and code (= :code (code :role))) (string "the echo line on the slab: " said))
+    (defn col [r word] (uitext/display-width (string/slice r 0 (string/find word r))))
+    (def [_ plains] (lay/lline-rows code w))
+    (def at (col (first plains) "echo"))
+    (check (> (length plains) 1) (string/format "%d: it wraps: %q" w plains))
+    (each r (array/slice plains 1)
+      (check (= at (col r (if (string/find "abcdefghi" r) "abcdefghi" "xyz"))) (string/format "%d: a wrapped row stands under the code: %q" w plains)))
+    (def para (find |(string/find "A continuation" ($ :text)) lines))
+    (def [_ prows] (lay/lline-rows para w))
+    (def pat (string/find "A continuation" (first prows)))
+    (each r (array/slice prows 1)
+      (check (= pat (do (var i 0) (while (= 32 (in r i)) (++ i)) i))
+             (string/format "%d: the item's paragraph wraps under its start: %q" w prows)))
+    (check (= :prose ((find |(= "After." ($ :text)) lines) :role)) (string "the list ends: " said))))
+
 (finish)

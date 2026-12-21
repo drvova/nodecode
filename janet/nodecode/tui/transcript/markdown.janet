@@ -658,6 +658,10 @@
   # The quote depth the open fence stands in: its lines lose that many
   # `>' marks, and its slab stands after that many quote bars.
   (var fence-depth 0)
+  # The content column of the list item lines stand in, nil out of one: a
+  # line indented to it is the item's (a fence there its code), until a
+  # line indented less that is no item of its own.
+  (var item-col nil)
   (var slab-ended false)
   (def lines (if (and (bytes? text) (pos? (length text))) (string/split "\n" text) @[]))
   (def line-count (if arriving (settled-line-count lines) (length lines)))
@@ -727,6 +731,20 @@
     (def quoted-rest (when (pos? depth) (string/slice whole (blockquote-prefix-end whole))))
     (def opens-quoted (and (not fence) quoted-rest (fence-open-info quoted-rest)))
     (def line (if (or opens-quoted (and fence (pos? fence-depth) (= depth fence-depth))) quoted-rest whole))
+    (def line-lead (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i))
+    (unless (or fence (all theme/blank-byte? line))
+      (if-let [[end] (list-marker-end line)]
+        (set item-col end)
+        (when (and item-col (< line-lead item-col)) (set item-col nil))))
+    # A fence indented to the open item's column (`1. x' then `    ```bash')
+    # opens there: its marks may stand up to 3 columns past that column.
+    (defn item-fence [line]
+      (when-let [f (and item-col (>= line-lead item-col) (fence-open-info (string/slice line item-col)))]
+        [;f item-col]))
+    (defn closes? [line]
+      (def col (get fence 4 0))
+      (or (fence-close? line fence)
+          (and (pos? col) (>= line-lead col) (fence-close? (string/slice line col) fence))))
     (if (and (not fence) (string/find "|" line) (< index line-count)
              (table-separator? (lines index)) (>= (length (table-row-cells line)) 2))
       (let [separator (lines index)
@@ -742,8 +760,10 @@
         # is read again outside it.
         (and fence (pos? fence-depth) (not= depth fence-depth))
         (do (slab :text "") (set fence nil) (set fence-depth 0) (set slab-ended true) (-- index))
-        (and fence (not (fence-close? line fence)))
-        (let [[_ _ language indent] fence
+        (and fence (not (closes? line)))
+        (let [[_ _ language indent col] fence
+              # A list item's code stands at the item's column, as its words do.
+              line (if (and col (>= line-lead col)) (string/slice line col) line)
               # Code is tab-indented as an editor shows it: 4-column stops.
               line (text/expand-tabs line 4)
               lead (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i)
@@ -755,7 +775,7 @@
                                          :foreground))
             (slab :text line :spans (token-spans (syntax/tokenize-line line language)))))
         fence (do (slab :text "") (set fence nil) (set fence-depth 0) (set slab-ended true))
-        (set fence (fence-open-info line))
+        (set fence (or (fence-open-info line) (item-fence line)))
         (let [[_ _ language indent] fence]
           (set fence-depth (if opens-quoted depth 0))
           (gap)
@@ -786,9 +806,12 @@
                 :spans @[(mspan 0 (length bars) :tone :markdown-bar)
                          ;(map |(shifted-span $ (length bars)) (item :spans))]))
         (let [[spans lead] (if shadow [(prose line 0) nil] (lead-spans line (prose line 0)))]
-          (if lead
-            (emit :text line :role :heading :hang 2 :gutter-tone :subheading
-                  :ground [:heading-band 1 (+ 3 lead 2) 36] :spans spans)
+          (cond
+            lead (emit :text line :role :heading :hang 2 :gutter-tone :subheading
+                       :ground [:heading-band 1 (+ 3 lead 2) 36] :spans spans)
+            # A paragraph of an open list item wraps under its own start.
+            (and item-col (>= line-lead item-col))
+            (emit :text line :spans spans :hang (min line-lead theme/max-markdown-hang))
             (emit :text line :spans spans))))))
   (each l result
     (when (some |(dictionary? ($ :tone)) (l :spans))
