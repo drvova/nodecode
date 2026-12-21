@@ -1490,4 +1490,23 @@
       (check (= "…/tui/…/work" q) (string/format "%d: one form on every row: %q %q" w p q))))
   (check seen "the …/one/…/last form is met at some width"))
 
+(deftest "sessions: while a search is typed each tab counts what it finds, so This folder finding none points at All"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) entries)))))
+  (def model (m/make-model :session-id "s-b"))
+  (put model :session-cwd "/v")
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (defn counts [] (map |($ :count) (d :tabs)))
+  (check (= 0 (d :tab)) "on This folder")
+  (check (deep= @[1 5] (counts)) (string/format "the totals: %j" (counts)))
+  (each c "try" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (check (empty? (dialog/picker-visible-rows d)) "this folder has no match")
+  (check (deep= @[0 2] (counts)) (string/format "the matches: %j" (counts)))
+  (for _ 0 3 (frame/update model (msg/key :backspace)))
+  (check (deep= @[1 5] (counts)) (string/format "the totals again: %j" (counts)))
+  (set commands/api-call was)
+  (frame/update model (msg/key :escape)))
+
 (finish)

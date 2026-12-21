@@ -895,9 +895,20 @@
   # The arrows only fold: Tab walks the tabs, so → on a row with no forks
   # does nothing rather than jump to another list.
   # The rows change only as the search starts or ends.
+  # While a search is typed each tab counts the sessions it finds, so a
+  # tab that finds none says where the others are.
+  (defn count-tabs []
+    (def shown (if (searching?)
+                 (let [all (sessions-fold-rows entries by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") true)
+                                               (m/session-id model) nil nil)
+                       found (tabseq [r :in all :when ((d :search-match) r (d :search))] (r :value) true)]
+                   (filter |(found ($ "id")) entries))
+                 entries))
+    (eachp [i t] (sessions-folder-tabs shown by-id here) (put (get (d :tabs) i) :count (t :count))))
   (put d :on-search (fn [dialog text]
-                      (unless (or (= drawn-searching (searching?)) (empty? entries))
-                        (rebuild model))))
+                      (unless (empty? entries)
+                        (count-tabs)
+                        (unless (= drawn-searching (searching?)) (rebuild model)))))
   (put d :on-arrow (fn [model dialog code]
                      (when-let [r (dialog/picker-highlighted-row dialog)]
                        (def id (r :value))
@@ -934,6 +945,8 @@
                     (def elsewhere (and (= 0 (d :tab)) (by-id (m/session-id model))
                                         (not= here (session-folder by-id (m/session-id model)))))
                     (dialog/register-picker-tabs d (sessions-folder-tabs entries by-id here) (if elsewhere 1 (d :tab)))
+                    # A search typed while the read was out counts what it finds.
+                    (when (searching?) (count-tabs))
                     (put d :empty-label "No sessions yet")
                     (lay-out model nil)
                     # Searched for a name: on its best match, as typing it would seat.
