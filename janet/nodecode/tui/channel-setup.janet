@@ -146,10 +146,11 @@
                                   :input-placeholder (when (and secret set)
                                                        (if (setup :check-failed) "kept, refused: paste another"
                                                          "kept: Enter keeps it"))
+                                  # The context names only what that row cannot: the
+                                  # shape of a token to paste, and where it is kept.
                                   :input-context (if secret
-                                                   (cond (and set (setup :check-failed)) "the one kept was refused: paste another"
-                                                         set "set: Enter keeps it, or paste a new one"
-                                                     (string (if hint (string hint "…, ") "") "kept in a 0600 file, never shown"))
+                                                   (string (if (and set (not (setup :check-failed))) "or paste a new one: " "")
+                                                           (if hint (string hint "…, ") "") "kept in a 0600 file, never shown")
                                                    (or (field "doc") ""))
                                   # A guide taller than the panel pages with
                                   # PgUp/PgDn while the field keeps the keys.

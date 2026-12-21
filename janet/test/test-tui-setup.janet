@@ -593,7 +593,9 @@
     (choose model "Fix it")
     (settle model |(and $ ($ :input-label)))
     (check (= "Bot token" ((dialog/current model) :input-label)) "Fix it goes back to the tokens")
-    (check (= "set: Enter keeps it, or paste a new one" ((dialog/current model) :input-context)) "each as it stands")
+    (check (= "kept: Enter keeps it" ((dialog/current model) :input-placeholder)) "each as it stands")
+    (check (= "or paste a new one: xoxb-…, kept in a 0600 file, never shown" ((dialog/current model) :input-context))
+           (string "the field's row says it is kept, once: " ((dialog/current model) :input-context)))
     (press model :escape)))
 
 # A Discord section behind a cell that is off: the walk switches it on
