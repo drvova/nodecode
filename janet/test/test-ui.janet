@@ -860,4 +860,24 @@
   (hints/paint c2 0 0 30 [["esc" "close"]] :flash ["Saved" :ok])
   (check (= " esc  close              Saved" ((plain-rows c2) 0)) "one that fits stands beside the keys"))
 
+(deftest "a fair table widens a row's wrapped cells together: the header on one row"
+  # Seven columns of long cells in 135 columns: every data row takes two
+  # rows whatever is given, and the header fits one row only when all its
+  # cells widen at once -- no one column's widening saves a row.
+  (def names ["one" "two" "three" "four" "five" "six" "seven"])
+  (def caps ["One" "Two" "Three" "Four" "Five" "Six" "Seven"])
+  (def grid @[(map |(string "Column " $ " Header") caps)
+              (map |(string "A fairly long cell of text " $) names)
+              (map |(string "Second row long cell text " $) names)
+              (map |(string "Third row long cell text " $) names)
+              (map |(string "Fourth row long cell text " $) names)])
+  (def columns (seq [_ :range [0 7]] {:min 12}))
+  (defn rows-of [cell w] (if (<= (text/display-width cell) w) 1 (length (text/break-fragments cell w w :soft true))))
+  (each room [135 177]
+    (def ws (table/widths columns grid room :gap 0 :fair true))
+    (check (<= (sum ws) room) (string/format "%q" ws))
+    (each [r want] [[0 1] [1 2] [2 2] [3 2] [4 2]]
+      (check (= want (max ;(map |(rows-of ((grid r) $) (ws $)) (range 7))))
+             (string/format "row %d at %q" r ws)))))
+
 (finish)

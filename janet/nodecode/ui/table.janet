@@ -72,8 +72,9 @@
     (defn height [ws] (sum (seq [r :range [0 (length rows)]] (max 1 ;(map |((lines $ (ws $)) r) fitted)))))
     # Fewest rows first: the narrowest widths at which no cell takes
     # more than T rows, for the least T the room holds.  Then the room
-    # left goes, a column at a time, to the widening that saves the most
-    # rows of the table per column given; then to short cells kept whole,
+    # left goes to the widening that saves the most rows of the table per
+    # column given -- one column's, or a row's tallest cells' together
+    # (the header on one row); then to short cells kept whole,
     # and what is left to the column with the most still to show.
     # The least W from LO to HI for which (OK W) holds, nil for none: OK
     # holds for every W past the first (a cell wider wraps in no more rows).
@@ -95,17 +96,37 @@
     (def ws (array/slice out))
     (each i fitted (put ws i (narrowest i t)))
     (var left-over (- spare (sum (map |(- (ws $) (floors $)) fitted))))
+    # A row of the table is one row shorter only when every cell of it
+    # that tallest takes a row less: the widths, {column width}, that do
+    # that for row R, nil where the room left does not hold them all.
+    (defn shorten [r]
+      (def tall (max 1 ;(map |((lines $ (ws $)) r) fitted)))
+      (when (> tall 1)
+        (def wide @{})
+        (var held true)
+        (each i fitted
+          (when (= tall ((lines i (ws i)) r))
+            (if-let [w (least (inc (ws i)) (min (+ (ws i) left-over) (out i)) |(< ((lines i $) r) tall))]
+              (put wide i w)
+              (set held false))))
+        (when (and held (<= (sum (seq [[i w] :pairs wide] (- w (ws i)))) left-over)) wide)))
     (forever
       (def h (height ws))
       (var best nil)
+      (defn weigh [wide]
+        (def given (sum (seq [[i w] :pairs wide] (- w (ws i)))))
+        (def score (/ (- h (height (merge ws wide))) given))
+        (when (and (pos? score) (or (nil? best) (> score (best 0)))) (set best [score wide])))
       (each i fitted
         (when-let [w (least (inc (ws i)) (min (+ (ws i) left-over) (out i)) |(< (height (merge ws {i $})) h))]
-          (def score (/ (- h (height (merge ws {i w}))) (- w (ws i))))
-          (when (or (nil? best) (> score (best 0))) (set best [score i w]))))
+          (weigh {i w})))
+      # Rows in order, the header's first: its cells widened together.
+      (each r (range (length rows))
+        (when-let [wide (shorten r)] (weigh wide)))
       (unless best (break))
-      (def [_ i w] best)
-      (-= left-over (- w (ws i)))
-      (put ws i w))
+      (eachp [i w] (best 1)
+        (-= left-over (- w (ws i)))
+        (put ws i w)))
     # A column the rest of the room holds whole takes it, the nearest whole
     # first: `In Progress' on one row where no row of the table is lost.
     (each i (sort-by |(- (out $) (ws $)) (array ;fitted))
