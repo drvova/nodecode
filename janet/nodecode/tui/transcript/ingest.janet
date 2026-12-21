@@ -566,8 +566,15 @@
   # Only the turns this fold holds: a fact from a branch /tree or /undo
   # left names turns the head's chain does not, and paints nothing.
   (def seen (or (state :turn-times) {}))
-  (def turns (filter |(seen $) (or turns [])))
+  (def named (or turns []))
+  (def turns (filter |(seen $) named))
   (when (empty? turns) (break state))
+  # The engine's rule (context/eviction-stands?): an eviction holds while
+  # the turn it kept after the evicted ones is on the chain.  An /undo past
+  # that turn brings the evicted turns back into the context, so nothing
+  # here reads as evicted.  An older fact names no kept turn and holds.
+  (def retained (get (or payload {}) "retained-turn-id"))
+  (when (and retained (not (seen retained))) (break state))
   # The newest round counted these turns: its occupancy is stale till the
   # next round replaces it (frame asks /context's count after a replay).
   (when-let [u (state :context-usage)] (put u :stale true))
@@ -585,7 +592,11 @@
   (or (rest-divider :tail-rows) (rest-divider :history-rows)
       (array/insert (state :history-rows) 0 divider))
   (tail-row state {:kind :finish-divider :role "system" :hydrated true :log-position log-position :eviction-summary true
-                   :text (eviction-summary-text (merge (or payload {}) {"turns" (or turns [])}))})
+                   # The fact's token figure counts every turn it named: with
+                   # some of them off this chain it would overstate, so it goes.
+                   :text (eviction-summary-text
+                           (put (merge (or payload {}) {"turns" turns}) "evicted-tokens"
+                                (when (= (length turns) (length named)) (get payload "evicted-tokens"))))})
   state)
 
 # A fork's line: where it came off, then what to do next -- while it is

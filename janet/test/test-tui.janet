@@ -4398,4 +4398,34 @@ print(json.dumps({"seen": seen}))
     (check (some |(string/find "This paragraph tests" $) rows)
            (string/format "%dx%d: and it shows:\n%s" w h (string/join rows "\n")))))
 
+(deftest "layout: an eviction whose kept turn was undone paints nothing, and leaves the count measured"
+  (defn ev [type turn payload]
+    {"type" type "metadata" {"turn_id" turn "occurred_at" "2026-01-01T10:00:00.000Z"} "payload" payload})
+  (defn turn [st id]
+    (ig/apply-event st (ev "turn.started" id {}))
+    (ig/apply-event st (ev "turn.input_committed" id {"content" (string "prompt " id) "disposition" "started" "role" "user"}))
+    (ig/apply-event st (ev "turn.usage" id {"input" 1000 "output" 10}))
+    (ig/apply-event st (ev "turn.completed" id {})))
+  (def fact {"type" "session.context.evicted" "metadata" {"occurred_at" "2026-01-01T10:00:01.000Z"}
+             "payload" {"turns" ["t1"] "evicted-tokens" 2000 "reason" "operator_requested" "retained-turn-id" "t2"}})
+  (defn plains [st] ((lay/transcript-line-table (lay/project-state st :width 100)) 1))
+  # The kept turn on the chain: the eviction holds and paints.
+  (def held (ig/make-state))
+  (turn held "t1") (turn held "t2")
+  (ig/apply-event held fact)
+  (check (find |(string/find "◆ Context evicted · 1 turn · ~2k tokens" $) (plains held)) (string/join (plains held) "\n"))
+  # An /undo past t2 replays only t1: the engine has t1 back in the context.
+  (def undone (ig/make-state))
+  (turn undone "t1")
+  (ig/apply-event undone fact)
+  (def rows (plains undone))
+  (check (not (find |(string/find "◆ Context" $) rows)) (string/join rows "\n"))
+  (check (not (find |($ :evicted-p) (ig/transcript-rows undone))) "no row reads as evicted")
+  (check (not (get-in undone [:context-usage :stale])) "the round's count stands: no estimate tilde")
+  # A fact some of whose turns are off this chain shows no token figure it no longer means.
+  (def part (ig/make-state))
+  (turn part "t1") (turn part "t2")
+  (ig/apply-event part (put-in (merge fact) ["payload"] (merge (fact "payload") {"turns" ["t-off" "t1"]})))
+  (check (find |(string/find "◆ Context evicted · 1 turn · /evict" $) (plains part)) (string/join (plains part) "\n")))
+
 (finish)
