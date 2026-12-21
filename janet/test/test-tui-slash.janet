@@ -6429,4 +6429,20 @@
       (check (string/has-suffix? "…" (string/trimr (string/trimr (last note) " │▌█"))) (string w "x" h ": the cut is marked\n" shown)))
     (press model :escape)))
 
+(deftest "slash: a command's first letters with a slash and words after it (/se/import zzz) are refused, not sent"
+  (def model (frame-model 100 30))
+  (each line ["/se/import zzz" "/se/x"]
+    (history/replace-composer-text model "")
+    (check (slash/parse-slash-input line) (string line ": a slip, not a path"))
+    (type-string model line)
+    (press model :enter)
+    (check (string/has-prefix? (string "Unknown command " (first (string/split " " line)) ": did you mean /sessions, /settings or /setup?")
+                               (status-said model))
+           (status-said model))
+    (check (= line (composer-value model)) (string line ": the line stays to fix")))
+  (history/replace-composer-text model "")
+  (check (nil? (slash/parse-slash-input "/nowhere/deep/file.txt make this")) "a path under no command's letters stays a prompt")
+  (when (os/stat "/etc")
+    (check (nil? (slash/parse-slash-input "/etc/hosts explain this")) "a path past a real folder stays a path")))
+
 (finish)

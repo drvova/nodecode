@@ -167,6 +167,24 @@
   (each w wide-spaces (when (string/find w t) (set t (string/replace-all w " " t))))
   t)
 
+(defn- prefix? [prefix name]
+  (and (<= (length prefix) (length name))
+       (= (string/ascii-lower prefix) (string/ascii-lower (string/slice name 0 (length prefix))))))
+
+(defn suggestions
+  "Catalog entries whose name or an alias starts with TEXT's bare /prefix:
+  a whole-name match first, then those whose own name starts with it, then
+  those only an alias matches, each in catalog order; nil once the text
+  holds a blank."
+  [text]
+  (def value (plain-spaced text))
+  (when (and (string/has-prefix? "/" value) (not (find |(index-of $ [32 9 10 13]) value)))
+    (def p (string/slice value 1))
+    (def matched (filter (fn [e] (some |(prefix? p $) (names-of e))) [;slash-catalog ;gateway-commands]))
+    (def whole (filter (fn [e] (some |(= (string/ascii-lower p) (string/ascii-lower $)) (names-of e))) matched))
+    (def rest (filter |(not (index-of $ whole)) matched))
+    [;whole ;(filter |(prefix? p ($ :name)) rest) ;(filter |(not (prefix? p ($ :name))) rest)]))
+
 (defn parse-slash-input
   "[name args typed] of a slash TEXT, NAME lowercased without its slash,
   ARGS the trimmed tail, TYPED the name as typed (a refused line goes back
@@ -176,7 +194,8 @@
   with a slash after it and no such folder (`/help/') is a slip, kept as
   the name typed so it is refused as an unknown command, not sent; so
   is one with words after that slash (`/status/x'), a near spelling of a
-  command's name before it (`/sett/STAT', `/stauts/x'), and a single word
+  command's name before it (`/sett/STAT', `/stauts/x'), a command's first
+  letters before it (`/se/import zzz'), and a single word
   with a slash after it (`/sts/'), when no such top folder is there."
   [text]
   (def t (string/trim (plain-spaced text)))
@@ -186,7 +205,7 @@
     (def name (string/slice rest 0 end))
     (def top (first (string/split "/" name)))
     (def slip (and (string/find "/" name) (not (empty? top)) (not (os/stat (string "/" top)))
-                   (or (find-command top) (near-names top)
+                   (or (not (empty? (suggestions (string "/" top)))) (near-names top)
                        (and (string/has-suffix? "/" name) (= 1 (length (string/find-all "/" name)))))))
     (when (or slip (not (string/find "/" name)))
       [(string/ascii-lower name) (string/trim (string/slice rest end)) name])))
@@ -317,24 +336,6 @@
       (usage-text name)
       (string "/" name " takes no argument; /" name " alone "
               (or verb (get action-verbs (and e (e :name))) "opens it")))))
-
-(defn- prefix? [prefix name]
-  (and (<= (length prefix) (length name))
-       (= (string/ascii-lower prefix) (string/ascii-lower (string/slice name 0 (length prefix))))))
-
-(defn suggestions
-  "Catalog entries whose name or an alias starts with TEXT's bare /prefix:
-  a whole-name match first, then those whose own name starts with it, then
-  those only an alias matches, each in catalog order; nil once the text
-  holds a blank."
-  [text]
-  (def value (plain-spaced text))
-  (when (and (string/has-prefix? "/" value) (not (find |(index-of $ [32 9 10 13]) value)))
-    (def p (string/slice value 1))
-    (def matched (filter (fn [e] (some |(prefix? p $) (names-of e))) [;slash-catalog ;gateway-commands]))
-    (def whole (filter (fn [e] (some |(= (string/ascii-lower p) (string/ascii-lower $)) (names-of e))) matched))
-    (def rest (filter |(not (index-of $ whole)) matched))
-    [;whole ;(filter |(prefix? p ($ :name)) rest) ;(filter |(not (prefix? p ($ :name))) rest)]))
 
 (defn begun-name
   "The name of entry E that PREFIX begins, as the slash menu matched it:
