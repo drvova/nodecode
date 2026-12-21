@@ -5867,25 +5867,6 @@
   (check (empty? called) (string/format "nothing read or run: %q" called))
   (set commands/api-call was))
 
-(deftest "sheet: an opened detail page on a window under ten rows spends no row on blanks"
-  (each [w h] [[60 7] [30 8]]
-    (def model (frame-model w h))
-    (frame/run-slash model "/settings")
-    # Painted first: the stacked sheet takes → once it knows it is stacked.
-    (sheet-rows model)
-    (press model :right)
-    (def rows (map string/trimr (sheet-rows model)))
-    (def said (string/format "%dx%d:\n%s" w h (string/join rows "\n")))
-    (check (string/find "Theme" (first rows)) (string "the item's name first at " said))
-    (check (not= "" (string/trim (get rows 1 ""))) (string "no blank under the name at " said))
-    (def now (find-index |(string/find "Now:" $) rows))
-    (check (and now (not= "" (string/trim (get rows (dec now) "")))) (string "no blank above what it is now at " said)))
-  (def model (frame-model 60 12))
-  (frame/run-slash model "/settings")
-  (sheet-rows model)
-  (press model :right)
-  (check (= "" (string/trim (get (sheet-rows model) 1 "x"))) "a taller window keeps the air under the name"))
-
 (deftest "sheet: /settings on a 20x6 window, one row down, fills every list row: the heading at the top gives way to the next with its first item"
   (def model (frame-model 20 6))
   (frame/run-slash model "/settings")
@@ -5990,5 +5971,50 @@
   (check (= "Tungstene" themes/engaged-name) (string "the theme stays: " themes/engaged-name))
   (themes/save-theme-selection was)
   (themes/engage-theme))
+
+(deftest "sheet: an opened detail page on a window under ten rows spends no row on blanks it has no room for"
+  (each [w h] [[30 8]]
+    (def model (frame-model w h))
+    (frame/run-slash model "/settings")
+    # Painted first: the stacked sheet takes → once it knows it is stacked.
+    (sheet-rows model)
+    (press model :right)
+    (def rows (map string/trimr (sheet-rows model)))
+    (def said (string/format "%dx%d:\n%s" w h (string/join rows "\n")))
+    (check (string/find "Theme" (first rows)) (string "the item's name first at " said))
+    (check (not= "" (string/trim (get rows 1 ""))) (string "no blank under the name at " said))
+    (def now (find-index |(string/find "Now:" $) rows))
+    (check (and now (not= "" (string/trim (get rows (dec now) "")))) (string "no blank above what it is now at " said)))
+  # Every line fits with its blanks at 60x7: they stay.
+  (def model (frame-model 60 7))
+  (frame/run-slash model "/settings")
+  (sheet-rows model)
+  (press model :right)
+  (check (rows-carry? (sheet-rows model) "Now:") "60x7 shows the page whole")
+  (def model (frame-model 60 12))
+  (frame/run-slash model "/settings")
+  (sheet-rows model)
+  (press model :right)
+  (check (= "" (string/trim (get (sheet-rows model) 1 "x"))) "a taller window keeps the air under the name"))
+
+(deftest "sheet: an opened detail page shows at 10 rows every fact 9 rows show; its blanks stay only while every line fits"
+  (defn facts-at [h]
+    (def model (frame-model 60 h))
+    (sheet/open-list-sheet model "Cells" @[{:label "channel-kit"}]
+                           (fn [_] [["The shared channel framework: rooms, lanes, admission, delivery, pairing, /channels" nil]
+                                    ["" nil] ["On and running" nil] ["Source: shipped" nil] ["Kind: peripheral" nil]
+                                    ["Commands: /agent /channels" nil] ["Stays on: channel-slack" nil]])
+                           [["esc" "close"]])
+    (sheet-rows model)
+    (press model :right)
+    (def rows (map string/trimr (sheet-rows model)))
+    [rows (count |(some (fn [fact] (string/find fact $)) ["On and" "Source:" "Kind:" "Commands:" "Stays on:"]) rows)])
+  (def [nine n9] (facts-at 9))
+  (def [ten n10] (facts-at 10))
+  (check (>= n10 n9) (string/format "10 rows show %d facts, 9 show %d:\n%s\n--\n%s" n10 n9
+                                    (string/join ten "\n") (string/join nine "\n")))
+  (check (not= "" (string/trim (get ten 1 ""))) (string "no blank under the name while the lines do not fit:\n" (string/join ten "\n")))
+  (def [tall _] (facts-at 14))
+  (check (= "" (string/trim (get tall 1 "x"))) (string "the air under the name once every line fits:\n" (string/join tall "\n"))))
 
 (finish)

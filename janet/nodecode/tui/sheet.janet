@@ -457,36 +457,41 @@
 
 (defn- detail
   "The chosen item laid open on GROUND: its label, its lines wrapped and
-  scrolled, a scroll mark in its last column.  TIGHT (a window under ten
-  rows): no blank under the label nor between the lines, so the rows go
-  to what the item says."
-  [sheet ground &opt props tight]
+  scrolled, a scroll mark in its last column.  The blank under the label
+  and the blank lines between its lines stay only while every line then
+  fits whole; otherwise the rows go to what the item says, so a taller
+  pane never shows less."
+  [sheet ground &opt props]
   (sheet-leaf
     (merge {:height :grow} (or props {}))
     (fn [canvas x top w h]
       (def w (dec w))
-      (def gap (if tight 1 2))
-      (defn spaced [lines] (if tight (filter |(not (empty? ($ 0))) lines) lines))
+      # ROWS, [TEXT TONE] each a row, as they stand: spaced when they fit
+      # whole under the label and its blank, else with no blank at all.
+      (defn fitted [rows]
+        (if (<= (length rows) (- h 2))
+          [2 rows]
+          [1 (filter |(not (empty? ($ 0))) rows)]))
       # Nothing to lay open: the sheet's :empty-detail, [TITLE [TEXT TONE]...],
       # says in the wide pane what the list's column only names.
       (when-let [[title & lines] (and (empty? (list-sheet-visible sheet)) (sheet :empty-detail))]
         (canvas/write canvas x top (text/clip title w) (sheet-ink :title :ground ground :bold true))
-        (var r (+ top gap))
-        (each [text tone] (spaced lines)
-          (each l (if (empty? text) [""] (theme/wrapped-lines text w))
-            (when (< r (+ top h))
-              (canvas/write canvas x r l (sheet-ink (or tone :foreground) :ground ground))
-              (++ r)))))
+        (def [gap rows] (fitted (mapcat (fn [[text tone]]
+                                          (map |[$ tone] (if (empty? text) [""] (theme/wrapped-lines text w))))
+                                        lines)))
+        (for i 0 (min (length rows) (- h gap))
+          (def [text tone] (rows i))
+          (canvas/write canvas x (+ top gap i) text (sheet-ink (or tone :foreground) :ground ground))))
       (when-let [item (list-sheet-chosen sheet)]
         (canvas/write canvas x top (text/clip (item :label) w) (sheet-ink :title :ground ground :bold true))
         # A line [LEAD TONE PATH] names a folder: the path is cut by its
         # end to the pane (`/…/cells/channel-kit'), never broken mid-name.
-        (def lines (spaced (mapcat (fn [[t tone path]]
-                             (cond
-                               path [[(string t (text/clip-path path (max 8 (- w (theme/text-display-width t))))) tone]]
-                               (empty? t) [["" tone]]
-                               (map |[$ tone] (theme/wrapped-lines t w))))
-                           (or ((sheet :detail) item) []))))
+        (def [gap lines] (fitted (mapcat (fn [[t tone path]]
+                                           (cond
+                                             path [[(string t (text/clip-path path (max 8 (- w (theme/text-display-width t))))) tone]]
+                                             (empty? t) [["" tone]]
+                                             (map |[$ tone] (theme/wrapped-lines t w))))
+                                         (or ((sheet :detail) item) []))))
         (def room (- h gap))
         (def offset (max 0 (min (sheet :detail-offset) (- (length lines) room))))
         (put sheet :detail-offset offset)
@@ -603,7 +608,7 @@
     ;(if (sheet :open)
        # Down to the key row, as the list it stands in for: a short
        # window's text gets every row before it scrolls.
-       [(detail sheet pane {:pad [0 (dec pad) 0 pad]} (< height 10))]
+       [(detail sheet pane {:pad [0 (dec pad) 0 pad]})]
        [(sheet-leaf {:pad [0 0 0 pad]} header)
         # Under ten rows the list takes the blank under the title: a row
         # of the list is worth more there than the air.
