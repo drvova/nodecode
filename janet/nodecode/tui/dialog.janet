@@ -2278,6 +2278,37 @@
                               (if (report-rows? (picker-visible-rows dialog)) "scroll" "navigate")))))
   (or hints (hint-key-units hint)))
 
+(var sheet-visible-hook
+  "(fn [sheet] -> the items a list sheet's query keeps): tui/sheet's
+  list-sheet-visible, set where it is defined."
+  nil)
+
+(defn picker-typed-command
+  "The command line typed into DIALOG's search where no row answers it
+  (`/usage' in /models, `/help' in /settings, typed after one Esc too
+  few): a line for the composer, which Enter runs; else nil.  A row the
+  query finds (/help's `/rename') is the search's, and Enter takes it."
+  [dialog]
+  (def sheet (sheet? dialog))
+  (def line (string/trim (or (dialog (if sheet :query :search)) "")))
+  (when (and (if sheet (and sheet-visible-hook (indexed? (dialog :items))) (dialog :searchable))
+             (not (dialog :input-label))
+             (string/has-prefix? "/" line)
+             (not (find |(not (or ($ :heading) ($ :search-stays)))
+                        (if sheet (sheet-visible-hook dialog) (picker-visible-rows dialog)))))
+    (when-let [[name] (slash/parse-slash-input line)]
+      (when (or (m/slash-commands name) (slash/known-name? name)) line))))
+
+(defn with-typed-command-key
+  "Key row UNITS with Enter as DIALOG's search makes it: while a command
+  no row answers is typed there (picker-typed-command), Enter runs it --
+  `enter  run /usage' first -- and no row's Enter is offered."
+  [dialog units]
+  (if-let [line (and (indexed? units) (picker-typed-command dialog))]
+    [["enter" (string "run " (first (string/split " " line)))]
+     ;(filter |(not (and (indexed? $) (string/has-prefix? "enter" ($ 0)))) units)]
+    units))
+
 (defn- with-list-keys
   "UNITS, DIALOG's footer keys, with the two every list has said the same
   way on every list: ↑↓ navigate while more than one row can be walked to,
@@ -2338,7 +2369,7 @@
   # A search typed already needs no offer to type one: given hints too.
   (def searching (pos? (length (or (dialog :search) ""))))
   (defn search-key? [unit] (and searching (indexed? unit) (= "type" (unit 0)) (= "search" (unit 1))))
-  (def units (seq [unit :in [;(map |(esc-back model dialog $) (filter |(not (or (and rowless (row-key? $)) (scroll-key? $) (search-key? $))) (map arrows (with-list-keys dialog (footer-key-units dialog)))))
+  (def units (seq [unit :in [;(with-typed-command-key dialog (map |(esc-back model dialog $) (filter |(not (or (and rowless (row-key? $)) (scroll-key? $) (search-key? $))) (map arrows (with-list-keys dialog (footer-key-units dialog))))))
                              ;(if-let [pair (dialog-fullscreen-hint model dialog)] [pair] [])]]
                (if (indexed? unit)
                  (let [target (and (keys/hint-key-press (unit 0)) [:key (unit 0)])]
@@ -2660,19 +2691,6 @@
              "esc, then type in the composer"
              "No typing here: esc"])
   (or (find |(<= (theme/text-display-width $) room) says) (last says)))
-
-(defn picker-typed-command
-  "The command line typed into DIALOG's search where no row answers it
-  (`/usage' in /models, typed after one Esc too few): a line for the
-  composer, which Enter runs; else nil.  A row the query finds (/help's
-  `/rename') is the search's, and Enter takes it."
-  [dialog]
-  (def line (string/trim (or (dialog :search) "")))
-  (when (and (dialog :searchable) (not (sheet? dialog)) (not (dialog :input-label))
-             (string/has-prefix? "/" line)
-             (not (find |(not (or ($ :heading) ($ :search-stays))) (picker-visible-rows dialog))))
-    (when-let [[name] (slash/parse-slash-input line)]
-      (when (or (m/slash-commands name) (slash/known-name? name)) line))))
 
 (var connect-key-hook
   "(fn [model dialog k] -> truthy when the /models wizard took the key)."

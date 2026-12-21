@@ -6071,4 +6071,25 @@
     (check (= line (editor/value (model :editor))) (string line ": the line stays")))
   (set models/api-call mwas))
 
+(deftest "sheet: a command typed into /settings' search, where nothing answers it, runs on Enter, and the key row says so"
+  (def model (frame-model 80 24))
+  (frame/run-slash model "/settings")
+  (type-string model "/help")
+  (def s (dialog/current model))
+  (check (= "/help" (s :query)) "typed into the search first")
+  (check (deep= ["enter" "run /help"] (first (sheet/sheet-keys s))) (string/format "the key row's first key: %j" (sheet/sheet-keys s)))
+  (check (rows-carry? (sheet-rows model) "enter  run /help") (string/join (sheet-rows model) "\n"))
+  (press model :enter)
+  (def d (dialog/current model))
+  (check (and d (not (dialog/sheet? d)) (string/has-prefix? "Shortcuts" (d :title)))
+         (string/format "Enter ran /help: %j" (and d (d :title))))
+  (dialog/set-dialog model nil)
+  # No command by that name: the search stays, and Enter offers nothing.
+  (frame/run-slash model "/settings")
+  (type-string model "/zzz")
+  (check (not (find |(and (indexed? $) (string/has-prefix? "enter" ($ 0))) (sheet/sheet-keys (dialog/current model)))) "no Enter offered")
+  (press model :enter)
+  (check (= "/zzz" (get (dialog/current model) :query)) "the search stays")
+  (dialog/set-dialog model nil))
+
 (finish)

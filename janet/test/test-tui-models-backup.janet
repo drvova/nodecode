@@ -1289,4 +1289,16 @@
          "no trigger was turned off")
   (dialog/set-dialog model nil))
 
+(deftest "a command typed into /models' search, where no row answers it, makes the key row say Enter runs it"
+  (def model (m/make-model :session-id "s-mb-cmd-keys"))
+  (frame/update model (msg/window-size 80 24))
+  (each tab ["main" "backup"]
+    (models/open-models-picker model :tab tab)
+    (each c "/help" (press model (string/from-bytes c)))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def keyrow (find |(string/find "esc  clear search" $) rows))
+    (check (and keyrow (string/find "enter  run /help" keyrow)) (string/format "on %s: %j" tab keyrow))
+    (check (and keyrow (not (string/find "enter  add" keyrow))) (string/format "on %s, no row's Enter: %j" tab keyrow))
+    (dialog/set-dialog model nil)))
+
 (finish)

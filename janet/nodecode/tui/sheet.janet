@@ -181,8 +181,6 @@
     (put sheet :query-caret [(sheet :query) (f :caret)])
     true))
 
-(var- visible-of "list-sheet-visible, set where it is defined." nil)
-
 (defn sheet-keys
   "SHEET's keys: (:keys-for SHEET) where the sheet names its keys by what
   is chosen (nil falls back), else its :keys."
@@ -210,11 +208,14 @@
               keys))
   # With no row to act on, the keys that act on a row are left out, as a
   # docked picker's are.
-  (if (and (indexed? (sheet :items)) keys
-           (or (empty? (sheet :items))
-               (and visible-of (pos? (length (or (sheet :query) ""))) (empty? (visible-of sheet)))))
-    (filter |(not (and (indexed? $) (index-of ($ 0) ["space" "enter" "x" "r" "ctrl+r" "f2" "i" "↑↓" "→" "del"]))) keys)
-    keys))
+  (def keys (if (and (indexed? (sheet :items)) keys
+                     (or (empty? (sheet :items))
+                         (and dialog/sheet-visible-hook (pos? (length (or (sheet :query) "")))
+                              (empty? (dialog/sheet-visible-hook sheet)))))
+              (filter |(not (and (indexed? $) (index-of ($ 0) ["space" "enter" "x" "r" "ctrl+r" "f2" "i" "↑↓" "→" "del"]))) keys)
+              keys))
+  # A command typed into the search, where nothing answers it, is Enter's to run.
+  (dialog/with-typed-command-key sheet keys))
 
 (defn key-row
   "SHEET's key row on GROUND, PROPS its leaf's (:pad): its keys as caps and
@@ -390,7 +391,7 @@
                    [s i it])]
       (map |($ 2) (sort scored (fn [a b] (if (= (a 0) (b 0)) (< (a 1) (b 1)) (> (a 0) (b 0)))))))))
 
-(set visible-of list-sheet-visible)
+(set dialog/sheet-visible-hook list-sheet-visible)
 
 (defn list-sheet-chosen "The item the selection rests on, or nil." [sheet]
   (def v (list-sheet-visible sheet))
