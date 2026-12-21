@@ -1841,12 +1841,14 @@
 # ---------------------------------------------------------------- end to end
 
 (def driver ``
-import pty, os, sys, select, time, re, json, fcntl, termios, struct
+import pty, os, sys, select, time, re, json, fcntl, termios, struct, codecs
 W, H = 100, 30
 class Screen:
     def __init__(s):
-        s.rows = [[' ']*W for _ in range(H)]; s.x = s.y = 0
+        s.rows = [[' ']*W for _ in range(H)]; s.x = s.y = 0; s.pend = ''
     def feed(s, t):
+        # A sequence a read cut in two waits for the rest: never painted as text.
+        t = s.pend + t; s.pend = ''
         i = 0
         while i < len(t):
             c = t[i]
@@ -1871,6 +1873,8 @@ class Screen:
                     continue
                 m = re.match(r'\x1b\][^\x07\x1b]*(\x07|\x1b\\)', t[i:]) or re.match(r'\x1b[P_^X].*?\x1b\\', t[i:], re.S)
                 if m: i += m.end(); continue
+                if re.fullmatch(r'\x1b(\[[0-9;?<>=]*[ -/]*)?', t[i:]) or re.match(r'\x1b[\]P_^X]', t[i:]):
+                    s.pend = t[i:]; return
                 i += 2; continue
             if c == '\r': s.x = 0
             elif c == '\n': s.y = min(H-1, s.y+1)
@@ -1881,6 +1885,8 @@ class Screen:
             i += 1
     def text(s): return '\n'.join(''.join(r).rstrip() for r in s.rows)
 scr = Screen()
+# A character a read cut in two is decoded whole with the next read.
+utf8 = codecs.getincrementaldecoder('utf-8')('replace')
 pid, fd = pty.fork()
 if pid == 0:
     os.execvp(sys.argv[1], sys.argv[1:])
@@ -1901,7 +1907,7 @@ def pump(t):
             if b'a=q' in d: os.write(fd, b'\x1b_Gi=1;OK\x1b\\')
             if b'\x1b[16t' in d: os.write(fd, b'\x1b[6;20;10t')
             if b'\x1b[c' in d: os.write(fd, b'\x1b[?62;4c')
-            scr.feed(d.decode('utf-8', 'replace'))
+            scr.feed(utf8.decode(d))
 def raw_text(): return b''.join(raw).decode('utf-8', 'replace')
 def at(text):
     for y, row in enumerate(scr.text().split('\n')):
