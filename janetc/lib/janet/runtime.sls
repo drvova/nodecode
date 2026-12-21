@@ -77,7 +77,7 @@
   ;; Event-loop state is per OS thread (ev/thread runs its own loop). Each such variable lives
   ;; in one of Chez's per-thread virtual registers, which cost about as much as a global
   ;; (thread parameters made task switches several times dearer). The register number is
-  ;; given explicitly; this library owns registers 0-9. A new thread must set every one of
+  ;; given explicitly; this library owns registers 0-15; each number has one owner. A new thread must set every one of
   ;; them before use (see `reset-loop-state!`).
   (define-syntax define-thread-local
     (syntax-rules ()
@@ -2258,7 +2258,7 @@
       (if (cancel-token? v) ($error (cancel-token-error v)) v)))
   ;; The fibers resume has entered and not yet left, innermost first: the child links
   ;; (fiber->child) that debug/lineage follows.
-  (define-thread-local fiber-chain 12 '())
+  (define-thread-local fiber-chain 14 '())
   (define ($debug/lineage fb)
     (unless (jfiber? fb) (jfail "bad slot #0, expected fiber, got ~a" ($describe fb)))
     ;; Outermost first. The root task is entered by the event loop, not by resume.
@@ -5021,7 +5021,7 @@
             (begin (set-cdr! ready-tail cell) (set! ready-tail cell))))))
   (define (await req) (emit-checked sig-await req))
   ;; ev.c active_tasks: an eq-hashtable of this thread's tasks, made on first use.
-  (define-thread-local active-tasks 11 #f)
+  (define-thread-local active-tasks 15 #f)
   (define (active-task-add! fb)
     (unless active-tasks (set! active-tasks (make-eq-hashtable)))
     (eq-hashtable-set! active-tasks fb #t))
