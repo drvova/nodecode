@@ -285,7 +285,13 @@
   ;; Expands macros at the head, and maps private definers (defn- ...) to their public forms.
   (define (expand-macros x env)
     (let ([m (macro-form? x env)])
-      (cond [m (expand-macros (call-macro m x) env)]
+      (cond ;; boot.janet's varfn rebinds through the environment table at run time, which a
+            ;; compiled program does not consult; a var defined, or set when one exists, is the
+            ;; same binding. Metadata modifiers are dropped.
+            [(and (pair? x) (eq? (car x) 'varfn) (not (bound? env 'varfn)) (pair? (cdr x)) (symbol? (cadr x)))
+             (let ([f `(fn ,(cadr x) ,@(cdr (defn->fn (cons 'defn (cdr x)))))])
+               (if (memq (kind env (cadr x)) '(var ref)) `(set ,(cadr x) ,f) `(var ,(cadr x) ,f)))]
+            [m (expand-macros (call-macro m x) env)]
             ;; Under runtime eval a private def or var keeps Janet's :private attribute, so its
             ;; environment entry is not exported by import*.
             [(and eval-env (pair? x) (memq (car x) '(def- var-)) (pair? (cdr x)) (pair? (cddr x)))
@@ -865,12 +871,13 @@
                            attrs)))
   ;; (defn name & more) attributes, as boot.janet's defn: keywords, structs and the docstring
   ;; in order, then a :doc of the signature "(name arg...)" followed by a blank line and the
-  ;; docstring.
+  ;; docstring. A symbol parameter is written as is: janetc's internal names (with spaces)
+  ;; would not pass %j's check.
   (define (defn-attrs d)
     (let loop ([rest (cddr d)] [mods '()] [doc ""])
       (if (vector? (car rest))
           (reverse (cons (apply string-append "(" (symbol->string (cadr d))
-                                (append (map (lambda (p) (string-append " " ($string/format "%j" p)))
+                                (append (map (lambda (p) (string-append " " (if (symbol? p) (symbol->string p) ($string/format "%j" p))))
                                              (vector->list (car rest)))
                                         (list ")\n\n" doc)))
                          mods))
@@ -1034,9 +1041,10 @@
             [(and (pair? f) (eq? (car f) 'defmacro))
              (define-macro! (cadr f) (defn->fn f) env)
              ;; With macex in the program, the macro also exists at run time (see runtime-macros?).
-             ;; A macro body that only works at compile time is left out.
+             ;; A macro body that only works at compile time is left out. The function is named after
+             ;; the macro, as defmacro's (fn name ...), for arity errors.
              (let ([reg (and runtime-macros?
-                             (guard (c [#t #f]) `(jmacro-register! ',(cadr f) ,(lower (defn->fn f) env))))]
+                             (guard (c [#t #f]) `(jmacro-register! ',(cadr f) ,(lower `(fn ,(cadr f) ,@(cdr (defn->fn f))) env))))]
                    [rest (lower-body* more env top?)])
                ;; Under eval, a top-level macro also gets its environment entry, as Janet's
                ;; defmacro, so dyn and macex in later evaluated code see it.
@@ -1044,7 +1052,7 @@
                                 (guard (c [#t #f])
                                   `(let ([t ($make-table)])
                                      ($put t ',($kw "macro") #t)
-                                     ($put t ',($kw "value") ,(lower (defn->fn f) env))
+                                     ($put t ',($kw "value") ,(lower `(fn ,(cadr f) ,@(cdr (defn->fn f))) env))
                                      ($put ',eval-env ',(cadr f) t))))]
                       [pre (filter values (list reg ent))])
                  (if (null? pre) rest `(begin ,@pre ,rest))))]
@@ -1770,7 +1778,11 @@
                             (let ([i0 (temp "i")] [e (temp "end")] [s (temp "step")])
                               `(let* ([,i0 ,(lower start env)] [,e ,(lower end env)]
                                       [,s ,(if (eqv? step 1) 1 (lower step env))])
-                                 ,(counted-loop i i0 e (if (eqv? step 1) 1 s) cmp op nil-end body env))))
+                                 ,(let ([lp (counted-loop i i0 e (if (eqv? step 1) 1 s) cmp op nil-end body env)])
+                                    ;; for-var-template runs the loop only for a step above 0
+                                    ;; (`:down` subtracts it), checked once unless it is a
+                                    ;; positive number literal.
+                                    (if (and (real? step) (> step 0)) lp `(if ($> ,s 0) ,lp (void)))))))
                           a))]
       [(each eachk eachp)
        (lambda (a env) (with-break (cddr a) (lambda () (lower-each (rt-name name) a env))))]
