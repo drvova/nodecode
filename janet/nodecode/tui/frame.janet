@@ -971,8 +971,13 @@
       # A session opened after an eviction its newest round came before:
       # that round's occupancy counted the evicted turns, so the header
       # reads /context's count, as it did when the eviction was made.
+      # So does one opened with no turn on its head that spent before (a
+      # fork rewound to its start): no round measured what its window holds.
       (let [u (get (model :state) :context-usage)]
-        (when (and refresh-context-estimate (get u :stale) (nil? (get u :estimate))
+        (when (and refresh-context-estimate (nil? (get u :estimate))
+                   (or (get u :stale)
+                       (and (pos? (ig/context-occupancy-tokens (get-in model [:state :session-usage])))
+                            (zero? (ig/context-occupancy-tokens u))))
                    (or (nil? (p "replay_chunk_index")) (p "replay_chunk_final")))
           (refresh-context-estimate model)))
       (when-let [t (format/text? (p "title"))] (put model :session-title t))

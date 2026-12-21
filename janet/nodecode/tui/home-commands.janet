@@ -257,14 +257,16 @@
   "Hold /context's count (DATA, its answer) as the window's occupancy till
   the next round measures it: the header and footer then read as /context
   does after an /evict or a head move (the measured count :stale), or
-  while no round has measured one.  A fresh measured count stays: it is
+  while no round has measured one (the window /context names held too).  A fresh measured count stays: it is
   no estimate."
   [model data]
   (def total (and (dictionary? data) (data "total")))
   (def state (model :state))
   (def usage (state :context-usage))
   (when (and (number? total) (or (nil? usage) (usage :stale) (usage :estimate)))
-    (put state :context-usage (merge (or usage @{}) @{:estimate total}))))
+    # The window it is a share of, for a session no round has named the
+    # model of (one opened with no turn on its head).
+    (put state :context-usage (merge (or usage @{}) @{:estimate total :estimate-window (data "window")}))))
 
 (defn refresh-context-estimate
   "Ask /context's count now and hold it (note-context-estimate)."

@@ -4837,4 +4837,18 @@ print(json.dumps(res))
     (check (peg/find '(* "ctrl+u" :s+ "clear") (key-row)) (string "New profile: " (key-row)))
     (press model :escape) (press model :escape))))
 
+(deftest "a session opened with no turn on its head, spent before, shows its occupancy as a rewind to its start does"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"] @{"context" @{"total" 3200 "estimated" true "window" 1000000}}})
+  (def model (frame-model 100 30))
+  # A fork rewound to its start, opened from the list: its replay has no
+  # turn, but the session spent in rounds since undone.
+  (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+                                        "accumulated_frames" []
+                                        "session_usage" @{"input_tokens" 20 "cached_input_tokens" 5000 "output_tokens" 3
+                                                          "total_tokens" 5023 "cost_known" true "cost_usd" 0.0004}}})
+  (def parts (map first (or (paint/header-status-parts model) [])))
+  (check (find |(= "~0.3%/1M" $) parts) (string/format "the header's share of the window: %j" parts))
+  (check (paint/context-gauge-segs model 20) "the footer's meter"))
+
 (finish)

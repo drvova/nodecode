@@ -94,11 +94,14 @@
 (defn context-occupancy
   "[used window estimated]: the tokens the window holds -- /context's count
   while one is held (after an /evict or a head move, :estimate), else what
-  the newest round placed -- and that model's window."
+  the newest round placed -- and that model's window (else, held with
+  /context's count, the window it named)."
   [state]
   (def usage (state :context-usage))
   (def estimate (get usage :estimate))
-  [(or estimate (ig/context-occupancy-tokens usage)) (context-window usage) (truthy? estimate)])
+  [(or estimate (ig/context-occupancy-tokens usage))
+   (or (context-window usage) (when estimate (get usage :estimate-window)))
+   (truthy? estimate)])
 
 (defn header-status-parts
   "The header's right lane as [text tone worth short] parts, nil before
