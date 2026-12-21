@@ -2069,6 +2069,15 @@
   [words]
   (list/rank (themes/theme-catalog) words (fn [name] [name])))
 
+(defn- theme-names-holding
+  "Of theme-names-matching WORDS, those whose names hold each of the words
+  as written, in any case (`kitty'): the search's looser hits (`kmorebi')
+  are a spelling to name back, never a theme to engage."
+  [words]
+  (def want (filter |(not (empty? $)) (string/split " " (string/ascii-lower (string/trim words)))))
+  (filter (fn [name] (all |(string/find $ (string/ascii-lower name)) want))
+          (theme-names-matching words)))
+
 (defn run-export
   "/export ARGS: this shell's session as Markdown, in a file on the
   machine this shell runs on: in the session's folder, a relative path
@@ -2228,7 +2237,7 @@
                            (if (empty? typed) (open-themes-dialog model)
                              (try (let [name (themes/canonical-theme-name args)
                                         # No name begun: a word inside one, as the picker's search finds it.
-                                        found (theme-names-matching args)
+                                        found (theme-names-holding args)
                                         name (if (and (= name args) (one? (length found))) (first found) name)]
                                     (show model (land-theme model name (or themes/engaged-name (themes/configured-theme-name)))))
                                ([e] (def begun (themes/theme-names-begun args))
@@ -2246,13 +2255,15 @@
                                                     (string "“" args "” begins " (length begun) " themes: "
                                                             (string/join (array/slice begun 0 (min 3 (length begun))) ", ")
                                                             (if (> (length begun) 3) ", …" ""))
-                                                    (> (length (theme-names-matching args)) 1)
-                                                    (let [found (theme-names-matching args)]
+                                                    (> (length (theme-names-holding args)) 1)
+                                                    (let [found (theme-names-holding args)]
                                                       (string "“" args "” matches " (length found) " themes: "
                                                               (string/join (array/slice found 0 (min 3 (length found))) ", ")
                                                               (if (> (length found) 3) ", …" "")))
                                                     (verbs/no-such-text "theme" args (string "/" (said-name "themes") " alone lists them")
-                                                                        :near ((verbs/resolve-choice args catalog) 1)))
+                                                                        :near (or ((verbs/resolve-choice args catalog) 1)
+                                                                                  (let [loose (theme-names-matching args)]
+                                                                                    (when (pos? (length loose)) (array/slice loose 0 (min 3 (length loose))))))))
                                                   (string "/themes: " e))))))
                            [model nil])
                 "details" (fn [model args]

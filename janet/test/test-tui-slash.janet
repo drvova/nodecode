@@ -5973,4 +5973,22 @@
   (commands/execute-slash-command model "/btw why ?")
   (check (not (string/has-prefix? "Usage: /btw" (or (status-said model) ""))) (string "/btw why ?: " (status-said model))))
 
+(deftest "/themes with a misspelt name engages nothing and asks: did you mean"
+  (def was (themes/saved-theme-selection))
+  (def model (frame-model))
+  (type-string model "/themes tungstene")
+  (press model :enter)
+  (check (string/find "Tungstene" (status-said model)) (status-said model))
+  (type-string model "/themes kmorebi")
+  (press model :enter)
+  (check (string/has-prefix? "No theme named “kmorebi”: did you mean “Komorebi”?" (status-said model)) (status-said model))
+  (history/replace-composer-text model "")
+  (type-string model "/themes blprnt")
+  (press model :enter)
+  (check (string/has-prefix? "No theme named “blprnt”: did you mean “Blueprint" (status-said model)) (status-said model))
+  (history/replace-composer-text model "")
+  (check (= "Tungstene" themes/engaged-name) (string "the theme stays: " themes/engaged-name))
+  (themes/save-theme-selection was)
+  (themes/engage-theme))
+
 (finish)
