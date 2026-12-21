@@ -172,6 +172,29 @@
   (check (string/find "Nothing to ask about yet" none) (string "/btw has nothing to read, and says so: " none))
   (check (= asked (length (m :requests))) "nor does /btw make a call over it"))
 
+(deftest "btw: a turn /evict took out of the context is not read, in a session or a fork"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "Say the word blue")
+  (ask sid "Say the word green")
+  (ask sid "Say the word yellow")
+  (def units (get-in (slash "/context" sid) ["context" "units"] []))
+  (def ev (cells/api "POST" (string "/api/gateway/sessions/" sid "/evict") {"through" ((first units) "turn_id")}))
+  (check (= 1 (ev "evicted_turn_count")) (string/format "%j" ev))
+  (def c (api/btw-context sid))
+  (check (not (string/find "blue" c)) (string "the evicted turn is gone: " c))
+  (check (string/find "Person: Say the word green" c) c)
+  (check (string/find "Person: Say the word yellow" c) c)
+  # A fork evicting a turn it carries: gone from its side questions, kept in the parent's.
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (gateway/materialize-standby child)
+  (ask child "Say the word red")
+  (def carried (get-in (slash "/context" child) ["context" "units" 0 "turn_id"]))
+  (cells/api "POST" (string "/api/gateway/sessions/" child "/evict") {"through" carried})
+  (check (not (string/find "green" (api/btw-context child))) (api/btw-context child))
+  (check (string/find "Person: Say the word red" (api/btw-context child)))
+  (check (string/find "green" (api/btw-context sid)) "the parent still holds it"))
+
 (deftest "a fork standing by keeps a name for its first prompt, and is named Fork of its parent till then"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid "parent prompt")

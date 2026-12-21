@@ -1876,16 +1876,19 @@
 (defn btw-context
   "SID's recent turns as plain text: each prompt's and answer's words the
   conversation still holds -- its head's chain, a fork's inherited turns
-  ahead of its own -- and a line per call, as the export lists it, cut
-  from the front to the newest btw-context-cap bytes."
+  ahead of its own, never a turn /evict took out of it -- and a line per
+  call, as the export lists it, cut from the front to the newest
+  btw-context-cap bytes."
   [sid]
   (def [visible _] (checkpoint/visible-turn-set (st) sid))
+  (def events (checkpoint/composed-events (st) sid))
+  (def evicted (context/evicted-turns events visible))
   # A call is a row its result fills in later: written out at the end.
   (def parts @[])
   (def calls @{})
-  (each e (checkpoint/composed-events (st) sid)
+  (each e events
     (def p (or (e "payload") {}))
-    (when (checkpoint/turn-visible? (e "turn_id") visible)
+    (when (and (checkpoint/turn-visible? (e "turn_id") visible) (not (evicted (e "turn_id"))))
       (case (e "type")
         "turn.input_committed"
         (when (and (string? (p "message")) (not (index-of (p "disposition") ["limit" "attached"])))
