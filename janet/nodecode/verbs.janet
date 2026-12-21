@@ -194,10 +194,12 @@
   what it takes; with NEAR (spellings TYPED likely meant), `did you mean
   “X”?' before WAY.  With COMMAND (as typed, with or without its slash) the
   command says it: `/COMMAND has no KIND named “TYPED”: WAY', as a cell's
-  refusal, which the TUI shows as written, reads."
+  refusal, which the TUI shows as written, reads.  TYPED in quotes is named
+  without them (`“devloper”', not `“\"devloper\"”'), as resolve-choice
+  reads it."
   [kind typed way &named near command]
   (string (if command (string "/" (string/triml (string command) "/") " has no ") "No ")
-          kind " named " (curly (string (or typed ""))) ": "
+          kind " named " (curly (util/unquoted (or typed ""))) ": "
           (if (and near (not (empty? near))) (string "did you mean " (joined (map curly near)) "? ") "")
           way))
 

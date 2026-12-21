@@ -5946,4 +5946,17 @@
                                                        (string/find (string/trim ($ :text)) label)) segs))))
     (check (deep= @[:muted] tones) (string/format "%j painted %j" label tones))))
 
+(deftest "a misspelt choice typed in quotes is named without them in its refusal"
+  (def model (frame-model 100 30))
+  (commands/execute-slash-command model "/details \"devloper\"")
+  (check (string/has-prefix? "No view named “devloper”: did you mean “developer”?" (status-said model)) (status-said model))
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/usage “tday”")
+  (check (string/has-prefix? "No range named “tday”" (status-said model)) (status-said model))
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/gc 'shw'")
+  (check (string/has-prefix? "No choice named “shw”" (status-said model)) (status-said model))
+  (check (= "/wake has no choice named “sttus”: did you mean “status”? It takes on, off or status."
+            (verbs/no-choice-text "wake" "\"sttus\"" ["on" "off" "status"]))))
+
 (finish)
