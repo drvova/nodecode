@@ -777,8 +777,10 @@
                                      (fn [model v]
                                        (if (v :error) (show model (string "Couldn't test backups: " (v :error)) :error-p true)
                                          (show model (test-summary v))))))
+                   # The words typed over Add a backup… (a model's name) search
+                   # its list: they were typed to find the model to add.
                    :add (let [chain (chain-pairs state)]
-                          (open-models-picker model :lands :backup :chain chain
+                          (open-models-picker model :lands :backup :chain chain :search (d :search)
                                               :then (fn [model picked]
                                                       (if picked
                                                         (let [b {"provider" (picked 0) "model" (picked 1)}]

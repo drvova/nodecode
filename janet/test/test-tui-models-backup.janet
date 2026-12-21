@@ -1254,4 +1254,19 @@
   (check (= "/zzz" (get (dialog/current model) :search)) "no command by that name: the search stays")
   (dialog/set-dialog model nil))
 
+(deftest "/models' Backup tab: a model's name typed over Add a backup… searches the Add a backup list"
+  (cells/api "POST" "/api/gateway/failover" {"chain" []})
+  (def model (m/make-model :session-id "s-mb-add"))
+  (frame/update model (msg/window-size 80 24))
+  (models/open-models-picker model :tab "backup")
+  (each c ["m" "2"] (press model c))
+  (highlight model "Add a backup…")
+  (press model :enter)
+  (def picker (dialog/current model))
+  (check (= "Add a backup" (picker :title)) (picker :title))
+  (check (= "m2" (picker :search)) (string/format "the words typed came along: %j" (picker :search)))
+  (check (find |(= "m2" $) (visible model)) (string/format "%j" (visible model)))
+  (check (not (find |(= "m1" $) (visible model))) (string/format "the list searched: %j" (visible model)))
+  (dialog/set-dialog model nil))
+
 (finish)
