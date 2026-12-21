@@ -995,4 +995,34 @@
   (check (and count-at (string/find "│" (get vis (inc count-at) "")) (not (string/has-prefix? "│" (get vis (inc count-at) ""))))
          (string/format "a table row opens under the count: %q" vis)))
 
+(deftest "band: scrolled past a prompt, an unpinned window never opens on the prompt's empty fill row or a blank"
+  (def prompt (string "Reply in markdown only, no tools: a heading \"Report\", a 7-column table (#, Service, Region, Owner, Status, Latency ms, Notes) "
+                      "with 3 rows, then a 4-column table with 2 rows, then a python code block of a function double(x) whose return line has a very "
+                      "long trailing comment of about 90 characters, then a sentence containing a long word."))
+  (def reply (string "## Report\n\n| # | Service | Region | Owner | Status | Latency ms | Notes |\n|---|---|---|---|---|---|---|\n"
+                     "| 1 | auth-api | us-east-1 | Platform Team | Healthy | 42 | Primary login endpoint |\n"
+                     "| 2 | billing | eu-west-1 | Payments Team | Degraded | 318 | Investigating slow queries |\n\n"
+                     "First paragraph of the closing notes.\n\nSecond paragraph of the closing notes.\n\n"
+                     "Some critics treat the whole debate with scorn, dismissing it as worthless."))
+  (each [w h] [[70 18] [70 14]]
+    (def model (m/make-model :session-id "s-fill"))
+    (frame/update model (msg/window-size w h))
+    (def at "2026-12-20T04:38:00Z")
+    (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" prompt}] "disposition" "started" "role" "user"} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" reply}} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (def band (model :band))
+    (var seen 0)
+    (for off 1 (m/band-window-max-offset band)
+      (m/set-band-window-offset band off)
+      (unless (m/band-window-pinned band)
+        (++ seen)
+        (def vis (m/band-window-visible band))
+        (check (not= "" (string/trim (get-in vis [0 1] "")))
+               (string/format "%dx%d at %d: the band opens on a row to read: %q" w h off (map |(string/trim ($ 1)) vis)))))
+    (check (pos? seen) (string/format "%dx%d: some window is unpinned" w h))))
+
 (finish)

@@ -476,10 +476,12 @@
 
 (defn- past-bare-edges
   "The first row from AT a window cut at its top may open on, ROOM rows of
-  content under it: no bare ▌ edge (bare-edge-band-row?), nor, with
-  BLANKS (under a pin's count), a blank row other than a picture's -- a
-  code block's empty last row shown without its code reads as a stray
-  glyph, a blank under the count as nothing it counts -- and no row that
+  content under it: no bare ▌ edge (bare-edge-band-row?), nor a blank
+  row other than a picture's (with BLANKS, under a pin's count, always;
+  else where the window past it is still full) -- a code block's empty
+  last row shown without its code reads as a stray glyph, a prompt
+  block's empty pad as a stray shaded strip, a blank under the count as
+  nothing it counts -- and no row that
   only follows the one above (its facts' :follows: a table's rule, a
   record's later field, a table row's wrapped tail; or :continues, a
   wrapped line's tail).  Those
@@ -491,9 +493,11 @@
   instead, at or past FLOOR, when only blank rows give way at its
   bottom."
   [w at room &opt blanks floor]
+  (def content-end ((band-window-ending w) :count))
   (defn skip? [i]
     (def row (band-window-row w i))
-    (or (bare-edge-band-row? row) (and blanks (blank-band-row? row) (not (picture-band-row? w i)))
+    (or (bare-edge-band-row? row)
+        (and (blank-band-row? row) (not (picture-band-row? w i)) (or blanks (<= (+ i 1 room) content-end)))
         (get-in row [3 :follows]) (get-in row [3 :continues])))
   (var end at)
   (var text-end at)
