@@ -306,6 +306,17 @@
   (put dialog :selection (or first-match (past-headings rows 0 1)))
   (put dialog :view-offset 0))
 
+(defn picker-seat-start
+  "Seat DIALOG where a fresh view of it starts: on the row its :seat-value
+  (fn [dialog] -> value) names while that row shows, else as
+  picker-seat-top seats it."
+  [dialog]
+  (picker-seat-top dialog)
+  (when-let [f (dialog :seat-value)
+             v (f dialog)
+             i (find-index |(deep= ($ :value) v) (picker-visible-rows dialog))]
+    (put dialog :selection i)))
+
 (defn picker-reseat-selection
   "Seat the selection after the rows were swapped: the row carrying VALUE, else
   the seat it had, clamped, past headings."
@@ -374,11 +385,7 @@
     (forget-visible-memo dialog)
     # A dialog whose rows differ by tab lays them out again (:on-tab).
     (when-let [f (dialog :on-tab)] (f dialog))
-    (picker-seat-top dialog)
-    (when-let [f (dialog :seat-value)
-               v (f dialog)
-               i (find-index |(deep= ($ :value) v) (picker-visible-rows dialog))]
-      (put dialog :selection i))
+    (picker-seat-start dialog)
     (dialog :tab)))
 
 (defn picker-tab-pick "Show tab INDEX of the open dialog's strip.  True when it is one." [model index]

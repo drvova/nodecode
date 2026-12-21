@@ -777,15 +777,23 @@
                                                                                    :search (d :search)))))
                  (and (indexed? tokens) (= :backup (first tokens)))
                  (case (tokens 1)
-                   :remove (let [chain (chain-pairs state)]
-                             (dialog/set-dialog model nil)
-                             # The row that takes its place stays selected.
-                             (def left [;(array/slice chain 0 (tokens 2)) ;(array/slice chain (inc (tokens 2)))])
-                             (def next (min (tokens 2) (dec (length left))))
-                             (write-backups model {"chain" left}
-                                            (string "Took out " (backup-name (chain (tokens 2)) model-rows))
-                                            (when (>= next 0) [:backup :remove next ((left next) "provider") ((left next) "model")])
-                                            (d :search)))
+                   # Asked first, Keep it on top, as /snapshots' Delete
+                   # asks; taken out, the tab is back on Add a backup…, off
+                   # the chain, so a second Enter takes out nothing more.
+                   :remove (let [chain (chain-pairs state)
+                                 name (backup-name (chain (tokens 2)) model-rows)
+                                 left [;(array/slice chain 0 (tokens 2)) ;(array/slice chain (inc (tokens 2)))]]
+                             (dialog/come-back-to model d)
+                             (dialog/open-picker-dialog
+                               model (string "Take out " name "?")
+                               [(row :label "Keep it" :value false) (row :label (string "Take out " name) :value true :tone :danger)]
+                               (fn [model yes]
+                                 (if yes
+                                   (do (put model :return-to nil)
+                                     (write-backups model {"chain" left} (string "Took out " name) [:backup :add] (d :search)))
+                                   (dialog/back-to model d))
+                                 nil)
+                               :hint "enter select  esc back  ↑↓ navigate"))
                    :toggle (let [triggers (or (state "triggers") [])
                                  on (seq [t :in triggers
                                           :when (if (= (t "id") (tokens 2)) (not (t "on")) (t "on"))]
@@ -922,7 +930,7 @@
       (cond keep (dialog/picker-reseat-selection d (keep :value))
             (and select (find |(deep= select ($ :value)) (dialog/picker-visible-rows d)))
             (dialog/picker-reseat-selection d select)
-            (dialog/picker-seat-top d)))
+            (dialog/picker-seat-start d)))
     (defn mark-rows []
       # The model the list is about says so ("main" for this session's,
       # "default" from /settings), which reads true on Auxiliary too, where
@@ -958,8 +966,9 @@
     (when (= lands :backup) (put d :title "Add a backup"))
     (var seated false)
     # Back on Main, the selection is on the model in use (the default's,
-    # from /settings).
-    (put d :seat-value (fn [d] (when (= "main" (on-tab)) (own-target))))
+    # from /settings).  Backup opens on Add a backup…: its first rows are
+    # the chain, where Enter takes one out.
+    (put d :seat-value (fn [d] (case (on-tab) "main" (own-target) "backup" [:backup :add])))
     (defn take-models [model v]
       (when (= d (dialog/current model))
         (set load-error (v :error))
