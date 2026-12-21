@@ -12,6 +12,7 @@
 # dialog.
 
 (import ../registry)
+(import ../catalog)
 (import ../verbs)
 
 (defn entry
@@ -93,8 +94,11 @@
            :help-detail "Connect a provider, pick a model and its reasoning effort")
     (entry "import" "Bring another coding agent's home into this one: preview first, then apply" :args "[AGENT|FOLDER]"
            :help-detail "Reads another harness's home -- providers, instructions, memory, skills, MCP servers, channels, cron, sessions -- and shows what would land before anything does. It asks where to read from first: every agent found here, or a folder; the preview then lands it as planned. /import AGENT (claude, codex, …) or /import FOLDER reads that one without asking")
-    (entry "think" "Set how hard the model reasons" :args "[EFFORT]" :aliases ["effort"]
-           :help-detail "The model's reasoning rungs: the one picked applies from the next turn, here and in every new session; Default picks the model's own")
+    # Its help asks the model for the rungs it offers (commands/set-effort-named).
+    (entry "think" "Set how hard the model reasons" :args "[EFFORT]" :aliases ["effort"] :own-help true
+           :help-detail (string "The model's reasoning rungs, default and those of "
+                                (string/join (array/slice catalog/effort-ladder 0 -2) ", ") " and " (last catalog/effort-ladder)
+                                " it offers: the one picked applies from the next turn, here and in every new session; Default picks the model's own"))
     (entry "gc" "Show collection cost and stall attribution" :args "[show|reset]"
            :help-detail "The collection counters and the UI spans a collection stalled, or a fresh window to count them in")
     (entry "exit" "Exit the organism" :aliases ["quit"] :guarded true)])

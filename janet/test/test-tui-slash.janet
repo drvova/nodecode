@@ -5689,4 +5689,22 @@
     (check (and (= "Reasoning effort: Default" shown) (not (string/find "…" shown))) (string w ": " shown)))
   (set commands/api-call was))
 
+(deftest "slash: /think -h and /effort ? name the rungs this model offers; /help's page for /think names the ladder"
+  (def was commands/api-call)
+  (def posted @[])
+  (set commands/api-call (fn [model method path body then & _]
+                           (if (= method "GET") (then model @{"efforts" ["off" "low" "high" "max"]})
+                             (do (array/push posted body) (then model @{})))))
+  (each [line word] [["/think -h" "/think"] ["/effort ?" "/effort"] ["/think help" "/think"]]
+    (def model (frame-model 100 30))
+    (commands/execute-slash-command model line)
+    (def said ((composer/active-status model) :text))
+    (check (string/has-prefix? (string "Usage: " word " [EFFORT] · ") said) (string line ": the usage line: " said))
+    (check (string/find (string word " takes default, off, low, high or max") said) (string line ": the rungs: " said))
+    (check (= line (editor/value (model :editor))) (string line ": the line stays")))
+  (check (empty? posted) "a help word sets nothing")
+  (def detail ((slash/find-builtin "think") :help-detail))
+  (check (string/find "off, minimal, low, medium, high, xhigh and max" detail) detail)
+  (set commands/api-call was))
+
 (finish)

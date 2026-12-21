@@ -1426,7 +1426,8 @@
 
 (defn set-effort-named
   "/think WORDS: the rung WORDS name (Default too), set as the dialog would
-  set it; words the target offers no rung for are refused, the line kept."
+  set it; words the target offers no rung for are refused, the line kept.
+  A help word gets the usage line and the rungs this model offers."
   [model words]
   (def sid (m/session-id model))
   # Matched in lower case, quoted and kept as typed.
@@ -1434,6 +1435,7 @@
   (def line (typed-line "think" said))
   # The command word as typed (/effort), read now: the answer comes later.
   (def typed (string "/" (said-name "think")))
+  (def usage (slash/usage-text (said-name "think")))
   (defn refuse [why] (composer/refuse-line model line why))
   (api-call model "GET" (string "/api/gateway/target?session_id=" sid) nil
             (fn [model v]
@@ -1444,15 +1446,18 @@
               (def [word near] (verbs/resolve-choice said ["default" ;efforts]))
               # A rung named right, then words it does not take.
               (def [choice tail] (or (verbs/leading-choice (filter |(not (empty? $)) (string/split " " said)) rung?) []))
-              (cond (v :error) (refuse (string "Couldn't read the target: " (v :error)))
+              (def takes (string typed " takes " (string/join (array/slice ["default" ;efforts] 0 -2) ", ")
+                                 " or " (last efforts) "; " typed " alone opens the list"))
+              (cond (slash/help-word? said)
+                    (refuse (string usage " · " (cond (v :error) (string "Couldn't read the target: " (v :error))
+                                                      (empty? efforts) "This model offers no reasoning control"
+                                                      takes)))
+                    (v :error) (refuse (string "Couldn't read the target: " (v :error)))
                     (empty? efforts) (refuse "This model offers no reasoning control")
                     (and choice (not (rung? said)))
                     (refuse (verbs/extra-words-text choice tail (string typed " " choice " takes nothing after it") :command typed))
                     (not (rung? said))
-                    (refuse (verbs/no-such-text "effort" said
-                                                (string typed " takes " (string/join (array/slice ["default" ;efforts] 0 -2) ", ")
-                                                        " or " (last efforts) "; " typed " alone opens the list")
-                                                :near near))
+                    (refuse (verbs/no-such-text "effort" said takes :near near))
                     (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= word "default") :null word)}
                               (fn [model v] (if (v :error) (refuse (v :error))
                                               (do (paint/refresh-target model)
