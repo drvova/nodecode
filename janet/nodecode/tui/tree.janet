@@ -828,8 +828,9 @@
   where that is fewer, how many branches off the main line (none said when
   there are none), in a fork the turn it left its parent
   at, how many forks were taken off its turns, from the first one's clock time to the
-  last one's end, each end's day named (`Mon 14 Dec 3:53 AM') unless the
-  span is today's alone (NOW-MS, the clock, unless given)."
+  last one's end, each end's day named as the transcript stamps it (`Mon 14
+  Dec, 3:53 AM') unless the span is today's alone (NOW-MS, the clock, unless
+  given)."
   [state &opt now-ms]
   (def nodes (state :nodes))
   (def branches (dec (count |(not (empty? ($ :nodes))) (get-in state [:layout :lines]))))
@@ -839,15 +840,14 @@
   (def span
     (unless (empty? starts)
       (def [from to] [(min ;starts) (max ;ends)])
-      (def [today] (day (or now-ms (* 1000 (os/time)))))
-      (def [[from-day from-words] [to-day to-words]] [(day from) (day to)])
+      (def [[from-day] [to-day]] [(day from) (day to)])
       # One clock time when both ends read the same: `9:38 PM → 9:38 PM' repeats it.
       (def to-clock (if (= (metro-clock from) (metro-clock to)) "" (string " → " (metro-clock to))))
-      (cond (and (deep= from-day today) (deep= to-day today))
-            (string (metro-clock from) to-clock)
-            (deep= from-day to-day)
-            (string from-words " " (metro-clock from) to-clock)
-            (string from-words " " (metro-clock from) " → " to-words " " (metro-clock to)))))
+      # Each end's day against the other's, so a span over two days names both,
+      # today's end included.
+      (if (deep= from-day to-day)
+        (string (format/format-clock-stamp from now-ms) to-clock)
+        (string (format/format-clock-stamp from to) " → " (format/format-clock-stamp to from)))))
   # A fork names the turn it left its parent at: the turns up to it are copied.
   (def fork-point (find |($ :fork-point) nodes))
   # The forks taken off this session's turns, which the rows mark.

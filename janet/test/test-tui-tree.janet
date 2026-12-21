@@ -157,8 +157,8 @@
   (check (not (string/find "Aug" ctx)) (string "a span today's alone gives clock times: " ctx))
   (def later (tree/tree-fold-context linear (+ first-ms (* 5 86400000))))
   (def [_ words] (format/local-date (math/floor (/ first-ms 1000))))
-  (check (string/find (string " · " words " " (tree/metro-clock first-ms)) later)
-         (string "a span from another day names it: " later)))
+  (check (string/find (string " · " words ", " (tree/metro-clock first-ms)) later)
+         (string "a span from another day names it as the transcript stamps it: " later)))
 (deftest "tree: a span whose ends read the same clock time says it once"
   (def ms (format/iso-8601-ms "2026-08-03T12:00:00.000Z"))
   (def node @{:id "a" :start ms :span 2000})
@@ -167,7 +167,18 @@
   (check (= (string " 1 turn · " (tree/metro-clock ms)) ctx) (string "one clock time: " ctx))
   (def later (tree/tree-fold-context state (+ ms (* 5 86400000))))
   (def [_ words] (format/local-date (math/floor (/ ms 1000))))
-  (check (= (string " 1 turn · " words " " (tree/metro-clock ms)) later) (string "and its day, on another day: " later)))
+  (check (= (string " 1 turn · " words ", " (tree/metro-clock ms)) later) (string "and its day, on another day: " later)))
+
+(deftest "tree: a span over two days stamps each end as the transcript does"
+  (def ms (format/iso-8601-ms "2026-08-03T12:00:00.000Z"))
+  (def end (+ ms 86400000))
+  (def state @{:nodes @[@{:id "a" :start ms :span 1000} @{:id "b" :start end :span 0}]
+               :layout @{:lines @[@{:nodes @["a" "b"]}]}})
+  (def ctx (tree/tree-fold-context state end))
+  (def [_ from-words] (format/local-date (math/floor (/ ms 1000))))
+  (def [_ to-words] (format/local-date (math/floor (/ end 1000))))
+  (check (= (string " 2 turns · " from-words ", " (tree/metro-clock ms) " → " to-words ", " (tree/metro-clock end)) ctx)
+         (string "both days named, today's end too: " ctx)))
 
 (deftest "tree: in a fork the header and the row say where it left its parent"
   (def entries
