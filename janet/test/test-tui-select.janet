@@ -1079,4 +1079,40 @@
       (check (and worked (<= under 1))
              (string/format "%dx%d%s: %q blank rows under the summary: %q" w h (if done ", Done. newest" "") under vis)))))
 
+(deftest "band: at its bottom on a 16-24 row window, a cut reply ends on its summary and the one blank under it, the rows it steps past counted above"
+  (def prompt (string "Reply in markdown only, no tools: a heading \"Report\", a 7-column table (#, Service, Region, Owner, Status, Latency ms, Notes) "
+                      "with 3 rows, then a 4-column table with 2 rows, then a python code block of a function double(x) whose return line has a very "
+                      "long trailing comment of about 90 characters, then a bullet list where one bullet is \"see https://example.com/a/really/long/url/"
+                      "inside/a/bullet/point/that/should/wrap/somewhere/sensible.html for more\", then a sentence containing the word "
+                      "floccinaucinihilipilificationfloccinaucinihilipilification."))
+  (def reply (string "## Report\n\n| # | Service | Region | Owner | Status | Latency ms | Notes |\n|---|---|---|---|---|---|---|\n"
+                     "| 1 | auth-api | us-east-1 | Platform Team | Healthy | 42 | Primary login endpoint |\n"
+                     "| 2 | billing | eu-west-1 | Payments Team | Degraded | 318 | Investigating slow queries |\n"
+                     "| 3 | search | ap-south-1 | Discovery Team | Healthy | 87 | Index rebuild scheduled |\n\n"
+                     "| Metric | Current | Target | Trend |\n|---|---|---|---|\n| Uptime % | 99.92 | 99.95 | Improving |\n| Error rate % | 0.8 | 0.5 | Stable |\n\n"
+                     "```python\ndef double(x):\n    return x * 2  # This function simply multiplies the input value by two and returns the doubled result to the caller\n```\n\n"
+                     "- First item in the list\n- see https://example.com/a/really/long/url/inside/a/bullet/point/that/should/wrap/somewhere/sensible.html for more\n\n"
+                     "Some critics treat the whole debate with floccinaucinihilipilificationfloccinaucinihilipilification."))
+  (each [newest sizes] [[nil [[40 17] [40 18] [50 17] [50 18] [60 16] [60 17] [60 18] [70 16] [70 18] [80 18] [90 18]]]
+                        ["Done." [[40 22] [40 23] [40 24] [50 22] [50 23] [60 22] [90 22]]]]
+    (def model (m/make-model :session-id "s-cut-bottom"))
+    (def at "2026-12-20T04:38:00Z")
+    (defn turn [id p r]
+      (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" p}] "disposition" "started" "role" "user"} "metadata" {"turn_id" id "occurred_at" at}})
+      (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" r}} "metadata" {"turn_id" id "occurred_at" at}})
+      (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" id "occurred_at" at}}))
+    (turn "t1" prompt reply)
+    (when newest (turn "t2" "Now say done" newest))
+    (each [w h] sizes
+      (frame/update model (msg/window-size w h))
+      (put model :transcript-dirty true)
+      (frame/update model (msg/window-size w h))
+      (frame/compose-frame model)
+      (def band (model :band))
+      (def vis (map |(string/trim ($ 1)) (m/band-window-visible band)))
+      (def text-end (inc (or (ig/find-last-index |(not= "" $) vis) -1)))
+      (def under (- (band :height) text-end))
+      (check (and (string/has-prefix? "Worked" (get vis (dec text-end) "")) (<= under 1))
+             (string/format "%dx%d%s: %d blank rows under the summary: %q" w h (if newest ", Done. newest" "") under vis)))))
+
 (finish)

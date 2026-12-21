@@ -544,11 +544,12 @@
     # opening past it would leave blank rows under the summary (more than
     # the one blank the band ends on): the pin gives up rows of the prompt
     # (its marker counting more) so the answer opens higher, on a row that
-    # reads alone -- or, the pin too short to give them, takes that many
+    # reads alone -- or, the pin too short to give them (a pin of no rows,
+    # only the count of the rows it covers, among them), takes that many
     # more of the prompt's lines -- and the answer still ends on the last
     # row.
     (def shift
-      (when (and (band-window-at-bottom? w) (pos? pin-omitted-lines) (> pin-content-start after))
+      (when (and (band-window-at-bottom? w) (or (pos? pin-omitted-lines) (zero? pin-rows)) (> pin-content-start after))
         (def answer-rows (- room pin-rows spacer))
         (def ended (band-window-ending w))
         (def short (- (+ (past-bare-edges w pin-content-start answer-rows true after) answer-rows) (ended :count)))
@@ -592,6 +593,17 @@
     (-= room (+ rows spacer)))
   # Nor does a window cut at its top, pinned or not.
   (when (and (empty? prefix) (pos? top)) (set top (past-bare-edges w top room)))
+  # At the bottom, a window that opens past such rows ends short of its
+  # room: rather than blank rows under the summary (more than the one the
+  # band ends on), its first row counts the rows above it, and the rows
+  # under the count still short of its end show the rows it stepped past
+  # (the count says the line goes on above them).
+  (when (and (empty? prefix) (pos? top) (> room 1) (band-window-at-bottom? w))
+    (def pad (- (+ top room) (w :count)))
+    (when (and (pos? pad) (> (+ pad (band-trailing-blanks w)) 1))
+      (-- room)
+      (set top (min top (- (w :count) room)))
+      (array/push prefix [:hidden top])))
   (if (and (pos? room) (< top (w :count)))
     [;prefix [top (min room (- (w :count) top))]]
     prefix))
