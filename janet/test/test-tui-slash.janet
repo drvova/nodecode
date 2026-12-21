@@ -1948,6 +1948,19 @@
   (check row "the sessions row shows its key")
   (check (string/find "  ctrl+s" row) row))
 
+(deftest "slash menu on a short window: a menu that fits keeps two blanks after its key, as one that scrolls does"
+  # Narrow enough that the description fills the row up to the key.
+  (each [w h] [[50 12] [56 12] [56 13] [80 12] [50 14]]
+    (defn blanks-after-key [typed]
+      (def model (frame-model w h))
+      (type-string model typed)
+      (def row (find |(string/find "ctrl+s" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+      # The columns after the key, to the window's edge.
+      (and row (length (string/slice row (+ (string/find "ctrl+s" row) (length "ctrl+s"))))))
+    (def after (blanks-after-key "/se"))
+    (check after (string w "x" h ": /se shows ctrl+s"))
+    (check (and after (>= after 2)) (string w "x" h ": " after " blanks after ctrl+s, not two"))))
+
 (deftest "a panel offers its scroll keys only while rows overflow"
   (defn keys-row [n]
     (def model (frame-model 100 30))

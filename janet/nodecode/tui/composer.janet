@@ -761,7 +761,12 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       # for its names beside them keeps one before the rail and none after
       # (20 columns: `/sessions' whole, not `/sessio…').
       (def rail-pad (if (< (- box 5 (max 0 (- indent 2)) 2) names-width) [0 1 0 0] [0 2 0 2]))
-      (def room (- box (if scrolls (+ 1 (rail-pad 1) (rail-pad 3)) 0)))
+      # A short window's box spans to the window's edge, so a menu there that
+      # does not scroll keeps the rail's right blanks itself: its keys end
+      # where they do while it scrolls, and where a tall window's box ends.
+      (def room (- box (cond scrolls (+ 1 (rail-pad 1) (rail-pad 3))
+                             (m/shell-footer? (model :term-height)) 0
+                             (rail-pad 3))))
       (def keyed (map |(suggestion-hotkey model $) rows))
       (def keyed-width (max 0 ;(map |(if $ (theme/text-display-width $) 0) keyed)))
       # The keys give way before a name is cut: a narrow menu shows
