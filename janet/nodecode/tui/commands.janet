@@ -1990,7 +1990,8 @@
             "/export PATH in a folder you can write, e.g. /export notes.md")))
 
 (defn export-notice
-  "Where an export went, for MODEL's status (said with :wrap): PATH from
+  "Where an export went, for MODEL's status (said with :wrap, as a
+  function of the model, so it is laid out at the width painted): PATH from
   the session's folder (./x.md, the folder the footer names), as a path
   from it when TYPED (the path /export was given) was one (../../x/), else
   with ~ for the home, whole when it fits a row.  Too long for one, its
@@ -2064,7 +2065,9 @@
           (if-let [why (dialog/off-loop-failure v)]
             # The line goes back to fix, as a refused command's does.
             (composer/refuse-line model line (string "Could not export: " why))
-            (show model (export-notice model v (get (export-path-words args here) 0)) :wrap true))))))
+            # Laid out again at the width it is painted at: a resize keeps it whole when it fits.
+            (let [typed (get (export-path-words args here) 0)]
+              (show model |(export-notice $ v typed) :wrap true)))))))
   nil)
 
 (defn open-export-dialog

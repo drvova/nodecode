@@ -4696,4 +4696,27 @@ print(json.dumps(res))
   (check (= 1 (length asked)) "redo asks the gateway")
   (set commands/lane-call lane-was))
 
+(deftest "/export's notice is laid out again at the width a resize gives it"
+  (def server (net/server "127.0.0.1" "0"
+                          (fn [conn]
+                            (defer (net/close conn)
+                              (def buf @"")
+                              (while (and (not (string/find "\r\n\r\n" buf)) (net/read conn 4096 buf)))
+                              (def body "# the session\n")
+                              (net/write conn (string "HTTP/1.1 200 OK\r\nContent-Type: text/markdown\r\n"
+                                                      "Content-Disposition: attachment; filename=\"s-home.md\"\r\n"
+                                                      "Content-Length: " (length body) "\r\nConnection: close\r\n\r\n" body))))))
+  (def model (frame-model 40 16))
+  (put (model :client) :port (in (net/localname server) 1))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (def rel "exp-resize-test/deep/folder/name/with/a/path/file-name.md")
+  (run-line model (string "/export " (os/cwd) "/" rel))
+  (def narrow (status-shown model))
+  (check (string/find "\n" narrow) (string "at 40 columns it takes two rows: " narrow))
+  (frame/update model (msg/window-size 100 30))
+  (def wide (status-shown model))
+  (check (= (string "Exported to ./" rel) (string/trim wide)) (string "at 100 columns the whole path on one row: " wide))
+  (net/close server)
+  (util/rm-rf (string (os/cwd) "/exp-resize-test")))
+
 (finish)
