@@ -414,6 +414,12 @@
   (string (if at (string "answered " (util/duration-text (- (os/time) at) :coarse true) " ago") "never answered")
           (if (pos? tried) (string " · rescued " (or (entry "rescued") 0) "/" tried) "")))
 
+(defn backup-name
+  "Backup B ({\"provider\" \"model\"}) as MODEL-ROWS (the picker's own rows)
+  name its model, the id where they do not list it."
+  [b model-rows]
+  (or (get (find |(deep= ($ :value) [(b "provider") (b "model")]) (or model-rows [])) :label) (b "model")))
+
 (defn backup-rows
   "The rows only /models' Backup tab shows, over STATE -- the failover
   route's answer, nil while its read is out: the chain in the order a
@@ -422,7 +428,7 @@
   own rows) name its model, the id where they do not list it."
   [state &opt model-rows]
   (defn own [& kv] (row :tab "backup" ;kv))
-  (defn named [b] (or (get (find |(deep= ($ :value) [(b "provider") (b "model")]) (or model-rows [])) :label) (b "model")))
+  (defn named [b] (backup-name b model-rows))
   (def none (and state (not (state :error)) (empty? (or (state "chain") []))))
   [(own :label (if none "No backups yet · a failing model ends the turn" "Tried in order · enter takes one out") :heading true)
    ;(cond
@@ -501,37 +507,30 @@
 (defn- tab-index [tab] (or (find-index |(= tab ($ :value)) models-tabs) 0))
 
 
-(defn backup-summary
-  "The notice a failover write answers: the chain and the triggers on."
-  [state]
-  (def chain (or (state "chain") []))
-  (def on (seq [t :in (or (state "triggers") []) :when (t "on")] (t "label")))
-  (string "backups: " (if (empty? chain) "none" (string/join (map |(string ($ "provider") "/" ($ "model")) chain) ", "))
-          " · switch on: " (if (empty? on) "nothing" (string/join on ", "))))
-
 (defn test-summary
   "The status a backup test answers: each backup, how it went, how long."
   [answer]
   (def results (or (answer "results") []))
-  (string "backups: " (if (empty? results) "none to test"
+  (string "Backups: " (if (empty? results) "none to test"
                         (string/join (seq [r :in results]
                                        (string (r "model") " " (if (r "ok") "✓" (string "✗ " (r "reason")))
                                                " " (string/format "%.1f" (or (r "seconds") 0)) " s"))
                                      " · "))))
 
 (defn- write-backups
-  "POST BODY to the failover route, say what it holds, and open /models on
-  its Backup tab again, on the row whose value is SELECT when it is there,
-  the search SEARCH typed still narrowing it.  What it holds goes with
-  that tab: never over the hints of a dialog opened from it (Add a backup)."
-  [model body &opt select search]
+  "POST BODY to the failover route, say SAID, what the write changed, and
+  open /models on its Backup tab again, on the row whose value is SELECT
+  when it is there, the search SEARCH typed still narrowing it.  SAID goes
+  with that tab: never over the hints of a dialog opened from it (Add a
+  backup)."
+  [model body said &opt select search]
   (api-call model "POST" "/api/gateway/failover" body
             (fn [model v]
               (def tab (unless (model :dialog)
                          (open-models-picker model :tab "backup" :select select :search search)
                          (model :dialog)))
               (if (v :error) (show model (v :error) :error-p true)
-                (show model (backup-summary v) :about tab)))))
+                (show model said :about tab)))))
 
 (defn open-auxiliary-effort-picker
   "After an Auxiliary pick, the auxiliary model's reasoning ladder, the rung
@@ -702,13 +701,19 @@
                              (def left [;(array/slice chain 0 (tokens 2)) ;(array/slice chain (inc (tokens 2)))])
                              (def next (min (tokens 2) (dec (length left))))
                              (write-backups model {"chain" left}
+                                            (string "Took out " (backup-name (chain (tokens 2)) model-rows))
                                             (when (>= next 0) [:backup :remove next ((left next) "provider") ((left next) "model")])
                                             (d :search)))
-                   :toggle (let [on (seq [t :in (or (state "triggers") [])
+                   :toggle (let [triggers (or (state "triggers") [])
+                                 on (seq [t :in triggers
                                           :when (if (= (t "id") (tokens 2)) (not (t "on")) (t "on"))]
-                                      (t "id"))]
+                                      (t "id"))
+                                 t (find |(= (tokens 2) ($ "id")) triggers)]
                              (dialog/set-dialog model nil)
-                             (write-backups model {"on" on} tokens (d :search)))
+                             (write-backups model {"on" on}
+                                            (string (util/capitalized (t "label"))
+                                                    (if (t "on") " no longer switches to a backup" " switches to a backup again"))
+                                            tokens (d :search)))
                    :test (do (show model "Testing backups…")
                            (api-call model "POST" "/api/gateway/failover/test" {}
                                      (fn [model v]
@@ -718,7 +723,9 @@
                           (open-models-picker model :lands :backup :chain chain
                                               :then (fn [model picked]
                                                       (if picked
-                                                        (write-backups model {"chain" [;chain {"provider" (picked 0) "model" (picked 1)}]})
+                                                        (let [b {"provider" (picked 0) "model" (picked 1)}]
+                                                          (write-backups model {"chain" [;chain b]}
+                                                                         (string (backup-name b model-rows) " is backup " (inc (length chain)))))
                                                         (open-models-picker model :tab "backup"))))))
                  # The auxiliary model or the decider in use: nothing to
                  # change.  The list stays on it, saying so, to pick another.

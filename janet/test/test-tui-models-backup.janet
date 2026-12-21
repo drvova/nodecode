@@ -211,7 +211,7 @@
   (check (deep= @[true false] (map |($ "ok") (r "results"))) (string/format "%j" r))
   (check (= 2 (length (mk :requests))) "once each: no retry, no chain")
   (check (string/find "401" (get-in r ["results" 1 "reason"])))
-  (check (string/has-prefix? "backups: good ✓ " (models/test-summary r)))
+  (check (string/has-prefix? "Backups: good ✓ " (models/test-summary r)))
   (check (string/find "bad ✗ HTTP 401" (models/test-summary r))))
 
 (deftest "a trigger switched off keeps a failure on the selection"
@@ -691,6 +691,28 @@
   (dialog/set-dialog model nil)
   (cells/api "POST" "/api/gateway/failover" {"chain" []}))
 
+(deftest "/models Backup: each change says only what it changed, in a sentence, the model by its row's name"
+  (cells/api "POST" "/api/gateway/failover" {"chain" [] "on" ["rate_limit" "outage" "slow_start" "broken_answer" "refusal"]})
+  (def model (m/make-model :session-id "s-mb-said"))
+  (frame/update model (msg/window-size 80 24))
+  (models/open-models-picker model :tab "backup")
+  (defn said [] (get (composer/active-status model) :text ""))
+  (highlight model "✓ rate limit")
+  (press model :enter)
+  (check (= "Rate limit no longer switches to a backup" (said)) (string/format "%j" (said)))
+  (press model :enter)
+  (check (= "Rate limit switches to a backup again" (said)) (string/format "%j" (said)))
+  (highlight model "Add a backup…")
+  (press model :enter)
+  (highlight model "m2")
+  (press model :enter)
+  (check (= "m2 is backup 1" (said)) (string/format "%j" (said)))
+  (highlight model "1. m2")
+  (press model :enter)
+  (check (= "Took out m2" (said)) (string/format "%j" (said)))
+  (dialog/set-dialog model nil)
+  (cells/api "POST" "/api/gateway/failover" {"chain" [] "on" ["rate_limit" "outage" "slow_start" "broken_answer" "refusal"]}))
+
 (deftest "/models Backup: a chain row names the model as the picker's rows do"
   (def labels (map |($ :label) (models/backup-rows @{"chain" @[@{"provider" "p" "model" "p-5"}] "triggers" @[]}
                                                    @[@{:label "P Five" :value ["p" "p-5"]}])))
@@ -752,7 +774,7 @@
   (highlight model "✓ outage")
   (press model :enter)
   (def said (get (composer/active-status model) :text ""))
-  (check (string/has-prefix? "backups:" said) (string/format "the toggle says what the chain holds: %j" said))
+  (check (= "Outage no longer switches to a backup" said) (string/format "the toggle says what it changed: %j" said))
   (highlight model "Add a backup…")
   (press model :enter)
   (check (= "Add a backup" ((dialog/current model) :title)))
