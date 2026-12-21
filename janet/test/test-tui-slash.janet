@@ -5886,4 +5886,20 @@
   (press model :right)
   (check (= "" (string/trim (get (sheet-rows model) 1 "x"))) "a taller window keeps the air under the name"))
 
+(deftest "sheet: /settings on a 20x6 window, one row down, fills every list row: the heading at the top gives way to the next with its first item"
+  (def model (frame-model 20 6))
+  (frame/run-slash model "/settings")
+  (sheet-rows model)
+  (press model :down)
+  (def rows (map string/trimr (sheet-rows model)))
+  (def said (string/join rows "\n"))
+  (check (= 6 (length rows)) said)
+  (check (all |(not= "" (string/trim $)) (array/slice rows 1 -2)) (string "no blank list row:\n" said))
+  (check (rows-carry? rows "›Trans") (string "the chosen setting in view:\n" said))
+  (check (rows-carry? rows "Models") (string "the next heading with its first item:\n" said))
+  (press model :up)
+  (def back (map string/trimr (sheet-rows model)))
+  (def at (find-index |(string/find "›Theme" $) back))
+  (check (and at (string/find "General" (get back (dec at) ""))) (string "back on the section's first row, its name over it:\n" (string/join back "\n"))))
+
 (finish)

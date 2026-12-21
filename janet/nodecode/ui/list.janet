@@ -223,12 +223,24 @@
   OFFSET as `scroll-offset` settles it: (PAINT-ROW index row selected) draws
   each; with HITS (ui/hit regions) a click on a row runs (ON-CLICK index);
   scroll marks in MARKS-INK at the right edge; given the ITEMS, a heading
-  that would end the window is left blank (`shown-rows'), and one just
-  above a selection the window moved up to comes into view
-  (`headings-above').  The offset painted from."
+  that would end the window is left blank (`shown-rows') unless the
+  window can give up a heading at its top for it, and one just above a
+  selection at the window's top comes into view (`headings-above').
+  The offset painted from."
   [c x y w h count sel offset paint-row &named marks-ink hits on-click items]
   (def offset (let [o (scroll-offset count sel offset h)]
-                (if (and items (> offset sel)) (headings-above items sel o h) o)))
+                (cond
+                  (not items) o
+                  (>= offset sel) (headings-above items sel o h)
+                  # Else a window that would leave its last row blank for
+                  # a bare heading, and starts on one that is not the
+                  # selection's own, starts a row lower: a name given up
+                  # at the top brings the next one in with its first item.
+                  (and (> sel (inc o)) (get (get items o) :heading)
+                       (heading-last? items o (min h (- count o)))
+                       (not (heading-last? items (inc o) (min h (- count o 1)))))
+                  (inc o)
+                  o)))
   (def shown (if items (shown-rows items offset (min h (- count offset))) (min h (- count offset))))
   (for i 0 shown
     (def at (+ offset i))
