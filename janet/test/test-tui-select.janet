@@ -963,4 +963,36 @@
   (check (and (find |(string/has-prefix? "Done." $) rows) (find |(string/has-prefix? "Worked" $) rows))
          (string/format "30x9 shows the reply over its summary: %q" rows)))
 
+(deftest "band: at its bottom under a pin, a band cut mid-table spends its rows on the table, not on blank rows under the summary"
+  (def prompt (string "Reply in markdown only, no tools: a heading \"Report\", a 7-column table (#, Service, Region, Owner, Status, Latency ms, Notes) "
+                      "with 3 rows, then a 4-column table with 2 rows, then a python code block of a function double(x) whose return line has a very "
+                      "long trailing comment of about 90 characters, then a bullet list where one bullet is \"see https://example.com/a/really/long/url/"
+                      "inside/a/bullet/point/that/should/wrap/somewhere/sensible.html for more\", then a sentence containing the word "
+                      "floccinaucinihilipilificationfloccinaucinihilipilification."))
+  (def reply (string "## Report\n\n| # | Service | Region | Owner | Status | Latency ms | Notes |\n|---|---|---|---|---|---|---|\n"
+                     "| 1 | auth-api | us-east-1 | Platform Team | Healthy | 42 | Primary login endpoint |\n"
+                     "| 2 | billing | eu-west-1 | Payments Team | Degraded | 318 | Investigating slow queries |\n"
+                     "| 3 | search | ap-south-1 | Discovery Team | Healthy | 87 | Index rebuild scheduled |\n\n"
+                     "| Metric | Current | Target | Trend |\n|---|---|---|---|\n| Uptime % | 99.92 | 99.95 | Improving |\n| Error rate % | 0.8 | 0.5 | Stable |\n\n"
+                     "```python\ndef double(x):\n    return x * 2  # This function simply multiplies the input value by two and returns the doubled result to the caller\n```\n\n"
+                     "- First item in the list\n- see https://example.com/a/really/long/url/inside/a/bullet/point/that/should/wrap/somewhere/sensible.html for more\n"
+                     "- Last item in the list\n\nSome critics treat the whole debate with floccinaucinihilipilificationfloccinaucinihilipilification, dismissing it as worthless."))
+  (def model (m/make-model :session-id "s-table"))
+  (frame/update model (msg/window-size 100 40))
+  (def at "2026-12-20T04:38:00Z")
+  (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" prompt}] "disposition" "started" "role" "user"} "metadata" {"turn_id" "t1" "occurred_at" at}})
+  (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" reply}} "metadata" {"turn_id" "t1" "occurred_at" at}})
+  (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" "t1" "occurred_at" at}})
+  (put model :transcript-dirty true)
+  (frame/update model (msg/window-size 100 40))
+  (frame/compose-frame model)
+  (def band (model :band))
+  (def vis (map |(string/trim ($ 1)) (m/band-window-visible band)))
+  (def worked (find-index |(string/has-prefix? "Worked" $) vis))
+  (def under (+ (- (band :height) (length vis)) (if worked (- (length vis) worked 1) 0)))
+  (check (and worked (<= under 1)) (string/format "at most one blank row under the summary (%q): %q" under vis))
+  (def count-at (find-index |(string/has-prefix? "↑" $) vis))
+  (check (and count-at (string/find "│" (get vis (inc count-at) "")) (not (string/has-prefix? "│" (get vis (inc count-at) ""))))
+         (string/format "a table row opens under the count: %q" vis)))
+
 (finish)

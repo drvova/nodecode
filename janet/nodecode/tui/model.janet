@@ -485,23 +485,35 @@
   wrapped line's tail).  Those
   rows count with the rows above.  A run of rows that read only with the
   one above as tall as ROOM is kept: past it the window would never show
-  the run's middle (a table's rule in it is no text to read)."
-  [w at room &opt blanks]
+  the run's middle (a table's rule in it is no text to read).  Where the
+  rows past the run would leave the window short of the content's end
+  (blank rows under its last), it opens on the row the run follows
+  instead, at or past FLOOR, when only blank rows give way at its
+  bottom."
+  [w at room &opt blanks floor]
+  (defn skip? [i]
+    (def row (band-window-row w i))
+    (or (bare-edge-band-row? row) (and blanks (blank-band-row? row) (not (picture-band-row? w i)))
+        (get-in row [3 :follows]) (get-in row [3 :continues])))
   (var end at)
   (var text-end at)
-  (while (and (< (inc end) (w :count))
-              (let [row (band-window-row w end)]
-                (cond (or (bare-edge-band-row? row) (and blanks (blank-band-row? row) (not (picture-band-row? w end)))) true
-                      (or (get-in row [3 :follows]) (get-in row [3 :continues]))
-                      (do (unless (empty? (string/replace-all "─" "" (string/trim (get row 1 ""))))
-                            (set text-end (inc end)))
-                          true))))
+  (while (and (< (inc end) (w :count)) (skip? end))
+    (def row (band-window-row w end))
+    (when (and (or (get-in row [3 :follows]) (get-in row [3 :continues]))
+               (not (empty? (string/replace-all "─" "" (string/trim (get row 1 ""))))))
+      (set text-end (inc end)))
     (++ end))
-  # Past the run, a window showing nothing of the reply (its summary and
-  # blanks alone) would read less than the run's tail: the tail stays.
-  (if (or (>= (- text-end at) room)
-          (all summary-band-row? (band-window-range w end (+ end room))))
-    at end))
+  (var head at)
+  (while (and (> head (or floor 0)) (skip? head)) (-- head))
+  (cond
+    (>= (- text-end at) room) at
+    # Past the run, a window showing nothing of the reply (its summary and
+    # blanks alone) would read less than the run's tail: the tail stays.
+    (all summary-band-row? (band-window-range w end (+ end room))) at
+    (and (> (+ end room) (w :count)) (not (skip? head))
+         (all |(or (blank-band-row? $) (bare-edge-band-row? $)) (band-window-range w (+ head room) (+ at room))))
+    head
+    end))
 
 (defn- band-window-runs
   "band-window-pieces' runs of a band that is no fragment at its bottom."
@@ -533,7 +545,8 @@
     # The row under the pin says how much of the answer it covers: a blank
     # there read as the answer starting mid-way.
     (def content-start (if (> content-start (band-window-after-prompt w pspan))
-                         (past-bare-edges w content-start (- room rows spacer) true) content-start))
+                         (past-bare-edges w content-start (- room rows spacer) true (band-window-after-prompt w pspan))
+                         content-start))
     (def hidden (- content-start (band-window-after-prompt w pspan)))
     # One row covered is shown, not counted: the count takes its place.
     (when (pos? spacer) (array/push prefix (cond (= 1 hidden) [(dec content-start) 1]
