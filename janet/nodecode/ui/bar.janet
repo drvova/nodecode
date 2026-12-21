@@ -12,7 +12,9 @@
 # The left lane is cut with an … to the room after LEAD.  RIGHT is a list
 # of alternatives, the first the most wanted: the first that fits with
 # MIN-GAP columns before it and TRAIL after stands, else none does --
-# header and footer rows shed their less wanted parts this way.  A :flush
+# header and footer rows shed their less wanted parts this way; with HOLD
+# the first alternative always stands, the left lane cut to leave it room
+# (a mark that says there is more must not be the part shed).  A :flush
 # right lane ends TRAIL columns from the edge (the spacer takes the slack,
 # or FILL does: a function of the spacer's width giving segments exactly
 # that wide, say a gauge between the lanes);
@@ -23,7 +25,7 @@
 # room the lanes leave at the end its :pad.
 #
 #   (fit left right width &named lead trail min-gap flush align span fill
-#        fallback-gap)                the laid bar: :segs :used :right :lead
+#        fallback-gap hold)           the laid bar: :segs :used :right :lead
 #   (render bar width pen)            its row string under a ui/layout pen
 #   (spans bar key)                   [from to value] of the segments
 #                                     carrying KEY (click targets)
@@ -46,16 +48,22 @@
   before the alternative that stands; with no alternative fitting MIN-GAP
   the alternatives try FALLBACK-GAP (a gap, or a list of narrowing gaps
   tried in turn), and with none fitting those either the left lane stands
-  alone."
-  [left right width &named lead trail min-gap flush align span fill fallback-gap]
+  alone -- unless HOLD: then the first alternative stands, the left lane
+  cut to the room MIN-GAP before it leaves."
+  [left right width &named lead trail min-gap flush align span fill fallback-gap hold]
   (default lead 0) (default trail 0) (default min-gap 0) (default flush true)
-  (def left (text/clip-segs left (max 1 (- width lead)) :mark "…"))
+  (def held (when hold (first right)))
+  (def room (- width lead (if held (+ min-gap (text/segs-width held) trail) 0)))
+  (def left (text/clip-segs left (max 1 room) :mark "…"))
   (def lw (text/segs-width left))
   (var rw 0)
   (defn first-fit [gap] (find |(<= (+ lead lw gap (set rw (text/segs-width $)) trail) width) (or right [])))
   (var chosen (first-fit min-gap))
   (each gap (if (indexed? fallback-gap) fallback-gap (if fallback-gap [fallback-gap] []))
     (unless chosen (set chosen (first-fit gap))))
+  (when (and held (not chosen) (<= (+ lead lw min-gap (text/segs-width held) trail) width))
+    (set rw (text/segs-width held))
+    (set chosen held))
   (def segs @[])
   (var used (+ lead lw))
   (cond
@@ -116,7 +124,7 @@
   (def opts (fn [w] (fit (or (props :left) []) (props :right) w
                          :lead (props :lead) :trail (props :trail) :min-gap (props :min-gap)
                          :flush (get props :flush true) :align (props :align) :span (props :span)
-                         :fill (props :fill) :fallback-gap (props :fallback-gap))))
+                         :fill (props :fill) :fallback-gap (props :fallback-gap) :hold (props :hold))))
   (layout/leaf
     @{:id (props :id) :width (or (props :width) :grow) :height 1 :priority (props :priority)
       :min-width (props :min-width) :max-width (props :max-width) :pen (props :pen) :ground (props :ground)

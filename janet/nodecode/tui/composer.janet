@@ -1059,7 +1059,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                    (bar/node {:left segs :min-width (+ 2 (lay/segs-display-width segs))})
                    keys-node)
                  (and more-below (= i last-text))
-                 (bar/node {:left segs :right [more-below] :min-gap 1 :fallback-gap 0 :trail 1})
+                 (bar/node {:left segs :right [more-below] :min-gap 1 :fallback-gap 0 :trail 1 :hold true})
                  (bar/node {:left segs})))))
         width (length rows) :pen (lay/pen bg)))
       # Its keys' click targets, in the composer's own columns and row
@@ -1098,6 +1098,6 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       (when status-cut (put model :composer-more-row (if under-row shown 0)))
       (layout/strings (panel/panel {:ground surface}
                         ;(seq [i :range [0 shown]]
-                           (bar/node {:left (line-segs i) :right (when (= i (dec shown)) right) :min-gap 1 :fallback-gap 0 :trail 1}))
+                           (bar/node {:left (line-segs i) :right (when (= i (dec shown)) right) :min-gap 1 :fallback-gap 0 :trail 1 :hold true}))
                         ;(if under-row [under-row] []))
                       width (+ shown (if under-row 1 0)) :pen (lay/pen bg)))))
