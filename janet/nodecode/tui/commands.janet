@@ -457,7 +457,8 @@
   named otherwise has its name cleared.  An empty field reads, muted, the
   name it leaves (the prompt's line, or DERIVED): which session is being
   renamed shows when the field opens empty.  A line typed as the command
-  itself, `/rename NAME' out of habit, names it NAME, as /rename would."
+  itself, `/rename NAME' out of habit, names it NAME, as /rename would;
+  `/rename' alone opens the field again, as it would in the composer."
   [model sid current &opt after &named prompt derived]
   (def current (when (and (string? current)
                           (not (and (string? prompt) (= (util/one-line prompt) (util/one-line current)))))
@@ -472,11 +473,14 @@
   (put d :on-input
        (fn [model text]
          (dialog/set-dialog model nil)
-         (def text (if-let [[name args] (and text (slash/parse-slash-input text))]
-                     (if (= "rename" (get (slash/find-command name) :name)) (util/unquoted args) text)
-                     text))
+         # `/rename' alone, as typed in the composer, opens the field: it
+         # opens again as it was, rather than read as an empty name.
+         (def cmd (when-let [[name args] (and text (slash/parse-slash-input text))]
+                    (when (= "rename" (get (slash/find-command name) :name)) args)))
+         (def text (if cmd (util/unquoted cmd) text))
          (cond
            (nil? text) (when after (after model nil))
+           (= cmd "") (rename-session model sid current after :prompt prompt :derived derived)
            (and derived (= (util/one-line text) (util/one-line derived)) (or (nil? current) (= current derived)))
            (do (show model |(composer/titled-status $ "Name unchanged: it goes by “" derived "” until you name it" "Name unchanged"))
              (when after (after model nil)))
