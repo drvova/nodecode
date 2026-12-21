@@ -1292,4 +1292,25 @@
     (check (string/has-prefix? "line one of the draft…" (get vis 0 ""))
            (string/format "%d rows: the pinned line says more of the prompt follows: %q" h vis))))
 
+(deftest "band: at its bottom, a window cut at its top never opens on a table's body row with no header and no count over it"
+  (def st (ig/make-state))
+  (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}
+                      "payload" {"content" "make a table" "disposition" "started" "role" "user"}})
+  (ig/ingest-message-fact st "assistant" (string (string/join (seq [i :range [0 10]] (string "Para " i " text.")) "\n\n")
+                                                 "\n\n| Alpha | Bravo | Charlie | Delta | Echo | Foxtrot |\n|---|---|---|---|---|---|\n"
+                                                 "| absolutely | wonderland | x | y | z | w |\n| neighborhood | masterpieces | breakthrough | a | b | c |\n")
+                          :turn-id "t1")
+  (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t2" "occurred_at" "2026-01-01T10:01:00.000Z"}
+                      "payload" {"content" "say hi" "disposition" "started" "role" "user"}})
+  (ig/ingest-message-fact st "assistant" "hi" :turn-id "t2")
+  (def [lines plains refs _ facts] (lay/transcript-line-table (lay/project-state st :width 100)))
+  (each h (range 6 14)
+    (def w (m/make-band-window :height h))
+    (put w :width 100)
+    (m/band-window-set-lines w lines plains refs nil nil nil facts)
+    (m/band-window-goto-bottom w)
+    (def top (string/trim (get-in (m/band-window-visible w) [0 1] "")))
+    (check (not (or (string/has-prefix? "absolutely" top) (string/has-prefix? "neighborhood" top)))
+           (string/format "%d rows: the band opens on %q" h top))))
+
 (finish)

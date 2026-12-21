@@ -622,6 +622,14 @@
            (>= ((band-window-ending w) :count) (- (w :count) (band-trailing-blanks w)))
            (not (all blank-band-row? (band-window-range w 0 top))))
       (do (++ top) (-- room)
+        (array/push prefix [:hidden top]))
+      # Nor on a table's body row with its header out of sight: it reads
+      # as rows of no table.  Its row counts the rows above instead, as
+      # the count under a pin does, where the row after it opens a row of
+      # its own.
+      (and (get-in (band-window-row w top) [3 :headed])
+           (not (get-in (band-window-row w (inc top)) [3 :follows])))
+      (do (++ top) (-- room)
         (array/push prefix [:hidden top]))))
   (if (and (pos? room) (< top (w :count)))
     [;prefix [top (min room (- (w :count) top))]]

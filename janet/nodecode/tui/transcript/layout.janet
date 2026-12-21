@@ -258,10 +258,13 @@
   aside (a message's clock) at its right end, which a copy leaves behind,
   :follows true where the row reads only with the one above (the lline's
   :follows: a table row's wrapped tail, a rule between rows), which a
-  window cut at its top does not open on."
-  [links continues aside follows]
-  (unless (and (empty? links) (nil? continues) (nil? aside) (not follows))
-    {:links links :continues continues :aside aside :follows follows}))
+  window cut at its top does not open on, :headed true where the row
+  reads under a header further up (the lline's :headed: a table's body
+  row), which a window cut at its top opens on under a count of the rows
+  above."
+  [links continues aside follows headed]
+  (unless (and (empty? links) (nil? continues) (nil? aside) (not follows) (not headed))
+    {:links links :continues continues :aside aside :follows follows :headed headed}))
 
 (def ember-line
   "Painted transcript row -> the running call its words list: how the
@@ -370,7 +373,7 @@
   in the right lane, flush, the right padding past it.  Each row is
   [bar plain-bar facts]: BAR with the line's ground laid under its
   segments, PLAIN-BAR the words alone, FACTS [ember glints links
-  continues aside follows] the side tables want."
+  continues aside follows headed] the side tables want."
   [line width]
   (def [lead mark first-indent cont-indent] (theme/body-gutter (line :role)))
   (def ground (and (line :ground) (not (line :shadow)) (not (line :dim)) (grounds-shown?) (line :ground)))
@@ -379,7 +382,7 @@
   (def cont [(seg :text (spaces cont-indent)) ;marks (seg :text (spaces (- (or (line :hang) 0) (segs-display-width marks))))])
   (if (line :rule)
     (let [b (bar/fit [(seg :text lead) (seg :text (string/repeat "─" ((lline-widths line width) 0)) :tone (line :tone) :dim (line :dim))] nil width)]
-      [[b b [nil [] [] nil nil (line :follows)]]])
+      [[b b [nil [] [] nil nil (line :follows) nil]]])
     (let [aside (lline-aside-shown line width)
           frags (lline-fragments line width)]
       (seq [[row [s e]] :pairs frags]
@@ -397,7 +400,7 @@
         [grounded (if (> text-end width) (merge b {:segs [;prefix ;words]}) b)
          [(line :ember) (if (some |($ :glint) words) (bar/spans b :glint) []) (seg-links (b :segs) 0)
           (unless firstp (string/slice (line :text) ((frags (dec row)) 1) s))
-          (and (b :right) (aside :text)) (and firstp (line :follows))]]))))
+          (and (b :right) (aside :text)) (and firstp (line :follows)) (and firstp (line :headed))]]))))
 
 (def- render-cache (table/weak-keys 256))
 
@@ -415,7 +418,7 @@
     hit
     (let [bars (line-bars line width)
           v @{:key key :bars bars :count (length bars) :rows @{}
-              :facts (map (fn [[_ _ [_ _ links continues aside follows]]] (plain-facts links continues aside follows)) bars)}]
+              :facts (map (fn [[_ _ [_ _ links continues aside follows headed]]] (plain-facts links continues aside follows headed)) bars)}]
       (put render-cache line v)
       v)))
 

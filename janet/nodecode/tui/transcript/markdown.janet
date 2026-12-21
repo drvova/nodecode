@@ -29,7 +29,7 @@
 (defn lline
   "One logical line ready for layout: text, base style, spans, gutter role,
   hang (and its mark), ground, aside, fill, shadow, rule, grid, image,
-  follows (layout's plain-facts)."
+  follows, headed (layout's plain-facts)."
   [& kvs]
   (def t @{:text "" :tone :foreground :spans @[] :role :prose :hang 0})
   (each [k v] (partition 2 kvs) (unless (nil? v) (put t k v)))
@@ -618,18 +618,19 @@
           (buffer/push out (s :text)))
         (lline :text (string out) :spans spans :grid true ;style))
       # A table row as its llines: each cell wrapped in its column, the row
-      # as tall as its tallest cell.
-      (defn grid-llines [cells & style]
+      # as tall as its tallest cell.  A body row's first is HEADED: it
+      # reads under the header.
+      (defn grid-llines [cells headed & style]
         (def wrapped (seq [[i w] :pairs widths] (table-cell-rows (get cells i ["" @[]]) w)))
         (seq [k :range [0 (max 1 ;(map length wrapped))]]
-          (grid-lline (map |(get $ k ["" @[]]) wrapped) :follows (pos? k) ;style)))
-      (each head (grid-llines header :tone :heading :bold true)
+          (grid-lline (map |(get $ k ["" @[]]) wrapped) :follows (pos? k) :headed (and headed (zero? k)) ;style)))
+      (each head (grid-llines header false :tone :heading :bold true)
         (put head :ground [:heading-band 3 (+ 3 (theme/text-display-width (head :text))) nil])
         (array/push out head))
       # Rows that wrap are told apart by a rule between them.
       (eachp [ri cells] rows
         (when (and wraps (pos? ri)) (array/push out (lline :tone :markdown-line :rule true :follows true)))
-        (array/concat out (grid-llines cells)))
+        (array/concat out (grid-llines cells true)))
       out)))
 
 # ------------------------------------------------------------------- the parse
