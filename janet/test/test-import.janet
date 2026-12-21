@@ -25,6 +25,7 @@
 (import /nodecode/import/catalog)
 (import /nodecode/import/shape)
 (import /nodecode/import/home)
+(import /nodecode/import/source)
 (import /nodecode/import/transcripts)
 (import /nodecode/import/takeover)
 (import /nodecode/cells)
@@ -1140,5 +1141,15 @@ mcp_servers:
          (string/format "read from BASE, not the working folder: %j" (h :roots)))
   (check (= (string "no home at " (util/path-join base "../.codex extra") ": nothing is there; did you mean ../.codex? the words after it are not part of a path")
             (try (do (home/open-home "../.codex extra" (api/settings) base) "opened") ([e] (string e))))))
+
+(deftest "a two-part path into a folder that is here is a folder not there, never a GitHub clone; a clone that fails says why in words"
+  (def [home box] (fresh))
+  (util/mkdirp (util/path-join box "projects"))
+  (check (nil? (source/parse-source "projects/agnt" box)) "projects/ is here: a folder, not a repository")
+  (check (= "github.com/nope/deeper" (get (source/parse-source "nope/deeper" box) :name)) "OWNER/REPO where no folder is")
+  (def e (string (try (plan/make-plan (api/settings) :src (string "file://" box "/nope/repo")) ([e] e))))
+  (check (string/has-prefix? (string "file://" box "/nope/repo could not be") e) e)
+  (check (not (string/find "fatal:" e)) (string "no raw git words: " e))
+  (check (not (string/find "git clone failed" e)) e))
 
 (finish)

@@ -3225,7 +3225,7 @@ print(json.dumps(res))
   (set home/admin-call was))
 
 (deftest "/import names AGENT in its usage, and an agent with no home here is refused in one sentence"
-  (check (string/has-prefix? "Usage: /import [AGENT|FOLDER] · " (slash/usage-text "import")) (slash/usage-text "import"))
+  (check (string/has-prefix? "Usage: /import [AGENT|FOLDER|OWNER/REPO] · " (slash/usage-text "import")) (slash/usage-text "import"))
   (def was home/admin-call)
   (set home/admin-call (fn [model op args then] (then model "no Codex home here: looked for ~/.codex/" true)))
   (def model (frame-model 100 30))

@@ -1191,7 +1191,7 @@
   what is already here; a relative path is read against BASE. Nothing is
   written."
   [settings &named src base overwrite only without keep-running]
-  (def repository (and (string? src) (not (worlds/find-world src)) (source/parse-source src)))
+  (def repository (and (string? src) (not (worlds/find-world src)) (source/parse-source src base)))
   (def homes
     (if (or (nil? src) (index-of (string/ascii-lower (string src)) ["" "all"]))
       (let [found (worlds/detect)]

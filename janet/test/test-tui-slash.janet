@@ -5859,7 +5859,7 @@
   (set commands/api-call (fn [model method path body then & _] (array/push called path) (then model @{:error "unexpected"})))
   (each [line usage] [["/gateway setup -h" "Usage: /gateway [setup [CHANNEL]]"]
                       ["/snapshots switch -h" "Usage: /snapshots ["]
-                      ["/import claude -h" "Usage: /import [AGENT|FOLDER]"]
+                      ["/import claude -h" "Usage: /import [AGENT|FOLDER|OWNER/REPO]"]
                       ["/context history --help" "Usage: /context [prompt|tools|history|time]"]]
     (editor/reset (model :editor))
     (commands/execute-slash-command model line)

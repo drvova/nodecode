@@ -34,8 +34,11 @@
   "TEXT as a repository: {:url :name :ref :path}, NAME the host/owner/repo it
   is kept under, REF what #REF names, PATH the folder of it named after the
   repository; nil when TEXT names none -- a world, or a path that is there.
-  An https URL that is no repository's is an error, never a path."
-  [s]
+  An https URL that is no repository's is an error, never a path.  OWNER/REPO
+  is GitHub's only where it can be no path: neither it nor its first folder
+  is there (`projects/agnt' in a folder holding projects/ is a folder not
+  there, never a clone), read against BASE (default the working folder)."
+  [s &opt base]
   (def s (if (string? s) (string/trim s " \t") ""))
   (unless (empty? s)
     (def hash (string/find "#" s))
@@ -66,7 +69,8 @@
       (string/has-prefix? "github:" s)
       (or (github (segments (string/slice s 7) "/")) (text/fail s " names no repository: github:OWNER/REPO"))
       (and (not (index-of (s 0) [46 47 126])) (string/find "/" s)
-           (not (util/exists? (util/expand-home s))))
+           (not (util/exists? (util/resolve-path s base)))
+           (not (util/dir? (util/resolve-path (first (segments s "/")) base))))
       (github (segments s "/")))))
 
 (defn narrowed-kinds
@@ -103,6 +107,23 @@
   (walk dir)
   (sort out))
 
+(defn- clone-failure
+  "Why SOURCE's clone failed, in a sentence for its reader, from git's
+  stderr ERR: not there or not readable, its host not reached, else git's
+  own first complaint."
+  [src err]
+  (def e (string/ascii-lower err))
+  (def host (get (segments (string/slice (src :url) (length "https://")) "/") 0 ""))
+  (cond
+    (some |(string/find $ e) ["could not read username" "repository not found" "not found" "error: 404"
+                               "error: 401" "error: 403" "authentication failed"])
+    (string (src :url) " could not be read: no such repository, or it is private")
+    (some |(string/find $ e) ["unable to access" "could not resolve host" "failed to connect" "connect tunnel failed"])
+    (string (src :url) " could not be read: " host " could not be reached")
+    (let [lines (filter |(not (empty? $)) (map string/trim (string/split "\n" err)))]
+      (string (src :url) " could not be cloned: "
+              (string/replace "fatal: " "" (or (find |(string/has-prefix? "fatal: " $) lines) (last lines) "git gave no reason"))))))
+
 (defn fetch-source
   "SOURCE cloned at the commit its ref names -- its default branch's head
   without one -- into sources/, once: [FOLDER COMMIT], FOLDER
@@ -122,7 +143,8 @@
   (when (util/exists? staging) (util/rm-rf staging))
   (util/mkdirp (util/dirname staging))
   (defer (when (util/exists? staging) (util/rm-rf staging))
-    (run! root "clone" "--quiet" "--no-checkout" "--filter=blob:none" "--" (src :url) staging)
+    (let [[_ code err] (git root "clone" "--quiet" "--no-checkout" "--filter=blob:none" "--" (src :url) staging)]
+      (unless (= 0 code) (text/fail (clone-failure src err))))
     (def ref (src :ref))
     (def commit (if ref
                   (or (commit-of ref) (commit-of (string "origin/" ref))

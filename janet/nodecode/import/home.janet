@@ -493,7 +493,7 @@
   the working folder)."
   [src settings &opt base]
   (def world (worlds/find-world src))
-  (def repository (when (nil? world) (source/parse-source src)))
+  (def repository (when (nil? world) (source/parse-source src base)))
   (cond
     world
     (let [roots (seq [r :in (world :roots) :when (util/exists? (worlds/agent-home-path r))]
