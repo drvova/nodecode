@@ -624,21 +624,38 @@
               (let [own ((paint/footer-identity model) 2)]
                 (string "default" (if own (string " (the model's own: " own ")") ""))))))
 
+(defn- hint-without-enter
+  "HINT, a key row as text, with Enter's key left out: on a row that is
+  already the choice Enter has nothing to change."
+  [hint]
+  (peg/replace '(* "enter " (some (if-not "  " 1)) "  ") "" hint))
+
 (defn open-effort-view
   "The target's reasoning ladder: ON-EFFORT (model effort) takes the pick,
   Default the model's own (nil).  Returns the dialog; its :effort-now is
-  the rung set when it opened (:default for none), once read."
-  [model on-effort &named context hint on-cancel]
-  (def d (dialog/open-picker-dialog
-           model "Reasoning effort" @[] (fn [model effort] (on-effort model (if (= effort :default) nil effort)) nil)
+  the rung set when it opened (:default for none), once read.  STEP, a
+  walk's step (setup's): Enter on the rung set already takes it, and the
+  walk goes on."
+  [model on-effort &named context hint on-cancel step]
+  (var d nil)
+  # The rung set already (its badge): Enter has nothing to change there, so
+  # the key row offers none, and an Enter says so and keeps the ladder.
+  (defn on-current? [] (and (not step) (get (dialog/picker-highlighted-row d) :badge)))
+  (set d (dialog/open-picker-dialog
+           model "Reasoning effort" @[]
+           (fn [model effort]
+             (if (on-current?)
+               (do (dialog/back-to model d) (effort-landed-text model (if (= effort :default) nil effort) (d :effort-now)))
+               (do (on-effort model (if (= effort :default) nil effort)) nil)))
            :kind :think :empty-label "Reading the target…" :context (or context "")
-           :hint (or hint "enter choose  esc close  ↑↓ navigate") :on-cancel on-cancel))
+           :hint (or hint "enter choose  esc close  ↑↓ navigate") :on-cancel on-cancel
+           :hint-for (fn [d] (if (on-current?) (hint-without-enter (d :hint)) (d :hint)))))
   (api-call model "GET" (string "/api/gateway/target?session_id=" (m/session-id model)) nil
             (fn [model v]
               (when (= d (dialog/current model))
                 (if (v :error) (put d :empty-label (v :error))
-                  # No rung chosen is Default, current: an Enter there keeps it so,
-                  # rather than pin the rung Default resolves to.
+                  # No rung chosen is Default, current: not the rung it
+                  # resolves to, which is no choice made.
                   (let [now (if (v "effort_set") (v "effort") :default)]
                     (put d :effort-now now)
                     (put d :subtitle (string (or (v "provider") "") "/" (or (v "model") "")))
@@ -757,6 +774,8 @@
                          (def verb
                            (cond (not (indexed? v)) nil
                                  (and (index-of (first v) [:aux :decider]) (r :badge)) ""
+                                 # Add a backup: the main model, or one in the chain already.
+                                 (and (= lands :backup) (r :badge)) ""
                                  (not= :backup (first v)) nil
                                  (case (v 1)
                                    :toggle (if (get (find |(= (v 2) ($ "id")) (or (get state "triggers") [])) "on") "turn off" "turn on")
@@ -764,7 +783,7 @@
                                    :add "add"
                                    :test "test")))
                          (cond (nil? verb) hint
-                               (empty? verb) (string/replace "enter select  " "" hint)
+                               (empty? verb) (hint-without-enter hint)
                                (string/replace "enter select" (string "enter " verb) hint)))
              :on-cancel (and then (fn [model] (then model nil)))))
     (defn restock [&opt seat]
