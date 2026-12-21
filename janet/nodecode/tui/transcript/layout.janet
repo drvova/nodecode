@@ -1125,17 +1125,19 @@
   "LINES with CLOCK muted at the right end of the first one's first row (a
   heading's too, a list item's, and a code block's label row), or on a row of its own
   above a rule, an image, a grid or a block that cannot be cut short;
-  none where it would leave the first row's words under half its columns."
+  none where it would leave the first row's words under half its columns.
+  CLOCK may be a list of stamps, longest first: the first that fits stands."
   [lines clock width]
   (if (empty? lines)
     lines
     (let [first-line (first lines)
-          aside (seg :text clock :tone :muted)
           role (first-line :role)
           beside (and (not (first-line :rule)) (not (first-line :image)) (not (first-line :grid))
                       (index-of (if (indexed? role) (role 0) role) [:prose :status :heading :code :ordinal]))
-          own (unless beside (lline :text "" :tone (first-line :tone) :fill (first-line :fill)))]
-      (cond (not (aside-fits? (or own first-line) clock width)) lines
+          own (unless beside (lline :text "" :tone (first-line :tone) :fill (first-line :fill)))
+          stamp (find |(aside-fits? (or own first-line) $ width) (if (bytes? clock) [clock] clock))
+          aside (when stamp (seg :text stamp :tone :muted))]
+      (cond (not stamp) lines
             beside [(copy-lline first-line :aside aside) ;(array/slice lines 1)]
             [(put own :aside aside) ;lines]))))
 
@@ -1295,9 +1297,15 @@
         :pending-input nil
         nil))
     # A prompt added to a running turn says so by its clock, as /export
-    # and /tree do: it is no turn of its own.
+    # and /tree do: it is no turn of its own. A narrow window keeps the
+    # short `added' with the clock before the clock alone.
     (if (message-timestamp-row? row)
-      (stamp-transcript-llines (or lines @[]) (string (if (row :steer-p) "added while it ran · " "") (transcript-clock row)) width)
+      (let [clock (transcript-clock row)]
+        (stamp-transcript-llines (or lines @[])
+                                 (if (row :steer-p)
+                                   [(string "added while it ran · " clock) (string "added · " clock) clock]
+                                   clock)
+                                 width))
       lines)))
 
 (defn row-llines-with-eviction

@@ -3969,6 +3969,28 @@ print(json.dumps({"seen": seen}))
   (check (and steer (string/find "added while it ran ·" steer)) (string/format "the steer says it joined: %q" steer))
   (check (and first-prompt (not (string/find "added while it ran" first-prompt))) (string/format "the turn's prompt: %q" first-prompt)))
 
+(deftest "a prompt added to the running turn keeps a short mark and its clock on a narrow window"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (defn fact [kind payload] @{:type :gateway-frame :frame {"payload" {"type" "session_stream_event" "frame"
+                                {"event" {"type" kind "payload" payload
+                                          "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:01.000Z"}}}}}})
+  (frame/update model (msg/window-size 100 30))
+  (frame/update model (fact "turn.input_committed" {"content" "Run sleep 5 then say done" "disposition" "started" "role" "user"}))
+  (frame/update model (fact "turn.started" {"model" "m1" "provider" "mock"}))
+  (frame/update model (fact "turn.input_committed" {"content" "also say ok after" "disposition" "steered" "role" "user" "kind" "steer"}))
+  (frame/update model (fact "turn.completed" {"rounds" 1}))
+  (each w [44 50 56 60 64 66]
+    (frame/update model (msg/window-size w 40))
+    (frame/update model (msg/tick))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def steer (find |(string/find "also say ok after" $) rows))
+    (def first-prompt (find |(string/find "Run sleep 5 then say done" $) rows))
+    (check (and steer (string/find "added" steer) (peg/find ~(* :d ":" :d :d) steer))
+           (string/format "%d: the steer keeps its mark and clock: %q" w steer))
+    (check (and first-prompt (not (string/find "added" first-prompt)))
+           (string/format "%d: the turn's prompt: %q" w first-prompt))))
+
 (deftest "transcript: a reply that opens with a list carries its time on the list's first row"
   (each src ["1. In the 1830s and 1840s, telegraph systems laid the groundwork for sending text over wires.\n2. Next"
              "- A bullet that opens the reply\n- Another"]
