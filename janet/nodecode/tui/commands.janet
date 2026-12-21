@@ -2320,11 +2320,17 @@
                                  (and bare-word (nil? (worlds/find-world said))
                                       (not (peg/match ~(+ "." (to (set "/\\~:"))) said))
                                       (not (util/exists? (util/resolve-path path (m/session-directory model)))))
-                                 (refuse-args model "import" said
-                                              (verbs/no-such-text "agent or folder" said
-                                                                  (string "/" (said-name "import") " alone lists the agents found here")
-                                                                  :near (let [[name near] (verbs/resolve-choice said (worlds/world-names))]
-                                                                          (if name [name] near))))
+                                 (let [near (let [[name near] (verbs/resolve-choice said (worlds/world-names))]
+                                              (if name [name] near))
+                                       found-here (string "/" (said-name "import") " alone lists the agents found here")]
+                                   # No near name: the agents it takes, for that list
+                                   # holds only the ones found on this machine.
+                                   (refuse-args model "import" said
+                                                (verbs/no-such-text "agent or folder" said
+                                                                    (if near found-here
+                                                                      (string "/" (said-name "import") " takes an agent ("
+                                                                              (verbs/joined (worlds/world-names)) ") or a folder; " found-here))
+                                                                    :near near)))
                                  # An agent named right, then words, and no folder of
                                  # that whole name here: the words are refused.
                                  (and (> (length words) 1) (worlds/find-world (first words))

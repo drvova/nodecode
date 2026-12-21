@@ -45,6 +45,7 @@
 (import /nodecode/profiles)
 (import /nodecode/verbs)
 (import /nodecode/organism)
+(import /nodecode/import/worlds)
 
 (def home-dir (scratch-home "tui-home-commands"))
 (os/setenv "HOME" home-dir)
@@ -4570,8 +4571,7 @@ print(json.dumps(res))
 
 (deftest "/import with a slip on an agent's name names the agent it nearly spells, and where the agents are listed"
   (def model (frame-model 100 30))
-  (each [line said] [["/import codx" "No agent or folder named “codx”: did you mean “codex”? /import alone lists the agents found here"]
-                     ["/import nosuchagent" "No agent or folder named “nosuchagent”: /import alone lists the agents found here"]]
+  (each [line said] [["/import codx" "No agent or folder named “codx”: did you mean “codex”? /import alone lists the agents found here"]]
     (run-line model line)
     (check (= said (status-said model)) (string line ": " (status-said model)))
     (check (= line (editor/value (model :editor))) (string line " keeps the line"))
@@ -4595,6 +4595,20 @@ print(json.dumps(res))
   (check (deep= want (rows-of "/profile DEFAULT")) "/profile DEFAULT opens default's actions")
   (run-line model "/profile Default extra")
   (check (= "/profile: default does not take “extra”: /profile default takes nothing after it" (status-said model)) (status-said model))
+  (history/replace-composer-text model ""))
+
+(deftest "/import with a word near no agent's name lists the agents it takes, not only those found here"
+  (def model (frame-model 100 30))
+  (run-line model "/import nosuchagent")
+  (def said (status-said model))
+  (check (string/has-prefix? "No agent or folder named “nosuchagent”: /import takes an agent (" said) said)
+  (each name (worlds/world-names) (check (string/find name said) (string name " is named: " said)))
+  (check (string/has-suffix? ") or a folder; /import alone lists the agents found here" said) said)
+  (check (= "/import nosuchagent" (editor/value (model :editor))) "the line stays")
+  (history/replace-composer-text model "")
+  # A slip names the agent it nearly spells, and no list.
+  (run-line model "/import codx")
+  (check (= "No agent or folder named “codx”: did you mean “codex”? /import alone lists the agents found here" (status-said model)) (status-said model))
   (history/replace-composer-text model ""))
 
 (finish)
