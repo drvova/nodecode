@@ -1189,4 +1189,23 @@
     (def flat (string/join (filter |(not (empty? $)) (string/split " " text)) " "))
     (check (string/find "send a prompt; /tree lists them then" flat) (string w ": the note reads to its end: " flat))))
 
+(deftest "tree: a turn's fork note outlasts its steer note and the calls column, so a wider window never drops it"
+  (defn turn [id n ask parent head ending &named forks steers]
+    @{"kind" "user_message" "turn_id" id "log_position" (* 10 n) "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "checkpoint_id" (string "cp" id)
+      "started_at" (string/format "2026-08-03T11:5%d:00.000Z" n) "ended_at" (string/format "2026-08-03T11:5%d:06.500Z" n)
+      "ending" ending "forks" forks "steers" steers})
+  (def entries @[(turn "a" 1 "say hi" nil false "completed")
+                 (turn "b" 2 "Run sleep 5 then say done" "a" false "completed" :steers @["also say kiwi"]
+                       :forks @[@{"session_id" "s-F" "title" "Fork of Greeting experiments with a rather long session name that runs"}])
+                 @{"kind" "tool_result" "turn_id" "b" "log_position" 21 "on_head_chain" true "tool_name" "bash"
+                   "tool_command" "sleep 5" "tool_call_id" "cb" "depth" 0 "lanes" @[] "fork" false}
+                 (turn "c" 3 "Run sleep 8 then say done" "b" true "cancelled")])
+  (def row (find |(and ($ :paint) (= "b" (get-in $ [:value :turn-id])) (= "user_message" (get-in $ [:value :kind])))
+                 (tree/tree-fold-rows (tree/tree-fold-index entries))))
+  (for w 58 111
+    (def text (string/join (map |($ :text) (first ((row :paint) false w)))))
+    (check (string/find "fork" text) (string w ": the fork still marked: " text))))
+
 (finish)

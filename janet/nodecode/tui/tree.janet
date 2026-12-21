@@ -480,10 +480,10 @@
   of the fixed COLUMNS.  Nothing beside the label costs it the whole of its
   text or its twenty columns (metro-label-keeps?), so a wider window never
   cuts an ask under what it showed one column narrower, nor under twenty:
-  the WORDS give way first (a word whose first segment offers :shorter
-  texts takes them one by one before it goes, for the label and the chip
-  alike), then the COLUMNS: a :spare one first, the rest (the time) kept
-  till the label is under twelve columns.  A CHIP (a cell) stands after
+  the WORDS take their :shorter texts first (one by one, for the label and
+  the chip alike), then a :spare column goes, then the WORDS themselves
+  (one marked :yields first, else the last), then the COLUMNS: the rest
+  (the time) kept till the label is under twelve columns.  A CHIP (a cell) stands after
   the WORDS while the label keeps its twenty columns beside it; under 72
   columns, where the calls column has gone for the label, only while the
   label fits whole.  COLUMN-NEED, given, is the room every row of the tree
@@ -525,8 +525,16 @@
       (set columns (array/slice columns 1)))
     (when (if (>= room 72) (keeps? (label-room with-chip)) (>= (label-room with-chip) label-w))
       (set words with-chip)))
+  # Short of room, a word takes its short form; then the :spare column
+  # goes (narrow, a row has none), then the words, the one marked :yields
+  # (the steer note) first: a wider window never loses a word for the
+  # calls column it lacked one column narrower.
   (while (and words (not (empty? words)) (not (keeps? (- room lead 1 (right-width)))))
-    (unless (shorten words) (array/pop words)))
+    (cond (shorten words) nil
+          (get (first columns) :spare) (set columns (array/slice columns 1))
+          (if-let [i (find-index |(get-in $ [0 :yields]) words)]
+            (array/remove words i)
+            (array/pop words))))
   # With no words beside them, the columns' blank head (a short time padded
   # to its column) is the label's while it is cut, a column kept before the
   # time: a narrow row shows more of its ask, the times still flush right.
@@ -620,7 +628,7 @@
     (def steers (length (entry-steers (node :entry))))
     (def steer-told (and tell (string/has-prefix? " + " tell)))
     (def words (filter truthy? [(when word [word])
-                                (when (and (pos? steers) (not steer-told)) [(seg :text (string "+" (util/plural steers "steer")) :tone quiet)])
+                                (when (and (pos? steers) (not steer-told)) [(merge (seg :text (string "+" (util/plural steers "steer")) :tone quiet) {:yields true})])
                                 (when (node :fork-point) [(seg :text "fork point" :tone quiet)])
                                 # Where a fork of this session left it: one by name, more by count.
                                 # Short of room its title is cut, then the count alone says it.
