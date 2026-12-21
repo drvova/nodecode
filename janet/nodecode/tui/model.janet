@@ -626,9 +626,15 @@
   "Pinned prompt ENTRY, a wrapped line's row shown without the rows after
   it, painted with an … where its words end: the pin reads as the whole
   line otherwise.  The … stands after the last word where a blank is free
-  (two kept before a clock at its right), else on the last word's end."
-  [entry]
+  (two kept before a clock at its right), else on the last word's end.
+  With LEAD, ENTRY is a row shown without the row it continues: the …
+  stands in the blank before its first word, so a word's wrapped tail
+  reads as an end piece, not a word."
+  [entry &opt lead]
   (def [painted plain ref facts] entry)
+  (when lead
+    (def col (dec (- (text/display-width plain) (text/display-width (string/triml plain)))))
+    (break (if (neg? col) entry [(text/put-at-column painted col "…") plain ref facts])))
   (def aside (get facts :aside))
   (def text (string/trimr (if (and aside (string/has-suffix? aside (string/trimr plain)))
                             (string/slice (string/trimr plain) 0 (- (length (string/trimr plain)) (length aside)))
@@ -654,7 +660,12 @@
           (let [[start n pin] piece
                 rows (band-window-range w start (+ start n))
                 after (+ start n)
+                prev (get pieces (dec k))
                 next (get pieces (inc k))]
+            # A pinned row continuing one not shown just before it.
+            (when (and pin (pos? n) (get-in rows [0 3 :continues])
+                       (not (and (indexed? prev) (number? (first prev)) (= start (+ (prev 0) (prev 1))))))
+              (put rows 0 (pin-row-cut (first rows) true)))
             # A pinned line cut after this row: its next row continues it
             # and is not the next shown.
             (when (and pin (pos? n) (get-in (band-window-row w after) [3 :continues])

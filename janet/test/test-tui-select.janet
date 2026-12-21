@@ -1025,4 +1025,23 @@
                (string/format "%dx%d at %d: the band opens on a row to read: %q" w h off (map |(string/trim ($ 1)) vis)))))
     (check (pos? seen) (string/format "%dx%d: some window is unpinned" w h))))
 
+(deftest "band: a pinned one-line prompt's last row, the line's wrapped tail, starts with an … so a cut word reads as an end piece"
+  (def prompt (string "Reply in markdown only, no tools: a heading, two tables, a code block and a bullet list, then a sentence "
+                      "containing the word floccinaucinihilipilificationfloccinaucinihilipilification."))
+  (def st (ig/make-state))
+  (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}
+                      "payload" {"content" prompt "disposition" "started" "role" "user"}})
+  (ig/ingest-message-fact st "assistant" (string/join (seq [i :range [0 30]] (string "Line " i " of the reply.")) "\n\n") :turn-id "t1")
+  (def [lines plains refs _ facts] (lay/transcript-line-table (lay/project-state st :width 36)))
+  (def w (m/make-band-window :height 20))
+  (put w :width 36)
+  (m/band-window-set-lines w lines plains refs nil nil nil facts)
+  (m/band-window-goto-bottom w)
+  (def vis (m/band-window-visible w))
+  (def marker (find-index |(string/find "omitted" ($ 1)) vis))
+  (def tail (and marker (string/trim (lay/plain-frame-row ((get vis (inc marker)) 0)))))
+  (check marker (string/format "the pin counts the rows it hides: %q" (map |($ 1) vis)))
+  (check (and tail (string/has-prefix? "…" tail) (string/has-suffix? "ilification." tail))
+         (string/format "its last row reads as the line's end: %q" tail)))
+
 (finish)
