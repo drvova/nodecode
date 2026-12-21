@@ -1253,13 +1253,16 @@
                                (put model :session-label name))
                              # A fork is named by its own first prompt its chain
                              # holds: one the move took off goes back to `Fork
-                             # of' its parent, the name the gateway gives it.
+                             # of' its parent, the name the gateway gives it,
+                             # until the next prompt sent names it again.
                              (when (and (model :replay-fork) (not (format/text? (model :session-title))))
                                (def sid (m/session-id model))
                                (api-call model "GET" (string "/api/gateway/sessions/" sid) nil
                                          (fn [model v]
                                            (when-let [t (and (not (v :error)) (= sid (m/session-id model)) (format/text? (v "title")))]
-                                             (put model :session-label (util/first-line (string/trim t)))))))
+                                             (def label (util/first-line (string/trim t)))
+                                             (put model :session-label label)
+                                             (put model :fork-label (when (string/has-prefix? "Fork of " label) true))))))
                              (frame/note-rewound-start model)
                              # The head moved: the window holds another chain now.
                              (home/refresh-context-estimate model))

@@ -26,6 +26,7 @@
 (import /nodecode/ui/text :as uitext)
 (import /nodecode/tui/format)
 (import /nodecode/tui/editor)
+(import /nodecode/tui/paint)
 (import /nodecode/tui/transcript/ingest :as ig)
 
 (def home (scratch-home "tui-tree"))
@@ -1532,5 +1533,23 @@
   (commands/execute-slash-command idle "/tree")
   (check (string/find " unfinished " (row-in idle)) (string "no turn runs: " (row-in idle)))
   (check (not (string/find " running " (row-in idle))) (row-in idle)))
+
+(deftest "a kept fork moved back to its fork point is named again by the next prompt sent, as the sessions list names it"
+  (def was commands/lane-call)
+  (set commands/lane-call
+       (fn [model cmd then & _]
+         (if (= "admin" (cmd "type"))
+           (then model @{"status" "accepted" "response" @{"value" "{\"session_id\":\"s-tree\",\"title\":\"Fork of Count from 1 to 40\"}"}})
+           (then model @{"status" "accepted" "response" @{"turn_id" "t1"}}))))
+  (def model (frame-model))
+  (put model :replay-fork @{:turns 1})
+  (put model :session-label "say hi")
+  (commands/execute-slash-command model "/undo")
+  (set commands/lane-call was)
+  (check (= "Fork of Count from 1 to 40" (paint/session-display-title model nil)) (paint/session-display-title model nil))
+  (history/replace-composer-text model "say ok")
+  (frame/submit model)
+  (check (= "say ok" (paint/session-display-title model nil))
+         (string "the header names the fork by its new first prompt: " (paint/session-display-title model nil))))
 
 (finish)
