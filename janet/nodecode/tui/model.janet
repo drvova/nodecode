@@ -779,9 +779,14 @@
             (when (and pin (pos? n) (get-in rows [0 3 :continues])
                        (not (and (indexed? prev) (number? (first prev)) (= start (+ (prev 0) (prev 1))))))
               (put rows 0 (pin-row-cut (first rows) true)))
-            # A pinned line cut after this row: its next row continues it
-            # and is not the next shown.
-            (when (and pin (pos? n) (get-in (band-window-row w after) [3 :continues])
+            # A pinned line cut after this row: its next row continues it,
+            # or later lines of the prompt follow with no marker to count
+            # them, and that row is not the next shown.
+            (when (and pin (pos? n)
+                       (or (get-in (band-window-row w after) [3 :continues])
+                           (and (not (and (indexed? next) (= :omitted (first next))))
+                                (when-let [span (find |(and (<= ($ 0) after) (< after ($ 1))) (w :prompt-spans))]
+                                  (some |(not (blank-band-row? $)) (band-window-range w after (dec (span 1)))))))
                        (not (and (indexed? next) (= after (first next)))))
               (put rows (dec n) (pin-row-cut (last rows))))
             (array/concat out rows))))

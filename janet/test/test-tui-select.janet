@@ -1276,4 +1276,20 @@
     (check (find |(= "[+3 lines omitted]" $) rows)
            (string/format "%dx%d: lines two to four hidden, line four wrapped or not: %q" width h rows))))
 
+(deftest "band: a multi-line prompt pinned in one row ends its row with an …, not reading as a one-line prompt"
+  (def st (ig/make-state))
+  (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}
+                      "payload" {"content" "line one of the draft\nline two\nline three\nfive" "disposition" "started" "role" "user"}})
+  (ig/ingest-message-fact st "assistant" (string/join (seq [i :range [0 30]] (string "Line " i " of the reply.")) "\n\n") :turn-id "t1")
+  (def [lines plains refs _ facts] (lay/transcript-line-table (lay/project-state st :width 81)))
+  (each h [9 10]
+    (def w (m/make-band-window :height h))
+    (put w :width 81)
+    (m/band-window-set-lines w lines plains refs nil nil nil facts)
+    (m/band-window-goto-bottom w)
+    (def vis (map |(string/trim (lay/plain-frame-row ($ 0))) (m/band-window-visible w)))
+    (check (not (find |(string/find "omitted" $) vis)) (string/format "%d rows: a pin of one row: %q" h vis))
+    (check (string/has-prefix? "line one of the draft…" (get vis 0 ""))
+           (string/format "%d rows: the pinned line says more of the prompt follows: %q" h vis))))
+
 (finish)
