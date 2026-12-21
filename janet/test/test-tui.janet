@@ -3977,4 +3977,27 @@ print(json.dumps({"seen": seen}))
     (check (string/has-suffix? "5:55 AM" (string/trimr (rows 0)))
            (string "the time at the right of the first item's row:\n" (string/join rows "\n")))))
 
+(deftest "a draft of several lines on a 14-18 row window leaves the band the reply and its summary"
+  # The composer's cap left the band a single `↑ N lines above' row at
+  # 14 and 15 rows, where 13 rows showed the whole turn.
+  (each h [14 15 16 17 18]
+    (def model (m/make-model :session-id "s"))
+    (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "say hi" :text-rev 0})
+    (array/push (get-in model [:state :tail-rows])
+                @{:kind :text :role "assistant" :text-rev 0
+                  :text "Hi! I'm Nodecode, a coding assistant working in your terminal. What would you like to work on today in this repository?"})
+    (array/push (get-in model [:state :tail-rows])
+                @{:kind :finish-divider :text "" :outcome "completed" :worked @{:outcome "completed" :elapsed-ms 800 :usage {:input 5100}}})
+    (put model :transcript-dirty true)
+    (put model :session-title "say hi")
+    (frame/update model (msg/window-size 80 h))
+    (editor/insert (model :editor) "L1\nL2\nL3\nL4\nL5")
+    (frame/render-state model)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def said (string/format "80x%d: %q" h rows))
+    (check (find |(string/find "Hi! I'm Nodecode" $) rows) (string "the reply's first row: " said))
+    (check (find |(string/find "What would you like" $) rows) (string "the reply's last row: " said))
+    (check (find |(string/find "Worked for 0.8s" $) rows) (string "its summary: " said))
+    (check (find |(string/find "L5" $) rows) (string "the caret's line: " said))))
+
 (finish)

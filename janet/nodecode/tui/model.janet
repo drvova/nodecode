@@ -857,11 +857,17 @@
   while no status stands under it, the band rows its text leaves blank
   too (all of them on the landing, whose mark and tips give way), up to
   half the window and never more than the box of a footed window holds:
-  a draft of several lines shows them, not one row."
+  a draft of several lines shows them, not one row.  On a footed window
+  with a session, the band keeps the four rows a 14-row window gives it
+  under a one-row draft: a taller window never shows less of the turn."
   [model]
   (def h (model :term-height))
-  (if (or (shell-footer? h) (model :status-rows))
-    (composer-max-rows h)
+  (cond
+    (model :status-rows) (composer-max-rows h)
+    (shell-footer? h)
+    (if (model :landing)
+      (composer-max-rows h)
+      (max 1 (min (composer-max-rows h) (- h (shell-overhead h 1) 3))))
     # The landing heads no session: the header's rows and the band's are
     # the draft's too, all but the model line and the final blank.
     (let [chrome (if (model :landing) 3 (shell-overhead h 1))
