@@ -141,7 +141,7 @@
   (check (= 1 (length (n1 :calls))) "the call filed under its turn")
   (check (= 5000 (n1 :span)))
   (def ctx (tree/tree-fold-context state))
-  (check (string/has-prefix? " 3 turns · 1 branch · " ctx) (string "the graph's measure: the main line is no branch: " ctx))
+  (check (string/has-prefix? " 3 turns · 2 up to HEAD · 1 branch · " ctx) (string "the graph's measure: the main line is no branch: " ctx))
   (check (string/find (tree/metro-clock (format/iso-8601-ms "2026-08-03T12:00:00.000Z")) ctx) "from the first turn's clock")
   (def at (format/iso-8601-ms "2026-08-03T18:10:00.000Z"))
   (check (= (format/format-clock-minute at) (tree/metro-clock at)) "the clock the transcript shows for the same turn"))
@@ -244,7 +244,7 @@
   (check (= "Session tree" (d :title)))
   (check (deep= @["t1" "t2" "t3"] (map |(get-in $ [:value :turn-id]) (turn-rows d))) "a row per turn, folded")
   (check (= "t2" (get-in (dialog/picker-highlighted-row d) [:value :turn-id])) "the selection opens on the head")
-  (check (string/has-prefix? " 3 turns · 1 branch" (d :context)) "the graph's measure is the context")
+  (check (string/has-prefix? " 3 turns · 2 up to HEAD · 1 branch" (d :context)) "the graph's measure is the context")
   (def frame (string/join (frame/compose-frame model) "\n"))
   (check (string/find " HEAD " frame) "the head's tag")
   (check (string/find "◉" frame) "its mark")
@@ -1447,5 +1447,20 @@
     (check (string/find "stopped " short) (string/format "%d: the stopped word kept, one blank after it: %q" w short)))
   # The long ask cut to twenty columns leaves its word room once the time has gone.
   (check (string/find "Run sleep 8 then say…  stopped" (text "c" 40)) (text "c" 40)))
+
+(deftest "tree: the header says how many turns lead up to HEAD, the count the sessions list gives, where the tree holds more"
+  (defn turn [id n parent head chain]
+    @{"kind" "user_message" "turn_id" id "log_position" n "on_head_chain" chain "is_head" head
+      "turn_number" n "prompt" (string "ask " id) "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "started_at" "2026-08-03T12:00:00.000Z" "ended_at" "2026-08-03T12:00:01.000Z" "ending" "completed"})
+  # Five turns: two on a branch left behind, three up to the head.
+  (def branched (tree/tree-fold-index @[(turn "a" 1 nil false true) (turn "b" 2 "a" false true)
+                                        (turn "c" 3 "b" false false) (turn "d" 4 "c" false false)
+                                        (turn "e" 5 "b" true true)]))
+  (def ctx (tree/tree-fold-context branched))
+  (check (string/has-prefix? " 5 turns · 3 up to HEAD · " ctx) (string "the turns up to HEAD said: " ctx))
+  # A tree on one line up to its head says no more than its turns.
+  (def linear (tree/tree-fold-index @[(turn "a" 1 nil false true) (turn "b" 2 "a" true true)]))
+  (check (not (string/find "HEAD" (tree/tree-fold-context linear))) (tree/tree-fold-context linear)))
 
 (finish)

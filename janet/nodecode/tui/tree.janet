@@ -821,8 +821,9 @@
         @[]))))
 
 (defn tree-fold-context
-  "The /tree context: how many turns, how many branches off the main line
-  (none said when there are none), in a fork the turn it left its parent
+  "The /tree context: how many turns, how many of them lead up to the HEAD
+  where that is fewer, how many branches off the main line (none said when
+  there are none), in a fork the turn it left its parent
   at, how many forks were taken off its turns, from the first one's clock time to the
   last one's end, each end's day named (`Mon 14 Dec 3:53 AM') unless the
   span is today's alone (NOW-MS, the clock, unless given)."
@@ -848,7 +849,11 @@
   (def fork-point (find |($ :fork-point) nodes))
   # The forks taken off this session's turns, which the rows mark.
   (def forks (sum (seq [n :in nodes] (length (or (n :forks) [])))))
+  # The turns the conversation holds, the head's own line: what the
+  # sessions list, /export and /context count, said where it is fewer.
+  (def held (count |($ :on-chain) nodes))
   (string " " (util/plural (length nodes) "turn")
+          (if (< 0 held (length nodes)) (string " · " held " up to HEAD") "")
           (if (pos? branches) (string " · " (util/plural branches "branch")) "")
           (if fork-point (string " · forked after " (tree-move-name fork-point)) "")
           (if (pos? forks) (string " · " (util/plural forks "fork")) "")
