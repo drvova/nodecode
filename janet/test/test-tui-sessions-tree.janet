@@ -1426,4 +1426,23 @@
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
 
+(deftest "sessions: a search that folds the session holding the open fork badges it current inside"
+  (def was commands/api-call)
+  (def es [@{"id" "p" "title" "Say the word blue" "prompts" ["Run sleep 6 then say done"] "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "message_count" 2}
+           @{"id" "p1" "title" "Teal again" "parent_id" "p" "depth" 1 "updated_at" today "working_directory" "/w" "message_count" 3}
+           @{"id" "q" "title" "Other" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "message_count" 2}
+           @{"id" "q1" "title" "Run sleep 6 again" "parent_id" "q" "depth" 1 "updated_at" today "working_directory" "/w" "message_count" 3}])
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) es))))
+  (def model (m/make-model :session-id "p1"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (each c "sleep 6" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (defn row [id] (find |(= id ($ :value)) (dialog/picker-visible-rows d)))
+  (check (string/has-prefix? "▸ " ((row "p") :label)) ((row "p") :label))
+  (check (deep= ["current inside" :success] ((row "p") :badge)) (string/format "the open fork's place said: %j" ((row "p") :badge)))
+  (check (find |(string/find "current inside" $) (map mouse/plain-frame-row (frame/compose-frame model))) "and painted so")
+  (check (nil? ((row "q") :badge)) "a session open over its matching fork, not holding the open one, has none")
+  (set commands/api-call was))
+
 (finish)

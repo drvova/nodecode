@@ -817,13 +817,17 @@
                               (array/push above r)))
                           (put d :search-context context)
                           # Open (▾) only over a fork the search lists: a session
-                          # whose forks all miss reads folded.
+                          # whose forks all miss reads folded, and says so when
+                          # the open session is among them, as a folded row does.
+                          (def here (m/session-id model))
+                          (def holds-here (open-ancestors @{} by-id here))
                           (eachp [i r] out
                             (when (r :forks)
                               (def next (get out (inc i)))
-                              (put r :label (tree-row-label (or (r :depth) 0)
-                                                            (if (and next (> (or (next :depth) 0) (or (r :depth) 0))) "▾ " "▸ ")
-                                                            (r :name)))))
+                              (def folded (not (and next (> (or (next :depth) 0) (or (r :depth) 0)))))
+                              (put r :label (tree-row-label (or (r :depth) 0) (if folded "▸ " "▾ ") (r :name)))
+                              (unless (= here (r :value))
+                                (put r :badge (when (and folded (holds-here (r :value))) ["current inside" :success])))))
                           # A session shown only for the fork under it reads muted.
                           (each r out (put r :tone (when (context r) :muted)))
                           out))
