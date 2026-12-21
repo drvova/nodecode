@@ -123,6 +123,8 @@
   (def max-off (m/band-window-max-offset w))
   (when (pos? max-off)
     (def row (max 0 (min (dec track) (- (dec y) (m/band-top model)))))
+    # A drag is a scroll: it spends the pin as a key's scroll does.
+    (put model :transcript-pin nil)
     (m/set-band-window-offset w (math/round (/ (* row max-off) (max 1 (dec track)))))
     (put model :follow-bottom (m/band-window-at-bottom? w))))
 

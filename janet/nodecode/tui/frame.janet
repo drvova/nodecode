@@ -1419,7 +1419,14 @@
     :window-size
     (do
       # Scrolled up, the line at the top stays there through the rewrap.
-      (def anchor (and (not (model :follow-bottom)) (not (model :landing)) (transcript-top-anchor model)))
+      # The place the reader scrolled to is kept until a scroll spends it:
+      # a taller window clamps its top to the end, and that clamped top
+      # taken as the place would lose the reader's line at the old size.
+      (def pin (model :transcript-pin))
+      (def anchor (and (not (model :follow-bottom)) (not (model :landing))
+                       (if (and pin (= (model :session-id) (pin 0)))
+                         (tuple/slice pin 1)
+                         (transcript-top-anchor model))))
       # Rows no block holds yet (a turn's live text): the same share of
       # the rows down, as near as the rewrap allows.
       (def share (and (not anchor) (not (model :follow-bottom)) (not (model :landing))

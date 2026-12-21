@@ -2714,6 +2714,33 @@ print(json.dumps({"seen": seen}))
   (frame/update model (msg/window-size 60 24))
   (check (= before (top-line)) (string "a resize keeps it too: " before " vs " (top-line))))
 
+(deftest "scrolled up, a resize to a window tall enough to reach the end and back keeps the line the reader scrolled to"
+  (def model (m/make-model :session-id "s-a"))
+  (frame/update model (msg/window-size 80 24))
+  (def long (string/join (seq [n :range [1 41]] (string "line " n)) "\n\n"))
+  (frame/fold-event model {"type" "turn.input_committed" "session_id" "s-a"
+                           "payload" {"content" [{"type" "text" "text" "numbers"}] "disposition" "started" "role" "user"}
+                           "metadata" {"turn_id" "t1" "log_position" 10 "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (frame/fold-event model {"type" "turn.assistant_message_completed" "session_id" "s-a"
+                           "payload" {"message" {"content" long}}
+                           "metadata" {"turn_id" "t1" "log_position" 11 "occurred_at" "2026-01-01T10:00:01.000Z"}})
+  (frame/render-state model)
+  (defn top-line []
+    (def band (model :band))
+    (def plains (band :plains))
+    (find |(string/find "line " (string $)) (array/slice plains (min (length plains) (m/band-window-offset band)))))
+  (frame/scroll-transcript model :page-up)
+  (def before (top-line))
+  (frame/update model (msg/window-size 200 60))
+  (def tall (top-line))
+  (check (and before tall (not= before tall)) (string "the tall window's top is clamped to reach the end: " tall " over " before))
+  (frame/update model (msg/window-size 80 24))
+  (check (= before (top-line)) (string "back at 80x24 on the same line: " before " vs " (top-line)))
+  (frame/scroll-transcript model :end)
+  (frame/update model (msg/window-size 200 60))
+  (frame/update model (msg/window-size 80 24))
+  (check (model :follow-bottom) "a scroll to the end spends the place: the resize follows the end"))
+
 (deftest "a turn's token count takes in what it wrote to the cache"
   (check (string/find "2.6k tokens" (ig/turn-worked-text @{:outcome "completed" :elapsed-ms 1000
                                                           :usage @{:input 4 :output 3 :cached 0 :cache-write 2545}}))
