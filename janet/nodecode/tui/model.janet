@@ -750,8 +750,9 @@
   (two kept before a clock at its right), else on the last word's end.
   With LEAD, ENTRY is a row shown without the row it continues: the …
   stands in the blank before its first word, so a word's wrapped tail
-  reads as an end piece, not a word."
-  [entry &opt lead]
+  reads as an end piece, not a word.  WIDTH is the band's: a row painted
+  with no fill past its text still has its blanks free."
+  [entry width &opt lead]
   (def [painted plain ref facts] entry)
   (when lead
     (def col (dec (- (text/display-width plain) (text/display-width (string/triml plain)))))
@@ -761,7 +762,7 @@
                             (string/slice (string/trimr plain) 0 (- (length (string/trimr plain)) (length aside)))
                             plain)))
   (def end (text/display-width text))
-  (def free (- (text/display-width plain) end (if aside (+ 2 (text/display-width aside)) 0)))
+  (def free (- (max (text/display-width plain) (or width 0)) end (if aside (+ 2 (text/display-width aside)) 0)))
   [(text/put-at-column painted (if (pos? free) end (dec end)) "…") plain ref facts])
 
 (defn band-window-visible
@@ -786,7 +787,7 @@
             # A pinned row continuing one not shown just before it.
             (when (and pin (pos? n) (get-in rows [0 3 :continues])
                        (not (and (indexed? prev) (number? (first prev)) (= start (+ (prev 0) (prev 1))))))
-              (put rows 0 (pin-row-cut (first rows) true)))
+              (put rows 0 (pin-row-cut (first rows) (w :width) true)))
             # A pinned line cut after this row: its next row continues it,
             # or later lines of the prompt follow with no marker to count
             # them, and that row is not the next shown.
@@ -796,7 +797,7 @@
                                 (when-let [span (find |(and (<= ($ 0) after) (< after ($ 1))) (w :prompt-spans))]
                                   (some |(not (blank-band-row? $)) (band-window-range w after (dec (span 1)))))))
                        (not (and (indexed? next) (= after (first next)))))
-              (put rows (dec n) (pin-row-cut (last rows))))
+              (put rows (dec n) (pin-row-cut (last rows) (w :width))))
             (array/concat out rows))))
   out)
 

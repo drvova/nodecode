@@ -1313,4 +1313,19 @@
     (check (not (or (string/has-prefix? "absolutely" top) (string/has-prefix? "neighborhood" top)))
            (string/format "%d rows: the band opens on %q" h top))))
 
+(deftest "band: a multi-line prompt pinned in one row on a window with no clock puts its … after the line's last letter"
+  (def st (ig/make-state))
+  (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}
+                      "payload" {"content" "line one of the draft\nline two\nline three\nfive" "disposition" "started" "role" "user"}})
+  (ig/ingest-message-fact st "assistant" (string/join (seq [i :range [0 30]] (string "Line " i " of the reply.")) "\n\n") :turn-id "t1")
+  (def [lines plains refs _ facts] (lay/transcript-line-table (lay/project-state st :width 30)))
+  (each h [9 10]
+    (def w (m/make-band-window :height h))
+    (put w :width 30)
+    (m/band-window-set-lines w lines plains refs nil nil nil facts)
+    (m/band-window-goto-bottom w)
+    (def top (string/trim (lay/plain-frame-row (get-in (m/band-window-visible w) [0 0] ""))))
+    (check (= "line one of the draft…" top)
+           (string/format "30x%d: the … follows the line, the row has room: %q" h top))))
+
 (finish)

@@ -577,7 +577,8 @@
 (defn put-at-column
   "Painted ROW with the character at display column COL replaced by
   GLYPH, one column wide, in the style it stood in (a wide character
-  gives way to GLYPH and a blank); ROW as it is past its last column."
+  gives way to GLYPH and a blank); a COL past ROW's last column puts
+  GLYPH there after blanks (a row painted with no fill past its text)."
   [row col glyph]
   (def out @"")
   (var i 0)
@@ -589,6 +590,7 @@
       (let [[c len] (char-width-at row i)]
         (buffer/push out (if (= at col) (string glyph (spaces (dec c))) (string/slice row i (+ i len))))
         (+= at c) (+= i len))))
+  (when (>= col at) (buffer/push out (spaces (- col at)) glyph))
   (string out))
 
 # ------------------------------------------------------------ segments

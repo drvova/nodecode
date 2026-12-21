@@ -842,7 +842,7 @@
   (check (= "\e[1mab…\e[0m d" (text/put-at-column "\e[1mabc\e[0m d" 2 "…")) "inside a styled run")
   (check (= "abc…d" (text/put-at-column "abc d" 3 "…")) "a blank")
   (check (= "a… b" (text/put-at-column "a日b" 1 "…")) "a wide character gives way to the glyph and a blank")
-  (check (= "abc" (text/put-at-column "abc" 5 "…")) "past the last column, the row as it is"))
+  (check (= "abc  …" (text/put-at-column "abc" 5 "…")) "past the last column, the glyph after blanks"))
 
 (deftest "text/wrap: a bullet's URL whose host is wider than any row starts beside the bullet"
   # Moving the scheme and host down a row did not make them fit there
