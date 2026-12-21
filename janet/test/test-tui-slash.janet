@@ -2797,7 +2797,7 @@
     (editor/reset (model :editor))
     (dialog/set-dialog model nil)
     (commands/execute-slash-command model line)
-    (check (= line (editor/value (model :editor))) (string line ": the line stays"))
+    (check (= (string (first (string/split " " line)) " ") (editor/value (model :editor))) (string line ": the command comes back to type on"))
     (check (string/has-prefix? usage (status-said model)) (string line ": " (status-said model)))
     (check (nil? (dialog/current model)) (string line ": nothing opens")))
   (check (empty? called) (string/format "nothing named, exported or asked: %q" called))
@@ -2809,7 +2809,7 @@
   (each line ["/export -h extra" "/export --help me" "/EXPORT -H  two words"]
     (editor/reset (model :editor))
     (commands/execute-slash-command model line)
-    (check (= line (editor/value (model :editor))) (string line ": the line stays"))
+    (check (= (string (first (string/split " " line)) " ") (editor/value (model :editor))) (string line ": the command comes back to type on"))
     (check (string/has-prefix? "Usage: /export [PATH] · " (status-said model)) (string line ": " (status-said model))))
   (check (not (os/stat (string (os/cwd) "/-h extra.md"))) "no `-h extra.md' written")
   (check (slash/help-word? "help") "help alone is a help word")
@@ -5479,7 +5479,7 @@
   (each [line usage] [["/rename -help" "Usage: /rename [NAME] · "] ["/export -HELP" "Usage: /export [PATH] · "]]
     (editor/reset (model :editor))
     (commands/execute-slash-command model line)
-    (check (= line (editor/value (model :editor))) (string line ": the line stays"))
+    (check (= (string (first (string/split " " line)) " ") (editor/value (model :editor))) (string line ": the command comes back to type on"))
     (check (string/has-prefix? usage (status-said model)) (string line ": " (status-said model))))
   (check (empty? called) (string/format "nothing named or exported: %q" called))
   (check (not (os/stat (string (os/cwd) "/-help.md"))) "no -help.md written")
@@ -5755,7 +5755,7 @@
     (def said ((composer/active-status model) :text))
     (check (string/has-prefix? (string "Usage: " word " [EFFORT] · ") said) (string line ": the usage line: " said))
     (check (string/find (string word " takes default, off, low, high or max") said) (string line ": the rungs: " said))
-    (check (= line (editor/value (model :editor))) (string line ": the line stays")))
+    (check (= (string (first (string/split " " line)) " ") (editor/value (model :editor))) (string line ": the command comes back to type on")))
   (check (empty? posted) "a help word sets nothing")
   (def detail ((slash/find-builtin "think") :help-detail))
   (check (string/find "off, minimal, low, medium, high, xhigh and max" detail) detail)
@@ -6305,7 +6305,8 @@
     (dialog/set-dialog model nil)
     (type-string model first-line)
     (press model :enter)
-    (check (= first-line (composer-value model)) (string first-line ": the line is kept"))
+    (check (= (if (string/has-prefix? "Usage" said) (string (first (string/split " " first-line)) " ") first-line) (composer-value model))
+           (string first-line ": the line is kept"))
     (check (string/has-prefix? said (status-said model)) (string first-line ": " (status-said model)))
     (type-string model "/status")
     (press model :enter)
@@ -6363,5 +6364,55 @@
     (check (string/find "outside its turns" (or (seen "/btw ") "")) (string w ": /btw's description whole: " (seen "/btw ")))
     (check (string/find "and how it gets there" (or (seen "/privacy ") "")) (string w ": /privacy's description whole: " (seen "/privacy ")))
     (press model :escape)))
+
+(deftest "slash: a usage answer puts back the command and a blank, so the word typed next is its argument"
+  (def model (frame-model 100 30))
+  (each [line kept] [["/rename ?" "/rename "] ["/rename help" "/rename "] ["/export -h" "/export "]
+                     ["/export -h extra" "/export "] ["/compact half ?" "/compact half "]]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (type-string model line)
+    (press model :enter)
+    (check (string/has-prefix? "Usage: /" (status-said model)) (string line ": " (status-said model)))
+    (check (= kept (composer-value model)) (string/format "%s: %q kept" line (composer-value model)))))
+
+(deftest "slash: the first letters of a command typed onto a refused line run alone"
+  (def model (frame-model 100 30))
+  (type-string model "/themes zzz")
+  (press model :enter)
+  (check (= "/themes zzz" (composer-value model)) "the line is kept")
+  (type-string model "/sta")
+  (press model :enter)
+  (check (not (string/find "zzz/sta" (status-said model))) (status-said model))
+  (check (= "Status" (get (dialog/current model) :title)) (string/format "/sta opens Status: %j" (get (dialog/current model) :title)))
+  (dialog/set-dialog model nil))
+
+(deftest "slash: a command's name typed onto a refused path with no blank is the path's next folder, not that command"
+  (def model (frame-model 100 30))
+  (def dir (string (os/cwd) "/nowhere-r63"))
+  (each line [(string "/import " dir) "/themes a/b"]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (put model :kept-line nil)
+    (type-string model line)
+    (press model :enter)
+    (check (= line (composer-value model)) (string line ": the line is kept: " (status-said model)))
+    (type-string model "/agents")
+    (press model :enter)
+    (check (not= "Sessions" (get (dialog/current model) :title)) (string line "/agents opens no Sessions"))
+    (check (string/find "/agents" (status-said model)) (string line "/agents is read as the path: " (status-said model))))
+  # With a blank before it, it is the next command.
+  (editor/reset (model :editor))
+  (dialog/set-dialog model nil)
+  (type-string model (string "/import " dir))
+  (press model :enter)
+  (type-string model " /agents")
+  (press model :enter)
+  (check (= "Sessions" (get (dialog/current model) :title)) "a blank before it runs /agents")
+  (dialog/set-dialog model nil))
+
+(deftest "slash: help-lead keeps the words before the help word"
+  (check (= "high" (slash/help-lead "high ?")) "a verb before the help word stays")
+  (check (= "" (slash/help-lead "--help me")) "words after a leading help flag go"))
 
 (finish)

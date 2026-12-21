@@ -228,6 +228,13 @@
   [e]
   (truthy? (and e (e :args) (not (string/has-prefix? "[" (e :args))))))
 
+(defn- arg-opens-on?
+  "Whether one of entry E's :args' choices opens on one of PLACEHOLDERS."
+  [e placeholders]
+  (truthy? (when-let [a (and e (e :args))]
+             (some (fn [choice] (index-of (first (string/split " " (string/trim choice))) placeholders))
+                   (string/split "|" (string/trim a "[] "))))))
+
 (defn takes-text?
   "Whether entry E's words may be any text, so a trailing ? or help is part
   of them (`/rename Why ?', `/btw what ?'): it runs only with words
@@ -235,11 +242,13 @@
   PATH, a FOLDER or WORDS (`[ID|NAME]', `[AGENT|FOLDER|OWNER/REPO]'), not a
   verb or a pick from a list (`[EFFORT]', `[switch NAME|fresh]')."
   [e]
-  (or (words-required? e)
-      (truthy? (when-let [a (and e (e :args))]
-                 (some (fn [choice] (index-of (first (string/split " " (string/trim choice)))
-                                              ["NAME" "ID" "PATH" "FOLDER" "WORDS"]))
-                       (string/split "|" (string/trim a "[] ")))))))
+  (or (words-required? e) (arg-opens-on? e ["NAME" "ID" "PATH" "FOLDER" "WORDS"])))
+
+(defn takes-path?
+  "Whether entry E's words may be a path: one of its :args' choices opens on
+  a PATH or a FOLDER (`[PATH]', `[AGENT|FOLDER|OWNER/REPO]')."
+  [e]
+  (arg-opens-on? e ["PATH" "FOLDER"]))
 
 (defn arg-choices
   "The fixed words entry E's :args writes out, as [WORDS MORE HOLE] in
@@ -276,6 +285,16 @@
   (or (truthy? (index-of a ["help" "?"])) (verbs/help-flag? (first words))
       (and (= 2 (length words))
            (or (verbs/help-flag? (words 1)) (and (not sentence) (truthy? (index-of (words 1) ["?" "help"])))))))
+
+(defn help-lead
+  "The words of ARGS before its help word (help-word?), the line a usage
+  answer puts back to type on: `setup' of `setup -h', empty for `-h',
+  `help' or `-h extra'."
+  [args]
+  (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/trim (or args ""))))))
+  (def at (or (find-index |(let [w (string/ascii-lower $)] (or (verbs/help-flag? w) (index-of w ["help" "?"]))) words)
+              (length words)))
+  (string/join (array/slice words 0 at) " "))
 
 (defn usage-text
   "The usage line of NAME (as typed, an alias say): /NAME, the words it

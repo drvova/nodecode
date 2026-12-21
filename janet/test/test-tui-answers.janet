@@ -359,7 +359,7 @@
     (editor/reset (model :editor))
     (commands/execute-slash-command model (string "/index " words))
     (check (= "Usage: /index · Search what is kept" (status-said model)) (string "/index " words ": " (status-said model)))
-    (check (= (string "/index " words) (editor/value (model :editor))) "the line stays"))
+    (check (= "/index " (editor/value (model :editor))) "the command comes back to type on"))
   (check (empty? asked) "nothing reached the gateway")
   (slash/set-gateway-commands []))
 
@@ -375,7 +375,7 @@
     (editor/reset (model :editor))
     (commands/execute-slash-command model line)
     (check (= usage (status-said model)) (string line ": " (status-said model)))
-    (check (= line (editor/value (model :editor))) (string line ": the line stays")))
+    (check (= (string (first (string/split " " line)) " ") (editor/value (model :editor))) (string line ": the command comes back to type on")))
   (check (empty? asked) "nothing runs at the gateway")
   (set cc/api-call was)
   (slash/set-gateway-commands []))

@@ -617,13 +617,24 @@
 (defn- command-after-kept-line
   "The command typed onto the line a refusal or a usage answer put back
   (composer/refuse-line), the next command as a user types it: `/status'
-  after `/export -h', never `-h/status' for /export to write.  Else nil."
+  after `/themes zzz', never `zzz/status' for /themes to look up; its
+  first letters too (`/sta').  Typed on with no blank after a path (the
+  kept command takes one, or its last word holds a /), it is the path's
+  next folder: `/import ./nowhere/agents' reads that folder, not /agents.
+  Else nil."
   [model text]
   (when-let [kept (model :kept-line)]
     (when (string/has-prefix? kept text)
-      (def tail (string/triml (string/slice text (length kept))))
+      (def rest (string/slice text (length kept)))
+      (def tail (string/triml rest))
+      (def glued (and (= rest tail) (not (string/has-suffix? " " kept))))
+      (def [kept-name kept-args] (or (slash/parse-slash-input kept) [nil ""]))
+      (def path (or (slash/takes-path? (slash/find-command kept-name))
+                    (string/find "/" (last (string/split " " (string/trim kept-args))))))
       (when-let [[name] (slash/parse-slash-input tail)]
-        (when (or (m/slash-commands name) (slash/known-name? name)) tail)))))
+        (when (and (not (and glued path))
+                   (or (m/slash-commands name) (slash/known-name? name) (begun-command name)))
+          tail)))))
 
 (defn submit
   "Send the composer's text: a slash line to its command, a prompt to the

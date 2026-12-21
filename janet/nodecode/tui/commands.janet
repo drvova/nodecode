@@ -98,6 +98,13 @@
   [name]
   (string/ascii-lower (or typed-name name)))
 
+(defn- help-lead-line
+  "The words a usage answer puts back after the command word: those before
+  the help word (slash/help-lead), a blank after any."
+  [args]
+  (def lead (slash/help-lead args))
+  (if (empty? lead) "" (string lead " ")))
+
 (defn- refuse-args
   "Say NAME's REFUSAL and put the line back as typed, to fix."
   [model name args refusal]
@@ -1490,7 +1497,7 @@
   (def sid (m/session-id model))
   # Matched in lower case, quoted and kept as typed.
   (def said (string/trim words))
-  (def line (typed-line "think" said))
+  (def line (typed-line "think" (if (slash/help-word? said) (help-lead-line said) said)))
   # The command word as typed (/effort), read now: the answer comes later.
   (def typed (string "/" (said-name "think")))
   (def usage (slash/usage-text (said-name "think")))
@@ -1952,10 +1959,13 @@
     # help, --help or -h after any command, a cell's too, is its usage,
     # never a value: no session named `help', no file `-h.md', no search
     # for "-h".
+    # The line comes back as the command and the words before the help
+    # word, a blank after them: what is typed next is the argument, not
+    # `?Bar' for /rename to take.
     (let [e (slash/find-command name)] (and e (not (e :own-help)) (slash/help-word? args (slash/takes-text? e))))
     (do (set typed-name typed)
       (defer (set typed-name nil)
-        (refuse-args model name args (slash/usage-text name)))
+        (refuse-args model name (help-lead-line args) (slash/usage-text name)))
       [model nil])
     (let [e (slash/find-builtin name)] (and e (handlers (e :name))))
     (do (set typed-name typed)
