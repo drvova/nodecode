@@ -5685,7 +5685,8 @@
     (def shown (string/join (map string/trim (or (first (composer/composer-status-lines model width)) @[])) " "))
     (def own ((paint/footer-identity model) 2))
     (check own "the model's own rung is known")
-    (check (= (string "Reasoning effort: default (the model's own: " own ")") shown) (string w ": " shown)))
+    # Said as the ladder's row and /settings' flash say it (Default), whole, never cut.
+    (check (and (= "Reasoning effort: Default" shown) (not (string/find "…" shown))) (string w ": " shown)))
   (set commands/api-call was))
 
 (finish)
