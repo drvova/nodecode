@@ -193,17 +193,20 @@
 
 (defn keys-stacked?
   "Whether a :wrap row of ROWS, a dialog's, keeps under 12 of ROOM's columns
-  past the key column: its key then stands on a row of its own and its
-  words go under it across the row (/doctor at 30 columns: `✗
-  channels.slack', then `still needed: bot token'), not squeezed beside a
-  column wider than what is left."
+  past the key column, or fewer than its words' longest takes: its key
+  then stands on a row of its own and its words go under it across the
+  row (/doctor at 30 columns: `✗ channels.slack', then `still needed: bot
+  token'), not squeezed beside a column wider than what is left, a name
+  such as `allowed_channels' split over two rows."
   [rows room tabbed]
   (def [keys marks] (wrap-columns rows tabbed))
-  (truthy? (and room (pos? keys) (find |($ :wrap) rows)
+  (def wraps (filter |($ :wrap) rows))
+  (truthy? (and room (pos? keys) (not (empty? wraps))
                 # (Only where every keyed row wraps: a plain row's key has
                 # no row of its own to go to.)
                 (all |(or ($ :wrap) (empty? (or ($ :key) ""))) rows)
-                (< (- room 2 keys (if (pos? marks) (inc marks) 0)) 12))))
+                (< (- room 2 keys (if (pos? marks) (inc marks) 0))
+                   (max 12 ;(map |(text/longest-word-width (or ($ :label) "")) wraps))))))
 
 (defn- wrapped-rows
   "ROWS with each :wrap row (a sentence, a reason: prose read whole) wider
