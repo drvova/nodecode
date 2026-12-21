@@ -5806,4 +5806,44 @@
   (check (not (s :open)) "← goes back too")
   (press model :escape))
 
+(import /nodecode/verbs)
+
+(deftest "a choice, a theme, a session or a profile verb typed in quotes is that word, never refused as a near spelling of itself"
+  (def model (frame-model 100 30))
+  (check (deep= ["high" nil] (verbs/resolve-choice "\"high\"" ["low" "high"])) "straight quotes")
+  (check (deep= ["today" nil] (verbs/resolve-choice "“today”" ["today" "all"])) "curly quotes")
+  (check (deep= ["high" nil] (verbs/resolve-choice "'hig'" ["low" "high"])) "begun, in quotes")
+  (commands/execute-slash-command model "/details \"developer\"")
+  (check (= :developer (model :tool-detail)) (status-said model))
+  (commands/execute-slash-command model "/details “standard”")
+  (check (= :standard (model :tool-detail)) (status-said model))
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/gc \"show\"")
+  (check (not (string/has-prefix? "No choice" (status-said model))) (status-said model))
+  (when (dialog/current model) (press model :escape))
+  (def saved (themes/saved-theme-selection))
+  (commands/execute-slash-command model "/themes \"komorebi\"")
+  (check (string/find "Komorebi" (status-said model)) (status-said model))
+  (check (not (string/has-prefix? "No theme" (status-said model))) (status-said model))
+  (themes/save-theme-selection saved)
+  (themes/engage-theme)
+  # A session's id in quotes opens it.
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (= path "/api/gateway/sessions/s-other")
+                                         @{"session_id" "s-other" "cwd" "/tmp" "title" "Calc session"}
+                                         @{:error "session does not exist"}))))
+  (commands/execute-slash-command model "/sessions \"s-other\"")
+  (check (= "s-other" (model :session-id)) (status-said model))
+  (set commands/api-call was)
+  # /profile's verb in quotes runs it: the roster opens.
+  (commands/execute-slash-command model "/profile \"list\"")
+  (check (= "Profiles" (get (dialog/current model) :title)) (status-said model))
+  (when (dialog/current model) (press model :escape))
+  # A refused word with a quote or a letter past ASCII inside is named as typed.
+  (check (= "No verb named “li\"st”: did you mean “list”? /profile help lists them"
+            (home/profile-line-refusal (string "no profile verb " (string/format "%j" "li\"st") ". Run \"/profile help\" to see the verbs."))))
+  (check (= "No verb named “списк”: /profile help lists them"
+            (home/profile-line-refusal (string "no profile verb " (string/format "%j" "списк") ". Run \"/profile help\" to see the verbs.")))))
+
 (finish)

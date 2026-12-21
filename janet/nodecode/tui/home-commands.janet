@@ -693,7 +693,11 @@
 (defn- curly-quoted
   "TEXT's command-line quotes, \"word\" and `word', as the TUI says them: “word”."
   [text]
-  (peg/replace-all ~(+ (* "\"" (<- (to "\"")) "\"") (* "`" (<- (to "'")) "'")) (fn [_ w] (string "“" w "”")) text))
+  # The word comes as %j writes it, a quote or a letter past ASCII escaped
+  # (\\" \\xE2…): read back, it is the word as typed.
+  (defn word [lit] (try (parse lit) ([_] (string/slice lit 1 -2))))
+  (peg/replace-all ~(+ (<- (* "\"" (any (+ (* "\\" 1) (if-not "\"" 1))) "\"")) (* "`" (<- (to "'")) "'"))
+                   (fn [_ w] (string "“" (if (string/has-prefix? "\"" w) (word w) w) "”")) text))
 
 (defn- profile-verb-names [] (seq [v :in profiles/profile-verbs :when (not (v :internal))] (v :name)))
 
@@ -1016,7 +1020,8 @@
   a delete nobody said yes to asked as the roster's delete is.  LINE is
   the command as typed, put back on a refusal."
   [model args &opt line]
-  (def words (filter |(not (empty? $)) (string/split " " args)))
+  # A word in quotes is that word (`"list"'), as a shell reads it.
+  (def words (filter |(not (empty? $)) (map util/unquoted (string/split " " args))))
   # A profile's name is lower case only, so a home named in another case
   # (`Default', `switch Work') is that home, as a verb is in any case.
   (defn home-word [i]

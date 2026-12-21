@@ -2171,7 +2171,8 @@
                                              (show $ "Nothing changed yet: the session has no prompt")
                                              (open-changes-dialog $)))
                 "sessions" (fn [model args]
-                             (def sid (string/trim args))
+                             # An id or a name in quotes is that id or name.
+                             (def sid (util/unquoted args))
                              (if (empty? sid) (open-sessions-dialog model)
                                (resume-session model sid (typed-line "sessions" args)))
                              [model nil])
@@ -2220,8 +2221,11 @@
                 # says it, for the gateway knows nothing of it.
                 "undo" (bare "undo" |(step-checkpoint $ "undo"))
                 "redo" (bare "redo" |(step-checkpoint $ "redo"))
-                "themes" (fn [model args]
-                           (if (empty? args) (open-themes-dialog model)
+                "themes" (fn [model typed]
+                           # A name in quotes is the name (`/themes "komorebi"'); the
+                           # line put back to fix keeps them.
+                           (def args (util/unquoted typed))
+                           (if (empty? typed) (open-themes-dialog model)
                              (try (let [name (themes/canonical-theme-name args)
                                         # No name begun: a word inside one, as the picker's search finds it.
                                         found (theme-names-matching args)
@@ -2232,7 +2236,7 @@
                                     (def catalog (themes/theme-catalog))
                                     (def choice (verbs/leading-choice (filter |(not (empty? $)) (string/split " " (string/trim args)))
                                                                       |(index-of (themes/canonical-theme-name $) catalog)))
-                                    (refuse-args model "themes" args
+                                    (refuse-args model "themes" typed
                                                 (if (string/find "not found" (string e))
                                                   (cond
                                                     choice

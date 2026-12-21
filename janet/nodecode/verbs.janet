@@ -210,7 +210,8 @@
   (nearest-words) -- nil when none is close; what no-such-text's :near
   names."
   [typed choices]
-  (def t (string/ascii-lower (string/trim (string (or typed "")))))
+  # A choice in quotes is the choice (`"high"'), as a shell reads a quoted word.
+  (def t (string/ascii-lower (util/unquoted (or typed ""))))
   (defn lower [c] (string/ascii-lower c))
   (def begun (filter |(string/has-prefix? t (lower $)) choices))
   (cond
