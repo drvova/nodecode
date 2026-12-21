@@ -129,7 +129,7 @@
     (setup :busy)
     (dialog/picker-dialog :title title :rows @[] :empty-label "…" :hint "esc close" ;common)
     (= :channel (setup :step))
-    (dialog/picker-dialog :title title :context "Which channel?" :hint "enter choose  esc close  ↑↓ navigate"
+    (dialog/picker-dialog :title title :context "Which channel?" :hint "enter select  esc close  ↑↓ navigate"
                           :rows (seq [[i [id r]] :pairs (setup :cells)]
                                   # Each channel by whether it is set up, as /settings says it:
                                   # its cell being on is not a channel that answers.
@@ -220,7 +220,7 @@
     (do
       (set lines (fn [room] [(hung (or (setup :failure) "") room "  " :danger)]))
       (dialog/picker-dialog :title (string (cs/channel-label setup) " did not connect")
-                            :hint "enter choose  esc close  ↑↓ navigate"
+                            :hint "enter select  esc close  ↑↓ navigate"
                             :rows @[(row :label "Fix it" :value "f" :detail "the tokens and the fields again, each as it stands")
                                     (row :label "Close" :value :close)]
                             :on-select (fn [model v] (if (= v :close) nil (do (act model setup |(cs/reply $ v)) nil)))

@@ -5154,4 +5154,12 @@ print(json.dumps(res))
   (check (= "Context" ((dialog/current model) :title)) "← went back from over time")
   (press model :escape))
 
+(deftest "/profile: a home's actions page says enter select, as the other single-choice pickers do"
+  (with-home (fn []
+    (def model (frame-model 100 30))
+    (home/open-profile-actions model "default")
+    (def d (dialog/current model))
+    (check (string/has-prefix? "enter select" (d :hint)) (d :hint))
+    (press model :escape))))
+
 (finish)

@@ -885,7 +885,7 @@
         nil)
       :kind :profiles :context (string " " name)
       :subtitle "Removes this profile's whole home: store, layer and secrets."
-      :hint "enter choose  esc cancel"
+      :hint "enter select  esc cancel"
       :on-cancel (fn [model] (open-profiles model :seat name)))))
 
 (defn- confirm-switch
@@ -901,7 +901,7 @@
       nil)
     :kind :profiles :context (string " " name)
     :subtitle "This shell closes and comes back in that home."
-    :hint "enter choose  esc cancel"
+    :hint "enter select  esc cancel"
     :on-cancel (fn [model] (open-profiles model :seat name))))
 
 (defn profile-actions "What Right offers on the home R, as [label detail action]." [r]
@@ -948,7 +948,7 @@
           :delete (profile-delete model name))
         nil)
       :kind :profiles :context (string " " name)
-      :hint "enter choose  esc/← back  ↑↓ navigate"
+      :hint "enter select  esc/← back  ↑↓ navigate"
       :on-arrow (fn [model dialog code] (when (= code :left) (open-profiles model :seat name) true))
       :on-cancel (fn [model] (open-profiles model :seat name))))
   nil)
@@ -997,7 +997,7 @@
                             (cond (or (= :here v) (and (string? v) (= "*" (r :mark)))) "→ more  esc close  ↑↓ navigate"
                                   (= "default" v) "enter switch  → more  esc close  ↑↓ navigate"
                                   (string? v) "enter switch  → more  del/ctrl+x delete  esc close  ↑↓ navigate"
-                                  "enter choose  esc close  ↑↓ navigate"))))
+                                  "enter select  esc close  ↑↓ navigate"))))
        (put d :on-arrow (fn [model dialog code]
                           (def v (dialog/picker-highlighted-value dialog))
                           (when (= code :right)

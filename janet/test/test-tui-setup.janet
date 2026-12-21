@@ -1428,4 +1428,11 @@
   (check (not (frame-carries? model "secret")) "no `type secret' chip in the key row")
   (press model :escape) (press model :escape))
 
+(deftest "gateway setup: Which channel? and a launch that did not connect say enter select, as /gateway's own picker does"
+  (def model (frame-model 100 30))
+  (each setup [@{:step :channel :done @[] :cells @[["telegram" @{}] ["slack" @{}]]}
+               @{:step :launch-failed :done @[] :channel "slack" :failure "refused" :cells @[]}]
+    (def d (channel-setup/step-dialog model setup))
+    (check (string/has-prefix? "enter select  esc close" (d :hint)) (string/format "%j: %j" (setup :step) (d :hint)))))
+
 (finish)
