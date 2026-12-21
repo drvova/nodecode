@@ -433,6 +433,15 @@
   (check (and (string/find "an eviction since the last round" text) (not (string/find "no provider round yet" text)))
          (string "the note names the eviction, not a missing round: " text)))
 
+(deftest "/context's history adds up: its turns' figures sum to the history part, round after round"
+  (def sid (turn/new-session :cwd (workspace)))
+  (each text ["say hi in five words" "name three colors" "and two more, with a longer sentence about why"]
+    (ask sid text)
+    (def c ((api/context-slash-answer sid "history") "context"))
+    (def history ((find |(= "history" ($ "key")) (c "parts")) "tokens"))
+    (def units (sum (map |($ "tokens") (c "units"))))
+    (check (= history units) (string/format "after %q: history %q, its turns %q" text history units))))
+
 (deftest "evict through tN: a turn by its place; a percent short of a turn says so"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid "one") (ask sid "two") (ask sid "three")

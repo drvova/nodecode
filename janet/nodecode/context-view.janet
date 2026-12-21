@@ -74,19 +74,26 @@
                        (when (pos? tokens) (array/push rounds [tokens pending]) (set pending false))))))
   [rounds pending])
 
+(defn- shares
+  "TOTAL shared among SIZED, [X k] pairs with k positive, in proportion to
+  their k: @[X share] each, in their order, adding up to TOTAL -- what the
+  floors leave goes to the biggest share."
+  [sized total]
+  (def whole (sum (map |($ 1) sized)))
+  (def rows (seq [[x k] :in sized] @[x (math/floor (/ (* total k) whole))]))
+  (unless (empty? rows)
+    (def biggest (reduce |(if (> ($1 1) ($0 1)) $1 $0) (first rows) rows))
+    (put biggest 1 (+ (biggest 1) (- total (sum (map |($ 1) rows))))))
+  rows)
+
 (defn- prompt-items
   "The standing prompt's pieces SECTIONS ([[name text] ...]) as [name tokens]
   rows that add up to TOTAL, the biggest first; the one row when no
   sections are known."
   [sections total]
   (def sized (seq [[n text] :in (or sections []) :let [k (context/estimate-tokens (or text ""))] :when (pos? k)] [n k]))
-  (def whole (sum (map |($ 1) sized)))
-  (if (or (empty? sized) (zero? whole)) @[["standing prompt" total]]
-    (let [rows (seq [[n k] :in sized] @[n (math/floor (/ (* total k) whole))])]
-      # What the floors left goes to the biggest piece, so the rows add up.
-      (def ranked (sort-by |(- ($ 1)) rows))
-      (put (first ranked) 1 (+ ((first ranked) 1) (- total (sum (map |($ 1) ranked)))))
-      ranked)))
+  (if (empty? sized) @[["standing prompt" total]]
+    (sort-by |(- ($ 1)) (shares sized total))))
 
 (defn context-breakdown
   "SID's window split into CONTEXT-PARTS: @{:total :estimated :parts
@@ -127,13 +134,18 @@
     (def factor (if occupancy (/ occupancy (+ estimate evicted-raw)) 1))
     (def total (if measured measured (math/round (* factor estimate))))
     (defn scaled [n] (math/round (* factor n)))
-    (def scaled-units (seq [u :in units] (merge u {:tokens (scaled (u :tokens))})))
     (def prompt-s (scaled standing))
     (def tools-s (scaled tools-total))
+    (def history-s (max 0 (- total prompt-s tools-s)))
+    # The history's turns share its figure, so they add up to it: each
+    # rounded apart, they could sum a token off the total they make up.
+    (def sized (seq [u :in units :when (pos? (u :tokens))] [u (u :tokens)]))
+    (def shared (if (empty? sized) @{} (tabseq [[u n] :in (shares sized history-s)] u n)))
+    (def scaled-units (seq [u :in units] (merge u {:tokens (get shared u 0)})))
     @{:total total :estimated (not measured) :evicted (truthy? evicted-after) :units scaled-units
       :parts @[@{:key :prompt :tokens prompt-s :items (prompt-items sections prompt-s)}
                @{:key :tools :tokens tools-s :items (seq [[n k] :in tool-sizes] [n (scaled k)])}
-               @{:key :history :tokens (max 0 (- total prompt-s tools-s))
+               @{:key :history :tokens history-s
                  :items (seq [u :in scaled-units] [(u :prompt) (u :tokens)])}]}))
 
 (defn context-window-view
