@@ -5426,4 +5426,13 @@
   (check (not (os/stat (string (os/cwd) "/-help.md"))) "no -help.md written")
   (set commands/api-call was))
 
+(deftest "slash: /sessions' usage names both ways to open one, its id or its name"
+  (def model (frame-model 100 30))
+  (each line ["/sessions -h" "/resume -h"]
+    (editor/reset (model :editor))
+    (commands/execute-slash-command model line)
+    (check (string/has-prefix? (string "Usage: " (first (string/split " " line)) " [ID|NAME] · ") (status-said model))
+           (string line ": " (status-said model))))
+  (check (string/find "its name" (or ((slash/find-command "sessions") :help-detail) "")) "the help says a name opens it too"))
+
 (finish)
