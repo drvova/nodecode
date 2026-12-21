@@ -12,8 +12,11 @@
   [me updates chats &opt report]
   (cond
     (not (me :ok))
-    (string "token: " (if (= 401 (me :status))
-                        "unauthorized (401): the token is wrong or revoked; ask @BotFather for a new one (/token) and save it"
+    (string "token: " (case (me :status)
+                        401 "unauthorized (401): the token is wrong or revoked; ask @BotFather for a new one (/token) and save it"
+                        # The Bot API answers a token of the wrong shape (no
+                        # bot id, a cut copy) as a path it does not know.
+                        404 "not found (404): Telegram knows no bot by this token; copy the whole token @BotFather gave (digits, a colon, then the rest) and paste it again"
                         (probe-failure me)))
     (and (not (updates :ok)) (= 409 (updates :status)))
     (string "chats: the telegram lane is running and holds the update stream; its chats are in /channels"

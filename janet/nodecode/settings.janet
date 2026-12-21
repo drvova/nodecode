@@ -373,6 +373,17 @@
     (config/set-in! [;(decl :path) ((pair 0) :name)] nil))
   (string "set " (decl :key) "." ((pair 1) :name) "; the " (secret-pair-noun pair) " is in " file ", mode 0600"))
 
+(defn- kept-secret-file
+  "The file PATH, a secret pair's path member, names when it is the one
+  keep-section-secret keeps there and it is on disk, else nil: a removal
+  of that member takes the file with it, so no secret is left behind."
+  [path]
+  (when-let [decl (containing-section path)
+             pair (and (= (length path) (inc (length (decl :path))))
+                       (find |(= (last path) (($ 1) :name)) (secret-pairs decl)))
+             file (secret-file decl pair)]
+    (when (and (= file (config/get-in path)) (os/stat file)) file)))
+
 (defn write!
   "A POST to the config route: BODY {path, value | remove: true | secret
   [field]}, FIELD naming which of the section's secrets. => what it did, in
@@ -383,9 +394,11 @@
     (string? (get body "secret"))
     (keep-section-secret (request-section body) (body "secret") (let [f (get body "field")] (when (string? f) f)))
     (= true (get body "remove"))
-    (do (refuse-section-write path nil)
+    (let [kept (kept-secret-file path)]
+      (refuse-section-write path nil)
       (config/set-in! path nil)
-      (string "removed " (string/join path ".")))
+      (when kept (os/rm kept))
+      (string "removed " (string/join path ".") (if kept (string " and " kept) "")))
     (has-key? body "value")
     (let [v (body "value")]
       (refuse-section-write path v)

@@ -31,6 +31,8 @@
     (fn [req]
       (def path (req :path))
       (cond
+        # A token with no bot id in it is a path the Bot API does not know.
+        (string/has-prefix? "/botabc/" path) [404 @{"ok" false "error_code" 404 "description" "Not Found"}]
         (not (string/has-prefix? (string "/bot" token "/") path)) [401 @{"ok" false "description" "Unauthorized"}]
         (string/has-suffix? "/getMe" path) [200 @{"ok" true "result" @{"id" 777 "username" "nodecode_bot"}}]
         (string/has-suffix? "/getUpdates" path)
@@ -112,6 +114,22 @@
   (check (string/find "token: ok — bot @nodecode_bot" text) "Enter went back to the paste, and the good token was read")
   (check (not (setup :check-failed)))
   (check (= token (string/trim (slurp ((config/get-in ["channels" "telegram"]) "token_file")))) "the good token is kept"))
+
+(deftest "a pasted token the check refuses is not kept: its member and its file go, and the refusal is in words"
+  (def before (config/get-in ["channels" "telegram"]))
+  (def script @["abc"])
+  (def said @[])
+  (def setup (cs/new-setup call "telegram"))
+  (cs/run setup (fn [text] (array/push said text))
+          (fn [&opt seconds] (if (empty? script) :eof (let [l (script 0)] (array/remove script 0) l))))
+  (def text (string/join said "\n"))
+  (check (string/find "not found (404): Telegram knows no bot by this token" text) text)
+  (check (not (string/find "{\"description\"" text)) (string "no raw answer: " text))
+  (check (nil? (config/get-in ["channels" "telegram" "token_file"])) "the member went")
+  (check (not (os/stat (util/path-join home "secrets" "channels.telegram.token_file"))) "the file went")
+  (check (not (setup :wrote)) "nothing left written")
+  (check (nil? (cs/abandon setup)) "leaving says nothing is kept")
+  (config/set-in! ["channels" "telegram"] before))
 
 ((tg :close))
 ((provider :close))

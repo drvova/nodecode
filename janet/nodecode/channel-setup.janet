@@ -331,7 +331,12 @@
          :system)
     (not (empty? text))
     (ask setup (fn [] (call setup "POST" "/api/gateway/config" body))
-         (fn [_] (put setup :wrote true) (read-section setup after-secret)))
+         (fn [_]
+           (put setup :wrote true)
+           # Which of the section's secrets this walk pasted: one the check
+           # then refuses is taken back (forget-refused).
+           (put setup :pasted (put (or (setup :pasted) @{}) (or (setup :secret-at) 0) true))
+           (read-section setup after-secret)))
     has (after-secret setup)
     (say setup (string "Paste the " (get (secret setup) 0) " first.") :system)))
 
@@ -343,6 +348,22 @@
   (def pair (mapcat |[($ "env") ($ "file")] (secrets section)))
   (filter |(and (not (index-of ($ "name") pair)) (or ($ "essential") (= "owner" ($ "name"))))
           (or (get section "fields") [])))
+
+(defn- forget-refused
+  "Take back the AT-th secret when this walk pasted it and the check refused
+  it: a token the platform refused is not kept, its member and its file
+  gone, so nothing reads the channel as set up with it.  Whether it went."
+  [setup at]
+  (when (get-in setup [:pasted at])
+    (def file (get (get (secrets (setup :section)) at) "file"))
+    (def [ok _] (try [true (call setup "POST" "/api/gateway/config" @{"path" [;(setup :path) file] "remove" true})]
+                  ([e] [false e])))
+    (when ok
+      (put (setup :pasted) at nil)
+      (put setup :wrote (or (setup :wrote-field) (not (empty? (setup :pasted)))))
+      # The token step asks again with no token said to be kept.
+      (read-section setup (fn [_] nil))
+      true)))
 
 (set check
   (fn [setup]
@@ -366,10 +387,11 @@
                  (put setup :secret-at refused)
                  # The line that said it was kept now says it was refused.
                  (def noun (get nouns refused))
+                 (def dropped (forget-refused setup refused))
                  (def done (setup :done))
                  (for i 0 (length done)
                    (when (string/has-prefix? (string noun " kept") (get-in done [i 0]))
-                     (put done i [(string noun " refused by the check") :refused]))))
+                     (put done i [(string noun " refused by the check" (if dropped ", not kept" "")) :refused]))))
                (put setup :summary (or (get answer "summary") (first (util/lines text))))
                (put setup :step :check))
           # The check needs what is still to be asked (Slack's app token):
@@ -455,7 +477,7 @@
 (defn- write [setup value summary]
   (def name ((setup :field) "name"))
   (ask setup (fn [] (call setup "POST" "/api/gateway/config" @{"path" [;(setup :path) name] "value" value}))
-       (fn [_] (put setup :wrote true) (fold setup summary) (next-field setup))))
+       (fn [_] (put setup :wrote true) (put setup :wrote-field true) (fold setup summary) (next-field setup))))
 
 (defn keep-field
   "Leave the open field as it stands, folded into what it says."

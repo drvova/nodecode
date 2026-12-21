@@ -410,8 +410,10 @@
   (check (frame-carries? model "save it") "the remedy wraps, never cut off")
   (press model :enter)
   (check ((dialog/current model) :input-secret) "Enter goes back to the paste")
-  (check (= "the one kept was refused: paste another" ((dialog/current model) :input-context))
+  # The refused token was taken back: the field asks afresh, nothing kept.
+  (check (= "kept in a 0600 file, never shown" ((dialog/current model) :input-context))
          (string "the refused token is not offered as kept: " ((dialog/current model) :input-context)))
+  (check (nil? (config/get-in ["channels" "telegram" "token_file"])) "the refused token is not kept")
   (press model :enter)
   (def painted (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
   (check (string/find "Paste the" painted) (string "Enter on nothing asks for a paste, on screen: " painted))
