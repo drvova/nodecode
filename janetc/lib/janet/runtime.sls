@@ -717,7 +717,9 @@
   ;; and indices read it as 0, as C's (int32_t) conversion does.
   (define-syntax z0 (syntax-rules () [(_ e) (let ([x e]) (if (eqv? x -0.0) 0 x))]))
   ;; Janet numbers are all doubles, so 1 and 1.0 must name the same key.
-  (define (jkey k) (if (and (flonum? k) (flinteger? k) (< (abs k) 1e15)) (exact k) k))
+  ;; An integral flonum key in [-2^53, 2^53] is the exact integer it equals (janetc keeps such
+  ;; integers exact), so 2^53 reached by float arithmetic finds the key the literal 2^53 made.
+  (define (jkey k) (if (and (flonum? k) (flinteger? k) (fl<= (flabs k) 9007199254740992.0)) (exact k) k))
   (define (new-table) (make-hashtable jhash equal?))
   ;; janet_table_put / janet_struct_put: nil and NaN keys are silently dropped.
   (define (ignored-key? k) (or (eq? k jnil) (and (flonum? k) (flnan? k))))

@@ -1,0 +1,22 @@
+@[(-9007199254740992 4) (9007199254740992 2)]
+@{9007199254740992 :number}
+3
+42
+6
+@[5 z]
+(:brackets :parens :brackets :parens :brackets)
+(7 7)
+4
+@[0 1 4]
+3
+3
+([e] e)
+(g2 [a b] &opt [c d] e)
+
+
+(def a :private 1)
+(var a :private 1)
+(def f "(f a b)\n\ndoc" (fn f [a b] (print a b)))
+(def g :private "(g a)\n\n" (fn g [a] a))
+(def h :macro "(h x)\n\n" (fn h [x] x))
+(do (print 1))

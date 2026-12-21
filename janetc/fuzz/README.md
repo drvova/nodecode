@@ -37,11 +37,16 @@ not track which operands are constants at run time).
 The generator avoids known, accepted differences: bit operations on out-of-range numbers
 (a C cast, undefined behaviour), sorting arrays holding NaN (excluded from the first round, before
 janetc used boot.janet's quicksort), comparing an `int/s64` with an `int/u64` (Janet orders them by the addresses of
-their type objects), `macex` of macros janetc compiles as specials (`and`, `++`, `case`, `loop`,
-...; they have no run-time macro) or of macros that make gensyms (the counters differ), macros
-that build code with `tuple` (janetc reads a run-time tuple as a bracket tuple), and reading
-a local `var` in the same call that later changes it (Janet reads the register when the call
-is made).
+their type objects), `macex` of macros that make gensyms (the counters differ) or that splice
+core function values into their expansion (`++`, `+=`, `case`, the `loop` family, `try`: Janet
+prints `<function +>`, janetc an address for some of them), `macex` of `match` and of the
+`ev/` spawning macros (janetc compiles them itself and has no run-time expansion for them, so
+they stay unexpanded), and reading a local `var` in the same call that later changes it (Janet
+reads the register when the call is made).
+
+Macros that build code with `tuple` are compared (`gen-macro`): a tuple made at run time is a
+paren tuple, so a call, and janetc accepts a paren tuple wherever Janet takes any tuple
+(parameters, `let` and `loop` bindings, `try`'s catch binding).
 
 Coverage of the templates is measured statically: a name counts as covered when it appears in
 a string literal of `gen.janet`. Of the 608 Janet root bindings that janetc defines in
