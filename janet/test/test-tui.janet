@@ -3699,7 +3699,7 @@ print(json.dumps({"seen": seen}))
     (def lines (md/markdown-llines en :width w))
     (def texts (map |($ :text) lines))
     (def alpha (find-index |(string/find "Alpha" $) texts))
-    (def rule (find-index |($ :rule) lines))
+    (def rule (and alpha (+ alpha (find-index |($ :rule) (array/slice lines alpha)))))
     (check (and alpha rule (<= (- rule alpha) 4))
            (string w ": the Alpha row takes at most 4 rows\n" (string/join texts "\n")))))
 
@@ -3767,7 +3767,7 @@ print(json.dumps({"seen": seen}))
     (def lines (md/markdown-llines en :width w))
     (def texts (map |($ :text) lines))
     (def alpha (find-index |(string/find "Alpha" $) texts))
-    (def rule (find-index |($ :rule) lines))
+    (def rule (+ alpha (find-index |($ :rule) (array/slice lines alpha))))
     (def tall (- rule alpha))
     (def shown (string/join texts "\n"))
     (check (<= tall was) (string/format "%d: %d rows, more than %d at a narrower window\n%s" w tall was shown))
@@ -3785,7 +3785,7 @@ print(json.dumps({"seen": seen}))
   (def lines (md/markdown-llines en :width 53))
   (def texts (map |($ :text) lines))
   (def alpha (find-index |(string/find "Alpha" $) texts))
-  (def rule (find-index |($ :rule) lines))
+  (def rule (+ alpha (find-index |($ :rule) (array/slice lines alpha))))
   (check (= 3 (- rule alpha)) (string "the Alpha row takes 3 rows\n" (string/join texts "\n"))))
 
 (deftest "layout: a transcript word that ends on the row's last text column stays on that row"
@@ -4427,5 +4427,19 @@ print(json.dumps({"seen": seen}))
   (turn part "t1") (turn part "t2")
   (ig/apply-event part (put-in (merge fact) ["payload"] (merge (fact "payload") {"turns" ["t-off" "t1"]})))
   (check (find |(string/find "◆ Context evicted · 1 turn · /evict" $) (plains part)) (string/join (plains part) "\n")))
+
+(deftest "markdown: a wrapped grid has a rule under its header, so without colour the header does not read as the first row's top"
+  (def en (string "| Name | Status | Owner | Description |\n|---|---|---|---|\n"
+                  "| Alpha Node | In Progress | Jane Smith | Handles the primary ingestion pipeline for all incoming events |\n"
+                  "| Beta | Done | Li | Short |"))
+  (def lines (md/markdown-llines en :width 53))
+  (def texts (map |(string ($ :text)) lines))
+  (def alpha (find-index |(string/find "Alpha" $) texts))
+  (check (and alpha ((lines (dec alpha)) :rule))
+         (string "a rule stands between the header and the Alpha row\n" (string/join texts "\n")))
+  (check (= 1 (length (filter |($ :rule) (array/slice lines 0 alpha)))) "one rule under the header, no more")
+  # A table that fits keeps its rows ruleless, under its header too.
+  (def fits (md/markdown-llines "| A | B |\n|---|---|\n| one | two |\n| three | four |" :width 80))
+  (check (not (some |($ :rule) fits)) "a table that does not wrap has no rule"))
 
 (finish)

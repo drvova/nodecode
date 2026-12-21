@@ -627,9 +627,12 @@
       (each head (grid-llines header false :tone :heading :bold true)
         (put head :ground [:heading-band 3 (+ 3 (theme/text-display-width (head :text))) nil])
         (array/push out head))
-      # Rows that wrap are told apart by a rule between them.
+      # Rows that wrap are told apart by a rule between them, and from
+      # the header by one under it: without colour the header's band has
+      # no fill, and only the rule keeps it from reading as the first
+      # row's top.
       (eachp [ri cells] rows
-        (when (and wraps (pos? ri)) (array/push out (lline :tone :markdown-line :rule true :follows true)))
+        (when wraps (array/push out (lline :tone :markdown-line :rule true :follows true)))
         (array/concat out (grid-llines cells true)))
       out)))
 
