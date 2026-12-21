@@ -2414,11 +2414,14 @@
                 "logout" (bare "logout" account-login/open-logout)
                 "cells" (fn [model args]
                           (def words (string/trim (or args "")))
-                          (def verb (string/ascii-lower words))
+                          # Its one choice in any case, or begun (`ne'), as every command's is.
+                          (def first-word (first (string/split " " words)))
+                          (def [verb near] (verbs/resolve-choice first-word ["new"]))
                           (cond (empty? words) (do (cells-sheet/open-cells-sheet model) [model nil])
-                                (or (= verb "new") (string/has-prefix? "new " verb))
-                                (do (cells-sheet/cells-new model ;(format/new-cell-words (string/slice words 3))) [model nil])
-                                (do (refuse-args model "cells" args "/cells takes new NAME, or new and what it should do; /cells alone opens the sheet") [model nil])))
+                                verb
+                                (do (cells-sheet/cells-new model ;(format/new-cell-words (string/slice words (length first-word)))) [model nil])
+                                (do (refuse-args model "cells" args (verbs/no-such-text "choice" first-word "/cells takes new NAME, or new and what it should do; /cells alone opens the sheet" :near near))
+                                  [model nil])))
                 "generations" (bare "generations" cells-sheet/open-generations-sheet)
                 "settings" (bare "settings" (fn [model] (open-settings model)))
                 "gateway" (fn [model args]

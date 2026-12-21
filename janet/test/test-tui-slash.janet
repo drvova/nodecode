@@ -5396,4 +5396,19 @@
     (check (= line (editor/value (model :editor))) (string line ": the line stays")))
   (set commands/api-call cwas))
 
+(deftest "slash: /cells with a word that is no choice names that word, and a slip on new is told so"
+  (def model (frame-model 100 30))
+  (each [line said] [["/cells nope" "No choice named “nope”: /cells takes new NAME, or new and what it should do; /cells alone opens the sheet"]
+                     ["/cells nwe foo" "No choice named “nwe”: did you mean “new”? /cells takes new NAME, or new and what it should do; /cells alone opens the sheet"]]
+    (editor/reset (model :editor))
+    (put model :composer-status nil)
+    (commands/execute-slash-command model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line ": the line stays")))
+  # new in any case, or begun, starts the cell by talking.
+  (each line ["/cells NEW Tidy" "/cells ne Tidy"]
+    (editor/reset (model :editor))
+    (commands/execute-slash-command model line)
+    (check (string/find "Tidy" (editor/value (model :editor))) (string line ": " (editor/value (model :editor))))))
+
 (finish)
