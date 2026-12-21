@@ -16,6 +16,7 @@
 (import /nodecode/api)
 (import /nodecode/boot)
 (import /nodecode/config)
+(import /nodecode/settings)
 (import /test/mock)
 (import /nodecode/organism)
 
@@ -167,10 +168,22 @@
   (check (= "channels.testchat: still needed: token · allowed_rooms or allowed_users" ((k 'section-summary) decl nil)))
   (check (= "channels.testchat: still needed: allowed_rooms or allowed_users"
             ((k 'section-summary) decl {"token_env" "X"})))
-  (check (= "complete" ((k 'section-needs) decl {"token_env" "X" "allowed_users" ["1"]})))
+  (check (= "channels.testchat: complete" ((k 'section-summary) decl {"token_env" "X" "allowed_users" ["1"]})))
   (check (string/find "exactly one of token_env / token_file may be set, 2 are"
                       (string/join ((k 'section-problems) decl {"token_env" "X" "token_file" "/y" "allowed_users" ["1"]}) "\n")))
   (put (k 'sections) "channels.testchat" nil))
+
+(deftest "a section with two secrets names each by its noun, as /status does"
+  ((k 'define-section) ["channels" "twokey"]
+    {:one-of [["bot_token_env" "bot_token_file"] ["app_token_env" "app_token_file"]]
+     :any-of [["allowed_channels" "allowed_users"]]
+     :fields [["bot_token_env" :env] ["bot_token_file" :path] ["app_token_env" :env] ["app_token_file" :path]
+              ["allowed_channels" :list] ["allowed_users" :list]]})
+  (def decl ((k 'find-section) ["channels" "twokey"]))
+  (check (= "channels.twokey: still needed: bot token · app token · allowed_channels or allowed_users"
+            ((k 'section-summary) decl nil)))
+  (check (= (settings/section-needs decl nil) (string/slice ((k 'section-summary) decl nil) (length "channels.twokey: "))))
+  (put (k 'sections) "channels.twokey" nil))
 
 (deftest "the status rows, and a configured channel with no adapter"
   ((k 'set-channel-status) "demo" :state :running :connected true :delivered-count 2)

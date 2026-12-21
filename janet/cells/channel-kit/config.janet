@@ -153,101 +153,13 @@
 
 (defn find-section [path] (sections (string/join path ".")))
 
-(defn- find-field [decl name] (find |(= name ($ :name)) (decl :fields)))
+# What a section still needs, its secret pairs and their nouns are the
+# settings sheet's (settings/section-gaps and the rest): the kit offers
+# these same declarations to it, so /channels and /status read one answer.
 
-(defn field-present?
-  "Whether FIELD is set in TABLE by its type's notion of set."
-  [table field]
-  (def v (get table (field :name)))
-  (and (not (nil? v))
-       (case (field :type)
-         :list (or (not (indexed? v)) (some |(and (string? $) (not (util/blank? $))) v))
-         :boolean true
-         :integer true
-         (or (not (string? v)) (not (util/blank? v))))))
+(defn section-problems [decl table] (map first (settings/section-gaps decl table)))
 
-(defn- field-value-problem [table field]
-  (try
-    (do
-      (case (field :type)
-        :boolean (config-boolean table (field :name))
-        :integer (config-integer table (field :name) nil :min (field :min))
-        :list (config-string-list table (field :name))
-        :choice (when (get table (field :name)) (config-enum table (field :name) nil (field :options)))
-        (config-string table (field :name)))
-      nil)
-    ([e] (refusal-text e))))
-
-(defn secret-pair
-  "[ENV-FIELD PATH-FIELD] of a one-of group made of an :env and a :path
-  field -- a secret taken by reference -- or nil."
-  [decl]
-  (var out nil)
-  (each group (decl :one-of)
-    (def fields (map |(find-field decl $) group))
-    (def env (find |(and $ (= :env ($ :type))) fields))
-    (def path (find |(and $ (= :path ($ :type))) fields))
-    (when (and (nil? out) env path (= 2 (length fields)))
-      (set out [env path])))
-  out)
-
-(defn secret-pair-noun
-  "What a secret pair holds, from its two names' common stem: bot_token_env
-  and bot_token_file hold the `bot token'."
-  [pair]
-  (def a ((pair 0) :name))
-  (def b ((pair 1) :name))
-  (var i 0)
-  (while (and (< i (length a)) (< i (length b)) (= (a i) (b i))) (++ i))
-  (def stem (string/trimr (string/slice a 0 i) "_"))
-  (if (empty? stem) "secret" (string/replace-all "_" " " stem)))
-
-(defn secret-file
-  "Where a pasted secret of DECL is kept: <home>/secrets/<key>.<file-field>."
-  [decl]
-  (def pair (secret-pair decl))
-  (paths/home "secrets" (string (decl :key) "." ((pair 1) :name))))
-
-(defn section-gaps
-  "What keeps DECL from being complete over TABLE: [problem need] pairs in
-  declaration order, NEED nil for a problem that is no missing member."
-  [decl table]
-  (def table (or table {}))
-  (def pair (secret-pair decl))
-  (def gaps @[])
-  (defn present? [name] (when-let [f (find-field decl name)] (field-present? table f)))
-  (each field (decl :fields)
-    (def problem (field-value-problem table field))
-    (def missing (and (field :required) (not (field-present? table field))))
-    (cond problem (array/push gaps [problem (and missing (field :name))])
-          missing (array/push gaps [(string (field :name) " is required") (field :name)])))
-  (each group (decl :one-of)
-    (def set (filter present? group))
-    (cond (empty? set)
-          (array/push gaps [(string "one of " (string/join group " / ") " is required")
-                            (if (and pair (= 2 (length group)) (index-of ((pair 0) :name) group)
-                                     (index-of ((pair 1) :name) group))
-                              (secret-pair-noun pair)
-                              (string/join group " or "))])
-          (> (length set) 1)
-          (array/push gaps [(string "exactly one of " (string/join group " / ") " may be set, " (length set) " are") nil])))
-  (each group (decl :any-of)
-    (unless (some present? group)
-      (array/push gaps [(string "at least one of " (string/join group " / ") " must be non-empty")
-                        (string/join group " or ")])))
-  gaps)
-
-(defn section-problems [decl table] (map first (section-gaps decl table)))
-
-(defn section-needs
-  "What DECL still needs over TABLE in the operator's words, or `complete'."
-  [decl table]
-  (def gaps (section-gaps decl table))
-  (cond (empty? gaps) "complete"
-        (all |($ 1) gaps) (string "still needed: " (string/join (map |($ 1) gaps) " · "))
-        (string/join (map first gaps) "; ")))
-
-(defn section-summary [decl table] (string (decl :key) ": " (section-needs decl table)))
+(defn section-summary [decl table] (string (decl :key) ": " (settings/section-needs decl table)))
 
 (defn section-text
   "The paragraph a model reads to configure DECL."
@@ -270,9 +182,8 @@
   (string out))
 
 (defn- essential? [decl field table]
-  (def pair (secret-pair decl))
   (cond (field :required) true
-        (and pair (or (= field (pair 0)) (= field (pair 1)))) (field-present? table field)
+        (find |(or (= field ($ 0)) (= field ($ 1))) (settings/secret-pairs decl)) (settings/field-present? table field)
         (truthy? (some |(index-of (field :name) $) [;(decl :one-of) ;(decl :any-of)]))))
 
 (defn- field-text [field table]
@@ -290,15 +201,15 @@
   -- a secret's value never."
   [decl]
   (def table (or (config/get-in (decl :path)) {}))
-  (def pair (secret-pair decl))
+  (def pair (settings/secret-pair decl))
   (def out @{"key" (decl :key) "path" (decl :path) "guide" (decl :guide)
              "present" (truthy? (config/get-in (decl :path)))
              "enabled" (not= false (get table "enabled"))
-             "needs" (section-needs decl table)
+             "needs" (settings/section-needs decl table)
              "check" (truthy? (decl :check))
              "fields" (seq [f :in (decl :fields)]
                         (def o @{"name" (f :name) "type" (string (f :type)) "doc" (or (f :doc) "")
-                                 "set" (field-present? table f) "essential" (essential? decl f table)
+                                 "set" (settings/field-present? table f) "essential" (essential? decl f table)
                                  "text" (field-text f table)})
                         (unless (nil? (get table (f :name))) (put o "value" (get table (f :name))))
                         (unless (nil? (f :default)) (put o "default" (f :default)))
@@ -306,7 +217,7 @@
                         (when (f :choices) (put o "choices" true))
                         o)})
   (when pair
-    (put out "secret" @{"noun" (secret-pair-noun pair) "env" ((pair 0) :name) "file" ((pair 1) :name)
-                        "to" (secret-file decl)}))
+    (put out "secret" @{"noun" (settings/secret-pair-noun pair) "env" ((pair 0) :name) "file" ((pair 1) :name)
+                        "to" (settings/secret-file decl pair)}))
   out)
 

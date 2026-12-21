@@ -382,7 +382,7 @@
 (deftest "an absent section reads unconfigured, an incomplete one refuses"
   (config/set-in! ["channels" "slack"] nil)
   (cells/reload-cell "channel-slack")
-  (check (string/find "slack: unconfigured — channels.slack: still needed: bot token · app_token_env or app_token_file · allowed_channels or allowed_users"
+  (check (string/find "slack: unconfigured — channels.slack: still needed: bot token · app token · allowed_channels or allowed_users"
                       (cells/run-command "channels" "" "s")))
   (config/set-in! ["channels" "slack"] {"bot_token_file" bot-token-file "app_token_file" app-token-file "api_base" (slack :url)})
   (cells/reload-cell "channel-slack")
