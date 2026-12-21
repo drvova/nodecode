@@ -151,8 +151,10 @@
   (when (and dialog (nil? (model :dialog)) (not (model :in-dialog-key)))
     (put model :return-to nil))
   (put model :dialog dialog)
-  # Full screen was the closed dialog's: the next one opens docked.
-  (unless dialog (put model :dialog-fullscreen nil))
+  # Full screen was the closed dialog's: the next one opens docked.  A
+  # dialog's own key that closes it to open a step, or to come back from
+  # one, leaves it to picker-dialog-key, which ends it when none is open.
+  (unless (or dialog (model :in-dialog-key)) (put model :dialog-fullscreen nil))
   (def stack (model :overlays))
   (def i (index-of dialog-overlay stack))
   (cond (and dialog (nil? i)) (m/push-overlay! model dialog-overlay)
@@ -2854,13 +2856,18 @@
   (def had (current model))
   (put model :in-dialog-key true)
   (def r (try (route-dialog-key model k)
-           ([e f] (put model :in-dialog-key nil) (propagate e f))))
+           ([e f] (put model :in-dialog-key nil)
+                  (unless (current model) (put model :dialog-fullscreen nil))
+                  (propagate e f))))
   (put model :in-dialog-key nil)
   (when (and back had (nil? (current model)) (= back (model :return-to)))
     (put model :return-to nil)
     (when (or (= :escape (k :code)) (= back (model :return-on-pick)))
       (put model :return-on-pick nil)
       (back model)))
+  # Full screen lasts while the key leaves a dialog open (a step it opened,
+  # the list it came back to); the key that closes the last one ends it.
+  (unless (current model) (put model :dialog-fullscreen nil))
   r)
 
 (defn picker-dialog-paste
