@@ -1007,6 +1007,15 @@
   the command as typed, put back on a refusal."
   [model args &opt line]
   (def words (filter |(not (empty? $)) (string/split " " args)))
+  # A profile's name is lower case only, so a home named in another case
+  # (`Default', `switch Work') is that home, as a verb is in any case.
+  (defn home-word [i]
+    (when-let [w (get words i)
+               low (string/ascii-lower w)
+               _ (and (not= w low) (profiles/resolve-profile low))]
+      (put words i low)))
+  (unless (verbs/find-verb (string/ascii-lower (get words 0 "")) profiles/profile-verbs) (home-word 0))
+  (when (= "switch" (string/ascii-lower (get words 0 ""))) (home-word 1))
   # A verb begun (`li', `del') is that verb, as every command's choice is
   # read (verbs/resolve-choice); a home's name is never read as one.
   (when-let [w (get words 0)
