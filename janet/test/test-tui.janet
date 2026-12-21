@@ -4016,6 +4016,28 @@ print(json.dumps({"seen": seen}))
     (check (and first-prompt (not (string/find "added" first-prompt)))
            (string/format "%d: the turn's prompt: %q" w first-prompt))))
 
+(deftest "a prompt added to the running turn keeps its bare mark where its clock no longer fits"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (defn fact [kind payload] @{:type :gateway-frame :frame {"payload" {"type" "session_stream_event" "frame"
+                                {"event" {"type" kind "payload" payload
+                                          "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:01.000Z"}}}}}})
+  (frame/update model (msg/window-size 100 30))
+  (frame/update model (fact "turn.input_committed" {"content" "Run sleep 4 then say done" "disposition" "started" "role" "user"}))
+  (frame/update model (fact "turn.started" {"model" "m1" "provider" "mock"}))
+  (frame/update model (fact "turn.input_committed" {"content" "also add the word banana" "disposition" "steered" "role" "user" "kind" "steer"}))
+  (frame/update model (fact "turn.completed" {"rounds" 1}))
+  (each [w h] [[40 20] [40 14] [44 20]]
+    (frame/update model (msg/window-size w h))
+    (frame/update model (msg/tick))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def steer (find |(string/find "also add the word banana" $) rows))
+    (def first-prompt (find |(string/find "Run sleep 4 then say done" $) rows))
+    (check (and steer (string/has-suffix? "added" (string/trimr steer)))
+           (string/format "%dx%d: the steer keeps its mark: %q" w h steer))
+    (check (and first-prompt (not (string/find "added" first-prompt)))
+           (string/format "%dx%d: the turn's prompt: %q" w h first-prompt))))
+
 (deftest "transcript: a reply that opens with a list carries its time on the list's first row"
   (each src ["1. In the 1830s and 1840s, telegraph systems laid the groundwork for sending text over wires.\n2. Next"
              "- A bullet that opens the reply\n- Another"]

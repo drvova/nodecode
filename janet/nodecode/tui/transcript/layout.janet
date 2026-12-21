@@ -202,11 +202,12 @@
   "Whether an aside reading TEXT stands at the right of LINE's first row at
   WIDTH: a frame 40 wide at least, and the words that land on that row
   beside it (all of the line, or half its columns at least), so a dated
-  stamp never leaves a word or two beside it."
-  [line text width]
+  stamp never leaves a word or two beside it.  A MARK (a word that says
+  what the row is) stands on a narrower frame too, by the words' rule alone."
+  [line text width &opt mark]
   (def room (- width ((theme/body-gutter (line :role)) 2) theme/transcript-right-padding))
   (def fw (- room 2 (theme/text-display-width text)))
-  (and (>= width aside-min-width)
+  (and (or mark (>= width aside-min-width))
        (>= fw (div room 2))
        (let [[frags hidden] (fragments-at line (max 1 fw) (continuation-width line width))
              [s e] (first frags)
@@ -217,7 +218,8 @@
                  (div room 2))))))
 
 (defn lline-aside-shown [line width]
-  (and (line :aside) (aside-fits? line ((line :aside) :text) width) (line :aside)))
+  (def aside (line :aside))
+  (and aside (aside-fits? line (aside :text) width (aside :mark)) aside))
 
 (defn lline-widths "[first-row-width continuation-width] for LINE at WIDTH." [line width]
   (def [_ _ first-indent _] (theme/body-gutter (line :role)))
@@ -1126,8 +1128,10 @@
   heading's too, a list item's, and a code block's label row), or on a row of its own
   above a rule, an image, a grid or a block that cannot be cut short;
   none where it would leave the first row's words under half its columns.
-  CLOCK may be a list of stamps, longest first: the first that fits stands."
-  [lines clock width]
+  CLOCK may be a list of stamps, longest first: the first that fits stands.
+  MARK, a word saying what the row is (a steer's `added'), comes after
+  them all and stands where the clock cannot, a frame under 40 wide too."
+  [lines clock width &named mark]
   (if (empty? lines)
     lines
     (let [first-line (first lines)
@@ -1136,8 +1140,10 @@
                       (index-of (if (indexed? role) (role 0) role) [:prose :status :heading :code :ordinal]))
           own (unless beside (lline :text "" :tone (first-line :tone) :fill (first-line :fill)))
           stamp (find |(aside-fits? (or own first-line) $ width) (if (bytes? clock) [clock] clock))
-          aside (when stamp (seg :text stamp :tone :muted))]
-      (cond (not stamp) lines
+          marked (and (not stamp) mark (aside-fits? (or own first-line) mark width true))
+          aside (cond stamp (seg :text stamp :tone :muted)
+                      marked (put (seg :text mark :tone :muted) :mark true))]
+      (cond (not aside) lines
             beside [(copy-lline first-line :aside aside) ;(array/slice lines 1)]
             [(put own :aside aside) ;lines]))))
 
@@ -1298,14 +1304,14 @@
         nil))
     # A prompt added to a running turn says so by its clock, as /export
     # and /tree do: it is no turn of its own. A narrow window keeps the
-    # short `added' with the clock before the clock alone.
+    # short `added' with the clock, then `added' alone: the mark outlives
+    # the clock, never the other way round.
     (if (message-timestamp-row? row)
       (let [clock (transcript-clock row)]
-        (stamp-transcript-llines (or lines @[])
-                                 (if (row :steer-p)
-                                   [(string "added while it ran · " clock) (string "added · " clock) clock]
-                                   clock)
-                                 width))
+        (if (row :steer-p)
+          (stamp-transcript-llines (or lines @[]) [(string "added while it ran · " clock) (string "added · " clock)]
+                                   width :mark "added")
+          (stamp-transcript-llines (or lines @[]) clock width)))
       lines)))
 
 (defn row-llines-with-eviction
