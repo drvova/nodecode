@@ -861,10 +861,11 @@
               # Enter would refuse says why instead, as Enter would.
               :input-context (fn [text]
                                (def name (string/trim text))
-                               (if (or (empty? name) (paths/profile-name? name))
+                               (def refusal (unless (empty? name) (try (do (profiles/check-new-name name) nil) ([e] e))))
+                               (if refusal
+                                 (profile-line-refusal refusal)
                                  (string "enter makes " (util/home-abbreviated (paths/profiles-dir)) "/"
-                                         (if (empty? name) "<name>" name) "/")
-                                 (profile-line-refusal (try (profiles/check-name name) ([e] e)))))
+                                         (if (empty? name) "<name>" name) "/")))
               :hint "enter create  esc back" :back back :search search))
 
 (defn profile-delete

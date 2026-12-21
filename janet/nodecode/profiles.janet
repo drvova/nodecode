@@ -144,6 +144,17 @@
             "a-z, 0-9, _ and -, 64 at most, starting with a letter or digit")))
   name)
 
+(defn check-new-name
+  "NAME, or the refusal create-profile would give it: no profile name
+  (check-name), a reserved one, or one whose home is already there."
+  [name]
+  (check-name name)
+  (when (index-of name paths/reserved-profile-names)
+    (fail "the name " name " is reserved: the default home, its folder, or a launch verb"))
+  (def home (paths/profile-home name))
+  (when (util/exists? home) (fail "a profile named " name " already exists at " home))
+  name)
+
 (defn find-profile
   "NAME's record, or nil when there is no such profile."
   [name]
@@ -223,13 +234,10 @@
   the store. => the new home."
   [name &named clone from description]
   (def clone (or clone :settings))
-  (check-name name)
-  (when (index-of name paths/reserved-profile-names)
-    (fail "the name " name " is reserved: the default home, its folder, or a launch verb"))
+  (check-new-name name)
   (unless (index-of clone [:blank :settings :all])
     (fail "clone is settings, all or blank, not " clone))
   (def home (paths/profile-home name))
-  (when (util/exists? home) (fail "a profile named " name " already exists at " home))
   (def source-record (when from (require-profile from)))
   (def source (cond source-record (source-record :home) (not= clone :blank) (paths/home)))
   # Built in a dot-named folder and published by one rename: nothing that
