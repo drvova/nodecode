@@ -427,19 +427,27 @@
   rename is cancelled (Esc) -- the list it came from takes the screen back.
   A CURRENT that is only PROMPT's line -- the session's first prompt, which
   names a session given no name -- is no name to type onto: the field opens
-  empty, which names it the same."
-  [model sid current &opt after &named prompt]
+  empty, which names it the same.  DERIVED, the `Fork of …' name a fork
+  with no prompt of its own goes by, is pre-filled to edit, but saved
+  unchanged it would freeze (and cut) that name: nothing is saved."
+  [model sid current &opt after &named prompt derived]
   (def current (when (and (string? current)
                           (not (and (string? prompt) (= (util/one-line prompt) (util/one-line current)))))
                  current))
+  (def derived (format/text? derived))
   (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input (or current "")
-                               :input-context "One line, cut at a word past 64 characters; left empty, the first prompt's line names it"
+                               :input-context (string "One line, cut at a word past 64 characters; left empty, "
+                                                      (if derived "it is named after its parent"
+                                                        "the first prompt's line names it"))
                                :hint (if after "enter save  esc back" "enter save  esc cancel")))
   (put d :on-input
        (fn [model text]
          (dialog/set-dialog model nil)
-         (if (nil? text)
-           (when after (after model nil))
+         (cond
+           (nil? text) (when after (after model nil))
+           (and derived (= (util/one-line text) (util/one-line derived)))
+           (do (show model |(composer/titled-status $ "Name unchanged: it goes by “" derived "” until you name it" "Name unchanged"))
+             (when after (after model nil)))
            (name-session model sid text :after after))))
   (dialog/set-dialog model d)
   nil)
@@ -909,7 +917,7 @@
                                             (open-ancestors open by-id sid))
                                           (dialog/set-dialog model d)
                                           (lay-out model sid))
-                                        :prompt (get-in by-id [sid "prompt"])))))
+                                        :prompt (get-in by-id [sid "prompt"]) :derived (r :shown)))))
   # The arrows only fold: Tab walks the tabs, so → on a row with no forks
   # does nothing rather than jump to another list.
   # The rows change only as the search starts or ends.
@@ -2171,12 +2179,15 @@
                 "rename" (fn [model args]
                            (def sid (m/session-id model))
                            (if (empty? args)
-                             (rename-session model sid (or (model :session-title)
-                                                           # A fork not yet named starts from the `Fork of …' its header shows.
-                                                           (when-let [t (format/text? (model :session-label))]
-                                                             (when (string/has-prefix? "Fork of " t)
-                                                               (first (util/clip-words (util/first-line (string/trim t)) 64)))))
-                                             nil :prompt (ig/own-first-prompt (model :state)))
+                             # A fork not yet named starts from the `Fork of …' its header shows
+                             # (the name a cleared one is answered with, too).
+                             (let [derived (when-let [t (format/text? (model :session-label))]
+                                             (def t (util/first-line (string/trim t)))
+                                             (when (and (string/has-prefix? "Fork of " t)
+                                                        (let [title (format/text? (model :session-title))] (or (nil? title) (= title t))))
+                                               t))]
+                               (rename-session model sid (or (model :session-title) derived)
+                                               nil :prompt (ig/own-first-prompt (model :state)) :derived derived))
                              # A refusal keeps the line to fix, as the usage's does.
                              # A name quoted as a shell quotes it loses the quotes:
                              # `/rename ""' clears it, as the dialog's empty field does.

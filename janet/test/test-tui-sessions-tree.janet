@@ -1659,4 +1659,42 @@
          (string/format "shown under the draft: %j" lines))
   (set commands/api-call was))
 
+(deftest "rename: Enter on an unnamed fork's unchanged `Fork of …' saves nothing, from /rename and from F2"
+  (def long "Greeting experiments with a rather long session name that runs")
+  (def posted @[])
+  (def es [@{"id" "p" "title" long "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
+           # The gateway's null members decode to nothing.
+           @{"id" "f" "parent_id" "p" "depth" 1 "updated_at" today "working_directory" "/w" "turn_count" 0}])
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _]
+                           (if (= method "GET") (then model (map |(table/clone $) es))
+                             (do (array/push posted body) (then model @{"title" (body "title")})))))
+  (def model (m/make-model :session-id "f"))
+  (frame/update model (msg/window-size 100 30))
+  (put model :session-label (string "Fork of " long))
+  (commands/put-handlers)
+  ((commands/handlers "rename") model "")
+  (check (= (string "Fork of " long) ((dialog/current model) :input)) (string "prefilled whole: " ((dialog/current model) :input)))
+  (def note (string/join (map lay/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "left empty, it is named after its parent" note) note)
+  (frame/update model (msg/key :enter))
+  (check (empty? posted) (string/format "nothing saved: %j" posted))
+  (def said (get-in model [:composer-status :text] ""))
+  (check (string/has-prefix? "Name unchanged" said) (string "said so: " said))
+  (check (nil? (model :session-title)) "the name stays derived")
+  # F2 on its row in Ctrl+S: the same.
+  (def other (m/make-model :session-id "p"))
+  (frame/update other (msg/window-size 100 30))
+  (commands/open-sessions-dialog other)
+  (def d (dialog/current other))
+  (frame/update other (msg/key :right))
+  (dialog/picker-reseat-selection d "f")
+  (frame/update other (msg/key :f2))
+  (check (= (string "Fork of " long) ((dialog/current other) :input)) ((dialog/current other) :input))
+  (frame/update other (msg/key :enter))
+  (check (empty? posted) (string/format "nothing saved from F2: %j" posted))
+  (check (= d (dialog/current other)) "back on the list")
+  (frame/update other (msg/key :escape))
+  (set commands/api-call was))
+
 (finish)
