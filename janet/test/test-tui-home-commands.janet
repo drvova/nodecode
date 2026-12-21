@@ -5571,4 +5571,28 @@ print(json.dumps(res))
   (run-line model "/snapshots LIST x")
   (check (string/has-prefix? "/snapshots list takes nothing after it" (status-said model)) (string "a verb in capitals still names it: " (status-said model))))
 
+(deftest "letters typed into /privacy or /status call it a panel, not a list: neither has a row to pick"
+  (def lane commands/lane-call)
+  (def admin commands/admin-call)
+  (def api commands/api-call)
+  (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "1" "pid" 1 "cells" ""}})))
+  (set commands/admin-call (fn [model verb args then] (then model "" nil)))
+  (set commands/api-call (fn [model method path body then] (then model @{})))
+  (each open [commands/open-privacy-dialog commands/open-status-dialog]
+    (def model (frame-model 120 36))
+    (open model)
+    (press model "x")
+    (check (string/has-prefix? "This panel takes no typing: esc closes it" (status-said model)) (status-said model))
+    (press model :escape))
+  # A list with rows to pick keeps its word.
+  (def model (frame-model 120 36))
+  (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "One" :value 1) (dialog/picker-row :label "Two" :value 2)]
+                             (fn [m v] nil))
+  (press model "x")
+  (check (string/has-prefix? "This list takes no typing" (status-said model)) (status-said model))
+  (press model :escape)
+  (set commands/lane-call lane)
+  (set commands/admin-call admin)
+  (set commands/api-call api))
+
 (finish)

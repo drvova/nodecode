@@ -2809,12 +2809,14 @@
     true))
 
 (defn- no-search-typing-text
-  "What a list with no search says to keys typed into it, in the panel
-  footer's room on MODEL's window: a narrower one says less, but always
-  what to do."
-  [model]
+  "What DIALOG, a list with no search, says to keys typed into it, in the
+  panel footer's room on MODEL's window: a narrower one says less, but
+  always what to do.  A report (/status, /privacy: nothing to pick) is a
+  panel, not a list."
+  [model dialog]
   (def room (docked-panel-room (or (model :term-width) 80)))
-  (def says ["This list takes no typing: esc closes it, then type in the composer"
+  (def noun (if (or (nil? (dialog :on-select)) (report-rows? (picker-visible-rows dialog))) "panel" "list"))
+  (def says [(string "This " noun " takes no typing: esc closes it, then type in the composer")
              "No typing here: esc, then type in the composer"
              "esc, then type in the composer"
              "No typing here: esc"])
@@ -2901,7 +2903,7 @@
         (and (= code :enter) (not (dialog :on-toggle)) (nil? (dialog :on-select)))
         nil
         (and (= code :enter) typed-aside)
-        (composer/show-status model (no-search-typing-text model))
+        (composer/show-status model (no-search-typing-text model dialog))
         (= code :enter)
         (do (unless (dialog :enter-keeps) (set-dialog model nil))
           (if (dialog :on-toggle)
@@ -2933,7 +2935,7 @@
         # No search to take them: say so, rather than drop them unseen.
         (or editing-aside (and (not (dialog :searchable)) (field/printable? code :ctrl ctrl :alt alt)))
         (do (put dialog :typed-aside true)
-          (composer/show-status model (no-search-typing-text model))))
+          (composer/show-status model (no-search-typing-text model dialog))))
       (when (= dialog (current model)) (picker-notify-highlight model dialog))
       true)))
 
