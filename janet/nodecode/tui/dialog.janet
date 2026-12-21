@@ -967,15 +967,16 @@
           (array/push out (if (>= (* 2 held) fits) (+ b (* j fits)) (+ b (math/ceil (/ (* j len) k))))))))
     out))
 
+(var- summary-page-offsets nil)
+
 (defn- summary-last-offset
-  "The furthest DIALOG's summary scrolls with FITS rows of it shown: the
-  start of the part that ends it, when that part fits whole, else of its
-  last window (`summary-stops'), so the last window never opens on a
-  wrapped line's tail, nor shows rows the one before it did."
+  "The furthest DIALOG's summary scrolls with FITS rows of it shown: where
+  its last window starts, PgDn from its top (`summary-page-down'), so the
+  last window opens on the first row the one before it left, never on a
+  wrapped line's tail nor on rows another window showed; it holds the
+  summary's tail over blank rows where that is shorter than a window."
   [dialog fits]
-  (def n (length (or (dialog :summary-rows) [])))
-  (def last (max 0 (- n fits)))
-  (or (find |(and (>= $ last) (< $ n)) (summary-stops dialog fits)) last))
+  (last (summary-page-offsets dialog fits)))
 
 (defn- summary-cut
   "DIALOG's summary cut to :summary-cap, its window from OFFSET (the
@@ -984,8 +985,9 @@
   [dialog &opt offset]
   (def rows (or (dialog :summary-rows) []))
   (def cap (min (length rows) (max 1 (or (dialog :summary-cap) (length rows)))))
-  (def offset (if (dialog :summary-scrolls)
-                (max 0 (min (or offset (dialog :summary-offset) 0) (summary-last-offset dialog (max 1 (dec cap)))))
+  (def asked (or offset (dialog :summary-offset) 0))
+  (def offset (if (and (dialog :summary-scrolls) (pos? asked))
+                (max 0 (min asked (summary-last-offset dialog (max 1 (dec cap)))))
                 0))
   (cond
     (= cap (length rows)) [rows nil]
@@ -1054,8 +1056,8 @@
   "Where PgDn takes DIALOG's summary from OFFSET, FITS rows a window: to
   the row after the ones that show (a window ends at a part's start, or
   where `summary-stops' splits a part taller than it), or the start of the
-  part they cut where that part fits whole in one window, never past the
-  last window."
+  part they cut where that part fits whole in one window; OFFSET itself
+  where the window shows the summary's end already."
   [dialog offset fits]
   (def breaks (or (dialog :summary-breaks) []))
   (def n (length (or (dialog :summary-rows) [])))
@@ -1067,20 +1069,23 @@
   (def start (last (filter |(< offset $ down) breaks)))
   (def whole (and start (not (index-of down breaks))
                   (<= (- (or (find |(> $ start) breaks) n) start) fits)))
-  (max 0 (min (if whole start down) (summary-last-offset dialog fits))))
+  (def next (if whole start down))
+  (if (< offset next n) next offset))
 
-(defn- summary-page-offsets
-  "Where DIALOG's summary windows start, PgDn from its top to its end:
-  @[0] when it is not cut."
-  [dialog]
-  (def offsets @[0])
-  (when (and (dialog :summary-cap) (< (dialog :summary-cap) (length (or (dialog :summary-rows) []))))
-    (def fits (max 1 (dec (dialog :summary-cap))))
-    (forever
-      (def next (summary-page-down dialog (last offsets) fits))
-      (when (<= next (last offsets)) (break))
-      (array/push offsets next)))
-  offsets)
+# Where DIALOG's summary windows start, FITS rows each (its cap's, by
+# default), PgDn from its top to its end: @[0] when it is not cut.
+(set summary-page-offsets
+  (fn summary-page-offsets
+    [dialog &opt fits]
+    (def offsets @[0])
+    (def cap (dialog :summary-cap))
+    (when (and cap (< cap (length (or (dialog :summary-rows) []))))
+      (def fits (or fits (max 1 (dec cap))))
+      (forever
+        (def next (summary-page-down dialog (last offsets) fits))
+        (when (<= next (last offsets)) (break))
+        (array/push offsets next)))
+    offsets))
 
 (defn- summary-pages
   "How many windows DIALOG's summary pages through, PgDn from its top to

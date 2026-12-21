@@ -1347,4 +1347,38 @@
                (string/format "%dx%d: PgDn %j moves under half of a %d-row window" w h down fits)))
       (press model :escape))))
 
+(deftest "gateway setup: PgDn through Discord's guide at 56x18, its field refused, opens each window on rows not shown yet"
+  (def guide (string "discord.com/developers/applications: New Application, and give it a name; on its Bot page: Reset Token, then Copy"
+                     " — nothing else on Discord's side: the check below switches on Message Content and makes the invite link"))
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism guide)))
+  (defer (set channel-setup/make-call saved)
+    (def model (session-model 56 18))
+    (channel-setup/open-channel-setup model "discord")
+    (settle model |(and $ ($ :input-label)))
+    (press model :enter)
+    (defn rows [] (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+    (defn at [rs text] (find-index |(string/find text $) rs))
+    # The guide's rows this window shows: between the title and the field.
+    (defn window [] (def rs (rows))
+      (filter |(not (or (empty? $) (string/has-prefix? "… " $)))
+              (array/slice rs (inc (at rs "Set up Discord")) (at rs "token  ("))))
+    (defn offset [] (frame/compose-frame model) (or ((dialog/current model) :summary-offset) 0))
+    (def seen @{})
+    (def down @[(offset)])
+    (each r (window) (put seen r true))
+    (for _ 0 6
+      (press model :page-down)
+      (unless (= (offset) (last down))
+        (array/push down (offset))
+        (each r (window)
+          (check (not (seen r)) (string/format "%j shown again at offset %d (PgDn %j)" r (offset) down))
+          (put seen r true))))
+    (check (> (length down) 1) "PgDn moves")
+    (check (seen "the invite link") "the last window reaches the guide's end")
+    (def up @[(offset)])
+    (for _ 0 6 (press model :page-up) (unless (= (offset) (last up)) (array/push up (offset))))
+    (check (deep= up (reverse down)) (string/format "PgDn %j, PgUp %j" down up))
+    (press model :escape)))
+
 (finish)
