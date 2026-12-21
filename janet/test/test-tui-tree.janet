@@ -1290,4 +1290,38 @@
     (check (string/find "1 fork" text) (string "counted: " text)))
   (check (string/find "forked → Forked try" (last (note "Forked try"))) "a named fork still by name"))
 
+(deftest "tree at 50-111 columns: a turn's words go only where its ask cut to twenty columns leaves them no room, the time's blank head counted"
+  (defn turn [id n ask parent head ending &named forks steers]
+    @{"kind" "user_message" "turn_id" id "log_position" (* 10 n) "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "checkpoint_id" (string "cp" id)
+      "started_at" (string/format "2026-08-03T05:5%d:00.000Z" n) "ended_at" (string/format "2026-08-03T05:5%d:06.500Z" n)
+      "ending" ending "forks" forks "steers" steers})
+  (defn call [id n]
+    @{"kind" "tool_result" "turn_id" id "log_position" (inc (* 10 n)) "on_head_chain" true "tool_name" "bash"
+      "tool_command" "sleep 5" "tool_call_id" (string "c" id) "depth" 0 "lanes" @[] "fork" false})
+  # The HEAD on a stopped turn that is a fork point too: two words.
+  (def entries @[(turn "a" 1 "say hi" nil false "completed")
+                 (turn "b" 2 "Run sleep 5 then say done" "a" false "completed" :steers @["also say ok after"]
+                       :forks @[@{"session_id" "s-F" "title" "Fork of x"}])
+                 (call "b" 2)
+                 (turn "c" 3 "Run sleep 8 then say done" "b" true "cancelled" :forks @[@{"session_id" "s-G" "title" "Fork of x"}])
+                 (call "c" 3)
+                 (turn "d" 4 "say ok" "c" false "completed")])
+  (def rows (tree/tree-fold-rows (tree/tree-fold-index entries)))
+  (defn text [id w]
+    (def r (find |(and ($ :paint) (= id (get-in $ [:value :turn-id])) (= "user_message" (get-in $ [:value :kind]))) rows))
+    (string/join (map |($ :text) (first ((r :paint) (= id "c") w)))))
+  (for w 50 112
+    (def steered (text "b" w))
+    (def stopped (text "c" w))
+    (check (string/find "1 fork" steered) (string w ": the fork's note kept: " steered))
+    (check (string/find "stopped" stopped) (string w ": the stopped word kept: " stopped))
+    # Cut to twenty columns, the ask leaves the stopped row both its words
+    # from 53 columns, the steered row its steer from 54.
+    (when (>= w 53)
+      (check (string/find "1 fork" stopped) (string w ": the stopped row's fork note kept: " stopped)))
+    (when (>= w 54)
+      (check (string/find "+1 steer" steered) (string w ": the steer note kept: " steered)))))
+
 (finish)

@@ -473,6 +473,11 @@
   (while (not (metro-label-keeps? words-label w)) (++ w))
   w)
 
+# The blank head of COLUMNS (a short time padded to its column) a row's
+# ask may take, a column kept before what they say.
+(defn- metro-blank-head [columns]
+  (max 0 (dec (length (first (peg/match ~(<- (any " ")) (string/join (map |($ :text) columns))))))))
+
 (defn metro-row
   "One painted /tree row ROOM wide: LEFT, then LABEL -- SUFFIX after it, the
   selected row's files chrome -- in the room the right lane leaves, then the
@@ -496,10 +501,15 @@
   (def label-w (lay/segs-display-width words-label))
   (var words (if words (array ;words) nil))
   (var columns columns)
+  (defn blanks [t] (length (first (peg/match ~(<- (any " ")) t))))
+  # The columns' blank head is the label's while it is cut: the times stay
+  # flush right, and no word goes beside blanks the ask could have had.
+  (defn spare-head [] (metro-blank-head columns))
   # The words lane stands two columns from the ask, as from the columns
   # after it: counted here with the one every right lane keeps.
   (defn right-width []
-    (+ (if (and words (not (empty? words))) (+ (lane-width words) 3) 0) (lay/segs-display-width columns)))
+    (- (+ (if (and words (not (empty? words))) (+ (lane-width words) 3) 0) (lay/segs-display-width columns))
+       (spare-head)))
   # A word whose first segment offers :shorter texts (a fork's note,
   # `forked → Fig fork', then `1 fork') takes the next before it goes.
   (defn shorten [ws]
@@ -512,7 +522,7 @@
   # The words take their short forms while the label is cut, before the
   # chip or the label gives way: a long form shows only beside the whole
   # label, so a wider window never shows less of the ask.
-  (defn label-room [ws] (- room lead 1 (+ (if (empty? ws) 0 (+ (lane-width ws) 3)) (lay/segs-display-width columns))))
+  (defn label-room [ws] (- room lead 1 (+ (if (empty? ws) 0 (+ (lane-width ws) 3)) (lay/segs-display-width columns)) (- (spare-head))))
   (when words
     (while (and (< (label-room words) label-w) (shorten words))))
   (when chip
@@ -539,9 +549,6 @@
           (if-let [i (find-index |(get-in $ [0 :yields]) words)]
             (array/remove words i)
             (array/pop words))))
-  # With no words beside them, the columns' blank head (a short time padded
-  # to its column) is the label's while it is cut, a column kept before the
-  # time: a narrow row shows more of its ask, the times still flush right.
   (if column-need
     (when (< (- room lead 1 (lay/segs-display-width columns)) column-need)
       (set columns []))
@@ -553,11 +560,11 @@
       (when (< (- room lead 1 (right-width)) (min label-w 12))
         (set columns []))))
   (def words? (and words (not (empty? words))))
-  (defn blanks [t] (length (first (peg/match ~(<- (any " ")) t))))
-  (def blank-head (if words? 0 (blanks (string/join (map |($ :text) columns)))))
+  (def words-w (if words? (+ (lane-width words) 2) 0))
   (def asked (+ label-w (if suffix (theme/text-display-width suffix) 0)))
-  (var reclaim (max 0 (min (- blank-head 1)
-                           (- asked (max 0 (- room lead (lay/segs-display-width columns) (if (empty? columns) 0 1)))))))
+  (var reclaim (max 0 (min (spare-head)
+                           (- asked (max 0 (- room lead words-w (lay/segs-display-width columns)
+                                              (cond words? 2 (empty? columns) 0 1)))))))
   (set columns (seq [c :in columns
                      :let [n (min reclaim (blanks (c :text)))]]
                  # Only the head: past the first thing a column says, nothing is taken.
