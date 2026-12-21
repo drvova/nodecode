@@ -1570,4 +1570,11 @@
          (string "the header names the fork: " (paint/session-display-title model nil)))
   (set commands/api-call was))
 
+(deftest "sessions: a fork named after a long-named session starts F2 from that whole name"
+  (def long "Greeting experiments with a rather long session name that runs")
+  (def es [@{"id" "p" "title" long "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
+           @{"id" "f" "title" :null "parent_id" "p" "depth" 1 "updated_at" today "working_directory" "/w" "message_count" 0}])
+  (def fork (find |(= "f" ($ :value)) (commands/session-tree-rows es @{"p" true} nil NOW-MS)))
+  (check (= (string "Fork of " long) (fork :shown)) (string "not cut at 64 characters: " (fork :shown))))
+
 (finish)

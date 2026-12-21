@@ -205,7 +205,8 @@
   "The name SID goes by: its title, else its first prompt's first line
   (at most 64 characters, a fork's first its head's chain holds); standing
   by, the name kept for its first prompt; else a fork's `Fork of' its
-  parent's name, as its header says; else \"\"."
+  parent's name, whole, as its header says (the 64 characters bound a
+  name typed or asked, not one made from the parent's); else \"\"."
   [sid]
   (def st (organism/store))
   (def s (store/session st sid))
@@ -215,7 +216,7 @@
       (when sb (sb :title))
       (when-let [parent (cond sb (sb :parent) (get s "anchor-turn-id") (s "parent"))]
         (def p (shown-name parent))
-        (unless (empty? p) (first (util/clip-words (string "Fork of " p) 64))))
+        (unless (empty? p) (string "Fork of " p)))
       ""))
 
 (defn- forked-from

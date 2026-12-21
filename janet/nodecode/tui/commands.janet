@@ -545,8 +545,7 @@
                   # Cut where its column ends: the age column lines up, so
                   # a cut back to a word's start leaves blanks before it.
                   :cut-tight true
-                  :shown (when-let [f (and (not (string? (e "title"))) (not (string? (e "prompt"))) (fork-name e))]
-                           (first (util/clip-words f 64)))
+                  :shown (when (and (not (string? (e "title"))) (not (string? (e "prompt")))) (fork-name e))
                   :badge (cond (= here id) ["current" :success]
                                (and n (not (open id)) (holds-here id)) ["current inside" :success])))
       (array/push out r)

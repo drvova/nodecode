@@ -1116,4 +1116,17 @@
   (check (= before (get (store/session st "s-old") :updated-at)) "and its age as it was")
   (check (= "Renamed" (get (store/session st "s-old") "title")) "named all the same"))
 
+(deftest "a fork's name cleared goes back to Fork of its parent's whole name, not one cut at 64 characters"
+  (def parent-name "Greeting experiments with a rather long session name that runs")
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "parent prompt")
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" parent-name})
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (check (= (string "Fork of " parent-name) (gateway/shown-name child)) (gateway/shown-name child))
+  (gateway/materialize-standby child)
+  (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" "Forked try"})
+  (def v (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" ""}))
+  (check (= (string "Fork of " parent-name) (v "title")) (string/format "the cleared name is said whole: %j" v)))
+
 (finish)
