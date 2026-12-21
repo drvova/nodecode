@@ -1862,7 +1862,8 @@
     :details (fn [model] (open-details-dialog model))
     :models (fn [model] (models/open-models-picker model :lands :default))
     :effort (fn [model] (open-effort-dialog model))
-    :connect (fn [model] (models/open-connect-dialog model (fn [model p] (show model (string "Connected: " p)))))
+    # A key saved says so; a provider ready already has nothing to change.
+    :connect (fn [model] (models/open-connect-dialog model nil))
     :channel (fn [model ch] (channel-setup/open-channel-setup model ch))
     :login (fn [model] (account-login/open-login model))
     :logout (fn [model] (account-login/open-logout model))})

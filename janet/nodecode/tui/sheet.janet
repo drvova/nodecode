@@ -23,6 +23,7 @@
 (import ./keys)
 (import ./model :as m)
 (import ./dialog)
+(import ./composer)
 (import ./transcript/layout :as lay)
 (import ../ui/text)
 (import ../ui/field)
@@ -280,6 +281,12 @@
   (def sheet (dialog/current model))
   (when (dialog/sheet? sheet)
     (put sheet :returns (truthy? (model :return-to)))
+    # A line said under this press (a pick made in a step the sheet opened,
+    # the sheet back on the row it changed) is said on its key row: the
+    # composer it was said in is behind the sheet.
+    (when-let [s (dialog/press-status model)]
+      (sheet-flash sheet (s :text) (if (s :error-p) :danger :success))
+      (composer/show-status model nil))
     (def [rows x y cursor] ((sheet :paint) model sheet width height))
     (put sheet :layout [rows x y (max 0 ;(map |(theme/text-display-width (text/strip-escapes $)) rows))])
     (put model :parked-cursor cursor)

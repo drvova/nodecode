@@ -172,11 +172,18 @@
                                         (def shown (string/format "%.1fs" (- (os/clock :monotonic) since)))
                                         (unless (= shown (d :empty-label)) (put d :empty-label shown) true))))
 
+(defn- hint-without-enter
+  "HINT, a key row as text, with Enter's key left out: on a row that is
+  already the choice Enter has nothing to change."
+  [hint]
+  (peg/replace '(* "enter " (some (if-not "  " 1)) "  ") "" hint))
+
 (defn open-connect-dialog
   "The connect wizard: a provider, then its key, then the provider's
   answer.  ON-SUCCESS gets (model provider) once a key is saved (or a
-  local provider picked); ON-CANCEL (model) on Esc.  CONTEXT labels the
-  header (a walk's step)."
+  ready provider picked); nil, a ready provider has nothing to do (Enter
+  is not offered there, and says so in place).  ON-CANCEL (model) on Esc.
+  CONTEXT labels the header (a walk's step)."
   [model on-success &named on-cancel context hint select]
   (var top nil)
   # Back to the provider list as it was left: its row, its search, and
@@ -206,7 +213,7 @@
                                       :ok (do (save-key name (string/trim key))
                                             (dialog/set-dialog model nil)
                                             (show model (string name ": key saved"))
-                                            (on-success model name))
+                                            (when on-success (on-success model name)))
                                       :refused (result-dialog model (string name " refused the key " (v 1))
                                                               (fn [model] (ask-key model name spec)) back
                                                               :context "Key refused"
@@ -219,13 +226,17 @@
     model "Connect" (provider-rows)
     (fn [model name]
       (def spec (get (provider/providers) name {}))
-      (if (provider-ready? name spec)
-        (on-success model name)
-        (ask-key model name spec))
-      nil)
+      (cond
+        (not (provider-ready? name spec)) (do (ask-key model name spec) nil)
+        on-success (do (on-success model name) nil)
+        # Ready, and nothing to go on to: the list stays, saying so.
+        (do (dialog/back-to model top)
+          (string name (if (local-provider? spec) " runs on this machine: it needs no key" " is already connected")))))
     :kind :connect :searchable true :search-placeholder "Type to search providers…"
     :context (or context "") :subtitle "Choose a provider."
     :hint (or hint (string "enter select  esc " (if on-cancel "back" "close") "  ↑↓ navigate"))
+    :hint-for (fn [d] (if (and (nil? on-success) (get (dialog/picker-highlighted-row d) :badge))
+                        (hint-without-enter (d :hint)) (d :hint)))
     :on-cancel on-cancel))
   # SELECT, the provider a walk comes back to, is where the list opens.
   (when-let [i (and select (find-index |(= select ($ :value)) (dialog/picker-visible-rows top)))]
@@ -623,12 +634,6 @@
               (let [own ((paint/footer-identity model) 2)]
                 (string "default" (if own (string " (the model's own: " own ")") ""))))))
 
-(defn- hint-without-enter
-  "HINT, a key row as text, with Enter's key left out: on a row that is
-  already the choice Enter has nothing to change."
-  [hint]
-  (peg/replace '(* "enter " (some (if-not "  " 1)) "  ") "" hint))
-
 (defn open-effort-view
   "The target's reasoning ladder: ON-EFFORT (model effort) takes the pick,
   Default the model's own (nil).  Returns the dialog; its :effort-now is
@@ -685,6 +690,10 @@
     (var d nil)
     # Setup's model step has no tabs: it picks the main model alone.
     (defn on-tab [] (if setup "main" (get-in d [:tabs (or (d :tab) 0) :value])))
+    # The default model, picked as the default (/settings): nothing to
+    # change, so Enter is not offered there, and says so in place.
+    (defn default-already? [r]
+      (and (= lands :default) (not setup) (not then) (= "main" (on-tab)) (= "main" (get-in r [:badge 0]))))
     (set d (dialog/open-picker-dialog
              model "Models" @[]
              (fn [model tokens]
@@ -751,6 +760,9 @@
                            :error-p true))
                    (do (dialog/set-dialog model nil) (when then (then model tokens))))
                  (= "aux" (on-tab)) (do (dialog/set-dialog model nil) (land-auxiliary model tokens))
+                 (default-already? (find |(deep= tokens ($ :value)) model-rows))
+                 (do (dialog/back-to model d)
+                   (show model (string ((find |(deep= tokens ($ :value)) model-rows) :label) " is already the default model")))
                  # Main: this session's model, then its reasoning effort view,
                  # the pick's line said once that closes.
                  (and (= lands :session) (not then))
@@ -783,7 +795,8 @@
                          (def v (get r :value))
                          (def hint (d :hint))
                          (def verb
-                           (cond (not (indexed? v)) nil
+                           (cond (default-already? r) ""
+                                 (not (indexed? v)) nil
                                  (and (index-of (first v) [:aux :decider]) (r :badge)) ""
                                  # Add a backup: the main model, or one in the chain already.
                                  (and (= lands :backup) (r :badge)) ""
