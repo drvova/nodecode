@@ -310,7 +310,10 @@
                     (let [said (string (cond (= lands :default) (string "Default model: " shown)
                                              already (string "Already on " shown)
                                              (string "Model: " shown))
-                                       (if left " (taken out of the backups: a backup must be another model)" ""))
+                                       (if left " (taken out of the backups: a backup must be another model)" "")
+                                       # The old rung, where the new model has no such row.
+                                       (if-let [r (v "effort_dropped")]
+                                         (string " · Reasoning effort back to Default (it has no " r ")") ""))
                           held (and quiet (not= "failed" (v "shared_config")))]
                       (paint/refresh-target model)
                       (unless held

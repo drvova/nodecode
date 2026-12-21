@@ -1158,4 +1158,33 @@
   (config/set-in! ["general" "default_model"] nil)
   (config/set-in! ["general" "default_model"] before))
 
+(deftest "a model change drops a reasoning rung the new model does not offer, and says so"
+  (def before (config/get-in ["general" "default_model"]))
+  (defn ladder [& rungs] [{"type" "effort" "values" rungs}])
+  (config/set-in! ["providers" "mock" "models"]
+                  [{"id" "m1" "reasoning_options" (ladder "minimal" "low" "high")}
+                   {"id" "m2" "reasoning_options" (ladder "low" "high")}])
+  (config/set-in! ["general" "default_model"] @{"provider" "mock" "model" "m1" "effort" "minimal"})
+  (def sid (turn/new-session :cwd (workspace)))
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" "minimal"})
+  (def moved (cells/api "POST" (string "/api/gateway/sessions/" sid "/model") {"provider" "mock" "model" "m2"}))
+  (check (= "minimal" (moved "effort_dropped")) (string/format "the drop is said: %j" moved))
+  (check (nil? (config/get-in ["general" "default_model" "effort"]))
+         (string/format "the default keeps no rung m2 lacks: %j" (config/get-in ["general" "default_model"])))
+  (def t (cells/api "GET" (string "/api/gateway/target?session_id=" sid)))
+  (check (= false (t "effort_set")) (string/format "the session runs on m2's Default: %j" t))
+  # A rung the new model offers goes with it, and nothing is said.
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" "high"})
+  (def back (cells/api "POST" (string "/api/gateway/sessions/" sid "/model") {"provider" "mock" "model" "m1"}))
+  (check (nil? (back "effort_dropped")) (string/format "%j" back))
+  (check (= "high" ((cells/api "GET" (string "/api/gateway/target?session_id=" sid)) "effort")) "the rung is carried")
+  # /settings' Default model moves the default alone, by the same rule.
+  (config/set-in! ["general" "default_model" "effort"] "minimal")
+  (def landed (cells/api "POST" "/api/gateway/model" {"provider" "mock" "model" "m2"}))
+  (check (= "minimal" (landed "effort_dropped")) (string/format "%j" landed))
+  (check (nil? (config/get-in ["general" "default_model" "effort"])) "the default's rung is dropped")
+  (config/set-in! ["providers" "mock" "models"] nil)
+  (config/set-in! ["general" "default_model"] nil)
+  (config/set-in! ["general" "default_model"] before))
+
 (finish)

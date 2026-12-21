@@ -454,12 +454,28 @@
   [req key]
   (truthy? (string/find (string "\"" key "\"") (string (or (req :body) "")))))
 
-(defn- set-default! [provider-name model effort]
+(defn- rung-dropped
+  "EFFORT when the (PROVIDER, MODEL) target does not offer it, else nil:
+  the rung a model change cannot carry."
+  [effort provider-name model]
+  (when effort
+    (def t (provider/target (tabseq [[k v] :pairs {"provider" provider-name "model" model} :when v] k v)))
+    (when (side/effort-refusal effort :provider (t "provider") :model (t "model")) effort)))
+
+(defn- set-default!
+  "Move general.default_model to PROVIDER-NAME's MODEL and EFFORT, each
+  kept as it was when nil.  A move to another model keeps the old rung
+  only where the new model offers it; the rung it drops is returned."
+  [provider-name model effort]
   (def dm (table ;(kvs (or (config/get-in ["general" "default_model"]) {}))))
   (when provider-name (put dm "provider" provider-name))
   (when model (put dm "model" model))
   (when effort (put dm "effort" effort))
-  (config/set-in! ["general" "default_model"] dm))
+  (config/set-in! ["general" "default_model"] dm)
+  (def dropped (when (and (nil? effort) (or provider-name model))
+                 (rung-dropped (dm "effort") (dm "provider") (dm "model"))))
+  (when dropped (config/set-in! ["general" "default_model" "effort"] :remove))
+  dropped)
 
 (defn- pin! [sid pin]
   (if (standby sid)
@@ -480,10 +496,14 @@
          (when m
            (when-let [why (model-unoffered (or p (old "provider") ((provider/target) "provider")) m)]
              (refuse 400 "unknown_provider" why)))
-         (pin! sid @{"provider" p "model" m "effort" (old "effort")})
-         (def [ok why] (if (or p m) (try (do (set-default! p m nil) [true nil]) ([e] [false (string e)])) [nil nil]))
+         # The session's rung goes with it only where the new model offers it.
+         (def pin-dropped (rung-dropped (old "effort") p m))
+         (pin! sid @{"provider" p "model" m "effort" (unless pin-dropped (old "effort"))})
+         (var default-dropped nil)
+         (def [ok why] (if (or p m) (try (do (set default-dropped (set-default! p m nil)) [true nil]) ([e] [false (string e)])) [nil nil]))
          (broadcast-model-changed sid)
          (def out @{"session_id" sid "selected_provider" (or p :null) "selected_model" (or m :null)})
+         (when-let [r (or pin-dropped default-dropped)] (put out "effort_dropped" r))
          (when (not (nil? ok)) (put out "shared_config" (if ok "saved" "failed")))
          (when why (put out "shared_config_error" why))
          out))
@@ -548,7 +568,8 @@
                       (when-let [why (let [d (provider/target (tabseq [[k v] :pairs {"provider" p "model" m} :when v] k v))]
                                        (side/effort-refusal effort :provider (d "provider") :model (d "model")))]
                         (refuse 400 "effort_unsupported" why)))
-                    (def [ok why] (try (do (set-default! p m effort)
+                    (var dropped nil)
+                    (def [ok why] (try (do (set dropped (set-default! p m effort))
                                          (when (and effort-named (nil? effort)
                                                     (config/get-in ["general" "default_model" "effort"]))
                                            (config/set-in! ["general" "default_model" "effort"] :remove))
@@ -560,6 +581,7 @@
                                     ([e] (if (and (dictionary? e) (e :refusal)) (error e) [false (string e)]))))
                     (broadcast-model-changed)
                     (def out (model-json))
+                    (when (and dropped (not effort-named)) (put out "effort_dropped" dropped))
                     (put out "shared_config" (if ok "saved" "failed"))
                     (when why (put out "shared_config_error" why))
                     out)
@@ -1999,11 +2021,15 @@
   (def old (pin-of sid))
   (def p (or p (and m ((provider/target (if (old "provider") {"provider" (old "provider")} {})) "provider"))))
   (when-let [why (model-unoffered p m)] (error why))
-  (pin! sid @{"provider" p "model" m "effort" (old "effort")})
-  (def note (when m (shared-config-note |(set-default! p m nil))))
+  (def pin-dropped (rung-dropped (old "effort") p m))
+  (pin! sid @{"provider" p "model" m "effort" (unless pin-dropped (old "effort"))})
+  (var default-dropped nil)
+  (def note (when m (shared-config-note |(set default-dropped (set-default! p m nil)))))
   (broadcast-model-changed sid)
+  (def dropped (or pin-dropped default-dropped))
   (if m
     (string "session " sid " pinned to " p "/" m ", the default for new sessions now" (or note "")
+            (if dropped (string "; reasoning effort back to Default (it has no " dropped ")") "")
             "; sessions already begun keep theirs; attached shells follow")
     (let [t (provider/target)]
       (string "session " sid " takes the default again from its next turn (" (t "provider") "/" (t "model") ")"))))

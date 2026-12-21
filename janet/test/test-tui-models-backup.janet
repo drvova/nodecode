@@ -1179,4 +1179,17 @@
   (dialog/set-dialog model nil)
   (cells/api "POST" "/api/gateway/failover" {"chain" []}))
 
+(deftest "/models: a pick whose model lacks the old reasoning rung says the effort went back to Default"
+  (def was models/api-call)
+  (set models/api-call (fn [model method path body then]
+                         (if (string/has-suffix? "/model" path)
+                           (then model @{"shared_config" "saved" "effort_dropped" "minimal"})
+                           (was model method path body then))))
+  (def model (m/make-model :session-id "s-drop"))
+  (frame/update model (msg/window-size 100 40))
+  (models/land-model model ["acme" "m2"] :session nil :name "M2")
+  (set models/api-call was)
+  (check (= "Model: M2 · Reasoning effort back to Default (it has no minimal)" (get-in model [:composer-status :text] ""))
+         (get-in model [:composer-status :text] "")))
+
 (finish)
