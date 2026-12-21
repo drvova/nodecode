@@ -23,6 +23,7 @@
 (import ./dialog)
 (import ./paint)
 (import ./account-meter)
+(import ./model :as m)
 (import ./transcript/layout :as lay)
 
 (def seg lay/seg)
@@ -225,8 +226,12 @@
   named in the header by the title its row showed (a fork's own prompt)."
   [model value]
   (when (and (indexed? value) (= :session (first value)) (string? (get value 1)))
-    (dialog/set-dialog model nil)
-    (when account-meter/switch-to (account-meter/switch-to model (value 1) (get value 2))))
+    # The session already open: nothing to open, said as /sessions says
+    # it, the dialog kept to pick another.
+    (if (= (value 1) (m/session-id model))
+      (composer/show-status model "Already in this session")
+      (do (dialog/set-dialog model nil)
+        (when account-meter/switch-to (account-meter/switch-to model (value 1) (get value 2))))))
   nil)
 
 (defn open-usage
@@ -245,10 +250,11 @@
               :kind :usage :context "every session" :enter-keeps true
               :empty-label "Nothing ran in this range"
               :hint "tab range  esc close  ↑↓ navigate"
-              # Enter is offered only on a row it opens: a session's.
+              # Enter is offered only on a row it opens: a session's, not
+              # the one already open.
               :hint-for (fn [d]
                           (def v (get (dialog/picker-highlighted-row d) :value))
-                          (if (and (indexed? v) (= :session (first v)))
+                          (if (and (indexed? v) (= :session (first v)) (not= (get v 1) (m/session-id model)))
                             "tab range  enter open session  esc close  ↑↓ navigate"
                             "tab range  esc close  ↑↓ navigate")))]
       (dialog/register-picker-tabs d (seq [[id word] :in usage-tabs] {:label word :value id})
