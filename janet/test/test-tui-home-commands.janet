@@ -1492,11 +1492,11 @@ print(json.dumps(res))
   (check (= wide (text/display-width (gauge-row))) "back to its width")
   (press model :escape))
 
-(deftest "/export's notice: from the session's folder ./, else ~, its file's name whole and its folder's last steps"
+(deftest "/export's notice: from the session's folder ./, else ~, the path whole"
   (def model (frame-model 60 20))
   (check (= "Exported to ./notes/s.md" (commands/export-notice model (string (os/cwd) "/notes/s.md"))))
   (def long (commands/export-notice model "/srv/a/very/deep/folder/structure/of/many/names/create-hello-py-that-prints-hi.md"))
-  (check (= "Exported to /…/folder/structure/of/many/names/\ncreate-hello-py-that-prints-hi.md" long) long)
+  (check (= "Exported to /srv/a/very/deep/folder/structure/of/many/names/create-hello-py-that-prints-hi.md" long) long)
   (check (= "Exported to ./notes/s.md" (do (put model :session-cwd "/srv/w") (commands/export-notice model "/srv/w/notes/s.md")))
          "./ is the session's folder"))
 
@@ -3643,24 +3643,29 @@ print(json.dumps(res))
     (check (not (string/find "…" (status-shown model))) (string w ": nothing more is cut: " (status-shown model))))
   (set commands/api-call was))
 
-(deftest "/export's notice at 60 columns cuts a long folder in its middle to one row, and breaks the name after a hyphen, never inside a word"
+(deftest "/export's notice at 60 columns shows the whole path, as /backup's does, wrapped between its folders and after a hyphen"
   (def model (frame-model 60 24))
   (def name "what-is-two-plus-two-a-question-asked-one-quiet-afternoon-2.md")
   (def folder "/tmp/claude-0/s/277907002467/scratchpad/agents/r37b/home/exp-test-dir/")
   (def said (commands/export-notice model (string folder name)))
   (composer/show-status model said :wrap true)
   (def rows (map string/trim (string/split "\n" (status-shown model))))
-  (check (= 3 (length rows)) (string/join rows "\n"))
-  (check (= "Exported to /…/agents/r37b/home/exp-test-dir/" (first rows)) (string/join rows "\n"))
-  (check (= name (string/join (slice rows 1))) (string/join rows "\n"))
+  (check (not (string/find "…" (string/join rows))) (string/join rows "\n"))
+  (check (= (string "Exported to " folder name) (string/join rows)) (string/join rows "\n"))
   (each r rows
     (check (or (string/has-suffix? "/" r) (string/has-suffix? "-" r) (string/has-suffix? ".md" r))
-           (string "a row ends between words: " r))))
+           (string "a row ends between words: " r)))
+  # The finding's own case: a short name, its whole folder over two rows.
+  (def short "/tmp/claude-0/s/277907002467/scratchpad/agents/r51b/home/x.md")
+  (composer/show-status model (commands/export-notice model short) :wrap true)
+  (def rows (map string/trim (string/split "\n" (status-shown model))))
+  (check (= 2 (length rows)) (string/join rows "\n"))
+  (check (= (string "Exported to " short) (string/join rows)) (string/join rows "\n")))
 
 (deftest "/export's notice names a path typed from the session's folder as typed, not absolute"
   (def model (frame-model 60 24))
   (put model :session-cwd "/tmp/s/tui/home/work")
-  (check (= "Exported to ../../../agents/r38b/exp/\nwhat-is-2-2-one-word.md"
+  (check (= "Exported to ../../../agents/r38b/exp/what-is-2-2-one-word.md"
             (commands/export-notice model "/tmp/s/agents/r38b/exp/what-is-2-2-one-word.md" "../../../agents/r38b/exp/"))
          (commands/export-notice model "/tmp/s/agents/r38b/exp/what-is-2-2-one-word.md" "../../../agents/r38b/exp/"))
   (check (= "Exported to /tmp/s/agents/x.md" (commands/export-notice model "/tmp/s/agents/x.md" "/tmp/s/agents/x.md"))
@@ -3841,13 +3846,15 @@ print(json.dumps(res))
     (press model :escape))
   (set home/admin-call was))
 
-(deftest "/export's notice at 40 columns keeps the folder's last step of a path typed with many ../ steps"
+(deftest "/export's notice at 40 columns keeps every step of a path typed with many ../ steps"
   (def model (frame-model 40 16))
   (put model :session-cwd "/tmp/s/tui/home/work")
   (def said (commands/export-notice model "/tmp/s/agents/r39b/home/exp-test-dir/what-is-2-2-one-word-3.md"
                                     "../../../agents/r39b/home/exp-test-dir/"))
-  (check (string/has-prefix? "Exported to " said) said)
-  (check (string/find "…/exp-test-dir/\nwhat-is-2-2-one-word-3.md" said) (string "the folder's last step stays: " said)))
+  (check (= "Exported to ../../../agents/r39b/home/exp-test-dir/what-is-2-2-one-word-3.md" said) said)
+  (composer/show-status model said :wrap true)
+  (def shown (status-shown model))
+  (check (not (string/find "…" shown)) (string "nothing cut: " shown)))
 
 (deftest "/import's refusal of a path of many ../ steps keeps its trailing folders, and wraps between folders, never inside one"
   (def was home/admin-call)

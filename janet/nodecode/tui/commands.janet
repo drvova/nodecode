@@ -2018,31 +2018,20 @@
             "/export PATH in a folder you can write, e.g. /export notes.md")))
 
 (defn export-notice
-  "Where an export went, for MODEL's status (said with :wrap, as a
-  function of the model, so it is laid out at the width painted): PATH from
+  "Where an export went, for MODEL's status (said with :wrap): PATH from
   the session's folder (./x.md, the folder the footer names), as a path
   from it when TYPED (the path /export was given) was one (../../x/), else
-  with ~ for the home, whole when it fits a row.  Too long for one, its
-  file's name goes on a line of its own, as /backup's path does, wrapped
-  after a - _ or . if it must, never cut; the folder keeps the row beside
-  the lead, cut in its middle to fit (/…/home/exp-test-dir/), its
-  start and its last steps kept."
+  with ~ for the home.  Whole, as /backup's path is: the status wraps it
+  between its folders, and a status cut to the composer's rows reads
+  whole on a click."
   [model path &opt typed]
   (def here (string (string/trimr (m/session-directory model) "/\\") "/"))
   (def typed (string/trim (or typed "")))
-  (def shown (cond (string/has-prefix? here path) (string "./" (string/slice path (length here)))
-                   (and (not (empty? typed)) (not (util/absolute? (util/expand-home typed))))
-                   (util/relative-path path here)
-                   (util/home-abbreviated path)))
-  (def lead "Exported to ")
-  (def name (util/basename shown))
-  (def width (composer/status-width model))
-  (if (<= (text/display-width (string lead shown)) width)
-    (string lead shown)
-    (string/join [(string lead (text/clip-path (string/slice shown 0 (- (length shown) (length name)))
-                                               (max 8 (- width (length lead)))))
-                  ;(text/wrap name width :soft true)]
-                 "\n")))
+  (string "Exported to "
+          (cond (string/has-prefix? here path) (string "./" (string/slice path (length here)))
+                (and (not (empty? typed)) (not (util/absolute? (util/expand-home typed))))
+                (util/relative-path path here)
+                (util/home-abbreviated path))))
 
 (defn- holds-no-turn?
   "Whether MODEL's transcript holds no turn, though it shows something: a
@@ -2101,9 +2090,8 @@
           (if-let [why (dialog/off-loop-failure v)]
             # The line goes back to fix, as a refused command's does.
             (composer/refuse-line model line (string "Could not export: " why))
-            # Laid out again at the width it is painted at: a resize keeps it whole when it fits.
             (let [typed (get (export-path-words args here) 0)]
-              (show model |(export-notice $ v typed) :wrap true)))))))
+              (show model (export-notice model v typed) :wrap true)))))))
   nil)
 
 (defn open-export-dialog
