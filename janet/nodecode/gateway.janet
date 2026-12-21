@@ -187,19 +187,35 @@
       (filter |(and (keep? ($ "type")) (checkpoint/turn-visible? ($ "turn_id") visible))
               (checkpoint/composed-events st sid)))))
 
-(defn shown-name
-  "The name SID goes by: its title, else its first prompt's first line
-  (at most 64 characters); standing by, the name kept for its first prompt,
-  else `Fork of' its parent's name, as its header says; else \"\"."
+(defn naming-events
+  "SID's own facts its name and the sessions list's search are read from: a
+  fork's only those its head's chain holds, so a fork whose own prompts were
+  all undone goes back to `Fork of' its parent and is not found by them.  A
+  session begun on its own keeps the name its first prompt gave it, as its
+  header does after a rewind to the start."
   [sid]
   (def st (organism/store))
-  (or (get (store/session st sid) "title")
-      (when-let [p (store/first-prompt-line (store/session-events st sid))] (first (util/clip-words p 64)))
-      (when-let [sb (get-in state [:standby sid])]
-        (or (sb :title)
-            (when-let [parent (sb :parent)]
-              (def p (shown-name parent))
-              (unless (empty? p) (first (util/clip-words (string "Fork of " p) 64))))))
+  (def events (store/session-events st sid))
+  (if (get (store/session st sid) "anchor-turn-id")
+    (let [[visible _] (checkpoint/visible-turn-set st sid)]
+      (filter |(checkpoint/turn-visible? ($ "turn_id") visible) events))
+    events))
+
+(defn shown-name
+  "The name SID goes by: its title, else its first prompt's first line
+  (at most 64 characters, a fork's first its head's chain holds); standing
+  by, the name kept for its first prompt; else a fork's `Fork of' its
+  parent's name, as its header says; else \"\"."
+  [sid]
+  (def st (organism/store))
+  (def s (store/session st sid))
+  (def sb (get-in state [:standby sid]))
+  (or (get s "title")
+      (when-let [p (store/first-prompt-line (naming-events sid))] (first (util/clip-words p 64)))
+      (when sb (sb :title))
+      (when-let [parent (cond sb (sb :parent) (get s "anchor-turn-id") (s "parent"))]
+        (def p (shown-name parent))
+        (unless (empty? p) (first (util/clip-words (string "Fork of " p) 64))))
       ""))
 
 (defn- forked-from

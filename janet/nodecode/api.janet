@@ -141,13 +141,14 @@
 
 (defn- entry-json [s depth lanes fork]
   (def events (events-of (s :id)))
+  (def naming (gateway/naming-events (s :id)))
   (def title (s "title"))
   @{"id" (s :id)
     "relation" (or (relation s) :null)
     "source" :null
     "title" (or title :null)
-    "prompt" (or (store/first-prompt-line events) :null)
-    "prompts" (prompt-texts events)
+    "prompt" (or (store/first-prompt-line naming) :null)
+    "prompts" (prompt-texts naming)
     "semantic_summary" @{"title" (or title :null)}
     "created_at" (or (s :created-at) "")
     "updated_at" (or (s :updated-at) "")

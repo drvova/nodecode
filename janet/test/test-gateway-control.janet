@@ -461,6 +461,26 @@
   (def row (find |(= sid ($ "id")) (cells/api "GET" "/api/gateway/sessions")))
   (check (deep= @["say hi in three words" "say banana after"] (row "prompts")) (string/format "%j" (row "prompts"))))
 
+(deftest "a fork whose only prompt was undone goes back to Fork of its parent, in its name and the sessions list"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "Say the word blue")
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (gateway/materialize-standby child)
+  (ask child "Say the word teal")
+  (check (= "Say the word teal" (gateway/shown-name child)) "named by its own prompt")
+  (slash "/undo" child)
+  (check (= "Fork of Say the word blue" (gateway/shown-name child)) (gateway/shown-name child))
+  (check (= "Fork of Say the word blue" ((cells/api "GET" (string "/api/gateway/sessions/" child)) "title")) "the name the header reads")
+  (def row (find |(= child ($ "id")) (cells/api "GET" "/api/gateway/sessions")))
+  (check (= :null (row "prompt")) (string/format "the list names it by no prompt it no longer holds: %j" (row "prompt")))
+  (check (not (find |(= "Say the word teal" $) (row "prompts"))) "nor finds it by one")
+  (slash "/redo" child)
+  (check (= "Say the word teal" (gateway/shown-name child)) "a /redo brings its name back")
+  (ask sid "second parent prompt")
+  (slash "/undo" sid)
+  (check (= "Say the word blue" (gateway/shown-name sid)) "a session begun on its own keeps its first prompt's name"))
+
 (deftest "status, cells, generations: upstream's words"
   (def lines (api/status-lines nil nil))
   (check (= ["Runtime" "Reading the gateway…"] (tuple/slice (lines 1) 0 2)) "no snapshot yet")

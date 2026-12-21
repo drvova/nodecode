@@ -1162,4 +1162,21 @@
   (check (deep= @["Rewind to before this message" "Rewind + code changes"] after) "added once the count lands")
   (check (= "2 files go back; the prompt returns" detail) "with the count it read"))
 
+(deftest "an undo in a fork takes back the name its undone prompt gave it, as the gateway names it"
+  (def was commands/lane-call)
+  (def asked @[])
+  (set commands/lane-call
+       (fn [model cmd then & _]
+         (if (= "admin" (cmd "type"))
+           (do (array/push asked ((cmd "args") 1))
+             (then model @{"status" "accepted" "response" @{"value" "{\"session_id\":\"s-tree\",\"title\":\"Fork of Say the word blue\"}"}}))
+           (then model @{"status" "accepted" "response" @{"turn_id" "t1"}}))))
+  (def model (frame-model))
+  (put model :replay-fork @{:turns 3})
+  (put model :session-label "Say the word teal")
+  (commands/execute-slash-command model "/undo")
+  (set commands/lane-call was)
+  (check (find |(= "/api/gateway/sessions/s-tree" $) asked) (string/format "the name asked of the gateway: %j" asked))
+  (check (= "Fork of Say the word blue" (model :session-label)) (string (model :session-label))))
+
 (finish)
