@@ -75,7 +75,8 @@
     # left goes to the widening that saves the most rows of the table per
     # column given -- one column's, or a row's tallest cells' together
     # (the header on one row); then to short cells kept whole,
-    # and what is left to the column with the most still to show.
+    # and what is left a column at a time to the one with the most still
+    # to show.
     # The least W from LO to HI for which (OK W) holds, nil for none: OK
     # holds for every W past the first (a cell wider wraps in no more rows).
     # Searched in steps that double from LO, then halved: each width tried
@@ -127,16 +128,23 @@
       (eachp [i w] (best 1)
         (-= left-over (- w (ws i)))
         (put ws i w)))
-    # A column the rest of the room holds whole takes it, the nearest whole
-    # first: `In Progress' on one row where no row of the table is lost.
+    # A short column the rest of the room holds whole takes it, the
+    # nearest whole first: `In Progress' on one row where no row of the
+    # table is lost.  Short: whole, it is no wider than the widest column
+    # already is -- a long one made whole would only leave the table
+    # lopsided, every row as tall as before.
+    (def widest (max 0 ;(map ws fitted)))
     (each i (sort-by |(- (out $) (ws $)) (array ;fitted))
-      (when (<= (- (out i) (ws i)) left-over)
+      (when (and (<= (- (out i) (ws i)) left-over) (<= (out i) widest))
         (-= left-over (- (out i) (ws i)))
         (put ws i (out i))))
-    (each i (sort-by |(- (ws $) (out $)) (array ;fitted))
-      (def give (min left-over (- (out i) (ws i))))
-      (put ws i (+ (ws i) give))
-      (-= left-over give))
+    # What is left goes a column at a time to the one with the most still
+    # to show: a long description takes it, or long columns share it.
+    (while (pos? left-over)
+      (def i (last (sort-by |(- (out $) (ws $)) (array ;fitted))))
+      (when (or (nil? i) (>= (ws i) (out i))) (break))
+      (put ws i (inc (ws i)))
+      (-- left-over))
     (each i fitted (put out i (ws i)))
     (set left (- room (sum out))))
   # Too wide: fitted columns give way from the last.

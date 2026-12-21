@@ -880,4 +880,21 @@
       (check (= want (max ;(map |(rows-of ((grid r) $) (ws $)) (range 7))))
              (string/format "row %d at %q" r ws)))))
 
+(deftest "a fair table whose spare room saves no row shares it among its long columns, not one made whole"
+  # Seven columns of long cells in 115 columns: every data row takes three
+  # rows whatever is given, and the 24 columns left went whole to one
+  # column (37 wide beside six of 13), which held no row shorter.
+  (def names ["one" "two" "three" "four" "five" "six" "seven" "eight" "nine" "ten" "eleven" "twelve" "thirteen" "fourteen"
+              "fifteen" "sixteen" "seventeen" "eighteen" "nineteen" "twenty" "twenty-one" "twenty-two" "twenty-three"
+              "twenty-four" "twenty-five" "twenty-six" "twenty-seven" "twenty-eight"])
+  (def caps ["One" "Two" "Three" "Four" "Five" "Six" "Seven"])
+  (def grid @[(map |(string "Column " $ " Header") caps)
+              ;(seq [r :range [0 4]] (seq [c :range [0 7]] (string "A fairly long cell of text " (names (+ (* r 7) c)))))])
+  (defn rows-of [cell w] (if (<= (text/display-width cell) w) 1 (length (text/break-fragments cell w w :soft true))))
+  (def ws (table/widths (seq [_ :range [0 7]] {:min 12}) grid 115 :gap 0 :fair true))
+  (check (= 115 (sum ws)) (string/format "%q" ws))
+  (check (<= (- (max ;ws) (min ;ws)) 3) (string/format "the room shared: %q" ws))
+  (check (deep= @[2 3 3 3 3] (seq [r :in grid] (max ;(map |(rows-of (r $) (ws $)) (range 7)))))
+         (string/format "no row taller: %q" ws)))
+
 (finish)
