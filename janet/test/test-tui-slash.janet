@@ -5915,4 +5915,17 @@
   (check (= "zzz" (s :query)) "the search stays")
   (press model :escape) (press model :escape))
 
+(deftest "/help's more page hints ← beside Esc for back, as /settings' details page does"
+  (def model (frame-model 80 24))
+  (commands/open-help-dialog model)
+  (type-string model "rename")
+  (dialog/picker-reseat-selection (dialog/current model) "/rename")
+  (press model :right)
+  (check (= "/rename" ((dialog/current model) :title)) ((dialog/current model) :title))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "esc/←  back" $) rows) (string "the footer names ←: " (string/join rows "\n")))
+  (press model :left)
+  (check (string/has-prefix? "Shortcuts" ((dialog/current model) :title)) "← goes back to the list")
+  (press model :escape))
+
 (finish)

@@ -250,9 +250,9 @@
                                              (run-from-help model command)
                                              nil))
                              :on-cancel back
-                             :hint (if command (string "enter " (help-enter-word r) "  esc back  ↑↓ scroll") "esc back  ↑↓ scroll"))
-  # Left goes back as Esc does, as /settings' details page does.
-  (put (dialog/current model) :on-arrow (fn [model dialog code] (when (= code :left) (back model) true)))
+                             # Left goes back as Esc does, as /settings' details page does.
+                             :on-arrow (fn [model dialog code] (when (= code :left) (back model) true))
+                             :hint (if command (string "enter " (help-enter-word r) "  esc/← back  ↑↓ scroll") "esc/← back  ↑↓ scroll"))
   nil)
 
 (defn- help-search
