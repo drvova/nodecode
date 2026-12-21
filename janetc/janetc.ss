@@ -85,7 +85,9 @@
 (define runtime-cache
   (guard (e [#t #f])
     (let* ([root (or (getenv "JANETC_CACHE") (string-append here "/.cache"))]
-           [dir (format "~a/~a-~a" root (scheme-version-number-string) (machine-type))])
+           ;; The layout tag names how the objects are built (optimize level, no WPO), so a
+           ;; janetc that changes it never links objects an older one left in the cache.
+           [dir (format "~a/~a-~a-o2" root (scheme-version-number-string) (machine-type))])
       (compile-linked-libs! dir)
       dir)))
 (library-directories (list (cons lib-dir (or runtime-cache lib-dir))))
