@@ -2307,12 +2307,17 @@
 
 (defn with-typed-command-key
   "Key row UNITS with Enter as DIALOG's search makes it: while a command
-  no row answers is typed there (picker-typed-command), Enter runs it --
-  `enter  run /usage' first -- and no row's Enter is offered."
-  [dialog units]
+  is typed there for Enter to run (picker-typed-command), `enter  run
+  /usage' comes first -- `enter  run' where that and Esc's key would not
+  both fit ROOM -- and no row's Enter is offered."
+  [dialog units &opt room]
   (if-let [line (and (indexed? units) (picker-typed-command dialog))]
-    [["enter" (string "run " (first (string/split " " line)))]
-     ;(filter |(not (and (indexed? $) (string/has-prefix? "enter" ($ 0)))) units)]
+    (let [rest (filter |(not (and (indexed? $) (string/has-prefix? "enter" ($ 0)))) units)
+          width (fn [u] (if (indexed? u) (+ (text/display-width (u 0)) 3 (text/display-width (u 1))) (text/display-width u)))
+          esc (find |(and (indexed? $) (string/has-prefix? "esc" ($ 0))) rest)
+          whole ["enter" (string "run " (first (string/split " " line)))]]
+      [(if (or (nil? room) (<= (+ (width whole) (if esc (+ 2 (width esc)) 0)) room)) whole ["enter" "run"])
+       ;rest])
     units))
 
 (defn- with-list-keys
@@ -2375,7 +2380,8 @@
   # A search typed already needs no offer to type one: given hints too.
   (def searching (pos? (length (or (dialog :search) ""))))
   (defn search-key? [unit] (and searching (indexed? unit) (= "type" (unit 0)) (= "search" (unit 1))))
-  (def units (seq [unit :in [;(with-typed-command-key dialog (map |(esc-back model dialog $) (filter |(not (or (and rowless (row-key? $)) (scroll-key? $) (search-key? $))) (map arrows (with-list-keys dialog (footer-key-units dialog))))))
+  (def units (seq [unit :in [;(with-typed-command-key dialog (map |(esc-back model dialog $) (filter |(not (or (and rowless (row-key? $)) (scroll-key? $) (search-key? $))) (map arrows (with-list-keys dialog (footer-key-units dialog)))))
+                                                      (docked-panel-room width))
                              ;(if-let [pair (dialog-fullscreen-hint model dialog)] [pair] [])]]
                (if (indexed? unit)
                  (let [target (and (keys/hint-key-press (unit 0)) [:key (unit 0)])]

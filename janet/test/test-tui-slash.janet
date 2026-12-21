@@ -6121,4 +6121,12 @@
   (check (string/find "\e[1m" ((raw 0) h)) (string/format "the heading is bold: %j" ((raw 0) h)))
   (check (not (string/find "\e[1m" ((raw 0) i))) (string/format "the chosen row is not: %j" ((raw 0) i))))
 
+(deftest "sheet: a command typed into /settings' search keeps Enter's key on a narrow window, said short"
+  (def model (frame-model 40 16))
+  (frame/run-slash model "/settings")
+  (type-string model "/help")
+  (check (rows-carry? (sheet-rows model) "enter  run") (string/join (sheet-rows model) "\n"))
+  (check (rows-carry? (sheet-rows model) "esc  clear search") (string/join (sheet-rows model) "\n"))
+  (dialog/set-dialog model nil))
+
 (finish)

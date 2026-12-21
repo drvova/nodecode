@@ -1301,6 +1301,24 @@
     (check (and keyrow (not (string/find "enter  add" keyrow))) (string/format "on %s, no row's Enter: %j" tab keyrow))
     (dialog/set-dialog model nil)))
 
+(deftest "a command typed into /models' search keeps Enter's key on a narrow panel, said short"
+  (def model (m/make-model :session-id "s-mb-cmd-narrow"))
+  (each [w h] [[40 16] [44 16]]
+    (frame/update model (msg/window-size w h))
+    (each tab ["main" "backup"]
+      (models/open-models-picker model :tab tab)
+      (each c "/usage" (press model (string/from-bytes c)))
+      (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+      (def keyrow (find |(string/find "esc  clear search" $) rows))
+      (check (and keyrow (string/find "enter  run" keyrow)) (string/format "at %d on %s: %j" w tab keyrow))
+      (dialog/set-dialog model nil)))
+  (frame/update model (msg/window-size 80 24))
+  (models/open-models-picker model :tab "main")
+  (each c "/usage" (press model (string/from-bytes c)))
+  (def keyrow (find |(string/find "esc  clear search" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (check (and keyrow (string/find "enter  run /usage" keyrow)) (string/format "wide, the command named: %j" keyrow))
+  (dialog/set-dialog model nil))
+
 (deftest "a command line with words typed into /help's search runs whole on Enter, though a row's text holds the words"
   (def model (m/make-model :session-id "s-mb-help-words"))
   (frame/update model (msg/window-size 80 24))

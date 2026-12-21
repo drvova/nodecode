@@ -183,8 +183,9 @@
 
 (defn sheet-keys
   "SHEET's keys: (:keys-for SHEET) where the sheet names its keys by what
-  is chosen (nil falls back), else its :keys."
-  [sheet]
+  is chosen (nil falls back), else its :keys; ROOM, the columns its row
+  has, when known."
+  [sheet &opt room]
   (def keys (let [ks (or (when-let [f (sheet :keys-for)] (f sheet)) (sheet :keys))
                   # Stacked, the list alone shows: → lays the chosen row open, and says so,
                   ks (if (and (indexed? ks) (sheet :stacked) (not (sheet :open)) (sheet :detail)
@@ -215,7 +216,7 @@
               (filter |(not (and (indexed? $) (index-of ($ 0) ["space" "enter" "x" "r" "ctrl+r" "f2" "i" "↑↓" "→" "del"]))) keys)
               keys))
   # A command typed into the search, where nothing answers it, is Enter's to run.
-  (dialog/with-typed-command-key sheet keys))
+  (dialog/with-typed-command-key sheet keys room))
 
 (defn key-row
   "SHEET's key row on GROUND, PROPS its leaf's (:pad): its keys as caps and
@@ -227,7 +228,7 @@
               (fn [c x y w _]
                 # A flash cut to the row is kept whole in the composer (settle-sheet).
                 (put sheet :flash-cut (and flash (> (text/display-width (flash 0)) w)))
-                (hints/paint c y x (+ x w) (sheet-keys sheet)
+                (hints/paint c y x (+ x w) (sheet-keys sheet (- w (if flash (+ 2 (text/display-width (flash 0))) 0)))
                              :flash flash :flash-ink (and flash (flash 0) (sheet-ink (flash 1) :ground ground))
                              :cap-ink (sheet-ink :key-chip) :word-ink (sheet-ink :muted :ground ground)
                              # A cap naming two keys ("esc/←") clicks as its first.
