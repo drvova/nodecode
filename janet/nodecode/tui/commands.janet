@@ -1116,7 +1116,7 @@
   (def resp (let [v (r "response")] (if (dictionary? v) v {})))
   # The prompt and, a line each, what was typed into the turn as it ran.
   (def steers (filter |(and (bytes? $) (not (empty? (string/trim $)))) (let [v (resp "undone_steers")] (if (indexed? v) v []))))
-  (def undone (string/join (filter |(not (empty? $)) [(prompt-text (resp "undone_prompt")) ;steers]) "\n"))
+  (def undone (slash/escaped-text (string/join (filter |(not (empty? $)) [(prompt-text (resp "undone_prompt")) ;steers]) "\n")))
   (def ed (model :editor))
   (def restored (and (not (empty? undone)) ed (empty? (editor/value ed))
                      (do (editor/insert ed undone) true)))

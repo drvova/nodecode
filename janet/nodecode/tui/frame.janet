@@ -532,7 +532,7 @@
   (def draft (editor/value (model :editor)))
   (each r rows (ig/clear-pending-input (model :state) (r :prompt-id) nil))
   (history/replace-composer-text
-    model (string/join [;(map |(string ($ :text)) rows) ;(if (empty? draft) [] [draft])] "\n\n"))
+    model (string/join [;(map |(slash/escaped-text (string ($ :text))) rows) ;(if (empty? draft) [] [draft])] "\n\n"))
   (def n (length rows))
   (composer/show-status model (string n " queued prompt" (if (= 1 n) "" "s") " back in the composer: Enter sends")
                         :held true)
@@ -671,8 +671,9 @@
           lane (model :client)
           running (model :turn-in-flight)
           id (util/random-id "c-" 10)]
-      # History keeps the words sent, pastes in: a marker outlives its paste.
-      (history/note-submitted-prompt model text-out)
+      # History keeps the words sent, pastes in: a marker outlives its paste;
+      # a `//' escape too, so a recalled line goes as the prompt it was.
+      (history/note-submitted-prompt model (slash/escaped-text text-out))
       (editor/reset ed)
       (composer/clear-composer-attachments model)
       (composer/show-status model nil)
@@ -782,7 +783,7 @@
   [model texts]
   (def ed (model :editor))
   (def restored (and ed (empty? (editor/value ed))
-                     (do (editor/insert ed (string/join texts "\n")) true)))
+                     (do (editor/insert ed (slash/escaped-text (string/join texts "\n"))) true)))
   (def one (= 1 (length texts)))
   (composer/show-status model (string (if one "What you added as it ran was" "The lines you added as it ran were")
                                       " not sent: "

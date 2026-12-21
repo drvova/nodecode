@@ -199,6 +199,15 @@
   [text]
   (truthy? (parse-slash-input text)))
 
+(defn escaped-text
+  "A prompt TEXT as it is typed to send it again: one the composer would
+  read as a command (`/hello') or strip (`//x') gets its `//' escape back,
+  so prompt-text gives TEXT again.  For prompts going back into the
+  composer or its history."
+  [text]
+  (def t (string/triml (or text "") " \t"))
+  (if (or (slash-input? text) (string/has-prefix? "//" t)) (string "/" t) text))
+
 (def- action-verbs
   "What a command that acts rather than opens a dialog does alone, for the
   no-arguments gate's line."

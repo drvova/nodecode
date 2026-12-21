@@ -1208,4 +1208,21 @@
     (def text (string/join (map |($ :text) (first ((row :paint) false w)))))
     (check (string/find "fork" text) (string w ": the fork still marked: " text))))
 
+(deftest "a // escaped prompt comes back with its escape, after /undo and in the history"
+  (def model (frame-model))
+  (def undo {"type" "navigate_checkpoint" "direction" "undo"})
+  (commands/navigated-text model undo @{"status" "accepted" "response" @{"undone_prompt" "/hello" "conflicts" 0}})
+  (check (= "//hello" (editor/value (model :editor))) (editor/value (model :editor)))
+  (check (= "/hello" (slash/prompt-text (editor/value (model :editor)))) "Enter sends the prompt it was")
+  (editor/reset (model :editor))
+  (commands/navigated-text model undo @{"status" "accepted" "response" @{"undone_prompt" "//x" "conflicts" 0}})
+  (check (= "///x" (editor/value (model :editor))) "a prompt that itself starts // keeps it")
+  (editor/reset (model :editor))
+  (commands/navigated-text model undo @{"status" "accepted" "response" @{"undone_prompt" "/etc/hosts explain" "conflicts" 0}})
+  (check (= "/etc/hosts explain" (editor/value (model :editor))) "a path is a prompt as it is")
+  (editor/reset (model :editor))
+  (each c "//hello" (press model (string/from-bytes c)))
+  (press model :enter)
+  (check (= "//hello" (first (model :prompt-history))) (string/format "%q" (model :prompt-history))))
+
 (finish)
