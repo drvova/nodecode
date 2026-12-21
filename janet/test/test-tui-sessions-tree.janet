@@ -1753,4 +1753,25 @@
   (check (= "s-KEPTFORK" (model :session-id)) (string "the one listed fork opened: " (get-in model [:composer-status :text] "")))
   (set commands/api-call was))
 
+(deftest "sessions: /sessions with a letter found only inside a name opens the list searched for it, not the session"
+  (def was commands/api-call)
+  (def es [@{"id" "s-EXPLAIN1" "title" "Write a markdown explainer of Python generators" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
+           @{"id" "s-OTHER222" "title" "say hi" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}])
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                                         (or (when-let [e (find |(= path (string "/api/gateway/sessions/" ($ "id"))) es)] (table/clone e))
+                                             @{:error "not found"})))))
+  (each typed ["x" "plain" "a"]
+    (def model (m/make-model :session-id "s-b"))
+    (frame/update model (msg/window-size 100 30))
+    ((commands/handlers "sessions") model typed)
+    (check (= "s-b" (model :session-id)) (string typed ": no switch"))
+    (def d (dialog/current model))
+    (check (and d (= "Sessions" (d :title)) (= typed (d :search))) (string typed ": the list opens searched for it")))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  ((commands/handlers "sessions") model "markdown explainer")
+  (check (= "s-EXPLAIN1" (model :session-id)) "whole words of the name still open it")
+  (set commands/api-call was))
+
 (finish)

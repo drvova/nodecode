@@ -1020,7 +1020,8 @@
   least: a shorter start is too likely a slip to act on.  Last it is
   tried as the name a session is listed by (its title, else its first
   prompt, else a fork's `Fork of …'), ignoring case: the one session so named, else the one whose
-  name it begins, else the one whose name holds each of its words.  Of
+  name it begins, else the one whose name holds each of its words at a
+  word's start (three characters at least; else the list opens searched).  Of
   two so found, the one not open here is meant; of more, the list opens
   searched for them."
   [model typed line]
@@ -1066,6 +1067,11 @@
     # Else each word found inside the name, as the list's search finds it.
     (def wanted (filter |(not (empty? $)) (string/split " " want)))
     (def found (if (empty? begun) (seq [e :in entries :let [n (listed-name e)] :when (and n (all |(string/find $ n) wanted))] e) begun))
+    # Words found inside a name open it only where each starts a word of it
+    # and they are three characters at least: `x' inside `explainer' is too
+    # likely a slip to switch on, so the list opens searched for it instead.
+    (defn starts-words? [e] (def n (string " " (listed-name e))) (all |(string/find (string " " $) n) wanted))
+    (def picked (or (not (empty? begun)) (and (>= (length (string/join wanted)) 3) (all starts-words? found))))
     # Two named so, one of them this session: the other is the one asked for.
     (def others (filter |(not= (m/session-id model) ($ "id")) found))
     (def hits (if (= 1 (length others)) others found))
@@ -1078,7 +1084,7 @@
           (refuse (verbs/extra-words-text id (array/slice words 1) (string "/" said " " id " takes nothing after it")
                                           :command said :as-written true))
           (refuse-unknown entries))
-      1 (open-id ((first hits) "id") refuse)
+      1 (if picked (open-id ((first hits) "id") refuse) (open-sessions-dialog model typed))
       # Several go by the words: the list shows them, searched for them, to pick one.
       (open-sessions-dialog model typed)))
   (defn by-prefix []
