@@ -1457,4 +1457,26 @@
         (check (>= ((run) 0) (+ from (div rows 2)))
                (string/format "%dx%d: PgDn from row %d (%d rows shown) drew from row %d" width h from rows ((run) 0)))))))
 
+(deftest "band: a scroll down at a short band's end shows the turn's summary it left out under a paragraph taller than it"
+  (def done @{:kind :finish-divider})
+  (def p (prompt-ref))
+  (def rows [["" p] ["Write ten lines about owls" p] ["" p] ""
+             ;(seq [i :range [1 15]] (string i ". Owls fact number " i))
+             "" ["Worked for 4.8s · 7.4k tokens" done] ""])
+  (defn shown [w] (map |(string/trim ($ 1)) (m/band-window-visible w)))
+  (each [h move] [[8 |(do (m/band-window-scroll $ 1) (m/band-window-scroll $ 1))] [8 |(m/band-window-scroll $ 3)] [10 |(m/band-window-page $ 1)]]
+    (def w (band-of h rows))
+    (m/band-window-goto-bottom w)
+    (check (= "14. Owls fact number 14" (last (shown w))) (string/format "%d rows end on the reply: %j" h (shown w)))
+    (move w)
+    (check (= "Worked for 4.8s · 7.4k tokens" (last (shown w)))
+           (string/format "%d rows: a move down at the end shows the summary: %j" h (shown w)))
+    (check (m/band-window-at-bottom? w) "the window is at its bottom there")
+    (check (find |(= "14. Owls fact number 14" $) (shown w)) (string/format "the reply's last row still over it: %j" (shown w)))
+    # Back up, the band ends on the reply again, as it does on its own.
+    (m/band-window-scroll w -2)
+    (check (= "14. Owls fact number 14" (last (shown w))) (string/format "%d rows: up again ends on the reply: %j" h (shown w)))
+    (m/band-window-goto-bottom w)
+    (check (= "14. Owls fact number 14" (last (shown w))) "the follow ends on the reply")))
+
 (finish)

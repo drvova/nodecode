@@ -269,12 +269,22 @@
 (defn- band-window-ending
   "W with its count ending where its bottom ends: a short band leaves out
   its trailing blank rows, and a summary filling it, as band-short-rows
-  says.  A W ended already ends there again."
+  says -- until a scroll down past that end asks for the summary
+  (:summary-shown, band-window-show-summary).  A W ended already ends
+  there again."
   [w]
   (def short (<= (or (w :height) 0) band-short-rows))
   (def blanks (if short (band-trailing-blanks w) 0))
-  (def trim (+ blanks (if short (band-summary-tail w (- (w :count) blanks)) 0)))
+  (def trim (+ blanks (if (and short (not (w :summary-shown))) (band-summary-tail w (- (w :count) blanks)) 0)))
   (if (pos? trim) (merge w {:count (- (w :count) trim)}) w))
+
+(defn- unshown-summary
+  "W, a window of HEIGHT, as it ends with no scroll asking for the
+  summary: what the band shows on its own, to size the frame by."
+  [w height]
+  (def w (merge w {:height height}))
+  (put w :summary-shown nil)
+  w)
 
 (defn band-window-prompt-header
   "SPAN's pinned header: [START ROWS SPACER OMITTED]; BOTTOM when W shows
@@ -406,7 +416,7 @@
   reply)."
   [w height &opt ended]
   (and (pos? height)
-       (let [w (merge w {:height height})
+       (let [w (unshown-summary w height)
              top (band-window-max-offset w)
              first-at (find |(not (summary-band-row? (band-window-row w $))) (range top (min (+ top height) (w :count))))
              end (if ended (band-window-ending w) w)
@@ -423,7 +433,7 @@
   is not one, over its summary or where a short band leaves it out."
   [w height]
   (or (<= height 0)
-      (let [w (merge w {:height height})
+      (let [w (unshown-summary w height)
             top (band-window-max-offset w)]
         (and (< (count |(not (summary-band-row? $)) (band-window-range w top (+ top height))) 2)
              (not (band-whole? w height true))))))
@@ -446,11 +456,14 @@
     (put w :prompt-spans (refs-prompt-spans refs))
     (put w :spans-of refs))
   (put w :base-count (length lines))
-  (put w :count (+ (length lines) (length (w :tail))))
+  (def count (+ (length lines) (length (w :tail))))
+  # New rows (another turn) end where the band ends on its own again.
+  (unless (= count (w :count)) (put w :summary-shown nil))
+  (put w :count count)
   (set-band-window-offset w (w :top))
   w)
 
-(defn band-window-goto-top [w] (set-band-window-offset w 0))
+(defn band-window-goto-top [w] (put w :summary-shown nil) (set-band-window-offset w 0))
 (defn band-window-goto-bottom [w] (set-band-window-offset w (band-window-max-offset w)))
 (defn band-window-at-bottom? "Whether the window shows the last row." [w]
   (>= (band-window-offset w) (band-window-max-offset w)))
@@ -662,11 +675,8 @@
     [[:hidden (band-rows-lines w 0 (- (w :count) (band-trailing-blanks w)))]]
     (band-window-runs w)))
 
-(defn band-window-scroll
-  "Move DELTA rows, negative for up -- on past them, a row at a time, while
-  the window would still draw what it drew (a window cut inside a record
-  or a wrapped line opens past its rows): every move shows a change, and
-  the offset, which the scrollbar's thumb follows, is the one drawn."
+(defn- scroll-rows
+  "band-window-scroll's move of DELTA rows."
   [w delta]
   (def was (band-window-pieces w))
   (def max-off (band-window-max-offset w))
@@ -675,6 +685,35 @@
   (while (and (not= 0 step) (<= 0 (+ (band-window-offset w) step) max-off)
               (deep= was (band-window-pieces w)))
     (put w :top (+ (band-window-offset w) step)))
+  w)
+
+(defn- band-window-summary-scroll
+  "Before a move of DELTA rows (BEFORE) or after it: a move down at a
+  short band's end shows the turn's summary it left out under the reply
+  (band-window-ending), the rows past that end in reach; a move up back
+  to where the band ends on its own leaves it out again."
+  [w delta before]
+  (if before
+    (when (and (pos? delta) (not (w :summary-shown)) (band-window-at-bottom? w))
+      (def was (band-window-max-offset w))
+      (put w :summary-shown true)
+      (when (<= (band-window-max-offset w) was) (put w :summary-shown nil)))
+    (when (and (neg? delta) (w :summary-shown))
+      (def at (band-window-offset w))
+      (put w :summary-shown nil)
+      (when (> at (band-window-max-offset w)) (put w :summary-shown true)))))
+
+(defn band-window-scroll
+  "Move DELTA rows, negative for up -- on past them, a row at a time, while
+  the window would still draw what it drew (a window cut inside a record
+  or a wrapped line opens past its rows): every move shows a change, and
+  the offset, which the scrollbar's thumb follows, is the one drawn.  At
+  a short band's end, a move down shows the turn's summary
+  (band-window-summary-scroll)."
+  [w delta]
+  (band-window-summary-scroll w delta true)
+  (scroll-rows w delta)
+  (band-window-summary-scroll w delta false)
   w)
 
 (defn- word-tail-band-row?
@@ -697,12 +736,12 @@
   [w height]
   (cond (band-fragment? w height) 0
         (not (band-whole? w height))
-        (let [w (merge w {:height height})
+        (let [w (unshown-summary w height)
               opens (first (band-window-runs (merge w {:top (band-window-max-offset w)})))]
           (if (and (indexed? opens) (number? (first opens)) (nil? (get opens 2)) (pos? (opens 0))
                    (or (blank-band-row? (band-window-row w (opens 0))) (word-tail-band-row? w (opens 0))))
             1 2))
-        (let [w (merge w {:height height})
+        (let [w (unshown-summary w height)
               top (band-window-max-offset w)
               [s e] (or (last (or (w :prompt-spans) [])) [0 0])
               pin (band-window-pinned (merge w {:top top}))]
@@ -738,11 +777,8 @@
     (-- at))
   (set-band-window-offset w at))
 
-(defn band-window-page
-  "Move a page down (DIR 1) or up (-1) by the rows the window shows of the
-  content, not its height: the pinned prompt's header covers the top of
-  every page, and a whole height would skip the rows it covers.  The row
-  last seen stays in view, the page's first (down) or last (up)."
+(defn- page-rows
+  "band-window-page's move of a page, DIR 1 down or -1 up."
   [w dir]
   (def cur (band-window-offset w))
   (def run (band-content-run w cur))
@@ -789,6 +825,19 @@
           (def r (band-content-run w at))
           (when (and r (>= t 0) (>= (r 0) first-row)) (set at t))))
       (set-band-window-offset w at))))
+
+(defn band-window-page
+  "Move a page down (DIR 1) or up (-1) by the rows the window shows of the
+  content, not its height: the pinned prompt's header covers the top of
+  every page, and a whole height would skip the rows it covers.  The row
+  last seen stays in view, the page's first (down) or last (up).  At a
+  short band's end, a page down shows the turn's summary
+  (band-window-summary-scroll)."
+  [w dir]
+  (band-window-summary-scroll w dir true)
+  (page-rows w dir)
+  (band-window-summary-scroll w dir false)
+  w)
 
 (var omitted-row
   "(fn [n hover width &opt rows] -> [painted plain]): the pinned prompt's

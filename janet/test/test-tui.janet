@@ -4463,4 +4463,23 @@ print(json.dumps({"seen": seen}))
     (check (and end (string/find ">…sure, more words here and more" end))
            (string/format "40x%d End: the > stays, the … after it: %q" h end))))
 
+(deftest "on a short band, PgDn at the end of a long list reply shows its 'Worked for' summary, and it stays through the next frame"
+  (each [w h] [[80 16] [50 20]]
+    (def model (m/make-model :session-id "s"))
+    (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "Write 10 numbered short lines about owls" :text-rev 0})
+    (array/push (get-in model [:state :tail-rows])
+                @{:kind :text :role "assistant" :text-rev 0
+                  :text (string/join (seq [i :range [1 11]] (string i ". Owls are birds with a fact numbered " i " that wraps on narrow windows.")) "\n")})
+    (array/push (get-in model [:state :tail-rows])
+                @{:kind :finish-divider :text "" :outcome "completed" :worked @{:outcome "completed" :elapsed-ms 4800 :usage {:input 7400}}})
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/render-state model)
+    (defn summary [] (find |(string/find "Worked for 4.8s" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+    (check (nil? (summary)) (string/format "%dx%d: the band ends on the reply on its own" w h))
+    (frame/update model (msg/key :page-down))
+    (check (summary) (string/format "%dx%d: PgDn at the end shows the summary" w h))
+    (frame/render-state model)
+    (check (summary) (string/format "%dx%d: the next frame keeps it" w h))))
+
 (finish)
