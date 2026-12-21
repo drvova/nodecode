@@ -1093,6 +1093,14 @@
   (check (deep= @["say the word teal"] (units)) (string/format "t1 evicted again after /redo: %j" (units)))
   (check (not (string/find "say the word blue" (wire))) "and the model no longer reads it"))
 
+(deftest "evict: a percent short of one turn names the turn through which one goes, not a placeholder"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "one") (ask sid "two")
+  (def short (try (do (api/evict! sid 25 nil) nil)
+               ([e] (string (if (dictionary? e) (or (e :message) (e "message") (get-in e [:refusal :body "error" "message"]) (string/format "%j" e)) e)))))
+  (check (and short (string/find "25% of 2 turns is less than one turn: name more, or through t1" short)) (string "25% says why: " short))
+  (check (not (string/find "tN" short)) short))
+
 ((m :close))
 (deftest "the store's sessions: a rename is no activity, and a prompted session says so"
   (def st (store/open (util/path-join (scratch-home "store-activity") "history.jsonl")))

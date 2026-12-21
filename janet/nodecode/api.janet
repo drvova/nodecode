@@ -972,7 +972,8 @@
         (when (= 1 (length kept)) (refuse 409 "nothing_to_evict" (newest-kept)))
         (when (zero? n)
           (refuse 409 "nothing_to_evict"
-                  (string (or percent 50) "% of " (length kept) " turns is less than one turn: name more, or through tN")))
+                  (string (or percent 50) "% of " (length kept) " turns is less than one turn: name more, or through "
+                          (named (get units (- (length units) 2))))))
         (array/slice kept 0 (min n (dec (length kept)))))))
   # The tokens noted are those /context's turns list promised for them
   # (scaled to the newest round's measure), not a second estimate.
