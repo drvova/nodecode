@@ -197,9 +197,15 @@
   (commands/open-help-dialog model)
   (def d2 (dialog/current model))
   (put d2 :selection (find-index |(= "Ctrl+C" ($ :label)) (dialog/picker-visible-rows d2)))
+  (check (string/has-prefix? "enter/→ read" ((d2 :hint-for) d2)) ((d2 :hint-for) d2))
   (press model :enter)
-  (check (nil? (dialog/current model)) "a key's row closes")
-  (check (string/has-prefix? "Press Ctrl+C: " ((composer/active-status model) :text)) "and says which key to press"))
+  # A key's row reads how to press it on its own page, wrapped, not in a
+  # one-row status cut short; Esc goes back to Help.
+  (def page (dialog/current model))
+  (check (and page (= "Ctrl+C" (page :title))) (string/format "a key's row opens its page: %j" (and page (page :title))))
+  (check (find |(string/has-prefix? "Press Ctrl+C: " (or ($ :label) "")) (page :rows)) "which says which key to press")
+  (press model :escape)
+  (check (= d2 (dialog/current model)) "Esc goes back to Help"))
 
 (deftest "dialog: Ctrl+R history lists a prompt sent twice once"
   (def model (frame-model 100 30))
@@ -3262,7 +3268,7 @@
   (type-string model "ctrl")
   (def d (dialog/current model))
   (put d :selection (find-index |(= "Ctrl+C" ($ :label)) (dialog/picker-visible-rows d)))
-  (check (string/find "→  more" (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n")) "a key's row offers more")
+  (check (string/find "enter/→  read" (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n")) "a key's row offers reading it")
   (press model :right)
   (check (= "Ctrl+C" ((dialog/current model) :title)) ((dialog/current model) :title))
   (def page (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))

@@ -202,7 +202,7 @@
                        (string words " · also " (string/join more ", ")
                                (if (and empty-only (find |(= "Ctrl+D" $) more)) " (empty prompt)" "")))
              :search (or chords "")
-             # Enter says how; Right reads it whole, as a command's longer help.
+             # Enter or Right reads it whole, as a command's longer help.
              :value {:key-help how} :help how)))
    # Esc is no keymap action (it cannot be rebound), yet a search for it finds it.
    (let [how "Press Esc: close a menu or dialog, else stop the turn"]
@@ -273,11 +273,20 @@
 
 (defn open-help-dialog "The keyboard help dialog: `?` and /help." [model]
   (def rows (help-dialog-rows model))
-  # Enter on a command runs it, as if typed; a key's row says which key to press.
+  (var d nil)
+  # Right on a row reads its longer help, a sentence a row, wrapped.
+  (defn more [model v]
+    (if-let [r (find |(and (= v ($ :value)) ($ :help)) (d :rows))]
+      (open-command-help model d r)
+      # A key, or a command with nothing more to say: the list stays.
+      (dialog/set-dialog model d))
+    nil)
+  # Enter on a command runs it, as if typed; on a key's row it reads how to
+  # press it, as Right does: a one-row status cut the sentence short.
   (dialog/open-picker-dialog model (string "Shortcuts (" (length rows) ")") rows
                              (fn [model line]
                                (cond (string? line) (run-from-help model line)
-                                     (dictionary? line) (composer/show-status model (line :key-help)))
+                                     (dictionary? line) (more model line))
                                nil)
                              :searchable true :search-placeholder "Type to search shortcuts…"
                              :search-filter help-search
@@ -287,17 +296,12 @@
                              :label-column :most
                              # A command's row runs it; a key's row says how to press it.
                              :hint-for (fn [d]
-                                         (string "enter " (if (dictionary? (dialog/picker-highlighted-value d)) "how"
-                                                            (help-enter-word (dialog/picker-highlighted-row d)))
-                                                 (if (get (dialog/picker-highlighted-row d) :help) "  → more" "")
+                                         (string (if (dictionary? (dialog/picker-highlighted-value d)) "enter/→ read"
+                                                   (string "enter " (help-enter-word (dialog/picker-highlighted-row d))
+                                                           (if (get (dialog/picker-highlighted-row d) :help) "  → more" "")))
                                                  "  esc close  ↑↓ navigate")))
-  (def d (dialog/current model))
-  (put d :on-detail (fn [model v]
-                      (if-let [r (find |(and (= v ($ :value)) ($ :help)) (d :rows))]
-                        (open-command-help model d r)
-                        # A key, or a command with nothing more to say: the list stays.
-                        (dialog/set-dialog model d))
-                      nil))
+  (set d (dialog/current model))
+  (put d :on-detail more)
   nil)
 
 # ------------------------------------------------------- /history, Ctrl+R
