@@ -1547,4 +1547,27 @@
          (string "the header names the fork: " (paint/session-display-title model nil)))
   (set commands/api-call was))
 
+(deftest "sessions: Enter on a fork listed by its draft names it as the fork, not by the draft"
+  # Rewound to the start, the fork holds the prompt put back as a draft.
+  (def listed (map |(table/clone $) [@{"id" "s-p" "title" "say hi" "parent_id" :null "depth" 0
+                                       "updated_at" today "working_directory" "/w"}
+                                     @{"id" "s-pf" "title" :null "prompt" :null "parent_id" "s-p" "depth" 1
+                                       "updated_at" today "working_directory" "/w" "turn_count" 0}]))
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model listed))))
+  (def model (m/make-model :session-id "s-p"))
+  (frame/update model (msg/window-size 100 30))
+  (put (model :prompt-stashes) "s-pf" @{:text "say hi" :row 0 :col 6 :pastes @[] :images @[]})
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (frame/update model (msg/key :right))
+  (def r (find |(= "s-pf" ($ :value)) (d :rows)))
+  (check (and r (string/find "Draft: say hi" (r :label))) (string "the row reads its draft: " (and r (r :label))))
+  (dialog/picker-reseat-selection d "s-pf")
+  (frame/update model (msg/key :enter))
+  (check (= "say hi" (editor/value (model :editor))) "the draft comes back")
+  (check (= "Fork of say hi" (paint/session-display-title model nil))
+         (string "the header names the fork: " (paint/session-display-title model nil)))
+  (set commands/api-call was))
+
 (finish)

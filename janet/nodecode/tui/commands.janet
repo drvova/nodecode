@@ -537,7 +537,8 @@
             (array/push out (row :label heading :heading true)))))
       (def title (let [t (e "title")] (if (and (string? t) (pos? (length t))) t
                                         (let [p (e "prompt")] (if (and (string? p) (pos? (length p))) p
-                                                                (or (fork-name e) "(untitled)"))))))
+                                                                (if-let [d (e "draft")] (string "Draft: " d)
+                                                                  (or (fork-name e) "(untitled)")))))))
       (def r (row :label (tree-row-label depth (cond (nil? n) "" (open id) "▾ " "▸ ") title) :name title
                   :value id :title (e "title") :depth depth :forks n :where (e "working_directory")
                   :prompts (e "prompts")
@@ -676,11 +677,12 @@
   (filter |(or (= here ($ "id")) (parents ($ "id")) (and (string? ($ "title")) (string? ($ "parent_id")))
                (and drafted (get drafted ($ "id")))
                (pos? (or ($ "message_count") 1)))
-          # A session with no prompt yet is named by its draft.
+          # A session with no prompt yet is listed by its draft, kept apart
+          # from its prompt: the draft names the row, never the session.
           (map (fn [e]
                  (def d (and drafted (get drafted (e "id"))))
                  (if (and d (not (string? (e "title"))) (not (and (string? (e "prompt")) (pos? (length (e "prompt"))))))
-                   (merge e {"prompt" (string "Draft: " (util/first-line (string/trim (d :text))))})
+                   (merge e {"draft" (util/first-line (string/trim (d :text)))})
                    e))
                entries)))
 
@@ -745,7 +747,7 @@
   untitled one is named by its id SID, and by its folder CWD when that is
   not this shell's, when they are given."
   [model title &opt sid cwd]
-  (when (and title (not (string/has-prefix? "Draft: " title)))
+  (when title
     (put model :session-label (util/first-line (string/trim title))))
   # One row, never wrapped: a name cut under eight columns says nothing,
   # so a narrow window says less.
