@@ -2486,13 +2486,14 @@
                                                 (let [[name near] (verbs/resolve-choice (first words) (worlds/world-names))]
                                                   (if name [name] near)))]
                                    # No near name: the agents it takes, for that list
-                                   # holds only the ones found on this machine.  Words
+                                   # holds only the ones found on this machine, and the
+                                   # repository form its usage names.  Words
                                    # after a near name are more than an agent takes.
                                    (refuse-args model "import" said
                                                 (verbs/no-such-text "agent or folder" said
                                                                     (cond (nil? near)
                                                                           (string "/" (said-name "import") " takes an agent ("
-                                                                                  (verbs/joined (worlds/world-names)) ") or a folder; " found-here)
+                                                                                  (verbs/joined (worlds/world-names)) "), a folder or OWNER/REPO; " found-here)
                                                                           (or bare-word label-near) found-here
                                                                           (one? (length near))
                                                                           (string "/" (said-name "import") " " (first near) " takes nothing after it")
