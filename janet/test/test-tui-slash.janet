@@ -3937,6 +3937,18 @@
   (check (rows-carry? rows "ctrl+f  restore") (string/format "at 40x16 the footer still says full screen is on: %q" rows))
   (press model :escape))
 
+(deftest "a cramped footer keeps navigate when dropping full screen alone makes room for it"
+  (each w [80 82 84]
+    (def model (frame-model w 24))
+    (ig/ingest-submitted-prompt (model :state) "hello")
+    (dialog/open-picker-dialog model "Many" (seq [i :range [0 80]] (dialog/picker-row :label (string "r" i) :value i)) (fn [&] nil)
+                               :hint "enter select  esc close  ↑↓ navigate  tab next tab  f2 rename")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (rows-carry? rows "↑↓  navigate") (string/format "%dx24: navigate fits once full screen goes: %q" w rows))
+    (check (not (rows-carry? rows "full screen")) (string/format "%dx24: full screen gave way: %q" w rows))
+    (check (rows-carry? rows "f2  rename") (string/format "%dx24: the panel's own keys kept: %q" w rows))
+    (press model :escape)))
+
 (deftest "the one-row stub keeps the row Enter takes before Esc's word"
   (def model (frame-model 80 24))
   (ig/ingest-submitted-prompt (model :state) "hello")

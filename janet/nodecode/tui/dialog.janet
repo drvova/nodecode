@@ -2306,14 +2306,17 @@
 (defn- tight-units
   "UNITS, the footer's key hints, without the ones every list has when all
   of them would not fit ROOM: ↑↓ navigate first, then ctrl+f full screen
-  if it still does not fit.  The keys this panel alone has (tab, →, ←→)
-  are the ones kept."
+  in its place (the wider of the two) when that brings navigate back, and
+  both only when neither alone is enough.  The keys this panel alone has
+  (tab, →, ←→) are the ones kept."
   [units room]
   (defn width [us] (+ (sum (map |(lay/segs-display-width $) us)) (* 2 (max 0 (dec (length us))))))
   (defn without [us word] (filter (fn [u] (not (some |(= ($ :text) word) u))) us))
   (def fewer (without units " navigate"))
+  (def no-full-screen (without units " full screen"))
   (cond (<= (width units) room) units
         (<= (width fewer) room) fewer
+        (<= (width no-full-screen) room) no-full-screen
         (without fewer " full screen")))
 
 (def footer-hint-sets
