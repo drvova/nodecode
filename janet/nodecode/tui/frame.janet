@@ -451,7 +451,16 @@
              # Footed and short, its gap too, and the blank under the box.
              (= :landing-gaps (model :band-lent)) [band]
              # The menu short of rows: footed, the gap under the band is its too.
-             (= :menu (model :band-lent)) (cond menu-keeps-header (menu-band true) footed (menu-band false) [;(menu-band false) (blank)])
+             # Short, the band's rows given up under the header are blank down
+             # to the composer; a window one row short of them keeps the
+             # header and drops the blank, never the header over a blank.
+             (= :menu (model :band-lent))
+             (cond menu-keeps-header (menu-band true)
+                   footed (menu-band false)
+                   (model :band-gone)
+                   [header (layout/space :height (max 0 (min (model :band-gone)
+                                                             (- height 3 (length tray) (length composer-part) (length dropdown)))))]
+                   [band (blank)])
              # Footed, a menu a few rows short has the header's blanks and the gap: the header stays.
              (= :menu-pads (model :band-lent)) (menu-band true)
              # A turn running under a panel, or a band too short to read: the
