@@ -986,7 +986,7 @@
 
 (deftest "the probe names the bot, its maker, the invite and the channels, never the token"
   (def [text summary] ((d 'probe-channel) (section)))
-  (check (string/find "token: ok — bot nodebot (id 900), made by ada" text) text)
+  (check (string/find "bot token: ok — bot nodebot (id 900), made by ada" text) text)
   (check (string/find "intents: message content switched on (it was off)" text) "the one write the probe makes")
   (check (= 524288 (get-in (last (requests "PATCH" "/applications/@me")) [:json "flags"])) "the limited flag alone")
   (check (string/find "invite: https://discord.com/oauth2/authorize?client_id=APP&scope=bot%20applications.commands&permissions=326420778048" text))
@@ -997,7 +997,7 @@
   (check (= "nodebot, made by ada · message content switched on · in Acme · can close threads" summary) summary)
   (spit (util/path-join home "wrong-token") "nope")
   (def [bad] ((d 'probe-channel) (section "bot_token_file" (util/path-join home "wrong-token"))))
-  (check (string/find "token: unauthorized (401): the token is wrong or revoked" bad) bad)
+  (check (string/find "bot token: unauthorized (401): the token is wrong or revoked" bad) bad)
   (def [channels offer] ((d 'probe-channel-choices) (section)))
   (check (deep= @[["100" "#general  Acme"]] channels) "channels to pick from, by name")
   (check (= "nodebot is in Acme" (offer :found)))
@@ -1051,7 +1051,7 @@
   (def text (string/join said "\n"))
   (check (string/find "Set up Discord" text))
   (check (string/find "on its Bot page: Reset Token, then Copy" text) "the guide's steps")
-  (check (string/find "token: ok — bot nodebot (id 900), made by ada" text) "the check read the token")
+  (check (string/find "bot token: ok — bot nodebot (id 900), made by ada" text) "the check read the token")
   (check (string/find "intents: message content switched on (it was off)" text))
   (check (string/find "invite: https://discord.com/oauth2/authorize?client_id=APP" text) "the invite link")
   (check (not (string/find token text)) "the token is never shown")
@@ -1065,6 +1065,23 @@
   (check (= token (string/trim (slurp (configured "bot_token_file")))) "the token is in its file")
   (check-mode (configured "bot_token_file") 8r600 "mode 0600")
   (check (wait-until |(string/find "discord: running, connected" (lane-line)) 5)))
+
+(deftest "a token Discord refuses (401) is taken back: no Go on, nothing kept"
+  (config/set-in! ["channels" "discord"] {"api_base" (discord :url)
+                                          "gateway_url" (string "ws://127.0.0.1:" (discord :port) "/gateway")})
+  (cells/reload-cell "channel-discord")
+  (defn call [method path body]
+    (json/decode (json/encode (cells/api method path (and body (json/decode (json/encode body)))))))
+  (def script @["not-the-token"])
+  (def said @[])
+  (def setup (cs/new-setup call "discord"))
+  (cs/run setup (fn [text] (array/push said text))
+          (fn [&opt seconds] (if (empty? script) :eof (let [l (script 0)] (array/remove script 0) l))))
+  (def text (string/join said "\n"))
+  (check (string/find "bot token: unauthorized (401)" text) text)
+  (check (setup :check-failed) "the check reads as refused")
+  (check (= "bot token" (setup :refused)) "the bot token is the one refused")
+  (check (nil? (config/get-in ["channels" "discord" "bot_token_file"])) "the refused token is not kept"))
 
 ((discord :close))
 ((provider :close))

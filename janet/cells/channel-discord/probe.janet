@@ -75,7 +75,7 @@
   (def listed (and guilds (guilds :ok) (probe-array (guilds :body))))
   (def lonely (truthy? (and listed (empty? listed))))
   @{:problem (cond (not (me :ok))
-                   (string "token: " (if (= 401 (me :status))
+                   (string "bot token: " (if (= 401 (me :status))
                                        "unauthorized (401): the token is wrong or revoked; reset it on the Bot page of the developer portal and save the new one"
                                        (probe-failure me)))
                    (not (guilds :ok)) (string "guilds: " (probe-failure guilds))
@@ -162,7 +162,7 @@
   (when (me :ok)
     # A bot still on the old discriminators reads nodecode#4821.
     (def discriminator (json-string body "discriminator"))
-    (array/push lines (string "token: ok — bot " (json-string body "username")
+    (array/push lines (string "bot token: ok — bot " (json-string body "username")
                               (if (and discriminator (not= discriminator "0")) (string "#" discriminator) "")
                               " (id " bot-id ")"
                               (if (empty? makers) "" (string ", made by " (string/join makers ", ")))))
