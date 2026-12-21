@@ -1149,4 +1149,56 @@
     (check (or (index-of "floccinaucinihilipilif" rows) (find |(string/has-prefix? "↑" $) rows))
            (string/format "30x%d opens the word on its first row, or counts the rows above its tail: %q" h rows))))
 
+(deftest "band: at its bottom a short band opens on the reply's rows or counts the rows above, never a blank over hidden text"
+  (def word "Some critics treat the whole debate with floccinaucinihilipilificationfloccinaucinihilipilification.")
+  (def items (string (string/join (seq [i :range [1 25]] (string i ". Line number " i " about terminals and their long history.")) "\n")
+                     "\n25. Despite its age, the terminal is still one of the most powerful tools a developer has."))
+  (defn screen [w h newest]
+    (def model (m/make-model :session-id "s-short-band-top"))
+    (def at "2026-12-20T04:38:00Z")
+    (defn ev [id type payload] (ig/apply-event (model :state) {"type" type "payload" payload "metadata" {"turn_id" id "occurred_at" at}}))
+    (ev "t1" "turn.input_committed" {"content" [{"type" "text" "text" "Write a report"}] "disposition" "started" "role" "user"})
+    (ev "t1" "turn.assistant_message_completed"
+        {"message" {"content" (string "- **Postmortem**: a bullet with some words in it\n- another bullet\n\n"
+                                      (string/join (seq [i :range [0 12]] (string "Para " i " text.")) "\n\n") "\n\n" word)}})
+    (ev "t1" "turn.completed" {"rounds" 1})
+    (case newest
+      :sleep (do (ev "t2" "turn.input_committed" {"content" [{"type" "text" "text" "Run sleep 5 then say done"}] "disposition" "started" "role" "user"})
+               (ev "t2" "turn.started" {"model" "m1" "provider" "mock"})
+               (ev "t2" "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(ev/sleep 5)\"}"})
+               (ev "t2" "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "content" "nil" "is-error" false})
+               (ev "t2" "turn.assistant_message_completed" {"message" {"content" "done"}})
+               (ev "t2" "turn.completed" {"rounds" 1}))
+      :items (do (ev "t3" "turn.input_committed" {"content" [{"type" "text" "text" "Write about 25 short numbered lines"}] "disposition" "started" "role" "user"})
+               (ev "t3" "turn.assistant_message_completed" {"message" {"content" items}})
+               (ev "t3" "turn.completed" {"rounds" 1})))
+    (frame/update model (msg/window-size w h))
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  (defn band-top [rows]
+    # The first row under the header and its blank pad.
+    (def head (find-index |(not= "" $) rows))
+    (find |(not= "" $) (array/slice rows (inc head))))
+  # An 8-row window: the header's blanks go to a band of three that shows
+  # more of the cut reply, not a blank over two of its rows.
+  (def rows (screen 30 8 :items))
+  (check (index-of "still one of the" rows) (string/format "30x8 shows the item's earlier row: %q" rows))
+  (check (= "still one of the" (rows 1)) (string/format "30x8: straight under the header: %q" rows))
+  (def rows (screen 20 8 :word))
+  (check (and (string/has-suffix? "ion." (rows 3)) (all |(not= "" $) (array/slice rows 1 4)))
+         (string/format "20x8: three rows of the word under the header: %q" rows))
+  # A taller window never shows fewer of its rows.
+  (each h [9 10]
+    (def rows (screen 30 h :items))
+    (check (and (index-of "still one of the" rows) (index-of "the terminal is" rows))
+           (string/format "30x%d shows no less than 30x8: %q" h rows)))
+  # A band opening on a blank with text above counts the rows above instead.
+  (each [w h newest] [[60 14 :sleep] [60 15 nil] [80 15 nil]]
+    (def rows (screen w h newest))
+    (def top (band-top rows))
+    (check (or (string/has-prefix? "↑ " top) (string/has-prefix? "✓ " top))
+           (string/format "%dx%d: the band opens on the count or the call, not a blank over them: %q" w h rows))))
+
 (finish)

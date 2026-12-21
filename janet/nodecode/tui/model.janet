@@ -583,10 +583,22 @@
   # (the count says the line goes on above them).
   (when (and (empty? prefix) (pos? top) (> room 1) (band-window-at-bottom? w))
     (def pad (- (+ top room) (w :count)))
-    (when (and (pos? pad) (> (+ pad (band-trailing-blanks w)) 1))
-      (-- room)
-      (set top (min top (- (w :count) room)))
-      (array/push prefix [:hidden top])))
+    (cond
+      (and (pos? pad) (> (+ pad (band-trailing-blanks w)) 1))
+      (do (-- room)
+        (set top (min top (- (w :count) room)))
+        (array/push prefix [:hidden top]))
+      # Nor does it open on a row that shows nothing of a reply (a blank,
+      # an earlier turn's summary) with text above it: the rows over it
+      # would be hidden unsaid.  The row counts them instead, as a window
+      # one row taller does -- where the band has room for the turn's
+      # summary: one that gave the summary up for the reply has none for
+      # a count either.
+      (and (summary-band-row? (band-window-row w top)) (not (picture-band-row? w top))
+           (>= ((band-window-ending w) :count) (- (w :count) (band-trailing-blanks w)))
+           (not (all blank-band-row? (band-window-range w 0 top))))
+      (do (++ top) (-- room)
+        (array/push prefix [:hidden top]))))
   (if (and (pos? room) (< top (w :count)))
     [;prefix [top (min room (- (w :count) top))]]
     prefix))
@@ -957,7 +969,11 @@
                        # (Both, where the band of three shows more than the
                        # band of two: the reply whole, or opening on a row
                        # to start from, not a blank or a word's tail.)
-                       (and (not (shell-footer? h)) (not docked) (= base 1) (> (band-reading band 3) (band-reading band 2))) :header-pads
+                       # A reply cut either way takes them too where its rows
+                       # read no worse: more of it, not a blank over it.
+                       (and (not (shell-footer? h)) (not docked) (= base 1)
+                            (let [two (band-reading band 2) three (band-reading band 3)]
+                              (or (> three two) (and (< 0 two 3) (>= three two))))) :header-pads
                        (and (not (shell-footer? h)) (not docked) (= base 1)) :header-pad
                        # Past that, a blank of theirs, or both, go where they
                        # show more of the newest turn (band-reading): a band
@@ -966,6 +982,12 @@
                        # a row shorter shows them.
                        (and (not (shell-footer? h)) (not docked) (> (band-reading band (+ base 1)) (band-reading band base))) :header-pad
                        (and (not (shell-footer? h)) (not docked) (> (band-reading band (+ base 2)) (band-reading band base))) :header-pads
+                       # A reply cut at the band's top either way takes both
+                       # where its rows read no worse: more of it, not blanks
+                       # over it (an 8-row window's band of three shows it so).
+                       (and (not (shell-footer? h)) (not docked)
+                            (let [now (band-reading band base)]
+                              (and (< 0 now 3) (>= (band-reading band (+ base 2)) now)))) :header-pads
                        (not (shell-footer? h)) nil
                        (not docked) nil
                        (neg? base) nil
