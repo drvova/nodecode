@@ -1843,7 +1843,7 @@ print(json.dumps(res))
   (check (nil? (dialog/current model)) (string "no list opens: " (get (dialog/current model) :title)))
   (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
   (check (string/find "Nothing saved" screen) screen)
-  (check (string/has-suffix? "… read" (status-shown model)) (status-shown model))
+  (check (= "Nothing saved:…" (string/trim (status-shown model))) (status-shown model))
   # An answer of several lines still opens the list.
   (composer/show-status model "one\ntwo\nthree")
   (check (= "Answer" (get (dialog/current model) :title)) "several lines open the Answer list"))
@@ -5233,9 +5233,15 @@ print(json.dumps(res))
   (put model :term-width 40)
   (composer/show-status model "Already a fresh session: nothing to clear")
   (check (= "Already a fresh session:…" (string/trim (status-shown model))) (status-shown model))
-  # A long one still says a click reads it.
+  # A note on the 30-column row keeps its words, cut at a word, with no
+  # read hint taking them; a failure still says a click reads it.
   (put model :term-width 30)
-  (composer/show-status model "Nothing saved: channel-discord is off again")
+  (each [said want] [["Already in this session" "Already in this…"]
+                     ["Already a fresh session: nothing to clear" "Already a fresh…"]
+                     ["Nothing saved: channel-discord is off again" "Nothing saved:…"]]
+    (composer/show-status model said)
+    (check (= want (string/trim (status-shown model))) (status-shown model)))
+  (composer/show-status model "Nothing saved: channel-discord is off again" :error-p true)
   (check (string/has-suffix? "… read" (status-shown model)) (status-shown model))
   (put model :composer-status nil))
 

@@ -209,19 +209,28 @@
   (def hint (string said ": click to read"))
   (if (<= (text/display-width hint) room) hint said))
 
+(defn- read-through?
+  "Whether status S, saying SAID, is to be read through: a failure, an
+  answer of several lines, or a note that ends in what to do (:wrap)."
+  [s said]
+  (truthy? (or (s :error-p) (s :wrap) (string/find "\n" said))))
+
 (defn cut-row-text
-  "SAID on one row of ROOM columns, and whether it was cut: cut, it ends on
-  an … and that a click shows the rest -- ` click to read' where that
-  leaves the words 12 columns, ` read' where it leaves them 8.  Where the
-  words alone, cut at a word, show half of SAID and with the hint would
-  not, they keep the row (`Already a fresh session:…', not `Already a
-  fres… click to read'): a click reads it all the same."
-  [said room]
+  "SAID on one row of ROOM columns, and whether it was cut.  A note keeps
+  the row for its words, cut at a word with an … (`Already in this…'): a
+  click reads it all the same, and a hint there would take the very words
+  that say what happened.  One meant to be READ through (read-through?)
+  ends on that a click shows the rest -- ` click to read' where that
+  leaves the words 12 columns, ` read' where it leaves them 8 -- unless
+  the words alone, cut at a word, show half of SAID and with the hint
+  would not."
+  [said room &opt read]
   (def joined (string/join (status-text-lines said room) " "))
   (def half (/ (text/display-width joined) 2))
   (def alone (text/clip-at-word joined room))
-  (def hint (get (find (fn [[h least]] (>= (- room (text/display-width h)) least))
-                       [[" click to read" 12] [" read" 8]]) 0))
+  (def hint (when read
+              (get (find (fn [[h least]] (>= (- room (text/display-width h)) least))
+                         [[" click to read" 12] [" read" 8]]) 0)))
   (def words (when hint (text/clip joined (- room (text/display-width hint)))))
   (defn shown [cut] (dec (text/display-width cut)))
   (cond (<= (text/display-width joined) room) [joined false]
@@ -272,10 +281,10 @@
     (def lead (if empty status-lead ""))
     (def said (status-said model s))
     (def lines (cond (not empty) (status-text-lines said width)
-                     (or (s :error-p) (s :wrap) (string/find "\n" said))
+                     (read-through? s said)
                      (map |(string status-lead $) (status-text-lines said room))
                      @[(string status-lead (text/clip-at-word said room))]))
-    (def one (when (= 1 cap) (cut-row-text said (min room (status-width model)))))
+    (def one (when (= 1 cap) (cut-row-text said (min room (status-width model)) (read-through? s said))))
     (def cut (if one (one 1) (> (length lines) cap)))
     [(cond one @[(string lead (one 0))]
            (not cut) lines
@@ -1013,7 +1022,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   # A draft that fills the composer leaves its status one row: the status
   # runs on there, cut with an "…", and a click reads it whole.
   (def under-room (under-status-rows model))
-  (def under-one (when (and under (= 1 under-room) (> (length status-lines) 1)) (cut-row-text (status-said model status) columns)))
+  (def under-one (when (and under (= 1 under-room) (> (length status-lines) 1)) (let [said (status-said model status)] (cut-row-text said columns (read-through? status said)))))
   (def under-cut (if under-one (under-one 1) (and under (> (length status-lines) under-room))))
   (def under-lines
     (cond (not under) @[]
