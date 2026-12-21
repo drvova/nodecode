@@ -2269,11 +2269,21 @@
                                                    (verbs/leading-choice (filter |(not (empty? $)) (string/split " " t)) amount?))
                                                  []))
                           (cond
+                            # A session with no prompt has nothing to drop: said
+                            # whatever was typed, before any menu opens, as /export
+                            # and /fork do, and before any example names a turn it
+                            # does not have.  An amount typed keeps its line, as any
+                            # refusal does.  Each named by the word typed: /compact
+                            # is told "Nothing to compact".
+                            (paint/home-screen? model) (let [why (string "Nothing to " (said-name "evict") " yet: the session has no prompt")]
+                                                         (if (empty? t) (show model why) (composer/refuse-line model line why)))
+                            # A fork not yet sent says why it has nothing of its own.
+                            (m/unsent-fork? model) (let [why (home/unsent-fork-text (said-name "evict") model)]
+                                                     (if (empty? t) (show model why :wrap true) (composer/refuse-line model line why)))
                             # One turn held is the newest, which is never evicted:
                             # whatever was typed, nothing can go, so no example
-                            # names it and no menu opens.  A fork not yet sent
-                            # says why it has nothing of its own, below.
-                            (and (one? (length held)) (not (m/unsent-fork? model)))
+                            # names it and no menu opens.
+                            (one? (length held))
                             (let [why (string "Only " (tn (first held)) " is in the context, and the newest turn is never evicted")]
                               (if (empty? t) (show model why) (composer/refuse-line model line why)))
                             choice
@@ -2302,14 +2312,6 @@
                             (not (or (empty? t) through valid))
                             (refuse-args model "evict" args (verbs/no-such-text "amount" t (string "/" (said-name "evict") " takes all, half, a quarter, three quarters, a percent or through TURN (" example ")")
                                                                 :near (get (verbs/resolve-choice t amount-words) 1)))
-                            # A session with no prompt has nothing to drop: said
-                            # before any menu opens, as /export and /fork do.
-                            # An amount typed keeps its line, as any refusal does.
-                            # Each named by the word typed: /compact is told "Nothing to compact".
-                            (paint/home-screen? model) (let [why (string "Nothing to " (said-name "evict") " yet: the session has no prompt")]
-                                                         (if (empty? t) (show model why) (composer/refuse-line model line why)))
-                            (m/unsent-fork? model) (let [why (home/unsent-fork-text (said-name "evict") model)]
-                                                     (if (empty? t) (show model why :wrap true) (composer/refuse-line model line why)))
                             # Known here: the gateway would only refuse it, in its own words.
                             (model :turn-in-flight) (let [why (tree/turn-running-text (string/trimr line))]
                                                       (if (empty? t) (show model why) (composer/refuse-line model line why)))

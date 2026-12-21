@@ -4719,4 +4719,22 @@ print(json.dumps(res))
   (net/close server)
   (util/rm-rf (string (os/cwd) "/exp-resize-test")))
 
+(deftest "/evict with a slip on a session with no prompt or an unsent fork says nothing can go, naming no turn it lacks"
+  (stub)
+  (def model (frame-model))
+  (each args ["3/4" "halff" "through" "through t5" "t1" "200"]
+    (editor/reset (model :editor))
+    (run-line model (string "/evict " args))
+    (check (= "Nothing to evict yet: the session has no prompt" (status-said model)) (string "/evict " args ": " (status-said model)))
+    (check (= (string "/evict " args) (editor/value (model :editor))) "the line typed is kept"))
+  (editor/reset (model :editor))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (put model :standby-fork @{"id" "s-home" "parent_id" "s-up" "message_count" 0 "unsent" true})
+  (each args ["3/4" "through"]
+    (editor/reset (model :editor))
+    (run-line model (string "/evict " args))
+    (check (string/has-prefix? "Nothing to evict yet: " (status-said model)) (string "an unsent fork, /evict " args ": " (status-said model)))
+    (check (not (string/find "t1" (status-said model))) "no example names a turn"))
+  (check (empty? calls) "and the gateway is not asked"))
+
 (finish)

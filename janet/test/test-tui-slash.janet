@@ -2809,6 +2809,9 @@
 
 (deftest "slash: a refusal after an alias names the alias typed"
   (def model (frame-model 100 30))
+  (each id ["t1" "t2"]
+    (array/push ((model :state) :tail-rows) @{:kind :text :role "user" :turn-id id :text "q"}
+                @{:kind :text :role "assistant" :turn-id id :text "a"}))
   (commands/execute-slash-command model "/compact nope")
   (check (= "No amount named “nope”: /compact takes all, half, a quarter, three quarters, a percent or through TURN (t1)" (status-said model)) (status-said model))
   (editor/reset (model :editor))
@@ -3630,6 +3633,9 @@
   (check (string/find "model's context" (evict :detail)) (string "the summary says the context the page does: " (evict :detail)))
   (check (string/find "three quarters" (evict :usage)) (evict :usage))
   (def model (frame-model 80 24))
+  (each id ["t1" "t2"]
+    (array/push ((model :state) :tail-rows) @{:kind :text :role "user" :turn-id id :text "q"}
+                @{:kind :text :role "assistant" :turn-id id :text "a"}))
   (type-string model "/evict nope")
   (press model :enter)
   (check (string/find "three quarters" (status-said model)) (status-said model)))
