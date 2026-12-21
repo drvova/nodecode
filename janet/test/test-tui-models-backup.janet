@@ -1103,4 +1103,28 @@
   (config/set-in! ["providers" "acme"] before)
   (set models/api-call was))
 
+(deftest "/settings > Default model badges the configured default, not this session's pinned model, and lands the pinned one as the default"
+  (def model (m/make-model :session-id "s-mb-default-pin"))
+  (frame/update model (msg/window-size 80 24))
+  (config/set-in! ["general" "default_model"] @{"provider" "acme" "model" "m1"})
+  (config/invalidate)
+  # This session runs on m2, pinned; the default stays m1.
+  (put model :target @{"provider" "acme" "model" "m2"})
+  (models/open-models-picker model :lands :default)
+  (def d (dialog/current model))
+  (def rows (dialog/picker-visible-rows d))
+  (defn badge-of [name] (get-in (find |(= name ($ :label)) rows) [:badge 0]))
+  (check (= "default" (badge-of "m1")) (string/format "the default says so: %j" (badge-of "m1")))
+  (check (nil? (badge-of "m2")) (string/format "the session's pin is not the default: %j" (badge-of "m2")))
+  (check (= "m1" ((dialog/picker-highlighted-row d) :label)) "the list opens on the default")
+  (highlight model "m2")
+  (check (string/find "enter select" ((d :hint-for) d)) ((d :hint-for) d))
+  (press model :enter)
+  (check (not= "m2 is already the default model" (get (composer/active-status model) :text)) "not refused as the default")
+  (check (= "m2" (config/get-in ["general" "default_model" "model"])) "the pinned model is now the default")
+  (dialog/set-dialog model nil)
+  (put model :return-to nil) (put model :return-on-pick nil)
+  (config/set-in! ["general" "default_model"] @{"provider" "acme" "model" "m1"})
+  (config/invalidate))
+
 (finish)

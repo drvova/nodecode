@@ -718,10 +718,17 @@
     (var d nil)
     # Setup's model step has no tabs: it picks the main model alone.
     (defn on-tab [] (if setup "main" (get-in d [:tabs (or (d :tab) 0) :value])))
+    # The model the list is about: picked as the default (/settings), the
+    # configured default, badged "default"; else the one this session runs
+    # on, "main".  A session pinned to another model is not the default.
+    (def own-badge (if (= lands :default) "default" "main"))
+    (defn own-target []
+      (def t (or (if (= lands :default) (try (provider/target) ([_] nil)) (model :target)) {}))
+      [(get t "provider") (get t "model")])
     # The default model, picked as the default (/settings): nothing to
     # change, so Enter is not offered there, and says so in place.
     (defn default-already? [r]
-      (and (= lands :default) (not setup) (not then) (= "main" (on-tab)) (= "main" (get-in r [:badge 0]))))
+      (and (= lands :default) (not setup) (not then) (= "main" (on-tab)) (= "default" (get-in r [:badge 0]))))
     (set d (dialog/open-picker-dialog
              model "Models" @[]
              (fn [model tokens]
@@ -870,12 +877,13 @@
             (dialog/picker-reseat-selection d select)
             (dialog/picker-seat-top d)))
     (defn mark-rows []
-      # The model this session runs on says so: "main", which reads true
-      # on Auxiliary too, where it is not the auxiliary's own pick.
-      (let [t (or (model :target) {})]
+      # The model the list is about says so ("main" for this session's,
+      # "default" from /settings), which reads true on Auxiliary too, where
+      # it is not the auxiliary's own pick.
+      (let [own (own-target)]
         (each r model-rows
-          (when (deep= (r :value) [(get t "provider") (get t "model")])
-            (put r :badge ["main" :success]))))
+          (when (deep= (r :value) own)
+            (put r :badge [own-badge :success]))))
       # The ones the chain holds say their place, on every tab that lists
       # the models (Add a backup is handed the chain; the others read it).
       (each [i b] (pairs (or chain (chain-pairs state)))
@@ -895,9 +903,9 @@
       (read-into "/api/gateway/decider-model" "decider" (fn [v] (set decider v))))
     (when (= lands :backup) (put d :title "Add a backup"))
     (var seated false)
-    # Back on Main, the selection is on the model in use.
-    (put d :seat-value (fn [d] (when (= "main" (on-tab))
-                                 (let [t (or (model :target) {})] [(get t "provider") (get t "model")]))))
+    # Back on Main, the selection is on the model in use (the default's,
+    # from /settings).
+    (put d :seat-value (fn [d] (when (= "main" (on-tab)) (own-target))))
     (defn take-models [model v]
       (when (= d (dialog/current model))
         (set load-error (v :error))
@@ -912,10 +920,10 @@
         (put d :empty-label (cond (v :error) (v :error)
                                   (and provider setup) (string "No models found under " provider ": ← back to the providers")
                                   "No models found"))
-        (def t (or (model :target) {}))
         (when (and (not seated) (not select) (= "main" (on-tab)))
           (def visible (dialog/picker-visible-rows d))
-          (put d :selection (or (find-index |(deep= ($ :value) [(get t "provider") (get t "model")]) visible)
+          (def own (own-target))
+          (put d :selection (or (find-index |(deep= ($ :value) own) visible)
                                 # Past the Connect row and the provider's heading,
                                 # which setup's list has neither of.
                                 (dialog/past-headings visible (if (and provider (not setup)) 2 0) 1))))
