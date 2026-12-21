@@ -3139,6 +3139,7 @@
   "TEXT too tall for the composer opened as a searchable list titled TITLE.
   ERROR-P: TEXT is a refusal or failure read whole, in the danger tone and
   with no search -- it is a few lines to read, not an answer to search.
+  Nor is a one-line note searched: it is read whole, its wrapped rows only.
   KEEPS-DRAFT: the panel docks over the composer's draft, which stays in
   view (`kept-draft-rows'): TEXT speaks of that line."
   [model text title &named error-p keeps-draft]
@@ -3148,7 +3149,7 @@
   (def rows (seq [line :in (string/split "\n" text)]
               (picker-row :label line :search (string/ascii-lower line) :wrap composer/status-text-lines
                           :tone (when error-p :danger))))
-  (if error-p
+  (if (or error-p (not (string/find "\n" text)))
     (open-picker-dialog model (or title "Answer") rows nil :keeps-draft (truthy? keeps-draft))
     (open-picker-dialog model (or title "Answer") rows nil :keeps-draft (truthy? keeps-draft)
                         :searchable true :search-placeholder "Type to search the answer…"

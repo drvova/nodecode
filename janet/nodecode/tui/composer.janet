@@ -254,15 +254,17 @@
   kept to fix under it, in view: what its cut row left out can be read
   beside the line it speaks of.  A refusal or failure is titled by the
   command it answers (`Error' under any other line) and keeps its danger
-  tone."
+  tone; a one-line note (the exit guard's) is a `Note', an answer of
+  several lines an `Answer'."
   [model]
   (when-let [s (and answer-list-hook (active-status model))]
     # It stays the composer's, under its line: the sheet's key row is not
     # given to a cut copy of the text the sheet shows whole.
     (put s :epoch -1)
     (def command (get (peg/match ~(* (any :s) (<- (* "/" (some (if-not :s 1))))) (or (s :draft) "")) 0))
-    (def title (cond (not (s :error-p)) "Answer" command command "Error"))
-    (answer-list-hook model (status-said model s) title :error-p (s :error-p)
+    (def said (status-said model s))
+    (def title (cond (s :error-p) (or command "Error") (string/find "\n" said) "Answer" "Note"))
+    (answer-list-hook model said title :error-p (s :error-p)
                       :keeps-draft (pos? (length (composer-draft model))))
     true))
 
