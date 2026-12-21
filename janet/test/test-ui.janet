@@ -838,4 +838,10 @@
   (def short (text/wrap "see https://a.io/guides/advanced/configuration/networking/proxies" 32 :soft true))
   (check (= "see https://a.io/guides/" (first short)) (string/format "a host that fits stays on the row: %q" short)))
 
+(deftest "text: put-at-column replaces a painted row's character at a column, its escapes kept"
+  (check (= "\e[1mab…\e[0m d" (text/put-at-column "\e[1mabc\e[0m d" 2 "…")) "inside a styled run")
+  (check (= "abc…d" (text/put-at-column "abc d" 3 "…")) "a blank")
+  (check (= "a… b" (text/put-at-column "a日b" 1 "…")) "a wide character gives way to the glyph and a blank")
+  (check (= "abc" (text/put-at-column "abc" 5 "…")) "past the last column, the row as it is"))
+
 (finish)

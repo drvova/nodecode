@@ -27,6 +27,7 @@
 #   (wrap s w)                s's wrapped lines, trailing blanks trimmed
 #   (cap-lines lines most w)  at most MOST lines, the last marked … when cut
 #   (strip-escapes s)         s without its SGR / OSC escape sequences
+#   (put-at-column s c g)     painted s with column c's character g
 #   (settled-length s)        bytes of s that end on a whole grapheme so far
 #
 # A segment is a table with a :text and whatever style keys its renderer
@@ -529,6 +530,22 @@
 
 # ------------------------------------------------------------ escapes
 
+(defn- escape-length
+  "The byte length of the SGR / OSC escape sequence at I of ROW, or nil."
+  [row i]
+  (when (= 27 (in row i))
+    (def n (length row))
+    (def nb (get row (inc i)))
+    (var j (+ i 2))
+    (cond
+      (= nb (chr "["))
+      (do (while (and (< j n) (not (<= 64 (in row j) 126))) (++ j)) (- (inc j) i))
+      (= nb (chr "]"))
+      (do (while (and (< j n) (not= 7 (in row j)) (not (and (= 27 (in row j)) (= (chr "\\") (get row (inc j))))))
+            (++ j))
+          (- (if (and (< j n) (= 7 (in row j))) (inc j) (+ j 2)) i))
+      2)))
+
 (defn strip-escapes
   "ROW with its escape sequences removed: the characters a display column
   indexes, and what a copy carries."
@@ -537,19 +554,26 @@
   (var i 0)
   (def n (length row))
   (while (< i n)
-    (def b (in row i))
-    (if (= b 27)
-      (let [nb (get row (inc i))]
-        (cond
-          (= nb (chr "["))
-          (do (+= i 2) (while (and (< i n) (not (<= 64 (in row i) 126))) (++ i)) (++ i))
-          (= nb (chr "]"))
-          (do (+= i 2)
-            (while (and (< i n) (not= 7 (in row i)) (not (and (= 27 (in row i)) (= (chr "\\") (get row (inc i))))))
-              (++ i))
-            (if (and (< i n) (= 7 (in row i))) (++ i) (+= i 2)))
-          (+= i 2)))
-      (do (buffer/push-byte out b) (++ i))))
+    (if-let [e (escape-length row i)]
+      (+= i e)
+      (do (buffer/push-byte out (in row i)) (++ i))))
+  (string out))
+
+(defn put-at-column
+  "Painted ROW with the character at display column COL replaced by
+  GLYPH, one column wide, in the style it stood in (a wide character
+  gives way to GLYPH and a blank); ROW as it is past its last column."
+  [row col glyph]
+  (def out @"")
+  (var i 0)
+  (var at 0)
+  (def n (length row))
+  (while (< i n)
+    (if-let [e (escape-length row i)]
+      (do (buffer/push out (string/slice row i (+ i e))) (+= i e))
+      (let [[c len] (char-width-at row i)]
+        (buffer/push out (if (= at col) (string glyph (spaces (dec c))) (string/slice row i (+ i len))))
+        (+= at c) (+= i len))))
   (string out))
 
 # ------------------------------------------------------------ segments

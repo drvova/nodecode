@@ -857,4 +857,34 @@
       (check (not= "" (string/trim (get vis (inc at) "x"))) (string/format "at %d a blank under the count: %q" off vis))))
   (check seen "a count shows"))
 
+(deftest "band: a pinned prompt cut after a wrapped line's first row ends that row with an …"
+  (defn pinned-rows [prompt h]
+    (def st (ig/make-state))
+    (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}
+                        "payload" {"content" prompt "disposition" "started" "role" "user"}})
+    (ig/ingest-message-fact st "assistant" (string/join (seq [i :range [0 30]] (string "Line " i " of the reply.")) "\n\n") :turn-id "t1")
+    (def [lines plains refs _ facts] (lay/transcript-line-table (lay/project-state st :width 66)))
+    (def w (m/make-band-window :height h))
+    (put w :width 66)
+    (m/band-window-set-lines w lines plains refs nil nil nil facts)
+    (m/band-window-goto-bottom w)
+    (def vis (m/band-window-visible w))
+    (def at (find-index |(string/find "lines above" ($ 1)) vis))
+    (map |(string/trimr (lay/plain-frame-row ($ 0))) (array/slice vis 0 (or at 0))))
+  # A one-line prompt wrapped in two rows, pinned in one.
+  (def one (pinned-rows "Run sleep 3 then say done in a short paragraph of about forty words" 8))
+  (check (= 1 (length one)) (string/format "a one-row pin: %q" one))
+  (check (string/has-prefix? "Run sleep 3 then say done in a short paragraph of…" (string/trim (get one 0 "")))
+         (string/format "its row says the line goes on: %q" one))
+  (check (string/has-suffix? "AM" (get one 0 "")) (string/format "the clock kept: %q" one))
+  # Pinned whole, nothing is cut.
+  (def whole (pinned-rows "Run sleep 3 then say done in a short paragraph of about forty words" 9))
+  (check (not (find |(string/find "…" $) whole)) (string/format "a whole pin has no …: %q" whole))
+  # A long prompt's last line, wrapped, shows its first row under the marker.
+  (def long (pinned-rows (string/join [;(seq [i :range [0 8]] (string "line " i))
+                                       "- see https://example.com/a/really/long/url/that/should/wrap/sensible.html for more"] "\n") 14))
+  (def last-row (find |(string/find "see https" $) long))
+  (check (and (find |(string/find "omitted" $) long) last-row) (string/format "the marker and the last line: %q" long))
+  (check (and last-row (string/has-suffix? "…" last-row)) (string/format "the last line's cut row ends on an …: %q" long)))
+
 (finish)

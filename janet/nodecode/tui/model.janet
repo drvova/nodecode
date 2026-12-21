@@ -31,6 +31,7 @@
 (import ./editor)
 (import ./keys)
 (import ./theme)
+(import ../ui/text)
 (import ./transcript/ingest :as ig)
 
 # ------------------------------------------------------------------ geometry
@@ -494,7 +495,8 @@
   (if (>= (- text-end at) room) at end))
 
 (defn band-window-pieces
-  "The window's runs: [start count] of content rows, :spacer, [:hidden N]
+  "The window's runs: [start count] of content rows ([start count :pin]
+  the pinned prompt's), :spacer, [:hidden N]
   (the spacer over N answer rows under the pin), or [:omitted
   N prompt-start], the pinned prompt's header first."
   [w]
@@ -507,12 +509,12 @@
     (def pspan (find |(and (<= ($ 0) start) (< start ($ 1))) (w :prompt-spans)))
     (def [_ _ spacer omitted] (band-window-prompt-header w pspan (band-window-at-bottom? w)))
     (def [from head last marker] (if (pos? omitted) (pin-cut pspan start rows) [start rows false false]))
-    (when (pos? head) (array/push prefix [from head]))
+    (when (pos? head) (array/push prefix [from head :pin]))
     (when marker
       # One line hidden is that line, in the marker's own row: a marker
       # would cover what it stands for and save nothing.
       (array/push prefix (if (= 1 omitted)
-                           [(max (+ from head) (inc (pspan 0))) 1]
+                           [(max (+ from head) (inc (pspan 0))) 1 :pin]
                            [:omitted omitted (pspan 0)]))
       # The last line wrapped shows its first row: its last is a fragment
       # (a lone `|'), saying nothing of the prompt.  A line the rows over
@@ -520,7 +522,7 @@
       (when last
         (var at (- (pspan 1) 2))
         (while (and (> at (+ from head)) (get-in (band-window-row w at) [3 :continues])) (-- at))
-        (array/push prefix [(if (> at (+ from head)) at (- (pspan 1) 2)) 1])))
+        (array/push prefix [(if (> at (+ from head)) at (- (pspan 1) 2)) 1 :pin])))
     (when (> spacer 1) (array/push prefix [(dec (pspan 1)) 1]))
     # The row under the pin says how much of the answer it covers: a blank
     # there read as the answer starting mid-way.
@@ -586,12 +588,28 @@
   that covers part of its answer; set by the frame, which paints."
   (fn [n width] (def t (string "↑ " n " line" (if (= n 1) "" "s") " above")) [t t]))
 
+(defn- pin-row-cut
+  "Pinned prompt ENTRY, a wrapped line's row shown without the rows after
+  it, painted with an … where its words end: the pin reads as the whole
+  line otherwise.  The … stands after the last word where a blank is free
+  (two kept before a clock at its right), else on the last word's end."
+  [entry]
+  (def [painted plain ref facts] entry)
+  (def aside (get facts :aside))
+  (def text (string/trimr (if (and aside (string/has-suffix? aside (string/trimr plain)))
+                            (string/slice (string/trimr plain) 0 (- (length (string/trimr plain)) (length aside)))
+                            plain)))
+  (def end (text/display-width text))
+  (def free (- (text/display-width plain) end (if aside (+ 2 (text/display-width aside)) 0)))
+  [(text/put-at-column painted (if (pos? free) end (dec end)) "…") plain ref facts])
+
 (defn band-window-visible
   "The rows the window shows: [[painted plain ref] ...], at most HEIGHT; a
   pinned prompt's rows first, then the content under it."
   [w &opt hover-row]
   (def out @[])
-  (each piece (band-window-pieces w)
+  (def pieces (band-window-pieces w))
+  (eachp [k piece] pieces
     (cond (= piece :spacer) (array/push out ["" "" nil])
           (= :hidden (first piece))
           (let [[p pl] (hidden-row (piece 1) (or (w :width) 80))] (array/push out [p pl nil]))
@@ -599,7 +617,16 @@
           (let [owner (get-in (band-window-row w (piece 2)) [2])
                 [p pl] (omitted-row (piece 1) (and owner (= owner hover-row)) (or (w :width) 80))]
             (array/push out [p pl owner]))
-          (array/concat out (band-window-range w (piece 0) (+ (piece 0) (piece 1))))))
+          (let [[start n pin] piece
+                rows (band-window-range w start (+ start n))
+                after (+ start n)
+                next (get pieces (inc k))]
+            # A pinned line cut after this row: its next row continues it
+            # and is not the next shown.
+            (when (and pin (pos? n) (get-in (band-window-row w after) [3 :continues])
+                       (not (and (indexed? next) (= after (first next)))))
+              (put rows (dec n) (pin-row-cut (last rows))))
+            (array/concat out rows))))
   out)
 
 (defn band-window-row-index
