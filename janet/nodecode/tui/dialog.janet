@@ -2706,9 +2706,11 @@
         # While a query is typed the arrows, Home and End edit it, ahead of
         # a list's own use of them (Sessions folds, the page jumps).
         (and (pos? (length (or (dialog :search) "")))
-             # Right at the query's end has nothing to move over: a list
-             # that opens a row's detail with it still does.
-             (not (and (= code :right) (dialog :on-detail)
+             # Right and Delete at the query's end have nothing to move over
+             # or remove: a list that opens a row's detail with Right, or
+             # deletes a row with Delete, still does.
+             (not (and (or (and (= code :right) (dialog :on-detail))
+                           (and (= code :delete) (dialog :on-delete)))
                        (>= (picker-search-caret dialog) (length (dialog :search)))))
              (or (search-caret-key? dialog code ctrl alt)
                  (and (dialog :searchable) (not ctrl) (not alt) (index-of code [:home :end :delete]))))
