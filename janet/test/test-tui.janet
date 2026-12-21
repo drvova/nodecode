@@ -4188,7 +4188,7 @@ print(json.dumps({"seen": seen}))
   (frame/update model (msg/key :enter))
   (check (= 1 picked) "Enter picks the highlighted row"))
 
-(deftest "the boxed composer at 30 columns still counts the draft lines below when its last row is full"
+(deftest "the boxed composer at 30 columns still marks the draft going on below when its last row is full"
   (def model (m/make-model :session-id "s"))
   (frame/update model (msg/window-size 30 14))
   (ig/ingest-submitted-prompt (model :state) "say hi")
@@ -4200,8 +4200,36 @@ print(json.dumps({"seen": seen}))
   (def said (string/format "%q" rows))
   (check at (string "the draft's first row shows: " said))
   (def last-text (when at (last (take-while |(not= "" (string/trim $)) (array/slice rows at)))))
-  (check (and last-text (peg/match ~(* (thru "↓") :d+ -1) (string/trimr last-text)))
-         (string "its last row shown ends on the count of the rows below: " said)))
+  # One line, no line of it wholly below: an … says it goes on.
+  (check (and last-text (string/has-suffix? "…" (string/trimr last-text)))
+         (string "its last row shown ends on an … for the rest of the line below: " said)))
+
+(deftest "the composer's ↑N and ↓N count the draft's lines out of view, not its wrapped rows"
+  (def long (string/join (seq [i :range [0 26]] (string "word" i)) " "))
+  (defn rows-of [w h draft &opt top]
+    (def model (m/make-model :session-id "s"))
+    (frame/update model (msg/window-size w h))
+    (editor/insert (model :editor) draft)
+    (when top (put (model :editor) :row 0) (put (model :editor) :col 0) (put (model :editor) :offset 0))
+    (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+  (each [w h] [[60 16] [30 8]]
+    # The caret on H: the long line is one line above B, however many
+    # rows it wraps to -- the row the view opens on counts the lines
+    # over it.
+    (def rows (rows-of w h (string long "\nB\nC\nD\nE\nF\nG\nH")))
+    (def opens (find |(string/has-prefix? "↑" $) rows))
+    (def [n letter] (or (and opens (peg/match ~(* "↑" (number :d+) " " (<- :w) -1) opens)) []))
+    (check (and n (= n (index-of letter ["" "B" "C" "D" "E" "F" "G" "H"])))
+           (string/format "%dx%d: the count is the lines above the one shown: %q" w h rows))
+    # The caret on A: below G, the long line is one line.
+    (def rows (rows-of w h (string "A\nB\nC\nD\nE\nF\nG\n" long) true))
+    (def g (find |(peg/match ~(* "G" (any (* :s+ :S+)) -1) $) rows))
+    (check (if (= w 60) (and g (peg/match ~(* "G" :s+ "↓1" -1) g)) (or (nil? g) (peg/match ~(* "G" :s+ "↓1" -1) g)))
+           (string/format "%dx%d: one line below G: %q" w h rows)))
+  # A view opening inside a line: the lines wholly above, then an … that
+  # says the row goes on from a line begun above it.
+  (def rows (rows-of 60 16 (string "A\nB\n" long "\nD\nE\nF\nG\nH")))
+  (check (find |(string/has-prefix? $ "↑2…word") rows) (string/format "two lines above, then the long line's rest: %q" rows)))
 
 (deftest "markdown: a fence indented to a numbered item's column is the item's code slab, its long line wrapping under the code"
   # `1. x' then `    ```bash': the fence stood 4 columns in, past the 3

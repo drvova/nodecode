@@ -1066,6 +1066,16 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   (seq [r :in (editor/visible-ranges ed)]
     (if-let [[line from to row] r] (hl/clip-spans (hl/prompt-spans line :command (zero? row)) from to) [])))
 
+(defn- out-of-view-mark
+  "The mark a draft's view puts at its first row's start (ARROW `↑') or
+  its last row's end (`↓'): the arrow and N, the lines wholly out of view
+  that side, with an … where the row's line goes on out of view (CUT) --
+  an … alone when no whole line is: N counts lines, not wrapped rows."
+  [arrow n cut]
+  (def count (if (pos? n) (string arrow n) ""))
+  (def dots (if cut "…" ""))
+  (if (= arrow "↑") (string count dots) (string dots count)))
+
 (defn composer-rows
   "The composer band: on 12+ rows the box (a pad row, the text rows, a pad
   row naming the keys while steering, the lines scrolled out of view
@@ -1148,13 +1158,26 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     (if (empty? spans) [(run line)]
       [(seg :text (lay/spaces indent) :tone tone)
        ;(lanes/lane-span-segs line spans (fn [t tn] (seg :text t :tone (or tn tone))))]))
+  (defn marked
+    "SEGS, a draft row's, with MARK in its indent two columns before the
+    text -- an … ending MARK stands right before it, as a pinned prompt's
+    row cut at its start does -- where MARK fits; else SEGS."
+    [segs mark]
+    (def s (first segs))
+    (def gap (if (string/has-suffix? "…" mark) 0 1))
+    (def mw (+ gap (theme/text-display-width mark)))
+    (if (and s (>= indent mw) (string/has-prefix? (lay/spaces indent) (s :text)))
+      [(seg :text (string (lay/spaces (- indent mw)) mark (lay/spaces gap)) :tone (if steering :tool :muted))
+       (merge s {:text (string/slice (s :text) indent)})
+       ;(array/slice segs 1)]
+      segs))
   (def rows @[])
   (if (m/shell-footer? height)
     (let [visible-count (min (length ta-lines) (+ (- (m/composer-visible-rows model) (length under-lines)) up down))
-          [above below] [(- above up) (- below down)]
+          [above below lines-above lines-below cut-above cut-below] (editor/hidden-lines view)
           pad (fn [n where] (if (pos? n) [(run (string "+" n " line" (if (= n 1) "" "s") " " where) :muted)] []))]
       (def top-pad (not top-slot))
-      (when top-pad (array/push rows (pad above "above")))
+      (when top-pad (array/push rows (pad lines-above "above")))
       (for i 0 (max 1 visible-count)
         (def line (get ta-lines i ""))
         (array/push rows
@@ -1167,23 +1190,22 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       # reads it whole (tui/mouse).
       (when (or under-cut (and status (not under) status-cut (= visible-count (length ta-lines))))
         (put model :composer-more-row (dec (length rows))))
-      (unless bottom-slot (array/push rows (pad below "below")))
+      (unless bottom-slot (array/push rows (pad lines-below "below")))
       # The prompt's mark two columns before the draft's first line while
-      # it shows; on a lent row, `↑N', the lines of the draft above it.
+      # it shows; on a lent row, `↑N', the lines of the draft above it
+      # (out-of-view-mark).  Under the pad's count, an … alone where the
+      # row goes on from a line begun above it.
       (def first-text (if top-pad 1 0))
-      (def mark (cond (zero? above) ">" (not top-pad) (string "↑" above)))
-      (when-let [_ mark
-                 segs (get rows first-text)
-                 s (first segs)]
-        (def mw (theme/text-display-width mark))
-        (when (and (>= indent (inc mw)) (string/has-prefix? (lay/spaces indent) (s :text)))
-          (put rows first-text
-               [(seg :text (string (lay/spaces (- indent 1 mw)) mark " ") :tone (if steering :tool :muted))
-                (merge s {:text (string/slice (s :text) indent)})
-                ;(array/slice segs 1)])))
+      (def mark (cond (zero? above) ">"
+                      top-pad (when cut-above "…")
+                      (out-of-view-mark "↑" lines-above cut-above)))
+      (when-let [_ mark segs (get rows first-text)]
+        (put rows first-text (marked segs mark)))
       # `↓N' at the last draft row's right end: the lines below it, which
-      # Enter sends too.
-      (def more-below (when (and (pos? below) bottom-slot) [(seg :text (string "↓" below) :tone :muted)]))
+      # Enter sends too (over the pad's count, an … alone where the row's
+      # line goes on below it).
+      (def more-below (when-let [t (when (pos? below) (if bottom-slot (out-of-view-mark "↓" lines-below cut-below) (when cut-below "…")))]
+                        [(seg :text t :tone :muted)]))
       # The box on its surface, the steer rail left of it; the last row
       # names the keys at its right while they fit.
       (def last-row (dec (length rows)))
@@ -1214,25 +1236,20 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     # (model/draft-max-rows), else one; a status stands on its one row.
     # The ghost is the caret's line's: at the end of the text, the last row shows it.
     (let [shown (if (and status (not under)) 1 (max 1 (min (length ta-lines) (m/composer-visible-rows model))))
-          [above below] (editor/hidden-lines ed)
+          [above below lines-above lines-below cut-above cut-below] (editor/hidden-lines ed)
           # The first row still says it is the prompt: a `>' in its indent,
           # on the draft's first line, as the box draws it; on a later line,
           # `↑N' there says N lines of the draft are above it, as the box's
-          # "+N lines above" row does.
-          mark (if (zero? above) ">" (string "↑" above))
+          # "+N lines above" row does (out-of-view-mark).
+          mark (if (zero? above) ">" (out-of-view-mark "↑" lines-above cut-above))
           # And `↓N' at the last row's right end the lines below it, as the
           # box's "+N lines below" row does: Enter sends those too.
-          right (when (pos? below) [[(seg :text (string "↓" below) :tone :muted)]])]
+          right (when (pos? below) [[(seg :text (out-of-view-mark "↓" lines-below cut-below) :tone :muted)]])]
       (defn line-segs [i]
         (def segs (cond (and status (not under)) [(merge (run (first ta-lines) hint-tone) {:dim (not (status :error-p))})]
                         (and ghost (= i (dec shown))) [;(text-run i (ghost-typed model (get ta-lines i ""))) (seg :text ghost :tone :muted :dim true)]
                         (text-run i (get ta-lines i ""))))
-        (def s (first segs))
-        (if (and (zero? i) s (>= indent (inc (theme/text-display-width mark))) (string/has-prefix? (lay/spaces indent) (s :text)))
-          [(seg :text (string (lay/spaces (- indent 1 (theme/text-display-width mark))) mark " ") :tone (if steering :tool :muted))
-           (merge s {:text (string/slice (s :text) indent)})
-           ;(array/slice segs 1)]
-          segs))
+        (if (zero? i) (marked segs mark) segs))
       # A status under the draft (a refusal that kept it) has the row
       # under it, cut to that row: never left unseen.  Cut, a click on its
       # row reads it whole (tui/mouse).

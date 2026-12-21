@@ -377,15 +377,22 @@
       (let [[r s en] (vs vi)] [((e :lines) r) s en r]))))
 
 (defn hidden-lines
-  "[above below]: the rows, as wrapped, out of view above the visible ones
-  and below them -- a long wrapped line counted by what it hides."
+  "[above below lines-above lines-below cut-above cut-below]: the rows, as
+  wrapped, out of view above the visible ones and below them -- a long
+  wrapped line counted by what it hides; the lines of the draft wholly
+  out of view on each side; and whether the first visible row continues
+  a line begun above it, and the last one's line goes on below it."
   [e]
   (def vs (settle e))
   (def top (e :offset))
   (def bottom (min (dec (length vs)) (+ top (height e) -1)))
   (if (neg? bottom)
-    [0 0]
-    [top (- (length vs) 1 bottom)]))
+    [0 0 0 0 false false]
+    (let [[first-line first-start] (vs top)
+          last-line ((vs bottom) 0)]
+      [top (- (length vs) 1 bottom)
+       first-line (- (length (e :lines)) 1 last-line)
+       (pos? first-start) (= last-line (get-in vs [(inc bottom) 0]))])))
 
 (defn cursor-screen-position
   "The caret's cell within the visible rows as [x y], or nil when the caret
