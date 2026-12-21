@@ -2283,7 +2283,8 @@
 
 (defn- docked-footer
   "The panel's footer: a blank, the key row (:keys) -- the hints that fit,
-  or a status said in the last five seconds -- a blank."
+  and a status said in the last five seconds flush right of them, or alone
+  when it leaves them no room -- a blank."
   [model dialog width surface]
   (def said (press-status model))
   (defn tone [target] (if (and target (deep= target (model :hover-target))) :disclosure-hover :muted))
@@ -2316,12 +2317,25 @@
   (def said-lines (when said (text/wrap (string/replace-all "\n" " " (said :text)) (docked-panel-room width))))
   (def said-seg |(seg :text $ :tone (if (said :error-p) :danger :muted)))
   (def run-on (and said (not tight) (> (length said-lines) 1)))
+  (def room (docked-panel-room width))
+  (defn keys-in [room] (fitted-hint-segs (tight-units units room) room))
+  # A status that leaves room stands flush right beside the keys that fit
+  # (Esc's first), as the /settings sheet's does; one that leaves none
+  # takes the row alone.
+  (def said-text (when said (string/replace-all "\n" " " (said :text))))
+  (def beside (when (and said (not run-on))
+                (let [left (- room (text/display-width said-text) 2)
+                      ks (when (pos? left) (keys-in left))]
+                  (when (and ks (not (empty? ks)) (<= (lay/segs-display-width ks) left))
+                    [;ks (seg :text (string/repeat " " (- room (lay/segs-display-width ks) (text/display-width said-text))) :tone :muted)
+                     (said-seg said-text)]))))
   (layout/column
     {}
     ;(if tight [] [(line nil [] surface)])
     (line :keys (cond run-on [(said-seg (first said-lines))]
-                      said [(said-seg (string/replace-all "\n" " " (said :text)))]
-                      (fitted-hint-segs (tight-units units (docked-panel-room width)) (docked-panel-room width)))
+                      beside beside
+                      said [(said-seg said-text)]
+                      (keys-in room))
           surface :mark dialog-row-overflow-mark)
     ;(cond tight []
             run-on [(line nil [(said-seg (string/join (array/slice said-lines 1) " "))] surface :mark dialog-row-overflow-mark)]

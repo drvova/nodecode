@@ -1127,4 +1127,26 @@
   (config/set-in! ["general" "default_model"] @{"provider" "acme" "model" "m1"})
   (config/invalidate))
 
+(deftest "a docked picker's status stands flush right beside the keys that fit, and takes the row alone only when it leaves them no room"
+  (def model (m/make-model :session-id "s-mb-status-keys"))
+  (frame/update model (msg/window-size 120 30))
+  (models/open-models-picker model :tab "backup")
+  (press model :down) (press model :up)
+  (composer/show-status model "Took out Claude Sonnet 5.5")
+  (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+  (def said (find |(string/find "Took out Claude Sonnet 5.5" $) rows))
+  (check said (string/join rows "\n"))
+  (check (and said (peg/find '(* "esc" :s+ "close") said)) (string "Esc stays beside the status:\n" said))
+  (check (and said (string/has-suffix? "Took out Claude Sonnet 5.5" (string/trimr said))) (string "the status flush right:\n" said))
+  (dialog/set-dialog model nil)
+  # A status as wide as the row leaves no key room: it is said alone.
+  (frame/update model (msg/window-size 40 24))
+  (models/open-models-picker model :tab "backup")
+  (press model :down) (press model :up)
+  (composer/show-status model "Claude Sonnet 5.5 is backup 1")
+  (def narrow (map lay/plain-frame-row (frame/compose-frame model)))
+  (def alone (find |(string/find "is backup 1" $) narrow))
+  (check (and alone (not (string/find "esc" alone))) (string/join narrow "\n"))
+  (dialog/set-dialog model nil))
+
 (finish)
