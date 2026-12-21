@@ -1526,4 +1526,25 @@
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
 
+(deftest "sessions: Enter on a fork with no prompt of its own names it as its row does"
+  # A fork rewound to the start: no title, no prompt on its head's chain.
+  (def listed (map |(table/clone $) [@{"id" "s-p" "title" "say hi" "parent_id" :null "depth" 0
+                                       "updated_at" today "working_directory" "/w"}
+                                     @{"id" "s-pf" "title" :null "prompt" :null "parent_id" "s-p" "depth" 1
+                                       "updated_at" today "working_directory" "/w" "turn_count" 0}]))
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model listed))))
+  (def model (m/make-model :session-id "s-p"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (frame/update model (msg/key :right))
+  (dialog/picker-reseat-selection d "s-pf")
+  (frame/update model (msg/key :enter))
+  (def said (get-in model [:composer-status :text] ""))
+  (check (= "Opened “Fork of say hi”" said) (string "the status names the fork: " said))
+  (check (= "Fork of say hi" (paint/session-display-title model nil))
+         (string "the header names the fork: " (paint/session-display-title model nil)))
+  (set commands/api-call was))
+
 (finish)

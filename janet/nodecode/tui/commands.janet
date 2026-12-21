@@ -487,6 +487,15 @@
   [depth arrow name]
   (string (string/repeat "  " depth) arrow name))
 
+(defn- session-fork-name
+  "A fork E with no prompt of its own yet, named as the header names it:
+  `Fork of' its parent's name, the parent read from BY-ID (the sessions
+  directory by id); nil when the parent has no name either."
+  [by-id e]
+  (when-let [p (by-id (e "parent_id"))]
+    (def named (find |(and (string? $) (pos? (length (string/trim $)))) [(p "title") (p "prompt")]))
+    (when named (string "Fork of " (util/first-line (string/trim named))))))
+
 (defn session-tree-rows
   "The sessions dialog's rows from ENTRIES, the directory in fork-tree order
   (GET /api/gateway/sessions: id, parent_id, depth, updated_at, ...): a
@@ -499,12 +508,8 @@
   (def now-ms (or now-ms (* 1000 (os/time))))
   (def kids @{})
   (each e entries (when-let [p (e "parent_id")] (when (string? p) (put kids p (inc (or (kids p) 0))))))
-  # A fork with no prompt of its own yet is named as the header names it.
   (def by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
-  (defn fork-name [e]
-    (when-let [p (by-id (e "parent_id"))]
-      (def named (find |(and (string? $) (pos? (length (string/trim $)))) [(p "title") (p "prompt")]))
-      (when named (string "Fork of " (util/first-line (string/trim named))))))
+  (defn fork-name [e] (session-fork-name by-id e))
   (defn forks-text [n] (if n (string "  " n (if (= n 1) " fork" " forks")) ""))
   # HERE's forebears: a folded one holding it says so, its row then the
   # only mark of where the open session is.
@@ -779,7 +784,9 @@
                                         (switch-to model sid
                                                    (fn [model]
                                                      (let [e (or (by-id sid) {})]
-                                                       (say-opened model (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")]))))))
+                                                       # A fork with no prompt of its own by the name its row shows.
+                                                       (say-opened model (or (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")])
+                                                                             (session-fork-name by-id e)))))))
                                       # The folder it works in, for the paths its calls name.
                                       (frame/note-session-cwd model (get-in by-id [sid "working_directory"]))
                                       nil)
