@@ -170,6 +170,17 @@
    (if marker (max 0 (- rows 1 (if last 1 0))) rows)
    last marker])
 
+(defn- pin-omitted
+  "The prompt lines the `[+N lines omitted]' marker counts for a prompt
+  card SPAN pinned in ROWS rows from START (pin-cut); 0 when it shows
+  whole."
+  [span start rows]
+  (def [s e] span)
+  (if (and (pos? rows) (> (dec e) (+ start rows)))
+    (let [[from head last] (pin-cut span start rows)]
+      (- (- e s 2) (- head (- (inc s) from)) (if last 1 0)))
+    0))
+
 (def band-short-rows
   "A band this short (a short window, or one under a docked panel) ends on
   its last text: its trailing blank rows would take rows the reply needs."
@@ -306,11 +317,7 @@
       (set rows 0)
       (set spacer 1)
       (set counted true)))
-  (def omitted (if (and (pos? rows) (> (dec e) (+ start rows)))
-                 (let [[from head last] (pin-cut span start rows)]
-                   (- (- e s 2) (- head (- (inc s) from)) (if last 1 0)))
-                 0))
-  [start rows (if (or (pos? rows) counted) spacer 0) omitted])
+  [start rows (if (or (pos? rows) counted) spacer 0) (pin-omitted span start rows)])
 
 (defn band-window-answer-passed?
   "Whether the answer in rows [FROM, TO) has text, all above the ROWS shown
@@ -527,9 +534,35 @@
   (var top (band-window-offset w))
   (var room (w :height))
   (when pinned
-    (def [start rows content-start] pinned)
+    (def [start pin-rows pin-content-start] pinned)
     (def pspan (find |(and (<= ($ 0) start) (< start ($ 1))) (w :prompt-spans)))
-    (def [_ _ spacer omitted] (band-window-prompt-header w pspan (band-window-at-bottom? w)))
+    (def after (band-window-after-prompt w pspan))
+    (def [_ _ spacer pin-omitted-lines] (band-window-prompt-header w pspan (band-window-at-bottom? w)))
+    # At the bottom, the answer's rows under the pin end on the content's
+    # last row.  Where the row they would open on reads only with the rows
+    # above it (a code block's bare edge, a blank, a table's later rows),
+    # opening past it would leave blank rows under the summary (more than
+    # the one blank the band ends on): the pin gives up rows of the prompt
+    # (its marker counting more) so the answer opens higher, on a row that
+    # reads alone -- or, the pin too short to give them, takes that many
+    # more of the prompt's lines -- and the answer still ends on the last
+    # row.
+    (def shift
+      (when (and (band-window-at-bottom? w) (pos? pin-omitted-lines) (> pin-content-start after))
+        (def answer-rows (- room pin-rows spacer))
+        (def ended (band-window-ending w))
+        (def short (- (+ (past-bare-edges w pin-content-start answer-rows true after) answer-rows) (ended :count)))
+        # One blank row under the last text is the band's own end.
+        (when (and (pos? short) (> (+ short (band-trailing-blanks ended)) 1))
+          (or (find |(let [at (- pin-content-start $)]
+                       (and (>= at after) (= at (past-bare-edges w at (+ answer-rows $) true after))))
+                    (range 1 pin-rows))
+              (when (pos? (pin-omitted pspan start (+ pin-rows short))) (- short))))))
+    (def rows (- pin-rows (or shift 0)))
+    (def content-start (if (and shift (neg? shift))
+                         (past-bare-edges w pin-content-start (- room rows spacer) true after)
+                         (- pin-content-start (or shift 0))))
+    (def omitted (if shift (pin-omitted pspan start rows) pin-omitted-lines))
     (def [from head last marker] (if (pos? omitted) (pin-cut pspan start rows) [start rows false false]))
     (when (pos? head) (array/push prefix [from head :pin]))
     (when marker
@@ -548,10 +581,10 @@
     (when (> spacer 1) (array/push prefix [(dec (pspan 1)) 1]))
     # The row under the pin says how much of the answer it covers: a blank
     # there read as the answer starting mid-way.
-    (def content-start (if (> content-start (band-window-after-prompt w pspan))
-                         (past-bare-edges w content-start (- room rows spacer) true (band-window-after-prompt w pspan))
+    (def content-start (if (> content-start after)
+                         (past-bare-edges w content-start (- room rows spacer) true after)
                          content-start))
-    (def hidden (- content-start (band-window-after-prompt w pspan)))
+    (def hidden (- content-start after))
     # One row covered is shown, not counted: the count takes its place.
     (when (pos? spacer) (array/push prefix (cond (= 1 hidden) [(dec content-start) 1]
                                                  (pos? hidden) [:hidden hidden] :spacer)))
