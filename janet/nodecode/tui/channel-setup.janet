@@ -61,15 +61,17 @@
 (defn- wrapped-summary
   "D, a step's dialog, its summary SETUP's finished steps then (LINES room),
   parts of rows: wrapped to the panel's room, wrapped again when a resize
-  changes it, a cut for a short panel falling between parts."
-  [model setup d lines]
+  changes it, a cut for a short panel falling between parts.  LEAD: the
+  step's lines come first (a refusal), so a short panel shows why before
+  the steps already done."
+  [model setup d lines lead]
   (put d :on-width (fn [d panel]
                      (def room (dialog/docked-panel-room panel))
                      (unless (= room (d :summary-room))
                        (put d :summary-room room)
                        (def state (summary-rows setup room))
-                       (def parts [;state ;(lines room)])
-                       (put d :summary-state-parts (length state))
+                       (def parts (if lead [;(lines room) ;state] [;state ;(lines room)]))
+                       (put d :summary-state-parts (if lead 0 (length state)))
                        (put d :summary-breaks (reduce |(array/push $0 (+ (last $0) (length $1))) @[0] parts))
                        (put d :summary-rows (array/concat @[] ;parts)))))
   ((d :on-width) d (max 8 (model :term-width)))
@@ -120,6 +122,8 @@
   # the blanks and the summary's last parts give way, never the step's
   # field or rows.  LINES: what the open step adds under the finished ones.
   (var lines (fn [room] []))
+  # A refusal leads the summary: on a short panel the steps done give way.
+  (var lead false)
   (def common [:kind :channel-setup :on-cancel (fn [model] (leave model setup))])
   (wrapped-summary model setup (cond
     (setup :busy)
@@ -177,6 +181,7 @@
           # A refusal is read whole, wrapped to the panel's row; a check
           # that read the token is a list of short lines, kept as they are.
           tone (if failed :danger :muted)]
+      (set lead failed)
       (set lines (fn [room]
                    (seq [l :in (setup :check)]
                      (if failed (hung l room "  " tone) @[[(seg :text (string "  " l) :tone tone)]]))))
@@ -234,7 +239,7 @@
                                        :detail (if (setup :channel) (string "change it any time: /gateway setup " (setup :channel)) ""))]
                           :on-select (fn [model _] nil) ;common))
     # Read after the step has set its own.
-    lines))
+    lines lead))
 
 (set refresh
      (fn [model setup] (dialog/set-dialog model (step-dialog model setup))))

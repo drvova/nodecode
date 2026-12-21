@@ -1549,4 +1549,29 @@
     (check (not (find |(index-of $ one) two)) (string/format "no row on both pages\n%s" text))
     (press model :escape)))
 
+(deftest "gateway setup: at 30x10 Discord's refused token shows why first, over the line saying the channel is on"
+  (def saved channel-setup/make-call)
+  (def organism (discord-organism))
+  (set channel-setup/make-call
+       (fn [model]
+         (fn [method path body]
+           (cond
+             (= path "/api/gateway/config/probe")
+             @{"text" (string "bot token: unauthorized (401): the token is wrong or revoked; reset it on the Bot page"
+                              " of the developer portal and save the new one")}
+             (and (= method "POST") (= path "/api/gateway/config")) @{}
+             (organism method path body)))))
+  (defer (set channel-setup/make-call saved)
+    (def model (frame-model 30 10))
+    (channel-setup/open-channel-setup model "discord")
+    (settle model |(and $ ($ :input-label)))
+    (type-string model "abc")
+    (press model :enter)
+    (settle model |(and $ (find |(= "Paste another token" ($ :label)) (or ($ :rows) []))))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def text (string/join rows "\n"))
+    (check (rows-carry? rows "unauthorized") (string "the refusal shows without pgdn:\n" text))
+    (check (rows-carry? rows "Paste another token") (string "the row stays:\n" text))
+    (press model :escape)))
+
 (finish)
