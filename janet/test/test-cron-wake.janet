@@ -459,9 +459,9 @@
 
 (deftest "/wake: words after a verb are refused, and the wake stays as it was"
   (runtime)
-  (check (= "on does not take “extra”: /wake on takes nothing after it" (caught |((m "wake-slash") "on extra" OPERATOR))))
+  (check (= "/wake on takes nothing after it (not “extra”)" (caught |((m "wake-slash") "on extra" OPERATOR))))
   (check (string/find "were never turned on" ((m "wake-slash") "status" OPERATOR)) "the refused on did not turn wakes on")
-  (check (= "status does not take “zz”: /wake status takes nothing after it" (caught |((m "wake-slash") "Status zz" OPERATOR)))))
+  (check (= "/wake status takes nothing after it (not “zz”)" (caught |((m "wake-slash") "Status zz" OPERATOR)))))
 
 (deftest "/wake takes a choice begun as that choice, and a shared start names its choices first"
   (runtime)

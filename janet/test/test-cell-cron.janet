@@ -678,7 +678,7 @@
 (deftest "/cron: words after a verb's last argument are refused, nothing run"
   (runtime)
   (add "30m" "Ping" :name "health")
-  (check (= "jobs does not take “extra”: /cron jobs takes nothing after it" (caught |((m "slash") "jobs extra" "s1"))))
+  (check (= "/cron jobs takes nothing after it (not “extra”)" (caught |((m "slash") "jobs extra" "s1"))))
   (check (= "pause does not take “now” “please”: /cron pause takes one job's id" (caught |((m "slash") "pause health now please" "s1"))))
   (check (= :active ((first (m "jobs")) :state)) "the refused pause did not pause")
   (check (string/find "paused" ((m "slash") "pause health" "s1")) "the verb alone still runs"))
@@ -720,7 +720,7 @@
 (deftest "/cron: a verb typed in capitals is said in lower case, and the one job there is named in quotes"
   (runtime)
   (add "30m" "Ping" :name "wake")
-  (check (= "jobs does not take “extra”: /cron jobs takes nothing after it" (caught |((m "slash") "JOBS extra" "s1"))))
+  (check (= "/cron jobs takes nothing after it (not “extra”)" (caught |((m "slash") "JOBS extra" "s1"))))
   (check (= "show takes a job's id: /cron show ID; the only job is “wake”" (caught |((m "slash") "Show" "s1")))))
 
 (deftest "/cron takes a verb begun as that verb, and a shared start names its verbs first"

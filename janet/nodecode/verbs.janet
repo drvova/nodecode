@@ -294,9 +294,15 @@
   what it does take (`/cron jobs takes nothing after it').  VERB is said
   in lower case, as its usage writes it, however it was typed; AS-WRITTEN
   keeps its case, for a name that has one (a session's id).  With
-  COMMAND it opens `/COMMAND: ' (said-by)."
+  COMMAND it opens `/COMMAND: ' (said-by).  A USAGE that already says the
+  verb takes nothing after it is the one clause, the words after it
+  named (`/usage 7 days takes nothing after it (not “x”)'): two clauses
+  would say the same thing twice."
   [verb tail usage &named command as-written]
-  (said-by command (string (if as-written verb (string/ascii-lower verb)) " does not take " (string/join (map curly tail) " ") ": " usage)))
+  (def words (string/join (map curly tail) " "))
+  (if (string/has-suffix? " takes nothing after it" usage)
+    (string usage " (not " words ")")
+    (said-by command (string (if as-written verb (string/ascii-lower verb)) " does not take " words ": " usage))))
 
 (defn leading-choice
   "The choice WORDS open with when they run past it: the longest run of

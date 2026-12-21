@@ -3644,7 +3644,7 @@
   (def model (frame-model 100 30))
   (type-string model "/gateway setup telegram extra")
   (press model :enter)
-  (check (= "/gateway: setup telegram does not take “extra”: /gateway setup telegram takes nothing after it" (status-said model)) (status-said model))
+  (check (= "/gateway setup telegram takes nothing after it (not “extra”)" (status-said model)) (status-said model))
   (check (= "/gateway setup telegram extra" (string/trim (editor/value (model :editor)))) "the line is kept"))
 
 (deftest "slash menu: Tab on a command that takes words leaves a space after it, its usage ghosted; one that takes none, its name alone"
@@ -4161,7 +4161,7 @@
                              (do (array/push posted body) (then model @{})))))
   (commands/execute-slash-command model "/think HIGH extra")
   (check (= "/think HIGH extra" (editor/value (model :editor))) (editor/value (model :editor)))
-  (check (= "/think: high does not take “extra”: /think high takes nothing after it" ((composer/active-status model) :text))
+  (check (= "/think high takes nothing after it (not “extra”)" ((composer/active-status model) :text))
          ((composer/active-status model) :text))
   (editor/reset (model :editor))
   (commands/execute-slash-command model "/think HIGH")
@@ -4178,13 +4178,13 @@
                            (if (= method "GET") (then model @{"efforts" ["low" "high"]})
                              (do (array/push posted body) (then model @{})))))
   (set home/api-call (fn [model method path body then & _] (array/push posted body) (then model @{})))
-  (each [line said] [["/usage 7 days x" "/usage: 7 days does not take “x”: /usage 7 days takes nothing after it"]
-                     ["/usage Month extra" "/usage: month does not take “extra”: /usage month takes nothing after it"]
-                     ["/think HIGH extra" "/think: high does not take “extra”: /think high takes nothing after it"]
-                     ["/think Default x" "/think: default does not take “x”: /think default takes nothing after it"]
-                     ["/evict HALF extra" "/evict: half does not take “extra”: /evict half takes nothing after it"]
-                     ["/evict a quarter x" "/evict: a quarter does not take “x”: /evict a quarter takes nothing after it"]
-                     ["/evict 40% more" "/evict: 40% does not take “more”: /evict 40% takes nothing after it"]
+  (each [line said] [["/usage 7 days x" "/usage 7 days takes nothing after it (not “x”)"]
+                     ["/usage Month extra" "/usage month takes nothing after it (not “extra”)"]
+                     ["/think HIGH extra" "/think high takes nothing after it (not “extra”)"]
+                     ["/think Default x" "/think default takes nothing after it (not “x”)"]
+                     ["/evict HALF extra" "/evict half takes nothing after it (not “extra”)"]
+                     ["/evict a quarter x" "/evict a quarter takes nothing after it (not “x”)"]
+                     ["/evict 40% more" "/evict 40% takes nothing after it (not “more”)"]
                      ["/usage fortnight x" "No range named “fortnight x”: /usage takes today, 7 days (week), 30 days (month) or all"]]
     (editor/reset (model :editor))
     (dialog/set-dialog model nil)
@@ -4295,16 +4295,16 @@
                                                   @{"provider" "acme" "model" "rocket-4" "name" "Rocket 4"}]})))
   (set commands/api-call (fn [model method path body then & _]
                            (then model (if (string/has-prefix? path "/api/gateway/sessions?") @[] @{:error "not found"}))))
-  (each [line said] [["/models acme rocket-5-5 extra" "/models: acme rocket-5-5 does not take “extra”: /models acme rocket-5-5 takes nothing after it"]
-                     ["/models Rocket-5-5 more words" "/models: rocket-5-5 does not take “more” “words”: /models rocket-5-5 takes nothing after it"]
+  (each [line said] [["/models acme rocket-5-5 extra" "/models acme rocket-5-5 takes nothing after it (not “extra”)"]
+                     ["/models Rocket-5-5 more words" "/models rocket-5-5 takes nothing after it (not “more” “words”)"]
                      ["/models nosuchprov model" "No provider named “nosuchprov”: /models alone lists them"]
                      ["/models rocket 9" "No model named “rocket 9”: /models alone lists them"]
-                     ["/themes komorebi extra" "/themes: komorebi does not take “extra”: /themes komorebi takes nothing after it"]
+                     ["/themes komorebi extra" "/themes komorebi takes nothing after it (not “extra”)"]
                      ["/themes nosuch extra" "No theme named “nosuch extra”: /themes alone lists them"]
                      [(string "/sessions " (m/session-id model) " extra")
-                      (string "/sessions: " (m/session-id model) " does not take “extra”: /sessions " (m/session-id model) " takes nothing after it")]
+                      (string "/sessions " (m/session-id model) " takes nothing after it (not “extra”)")]
                      ["/sessions zzzz extra" "No session named “zzzz extra”: /sessions alone lists them"]
-                     ["/import Claude extra" "/import: claude does not take “extra”: /import claude takes nothing after it"]]
+                     ["/import Claude extra" "/import claude takes nothing after it (not “extra”)"]]
     (editor/reset (model :editor))
     (dialog/set-dialog model nil)
     (put model :composer-status nil)
@@ -4561,7 +4561,7 @@
     (put model :composer-status nil)
     (commands/execute-slash-command model line))
   (run "/evict through t1 extra")
-  (check (= "/evict: through t1 does not take “extra”: /evict through t1 takes nothing after it" (status-said model)) (status-said model))
+  (check (= "/evict through t1 takes nothing after it (not “extra”)" (status-said model)) (status-said model))
   (run "/evict T1")
   (check (= "No amount named “T1”: did you mean /evict through t1?" (status-said model)) (status-said model))
   (check (empty? posted) "nothing refused is sent")
@@ -5173,8 +5173,8 @@
   (def model (frame-model 100 30))
   (each [line said] [["/usage 3 days" "No range named “3 days”: did you mean “7 days” or “30 days”? /usage takes today, 7 days (week), 30 days (month) or all"]
                      ["/usage 3 weeks" "No range named “3 weeks”: /usage takes today, 7 days (week), 30 days (month) or all"]
-                     ["/usage tod x" "/usage: tod does not take “x”: /usage tod takes nothing after it"]
-                     ["/usage 30 x" "/usage: 30 does not take “x”: /usage 30 takes nothing after it"]]
+                     ["/usage tod x" "/usage tod takes nothing after it (not “x”)"]
+                     ["/usage 30 x" "/usage 30 takes nothing after it (not “x”)"]]
     (editor/reset (model :editor))
     (dialog/set-dialog model nil)
     (put model :composer-status nil)
@@ -5390,9 +5390,9 @@
                            (array/push later |(then model (if (string/has-prefix? path "/api/gateway/sessions?") @[] @{:error "not found"})))))
   (def sid (m/session-id model))
   (each [line said] [[(string "/resume " sid " extra")
-                      (string "/resume: " sid " does not take “extra”: /resume " sid " takes nothing after it")]
+                      (string "/resume " sid " takes nothing after it (not “extra”)")]
                      [(string "/agents " sid " x")
-                      (string "/agents: " sid " does not take “x”: /agents " sid " takes nothing after it")]]
+                      (string "/agents " sid " takes nothing after it (not “x”)")]]
     (editor/reset (model :editor))
     (dialog/set-dialog model nil)
     (put model :composer-status nil)

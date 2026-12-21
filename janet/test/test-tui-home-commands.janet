@@ -1647,7 +1647,7 @@ print(json.dumps(res))
             (home/profile-line-refusal "no profile verb \"lst\". Did you mean \"list\"? Run \"/profile help\" to see the verbs.")))
   (check (= "No profile named “x”: /profile lists them" (home/profile-line-refusal "no profile x")) "a profile not there says where they are listed")
   (check (= "No profile named “x”: did you mean “y”? /profile lists them" (home/profile-line-refusal "no profile x; did you mean y?")) "a near name is its own way forward")
-  (check (= "/profile: list does not take “extra”: /profile list takes nothing after it" (home/profile-line-refusal @{:usage "list does not take \"extra\". Run \"/profile help list\" to see its usage." :verb "list" :extra ["extra"]}))
+  (check (= "/profile list takes nothing after it (not “extra”)" (home/profile-line-refusal @{:usage "list does not take \"extra\". Run \"/profile help list\" to see its usage." :verb "list" :extra ["extra"]}))
          "the TUI's quotes, no full stop, and where the verb's usage is read")
   (run-line model "/profiles zzz")
   (check (= "No profile or verb named “zzz”: /profiles lists the homes, /profiles help the verbs" (status-said model)) (string "the alias typed is named: " (status-said model)))
@@ -1910,7 +1910,7 @@ print(json.dumps(res))
   (def [_ v] (try [true (profiles/profile-command ["Help"] :command "/profile")] ([e] [false e])))
   (check (and (string? v) (string/find "/profile" v)) (string "/profile Help is the help: " (string/format "%j" v)))
   (def [ok e] (try [true (profiles/profile-command ["LIST" "extra"] :command "/profile")] ([e] [false e])))
-  (check (and (not ok) (= "/profile: list does not take “extra”: /profile list takes nothing after it" (home/profile-line-refusal e "/profile")))
+  (check (and (not ok) (= "/profile list takes nothing after it (not “extra”)" (home/profile-line-refusal e "/profile")))
          (string "LIST is the list verb: " (string/format "%j" e)))
   (def [ok e] (try [true (profiles/profile-command ["lsit"] :command "/profile")] ([e] [false e])))
   (check (= "No verb named “lsit”: did you mean “list”? /profile help lists them" (home/profile-line-refusal e "/profile"))
@@ -2104,7 +2104,7 @@ print(json.dumps(res))
   (set m/slash-fallback (fn [model line] (array/push sent line) [model nil]))
   (each line ["/snapshots fresh extra" "/SNAPSHOTS FRESH extra"]
     (run-line model line)
-    (check (= "/snapshots: fresh does not take “extra”: /snapshots fresh takes nothing after it" (status-said model)) (string line ": " (status-said model)))
+    (check (= "/snapshots fresh takes nothing after it (not “extra”)" (status-said model)) (string line ": " (status-said model)))
     (check (= line (editor/value (model :editor))) (string line " keeps the line"))
     (history/replace-composer-text model ""))
   (check (empty? sent) (string/format "nothing sent on: %q" sent))
@@ -2876,12 +2876,12 @@ print(json.dumps(res))
     (def model (frame-model 100 30))
     (def was commands/snapshot-names)
     (set commands/snapshot-names (fn [] @["kept"]))
-    (each [line said] [["/profile list extra" "/profile: list does not take “extra”: /profile list takes nothing after it"]
+    (each [line said] [["/profile list extra" "/profile list takes nothing after it (not “extra”)"]
                        ["/profile switch" "/profile: switch takes a NAME: /profile switch NAME"]
                        ["/profile delete nosuchprof" "No profile named “nosuchprof”: /profile lists them"]
                        ["/snapshots switch" "/snapshots: switch takes a NAME: /snapshots switch NAME, or /snapshots fresh"]
                        ["/snapshots delete a b" "/snapshots: delete does not take “b”: /snapshots delete takes one NAME"]
-                       ["/gateway setup telegram extra" "/gateway: setup telegram does not take “extra”: /gateway setup telegram takes nothing after it"]]
+                       ["/gateway setup telegram extra" "/gateway setup telegram takes nothing after it (not “extra”)"]]
       (run-line model line)
       (check (= said (status-said model)) (string line ": " (status-said model)))
       (check (= line (editor/value (model :editor))) (string line " stays on the line"))
@@ -3031,11 +3031,11 @@ print(json.dumps(res))
 (deftest "a right first word with words after it is refused for those words, in lower case however it was typed"
   (def model (frame-model 100 30))
   (run-line model "/gc SHOW extra")
-  (check (= "/gc: show does not take “extra”: /gc show takes nothing after it" (status-said model)) (status-said model))
+  (check (= "/gc show takes nothing after it (not “extra”)" (status-said model)) (status-said model))
   (check (= "/gc SHOW extra" (editor/value (model :editor))) "the line comes back as typed")
   (history/replace-composer-text model "")
   (run-line model "/details DEVELOPER x")
-  (check (= "/details: developer does not take “x”: /details developer takes nothing after it" (status-said model)) (status-said model))
+  (check (= "/details developer takes nothing after it (not “x”)" (status-said model)) (status-said model))
   (history/replace-composer-text model "")
   (run-line model "/details foo")
   (check (= "No view named “foo”: /details takes developer or standard" (status-said model)) (status-said model))
@@ -3043,7 +3043,7 @@ print(json.dumps(res))
   (run-line model "/Profile Switch")
   (check (= "/profile: switch takes a NAME: /profile switch NAME" (status-said model)) (status-said model))
   (history/replace-composer-text model "")
-  (check (= "/channels: status does not take “x”: /channels status takes nothing after it"
+  (check (= "/channels status takes nothing after it (not “x”)"
             (verbs/extra-words-text "Status" ["x"] "/channels status takes nothing after it" :command "Channels"))
          "a cell's verb typed in capitals is said in lower case"))
 
@@ -3135,30 +3135,30 @@ print(json.dumps(res))
   (def st (store/open (util/path-join home-dir "ctx-extra.jsonl")))
   (def sid "s-ctx-extra")
   (store/append st sid "session.created" @{"cwd" home-dir})
-  (each [typed said] [["TOOLS extra" "/context: tools does not take “extra”: /context tools takes nothing after it"]
-                      ["over time x y" "/context: over time does not take “x” “y”: /context over time takes nothing after it"]
-                      ["standing prompt z" "/context: standing prompt does not take “z”: /context standing prompt takes nothing after it"]]
+  (each [typed said] [["TOOLS extra" "/context tools takes nothing after it (not “extra”)"]
+                      ["over time x y" "/context over time takes nothing after it (not “x” “y”)"]
+                      ["standing prompt z" "/context standing prompt takes nothing after it (not “z”)"]]
     (def a (context/context-answer st sid typed :system "s" :tools []))
     (check (a "refused") typed)
     (check (= said (a "text")) (a "text")))
   (check (string/find "no part by that name" ((context/context-answer st sid "bogus extra") "text")) "no part named first: as before")
   (store/close st)
   (stub)
-  (set answers @{["POST" "/api/gateway/slash"] @{"refused" true "text" "/context: tools does not take “extra”: /context tools takes nothing after it"}})
+  (set answers @{["POST" "/api/gateway/slash"] @{"refused" true "text" "/context tools takes nothing after it (not “extra”)"}})
   (def model (frame-model))
   (run-line model "/Context TOOLS extra")
   (check (= "/Context TOOLS extra" (string/trim (editor/value (model :editor)))) (editor/value (model :editor)))
-  (check (= "/context: tools does not take “extra”: /context tools takes nothing after it" (status-said model)) (status-said model))
+  (check (= "/context tools takes nothing after it (not “extra”)" (status-said model)) (status-said model))
   (check (get-in model [:composer-status :error-p]) "said as a refusal"))
 
 (deftest "/profile show X is refused for its words under the verb typed, show, not list"
   (def model (frame-model 100 30))
   (run-line model "/profile Show nosuch")
-  (check (= "/profile: show does not take “nosuch”: /profile show takes nothing after it" (status-said model)) (status-said model))
+  (check (= "/profile show takes nothing after it (not “nosuch”)" (status-said model)) (status-said model))
   (check (= "/profile Show nosuch" (editor/value (model :editor))) "the line comes back as typed")
   (history/replace-composer-text model "")
   (run-line model "/profile list nosuch")
-  (check (= "/profile: list does not take “nosuch”: /profile list takes nothing after it" (status-said model)) (status-said model))
+  (check (= "/profile list takes nothing after it (not “nosuch”)" (status-said model)) (status-said model))
   (history/replace-composer-text model ""))
 
 (deftest "/context or /btw in an unnamed unsent fork leaves it unsent: /undo answers as before, and leaving says nothing was kept"
@@ -3415,7 +3415,7 @@ print(json.dumps(res))
                        ["/profile --help switch Extra" "--help switch"] ["/profile use -h x" "use -h"] ["/profile use ? x" "use ?"]]
       (run-line model line)
       (def word (last (string/split " " line)))
-      (check (= (string "/profile: " lead " does not take “" word "”: /profile " lead " takes nothing after it") (status-said model))
+      (check (= (string "/profile " lead " takes nothing after it (not “" word "”)") (status-said model))
              (string line ": " (status-said model)))
       (check (= line (editor/value (model :editor))) (string line " stays on the line"))
       (check (nil? (dialog/current model)) "no help pane opens")
@@ -3544,7 +3544,7 @@ print(json.dumps(res))
   (put model :import-reading nil)
   (history/replace-composer-text model "")
   (run-line model "/import claude extra")
-  (check (string/find "does not take “extra”" (status-said model)) (status-said model))
+  (check (= "/import claude takes nothing after it (not “extra”)" (status-said model)) (status-said model))
   (set home/admin-call was))
 
 (deftest "renaming the parent of an unsent fork renames the fork's header and its line, as the sessions list does"
@@ -4570,8 +4570,8 @@ print(json.dumps(res))
 (deftest "/profile NAME with words after it is refused for those words, the home's name kept"
   (with-home (fn []
     (def model (frame-model 100 30))
-    (each [line said] [["/profile default extra" "/profile: default does not take “extra”: /profile default takes nothing after it"]
-                       [(string "/profile " (paths/profile-name) " x") (string "/profile: " (paths/profile-name) " does not take “x”: /profile " (paths/profile-name) " takes nothing after it")]]
+    (each [line said] [["/profile default extra" "/profile default takes nothing after it (not “extra”)"]
+                       [(string "/profile " (paths/profile-name) " x") (string "/profile " (paths/profile-name) " takes nothing after it (not “x”)")]]
       (run-line model line)
       (check (= said (status-said model)) (string line ": " (status-said model)))
       (check (= line (editor/value (model :editor))) (string line " stays on the line"))
@@ -4600,8 +4600,8 @@ print(json.dumps(res))
 
 (deftest "/snapshots list with words after it refuses those words, as /snapshots fresh x does"
   (def model (frame-model 100 30))
-  (each [line said] [["/snapshots list x" "/snapshots: list does not take “x”: /snapshots list takes nothing after it"]
-                     ["/snapshots fresh x" "/snapshots: fresh does not take “x”: /snapshots fresh takes nothing after it"]]
+  (each [line said] [["/snapshots list x" "/snapshots list takes nothing after it (not “x”)"]
+                     ["/snapshots fresh x" "/snapshots fresh takes nothing after it (not “x”)"]]
     (run-line model line)
     (check (= said (status-said model)) (string line ": " (status-said model)))
     (check (= line (editor/value (model :editor))) (string line " keeps the line"))
@@ -4641,7 +4641,7 @@ print(json.dumps(res))
   (check (deep= want (rows-of "/profile Default")) "/profile Default opens default's actions")
   (check (deep= want (rows-of "/profile DEFAULT")) "/profile DEFAULT opens default's actions")
   (run-line model "/profile Default extra")
-  (check (= "/profile: default does not take “extra”: /profile default takes nothing after it" (status-said model)) (status-said model))
+  (check (= "/profile default takes nothing after it (not “extra”)" (status-said model)) (status-said model))
   (history/replace-composer-text model ""))
 
 (deftest "/import with a word near no agent's name lists the agents it takes, not only those found here"
@@ -4890,5 +4890,16 @@ print(json.dumps(res))
     (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
     (check (string/find said screen) (string n ": " screen)))
   (set commands/lane-call lane-was))
+
+(deftest "words after a choice that takes nothing are refused in one clause, not said twice"
+  (check (= "/usage 7 days takes nothing after it (not “x”)"
+            (verbs/extra-words-text "7 days" ["x"] "/usage 7 days takes nothing after it" :command "usage"))
+         "the usage clause alone, the words after it named")
+  (check (= "/context history takes nothing after it (not “x” “y”)"
+            (verbs/extra-words-text "history" ["x" "y"] "/context history takes nothing after it" :command "context"))
+         "every word named")
+  (check (= "/gateway: setup does not take “x”: /gateway setup takes one channel"
+            (verbs/extra-words-text "setup" ["x"] "/gateway setup takes one channel" :command "gateway"))
+         "a usage saying what it does take keeps both clauses"))
 
 (finish)
