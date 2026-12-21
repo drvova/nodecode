@@ -745,7 +745,10 @@
   (def was (or (model :tool-detail) :standard))
   (def next (or next (if (= :developer was) :standard :developer)))
   (put model :tool-detail next)
-  (composer/show-status model (string (if (= next was) "Already in " "Switched to ") (if (= next :developer) "Developer" "Standard") " view"))
+  # The view's name is the news: on a row too short for the sentence it
+  # stands alone, `Developer view'.
+  (def view (string (if (= next :developer) "Developer" "Standard") " view"))
+  (composer/show-status model |(composer/titled-status $ (if (= next was) "Already in " "Switched to ") view "" view))
   next)
 
 # ------------------------------------------------------ the gateway fold

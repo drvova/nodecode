@@ -209,14 +209,21 @@
 (defn cut-row-text
   "SAID on one row of ROOM columns, and whether it was cut: cut, it ends on
   an … and that a click shows the rest -- ` click to read' where that
-  leaves the words 12 columns, ` read' where it leaves them 8."
+  leaves the words 12 columns, ` read' where it leaves them 8.  Where the
+  words alone, cut at a word, show half of SAID and with the hint would
+  not, they keep the row (`Already a fresh session:…', not `Already a
+  fres… click to read'): a click reads it all the same."
   [said room]
   (def joined (string/join (status-text-lines said room) " "))
+  (def half (/ (text/display-width joined) 2))
+  (def alone (text/clip-at-word joined room))
   (def hint (get (find (fn [[h least]] (>= (- room (text/display-width h)) least))
                        [[" click to read" 12] [" read" 8]]) 0))
+  (def words (when hint (text/clip joined (- room (text/display-width hint)))))
+  (defn shown [cut] (dec (text/display-width cut)))
   (cond (<= (text/display-width joined) room) [joined false]
-        hint [(string (text/clip joined (- room (text/display-width hint))) hint) true]
-        [(text/clip joined room) true]))
+        (and hint (or (>= (shown words) half) (< (shown alone) half))) [(string words hint) true]
+        [alone true]))
 
 (defn- status-said "S's text, asked again of MODEL when it is a function of it." [model s]
   (if-let [fit (s :fit)] (string/trimr (fit model)) (s :text)))

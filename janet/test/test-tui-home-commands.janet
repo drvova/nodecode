@@ -5216,4 +5216,27 @@ print(json.dumps(res))
   (check (not (string/find "cron did not start" screen)) "the cells' fact is left to the failed cells' own rows")
   (check (not (string/find "acme/rocket — " screen)) "a fact that is fine is no problem"))
 
+(deftest "a short status cut to a short window's one row keeps its key word over a read hint"
+  # ctrl+o on a 30x10 window: the view's name alone, where the sentence
+  # does not fit; the sentence again on a wider window.
+  (def model (frame-model 30 10))
+  (frame/toggle-tool-detail model :developer)
+  (frame/toggle-tool-detail model)
+  (check (= "Standard view" (string/trim (status-shown model))) (status-shown model))
+  (frame/toggle-tool-detail model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (some |(string/find "Developer view" $) rows) (string/join rows "\n"))
+  (check (not (some |(string/find "… read" $) rows)) (string/join rows "\n"))
+  (put model :term-width 80)
+  (check (= "Switched to Developer view" (string/trim (status-shown model))) (status-shown model))
+  # A short note the row nearly holds keeps its words, not a read hint.
+  (put model :term-width 40)
+  (composer/show-status model "Already a fresh session: nothing to clear")
+  (check (= "Already a fresh session:…" (string/trim (status-shown model))) (status-shown model))
+  # A long one still says a click reads it.
+  (put model :term-width 30)
+  (composer/show-status model "Nothing saved: channel-discord is off again")
+  (check (string/has-suffix? "… read" (status-shown model)) (status-shown model))
+  (put model :composer-status nil))
+
 (finish)
