@@ -513,9 +513,12 @@
                (loop (cdr e) (cons n seen)
                      (if tok (cons `(vector ',n ,(mangle n) ,tok) acc) acc)))])))
   (define (lower-fn* form env)
+    ;; specials.c: a keyword name names the function but binds no self-reference; janetc
+    ;; drops it, so such a function prints as anonymous.
     (let* ([named (and (symbol? (cadr form)) (cadr form))]
-           [params (if named (caddr form) (cadr form))]
-           [body (if named (cdddr form) (cddr form))])
+           [kw-named (and (jkw? (cadr form)) (pair? (cddr form)))]
+           [params (if (or named kw-named) (caddr form) (cadr form))]
+           [body (if (or named kw-named) (cdddr form) (cddr form))])
       (unless (vector? params) (fail "fn: expected parameter tuple, got ~a" ($describe params)))
       (let loop ([ps (vector->list params)] [req '()] [opt '()] [mode 'req])
         (define (done rest) (build-lambda named (reverse req) (reverse opt) rest body env))
@@ -2006,7 +2009,7 @@
   ;; The expander of macro `name` at run time: the same function eval expands it with.
   ;; Macros of Janet's (defn, when, and, ...) that janetc lowers as special forms. Their
   ;; expander value returns the form unchanged, which janetc then lowers as that macro.
-  (define (special-macro? x) (and (special x) (not (memq x core-specials)) (not (memq x '(short-fn as-macro)))))
+  (define (special-macro? x) (and (special x) (not (memq x core-specials)) (not (memq x '(as-macro)))))
   (define definer-expanders (make-eq-hashtable))
   (define (jmacro-value name)
     (eval-init!)

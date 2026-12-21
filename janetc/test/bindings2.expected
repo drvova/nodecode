@@ -1,0 +1,78 @@
+
+    A long docstring with 
+    `code` and *em* and 
+    **bold** text that should 
+    wrap around at some width 
+    for testing purposes, yes 
+    indeed.
+
+    * item one
+    * item two
+
+    1. first
+    2. second
+
+        indented code
+        more
+        
+
+  [97m(foo x)[39m
+
+  Does foo.
+
+
+
+    number
+
+    My thing is documented.
+
+
+
+
+    var (number)
+
+    no documentation found.
+
+
+
+
+    special form
+
+    (if ...)
+
+    See https://janet-lang.org/docs/specials.html
+
+
+symbol not-a-symbol-zz not found.
+documentation for value 12345 not found.
+(nil "could not find module /nonexistent-g23:\n    nonexistent-g23.jimage\n    nonexistent-g23.janet\n    nonexistent-g23/init.janet\n    nonexistent-g23.so")
+21
+@[(":all:" :native) (":all:" :native) (":all:" :source)]
+@[(":all:" :fennel) (":cur:/:all:.fnl" :fennel) (":sys:/:all:.fnl" :fennel) ("/opt/x/:all:.fnl" :fennel) (".:all:.fnl" :fennel) (":@all:.fnl" :fennel)]
+@[:image :native :preload :source]
+(@{} @{})
+true
+(:hello 1 2)
+:ok
+nil
+1
+true
+2
+1
+@[]
+(false "bad slot #0, expected fiber, got 1")
+(2 true true)
+true
+1
+(false "bad slot #0, expected fiber, got 1")
+"C"
+"C"
+"C"
+nil
+(false "expected one of :all, :collate, :ctype, :monetary, :numeric, or :time, got :bad")
+(false "No such file or directory")
+3
+@"hi"
+:core/file
+(false "bad slot #0, expected core/stream, got 1")
+8

@@ -712,6 +712,15 @@ is available. The check has run on Linux x86-64 only.
   what a macro body may. The compiler splices in
   only the definitions a program (or a module it imports) mentions, and a program's own
   definition of a name replaces the prelude's.
+- `doc`, `doc*`, `doc-of` and `doc-format` are boot.janet's; runtime builtins carry no
+  docstrings, so `doc` of one prints "no documentation found". `module/paths`, `module/find`,
+  `module/add-paths`, `module/add-file-extension`, `module/add-syspath`, `module/cache`,
+  `module/loading` and `module/loaders` are boot.janet's too, but janetc's `import` and `require`
+  do their own search and do not consult them. `ev/to-file` shares the stream's ports instead of
+  duplicating its descriptor, so closing the file closes the stream. `debug/arg-stack` is always
+  empty (janetc fibers have no value stack). `debug/lineage` follows the fibers `resume` has
+  entered, below the root task. A function named by a keyword (`(fn :name [x] ...)`) compiles,
+  but prints as anonymous.
 - Collection builtins follow `array.c`, `buffer.c`, `tuple.c` and `struct.c`, including `array/join`,
   `buffer/blit`, `buffer/push-at`, `buffer/format-at`, `buffer/from-bytes`, `tuple/join`, `tuple/type`,
   `struct/with-proto`, `struct/getproto`, `getproto`, `keyword/slice` and `symbol/slice`. `put` past a
