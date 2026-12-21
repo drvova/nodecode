@@ -651,7 +651,7 @@
                (do (dialog/back-to model d) (already effort))
                (do (on-effort model (if (= effort :default) nil effort)) nil)))
            :kind :think :empty-label (if aux "Reading the auxiliary model…" "Reading the target…") :context (or context "")
-           :hint (or hint "enter choose  esc close  ↑↓ navigate") :on-cancel on-cancel
+           :hint (or hint "enter select  esc close  ↑↓ navigate") :on-cancel on-cancel
            :hint-for (fn [d] (if (on-current?) (hint-without-enter (d :hint)) (d :hint)))))
   (api-call model "GET" (cond aux "/api/gateway/auxiliary-model"
                               default "/api/gateway/target"
@@ -706,7 +706,7 @@
                                         (if (r :error) (show model (r :error) :error-p true)
                                           (show model (string landed " at " (if (r "effort_set") (r "effort")
                                                                               (string (r "effort") ", its lightest rung"))))))))
-                          :aux (or name mdl) :hint "enter choose  esc back  ↑↓ navigate"
+                          :aux (or name mdl) :hint "enter select  esc back  ↑↓ navigate"
                           :on-cancel (fn [model]
                                        (open-models-picker model :tab "aux" :select [:aux p mdl])
                                        (show model landed :about (model :dialog))))))))))

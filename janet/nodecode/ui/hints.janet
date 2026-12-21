@@ -75,7 +75,7 @@
   (def room (- to from (if flash-text (+ 2 (text/display-width flash-text)) 0)))
   (defn width [[key word]] (+ (text/display-width key) 3 (text/display-width word)))
   # The way out's room is held first; the rest take what is left, in order.
-  (def shown (kept (map width keys) (map |(if (= "esc" ($ 0)) 0 1) keys) room false))
+  (def shown (kept (map width keys) (map |(if (string/has-prefix? "esc" ($ 0)) 0 1) keys) room false))
   (var at from)
   (var first true)
   (eachp [i [key word]] keys

@@ -197,10 +197,10 @@
                        [["→" "details"] ;ks]
                        ks)]
               # Esc as the key handler takes it: stacked with the detail open,
-              # back to the list; else, while a query is typed, it clears that.
+              # back to the list, as ← is; else, while a query is typed, it clears that.
               (cond (not (indexed? ks)) ks
                     (and (sheet :stacked) (sheet :open))
-                    (map |(if (and (indexed? $) (= "esc" ($ 0))) ["esc" "back"] $) ks)
+                    (map |(if (and (indexed? $) (= "esc" ($ 0))) ["esc/←" "back"] $) ks)
                     (pos? (length (or (sheet :query) "")))
                     (map |(if (and (indexed? $) (= "esc" ($ 0))) ["esc" "clear search"] $) ks)
                     ks)))
@@ -229,7 +229,9 @@
                 (hints/paint c y x (+ x w) (sheet-keys sheet)
                              :flash flash :flash-ink (and flash (flash 0) (sheet-ink (flash 1) :ground ground))
                              :cap-ink (sheet-ink :key-chip) :word-ink (sheet-ink :muted :ground ground)
+                             # A cap naming two keys ("esc/←") clicks as its first.
                              :on-key (fn [key start end]
+                                       (def key (or (find |(not (empty? $)) (string/split "/" key)) key))
                                        (when (keys/hint-key-press key)
                                          (sheet-hit sheet y start end (fn [model sheet] (keys/hint-key-press key)))))))))
 

@@ -371,7 +371,7 @@
                                     (caveat run "reasoning effort was not saved"))
                                   (finish model))))
          :context (setup-context run :effort "Choose reasoning effort")
-         :hint "enter choose  esc keep current  ← back  ↑↓ navigate"
+         :hint "enter select  esc keep current  ← back  ↑↓ navigate"
          :on-cancel finish :step true)
        (when-let [d (dialog/current model)]
          (put d :on-arrow (arrows run :effort :before (fn [model] (stage-model model run (run :provider))))))))
