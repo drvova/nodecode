@@ -1,0 +1,4 @@
+6
+@"trace (dummy 1 2 3)\n"
+:found
+true

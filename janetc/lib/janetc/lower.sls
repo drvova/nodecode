@@ -2440,7 +2440,11 @@
                                          ,(if tail?
                                               `(let ([,mk (and jtf-tb (eq? jtf-tb ,S))]) (if ,mk (set! jtf-tb #f)) ,@body)
                                               `(let () ,@body))))))))]
-                         [(and (pair? e) (eq? (car e) '%tf-fn)) (walk (list-ref e 5))]
+                         ;; Without frames (the program uses debug/stack) a function still refers to a
+                         ;; variable of this thunk, %jtf-anchor, for the reason given at its binding.
+                         [(and (pair? e) (eq? (car e) '%tf-fn))
+                          (let ([lam (walk (list-ref e 5))])
+                            `(lambda ,(cadr lam) (if (unbox %jtf-anchor) (let () ,@(cddr lam)) (void))))]
                          ;; The last expression of an escape continuation's body and of a try
                          ;; handler runs in a lambda (janetc's or guard's): a call there keeps the
                          ;; lambda's frame, so the function's position stays that of the call.
@@ -2526,6 +2530,9 @@
                ;; duplicate a static closure that several code objects refer to, which breaks
                ;; eq? on Janet functions (trace, tables keyed by functions).
                [binds (if tframed? (cons `(%jtfb (vector ,@(reverse builtins))) binds) binds)]
+               ;; The same for programs without frames: a box cp0 cannot see through, which
+               ;; every function tests on entry.
+               [binds (if tframed? binds (cons '(%jtf-anchor (box #t)) binds))]
                [binds (if tframed?
                           (cons `(%jtf-mark (lambda (s t th) (set! jtf-tb s) (let ([r (%ann ,mark-site (th t))]) (set! jtf-tb #f) r)))
                                 binds)
