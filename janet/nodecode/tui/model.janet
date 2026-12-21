@@ -1009,8 +1009,10 @@
   # Over a docked panel or the slash menu, a band that would show under two
   # rows of text (the tail of a wrapped line between blanks) shows none.
   # Over the menu its rows go blank under the header, which keeps the top
-  # (:band-gone, the rows given up, for tui/frame).
-  (def gone (and (or (and docked (nil? lent-kind)) (pos? menu)) (band-fragment? band height)))
+  # (:band-gone, the rows given up, for tui/frame).  So does a band the
+  # menu leaves no row of its own: its one row would push the header off.
+  (def gone (and (or (and docked (nil? lent-kind)) (pos? menu))
+                 (band-fragment? band (if (pos? menu) (min height (+ base lent)) height))))
   (put model :band-gone (when (and gone (pos? menu)) height))
   # A band squeezed by the window alone to such a fragment shows the count
   # of the rows above instead (band-window-pieces): the tail of a wrapped

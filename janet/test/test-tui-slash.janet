@@ -5753,4 +5753,21 @@
   (set models/api-call was)
   (config/set-in! ["general" "default_model"] before))
 
+(deftest "slash menu on a 6-row window keeps the header on the top row when the reply fits one row, not a blank"
+  (each w [60 120]
+    (def model (frame-model w 6))
+    (put model :session-id "s")
+    (put model :session-title "say hi")
+    (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "say hi" :text-rev 0})
+    (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "assistant" :text-rev 0 :text "Hi! How can I help?"})
+    (put model :transcript-dirty true)
+    (frame/compose-frame model)
+    (type-string model "/")
+    (frame/compose-frame model)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def said (string/format "%dx6:\n%s" w (string/join rows "\n")))
+    (check (= 6 (length rows)) (string "the frame keeps its height at " said))
+    (check (string/find "say hi" (first rows)) (string "the header heads the window at " said))
+    (check (find |(string/find "› /help" $) rows) (string "the menu's row shows at " said))))
+
 (finish)
