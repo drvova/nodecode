@@ -4667,11 +4667,11 @@
   (def model (frame-model 100 30))
   (defn turn [id] (array/push ((model :state) :tail-rows) @{:kind :text :role "user" :turn-id id :text "q"}
                               @{:kind :text :role "assistant" :turn-id id :text "a"}))
-  (turn "t1")
+  (turn "t1") (turn "t2")
   (commands/execute-slash-command model "/evict bogus")
   (check (string/has-suffix? "a percent or through TURN (t1)" (status-said model)) (status-said model))
   (editor/reset (model :editor))
-  (turn "t2") (turn "t3")
+  (turn "t3")
   (commands/execute-slash-command model "/evict bogus")
   (check (string/has-suffix? "a percent or through TURN (t2)" (status-said model)) (string "the one before the newest: " (status-said model)))
   (editor/reset (model :editor))
@@ -5454,5 +5454,26 @@
     (check (= said (status-said model)) (string line ": " (status-said model)))
     (check (= line (editor/value (model :editor))) (string line ": the line stays")))
   (set models/api-call mwas))
+
+(deftest "/evict on a context of one turn says only that turn is there, whatever is typed, and opens no menu"
+  (def model (frame-model 100 30))
+  (array/push ((model :state) :tail-rows) @{:kind :text :role "user" :turn-id "t1" :text "q"}
+              @{:kind :text :role "assistant" :turn-id "t1" :text "a"})
+  (def was home/api-call)
+  (def posted @[])
+  (set home/api-call (fn [model method path body then & _] (array/push posted body) (then model @{"evicted_turn_count" 1})))
+  (def why "Only t1 is in the context, and the newest turn is never evicted")
+  (each line ["/evict through" "/evict through 99" "/evict halff" "/evict through t1" "/evict half" "/evict t1"]
+    (editor/reset (model :editor))
+    (put model :composer-status nil)
+    (commands/execute-slash-command model line)
+    (check (= why (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line ": the line stays")))
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/evict")
+  (check (= why (status-said model)) (string "bare: " (status-said model)))
+  (check (nil? (dialog/current model)) "no menu opens with nothing to evict")
+  (check (empty? posted) (string/format "nothing is sent: %q" posted))
+  (set home/api-call was))
 
 (finish)

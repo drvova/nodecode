@@ -2240,7 +2240,7 @@
                           (def held-text (cond (empty? held) "no turn" (one? (length held)) (tn (first held))
                                                (string (tn (first held)) " to " (tn (last held)))))
                           # The example names a turn this session has: the one before
-                          # the newest (the newest is never evicted), t1 alone.
+                          # the newest (the newest is never evicted), t1 with none.
                           (def example (tn (if (> (length held) 1) (get held (- (length held) 2)) (or (first held) 1))))
                           # An amount named right, or through a turn, then words it does not take.
                           (def through-words (when through (filter |(not (empty? $)) (string/split " " through))))
@@ -2250,6 +2250,13 @@
                                                    (verbs/leading-choice (filter |(not (empty? $)) (string/split " " t)) amount?))
                                                  []))
                           (cond
+                            # One turn held is the newest, which is never evicted:
+                            # whatever was typed, nothing can go, so no example
+                            # names it and no menu opens.  A fork not yet sent
+                            # says why it has nothing of its own, below.
+                            (and (one? (length held)) (not (m/unsent-fork? model)))
+                            (let [why (string "Only " (tn (first held)) " is in the context, and the newest turn is never evicted")]
+                              (if (empty? t) (show model why) (composer/refuse-line model line why)))
                             choice
                             (refuse-args model "evict" args
                                          (verbs/extra-words-text choice tail
@@ -2267,8 +2274,6 @@
                               (refuse-args model "evict" args
                                            (cond (or (empty? held) (and (index-of n held) (not= n (last held))))
                                                  (string "No amount named “" t "”: did you mean /" (said-name "evict") " through " turn "?")
-                                                 (and (= n (last held)) (one? (length held)))
-                                                 (string "“" turn "” is the only turn in the context, and the newest turn is never evicted")
                                                  (= n (last held))
                                                  (string "“" turn "” is the newest turn, which is never evicted; /" (said-name "evict")
                                                          " through " example " drops every one before it")
