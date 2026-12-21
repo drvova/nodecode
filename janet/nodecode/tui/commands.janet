@@ -1790,6 +1790,11 @@
   (cond (m/unsent-fork? model) (show model (home/unsent-fork-text direction model) :wrap true)
         # Known here: the gateway would only refuse it.
         (model :turn-in-flight) (refuse (tree/turn-running-text (string "/" direction)))
+        # A session with no prompt has nothing to undo: said as /fork and
+        # /export say it.  A redo is the gateway's to answer: a head
+        # rewound to the start may still have turns to bring back.
+        (and (= direction "undo") (paint/home-screen? model))
+        (show model (string "Nothing to " (said-name "undo") " yet: the session has no prompt"))
         (navigate model {"type" "navigate_checkpoint" "direction" direction} refuse)))
 
 (defn- bare

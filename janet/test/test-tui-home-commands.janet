@@ -2605,6 +2605,7 @@ print(json.dumps(res))
   (check (zero? asked) "the gateway is not asked while the turn runs")
   # The turn begun as the line went: the gateway's refusal reads the same.
   (put model :turn-in-flight nil)
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
   (set answer @{"status" "rejected" "code" "turn_in_progress" "message" "a turn is in flight; cancel or await it first"})
   (run-line model "/undo")
   (check (= "A turn is running: Esc stops it, then /undo" (status-said model)) (status-said model))
@@ -2877,6 +2878,8 @@ print(json.dumps(res))
 
 (deftest "/undo and /redo at the end of their line say so as a note and clear the line"
   (def model (frame-model))
+  # A session with turns: the gateway words the end of the line.
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
   (def lane-was commands/lane-call)
   (var answer nil)
   (set commands/lane-call (fn [model cmd then &] (then model answer)))
@@ -4678,5 +4681,19 @@ print(json.dumps(res))
   (run-line model "/import ./no such folder")
   (check (not (string/find "No agent or folder named" (or (status-said model) ""))) (status-said model))
   (history/replace-composer-text model ""))
+
+(deftest "/undo on a session with no prompt says so as /fork and /export do, and asks the gateway nothing"
+  (def model (frame-model 100 30))
+  (def lane-was commands/lane-call)
+  (def asked @[])
+  (set commands/lane-call (fn [model cmd then &] (array/push asked cmd) (then model @{"status" "rejected" "code" "noop"})))
+  (run-line model "/undo")
+  (check (= "Nothing to undo yet: the session has no prompt" (status-said model)) (status-said model))
+  (check (empty? asked) (string/format "the gateway is not asked: %q" asked))
+  (history/replace-composer-text model "")
+  # /redo stays the gateway's: a head rewound to its start may bring turns back.
+  (run-line model "/redo")
+  (check (= 1 (length asked)) "redo asks the gateway")
+  (set commands/lane-call lane-was))
 
 (finish)
