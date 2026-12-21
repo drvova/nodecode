@@ -37,93 +37,229 @@
 ;; The linked libraries are compiled once (optimize-level 2, keeping Chez's safety checks in
 ;; the runtime) into a cache directory, and every program links them: its object is the
 ;; libraries' objects followed by its own (compile-native). The objects live in a directory named
-;; by a fingerprint of what they are built from (the Chez version, the machine, the layout tag
-;; and the bytes of every linked library source), janetc/.cache/<ver>-<machine>-o2/<fingerprint>
-;; or $JANETC_CACHE/..., so a link can only ever use objects built from the sources as they are
-;; now: an edit rebuilds whatever the files' modification times say (git checkout can restore
-;; older ones), and a cache shared between Chez versions or machines keeps them apart. The set
-;; is compiled in a private directory that is renamed into place only once complete, so an
-;; interrupted build leaves no partial set, and two builds at once never mix their objects (Chez
-;; library objects from separate compilations do not link with each other). runtime-cache is #f when the cache cannot be written; builds
-;; then compile the libraries under their obj directory the same way.
+;; by a fingerprint of everything they are built from (the Chez version, the machine, the build
+;; method, every compile parameter that changes the objects, from the same list the build
+;; applies, and the bytes of every linked library source), janetc/.cache/<ver>-<machine>/<fingerprint>
+;; or $JANETC_CACHE/..., so a link can only ever use objects built from the sources and settings
+;; as they are now: an edit rebuilds whatever the files' modification times say (git checkout
+;; can restore older ones). The set is compiled in a private directory that is renamed into place
+;; only once complete, so an interrupted build leaves no partial set, and two builds at once never
+;; mix their objects (Chez library objects from separate compilations do not link with each
+;; other). Installing a new set removes stale ones (gc-linked-libs!). runtime-cache is #f when
+;; the cache cannot be written; builds then compile the libraries under their obj directory the
+;; same way, and the compiler itself loads those objects too.
 (define runtime-src (string-append lib-dir "/janet/runtime.sls"))
 ;; The libraries every program links, in dependency order: the runtime, and janetc's own
 ;; reader and lowering for runtime eval, and Janet's bytecode compiler, which only programs
 ;; that use disasm import, and the native-module bridge, which only programs that import a
 ;; native module do (see generate).
 (define linked-libs '("janet/runtime" "janetc/reader" "janetc/lower" "janetc/bytecode" "janet/cmod"))
+;; How each library is compiled (compile-linked-libs!); change it when that code changes.
+(define linked-libs-method "read-without-annotations compile-to-port v1")
+;; Compile parameters that change the libraries' objects: the values the build sets, and the
+;; ones it inherits from Chez (recorded as they are). Parameters a Chez version lacks are left out.
+(define linked-libs-settings
+  (filter (lambda (s) (top-level-bound? (car s)))
+          '((optimize-level 2)
+            (debug-level 0)
+            (generate-inspector-information #f)
+            (generate-procedure-source-information #f)
+            (enable-cross-library-optimization #t)
+            (generate-interrupt-trap #t)
+            (enable-arithmetic-left-associative #f)
+            (commonization-level 0)
+            (compile-profile #f)
+            (generate-covin-files #f)
+            (enable-unsafe-application #f)
+            (enable-unsafe-variable-reference #f))))
+(define linked-libs-inherited
+  (filter top-level-bound?
+          '(enable-type-recovery enable-error-source-expression fasl-compressed generate-profile-forms
+            generate-wpo-files enable-object-counts current-generate-id)))
+(define (call-with-settings settings thunk)
+  (if (null? settings)
+      (thunk)
+      (parameterize ([(top-level-value (caar settings)) (cadar settings)])
+        (call-with-settings (cdr settings) thunk))))
 (define (runtime-compile-params thunk)
-  (parameterize ([optimize-level 2]
-                 [debug-level 0]
-                 [generate-inspector-information #f]
-                 [generate-procedure-source-information #f]
-                 [compile-imported-libraries #f]
-                 [library-directories (list (cons lib-dir lib-dir))]
-                 [compile-file-message #f])
-    (thunk)))
-;; A 32-bit FNV-1a and a 48-bit multiplicative hash (fixnum arithmetic only) of the layout and of every
-;; linked source's length and bytes: about 4 ms for the 0.9 MB of sources, at build time only.
-(define (linked-libs-fingerprint)
+  (call-with-settings linked-libs-settings
+    (lambda ()
+      (parameterize ([compile-imported-libraries #f]
+                     [library-directories (list (cons lib-dir lib-dir))]
+                     [compile-file-message #f])
+        (thunk)))))
+(define (linked-libs-settings-string)
+  (format "~s ~s" linked-libs-settings
+          (map (lambda (s) (let ([v ((top-level-value s))]) (list s (if (procedure? v) 'procedure v))))
+               linked-libs-inherited)))
+;; A 32-bit FNV-1a and a 48-bit multiplicative hash (fixnum arithmetic only) of some strings and of
+;; files' lengths and bytes: about 4 ms for the 0.9 MB of library sources, at build time only.
+(define (fingerprint strings files)
   (let ([h1 #x811c9dc5] [h2 #x84222325cb])
-    (define (feed! b)
-      (set! h1 (fxlogand (fx* (fxlogxor h1 b) 16777619) #xffffffff))
-      (set! h2 (fxlogand (fx+ (fx* h2 4093) b 1) #xffffffffffff)))
     (define (feed-bv! bv)
       (let ([n (bytevector-length bv)])
-        (do ([i 0 (fx+ i 1)]) ((fx= i n)) (feed! (bytevector-u8-ref bv i)))))
-    (feed-bv! (string->utf8 (format "o2 ~a ~a" (scheme-version-number-string) (machine-type))))
-    (for-each (lambda (l)
-                (let ([bv (call-with-port (open-file-input-port (string-append lib-dir "/" l ".sls"))
-                            get-bytevector-all)])
-                  (let ([bv (if (eof-object? bv) (bytevector) bv)])
-                    (feed-bv! (string->utf8 (format "~a ~a\n" l (bytevector-length bv))))
-                    (feed-bv! bv))))
-              linked-libs)
+        (do ([i 0 (fx+ i 1)]) ((fx= i n))
+          (let ([b (bytevector-u8-ref bv i)])
+            (set! h1 (fxlogand (fx* (fxlogxor h1 b) 16777619) #xffffffff))
+            (set! h2 (fxlogand (fx+ (fx* h2 4093) b 1) #xffffffffffff))))))
+    (for-each (lambda (s) (feed-bv! (string->utf8 (format "~a\n" s)))) strings)
+    (for-each (lambda (f)
+                (let ([bv (if (file-exists? f)
+                              (let ([bv (call-with-port (open-file-input-port f) get-bytevector-all)])
+                                (if (eof-object? bv) (bytevector) bv))
+                              #f)])
+                  (feed-bv! (string->utf8 (format "~a ~a\n" (path-last f) (if bv (bytevector-length bv) "missing"))))
+                  (when bv (feed-bv! bv))))
+              files)
     (format "~8,'0x~12,'0x" h1 h2)))
+(define (linked-libs-fingerprint)
+  (fingerprint (list linked-libs-method (scheme-version-number-string) (machine-type)
+                     (linked-libs-settings-string) linked-libs)
+               (map (lambda (l) (string-append lib-dir "/" l ".sls")) linked-libs)))
+;; Removes a file or a directory tree. A symbolic link is removed itself, never followed.
 (define (remove-tree p)
-  (if (file-directory? p)
+  (if (file-directory? p #f)
       (begin (for-each (lambda (f) (remove-tree (string-append p "/" f))) (directory-list p))
              (delete-directory p))
       (delete-file p)))
+(define (fingerprint-name? s start)
+  (and (>= (string-length s) (+ start 20))
+       (let loop ([i start])
+         (or (= i (+ start 20))
+             (and (let ([c (string-ref s i)]) (or (char<=? #\0 c #\9) (char<=? #\A c #\F))) (loop (+ i 1)))))))
+(define (digits? s i j) (and (< i j) (let loop ([i i]) (or (= i j) (and (char-numeric? (string-ref s i)) (loop (+ i 1)))))))
+;; "-<digits>-<digits>" from i to the end, the suffix compile-linked-libs! gives its private names.
+(define (stamp-suffix? s i)
+  (let ([n (string-length s)])
+    (and (< i n) (char=? (string-ref s i) #\-)
+         (let loop ([j (+ i 1)])
+           (cond [(= j n) #f]
+                 [(char=? (string-ref s j) #\-) (and (digits? s (+ i 1) j) (digits? s (+ j 1) n))]
+                 [else (loop (+ j 1))])))))
+;; How many stale sets (besides the current one) to keep, most recently used first, and how old
+;; (seconds since last use) anything must be before it is removed: a concurrent janetc may still
+;; be compiling against a set it is using, or into a tmp directory.
+(define gc-keep-sets 2)
+(define gc-min-age 3600)
+;; After base/current is installed, removes from base what earlier janetc runs left there, by
+;; janetc's own names only: object sets (<fingerprint>) beyond the gc-keep-sets most recently
+;; used, sets a lost rename race kept (<fingerprint>-<s>-<ns>) and abandoned private build
+;; directories (tmp-<s>-<ns>), each only once unused for gc-min-age. Symbolic links and anything
+;; else are left alone, and nothing outside base is touched. Errors are ignored: another janetc
+;; may be removing the same directory.
+(define (gc-linked-libs! base current)
+  (guard (e [#t #f])
+    (let* ([now (time-second (current-time))]
+           [entries
+            (fold-left
+              (lambda (acc name)
+                (let ([p (string-append base "/" name)])
+                  (if (and (not (string=? name current))
+                           (not (file-symbolic-link? p))
+                           (file-directory? p #f))
+                      (let ([kind (cond [(and (= (string-length name) 20) (fingerprint-name? name 0)) 'set]
+                                        [(and (fingerprint-name? name 0) (stamp-suffix? name 20)) 'loser]
+                                        [(and (> (string-length name) 4) (string=? (substring name 0 4) "tmp-")
+                                              (stamp-suffix? name 3)) 'tmp]
+                                        [else #f])])
+                        (if kind
+                            (cons (list kind p (time-second (file-modification-time p #f))) acc)
+                            acc))
+                      acc)))
+              '() (directory-list base))]
+           [sets (list-sort (lambda (a b) (> (caddr a) (caddr b))) (filter (lambda (e) (eq? (car e) 'set)) entries))]
+           [doomed (append (filter (lambda (e) (not (eq? (car e) 'set))) entries)
+                           (if (> (length sets) gc-keep-sets) (list-tail sets gc-keep-sets) '()))])
+      (for-each (lambda (e)
+                  (when (> (- now (caddr e)) gc-min-age)
+                    (guard (x [#t #f]) (remove-tree (cadr e)))))
+                doomed))))
+;; Marks a set as just used (its directory's modification time), for gc-linked-libs!.
+(define (touch-dir! dir)
+  (guard (e [#t #f])
+    (let ([m (string-append dir "/.used")])
+      (if (file-exists? m #f) (delete-file m) (close-port (open-file-output-port m (file-options no-fail)))))))
 ;; Returns base/<fingerprint>, compiling the linked libraries into it (as <lib>.so) unless a
 ;; complete set is already there.
 (define (compile-linked-libs! base)
-  (let ([dir (string-append base "/" (linked-libs-fingerprint))])
-    (unless (file-exists? dir)
-      (mkdir-p base)
-      (let ([tmp (format "~a/tmp-~a-~a" base (time-second (current-time)) (time-nanosecond (current-time)))])
-        (mkdir tmp)
-        (guard (e [#t (guard (e2 [#t #f]) (remove-tree tmp)) (raise e)])
-          (for-each
-            (lambda (l)
-              (mkdir-p (path-parent (string-append tmp "/" l)))
-              (runtime-compile-params
-                (lambda ()
-                  (parameterize ([library-directories (list (cons lib-dir tmp))])
-                    ;; Read without source annotations, which would only add to every program's
-                    ;; object (a program keeps inspector information for its own code only).
-                    (let ([form (call-with-input-file (string-append lib-dir "/" l ".sls") read)]
-                          [op (open-file-output-port (string-append tmp "/" l ".so") (file-options no-fail))])
-                      (compile-to-port (list form) op)
-                      (close-port op))))))
-            linked-libs))
-        ;; rename fails when a concurrent build put its complete set there first. This process
-        ;; has already loaded its own compilation of the libraries, which the other set does
-        ;; not link with, so it keeps using its own set, under a name later builds ignore.
-        (guard (e [#t (unless (file-exists? dir) (remove-tree tmp) (raise e))
-                      (let ([own (string-append dir (substring tmp (+ (string-length base) 4) (string-length tmp)))])
-                        (rename-file tmp own)
-                        (set! dir own))])
-          (rename-file tmp dir))))
+  (let* ([fp (linked-libs-fingerprint)] [dir (string-append base "/" fp)])
+    (if (file-exists? dir)
+        (touch-dir! dir)
+        (begin
+          (mkdir-p base)
+          (let ([tmp (format "~a/tmp-~a-~a" base (time-second (current-time)) (time-nanosecond (current-time)))])
+            (mkdir tmp)
+            (guard (e [#t (guard (e2 [#t #f]) (remove-tree tmp)) (raise e)])
+              (for-each
+                (lambda (l)
+                  (mkdir-p (path-parent (string-append tmp "/" l)))
+                  (runtime-compile-params
+                    (lambda ()
+                      (parameterize ([library-directories (list (cons lib-dir tmp))])
+                        ;; Read without source annotations, which would only add to every program's
+                        ;; object (a program keeps inspector information for its own code only).
+                        (let ([form (call-with-input-file (string-append lib-dir "/" l ".sls") read)]
+                              [op (open-file-output-port (string-append tmp "/" l ".so") (file-options no-fail))])
+                          (compile-to-port (list form) op)
+                          (close-port op))))))
+                linked-libs))
+            ;; rename fails when a concurrent build put its complete set there first. This process
+            ;; has already loaded its own compilation of the libraries, which the other set does
+            ;; not link with, so it keeps using its own set, under a name later builds ignore.
+            (guard (e [#t (unless (file-exists? dir) (remove-tree tmp) (raise e))
+                          (let ([own (string-append dir (substring tmp (+ (string-length base) 4) (string-length tmp)))])
+                            (rename-file tmp own)
+                            (set! dir own))])
+              (rename-file tmp dir)
+              (gc-linked-libs! base fp)))))
     dir))
+;; <root>/<ver>-<machine>: the object sets, and what is built beside them (the CLI, the native
+;; module shim, petite.boot variants), each keyed by a fingerprint of its own inputs (cache-file!).
+(define cache-base
+  (format "~a/~a-~a" (or (getenv "JANETC_CACHE") (string-append here "/.cache"))
+          (scheme-version-number-string) (machine-type)))
 (define runtime-cache
-  (guard (e [#t #f])
-    (let ([root (or (getenv "JANETC_CACHE") (string-append here "/.cache"))])
-      ;; The layout tag names how the objects are built (optimize level, no WPO), so a
-      ;; janetc that changes it never links objects an older one left in the cache.
-      (compile-linked-libs! (format "~a/~a-~a-o2" root (scheme-version-number-string) (machine-type))))))
-(library-directories (list (cons lib-dir (or runtime-cache lib-dir))))
+  (guard (e [#t #f]) (compile-linked-libs! cache-base)))
+;; Without a writable cache, a run or build compiles the libraries under its output's obj
+;; directory, and this compiler loads the same objects the program links (args parsed as main does).
+(define (fallback-libs-base)
+  (let loop ([args (cdr (command-line))] [cmd #f] [input #f] [out #f])
+    (cond [(null? args)
+           (and (memq cmd '(run build)) input
+                (string-append (or out (string-append (path-root (path-last input)) ".build")) "/obj/libs"))]
+          [(member (car args) '("run" "build")) (loop (cdr args) (string->symbol (car args)) input out)]
+          [(string=? (car args) "--emit-ss") (loop (cdr args) 'emit input out)]
+          [(string=? (car args) "-o") (if (null? (cdr args)) #f (loop (cddr args) cmd input (cadr args)))]
+          [(string=? (car args) "--exe") (loop (cdr args) cmd input out)]
+          [(not input) (loop (cdr args) cmd (car args) out)]
+          [else #f])))
+(define libs-dir
+  (or runtime-cache
+      (let ([base (fallback-libs-base)]) (and base (compile-linked-libs! base)))))
+(library-directories (list (cons lib-dir (or libs-dir lib-dir))))
+;; The compiler's own reader and lowering are the objects programs link, whatever the files'
+;; modification times; without objects (--emit-ss and no cache) they load from source.
+(when libs-dir
+  (for-each (lambda (l) (load (string-append libs-dir "/" l ".so"))) '("janet/runtime" "janetc/reader" "janetc/lower")))
 (import (janetc reader) (janetc lower))
+
+;; Returns path, rebuilding it with (make! tmp) unless path.fp records the fingerprint key.
+;; make! writes tmp, which is renamed to path, so no reader sees a partial file; path.fp is
+;; written the same way afterwards.
+(define (cache-file! path key make!)
+  (let ([stamp (string-append path ".fp")])
+    (unless (and (file-exists? path)
+                 (file-exists? stamp)
+                 (equal? (guard (e [#t #f]) (call-with-input-file stamp get-line)) key))
+      (mkdir-p (path-parent path))
+      (let ([tmp (format "~a.~a-~a.tmp" path (time-second (current-time)) (time-nanosecond (current-time)))])
+        (guard (e [#t (guard (e2 [#t #f]) (when (file-exists? tmp #f) (remove-tree tmp))) (raise e)])
+          (make! tmp)
+          (rename-file tmp path))
+        (let ([stmp (string-append tmp ".fp")])
+          (call-with-output-file stmp (lambda (p) (display key p) (newline p)) 'replace)
+          (rename-file stmp stamp))))
+    path))
 
 (define (usage)
   (display "usage: scheme --script janetc.ss (run|build|--emit-ss) <input.janet> [-o DIR] [--exe]\n"
@@ -139,23 +275,23 @@
 
 ;; The C shim native modules link against (lib/cmod/janetc-cmod.c, which implements part of
 ;; Janet's C API), built with cc into the cache when a program first imports a native module and
-;; rebuilt when its source is newer. Programs load it from this absolute path at run time
+;; rebuilt when the fingerprint of its sources (every file in lib/cmod) and of the compiler command
+;; changes. It lives beside the object sets, outside them, so removing a stale set never takes the
+;; shim from a program built earlier. Programs load it from this absolute path at run time
 ;; (or from $JANETC_CMOD_SHIM).
 (define (build-cmod-shim!)
   (let* ([src-dir (string-append lib-dir "/cmod")]
          [src (string-append src-dir "/janetc-cmod.c")]
-         [dir (string-append (or runtime-cache (error 'janetc "native modules need a writable JANETC_CACHE")) "/cmod")]
-         [so (string-append dir "/janetc-cmod." (if (machine-os? "nt") "dll" "so"))])
-    (unless (and (file-exists? so)
-                 (for-all (lambda (f) (time<=? (file-modification-time (string-append src-dir "/" f)) (file-modification-time so)))
-                          '("janetc-cmod.c" "janet.h" "janetconf.h")))
-      (mkdir-p dir)
-      (let ([tmp (format "~a-~a" so (time-nanosecond (current-time)))])
+         [cc (or (getenv "CC") "cc")]
+         [ldlibs (if (or (machine-os? "osx") (machine-os? "nt")) "" " -ldl")]
+         [so (string-append (if runtime-cache cache-base (error 'janetc "native modules need a writable JANETC_CACHE"))
+                            "/cmod/janetc-cmod." (if (machine-os? "nt") "dll" "so"))])
+    (cache-file! so
+      (fingerprint (list "cmod v1" cc ldlibs)
+                   (map (lambda (f) (string-append src-dir "/" f)) (list-sort string<? (directory-list src-dir))))
+      (lambda (tmp)
         (run-cmd "~a -O2 -fPIC -shared -I~a -o ~a ~a~a"
-                 (or (getenv "CC") "cc") (shell-quote src-dir) (shell-quote tmp) (shell-quote src)
-                 (if (or (machine-os? "osx") (machine-os? "nt")) "" " -ldl"))
-        (rename-file tmp so)))
-    so))
+                 cc (shell-quote src-dir) (shell-quote tmp) (shell-quote src) ldlibs)))))
 
 ;; Runtime eval is always available: the lowering library and the prelude source are linked
 ;; into every output.
@@ -225,7 +361,7 @@
          [part (string-append obj-dir "/" (path-last (path-root so-file)) ".program.so")])
     (unless (file-exists? obj-dir) (mkdir obj-dir))
     (let* (;; Without a writable cache, compile the linked libraries here.
-           [libs-dir (or runtime-cache (compile-linked-libs! (string-append obj-dir "/libs")))])
+           [libs-dir (or libs-dir (compile-linked-libs! (string-append obj-dir "/libs")))])
       (parameterize ([optimize-level 3]
                      [debug-level 0]
                      [generate-inspector-information #t]
@@ -282,28 +418,19 @@
 ;; runtime eval (reaches-eval?) keep the full petite.boot. Decoding 167 KB less (1.83 MB -> 1.66 MB) cuts a hello program's start by
 ;; about 7% of its instructions and 3-6 ms of CPU. Kept beside the cached runtime objects.
 (define (stripped-petite-boot chez so-file)
-  (let ([src (string-append chez "/petite.boot")]
-        [dst (string-append (or runtime-cache (string-append (path-parent so-file) "/obj"))
-                            "/petite-stripped.boot")])
-    (unless (and (file-exists? dst)
-                 (time>=? (file-modification-time dst) (file-modification-time src)))
-      ;; Written under a unique name and renamed, so parallel builds never read a partial file.
-      (let ([tmp (format "~a.~a.tmp" dst (random 1000000000))])
-        (strip-fasl-file src tmp (fasl-strip-options compile-time-information))
-        (rename-file tmp dst)))
-    dst))
+  (let ([src (string-append chez "/petite.boot")])
+    (cache-file! (string-append (if runtime-cache cache-base (string-append (path-parent so-file) "/obj"))
+                                "/petite-stripped.boot")
+                 (fingerprint (list "strip compile-time-information v1") (list src))
+                 (lambda (tmp) (strip-fasl-file src tmp (fasl-strip-options compile-time-information))))))
 
 ;; Chez 10: petite.boot converted to vfasl, kept beside the cached runtime objects.
 (define (vfasl-petite-boot chez so-file)
-  (let ([src (string-append chez "/petite.boot")]
-        [dst (string-append (or runtime-cache (string-append (path-parent so-file) "/obj"))
-                            "/petite-vfasl.boot")])
-    (unless (and (file-exists? dst)
-                 (time>=? (file-modification-time dst) (file-modification-time src)))
-      (let ([tmp (format "~a.~a.tmp" dst (random 1000000000))])
-        ((top-level-value 'vfasl-convert-file) src tmp '())
-        (rename-file tmp dst)))
-    dst))
+  (let ([src (string-append chez "/petite.boot")])
+    (cache-file! (string-append (if runtime-cache cache-base (string-append (path-parent so-file) "/obj"))
+                                "/petite-vfasl.boot")
+                 (fingerprint (list "vfasl v1") (list src))
+                 (lambda (tmp) ((top-level-value 'vfasl-convert-file) src tmp '())))))
 
 (define (build-exe so-file boot-file exe-file eval?)
   (let* ([chez (chez-lib-dir)]
@@ -417,37 +544,32 @@ int main(int argc, char **argv) {
 (define (path-absolute p) (if (path-absolute? p) p (string-append (current-directory) "/" p)))
 
 ;; The janet-compatible CLI (cli/janet.janet) is built once into the cache as cli/janet, and
-;; rebuilt when it, the prelude or a linked library is newer. Every other build bakes its absolute
-;; path into the program as (dyn :executable), so programs that spawn janet run it.
+;; rebuilt when the fingerprint of its inputs changes: it, the prelude, this compiler, the Chez
+;; library directory and the object set it links. Every other build bakes its absolute path into the
+;; program as (dyn :executable), so programs that spawn janet run it; it lives beside the object
+;; sets, so removing a stale set never takes it from a program built earlier.
 ;; Returns that path, or #f without a writable cache or when the CLI does not build.
 (define cli-src (string-append here "/cli/janet.janet"))
 (define (ensure-cli!)
   (and runtime-cache
-       (let* ([dir (string-append runtime-cache "/cli")]
-              [exe (string-append dir "/janet" (if (machine-os? "nt") ".exe" ""))]
-              [sources (cons* cli-src (string-append lib-dir "/janet/prelude.janet")
-                              (map (lambda (l) (string-append runtime-cache "/" l ".so")) linked-libs))])
-         (if (and (file-exists? exe)
-                  (for-all (lambda (f) (time<=? (file-modification-time f) (file-modification-time exe))) sources))
-             (path-absolute exe)
-             (guard (e [#t (display "janetc: could not build the janet CLI; (dyn :executable) stays argv[0]\n"
-                                    (current-error-port))
-                           #f])
-               ;; Built under a private directory and renamed, so a concurrent build never runs
-               ;; half an executable.
-               (let ([tmp (format "~a/cli-~a" runtime-cache (time-nanosecond (current-time)))])
-                 (mkdir-p tmp)
-                 (build cli-src tmp #t #f)
-                 (mkdir-p dir)
-                 (when (file-exists? exe) (delete-file exe))
-                 (rename-file (string-append tmp "/janet" (if (machine-os? "nt") ".exe" "")) exe)
-                 (delete-tree tmp)
-                 (path-absolute exe)))))))
-(define (delete-tree p)
-  (if (file-directory? p)
-      (begin (for-each (lambda (f) (delete-tree (string-append p "/" f))) (directory-list p))
-             (delete-directory p))
-      (delete-file p)))
+       (let* ([exe-name (string-append "janet" (if (machine-os? "nt") ".exe" ""))]
+              [exe (string-append cache-base "/cli/" exe-name)])
+         (guard (e [#t (display "janetc: could not build the janet CLI; (dyn :executable) stays argv[0]\n"
+                                (current-error-port))
+                       #f])
+           (let ([chez (chez-lib-dir)])
+             (cache-file! exe
+               (fingerprint (list "cli v1" (path-last runtime-cache) chez)
+                            (list cli-src (string-append lib-dir "/janet/prelude.janet") (string-append here "/janetc.ss")))
+               (lambda (tmp)
+                 ;; Built under a private directory; cache-file! renames the executable into place.
+                 (let ([dir (string-append tmp ".d")])
+                   (mkdir-p dir)
+                   (guard (e [#t (guard (e2 [#t #f]) (remove-tree dir)) (raise e)])
+                     (build cli-src dir #t #f)
+                     (rename-file (string-append dir "/" exe-name) tmp))
+                   (remove-tree dir)))))
+           (path-absolute exe)))))
 
 ;; Whether a program body can reach runtime eval, whose lowering expands code against
 ;; (chezscheme) with Chez's expander: through an eval entry point, a macro or module binding

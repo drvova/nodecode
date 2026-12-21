@@ -310,9 +310,9 @@ editing core is `cli/lineedit.janet`, pure functions over key bytes (tested by
 `test/lineedit.janet`); terminal access is `janetc/tty` (`:raw`, `:restore`, `:read`, `:cols`,
 `:signal`) and `os/isatty`.
 
-Every `build` first makes sure the CLI is built in the cache (`.cache/<chez>-<machine>-o2/<fingerprint>/cli/janet`,
-`janet.exe` on Windows), rebuilding it when `cli/janet.janet`, the prelude or a linked library is
-newer, and bakes its absolute path into the program as `(dyn :executable)`. This is what upstream
+Every `build` first makes sure the CLI is built in the cache (`.cache/<chez>-<machine>/cli/janet`,
+`janet.exe` on Windows), rebuilding it when the fingerprint of `cli/janet.janet`, the prelude,
+`janetc.ss` and the linked object set changes (recorded in `cli/janet.fp`), and bakes its absolute path into the program as `(dyn :executable)`. This is what upstream
 tests that spawn `[janet "-e" ...]` or run scripts need. A program moved to another machine
 falls back to argv[0] (or to `$JANETC_JANET`, which overrides the baked path); without a
 writable cache, or when the CLI fails to build, nothing is baked.
@@ -358,14 +358,20 @@ more than 30% and more than 20 ms slower than `bench/baseline.txt` (`BENCH_TOLER
 an intended speed change, or on another machine, run `bench/check.sh --update` on an idle machine
 and commit the file. For another Chez version set `BENCH_BASELINE` to a separate file.
 
-The linked libraries are compiled once, into `janetc/.cache/<chez version>-<machine>-o2/<fingerprint>`
-(or under `$JANETC_CACHE`), where the fingerprint hashes the Chez version, the machine and the
-bytes of every linked library source, so an edit always gets new objects whatever the files'
-modification times; the driver loads them from there too. Each set is compiled in a temporary
-directory and renamed into place whole, so an interrupted build or two builds at once never leave
-or link a partial or mixed set (`janetc/test/cache.sh` checks this). Old sets are not removed:
-delete the cache directory to reclaim the space. A build then takes about 1 s instead of 3.8 s. Without a writable
-cache directory every build compiles the runtime into its own `obj` directory.
+The linked libraries are compiled once, into `janetc/.cache/<chez version>-<machine>/<fingerprint>`
+(or under `$JANETC_CACHE`), where the fingerprint hashes the Chez version, the machine, the build
+method, every compile parameter that changes the objects (taken from the same list the build
+applies, `linked-libs-settings`) and the bytes of every linked library source, so an edit always
+gets new objects whatever the files' modification times; the driver loads them from there too.
+Each set is compiled in a temporary directory and renamed into place whole, so an interrupted
+build or two builds at once never leave or link a partial or mixed set. Installing a new set
+removes stale janetc directories of the same Chez version and machine: object sets beyond the two
+most recently used, sets kept by a lost rename race, and abandoned `tmp-*` directories, each only
+once unused for an hour; symbolic links and other names are never touched. The native-module shim
+(`cmod/`), the CLI and the petite.boot variants live beside the sets, each rebuilt when the
+fingerprint of its own inputs changes. A build then takes about 1 s instead of 3.8 s. Without a
+writable cache directory every build compiles the libraries into its own `obj` directory, and the
+compiler loads those same objects. `janetc/test/cache.sh` checks all of this.
 
 Regression check against `ca48ad6` (medians of 11 runs, same machine, both checkouts built the
 same way; compile time is a warm-cache `build --exe`):
