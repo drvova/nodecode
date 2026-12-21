@@ -428,9 +428,11 @@
   rename is cancelled (Esc) -- the list it came from takes the screen back.
   A CURRENT that is only PROMPT's line -- the session's first prompt, which
   names a session given no name -- is no name to type onto: the field opens
-  empty, which names it the same.  DERIVED, the `Fork of …' name a fork
-  with no prompt of its own goes by, is pre-filled to edit, but saved
-  unchanged it would freeze (and cut) that name: nothing is saved."
+  empty, which names it the same.  DERIVED is the `Fork of …' name a fork
+  with no prompt of its own goes by, named or not, the name an empty field
+  leaves it: pre-filled to edit when it has no other, but saved unchanged
+  it would freeze (and cut) that name -- nothing is saved, and a fork
+  named otherwise has its name cleared."
   [model sid current &opt after &named prompt derived]
   (def current (when (and (string? current)
                           (not (and (string? prompt) (= (util/one-line prompt) (util/one-line current)))))
@@ -446,9 +448,11 @@
          (dialog/set-dialog model nil)
          (cond
            (nil? text) (when after (after model nil))
-           (and derived (= (util/one-line text) (util/one-line derived)))
+           (and derived (= (util/one-line text) (util/one-line derived)) (or (nil? current) (= current derived)))
            (do (show model |(composer/titled-status $ "Name unchanged: it goes by “" derived "” until you name it" "Name unchanged"))
              (when after (after model nil)))
+           (and derived (= (util/one-line text) (util/one-line derived)))
+           (name-session model sid "" :after after)
            (name-session model sid text :after after))))
   (dialog/set-dialog model d)
   nil)
@@ -564,7 +568,9 @@
                   # Cut where its column ends: the age column lines up, so
                   # a cut back to a word's start leaves blanks before it.
                   :cut-tight true
-                  :shown (when (and (not (string? (e "title"))) (not (string? (e "prompt")))) (fork-name e))
+                  # The name a fork with no prompt on its path goes by
+                  # unnamed, or once its name is cleared: `Fork of' its parent.
+                  :shown (when (not (string? (e "prompt"))) (fork-name e))
                   :badge (cond (= here id) ["current" :success]
                                (and n (not (open id)) (holds-here id)) ["current inside" :success])))
       (array/push out r)
@@ -2213,14 +2219,19 @@
                            (def sid (m/session-id model))
                            (if (empty? args)
                              # A fork not yet named starts from the `Fork of …' its header shows
-                             # (the name a cleared one is answered with, too).
-                             (let [derived (when-let [t (format/text? (model :session-label))]
-                                             (def t (util/first-line (string/trim t)))
-                                             (when (and (string/has-prefix? "Fork of " t)
-                                                        (let [title (format/text? (model :session-title))] (or (nil? title) (= title t))))
-                                               t))]
+                             # (the name a cleared one is answered with, too).  A named fork
+                             # with no prompt of its own on its path goes by `Fork of' the
+                             # parent its fork line names, once its name is cleared.
+                             (let [prompt (ig/own-first-prompt (model :state))
+                                   title (format/text? (model :session-title))
+                                   label (when-let [t (format/text? (model :session-label))]
+                                           (def t (util/first-line (string/trim t)))
+                                           (when (and (string/has-prefix? "Fork of " t) (or (nil? title) (= title t))) t))
+                                   parent (when-let [row (and (nil? prompt) (find |($ :fork-point) (ig/transcript-rows (model :state))))]
+                                            (format/text? (row :fork-title)))
+                                   derived (or label (when parent (home/fork-label (util/first-line (string/trim parent)))))]
                                (rename-session model sid (or (model :session-title) derived)
-                                               nil :prompt (ig/own-first-prompt (model :state)) :derived derived))
+                                               nil :prompt prompt :derived derived))
                              # A refusal keeps the line to fix, as the usage's does.
                              # A name quoted as a shell quotes it loses the quotes:
                              # `/rename ""' clears it, as the dialog's empty field does.

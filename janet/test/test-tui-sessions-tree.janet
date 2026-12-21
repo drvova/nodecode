@@ -20,6 +20,7 @@
 (import /nodecode/tui/format)
 (import /nodecode/images)
 (import /nodecode/tui/transcript/layout :as lay)
+(import /nodecode/tui/transcript/ingest :as ig)
 (import /nodecode/tui/composer)
 (import /nodecode/ui/text)
 
@@ -1772,6 +1773,53 @@
   (frame/update model (msg/window-size 100 30))
   ((commands/handlers "sessions") model "markdown explainer")
   (check (= "s-EXPLAIN1" (model :session-id)) "whole words of the name still open it")
+  (set commands/api-call was))
+
+(deftest "rename: a named fork with no prompt of its own on its path says an empty field names it after its parent, from /rename and from F2"
+  (def posted @[])
+  (def es [@{"id" "p" "title" "Say the word blue" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
+           @{"id" "f" "title" "Blue branch" "parent_id" "p" "depth" 1 "updated_at" today "working_directory" "/w" "turn_count" 3}
+           @{"id" "g" "title" "Green twig" "prompt" "say green" "parent_id" "p" "depth" 1 "updated_at" today "working_directory" "/w" "turn_count" 2}])
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _]
+                           (if (= method "GET") (then model (map |(table/clone $) es))
+                             (do (array/push posted body) (then model @{"title" (if (empty? (body "title")) "Fork of Say the word blue" (body "title"))})))))
+  (defn screen [model] (string/join (map lay/plain-frame-row (frame/compose-frame model)) "\n"))
+  # /rename in the fork, its head back at the fork point: its own turns wait on a branch.
+  (def model (m/make-model :session-id "f"))
+  (frame/update model (msg/window-size 100 30))
+  (put model :session-title "Blue branch")
+  (ig/ingest-fork-point (model :state) :title "Say the word blue" :turns 1 :parent "p")
+  (commands/put-handlers)
+  ((commands/handlers "rename") model "")
+  (check (= "Blue branch" ((dialog/current model) :input)) ((dialog/current model) :input))
+  (def note (screen model))
+  (check (string/find "left empty, it is named after its parent" note) note)
+  # Its parent's name typed whole clears the name, rather than freezing it.
+  (dialog/set-dialog model nil)
+  ((commands/handlers "rename") model "")
+  (def d0 (dialog/current model))
+  ((d0 :on-input) model "Fork of Say the word blue")
+  (check (deep= @[{"title" ""}] (map freeze posted)) (string/format "cleared: %j" posted))
+  (array/clear posted)
+  # F2 on its row in Ctrl+S: the same hint.
+  (def other (m/make-model :session-id "p"))
+  (frame/update other (msg/window-size 100 30))
+  (commands/open-sessions-dialog other)
+  (def d (dialog/current other))
+  (frame/update other (msg/key :right))
+  (dialog/picker-reseat-selection d "f")
+  (frame/update other (msg/key :f2))
+  (check (= "Blue branch" ((dialog/current other) :input)) ((dialog/current other) :input))
+  (def f2-note (screen other))
+  (check (string/find "left empty, it is named after its parent" f2-note) f2-note)
+  (frame/update other (msg/key :escape))
+  # A named fork with a prompt of its own: that prompt names it.
+  (dialog/picker-reseat-selection d "g")
+  (frame/update other (msg/key :f2))
+  (def g-note (screen other))
+  (check (string/find "left empty, the first prompt's line names it" g-note) g-note)
+  (frame/update other (msg/key :escape))
   (set commands/api-call was))
 
 (finish)
