@@ -2369,8 +2369,17 @@
                                  (and (not (empty? words)) (nil? (worlds/find-world (first words))) (nil? (worlds/find-world said))
                                       (not (peg/match ~(+ "." (to (set "/\\~:\"'"))) said))
                                       (not (util/exists? (util/resolve-path path (m/session-directory model)))))
-                                 (let [near (let [[name near] (verbs/resolve-choice (first words) (worlds/world-names))]
-                                              (if name [name] near))
+                                 (let [# Words in all: a slip on a label of more than one
+                                       # word (`cladue code'), which /import takes too.
+                                       labels (seq [n :in (worlds/world-names)
+                                                    :let [l (string/ascii-lower (worlds/world-label n))]
+                                                    :when (string/find " " l)] l)
+                                       label-near (when (> (length words) 1)
+                                                    (let [[label near] (verbs/resolve-choice said labels)]
+                                                      (if label [label] near)))
+                                       near (or label-near
+                                                (let [[name near] (verbs/resolve-choice (first words) (worlds/world-names))]
+                                                  (if name [name] near)))
                                        found-here (string "/" (said-name "import") " alone lists the agents found here")]
                                    # No near name: the agents it takes, for that list
                                    # holds only the ones found on this machine.  Words
@@ -2380,7 +2389,7 @@
                                                                     (cond (nil? near)
                                                                           (string "/" (said-name "import") " takes an agent ("
                                                                                   (verbs/joined (worlds/world-names)) ") or a folder; " found-here)
-                                                                          bare-word found-here
+                                                                          (or bare-word label-near) found-here
                                                                           (one? (length near))
                                                                           (string "/" (said-name "import") " " (first near) " takes nothing after it")
                                                                           found-here)
