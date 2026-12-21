@@ -5476,4 +5476,14 @@
   (check (empty? posted) (string/format "nothing is sent: %q" posted))
   (set home/api-call was))
 
+(deftest "/changes on a session with no prompt says so in a line, as /tree does, and opens no empty dialog"
+  (def model (frame-model 100 30))
+  (commands/execute-slash-command model "/changes")
+  (check (= "Nothing changed yet: the session has no prompt" (status-said model)) (status-said model))
+  (check (nil? (dialog/current model)) "no dialog opens")
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (commands/execute-slash-command model "/changes")
+  (check (= :changes (get (dialog/current model) :kind)) "with a prompt, the live dialog opens")
+  (dialog/set-dialog model nil))
+
 (finish)

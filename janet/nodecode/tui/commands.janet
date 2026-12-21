@@ -2121,7 +2121,11 @@
                                [model cmd]
                                (do (show model (if (model :turn-in-flight) "Stopping the turn…" "No turn is running")) [model nil]))))
                 "history" (bare "history" open-prompt-history-dialog)
-                "changes" (bare "changes" open-changes-dialog)
+                # A session with no prompt has changed nothing: said in a line,
+                # as /tree says it, with no empty dialog to close.
+                "changes" (bare "changes" |(if (paint/home-screen? $)
+                                             (show $ "Nothing changed yet: the session has no prompt")
+                                             (open-changes-dialog $)))
                 "sessions" (fn [model args]
                              (def sid (string/trim args))
                              (if (empty? sid) (open-sessions-dialog model)
