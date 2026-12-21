@@ -1474,4 +1474,20 @@
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
 
+(deftest "sessions: where one folder reads …/one/…/last, the others read so too, not their shared end in full"
+  (def es [@{"id" "s-p" "title" "Say the word blue" "parent_id" :null "depth" 0 "updated_at" today
+             "working_directory" "/tmp/claude-0/s/27/scratchpad/agents/r46c/home/work"}
+           @{"id" "s-q" "title" "Run ls then say done" "parent_id" :null "depth" 0 "updated_at" today
+             "working_directory" "/tmp/claude-0/s/27/scratchpad/tui/home/work"}])
+  (var seen false)
+  (loop [w :range [14 70]]
+    (def rows (commands/session-tree-rows es @{} nil NOW-MS w))
+    (defn folder [id] (string/trim (string/slice ((find |(= id ($ :value)) rows) :detail) 8)))
+    (def p (folder "s-p"))
+    (def q (folder "s-q"))
+    (when (string/find "/…/" p)
+      (set seen true)
+      (check (= "…/tui/…/work" q) (string/format "%d: one form on every row: %q %q" w p q))))
+  (check seen "the …/one/…/last form is met at some width"))
+
 (finish)
