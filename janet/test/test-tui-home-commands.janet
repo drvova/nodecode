@@ -5416,4 +5416,21 @@ print(json.dumps(res))
            (string w ": the check's name stands alone on its row:\n" body))
     (press model :escape)))
 
+(deftest "/doctor in a one-row list shows every word of a check's words as Down steps through them, none lost to an …"
+  (stub)
+  (def words "still needed: bot token · app token · allowed_channels or allowed_users — /settings sets it or set it in config.jsonc and restart its cell")
+  (set answers @{["POST" "/api/gateway/doctor"]
+                 @{"facts" @[@{"label" "channels.slack" "detail" words "tone" "warn"}
+                             @{"label" "channels.telegram" "detail" "off" "tone" "ok"}]}})
+  (def model (frame-model 30 6))
+  (run-line model "/doctor")
+  (def seen @{})
+  (repeat 14
+    (each row (map mouse/plain-frame-row (frame/compose-frame model))
+      (each word (string/split " " (string/trim (string/replace-all "█" "" row))) (put seen word true)))
+    (press model :down))
+  (each word (string/split " " words)
+    (check (seen word) (string/format "%q shows on some row: %q" word (sorted (keys seen)))))
+  (press model :escape))
+
 (finish)

@@ -939,10 +939,21 @@
     # A label of ` · ' parts too wide keeps its leading parts whole, as a
     # detail does (`No backups yet', not `No backups yet · a…').  A fact
     # the view's last row cuts (:view-cut) says it reads on, past them.
+    # A piece of a wrapped fact the view's last row cuts says it reads on:
+    # its words and an … past them where that fits; else, in a view of
+    # more rows (:view-cut-rest), the words from it on cut back to an …,
+    # its own words showing whole a row up once the view moves -- in a view
+    # of one row its words would never show, and stay whole.
+    (def view-cut (and (row :view-cut) (not badge) (not (row :label-segs)) (not= (row :label) (row :wrap-rest))))
+    (def view-rest (and view-cut (row :view-cut-rest) (> (+ (lay/segs-display-width label-segs) 2) room)))
+    (when view-rest (set label-segs (label-segs-of (row :wrap-rest))))
     (when (and (not badge) (not (row :label-segs)) (> (lay/segs-display-width label-segs) room))
       (def more (if (row :view-cut) " …" ""))
-      (when-let [head (find |(<= (theme/text-display-width (string $ more)) room) (detail-heads (row :label) true))]
+      (when-let [head (find |(<= (theme/text-display-width (string $ more)) room)
+                            (detail-heads (if view-rest (row :wrap-rest) (row :label)) true))]
         (set label-segs (label-segs-of (string head more)))))
+    (when (and view-cut (not view-rest) (<= (+ (lay/segs-display-width label-segs) 2) room))
+      (set label-segs (label-segs-of (string (row :label) " …"))))
     (set label-segs
          (if (and badge (> (lay/segs-display-width label-segs) room) (>= (- room badge-width) 2))
            (array/concat (lay/clip-segs text (- room badge-width) :mark "…" :tight (row :cut-tight)) badge)
@@ -1954,10 +1965,11 @@
                   # (nil, not false, past the view's rows: the blank rows
                   # under them keep the scrollbar, its thumb at the end.)
                   (def entry (when (or (and pinned (zero? r)) (< index (+ offset visible))) (get rows index)))
-                  # A sentence the view's last row cuts reads on to an …
-                  # there, not a fragment that stops where its wrap fell.
+                  # A sentence the view's last row cuts says it reads on
+                  # (dialog-entry-segs), not a fragment that stops where
+                  # its wrap fell.
                   (def entry (if (and entry (= index (+ offset visible -1)) (get (get rows (inc index)) :continuation))
-                               (merge entry {:label (entry :wrap-rest) :view-cut true})
+                               (merge entry {:view-cut true :view-cut-rest (> visible 1)})
                                entry))
                   (def index (if (and entry (entry :continuation)) (lead-of index) index))
                   # Beside a scrollbar a cell stays clear (`docked-panel-row'):
