@@ -533,14 +533,20 @@
     # The labels' column is held to a third of the width, yet never under
     # the longest word of a label: a longer label wraps in it at its
     # words, bold on each of its rows, and the values keep the rest.
+    # Where the longest label and the longest value fit side by side,
+    # the labels keep their whole width: no label wraps for nothing.
     # Where that would leave the values under min-table-record-value-width
-    # (a narrow window), each label stands on a row of its own and its
+    # and under the longest value (a narrow window), each label stands on a row of its own and its
     # value under it, two columns in: neither a label nor a value's words
     # are split into a column too narrow for them.
     (let [longest-word (max 0 ;(map text/longest-word-width (grid 0)))
-          label-width (min (max 0 ;(map theme/text-display-width (grid 0)))
-                           (max min-table-key-value-width longest-word (math/floor (/ content-width 3))))
-          stacked (> (+ label-width 3) (- content-width min-table-record-value-width))
+          longest-label (max 0 ;(map theme/text-display-width (grid 0)))
+          longest-value (max 0 ;(map theme/text-display-width (mapcat identity (array/slice grid 1))))
+          label-width (if (<= (+ longest-label 3 longest-value) content-width)
+                        longest-label
+                        (min longest-label
+                             (max min-table-key-value-width longest-word (math/floor (/ content-width 3)))))
+          stacked (> (+ label-width 3) (- content-width (min longest-value min-table-record-value-width)))
           value-indent (if stacked 3 (+ label-width 3))
           value-width (max 1 (- content-width value-indent))
           out @[]]

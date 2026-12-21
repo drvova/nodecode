@@ -4022,4 +4022,21 @@ print(json.dumps({"seen": seen}))
     (check (find |(string/find "Worked for 0.8s" $) rows) (string "its summary: " said))
     (check (find |(string/find "L5" $) rows) (string "the caret's line: " said))))
 
+(deftest "markdown: a record's labels stay whole on one row with their values where both fit side by side"
+  (def names ["One" "Two" "Three" "Four" "Five" "Six" "Seven" "Eight" "Nine"])
+  (def letters ["A" "B" "C" "D" "E" "F" "G" "H" "I"])
+  (def header (seq [[i n] :pairs names] (string "Column " n " " (letters i))))
+  (def row (seq [l :in letters] (string/repeat (string/ascii-lower l) 12)))
+  (def src (string "| " (string/join header " | ") " |\n|" (string/repeat "---|" 9) "\n| " (string/join row " | ") " |"))
+  # The longest label is 14 wide, the values 12: side by side from 33.
+  (each w [33 36 40]
+    (def texts (map |($ :text) (filter |(not ($ :rule)) (md/markdown-llines src :width w))))
+    (def shown (string/join texts "\n"))
+    (check (= 9 (length texts)) (string w ": one row per field:\n" shown))
+    (eachp [i label] header
+      (def text (get texts i ""))
+      (check (and (string/has-prefix? (string " " label " ") text) (string/has-suffix? (row i) text))
+             (string w ": the label whole beside its value:\n" shown)))
+    (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width"))))
+
 (finish)
