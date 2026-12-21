@@ -587,6 +587,44 @@
   [(seg :text first-line :tone tone :bold (truthy? head))
    ;(if tell [(seg :text tell :tone tone :bold (truthy? head) :keep true)] [])])
 
+# NODE's words beside its /tree row's ask, as cells, QUIET their tone: how
+# it ended, its steers (the first to give way, :yields), where its own fork
+# left the parent, and where forks of it left.
+(defn- metro-node-words [node quiet]
+  (def ending (node :ending))
+  (def [_ tell] (or (node :ask-parts) (turn-ask-parts (node :entry))))
+  (def word (cond (= ending "failed") (seg :text "failed" :tone :diff-removed)
+                  (= ending "cancelled") (seg :text "stopped" :tone quiet)
+                  (and (node :start) (nil? ending)) (seg :text "open" :tone quiet)))
+  # Steered while it ran: said beside how it ended, the first to give way.
+  # A row whose tell is its steer (` + also say kiwi') says so already.
+  (def steers (length (entry-steers (node :entry))))
+  (def steer-told (and tell (string/has-prefix? " + " tell)))
+  (filter truthy? [(when word [word])
+                   (when (and (pos? steers) (not steer-told)) [(merge (seg :text (string "+" (util/plural steers "steer")) :tone quiet) {:yields true})])
+                   (when (node :fork-point) [(seg :text "fork point" :tone quiet)])
+                   # Where a fork of this session left it: one by name, more by count.
+                   # Short of room its title is cut, then the count alone says it.
+                   (when-let [f (node :forks)]
+                     (def count (util/plural (length f) "fork"))
+                     (def title (util/first-line (string (get (first f) "title" ""))))
+                     (def forms (if (one? (length f))
+                                  (distinct (seq [w :in [24 16 8]
+                                                  :let [[t cut] (util/clip-words title w)]]
+                                              (string "forked → " t (if cut "…" ""))))
+                                  @[]))
+                     [(seg :text (or (first forms) count) :shorter (if (empty? forms) [] [;(array/slice forms 1) count])
+                           :tone quiet)])]))
+
+# The columns NODE's words keep at their narrowest, the gap before them
+# counted: its steers gone, each word in its short form.  The clock goes
+# on every row before one of these does.
+(defn- metro-words-floor [node]
+  (def ws (filter |(not (get-in $ [0 :yields])) (metro-node-words node :muted)))
+  (if (empty? ws) 0
+    (+ 3 (sum (seq [[i [s]] :pairs ws]
+                (+ (if (zero? i) 0 2) (theme/text-display-width (or (last (or (s :shorter) [])) (s :text)))))))))
+
 (defn metro-node-paint
   "The painter (a row's :paint) of NODE's /tree row ROW: the edge, its CLOCK
   time (blank under a row of the same minute, REPEAT, unless selected), its
@@ -613,34 +651,13 @@
                ;(metro-cell-segs cells)
                (seg :text " " :tone plain)
                (seg :text arrow :tone quiet)])
-    (def [_ tell] (or (node :ask-parts) (turn-ask-parts (node :entry))))
     (def tone (cond head :title
                     (= ending "cancelled") quiet
                     (node :on-chain) :foreground
                     :muted))
     (def ask (metro-ask-segs node tone head))
     (def suffix (let [t (row :suffix)] (and selected (pos? (length t)) t)))
-    (def word (cond (= ending "failed") (seg :text "failed" :tone :diff-removed)
-                    (= ending "cancelled") (seg :text "stopped" :tone quiet)
-                    (and (node :start) (nil? ending)) (seg :text "open" :tone quiet)))
-    # Steered while it ran: said beside how it ended, the first to give way.
-    # A row whose tell is its steer (` + also say kiwi') says so already.
-    (def steers (length (entry-steers (node :entry))))
-    (def steer-told (and tell (string/has-prefix? " + " tell)))
-    (def words (filter truthy? [(when word [word])
-                                (when (and (pos? steers) (not steer-told)) [(merge (seg :text (string "+" (util/plural steers "steer")) :tone quiet) {:yields true})])
-                                (when (node :fork-point) [(seg :text "fork point" :tone quiet)])
-                                # Where a fork of this session left it: one by name, more by count.
-                                # Short of room its title is cut, then the count alone says it.
-                                (when-let [f (node :forks)]
-                                  (def count (util/plural (length f) "fork"))
-                                  (def forms (if (one? (length f))
-                                               (distinct (seq [w :in [24 16 8]
-                                                               :let [[t cut] (util/clip-words (util/first-line (string (get (first f) "title" ""))) w)]]
-                                                           (string "forked → " t (if cut "…" ""))))
-                                               @[]))
-                                  [(seg :text (or (first forms) count) :shorter (if (empty? forms) [] [;(array/slice forms 1) count])
-                                        :tone quiet)])]))
+    (def words (metro-node-words node quiet))
     # Narrow, the calls column goes (→ lists them) and the prompt keeps
     # the room it took.
     # A turn with no call keeps the column, blank: the ending word and the
@@ -947,11 +964,14 @@
   # of the first line and ten of its own: eighteen at least.
   (def column-need (max (if told 18 0) ;(seq [node :in nodes] (metro-label-room (metro-ask-segs node :muted false)))))
   # The clock joins every row at one width: where each turn row keeps its
-  # ask's whole text or twenty columns beside the clock and its time (the
-  # edge, the graph, the fold's arrow and the gaps around them before).
+  # ask's whole text or twenty columns beside the clock, its time and its
+  # words at their narrowest (the edge, the graph, the fold's arrow and the
+  # gaps around them before): how a turn ended and where a fork left it
+  # outlast the clock, which the rows above tell.
   (def clock-from
     (max 0 ;(seq [[i node] :pairs nodes]
               (+ 5 (length (cells-of i node)) (+ 2 metro-clock-width) 1 (if (node :span) 10 0)
+                 (metro-words-floor node)
                  (metro-label-room (metro-ask-segs node :muted false))))))
   (eachp [i node] nodes
     (def id (node :id))

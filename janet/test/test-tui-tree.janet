@@ -1225,4 +1225,32 @@
   (press model :enter)
   (check (= "//hello" (first (model :prompt-history))) (string/format "%q" (model :prompt-history))))
 
+(deftest "tree at 50-111 columns: a stopped turn and a fork's note outlast the clock, which goes on every row first"
+  (defn turn [id n ask parent head ending &named forks steers]
+    @{"kind" "user_message" "turn_id" id "log_position" (* 10 n) "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "checkpoint_id" (string "cp" id)
+      "started_at" (string/format "2026-08-03T11:5%d:00.000Z" n) "ended_at" (string/format "2026-08-03T11:5%d:06.300Z" n)
+      "ending" ending "forks" forks "steers" steers})
+  (defn call [id n]
+    @{"kind" "tool_result" "turn_id" id "log_position" (inc (* 10 n)) "on_head_chain" true "tool_name" "bash"
+      "tool_command" "sleep 5" "tool_call_id" (string "c" id) "depth" 0 "lanes" @[] "fork" false})
+  (def entries @[(turn "a" 1 "say hi" nil false "completed")
+                 (turn "b" 2 "Run sleep 5 then say done" "a" false "completed" :steers @["also say kiwi"]
+                       :forks @[@{"session_id" "s-F" "title" "Forked try"}])
+                 (call "b" 2)
+                 (turn "c" 3 "Run sleep 8 then say done" "b" false "cancelled")
+                 (call "c" 3)
+                 (turn "d" 4 "Run sleep 3 then say done" "c" false "completed")
+                 (turn "e" 5 "say ok" "d" true "completed")])
+  (def rows (tree/tree-fold-rows (tree/tree-fold-index entries)))
+  (defn row [id] (find |(and ($ :paint) (= id (get-in $ [:value :turn-id])) (= "user_message" (get-in $ [:value :kind]))) rows))
+  (defn text [id w] (string/join (map |($ :text) (first (((row id) :paint) false w)))))
+  (for w 40 112
+    (def forked (text "b" w))
+    (def stopped (text "c" w))
+    (when (or (>= w 50) (string/find " AM" forked) (string/find " AM" stopped))
+      (check (string/find "fork" forked) (string w ": the fork's note kept: " forked))
+      (check (string/find "stopped" stopped) (string w ": the stopped word kept: " stopped)))))
+
 (finish)
