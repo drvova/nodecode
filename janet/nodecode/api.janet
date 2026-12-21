@@ -1575,7 +1575,9 @@
 (defn config-facts
   "Upstream health.lisp's: whether config.jsonc parses, then every member it
   holds that nothing reads (a top-level key spelled with dots) and every
-  declared section it leaves wanting, each in the words /settings shows."
+  declared section it holds but leaves wanting, each in the words /settings
+  shows.  A section it does not hold is one never set up: /settings calls
+  it Not set, so it is no problem here either."
   []
   (def text (util/slurp-or (paths/config-path)))
   (def [ok cfg] (if (or (nil? text) (util/blank? text)) [true nil]
@@ -1586,7 +1588,7 @@
     (let [sections (settings/sections)
           table-of (fn [d] (let [t (util/get-path cfg (d :path))] (when (dictionary? t) t)))
           wanting (filter (fn [d] (def t (table-of d))
-                            (and (or (nil? t) (not= false (t "enabled")))
+                            (and t (not= false (t "enabled"))
                                  (not (empty? (settings/section-gaps d t)))))
                           sections)
           n (length sections)]

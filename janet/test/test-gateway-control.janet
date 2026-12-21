@@ -27,6 +27,7 @@
 (import /nodecode/client)
 (import /nodecode/notify)
 (import /nodecode/api)
+(import /nodecode/settings)
 (import /nodecode/fork)
 (import /nodecode/checkpoint)
 (import /nodecode/context)
@@ -1235,5 +1236,23 @@
   (config/set-in! ["providers" "mock" "models"] nil)
   (config/set-in! ["general" "default_model"] nil)
   (config/set-in! ["general" "default_model"] before))
+
+(deftest "doctor: a section never set up is no problem, a held one with gaps is"
+  (def path (paths/config-path))
+  (def text (slurp path))
+  (settings/offer-sections "test-absent"
+    (fn [] [(settings/declaration ["test_absent"] {:fields [["token" :string :required true]]} "test-absent")]))
+  (defn section-fact [] (find |(and (= "section" ($ "key")) (= "test_absent" ($ "label")))
+                              ((cells/api "POST" "/api/gateway/doctor") "facts")))
+  (check (nil? (section-fact)) "absent: Not set, so no warning")
+  (def cfg (json/decode-jsonc text))
+  (put cfg "test_absent" @{"enabled" true})
+  (spit path (json/encode cfg 2))
+  (config/invalidate)
+  (def f (section-fact))
+  (check (and f (= "warn" (f "tone")) (= "still needed: token" (f "detail"))) (string/format "%j" f))
+  (settings/offer-sections "test-absent" nil)
+  (spit path text)
+  (config/invalidate))
 
 (finish)
