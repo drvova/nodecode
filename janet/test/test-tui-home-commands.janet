@@ -5027,5 +5027,12 @@ print(json.dumps(res))
     (check (not (string/find ".making" said)) said)
     (check (get-in model [:composer-status :error-p]) "said as a refusal")))
 
+(deftest "/profile help export says how PATH is read: a folder, a file given .tar.gz, and ! to replace one"
+  (def model (frame-model 100 30))
+  (run-line model "/profile help export")
+  (def help (string/join (labels model) " "))
+  (each words ["nodecode-profile-NAME-DATE.tar.gz" ".tar.gz is added" "ends in !"]
+    (check (string/find words help) (string words ": " help)))
+  (press model :escape))
 
 (finish)

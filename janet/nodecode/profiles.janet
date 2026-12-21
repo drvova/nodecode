@@ -653,7 +653,7 @@
                     :detail "Asks first; --yes answers before it is asked. Refused for the default profile, for the profile this process runs, and while an organism serves it.")
    (verbs/make-verb "export" "NAME's home as a tar.gz, without its store, secrets and credentials"
                     :arguments "NAME PATH [--whole]"
-                    :detail "The settings, SOUL.md, AGENTS.md, themes and the cell folders, a knowledge cell among them: what the home may hand on. --whole is the home to come back to: its secrets, its credentials and a copy of its store taken while it runs, beside the rest, readable by you alone. `import' brings either back as a profile.")
+                    :detail "PATH may be a folder, and a dated nodecode-profile-NAME-DATE.tar.gz goes in it, or a file, and .tar.gz is added when it ends in neither .tar.gz nor .tgz; a file already there is replaced only when PATH ends in !. The archive carries the settings, SOUL.md, AGENTS.md, themes and the cell folders, a knowledge cell among them: what the home may hand on. --whole is the home to come back to: its secrets, its credentials and a copy of its store taken while it runs, beside the rest, readable by you alone. `import' brings either back as a profile.")
    (verbs/make-verb "import" "a profile from an archive export wrote"
                     :label "import PATH" :arguments "PATH [--name NAME]"
                     :detail "Named by the archive's profile.jsonc unless --name says otherwise; a name already taken is refused.")
