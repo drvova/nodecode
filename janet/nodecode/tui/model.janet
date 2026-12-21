@@ -457,23 +457,6 @@
   (unless (and pin bottom (< (+ (pin 2) (pin 3)) ((band-window-ending w) :count)))
     pin))
 
-(defn band-reading
-  "How much a band HEIGHT rows tall over W shows at its bottom: 0 a
-  fragment (band-fragment?), 1 text cut at its top, 2 the newest reply
-  whole (band-whole?), 3 that under its prompt pinned (the blank between
-  them squeezed), 4 under its prompt inline -- the whole turn as written."
-  [w height]
-  (cond (band-fragment? w height) 0
-        (not (band-whole? w height)) 1
-        (let [w (merge w {:height height})
-              top (band-window-max-offset w)
-              [s e] (or (last (or (w :prompt-spans) [])) [0 0])
-              pin (band-window-pinned (merge w {:top top}))]
-          (cond (= s e) 4
-                (and pin (<= s (pin 0)) (< (pin 0) e)) 3
-                (all blank-band-row? (band-window-range w (max s top) (min e (+ top height)))) 2
-                4))))
-
 (defn- picture-band-row?
   "Whether W's row I is one of the blank rows a picture's band reserves
   (:image-bands, [OPENS IMAGE] each): blank from where the band opens."
@@ -618,6 +601,40 @@
   (if (and (w :fragment) (band-window-at-bottom? w))
     [[:hidden (- (w :count) (band-trailing-blanks w))]]
     (band-window-runs w)))
+
+(defn- word-tail-band-row?
+  "Whether W's row I is a word's wrapped tail: it continues the row above
+  with no blank taken out, and that row ends mid-word."
+  [w i]
+  (def row (band-window-row w i))
+  (def prev (get (band-window-row w (dec i)) 1 ""))
+  (and (= "" (get-in row [3 :continues]))
+       (not (empty? prev))
+       (not (empty? (string/trim (string/slice prev -2))))))
+
+(defn band-reading
+  "How much a band HEIGHT rows tall over W shows at its bottom: 0 a
+  fragment (band-fragment?), 1 text cut at its top opening on nothing to
+  start from (a blank row, a word's wrapped tail), 2 text cut at its top,
+  3 the newest reply whole (band-whole?), 4 that under its prompt pinned
+  (the blank between them squeezed), 5 under its prompt inline -- the
+  whole turn as written."
+  [w height]
+  (cond (band-fragment? w height) 0
+        (not (band-whole? w height))
+        (let [w (merge w {:height height})
+              opens (first (band-window-runs (merge w {:top (band-window-max-offset w)})))]
+          (if (and (indexed? opens) (number? (first opens)) (nil? (get opens 2)) (pos? (opens 0))
+                   (or (blank-band-row? (band-window-row w (opens 0))) (word-tail-band-row? w (opens 0))))
+            1 2))
+        (let [w (merge w {:height height})
+              top (band-window-max-offset w)
+              [s e] (or (last (or (w :prompt-spans) [])) [0 0])
+              pin (band-window-pinned (merge w {:top top}))]
+          (cond (= s e) 5
+                (and pin (<= s (pin 0)) (< (pin 0) e)) 4
+                (all blank-band-row? (band-window-range w (max s top) (min e (+ top height)))) 3
+                5))))
 
 (defn- band-content-run
   "[first last] of the content rows W shows at offset TOP (the pinned
@@ -937,6 +954,10 @@
                        # left, the blank over the header goes: the band has
                        # two rows, as a window one row shorter gives it.
                        (and (not (shell-footer? h)) (not docked) (< base 1)) :header-pads
+                       # (Both, where the band of three shows more than the
+                       # band of two: the reply whole, or opening on a row
+                       # to start from, not a blank or a word's tail.)
+                       (and (not (shell-footer? h)) (not docked) (= base 1) (> (band-reading band 3) (band-reading band 2))) :header-pads
                        (and (not (shell-footer? h)) (not docked) (= base 1)) :header-pad
                        # Past that, a blank of theirs, or both, go where they
                        # show more of the newest turn (band-reading): a band

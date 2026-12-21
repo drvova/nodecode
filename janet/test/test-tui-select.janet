@@ -1115,4 +1115,38 @@
       (check (and (string/has-prefix? "Worked" (get vis (dec text-end) "")) (<= under 1))
              (string/format "%dx%d%s: %d blank rows under the summary: %q" w h (if newest ", Done. newest" "") under vis)))))
 
+(deftest "band: an 8-9 row window spends the header's blank rows on the newest reply rather than open on a blank or a word's wrapped tail"
+  (def word "Some critics treat the whole debate with floccinaucinihilipilificationfloccinaucinihilipilification.")
+  (defn screen [w h newest]
+    (def model (m/make-model :session-id "s-short-band"))
+    (def at "2026-12-20T04:38:00Z")
+    (defn ev [id type payload] (ig/apply-event (model :state) {"type" type "payload" payload "metadata" {"turn_id" id "occurred_at" at}}))
+    (ev "t1" "turn.input_committed" {"content" [{"type" "text" "text" "Write a report"}] "disposition" "started" "role" "user"})
+    (ev "t1" "turn.assistant_message_completed" {"message" {"content" (string (string/join (seq [i :range [0 12]] (string "Para " i " text.")) "\n\n") "\n\n" word)}})
+    (ev "t1" "turn.completed" {"rounds" 1})
+    (when (= newest :sleep)
+      (ev "t2" "turn.input_committed" {"content" [{"type" "text" "text" "Run sleep 3 then say done"}] "disposition" "started" "role" "user"})
+      (ev "t2" "turn.started" {"model" "m1" "provider" "mock"})
+      (ev "t2" "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(ev/sleep 3)\"}"})
+      (ev "t2" "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "content" "nil" "is-error" false})
+      (ev "t2" "turn.assistant_message_completed" {"message" {"content" "Done."}})
+      (ev "t2" "turn.completed" {"rounds" 1}))
+    (frame/update model (msg/window-size w h))
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  (defn leading-blanks [rows]
+    # The blank rows between the header (the first row of text) and the band's first text.
+    (def head (find-index |(not= "" $) rows))
+    (length (take-while |(= "" $) (array/slice rows (inc head)))))
+  (each w [60 40 20]
+    (def rows (screen w 8 :sleep))
+    (check (find |(string/has-prefix? "Done." $) rows) (string/format "%dx8 shows the reply: %q" w rows))
+    (check (<= (leading-blanks rows) 1) (string/format "%dx8: at most one blank row over the band's text: %q" w rows)))
+  (each h [8 9]
+    (def rows (screen 30 h :word))
+    (check (or (index-of "floccinaucinihilipilif" rows) (find |(string/has-prefix? "↑" $) rows))
+           (string/format "30x%d opens the word on its first row, or counts the rows above its tail: %q" h rows))))
+
 (finish)
