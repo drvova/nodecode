@@ -102,3 +102,8 @@
 (t |(sign (math/round -0.4)))
 (t |(sign (div -0.5 1)))
 (t |(sign (- zero zero)))
+
+# buffer/push-word with several words (upstream suite-buffer)
+(def bw @"")
+(pp (buffer/push-word bw 0xFF 0x11))
+(pp (protect (buffer/push-word bw -1)))

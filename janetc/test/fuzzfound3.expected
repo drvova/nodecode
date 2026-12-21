@@ -70,3 +70,5 @@ false expected array, table or buffer
 (true -3.14159265358979)
 (true -2.35619449019234)
 (true 3.14159265358979)
+@"\xFF\0\0\0\x11\0\0\0"
+(false "cannot convert -1 to machine word")
