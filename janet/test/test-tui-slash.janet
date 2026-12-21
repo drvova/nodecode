@@ -6495,4 +6495,18 @@
   (check (= "/login takes no argument; /login alone starts a sign-in to nodecode.ai" (slash/no-args-guard "login" "x"))
          (slash/no-args-guard "login" "x")))
 
+(deftest "slash: a command typed after a blank opens the menu Enter runs it by"
+  (def model (frame-model 100 24))
+  (type-string model " /sta")
+  (check (= " /sta" (composer-value model)) (composer-value model))
+  (check (rows-carry? (frame/compose-frame model) "/status") "the menu offers /status")
+  (check (= "status" (get-in (composer/selected-suggestion model) [:entry :name])) "its row is the highlighted one")
+  (check (= "tus" (composer/composer-ghost-remainder model)) "the ghost finishes the name")
+  (press model :tab)
+  (check (= "/status" (composer-value model)) (string "Tab writes the name: " (composer-value model)))
+  (def model (frame-model 100 24))
+  (type-string model " /status")
+  (press model :enter)
+  (check (string/has-prefix? "Status" (or (get (dialog/current model) :title) "")) "Enter runs it"))
+
 (finish)

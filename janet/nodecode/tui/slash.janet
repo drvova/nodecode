@@ -175,9 +175,11 @@
   "Catalog entries whose name or an alias starts with TEXT's bare /prefix:
   a whole-name match first, then those whose own name starts with it, then
   those only an alias matches, each in catalog order; nil once the text
-  holds a blank."
+  holds a blank.  Blanks before the slash are passed over, as
+  parse-slash-input passes them: ` /sta' runs /status on Enter, so the
+  menu offers it."
   [text]
-  (def value (plain-spaced text))
+  (def value (string/triml (plain-spaced text)))
   (when (and (string/has-prefix? "/" value) (not (find |(index-of $ [32 9 10 13]) value)))
     (def p (string/slice value 1))
     (def matched (filter (fn [e] (some |(prefix? p $) (names-of e))) [;slash-catalog ;gateway-commands]))

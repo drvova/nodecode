@@ -589,7 +589,8 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   whose name or alias the typed /prefix starts, nil when none."
   [model text]
   (when-let [entries (slash/suggestions text)]
-    (def typed (string/slice text 1))
+    # Past the slash, any blanks before it (` /sta') left out.
+    (def typed (string/slice text (inc (string/find "/" text))))
     (unless (empty? entries)
       (seq [e :in entries]
         (def alias (find |(string/has-prefix? (string/ascii-lower typed) $) (e :aliases)))
