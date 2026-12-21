@@ -1243,10 +1243,13 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     (let [shown (if (and status (not under)) 1 (max 1 (min (length ta-lines) (m/composer-visible-rows model))))
           [above below lines-above lines-below cut-above cut-below] (editor/hidden-lines ed)
           # The first row still says it is the prompt: a `>' in its indent,
-          # on the draft's first line, as the box draws it; on a later line,
-          # `↑N' there says N lines of the draft are above it, as the box's
-          # "+N lines above" row does (out-of-view-mark).
-          mark (if (zero? above) ">" (out-of-view-mark "↑" lines-above cut-above))
+          # on the draft's first line, as the box draws it -- with an …
+          # after it where the row slides past the line's start; on a later
+          # line, `↑N' there says N lines of the draft are above it, as the
+          # box's "+N lines above" row does (out-of-view-mark).
+          mark (cond (zero? above) ">"
+                     (zero? lines-above) (string ">" (out-of-view-mark "↑" 0 cut-above))
+                     (out-of-view-mark "↑" lines-above cut-above))
           # And `↓N' at the last row's right end the lines below it, as the
           # box's "+N lines below" row does: Enter sends those too.
           right (when (pos? below) [[(seg :text (out-of-view-mark "↓" lines-below cut-below) :tone :muted)]])]

@@ -374,6 +374,9 @@
         (def k (width/prev-boundary line from))
         (def cw (theme/text-display-width (string/slice line k from)))
         (if (<= (+ used cw) w) (do (+= used cw) (set from k)) (set going false)))
+      # Nor does it open on the blank before a word: the … the row's mark
+      # ends on stands right against the word.
+      (while (and (< from s) (= 32 (in line from))) (++ from))
       (if (= from s) vs (put (array/slice vs) top [r from en])))
     vs))
 

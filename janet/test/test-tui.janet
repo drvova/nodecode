@@ -4315,7 +4315,7 @@ print(json.dumps({"seen": seen}))
 
 (deftest "a short window's one-row composer shows as much of the caret's line as the row holds, not just its last wrapped piece"
   (def long "Please explain how the rendering pipeline handles wide tables in narrow windows ok")
-  (each [w h draft least] [[80 12 long 70] [80 7 long 70] [40 12 "abcdefghijabcdefghijabcdefghija" 30]]
+  (each [w h draft least] [[80 12 long 71] [80 7 long 71] [40 12 "abcdefghijabcdefghijabcdefghijab" 31]]
     (def model (m/make-model :session-id "s"))
     (frame/update model (msg/window-size w h))
     # The band's rows hold the transcript: the draft keeps to one row.
@@ -4325,8 +4325,8 @@ print(json.dumps({"seen": seen}))
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
     (def tail (string/slice draft (- (length draft) least)))
     (def row (find |(string/find tail $) rows))
-    (check (and row (string/has-prefix? "…" (string/trim row)))
-           (string/format "%dx%d: at least its last %d characters, an … where it is cut: %q" w h least rows))
+    (check (and row (string/has-prefix? ">…" (string/trim row)))
+           (string/format "%dx%d: at least its last %d characters, an … after the > where it is cut: %q" w h least rows))
     (def [x] (editor/cursor-screen-position (model :editor)))
     (check (= x least) (string/format "%dx%d: the caret after the text, at column %q" w h x))))
 
@@ -4441,5 +4441,26 @@ print(json.dumps({"seen": seen}))
   # A table that fits keeps its rows ruleless, under its header too.
   (def fits (md/markdown-llines "| A | B |\n|---|---|\n| one | two |\n| three | four |" :width 80))
   (check (not (some |($ :rule) fits)) "a table that does not wrap has no rule"))
+
+(deftest "a short window's one-row composer fills its row to the marker, and keeps its > where it slides past the first line's start"
+  (def draft "This is a long draft that will wrap over several rows of the composer for sure, more words here and more")
+  (defn composer-row [w h k]
+    (def model (m/make-model :session-id "s"))
+    (frame/update model (msg/window-size w h))
+    (ig/ingest-submitted-prompt (model :state) (string/join (seq [i :range [0 14]] (string "earlier line " i)) "\n"))
+    (frame/render-state model)
+    (editor/insert (model :editor) draft)
+    (frame/update model (msg/key k))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (find |(string/find (if (= k :home) "This is" "more words") $) rows))
+  # ` will' fits before the far-right …: it went down a row, 8 columns blank.
+  (def home (composer-row 40 12 :home))
+  (check (and home (string/find "> This is a long draft that will" home) (string/has-suffix? "… " home))
+         (string/format "40x12 Home: %q" home))
+  # Slid to the caret at the end, the row is still the prompt's first line.
+  (each h [8 12]
+    (def end (composer-row 40 h :end))
+    (check (and end (string/find ">…sure, more words here and more" end))
+           (string/format "40x%d End: the > stays, the … after it: %q" h end))))
 
 (finish)

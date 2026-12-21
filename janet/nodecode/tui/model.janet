@@ -1035,10 +1035,12 @@
   (def w (model :term-width))
   (def h (model :term-height))
   (def ed (model :editor))
-  # A short window's one row wraps 3 columns sooner: its `↓N' marker
-  # (lines of the draft below) stands at the row's right end, never
-  # pushed off by a row of text that reaches it.
-  (put ed :width (if (shell-footer? h) (composer-text-width w) (max 1 (- w (composer-text-indent h) 2 3))))
+  # A short window's one row keeps 4 columns at its right end: its `↓N'
+  # marker (lines of the draft below) stands there, never pushed off by
+  # a row of text that reaches it, a column clear after it.  A wrapped
+  # piece's own trailing blank, where the caret stands after its last
+  # word, is the gap before the marker.
+  (put ed :width (if (shell-footer? h) (composer-text-width w) (max 1 (- w (composer-text-indent h) 4))))
   # Its one row slides along the caret's line, not just its wrapped piece.
   (put ed :slide (not (shell-footer? h)))
   (put ed :max-height (draft-max-rows model))
