@@ -124,8 +124,13 @@
 
 (deftest "/models: four tabs; Backup: Enter takes a backup out, Add puts one last, triggers switch"
   (cells/api "POST" "/api/gateway/failover" {"chain" [{"provider" "acme" "model" "m2"}]})
+  # The session and the default on a model the list does not offer, so
+  # m1 and m2 are both free to be backups.
+  (config/set-in! ["general" "default_model" "model"] "m0")
+  (config/invalidate)
   (def model (m/make-model :session-id "s-mb"))
   (frame/update model (msg/window-size 100 40))
+  (put model :target @{"provider" "acme" "model" "m0"})
   (models/open-models-picker model)
   (def d (dialog/current model))
   (check (deep= @["Main" "Auxiliary" "Decider" "Backup"] (map |($ :label) (d :tabs))))
@@ -159,7 +164,9 @@
   (check (string/find "refusal" ((dialog/picker-highlighted-row (dialog/current model)) :label)) "the selection stays on it")
   (press model :enter)
   (check (index-of "refusal" (config/get-in ["failover" "on"])) "a second Enter turns it back on, adds nothing")
-  (check (= 1 (length (config/get-in ["failover" "chain"]))) "the chain as it was"))
+  (check (= 1 (length (config/get-in ["failover" "chain"]))) "the chain as it was")
+  (config/set-in! ["general" "default_model" "model"] "m1")
+  (config/invalidate))
 
 (deftest "/models: Auxiliary lands the side model and asks its effort; Same as main takes it out"
   (def model (m/make-model :session-id "s-ma"))
@@ -1148,5 +1155,28 @@
   (def alone (find |(string/find "is backup 1" $) narrow))
   (check (and alone (not (string/find "esc" alone))) (string/join narrow "\n"))
   (dialog/set-dialog model nil))
+
+(deftest "/models Add a backup refuses the configured default too, when the session runs on another model"
+  (cells/api "POST" "/api/gateway/failover" {"chain" []})
+  (def model (m/make-model :session-id "s-mbdefault"))
+  (frame/update model (msg/window-size 100 40))
+  # The session pinned to m2; the configured default stays m1.
+  (put model :target @{"provider" "acme" "model" "m2"})
+  (models/open-models-picker model :tab "backup")
+  (def d (dialog/current model))
+  (put d :selection (find-index |(= "Add a backup…" ($ :label)) (dialog/picker-visible-rows d)))
+  (frame/update model (msg/key :enter))
+  (def picker (dialog/current model))
+  (defn badge-of [label] (get-in (find |(= label ($ :label)) (dialog/picker-visible-rows picker)) [:badge 0]))
+  (check (= "main" (badge-of "m2")) "the session's model says so")
+  (check (= "default" (badge-of "m1")) "the default says so")
+  (put picker :selection (find-index |(= "m1" ($ :label)) (dialog/picker-visible-rows picker)))
+  (frame/update model (msg/key :enter))
+  (check (empty? (or (config/get-in ["failover" "chain"]) [])) (string/format "nothing added: %j" (config/get-in ["failover" "chain"])))
+  (check (= picker (dialog/current model)) "the list stays open")
+  (check (= "m1 is the default model; a backup must be another model" (get (model :composer-status) :text))
+         (string/format "%j" (get (model :composer-status) :text)))
+  (dialog/set-dialog model nil)
+  (cells/api "POST" "/api/gateway/failover" {"chain" []}))
 
 (finish)

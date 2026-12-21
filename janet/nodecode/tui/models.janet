@@ -783,14 +783,16 @@
                    (land-auxiliary model (if (= :default (tokens 1)) :default [(tokens 1) (tokens 2)])))
                  (and (indexed? tokens) (= :decider (first tokens)))
                  (do (dialog/set-dialog model nil) (land-decider model (tokens 1)))
-                 # The main model, or one in the chain already, is no backup:
-                 # it fails as that one does.  The list stays, and says why.
+                 # The main model, the default, or one in the chain already,
+                 # is no backup: it fails as that one does.  The list stays,
+                 # and says why.
                  (= lands :backup)
                  (if-let [r (find |(deep= tokens ($ :value)) model-rows)
                           taken (r :badge)]
                    (do (dialog/set-dialog model d)
-                     (show model (string (r :label) (if (= "main" (taken 0))
-                                                     " is the main model; a backup must be another model"
+                     (show model (string (r :label) (case (taken 0)
+                                                     "main" " is the main model; a backup must be another model"
+                                                     "default" " is the default model; a backup must be another model"
                                                      (string " is already " (taken 0))))
                            :error-p true))
                    (do (dialog/set-dialog model nil) (when then (then model tokens))))
@@ -884,6 +886,13 @@
         (each r model-rows
           (when (deep= (r :value) own)
             (put r :badge [own-badge :success]))))
+      # Adding a backup, the configured default is no backup either: the
+      # chain is every session's, and a new one starts on the default.
+      (when (= lands :backup)
+        (let [t (or (try (provider/target) ([_] nil)) {})
+              dflt [(get t "provider") (get t "model")]]
+          (when-let [r (find |(deep= ($ :value) dflt) model-rows)]
+            (unless (r :badge) (put r :badge ["default" :success])))))
       # The ones the chain holds say their place, on every tab that lists
       # the models (Add a backup is handed the chain; the others read it).
       (each [i b] (pairs (or chain (chain-pairs state)))
