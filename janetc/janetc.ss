@@ -34,7 +34,8 @@
     (mkdir-p (path-parent dir))
     (unless (file-exists? dir) (mkdir dir))))
 
-;; The linked libraries are compiled once (optimize-level 3) into a cache directory,
+;; The linked libraries are compiled once (optimize-level 2, keeping Chez's safety checks in
+;; the runtime) into a cache directory,
 ;; janetc/.cache/<chez version>-<machine> or $JANETC_CACHE/..., and rebuilt only when a source
 ;; is newer than the cached objects. The driver loads those objects instead of expanding the
 ;; sources, and every program links them: its object is the libraries' objects followed by its
@@ -47,7 +48,7 @@
 ;; native module do (see generate).
 (define linked-libs '("janet/runtime" "janetc/reader" "janetc/lower" "janetc/bytecode" "janet/cmod"))
 (define (runtime-compile-params thunk)
-  (parameterize ([optimize-level 3]
+  (parameterize ([optimize-level 2]
                  [debug-level 0]
                  [generate-inspector-information #f]
                  [generate-procedure-source-information #f]
