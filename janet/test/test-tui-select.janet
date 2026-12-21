@@ -910,4 +910,30 @@
   (def rows (screen 20 7))
   (check (index-of "more" rows) (string/format "20x7 keeps its two rows: %q" rows)))
 
+(deftest "band: a taller window never shows less of the newest reply's wrapped last paragraph"
+  (defn screen [w h &opt draft]
+    (def model (m/make-model :session-id "s-tall"))
+    (frame/update model (msg/window-size w h))
+    (def at "2026-12-20T04:38:00Z")
+    (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" "Write a report"}] "disposition" "started" "role" "user"} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.assistant_message_completed"
+                                    "payload" {"message" {"content" (string (string/join (seq [i :range [0 12]] (string "Para " i " text.")) "\n\n")
+                                                                            "\n\nSome critics treat the whole debate with floccinaucinihilipilificationfloccinaucinihilipilification, dismissing it as worthless.")}}
+                                    "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (put model :transcript-dirty true)
+    (when draft (editor/insert (model :editor) draft))
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  (each h [9 10 11 12 13]
+    (def rows (screen 40 h))
+    (check (index-of "worthless." rows) (string/format "40x%d shows the reply's end: %q" h rows)))
+  (def draft "This is a draft that should wrap over four rows of the composer at fifty columns wide so that the band gets shorter by a few rows here")
+  (each h [15 16 17]
+    (def rows (screen 50 h draft))
+    (def at (index-of "worthless." rows))
+    (check (and at (> at 0) (not= "" (get rows (dec at) "")) (not (string/find "↑" (get rows (dec at) ""))))
+           (string/format "50x%d with a 4-row draft shows two rows of the paragraph: %q" h rows))))
+
 (finish)

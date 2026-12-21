@@ -220,9 +220,11 @@
   "Of the rows before the last END of W holding only the turn's summary
   and blanks, those the reply's last paragraph over them leaves no room
   for when it would show whole without them and cut with them (and the
-  blanks then ending it); all of them when they fill W's height over a
-  paragraph taller than it; else 0: a band of a row or two would show the summary in place of the
-  reply it sums up, and a short one the summary under half a paragraph;
+  blanks then ending it); all of them over a paragraph taller than W's
+  height, cut whether they show or not; else 0: a band of a row or two
+  would show the summary in place of the reply it sums up, and a short
+  one the summary under half a paragraph (a row more of the band would
+  show the paragraph's row less: a taller window showing less of it);
   what fits under the paragraph whole still shows (a one-row call's
   `Stopped after', a fork's line under it)."
   [w end]
@@ -237,7 +239,7 @@
                                   (or (blank-band-row? row) (bare-edge-band-row? row))))
             (++ cut))
           cut)
-        (>= n height) n
+        (or (>= n height) (> r height)) n
         0))
 
 (defn- band-window-ending
@@ -492,7 +494,11 @@
                             (set text-end (inc end)))
                           true))))
     (++ end))
-  (if (>= (- text-end at) room) at end))
+  # Past the run, a window showing nothing of the reply (its summary and
+  # blanks alone) would read less than the run's tail: the tail stays.
+  (if (or (>= (- text-end at) room)
+          (all summary-band-row? (band-window-range w end (+ end room))))
+    at end))
 
 (defn- band-window-runs
   "band-window-pieces' runs of a band that is no fragment at its bottom."
