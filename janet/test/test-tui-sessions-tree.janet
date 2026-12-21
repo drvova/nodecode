@@ -1864,4 +1864,32 @@
   (check (not (string/find "read" row)) (string "nothing left to click for: " row))
   (set commands/api-call was))
 
+(deftest "sessions at 30 columns: a folded row gives up its current inside badge before its title is a bare …"
+  (def was commands/api-call)
+  (def es @[@{"id" "p" "title" "Sleepy parent" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "message_count" 2}
+            @{"id" "p1" "title" "Say hi to fork" "parent_id" "p" "depth" 1 "updated_at" today "working_directory" "/w" "message_count" 3}])
+  # Enough sessions that the list scrolls: its bar takes a column of the row.
+  (each i (range 15)
+    (array/push es @{"id" (string "z" i) "title" (string "Filler session number " i) "parent_id" :null "depth" 0
+                     "updated_at" yesterday "working_directory" (string "/f/" i) "message_count" 4}))
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) es))))
+  (def model (m/make-model :session-id "p1"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (defn screen [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn parent-row [] (find |(peg/find ~(* "▸" (+ " S" "…")) $) (screen)))
+  # Fold the parent: its row is the only mark of where the open fork is.
+  (while (not= "p" (get (dialog/picker-highlighted-row d) :value)) (frame/update model (msg/key :up)))
+  (frame/update model (msg/key :left))
+  (each [w h] [[40 14] [30 10]]
+    (frame/update model (msg/window-size w h))
+    (def r (parent-row))
+    (check r (string/format "%dx%d: the folded row is painted:\n%s" w h (string/join (screen) "\n")))
+    (when r
+      (check (not (peg/find ~(* "▸" (any " ") "…") r)) (string/format "%dx%d: the title is no bare …: %q" w h r))
+      (check (string/find "▸ S" r) (string/format "%dx%d: the title shows: %q" w h r))))
+  (set commands/api-call was)
+  (frame/update model (msg/key :escape)))
+
 (finish)

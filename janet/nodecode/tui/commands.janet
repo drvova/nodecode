@@ -566,7 +566,11 @@
             (set day heading)
             (array/push out (row :label heading :heading true)))))
       (def title (or (session-row-name by-id e) "(untitled)"))
-      (def r (row :label (tree-row-label depth (cond (nil? n) "" (open id) "▾ " "▸ ") title) :name title
+      (def arrow (cond (nil? n) "" (open id) "▾ " "▸ "))
+      (def r (row :label (tree-row-label depth arrow title) :name title
+                  # The indent and fold mark are no title: a badge gives
+                  # way before the title past them would be a bare "…".
+                  :label-lead (+ (* 2 depth) (text/display-width arrow))
                   :value id :title (e "title") :depth depth :forks n :where (e "working_directory")
                   :prompts (e "prompts")
                   # Cut where its column ends: the age column lines up, so

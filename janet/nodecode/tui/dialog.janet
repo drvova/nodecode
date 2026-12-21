@@ -865,18 +865,20 @@
     # Where that would leave the title under six columns, the badge's (…)
     # goes first (`connected (env)' reads `connected'); the badge itself
     # goes only before the title would be cut to a lone "…", which beside
-    # it says nothing.
+    # it says nothing.  A row's :label-lead columns (a tree row's indent and
+    # fold mark) are no title: the title's room is counted past them.
     (def badge (when (and (row :badge) (not (row :label-segs))) (picker-badge-segs (row :badge))))
     (def text (when badge (array/slice label-segs 0 (- (length label-segs) (length badge)))))
+    (def lead (or (row :label-lead) 0))
     (def badge
       (when badge
         (def [word tone] (row :badge))
-        (def keep (min 6 (lay/segs-display-width text)))
+        (def keep (min 6 (- (lay/segs-display-width text) lead)))
         (def plain (string/trimr (string/slice word 0 (or (string/find " (" word) (length word)))))
-        (def badge (if (and (< (- room (lay/segs-display-width badge)) keep) (not= plain word))
+        (def badge (if (and (< (- room lead (lay/segs-display-width badge)) keep) (not= plain word))
                      (picker-badge-segs [plain tone])
                      badge))
-        (unless (< (- room (lay/segs-display-width badge)) 2) badge)))
+        (unless (< (- room lead (lay/segs-display-width badge)) 2) badge)))
     (def badge-width (if badge (lay/segs-display-width badge) 0))
     (when text (set label-segs (array/concat (array ;text) (or badge []))))
     # A label of ` · ' parts too wide keeps its leading parts whole, as a
