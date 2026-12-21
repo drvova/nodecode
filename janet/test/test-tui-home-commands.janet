@@ -4774,4 +4774,17 @@ print(json.dumps(res))
   (check (string/find "/import claude takes nothing after it" (status-said model)) (string "words no label's are still refused: " (status-said model)))
   (history/replace-composer-text model ""))
 
+(deftest "/import with empty quotes reads no folder and says the quotes hold no path"
+  (def was home/admin-call)
+  (def asked @[])
+  (set home/admin-call (fn [model op args then] (array/push asked (get-in args [0 "source"]))))
+  (each line ["/import ''" "/import \"\"" "/import ' '"]
+    (array/clear asked)
+    (def model (frame-model 100 30))
+    (run-line model line)
+    (check (empty? asked) (string line ": the session's folder is not read: " (string/format "%j" asked)))
+    (check (= "/import: the quotes hold no path: type the path between them" (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line ": the line stays to fix")))
+  (set home/admin-call was))
+
 (finish)

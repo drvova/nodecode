@@ -5596,4 +5596,10 @@
   (check (= "No theme named “komorebii”: did you mean “Komorebi”? /themes alone lists them" (status-said model)) (status-said model))
   (check (= "/themes komorebii" (string/trim (composer-value model))) "the line stays to fix"))
 
+(deftest "/export '': quotes round nothing are refused, no file written in this folder"
+  (each args ["''" "\"\"" "'' !"]
+    (def [p why] (commands/export-target args "s.md"))
+    (check (nil? p) (string args ": no path: " (string/format "%j" p)))
+    (check (= "/export: the quotes hold no path: type the path between them" why) (string args ": " why))))
+
 (finish)

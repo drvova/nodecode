@@ -267,7 +267,8 @@
   or “…”) the text inside them, spaces and all; bare, its backslashed
   spaces and marks unescaped (not on Windows, where a backslash parts
   folders).  => [PATH nil QUOTED], or [nil REFUSAL] for a quote never
-  closed or words after the closing quote, said by COMMAND (said-by)."
+  closed, quotes round nothing, or words after the closing quote, said by
+  COMMAND (said-by)."
   [text &opt command]
   (def t (string/trim (string text)))
   (def quoted (some (fn [[open close]]
@@ -280,6 +281,9 @@
     unclosed [nil unclosed]
     (and quoted (not (empty? (quoted 1))))
     [nil (said-by command (string (curly (quoted 1)) " is not part of the path: the path ends at its closing quote"))]
+    # Quotes round nothing name no path, never this folder.
+    (and quoted (util/blank? (quoted 0)))
+    [nil (said-by command "the quotes hold no path: type the path between them")]
     quoted [(quoted 0) nil true]
     util/windows? [t nil false]
     [(first (peg/match escaped-mark t)) nil false]))
