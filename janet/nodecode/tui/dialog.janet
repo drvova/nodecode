@@ -1356,7 +1356,8 @@
 (defn dialog-field-rows
   "The rows DIALOG's body shows in place of a list in the input mode: the
   field, else nil.  An empty field reads its :input-placeholder (a token
-  already kept), else (empty)."
+  already kept, the name an empty name leaves), cut with an … where the
+  field ends, else (empty)."
   [dialog width surface]
   (when (dialog :input-label)
     (let [[field-label _] (dialog-input-field dialog)
@@ -1364,7 +1365,10 @@
       (array/concat
         @[(docked-panel-row [(seg :text field-label :tone :system) (seg :text (lay/spaces dialog-input-field-gap) :tone :system)
                              (if (pos? (length value)) (seg :text value :tone :composer)
-                               (seg :text (or (dialog :input-placeholder) "(empty)") :tone :muted))]
+                               # A long placeholder (a session's first prompt) is cut where the field ends.
+                               (seg :text (text/clip-at-word (or (dialog :input-placeholder) "(empty)")
+                                                             (- (docked-panel-room width) (theme/text-display-width field-label) dialog-input-field-gap 1))
+                                    :tone :muted))]
                             width surface)
           (docked-panel-row [] width surface)]
         # The context wraps rather than cut mid-word: its end is often the

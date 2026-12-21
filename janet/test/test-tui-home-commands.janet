@@ -5463,4 +5463,25 @@ print(json.dumps(res))
   (check (= "Why /rename fails" (get-in (last calls) [2 "title"])) (string/format "%q" (last calls)))
   (set commands/api-call was))
 
+(deftest "the Rename field of a session named by its first prompt shows that name, muted, while it is empty"
+  (def model (frame-model 100 30))
+  (commands/rename-session model "s-other" "Run sleep 8 then say eight" nil :prompt "Run sleep 8 then say eight")
+  (def d (dialog/current model))
+  (check (= "" (d :input)) "the field still opens empty")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(and (string/find "Name" $) (string/find "Run sleep 8 then say eight" $)) rows) (string/join rows "\n"))
+  (check (not (find |(string/find "(empty)" $) rows)) "no bare (empty)")
+  (press model :escape)
+  # Unnamed in the list (no title, only its prompt): the same.
+  (commands/rename-session model "s-other" nil nil :prompt "Run ls\nthen say done")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "Run ls then say done" $) rows) (string/join rows "\n"))
+  (press model :escape)
+  # A prompt longer than the field is cut at a word with an …, where the field ends.
+  (def narrow (frame-model 40 14))
+  (commands/rename-session narrow "s-other" nil nil :prompt "Run a very long first prompt that goes on and on well past forty columns")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame narrow)))
+  (check (find |(string/find "Name  Run a very long first…" $) rows) (string/join rows "\n"))
+  (press narrow :escape))
+
 (finish)

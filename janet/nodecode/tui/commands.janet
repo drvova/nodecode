@@ -447,7 +447,9 @@
   with no prompt of its own goes by, named or not, the name an empty field
   leaves it: pre-filled to edit when it has no other, but saved unchanged
   it would freeze (and cut) that name -- nothing is saved, and a fork
-  named otherwise has its name cleared.  A line typed as the command
+  named otherwise has its name cleared.  An empty field reads, muted, the
+  name it leaves (the prompt's line, or DERIVED): which session is being
+  renamed shows when the field opens empty.  A line typed as the command
   itself, `/rename NAME' out of habit, names it NAME, as /rename would."
   [model sid current &opt after &named prompt derived]
   (def current (when (and (string? current)
@@ -455,6 +457,7 @@
                  current))
   (def derived (format/text? derived))
   (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input (or current "")
+                               :input-placeholder (or derived (format/text? (util/one-line prompt)))
                                :input-context (string "One line, cut at a word past 64 characters; left empty, "
                                                       (if derived "it is named after its parent"
                                                         "the first prompt's line names it"))
