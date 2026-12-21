@@ -65,9 +65,11 @@
                            "other" {"sdk" "anthropic" "base_url" (provider :url) "api_key" "k" "models" ["o1"]}}})
 (boot/start (util/path-join home "history.jsonl"))
 
-(def kit (do (cells/install "channel-telegram") (get-in cells/state [:cells "channel-kit" :env])))
-(defn k [sym] (get-in kit [sym :value] (get-in kit [sym :ref 0])))
-(defn set-k [sym value] (put-in kit [sym :ref 0] value))
+(cells/install "channel-telegram")
+# The kit as loaded now: a restart of the channels below loads it afresh.
+(defn- kit [] (get-in cells/state [:cells "channel-kit" :env]))
+(defn k [sym] (get-in (kit) [sym :value] (get-in (kit) [sym :ref 0])))
+(defn set-k [sym value] (put-in (kit) [sym :ref 0] value))
 
 (defn message [id text &named from chat chat-type reply-to]
   (def m @{"message_id" id "text" text "date" (math/floor (os/time))

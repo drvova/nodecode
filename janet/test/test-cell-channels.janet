@@ -322,4 +322,14 @@
     (check (and (not ok) (string/has-prefix? "the home channel is set in a chat room" why))
            (string/format "/sethome %s: %j" args why))))
 
+(deftest "a stopped adapter's section is no longer asked for"
+  ((k 'define-section) ["channels" "offchat"]
+    {:one-of [["token_env"]] :fields [["token_env" :env]]})
+  (def stop ((k 'start-channel-cell) "offchat" (fn [section] nil) (fn [section] "ok")))
+  (defn listed [] (find |(= "channels.offchat" ($ "key")) ((cells/api "GET" "/api/gateway/config") "sections")))
+  (check (listed) "declared while its adapter runs")
+  (stop)
+  (check (nil? (listed)) "gone once its adapter stops")
+  (check (nil? ((k 'find-section) ["channels" "offchat"]))))
+
 (finish)

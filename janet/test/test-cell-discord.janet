@@ -135,9 +135,10 @@
 (boot/start store-path)
 
 (cells/install "channel-discord")
-(def kit (get-in cells/state [:cells "channel-kit" :env]))
+# The kit as loaded now: a setup's restart of the channels loads it afresh.
+(defn- kit [] (get-in cells/state [:cells "channel-kit" :env]))
 (def denv (get-in cells/state [:cells "channel-discord" :env]))
-(defn k [sym] (get-in kit [sym :value] (get-in kit [sym :ref 0])))
+(defn k [sym] (get-in (kit) [sym :value] (get-in (kit) [sym :ref 0])))
 (defn d [sym] (get-in denv [sym :value] (get-in denv [sym :ref 0])))
 
 (defn k-source [candidate field] ((k 'source-field) candidate field))

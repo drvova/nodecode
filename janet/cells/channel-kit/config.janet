@@ -145,6 +145,12 @@
   (put sections (d :key) d)
   d)
 
+(defn undefine-section
+  "Take back the section at PATH: its declarer stopped, so it is wanted no
+  longer."
+  [path]
+  (put sections (string/join path ".") nil))
+
 (defn find-section [path] (sections (string/join path ".")))
 
 (defn- find-field [decl name] (find |(= name ($ :name)) (decl :fields)))

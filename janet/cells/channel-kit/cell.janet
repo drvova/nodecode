@@ -95,9 +95,12 @@
           (fn [] (try (when (function? stop) (stop)) ([e] (eprint "channel " id " stop: " e)))
             (release-channel-lease lease)))
         ([e] (set-channel-status id :state :refused :detail (refusal-text e)) nil))))
+  # The adapter declared its section as its cell loaded; it goes with the
+  # cell, so a stopped adapter's section is not still asked for.
   (fn []
     (when stop (stop))
     (put adapters id nil)
+    (undefine-section ["channels" id])
     (clear-channel-status id)))
 
 # ------------------------------------------------------------ commands
@@ -128,8 +131,7 @@
 
 (defn- known-channels
   "Every channel a cell here or in this build carries, whatever its state,
-  as [id running]: running while its cell is loaded and declares its section
-  (a section an off cell declared once lingers, and does not count)."
+  as [id running]: running while its cell is loaded and declares its section."
   []
   (sort (seq [id :in (distinct (seq [name :in [;(keys (cells/state :cells)) ;(keys cells/shipped)]
                                      :when (and (string/has-prefix? "channel-" name) (not= name "channel-kit"))]
