@@ -630,13 +630,27 @@
                            :tone quiet)])]))
 
 # The columns NODE's words keep at their narrowest, the gap before them
-# counted: its steers gone, each word in its short form.  The clock goes
-# on every row before one of these does.
-(defn- metro-words-floor [node]
-  (def ws (filter |(not (get-in $ [0 :yields])) (metro-node-words node :muted)))
+# counted: each word in its short form, its steers too, and on the HEAD's
+# row its chip.  The clock goes on every row before one of these does.
+(defn- metro-words-floor [node head]
+  (def ws [;(metro-node-words node :muted) ;(if head [[(seg :text " HEAD ")]] [])])
   (if (empty? ws) 0
     (+ 3 (sum (seq [[i [s]] :pairs ws]
                 (+ (if (zero? i) 0 2) (theme/text-display-width (or (last (or (s :shorter) [])) (s :text)))))))))
+
+# NODE's columns on its /tree row ROOM wide, flush right: its calls (QUIET)
+# and how long it ran (PLAIN).  Narrow, the calls column goes (→ lists
+# them) and the prompt keeps the room it took.  A turn with no call keeps
+# the column, blank: the ending word and the time stand in one column down
+# the tree.
+(defn- metro-node-columns [node room quiet plain]
+  (def calls (length (or (node :calls) [])))
+  (def span (node :span))
+  [;(if (>= room 72)
+      [(merge (seg :text (string/format "%8s" (if (pos? calls) (string calls " call" (if (= 1 calls) "" "s")) "")) :tone quiet)
+              {:spare true})]
+      [])
+   ;(if span [(seg :text (string/format "  %7s " (format/format-turn-elapsed span)) :tone plain)] [])])
 
 (defn metro-node-paint
   "The painter (a row's :paint) of NODE's /tree row ROW: the edge, its CLOCK
@@ -652,8 +666,6 @@
     (def plain (if selected :system :muted))
     (def quiet :sheet-undone)
     (def ending (node :ending))
-    (def span (node :span))
-    (def calls (length (or (node :calls) [])))
     (def left [(selection-edge-seg selected plain)
                (seg :text " " :tone plain)
                ;(if (pos? (metro-clock-room room clock-from))
@@ -671,15 +683,7 @@
     (def ask (metro-ask-segs node tone head))
     (def suffix (let [t (row :suffix)] (and selected (pos? (length t)) t)))
     (def words (metro-node-words node quiet))
-    # Narrow, the calls column goes (→ lists them) and the prompt keeps
-    # the room it took.
-    # A turn with no call keeps the column, blank: the ending word and the
-    # time stand in one column down the tree.
-    (def columns [;(if (>= room 72)
-                     [(merge (seg :text (string/format "%8s" (if (pos? calls) (string calls " call" (if (= 1 calls) "" "s")) "")) :tone quiet)
-                             {:spare true})]
-                     [])
-                  ;(if span [(seg :text (string/format "  %7s " (format/format-turn-elapsed span)) :tone plain)] [])])
+    (def columns (metro-node-columns node room quiet plain))
     # The HEAD chip stands in the right lane, beside the time, so every
     # ask starts in one column; a long ask is cut shorter for it.
     # A chip stands on its own ground, so its tone is the resolved style
@@ -976,16 +980,26 @@
   # of an ask than one a column narrower.  A tell shows from eight columns
   # of the first line and ten of its own: eighteen at least.
   (def column-need (max (if told 18 0) ;(seq [node :in nodes] (metro-label-room (metro-ask-segs node :muted false)))))
-  # The clock joins every row at one width: where each turn row keeps its
-  # ask's whole text or twenty columns beside the clock, its time and its
-  # words at their narrowest (the edge, the graph, the fold's arrow and the
-  # gaps around them before): how a turn ended and where a fork left it
-  # outlast the clock, which the rows above tell.
-  (def clock-from
-    (max 0 ;(seq [[i node] :pairs nodes]
-              (+ 5 (length (cells-of i node)) (+ 2 metro-clock-width) 1 (if (node :span) 10 0)
-                 (metro-words-floor node)
-                 (metro-label-room (metro-ask-segs node :muted false))))))
+  # The clock joins every row at one width: where each turn row keeps
+  # beside the clock its time (one blank before it), its words at their
+  # narrowest and its ask whole, or, a long ask, as many columns as twenty
+  # and the clock's (the edge, the graph, the fold's arrow and the gaps
+  # around them before): how a turn ended, its steers and where a fork left
+  # it outlast the clock, which the rows above tell, and the clock joining
+  # cuts no ask one column narrower showed whole, a long one by less than
+  # the clock's own width.
+  # From 72 columns the calls column stands beside them too, but on the
+  # HEAD's row, where it gives way to the chip.
+  (defn clock-need [room]
+    (max 0 ;(seq [[i node] :pairs nodes
+                  :let [ask (metro-ask-segs node :muted false)
+                        columns (metro-node-columns node (if (= (node :id) head) 0 room) :muted :muted)]]
+              (+ 5 (length (cells-of i node)) (+ 2 metro-clock-width) 1
+                 (- (lay/segs-display-width columns) (metro-blank-head columns))
+                 (metro-words-floor node (= (node :id) head))
+                 (max (metro-label-room ask)
+                      (min (lay/segs-display-width ask) (+ metro-label-floor 2 metro-clock-width)))))))
+  (def clock-from (let [w (clock-need 0)] (if (>= w 72) (clock-need 72) w)))
   (eachp [i node] nodes
     (def id (node :id))
     (def kids (node :calls))

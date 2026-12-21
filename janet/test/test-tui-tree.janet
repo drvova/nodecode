@@ -698,11 +698,12 @@
         "turn_number" 2 "prompt" "Run sleep 3 then say done" "prompt_rest" "and say kiwi" "parent_turn_id" "t1"
         "depth" 0 "lanes" @[] "fork" false
         "started_at" "2026-08-03T12:02:00.000Z" "ended_at" "2026-08-03T12:02:05.000Z" "ending" "completed"}])
-  # At 60 columns the first line keeps eight columns and the steer its
-  # start; at 40 the clock column gives its room to the asks.
+  # At 60 columns the clock column gives its room to the asks, and the
+  # steer reads whole after eleven columns of the first line; at 40 the
+  # first line keeps eight columns and the steer its start.
   # A short time's padding is the ask's: at 80 the steer's row reads whole.
   (each [w h steer next] [[80 24 "Run sleep 3 then say done + then also say grape" "⏎ and say kiwi"]
-                          [60 20 "Run sle… + then also say…" "⏎ and say kiwi"] [40 16 "Run sle… + then also…" "Run slee… ⏎ and say kiwi"]]
+                          [60 20 "Run sleep 3… + then also say grape" "⏎ and say kiwi"] [40 16 "Run sle… + then also…" "Run slee… ⏎ and say kiwi"]]
     (stub-gateway @{base [200 @{"checkpoints" siblings}]})
     (def model (frame-model w h))
     (commands/execute-slash-command model "/tree")
@@ -1323,5 +1324,41 @@
       (check (string/find "1 fork" stopped) (string w ": the stopped row's fork note kept: " stopped)))
     (when (>= w 54)
       (check (string/find "+1 steer" steered) (string w ": the steer note kept: " steered)))))
+
+(deftest "tree: where the clock joins every row, no row loses a word or an ask it showed whole one column narrower"
+  (defn turn [id n ask parent head ending &named forks steers]
+    @{"kind" "user_message" "turn_id" id "log_position" (* 10 n) "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "checkpoint_id" (string "cp" id)
+      "started_at" (string/format "2026-08-03T05:5%d:00.000Z" n) "ended_at" (string/format "2026-08-03T05:5%d:06.500Z" n)
+      "ending" ending "forks" forks "steers" steers})
+  (defn call [id n]
+    @{"kind" "tool_result" "turn_id" id "log_position" (inc (* 10 n)) "on_head_chain" true "tool_name" "bash"
+      "tool_command" "sleep 5" "tool_call_id" (string "c" id) "depth" 0 "lanes" @[] "fork" false})
+  (each head ["c" "d"]
+    (def rows (tree/tree-fold-rows (tree/tree-fold-index
+                @[(turn "a" 1 "say hi" nil false "completed")
+                  (turn "b" 2 "Run sleep 5 then say done" "a" false "completed" :steers @["also say ok after"]
+                        :forks @[@{"session_id" "s-F" "title" "Fork of x"}])
+                  (call "b" 2)
+                  (turn "c" 3 "Run sleep 8 then say done" "b" (= head "c") "cancelled" :forks @[@{"session_id" "s-G" "title" "Fork of x"}])
+                  (call "c" 3)
+                  (turn "d" 4 "say ok" "c" (= head "d") "completed")])))
+    (defn text [id w]
+      (def r (find |(and ($ :paint) (= id (get-in $ [:value :turn-id])) (= "user_message" (get-in $ [:value :kind]))) rows))
+      (string/join (map |($ :text) (first ((r :paint) (= id head) w)))))
+    (var joined nil)
+    (for w 50 112
+      (when (and (string/find " AM" (text "b" w)) (not (string/find " AM" (text "b" (dec w)))))
+        (set joined w)
+        (each id ["b" "c"]
+          (def before (text id (dec w)))
+          (def after (text id w))
+          (each word ["+1 steer" "stopped" "1 fork" "HEAD"]
+            (when (string/find word before)
+              (check (string/find word after) (string/format "HEAD on %s, %d: %q kept from %q" head w after before))))
+          (when (string/find "then say done" before)
+            (check (string/find "then say done" after) (string/format "HEAD on %s, %d: the ask still whole: %q" head w after))))))
+    (check joined (string "HEAD on " head ": the clock joins"))))
 
 (finish)
