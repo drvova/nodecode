@@ -29,6 +29,7 @@
 (import ./themes)
 (import ./account-meter)
 (import ./models)
+(import ./gateway :as gw)
 
 (defn- target-text []
   (def t (try (provider/target) ([_] nil)))
@@ -106,14 +107,31 @@
       (and (named? file) (truthy? (os/stat (util/expand-home file))))))
 
 (defn channel-badge
-  "CH's row in Channels: Not set, Incomplete (a secret it needs unnamed, or
-  named but not there: a variable unset, a file missing), or Set."
-  [ch]
-  (def section (config/get-in ["channels" ch]))
-  (cond (not (dictionary? section)) ["Not set" :muted]
-        (all |(secret-names? section $) (get channel-secrets ch []))
+  "CH's row in Channels: Not set, Incomplete, or Set.  SECTION, the
+  organism's word on channels.CH once it came (read-config): Set only when
+  it needs nothing more, who may write included.  Until then, from this
+  home's config: Incomplete while a secret it needs is unnamed, or named
+  but not there (a variable unset, a file missing)."
+  [ch &opt section]
+  (def table (config/get-in ["channels" ch]))
+  (cond (if section (not (section "present")) (not (dictionary? table))) ["Not set" :muted]
+        section (if (= "complete" (section "needs")) ["Set" :muted] ["Incomplete" :warn])
+        (all |(secret-names? table $) (get channel-secrets ch []))
         ["Set" :muted]
         ["Incomplete" :warn]))
+
+(var read-config
+  "(fn [model]) -> the organism's settings (GET /api/gateway/config), each
+  section with what it still needs.  Blocks: run off the loop.  A test
+  gives its own."
+  (fn [model] (gw/api (model :client) "GET" "/api/gateway/config" nil 10)))
+
+(defn- channel-sections
+  "The channels.* sections of ANSWER, read-config's, by channel."
+  [answer]
+  (tabseq [sec :in (or (and (dictionary? answer) (answer "sections")) [])
+           :when (and (dictionary? sec) (string? (sec "key")) (string/has-prefix? "channels." (sec "key")))]
+    (string/slice (sec "key") (length "channels.")) sec))
 
 (defn settings-items
   "The sheet's rows over MODEL: headings, then each setting with its value
@@ -138,9 +156,13 @@
       :doc (string "Providers ready: " (if (empty? providers) "none yet" (string/join providers ", "))
                    ". Enter connects another, its key checked before it is saved.")}
     @{:label "Channels" :heading true}
-    ;(seq [ch :in ["telegram" "slack" "discord"]]
+    ;(seq [ch :in ["telegram" "slack" "discord"]
+           :let [section (get (model :channel-sections) ch)
+                 badge (channel-badge ch section)]]
        @{:label (cs/display-label ch) :act [:channel ch]
-         :badge (channel-badge ch)
+         :badge badge
+         # What it still needs, in the organism's words, as /status says it.
+         :now (when (and section (= "Incomplete" (badge 0))) (string "Incomplete: " (section "needs")))
          :doc (string "Talk to this organism from " (cs/display-label ch) ". Enter walks its setup: the token, the check, who may write.")})
     @{:label "Notifications" :heading true}
     @{:label "Popups" :badge [(popups-text) :muted] :act :popups :search "tui notification_popups"
@@ -200,6 +222,10 @@
                              (sheet/list-sheet-visible s))]
       (put s :sel i)
       (sheet/list-sheet-move s 0)))
+  (defn reread []
+    (def on (get (sheet/list-sheet-chosen s) :label))
+    (put s :items (settings-items model))
+    (when on (seat on)))
   # A model or an effort lands after its pick, off the loop: the rows are
   # read again once the target the footer reads has moved.
   (def paint (s :paint))
@@ -207,9 +233,15 @@
   (put s :paint (fn [model s width height]
                   (unless (= (s :target) (model :target))
                     (put s :target (model :target))
-                    (def on (get (sheet/list-sheet-chosen s) :label))
-                    (put s :items (settings-items model))
-                    (when on (seat on)))
+                    (reread))
                   (paint model s width height)))
   (when at (seat at))
+  # What each channel still needs is the organism's to say: asked each
+  # time the sheet opens (back from a setup too), the rows read again
+  # when it answers; no answer leaves them as this home's config reads.
+  (dialog/off-loop model (fn [] (read-config model))
+                   (fn [model answer]
+                     (unless (dialog/off-loop-failure answer)
+                       (put model :channel-sections (channel-sections answer))
+                       (when (= s (dialog/current model)) (reread)))))
   nil)

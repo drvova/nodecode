@@ -15,7 +15,6 @@
 # Narrowed, said here: the panel is the docked dialog, not upstream's
 # centred sheet with its per-step illustrations.
 
-(import ../json)
 (import ../channel-setup :as cs)
 (import ../verbs)
 (import ./gateway :as gw)
@@ -32,13 +31,7 @@
   "A channel-setup CALL over the gateway lane of MODEL: blocks its fiber,
   so only ever run off the loop."
   [model]
-  (def lane (model :client))
-  (fn [method path body]
-    (def r (if lane (gw/await-command lane {"type" "admin" "op" "api" "args" [method path body]} 60)
-             @{"status" "rejected" "message" "not connected"}))
-    (if (= "accepted" (r "status"))
-      (json/decode (get-in r ["response" "value"] "null"))
-      (error (string (r "message"))))))
+  (fn [method path body] (gw/api (model :client) method path body)))
 
 (var make-call
   "(fn [model] -> call): the CALL a walk runs its steps through; the

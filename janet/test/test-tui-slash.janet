@@ -6228,4 +6228,31 @@
     (press model "/") (type-string model typed) (press model :enter)
     (check (= want (composer-value model)) (string typed ": " (composer-value model)))))
 
+(deftest "settings: a channel reads Set only when the organism says it needs nothing more, and Now names what is missing"
+  (def saved (config/get-in ["channels" "telegram"]))
+  (def file (util/path-join home "tg.token"))
+  (spit file "123:abc")
+  (config/set-in! ["channels" "telegram"] @{"token_file" file})
+  (config/invalidate)
+  (def real settings-sheet/read-config)
+  (set settings-sheet/read-config
+       (fn [model] @{"sections" @[@{"key" "channels.telegram" "present" true "needs" "still needed: allowed_chats or allowed_users"}
+                                  @{"key" "channels.slack" "present" true "needs" "still needed: app token"}
+                                  @{"key" "channels.discord" "present" false "needs" "still needed: bot token"}
+                                  @{"key" "welcome" "present" false "needs" "complete"}]}))
+  (defer (do (set settings-sheet/read-config real)
+           (config/set-in! ["channels" "telegram"] (or saved :remove))
+           (config/invalidate))
+    (def model (frame-model 120 34))
+    (check (= "Set" ((settings-sheet/channel-badge "telegram") 0)) "this home's config alone names the token")
+    (settings-sheet/open-settings-sheet model @{} "Telegram")
+    (def s (dialog/current model))
+    (defn item [label] (find |(= label ($ :label)) (s :items)))
+    (check (= "Incomplete" ((get (item "Telegram") :badge) 0)) (string/format "%j" (item "Telegram")))
+    (check (= "Incomplete: still needed: allowed_chats or allowed_users" (get (item "Telegram") :now)))
+    (check (= "Incomplete: still needed: app token" (get (item "Slack") :now)))
+    (check (= "Not set" ((get (item "Discord") :badge) 0)))
+    (def screen (string/join (sheet-rows model) "\n"))
+    (check (string/find "Now: Incomplete: still needed: allowed_chats" screen) screen)))
+
 (finish)

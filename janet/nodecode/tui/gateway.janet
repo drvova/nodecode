@@ -50,6 +50,17 @@
     (try (ev/with-deadline (or seconds 30) (ev/take ch))
       ([_] @{"status" "rejected" "message" "the gateway did not answer"}))))
 
+(defn api
+  "METHOD PATH BODY on LANE's control surface, waited for at most SECONDS
+  (60): the decoded answer, or raises the refusal's words.  Blocks its
+  fiber, so only ever run off the loop."
+  [lane method path body &opt seconds]
+  (def r (if lane (await-command lane {"type" "admin" "op" "api" "args" [method path body]} (or seconds 60))
+           @{"status" "rejected" "message" "not connected"}))
+  (if (= "accepted" (r "status"))
+    (json/decode (get-in r ["response" "value"] "null"))
+    (error (string (r "message")))))
+
 (defn subscribe "Subscribe the connection to the lane's session." [lane]
   (unless (lane :closed)
     (try ((get-in lane [:conn :send])
