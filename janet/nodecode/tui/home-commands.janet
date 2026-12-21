@@ -1253,7 +1253,8 @@
   folder -- then the preview, then Import."
   [model]
   (def found (try (worlds/detect) ([_] @[])))
-  (dialog/open-picker-dialog
+  (var agents nil)
+  (set agents (dialog/open-picker-dialog
     model "Import"
     [;(seq [f :in found]
         (row :label (string "Bring over " ((f :world) :label)) :value [((f :world) :name) ((f :world) :label)]
@@ -1263,12 +1264,14 @@
       (if (= v :folder)
         (let [d (dialog/picker-dialog :title "Import" :input-label "Folder" :input ""
                                       :input-context "another coding agent's home, from this session's folder"
-                                      :hint "enter read  esc cancel")]
+                                      :hint "enter read  esc back")]
           # Enter on an empty field asks for a folder, under the field (it
-          # goes with the dialog); only Esc puts it away.
+          # goes with the dialog); only Esc puts it away, back on the list
+          # of agents, "A folder…" still highlighted: after a refusal too,
+          # which seats the field again from outside its key.
           (put d :on-input (fn [model text]
                              (cond
-                               (nil? text) (dialog/set-dialog model nil)
+                               (nil? text) (dialog/set-dialog model agents)
                                (util/blank? text) (dialog/dialog-input-refuse d "Type a folder first: another agent's home, ~/… or /…")
                                # Read as /import reads its path: quotes round it,
                                # or backslashed spaces, as a dropped folder pastes.
@@ -1280,7 +1283,7 @@
         (import-preview model (v 0) (v 1)))
       nil)
     :kind :import :subtitle "Bring another coding agent's home into this one: preview first, then apply"
-    :empty-label "No coding agent's home found here"))
+    :empty-label "No coding agent's home found here")))
 
 # -------------------------------------------------------------------- /gc
 
