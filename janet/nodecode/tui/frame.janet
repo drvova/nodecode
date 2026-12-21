@@ -1253,6 +1253,16 @@
     (let [plain (merge k {:code :escape :mod 0})]
       (dialog/picker-dialog-key model plain)
       (when (model :dialog) (dialog/picker-dialog-key model plain)))
+    # A command typed into a dialog's search, where no row answers it, was
+    # meant for the composer: the dialog closes as Esc closes it, and the
+    # line runs as if typed there.
+    (and dlg (= code :enter) (dialog/picker-typed-command dlg))
+    (let [line (dialog/picker-typed-command dlg)]
+      (put model :return-to nil) (put model :return-on-pick nil)
+      (dialog/dismiss-dialog model (dlg :on-cancel))
+      (when (model :dialog) (dialog/set-dialog model nil))
+      (history/note-submitted-prompt model line)
+      (set cmd ((run-slash model line) 1)))
     # An open dialog owns every remaining key.
     dlg (dialog/picker-dialog-key model k)
     (when-let [f (and (index-of true (map matches [:history-dialog :sessions-dialog]))

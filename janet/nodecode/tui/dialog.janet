@@ -32,6 +32,7 @@
 (import ./keys)
 (import ./model :as m)
 (import ./composer)
+(import ./slash)
 (import ./editor)
 (import ./paint)
 (import ./transcript/layout :as lay)
@@ -2636,6 +2637,19 @@
              "esc, then type in the composer"
              "No typing here: esc"])
   (or (find |(<= (theme/text-display-width $) room) says) (last says)))
+
+(defn picker-typed-command
+  "The command line typed into DIALOG's search where no row answers it
+  (`/usage' in /models, typed after one Esc too few): a line for the
+  composer, which Enter runs; else nil.  A row the query finds (/help's
+  `/rename') is the search's, and Enter takes it."
+  [dialog]
+  (def line (string/trim (or (dialog :search) "")))
+  (when (and (dialog :searchable) (not (sheet? dialog)) (not (dialog :input-label))
+             (string/has-prefix? "/" line)
+             (not (find |(not (or ($ :heading) ($ :search-stays))) (picker-visible-rows dialog))))
+    (when-let [[name] (slash/parse-slash-input line)]
+      (when (or (m/slash-commands name) (slash/known-name? name)) line))))
 
 (var connect-key-hook
   "(fn [model dialog k] -> truthy when the /models wizard took the key)."

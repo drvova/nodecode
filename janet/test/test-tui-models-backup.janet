@@ -1236,4 +1236,22 @@
   (check (= [:backup :add] (dialog/picker-highlighted-value (dialog/current model))) "Add a backup… is still the row Enter takes")
   (frame/update model (msg/key :escape)) (frame/update model (msg/key :escape)))
 
+(deftest "a command typed into /models' search, where no row answers it, runs on Enter as if typed in the composer"
+  (def model (m/make-model :session-id "s-mb-cmd"))
+  (frame/update model (msg/window-size 80 24))
+  (each tab ["main" "backup"]
+    (models/open-models-picker model :tab tab)
+    (each c "/help" (press model (string/from-bytes c)))
+    (check (= "/help" ((dialog/current model) :search)) "typed into the search first")
+    (press model :enter)
+    (def d (dialog/current model))
+    (check (and d (string/has-prefix? "Shortcuts" (d :title)))
+           (string/format "on %s, Enter ran /help, not a row: %j" tab (and d (d :title))))
+    (dialog/set-dialog model nil))
+  (models/open-models-picker model :tab "main")
+  (each c "/zzz" (press model (string/from-bytes c)))
+  (press model :enter)
+  (check (= "/zzz" (get (dialog/current model) :search)) "no command by that name: the search stays")
+  (dialog/set-dialog model nil))
+
 (finish)
