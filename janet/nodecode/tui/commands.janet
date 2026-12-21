@@ -2371,7 +2371,7 @@
                                           (if-let [q (first (or (model :questions) []))]
                                             (questions/open-question model q)
                                             (show model "No question is waiting for an answer"))))
-                "fork" (bare "fork" home/fork-session)
+                "fork" (bare "fork" |(home/fork-session $ (typed-line "fork" "")))
                 "context" (fn [model args] (home/open-context model (string/trim args) nil (typed-line "context" (string/trim args))) [model nil])
                 "btw" (fn [model args]
                         (cond (empty? (string/trim args)) (refuse-args model "btw" "" "/btw takes a QUESTION: /btw what did we decide?")

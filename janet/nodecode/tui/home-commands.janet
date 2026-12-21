@@ -82,8 +82,9 @@
   (string "Fork of " (or title "(untitled)")))
 
 (defn fork-session
-  "/fork: a new session at the current head of this one, switched to."
-  [model]
+  "/fork: a new session at the current head of this one, switched to.
+  LINE, the command as typed, goes back to the composer when it is refused."
+  [model &opt line]
   (def parent (m/session-id model))
   (def title (paint/session-display-title model nil))
   # A session with no prompt has nothing to fork: /export says the same.
@@ -91,9 +92,9 @@
     (show model "Nothing to fork yet: the session has no prompt")
     (break))
   # Mid-turn the fork would copy the turn still painting as running, so a
-  # fork waits for it as /undo and /tree do.
+  # fork waits for it as /undo and /tree do, the line kept as theirs is.
   (when (model :turn-in-flight)
-    (show model (tree/turn-running-text "/fork"))
+    (composer/refuse-line model (or line "/fork") (tree/turn-running-text "/fork"))
     (break))
   # A fork not yet sent is not stored: there is nothing to fork from.
   (when (m/unsent-fork? model)

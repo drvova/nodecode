@@ -4026,7 +4026,7 @@ print(json.dumps(res))
     (check (= said (d :input-context)) (string/format "%j: %j" value (d :input-context)))
     (press model :escape) (press model :escape)))
 
-(deftest "/fork while a turn runs says to stop it first and forks nothing"
+(deftest "/fork while a turn runs says to stop it first and forks nothing, the line kept as /undo keeps it"
   (stub)
   (var switched nil)
   (set home/switch-to (fn [model sid] (set switched sid)))
@@ -4038,7 +4038,10 @@ print(json.dumps(res))
   (check (= "A turn is running: Esc stops it, then /fork" (status-said model)) (status-said model))
   (check (empty? calls) "the gateway is not asked")
   (check (nil? switched) "and the shell stays in this session")
+  (check (get-in model [:composer-status :error-p]) "said as a refusal, as /undo's is")
+  (check (= "/fork" (string/trim (editor/value (model :editor)))) (string "the line kept: " (editor/value (model :editor))))
   (put model :turn-in-flight nil)
+  (editor/reset (model :editor))
   (run-line model "/fork")
   (check switched "once the turn is over it forks"))
 
@@ -4983,5 +4986,6 @@ print(json.dumps(res))
     (check (peg/match ~(range "AZ") said) said)
     (press model :escape) (press model :escape)
     (history/replace-composer-text model "")))
+
 
 (finish)
