@@ -425,12 +425,15 @@
 
 (defn- paint-item [canvas x r w item selected ground]
   (def g (if selected (sheet-ground :panel-lift) ground))
+  # With no colour the chosen row's lift is gone and bold is the headings'
+  # weight: the label steps one column past the caret instead, in plain
+  # weight, as a picker's `> ' row does, so it never reads as a heading.
+  (def plain (and selected (= :none (theme/effective-color-profile))))
   (when selected
     (canvas/fill canvas x r w 1 (sheet-ink nil :ground g))
     # The lift may not show (16 colours, none, or a light palette where it
     # is a shade off the rail): the caret says which row it is, always.
-    (canvas/write canvas x r "›" (unless (= :none (theme/effective-color-profile))
-                                   (sheet-ink :dialog-accent :ground g))))
+    (canvas/write canvas x r "›" (unless plain (sheet-ink :dialog-accent :ground g))))
   (if (item :heading)
     (canvas/write canvas (inc x) r (item :label) (sheet-ink :muted :ground ground :bold true) (+ x w))
     (do
@@ -451,8 +454,9 @@
                       (b 1)]
                      b)))
       (def bw (if badge (+ 1 (theme/text-display-width (badge 0))) 0))
-      (canvas/write canvas (inc x) r (text/clip (item :label) (max 1 (- w 2 bw)))
-                  (sheet-ink (or (item :tone) :foreground) :ground g :bold selected))
+      (def lx (if plain 2 1))
+      (canvas/write canvas (+ x lx) r (text/clip (item :label) (max 1 (- w 1 lx bw)))
+                  (sheet-ink (or (item :tone) :foreground) :ground g :bold (and selected (not plain))))
       (when badge
         (canvas/write canvas (- (+ x w) bw) r (badge 0) (sheet-ink (badge 1) :ground g))))))
 
