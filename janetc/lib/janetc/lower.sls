@@ -2440,11 +2440,8 @@
                                          ,(if tail?
                                               `(let ([,mk (and jtf-tb (eq? jtf-tb ,S))]) (if ,mk (set! jtf-tb #f)) ,@body)
                                               `(let () ,@body))))))))]
-                         ;; Without frames (the program uses debug/stack) a function still refers to a
-                         ;; variable of this thunk, %jtf-anchor, for the reason given at its binding.
-                         [(and (pair? e) (eq? (car e) '%tf-fn))
-                          (let ([lam (walk (list-ref e 5))])
-                            `(lambda ,(cadr lam) (if (unbox %jtf-anchor) (let () ,@(cddr lam)) (void))))]
+                         ;; Without frames (the program uses debug/stack) a function is its plain lambda.
+                         [(and (pair? e) (eq? (car e) '%tf-fn)) (walk (list-ref e 5))]
                          ;; The last expression of an escape continuation's body and of a try
                          ;; handler runs in a lambda (janetc's or guard's): a call there keeps the
                          ;; lambda's frame, so the function's position stays that of the call.
@@ -2525,14 +2522,8 @@
                [body (if tframed? `(begin (jtf-sites! ',(list->vector (reverse sites))) ,body) body)]
                [binds (map (lambda (n t) `(,t ($kw ,n))) (vector->list names) (vector->list temps))]
                ;; The tail-call marker: s runs below this frame, the function a tail call named.
-               ;; Functions reach it through %jtfb, so each refers to a variable of this thunk
-               ;; and none is a static closure: Chez 10's vfasl boot files (build-exe) can
-               ;; duplicate a static closure that several code objects refer to, which breaks
-               ;; eq? on Janet functions (trace, tables keyed by functions).
+               ;; Functions reach it through %jtfb, the vector of builtins they call.
                [binds (if tframed? (cons `(%jtfb (vector ,@(reverse builtins))) binds) binds)]
-               ;; The same for programs without frames: a box cp0 cannot see through, which
-               ;; every function tests on entry.
-               [binds (if tframed? binds (cons '(%jtf-anchor (box #t)) binds))]
                [binds (if tframed?
                           (cons `(%jtf-mark (lambda (s t th) (set! jtf-tb s) (let ([r (%ann ,mark-site (th t))]) (set! jtf-tb #f) r)))
                                 binds)
