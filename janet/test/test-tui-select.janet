@@ -1201,4 +1201,35 @@
     (check (or (string/has-prefix? "↑ " top) (string/has-prefix? "✓ " top))
            (string/format "%dx%d: the band opens on the count or the call, not a blank over them: %q" w h rows))))
 
+(deftest "band: at the bottom under a pinned prompt, a reply ending in a table shown as records shows its end and its summary, no blank rows under it"
+  (def names ["One" "Two" "Three" "Four" "Five" "Six" "Seven" "Eight" "Nine"])
+  (def letters ["A" "B" "C" "D" "E" "F" "G" "H" "I"])
+  # Labels too long to stand beside their values at 40: each record is
+  # three rows a field, taller than the rows under the pin.
+  (def header (seq [[i n] :pairs names] (string "Column Number " n " " (letters i) (letters i))))
+  (def table (string "| " (string/join header " | ") " |\n|" (string/repeat "---|" 9) "\n"
+                     (string/join (seq [ch :in ["a" "b" "c"]] (string "| " (string/join (seq [_ :in letters] (string/repeat ch 12)) " | ") " |")) "\n")))
+  (def reply (string "# Heading\n\nSome intro paragraph with a few words in it.\n\n- one\n- two\n- three\n\n" table "\n\nThat is all, thank you."))
+  (defn screen [w h lines]
+    (def model (m/make-model :session-id "s-records"))
+    (frame/update model (msg/window-size w h))
+    (def at "2026-12-20T04:38:00Z")
+    (def prompt (string/join (seq [i :range [0 lines]] (string "Prompt line " i " asks for one more thing here.")) "\n"))
+    (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" prompt}] "disposition" "started" "role" "user"} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" reply}} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" "t1" "occurred_at" "2026-12-20T04:38:04Z"}})
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  (each [w h lines] [[40 28 22] [40 30 22] [40 32 22] [120 33 3] [120 36 3] [80 24 3]]
+    (def rows (screen w h lines))
+    (def said (string/format "%dx%d, a %d-line prompt:\n%s" w h lines (string/join rows "\n")))
+    (def worked (find-index |(string/has-prefix? "Worked" $) rows))
+    (check (index-of "That is all, thank you." rows) (string "the reply's end shows at " said))
+    (check worked (string "the summary shows at " said))
+    (def composer (find-index |(string/has-prefix? ">" $) rows))
+    # The band's own blank under the summary, and the two over the composer.
+    (check (and worked composer (<= (- composer worked 1) 3)) (string "no blank rows under the summary at " said))))
+
 (finish)

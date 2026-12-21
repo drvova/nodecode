@@ -531,21 +531,28 @@
     # only the count of the rows it covers, among them), takes that many
     # more of the prompt's lines -- and the answer still ends on the last
     # row.
+    # (OPENS: the row the answer opens on past those rows, for the pin
+    # that grows: its fewer rows open there still, and end on the last.)
+    (def bottom (band-window-at-bottom? w))
+    # The rows ROWS opening on OPENS fall short of the content's end, at
+    # the bottom, past the one blank row under the last text that is the
+    # band's own end; nil where they reach it.
+    (defn short-of-end [opens rows]
+      (def ended (band-window-ending w))
+      (def short (- (+ opens rows) (ended :count)))
+      (when (and bottom (pos? short) (> (+ short (band-trailing-blanks ended)) 1)) short))
+    (var opens nil)
     (def shift
-      (when (and (band-window-at-bottom? w) (or (pos? pin-omitted-lines) (zero? pin-rows)) (> pin-content-start after))
+      (when (and bottom (or (pos? pin-omitted-lines) (zero? pin-rows)) (> pin-content-start after))
         (def answer-rows (- room pin-rows spacer))
-        (def ended (band-window-ending w))
-        (def short (- (+ (past-bare-edges w pin-content-start answer-rows true after) answer-rows) (ended :count)))
-        # One blank row under the last text is the band's own end.
-        (when (and (pos? short) (> (+ short (band-trailing-blanks ended)) 1))
+        (set opens (past-bare-edges w pin-content-start answer-rows true after))
+        (when-let [short (short-of-end opens answer-rows)]
           (or (find |(let [at (- pin-content-start $)]
                        (and (>= at after) (= at (past-bare-edges w at (+ answer-rows $) true after))))
                     (range 1 pin-rows))
               (when (pos? (pin-omitted pspan start (+ pin-rows short))) (- short))))))
     (def rows (- pin-rows (or shift 0)))
-    (def content-start (if (and shift (neg? shift))
-                         (past-bare-edges w pin-content-start (- room rows spacer) true after)
-                         (- pin-content-start (or shift 0))))
+    (def content-start (if (and shift (neg? shift)) opens (- pin-content-start (or shift 0))))
     (def omitted (if shift (pin-omitted pspan start rows) pin-omitted-lines))
     (def [from head last marker] (if (pos? omitted) (pin-cut pspan start rows) [start rows false false]))
     (when (pos? head) (array/push prefix [from head :pin]))
@@ -564,9 +571,17 @@
         (array/push prefix [(if (> at (+ from head)) at (- (pspan 1) 2)) 1 :pin])))
     (when (> spacer 1) (array/push prefix [(dec (pspan 1)) 1]))
     # The row under the pin says how much of the answer it covers: a blank
-    # there read as the answer starting mid-way.
+    # there read as the answer starting mid-way.  At the bottom, where the
+    # pin can neither give rows nor take them (its prompt whole, a record
+    # taller than its rows), the answer opens inside the run, on a row of
+    # text, rather than leave blank rows under the summary: the count over
+    # it says the run goes on above, as a window with no pin does.
     (def content-start (if (> content-start after)
-                         (past-bare-edges w content-start (- room rows spacer) true after)
+                         (let [past (past-bare-edges w content-start (- room rows spacer) true after)
+                               row (band-window-row w content-start)]
+                           (if (and (short-of-end past (- room rows spacer))
+                                    (not (blank-band-row? row)) (not (bare-edge-band-row? row)))
+                             content-start past))
                          content-start))
     (def hidden (- content-start after))
     # One row covered is shown, not counted: the count takes its place.
