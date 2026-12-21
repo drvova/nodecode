@@ -4224,4 +4224,37 @@ print(json.dumps({"seen": seen}))
   (check (= "↑ 1 ↓ 3 lines" (down "[text: 3 lines, 20 characters]\na.md\nb.py\nc.txt\n")) "ls: three file names")
   (check (= "↑ 1 ↓ 2 lines" (down "[text] is a word\nnext")) "a result that only looks like one keeps every line"))
 
+(deftest "scrolled back, ctrl+o keeps the line at the top in both views"
+  (def model (m/make-model :session-id "s-v"))
+  (frame/update model (msg/window-size 100 30))
+  (def fruits (string/join (seq [n :range [1 46]] (string n ". fruit " n)) "\n\n"))
+  (var pos 0)
+  (defn fold [type payload turn]
+    (++ pos)
+    (frame/fold-event model {"type" type "session_id" "s-v" "payload" payload
+                             "metadata" {"turn_id" turn "log_position" pos "occurred_at" "2026-01-01T10:00:00.000Z"}}))
+  (fold "turn.input_committed" {"content" [{"type" "text" "text" "fruits"}] "disposition" "started" "role" "user"} "t1")
+  (fold "turn.assistant_message_completed" {"message" {"content" fruits "reasoning" "weighing the fruits\nsecond thought\nthird thought"}} "t1")
+  (fold "turn.completed" {} "t1")
+  (fold "turn.input_committed" {"content" [{"type" "text" "text" "run them"}] "disposition" "started" "role" "user"} "t2")
+  (each id ["c1" "c2"]
+    (fold "turn.tool_call_started" {"call-id" id "tool-name" "eval" "arguments" "{\"form\":\"(+ 1 2)\"}"} "t2")
+    (fold "turn.tool_result" {"call-id" id "tool-name" "eval" "result" (string/join (seq [n :range [0 6]] (string "out " n)) "\n")} "t2"))
+  (fold "turn.assistant_message_completed" {"message" {"content" "done"}} "t2")
+  (fold "turn.completed" {} "t2")
+  (frame/render-state model)
+  (defn top-line []
+    (def band (model :band))
+    (def plains (band :plains))
+    (find |(string/find "fruit " (string $)) (array/slice plains (min (length plains) (m/band-window-offset band)))))
+  (frame/scroll-transcript model :page-up)
+  (frame/scroll-transcript model :page-up)
+  (def before (top-line))
+  (check (and before (not (string/find "fruit 1\b" before))) (string "scrolled into the list: " before))
+  (frame/update model (msg/key "o" :mod msg/mod-ctrl))
+  (check (= :developer (model :tool-detail)) "ctrl+o switched to Developer view")
+  (check (= before (top-line)) (string "Developer view keeps the line: " before " vs " (top-line)))
+  (frame/update model (msg/key "o" :mod msg/mod-ctrl))
+  (check (= before (top-line)) (string "back in Standard on the same line: " before " vs " (top-line))))
+
 (finish)

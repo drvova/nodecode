@@ -205,6 +205,21 @@
         [position (- offset i) (- (inc j) i)])
       [position 0])))
 
+(defn hold-transcript-top
+  "Scrolled up, pin the line at the band's top so a re-layout (a resize, a
+  view switched) keeps it there.  A place already pinned is kept until a
+  scroll spends it: a taller window clamps its top to the end, and that
+  clamped top taken as the place would lose the reader's line.  The
+  anchor held, or nil when following the end or on the landing."
+  [model]
+  (def pin (model :transcript-pin))
+  (def anchor (and (not (model :follow-bottom)) (not (model :landing))
+                   (if (and pin (= (model :session-id) (pin 0)))
+                     (tuple/slice pin 1)
+                     (transcript-top-anchor model))))
+  (when anchor (put model :transcript-pin [(model :session-id) ;anchor]))
+  anchor)
+
 (defn pin-transcript-position
   "Pin the found block at log POSITION of SESSION-ID to the band's top: the
   sessions search's hit opens the conversation scrolled to it."
@@ -746,6 +761,9 @@
 (defn toggle-tool-detail "Developer or Standard: NEXT, by default the other." [model &opt next]
   (def was (or (model :tool-detail) :standard))
   (def next (or next (if (= :developer was) :standard :developer)))
+  # Scrolled back, the line at the top stays there: the turns below it
+  # are taller in one view than the other.
+  (hold-transcript-top model)
   (put model :tool-detail next)
   # The view's name is the news: on a row too short for the sentence it
   # stands alone, `Developer view'.
@@ -1472,14 +1490,7 @@
     :window-size
     (do
       # Scrolled up, the line at the top stays there through the rewrap.
-      # The place the reader scrolled to is kept until a scroll spends it:
-      # a taller window clamps its top to the end, and that clamped top
-      # taken as the place would lose the reader's line at the old size.
-      (def pin (model :transcript-pin))
-      (def anchor (and (not (model :follow-bottom)) (not (model :landing))
-                       (if (and pin (= (model :session-id) (pin 0)))
-                         (tuple/slice pin 1)
-                         (transcript-top-anchor model))))
+      (def anchor (hold-transcript-top model))
       # Rows no block holds yet (a turn's live text): the same share of
       # the rows down, as near as the rewrap allows.
       (def share (and (not anchor) (not (model :follow-bottom)) (not (model :landing))
@@ -1487,7 +1498,6 @@
                         (when (pos? total) (/ (m/band-window-offset band) total)))))
       (put model :term-width (m :width))
       (put model :term-height (m :height))
-      (when anchor (put model :transcript-pin [(model :session-id) ;anchor]))
       (render-state model)
       (when share
         (def band (model :band))
