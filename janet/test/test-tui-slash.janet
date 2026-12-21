@@ -6461,4 +6461,16 @@
   (check (string/find voice shown) (string "/voice's words stay whole:\n" shown))
   (slash/set-gateway-commands []))
 
+(deftest "slash: a path under a one-letter top folder (/c/Users/me/notes.txt) is a prompt when that letter begins too many commands to name"
+  (unless (os/stat "/c")
+    (check (nil? (slash/parse-slash-input "/c/Users/me/notes.txt summarize")) "a git-bash style path stays a prompt"))
+  (unless (os/stat "/s")
+    (check (nil? (slash/parse-slash-input "/s/x")) "/s begins too many commands to name: a path"))
+  (unless (os/stat "/a")
+    (def model (frame-model 100 30))
+    (type-string model "/a/b")
+    (press model :enter)
+    (check (string/find "did you mean /" (status-said model)) (string "/a/b names the commands it begins: " (status-said model)))
+    (check (= "/a/b" (composer-value model)) "the line stays to fix")))
+
 (finish)

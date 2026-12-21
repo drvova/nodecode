@@ -185,6 +185,19 @@
     (def rest (filter |(not (index-of $ whole)) matched))
     [;whole ;(filter |(prefix? p ($ :name)) rest) ;(filter |(not (prefix? p ($ :name))) rest)]))
 
+(defn begun-name
+  "The name of entry E that PREFIX begins, as the slash menu matched it:
+  its own name when that begins with PREFIX, else the first alias that
+  does (`eff' -> effort, not think)."
+  [e prefix]
+  (find |(prefix? prefix $) (names-of e)))
+
+(defn- begun-names
+  "The names the commands WORD begins go by, each as the slash menu
+  matched it (begun-name): what an unknown-command answer names."
+  [word]
+  (distinct (map |(begun-name $ word) (suggestions (string "/" word)))))
+
 (defn parse-slash-input
   "[name args typed] of a slash TEXT, NAME lowercased without its slash,
   ARGS the trimmed tail, TYPED the name as typed (a refused line goes back
@@ -195,8 +208,9 @@
   the name typed so it is refused as an unknown command, not sent; so
   is one with words after that slash (`/status/x'), a near spelling of a
   command's name before it (`/sett/STAT', `/stauts/x'), a command's first
-  letters before it (`/se/import zzz'), and a single word
-  with a slash after it (`/sts/'), when no such top folder is there."
+  letters before it (`/se/import zzz', not a letter that begins too
+  many to name, `/c/Users/me'), and a single word with a slash after it
+  (`/sts/'), when no such top folder is there."
   [text]
   (def t (string/trim (plain-spaced text)))
   (when (string/has-prefix? "/" t)
@@ -205,7 +219,8 @@
     (def name (string/slice rest 0 end))
     (def top (first (string/split "/" name)))
     (def slip (and (string/find "/" name) (not (empty? top)) (not (os/stat (string "/" top)))
-                   (or (not (empty? (suggestions (string "/" top)))) (near-names top)
+                   (or (let [begun (length (begun-names top))]
+                         (if (zero? begun) (near-names top) (<= begun 4)))
                        (and (string/has-suffix? "/" name) (= 1 (length (string/find-all "/" name)))))))
     (when (or slip (not (string/find "/" name)))
       [(string/ascii-lower name) (string/trim (string/slice rest end)) name])))
@@ -337,13 +352,6 @@
       (string "/" name " takes no argument; /" name " alone "
               (or verb (get action-verbs (and e (e :name))) "opens it")))))
 
-(defn begun-name
-  "The name of entry E that PREFIX begins, as the slash menu matched it:
-  its own name when that begins with PREFIX, else the first alias that
-  does (`eff' -> effort, not think)."
-  [e prefix]
-  (find |(prefix? prefix $) (names-of e)))
-
 (defn begun-entry
   "The one catalog entry NAME begins, by its name or an alias (`stat' ->
   status), as the slash menu offers it; nil when NAME begins none, or
@@ -371,7 +379,7 @@
   [name &named escape]
   # A slip past a slash (`/status/x') is measured by its first word.
   (def n (when (not (empty? (or name ""))) (first (string/split "/" (string/ascii-lower name)))))
-  (def begun (if n (distinct (map |(begun-name $ n) (suggestions (string "/" n)))) []))
+  (def begun (if n (begun-names n) []))
   # Letters that begin a command are its start, not a slip of another's.
   (def meant (cond (empty? begun) (when n (near-names n))
                    (<= (length begun) 4) begun))
