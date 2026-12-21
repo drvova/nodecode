@@ -419,6 +419,12 @@
                                      (array/slice ms 0 (min 3 (length ms))))))))
                 # The provider P names, in any case, as the listing spells it.
                 (def p-named (when p (get (find |(= (lower p) (lower ($ "provider"))) all) "provider")))
+                # The provider P (or the one word typed) names that is not
+                # connected: known to this build, listing no model.
+                (def unconnected (when-let [w (or p (when (= 1 (length words)) (words 0)))]
+                                   (when-let [[name spec] (find |(= (lower w) (lower ($ 0))) (pairs (provider/providers)))]
+                                     (unless (or (find |(= (lower name) (lower $)) providers) (provider-ready? name spec))
+                                       name))))
                 (def choice (verbs/leading-choice words |(exact-for (string/split " " $) (string/ascii-lower $))))
                 # A provider named alone (`/models anthropic') opens its list.
                 (def provider-named (when (and (= 1 (length words)) (not exact))
@@ -427,7 +433,14 @@
                       provider-named (open-models-picker model :provider (provider-named "provider"))
                       (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil :name ((hits 0) "name"))
                       (and (empty? hits) p-named)
-                      (refuse (string "No model named “" mdl "” under " p-named ": /" said " alone lists them"))
+                      (refuse (verbs/no-such-text "model" mdl (string "/" said " alone lists them") :under p-named
+                                                  :near (let [ids (seq [m :in all :when (= p-named (m "provider"))] (m "model"))
+                                                              [one some] (verbs/resolve-choice mdl ids)]
+                                                          (if one [one] some))))
+                      # A provider this build knows that has no key yet: no
+                      # model of it is listed till one is saved.
+                      (and (empty? hits) unconnected)
+                      (refuse (string (verbs/curly unconnected) " is not connected: /models > Connect a provider… saves its key"))
                       # A model named right, then words it does not take.
                       (and (empty? hits) choice)
                       (refuse (verbs/extra-words-text (choice 0) (choice 1) (string "/" said " " (choice 0) " takes nothing after it")

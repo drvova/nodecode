@@ -6053,4 +6053,22 @@
   (commands/execute-slash-command model "/details ‘standard’")
   (check (= :standard (model :tool-detail)) (status-said model)))
 
+(deftest "slash: /model naming a known provider with no key says it is not connected; a slip under a listed provider asks after the nearest model"
+  (def model (frame-model 100 30))
+  (def mwas models/api-call)
+  (set models/api-call (fn [model method path body then]
+                         (then model @{"models" @[@{"provider" "acme" "model" "rocket-5-5" "name" "Rocket 5.5"}
+                                                  @{"provider" "acme" "model" "rocket-4" "name" "Rocket 4"}]})))
+  (each [line said] [["/model openai some-model" "“openai” is not connected: /models > Connect a provider… saves its key"]
+                     ["/model openai" "“openai” is not connected: /models > Connect a provider… saves its key"]
+                     ["/model acme rokcet-5-5" "No model named “rokcet-5-5” under acme: did you mean “rocket-5-5”? /model alone lists them"]
+                     ["/model acme nosuch" "No model named “nosuch” under acme: /model alone lists them"]]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (put model :composer-status nil)
+    (commands/execute-slash-command model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line ": the line stays")))
+  (set models/api-call mwas))
+
 (finish)
