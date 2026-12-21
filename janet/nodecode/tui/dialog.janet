@@ -2107,10 +2107,12 @@
   title (a typed search after it), one row of the list (or a text
   dialog's field) and the keys (a list's tab strip and its summary left
   out: the row Enter takes says more).  A window that short shows that
-  rather than the one-row stub."
+  rather than the one-row stub.  A header of set rows (:header-rows) takes
+  it while it is a bare title over a blank (/privacy): one with rows of
+  its own under the title (a question's words) needs them."
   [model dialog rows]
   (and (= rows 3) (zero? (docked-panel-top-rows model)) (docked-tight? model dialog)
-       (nil? (dialog :picture)) (nil? (dialog :header-rows))
+       (nil? (dialog :picture)) (or (nil? (dialog :header-rows)) (bare-header? dialog))
        (not= :none (dialog :footer-hints))))
 
 (defn- docked-panel-footer?

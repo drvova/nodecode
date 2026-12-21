@@ -5553,4 +5553,26 @@
     (check (= end (screen model)) (string/format "40x%d: Down at the end moved the panel:\n%s" h (screen model)))
     (press model :escape)))
 
+(deftest "/privacy on a 6-row window takes the compact panel: its title, the verdict and the keys, no blank rows above"
+  (each [w session] [[30 true] [40 true] [60 true]]
+    (def model (frame-model w 6))
+    (when session
+      (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "hi" :text-rev 0})
+      (put model :transcript-dirty true)
+      (frame/update model (msg/window-size w 6)))
+    (put model :target @{"provider" "p-6" "model" "m-6"})
+    (def key ["p-6" "m-6"])
+    (put connection/connection-checks key @{:level :not-private :name "Anthropic" :label "Not private"
+                                            :rows [[:no "Readable by Anthropic"]]})
+    (commands/open-privacy-dialog model)
+    (def rows (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+    (def where (string/format "%dx6%s" w (if session ", a session" "")))
+    (def at (find-index |(string/has-prefix? "Privacy" $) rows))
+    (check (and at (= "Privacy" (rows at))) (string/format "%s: the title has a row of its own:\n%s" where (string/join rows "\n")))
+    (when at
+      (check (string/has-prefix? "Not private" (get rows (inc at) "")) (string/format "%s: the verdict under it:\n%s" where (string/join rows "\n")))
+      (check (string/find "esc" (get rows (+ at 2) "")) (string/format "%s: the keys under that:\n%s" where (string/join rows "\n"))))
+    (put connection/connection-checks key nil)
+    (press model :escape)))
+
 (finish)
