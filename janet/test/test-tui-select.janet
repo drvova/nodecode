@@ -887,4 +887,27 @@
   (check (and (find |(string/find "omitted" $) long) last-row) (string/format "the marker and the last line: %q" long))
   (check (and last-row (string/has-suffix? "…" last-row)) (string/format "the last line's cut row ends on an …: %q" long)))
 
+(deftest "band: a window too short for more than a wrapped line's tail shows the count of the rows above instead"
+  (defn screen [w h]
+    (def model (m/make-model :session-id "s-frag"))
+    (frame/update model (msg/window-size w h))
+    (def at "2026-12-20T04:38:00Z")
+    (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" "Reproduce the problem"}] "disposition" "started" "role" "user"} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.assistant_message_completed"
+                                    "payload" {"message" {"content" (string (string/join (seq [i :range [0 12]] (string "Para " i " text.")) "\n\n")
+                                                                            "\n\n- see https://example.com/a/b/sensible.html for more")}}
+                                    "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  (each [w h] [[20 6] [20 5] [40 6]]
+    (def rows (screen w h))
+    (check (not (find |(index-of $ ["more" "sensible.html for more"]) rows)) (string/format "%dx%d: no lone tail: %q" w h rows))
+    (check (find |(string/find "↑" $) rows) (string/format "%dx%d: the rows above counted: %q" w h rows)))
+  # Two rows of the line still show as they are.
+  (def rows (screen 20 7))
+  (check (index-of "more" rows) (string/format "20x7 keeps its two rows: %q" rows)))
+
 (finish)

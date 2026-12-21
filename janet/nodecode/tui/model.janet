@@ -494,11 +494,8 @@
     (++ end))
   (if (>= (- text-end at) room) at end))
 
-(defn band-window-pieces
-  "The window's runs: [start count] of content rows ([start count :pin]
-  the pinned prompt's), :spacer, [:hidden N]
-  (the spacer over N answer rows under the pin), or [:omitted
-  N prompt-start], the pinned prompt's header first."
+(defn- band-window-runs
+  "band-window-pieces' runs of a band that is no fragment at its bottom."
   [w]
   (def pinned (band-window-pinned w))
   (def prefix @[])
@@ -539,6 +536,17 @@
   (if (and (pos? room) (< top (w :count)))
     [;prefix [top (min room (- (w :count) top))]]
     prefix))
+
+(defn band-window-pieces
+  "The window's runs: [start count] of content rows ([start count :pin]
+  the pinned prompt's), :spacer, [:hidden N] (the spacer over N answer
+  rows under the pin), or [:omitted N prompt-start], the pinned prompt's
+  header first.  A band too short to show more than a fragment at its
+  bottom (:fragment, set with its height) is the count of its rows alone."
+  [w]
+  (if (and (w :fragment) (band-window-at-bottom? w))
+    [[:hidden (- (w :count) (band-trailing-blanks w))]]
+    (band-window-runs w)))
 
 (defn- band-content-run
   "[first last] of the content rows W shows at offset TOP (the pinned
@@ -873,6 +881,12 @@
   # (:band-gone, the rows given up, for tui/frame).
   (def gone (and (or (and docked (nil? lent-kind)) (pos? menu)) (band-fragment? band height)))
   (put model :band-gone (when (and gone (pos? menu)) height))
+  # A band squeezed by the window alone to such a fragment shows the count
+  # of the rows above instead (band-window-pieces): the tail of a wrapped
+  # line, alone, reads as the whole reply.  Not while a turn runs: its
+  # live lanes are the one sign it is running.
+  (put band :fragment (and (not gone) (not (model :landing)) (not (model :turn-in-flight))
+                           (empty? (band :tail)) (band-fragment? band height)))
   (put band :height (if gone 0 height))
   (set-band-window-offset band (if (model :follow-bottom) (band-window-max-offset band) (band :top)))
   model)
