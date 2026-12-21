@@ -5669,7 +5669,7 @@
 (deftest "slash: /logout and /doctor given words say what they do alone"
   (check (= "/logout takes no argument; /logout alone signs you out of nodecode.ai on this machine"
             (slash/no-args-guard "logout" "x")) (slash/no-args-guard "logout" "x"))
-  (check (= "/doctor takes no argument; /doctor alone checks the gateway" (slash/no-args-guard "doctor" "x"))
+  (check (= "/doctor takes no argument; /doctor alone lists what this organism is missing" (slash/no-args-guard "doctor" "x"))
          (slash/no-args-guard "doctor" "x")))
 
 (deftest "slash: /think's answer wraps on a narrow window, the effort it reports never cut"

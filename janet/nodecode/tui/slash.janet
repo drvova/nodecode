@@ -220,7 +220,7 @@
    "snapshot" "takes one" "backup" "makes one" "web" "opens a browser tab"
    "cancel" "stops the running turn" "answer" "opens the oldest open question"
    "execs" "lists this window's execs" "logout" "signs you out of nodecode.ai on this machine"
-   "doctor" "checks the gateway"})
+   "doctor" "lists what this organism is missing"})
 
 (defn help-word?
   "Whether ARGS asks for a command's usage: help or ? alone, or a help flag
