@@ -802,6 +802,12 @@
                                             "↑ brings them back"))
                         :held true :wrap true))
 
+(defn- refresh-open-panel
+  "A turn has ended: the dialog open over it that reads what a turn changes
+  (/context's figures, /tree's turns) reads them again, in place."
+  [model]
+  (when-let [d (dialog/current model)] (when (d :refresh) ((d :refresh) model))))
+
 (defn fold-event
   "Fold one stored EVENT into the model: the transcript reducers, then the
   turn's lifecycle and the bar's activity."
@@ -840,15 +846,16 @@
           (when (model :unfocused) (put model :attention "finished"))
           # A turn may have spent the account's requests or credit.
           (account-meter/refresh model)
-          # A panel of figures left open reads them again (/context's).
-          (when-let [d (dialog/current model)] (when (d :refresh) ((d :refresh) model))))
+          (refresh-open-panel model))
       (put model :turn-in-flight nil) (put model :stopping nil))
     "turn.failed" (do (when (and (model :turn-in-flight) (not (model :replaying)))
                         (when (model :unfocused) (put model :attention "failed"))
-                        (account-meter/refresh model))
+                        (account-meter/refresh model)
+                        (refresh-open-panel model))
                     (put model :turn-in-flight nil) (put model :stopping nil))
     "turn.cancelled" (do (when (and (model :turn-in-flight) (not (model :replaying)))
-                           (exit-guard/note-stopped! model))
+                           (exit-guard/note-stopped! model)
+                           (refresh-open-panel model))
                        (put model :turn-in-flight nil) (put model :stopping nil))
     # The session's folder, the paths its calls name resolve against
     # (/changes): its birth's, then each move-sessions'.

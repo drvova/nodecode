@@ -1151,9 +1151,10 @@
 
 (defn fill-tree-dialog
   "Lay the listing ENTRIES into the open /tree DIALOG: the fold, the rows,
-  the graph's measure as its context, the selection on the head, and the
-  highlighted row's files staged."
-  [model d entries]
+  the graph's measure as its context, the selection on the head (on KEEP's
+  row, a row value of an earlier listing, when it is still there: its call,
+  else its turn), and the highlighted row's files staged."
+  [model d entries &opt keep]
   # A fork /fork just made holds nothing till its first prompt keeps it,
   # though a /btw or a /context has made the gateway store it already and
   # list the parent's turns: the tree says unsent, as the divider, the
@@ -1187,7 +1188,10 @@
                         "Nothing in the tree yet: the session has no prompt"))
   (dialog/forget-visible-memo d)
   (put d :view-offset 0)
-  (put d :selection (or (find-index |(get-in $ [:value :head-p]) rows) 0))
+  (def kept (when keep
+              (or (when-let [c (keep :checkpoint-id)] (find-index |(= c (get-in $ [:value :checkpoint-id])) rows))
+                  (when-let [v (tree-fold-turn-value rows (keep :turn-id))] (find-index |(= v ($ :value)) rows)))))
+  (put d :selection (or kept (find-index |(get-in $ [:value :head-p]) rows) 0))
   (put d :selection (dialog/past-headings (dialog/picker-visible-rows d) (d :selection) 1))
   (dialog/picker-notify-highlight model d)
   d)
@@ -1242,11 +1246,16 @@
                              (if (and (= 200 status) (indexed? (get body "files")))
                                (then (filter string? (body "files")) true)
                                (then nil false)))))))))
-  (http-get model (string "/api/gateway/sessions/" sid "/checkpoints")
-            (fn [model [status body]]
-              (when (= d (dialog/current model))
-                (if (= 200 status)
-                  (fill-tree-dialog model d (let [c (get body "checkpoints")] (if (indexed? c) c [])))
-                  (do (put d :empty-label (string "tree: " (or (get-in body ["error" "message"]) status)))
-                    (dialog/forget-visible-memo d))))))
+  (defn load [model &opt keep]
+    (http-get model (string "/api/gateway/sessions/" sid "/checkpoints")
+              (fn [model [status body]]
+                (when (= d (dialog/current model))
+                  (if (= 200 status)
+                    (fill-tree-dialog model d (let [c (get body "checkpoints")] (if (indexed? c) c [])) keep)
+                    (do (put d :empty-label (string "tree: " (or (get-in body ["error" "message"]) status)))
+                      (dialog/forget-visible-memo d)))))))
+  # A turn that ends while it is open reads the tree again, the highlight
+  # kept on its row: the turn shows its calls and its time, not `open'.
+  (put d :refresh (fn [model] (load model (get (dialog/picker-highlighted-row d) :value))))
+  (load model)
   nil)
