@@ -304,7 +304,7 @@
   (var pos start)
   (def len (length text))
   (defn apply-style [s style]
-    (each [k v] (partition 2 style) (when (and (not (nil? v)) (nil? (s k))) (put s k v))) s)
+    (each [k v] (partition 2 style) (when (and (not (nil? v)) (or (= k :link) (nil? (s k)))) (put s k v))) s)
   (defn lay [inner base end style adopt]
     (var at 0)
     (each span inner
@@ -317,10 +317,9 @@
   (defn paired [open-len close-pos close-len & style]
     (array/push spans (mspan pos (+ pos open-len) :hidden true))
     (var piece (+ pos open-len))
-    (def inner (and (< color-depth 16) (string/find "<span style=" (string/slice text piece close-pos))
-                    (inline-spans (string/slice text piece close-pos) 0 (inc color-depth))))
-    (if (and inner (some |(dictionary? ($ :tone)) inner))
-      (lay inner piece close-pos style |(apply-style $ style))
+    (if (< color-depth 16)
+      (lay (inline-spans (string/slice text piece close-pos) 0 (inc color-depth)) piece close-pos style
+           |(apply-style $ style))
       (do
         (var at piece)
         (while (< at close-pos)

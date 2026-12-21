@@ -4039,4 +4039,25 @@ print(json.dumps({"seen": seen}))
              (string w ": the label whole beside its value:\n" shown)))
     (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width"))))
 
+(deftest "markdown: code and links inside bold, italic or strike keep their own look and lose their markers"
+  (defn spans-of [src]
+    (def l (first (md/markdown-llines src :width 60)))
+    (def [text spans] (md/compact-inline-text (l :text) (l :spans)))
+    [text (seq [s :in spans] [(string/slice text (s :start) (s :end)) s])])
+  (defn piece [spans word] (find |(= word ($ 0)) spans))
+  (let [[text spans] (spans-of "- **Run `make test` first** then go")
+        code (piece spans "make test")]
+    (check (not (string/find "`" text)) (string "no backtick drawn: " text))
+    (check (and code (= :inline-code ((code 1) :tone)) ((code 1) :bold)) (string/format "the code keeps its tone, in bold: %q" code)))
+  (let [[text spans] (spans-of "- **Docs: [guide](https://example.com/g)** end")
+        link (piece spans "guide")]
+    (check (not (string/find "](" text)) (string "no raw link markdown: " text))
+    (check (and link (= :link ((link 1) :tone)) (= "https://example.com/g" ((link 1) :link)) ((link 1) :bold))
+           (string/format "guide is a bold link: %q" link)))
+  (let [[text spans] (spans-of "- ~~old `flag` gone~~ done")
+        code (piece spans "flag")]
+    (check (and code (= :inline-code ((code 1) :tone)) ((code 1) :strike)) (string/format "struck code keeps its tone: %q" code)))
+  (let [[text spans] (spans-of "[https://a.com](https://b.com)")]
+    (check (= "https://b.com" (((piece spans "https://a.com") 1) :link)) "a link's label never changes where it goes")))
+
 (finish)
