@@ -4624,4 +4624,22 @@ print(json.dumps(res))
   (check (= :danger (field :input-context-tone)) "said as a refusal")
   (put model :dialog nil))
 
+(deftest "/context history offers Enter only on a turn it evicts through, not on the newest"
+  (stub)
+  (def data (merge context-data
+                   {"parts" @[@{"key" "history" "label" "history" "tone" "thought" "tokens" 900 "items" @[]}]
+                    "units" @[@{"turn_id" "t-1" "number" 1 "tokens" 447 "prompt" "Say the word blue"}
+                              @{"turn_id" "t-2" "number" 2 "tokens" 453 "prompt" "Say the word teal" "terminal" true}]}))
+  (set answers @{["POST" "/api/gateway/slash"] (fn [body] @{"text" "history" "context" data "part" "history"})})
+  (def model (frame-model 100 30))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (run-line model "/context history")
+  (defn footer [] (or (find |(string/find "esc" $) (map mouse/plain-frame-row (frame/compose-frame model))) ""))
+  (check (string/find "enter" (footer)) (string "t1 evicts: " (footer)))
+  (press model :down)
+  (check (not (string/find "enter" (footer))) (string "t2 is kept: " (footer)))
+  (check (string/find "esc" (footer)) (footer))
+  (put model :dialog nil)
+  (set answers @{}))
+
 (finish)

@@ -330,7 +330,6 @@
                      :detail (context-amount (it "tokens") data)
                      :detail-cols (context-cols (it "tokens") data)))))
   (var self nil)
-  (def evictable (some |($ :value) rows))
   (set self (dialog/open-picker-dialog
     model (string "Context / " (part "label")) rows
     (when (= key "history")
@@ -353,9 +352,10 @@
                 (unless (= room (d :about-room))
                   (put d :about-room room)
                   (put d :summary-rows (map |[(seg :text $ :tone :muted)] (text/wrap (part-about key) room)))))
-    # Narrow, Enter's words are cut short rather than left out: Enter is
-    # what evicts.  (Its keys and Esc's as drawn: a chip pads each key.)
-    :hint-for (fn [d] (cond (not (and (= key "history") evictable)) "esc back  ↑↓ navigate"
+    # Enter only on a turn it evicts through: the newest and a running
+    # turn stay.  Narrow, Enter's words are cut short rather than left out:
+    # Enter is what evicts.  (Its keys and Esc's as drawn: a chip pads each key.)
+    :hint-for (fn [d] (cond (not (get (dialog/picker-highlighted-row d) :value)) "esc back  ↑↓ navigate"
                             (< (or (d :about-room) math/inf) (+ 4 (text/display-width "enter evict through  esc back")))
                             "enter evict  esc back  ↑↓ navigate"
                             "enter evict through  esc back  ↑↓ navigate"))
