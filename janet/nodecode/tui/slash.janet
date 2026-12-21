@@ -289,27 +289,31 @@
                (index-of (string/ascii-lower (or name "")) fallback-names))))
 
 (defn unknown-text
-  "The words for a command nobody answers to (none named: `/ words'), with
-  the names closest to it when a slip explains it (`/stauts': did you mean
-  /status?), else the few it begins, each by the name or alias it begins
-  as the slash menu matched it (`/re': /rename, /redo, /resume or
-  /rewind: type more of it).  ESCAPE where the line could go as a prompt
-  instead (the composer's): the `//' escape is named."
+  "The words for a command nobody answers to (none named: `/ words'): the
+  commands it begins, each by the name or alias it begins as the slash
+  menu matched it (`/re': /rename, /redo, /resume or /rewind: type more
+  of it), or how many when they are too many to name (`/s begins 7
+  commands'); else the names closest to it when a slip explains it
+  (`/stauts': did you mean /status?).  ESCAPE where the line could go as
+  a prompt instead (the composer's): the `//' escape is named."
   [name &named escape]
   # A slip past a slash (`/status/x') is measured by its first word.
   (def n (when (not (empty? (or name ""))) (first (string/split "/" (string/ascii-lower name)))))
-  (def near (when n (near-names n)))
-  (def begun (when (and n (not near))
-               (let [b (distinct (map (fn [e] (find |(prefix? n $) (names-of e))) (suggestions (string "/" n))))]
-                 (when (<= 1 (length b) 4) b))))
+  (def begun (if n (distinct (map (fn [e] (find |(prefix? n $) (names-of e))) (suggestions (string "/" n)))) []))
+  # Letters that begin a command are its start, not a slip of another's.
+  (def meant (cond (empty? begun) (when n (near-names n))
+                   (<= (length begun) 4) begun))
+  # Only the first letters, nothing past them: more of it picks one.
+  (def bare (= n (string/ascii-lower (or name ""))))
   (defn listed [names]
     (def l (map |(string "/" $) names))
     (if (one? (length l)) (l 0) (string (string/join (slice l 0 -2) ", ") " or " (last l))))
   (string (cond (empty? (or name ""))
                 "No command after /: /help lists them"
-                # The first letters of several, nothing past them: more of it picks one.
-                (and begun (> (length begun) 1) (= n (string/ascii-lower name)))
+                (and bare (> (length begun) 4))
+                (string "/" name " begins " (length begun) " commands: type more of it, or /help lists them")
+                (and bare (> (length begun) 1))
                 (string "/" name " could be " (listed begun) ": type more of it")
-                (or near begun) (string "Unknown command /" name ": did you mean " (listed (or near begun)) "? /help lists them")
+                meant (string "Unknown command /" name ": did you mean " (listed meant) "? /help lists them")
                 (string "Unknown command /" name ": /help lists them"))
           (if escape "; start with // to send it as text" "")))

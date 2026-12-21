@@ -3344,7 +3344,7 @@
   (check (string/has-prefix? "/ex could be /" said) said)
   (each n ["/export" "/execs" "/exit"] (check (string/find n said) (string n ": " said)))
   (check (= "/ex" (composer-value model)) "the line stays to fix")
-  (check (= "Unknown command /e: /help lists them" (slash/unknown-text "e")) (string "too many to name: " (slash/unknown-text "e"))))
+  (check (string/has-prefix? "/e begins " (slash/unknown-text "e")) (string "too many to name: " (slash/unknown-text "e"))))
 
 (deftest "/help: Ctrl+Q's longer help says Ctrl+D quits on an empty prompt only, as its row does"
   (def model (frame-model 100 30))
@@ -5652,5 +5652,18 @@
   (put model :return-to nil) (put model :return-on-pick nil)
   (set models/api-call was)
   (config/set-in! ["general" "default_model"] before))
+
+(deftest "slash: letters that begin many commands are never unknown, and never guessed as another's slip"
+  (each [typed sees] [["c" "/c begins "] ["s" "/s begins "] ["e" "/e begins "]]
+    (def said (slash/unknown-text typed))
+    (check (string/has-prefix? sees said) said)
+    (check (string/find "commands: type more of it, or /help lists them" said) said)
+    (check (not (string/find "Unknown" said)) said)
+    (check (not (string/find "/gc" said)) (string "no near name that does not begin it: " said)))
+  (def n (length (distinct (map |($ :name) (slash/suggestions "/s")))))
+  (check (= (string "/s begins " n " commands: type more of it, or /help lists them") (slash/unknown-text "s"))
+         (slash/unknown-text "s"))
+  (check (= "Unknown command /stauts: did you mean /status? /help lists them" (slash/unknown-text "stauts"))
+         "a slip that begins nothing still finds its near name"))
 
 (finish)
