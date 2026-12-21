@@ -4529,4 +4529,12 @@ print(json.dumps(res))
       (check (= line (editor/value (model :editor))) (string line " stays on the line"))
       (history/replace-composer-text model "")))))
 
+(deftest "/profile: the default home booting as the fallback offers neither Stop booting nor Boot it by default"
+  (defn labels-of [r] (map first (home/profile-actions r)))
+  (def fallback (labels-of @{:name "default" :sticky true}))
+  (check (not (index-of "Stop booting it by default" fallback)) (string/format "%j" fallback))
+  (check (not (index-of "Boot it by default" fallback)) (string/format "%j" fallback))
+  (check (index-of "Stop booting it by default" (labels-of @{:name "work" :sticky true})) "another home booting by default can stop")
+  (check (index-of "Boot it by default" (labels-of @{:name "default"})) "default, while another boots, can take it back"))
+
 (finish)

@@ -2438,11 +2438,12 @@
   (def name (r :name))
   (cells/list-dialog
     :title name :summary (profile-row-facts r)
-    :rows [(if (r :sticky)
-             (cells/run-row "Stop booting it by default" "/profile use default"
-                            :detail "a launch that names no profile takes the default home")
-             (cells/run-row "Boot it by default" (string "/profile use " name)
-                            :detail "from the next launch that names no profile"))
+    :rows [;(case (profiles/boot-choice r)
+              :unuse [(cells/run-row "Stop booting it by default" "/profile use default"
+                                     :detail "a launch that names no profile takes the default home")]
+              :use [(cells/run-row "Boot it by default" (string "/profile use " name)
+                                   :detail "from the next launch that names no profile")]
+              [])
            (cells/ask-row "Export its home" "Archive path" (string "/profile export " name)
                           :detail "settings and cells, without its store and keys"
                           :placeholder "where the tar.gz goes" :verb "export")

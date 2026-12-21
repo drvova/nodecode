@@ -312,6 +312,17 @@
   [record]
   (or (= (record :name) "default") (same-home? (record :home) (paths/profile-home (record :name)))))
 
+(defn boot-choice
+  "What RECORD's home offers about booting by default: :unuse when it is a
+  profile other than default that a launch naming none boots, :use when
+  such a launch could boot it but does not, nil when neither changes
+  anything (default booting already, as the fallback; a home outside the
+  roster)."
+  [record]
+  (cond
+    (record :sticky) (when (not= "default" (record :name)) :unuse)
+    (bootable? record) :use))
+
 (defn use-profile
   "Make NAME the profile a launch that names none boots into. => NAME."
   [name]

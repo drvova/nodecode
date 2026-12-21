@@ -853,11 +853,9 @@
 (defn profile-actions "What Right offers on the home R, as [label detail action]." [r]
   (filter identity
           [(when (not (r :current)) ["Run it here, now" "this shell comes back in that home" :switch])
-           (cond
-             (r :sticky) ["Stop booting it by default" "a launch that names no profile takes the default home" :unuse]
-             # The home NODECODE_HOME runs from outside the roster: no launch
-             # that names no profile finds it.
-             (profiles/bootable? r) ["Boot it by default" "from the next launch that names no profile" :use])
+           (case (profiles/boot-choice r)
+             :unuse ["Stop booting it by default" "a launch that names no profile takes the default home" :unuse]
+             :use ["Boot it by default" "from the next launch that names no profile" :use])
            ["Export its home…" "settings and cells, without its store and keys" :export]
            ["Export it whole…" "its keys and a copy of its store with it" :export-whole]
            ["New profile from it…" (if (r :current) "a clone of the home running here" "a clone of this home rather than the one running") :from]
