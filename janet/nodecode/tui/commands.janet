@@ -1102,11 +1102,14 @@
     # Else each word found inside the name, as the list's search finds it.
     (def wanted (filter |(not (empty? $)) (string/split " " want)))
     (def found (if (empty? begun) (seq [e :in entries :let [n (listed-name e)] :when (and n (all |(string/find $ n) wanted))] e) begun))
-    # Words found inside a name open it only where each starts a word of it
-    # and they are three characters at least: `x' inside `explainer' is too
-    # likely a slip to switch on, so the list opens searched for it instead.
+    # A name typed whole opens it.  The start of a name, or words found
+    # inside one, open it only from three characters (and those words
+    # where each starts a word of it): `a' of `Ask color…' or `x' inside
+    # `explainer' is too likely a slip to switch on, so the list opens
+    # searched for it instead.
     (defn starts-words? [e] (def n (string " " (listed-name e))) (all |(string/find (string " " $) n) wanted))
-    (def picked (or (not (empty? begun)) (and (>= (length (string/join wanted)) 3) (all starts-words? found))))
+    (def picked (or (not (empty? named))
+                    (and (>= (length (string/join wanted)) 3) (or (not (empty? begun)) (all starts-words? found)))))
     # Two named so, one of them this session: the other is the one asked for.
     (def others (filter |(not= (m/session-id model) ($ "id")) found))
     (def hits (if (= 1 (length others)) others found))

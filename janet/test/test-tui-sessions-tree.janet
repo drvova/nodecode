@@ -1892,4 +1892,29 @@
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
 
+(deftest "sessions: /resume with one or two letters a name begins opens the list searched for them; three open the session"
+  (def was commands/api-call)
+  (def es [@{"id" "s-ASKCOLR1" "title" "Ask color preference: red or blue" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
+           @{"id" "s-OTHER333" "title" "say hi" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}])
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                                         (or (when-let [e (find |(= path (string "/api/gateway/sessions/" ($ "id"))) es)] (table/clone e))
+                                             @{:error "not found"})))))
+  (each typed ["a" "as"]
+    (def model (m/make-model :session-id "s-b"))
+    (frame/update model (msg/window-size 100 24))
+    ((commands/handlers "sessions") model typed)
+    (check (= "s-b" (model :session-id)) (string typed ": no switch on a slip"))
+    (def d (dialog/current model))
+    (check (and d (= "Sessions" (d :title)) (= typed (d :search))) (string typed ": the list opens searched for it")))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 24))
+  ((commands/handlers "sessions") model "ask")
+  (check (= "s-ASKCOLR1" (model :session-id)) "three letters a name begins open it")
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 24))
+  ((commands/handlers "sessions") model "say hi")
+  (check (= "s-OTHER333" (model :session-id)) "a name typed whole opens it")
+  (set commands/api-call was))
+
 (finish)
