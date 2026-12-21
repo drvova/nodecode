@@ -1061,6 +1061,9 @@
       [(symbol? x)
        (cond [(bound? env x) (note-ref! env x) (cond [(eq? (kind env x) 'ref) `(%ref-get ,(mangle x))] [(cell? env x) `(jcell-ref ,(mangle x))] [else (mangle x)])]
              [(shadowed-builtin env x)]
+             ;; As a value, - is corelib's varop: one argument x gives (- 0 x), where a direct
+             ;; call (- x) is compiled to x times -1.
+             [(and (eq? x '-) (hashtable-ref (builtins) x #f) (not eval-isolated?)) 'jminus-fn]
              [(and (hashtable-ref (builtins) x #f) (not eval-isolated?)) (rt-name x)]
              [(and ct-lowering? (hashtable-ref macros x #f)) `(%%macro-ref ',x)]
              [(memq x eval-names) (rt-name x)]
@@ -1075,7 +1078,8 @@
       ;; evaluated -0.0 literal is +0 (quoted data and scan-number keep the sign).
       [(and (flonum? x) (fl= x 0.0)) (fl+ x 0.0)]
       [(eq? x jnil) '(void)]
-      [(vector? x) (lower-elements 'vector (vector->list x) env)]
+      [(vector? x)
+       (if (const-negzero-tuple? x env) (const-tuple-code x env) (lower-elements 'vector (vector->list x) env))]
       [(jarray? x) (lower-elements '$make-array ($->list x) env)]
       [(hashtable? x) (ordered (if (jtable? x) '$make-table '$make-struct)
                                (map (lambda (e) (lower e env)) (sorted-kvs x)))]
@@ -1086,6 +1090,26 @@
       [(procedure? x) (value-ref x env)]
       [else x]))
 
+  ;; compile.c janetc_maker inlines a tuple of constant slots as one constant, so a -0.0
+  ;; inside it keeps its sign where an evaluated -0.0 is loaded as integer 0. Only tuples
+  ;; holding a -0.0 take this path; the rest lower element by element as before.
+  ;; Core constants (janet_def'd numbers) are constant slots too; a program's own defs are
+  ;; not treated so here.
+  (define (const-literal? e env)
+    (or (number? e) (string? e) (jkw? e) (eq? e jnil) (boolean? e)
+        (and (symbol? e) (not (bound? env e))
+             (memq e '(math/pi math/e math/inf math/-inf math/nan math/int-max math/int-min
+                       math/int32-max math/int32-min)))
+        (and (vector? e) (for-all (lambda (y) (const-literal? y env)) (vector->list e)))))
+  (define (has-negzero? e)
+    (or (eqv? e -0.0) (and (vector? e) (exists has-negzero? (vector->list e)))))
+  (define (const-negzero-tuple? x env)
+    (and (fx> (vector-length x) 0) (has-negzero? x) (const-literal? x env)))
+  (define (const-tuple-code x env)
+    (cond [(eqv? x -0.0) x]
+          [(and (vector? x) (fx> (vector-length x) 0) (has-negzero? x))
+           `(vector ,@(map (lambda (e) (const-tuple-code e env)) (vector->list x)))]
+          [else (lower x env)]))
   (define (lower-list x env)
     (let ([m (and eval-env (sourcemap-of x))])
       (if m

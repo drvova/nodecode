@@ -1,0 +1,252 @@
+# Differential fuzzing: writes one Janet program of N small random cases to stdout.
+# Usage: janet fuzz/gen.janet SEED N   (or run it through janetc; see fuzz/run.sh)
+# Every case prints "## i" and then the printed value of its expression, or the error.
+# Programs are deterministic: no addresses, no time, no hash-order-dependent output
+# (tables and structs are printed through sorted pairs).
+
+(def seed (scan-number (or (get (dyn :args) 1) "1")))
+(def ncases (scan-number (or (get (dyn :args) 2) "50")))
+(def rng (math/rng seed))
+(defn rint [n] (math/rng-int rng n))
+(defn pick [xs] (in xs (rint (length xs))))
+(defn chance [p] (< (math/rng-uniform rng) p))
+
+(def num-lits
+  ["0" "1" "-1" "2" "3" "7" "-7" "10" "255" "0.5" "-0.5" "-0.0" "0.0" "1.5" "-2.5" "3.7"
+   "1e308" "-1e308" "1e-310" "5e-324" "9007199254740992" "9007199254740993" "-9007199254740992"
+   "2147483647" "-2147483648" "4294967296" "0x10" "1e15" "1e16" "1e21" "123456789.125"
+   "math/nan" "math/inf" "(- math/inf)" "math/pi" "math/int-max" "math/int-min" "0.1" "(/ 1 3)"])
+(def str-lits
+  [`""` `"a"` `"abc"` `"hello world"` `"a,b,,c"` `"  pad  "` `"ABCdef"` `"\n\t\0x"`
+   `"\xff\x80"` `"aaa"` `"ab ab ab"` `"1 2 3"` `"x=1;y=2"` `"\u00e9t\u00e9"`])
+
+# Bit operations take only in-range integers: Janet converts out-of-range doubles with a C
+# cast (undefined behaviour) and its rhs error message prints a Janet value through %f.
+(def bit-lits ["0" "1" "-1" "3" "7" "-7" "31" "255" "2147483647" "-2147483648" "65535"])
+
+(var gen-num nil)
+(var gen-str nil)
+(var gen-arr nil)
+
+(defn gen-num* [d]
+  (if (or (<= d 0) (chance 0.3)) (pick num-lits)
+    (let [a (gen-num (dec d)) b (gen-num (dec d))]
+      (case (rint 22)
+        0 (string "(+ " a " " b ")")
+        1 (string "(- " a " " b ")")
+        2 (string "(* " a " " b ")")
+        3 (string "(/ " a " " b ")")
+        4 (string "(% " a " " b ")")
+        5 (string "(mod " a " " b ")")
+        6 (string "(div " a " " b ")")
+        7 (string "(" (pick ["math/floor" "math/ceil" "math/round" "math/trunc" "math/abs"
+                             "math/sqrt" "math/exp" "math/log" "math/sin" "math/cbrt"
+                             "math/log2" "math/log10" "inc" "dec" "-"]) " " a ")")
+        8 (string "(" (pick ["band" "bor" "bxor" "blshift" "brshift" "brushift"]) " " (pick bit-lits) " " (pick ["0" "1" "3" "31"]) ")")
+        9 (string "(" (pick ["min" "max"]) " " a " " b ")")
+        10 (string "(math/pow " a " " b ")")
+        11 (string "(length " (gen-str (dec d)) ")")
+        12 (string "(if (" (pick ["<" ">" "<=" ">=" "=" "not="]) " " a " " b ") " a " " b ")")
+        13 (string "(compare " a " " b ")")
+        14 (string "(bnot " (pick bit-lits) ")")
+        15 (string "(" (pick ["math/gcd" "math/lcm" "math/atan2" "math/hypot"]) " " a " " b ")")
+        16 (string "(sum " (gen-arr (dec d)) ")")
+        17 (string "(cmp " a " " b ")")
+        18 (string "(" (pick ["int?" "nat?" "nan?" "zero?" "pos?" "neg?" "odd?" "even?" "number?"]) " " a ")")
+        19 (string "(scan-number (string " a "))")
+        20 (string "(string " a ")")
+        21 (string "(+ " a " " b " " (pick num-lits) ")")))))
+
+(defn gen-str* [d]
+  (if (or (<= d 0) (chance 0.3)) (pick str-lits)
+    (let [a (gen-str (dec d)) b (gen-str (dec d)) n (pick ["0" "1" "2" "-1" "-2" "3" "10" "1.5"])]
+      (case (rint 22)
+        0 (string "(string " a " " b ")")
+        1 (string "(string/slice " a " " n ")")
+        2 (string "(string/slice " a " " n " " (pick ["-1" "2" "0" "5"]) ")")
+        3 (string "(" (pick ["string/ascii-upper" "string/ascii-lower" "string/reverse"
+                             "string/trim" "string/triml" "string/trimr"]) " " a ")")
+        4 (string "(string/repeat " a " " (pick ["0" "1" "3"]) ")")
+        5 (string "(string/replace-all " (pick [`"a"` `"b"` `" "`]) " " (pick [`"X"` `""` `"yy"`]) " " a ")")
+        6 (string "(string/join (string/split " (pick [`","` `" "` `"a"`]) " " a ") " (pick [`"|"` `""`]) ")")
+        7 (string "(string/format " (pick [`"%d"` `"%x"` `"%X"` `"%o"` `"%5.2f"` `"%.3e"` `"%g"` `"%a"`
+                                            `"%s"` `"%q"` `"%j"` `"%c"` `"%-6d|"` `"%+d"` `"%08.3f"`
+                                            `"%.0f"` `"%.17g"` `"%i"` `"%p"` `"%m"` `"%t"`])
+                   " " (if (chance 0.7) (gen-num (dec d)) a) ")")
+        8 (string "(string " (gen-num (dec d)) ")")
+        9 (string "(describe " (gen-num (dec d)) ")")
+        10 (string "(string (buffer/push-string (buffer " a ") " b "))")
+        11 (string "(string/from-bytes ;(string/bytes " a "))")
+        12 (string "(string (string/find " (pick [`"a"` `"b"` `" "` `""`]) " " a "))")
+        13 (string "(string/format \"%q\" (string/split " (pick [`","` `" "` `"a"`]) " " a "))")
+        14 (string "(string (buffer/slice (buffer " a ") " n "))")
+        15 (string "(string/format \"%j\" " (gen-arr (dec d)) ")")
+        16 (string "(string/format \"%q\" " (gen-arr (dec d)) ")")
+        17 (string "(string (string/has-prefix? " a " " b ") (string/has-suffix? " a " " b "))")
+        18 (string "(string/format \"%.20s|%-8s|%8s\" " a " " a " " b ")")
+        19 (string "(string (string/check-set \"abc \" " a "))")
+        20 (string "(string/format \"%M\" " (gen-num (dec d)) ")")
+        21 (string "(string (buffer/push (buffer " a ") " (pick ["65" "0" "255" "256" "-1"]) " " b "))")))))
+
+(defn gen-arr* [d]
+  (if (or (<= d 0) (chance 0.25))
+    (string "@[" (string/join (seq [_ :range [0 (rint 5)]] (gen-num 1)) " ") "]")
+    (let [a (gen-arr (dec d)) n (pick ["0" "1" "2" "-1" "-2" "3" "10"])]
+      (case (rint 22)
+        0 (string "(array/concat @[] " a " " (gen-arr (dec d)) ")")
+        1 (string "(array/slice " a " " n ")")
+        2 (string "(reverse " a ")")
+        3 (string "(sort (filter (fn [x] (not (nan? x))) " a "))")
+        4 (string "(distinct " a ")")
+        5 (string "(map " (pick ["inc" "-" "math/abs" "(fn [x] (* x x))" "string"]) " " a ")")
+        6 (string "(filter " (pick ["pos?" "neg?" "zero?" "(fn [x] (> x 1))"]) " " a ")")
+        7 (string "(take " n " " a ")")
+        8 (string "(drop " n " " a ")")
+        9 (string "(array/push " a " " (gen-num (dec d)) ")")
+        10 (string "(array/insert " a " " n " 99)")
+        11 (string "(array/remove " a " " n ")")
+        12 (string "(interleave " a " " (gen-arr (dec d)) ")")
+        13 (string "(flatten @[" a " [" (gen-num (dec d)) " " a "]])")
+        14 (string "(partition " (pick ["1" "2" "3"]) " " a ")")
+        15 (string "(accumulate + 0 " a ")")
+        16 (string "(array ;(range " (pick ["0" "3" "-2"]) " " (pick ["5" "0" "-1"]) " " (pick ["1" "2" "-1"]) "))")
+        17 (string "(seq [x :in " a " :when (number? x)] (* 2 x))")
+        18 (string "(array/fill (array/new-filled " (pick ["0" "2" "3"]) " 1) " (gen-num (dec d)) ")")
+        19 (string "(sorted (filter (fn [x] (not (nan? x))) " a ") " (pick ["<" ">"]) ")")
+        20 (string "(array ;(tuple/slice (tuple ;" a ") " n "))")
+        21 (string "(keep (fn [x] (if (> x 0) (* x 10))) " a ")")))))
+
+(set gen-num gen-num*)
+(set gen-str gen-str*)
+(set gen-arr gen-arr*)
+
+(defn gen-key [] (pick [":a" ":b" ":c" "1" "2" `"s"` "'x"]))
+(defn gen-dict-lit [open]
+  (string open (string/join (seq [_ :range [0 (rint 4)]] (string (gen-key) " " (gen-num 1))) " ") "}"))
+
+(defn gen-coll []
+  (let [t (gen-dict-lit "@{") s (gen-dict-lit "{")]
+    (case (rint 14)
+      0 (string "(let [t " t "] (put t " (gen-key) " " (gen-num 1) ") t)")
+      1 (string "(merge " t " " s ")")
+      2 (string "(get " s " " (gen-key) " :dflt)")
+      3 (string "(length " t ")")
+      4 (string "(= " s " " s ")")
+      5 (string "(struct ;(kvs " t "))")
+      6 (string "(table/to-struct " t ")")
+      7 (string "(let [t " t "] (put t " (gen-key) " nil) t)")
+      8 (string "(in " (gen-arr 1) " " (pick ["0" "1" "-1" "5"]) ")")
+      9 (string "(get-in @{:a {:b [1 2 3]}} [" (pick [":a" ":z"]) " :b " (pick ["0" "2" "3"]) "])")
+      10 (string "(let [p " s " t (table/setproto @{:own 1} p)] [(get t " (gen-key) ") (table/rawget t " (gen-key) ")])")
+      11 (string "(freeze @[" (gen-arr 1) " " t "])")
+      12 (string "(update " t " " (gen-key) " (fn [x] (if x (+ x 1) 0)))")
+      13 (string "(frequencies " (gen-arr 1) ")"))))
+
+(defn gen-destructure []
+  (case (rint 6)
+    0 (string "(let [[a b & r] " (gen-arr 1) "] [a b r])")
+    1 (string "(let [{:a a :b b} " (gen-dict-lit "{") "] [a b])")
+    2 (string "(let [[a [b c] d] [" (gen-num 1) " " (gen-arr 0) " " (gen-num 0) "]] [a b c d])")
+    3 (string "(defn f [x &opt y z] [x y z]) (f " (string/join (seq [_ :range [0 (inc (rint 3))]] (gen-num 0)) " ") ")")
+    4 (string "(defn f [& xs] (length xs)) (f " (string/join (seq [_ :range [0 (rint 4)]] (gen-num 0)) " ") ")")
+    5 (string "(defn f [a &named k j] [a k j]) (f 1 " (pick [":k 2" ":j 3 :k 4" ""]) ")")))
+
+(defn gen-closure []
+  (case (rint 5)
+    0 (string "(defn mk [n] (fn [x] (+ x n))) (map (mk " (gen-num 0) ") " (gen-arr 0) ")")
+    1 (string "(var c 0) (def inc! (fn [] (++ c) c)) (inc!) (inc!) [(inc!) c]")
+    2 (string "(def fs (seq [i :range [0 3]] (fn [] i))) (map (fn [f] (f)) fs)")
+    3 (string "(defn compose2 [f g] (fn [x] (f (g x)))) ((compose2 inc (fn [x] (* 2 x))) " (gen-num 1) ")")
+    4 (string "(var acc @[]) (loop [i :range [0 " (pick ["0" "3" "5"]) "]] (array/push acc (fn [] (* i i)))) (map (fn [f] (f)) acc)")))
+
+(defn gen-fiber []
+  (case (rint 8)
+    0 (string "(def f (fiber/new (fn [] (yield 1) (yield " (gen-num 1) ") 3))) [(resume f) (resume f) (resume f) (fiber/status f)]")
+    1 (string "(def f (coro (each x " (gen-arr 1) " (yield (* 2 x))))) (seq [x :iterate (resume f) :until (= (fiber/status f) :dead)] x)")
+    2 (string "(def f (fiber/new (fn [] (error " (pick [":boom" `"bad"` "42" "[1 2]"]) ")) :e)) [(resume f) (fiber/status f)]")
+    3 (string "(protect (error " (pick [":k" `"msg"` "nil" "(/ 1 0)"]) "))")
+    4 (string "(try (+ 1 " (pick [`"a"` "nil" ":x" "[]"]) ") ([e] (string \"caught: \" e)))")
+    5 (string "(def f (fiber/new (fn [x] (def y (yield (+ x 1))) (* y 2)))) [(resume f 10) (resume f 5) (fiber/status f)]")
+    6 (string "(generate [x :in " (gen-arr 1) " :when (pos? x)] x)")
+    7 (string "(defer (print \"deferred\") (protect (error :inner)))")))
+
+(defn gen-peg-pat [d]
+  (if (or (<= d 0) (chance 0.3))
+    (pick [":d" ":a" ":w" ":s" ":h" "1" "2" "-1" `"ab"` `"a"` `(set "ab ")` `(range "az")` `"x"` "0"])
+    (let [a (gen-peg-pat (dec d)) b (gen-peg-pat (dec d))]
+      (case (rint 16)
+        0 (string "(* " a " " b ")")
+        1 (string "(+ " a " " b ")")
+        2 (string "(any " a ")")
+        3 (string "(some " a ")")
+        4 (string "(capture " a ")")
+        5 (string "(between 1 3 " a ")")
+        6 (string "(not " a ")")
+        7 (string "(look 0 " a ")")
+        8 (string "(opt " a ")")
+        9 (string "(number (some :d))")
+        10 (string "(replace (capture " a ") ,string/ascii-upper)")
+        11 (string "(group (any (capture " a ")))")
+        12 (string "(position)")
+        13 (string "(to " a ")")
+        14 (string "(thru " a ")")
+        15 (string "(cmt (capture " a ") ,(fn [x] (> (length x) 1)))")))))
+
+(defn gen-peg []
+  (string "(peg/match ~" (gen-peg-pat 3) " " (pick [;str-lits `"12ab 34"` `"aab"` `"x1y22"`])
+          (if (chance 0.3) (string " " (pick ["1" "2" "-1"])) "") ")"))
+
+(defn gen-misc []
+  (case (rint 8)
+    0 (string "(string/format \"%q\" (" (pick ["string/bytes" "string/ascii-upper"]) " " (gen-str 2) "))")
+    1 (string "(match " (gen-arr 1) " [a b] (+ a b) [a] a _ :none)")
+    2 (string "(case " (gen-num 1) " 0 :zero 1 :one -0.0 :negzero :other)")
+    3 (string "(let [b @\"\"] (xprin b " (gen-num 1) " " (gen-str 1) ") (string b))")
+    4 (string "(string/format \"%q\" (parse " (pick [`"(1 2)"` `"[a :b]"` `"@{:a 1}"` `"1e3"` `"0x1p4"` `"-0"` `"\"s\""`]) "))")
+    5 (string "(hash 1)")
+    6 (string "(tuple/type " (pick ["[1 2]" "'(1 2)"]) ")")
+    7 (string "(type " (pick [(gen-num 1) (gen-str 1) (gen-arr 0) "{}" "@{}" "print" ":k" "'s"]) ")")))
+
+(defn gen-buf []
+  (let [s (gen-str 1) b (string "(buffer " s ")")]
+    (case (rint 12)
+      0 (string "(let [b " b "] (buffer/push-word b " (pick ["0" "1" "-1" "65535" "4294967295"]) ") b)")
+      1 (string "(let [b " b "] (buffer/push-byte b " (pick ["65" "255" "0"]) ") (buffer/popn b " (pick ["0" "1" "3"]) ") b)")
+      2 (string "(let [b (buffer/new-filled " (pick ["0" "3" "5"]) " " (pick ["65" "0" "255"]) ")] (buffer/bit-set b " (pick ["0" "3" "9"]) ") b)")
+      3 (string "(string/split " (pick [`","` `" "` `"ab"`]) " " s " " (pick ["0" "1" "2"]) " " (pick ["1" "2" "-1"]) ")")
+      4 (string "(string/find-all " (pick [`"a"` `"ab"` `" "`]) " " s ")")
+      5 (string "(string/replace " (pick [`"a"` `"b"` `","`]) " " (pick [`"Z"` `""`]) " " s ")")
+      6 (string "(buffer/blit (buffer " s ") " (gen-str 1) " " (pick ["0" "1" "-1"]) ")")
+      7 (string "(let [b " b "] (buffer/clear b) [(length b) b])")
+      8 (string "(string/format \"%q %q %q\" " (pick [":kw" "'sym" `@"buf"` "true" "nil"]) " " s " " b ")")
+      9 (string "(buffer/format @\"x\" \"%d-%s\" " (pick bit-lits) " " s ")")
+      10 (string "(string/bytes " s ")")
+      11 (string "(string/has-prefix? " (pick [`"a"` `""` `"ab"`]) " " s ")"))))
+
+(defn gen-err []
+  (case (rint 9)
+    0 (string "(try (error " (pick ["{:a 1}" "@[1]" "nil" ":kw" "3.5" `@"buf"`]) ") ([e] [:caught e]))")
+    1 (string "(let [f (fiber/new (fn [] (error :x)) :e)] (resume f) [(fiber/status f) (fiber/last-value f)])")
+    2 (string "(let [[ok v] (protect (" (pick ["get" "in" "slice" "string/slice" "array/remove"]) " " (gen-arr 0) " " (pick ["5" "-9" ":k" "nil"]) "))] [ok v])")
+    3 (string "(try (do (assert " (pick ["false" "nil" "1"]) " \"assert msg\") :ok) ([e] e))")
+    4 (string "(let [f (fiber/new (fn [] (yield 1) (error :late)) :ye)] [(resume f) (resume f) (fiber/status f)])")
+    5 (string "(try (errorf \"code %d: %s\" " (pick bit-lits) " " (gen-str 1) ") ([e] e))")
+    6 (string "(let [f (fiber/new (fn [] (signal :user2 :payload)) :2)] [(resume f) (fiber/status f)])")
+    7 (string "(try (in " (pick ["[1 2]" "@[1]" `"ab"` "{:a 1}"]) " " (pick ["2" "-1" ":b" "0.5"]) ") ([e] e))")
+    8 (string "(try (resume (fiber/new (fn [x y] x)) 1) ([e] e))")))
+
+(defn gen-case []
+  (case (rint 12)
+    0 (gen-num 4) 1 (gen-num 3) 2 (gen-str 3) 3 (gen-arr 3) 4 (gen-coll)
+    5 (gen-destructure) 6 (gen-closure) 7 (gen-fiber) 8 (gen-peg) 9 (gen-misc)
+    10 (gen-buf) 11 (gen-err)))
+
+(print "(defn show [x]")
+(print "  (cond (dictionary? x) (string/format \"%s %q\" (type x) (sort (pairs x)))")
+(print "        (string/format \"%q\" x)))")
+(for i 0 ncases
+  (def body (gen-case))
+  # hash output is implementation-specific; drop it but keep the case for crash coverage.
+  (def body (string/replace-all "(hash 1)" "(do (hash 1) :h)" body))
+  (printf "(print \"## %d\")" i)
+  (printf "(try (print (show (do %s))) ([e] (print \"error: \" (describe e))))" body))

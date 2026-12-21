@@ -44,6 +44,7 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   are Janet 1.43.1's headers (MIT licence, copyright Calvin Rose), vendored unchanged.
 - `cli/janet.janet`: a janet-compatible command-line program, written in Janet and compiled by
   janetc like any program (see "The janet CLI" below).
+- `fuzz/`: differential fuzzing against a reference Janet binary (see `fuzz/README.md`).
 
 ## Value model
 

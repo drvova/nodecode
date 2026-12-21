@@ -22,7 +22,7 @@
     jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
     jext jext? make-jext jext-name jext-tag jext-ops
     jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted $tuple/brackets $pp
-    $< $> $<= $>= $= $not= $/ $% $mod $div $band $bor $bxor $bnot $blshift $brshift $brushift $abstract? $memcmp $math/gamma $math/log-gamma $math/rng $math/rng-int $math/rng-uniform $math/rng-buffer $+ $- $* $call $apply-ds jerror-raise jerror-value
+    jminus-fn $< $> $<= $>= $= $not= $/ $% $mod $div $band $bor $bxor $bnot $blshift $brshift $brushift $abstract? $memcmp $math/gamma $math/log-gamma $math/rng $math/rng-int $math/rng-uniform $math/rng-buffer $+ $- $* $call $apply-ds jerror-raise jerror-value
     $make-struct $make-table $make-array $make-buffer $->list $each $eachk $eachp
     $print $prin $string $describe $length $get $getindex $in $put $array/push $array/pop $array/peek
     $array/concat $buffer/push-string $keys $values $pairs $map $filter $reduce $range $sum
@@ -294,25 +294,34 @@
   ;; Two or three fixnums (the common shapes of (+ a b c)) skip the fold and method dispatch.
   (define-syntax define-fx-fold
     (syntax-rules ()
-      [(_ name who prim id)
+      [(_ name who prim flprim id)
        (define name
-         (let ([f (fold-num 'who (lambda (a b) (jnorm (prim a b))) id)])
+         (let ([f (fold-num 'who (lambda (a b) (if (or (flonum? a) (flonum? b)) (flprim (inexact a) (inexact b)) (jnorm (prim a b)))) id)])
            (case-lambda
              [(a b) (if (and (fixnum? a) (fixnum? b)) (jnorm (prim a b)) (f a b))]
              [(a b c) (if (and (fixnum? a) (fixnum? b) (fixnum? c))
                           (let ([ab (jnorm (prim a b))]) (if (fixnum? ab) (jnorm (prim ab c)) (f ab c)))
                           (f a b c))]
              [args (apply f args)])))]))
-  (define-fx-fold $+ + + 0)
-  (define-fx-fold $* * * 1)
-  ;; The compiler turns (- x) into x times -1 (cfuns.c opreduce).
+  ;; Janet computes in doubles: with a flonum operand both go through the flonum operation,
+  ;; so (* 0 inf) is NaN and (+ 0 -0.0) is +0 as in C, where Scheme's exact 0 would absorb.
+  (define-fx-fold $+ + + fl+ 0)
+  (define-fx-fold $* * * fl* 1)
+  ;; The compiler turns (- x) into x times -1 (cfuns.c opreduce), which keeps a NaN's sign.
   (define $-
-    (let ([sub (fold-num '- (lambda (a b) (jnorm (- a b))) 0)] [mul (binop "*" (lambda (a b) (jnorm (* a b))))])
-      (case-lambda [(a) (if (number? a) (- a) (mul a -1))] [(a . rest) (apply sub a rest)])))
+    (let ([sub (fold-num '- (lambda (a b) (if (or (flonum? a) (flonum? b)) (fl- (inexact a) (inexact b)) (jnorm (- a b)))) 0)])
+      ;; MULTIPLY_IMMEDIATE goes to janet_mcall, which names only the operand's :* method.
+      (case-lambda [(a) (cond [(flonum? a) (fl* a -1.0)] [(number? a) (- a)]
+                              [(method-lookup a "*") => (lambda (m) ($call m a -1))]
+                              [else (jfail "could not find method :* for ~a" ($describe a))])]
+                   [(a . rest) (apply sub a rest)])))
+  ;; The value of - (corelib.c templatize_varop): (- x) is (- 0 x). Registered as -.
+  (define jminus-fn (case-lambda [() 0] [(a) ($- 0 a)] [args (apply $- args)]))
   (define div2
     (binop "/"
       (lambda (a b)
-        (cond [(and (exact? b) (zero? b)) (/ (inexact a) 0.0)]
+        (cond [(or (flonum? a) (flonum? b)) (fl/ (inexact a) (inexact b))]
+              [(and (exact? b) (zero? b)) (/ (inexact a) 0.0)]
               [else (let ([r (/ a b)]) (if (and (exact? r) (not (integer? r))) (inexact r) r))]))))
   (define $/
     (case-lambda [(a) (div2 1 a)] [(a . rest) (fold-left div2 a rest)]))
@@ -325,17 +334,26 @@
     (binop "%"
       (lambda (a b)
         (if (and (exact? a) (exact? b) (not (zero? b))) (remainder a b)
-            (let ([x (inexact a)] [y (inexact b)]) (fl- x (fl* y (fltruncate (fl/ x y)))))))))
+            (c-fmod* (inexact a) (inexact b))))))
+  ;; C's fmod on x86-64 glibc: a NaN operand is returned, a new NaN (x infinite or y zero) is
+  ;; the default -nan, and a finite x is its own remainder by an infinity.
+  (define (c-fmod* x y)
+    (cond [(flnan? x) x] [(flnan? y) y]
+          [(or (flinfinite? x) (fl= y 0.0)) (fl/ 0.0 0.0)]
+          [(flinfinite? y) x]
+          [else (c-fmod x y)]))
   (define mod2
     (binop "mod"
       (lambda (a b)
         (cond [(zero? b) a]
-              [(and (exact? a) (exact? b)) (modulo a b)]
+              [(and (exact? a) (exact? b) (< (abs a) 2251799813685248)) (modulo a b)]
               [else (let ([x (inexact a)] [y (inexact b)]) (jnum (fl- x (fl* y (flfloor (fl/ x y))))))]))))
+  ;; vm.c computes floor(x / y) in doubles; below 2^51 that equals the exact floor, but past
+  ;; it the rounded quotient can cross an integer, so larger dividends use the doubles too.
   (define div-floor2
     (binop "div"
       (lambda (a b)
-        (if (and (exact? a) (exact? b) (not (zero? b))) (jnorm (floor (/ a b)))
+        (if (and (exact? a) (exact? b) (not (zero? b)) (< (abs a) 2251799813685248)) (jnorm (floor (/ a b)))
             (jnum (flfloor (fl/ (inexact a) (inexact b))))))))
   ;; Two fixnums with a nonzero divisor stay fixnums in Janet's integer range; they skip the fold
   ;; and method dispatch.
@@ -347,7 +365,7 @@
   (define $mod
     (let ([f (varop 0 1 mod2)])
       (case-lambda
-        [(a b) (if (and (fixnum? a) (fixnum? b) (not (fx= b 0))) (fxmodulo a b) (mod2 a b))]
+        [(a b) (if (and (fixnum? a) (fixnum? b) (not (fx= b 0)) (fx< (fxabs a) 2251799813685248)) (fxmodulo a b) (mod2 a b))]
         [args (apply f args)])))
   (define $div (varop 1 1 div-floor2))
   ;; Bit operations work on 32-bit integers as Janet's VM does (_vm_bitop): the left operand
@@ -588,20 +606,28 @@
       (list-sort (lambda (x y) (fx< (jcompare (car x) (car y)) 0)) (map cons (vector->list ks) (vector->list vs)))))
   (define-syntax chain
     (syntax-rules ()
-      [(_ ok? fxop) (chain-of ok? (lambda (a b) (if (and (fixnum? a) (fixnum? b)) (fxop a b) (ok? (jcompare a b)))))]))
-  (define (chain-of ok? two)
+      [(_ ok? fxop numop)
+       (chain-of (lambda (a b)
+                   (cond [(and (fixnum? a) (fixnum? b)) (fxop a b)]
+                         [(and (number? a) (number? b)) (numop a b)]
+                         [else (ok? (jcompare a b))])))]))
+  ;; vm_compop: two numbers compare as doubles (NaN is unordered), anything else by
+  ;; janet_compare. The comparator checks each adjacent pair the same way.
+  (define (chain-of two)
     (case-lambda
       [(a b) (two a b)]
       [(a . rest) (let loop ([a a] [xs rest])
-                    (or (null? xs) (and (ok? (jcompare a (car xs))) (loop (car xs) (cdr xs)))))]))
-  (define $< (chain (lambda (c) (fx< c 0)) fx<))
-  (define $> (chain (lambda (c) (fx> c 0)) fx>))
-  (define $<= (chain (lambda (c) (fx<= c 0)) fx<=))
-  (define $>= (chain (lambda (c) (fx>= c 0)) fx>=))
+                    (or (null? xs) (and (two a (car xs)) (loop (car xs) (cdr xs)))))]))
+  (define $< (chain (lambda (c) (fx< c 0)) fx< <))
+  (define $> (chain (lambda (c) (fx> c 0)) fx> >))
+  (define $<= (chain (lambda (c) (fx<= c 0)) fx<= <=))
+  (define $>= (chain (lambda (c) (fx>= c 0)) fx>= >=))
 
   ;; Structural for values (numbers, strings, tuples, structs); identity for mutable data.
   (define (jequal? a b)
-    (cond [(eq? a b) #t]
+    ;; value.c compares numbers with ==, so NaN is unequal even to itself.
+    (cond [(flonum? a) (and (number? b) (= a b))]
+          [(eq? a b) #t]
           [(and (number? a) (number? b)) (= a b)]
           [(and (string? a) (string? b)) (string=? a b)]
           [(and (jint? a) (jint? b)) (and (eq? (jint-kind a) (jint-kind b)) (= (jint-v a) (jint-v b)))]
@@ -928,15 +954,16 @@
   (define ($pairs ds)
     (if (jfiber? ds) (list->jarray (map (lambda (v) (vector 0 v)) ($->list ds))) (list->jarray (map (lambda (k) (vector k ($get ds k))) (keys-of ds)))))
 
-  (define ($array/push a . xs) (for-each (lambda (x) (jarray-push! a x)) xs) a)
+  (define ($array/push a . xs) (array-check 'array/push a) (for-each (lambda (x) (jarray-push! a x)) xs) a)
   (define ($array/pop a)
+    (array-check 'array/pop a)
     (let ([n (jarray-count a)])
       (if (fx= n 0) jnil
           (let ([x (vector-ref (jarray-data a) (fx- n 1))])
             (vector-set! (jarray-data a) (fx- n 1) jnil)
             (jarray-count-set! a (fx- n 1))
             x))))
-  (define ($array/peek a) (let ([n (jarray-count a)]) (if (fx= n 0) jnil (vector-ref (jarray-data a) (fx- n 1)))))
+  (define ($array/peek a) (array-check 'array/peek a) (let ([n (jarray-count a)]) (if (fx= n 0) jnil (vector-ref (jarray-data a) (fx- n 1)))))
   (define ($array/concat a . parts)
     (for-each (lambda (p) (if (or (jarray? p) (vector? p)) (for-each (lambda (x) (jarray-push! a x)) ($->list p))
                               (jarray-push! a p)))
@@ -986,10 +1013,13 @@
       (jarray-data-set! a v)
       (jarray-count-set! a (vector-length v))
       a))
-  (define ($sum ds) (apply $+ ($->list ds)))
+  ;; boot.janet: accum starts at 0 and each value is added on its right, (+ 0 x) included.
+  (define ($sum ds) (fold-left (lambda (a x) ($+ a x)) 0 ($->list ds)))
   ;; As Janet's do-extreme: no arguments gives nil.
-  (define ($max . xs) (if (null? xs) jnil (fold-left (lambda (a b) (if (fx> (jcompare b a) 0) b a)) (car xs) (cdr xs))))
-  (define ($min . xs) (if (null? xs) jnil (fold-left (lambda (a b) (if (fx< (jcompare b a) 0) b a)) (car xs) (cdr xs))))
+  ;; do-extreme takes x over ret when (> x ret): numbers compare numerically, so a NaN is never
+  ;; taken (nor left once first); other values by janet_compare.
+  (define ($max . xs) (if (null? xs) jnil (fold-left (lambda (a b) (if (if (and (number? a) (number? b)) (> b a) (fx> (jcompare b a) 0)) b a)) (car xs) (cdr xs))))
+  (define ($min . xs) (if (null? xs) jnil (fold-left (lambda (a b) (if (if (and (number? a) (number? b)) (< b a) (fx< (jcompare b a) 0)) b a)) (car xs) (cdr xs))))
   (define ($inc x) ($+ x 1))
   (define ($dec x) ($- x 1))
   (define ($identity x) x)
@@ -1035,21 +1065,29 @@
   (define ($tuple? x) (or (vector? x) (pair? x)))
   (define ($table? x) (table? x))
   (define ($struct? x) (struct? x))
-  (define ($function? x) (procedure? x))
+  ;; boot.janet: (= (type x) :function), false for the core's C functions.
+  (define ($function? x) (and (procedure? x) (not ($cfunction? x))))
   (define ($fiber? x) (jfiber? x))
   (define ($buffer? x) (jbuffer? x))
-  (define ($even? x) (even? x))
-  (define ($odd? x) (odd? x))
-  ;; boot.janet compares with 0 polymorphically; the boxed integers' compare method gives
-  ;; the sign of their value.
-  (define ($zero? x) (or (and (number? x) (zero? x)) (and (jint? x) (zero? (jint-v x)))))
-  (define ($pos? x) (if (jint? x) (> (jint-v x) 0) (> x 0)))
-  (define ($neg? x) (if (jint? x) (< (jint-v x) 0) (< x 0)))
+  ;; boot.janet's do-compare: a :compare method of x, else one of y (negated), else cmp.
+  (define (poly-compare x y)
+    (let* ([f ($get x ($kw "compare"))] [fr (if (jtruthy f) ($call f x y) jnil)])
+      (if (jtruthy fr) fr
+          (let* ([g ($get y ($kw "compare"))] [gr (if (jtruthy g) ($- ($call g y x)) jnil)])
+            (if (jtruthy gr) gr (jcompare x y))))))
+  ;; boot.janet: (= 0 (compare 0 (mod x 2))) and (= 0 (compare 1 (mod x 2))), so any value
+  ;; with a mod works and a non-integer is neither.
+  (define ($even? x) (if (fixnum? x) (fxeven? x) ($= 0 (poly-compare 0 ($mod x 2)))))
+  (define ($odd? x) (if (fixnum? x) (fxodd? x) ($= 0 (poly-compare 1 ($mod x 2)))))
+  ;; boot.janet: (= (compare x 0) 0), 1 and -1. cmp puts NaN above 0 and other types by type.
+  (define ($zero? x) (if (number? x) (= x 0) ($= 0 (poly-compare x 0))))
+  (define ($pos? x) (if (number? x) (not (or (= x 0) (< x 0))) ($= 1 (poly-compare x 0))))
+  (define ($neg? x) (if (number? x) (< x 0) ($= -1 (poly-compare x 0))))
   (define ($type x)
     ($kw (cond [(eq? x jnil) "nil"] [(boolean? x) "boolean"] [(number? x) "number"] [(string? x) "string"]
                [(jkw? x) "keyword"] [(symbol? x) "symbol"] [(jarray? x) "array"] [($tuple? x) "tuple"]
                [(table? x) "table"] [(struct? x) "struct"] [(jbuffer? x) "buffer"] [(jfiber? x) "fiber"]
-               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [(jparser? x) "core/parser"] [(jwatcher? x) "filewatch/watcher"] [(jint? x) (int-type-name x)] [(jext? x) (jext-name x)] [else "abstract"])))
+               [(procedure? x) (if ($cfunction? x) "cfunction" "function")] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [(jparser? x) "core/parser"] [(jwatcher? x) "filewatch/watcher"] [(jint? x) (int-type-name x)] [(jext? x) (jext-name x)] [else "abstract"])))
   (define gensym-counter 0)
   (define ($gensym)
     (set! gensym-counter (+ gensym-counter 1))
@@ -1191,6 +1229,18 @@
                       (fn-error-name f))
                   n (if (eqv? n 1) "" "s")
                   (cond [ki (vector-ref ki 0)] [(fx>= hi 0) hi] [else lo])))))
+  ;; janet_call (C code calling a function, as peg.c does) reports a wrong argument count of
+  ;; a Janet function with its own wording; a core function reports as it always does.
+  (define (capi-call f args)
+    (let ([n (length args)])
+      (if (and (procedure? f) (not (core-function? f)) (not (logbit? n (procedure-arity-mask f))))
+          (let* ([m (procedure-arity-mask f)]
+                 [lo (let loop ([i 0]) (if (or (logbit? i m) (fx> i 64)) i (loop (fx+ i 1))))]
+                 [hi (if (< m 0) -1 (fx- (integer-length m) 1))])
+            (cond [(fx= lo hi) (jfail "arity mismatch in ~a, expected ~a, got ~a" ($describe f) lo n)]
+                  [(< n lo) (jfail "arity mismatch in ~a, expected at least ~a, got ~a" ($describe f) lo n)]
+                  [else (jfail "arity mismatch in ~a, expected at most ~a, got ~a" ($describe f) hi n)]))
+          (apply f args))))
   (define $arity-fail
     (case-lambda
       [(f n) (jerror-raise (arity-error-text f n))]
@@ -1211,16 +1261,27 @@
   ;; fits in `width` columns. One-line mode writes spaces instead.
   ;; print_jdn_one writes the boxed integers as their reader literals, N:s and N:u.
   (define pretty-jdn? (make-parameter #f))
+  ;; %P %Q %M %N: pp.c's JANET_PRETTY_COLOR, ANSI colors by type around leaves, cycles and
+  ;; class names. backtrack_newlines does not count the color sequences as columns.
+  (define pretty-color? (make-parameter #f))
+  (define (leaf-color x)
+    (cond [(number? x) "\x1B;[32m"]
+          [(or (string? x) (jbuffer? x)) "\x1B;[35m"]
+          [(symbol? x) "\x1B;[34m"]
+          [(jkw? x) "\x1B;[33m"]
+          [else "\x1B;[36m"]))
   (define (leaf-description x)
-    (if (and (jint? x) (pretty-jdn?))
-        (string-append (number->string (jint-v x)) (if (eq? (jint-kind x) 's64) ":s" ":u"))
-        ($describe x)))
+    (cond [(and (jint? x) (pretty-jdn?))
+           (string-append (number->string (jint-v x)) (if (eq? (jint-kind x) 's64) ":s" ":u"))]
+          ;; janet_buffer_dtostr: "%.17g", so numbers read back exactly.
+          [(and (number? x) (pretty-jdn?)) (format-real #\g '() #f 17 x 0)]
+          [else ($describe x)]))
   (define array-limit 160)
   (define dict-limit 30)
   (define dict-keysort-limit 2000)
   (define (pretty x trunc? oneline? width depth)
     (let ([buf (make-bytevector 64)] [count 0] [align 0] [leaf-align 0] [depth depth]
-          [seen (make-eq-hashtable)])
+          [seen (make-eq-hashtable)] [color? (pretty-color?)])
       (define (push-byte! b)
         (when (fx= count (bytevector-length buf))
           (let ([nb (make-bytevector (fx* 2 count))]) (bytevector-copy! buf 0 nb 0 count) (set! buf nb)))
@@ -1233,12 +1294,22 @@
       (define (backtrack!)
         (when (and (not oneline?) (fx> count 0) (memv (bytevector-u8-ref buf (fx- count 1)) '(41 125 93)))
           (let loop ([offset (fx- count 1)] [columns width] [removed 0] [al 0])
-            (let ([continue
-                   (lambda (columns removed al)
-                     (let ([columns (fx- columns 1)])
-                       (and (fx> columns 0) (loop (fx- offset 1) columns removed al))))])
+            (let* ([continue-at
+                    (lambda (offset columns removed al)
+                      (let ([columns (fx- columns 1)])
+                        (and (fx> columns 0) (loop (fx- offset 1) columns removed al))))]
+                   [continue (lambda (columns removed al) (continue-at offset columns removed al))]
+                   [bytes-at? (lambda (o bs)
+                                (and (fx>= o 0)
+                                     (let check ([o o] [bs bs])
+                                       (or (null? bs)
+                                           (and (fx= (bytevector-u8-ref buf o) (car bs)) (check (fx+ o 1) (cdr bs)))))))])
               (cond
                 [(fx< offset 0) (collapse! 0 removed)]
+                [(and color? (fx= (bytevector-u8-ref buf offset) 109) (bytes-at? (fx- offset 3) '(27 91 48)))
+                 (continue-at (fx- offset 3) (fx+ columns 1) removed 0)]
+                [(and color? (fx= (bytevector-u8-ref buf offset) 109) (bytes-at? (fx- offset 4) '(27 91 51)))
+                 (continue-at (fx- offset 4) (fx+ columns 1) removed 0)]
                 [(fx= (bytevector-u8-ref buf offset) 10)
                  (if (fx< al leaf-align)
                      (collapse! (fx+ offset 1) removed)
@@ -1277,9 +1348,11 @@
         (cond
           [(and (not (or (eq? x jnil) (number? x) (symbol? x) (boolean? x))) (hashtable-ref seen x #f))
            => (lambda (id)
+                (when color? (push-string! "\x1B;[36m"))
                 (push-string! "<cycle ")
                 (set! align (fx+ align 8 (push-string! (number->string id))))
-                (push-byte! 62))]
+                (push-byte! 62)
+                (when color? (push-string! "\x1B;[0m")))]
           [else
            (let ([track? (not (or (eq? x jnil) (number? x) (symbol? x) (boolean? x)))])
              (when track? (hashtable-set! seen x (hashtable-size seen)))
@@ -1310,7 +1383,10 @@
                          [name (cond [(string? name) name] [(jkw? name) (jkw-name name)]
                                      [(symbol? name) (symbol->string name)] [(jbuffer? name) (jbuffer->string name)]
                                      [else #f])])
-                    (when name (set! align (fx+ align (push-string! name))))))
+                    (when name
+                      (when color? (push-string! "\x1B;[34m"))
+                      (set! align (fx+ align (push-string! name)))
+                      (when color? (push-string! "\x1B;[0m")))))
                 (push-byte! 123)
                 (set! align (fx+ align 1))
                 (let ([a align] [ks (vector->list (dict-keys x))])
@@ -1336,7 +1412,10 @@
                   (set! depth (fx+ depth 1)))
                 (push-byte! 125)
                 (set! align (fx+ align 1))]
-               [else (set! align (fx+ align (push-string! (leaf-description x))))])
+               [else
+                (when color? (push-string! (leaf-color x)))
+                (set! align (fx+ align (push-string! (leaf-description x))))
+                (when color? (push-string! "\x1B;[0m"))])
              (when track? (hashtable-delete! seen x)))]))
       (one x)
       (backtrack!)
@@ -1532,11 +1611,12 @@
     (let* ([limit (if (and (pair? opt) (pair? (cdr opt))) (int32-arg 3 (cadr opt)) -1)]
            [d (bytes-of 0 delim)] [b (bytes-of 1 s)] [start (find-start 2 opt)]
            [d (nonempty-pattern d)] [m (bytevector-length d)])
-      (let loop ([from start] [count 1] [acc '()])
+      ;; string.c: the search begins at start, but the first piece begins at 0.
+      (let loop ([from start] [last 0] [count 1] [acc '()])
         (let ([r (and (not (fx= count limit)) (bv-find d b from))])
           (if r
-              (loop (fx+ r m) (fx+ count 1) (cons (bv->string (bv-sub b from r)) acc))
-              (list->jarray (reverse (cons (bv->string (bv-sub b from (bytevector-length b))) acc))))))))
+              (loop (fx+ r m) (fx+ r m) (fx+ count 1) (cons (bv->string (bv-sub b last r)) acc))
+              (list->jarray (reverse (cons (bv->string (bv-sub b last (bytevector-length b))) acc))))))))
   (define (replace-bytes who pat sub s all?)
     (let* ([p (bytes-of 0 pat)] [b (bytes-of 2 s)] [p (nonempty-pattern p)] [m (bytevector-length p)])
       (let loop ([from 0] [acc '()])
@@ -1724,7 +1804,11 @@
                [(#\d #\i #\D #\I) (display (format-integer #\d flags width prec x) out)]
                [(#\x #\X #\o #\u) (display (format-integer c flags width prec x) out)]
                [(#\a #\A #\e #\E #\f #\g #\G) (display (format-real c flags width prec x (fx- (fx+ nargs 1) (length args))) out)]
-               [(#\s) (let* ([s (to-string x)]
+               ;; janet_getcbytes: only byte sequences, and none holding a 0 byte.
+               [(#\s) (let* ([s (if (or (string? x) (jbuffer? x) (symbol? x) (jkw? x)) (to-string x)
+                                     (jfail "bad slot #~a, expected string, symbol, keyword or buffer, got ~a"
+                                            (fx- (fx+ nargs 1) (length args)) ($describe x)))]
+                             [_ (when (memv #\nul (string->list s)) (jfail "bytes contain embedded 0s"))]
                              [s (if (and prec (fx< prec (string-length s))) (substring s 0 prec) s)])
                         (display (pad-field flags width "" "" s #f) out))]
                [(#\V) (display (to-string x) out)]
@@ -1734,8 +1818,8 @@
                ;; m/n lift truncation.
                [(#\q #\Q #\p #\P #\m #\M #\n #\N)
                 (let ([lc (char-downcase c)])
-                  (display (pretty x (memv lc '(#\q #\p)) (memv lc '(#\q #\n))
-                                   (if (and width (fx> width 0)) width 80) (if (and prec (fx> prec 0)) prec 1024))
+                  (display (parameterize ([pretty-color? (char-upper-case? c)]) (pretty x (memv lc '(#\q #\p)) (memv lc '(#\q #\n))
+                                   (if (and width (fx> width 0)) width 80) (if (and prec (fx> prec 0)) prec 1024)))
                            out))]
                [(#\j) (let ([d (if (and prec (fx> prec 0)) prec 1024)])
                         (jdn-check x d)
@@ -4195,19 +4279,12 @@
       (let loop ([i 0]) (cond [(> (+ i m) n) #f] [(string=? (substring s i (+ i m)) sub) #t] [else (loop (+ i 1))]))))
 
   ;; Janet number syntax: decimal, 0x hex, 16rFF radix, underscores; nil when not a number.
-  (define ($scan-number x)
-    (let* ([s (list->string (remv #\_ (string->list (to-string x))))]
-           [neg? (and (> (string-length s) 0) (char=? (string-ref s 0) #\-))]
-           [body (if (or neg? (and (> (string-length s) 0) (char=? (string-ref s 0) #\+))) (substring s 1 (string-length s)) s)]
-           [v (cond [(and (> (string-length body) 2) (string-ci=? (substring body 0 2) "0x"))
-                     (string->number (substring body 2 (string-length body)) 16)]
-                    [(let loop ([i 0]) (and (< i (string-length body)) (if (memv (string-ref body i) '(#\r #\R)) i (loop (+ i 1)))))
-                     => (lambda (i) (let ([radix (string->number (substring body 0 i))])
-                                      (and radix (<= 2 radix 36) (string->number (substring body (+ i 1) (string-length body)) radix))))]
-                    [(and (> (string-length body) 0) (or (char-numeric? (string-ref body 0)) (char=? (string-ref body 0) #\.)))
-                     (string->number body)]
-                    [else #f])])
-      (if (and v (real? v)) (jnorm (if neg? (- v) v)) jnil)))
+  ;; corelib.c scan-number: janet_scan_number_base on the bytes, with an optional base that
+  ;; replaces the radix prefix.
+  (define ($scan-number x . opt)
+    (let ([base (if (or (null? opt) (eq? (car opt) jnil)) 0 (int32-arg 1 (car opt)))])
+      (unless (or (= base 0) (<= 2 base 36)) (jfail "expected base between 2 and 36, got ~a" base))
+      (or (janet-scan-number (bv->s (bytes-of 0 x)) base) jnil)))
   (define ($keyword . xs) ($kw (apply string-append (map to-string xs))))
   (define ($symbol . xs) (string->symbol (apply string-append (map to-string xs))))
 
@@ -4468,7 +4545,7 @@
                  (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
                    ;; peg.c RULE_REPLACE: a function gets the captures (none: no arguments), a
                    ;; table or struct is indexed by the last capture (none: nil).
-                   (and j (let ([v (cond [(procedure? f) (apply f got)]
+                   (and j (let ([v (cond [(procedure? f) (capi-call f got)]
                                          [(hashtable? f) (if (null? got) jnil ($get f (list-ref got (fx- (length got) 1))))]
                                          [else f])])
                             (pst-push! st v tag) j)))))]
@@ -4476,12 +4553,12 @@
              (let ([m (sub 0)] [f (cadr a)] [tag (opt-tag (cddr a))])
                (lambda (st i)
                  (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
-                   (and j (let ([v (apply f got)]) (and (jtruthy v) (begin (pst-push! st v tag) j)))))))]
+                   (and j (let ([v (capi-call f got)]) (and (jtruthy v) (begin (pst-push! st v tag) j)))))))]
             [(cms)
              (let ([m (sub 0)] [f (cadr a)])
                (lambda (st i)
                  (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
-                   (and j (let ([v (apply f got)])
+                   (and j (let ([v (capi-call f got)])
                             (and (jtruthy v)
                                  (begin (for-each (lambda (x) (pst-push! st x jnil))
                                                   (if (or (jarray? v) (vector? v) (list? v)) ($->list v) (list v)))
@@ -4650,20 +4727,26 @@
   (define ($peg/match p text . opt)
     (with-pinned text (lambda () (apply peg-match p text opt))))
   (define (peg-match p text . opt)
-    (let* ([start (if (and (pair? opt) (fixnum? (car opt))) (car opt) 0)]
-           [r (peg-run (peg-matcher p) (peg-input 'peg/match text) start (if (pair? opt) (cdr opt) '()))])
+    (let* ([pat (peg-matcher p)] [bytes (peg-input 'peg/match text)]
+           [start (peg-start bytes opt)]
+           [r (peg-run pat bytes start (if (pair? opt) (cdr opt) '()))])
       (if r (list->jarray (cdr r)) jnil)))
+  ;; peg_cfun_init: the start is janet_gethalfrange's "offset", so -1 is the end of the text.
+  (define (peg-start bytes opt)
+    (if (pair? opt)
+        (begin (int32-arg 2 (car opt)) (half-range "offset" (car opt) (bytevector-length bytes)))
+        0))
   (define (peg-scan p bytes from)
     (let loop ([i from])
       (cond [(fx> i (bytevector-length bytes)) #f]
             [(peg-run p bytes i '()) => (lambda (r) (list i (car r) (cdr r)))]
             [else (loop (fx+ i 1))])))
   (define ($peg/find p text . start)
-    (let ([r (peg-scan (peg-matcher p) (peg-input 'peg/find text) (if (pair? start) (car start) 0))])
+    (let* ([pat (peg-matcher p)] [b (peg-input 'peg/find text)] [r (peg-scan pat b (peg-start b start))])
       (if r (car r) jnil)))
   (define ($peg/find-all p text . start)
     (let ([b (peg-input 'peg/find-all text)] [pat (peg-matcher p)])
-      (let loop ([i (if (pair? start) (car start) 0)] [acc '()])
+      (let loop ([i (peg-start b start)] [acc '()])
         (let ([r (peg-scan pat b i)])
           (if r
               ;; Janet resumes one byte after each match start, so overlapping matches count.
@@ -5279,32 +5362,31 @@
   (defmath ($math/floor math/floor) flfloor)
   (defmath ($math/ceil math/ceil) flceiling)
   (defmath ($math/trunc math/trunc) fltruncate)
-  (defmath ($math/round math/round) (lambda (x) (if (fl< x 0.0) (fl- (flfloor (fl- 0.5 x))) (flfloor (fl+ x 0.5)))))
+  (defmath ($math/round math/round) (lambda (x) (if (flnan? x) x (if (fl< x 0.0) (fl- (flfloor (fl- 0.5 x))) (flfloor (fl+ x 0.5))))))
   (defmath ($math/abs math/abs) flabs)
   (defmath ($math/sqrt math/sqrt) (lambda (x) (if (fl< x 0.0) +nan.0 (flsqrt x))))
-  (defmath ($math/cbrt math/cbrt) (lambda (x) (if (fl< x 0.0) (fl- (flexpt (fl- x) (fl/ 1.0 3.0))) (flexpt x (fl/ 1.0 3.0)))))
   (defmath ($math/exp math/exp) flexp)
-  (defmath ($math/exp2 math/exp2) (lambda (x) (flexpt 2.0 x)))
-  (defmath ($math/expm1 math/expm1) (lambda (x) (fl- (flexp x) 1.0)))
   (define (fllog* x) (cond [(fl< x 0.0) +nan.0] [(fl= x 0.0) -inf.0] [else (fllog x)]))
   (defmath ($math/log math/log) fllog*)
-  (defmath ($math/log10 math/log10) (lambda (x) (let ([r (fl/ (fllog* x) (fllog 10.0))]) (if (flinteger? (flround r)) (let ([e (flround r)]) (if (fl= (flexpt 10.0 e) x) e r)) r))))
-  (defmath ($math/log2 math/log2) (lambda (x) (let ([r (fl/ (fllog* x) (fllog 2.0))]) (let ([e (flround r)]) (if (fl= (flexpt 2.0 e) x) e r)))))
-  (defmath ($math/log1p math/log1p) (lambda (x) (fllog* (fl+ 1.0 x))))
   (defmath ($math/sin math/sin) flsin)
   (defmath ($math/cos math/cos) flcos)
   (defmath ($math/tan math/tan) fltan)
   (defmath ($math/asin math/asin) flasin)
   (defmath ($math/acos math/acos) flacos)
   (defmath ($math/atan math/atan) flatan)
-  (defmath ($math/sinh math/sinh) (lambda (x) (fl/ (fl- (flexp x) (flexp (fl- x))) 2.0)))
-  (defmath ($math/cosh math/cosh) (lambda (x) (fl/ (fl+ (flexp x) (flexp (fl- x))) 2.0)))
-  (defmath ($math/tanh math/tanh) (lambda (x) (let ([a (flexp x)] [b (flexp (fl- x))]) (fl/ (fl- a b) (fl+ a b)))))
-  (define ($math/atan2 y x) (jnum (flatan (flo 0 y) (flo 1 x))))
-  (define ($math/pow a b) (jnum (flexpt (flo 0 a) (flo 1 b))))
-  (define ($math/hypot a b) (let ([a (flo 0 a)] [b (flo 1 b)]) (jnum (flsqrt (fl+ (fl* a a) (fl* b b))))))
-  (define ($math/gcd a b) (gcd a b))
-  (define ($math/lcm a b) (lcm a b))
+  ;; Arguments are checked left to right, as janet_getnumber is called in math.c.
+  (define ($math/atan2 y x) (let* ([y (flo 0 y)] [x (flo 1 x)]) (jnum (flatan y x))))
+  (define ($math/pow a b) (let* ([a (flo 0 a)] [b (flo 1 b)]) (jnum (flexpt a b))))
+  ;; math.c janet_gcd: Euclid's algorithm on doubles with C's fmod, so any numbers work.
+  (define (c-fmod x y)
+    (let* ([ex (exact x)] [ey (exact y)] [r (- ex (* ey (truncate (/ ex ey))))])
+      (if (= r 0) (if (or (fl< x 0.0) (eqv? x -0.0)) -0.0 0.0) (inexact r))))
+  (define (fl-gcd x y)
+    (cond [(or (flnan? x) (flnan? y)) $math/nan]
+          [(or (flinfinite? x) (flinfinite? y)) +inf.0]
+          [else (let loop ([x x] [y y]) (if (fl= y 0.0) x (loop y (c-fmod x y))))]))
+  (define ($math/gcd a b) (let* ([x (flo 0 a)] [y (flo 1 b)]) (jnum (fl-gcd x y))))
+  (define ($math/lcm a b) (let* ([x (flo 0 a)] [y (flo 1 b)]) (jnum (fl* (fl/ x (fl-gcd x y)) y))))
   ;; libm functions with no Chez equivalent, looked up on first use. On macOS and Windows
   ;; they live in the C library itself.
   (define libm-ready #f)
@@ -5330,6 +5412,27 @@
   (defmath ($math/atanh math/atanh) c-atanh)
   (defmath ($math/erf math/erf) c-erf)
   (defmath ($math/erfc math/erfc) c-erfc)
+  ;; The C library's own results, which the approximations from exp and log missed by an ulp.
+  (define-libm c-hypot "hypot" (double double) double)
+  (define ($math/hypot a b) (let* ([a (flo 0 a)] [b (flo 1 b)]) (jnum (c-hypot a b))))
+  (define-libm c-cbrt "cbrt" (double) double)
+  (define-libm c-exp2 "exp2" (double) double)
+  (define-libm c-expm1 "expm1" (double) double)
+  (define-libm c-log10 "log10" (double) double)
+  (define-libm c-log2 "log2" (double) double)
+  (define-libm c-log1p "log1p" (double) double)
+  (define-libm c-sinh "sinh" (double) double)
+  (define-libm c-cosh "cosh" (double) double)
+  (define-libm c-tanh "tanh" (double) double)
+  (defmath ($math/cbrt math/cbrt) c-cbrt)
+  (defmath ($math/exp2 math/exp2) c-exp2)
+  (defmath ($math/expm1 math/expm1) c-expm1)
+  (defmath ($math/log10 math/log10) c-log10)
+  (defmath ($math/log2 math/log2) c-log2)
+  (defmath ($math/log1p math/log1p) c-log1p)
+  (defmath ($math/sinh math/sinh) c-sinh)
+  (defmath ($math/cosh math/cosh) c-cosh)
+  (defmath ($math/tanh math/tanh) c-tanh)
   (define ($math/next x y) (jnum (c-nextafter (flo 'math/next x) (flo 'math/next y))))
   (define ($math/frexp x)
     (let* ([e (make-bytevector 4 0)] [m (c-frexp (flo 'math/frexp x) e)])
@@ -5425,7 +5528,7 @@
   (define (gamma x)
     (cond [(flnan? x) x]
           [(fl= x 0.0) (if (eqv? x -0.0) -inf.0 +inf.0)]
-          [(and (fl< x 0.0) (flinteger? x)) +nan.0]
+          [(and (fl< x 0.0) (flinteger? x)) $math/nan]
           [(fl< x 0.5) (fl/ $math/pi (fl* (flsin (fl* $math/pi x)) (gamma (fl- 1.0 x))))]
           [(fl> x 171.7) +inf.0]
           [else (flexp (log-gamma+ x))]))
@@ -5775,9 +5878,11 @@
   (define (bit-op who f)
     (lambda (b i)
       (buffer-check who b)
-      (let ([byte (fxsrl i 3)] [bit (fxsll 1 (fxand i 7))])
-        (unless (fx< byte (jbuffer-len b)) (jfail "~a: index ~a out of range" who i))
-        (f b byte bit))))
+      (num-check 1 i)
+      ;; buffer.c bitloc: a non-negative integer whose byte lies in the buffer.
+      (unless (and (fixnum? i) (fx>= i 0) (fx< (fxsrl i 3) (jbuffer-len b)))
+        (jfail "invalid bit index ~a" ($describe i)))
+      (f b (fxsrl i 3) (fxsll 1 (fxand i 7)))))
   (define $buffer/bit (bit-op 'buffer/bit (lambda (b byte bit) (not (fx= 0 (fxand bit (bytevector-u8-ref (jbuffer-bytes b) byte)))))))
   (define (bit-update who g)
     (bit-op who (lambda (b byte bit) (bytevector-u8-set! (jbuffer-bytes b) byte (g (bytevector-u8-ref (jbuffer-bytes b) byte) bit)) b)))
@@ -6139,7 +6244,7 @@
   ;; Port of strtod.c's janet_scan_number: [-+]R[rR]I.F[eE&][-+]X with `_` separators after the
   ;; first digit, `0x` hex, `&` exponents in the radix, and `p` binary exponents for hex. Returns
   ;; #f when tok is not a number. Literals with a point or exponent are flonums, as before.
-  (define (janet-scan-number tok)
+  (define (janet-scan-number tok . base0)
     (let ([n (string-length tok)])
       (define (digit c)
         (cond [(char<=? #\0 c #\9) (- (char->integer c) 48)]
@@ -6149,10 +6254,11 @@
         (lambda (k)
           (define (bad) (k #f))
           (when (or (= n 0) (> n 1000)) (bad))
-          (let* ([i 0] [neg #f] [base 0] [mant 0] [ex 0] [seenpoint #f] [seendigit #f] [foundexp #f] [exp-base 0] [inexact? #f])
+          (let* ([i 0] [neg #f] [base (if (pair? base0) (car base0) 0)] [mant 0] [ex 0] [seenpoint #f] [seendigit #f] [foundexp #f] [exp-base 0] [inexact? #f])
             (define (ch j) (string-ref tok j))
             (cond [(char=? (ch 0) #\-) (set! neg #t) (set! i 1)] [(char=? (ch 0) #\+) (set! i 1)])
-            (cond [(and (< (+ i 1) n) (char=? (ch i) #\0) (char=? (ch (+ i 1)) #\x)) (set! base 16) (set! i (+ i 2))]
+            (cond [(not (= base 0))]
+                  [(and (< (+ i 1) n) (char=? (ch i) #\0) (char=? (ch (+ i 1)) #\x)) (set! base 16) (set! i (+ i 2))]
                   [(and (< (+ i 1) n) (char-numeric? (ch i)) (char=? (ch (+ i 1)) #\r)) (set! base (digit (ch i))) (set! i (+ i 2))]
                   [(and (< (+ i 2) n) (char-numeric? (ch i)) (char-numeric? (ch (+ i 1))) (char=? (ch (+ i 2)) #\r))
                    (set! base (+ (* 10 (digit (ch i))) (digit (ch (+ i 1)))))
@@ -6208,9 +6314,44 @@
                               [else (* mant (expt base ex))])]
                    [v (if neg (- mag) mag)])
               ;; strtod.c negates the double result, so -0, -0.0 and -0x0 read as negative zero.
-              (cond [(and neg (eqv? mag 0)) -0.0]
-                    [(or seenpoint foundexp (not (integer? v))) (inexact v)]
-                    [else (jnorm v)])))))))
+              (let ([r (cond [(and neg (eqv? mag 0)) -0.0]
+                             [(or seenpoint foundexp (not (integer? v))) (inexact v)]
+                             [else (jnorm v)])])
+                ;; The exact value above is correctly rounded; strtod.c's convert is not always
+                ;; (2^53+1 reads as 2^53+2), so its double wins where the two differ.
+                (if (or (eqv? r -0.0) (= mant 0)) r
+                    (let ([d (strtod-convert neg mant base ex)])
+                      (if (= (inexact r) d) r d))))))))))
+
+  ;; Port of strtod.c's convert and bignat_extract on an exact natural mant (a BigNat of
+  ;; base-2^31 digits, least significant first). Division truncates at each step as bignat_div
+  ;; does, and only the top three digits feed the 54-bit rounding, so results match Janet's.
+  (define (strtod-convert neg mant base ex)
+    (define (ndigits v) (if (< v #x80000000) 0 (quotient (- (bitwise-length v) 1) 31)))
+    (let* ([approx (+ (* 32 (ndigits mant)) 16 (exact (floor (* (/ (log base) (log 2.0)) ex))))]
+           [mag (cond
+                  [(> approx 1176) +inf.0]
+                  [(< approx -1175) 0.0]
+                  [else
+                   (let-values ([(v e2)
+                                 (if (>= ex 0)
+                                     (values (* mant (expt base ex)) 0)
+                                     (let ([shamt (- 5 (quotient ex 4))])
+                                       (values (quotient (bitwise-arithmetic-shift-left mant (* 31 shamt))
+                                                         (expt base (- ex)))
+                                               (* -31 shamt))))])
+                     (let ([n (ndigits v)])
+                       (if (= n 0)
+                           (inexact (* v (expt 2 e2)))
+                           (let* ([nbits (- (bitwise-length v) (* 31 n))]
+                                  [t (bitwise-arithmetic-shift v (- 62 (* 31 n)))]
+                                  [t54 (bitwise-arithmetic-shift-right t (+ 8 nbits))]
+                                  [t53 (bitwise-arithmetic-shift-right (if (odd? t54) (+ t54 1) t54) 1)]
+                                  [big (> t53 #x1FFFFFFFFFFFFF)]
+                                  [t53 (if big (bitwise-arithmetic-shift-right t53 1) t53)]
+                                  [e2 (+ e2 (if big 1 0) (- nbits 53) (* 31 n))])
+                             (inexact (* t53 (expt 2 e2)))))))])])
+      (if neg (- mag) mag)))
 
   ;; parse and parse-all as boot.janet: reading errors and a missing value raise Janet errors.
   (define (parse-forms who str)
@@ -7636,7 +7777,9 @@
                         (unless (hashtable-contains? $make-image-dict v)
                           (hashtable-set! $make-image-dict v name))
                         (hashtable-set! $load-image-dict name v))))))))
-          (environment-symbols e)))))
+          (environment-symbols e))
+        (unless (hashtable-contains? $make-image-dict jminus-fn)
+          (hashtable-set! $make-image-dict jminus-fn '-)))))
   ;; Without a registry, a function in the core registry is written as a janetc record:
   ;; LB_FUNCTION, then the 255 byte (which Janet's function reader rejects as an integer, so
   ;; Janet never mistakes it for bytecode), then its name. janetc's unmarshal resolves the
