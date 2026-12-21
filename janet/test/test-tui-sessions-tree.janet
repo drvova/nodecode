@@ -1734,4 +1734,23 @@
   (check (composer/composer-status-lines model 100) "shown under the draft")
   (set commands/api-call was))
 
+(deftest "sessions: /resume NAME counts only the sessions the list shows: a dropped unsent fork is no second match"
+  (def was commands/api-call)
+  (def long "Greeting experiments with a rather long session name that runs")
+  (def es [@{"id" "s-PARENT00" "title" long "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
+           @{"id" "s-KEPTFORK" "parent_id" "s-PARENT00" "depth" 1 "message_count" 3 "updated_at" today "working_directory" "/w"}
+           # Left unsent: nothing was said in it, so the list never shows it.
+           @{"id" "s-DROPPED0" "parent_id" "s-PARENT00" "depth" 1 "message_count" 0 "updated_at" today "working_directory" "/w"}])
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                                         (if-let [e (find |(= path (string "/api/gateway/sessions/" ($ "id"))) es)]
+                                           (merge e {"title" (or (e "title") (string "Fork of " long))})
+                                           @{:error "not found"})))))
+  (def model (m/make-model :session-id "s-PARENT00"))
+  (frame/update model (msg/window-size 100 30))
+  ((commands/handlers "sessions") model "Fork of")
+  (check (nil? (dialog/current model)) "no list opened for one listed match")
+  (check (= "s-KEPTFORK" (model :session-id)) (string "the one listed fork opened: " (get-in model [:composer-status :text] "")))
+  (set commands/api-call was))
+
 (finish)

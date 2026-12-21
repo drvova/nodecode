@@ -505,6 +505,18 @@
     (def named (find |(and (string? $) (pos? (length (string/trim $)))) [(p "title") (p "prompt")]))
     (when named (string "Fork of " (util/first-line (string/trim named))))))
 
+(defn- session-row-name
+  "The name session E's row in the sessions list goes by: its title, else
+  its first prompt, else the draft waiting in it, else a fork's `Fork of'
+  its parent's name (BY-ID, the directory by id); nil for none."
+  [by-id e]
+  (def t (e "title"))
+  (def p (e "prompt"))
+  (cond (and (string? t) (pos? (length t))) t
+        (and (string? p) (pos? (length p))) p
+        (e "draft") (string "Draft: " (e "draft"))
+        (session-fork-name by-id e)))
+
 (defn session-tree-rows
   "The sessions dialog's rows from ENTRIES, the directory in fork-tree order
   (GET /api/gateway/sessions: id, parent_id, depth, updated_at, ...): a
@@ -544,10 +556,7 @@
           (unless (= heading day)
             (set day heading)
             (array/push out (row :label heading :heading true)))))
-      (def title (let [t (e "title")] (if (and (string? t) (pos? (length t))) t
-                                        (let [p (e "prompt")] (if (and (string? p) (pos? (length p))) p
-                                                                (if-let [d (e "draft")] (string "Draft: " d)
-                                                                  (or (fork-name e) "(untitled)")))))))
+      (def title (or (session-row-name by-id e) "(untitled)"))
       (def r (row :label (tree-row-label depth (cond (nil? n) "" (open id) "▾ " "▸ ") title) :name title
                   :value id :title (e "title") :depth depth :forks n :where (e "working_directory")
                   :prompts (e "prompts")
@@ -1035,10 +1044,9 @@
   (def lists (string "/" said " alone lists them"))
   (defn refuse [&opt why] (composer/refuse-line model line (or why (verbs/no-such-text "session" typed lists))))
   (var by-id @{})
-  # A fork with no prompt of its own by the `Fork of …' its row shows.
+  # The name its row in the list shows.
   (defn listed-name [e]
-    (when-let [t (or (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")])
-                     (session-fork-name by-id e))]
+    (when-let [t (session-row-name by-id e)]
       (string/ascii-lower (util/first-line (string/trim t)))))
   (defn refuse-unknown [&opt entries]
     (if short
@@ -1079,7 +1087,8 @@
                 (def entries (if (indexed? v) (filter |(string? (get $ "id")) v) @[]))
                 (def ids (if short @[] (seq [e :in entries :let [id (e "id")] :when (string/has-prefix? usual id)] id)))
                 (case (length ids)
-                  0 (by-name entries)
+                  # Only the sessions the list shows go by a name.
+                  0 (by-name (listable-sessions (with-standby-fork model entries) (m/session-id model) (model :prompt-stashes)))
                   1 (open-id (first ids) refuse)
                   (refuse (string (length ids) " session ids start with " typed ": type more of the id"))))))
   # A name with a space or a mark no id has is not asked for as an id.
