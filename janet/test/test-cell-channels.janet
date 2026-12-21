@@ -345,4 +345,12 @@
   (check (nil? (listed)) "gone once its adapter stops")
   (check (nil? ((k 'find-section) ["channels" "offchat"]))))
 
+(deftest "after a snapshot's quiesce and revive, an adapter's section is still there to set up"
+  (cells/install "channel-telegram")
+  (defn listed [] (find |(= "channels.telegram" ($ "key")) ((cells/api "GET" "/api/gateway/config") "sections")))
+  (check (listed) "declared once the cell loads")
+  (cells/revive! (cells/quiesce!))
+  (check (listed) "declared again when the cell starts again")
+  (check ((k 'find-section) ["channels" "telegram"])))
+
 (finish)

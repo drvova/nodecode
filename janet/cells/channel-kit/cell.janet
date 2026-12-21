@@ -63,6 +63,12 @@
     (try (let [r ((adapter :probe) section)] (if (indexed? r) (r 0) r))
       ([e] (string "channels." channel-id ": " (refusal-text e))))))
 
+(def- stopped-sections
+  "Channel id -> the section declaration its adapter's stop took back: a
+  cell stopped and started again without loading anew (a snapshot's
+  quiesce and revive) runs only its :start, so the start declares it again."
+  @{})
+
 (defn start-channel-cell
   "The one door an adapter starts through, from its cell's :start: SECTION
   read from config.jsonc as it is now. Absent: the channel reads
@@ -73,7 +79,9 @@
   [id start probe-fn]
   (put adapters id @{:probe probe-fn})
   (def section (config/get-in ["channels" id]))
-  (def declared (find-section ["channels" id]))
+  (def declared (or (find-section ["channels" id])
+                    (when-let [d (stopped-sections id)] (put sections (d :key) d) d)))
+  (put stopped-sections id nil)
   (def stop
     (cond
       (not (dictionary? section))
@@ -96,10 +104,12 @@
             (release-channel-lease lease)))
         ([e] (set-channel-status id :state :refused :detail (refusal-text e)) nil))))
   # The adapter declared its section as its cell loaded; it goes with the
-  # cell, so a stopped adapter's section is not still asked for.
+  # cell, so a stopped adapter's section is not still asked for, and comes
+  # back when the same cell starts again.
   (fn []
     (when stop (stop))
     (put adapters id nil)
+    (put stopped-sections id (find-section ["channels" id]))
     (undefine-section ["channels" id])
     (clear-channel-status id)))
 
