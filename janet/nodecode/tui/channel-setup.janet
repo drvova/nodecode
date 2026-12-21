@@ -105,7 +105,7 @@
   "Esc out of SETUP: a cell it switched on with nothing saved goes off;
   what was kept of a channel not finished is said."
   [model setup]
-  (when (and (or (setup :turned-on) (setup :wrote)) (not (setup :kept)))
+  (when (and (or (setup :turned-on) (setup :wrote) (setup :refused)) (not (setup :kept)))
     (dialog/off-loop model (fn [] (cs/abandon setup))
                      (fn [model r] (when (string? r) (composer/show-status model r :wrap true))))))
 

@@ -243,6 +243,7 @@
                      (setup :channel) " finishes it"))))
   (when-let [cells (and (not (setup :kept)) (setup :turned-on))]
     (put setup :turned-on nil)
+    (put setup :refused nil)
     (def off @[])
     (def stayed @[])
     (each cell cells
@@ -257,10 +258,15 @@
     # window's one status row cuts the sentence's end.
     (def tail (if (setup :wrote) "not finished, what you entered is kept" "nothing saved"))
     (defn named [cells] (string/join (map |(if (= $ (string cell-prefix (setup :channel))) (channel-label setup) $) cells) " and "))
-    (cond
+    (break (cond
       (empty? stayed) (string (named off) " " (if (= 1 (length off)) "is" "are") " off again: " tail)
       (empty? off) (string (named stayed) " stays on: /cells turns it off; " tail)
       (string (named off) " off again, " (named stayed) " stays on for the channels that use it: " tail))))
+  # Its cell on before, nothing kept: a token the check refused is all
+  # there was, and leaving says so once.
+  (when-let [noun (and (not (setup :kept)) (not (setup :wrote)) (setup :refused))]
+    (put setup :refused nil)
+    (string (channel-label setup) ": nothing saved (the " noun " was refused)")))
 
 (defn secrets
   "The secrets SECTION takes by reference, in its order, each {noun env
@@ -332,6 +338,10 @@
     (not (empty? text))
     (ask setup (fn [] (call setup "POST" "/api/gateway/config" body))
          (fn [_]
+           # A paste into a section the config did not have makes it: a
+           # refused token then takes the section back with it.
+           (unless (get (setup :section) "present") (put setup :created true))
+           (put setup :refused nil)
            (put setup :wrote true)
            # Which of the section's secrets this walk pasted: one the check
            # then refuses is taken back (forget-refused).
@@ -352,13 +362,20 @@
 (defn- forget-refused
   "Take back the AT-th secret when this walk pasted it and the check refused
   it: a token the platform refused is not kept, its member and its file
-  gone, so nothing reads the channel as set up with it.  Whether it went."
+  gone, so nothing reads the channel as set up with it.  The section goes
+  too when this walk made it for that token and wrote nothing else to it:
+  an empty section would read as a channel half set up.  Whether it went."
   [setup at]
   (when (get-in setup [:pasted at])
     (def file (get (get (secrets (setup :section)) at) "file"))
-    (def [ok _] (try [true (call setup "POST" "/api/gateway/config" @{"path" [;(setup :path) file] "remove" true})]
+    (def whole (and (setup :created) (not (setup :wrote-field)) (deep= @[at] (keys (setup :pasted)))))
+    # The member first: its removal takes the 0600 file with it.
+    (def [ok _] (try [true (call setup "POST" "/api/gateway/config" @{"path" [;(setup :path) file] "remove" true})
+                      (when whole (call setup "POST" "/api/gateway/config" @{"path" (setup :path) "remove" true}))]
                   ([e] [false e])))
     (when ok
+      (when whole (put setup :created nil))
+      (put setup :refused (get (get (secrets (setup :section)) at) "noun" "token"))
       (put (setup :pasted) at nil)
       (put setup :wrote (or (setup :wrote-field) (not (empty? (setup :pasted)))))
       # The token step asks again with no token said to be kept.

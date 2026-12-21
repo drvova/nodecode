@@ -128,7 +128,9 @@
   (check (nil? (config/get-in ["channels" "telegram" "token_file"])) "the member went")
   (check (not (os/stat (util/path-join home "secrets" "channels.telegram.token_file"))) "the file went")
   (check (not (setup :wrote)) "nothing left written")
-  (check (nil? (cs/abandon setup)) "leaving says nothing is kept")
+  (check (= "Telegram: nothing saved (the token was refused)" (cs/abandon setup)) "leaving says nothing is kept")
+  (check (nil? (cs/abandon setup)) "said once")
+  (check (dictionary? (config/get-in ["channels" "telegram"])) "a section there before the walk stays")
   (config/set-in! ["channels" "telegram"] before))
 
 ((tg :close))
@@ -280,6 +282,37 @@
   (check (= 1 (setup :secret-at)) "on to the app token")
   (check (= "Slack is not finished: what you entered is kept; /gateway setup slack finishes it" (cs/abandon setup)))
   (check (nil? (cs/abandon setup)) "said once"))
+
+(deftest "Telegram: a refused token takes back the section its paste made, so the channel reads Not set again"
+  (def said @[])
+  (var present false)
+  (def kept @{})
+  (defn organism [method path body]
+    (array/push said [method path body])
+    (cond
+      (= path "/api/gateway/cells") @{"cells" @[@{"name" "channel-telegram" "on" true}]}
+      (and (= method "GET") (= path "/api/gateway/config"))
+      @{"sections" @[@{"key" "channels.telegram" "path" @["channels" "telegram"] "guide" "" "check" true "enabled" true
+                       "present" present "needs" "still needed: token"
+                       "secret" @{"noun" "token" "env" "token_env" "file" "token_file"}
+                       "secrets" @[@{"noun" "token" "env" "token_env" "file" "token_file" "set" (truthy? (kept "token_file"))}]
+                       "fields" @[@{"name" "token_env" "type" "env" "doc" "" "set" false}
+                                  @{"name" "token_file" "type" "path" "doc" "" "set" (truthy? (kept "token_file"))}]}]}
+      (and (= method "POST") (= path "/api/gateway/config") (body "secret"))
+      (do (set present true) (put kept "token_file" true) "kept")
+      (and (= method "POST") (= path "/api/gateway/config") (body "remove"))
+      (do (if (= 2 (length (body "path"))) (set present false) (put kept "token_file" nil)) "removed")
+      (= path "/api/gateway/config/probe") @{"text" "token: not found (404): Telegram knows no bot by this token"}
+      (error (string "no stub for " method " " path))))
+  (def setup (cs/new-setup organism "telegram"))
+  (cs/start setup)
+  (cs/reply setup "abc")
+  (check (setup :check-failed) "the check refused it")
+  (def removes (filter |(get-in $ [2 "remove"]) said))
+  (check (deep= @[["channels" "telegram" "token_file"] ["channels" "telegram"]] (map |(tuple ;(get-in $ [2 "path"])) removes))
+         (string/format "the member went, its file with it, then the section: %q" removes))
+  (check (not present) "no empty section left behind")
+  (check (= "Telegram: nothing saved (the token was refused)" (cs/abandon setup)) "leaving says so"))
 
 ((slack-api :close))
 
