@@ -574,7 +574,10 @@
   [{:label "Main" :value "main" :match (fn [r _] (index-of (r :tab) [nil "main"]))}
    {:label "Auxiliary" :value "aux" :match (fn [r _] (index-of (r :tab) [nil "aux"]))}
    {:label "Decider" :value "decider" :match (fn [r _] (= "decider" (r :tab)))}
-   {:label "Backup" :value "backup" :match (fn [r _] (= "backup" (r :tab))) :search-placeholder "Type to search backups…"}])
+   {:label "Backup" :value "backup" :match (fn [r _] (= "backup" (r :tab))) :search-placeholder "Type to search backups…"
+    # Add a backup… and the triggers stay under a search that finds no
+    # backup: the words say it was the backups that were searched.
+    :search-noun "backup"}])
 
 (defn- tab-index [tab] (or (find-index |(= tab ($ :value)) models-tabs) 0))
 

@@ -163,9 +163,11 @@
 
 (defn no-match-text
   "What a list says when its search QUERY matches none of its rows: one
-  wording for every picker and sheet."
-  [query]
-  (string "Nothing matches “" query "”"))
+  wording for every picker and sheet, naming what was searched (NOUN, a
+  tab's :search-noun) where rows its search does not look through stay
+  under it: No backup matches “zzz”."
+  [query &opt noun]
+  (if noun (string "No " noun " matches “" query "”") (string "Nothing matches “" query "”")))
 
 (defn picker-dialog
   "A fresh picker dialog table with upstream's defaults, KVS over them."
@@ -190,6 +192,13 @@
   [dialog]
   (def p (or (get (get (dialog :tabs) (dialog :tab)) :search-placeholder) (dialog :search-placeholder)))
   (if (pos? (length p)) p "Type to search…"))
+
+(defn- no-match-label
+  "What DIALOG's list says where its search finds no row: its own
+  :no-match-label, else `no-match-text' naming its tab's :search-noun."
+  [dialog]
+  (or (dialog :no-match-label)
+      (no-match-text (dialog :search) (get (get (dialog :tabs) (dialog :tab)) :search-noun))))
 
 (defn- wrap-columns
   "[KEYS MARKS] the key and mark columns the painter lays for ROWS, a
@@ -304,7 +313,7 @@
               # Rows that stay would hide that the search found nothing:
               # the no-match words head them, as an empty list says them.
               lead (if (and (empty? found) (not (empty? stays)))
-                     [(picker-row :label (or (dialog :no-match-label) (no-match-text search)) :heading true :tone :muted)]
+                     [(picker-row :label (no-match-label dialog) :heading true :tone :muted)]
                      [])
               out (wrapped-rows [;found ;lead ;stays] room rows (truthy? (dialog :tabs)))
               # A blank heading spaces the sections under it: with none
@@ -1429,7 +1438,7 @@
   [dialog]
   (or (and (dialog :searchable) (pos? (length (dialog :search)))
            (pos? (length (dialog :rows)))
-           (or (dialog :no-match-label) (no-match-text (dialog :search))))
+           (no-match-label dialog))
       (dialog :empty-label)))
 
 (defn dialog-content-rows

@@ -1236,16 +1236,16 @@
   (check (= said (get (composer/active-status model) :text)) (string/format "still said after Esc: %j" (composer/active-status model)))
   (config/set-in! ["general" "default_model"] @{"provider" "acme" "model" "m1"}))
 
-(deftest "/models' Backup tab: a search that finds nothing says so above Add a backup…, as the other tabs say it"
+(deftest "/models' Backup tab: a search that finds nothing says no backup matches, above Add a backup… and the triggers it does not look through"
   (def model (m/make-model :session-id "s-mb"))
   (frame/update model (msg/window-size 80 24))
   (models/open-models-picker model :tab "backup")
   (each c ["z" "z" "z"] (press model c))
   (def labels (visible model))
-  (def at (find-index |(= "Nothing matches “zzz”" $) labels))
+  (def at (find-index |(= "No backup matches “zzz”" $) labels))
   (check (and at (= "Add a backup…" (get labels (inc at)))) (string/format "the note heads the row that stays: %j" labels))
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
-  (check (find |(string/find "Nothing matches “zzz”" $) rows) (string/join rows "\n"))
+  (check (find |(string/find "No backup matches “zzz”" $) rows) (string/join rows "\n"))
   (check (= [:backup :add] (dialog/picker-highlighted-value (dialog/current model))) "Add a backup… is still the row Enter takes")
   (frame/update model (msg/key :escape)) (frame/update model (msg/key :escape)))
 
@@ -1289,7 +1289,7 @@
   (models/open-models-picker model :tab "backup")
   (each c ["r" "a" "t" "e"] (press model c))
   (def labels (visible model))
-  (check (deep= @["Nothing matches “rate”" "Add a backup…" "Switch when the model hits"
+  (check (deep= @["No backup matches “rate”" "Add a backup…" "Switch when the model hits"
                   "✓ rate limit" "✓ outage" "✓ slow start" "✓ broken answer" "✓ refusal"] labels)
          (string/format "%j" labels))
   (check (= [:backup :add] (dialog/picker-highlighted-value (dialog/current model)))
@@ -1444,7 +1444,7 @@
   (def d (dialog/current model))
   (check (= 3 (d :tab)) "on Backup")
   (check (= "" (d :search)) (string "the model search is not a backups search: " (d :search)))
-  (check (not (find |(string/find "Nothing matches" $) (visible model))) (string/format "%j" (visible model)))
+  (check (not (find |(string/find " matches “" $) (visible model))) (string/format "%j" (visible model)))
   (check (find |(= "Add a backup…" $) (visible model)))
   (dialog/set-dialog model nil))
 
