@@ -4798,4 +4798,20 @@ print(json.dumps(res))
     (check (= line (editor/value (model :editor))) (string line ": the line stays to fix")))
   (set home/admin-call was))
 
+(deftest "/evict and /export on a stored session that holds no turn say so before any menu"
+  (stub)
+  (def model (frame-model))
+  # A fork rewound to its start: its screen shows a note, no turn.
+  (ig/ingest-system-notice (model :state) "Rewound to the start · /redo or /tree brings the turns back" :retention :live-only)
+  (run-line model "/evict")
+  (check (nil? (dialog/current model)) "no Evict menu opens")
+  (check (= "Nothing to evict yet: the session has no turn" (status-said model)) (status-said model))
+  (run-line model "/evict half")
+  (check (= "/evict half" (string/trim (editor/value (model :editor)))) "a typed amount keeps its line")
+  (history/replace-composer-text model "")
+  (run-line model "/export")
+  (check (nil? (dialog/current model)) "no Export menu opens")
+  (check (= "Nothing to export yet: the session has no turn" (status-said model)) (status-said model))
+  (check (empty? calls) (string/format "the gateway is not asked: %j" calls)))
+
 (finish)

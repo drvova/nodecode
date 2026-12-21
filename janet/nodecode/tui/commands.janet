@@ -2040,13 +2040,21 @@
                   ;(text/wrap name width :soft true)]
                  "\n")))
 
+(defn- holds-no-turn?
+  "Whether MODEL's transcript holds no turn, though it shows something: a
+  stored fork rewound to its start shows only its notes."
+  [model]
+  (not (some |(or ($ :turn-id) (= "user" ($ :role))) (ig/transcript-rows (model :state)))))
+
 (defn- nothing-to-export
-  "Why MODEL's session has nothing to export, or nil: no prompt yet, or a
+  "Why MODEL's session has nothing to export, or nil: no prompt yet, a
   fork not yet sent, which is not stored until a prompt keeps it, as /fork,
-  /undo and /evict say."
+  /undo and /evict say, or a stored session that holds no turn (a fork
+  rewound to its start)."
   [model]
   (cond (paint/home-screen? model) "Nothing to export yet: the session has no prompt"
-        (m/unsent-fork? model) (home/unsent-fork-text "export" model)))
+        (m/unsent-fork? model) (home/unsent-fork-text "export" model)
+        (holds-no-turn? model) "Nothing to export yet: the session has no turn"))
 
 (defn- theme-names-matching
   "The catalog's themes the words WORDS find, best first, as the /themes
@@ -2311,6 +2319,10 @@
                             # One turn held is the newest, which is never evicted:
                             # whatever was typed, nothing can go, so no example
                             # names it and no menu opens.
+                            # A stored session holding no turn (a fork rewound to its
+                            # start): no menu opens only to say so after a pick.
+                            (holds-no-turn? model) (let [why (string "Nothing to " (said-name "evict") " yet: the session has no turn")]
+                                                     (if (empty? t) (show model why) (composer/refuse-line model line why)))
                             (one? (length held))
                             (let [why (string "Only " (tn (first held)) " is in the context, and the newest turn is never evicted")]
                               (if (empty? t) (show model why) (composer/refuse-line model line why)))
