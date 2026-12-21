@@ -228,19 +228,32 @@
   [e]
   (truthy? (and e (e :args) (not (string/has-prefix? "[" (e :args))))))
 
+(defn takes-text?
+  "Whether entry E's words may be any text, so a trailing ? or help is part
+  of them (`/rename Why ?', `/btw what ?'): it runs only with words
+  (words-required?), or one of its :args' choices opens on a NAME, an ID, a
+  PATH, a FOLDER or WORDS (`[ID|NAME]', `[AGENT|FOLDER|OWNER/REPO]'), not a
+  verb or a pick from a list (`[EFFORT]', `[switch NAME|fresh]')."
+  [e]
+  (or (words-required? e)
+      (truthy? (when-let [a (and e (e :args))]
+                 (some (fn [choice] (index-of (first (string/split " " (string/trim choice)))
+                                              ["NAME" "ID" "PATH" "FOLDER" "WORDS"]))
+                       (string/split "|" (string/trim a "[] ")))))))
+
 (defn help-word?
   "Whether ARGS asks for a command's usage: help or ? alone, or a help flag
   (verbs/help-flag?: --help, -h, -help), alone, before words, or a help
-  flag or a lone ? after a verb's one word (`setup -h', `high ?'): an
-  option, never a name, a path or a channel; `help me' stays words, a
-  question or a name.  SENTENCE (a command that runs only with words, a
-  question: words-required?) keeps `what ?' its words."
+  flag, a lone ? or help after a verb's one word (`setup -h', `high ?',
+  `high help'): an option, never a name, a path or a channel; `help me'
+  stays words, a question or a name.  SENTENCE (a command whose words are
+  any text: takes-text?) keeps `what ?' and `my help' its words."
   [args &opt sentence]
   (def a (string/ascii-lower (string/trim (or args ""))))
   (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " a))))
   (or (truthy? (index-of a ["help" "?"])) (verbs/help-flag? (first words))
       (and (= 2 (length words))
-           (or (verbs/help-flag? (words 1)) (and (not sentence) (= "?" (words 1)))))))
+           (or (verbs/help-flag? (words 1)) (and (not sentence) (truthy? (index-of (words 1) ["?" "help"])))))))
 
 (defn usage-text
   "The usage line of NAME (as typed, an alias say): /NAME, the words it

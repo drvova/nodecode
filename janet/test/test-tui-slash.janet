@@ -6023,4 +6023,24 @@
   (def [tall _] (facts-at 14))
   (check (= "" (string/trim (get tall 1 "x"))) (string "the air under the name once every line fits:\n" (string/join tall "\n"))))
 
+(deftest "slash: a name, an id or a path ending in ? stays words; a choice's trailing ? or help is its usage"
+  (each name ["rename" "sessions" "export" "import" "btw"]
+    (def e (slash/find-command name))
+    (check (slash/takes-text? e) (string "/" name " takes any text"))
+    (check (not (slash/help-word? "Why ?" (slash/takes-text? e))) (string "/" name " Why ? stays words"))
+    (check (not (slash/help-word? "my help" (slash/takes-text? e))) (string "/" name " my help stays words"))
+    (check (slash/help-word? "notes -h" (slash/takes-text? e)) (string "/" name " notes -h is still help")))
+  (each name ["think" "usage" "details" "snapshots" "cells" "models" "gateway" "themes"]
+    (check (not (slash/takes-text? (slash/find-command name))) (string "/" name " takes a choice")))
+  (check (slash/help-word? "high help") "help after a choice is its usage, as ? is")
+  (def model (frame-model 100 30))
+  (each line ["/usage today help" "/details developer help"]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (commands/execute-slash-command model line)
+    (check (string/has-prefix? "Usage: /" (status-said model)) (string line ": " (status-said model))))
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/rename Why ?")
+  (check (not (string/has-prefix? "Usage: /rename" (status-said model))) (string "/rename Why ?: " (status-said model))))
+
 (finish)

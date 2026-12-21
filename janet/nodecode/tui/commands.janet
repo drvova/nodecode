@@ -1913,7 +1913,7 @@
     # help, --help or -h after any command, a cell's too, is its usage,
     # never a value: no session named `help', no file `-h.md', no search
     # for "-h".
-    (let [e (slash/find-command name)] (and e (not (e :own-help)) (slash/help-word? args (slash/words-required? e))))
+    (let [e (slash/find-command name)] (and e (not (e :own-help)) (slash/help-word? args (slash/takes-text? e))))
     (do (set typed-name typed)
       (defer (set typed-name nil)
         (refuse-args model name args (slash/usage-text name)))
