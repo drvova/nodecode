@@ -119,6 +119,20 @@ for src in "$root"/test/stacktrace/*.janet; do
   else
     echo "FAIL stacktrace $name"; diff "$work/st.err" "$root/test/stacktrace/$name.expected" || true; status=1
   fi
+  # Frames must really appear (a silent fallback to the bare message must fail here).
+  if ! grep -q '^  in ' "$work/st.err"; then echo "FAIL stacktrace $name (no frame lines)"; status=1; fi
+  # Fallback: when rebuilding frames fails, the message prints alone, exit status unchanged.
+  if JANETC_TRACE_FORCE_FAIL=1 "$work/st-$name/$name" >/dev/null 2>"$work/st.err"; then
+    echo "FAIL stacktrace $name fallback (exited 0)"; status=1
+  elif diff "$work/st.err" <(grep -v '^  in ' "$root/test/stacktrace/$name.expected") >/dev/null; then
+    echo "ok   stacktrace $name fallback"
+  else
+    echo "FAIL stacktrace $name fallback"; diff "$work/st.err" <(grep -v '^  in ' "$root/test/stacktrace/$name.expected") || true; status=1
+  fi
+  if JANETC_TRACE_FORCE_FAIL=1 JANETC_TRACE_DEBUG=1 "$work/st-$name/$name" >/dev/null 2>"$work/st.err" ||
+     ! grep -q '^janetc: stack trace unavailable: .*JANETC_TRACE_FORCE_FAIL' "$work/st.err"; then
+    echo "FAIL stacktrace $name fallback diagnostic"; cat "$work/st.err"; status=1
+  fi
 done
 if ${SCHEME:-scheme} --script "$root/test/address-check.ss" >"$work/addr.out"; then
   echo "ok   addresses ($(head -1 "$work/addr.out"))"
