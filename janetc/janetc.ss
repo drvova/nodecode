@@ -35,12 +35,17 @@
     (unless (file-exists? dir) (mkdir dir))))
 
 ;; The linked libraries are compiled once (optimize-level 2, keeping Chez's safety checks in
-;; the runtime) into a cache directory,
-;; janetc/.cache/<chez version>-<machine> or $JANETC_CACHE/..., and rebuilt only when a source
-;; is newer than the cached objects. The driver loads those objects instead of expanding the
-;; sources, and every program links them: its object is the libraries' objects followed by its
-;; own (compile-native). runtime-cache is #f when the cache cannot be written; builds then
-;; compile the libraries into their obj directory.
+;; the runtime) into a cache directory, and every program links them: its object is the
+;; libraries' objects followed by its own (compile-native). The objects live in a directory named
+;; by a fingerprint of what they are built from (the Chez version, the machine, the layout tag
+;; and the bytes of every linked library source), janetc/.cache/<ver>-<machine>-o2/<fingerprint>
+;; or $JANETC_CACHE/..., so a link can only ever use objects built from the sources as they are
+;; now: an edit rebuilds whatever the files' modification times say (git checkout can restore
+;; older ones), and a cache shared between Chez versions or machines keeps them apart. The set
+;; is compiled in a private directory that is renamed into place only once complete, so an
+;; interrupted build leaves no partial set, and two builds at once never mix their objects (Chez
+;; library objects from separate compilations do not link with each other). runtime-cache is #f when the cache cannot be written; builds
+;; then compile the libraries under their obj directory the same way.
 (define runtime-src (string-append lib-dir "/janet/runtime.sls"))
 ;; The libraries every program links, in dependency order: the runtime, and janetc's own
 ;; reader and lowering for runtime eval, and Janet's bytecode compiler, which only programs
@@ -56,40 +61,67 @@
                  [library-directories (list (cons lib-dir lib-dir))]
                  [compile-file-message #f])
     (thunk)))
-;; Compiles the linked libraries into dir (as dir/<lib>.so) unless every object there is newer
-;; than every source, since a change to one may change the others' expansions.
-(define (compile-linked-libs! dir)
-  (let ([newest-src (fold-left (lambda (t l) (let ([m (file-modification-time (string-append lib-dir "/" l ".sls"))])
-                                                (if (time<? t m) m t)))
-                               (make-time 'time-utc 0 0) linked-libs)])
-    (unless (for-all (lambda (l)
-                       (let ([so (string-append dir "/" l ".so")])
-                         (and (file-exists? so) (time<=? newest-src (file-modification-time so)))))
-                     linked-libs)
-      (for-each
-        (lambda (l)
-          (mkdir-p (path-parent (string-append dir "/" l)))
-          ;; Compile under a private name and rename, so a concurrent build never sees half a file.
-          (let ([tmp (format "~a/~a-~a.so" dir l (time-nanosecond (current-time)))])
-            (runtime-compile-params
-              (lambda ()
-                (parameterize ([library-directories (list (cons lib-dir dir))])
-                  ;; Read without source annotations, which would only add to every program's
-                  ;; object (a program keeps inspector information for its own code only).
-                  (let ([form (call-with-input-file (string-append lib-dir "/" l ".sls") read)]
-                        [op (open-file-output-port tmp (file-options no-fail))])
-                    (compile-to-port (list form) op)
-                    (close-port op)))))
-            (rename-file tmp (string-append dir "/" l ".so"))))
-        linked-libs))))
+;; A 32-bit FNV-1a and a 48-bit multiplicative hash (fixnum arithmetic only) of the layout and of every
+;; linked source's length and bytes: about 4 ms for the 0.9 MB of sources, at build time only.
+(define (linked-libs-fingerprint)
+  (let ([h1 #x811c9dc5] [h2 #x84222325cb])
+    (define (feed! b)
+      (set! h1 (fxlogand (fx* (fxlogxor h1 b) 16777619) #xffffffff))
+      (set! h2 (fxlogand (fx+ (fx* h2 4093) b 1) #xffffffffffff)))
+    (define (feed-bv! bv)
+      (let ([n (bytevector-length bv)])
+        (do ([i 0 (fx+ i 1)]) ((fx= i n)) (feed! (bytevector-u8-ref bv i)))))
+    (feed-bv! (string->utf8 (format "o2 ~a ~a" (scheme-version-number-string) (machine-type))))
+    (for-each (lambda (l)
+                (let ([bv (call-with-port (open-file-input-port (string-append lib-dir "/" l ".sls"))
+                            get-bytevector-all)])
+                  (let ([bv (if (eof-object? bv) (bytevector) bv)])
+                    (feed-bv! (string->utf8 (format "~a ~a\n" l (bytevector-length bv))))
+                    (feed-bv! bv))))
+              linked-libs)
+    (format "~8,'0x~12,'0x" h1 h2)))
+(define (remove-tree p)
+  (if (file-directory? p)
+      (begin (for-each (lambda (f) (remove-tree (string-append p "/" f))) (directory-list p))
+             (delete-directory p))
+      (delete-file p)))
+;; Returns base/<fingerprint>, compiling the linked libraries into it (as <lib>.so) unless a
+;; complete set is already there.
+(define (compile-linked-libs! base)
+  (let ([dir (string-append base "/" (linked-libs-fingerprint))])
+    (unless (file-exists? dir)
+      (mkdir-p base)
+      (let ([tmp (format "~a/tmp-~a-~a" base (time-second (current-time)) (time-nanosecond (current-time)))])
+        (mkdir tmp)
+        (guard (e [#t (guard (e2 [#t #f]) (remove-tree tmp)) (raise e)])
+          (for-each
+            (lambda (l)
+              (mkdir-p (path-parent (string-append tmp "/" l)))
+              (runtime-compile-params
+                (lambda ()
+                  (parameterize ([library-directories (list (cons lib-dir tmp))])
+                    ;; Read without source annotations, which would only add to every program's
+                    ;; object (a program keeps inspector information for its own code only).
+                    (let ([form (call-with-input-file (string-append lib-dir "/" l ".sls") read)]
+                          [op (open-file-output-port (string-append tmp "/" l ".so") (file-options no-fail))])
+                      (compile-to-port (list form) op)
+                      (close-port op))))))
+            linked-libs))
+        ;; rename fails when a concurrent build put its complete set there first. This process
+        ;; has already loaded its own compilation of the libraries, which the other set does
+        ;; not link with, so it keeps using its own set, under a name later builds ignore.
+        (guard (e [#t (unless (file-exists? dir) (remove-tree tmp) (raise e))
+                      (let ([own (string-append dir (substring tmp (+ (string-length base) 4) (string-length tmp)))])
+                        (rename-file tmp own)
+                        (set! dir own))])
+          (rename-file tmp dir))))
+    dir))
 (define runtime-cache
   (guard (e [#t #f])
-    (let* ([root (or (getenv "JANETC_CACHE") (string-append here "/.cache"))]
-           ;; The layout tag names how the objects are built (optimize level, no WPO), so a
-           ;; janetc that changes it never links objects an older one left in the cache.
-           [dir (format "~a/~a-~a-o2" root (scheme-version-number-string) (machine-type))])
-      (compile-linked-libs! dir)
-      dir)))
+    (let ([root (or (getenv "JANETC_CACHE") (string-append here "/.cache"))])
+      ;; The layout tag names how the objects are built (optimize level, no WPO), so a
+      ;; janetc that changes it never links objects an older one left in the cache.
+      (compile-linked-libs! (format "~a/~a-~a-o2" root (scheme-version-number-string) (machine-type))))))
 (library-directories (list (cons lib-dir (or runtime-cache lib-dir))))
 (import (janetc reader) (janetc lower))
 
@@ -190,34 +222,33 @@
 ;; it adds to the object, not to the code, and the libraries' objects carry none.
 (define (compile-native forms so-file)
   (let* ([obj-dir (string-append (path-parent so-file) "/obj")]
-         [libs-dir (or runtime-cache obj-dir)]
          [part (string-append obj-dir "/" (path-last (path-root so-file)) ".program.so")])
     (unless (file-exists? obj-dir) (mkdir obj-dir))
-    ;; Without a writable cache, compile the linked libraries here.
-    (unless runtime-cache (compile-linked-libs! obj-dir))
-    (parameterize ([optimize-level 3]
-                   [debug-level 0]
-                   [generate-inspector-information #t]
-                   [generate-procedure-source-information #f]
-                   [compile-imported-libraries #f]
-                   [library-directories (list (cons lib-dir libs-dir))]
-                   [compile-file-message #f])
-      (let-values ([(annotated stripped) (annotate-sites forms)])
-        (let ([op (open-file-output-port part (file-options no-fail))])
-          (compile-to-port (list `(top-level-program ,@annotated)) op)
-          (close-port op))))
-    (let* ([imported (let ([imports (cdar forms)])
-                       (map (lambda (spec)
-                              (let ([spec (if (and (pair? spec) (eq? (car spec) 'only)) (cadr spec) spec)])
-                                (format "~a/~a" (car spec) (cadr spec))))
-                            (filter (lambda (spec) (and (pair? spec) (not (equal? spec '(chezscheme))))) imports)))]
-           ;; lower needs the runtime and the reader; bytecode and cmod need lower.
-           [needed (filter (lambda (l) (or (member l imported) (member l '("janet/runtime" "janetc/reader" "janetc/lower"))))
-                           linked-libs)]
-           [out (open-file-output-port so-file (file-options no-fail))])
-      (for-each (lambda (f) (put-bytevector out (call-with-port (open-file-input-port f) get-bytevector-all)))
-                (append (map (lambda (l) (string-append libs-dir "/" l ".so")) needed) (list part)))
-      (close-port out))))
+    (let* (;; Without a writable cache, compile the linked libraries here.
+           [libs-dir (or runtime-cache (compile-linked-libs! (string-append obj-dir "/libs")))])
+      (parameterize ([optimize-level 3]
+                     [debug-level 0]
+                     [generate-inspector-information #t]
+                     [generate-procedure-source-information #f]
+                     [compile-imported-libraries #f]
+                     [library-directories (list (cons lib-dir libs-dir))]
+                     [compile-file-message #f])
+        (let-values ([(annotated stripped) (annotate-sites forms)])
+          (let ([op (open-file-output-port part (file-options no-fail))])
+            (compile-to-port (list `(top-level-program ,@annotated)) op)
+            (close-port op))))
+      (let* ([imported (let ([imports (cdar forms)])
+                         (map (lambda (spec)
+                                (let ([spec (if (and (pair? spec) (eq? (car spec) 'only)) (cadr spec) spec)])
+                                  (format "~a/~a" (car spec) (cadr spec))))
+                              (filter (lambda (spec) (and (pair? spec) (not (equal? spec '(chezscheme))))) imports)))]
+             ;; lower needs the runtime and the reader; bytecode and cmod need lower.
+             [needed (filter (lambda (l) (or (member l imported) (member l '("janet/runtime" "janetc/reader" "janetc/lower"))))
+                             linked-libs)]
+             [out (open-file-output-port so-file (file-options no-fail))])
+        (for-each (lambda (f) (put-bytevector out (call-with-port (open-file-input-port f) get-bytevector-all)))
+                  (append (map (lambda (l) (string-append libs-dir "/" l ".so")) needed) (list part)))
+        (close-port out)))))
 
 (define (chez-lib-dir)
   (let ([candidates
