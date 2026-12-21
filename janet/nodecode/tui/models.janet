@@ -468,12 +468,18 @@
 
 (defn backup-record-words
   "What history says of ENTRY, one backup of the route's chain: how long ago
-  it last answered and how many chain moves it rescued."
+  a turn last used it, how many chain moves it rescued, and how its newest
+  test (Test backups) went."
   [entry]
   (def at (iso-seconds (entry "answered_at")))
   (def tried (or (entry "tried") 0))
-  (string (if at (string "answered " (util/duration-text (- (os/time) at) :coarse true) " ago") "never answered")
-          (if (pos? tried) (string " · rescued " (or (entry "rescued") 0) "/" tried) "")))
+  (def tested (get entry "tested"))
+  (string (if at (string "last used " (util/duration-text (- (os/time) at) :coarse true) " ago") "not used yet")
+          (if (pos? tried) (string " · rescued " (or (entry "rescued") 0) "/" tried) "")
+          (if (dictionary? tested)
+            (string " · tested " (if (tested "ok") (string "✓ " (string/format "%.1f" (or (tested "seconds") 0)) " s")
+                                   (string "✗ " (tested "reason"))))
+            "")))
 
 (defn backup-name
   "Backup B ({\"provider\" \"model\"}) as MODEL-ROWS (the picker's own rows)
@@ -787,11 +793,18 @@
                                             (string (util/capitalized (t "label"))
                                                     (if (t "on") " no longer switches to a backup" " switches to a backup again"))
                                             tokens (d :search)))
-                   :test (do (show model "Testing backups…")
+                   # The tab stays while the backups are asked, and opens
+                   # again on their answers, each said on its row.
+                   :test (do (dialog/set-dialog model d)
+                           (show model "Testing backups…" :about d)
                            (api-call model "POST" "/api/gateway/failover/test" {}
                                      (fn [model v]
-                                       (if (v :error) (show model (string "Couldn't test backups: " (v :error)) :error-p true)
-                                         (show model (test-summary v))))))
+                                       (def tab (when (= d (model :dialog))
+                                                  (open-models-picker model :lands lands :then then :tab "backup"
+                                                                      :select tokens :search (d :search))
+                                                  (model :dialog)))
+                                       (if (v :error) (show model (string "Couldn't test backups: " (v :error)) :error-p true :about tab)
+                                         (show model (test-summary v) :about tab)))))
                    # The words typed over Add a backup… (a model's name) search
                    # its list: they were typed to find the model to add.
                    :add (let [chain (chain-pairs state)]

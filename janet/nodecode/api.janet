@@ -1713,16 +1713,23 @@
         (++ rescued))))
   {:answered-at answered :tried tried :rescued rescued})
 
+(def- failover-tests
+  "\"PROVIDER/MODEL\" -> {ok reason seconds at}: how each backup answered
+  its newest test (/failover/test), in this run."
+  @{})
+
 (defn failover-json
   "The backup chain in the order a failing turn tries it, each backup with
-  what history says of it, and every trigger with whether it is on."
+  what history says of it and how its newest test went, and every trigger
+  with whether it is on."
   [&opt said]
   (def chain (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) []))
   (def on (provider/failover-triggers))
   (def out @{"chain" (seq [b :in chain :when (dictionary? b)
                            :let [r (failover-record (b "provider") (b "model"))]]
                        @{"provider" (b "provider") "model" (b "model")
-                         "answered_at" (or (r :answered-at) :null) "tried" (r :tried) "rescued" (r :rescued)})
+                         "answered_at" (or (r :answered-at) :null) "tried" (r :tried) "rescued" (r :rescued)
+                         "tested" (or (failover-tests (string (b "provider") "/" (b "model"))) :null)})
              "triggers" (seq [[id words] :in provider/failover-trigger-catalog]
                           @{"id" id "label" words "on" (truthy? (index-of id on))})})
   (when said (put out "said" said))
@@ -1760,6 +1767,8 @@
          (def chain (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) []))
          @{"results" (seq [b :in chain :when (dictionary? b)
                            :let [[ok reason seconds] (provider/probe-model (b "provider") (b "model"))]]
+                       (put failover-tests (string (b "provider") "/" (b "model"))
+                            @{"ok" ok "reason" (or reason :null) "seconds" seconds "at" (os/time)})
                        @{"provider" (b "provider") "model" (b "model") "ok" ok
                          "reason" (or reason :null) "seconds" seconds})}))
 
