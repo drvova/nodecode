@@ -274,10 +274,22 @@
         (if (null? sets) e `(begin ,@sets ,e)))))
   ;; Under runtime eval a macro sees its form as (dyn :macro-form), for maclintf.
   (define (call-macro m x)
-    (if free-symbol-hook
-        (let* ([k ($kw "macro-form")] [old ($dyn k)])
-          (dynamic-wind (lambda () ($setdyn k x)) (lambda () (apply m (cdr x))) (lambda () ($setdyn k old))))
-        (apply m (cdr x))))
+    (macro-result
+      (if free-symbol-hook
+          (let* ([k ($kw "macro-form")] [old ($dyn k)])
+            (dynamic-wind (lambda () ($setdyn k x)) (lambda () (apply m (cdr x))) (lambda () ($setdyn k old))))
+          (apply m (cdr x)))))
+  ;; Source brackets are immutable vectors (bracket tuples) and source parens lists; a tuple a
+  ;; macro builds at run time (`tuple`, `[...]` evaluated) is a mutable vector, which is a paren
+  ;; tuple, so it becomes a list (tuple/type :parens is a call, as in Janet).
+  (define (macro-result x)
+    (cond [(and (vector? x) (mutable-vector? x) (fx> (vector-length x) 0))
+           (map macro-result (vector->list x))]
+          [(vector? x) (let ([v (vector-map macro-result x)])
+                         (if (for-all eq? (vector->list v) (vector->list x)) x (vector->immutable-vector v)))]
+          [(pair? x) (let ([a (macro-result (car x))] [d (macro-result (cdr x))])
+                       (if (and (eq? a (car x)) (eq? d (cdr x))) x (cons a d)))]
+          [else x]))
   (define (macro-form? x env)
     (and (pair? x)
          ;; As compile.c macroexpand1: the head resolves in the environment, so a local
@@ -527,8 +539,8 @@
            [kw-named (and (jkw? (cadr form)) (pair? (cddr form)))]
            [params (if (or named kw-named) (caddr form) (cadr form))]
            [body (if (or named kw-named) (cdddr form) (cddr form))])
-      (unless (vector? params) (fail "fn: expected parameter tuple, got ~a" ($describe params)))
-      (let loop ([ps (vector->list params)] [req '()] [opt '()] [mode 'req])
+      (unless (or (vector? params) (pair? params)) (fail "fn: expected parameter tuple, got ~a" ($describe params)))
+      (let loop ([ps (tuple-items params)] [req '()] [opt '()] [mode 'req])
         (define (done rest) (build-lambda named (reverse req) (reverse opt) rest body env))
         (cond
           [(null? ps) (done #f)]
@@ -712,7 +724,7 @@
   (define (rename-syms x m)
     (cond [(symbol? x) (let ([r (hashtable-ref m x #f)]) (or r x))]
           [(pair? x) (cons (rename-syms (car x) m) (rename-syms (cdr x) m))]
-          [(vector? x) (vector-map (lambda (e) (rename-syms e m)) x)]
+          [(vector? x) (vector->immutable-vector (vector-map (lambda (e) (rename-syms e m)) x))]
           [(jarray? x) (list->jarray (map (lambda (e) (rename-syms e m)) ($->list x)))]
           [(hashtable? x) (apply (if (jtable? x) $make-table $make-struct) (rename-syms (sorted-kvs x) m))]
           [else x]))
@@ -799,12 +811,16 @@
 
   ;; ---- blocks ------------------------------------------------------------------------
   (define (def-form? x) (and (pair? x) (memq (car x) '(def var))))
+  ;; A parameter or binding tuple: brackets as in source, or parens (a tuple a macro built with
+  ;; `tuple`, or written so), as boot.janet and specials.c take any tuple there.
+  (define (tuple-form? x) (or (vector? x) (pair? x)))
+  (define (tuple-items x) (if (vector? x) (vector->list x) x))
   (define (defn-form? x) (and (pair? x) (eq? (car x) 'defn)))
   ;; (defn name doc? meta? [params] body...) -> (fn [params] body...); the caller binds name.
   (define (defn->fn x)
     (let loop ([rest (cddr x)])
       (cond [(null? rest) (fail "~a ~a: missing parameter tuple" (car x) (cadr x))]
-            [(vector? (car rest)) `(fn ,@rest)]
+            [(tuple-form? (car rest)) `(fn ,@rest)]
             [else (loop (cdr rest))])))
 
   ;; Names bound by def/var forms that `x` evaluates in the current scope: x itself, a def's
@@ -879,10 +895,10 @@
   ;; would not pass %j's check.
   (define (defn-attrs d)
     (let loop ([rest (cddr d)] [mods '()] [doc ""])
-      (if (vector? (car rest))
+      (if (tuple-form? (car rest))
           (reverse (cons (apply string-append "(" (symbol->string (cadr d))
                                 (append (map (lambda (p) (string-append " " (if (symbol? p) (symbol->string p) ($string/format "%j" p))))
-                                             (vector->list (car rest)))
+                                             (tuple-items (car rest)))
                                         (list ")\n\n" doc)))
                          mods))
           (if (string? (car rest))
@@ -1803,7 +1819,7 @@
                 (cond [(null? a) '(void)] [(null? (cdr a)) (lower (car a) env)]
                       [else (let ([t (temp "t")]) `(let ([,t ,(lower (car a) env)]) (if (jtruthy ,t) ,t ,(loop (cdr a)))))])))]
       [(let) (lambda (a env)
-               (let ([bs (vector->list (car a))])
+               (let ([bs (tuple-items (car a))])
                  (lower-body (let loop ([bs bs]) (if (null? bs) (cdr a) (cons `(def ,(car bs) ,(cadr bs)) (loop (cddr bs)))))
                              env)))]
       [(set) (lambda (a env) (lower-set (car a) (cadr a) env))]
@@ -1847,7 +1863,7 @@
                  `(,break-target ,(if (pair? a) (lower (car a) env) '(void))))]
       [(loop) (lambda (a env)
                 (with-break (cdr a)
-                  (lambda () `(begin ,(lower (loop-forms (vector->list (car a)) (cdr a)) env) (void)))))]
+                  (lambda () `(begin ,(lower (loop-forms (tuple-items (car a)) (cdr a)) env) (void)))))]
       [(seq) (lambda (a env)
                (let ([acc (jgensym)])
                  (lower `(do (def ,acc (array)) (loop ,(car a) (array/push ,acc (do ,@(cdr a)))) ,acc) env)))]
@@ -1865,6 +1881,7 @@
                (let* ([handler (cadr a)]
                       [bind (let ([b (and (pair? handler) (car handler))])
                               (cond [(vector? b) (vector->list b)]
+                                    [(pair? b) b]
                                     [(jarray? b) ($->list b)]
                                     [else (fail "try: the first element of the catch form must be a tuple")]))])
                  (if (and (pair? bind) (pair? (cdr bind)))
@@ -2026,20 +2043,8 @@
         (condition-message c)
         (let ([v (jerror-value c)]) (if (string? v) v ($describe v)))))
   ;; form -> (values thunk #f), or (values #f message) when it does not compile.
-  ;; A paren tuple built at run time (`tuple`, `[...]` evaluated) is a mutable vector, which
-  ;; is also how the reader and `parse` give a bracket tuple. Such a vector whose head is a
-  ;; function value or names a special form or macro is taken as a call form; bracket tuples
-  ;; with such heads are rare in code, and other heads keep the reader's meaning.
-  (define (runtime-form x)
-    (cond [(and (vector? x) (mutable-vector? x) (fx> (vector-length x) 0)
-                (let ([h (vector-ref x 0)])
-                  (or (procedure? h) (and (symbol? h) (or (special h) (hashtable-ref macros h #f))))))
-           (map runtime-form (vector->list x))]
-          [(vector? x) (let ([v (vector-map runtime-form x)])
-                         (if (for-all eq? (vector->list v) (vector->list x)) x (vector->immutable-vector v)))]
-          [(pair? x) (let ([a (runtime-form (car x))] [d (runtime-form (cdr x))])
-                       (if (and (eq? a (car x)) (eq? d (cdr x))) x (cons a d)))]
-          [else x]))
+  ;; A paren tuple built at run time is a mutable vector; see macro-result.
+  (define (runtime-form x) (macro-result x))
   (define (eval-compile form env . source)
     (eval-init!)
     (set! form (runtime-form form))

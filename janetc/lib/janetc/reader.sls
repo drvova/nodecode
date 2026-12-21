@@ -1,7 +1,7 @@
 #!chezscheme
 ;; (janetc reader): Janet source text -> forms in the runtime value model.
 ;;
-;; Form encoding: (...) -> list, [...] -> vector (tuple), symbols -> symbols, :kw -> jkw,
+;; Form encoding: (...) -> list, [...] -> immutable vector (a bracket tuple; [] a fresh vector), symbols -> symbols, :kw -> jkw,
 ;; true/false/nil -> #t/#f/(void). As in Janet, {..} @{..} @[..] @".." read as real structs,
 ;; tables, arrays and buffers whose contents are still unevaluated forms, so macros see
 ;; ordinary values. 'x ~x ,x ;x -> (quote x) (quasiquote x) (unquote x) (splice x);

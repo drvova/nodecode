@@ -455,14 +455,12 @@
          (let ([r (gettarget opts)]) (emit-s! op r #t) r)])))
 
   ;; janetc's forms: a paren tuple is a list, a bracket tuple a vector; forms built at run
-  ;; time by macros are mutable vectors, taken as calls when they look like calls (as eval does).
+  ;; time by macros are mutable vectors (paren tuples), taken as calls.
   (define (form-map x)
     (let ([m (if (or (pair? x) (vector? x)) ($tuple/sourcemap x) '#(-1 -1))])
       (and (vector? m) (>= (vector-ref m 0) 0) m)))
   (define (runtime-form x)
-    (cond [(and (vector? x) (mutable-vector? x) (fx> (vector-length x) 0)
-                (let ([h (vector-ref x 0)])
-                  (or (procedure? h) (and (symbol? h) (or (special-form h) (macro-binding h))))))
+    (cond [(and (vector? x) (mutable-vector? x) (fx> (vector-length x) 0))
            (map runtime-form (vector->list x))]
           [else x]))
   (define (macro-binding name)
