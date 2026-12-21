@@ -932,23 +932,50 @@
             :short (if (dialog :summary-scrolls) (string " · " key) "")
             "")))
 
-(defn- summary-last-offset
-  "The furthest DIALOG's summary scrolls with FITS rows of it shown: the
-  start of the part that ends it, when that part fits whole, so the last
-  window never opens on a wrapped line's tail."
-  [dialog fits]
-  (def n (length (or (dialog :summary-rows) [])))
-  (def last (max 0 (- n fits)))
-  (or (find |(and (>= $ last) (< $ n)) (or (dialog :summary-breaks) [])) last))
+(var- summary-stops nil)
 
 (defn- summary-window-end
   "Where DIALOG's summary window from OFFSET, FITS rows tall, ends: at a
-  part's start, never inside a part but one taller than the window."
-  [dialog offset fits]
+  part's start, or a stop inside a part taller than the window
+  (`summary-stops'); CUTS, where given, the rows it may end at instead."
+  [dialog offset fits &opt cuts]
   (def n (length (or (dialog :summary-rows) [])))
   (def end (+ offset fits))
   (if (>= end n) n
-    (or (last (filter |(< offset $ (inc end)) (or (dialog :summary-breaks) []))) end)))
+    (or (last (filter |(< offset $ (inc end)) (or cuts (summary-stops dialog fits)))) end)))
+
+# The rows DIALOG's summary windows, FITS rows tall, may start and end at:
+# each part's start (:summary-breaks), and inside a part taller than the
+# window, where its windows split it.  Those are a window at a time, the
+# tail opening the last one with the parts after it that fit whole --
+# unless that window would hold less than half of one (a row or two over
+# blank ones): then the part is split evenly, so no window shows a row
+# another showed, and each holds half a window or more.
+(set summary-stops
+  (fn summary-stops [dialog fits]
+    (def breaks (or (dialog :summary-breaks) []))
+    (def n (length (or (dialog :summary-rows) [])))
+    (def out @[])
+    (eachp [i b] breaks
+      (array/push out b)
+      (def len (- (get breaks (inc i) n) b))
+      (when (> len fits)
+        (def k (math/ceil (/ len fits)))
+        (def tail (+ b (* (dec k) fits)))
+        (def held (- (summary-window-end dialog tail fits breaks) tail))
+        (for j 1 k
+          (array/push out (if (>= (* 2 held) fits) (+ b (* j fits)) (+ b (math/ceil (/ (* j len) k))))))))
+    out))
+
+(defn- summary-last-offset
+  "The furthest DIALOG's summary scrolls with FITS rows of it shown: the
+  start of the part that ends it, when that part fits whole, else of its
+  last window (`summary-stops'), so the last window never opens on a
+  wrapped line's tail, nor shows rows the one before it did."
+  [dialog fits]
+  (def n (length (or (dialog :summary-rows) [])))
+  (def last (max 0 (- n fits)))
+  (or (find |(and (>= $ last) (< $ n)) (summary-stops dialog fits)) last))
 
 (defn- summary-cut
   "DIALOG's summary cut to :summary-cap, its window from OFFSET (the
@@ -985,7 +1012,11 @@
          @[marker ;(array/slice rows offset end)])
        marker])
     (let [fits (dec cap)
-          shown (if-let [breaks (dialog :summary-breaks)] (max 0 ;(filter |(<= $ fits) breaks)) fits)
+          # A summary that pages ends its first window where PgDn opens the
+          # next (`summary-stops'), so none shows a row twice.
+          shown (if-let [breaks (dialog :summary-breaks)]
+                  (max 0 ;(filter |(<= $ fits) (if (dialog :summary-scrolls) (summary-stops dialog fits) breaks)))
+                  fits)
           # A window that pages and would hold only the first part (the
           # walk's state) over blank rows shows the next part's start
           # under it: PgDn then opens on that part whole.
@@ -1021,32 +1052,22 @@
 
 (defn- summary-page-down
   "Where PgDn takes DIALOG's summary from OFFSET, FITS rows a window: to
-  the row after the ones that show (a cut at a part's start shows fewer
-  than fit), or the start of the part they cut, never past the last
-  window.  A part taller than the window pages a window at a time, no
-  row shown twice, its tail opening the last window with the parts after
-  it that fit whole -- unless that window would hold less than half of
-  one (a row or two over blank ones): then its windows are spread evenly,
-  the last one ending where the part does."
+  the row after the ones that show (a window ends at a part's start, or
+  where `summary-stops' splits a part taller than it), or the start of the
+  part they cut where that part fits whole in one window, never past the
+  last window."
   [dialog offset fits]
   (def breaks (or (dialog :summary-breaks) []))
   (def n (length (or (dialog :summary-rows) [])))
   (def down (if (zero? offset)
               (max 1 (dec (length (first (summary-cut dialog 0)))))
               (summary-window-end dialog offset fits)))
-  (def next (or (find |(> $ down) breaks) n))
   # A part the window cut under the rows before it (the first window's,
   # filled) opens the next window whole, where it fits in one.
   (def start (last (filter |(< offset $ down) breaks)))
-  # Where a window at a time puts the part's last window, and what it holds.
-  (def last-window (if (<= (- next down) fits) down
-                     (+ down (* fits (math/ceil (/ (- next down fits) fits))))))
-  (def gap (- next fits offset))
-  (max 0 (min (cond (or (empty? breaks) (index-of down breaks)) down
-                    (and start (<= (- next start) fits)) start
-                    (or (> (* 2 (- (summary-window-end dialog last-window fits) last-window)) fits) (<= gap 0)) down
-                    (+ offset (math/ceil (/ gap (math/ceil (/ gap fits))))))
-              (summary-last-offset dialog fits))))
+  (def whole (and start (not (index-of down breaks))
+                  (<= (- (or (find |(> $ start) breaks) n) start) fits)))
+  (max 0 (min (if whole start down) (summary-last-offset dialog fits))))
 
 (defn- summary-page-offsets
   "Where DIALOG's summary windows start, PgDn from its top to its end:

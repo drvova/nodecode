@@ -948,15 +948,17 @@
       (def first-rows (rows))
       (def top (at first-rows "Set up Discord"))
       (def note (truthy? (at first-rows "0600 file")))
-      (def most (guide first-rows))
+      (def fits (dec ((dialog/current model) :summary-cap)))
       (for page 1 20
         (press model :page-down)
         (def rs (rows))
         (def text (string/join rs "\n"))
         (check (= top (at rs "Set up Discord")) (string/format "%dx%d page %d: the panel keeps its height\n%s" w h page text))
         (check (= note (truthy? (at rs "0600 file"))) (string/format "%dx%d page %d: the field's note as it was\n%s" w h page text))
-        (check (>= (guide rs) (min most 4)) (string/format "%dx%d page %d: a window of the guide, not a row of it\n%s" w h page text)))
-      (check (string/find "reading it." (string/join (rows) " ")) (string/format "%dx%d: PgDn reaches the end\n%s" w h (string/join (rows) "\n")))
+        # A part split over windows is split evenly where its last window
+        # would hold less: each holds half a window or more.
+        (check (>= (* 2 (guide rs)) fits) (string/format "%dx%d page %d: a window of the guide, not a row of it\n%s" w h page text)))
+      (check (find |(string/has-suffix? "it." $) (rows)) (string/format "%dx%d: PgDn reaches the end\n%s" w h (string/join (rows) "\n")))
       (press model :escape))))
 
 (deftest "a scrolled summary's marker is measured on itself: at the end, over the rows, it is whole"
@@ -1303,5 +1305,46 @@
       (check (= said (get-in model [:composer-status :text])) (string line ": " (get-in model [:composer-status :text])))
       (check (= line (editor/value (model :editor))) (string line ": the line stays to fix"))
       (history/replace-composer-text model ""))))
+
+(deftest "gateway setup: PgDn through a guide whose step is a row taller than the window shows no row twice, and moves half a window or more"
+  (def tg (string "message @BotFather: /newbot, then copy the token it answers with — it is kept in a file or an environment variable, never in the config;"
+                  "for a group, /setprivacy Disable lets the bot read every group message (else keep require_mention true and mention it), then add the bot to the group;"
+                  "send the bot a message first: a chat is picked by name only once it has written to the bot, and not while a running lane is reading it."))
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism tg)))
+  (defer (set channel-setup/make-call saved)
+    # REFUSED: Enter on the empty field first, its refusal under the field
+    # taking a row from the guide's window.
+    (each [w h refused] [[40 16 true] [40 16 false] [56 18 true]]
+      (def model (session-model w h))
+      (channel-setup/open-channel-setup model "discord")
+      (settle model |(and $ ($ :input-label)))
+      (when refused (press model :enter))
+      (defn rows [] (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+      (defn at [rs text] (find-index |(string/find text $) rs))
+      # The guide's rows this window shows: between the title and the field.
+      (defn window [] (def rs (rows))
+        (filter |(not (or (empty? $) (string/has-prefix? "… " $)))
+                (array/slice rs (inc (at rs "Set up Discord")) (at rs "token  ("))))
+      (defn offset [] (frame/compose-frame model) (or ((dialog/current model) :summary-offset) 0))
+      (def fits (do (frame/compose-frame model) (dec ((dialog/current model) :summary-cap))))
+      (def seen @{})
+      (def down @[(offset)])
+      (each r (window) (put seen r true))
+      (for _ 0 12
+        (press model :page-down)
+        (unless (= (offset) (last down))
+          (array/push down (offset))
+          (def shown (window))
+          (each r shown
+            (check (not (seen r)) (string/format "%dx%d: %j shown again at offset %d (PgDn %j)" w h r (offset) down))
+            (put seen r true))))
+      (def up @[(offset)])
+      (for _ 0 12 (press model :page-up) (unless (= (offset) (last up)) (array/push up (offset))))
+      (check (deep= up (reverse down)) (string/format "%dx%d: PgDn %j, PgUp %j" w h down up))
+      (each i (range 1 (length down))
+        (check (>= (* 2 (- (down i) (down (dec i)))) fits)
+               (string/format "%dx%d: PgDn %j moves under half of a %d-row window" w h down fits)))
+      (press model :escape))))
 
 (finish)
