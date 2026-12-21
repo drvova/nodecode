@@ -32,9 +32,10 @@
     (find |(or (= word ($ :name)) (index-of word ($ :aliases))) verbs)))
 
 (defn help-flag?
-  "Whether WORD asks for help the way every command line does: --help, -h."
+  "Whether WORD asks for help the way every command line does: --help, -h,
+  or -help, the long flag with one dash, a slip never taken for a name."
   [word]
-  (truthy? (index-of word ["--help" "-h"])))
+  (truthy? (index-of word ["--help" "-h" "-help"])))
 
 # ------------------------------------------------------- the nearest spelling
 

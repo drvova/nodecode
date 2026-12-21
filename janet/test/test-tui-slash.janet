@@ -5412,4 +5412,18 @@
     (commands/execute-slash-command model line)
     (check (string/find "Tidy" (editor/value (model :editor))) (string line ": " (editor/value (model :editor))))))
 
+(deftest "slash: /rename -help and /export -HELP show the usage, never a session or a file named -help"
+  (def model (frame-model 100 30))
+  (def was commands/api-call)
+  (def called @[])
+  (set commands/api-call (fn [model & args] (array/push called args) [model nil]))
+  (each [line usage] [["/rename -help" "Usage: /rename [NAME] · "] ["/export -HELP" "Usage: /export [PATH] · "]]
+    (editor/reset (model :editor))
+    (commands/execute-slash-command model line)
+    (check (= line (editor/value (model :editor))) (string line ": the line stays"))
+    (check (string/has-prefix? usage (status-said model)) (string line ": " (status-said model))))
+  (check (empty? called) (string/format "nothing named or exported: %q" called))
+  (check (not (os/stat (string (os/cwd) "/-help.md"))) "no -help.md written")
+  (set commands/api-call was))
+
 (finish)

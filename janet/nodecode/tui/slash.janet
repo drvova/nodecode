@@ -207,13 +207,13 @@
    "cancel" "stops the running turn"})
 
 (defn help-word?
-  "Whether ARGS asks for a command's usage: help, --help, -h or ? alone, or
-  words after --help or -h (an option, never a name or a path); `help me'
-  stays words, a question or a name."
+  "Whether ARGS asks for a command's usage: help or ? alone, or a help flag
+  (verbs/help-flag?: --help, -h, -help), alone or before words (an option,
+  never a name or a path); `help me' stays words, a question or a name."
   [args]
   (def a (string/ascii-lower (string/trim (or args ""))))
   (def first-word (first (string/split " " (string/replace-all "\t" " " a))))
-  (or (truthy? (index-of a ["help" "?"])) (truthy? (index-of first-word ["--help" "-h"]))))
+  (or (truthy? (index-of a ["help" "?"])) (verbs/help-flag? first-word)))
 
 (defn usage-text
   "The usage line of NAME (as typed, an alias say): /NAME, the words it
