@@ -435,9 +435,9 @@
   # Scrolled so the content under the pin would start on the bar-only row.
   (m/set-band-window-offset w 3)
   (def vis (map |($ 1) (m/band-window-visible w)))
-  (check (= "↑ 3 lines above" (string/trim (vis 1))) (string/format "the bare edge counted: %q" vis))
-  (check (= "" (vis 2)) (string/format "the view starts past it: %q" vis))
-  (check (= 5 (m/band-window-row-index w 2)) "the row index agrees")
+  (check (= "↑ 4 lines above" (string/trim (vis 1))) (string/format "the bare edge and the blank under it counted: %q" vis))
+  (check (= "| a | b |" (vis 2)) (string/format "the view starts past them: %q" vis))
+  (check (= 6 (m/band-window-row-index w 2)) "the row index agrees")
   (check (not (find |(= "  ▌" $) vis)) (string/format "no bare edge shown: %q" vis)))
 
 (deftest "band: a short band over a reply ending in a code block ends on its last code row, past the turn's summary"
@@ -815,5 +815,46 @@
       (check (not (get (facts first-row) :follows)) (string/format "offset %d opens on %q: %q" top plain plains))
       (check (not (and (string/has-prefix? "─" plain) (empty? (string/replace-all "─" "" plain))))
              (string/format "offset %d opens on a lone rule: %q" top plains)))))
+
+(deftest "band: a window cut at its top never opens mid-record in a record-form table, nor on a code line's wrapped tail"
+  (def src (string "| # | Service | Region | Owner | Status | Latency ms | Notes |\n|---|---|---|---|---|---|---|\n"
+                   "| 1 | auth | eu-west-1 | team-identity | ok | 12 | none |\n"
+                   "| 2 | billing | us-east-1 | team-money | ok | 8 | none |\n\n"
+                   "```python\ndef f(x):\n    # a trailing comment that goes past the edge of a narrow terminal window for sure\n    return x * 2\n```\n\nDone."))
+  (def [painted plains facts] (lay/llines-rows (md/markdown-llines src :width 36) 36))
+  (def n (length plains))
+  (def refs (array/new-filled n @{:kind :text :role "assistant"}))
+  (check (find |(string/find "↦" $) plains) (string/format "the code line wraps: %q" plains))
+  (each h (range 9 14)
+    (for top 1 n
+      (def w (m/make-band-window :height h))
+      (m/band-window-set-lines w painted plains refs nil nil nil facts)
+      (m/set-band-window-offset w top)
+      (when-let [first-row (m/band-window-row-index w 0)]
+        (def plain (string/trim (plains first-row)))
+        (check (not (find |(string/has-prefix? $ plain) ["Service" "Region" "Owner" "Status" "Latency" "Notes" "─"]))
+               (string/format "%d rows at %d open mid-record on %q" h top plain))
+        (check (not (string/find "↦" plain))
+               (string/format "%d rows at %d open on a wrapped tail %q" h top plain)))))
+  # A record taller than the window is still shown row by row, its middle
+  # never skipped.
+  (def w (m/make-band-window :height 4))
+  (m/band-window-set-lines w painted plains refs nil nil nil facts)
+  (m/set-band-window-offset w 3)
+  (check (= 3 (m/band-window-row-index w 0)) "a 4-row window shows a 7-row record's middle"))
+
+(deftest "band: the answer cut under a pin never opens on a blank row under the count"
+  (def p (prompt-ref))
+  (def w (band-of 6 [["ask" p] "" "intro" "more intro" "" "  ▌ python" "  ▌ x = 1" "" "after" "end"]))
+  # The content under the pin would start on the blank before the code.
+  (var seen false)
+  (for off 0 (inc (m/band-window-max-offset w))
+    (m/set-band-window-offset w off)
+    (def vis (map |($ 1) (m/band-window-visible w)))
+    (def at (find-index |(string/find "lines above" $) vis))
+    (when at
+      (set seen true)
+      (check (not= "" (string/trim (get vis (inc at) "x"))) (string/format "at %d a blank under the count: %q" off vis))))
+  (check seen "a count shows"))
 
 (finish)

@@ -544,18 +544,25 @@
           value-indent (if stacked 3 (+ label-width 3))
           value-width (max 1 (- content-width value-indent))
           out @[]]
+      # A record reads from its first row, the `#' field's: every row
+      # after it follows it, so a window cut at its top never opens
+      # mid-record, on a field that reads as the record before's.
+      (var record-opened false)
       (defn record-lline [lead [value value-spans]]
+        (def follows record-opened)
+        (set record-opened true)
         (def pad (max 0 (- value-indent (theme/text-display-width lead))))
         (def at (+ (length lead) pad))
         # Laid in columns as a grid is: the time stands on a row of
         # its own above, never cutting the first value row short.  The
         # value keeps its cell's links, bold and code as the grid does.
         (lline :text (string/trimr (string lead (if (empty? value) "" (string (string/repeat " " pad) value))) " ")
-               :hang value-indent :grid true :follows (empty? lead)
+               :hang value-indent :grid true :follows follows
                :spans (array/concat (if (pos? (length lead)) @[(mspan 1 (length lead) :bold true)] @[])
                                     (map |(shifted-span $ at) (or value-spans [])))))
       (eachp [ri cells] rows
         (unless (zero? ri) (array/push out (lline :tone :markdown-line :rule true :follows true)))
+        (set record-opened false)
         (eachp [i lbl] (grid 0)
           (def labels (map |(string " " $) (text/wrap lbl (max 1 (if stacked (dec content-width) (- value-indent 3))))))
           # A word wider than the value column (a URL) breaks inside it,

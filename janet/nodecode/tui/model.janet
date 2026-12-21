@@ -461,19 +461,37 @@
                 (all blank-band-row? (band-window-range w (max s top) (min e (+ top height)))) 2
                 4))))
 
+(defn- picture-band-row?
+  "Whether W's row I is one of the blank rows a picture's band reserves
+  (:image-bands, [OPENS IMAGE] each): blank from where the band opens."
+  [w i]
+  (truthy? (some (fn [[at _]] (and (<= at i) (all blank-band-row? (band-window-range w at (inc i)))))
+                 (or (w :image-bands) []))))
+
 (defn- past-bare-edges
-  "The first row from AT that is no bare ▌ edge (bare-edge-band-row?) and
-  does not only follow the row above (its facts' :follows): a cut window
-  never opens on one -- a code block's empty last row, shown without its
-  code, reads as a stray glyph, as do a table's rule and a table row's
-  wrapped tail without its first row -- and those rows count with the
-  rows above."
-  [w at]
-  (var at at)
-  (while (and (< (inc at) (w :count))
-              (let [row (band-window-row w at)] (or (bare-edge-band-row? row) (get-in row [3 :follows]))))
-    (++ at))
-  at)
+  "The first row from AT a window cut at its top may open on, ROOM rows of
+  content under it: no bare ▌ edge (bare-edge-band-row?), nor, with
+  BLANKS (under a pin's count), a blank row other than a picture's -- a
+  code block's empty last row shown without its code reads as a stray
+  glyph, a blank under the count as nothing it counts -- and no row that
+  only follows the one above (its facts' :follows: a table's rule, a
+  record's later field, a table row's wrapped tail; or :continues, a
+  wrapped line's tail).  Those
+  rows count with the rows above.  A run of rows that read only with the
+  one above as tall as ROOM is kept: past it the window would never show
+  the run's middle (a table's rule in it is no text to read)."
+  [w at room &opt blanks]
+  (var end at)
+  (var text-end at)
+  (while (and (< (inc end) (w :count))
+              (let [row (band-window-row w end)]
+                (cond (or (bare-edge-band-row? row) (and blanks (blank-band-row? row) (not (picture-band-row? w end)))) true
+                      (or (get-in row [3 :follows]) (get-in row [3 :continues]))
+                      (do (unless (empty? (string/replace-all "─" "" (string/trim (get row 1 ""))))
+                            (set text-end (inc end)))
+                          true))))
+    (++ end))
+  (if (>= (- text-end at) room) at end))
 
 (defn band-window-pieces
   "The window's runs: [start count] of content rows, :spacer, [:hidden N]
@@ -507,7 +525,7 @@
     # The row under the pin says how much of the answer it covers: a blank
     # there read as the answer starting mid-way.
     (def content-start (if (> content-start (band-window-after-prompt w pspan))
-                         (past-bare-edges w content-start) content-start))
+                         (past-bare-edges w content-start (- room rows spacer) true) content-start))
     (def hidden (- content-start (band-window-after-prompt w pspan)))
     # One row covered is shown, not counted: the count takes its place.
     (when (pos? spacer) (array/push prefix (cond (= 1 hidden) [(dec content-start) 1]
@@ -515,7 +533,7 @@
     (set top content-start)
     (-= room (+ rows spacer)))
   # Nor does a window cut at its top, pinned or not.
-  (when (and (empty? prefix) (pos? top)) (set top (past-bare-edges w top)))
+  (when (and (empty? prefix) (pos? top)) (set top (past-bare-edges w top room)))
   (if (and (pos? room) (< top (w :count)))
     [;prefix [top (min room (- (w :count) top))]]
     prefix))
