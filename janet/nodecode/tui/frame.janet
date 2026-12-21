@@ -545,6 +545,8 @@
   (def n (length rows))
   (composer/show-status model (string n " queued prompt" (if (= 1 n) "" "s") " back in the composer: Enter sends")
                         :held true)
+  # The steers the stop leaves untaken join this sentence (give-back-steers).
+  (put (model :composer-status) :queued n)
   (def lane (model :client))
   (def ids (map |($ :prompt-id) rows))
   (fn [] (when lane (each id ids (gw/send-command lane {"type" "withdraw_prompt" "prompt_id" id}))) nil))
@@ -791,18 +793,23 @@
 
 (defn- give-back-steers
   "A turn ended before it took the lines typed into it as it ran (TEXTS):
-  they go back into an empty composer, as /undo gives them back, or are
-  said to be a ↑ away; either way the status says they were not sent."
+  they go back into the composer, as /undo gives them back, after any
+  draft there (a blank line between, as queued prompts taken back are
+  joined), and the status says they were not sent.  The queued prompts a
+  stop has just put back are named in the same sentence, not replaced."
   [model texts]
   (def ed (model :editor))
-  (def restored (and ed (empty? (editor/value ed))
-                     (do (editor/insert ed (slash/escaped-text (string/join texts "\n"))) true)))
+  (def queued (when-let [s (composer/active-status model)] (s :queued)))
+  (when ed
+    (def draft (editor/value ed))
+    (history/replace-composer-text
+      model (string/join [;(if (empty? draft) [] [draft]) (slash/escaped-text (string/join texts "\n"))] "\n\n")))
   (def one (= 1 (length texts)))
-  (composer/show-status model (string (if one "What you added as it ran was" "The lines you added as it ran were")
-                                      " not sent: "
-                                      (cond restored (if one "it is back in the composer" "they are back in the composer")
-                                            one "↑ brings it back"
-                                            "↑ brings them back"))
+  (composer/show-status model (if queued
+                                (string queued " queued prompt" (if (= 1 queued) "" "s")
+                                        " and what you added as it ran are back in the composer: Enter sends")
+                                (string (if one "What you added as it ran was" "The lines you added as it ran were")
+                                        " not sent: " (if one "it is back in the composer" "they are back in the composer")))
                         :held true :wrap true))
 
 (defn- refresh-open-panel

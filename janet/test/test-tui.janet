@@ -3271,12 +3271,26 @@ print(json.dumps({"seen": seen}))
   (check (= "What you added as it ran was not sent: it is back in the composer" (get-in model [:composer-status :text]))
          (get-in model [:composer-status :text]))
   (check (not (find |(= :pending-input ($ :kind)) (get-in model [:state :tail-rows]))) "the row under the bar goes")
-  # A draft already typed is never overwritten: the status says where the line is.
+  # A draft already typed is never overwritten: the line joins it after a blank line.
   (put model :turn-in-flight "t-2")
   (ig/ingest-pending-input-fact (model :state) "and say yo" :prompt-id "c-t" :steer true)
   (ended "turn.failed" "t-2")
-  (check (= "also say kiwi" (editor/value (model :editor))) "the draft stays")
-  (check (= "What you added as it ran was not sent: ↑ brings it back" (get-in model [:composer-status :text]))
+  (check (= "also say kiwi\n\nand say yo" (editor/value (model :editor))) (editor/value (model :editor)))
+  (check (= "What you added as it ran was not sent: it is back in the composer" (get-in model [:composer-status :text]))
+         (get-in model [:composer-status :text])))
+
+(deftest "a stop with queued prompts and a steer puts all of them in the composer and names both in one status"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 60 20))
+  (put model :turn-in-flight "t-1")
+  (ig/ingest-pending-input-fact (model :state) "first queued" :prompt-id "q-1")
+  (ig/ingest-pending-input-fact (model :state) "second queued" :prompt-id "q-2")
+  (ig/ingest-pending-input-fact (model :state) "a steer line" :prompt-id "s-1" :steer true)
+  (frame/interrupt-turn model)
+  (frame/fold-event model @{"type" "turn.cancelled" "payload" @{} "metadata" @{"turn_id" "t-1" "occurred_at" "2026-12-11T00:00:00Z"}})
+  (check (= "first queued\n\nsecond queued\n\na steer line" (editor/value (model :editor))) (editor/value (model :editor)))
+  (check (= "2 queued prompts and what you added as it ran are back in the composer: Enter sends"
+            (get-in model [:composer-status :text]))
          (get-in model [:composer-status :text])))
 
 (deftest "markdown: a URL column wraps its address instead of squeezing a prose column beside it to 12"
