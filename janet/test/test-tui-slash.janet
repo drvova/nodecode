@@ -6255,4 +6255,12 @@
     (def screen (string/join (sheet-rows model) "\n"))
     (check (string/find "Now: Incomplete: still needed: allowed_chats" screen) screen)))
 
+(deftest "/cells new lowercases an opening article A, and keeps the pronoun I"
+  (each [typed want] [["cells new A daily summary" "Make a cell that a daily summary"]
+                      ["cells new I want disk alerts" "Make a cell that I want disk alerts"]
+                      ["cells new AI news digest" "Make a cell that AI news digest"]]
+    (def model (frame-model 100 24))
+    (press model "/") (type-string model typed) (press model :enter)
+    (check (= want (composer-value model)) (string typed ": " (composer-value model)))))
+
 (finish)

@@ -288,11 +288,11 @@
   "The sentence a new cell starts from: `Make a cell that ', NAME and WHAT
   it does in it when given; a NAME of several words in quotes, so the
   sentence still reads.  WHAT goes on mid-sentence: a first word typed
-  capitalised (`Watch disk space') loses its capital, one with more
-  capitals (`PR', `GitHub') or a lone letter (`I') keeps them."
+  capitalised (`Watch disk space', `A daily summary') loses its capital,
+  one with more capitals (`PR', `GitHub') or the pronoun `I' keeps them."
   [&opt name what]
   (def what (or what ""))
-  (def opener (peg/match ~(* (range "AZ") (some (if-not (+ (range "AZ") " ") 1)) (+ " " -1)) what))
+  (def opener (peg/match ~(* (+ (* (range "AZ") (some (if-not (+ (range "AZ") " ") 1))) "A") (+ " " -1)) what))
   (string "Make a cell " (if name (string "named " (if (string/find " " name) (verbs/curly name) name) " ") "")
           "that " (if opener (string (string/ascii-lower (string/slice what 0 1)) (string/slice what 1)) what)))
 
