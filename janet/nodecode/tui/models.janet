@@ -561,51 +561,6 @@
               (if (v :error) (show model (v :error) :error-p true)
                 (show model said :about tab)))))
 
-(defn open-auxiliary-effort-picker
-  "After an Auxiliary pick, the auxiliary model's reasoning ladder, the rung
-  it runs at marked -- Default when none is chosen, its lightest; a pick
-  lands through the route.  LANDED, the pick's own status, is said once
-  the ladder closes unpicked, or where there is no ladder: never over the
-  ladder's hints."
-  [model &opt landed]
-  (api-call model "GET" "/api/gateway/auxiliary-model" nil
-            (fn [model v]
-              (def efforts (filter |(not= $ "auto") (or (v "efforts") [])))
-              (cond
-                (v :error) (show model (string "Reasoning controls are unavailable: " (v :error)) :error-p true)
-                (and (string? (v "provider")) (not (empty? efforts)))
-                (let [p (v "provider") mdl (v "model") now (if (v "effort_set") (v "effort") :default)
-                      current ["current" :success]]
-                  (def d (dialog/open-picker-dialog
-                           model "Reasoning effort"
-                           @[(row :label "Default" :value :default :detail (string (first efforts) ", the lightest it offers")
-                                  :badge (when (= now :default) current))
-                             ;(seq [e :in efforts] (row :label e :value e :badge (when (= e now) current)))]
-                           (fn [model effort]
-                             (api-call model "POST" "/api/gateway/auxiliary-model"
-                                       {"provider" p "model" mdl "effort" (if (= effort :default) :null effort)}
-                                       (fn [model r]
-                                         (if (r :error) (show model (r :error) :error-p true)
-                                           (show model (string "Auxiliary model: " p "/" mdl
-                                                               " at " (if (r "effort_set") (r "effort")
-                                                                        (string (r "effort") ", its lightest rung")))))))
-                             nil)
-                           :kind :think :subtitle (string p "/" mdl ", the auxiliary model")
-                           :hint "enter choose  esc close  ↑↓ navigate"
-                           :on-cancel (fn [model] (when landed (show model landed)))))
-                  (put d :selection (max 0 (or (find-index |(= ($ :value) now) (d :rows)) 0))))
-                (when landed (show model landed))))))
-
-(defn- land-auxiliary
-  "Land TOKENS -- [p m], or :default for Same as main -- as the auxiliary model."
-  [model tokens]
-  (api-call model "POST" "/api/gateway/auxiliary-model"
-            (if (= tokens :default) {"model" :null} {"provider" (tokens 0) "model" (tokens 1)})
-            (fn [model v]
-              (cond (v :error) (show model (v :error) :error-p true)
-                    (= tokens :default) (show model "Auxiliary model: each session's own (Same as main)")
-                    (open-auxiliary-effort-picker model (string "Auxiliary model: " (tokens 0) "/" (tokens 1)))))))
-
 (varfn decider-answers?
   "Whether anything takes a connection at BASE (http://HOST:PORT...), within
   two seconds."
@@ -657,40 +612,81 @@
   Default the model's own (nil).  Returns the dialog; its :effort-now is
   the rung set when it opened (:default for none), once read.  STEP, a
   walk's step (setup's): Enter on the rung set already takes it, and the
-  walk goes on."
-  [model on-effort &named context hint on-cancel step]
+  walk goes on.  AUX, the auxiliary model's name, makes it that model's
+  ladder instead: its Default is its lightest rung."
+  [model on-effort &named context hint on-cancel step aux]
   (var d nil)
+  # The rung the target runs at now, as the route says it (Default's too).
+  (var runs nil)
   # The rung set already (its badge): Enter has nothing to change there, so
   # the key row offers none, and an Enter says so and keeps the ladder.
   (defn on-current? [] (and (not step) (get (dialog/picker-highlighted-row d) :badge)))
+  (defn already [effort]
+    (if aux
+      (string aux " already runs at " runs (if (= effort :default) ", its lightest rung" ""))
+      (effort-landed-text model (if (= effort :default) nil effort) (d :effort-now))))
   (set d (dialog/open-picker-dialog
            model "Reasoning effort" @[]
            (fn [model effort]
              (if (on-current?)
-               (do (dialog/back-to model d) (effort-landed-text model (if (= effort :default) nil effort) (d :effort-now)))
+               (do (dialog/back-to model d) (already effort))
                (do (on-effort model (if (= effort :default) nil effort)) nil)))
-           :kind :think :empty-label "Reading the target…" :context (or context "")
+           :kind :think :empty-label (if aux "Reading the auxiliary model…" "Reading the target…") :context (or context "")
            :hint (or hint "enter choose  esc close  ↑↓ navigate") :on-cancel on-cancel
            :hint-for (fn [d] (if (on-current?) (hint-without-enter (d :hint)) (d :hint)))))
-  (api-call model "GET" (string "/api/gateway/target?session_id=" (m/session-id model)) nil
+  (api-call model "GET" (if aux "/api/gateway/auxiliary-model" (string "/api/gateway/target?session_id=" (m/session-id model))) nil
             (fn [model v]
               (when (= d (dialog/current model))
                 (if (v :error) (put d :empty-label (v :error))
                   # No rung chosen is Default, current, and names the rung it
                   # comes to, as /settings and the footer do; not the rung it
                   # resolves to, which is no choice made.
-                  (let [now (if (v "effort_set") (v "effort") :default)]
+                  (let [now (if (v "effort_set") (v "effort") :default)
+                        # The auxiliary model's side calls have no decider to pick a rung.
+                        efforts (filter |(not (and aux (= $ "auto"))) (or (v "efforts") []))]
+                    (set runs (v "effort"))
                     (put d :effort-now now)
-                    (put d :subtitle (string (or (v "provider") "") "/" (or (v "model") "")))
+                    (put d :subtitle (string (or (v "provider") "") "/" (or (v "model") "") (if aux ", the auxiliary model" "")))
                     (put d :rows @[(row :label "Default" :value :default
-                                        :detail (if (and (= now :default) (v "effort")) (string "the model's own: " (v "effort")) "the model's own")
+                                        :detail (cond aux (string (first efforts) ", the lightest it offers")
+                                                      (and (= now :default) (v "effort")) (string "the model's own: " (v "effort"))
+                                                      "the model's own")
                                         :badge (when (= now :default) ["current" :success]))
-                                   ;(seq [e :in (or (v "efforts") [])]
+                                   ;(seq [e :in efforts]
                                       (row :label e :value e :badge (when (= e now) ["current" :success])
                                            :detail (when (= e "auto") "the decider picks the rung per turn")))])
                     (put d :selection (max 0 (or (find-index |(= ($ :value) now) (d :rows)) 0)))))
                 (dialog/forget-visible-memo d))))
   d)
+
+(defn- land-auxiliary
+  "Land TOKENS -- [p m], or :default for Same as main -- as the auxiliary
+  model, NAME the one the list shows.  A model with rungs to choose opens
+  its reasoning ladder: the pick's line is said once that closes unpicked,
+  back on the Auxiliary tab, never over the ladder's hints."
+  [model tokens &opt name]
+  (api-call model "POST" "/api/gateway/auxiliary-model"
+            (if (= tokens :default) {"model" :null} {"provider" (tokens 0) "model" (tokens 1)})
+            (fn [model v]
+              (cond (v :error) (show model (v :error) :error-p true)
+                    (= tokens :default) (show model "Auxiliary model: each session's own (Same as main)")
+                    (let [[p mdl] tokens
+                          landed (string "Auxiliary model: " p "/" mdl)]
+                      (if (empty? (filter |(not= $ "auto") (or (v "efforts") [])))
+                        (show model landed)
+                        (open-effort-view
+                          model
+                          (fn [model effort]
+                            (api-call model "POST" "/api/gateway/auxiliary-model"
+                                      {"provider" p "model" mdl "effort" (or effort :null)}
+                                      (fn [model r]
+                                        (if (r :error) (show model (r :error) :error-p true)
+                                          (show model (string landed " at " (if (r "effort_set") (r "effort")
+                                                                              (string (r "effort") ", its lightest rung"))))))))
+                          :aux (or name mdl) :hint "enter choose  esc back  ↑↓ navigate"
+                          :on-cancel (fn [model]
+                                       (open-models-picker model :tab "aux" :select [:aux p mdl])
+                                       (show model landed :about (model :dialog))))))))))
 
 (set open-models-picker
   (fn open-models-picker
@@ -777,7 +773,8 @@
                                                      (string " is already " (taken 0))))
                            :error-p true))
                    (do (dialog/set-dialog model nil) (when then (then model tokens))))
-                 (= "aux" (on-tab)) (do (dialog/set-dialog model nil) (land-auxiliary model tokens))
+                 (= "aux" (on-tab)) (do (dialog/set-dialog model nil)
+                                       (land-auxiliary model tokens (get (find |(deep= tokens ($ :value)) model-rows) :label)))
                  (default-already? (find |(deep= tokens ($ :value)) model-rows))
                  (do (dialog/back-to model d)
                    (show model (string ((find |(deep= tokens ($ :value)) model-rows) :label) " is already the default model")))

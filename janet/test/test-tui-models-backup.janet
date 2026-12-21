@@ -577,10 +577,11 @@
     (check (and (= 1 (length marked)) (string/find pick (first marked)))
            (string/format "%s: %s" tab (string/join shown "\n")))))
 
-(deftest "/models: an Auxiliary pick with no rung chosen marks Default current, says its rung, and says the pick once the ladder closes"
+(deftest "/models: an Auxiliary pick with no rung chosen marks Default current, offers no Enter there, and Esc goes back to the Auxiliary tab saying the pick"
   (cells/api "POST" "/api/gateway/auxiliary-model" {"model" :null})
   (def model (m/make-model :session-id "s-mae"))
   (frame/update model (msg/window-size 80 24))
+  (defn keys-row [] (string/join (map lay/plain-frame-row (frame/compose-frame model)) "\n"))
   (models/open-models-picker model :tab "aux")
   (highlight model "m2")
   (press model :enter)
@@ -592,9 +593,22 @@
   (check (= "Default" ((dialog/picker-highlighted-row d) :label)) "and the selection is on it")
   (check (= "minimal, the lightest it offers" ((first rows) :detail)) ((first rows) :detail))
   (check (not (string/find "Auxiliary model" (get-in model [:composer-status :text] ""))) (string "no status over the ladder's hints: " (get-in model [:composer-status :text] "")))
-  (check (peg/find '(* "enter" :s+ "choose") (string/join (map lay/plain-frame-row (frame/compose-frame model)) "\n")) "enter chooses, as Main's ladder")
+  # The rung it runs at already: nothing for Enter to change, as on Main's ladder.
+  (check (not (string/find "choose" (keys-row))) (string "no Enter on Default current:\n" (keys-row)))
+  (check (peg/find '(* "esc" :s+ "back") (keys-row)) (string "Esc goes back:\n" (keys-row)))
+  (press model :enter)
+  (check (= d (dialog/current model)) "the ladder stays")
+  (check (= "m2 already runs at minimal, its lightest rung" ((composer/active-status model) :text)) ((composer/active-status model) :text))
+  (check (nil? (config/get-in ["general" "auxiliary_model" "effort"])) "nothing written")
+  (highlight model "low")
+  (press model :down) (press model :up)
+  (check (peg/find '(* "enter" :s+ "choose") (keys-row)) "another rung offers Enter")
   (press model :escape)
-  (check (string/find "Auxiliary model: acme/m2" (get-in model [:composer-status :text] "")) (string "closed, the pick is said: " (get-in model [:composer-status :text] "")))
+  (def back (dialog/current model))
+  (check (and back (= "Models" (back :title)) (= 1 (back :tab))) "back on the Auxiliary tab")
+  (check (= "m2" ((dialog/picker-highlighted-row back) :label)) "on the model just picked")
+  (check (string/find "Auxiliary model: acme/m2" (get-in model [:composer-status :text] "")) (string "the pick is said: " (get-in model [:composer-status :text] "")))
+  (dialog/set-dialog model nil)
   (cells/api "POST" "/api/gateway/auxiliary-model" {"model" :null}))
 
 (deftest "/models: a Main pick opens its reasoning effort view, and says the pick once that closes"
