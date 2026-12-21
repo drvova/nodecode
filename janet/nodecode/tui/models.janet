@@ -203,8 +203,11 @@
                                  :subtitle (string "Paste your " name " API key.")
                                  # Under the field, where it wraps: a narrow panel cuts the
                                  # subtitle's one row, and where to get a key is what matters.
-                                 :input-context (if-let [p (key-pages name)] (string "Get a key at " p ".") "")
-                                 :hint "enter save  esc back  type secret"))
+                                 # How the key is kept is said there too, as channel setup
+                                 # says it of a token: the key row names only keys.
+                                 :input-context (string (if-let [p (key-pages name)] (string "Get a key at " p ". ") "")
+                                                        "Kept in a 0600 file, never shown.")
+                                 :hint "enter save  esc back"))
     (put d :on-input
          (fn [model key]
            (cond

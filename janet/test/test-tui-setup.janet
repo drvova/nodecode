@@ -1417,4 +1417,15 @@
     (check (<= (length down) 5) (string/format "the guide pages in whole windows: %j" down))
     (press model :escape)))
 
+(deftest "connect: the API key field says under it how the key is kept, and its key row names only keys"
+  (configure {"providers" {"keyed" {"sdk" "openai" "base_url" "https://keyed.invalid/v1"}}})
+  (def model (frame-model 80 24))
+  (models/open-connect-dialog model (fn [model p] nil))
+  (choose model "keyed")
+  (def d (dialog/current model))
+  (check (= "API key" (d :input-label)) "the key step")
+  (check (string/find "Kept in a 0600 file, never shown." (d :input-context)) (d :input-context))
+  (check (not (frame-carries? model "secret")) "no `type secret' chip in the key row")
+  (press model :escape) (press model :escape))
+
 (finish)
