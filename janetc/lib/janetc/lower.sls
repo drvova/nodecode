@@ -1375,8 +1375,25 @@
         [(and (symbol? head) (not (bound? env head)) (not eval-isolated?) (assq head fast-ops) (= (length args) 2)
               (not (shadowed-builtin env head)))
          (let* ([a (temp "x")] [b (temp "y")] [spec (cdr (assq head fast-ops))] [fast `(,(car spec) ,a ,b)])
-           `(let* ([,a ,(car largs)] [,b ,(cadr largs)])
+           ;; A bare variable is read when Janet pushes the operands, after the other one is
+           ;; evaluated: (+ x (do (set x 1) x)) is 2.
+           `(let* ,(if (and (simple? (car largs)) (not (simple? (cadr largs))))
+                       `([,b ,(cadr largs)] [,a ,(car largs)])
+                       `([,a ,(car largs)] [,b ,(cadr largs)]))
               (if (and (fixnum? ,a) (fixnum? ,b)) ,(if (cdr spec) `(jnorm ,fast) fast) (,(rt-name head) ,a ,b))))]
+        ;; (+ a b c ...) is Janet's left fold of binary ops over the already evaluated arguments,
+        ;; so each step gets the binary fast path; (- x) of a fixnum within 2^53 needs no jnorm.
+        [(and (symbol? head) (memq head '(+ - *)) (not (bound? env head)) (not eval-isolated?)
+              (not (shadowed-builtin env head)) (or (> (length args) 2) (and (eq? head '-) (= (length args) 1))))
+         (let-values ([(ts binds) (bind-temps largs)])
+           (if (null? (cdr ts))
+               `(let* ,binds (if (fixnum? ,(car ts)) (- ,(car ts)) ($- ,(car ts))))
+               `(let* ,binds
+                  ,(fold-left (lambda (acc t)
+                                (let ([x (temp "x")])
+                                  `(let ([,x ,acc])
+                                     (if (and (fixnum? ,x) (fixnum? ,t)) (jnorm (,head ,x ,t)) (,(rt-name head) ,x ,t)))))
+                              (car ts) (cdr ts)))))]
         [(and (symbol? head) (not (bound? env head)) (hashtable-ref (builtins) head #f) (not eval-isolated?) (builtin-procedure? head)
               (not (shadowed-builtin env head)))
          ;; %bcall gives calls of runtime builtins the trace/debug/fbreak entry hook that
