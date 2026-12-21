@@ -814,14 +814,17 @@
   they go back into the composer, as /undo gives them back, after any
   draft there (a blank line between, as queued prompts taken back are
   joined), and the status says they were not sent.  The queued prompts a
-  stop has just put back are named in the same sentence, not replaced."
+  stop has just put back are named in the same sentence, not replaced,
+  and the lines go ahead of them: they were typed for the stopped turn,
+  before the prompts queued behind it, and read as part of it."
   [model texts]
   (def ed (model :editor))
   (def queued (when-let [s (composer/active-status model)] (s :queued)))
   (when ed
-    (def draft (editor/value ed))
+    (def draft (if (empty? (editor/value ed)) [] [(editor/value ed)]))
+    (def lines (slash/escaped-text (string/join texts "\n")))
     (history/replace-composer-text
-      model (string/join [;(if (empty? draft) [] [draft]) (slash/escaped-text (string/join texts "\n"))] "\n\n")))
+      model (string/join (if queued [lines ;draft] [;draft lines]) "\n\n")))
   (def one (= 1 (length texts)))
   (composer/show-status model (if queued
                                 (string queued " queued prompt" (if (= 1 queued) "" "s")

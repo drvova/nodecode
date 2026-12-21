@@ -3288,8 +3288,23 @@ print(json.dumps({"seen": seen}))
   (ig/ingest-pending-input-fact (model :state) "a steer line" :prompt-id "s-1" :steer true)
   (frame/interrupt-turn model)
   (frame/fold-event model @{"type" "turn.cancelled" "payload" @{} "metadata" @{"turn_id" "t-1" "occurred_at" "2026-12-11T00:00:00Z"}})
-  (check (= "first queued\n\nsecond queued\n\na steer line" (editor/value (model :editor))) (editor/value (model :editor)))
+  # The steer was typed for the stopped turn, before the prompts queued behind it.
+  (check (= "a steer line\n\nfirst queued\n\nsecond queued" (editor/value (model :editor))) (editor/value (model :editor)))
   (check (= "2 queued prompts and what you added as it ran are back in the composer: Enter sends"
+            (get-in model [:composer-status :text]))
+         (get-in model [:composer-status :text])))
+
+(deftest "a stop gives back the steer ahead of the queued prompt and the draft, in the order they were typed"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 100 30))
+  (put model :turn-in-flight "t-1")
+  (ig/ingest-pending-input-fact (model :state) "and add the word green" :prompt-id "s-g" :steer true)
+  (ig/ingest-pending-input-fact (model :state) "say purple" :prompt-id "q-p")
+  (history/replace-composer-text model "a draft")
+  (frame/interrupt-turn model)
+  (frame/fold-event model @{"type" "turn.cancelled" "payload" @{} "metadata" @{"turn_id" "t-1" "occurred_at" "2026-12-11T00:00:00Z"}})
+  (check (= "and add the word green\n\nsay purple\n\na draft" (editor/value (model :editor))) (editor/value (model :editor)))
+  (check (= "1 queued prompt and what you added as it ran are back in the composer: Enter sends"
             (get-in model [:composer-status :text]))
          (get-in model [:composer-status :text])))
 
