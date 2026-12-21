@@ -5292,4 +5292,25 @@ print(json.dumps(res))
   (check (not (string/find "scratchpad" said)) said)
   (set home/admin-call was))
 
+(deftest "a turn-running refusal goes when the turn ends, and the line it refused stays to send"
+  (def model (frame-model))
+  (def lane-was commands/lane-call)
+  (set commands/lane-call (fn [model cmd then &] nil))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (each [line end] [["/evict half" "turn.cancelled"] ["/undo" "turn.cancelled"] ["/redo" "turn.failed"] ["/fork" "turn.failed"]]
+    (put model :turn-in-flight "t-run")
+    (run-line model line)
+    (check (= (string "A turn is running: Esc stops it, then " line) (status-said model)) (status-said model))
+    (frame/fold-event model @{"type" end "payload" @{} "metadata" @{"turn_id" "t-run" "occurred_at" "2026-12-11T00:00:00Z"}})
+    (check (nil? (model :turn-in-flight)) "the turn is over")
+    (check (= "" (status-said model)) (string line ": " (status-said model)))
+    (check (= line (string/trim (editor/value (model :editor)))) "the line typed is kept")
+    (history/replace-composer-text model ""))
+  # Any other word said over a draft is left alone by the turn's end.
+  (put model :turn-in-flight "t-run")
+  (composer/show-status model "Something else" :held true)
+  (frame/fold-event model @{"type" "turn.cancelled" "payload" @{} "metadata" @{"turn_id" "t-run" "occurred_at" "2026-12-11T00:00:00Z"}})
+  (check (= "Something else" (status-said model)) (status-said model))
+  (set commands/lane-call lane-was))
+
 (finish)

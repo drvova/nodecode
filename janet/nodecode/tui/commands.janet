@@ -1898,7 +1898,7 @@
   (defn refuse [text] (composer/refuse-line model line text))
   (cond (m/unsent-fork? model) (show model (home/unsent-fork-text direction model) :wrap true)
         # Known here: the gateway would only refuse it.
-        (model :turn-in-flight) (refuse (tree/turn-running-text (string "/" direction)))
+        (model :turn-in-flight) (composer/refuse-line model line (tree/turn-running-text (string "/" direction)) :while-turn true)
         # A session with no prompt has nothing to undo: said as /fork and
         # /export say it.  A redo is the gateway's to answer: a head
         # rewound to the start may still have turns to bring back.
@@ -2413,7 +2413,8 @@
                                                                 :near (get (verbs/resolve-choice t amount-words) 1)))
                             # Known here: the gateway would only refuse it, in its own words.
                             (model :turn-in-flight) (let [why (tree/turn-running-text (string/trimr line))]
-                                                      (if (empty? t) (show model why) (composer/refuse-line model line why)))
+                                                      (if (empty? t) (composer/show-status model why :while-turn true)
+                                                        (composer/refuse-line model line why :while-turn true)))
                             (empty? t) (open-evict-dialog model)
                             (home/api-call model "POST" (string "/api/gateway/sessions/" (m/session-id model) "/evict")
                                       (if through {"through" through} {"percent" percent})

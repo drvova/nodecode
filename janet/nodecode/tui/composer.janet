@@ -101,11 +101,13 @@
   needs on a narrow window, as a failure does, rather than be cut there.
   ABOUT: the open dialog the note speaks of (Ctrl+F's answer on its
   height): it goes with that dialog, never left under the composer.
+  WHILE-TURN: a word true only while a turn runs (a move refused until it
+  stops): the turn's end takes it down.
   TEXT may be a function of MODEL giving it (a title cut to the status
   row's room, titled-status): it is asked again at the width the status is
   painted at, so a status cut on a narrow window shows whole on a wider
   one."
-  [model text &named error-p title held ambient wrap about]
+  [model text &named error-p title held ambient wrap about while-turn]
   (def fit (when (function? text) text))
   (def text (if fit (fit model) text))
   (def text (and (bytes? text) (string/trimr text)))
@@ -136,7 +138,7 @@
          @{:text text :fit fit :error-p (truthy? error-p) :wrap (truthy? wrap)
            :held (truthy? (or held error-p (string/find "\n" text) (string/has-suffix? "…" text)))
            :draft (composer-draft model) :born (os/clock :monotonic) :epoch (or (model :key-epoch) 0)
-           :ambient (truthy? ambient) :about about}))
+           :ambient (truthy? ambient) :about about :while-turn (truthy? while-turn)}))
   nil)
 
 (defn refuse-line
@@ -144,12 +146,13 @@
   full stop, and put LINE, the command as typed, back in an empty composer
   to fix: a refused command line is never lost.  The slash menu stays shut
   under it until the line is edited, as after Esc: Enter on the menu's
-  row would only run it again."
-  [model line refusal]
+  row would only run it again.  WHILE-TURN, as show-status's."
+  [model line refusal &named while-turn]
   (when (empty? (editor/value (model :editor)))
     (history/replace-composer-text model line)
     (put model :suggestion-dismissed (editor/value (model :editor))))
-  (show-status model (util/capitalized (util/unstopped (string/trim (string refusal)))) :error-p true)
+  (show-status model (util/capitalized (util/unstopped (string/trim (string refusal)))) :error-p true
+               :while-turn while-turn)
   nil)
 
 (defn active-status

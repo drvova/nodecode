@@ -94,7 +94,7 @@
   # Mid-turn the fork would copy the turn still painting as running, so a
   # fork waits for it as /undo and /tree do, the line kept as theirs is.
   (when (model :turn-in-flight)
-    (composer/refuse-line model (or line "/fork") (tree/turn-running-text "/fork"))
+    (composer/refuse-line model (or line "/fork") (tree/turn-running-text "/fork") :while-turn true)
     (break))
   # A fork not yet sent is not stored: there is nothing to fork from.
   (when (m/unsent-fork? model)

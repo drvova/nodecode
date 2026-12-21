@@ -871,6 +871,11 @@
     # (/changes): its birth's, then each move-sessions'.
     "session.created" (note-session-cwd model (get-in event ["payload" "cwd"]))
     "session.moved" (note-session-cwd model (get-in event ["payload" "cwd"])))
+  # A word true only while the turn ran ("A turn is running: Esc stops
+  # it, then /undo") goes with it; the line it refused stays to send.
+  (when (and (index-of kind ["turn.completed" "turn.failed" "turn.cancelled"])
+             (get (model :composer-status) :while-turn))
+    (put model :composer-status nil))
   (unless (empty? (or untaken [])) (give-back-steers model untaken))
   model)
 
