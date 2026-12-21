@@ -654,12 +654,14 @@
             (fn [model v]
               (when (= d (dialog/current model))
                 (if (v :error) (put d :empty-label (v :error))
-                  # No rung chosen is Default, current: not the rung it
+                  # No rung chosen is Default, current, and names the rung it
+                  # comes to, as /settings and the footer do; not the rung it
                   # resolves to, which is no choice made.
                   (let [now (if (v "effort_set") (v "effort") :default)]
                     (put d :effort-now now)
                     (put d :subtitle (string (or (v "provider") "") "/" (or (v "model") "")))
-                    (put d :rows @[(row :label "Default" :value :default :detail "the model's own"
+                    (put d :rows @[(row :label "Default" :value :default
+                                        :detail (if (and (= now :default) (v "effort")) (string "the model's own: " (v "effort")) "the model's own")
                                         :badge (when (= now :default) ["current" :success]))
                                    ;(seq [e :in (or (v "efforts") [])]
                                       (row :label e :value e :badge (when (= e now) ["current" :success])

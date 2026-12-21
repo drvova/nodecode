@@ -876,4 +876,20 @@
   (dialog/set-dialog model nil)
   (cells/api "POST" "/api/gateway/failover" {"chain" []}))
 
+(deftest "the reasoning effort ladder's Default row names the rung it comes to, as /settings does"
+  (def was models/api-call)
+  (set models/api-call (fn [model method path body then]
+                         (if (string/has-prefix? "/api/gateway/target" path)
+                           (then model @{"provider" "acme" "model" "m2" "effort" "medium" "effort_set" false
+                                         "efforts" @["low" "medium" "high"]})
+                           (then model @{}))))
+  (defer (set models/api-call was)
+    (def model (m/make-model :session-id "s-edef"))
+    (frame/update model (msg/window-size 80 24))
+    (models/open-effort-view model (fn [model effort] nil))
+    (def row (find |(= :default ($ :value)) ((dialog/current model) :rows)))
+    (check (= "the model's own: medium" (row :detail)) (row :detail))
+    (press model :escape)))
+
+
 (finish)
