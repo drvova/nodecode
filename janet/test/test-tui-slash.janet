@@ -6092,4 +6092,16 @@
   (check (= "/zzz" (get (dialog/current model) :query)) "the search stays")
   (dialog/set-dialog model nil))
 
+(deftest "/details and /help say Standard groups a turn's calls and Developer shows each one"
+  (def model (frame-model 100 30))
+  (commands/open-details-dialog model)
+  (def rows (dialog/picker-visible-rows (dialog/current model)))
+  (def std (find |(= "Standard" ($ :label)) rows))
+  (def dev (find |(= "Developer" ($ :label)) rows))
+  (check (string/find "grouped" (std :detail)) (string "Standard: " (std :detail)))
+  (check (not (string/find "grouped" (dev :detail))) (string "Developer: " (dev :detail)))
+  (def help ((slash/find-command "details") :help-detail))
+  (check (string/find "Standard (default) groups" help) help)
+  (check (string/find "Developer shows every call on its own" help) help))
+
 (finish)

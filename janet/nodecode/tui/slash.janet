@@ -72,7 +72,7 @@
     (entry "logout" "Sign out of your nodecode.ai account on this machine" :guarded true
            :help-detail "Takes the account's key out of this home's auth.json and forgets the machine link, so nothing here reaches the account any more. Same as nodecode logout; /login signs in again")
     (entry "details" "Set the transcript view: Developer or Standard" :args "[developer|standard]"
-           :help-detail "Ctrl+O switches between the two views. Developer groups routine calls and previews output. Standard (default) shows each call as tool name plus comment. It offers the two, the one in use marked")
+           :help-detail "Ctrl+O switches between the two views. Standard (default) groups a turn's calls under one line, each with a plain comment. Developer shows every call on its own as its code and previews its output. It offers the two, the one in use marked")
     (entry "cells" "Every cell: turn one on or off, see why one failed, make a new one" :args "[new NAME|new WHAT IT DOES]" :guarded true
            :help-detail "A sheet in the middle of the window: this machine's cells, those that need a look first. The chosen one is laid open beside the list: what it is for, its failure whole, the commands it adds, whether it runs, its folder. Space turns it on or off; Enter on a shipped cell not installed installs it")
     (entry "generations" "The history of this organism, and the way back to a change in it" :guarded true

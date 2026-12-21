@@ -126,7 +126,7 @@
     @{:label "Theme" :badge [theme :muted] :act :theme
       :doc "The palette every shell on this machine paints with. Enter picks one, previewed as you move."}
     @{:label "Transcript view" :badge [view :muted] :act :details
-      :doc "Standard shows each call as its name and comment; Developer groups routine calls and previews what they wrote. Ctrl+O switches it too."}
+      :doc "Standard groups a turn's calls under one line, each with a plain comment; Developer shows every call on its own as its code and previews what it wrote. Ctrl+O switches it too."}
     @{:label "Models" :heading true}
     # The rail has room for the model; the pane names its provider too.
     @{:label "Default model" :badge [(model-text) :muted] :now (target-text) :act :models
