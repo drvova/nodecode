@@ -1754,15 +1754,25 @@
                 (put columns 1 yields-width))
               # A narrow panel keeps a name its first 12 columns (and a
               # badge's beside it): the details give way, cut with their mark.
+              # Where no detail keeps even a whole part beside the names
+              # (sentences, as the checkpoint's moves have), a cut detail
+              # tells little: the names keep their first 32 columns, the
+              # details cut or left out -- the names then have the row, so
+              # a wider panel never shows less of a name than a narrower one.
               # In a report (/status) the details are the facts it exists to
               # show: they keep the least they are shown in, and the names
               # give way past that.
               (def badge-room (if (some |(and ($ :badge) (detailed? $)) (dialog :rows)) 10 0))
+              (def detail-left (- room key-room (columns 1) 2))
+              (def fragments (and (not report)
+                                  (all (fn [r] (def d (string (or (r :detail) "")))
+                                         (> (theme/text-display-width (or (last (detail-heads d)) d)) detail-left))
+                                       (filter |(and (detailed? $) (not ($ :detail-segs))) (dialog :rows)))))
               # (Only the labels that size the column count: a yielding
               # row's long one -- the roster's `+ Install a distribution'
               # beside its homes -- runs on past it, or drops its detail.)
               (def floor (min (max 0 ;label-widths)
-                              (+ 12 badge-room)
+                              (+ (if fragments 32 12) badge-room)
                               (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0)
                                  (if (report-rows? (dialog :rows)) (+ 2 dialog-detail-least) 8))))
               (when (< (columns 1) floor) (put columns 1 floor))

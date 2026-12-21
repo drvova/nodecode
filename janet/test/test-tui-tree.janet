@@ -1361,4 +1361,32 @@
             (check (string/find "then say done" after) (string/format "HEAD on %s, %d: the ask still whole: %q" head w after))))))
     (check joined (string "HEAD on " head ": the clock joins"))))
 
+(deftest "tree: a turn's moves on a narrow window never show less of a move's name one column wider"
+  (def model (m/make-model :session-id "s-moves"))
+  (frame/update model (msg/window-size 80 16))
+  (tree/open-checkpoint-dialog model @{:turn-id "t2" :checkpoint-id "cp2" :file-change-count 2} (fn [&] nil))
+  (def names ["Continue from this turn" "Rewind to before this message" "Rewind + code changes"])
+  # (The first is the highlighted move: its `>' tells it from the summary.)
+  (def leads ["> Continue" "Rewind to" "Rewind +"])
+  # The columns of each name a row shows: its words up to the cut or the gap.
+  (defn shown [w]
+    (frame/update model (msg/window-size w 16))
+    (def rows (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+    (seq [[name lead] :in (map tuple names leads)]
+      (def row (find |(string/has-prefix? lead $) rows))
+      (def label (string/triml (or row "") "> "))
+      (def label (string/slice label 0 (or (string/find "  " label) (length label))))
+      (def label (if (string/has-suffix? "…" label) (string/slice label 0 -4) label))
+      (check (string/has-prefix? label name) (string/format "%d: %q is the start of %q" w label name))
+      (length label)))
+  (var was nil)
+  (for w 30 61
+    (def now (shown w))
+    (when was
+      (each i (range (length names))
+        (check (>= (now i) (was i))
+               (string/format "%d: %q shows %d columns, %d one column narrower" w (names i) (now i) (was i)))))
+    (set was now))
+  (check (= (length "Continue from this turn") ((shown 40) 0)) "40: the first move's name whole"))
+
 (finish)
