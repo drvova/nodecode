@@ -1951,6 +1951,35 @@
     (+ (max 1 (editor/height (model :editor))) (if (m/shell-footer? (max 4 (model :term-height))) 2 0))
     0))
 
+(defn press-status
+  "The composer status said under this press (the one that opened the
+  dialog, or one since) in the last five seconds, an answer to it: it takes
+  the open dialog's key row a while.  The next press gives the keys back,
+  and one said under an earlier press belongs to whatever was there."
+  [model]
+  (let [s (composer/active-status model)]
+    (and s (not (s :ambient)) (< (- (os/clock :monotonic) (s :born)) 5)
+         (>= (or (s :epoch) 0) (or (model :key-epoch) 0)) s)))
+
+(defn- press-status-lines
+  "The rows the press status takes in a docked panel's key row at MODEL's
+  width, or nil when none is said."
+  [model]
+  (when-let [said (press-status model)]
+    (composer/status-text-lines (string/replace-all "\n" " " (said :text)) (docked-panel-room (max 8 (model :term-width))))))
+
+(defn- docked-footer-rows
+  "The rows DIALOG's docked panel gives its footer, TIGHT or not: none
+  with :footer-hints :none; a blank, the key row and a blank; on a tight
+  panel the key row alone, and a row more while a note said with :wrap
+  (`Discord is off again:' / `nothing saved') runs on past it, which the
+  blank under a roomy panel's key row takes."
+  [model dialog tight]
+  (cond (= :none (dialog :footer-hints)) 0
+        (not tight) 3
+        (and (get (press-status model) :wrap) (> (length (or (press-status-lines model) [])) 1)) 2
+        1))
+
 (defn- docked-heights-at
   "[docked reach whole body] for DIALOG in MODEL's window, its panel TIGHT
   or not, BODY the rows the docked panel leaves its body; a tight panel's
@@ -1978,7 +2007,7 @@
   # The rows round the header and the body: the footer's, the panel's
   # blank top row (none under 14 rows) and the row past its last
   # (`dialog-panel-rows' draws one fewer than it spans).
-  (def footer-rows (+ (if (= :none (dialog :footer-hints)) 0 (if tight 1 3)) (docked-panel-top-rows model) 1))
+  (def footer-rows (+ (docked-footer-rows model dialog tight) (docked-panel-top-rows model) 1))
   # A summary taller than the reach leaves the list (two rows of it, or
   # all it has; a field every row of its own, the line under it being
   # where a refusal is said) gives up its last rows: the list stays
@@ -2142,7 +2171,7 @@
   [model dialog]
   (def tight (docked-tight? model dialog))
   [(dialog-header-row-count dialog tight)
-   (if (= :none (dialog :footer-hints)) 0 (if tight 1 3))])
+   (docked-footer-rows model dialog tight)])
 
 (defn- docked-panel-compact?
   "Whether a docked panel of ROWS rows is the compact one: three rows, the
@@ -2287,16 +2316,6 @@
             (= verb (unit 1)) unit
             [(unit 0) verb]))))
 
-(defn press-status
-  "The composer status said under this press (the one that opened the
-  dialog, or one since) in the last five seconds, an answer to it: it takes
-  the open dialog's key row a while.  The next press gives the keys back,
-  and one said under an earlier press belongs to whatever was there."
-  [model]
-  (let [s (composer/active-status model)]
-    (and s (not (s :ambient)) (< (- (os/clock :monotonic) (s :born)) 5)
-         (>= (or (s :epoch) 0) (or (model :key-epoch) 0)) s)))
-
 (defn- docked-footer
   "The panel's footer: a blank, the key row (:keys) -- the hints that fit,
   and a status said in the last five seconds flush right of them, or alone
@@ -2329,11 +2348,14 @@
   (def tight (docked-tight? model dialog))
   # A status too long for the key row runs on over the blank under it
   # (`Discord is off again:' / `nothing saved'), the panel's height kept;
-  # a tight panel has no blank to give, and cuts it.
+  # a tight panel has no blank to give, and cuts it, but a note said with
+  # :wrap, whose end says what happened, gets a row more while it shows
+  # (`docked-footer-rows').
   # A path too wide for the row breaks between its folders.
   (def said-lines (when said (composer/status-text-lines (string/replace-all "\n" " " (said :text)) (docked-panel-room width))))
   (def said-seg |(seg :text $ :tone (if (said :error-p) :danger :muted)))
-  (def run-on (and said (not tight) (> (length said-lines) 1)))
+  (def tight-run-on (and tight (= 2 (docked-footer-rows model dialog tight))))
+  (def run-on (and said (or (not tight) tight-run-on) (> (length said-lines) 1)))
   (def room (docked-panel-room width))
   (defn keys-in [room] (fitted-hint-segs (tight-units units room) room))
   # A status that leaves room stands flush right beside the keys that fit
@@ -2354,8 +2376,8 @@
                       said [(said-seg said-text)]
                       (keys-in room))
           surface :mark dialog-row-overflow-mark)
-    ;(cond tight []
-            run-on [(line nil [(said-seg (string/join (array/slice said-lines 1) " "))] surface :mark dialog-row-overflow-mark)]
+    ;(cond run-on [(line nil [(said-seg (string/join (array/slice said-lines 1) " "))] surface :mark dialog-row-overflow-mark)]
+            tight []
             [(line nil [] surface)])))
 
 (defn- docked-panel

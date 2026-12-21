@@ -1026,10 +1026,10 @@
   (def saved channel-setup/make-call)
   (set channel-setup/make-call (fn [model] (discord-organism)))
   (defer (set channel-setup/make-call saved)
-    # WHOLE: where the sentence has the rows to show whole -- over the
-    # composer, or run on over the blank under a roomy panel's key row; a
-    # tight panel's one key row keeps what went off.
-    (each [w h back whole] [[40 16 true false] [40 30 true true] [40 16 false true] [33 14 true false]]
+    # The sentence shows whole: over the composer, run on over the blank
+    # under a roomy panel's key row, or on the row a tight panel gives a
+    # note said with :wrap while it shows.
+    (each [w h back whole] [[40 16 true true] [40 30 true true] [40 16 false true] [33 14 true true]]
       (def model (session-model w h))
       (if back
         (do (commands/open-gateway-dialog model) (choose model "Set up Discord"))
