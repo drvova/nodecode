@@ -184,27 +184,50 @@
 (defn- tab-value [dialog]
   (when-let [tabs (dialog :tabs) tab (get tabs (dialog :tab))] (tab :value)))
 
+(defn- wrap-columns
+  "[KEYS MARKS] the key and mark columns the painter lays for ROWS, a
+  dialog's, as wide as the widest of each (a tabbed key takes none)."
+  [rows tabbed]
+  (def column (fn [field] (max 0 ;(map |(theme/text-display-width ($ field)) rows))))
+  [(if tabbed 0 (column :key)) (column :mark)])
+
+(defn keys-stacked?
+  "Whether a :wrap row of ROWS, a dialog's, keeps under 12 of ROOM's columns
+  past the key column: its key then stands on a row of its own and its
+  words go under it across the row (/doctor at 30 columns: `✗
+  channels.slack', then `still needed: bot token'), not squeezed beside a
+  column wider than what is left."
+  [rows room tabbed]
+  (def [keys marks] (wrap-columns rows tabbed))
+  (truthy? (and room (pos? keys) (find |($ :wrap) rows)
+                # (Only where every keyed row wraps: a plain row's key has
+                # no row of its own to go to.)
+                (all |(or ($ :wrap) (empty? (or ($ :key) ""))) rows)
+                (< (- room 2 keys (if (pos? marks) (inc marks) 0)) 12))))
+
 (defn- wrapped-rows
   "ROWS with each :wrap row (a sentence, a reason: prose read whole) wider
   than ROOM, the panel's, broken into :continuation rows under its label,
   each piece's :wrap-rest the words from it to the end.  The label is
   wrapped past the key and mark columns the painter lays for ALL, the
   dialog's rows, as wide as the widest of them (a fact with no mark of its
-  own still starts past the column).  TABBED: the key names the row's tab,
-  and takes no column."
+  own still starts past the column) -- or, where that leaves too little
+  (`keys-stacked?'), under its key, which then heads it on a row of its
+  own.  TABBED: the key names the row's tab, and takes no column."
   [rows room all &opt tabbed]
   (if (or (nil? room) (not (find |($ :wrap) rows))) rows
     (array/concat
       @[]
-      ;(let [column (fn [field] (max 0 ;(map |(theme/text-display-width ($ field)) all)))
-             keys (if tabbed 0 (column :key))
-             marks (column :mark)
+      ;(let [stacked (keys-stacked? all room tabbed)
+             [keys marks] (wrap-columns all tabbed)
+             keys (if stacked 0 keys)
              lead (+ (if (pos? keys) (+ 2 keys) 0) (if (pos? marks) (inc marks) 0))]
          (seq [r :in rows]
          (def wrap (r :wrap))
          (def lines (cond (function? wrap) (wrap (r :label) (max 8 (- room lead)))
                           wrap (text/wrap (r :label) (max 8 (- room lead)) :soft true)
                           [(r :label)]))
+         (def stack (and stacked wrap (pos? (length (r :key)))))
          # Each piece's rest is the label from where the piece starts, so
          # a ` · ' the wrap took at a break is there again (`to 2027-01-19
          # · SHA-256 …', not two facts run together); a wrap that rewords
@@ -219,7 +242,15 @@
            (if-let [at (get starts i)]
              (string/slice (r :label) at)
              (string/join [(lines i) ;(map string/trim (array/slice lines (inc i)))] " ")))
-         (if (< (length lines) 2) [r]
+         (cond
+           # Stacked: the key on the lead row, in the key's tone, and every
+           # piece of the words under it.
+           stack
+           [(merge r {:key "" :label (r :key) :wrap-rest (r :key) :wrap nil})
+            ;(seq [[i l] :pairs lines]
+               (picker-row :label l :key "" :tone (r :tone) :heading (r :heading) :continuation true
+                           :label-muted true :wrap-rest (rest i)))]
+           (< (length lines) 2) [r]
            [(merge r {:label (first lines) :wrap-rest (rest 0)})
             ;(seq [[i l] :pairs (array/slice lines 1)]
                # The key names a tabbed row's tab, so its pieces keep it; else
@@ -1715,7 +1746,8 @@
                              :when (and (detailed? row) (not (row :detail-yields)) (not (row :no-size)))]
                          (w 1))
                 label-widths (if (empty? sizing) (map |($ 1) widths) sizing)
-                columns @[(if tabbed 0 (max 0 ;(map |($ 0) widths)))
+                columns @[(if (or tabbed (keys-stacked? (dialog :rows) (dialog :wrap-room) tabbed)) 0
+                            (max 0 ;(map |($ 0) widths)))
                           # Labels a few columns past most still align.
                           # A search's answers are few: they all line up,
                           # one named by its alias (`/clear (/new)') too.

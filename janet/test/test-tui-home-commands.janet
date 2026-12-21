@@ -5375,4 +5375,30 @@ print(json.dumps(res))
   (commands/switch-to model "s-other" |(composer/show-status $ "Opened “Sleepy parent”"))
   (check (= "Opened “Sleepy parent”" (status-said model)) (status-said model)))
 
+(deftest "/doctor under 40 columns puts a check's name on its own row and its words under it, never a strip of bare '…'"
+  (stub)
+  (set answers @{["POST" "/api/gateway/doctor"]
+                 @{"facts" @[@{"label" "channels.slack" "detail" "still needed: bot token · app token" "tone" "warn"}
+                             @{"label" "channels.telegram" "detail" "off" "tone" "ok"}
+                             @{"label" "cells" "detail" "4 loaded, none failed" "tone" "ok"}]}})
+  (each [w h] [[30 12] [36 12]]
+    (def model (frame-model w h))
+    (run-line model "/doctor")
+    (def screen (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def body (string/join screen "\n"))
+    (check (not (find |(peg/match ~(* (any " ") "…" (any (set " │█▐▌"))  -1) $) screen))
+           (string w ": no row of a bare …:\n" body))
+    (check (find |(peg/find ~(* "✗ channels.slack" (any " ") (+ -1 (set "│█▐▌"))) $) screen)
+           (string w ": the name stands alone on its row:\n" body))
+    (def read (string/join (map |(string/trim (string/replace-all "█" "" $)) screen) " "))
+    (check (string/find "✗ channels.slack still needed: bot token · app token" read)
+           (string w ": the words read whole under it:\n" body))
+    (press model :escape))
+  # Wide enough, the names stay a column beside their words.
+  (def model (frame-model 80 16))
+  (run-line model "/doctor")
+  (def screen (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(peg/find ~(* "✗ channels.slack" (some " ") "still needed") $) screen)
+         (string "80: beside it:\n" (string/join screen "\n"))))
+
 (finish)

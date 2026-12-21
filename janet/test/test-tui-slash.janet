@@ -5949,7 +5949,9 @@
   (press model :escape))
 
 (deftest "dialog: a keyed row's wrapped detail keeps the label's muted colour on every row"
-  (def model (frame-model 40 20))
+  # (Wide enough that the keys keep their column: narrower, each stands
+  # on a row of its own over its words.)
+  (def model (frame-model 50 20))
   (def d (dialog/open-picker-dialog model "Doctor"
                                     @[(dialog/picker-row :key "✗ channels.slack" :tone :warning :wrap true
                                                          :label "still needed: bot token · app token · allowed_channels or allowed_users — /settings sets it")
