@@ -5666,4 +5666,10 @@
   (check (= "Unknown command /stauts: did you mean /status? /help lists them" (slash/unknown-text "stauts"))
          "a slip that begins nothing still finds its near name"))
 
+(deftest "slash: /logout and /doctor given words say what they do alone"
+  (check (= "/logout takes no argument; /logout alone signs you out of nodecode.ai on this machine"
+            (slash/no-args-guard "logout" "x")) (slash/no-args-guard "logout" "x"))
+  (check (= "/doctor takes no argument; /doctor alone checks the gateway" (slash/no-args-guard "doctor" "x"))
+         (slash/no-args-guard "doctor" "x")))
+
 (finish)
