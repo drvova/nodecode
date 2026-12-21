@@ -6415,4 +6415,18 @@
   (check (= "high" (slash/help-lead "high ?")) "a verb before the help word stays")
   (check (= "" (slash/help-lead "--help me")) "words after a leading help flag go"))
 
+(deftest "dialog: the Rename note cut on a short window ends its last row with an …"
+  (each [w h] [[40 8] [30 8] [30 7]]
+    (def model (frame-model w h))
+    (commands/rename-session model "s-slash" "old")
+    (def rows (map |(string/trimr (text/strip-escapes (mouse/plain-frame-row $))) (frame/compose-frame model)))
+    (def shown (string/join rows "\n"))
+    (def at (find-index |(string/find "One line, cut at a" $) rows))
+    (check at (string w "x" h ": its start\n" shown))
+    (when at
+      (def note (take-while |(and (pos? (length (string/trim $))) (not (string/find "esc" $)) (not (string/find "enter" $)))
+                            (drop at rows)))
+      (check (string/has-suffix? "…" (string/trimr (string/trimr (last note) " │▌█"))) (string w "x" h ": the cut is marked\n" shown)))
+    (press model :escape)))
+
 (finish)

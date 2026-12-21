@@ -1387,11 +1387,12 @@
           (docked-panel-row [] width surface)]
         # The context wraps rather than cut mid-word: its end is often the
         # part that explains the field.  It shows the rows the panel can
-        # spare (`docked-heights-at'), three at least.
+        # spare (`docked-heights-at'), one at least: a note cut short ends
+        # its last row with an …, not mid-sentence where the panel ends.
         (if (and (pos? (length (dialog :input-context))) (not (dialog :input-context-yields)))
           (let [room (max 8 (- width docked-panel-pad-left docked-panel-pad-right docked-panel-content-col))]
             (map |(docked-panel-row [(seg :text $ :tone (or (dialog :input-context-tone) :muted))] width surface)
-                 (text/cap-lines (text/wrap (dialog :input-context) room) (max 3 (or (dialog :input-context-rows) 3)) room)))
+                 (text/cap-lines (text/wrap (dialog :input-context) room) (max 1 (or (dialog :input-context-rows) 3)) room)))
           @[])))))
 
 (defn- fit-dialog-width
@@ -2127,8 +2128,9 @@
   (put dialog :summary-cap nil)
   (put dialog :input-context-yields nil)
   # A field's note takes the rows the reach leaves under the header, the
-  # field and its blank row: a narrow panel's note reads to its end.
-  (put dialog :input-context-rows (- reach (dialog-header-row-count dialog tight) footer-rows 2))
+  # field and its blank row (three at least while the summary is cut to
+  # make room for it): a narrow panel's note reads to its end.
+  (put dialog :input-context-rows (max 3 (- reach (dialog-header-row-count dialog tight) footer-rows 2)))
   (def full (if (m/shell-footer? height) (- height 3 draft-rows (if (model :turn-in-flight) 1 0)) reach))
   # A tight window's panel whose summary is more than the reach holds (a
   # channel's guide) takes the rows up to the header: they would show
@@ -2218,6 +2220,9 @@
   (def cap (if (and spare (> spare cap)) (min reach spare) cap))
   (def docked (min reach wants (if landing reach cap)
                    (if (and tight tight-list) (+ chrome picture tight-list) reach)))
+  # The note shows no more rows than the panel holds under the field: cut
+  # there, its last row ends with an … (`dialog-field-rows').
+  (put dialog :input-context-rows (min (dialog :input-context-rows) (- docked chrome picture 2)))
   [docked
    # Full screen reaches every row between the header and the footer: no
    # transcript margin kept, no composer rows (a running turn keeps its
