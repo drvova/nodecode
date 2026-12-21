@@ -1457,8 +1457,9 @@
   [(first ps) (first pls)])
 
 (set m/omitted-row
-     (fn [n hover width]
-       (marker-row [(string "[+" n " line" (if (= 1 n) "" "s") " omitted]") (string "[+" n " line" (if (= 1 n) "" "s") "]") (string "[+" n "]")]
+     (fn [n hover width &opt rows]
+       (def unit (string (if rows " row" " line") (if (= 1 n) "" "s")))
+       (marker-row [(string "[+" n unit " omitted]") (string "[+" n unit "]") (string "[+" n "]")]
                    |(lay/lline :text $ :tone (if hover :user-block-hover :muted)
                                :dim (not hover) :fill (if hover :user-block-hover :user-block))
                    width)))

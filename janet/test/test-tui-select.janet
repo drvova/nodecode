@@ -1328,4 +1328,22 @@
     (check (= "line one of the draft…" top)
            (string/format "30x%d: the … follows the line, the row has room: %q" h top))))
 
+(deftest "band: a one-line prompt pinned with middle rows of its line hidden counts those rows, not a line"
+  (def prompt "Reply with exactly this markdown and nothing else: a bullet list of three items, each one a sentence of about twenty words on why ponds matter, then a code block holding one line (a print of a long string) and a short line")
+  (each [width h] [[40 18] [60 18] [80 22]]
+    (def st (ig/make-state))
+    (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}
+                        "payload" {"content" prompt "disposition" "started" "role" "user"}})
+    (ig/ingest-message-fact st "assistant" (string/join (seq [i :range [0 30]] (string "Line " i " of the reply.")) "\n\n") :turn-id "t1")
+    (def [lines plains refs _ facts] (lay/transcript-line-table (lay/project-state st :width width)))
+    (def w (m/make-band-window :height h))
+    (put w :width width)
+    (m/band-window-set-lines w lines plains refs nil nil nil facts)
+    (m/band-window-goto-bottom w)
+    (def rows (map |(string/trim (lay/plain-frame-row ($ 0))) (m/band-window-visible w)))
+    (check (not (find |(string/find "line omitted" $) rows))
+           (string/format "%dx%d: no line of the one-line prompt is hidden whole: %q" width h rows))
+    (check (find |(peg/match ~(* "[+" :d+ " rows omitted]" -1) $) rows)
+           (string/format "%dx%d: the marker counts the rows hidden: %q" width h rows))))
+
 (finish)

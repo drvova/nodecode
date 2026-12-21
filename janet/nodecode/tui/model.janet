@@ -576,7 +576,12 @@
       # would cover what it stands for and save nothing.
       (array/push prefix (if (= 1 omitted)
                            [(max (+ from head) (inc (pspan 0))) 1 :pin]
-                           [:omitted (band-rows-lines w (+ from head) (or last-at (dec (pspan 1)))) (pspan 0)]))
+                           (let [a (+ from head) b (or last-at (dec (pspan 1)))]
+                             # Rows inside the one line shown around them
+                             # hide no line: the marker counts those rows.
+                             (if (all |(get-in (band-window-row w $) [3 :continues]) (range a b))
+                               [:omitted (- b a) (pspan 0) :rows]
+                               [:omitted (band-rows-lines w a b) (pspan 0)]))))
       (when last (array/push prefix [last-at 1 :pin])))
     (when (> spacer 1) (array/push prefix [(dec (pspan 1)) 1]))
     # The row under the pin says how much of the answer it covers: a blank
@@ -638,9 +643,11 @@
 (defn band-window-pieces
   "The window's runs: [start count] of content rows ([start count :pin]
   the pinned prompt's), :spacer, [:hidden N] (the spacer over N answer
-  rows under the pin), or [:omitted N prompt-start], the pinned prompt's
-  header first.  A band too short to show more than a fragment at its
-  bottom (:fragment, set with its height) is the count of its rows alone."
+  rows under the pin), or [:omitted N prompt-start] ([:omitted N
+  prompt-start :rows] where N counts rows inside one wrapped line, no
+  line hidden whole), the pinned prompt's header first.  A band too
+  short to show more than a fragment at its bottom (:fragment, set with
+  its height) is the count of its rows alone."
   [w]
   (if (and (w :fragment) (band-window-at-bottom? w))
     [[:hidden (- (w :count) (band-trailing-blanks w))]]
@@ -734,9 +741,11 @@
       (set-band-window-offset w at))))
 
 (var omitted-row
-  "(fn [n hover width] -> [painted plain]): the pinned prompt's `[+N lines
-  omitted]' row in the prompt's fill; set by the frame, which paints."
-  (fn [n hover width] (def t (string "[+" n " line" (if (= 1 n) "" "s") " omitted]")) [t t]))
+  "(fn [n hover width &opt rows] -> [painted plain]): the pinned prompt's
+  `[+N lines omitted]' row in the prompt's fill (with ROWS, `[+N rows
+  omitted]': the rows of a wrapped line); set by the frame, which paints."
+  (fn [n hover width &opt rows]
+    (def t (string "[+" n (if rows " row" " line") (if (= 1 n) "" "s") " omitted]")) [t t]))
 
 (var hidden-row
   "(fn [n width] -> [painted plain]): the `↑ N lines above' row under a pin
@@ -777,7 +786,7 @@
           (let [[p pl] (hidden-row (piece 1) (or (w :width) 80))] (array/push out [p pl nil]))
           (= :omitted (first piece))
           (let [owner (get-in (band-window-row w (piece 2)) [2])
-                [p pl] (omitted-row (piece 1) (and owner (= owner hover-row)) (or (w :width) 80))]
+                [p pl] (omitted-row (piece 1) (and owner (= owner hover-row)) (or (w :width) 80) (= :rows (get piece 3)))]
             (array/push out [p pl owner]))
           (let [[start n pin] piece
                 rows (band-window-range w start (+ start n))
