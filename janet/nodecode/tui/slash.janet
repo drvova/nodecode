@@ -222,16 +222,25 @@
    "execs" "lists this window's execs" "logout" "signs you out of nodecode.ai on this machine"
    "doctor" "lists what this organism is missing"})
 
+(defn words-required?
+  "Whether entry E runs only with words: its :args not in brackets
+  (`QUESTION', not `[WORDS]')."
+  [e]
+  (truthy? (and e (e :args) (not (string/has-prefix? "[" (e :args))))))
+
 (defn help-word?
   "Whether ARGS asks for a command's usage: help or ? alone, or a help flag
-  (verbs/help-flag?: --help, -h, -help), alone, before words, or after a
-  verb's one word (`setup -h', `jobs -h'): an option, never a name, a path
-  or a channel; `help me' stays words, a question or a name."
-  [args]
+  (verbs/help-flag?: --help, -h, -help), alone, before words, or a help
+  flag or a lone ? after a verb's one word (`setup -h', `high ?'): an
+  option, never a name, a path or a channel; `help me' stays words, a
+  question or a name.  SENTENCE (a command that runs only with words, a
+  question: words-required?) keeps `what ?' its words."
+  [args &opt sentence]
   (def a (string/ascii-lower (string/trim (or args ""))))
   (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " a))))
   (or (truthy? (index-of a ["help" "?"])) (verbs/help-flag? (first words))
-      (and (= 2 (length words)) (verbs/help-flag? (words 1)))))
+      (and (= 2 (length words))
+           (or (verbs/help-flag? (words 1)) (and (not sentence) (= "?" (words 1)))))))
 
 (defn usage-text
   "The usage line of NAME (as typed, an alias say): /NAME, the words it
@@ -242,12 +251,6 @@
   (string "Usage: /" name
           (if-let [a (and e (e :args))] (string " " a) "")
           (if-let [d (and e (e :description))] (string " · " d) "")))
-
-(defn words-required?
-  "Whether entry E runs only with words: its :args not in brackets
-  (`QUESTION', not `[WORDS]')."
-  [e]
-  (truthy? (and e (e :args) (not (string/has-prefix? "[" (e :args))))))
 
 (defn no-args-guard
   "nil when ARGS is empty; the usage line for a help argument; the

@@ -4890,7 +4890,7 @@
     (check (nil? (dialog/current model)) (string line ": nothing opens")))
   (check (empty? called) (string/format "nothing named or exported: %q" called))
   (check (not (os/stat (string (os/cwd) "/?.md"))) "no ?.md written")
-  (check (not (slash/help-word? "what ?")) "a ? after words stays words")
+  (check (not (slash/help-word? "what ?" true)) "a ? after a question's words stays words")
   (set commands/api-call was))
 
 (deftest "/privacy at 30x10: 3-tick wheel gestures up from the end show every row, a fact taller than the view too"
@@ -5958,5 +5958,19 @@
   (check (string/has-prefix? "No choice named “shw”" (status-said model)) (status-said model))
   (check (= "/wake has no choice named “sttus”: did you mean “status”? It takes on, off or status."
             (verbs/no-choice-text "wake" "\"sttus\"" ["on" "off" "status"]))))
+
+(deftest "slash: a ? after a choice is its usage, as a trailing -h is; after /btw's question it stays words"
+  (def model (frame-model 100 30))
+  (each line ["/details developer ?" "/usage today ?" "/gc show ?"]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (commands/execute-slash-command model line)
+    (check (string/has-prefix? "Usage: /" (status-said model)) (string line ": " (status-said model))))
+  (check (slash/help-word? "high ?") "the choice /think reads")
+  (check (slash/help-word? "HIGH -h") "a trailing flag still")
+  (check (not (slash/help-word? "why is it ?")) "a ? past one word stays words")
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/btw why ?")
+  (check (not (string/has-prefix? "Usage: /btw" (or (status-said model) ""))) (string "/btw why ?: " (status-said model))))
 
 (finish)
