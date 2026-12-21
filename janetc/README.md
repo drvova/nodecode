@@ -108,7 +108,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   `:down`, `:down-to` and `:iterate`, and the modifiers `:while`, `:until`, `:let`, `:before`,
   `:after`, `:repeat`, `:when` and `:unless`. They are rewritten into internal loops.
   As in boot.janet, a one-term `:down [n]` counts down to 0, and a nil limit makes `:range` endless
-  and `:down` empty.
+  and `:down` empty. As for-var-template, a loop whose step is not above 0 runs no iteration
+  (`:down` subtracts the step).
 - **Sequences.** `next`, `in`, `each`, `keys`, `values` and `pairs` walk a fiber by resuming it (key 0,
   the last yielded value), so the prelude's sequence functions (`take`, `drop`, `take-until`,
   `drop-until`, `partition`, `mean`, `filter`, `find`, `frequencies`, `distinct`, ...) accept fibers.
@@ -135,6 +136,11 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   Macros expand in source order. A function or macro value unquoted into an expansion
   (`(,assert-no-tail x)`, `(as-macro ,assert x)`) becomes a reference to a builtin, top-level
   `defn` or top-level `def` bound to it; any other closure cannot be embedded and is an error.
+- **varfn.** `(varfn name ...)` defines a `var` holding the function, or sets the `var` when one
+  is in scope, which is what boot.janet's environment-table rebinding amounts to in a compiled
+  program; metadata modifiers are dropped.
+- **sort.** `sort`, `sort-by`, `sorted` and `sorted-by` are boot.janet's quicksort, so elements
+  that compare equal end up in Janet's order.
 - **Runtime macro expansion.** `macex` and `macex1` are boot.janet's, in the prelude. When a
   program uses them, the compiler also compiles every `defmacro` of the program (and of the
   prelude part it uses) into it and registers it by name, so `(dyn 'name)` gives
@@ -677,7 +683,9 @@ is available. The check has run on Linux x86-64 only.
   `peg/find`, `peg/find-all`, `peg/replace`, `peg/replace-all` with Janet's operators, grammars,
   built-in classes (`:d :a :w :s :h`, their complements, `+` and `*` forms), captures, tags,
   `backref`/`backmatch`, `cmt`, `cms`, `number`, `lenprefix`, `error`, `sub`, `split`, `til`,
-  `nth`, `only-tags`, `unref`, `uint`/`int`/`uint-be`/`int-be` and `debug`/`??` (printing to `(dyn :err)`), buffer literals, the peg methods (`(:match peg text)` and the others), and the input buffer pinned against growth during a match (semantics from `peg.c`; as there, a tuple whose head is a symbol or an integer is an operator form whatever its brackets). Files: `slurp`, `spit`, `file/open`, `file/read`, `file/write`, `file/flush`,
+  `nth`, `only-tags`, `unref`, `uint`/`int`/`uint-be`/`int-be` and `debug`/`??` (printing to `(dyn :err)`), buffer literals, the peg methods (`(:match peg text)` and the others), and the input buffer pinned against growth during a match (semantics from `peg.c`: the find
+and replace functions try a match at each start before the end of the text, take a start and
+extra arguments, and replace copies the text before the start; as there, a tuple whose head is a symbol or an integer is an operator form whatever its brackets). Files: `slurp`, `spit`, `file/open`, `file/read`, `file/write`, `file/flush`,
   `file/close`. OS: `os/getenv`, `os/setenv`, `os/time`, `os/clock`, `os/exit`, `os/cwd`,
   `os/mkdir`, `os/rm`, `os/rename`, `os/dir`, `os/which`, `os/environ`, `os/shell` (C `system`
   `nth`, `only-tags`, `unref` and `uint`/`int`/`uint-be`/`int-be` (semantics from `peg.c`). Files: `slurp`, `spit`, `file/open`, `file/read`, `file/write`, `file/flush`,

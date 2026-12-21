@@ -1004,15 +1004,37 @@
       (let ([n (exact (ceiling count))])
         (let loop ([i (- n 1)] [acc '()])
           (if (< i 0) (list->jarray acc) (loop (- i 1) (cons (jnorm (+ start (* i step))) acc)))))))
-  (define (sort-list xs less)
-    (list-sort (if less (lambda (a b) (jtruthy (less a b))) (lambda (a b) (fx< (jcompare a b) 0))) xs))
-  (define ($sorted ds . less) (list->jarray (sort-list ($->list ds) (and (pair? less) (car less)))))
+  ;; boot.janet's sort-help, a quicksort with a median-of-three pivot: equal elements end up
+  ;; where Janet puts them. Elements are read with `in`, so a comparator that runs off the
+  ;; ends fails as Janet's does.
+  (define (sort-help! a lo hi less)
+    (let ([before? (if less (lambda (x y) (jtruthy (less x y))) $<)])
+      (let help ([lo lo] [hi hi])
+        (when (< lo hi)
+          (let* ([x ($in a lo)] [y ($in a (div (+ lo hi) 2))] [z ($in a hi)]
+                 [pivot (if ($<= x y)
+                            (if ($<= y z) y (if ($<= z x) x z))
+                            (if ($<= z y) y (if ($<= x z) x z)))])
+            (let loop ([left lo] [right hi])
+              (let* ([left (let l ([i left]) (if (before? ($in a i) pivot) (l (+ i 1)) i))]
+                     [right (let r ([i right]) (if (before? pivot ($in a i)) (r (- i 1)) i))])
+                (let-values ([(left right)
+                              (if (<= left right)
+                                  (let ([tmp ($in a left)])
+                                    ($put a left ($in a right))
+                                    ($put a right tmp)
+                                    (values (+ left 1) (- right 1)))
+                                  (values left right))])
+                  (if (>= left right)
+                      (begin (when (< lo right) (help lo right))
+                             (when (< left hi) (help left hi)))
+                      (loop left right))))))))
+      a))
+  (define ($sorted ds . less)
+    (let ([a (list->jarray ($->list ds))]) (sort-help! a 0 (- ($length a) 1) (and (pair? less) (car less)))))
   (define ($sort a . less)
     (unless (jarray? a) (jfail "sort: expected array, got ~a" ($describe a)))
-    (let ([v (list->vector (sort-list ($->list a) (and (pair? less) (car less))))])
-      (jarray-data-set! a v)
-      (jarray-count-set! a (vector-length v))
-      a))
+    (sort-help! a 0 (- (jarray-count a) 1) (and (pair? less) (car less))))
   ;; boot.janet: accum starts at 0 and each value is added on its right, (+ 0 x) included.
   (define ($sum ds) (fold-left (lambda (a x) ($+ a x)) 0 ($->list ds)))
   ;; As Janet's do-extreme: no arguments gives nil.
@@ -1757,7 +1779,14 @@
   ;; janet_jdn_: like %q on one line, but fails on anything that would not read back.
   (define (jdn-check x depth)
     (when (fx= depth 0) (jfail "could not print to jdn format"))
-    (cond [(or (eq? x jnil) (boolean? x) (string? x) (jbuffer? x) (symbol? x) (jkw? x) (jint? x)) #t]
+    (cond [(or (symbol? x) (jkw? x))
+           ;; pp.c contains_bad_chars: every byte a symbol char, valid UTF-8, a symbol no leading digit.
+           (let* ([bv (bytes-of 0 x)] [n (bytevector-length bv)])
+             (when (or (and (symbol? x) (fx> n 0) (fx<= 48 (bytevector-u8-ref bv 0) 57))
+                       (not (valid-utf8? bv 0 n))
+                       (let loop ([i 0]) (and (fx< i n) (or (not (parser-symbol-char? (bytevector-u8-ref bv i))) (loop (fx+ i 1))))))
+               (jfail "could not print to jdn format")))]
+          [(or (eq? x jnil) (boolean? x) (string? x) (jbuffer? x) (jint? x)) #t]
           [(number? x) (when (and (flonum? x) (or (flnan? x) (flinfinite? x))) (jfail "could not print to jdn format"))]
           [(or (jarray? x) (vector? x) (pair? x) (null? x)) (for-each (lambda (e) (jdn-check e (fx- depth 1))) ($->list x))]
           [(hashtable? x) (vector-for-each (lambda (k) (jdn-check k (fx- depth 1)) (jdn-check (hashtable-ref x k jnil) (fx- depth 1)))
@@ -4756,38 +4785,43 @@
     (if (pair? opt)
         (begin (int32-arg 2 (car opt)) (half-range "offset" (car opt) (bytevector-length bytes)))
         0))
-  (define (peg-scan p bytes from)
+  ;; peg.c find, find-all and replace try a match at each start i < len, never at the end.
+  (define (peg-scan p bytes from args)
     (let loop ([i from])
-      (cond [(fx> i (bytevector-length bytes)) #f]
-            [(peg-run p bytes i '()) => (lambda (r) (list i (car r) (cdr r)))]
+      (cond [(fx>= i (bytevector-length bytes)) #f]
+            [(peg-run p bytes i args) => (lambda (r) (list i (car r) (cdr r)))]
             [else (loop (fx+ i 1))])))
-  (define ($peg/find p text . start)
-    (let* ([pat (peg-matcher p)] [b (peg-input 'peg/find text)] [r (peg-scan pat b (peg-start b start))])
+  (define ($peg/find p text . opt)
+    (let* ([pat (peg-matcher p)] [b (peg-input 'peg/find text)]
+           [r (peg-scan pat b (peg-start b opt) (if (pair? opt) (cdr opt) '()))])
       (if r (car r) jnil)))
-  (define ($peg/find-all p text . start)
-    (let ([b (peg-input 'peg/find-all text)] [pat (peg-matcher p)])
-      (let loop ([i (peg-start b start)] [acc '()])
-        (let ([r (peg-scan pat b i)])
+  (define ($peg/find-all p text . opt)
+    (let ([b (peg-input 'peg/find-all text)] [pat (peg-matcher p)] [args (if (pair? opt) (cdr opt) '())])
+      (let loop ([i (peg-start b opt)] [acc '()])
+        (let ([r (peg-scan pat b i args)])
           (if r
               ;; Janet resumes one byte after each match start, so overlapping matches count.
               (loop (fx+ (car r) 1) (cons (car r) acc))
               (list->jarray (reverse acc)))))))
-  (define (peg-replace who p sub text all?)
-    (let ([b (peg-input who text)] [pat (peg-matcher p)])
-      (let loop ([i 0] [out '()])
-        (let ([r (peg-scan pat b i)])
+  ;; cfun_peg_replace_generic: bytes before the start are copied, an empty match advances one
+  ;; byte past it (the byte is copied as trailing text).
+  (define (peg-replace who p sub text all? opt)
+    (let* ([b (peg-input who text)] [pat (peg-matcher p)] [n (bytevector-length b)]
+           [start (if (pair? opt) (begin (int32-arg 3 (car opt)) (half-range "offset" (car opt) n)) 0)]
+           [args (if (pair? opt) (cdr opt) '())])
+      (let loop ([i start] [trail 0] [out '()])
+        (let ([r (peg-scan pat b i args)])
           (if r
               (let* ([from (car r)] [to (cadr r)]
                      [rep (cond [(procedure? sub) (apply sub (bv->s (bv-sub b from to)) (caddr r))] [else sub])]
-                     [out (cons* (bytes-of who (if (string? rep) rep (to-string rep))) (bv-sub b i from) out)]
-                     [next (if (fx= to from) (fx+ to 1) to)])
-                (if (and all? (fx<= next (bytevector-length b)))
-                    (loop next (if (fx= to from) (if (fx< from (bytevector-length b)) (cons (bv-sub b from (fx+ from 1)) out) out) out))
-                    (bv->jbuffer (bv-cat (reverse (cons (bv-sub b (min next (bytevector-length b)) (bytevector-length b))
-                                                        (if (and (fx= to from) (fx< from (bytevector-length b))) (cons (bv-sub b from (fx+ from 1)) out) out)))))))
-              (bv->jbuffer (bv-cat (reverse (cons (bv-sub b i (bytevector-length b)) out)))))))))
-  (define ($peg/replace p sub text) (with-pinned text (lambda () (peg-replace 'peg/replace p sub text #f))))
-  (define ($peg/replace-all p sub text) (with-pinned text (lambda () (peg-replace 'peg/replace-all p sub text #t))))
+                     [out (cons* (bytes-of who (if (or (string? rep) (jbuffer? rep)) rep (to-string rep)))
+                                 (bv-sub b trail from) out)])
+                (if all?
+                    (loop (if (fx= to from) (fx+ to 1) to) to out)
+                    (bv->jbuffer (bv-cat (reverse (cons (bv-sub b to n) out))))))
+              (bv->jbuffer (bv-cat (reverse (cons (bv-sub b (fxmin trail n) n) out)))))))))
+  (define ($peg/replace p sub text . opt) (with-pinned text (lambda () (peg-replace 'peg/replace p sub text #f opt))))
+  (define ($peg/replace-all p sub text . opt) (with-pinned text (lambda () (peg-replace 'peg/replace-all p sub text #t opt))))
 
   ;; ---- event loop -------------------------------------------------------------------
   ;; The program runs as the root task. A task that must wait (sleep, a channel) emits the

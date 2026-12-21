@@ -18,7 +18,7 @@ gen() { ${SCHEME:-scheme} --program "$out/gen/gen.so" "$@"; }
 status=0; total=0
 for ((s = first; s < first + batches; s++)); do
   p="$out/seed-$s.janet"
-  gen "$s" "$per" >"$p" || { echo "generator failed for seed $s"; exit 2; }
+  gen "$s" "$per" "${GEN_SET:-1}" >"$p" || { echo "generator failed for seed $s"; exit 2; }
   "$janet" "$p" >"$p.janet.out" 2>"$p.janet.err"
   (cd "$out" && jc run "$p") >"$p.janetc.out" 2>"$p.janetc.err"
   total=$((total + per))

@@ -6,6 +6,8 @@
 
 (def seed (scan-number (or (get (dyn :args) 1) "1")))
 (def ncases (scan-number (or (get (dyn :args) 2) "50")))
+# Template set: "1" the first round, "2" the second, anything else both.
+(def tset (or (get (dyn :args) 3) "1"))
 (def rng (math/rng seed))
 (defn rint [n] (math/rng-int rng n))
 (defn pick [xs] (in xs (rint (length xs))))
@@ -235,6 +237,192 @@
     7 (string "(try (in " (pick ["[1 2]" "@[1]" `"ab"` "{:a 1}"]) " " (pick ["2" "-1" ":b" "0.5"]) ") ([e] e))")
     8 (string "(try (resume (fiber/new (fn [x y] x)) 1) ([e] e))")))
 
+# Macros janetc implements as specials (and, or, ++, +=, case, loop, seq, ...) have no
+# run-time macro for macex, and gensym names differ, so macex sees only prelude macros
+# that make no gensyms.
+# Round-two templates: macros, loop verbs, match, vars, pegs on random inputs, marshal,
+# sorting and grouping, keywords and symbols, int/s64 and int/u64, math, prototypes, errors.
+(defn gen-smallarr [] (string "@[" (string/join (seq [_ :range [0 (rint 6)]] (pick ["0" "1" "2" "3" "-1" "5" "2.5" "7" "-4"])) " ") "]"))
+(defn gen-anyval []
+  (pick ["1" "-2" "2.5" ":k" "'s" `"str"` `@"buf"` "[1 2]" "@[3 4]" "{:a 1}" "@{:b 2}" "nil" "true" "false" "math/inf" "-0.0"
+         "(int/s64 5)" "(int/u64 7)" "[]" "@[]" "{}" "[:x [1 [2]]]"]))
+
+(defn gen-macro []
+  (case (rint 12)
+    0 (string "TOP(defmacro m@N@ [x] ~(+ ,x ,x))@@(m@N@ " (gen-num 1) ")")
+    1 (string "(let [x " (gen-num 0) " xs " (gen-smallarr) "] ~(a ,x ,;xs b))")
+    2 (string "TOP(defmacro sw@N@ [a b] ~(let [t ,a] (set ,a ,b) (set ,b t)))@@(var p 1) (var q " (gen-num 0) ") (sw@N@ p q) [p q]")
+    3 (string "~(1 ,(+ 1 2) [,;" (gen-smallarr) "] {:k ,(string \"v\")} @[,(inc 1)])")
+    4 (string "(macex '(" (pick ["when" "unless" "if-not" "->" "->>" "default"]) " a b c))")
+    5 (string "(-> " (gen-num 0) " (+ 1) (* 2) " (pick ["(- 3)" "string" "inc"]) ")")
+    6 (string "(->> " (gen-smallarr) " (map inc) (filter odd?) " (pick ["(reduce + 0)" "length" "reverse"]) ")")
+    7 (string "TOP(defmacro cnt@N@ [& xs] (length xs))@@(cnt@N@ " (string/join (seq [_ :range [0 (rint 5)]] (gen-anyval)) " ") ")")
+    8 (string "(as-> " (gen-num 0) " x (* x 2) (+ x 1) [x x])")
+    9 (string "(let [g (gensym)] (symbol? g))")
+    10 (string "(macex1 '(" (pick ["when" "if-not" "->" "forever"]) " [x 1] x))")
+    11 (string "(eval ~(+ 1 ,(* 2 " (gen-num 0) ")))")))
+
+(defn gen-loop []
+  (def a (gen-smallarr))
+  (case (rint 14)
+    0 (string "(seq [x :in " a " :when (> x 0)] (* x 2))")
+    1 (string "(seq [i :range [" (pick ["0" "1" "-2"]) " " (pick ["4" "0" "6"]) (pick ["" " 2" " -1"]) "]] i)")
+    2 (string "(seq [i :down [" (pick ["5" "0" "3"]) " " (pick ["0" "-2" "1"]) "]] i)")
+    3 (string "(seq [x :in " a " :while (< x 3)] x)")
+    4 (string "(seq [x :in " a " :until (> x 2)] x)")
+    5 (string "(seq [x :in " a " y :range [0 2]] [x y])")
+    6 (string "(seq [[k v] :pairs {:a 1} :let [w (* v 10)]] [k w])")
+    7 (string "(seq [i :range-to [0 " (pick ["3" "0" "-1"]) "]] i)")
+    8 (string "(seq [i :down-to [" (pick ["3" "0"]) " 0]] i)")
+    9 (string "(let [acc @[]] (loop [x :in " a " :after (array/push acc :a) :before (array/push acc :b)] (array/push acc x)) acc)")
+    10 (string "(seq [k :keys [5 6 7]] k)")
+    11 (string "(seq [x :in " a " :unless (odd? x)] x)")
+    12 (string "(let [f (generate [x :in " a " :when (number? x)] (* x x))] (seq [v :in f] v))")
+    13 (string "(seq [[i x] :in (pairs " a ") :repeat 2] [i x])")))
+
+(defn gen-match []
+  (def v (pick ["[1 2]" "[1 2 3]" "@[1]" "{:a 1 :b 2}" "@{:a 5}" ":k" "3" "nil" "[:x 9]" "[[1 2] 3]" `"s"` "[]"]))
+  (case (rint 6)
+    0 (string "(match " v " [a b] [:two a b] [a] [:one a] _ :other)")
+    1 (string "(match " v " {:a a :b b} [a b] {:a a} a x [:x x])")
+    2 (string "(match " v " [:x n] n (@ 3) :three nil :nil _ :none)")
+    3 (string "(match " v " [[a b] c] (+ a b c) [a & r] [a r] :k :kw)")
+    4 (string "(match " v " (x (number? x)) (* 2 x) (x (indexed? x)) (length x) _ :no)")
+    5 (string "(match " v " [_ _] :pair \"s\" :str (x (dictionary? x)) :dict)")))
+
+(defn gen-varfn []
+  (case (rint 8)
+    # varfn redefines a top-level binding, so this case is split: "TOP" forms run at top level
+    # before the case, "@@" separates them from the expression; @N@ becomes the case number.
+    0 (string "TOP(varfn vf@N@ [x] (+ x 1)) (def g@N@ vf@N@) (varfn vf@N@ [x] (* x " (pick ["10" "-1" "x"]) "))@@[(vf@N@ 2) (g@N@ 2)]")
+    1 (string "(var v " (gen-num 0) ") (set v (+ v 1)) (++ v) (-- v) (+= v 3) (*= v 2) v")
+    2 (string "(def t @{:a 1}) (set (t :a) 5) (set (t :b) " (gen-num 0) ") (show t)")
+    3 (string "(def a @[1 2 3]) (set (a 1) :x) a")
+    4 (string "(var x 1) (def f (fn [] (set x (* x 3)))) (f) (f) x")
+    5 (string "(var l @[]) (for i 0 3 (set l (array/push l i))) l")
+    6 (string "(var s \"\") (each c " (gen-str 1) " (set s (string s (string/from-bytes c) \".\"))) s")
+    7 (string "(do (var z 0) (while (< z " (pick ["3" "0" "10"]) ") (++ z)) z)")))
+
+(def peg-inputs [`""` `"a"` `"abc"` `"12ab 34"` `"aab"` `"x1y22"` `"  hi  "` `"a,b,,c"` `"0x1f"` `"--3.5e2"` `"ABCdef"` `"\n\t"` `"aaaa"`])
+(defn gen-strpeg []
+  (def s (pick peg-inputs))
+  (def p (gen-peg-pat 2))
+  (case (rint 10)
+    0 (string "(peg/find ~" p " " s ")")
+    1 (string "(peg/find-all ~" p " " s ")")
+    2 (string "(peg/replace ~" p " \"<>\" " s ")")
+    3 (string "(peg/replace-all ~" p " \"_\" " s ")")
+    4 (string "(peg/match ~(any (+ (capture " p ") 1)) " s ")")
+    5 (string "(peg/match ~(sub (capture (some :w)) (capture " p ")) " s ")")
+    6 (string "(peg/match ~(split \",\" (capture (any 1))) " s ")")
+    7 (string "(peg/match ~(* (constant :c) (argument 0) (line) (column) (capture " p ")) " s " 0 :arg)")
+    8 (string "(peg/match ~(accumulate (any (+ (capture :d) (replace :a \"#\") 1))) " s ")")
+    9 (string "(string/" (pick ["find" "find-all" "split"]) " " (pick [`"a"` `"ab"` `","` `" "`]) " " s ")")))
+
+(defn gen-marshal []
+  (string "(let [v " (pick ["1" "-2.5" "math/inf" ":kw" "'sym" `"str"` `@"buf"` "[1 [2 3]]" "@[1 @[2]]" "{:a 1 :b [2]}" "@{:t 1}"
+                              "nil" "true" "(int/s64 -9)" "(int/u64 \"18446744073709551615\")" "9007199254740993" "-0.0" "(range 5)"
+                              "(table/setproto @{:a 1} @{:b 2})" "{1 2 3 4}" "[]" "(string/repeat \"x\" 300)"])
+       "] (def u (unmarshal (marshal v))) [(type u) (deep= u v) (show u)"
+       (pick ["" " (if (table? u) (show (table/getproto u)))"]) "])"))
+
+(defn gen-sort []
+  (def a (gen-smallarr))
+  (case (rint 12)
+    0 (string "(sort " a ")")
+    1 (string "(sort " a " >)")
+    2 (string "(sort-by - " a ")")
+    3 (string "(sort-by (fn [x] (% x 3)) " a ")")
+    4 (string "(sorted-by math/abs " a ")")
+    5 (string "(frequencies " a ")")
+    6 (string "(group-by odd? " a ")")
+    7 (string "(partition " (pick ["1" "2" "3" "7"]) " " a ")")
+    8 (string "(partition-by odd? " a ")")
+    9 (string "(sort @[" (pick [":b :a :c" `"b" "a" "ab"` "[2 1] [1 2] [1]" "'b 'a" "nil true false 1 :a"]) "])")
+    10 (string "(sort " (pick [`@["b" "a"]` "@[3 1 2]" "@[1 :a \"a\" 'a nil [1] {} @[]]"]) " (fn [x y] (< x y)))")
+    11 (string "(let [t (group-by (fn [x] (if (> x 1) :big :small)) " a ")] [(get t :big) (get t :small)])")))
+
+(defn gen-kwsym []
+  (def k (pick [":a" ":abc" "(keyword \"\")" ":a/b" ":1" "(keyword \"x y\")"]))
+  (def s (pick ["'a" "'abc" "'a/b" "(symbol \"\")" "(symbol 1 2)"]))
+  (case (rint 10)
+    0 (string "(keyword " (pick [`"x"` "'s" ":k" "1" `"a" "b"`]) ")")
+    1 (string "(symbol " (pick [`"x"` "'s" ":k" "1" `"a" "b"`]) ")")
+    2 (string "(string " k " " s ")")
+    3 (string "[(keyword? " k ") (symbol? " s ") (keyword? " s ")]")
+    4 (string "(compare " k " " (pick [":a" ":b" "'a" `"a"`]) ")")
+    5 (string "(length " k ")")
+    6 (string "(keyword/slice " k " " (pick ["0" "1" "-2"]) ")")
+    7 (string "(symbol/slice " s " " (pick ["0" "1" "-2"]) ")")
+    8 (string "(string/format \"%q %s %j\" " k " " s " " k ")")
+    9 (string "(get {:a 1 'a 2 \"a\" 3} " (pick [":a" "'a" `"a"` "(keyword 'a)" "(symbol :a)"]) ")")))
+
+(def i64-lits ["0" "1" "-1" "7" "-7" "100" "2147483647" "-9" "(int/s64 \"9223372036854775807\")" "(int/s64 \"-9223372036854775808\")" "(int/s64 3)" "(int/u64 5)" "(int/u64 \"18446744073709551615\")" "2.5" "1e300"])
+(defn gen-intty []
+  (def ctor (pick ["int/s64" "int/u64"]))
+  (def a (string "(" ctor " " (pick ["0" "1" "3" "17" "100" "255" "2147483647" `"123456789012"` "1000000"]) ")"))
+  (def b (pick i64-lits))
+  (case (rint 12)
+    0 (string "(" (pick ["+" "-" "*" "/" "%" "mod" "div"]) " " a " " b ")")
+    1 (string "(" (pick ["+" "-" "*" "/" "%" "mod"]) " " b " " a ")")
+    # janet_compare orders an s64 and a u64 by their type objects' addresses, so the
+    # comparisons mix a box only with numbers and boxes of its own type.
+    2 (string "(" (pick ["<" ">" "=" "<=" "compare" "cmp" "not=" "deep="]) " " a " "
+              (pick ["0" "-1" "7" "2.5" "1e300" "2147483647" (string "(" ctor " 3)") (string "(" ctor " \"100\")")]) ")")
+    3 (string "(" (pick ["band" "bor" "bxor"]) " " a " " (pick ["(int/s64 3)" "(int/u64 6)" "5"]) ")")
+    4 (string "(" (pick ["blshift" "brshift" "brushift"]) " " a " " (pick ["0" "1" "3" "63"]) ")")
+    5 (string "(int/to-number " a ")")
+    6 (string "(string " a " " (pick ["(int/s64 -1)" "(int/u64 0)"]) ")")
+    7 (string "[(type " a ") (int? " a ") (number? " a ")]")
+    8 (string "(int/to-bytes " a ")")
+    9 (string "(" ctor " " (pick [`"0x10"` `"-5"` `"1_000"` "-1" "1.5" "1e19" `"abc"` "math/inf" `"18446744073709551616"`]) ")")
+    10 (string "(math/abs " a ")")
+    11 (string "(- " a ")")))
+
+(defn gen-math []
+  (def a (pick num-lits))
+  (def b (pick num-lits))
+  (case (rint 8)
+    0 (string "(" (pick ["math/floor" "math/ceil" "math/round" "math/trunc" "math/abs"
+                         "math/exp2" "math/log1p" "math/expm1" "math/tanh" "math/asinh" "math/acos" "math/erf" "math/gamma"]) " " a ")")
+    1 (string "(" (pick ["math/pow" "math/atan2" "math/hypot" "math/next" "math/gcd" "math/lcm" "math/log"]) " " a " " b ")")
+    2 (string "(string/format \"%.10g\" (" (pick ["math/sin" "math/cos" "math/tan" "math/log" "math/sqrt" "math/cbrt"]) " " a "))")
+    3 (string "[(math/round " a ") (math/floor " a ") (math/ceil " a ") (math/trunc " a ")]")
+    4 (string "(" (pick ["min" "max"]) " " a " " b ")")
+    5 (string "(" (pick ["mean" "product" "sum"]) " " (gen-smallarr) ")")
+    6 (string "(" (pick ["int?" "nat?"]) " " a ")")
+    7 (string "(" (pick ["even?" "odd?" "pos?" "neg?"]) " " a ")")))
+
+(defn gen-proto []
+  (case (rint 8)
+    0 (string "(def p @{:a 1 :b 2}) (def t (table/setproto @{:b 3} p)) [(t :a) (t :b) (get t :c) (table/rawget t :a) (length t)]")
+    1 (string "(def t (table/setproto @{} @{:x 1})) (put t :x 2) [(t :x) (show (table/getproto t))]")
+    2 (string "(def t (table/setproto @{:a nil} @{:a 5})) [(t :a) (keys t)]")
+    3 (string "(def t (struct/with-proto {:z 9} :a 1)) [(t :a) (t :z) (show (struct/getproto t)) (show (struct/to-table t))]")
+    4 (string "(def c @{:f (fn [self x] (+ x (self :n)))}) (def o (table/setproto @{:n " (gen-num 0) "} c)) (:f o 1)")
+    5 (string "(def t (table/setproto @{:a 1} @{:b 2})) [(show (table/to-struct t)) (show (table/proto-flatten t))]")
+    6 (string "(def t (table/setproto @{} @{:a 1})) [(in t :a) (get-in t [:a]) (has-key? t :a) (show (merge t))]")
+    7 (string "(def p (table/setproto @{:m 1} @{:n 2})) (def t (table/setproto @{} p)) [(t :m) (t :n) (show (table/clone t))]")))
+
+(defn gen-errnest []
+  (def ev (pick [":k" `"msg"` "42" "nil" "[1 2]" "@{:a 1}" "(/ 1 0)" "(int/s64 3)"]))
+  (case (rint 10)
+    0 (string "(protect (protect (error " ev ")))")
+    1 (string "(try (try (error " ev ") ([e] (error [:wrapped e]))) ([e2] e2))")
+    2 (string "(protect (try (error " ev ") ([e f] [(type f) e])))")
+    3 (string "(let [r (protect (+ 1 (error " ev ")))] r)")
+    4 (string "(try (protect (error " ev ")) ([e] :never))")
+    5 (string "(try (do (defer (print \"d\") (error " ev ")) :x) ([e] [:c e]))")
+    6 (string "(protect (edefer (print \"ed\") (error " ev ")))")
+    7 (string "(try (error " ev ") ([_] :ignored))")
+    8 (string "(let [f (fiber/new (fn [] (try (error " ev ") ([e] (yield e) :after))))] [(resume f) (resume f) (fiber/status f)])")
+    9 (string "(protect (try (+ :a []) ([e] (error (string \"re: \" e)))))")))
+
+(defn gen-case2 []
+  (case (rint 12)
+    0 (gen-macro) 1 (gen-loop) 2 (gen-match) 3 (gen-varfn) 4 (gen-strpeg) 5 (gen-marshal)
+    6 (gen-sort) 7 (gen-kwsym) 8 (gen-intty) 9 (gen-math) 10 (gen-proto) 11 (gen-errnest)))
+
 (defn gen-case []
   (case (rint 12)
     0 (gen-num 4) 1 (gen-num 3) 2 (gen-str 3) 3 (gen-arr 3) 4 (gen-coll)
@@ -245,8 +433,12 @@
 (print "  (cond (dictionary? x) (string/format \"%s %q\" (type x) (sort (pairs x)))")
 (print "        (string/format \"%q\" x)))")
 (for i 0 ncases
-  (def body (gen-case))
+  (def body (case tset "1" (gen-case) "2" (gen-case2) (if (chance 0.5) (gen-case) (gen-case2))))
   # hash output is implementation-specific; drop it but keep the case for crash coverage.
   (def body (string/replace-all "(hash 1)" "(do (hash 1) :h)" body))
   (printf "(print \"## %d\")" i)
+  (def body (if (string/has-prefix? "TOP" body)
+              (let [[top expr] (string/split "@@" (string/replace-all "@N@" (string i) (string/slice body 3)))]
+                (print top) expr)
+              body))
   (printf "(try (print (show (do %s))) ([e] (print \"error: \" (describe e))))" body))

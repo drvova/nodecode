@@ -5,11 +5,18 @@ int/float edge cases, NaN, -0.0 and 2^53, strings and buffers, arrays, tables an
 destructuring, closures, fibers and yield, errors and protect, pegs, string/format). Each case
 prints `## i` and then its value (dictionaries as sorted pairs) or its error.
 
+With `GEN_SET=2` the second set of templates is used instead: macros and quasiquote, loop
+verbs and modifiers, `match`, `varfn`/`var`/`set`, pegs and string search on fixed inputs,
+marshal round trips, sorting and grouping, keywords and symbols, `int/s64` and `int/u64`
+arithmetic, math functions, table and struct prototypes, and nested `protect`/`try`. A case may
+need top-level forms (`defmacro`, `varfn`); the generator prints those before the case. Any
+other `GEN_SET` value mixes both sets.
+
 `run.sh` builds the generator once with janetc, then for each seed generates a program, runs
 it with a reference Janet 1.43.1 and with `janetc run`, and compares stdout:
 
 ```
-JANET=/path/to/janet janetc/fuzz/run.sh [FIRST_SEED] [BATCHES] [CASES_PER_BATCH]
+GEN_SET=2 JANET=/path/to/janet janetc/fuzz/run.sh [FIRST_SEED] [BATCHES] [CASES_PER_BATCH]
 ```
 
 Programs whose outputs differ are kept in `$FUZZ_OUT` (default `./fuzz-out`) as
@@ -25,6 +32,10 @@ with a constant operand to an immediate instruction whose error names only x (ja
 not track which operands are constants at run time).
 
 The generator avoids known, accepted differences: bit operations on out-of-range numbers
-(a C cast, undefined behaviour), sorting arrays holding NaN (the two sort algorithms place it
-differently), and reading a local `var` in the same call that later changes it (Janet reads
-the register when the call is made).
+(a C cast, undefined behaviour), sorting arrays holding NaN (excluded from the first round, before
+janetc used boot.janet's quicksort), comparing an `int/s64` with an `int/u64` (Janet orders them by the addresses of
+their type objects), `macex` of macros janetc compiles as specials (`and`, `++`, `case`, `loop`,
+...; they have no run-time macro) or of macros that make gensyms (the counters differ), macros
+that build code with `tuple` (janetc reads a run-time tuple as a bracket tuple), and reading
+a local `var` in the same call that later changes it (Janet reads the register when the call
+is made).
