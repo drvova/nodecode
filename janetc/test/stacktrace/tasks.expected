@@ -1,0 +1,17 @@
+error: fail 1
+  in fail [tasks.janet] on line 2, column 16
+  in spawn [tasks.janet] on line 3, column 19
+error: fail 2
+  in fail [tasks.janet] on line 2, column 16
+  in <anonymous> [tasks.janet] on line 4, column 27
+error: fail 3
+  in fail [tasks.janet] on line 2, column 16
+  in <anonymous> [tasks.janet] (tail call) on line 5, column 26
+error: fail 4
+  in fail [tasks.janet] on line 2, column 16
+  in coro [tasks.janet] on line 6, column 52
+  in worker [tasks.janet] on line 6, column 30
+error: fail 5
+  in fail [tasks.janet] on line 2, column 16
+  in ev/gather [tasks.janet] on line 10, column 11
+  in thunk [tasks.janet] (tail call) on line 8, column 1

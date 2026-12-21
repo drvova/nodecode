@@ -24,6 +24,8 @@ env:
   FUZZ_FIRST_SEED: "1"
   FUZZ_BATCHES: "4"
   FUZZ_CASES: "100"
+  # Stack trace programs (fuzz/gen-trace.janet), a fraction of a second each.
+  FUZZ_TRACES: "200"
 
 jobs:
   fuzz:

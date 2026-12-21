@@ -1,0 +1,34 @@
+error: fail 1
+  in fail [expand.janet] on line 3, column 16
+  in user [expand.janet] (tail call) on line 8, column 3
+error: fail 2
+  in fail [expand.janet] on line 3, column 16
+  in try [expand.janet] on line 12, column 19
+error: fail 2
+  in fail [expand.janet] on line 3, column 16
+  in try [expand.janet] on line 15, column 20
+error: fail 2
+  in fail [expand.janet] on line 3, column 16
+  in try [expand.janet] on line 18, column 21
+error: short
+  in short-fn [expand.janet] on line 19, column 17
+  in try [expand.janet] on line 19, column 15
+error: fail 1
+  in fail [expand.janet] on line 3, column 16
+  in juxt [expand.janet] on line 21, column 16
+  in try [expand.janet] on line 21, column 15
+error: fail 2
+  in fail [expand.janet] (tail call) on line 3, column 16
+  in try [expand.janet] on line 22, column 15
+error: fail 1
+  in fail [expand.janet] on line 3, column 16
+  in try [expand.janet] on line 23, column 15
+error: fail 2
+  in fail [expand.janet] (tail call) on line 3, column 16
+  in try [expand.janet] on line 24, column 15
+error: fail 1
+  in fail [expand.janet] (tail call) on line 3, column 16
+error: fail 1
+  in fail [expand.janet] on line 3, column 16
+  in <anonymous> [expand.janet] on line 29, column 14
+  in thunk [expand.janet] (tail call) on line 28, column 3

@@ -1,0 +1,33 @@
+error: fail 1
+  in fail [loops.janet] on line 3, column 16
+  in plain [loops.janet] (tail call) on line 8, column 5
+error: fail 1
+  in fail [loops.janet] on line 3, column 16
+  in while [loops.janet] on line 14, column 7
+  in while [loops.janet] on line 12, column 5
+  in closing [loops.janet] (tail call) on line 11, column 3
+error: fail 0
+  in fail [loops.janet] on line 3, column 16
+  in while [loops.janet] on line 17, column 9
+  in try [loops.janet] on line 16, column 7
+error: fail 0
+  in fail [loops.janet] on line 3, column 16
+  in while [loops.janet] on line 19, column 17
+  in try [loops.janet] on line 18, column 7
+error: fail 1
+  in fail [loops.janet] (tail call) on line 3, column 16
+  in while [loops.janet] on line 20, column 17
+  in try [loops.janet] on line 20, column 7
+error: fail 3
+  in fail [loops.janet] on line 3, column 16
+  in opt [loops.janet] on line 22, column 44
+  in holds [loops.janet] (tail call) on line 23, column 23
+error: could not find method :+ for 1 or :r+ for nil
+  in <anonymous> [loops.janet] on line 25, column 28
+  in at-once [loops.janet] (tail call) on line 25, column 19
+error: expected string, symbol, keyword, array, tuple, table, struct or buffer, got 5
+  in pair [loops.janet] on line 27, column 1
+  in try [loops.janet] on line 28, column 15
+error: spun
+  in spin [loops.janet] (tail call) on line 32, column 15
+  in thunk [loops.janet] (tail call) on line 33, column 9
