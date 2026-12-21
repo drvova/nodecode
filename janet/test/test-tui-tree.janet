@@ -1179,4 +1179,14 @@
   (check (find |(= "/api/gateway/sessions/s-tree" $) asked) (string/format "the name asked of the gateway: %j" asked))
   (check (= "Fork of Say the word blue" (model :session-label)) (string (model :session-label))))
 
+(deftest "tree at 60 and 40 columns: an unsent fork's note wraps whole, never cut before what to do"
+  (stub-gateway @{base [200 @{"checkpoints" @[]}]})
+  (each [w h] [[60 20] [40 16]]
+    (def fork (frame-model w h))
+    (put fork :standby-fork @{"id" "s-tree" "parent_id" "s-p" "unsent" true})
+    (commands/execute-slash-command fork "/tree")
+    (def text (string/join (map |(string/trim (mouse/plain-frame-row $) " │") (frame/compose-frame fork)) " "))
+    (def flat (string/join (filter |(not (empty? $)) (string/split " " text)) " "))
+    (check (string/find "send a prompt; /tree lists them then" flat) (string w ": the note reads to its end: " flat))))
+
 (finish)

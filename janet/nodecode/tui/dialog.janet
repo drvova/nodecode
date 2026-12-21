@@ -1255,11 +1255,27 @@
     (put dialog :subtitle-wrap [sub sub-room (dialog :summary-tone) rows]))
   (when-let [f (dialog :on-width)] (f dialog width)))
 
-(defn dialog-content-rows "Body rows DIALOG's content fills at WIDTH." [dialog width]
+(defn- empty-list-text
+  "What DIALOG's list says where it shows no row: a search's no-match, else
+  its :empty-label."
+  [dialog]
+  (or (and (dialog :searchable) (pos? (length (dialog :search)))
+           (pos? (length (dialog :rows)))
+           (or (dialog :no-match-label) (no-match-text (dialog :search))))
+      (dialog :empty-label)))
+
+(defn dialog-content-rows
+  "Body rows DIALOG's content fills at WIDTH: a list with no row the rows
+  its empty label wraps to, so a sentence is read whole where it fits."
+  [dialog width]
   (fit-dialog-width dialog width)
   (if-let [field (dialog-field-rows dialog width nil)]
     (length field)
-    (max 1 (length (picker-visible-rows dialog)))))
+    (let [shown (length (picker-visible-rows dialog))
+          label (when (zero? shown) (empty-list-text dialog))]
+      (if (and (string? label) (pos? (length label)))
+        (max 1 (length (text/wrap label (max 1 (docked-panel-room width)))))
+        (max 1 shown)))))
 
 (defn- tallest-tab-rows
   "Body rows the tallest of DIALOG's tabs fills at WIDTH, so a tabbed panel
@@ -1751,10 +1767,7 @@
                                              (theme/text-display-width (r :detail))))))
                 (put columns 6 (if (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) col 2) want) col :drop))))
             (if (zero? total)
-              (let [field-label (or (and (dialog :searchable) (pos? (length (dialog :search)))
-                                   (pos? (length (dialog :rows)))
-                                   (or (dialog :no-match-label) (no-match-text (dialog :search))))
-                              (dialog :empty-label))]
+              (let [field-label (empty-list-text dialog)]
                 # Wrapped over the body's rows, an … where they run out.
                 (def room (max 1 (- (docked-panel-room width) lead-width)))
                 (seq [[i l] :pairs (if (pos? (length field-label)) (text/cap-lines (text/wrap field-label room) count room) [])]
@@ -1920,7 +1933,11 @@
                        (min reach dialog-frame-max-height)))
   (defn cut-summary []
     (let [body (let [rows (dialog-body-height dialog (max 8 (model :term-width)))]
-                 (if (dialog :input-label) rows (min 2 rows)))
+                 # A list with no row keeps one for its empty label: wrapped
+                 # longer, it takes only the rows the summary leaves.
+                 (cond (dialog :input-label) rows
+                       (empty? (picker-visible-rows dialog)) 1
+                       (min 2 rows)))
           summary (length (or (dialog :summary-rows) []))
           over (fn [room] (- (+ (dialog-header-row-count dialog tight) footer-rows body) room))
           fullscreen (model :dialog-fullscreen)

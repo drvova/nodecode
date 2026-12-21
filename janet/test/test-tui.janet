@@ -3009,11 +3009,12 @@ print(json.dumps({"seen": seen}))
   (check (find |(string/find "Nothing matches" $) rows) (string/format "%q" rows))
   (check (find |(string/find "“zzqxjunk”" $) rows) (string "the query whole, on the next row: " (string/format "%q" rows)))
   (dialog/set-dialog model nil)
-  # One row of body: the label cut with its mark.
+  # Short of rows for all of it: the label cut with its mark.
   (frame/update model (msg/window-size 30 6))
   (dialog/open-picker-dialog model "Account" @[] nil :empty-label "Not signed in to nodecode: /login signs in")
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
-  (check (find |(string/find "Not signed in to…" $) rows) (string "the cut is marked: " (string/format "%q" rows)))
+  (check (find |(string/find "Not signed in to" $) rows) (string "its start: " (string/format "%q" rows)))
+  (check (find |(string/has-suffix? "…" (string/trimr $)) rows) (string "the cut is marked: " (string/format "%q" rows)))
   (dialog/set-dialog model nil)
   # Too short for a panel, the one-row stub says the list is empty.
   (frame/update model (msg/window-size 50 4))
