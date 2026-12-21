@@ -2805,7 +2805,7 @@ print(json.dumps(res))
   (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
   (put model :session-title "A rather long session name")
   (run-line model "/fork")
-  (check (= "Forked: send a prompt to keep it" (shown model)) (shown model))
+  (check (= "Forked: send to keep" (shown model)) (shown model))
   (set home/switch-to was-switch)
   (stub))
 
@@ -5112,5 +5112,23 @@ print(json.dumps(res))
     (check (not (peg/find ~(* "\n" (some " ") "gateway  ") screen)) (string "a wrapped detail's rows do not say the label again at " w ":\n" screen))
     (check (< (string/find "✗ gateway" screen) (string/find "✓ cells" screen)) (string "the problem is drawn first at " w ":\n" screen))
     (press model :escape)))
+
+(deftest "/fork's note never wraps one word onto a row: at 40-41 columns the short form, at 44 the instruction whole"
+  (stub)
+  (def was-switch home/switch-to)
+  (set home/switch-to (fn [model sid] nil))
+  (set answers @{["POST" "/api/gateway/sessions"] (fn [body] @{"session_id" (body "session_id")})})
+  (defn forked [w]
+    (def model (frame-model w 16))
+    (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+    (put model :session-title "A rather long session name")
+    (run-line model "/fork")
+    (def rows (map string/trim (string/split "\n" (status-shown model))))
+    [(length rows) (string/join rows " ")])
+  (each w [40 41]
+    (check (deep= [1 "Forked: send to keep"] (forked w)) (string/format "%d: %j" w (forked w))))
+  (check (deep= [1 "Forked: send a prompt to keep it"] (forked 44)) (string/format "44: %j" (forked 44)))
+  (set home/switch-to was-switch)
+  (stub))
 
 (finish)

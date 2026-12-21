@@ -117,9 +117,14 @@
                                             "working_directory" folder
                                             "updated_at" (util/iso-time) :context-estimate estimate})
                   (def keep ": send a prompt to keep it")
-                  # Too narrow for any of the title: the instruction alone.
-                  (show model (if (nil? title) (string "Forked from an untitled session" keep)
-                                |(composer/titled-status $ "Forked from “" title (string "”" keep) (string "Forked" keep)))
+                  # Too narrow for any of the title: the instruction alone;
+                  # too narrow for that on one row: the transcript note's
+                  # short form, rather than one word wrapped onto a row.
+                  (show model (fn [model]
+                                (def bare (string "Forked" keep))
+                                (cond (> (text/display-width bare) (composer/status-width model)) "Forked: send to keep"
+                                      (nil? title) (string "Forked from an untitled session" keep)
+                                      (composer/titled-status model "Forked from “" title (string "”" keep) bare)))
                         :wrap true))))))
 
 # --------------------------------------------------------------- /context
