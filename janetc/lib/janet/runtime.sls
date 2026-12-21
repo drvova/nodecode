@@ -68,7 +68,7 @@
     $os/sleep $os/cd $os/getpid $os/touch $os/chmod $os/realpath $os/stat $os/date $os/mktime $os/posix-exec $sandbox
     $table/weak $table/weak-keys $table/weak-values $gccollect $gcinterval $gcsetinterval $ev/lock $ev/rwlock
     $ev/thread $ev/thread-chan $ev/acquire-lock $ev/release-lock $ev/acquire-wlock $ev/release-wlock $ev/acquire-rlock $ev/release-rlock
-    $marshal $unmarshal $env-lookup $make-image-dict $load-image-dict jregister-core!
+    $marshal $unmarshal $env-lookup $make-image-dict $load-image-dict jregister-core! jcore-macro $core-macro-name jmacro-ref
     $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all
     jint? jint-kind jint-v make-jint $int/s64 $int/u64 $int/to-number $int/to-bytes)
   (import (chezscheme))
@@ -1077,19 +1077,21 @@
   ;; Callbacks run left to right, as Janet's loops do; Chez's map and filter leave the order open.
   (define (map-in-order f l)
     (let loop ([l l] [acc '()]) (if (null? l) (reverse acc) (loop (cdr l) (cons (f (car l)) acc)))))
+  ;; A callback may be any value Janet can call: a data structure or a keyword too.
+  (define (callee f) (if (procedure? f) f (lambda args ($apply-ds f args))))
   (define $map
     (case-lambda
-      [(f ds) (list->jarray (map-in-order f ($->list ds)))]
-      [(f . dss) (let loop ([ls (map $->list dss)] [acc '()])
+      [(f ds) (list->jarray (map-in-order (callee f) ($->list ds)))]
+      [(f . dss) (let loop ([ls (map $->list dss)] [acc '()] [f (callee f)])
                    (if (ormap null? ls)
                        (list->jarray (reverse acc))
-                       (loop (map cdr ls) (cons (apply f (map car ls)) acc))))]))
-  (define ($filter p ds)
-    (list->jarray (let loop ([l ($->list ds)] [acc '()])
+                       (loop (map cdr ls) (cons (apply f (map car ls)) acc) f)))]))
+  (define ($filter pred ds)
+    (list->jarray (let loop ([l ($->list ds)] [acc '()] [p (callee pred)])
                     (cond [(null? l) (reverse acc)]
-                          [(jtruthy (p (car l))) (loop (cdr l) (cons (car l) acc))]
-                          [else (loop (cdr l) acc)]))))
-  (define ($reduce f init ds) (fold-left f init ($->list ds)))
+                          [(jtruthy (p (car l))) (loop (cdr l) (cons (car l) acc) p)]
+                          [else (loop (cdr l) acc p)]))))
+  (define ($reduce f init ds) (fold-left (callee f) init ($->list ds)))
   ;; janet_core_range: the element count is computed up front, so a zero step gives an empty
   ;; array and an oversized range errors before allocating.
   (define $range
@@ -1110,7 +1112,7 @@
   ;; where Janet puts them. Elements are read with `in`, so a comparator that runs off the
   ;; ends fails as Janet's does.
   (define (sort-help! a lo hi less)
-    (let ([before? (if less (lambda (x y) (jtruthy (less x y))) $<)])
+    (let ([before? (if less (let ([less (callee less)]) (lambda (x y) (jtruthy (less x y)))) $<)])
       (let help ([lo lo] [hi hi])
         (when (< lo hi)
           (let* ([x ($in a lo)] [y ($in a (div (+ lo hi) 2))] [z ($in a hi)]
@@ -1325,13 +1327,17 @@
   (define (core-function-name f)
     (fill-core-registry!)
     (let ([n (table-lookup $make-image-dict (jkey f) #f)]) (and (symbol? n) n)))
-  ;; The Janet name of a compiled function (lowering binds a named fn as $:name), or #f.
+  ;; The Janet name of a compiled function (lowering binds a named fn as $:name, and a prelude
+  ;; one as "$:core name"), or #f.
   (define (jfn-name f)
     (let* ([o (and (procedure? f) (inspect/object f))]
            [c (and o (eq? (o 'type) 'procedure) (o 'code))]
            [n (and c (c 'name))])
       (and (string? n) (fx> (string-length n) 2) (char=? (string-ref n 0) #\$) (char=? (string-ref n 1) #\:)
-           (substring n 2 (string-length n)))))
+           (let ([n (substring n 2 (string-length n))])
+             (if (and (fx> (string-length n) 5) (string=? (substring n 0 5) "core "))
+                 (substring n 5 (string-length n))
+                 n)))))
   ;; A function's name as Janet's %v prints it in errors: <function name>, or its address.
   (define (fn-error-name f)
     (let ([n (jfn-name f)]) (if n (string-append "<function " n ">") ($describe f))))
@@ -2304,11 +2310,32 @@
   ;; a registration per defmacro): symbol -> the binding table Janet keeps in its environment,
   ;; @{:macro true :value f}, which `dyn` returns for that symbol unless it is rebound.
   (define macro-table (make-eq-hashtable))
-  (define (jmacro-register! name f)
+  ;; id is the name lowering gives the macro: for one of the prelude's, a name no program can
+  ;; rebind, by which jmacro-ref finds it.
+  (define (jmacro-register! name id f)
     (let ([t (new-table)])
       (hashtable-set! t ($kw "macro") #t)
       (hashtable-set! t ($kw "value") f)
+      (hashtable-set! macro-table id t)
       (hashtable-set! macro-table name t)))
+  (define (jmacro-ref id)
+    (let ([t (hashtable-ref macro-table id #f)])
+      (if t (hashtable-ref t ($kw "value") jnil) (jerror-raise "unknown macro"))))
+  ;; The value of a macro of Janet's that janetc lowers as a special form (when, let, ...): a
+  ;; function returning the form unchanged. The compiler and macex recognize it by identity
+  ;; ($core-macro-name), so (as-macro ,when ...) is Janet's when whatever the program defines.
+  (define core-macro-fns (make-eq-hashtable))
+  (define core-macro-names (make-weak-eq-hashtable))
+  (define core-macro-lock (make-mutex))
+  (define (jcore-macro name)
+    (with-mutex core-macro-lock
+      (or (hashtable-ref core-macro-fns name #f)
+          (let ([f (lambda args (cons name args))])
+            (hashtable-set! core-macro-fns name f)
+            (hashtable-set! core-macro-names f name)
+            f))))
+  (define ($core-macro-name f)
+    (with-mutex core-macro-lock (hashtable-ref core-macro-names f jnil)))
   ;; Functions with &keys or &named parameters -> #(arity named-keys), named-keys a list of
   ;; keywords (&named) or #f (&keys), for the compiler's call lints (compile.c janetc_call).
   (define keys-fns (make-weak-eq-hashtable))

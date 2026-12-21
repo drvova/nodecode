@@ -124,7 +124,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   pattern as in Janet, so a guard cannot name a symbol bound later in the same pattern.
 - **Modules.** `(import ./path)` (with `:as name` or `:prefix "p/"`) and `(use ./path)` splice the module's
   forms in at compile time. The module's top-level names are renamed to `prefix/name`
-  throughout the module, including in macro templates. Each module/prefix pair is included once.
+  throughout the module, including in macro templates. A name Janet's core has means the core
+  definition until the module defines it, also when the importing program binds that name. Each
+  module/prefix pair is included once.
 - **Macros.** `defmacro` bodies are lowered and `eval`ed at compile time, in an environment holding the
   same runtime library. Top-level `defn`s are evaluated there too, so macros can call them, and
   top-level `def`/`var` values are computed there the first time a macro reads them (so top-level
@@ -137,9 +139,19 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   Macros expand in source order. A function or macro value unquoted into an expansion
   (`(,assert-no-tail x)`, `(as-macro ,assert x)`) becomes a reference to a builtin, top-level
   `defn` or top-level `def` bound to it; any other closure cannot be embedded and is an error.
+- **Core names.** A program may define any name Janet's core has (`defmacro`, `defn`, `def`,
+  `var`, or through `use`) without changing what core functions and macros do, as in Janet,
+  whose core is compiled first. Prelude definitions are bound under names no Janet source can
+  spell (`core-sym` in `lib/janetc/lower.sls`), prelude code sees only those, and a plain name in
+  the program means the core definition until the program defines it. The plain symbols of a
+  macro's expansion resolve in the program, also as in Janet: boot.janet's `try` and `protect`
+  expand to a plain `let` and `match` to a plain `and` and `=`, so a program's own `let`, `and` or
+  `=` applies there. As `compile.c`, a macro is looked up in the environment only: a local
+  variable does not hide the macro of its name.
 - **varfn.** `(varfn name ...)` defines a `var` holding the function, or sets the `var` when one
   is in scope, which is what boot.janet's environment-table rebinding amounts to in a compiled
-  program; metadata modifiers are dropped.
+  program; metadata modifiers are dropped. As in Janet, `varfn` of a name bound by `def` or
+  `defn`, or by the core, leaves that binding alone.
 - **sort.** `sort`, `sort-by`, `sorted` and `sorted-by` are boot.janet's quicksort, so elements
   that compare equal end up in Janet's order.
 - **Runtime macro expansion.** `macex` and `macex1` are boot.janet's, in the prelude. When a
@@ -735,8 +747,8 @@ extra arguments, and replace copies the text before the start; as there, a tuple
   and `compare<` and friends, `ev/with-deadline`, `-?>`, ...). `comptime` and `compwhen`
   evaluate their form at compile time by expanding a local macro, so the form may use only
   what a macro body may. The compiler splices in
-  only the definitions a program (or a module it imports) mentions, and a program's own
-  definition of a name replaces the prelude's.
+  only the definitions a program (or a module it imports) mentions; a program's own definition
+  of a name does not change the prelude's (see Core names above).
 - `doc`, `doc*`, `doc-of` and `doc-format` are boot.janet's; runtime builtins carry no
   docstrings, so `doc` of one prints "no documentation found". `module/paths`, `module/find`,
   `module/add-paths`, `module/add-file-extension`, `module/add-syspath`, `module/cache`,

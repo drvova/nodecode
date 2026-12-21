@@ -1,0 +1,19 @@
+:core-when
+2
+(false "e")
+((:mod-when 5 1) (:mod-count 1 2) :mod-unless)
+3
+4
+2
+(:mod-when 1)
+(:mod-count 1)
+(1 2)
+(1)
+(:main-protect)
+:main-even
+(:mod-when true 3)
+(:mod-count 7)
+4
+:mod-filter
+@[2 3]
+(1)
