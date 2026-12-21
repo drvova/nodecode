@@ -354,7 +354,7 @@
 
 ;; Compile the program (its forms, annotated as annotate-sites does) against the linked
 ;; libraries, and write so-file as the objects of the libraries it imports, in dependency order,
-;; then the program's. Inspector information keeps the program's call sites for stack traces;
+;; then the program's, and returns those objects' files. Inspector information keeps the program's call sites for stack traces;
 ;; it adds to the object, not to the code, and the libraries' objects carry none.
 (define (compile-native forms so-file)
   (let* ([obj-dir (string-append (path-parent so-file) "/obj")]
@@ -381,10 +381,12 @@
              ;; lower needs the runtime and the reader; bytecode and cmod need lower.
              [needed (filter (lambda (l) (or (member l imported) (member l '("janet/runtime" "janetc/reader" "janetc/lower"))))
                              linked-libs)]
+             [parts (append (map (lambda (l) (string-append libs-dir "/" l ".so")) needed) (list part))]
              [out (open-file-output-port so-file (file-options no-fail))])
         (for-each (lambda (f) (put-bytevector out (call-with-port (open-file-input-port f) get-bytevector-all)))
-                  (append (map (lambda (l) (string-append libs-dir "/" l ".so")) needed) (list part)))
-        (close-port out)))))
+                  parts)
+        (close-port out)
+        parts))))
 
 (define (chez-lib-dir)
   (let ([candidates
@@ -424,30 +426,130 @@
                  (fingerprint (list "strip compile-time-information v1") (list src))
                  (lambda (tmp) (strip-fasl-file src tmp (fasl-strip-options compile-time-information))))))
 
-;; Chez 10: petite.boot converted to vfasl, kept beside the cached runtime objects.
-(define (vfasl-petite-boot chez so-file)
-  (let ([src (string-append chez "/petite.boot")])
-    (cache-file! (string-append (if runtime-cache cache-base (string-append (path-parent so-file) "/obj"))
-                                "/petite-vfasl.boot")
-                 (fingerprint (list "vfasl v1") (list src))
-                 (lambda (tmp) ((top-level-value 'vfasl-convert-file) src tmp '())))))
+;; Chez 10.3's vfasl writer copies a closure's code before it records the closure as copied
+;; (s/vfasl.ss, do-copy), so a static closure (no free variables) whose code reaches the
+;; closure again, directly or through other objects (a procedure that returns itself, passes
+;; itself to map, or a cycle of such procedures), is copied twice, and the copies are not eq?.
+;; vfasl-hazard? reads the objects of a fasl file without running them and reports whether one
+;; holds a closure on a cycle of references, which every duplicated closure is; it may also
+;; report closures that the writer happens to copy correctly.
+(define (vfasl-hazard? file)
+  (let ([get-reloc (foreign-procedure "(cs)s_get_reloc" (scheme-object boolean) scheme-object)]
+        [code? (eval '($primitive $code?))]
+        [closure-code (eval '($primitive $closure-code))]
+        [closure-ref (eval '($primitive $closure-ref))]
+        [free-count (eval '($primitive $code-free-count))]
+        [code-name (eval '($primitive $code-name))]
+        [code-info (eval '($primitive $code-info))]
+        [code-pinfo* (eval '($primitive $code-pinfo*))]
+        [index (make-eq-hashtable)] [low (make-eq-hashtable)] [on-stack (make-eq-hashtable)])
+    (define (node? x) (or (pair? x) (vector? x) (box? x) (procedure? x) (code? x) (record? x)))
+    (define (children x)
+      (filter node?
+        (cond [(pair? x) (list (car x) (cdr x))]
+              [(vector? x) (vector->list x)]
+              [(box? x) (list (unbox x))]
+              [(procedure? x)
+               (let ([c (closure-code x)])
+                 (cons c (let f ([i 0]) (if (fx= i (free-count c)) '() (cons (closure-ref x i) (f (fx+ i 1)))))))]
+              [(code? x) (cons* (code-name x) (code-info x) (code-pinfo* x) (get-reloc x #f))]
+              [else (let* ([rtd (record-rtd x)] [n (length (csv7:record-type-field-names rtd))])
+                      (cons rtd (let f ([i 0])
+                                  (if (fx= i n) '() (cons ((csv7:record-field-accessor rtd i) x) (f (fx+ i 1)))))))])))
+    ;; Tarjan's strongly connected components, iterative (the graphs are deep). A closure is on
+    ;; a cycle when its component has another member or it refers to itself.
+    (define n 0)
+    (define stack '())
+    (define (visit root)
+      (let loop ([work (list (cons root #f))])
+        (and (pair? work)
+             (let* ([frame (car work)] [v (car frame)])
+               (cond
+                 [(not (cdr frame))
+                  (hashtable-set! index v n) (hashtable-set! low v n) (set! n (+ n 1))
+                  (set! stack (cons v stack)) (hashtable-set! on-stack v #t)
+                  (set-cdr! frame (children v))
+                  (loop work)]
+                 [(pair? (cdr frame))
+                  (let ([w (cadr frame)])
+                    (set-cdr! frame (cddr frame))
+                    (cond [(not (hashtable-contains? index w)) (loop (cons (cons w #f) work))]
+                          [else (when (hashtable-ref on-stack w #f)
+                                  (hashtable-set! low v (min (hashtable-ref low v 0) (hashtable-ref index w 0))))
+                                (loop work)]))]
+                 [else
+                  (or (and (= (hashtable-ref low v 0) (hashtable-ref index v 0))
+                           (let pop ([scc '()])
+                             (let ([w (car stack)])
+                               (set! stack (cdr stack))
+                               (hashtable-delete! on-stack w)
+                               (if (eq? w v)
+                                   (let ([scc (cons w scc)])
+                                     (exists (lambda (c) (and (procedure? c) (or (pair? (cdr scc)) (memq c (children c))) #t))
+                                             scc))
+                                   (pop (cons w scc))))))
+                      (let ([rest (cdr work)])
+                        (when (pair? rest)
+                          (let ([p (caar rest)])
+                            (hashtable-set! low p (min (hashtable-ref low p 0) (hashtable-ref low v 0)))))
+                        (loop rest)))])))))
+    (call-with-port (open-file-input-port file)
+      (lambda (p)
+        (let next ()
+          (let ([x (fasl-read p 'load)])
+            (cond [(eof-object? x) #f]
+                  [(and (node? x) (not (hashtable-contains? index x)) (visit x)) #t]
+                  [else (next)])))))))
 
-(define (build-exe so-file boot-file exe-file eval?)
+;; Chez 10: the base heap for an executable, as one cached vfasl boot file: petite.boot and
+;; the longest run of the program's linked libraries, in order, whose objects have no vfasl
+;; hazard. Returns that file and the objects left to load as plain fasl after it: the other
+;; libraries and the program itself, which is never converted, so the program's own closures
+;; never meet the writer. Cached beside the runtime objects, named after the libraries.
+(define (vfasl-base-boot chez parts so-file)
+  (let* ([dir (or runtime-cache (string-append (path-parent so-file) "/obj"))]
+         [petite (string-append chez "/petite.boot")]
+         [libs (list-head parts (- (length parts) 1))]
+         [fresh? (lambda (dst srcs)
+                   (and (file-exists? dst)
+                        (for-all (lambda (f) (time>=? (file-modification-time dst) (file-modification-time f))) srcs)))]
+         ;; The verdict on each library, cached as an empty file named after the verdict.
+         [clean? (lambda (lib)
+                   (let ([ok (string-append lib ".vfasl-ok")] [bad (string-append lib ".vfasl-hazard")])
+                     (cond [(fresh? ok (list lib)) #t]
+                           [(fresh? bad (list lib)) #f]
+                           [else (let* ([clean (not (vfasl-hazard? lib))]
+                                        [dst (if clean ok bad)]
+                                        [tmp (format "~a.~a.tmp" dst (random 1000000000))])
+                                   (call-with-output-file tmp (lambda (p) (void)) 'replace)
+                                   (rename-file tmp dst)
+                                   clean)])))]
+         [prefix (let loop ([libs libs])
+                   (if (and (pair? libs) (clean? (car libs))) (cons (car libs) (loop (cdr libs))) '()))]
+         [dst (format "~a/vfasl~{-~a~}.boot" dir
+                      (map (lambda (f) (path-root (path-last f))) prefix))])
+    (cache-file! dst
+      (fingerprint (list "vfasl base v1") (cons petite prefix))
+      (lambda (tmp)
+        (let ([fasl (string-append tmp ".fasl")])
+          (apply make-boot-file fasl '() petite prefix)
+          ((top-level-value 'vfasl-convert-file) fasl tmp '())
+          (delete-file fasl))))
+    (values dst (list-tail parts (length prefix)))))
+
+(define (build-exe so-file parts boot-file exe-file eval?)
   (let* ([chez (chez-lib-dir)]
          [c-file (string-append (path-root exe-file) "-main.c")])
     ;; One self-contained boot file: base heaps first, then the program, which runs while the heap is built.
-    ;; On Chez 10 the base heap (petite.boot) is converted to vfasl, which the kernel loads by
-    ;; copying whole heap segments instead of decoding one object at a time. The program part (the
-    ;; runtime libraries and the program) stays plain fasl: Chez 10.3's vfasl writer copies a
-    ;; closure's code before it records the closure as copied, so a static closure (no free
-    ;; variables) whose code refers to the closure itself, directly or through other static
-    ;; closures (recursion), is copied twice and the copies are not eq? (trace, tables keyed by
-    ;; functions). Chez 9.5 has no vfasl.
-    (make-boot-file boot-file '()
-                    (cond [(top-level-bound? 'vfasl-convert-file) (vfasl-petite-boot chez so-file)]
-                          [eval? (string-append chez "/petite.boot")]
-                          [else (stripped-petite-boot chez so-file)])
-                    so-file)
+    ;; On Chez 10 the base heap and the runtime libraries are vfasl (vfasl-base-boot), which the
+    ;; kernel loads by copying whole heap segments instead of decoding one object at a time;
+    ;; the program stays plain fasl. Chez 9.5 has no vfasl.
+    (if (top-level-bound? 'vfasl-convert-file)
+        (let-values ([(base rest) (vfasl-base-boot chez parts so-file)])
+          (apply make-boot-file boot-file '() base rest))
+        (make-boot-file boot-file '()
+                        (if eval? (string-append chez "/petite.boot") (stripped-petite-boot chez so-file))
+                        so-file))
     (call-with-output-file c-file
       (lambda (p) (display (launcher-source boot-file) p))
       'replace)
@@ -599,8 +701,8 @@ int main(int argc, char **argv) {
                [exe-program (list (car program) (quote (suppress-greeting #t))
                                   `(scheme-start (lambda args (command-line args) ,(cadr program) 0)))])
           (write-program exe-program exe-ss)
-          (compile-native exe-program exe-so)
-          (build-exe exe-so (string-append dir "/" stem ".boot") (string-append dir "/" stem)
+          (build-exe exe-so (compile-native exe-program exe-so)
+                     (string-append dir "/" stem ".boot") (string-append dir "/" stem)
                      (reaches-eval? (cadr program))))))
     so))
 

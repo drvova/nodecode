@@ -2217,8 +2217,20 @@
                    [(and k (memq (jfiber-status fb) '(debug pending user0 user1 user2 user3 user4 user5 user6 user7 user8 user9))
                          (guard (c [#t #f]) (eq? ((inspect/object k) 'type) 'continuation)))
                     (frames k)]
+                   ;; A fiber waiting for a child it resumed: its frames are in the
+                   ;; continuation the child returns to.
+                   [(and (eq? (jfiber-status fb) 'alive) (resumed-child fb))
+                    => (lambda (child) (frames (jfiber-caller child)))]
                    [else '#()]))]
           [else '#()]))
+  ;; The fiber fb has resumed and is waiting for, or #f. The root task is entered by the event
+  ;; loop, not by resume, so it is not in fiber-chain; its child is the outermost entry.
+  (define (resumed-child fb)
+    (let loop ([chain fiber-chain])
+      (cond [(null? chain) #f]
+            [(null? (cdr chain)) (and (eq? fb root-fiber) (not (eq? fb (car chain))) (car chain))]
+            [(eq? (cadr chain) fb) (car chain)]
+            [else (loop (cdr chain))])))
   (define sig-error 1) (define sig-debug 2) (define sig-yield 3)
   (define (sig-user n) (fx+ 4 n))
   (define sig-statuses '#(dead error debug pending user0 user1 user2 user3 user4 user5 user6 user7 user8 user9))

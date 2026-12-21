@@ -338,10 +338,12 @@ about 25 ms; an uncompressed copy saves about 2 ms at 3.7 times the size, so it 
 `Sbuild_heap` runs once the image is loaded 28%, LZ4 11%, Scheme code (library bodies and the
 program) 6%. Of the whole, `petite.boot` is about two thirds and the runtime library most of
 the rest; the lowering library adds about 3%, now that it builds its table of runtime names
-on first use rather than at load. With Chez 9.5, a program that cannot reach runtime eval (no `eval`, `compile`, `require`, ..., macro used as a value, or bytecode compiler) embeds a copy of `petite.boot` stripped of its compile-time library information (`strip-fasl-file`), which only Chez's expander uses: 1.66 MB instead of 1.83 MB, 7% fewer instructions at start (215M to 199M for hello), and the executable shrinks from 4.10 MB to 3.93 MB. Stripping the program's own fasl gains nothing (it already has no inspector information), and dropping its compile-time information breaks the start. Programs that reach eval keep the full `petite.boot`. With Chez 10, `build --exe` converts the boot image to vfasl,
-which loads whole heap segments at once: hello starts in about 38 ms instead of 56 ms, and the
-executable grows from 3.7 MB to 5.4 MB (an uncompressed vfasl image would start in about 32 ms
-but take 19 MB). PEG patterns compile once into
+on first use rather than at load. With Chez 9.5, a program that cannot reach runtime eval (no `eval`, `compile`, `require`, ..., macro used as a value, or bytecode compiler) embeds a copy of `petite.boot` stripped of its compile-time library information (`strip-fasl-file`), which only Chez's expander uses: 1.66 MB instead of 1.83 MB, 7% fewer instructions at start (215M to 199M for hello), and the executable shrinks from 4.10 MB to 3.93 MB. Stripping the program's own fasl gains nothing (it already has no inspector information), and dropping its compile-time information breaks the start. Programs that reach eval keep the full `petite.boot`. With Chez 10, `build --exe` converts `petite.boot` and the runtime libraries to vfasl
+(cached), which loads whole heap segments at once; the program and any library after the first
+one holding a closure that Chez 10.3's vfasl writer would duplicate (a static closure on a cycle
+of references, found by reading its objects) stay plain fasl. hello runs 145M instructions at
+start instead of 198M with no runtime library converted (about 44 ms instead of 50 ms), and the
+executable is 5.4 MB instead of 4.4 MB. PEG patterns compile once into
 closures (on `peg/compile`, or on first use of a pattern value); the matching loop of the
 `peg` benchmark itself takes about 8 ms.
 Channels follow `ev.c`'s scheduling order exactly (`ev/take` always suspends, so every take is a
