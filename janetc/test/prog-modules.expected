@@ -1,0 +1,36 @@
+loading util
+loading sub/util from util.janet
+10 (:sub 3) 1+2+3
+@[@[12] @[34]]
+3x4
+clamp of 3 grouping width
+(false "assert failure in (= 1 (width x))")
+(width "abcd") = 4
+xx
+(+ 1 2) = 3
+1
+2
+@[{:first "Ada" :id 101 :last "Lovelace"} {:first "Alan" :id 102}]
+Ada Lovelace
+1
+util calls 6 via facade 6
+util calls 7 via facade 7
+103
+(true 3)
+@[db/all-rows db/find db/insert db/limits]
+@[f-full-name f-insert-person f-util/box f-util/calls f-util/check f-util/clamp f-util/grammar f-util/group f-util/number f-util/op-name f-util/parse-nums f-util/tick f-util/use-macros f-util/width]
+<function cla
+<function fin
+<function ful
+<function nex
+cf2 cf2.janet
+cf1 cf1.janet
+main prog-modules.janet
+(3 6 2)
+1
+@[1 2]
+@[1 2]
+@["reset"]
+(:shadow 1)
+2
+in main 1

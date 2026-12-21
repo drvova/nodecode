@@ -37,15 +37,15 @@
     1 (in functions 0)
     (do
       (def fs (reverse functions))
-      (fn comp [& args]
+      (fn :comp [& args]
         (var r (apply (in fs 0) args))
         (for i 1 (length fs) (set r ((in fs i) r)))
         r))))
-(defn complement [f] (fn complement [x] (not (f x))))
+(defn complement [f] (fn :complement [x] (not (f x))))
 (defn partial [f & more]
-  (if (zero? (length more)) f (fn partial [& r] (f ;more ;r))))
+  (if (zero? (length more)) f (fn :partial [& r] (f ;more ;r))))
 (defn juxt* [& funs]
-  (fn juxt* [& args]
+  (fn :juxt* [& args]
     (def ret @[])
     (each f funs (array/push ret (apply f args)))
     (tuple ;ret)))
@@ -53,9 +53,9 @@
 # ---- searching -----------------------------------------------------------------------
 (defn find-index [pred x &opt dflt]
   (var ret dflt)
-  (if (dictionary? x)
-    (eachk k x (when (pred (in x k)) (set ret k) (break)))
-    (for i 0 (length x) (when (pred (in x i)) (set ret i) (break))))
+  (if (fiber? x)
+    (each v x (when (pred v) (set ret 0) (break)))
+    (eachk k x (when (pred (in x k)) (set ret k) (break))))
   ret)
 (defn find [pred x &opt dflt]
   (var ret dflt)
@@ -63,9 +63,9 @@
   ret)
 (defn index-of [val x &opt dflt]
   (var ret dflt)
-  (if (dictionary? x)
-    (eachk k x (when (= (in x k) val) (set ret k) (break)))
-    (for i 0 (length x) (when (= (in x i) val) (set ret i) (break))))
+  (if (fiber? x)
+    (each v x (when (= v val) (set ret 0) (break)))
+    (eachk k x (when (= (in x k) val) (set ret k) (break))))
   ret)
 (defn some [pred ind & inds]
   (var res nil)
@@ -237,8 +237,10 @@
   ret)
 (defn zipcoll [ks vs]
   (def res @{})
-  (def n (min (length ks) (length vs)))
-  (for i 0 n (put res (in ks i) (in vs i)))
+  (def ka (values ks))
+  (def va (values vs))
+  (def n (min (length ka) (length va)))
+  (for i 0 n (put res (in ka i) (in va i)))
   res)
 (defn from-pairs [ps]
   (def ret @{})
@@ -249,11 +251,11 @@
   (eachk k dict (array/push ret k (in dict k)))
   ret)
 (defn merge-into [tab & dicts]
-  (each d dicts (eachk k d (put tab k (in d k))))
+  (each d dicts (janetc/dict-into tab d))
   tab)
 (defn merge [& dicts]
   (def container @{})
-  (each d dicts (eachk k d (put container k (in d k))))
+  (each d dicts (janetc/dict-into container d))
   container)
 
 # ---- nested access -------------------------------------------------------------------
@@ -413,13 +415,25 @@
   (def bs @[])
   (each s syms (array/push bs s ~(gensym)))
   ~(let [,;bs] ,;body))
-(defmacro defer [form & body]
+# defer, edefer, with, with-dyns, with-vars, prompt and protect are boot.janet's: the body runs
+# in a fiber, so a user signal (return, for one) runs the cleanup too, a break leaves only the
+# body, and the fiber's named function shows in a stack trace.
+(defn- defer-impl [name form body]
+  (def f (gensym))
   (def r (gensym))
-  (def e (gensym))
-  ~(do (def ,r (try (do ,;body) ([,e] ,form (error ,e)))) ,form ,r))
+  ~(do
+     (def ,f (,fiber/new (fn ,name [] ,;body) :ti))
+     (def ,r (,resume ,f))
+     ,form
+     (if (= (,fiber/status ,f) :dead) ,r (,propagate ,r ,f))))
+(defmacro defer [form & body] (defer-impl :defer form body))
 (defmacro edefer [form & body]
-  (def e (gensym))
-  ~(try (do ,;body) ([,e] ,form (error ,e))))
+  (def f (gensym))
+  (def r (gensym))
+  ~(do
+     (def ,f (,fiber/new (fn :edefer [] ,;body) :ti))
+     (def ,r (,resume ,f))
+     (if (= (,fiber/status ,f) :dead) ,r (do ,form (,propagate ,r ,f)))))
 (defmacro forv [i start stop & body]
   ~(do (var ,i ,start) (while (< ,i ,stop) ,;body (++ ,i))))
 (defmacro forever [& body] ~(while true ,;body))
@@ -427,7 +441,7 @@
   (def parts @[])
   (def args (gensym))
   (each f funs (array/push parts ~(apply ,f ,args)))
-  ~(fn [& ,args] [,;parts]))
+  ~(fn :juxt [& ,args] [,;parts]))
 # As boot.janet, any falsey step (false as well as nil) stops the pipeline.
 (defmacro -?> [x & forms]
   (var acc x)
@@ -444,41 +458,24 @@
     (set acc ~(do (def ,s ,acc) (if ,s (,h ,;t ,s)))))
   acc)
 (defmacro with-dyns [bindings & body]
-  (def olds @[])
   (def sets @[])
-  (def restores @[])
   (var i 0)
   (while (< i (length bindings))
-    (def o (gensym))
-    (def k (in bindings i))
-    (array/push olds o ~(dyn ,k))
-    (array/push sets ~(setdyn ,k ,(in bindings (+ i 1))))
-    (array/push restores ~(setdyn ,k ,o))
+    (array/push sets ~(setdyn ,(in bindings i) ,(in bindings (+ i 1))))
     (+= i 2))
-  (def r (gensym))
-  (def e (gensym))
-  ~(let [,;olds]
-     ,;sets
-     (def ,r (try (do ,;body) ([,e] ,;restores (error ,e))))
-     ,;restores
-     ,r))
+  ~(,resume (,fiber/new (fn :with-dyns [] ,;sets ,;body) :p)))
 (defmacro with [[binding ctor dtor] & body]
-  (def e (gensym))
-  (def r (gensym))
-  (def close (if dtor dtor :close))
   ~(do (def ,binding ,ctor)
-     (def ,r (try (do ,;body) ([,e] (,close ,binding) (error ,e))))
-     (,close ,binding)
-     ,r))
+     ,(defer-impl :with [(if dtor dtor :close) binding] body)))
 
 # ---- control and walking -----------------------------------------------------------
 (defmacro prompt [tag & body]
   (with-syms [res target payload fib]
     ~(do
-       (def ,fib (fiber/new (fn [] [,tag (do ,;body)]) :i0))
-       (def ,res (resume ,fib))
+       (def ,fib (,fiber/new (fn :prompt [] [,tag (do ,;body)]) :i0))
+       (def ,res (,resume ,fib))
        (def [,target ,payload] ,res)
-       (if (= ,tag ,target) ,payload (propagate ,res ,fib)))))
+       (if (= ,tag ,target) ,payload (,propagate ,res ,fib)))))
 (defmacro label [name & body]
   ~(do (def ,name @"") (prompt ,name ,;body)))
 (defn return [to &opt value] (signal 0 [to value]))
@@ -529,10 +526,16 @@
 # Janet adds the form's line and column; janetc keeps no source positions, so the
 # "trace:" form without them is used (as Janet does for a form without a sourcemap).
 (defmacro tracev [x]
+  (def [l c] (tuple/sourcemap (dyn :macro-form ())))
+  (def cf (dyn :current-file))
+  (def fmt-1 (if cf (string/format "trace [%s]" cf) "trace"))
+  (def fmt-2 (if (or (neg? l) (neg? c)) ":" (string/format " on line %d, column %d:" l c)))
+  (def fmt (string fmt-1 fmt-2 " %j is "))
   (def s (gensym))
-  ~(upscope (def ,s ,x)
-     (eprinf "trace: %j is " ',x)
-     (eprintf "%q" ,s)
+  ~(upscope
+     (def ,s ,x)
+     (,eprinf ,fmt ',x)
+     (,eprintf (,dyn :pretty-format "%q") ,s)
      ,s))
 # janetc has no VM frames and no runtime compiler. debug/stack returns the frames of natively
 # compiled functions, read from the fiber's continuation when it is called (nothing is recorded
@@ -546,14 +549,6 @@
   (if (= fiber (fiber/root))
     (array/push frames @{:name "thunk" :source "<unknown>" :source-line 0 :source-column 0})
     frames))
-(defn debug/stacktrace [fiber &opt err prefix]
-  (eprint (or prefix "") "error: " (if (bytes? err) err (describe err)))
-  (each fr (debug-frames fiber)
-    (eprin "  in " (or (fr :name) "<anonymous>"))
-    (if (fr :source) (eprin " [" (fr :source) "]"))
-    (if (fr :source-line) (eprin " on line " (fr :source-line) ", column " (fr :source-column)))
-    (eprint))
-  fiber)
 
 # ---- more boot.janet macros and functions -------------------------------------------
 # janet/version is the Janet release whose semantics janetc follows (src/conf/janetconf.h);
@@ -597,9 +592,9 @@
 (defmacro protect [& body]
   (def f (gensym))
   (def r (gensym))
-  ~(let [,f (fiber/new (fn [] ,;body) :ie)
-         ,r (resume ,f)]
-     [(not= :error (fiber/status ,f)) ,r]))
+  ~(let [,f (,fiber/new (fn :protect [] ,;body) :ie)
+         ,r (,resume ,f)]
+     [(,not= :error (,fiber/status ,f)) ,r]))
 (defmacro chr [c]
   (unless (and (string? c) (= (length c) 1))
     (error (string/format "expected string of length 1, got %v" c)))
@@ -624,10 +619,10 @@
   (def f (gensym))
   ~(do
      ,;saveold
-     (def ,f (fiber/new (fn [] ,;setnew ,;body) :ti))
-     (def ,ret (resume ,f))
+     (def ,f (,fiber/new (fn :with-vars [] ,;setnew ,;body) :ti))
+     (def ,ret (,resume ,f))
      ,;restoreold
-     (if (= (fiber/status ,f) :dead) ,ret (propagate ,ret ,f))))
+     (if (= (,fiber/status ,f) :dead) ,ret (,propagate ,ret ,f))))
 (defmacro when-with [[binding ctor dtor] & body]
   ~(when-let [,binding ,ctor] (with [,binding ,binding ,dtor] ,;body)))
 (defmacro if-with [[binding ctor dtor] truthy &opt falsey]
@@ -635,7 +630,7 @@
 # Janet passes the table as fiber/new's environment argument; janetc's fiber/new takes no
 # third argument, so the environment is attached with fiber/setenv before the first resume.
 (defmacro with-env [env & body]
-  ~(resume (fiber/setenv (fiber/new (fn [] ,;body) "") ,env)))
+  ~(,resume (,fiber/setenv (,fiber/new (fn :with-env [] ,;body) "") ,env)))
 (defmacro delay [& forms]
   (def state (gensym))
   (def loaded (gensym))
@@ -665,7 +660,7 @@
 (defmacro %= [x & ns] ~(set ,x (% ,x ,;ns)))
 (defmacro toggle [value] ~(set ,value (not ,value)))
 (defmacro as-macro [f & args] (f ;args))
-(defmacro fiber-fn [flags & body] ~(fiber/new (fn fiber-fn [] ,;body) ,flags))
+(defmacro fiber-fn [flags & body] ~(,fiber/new (fn :fiber-fn [] ,;body) ,flags))
 (defmacro defdyn [alias & more]
   (assert (symbol? alias) "alias must be a symbol")
   (assert (> (length alias) 2) "name must have leading and trailing '*' characters")
@@ -818,7 +813,7 @@
     (set (results i) (fiber/last-value (in results i))))
   results)
 (defmacro ev/gather [& bodies]
-  ~(ev/go-gather ,(seq [body :in bodies] ~(fn [] ,body))))
+  ~(ev/go-gather ,(seq [body :in bodies] ~(fn :ev/gather [] ,body))))
 # ---- images --------------------------------------------------------------------------
 # make-image-dict and load-image-dict are runtime tables holding every core and used
 # prelude function under its Janet name (runtime.sls, the core registry).

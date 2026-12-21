@@ -1,0 +1,206 @@
+(true @[2 3 4])
+@[@[1 1] @[2 1] @[3 1]]
+@[@{1 1} @{2 1} @{3 1}]
+@[{1 (1 2) :a 1} {2 (2 2) :a 2} {3 (3 2) :a 3}]
+@[@{:a (1 {:b 1})} @{:a (2 {:b 2})} @{:a (3 {:b 3})}]
+(false "<function short-fn> called with 1 argument, expected 0")
+($ $0)
+@[($ 1 [$ 2]) ($ 2 [$ 3]) ($ 3 [$ 4])]
+7
+@[{1 1} {2 2} {3 3}]
+"\a\b\0'?"
+(+ x 1) (false "could not find method :+ for nil")
+(+ x 1 y) (false "could not find method :+ for nil")
+(+ 1 x) (false "could not find method :+ for 1 or :r+ for nil")
+(+ y k) (false "could not find method :+ for \"a\"")
+(+ y big) (false "could not find method :+ for \"a\" or :r+ for 200")
+(- y neg) (false "could not find method :- for \"a\"")
+(* y 2 3) (false "could not find method :* for \"a\"")
+(/ y 2) (false "could not find method :/ for \"a\"")
+(- y 129) (false "could not find method :- for \"a\" or :r- for 129")
+(blshift y 2) (false "could not find method :<< for \"a\"")
+(brshift y 1) (false "could not find method :>> for \"a\"")
+(brushift y 1) (false "could not find method :>> for \"a\"")
+(/ y y) (false "could not find method :/ for \"a\" or :r/ for \"a\"")
+(++ y) (false "could not find method :+ for \"a\"")
+(-= y 4) (false "could not find method :- for \"a\"")
+(+ y 1.5) (false "could not find method :+ for \"a\" or :r+ for 1.5")
+(+ y 2) (false "could not find method :+ for \"a\"")
+(mod y 2) (false "could not find method :mod for \"a\" or :rmod for 2")
+(div y 2) (false "could not find method :div for \"a\" or :rdiv for 2")
+(% y 2) (false "could not find method :% for \"a\" or :r% for 2")
+(band y 1) (false "could not find method :& for \"a\" or :r& for 1")
+(- y) (false "could not find method :* for \"a\"")
+(+ y) (false "could not find method :+ for 0 or :r+ for \"a\"")
+(apply + [y 1]) (false "could not find method :+ for \"a\" or :r+ for 1")
+(+ o 1) (true (:plus 5 1))
+(* o 2) (true 2)
+(- 3 o) (true (:rminus 3))
+(- o 3) (false "could not find method :- for <table ADDR>")
+(+ (int/s64 3) 2) (true <core/s64 5>)
+(/ (int/s64 9) 2) (true <core/s64 4>)
+(* (int/u64 9) 2) (true <core/u64 18>)
+(< nil 1) (true false)
+(f 1.5) (true 2.5)
+1
+:c
+2
+3
+3
+(f 5) (false "expected integer key for array in range [0, 2), got 5")
+(f -1) (false "expected integer key for array in range [0, 2), got -1")
+(f :x) (false "expected integer key for array in range [0, 2), got :x")
+(f 0) (true 1)
+(f 1.5) (false "expected integer key for array in range [0, 2), got 1.5")
+(f 5) (false "expected integer key for tuple in range [0, 2), got 5")
+(f -1) (false "expected integer key for tuple in range [0, 2), got -1")
+(f :x) (false "expected integer key for tuple in range [0, 2), got :x")
+(f 0) (true 1)
+(f 1.5) (false "expected integer key for tuple in range [0, 2), got 1.5")
+(f 5) (false "expected integer key for string in range [0, 2), got 5")
+(f -1) (false "expected integer key for string in range [0, 2), got -1")
+(f :x) (false "expected integer key for string in range [0, 2), got :x")
+(f 0) (true 97)
+(f 1.5) (false "expected integer key for string in range [0, 2), got 1.5")
+(f 5) (false "expected integer key for buffer in range [0, 2), got 5")
+(f -1) (false "expected integer key for buffer in range [0, 2), got -1")
+(f :x) (false "expected integer key for buffer in range [0, 2), got :x")
+(f 0) (true 97)
+(f 1.5) (false "expected integer key for buffer in range [0, 2), got 1.5")
+(f 5) (false "expected string, symbol, keyword, array, tuple, table, struct or buffer, got 5")
+(f -1) (false "expected string, symbol, keyword, array, tuple, table, struct or buffer, got -1")
+(f :x) (false "expected integer key for keyword in range [0, 1), got ab")
+(f 0) (false "expected string, symbol, keyword, array, tuple, table, struct or buffer, got 0")
+(f 1.5) (false "expected string, symbol, keyword, array, tuple, table, struct or buffer, got 1.5")
+(f 5) (true nil)
+(f :a) (true 1)
+(f 5) (true nil)
+(f :a) (true 1)
+(ar 5) (false "expected integer key for array in range [0, 2), got 5")
+(s 5) (false "expected integer key for string in range [0, 2), got 5")
+(:a tb) (true nil)
+(:a st) (true nil)
+(:str @{:str "k"}) (false "expected integer key for string in range [0, 1), got <table ADDR>")
+((keyword "a") tb 2) (false "1 called with 2 arguments, possibly expected 1")
+(map ar [0 1 2]) (false "expected integer key for array in range [0, 2), got 2")
+(map tb [:a :b]) (true @[1 nil])
+(map :a [@{:a (fn [x &] :called)}]) (true @[:called])
+(keep :a [@{:a (fn [x] :called)}]) (true @[:called])
+(filter tb [:a :b]) (true @[:a])
+(3 ar) (false "expected integer key for array in range [0, 2), got 3")
+(nil 1) (false "expected string, symbol, keyword, array, tuple, table, struct or buffer, got 1")
+(true ar) (false "expected integer key for array in range [0, 2), got true")
+(5 "abc") (false "expected integer key for string in range [0, 3), got 5")
+(reduce tb 0 [1]) (false "<table ADDR> called with 2 arguments, possibly expected 1")
+(find tb [:z :a]) (true :a)
+(map {1 :one} [1 2]) (true @[:one nil])
+(map + [1 2] [3 4]) (true @[4 6])
+(map (fn [x &opt y] [x y]) [1 2]) (true @[(1 nil) (2 nil)])
+(mapcat {1 [1 1]} [1 1]) (true @[1 1 1 1])
+(keep isgood [1 5 2]) (true @[true true])
+(count isgood [1 5 2]) (true 2)
+(filter isgood [1 5 2]) (true @[1 2])
+(find isgood [7 2]) (true 2)
+(find-index isgood [7 2]) (true 1)
+(all isgood [1 2]) (true true)
+(some isgood [9]) (true nil)
+(every? [1 2]) (true 2)
+(any? [nil 2]) (true 2)
+(take-while isgood [1 2 5 1]) (true (1 2))
+(drop-while isgood [1 2 5 1]) (true (5 1))
+(take-until isgood [5 1]) (true (5))
+(drop-until isgood [5 1]) (true (1))
+(partition-by isgood [1 2 5]) (true @[@[1 2] @[5]])
+(group-by isgood [1 2 5]) (true @{true @[1 2]})
+(sort-by (short-fn ($ :n)) (array (splice objs))) (true @[{:k "a" :n 1} {:k "b" :n 2} {:k "c" :n 3}])
+(sorted-by {1 5 2 4 3 3} [1 2 3]) (true @[3 2 1])
+(update @{:a 1} :a {1 :got}) (true @{:a :got})
+(update-in @{:a {:b 1}} [:a :c] {1 :got}) (false "expected array, table or buffer, got <struct ADDR>")
+(reduce2 + [1 2 3]) (true 6)
+(accumulate + 0 [1 2 3]) (true @[1 3 6])
+(accumulate2 max [1 3 2]) (true @[1 3 3])
+(extreme > [1 3 2]) (true 3)
+((comp {2 :two} inc) 1) (true :two)
+((complement isgood) 1) (true false)
+((juxt {1 :a} inc) 1) (true (:a 2))
+((partial get {1 2}) 1) (true 2)
+(apply {1 2} [1]) (true 2)
+(apply [1 2] [1]) (true 2)
+(walk {1 2} [1 1]) (true (2 2))
+(prewalk identity [1 [2]]) (true (1 (2)))
+(postwalk (short-fn (if (number? $) (inc $) $)) [1 [2]]) (true (2 (3)))
+(string/replace "a" {"a" "b"} "aaa") (true "<struct ADDR>aa")
+(string/replace-all "a" string/ascii-upper "aba") (true "AbA")
+(peg/replace-all "a" {"a" "x"} "aba") (true @"<struct ADDR>b<struct ADDR>")
+(peg/match (quasiquote (cmt (<- 1) (unquote {"a" 5}))) "a") (false "grammar error in (cmt\n (<- 1)\n {\"a\" 5}), expected function or cfunction, got <struct ADDR>")
+(peg/match (quasiquote (/ (<- 1) {"a" 5})) "a") (true @[5])
+(tabseq [k :in [1 2]] k (isgood k)) (true @{1 true 2 true})
+(seq [k :in objs :when (k :n)] (:k k)) (false "expected integer key for string in range [0, 1), got <struct ADDR>")
+(map :missing objs) (false "unknown method :missing invoked on <struct ADDR>")
+(map 0 [[1 2] "ab"]) (true @[1 97])
+(map (quote x) [{(quote x) 1}]) (true @[1])
+(:k 1) (false "unknown method :k invoked on 1")
+(:upper "abc") (false "unknown method :upper invoked on \"abc\"")
+(:k nil) (false "unknown method :k invoked on nil")
+(objs :n) (false "expected integer key for tuple in range [0, 3), got :n")
+((objs 0) :n) (true 3)
+(sort @[3 1 2] {1 2}) (false "<struct ADDR> called with 2 arguments, possibly expected 1")
+(sum (map length ["a" "bb"])) (true 3)
+(max-of [1 2]) (true 2)
+(interleave [1 2] [3 4]) (true @[1 3 2 4])
+(map (fn [&keys {:a a}] a) [:a] [1]) (true @[1])
+(merge-into @{} {:a 1} nil) (false "expected iterable type, got nil")
+(map [5 6 7] [2 3]) (false "expected integer key for tuple in range [0, 3), got 3")
+(reduce [1 2] 0 [1]) (false "<tuple ADDR> called with 2 arguments, possibly expected 1")
+{"key0xxxxxxxxxxxxxxxxxxxxx" 0 "key10xxxxxxxxxxxxxxxxxxxxx" 10 "key11xxxxxxxxxxxxxxxxxxxxx" 11 "key12xxxxxxxxxxxxxxxxxxxxx" 12 "key13xxxxxxxxxxxxxxxxxxxxx" 13 "key14xxxxxxxxxxxxxxxxxxxxx" 14 "key15xxxxxxxxxxxxxxxxxxxxx" 15 "key16xxxxxxxxxxxxxxxxxxxxx" 16 "key17xxxxxxxxxxxxxxxxxxxxx" 17 "key18xxxxxxxxxxxxxxxxxxxxx" 18 "key19xxxxxxxxxxxxxxxxxxxxx" 19 "key1xxxxxxxxxxxxxxxxxxxxx" 1 "key20xxxxxxxxxxxxxxxxxxxxx" 20 "key21xxxxxxxxxxxxxxxxxxxxx" 21 "key22xxxxxxxxxxxxxxxxxxxxx" 22 "key23xxxxxxxxxxxxxxxxxxxxx" 23 "key24xxxxxxxxxxxxxxxxxxxxx" 24 "key25xxxxxxxxxxxxxxxxxxxxx" 25 "key26xxxxxxxxxxxxxxxxxxxxx" 26 "key27xxxxxxxxxxxxxxxxxxxxx" 27 "key28xxxxxxxxxxxxxxxxxxxxx" 28 "key29xxxxxxxxxxxxxxxxxxxxx" 29 "key2xxxxxxxxxxxxxxxxxxxxx" 2 "key30xxxxxxxxxxxxxxxxxxxxx" 30 "key31xxxxxxxxxxxxxxxxxxxxx" 31 "key32xxxxxxxxxxxxxxxxxxxxx" 32 "key33xxxxxxxxxxxxxxxxxxxxx" 33 "key34xxxxxxxxxxxxxxxxxxxxx" 34 "key35xxxxxxxxxxxxxxxxxxxxx" 35 "key36xxxxxxxxxxxxxxxxxxxxx" 36 ...}
+{-50 -50 -43 -43 -36 -36 -29 -29 -22 -22 -15 -15 -8 -8 -1 -1 6 6 13 13 20 20 27 27 34 34 41 41 48 48}
+{1.5 1 false 1 true 1 "12345678" 1 "123456789" 1 "s" 1 sym 1 :a-long-keyword-name 1 :kw 1 () 1 (1 2) 1 (3 4) 1 ("a" :b c) 1 ("long string here" 12.25) 1}
+{:a 1 :b 2 :c 3 :d 4 :e 5 (1 (2 3)) 3}
+@{-7.25 3 -3 6 1.5 2 100000 5 1e+100 4}
+<function mk><function inner><function named><function kw><function area><function sq><function short-fn><function map><cfunction print><cfunction string/join><function partial>
+((mk) 1) (false "<function inner> called with 1 argument, expected 0")
+((fn :kw [x] 1)) (false "<function kw> called with 0 arguments, expected 1")
+(apply shapes/area [1 2 3]) (false "<function area> called with 3 arguments, expected 1")
+left
+h 2
+after 1
+after 3
+i 1
+d 1
+d 2
+i 3
+d 3
+loop 0
+loop 1
+closing 2
+bad 21
+cleanup
+error: inner
+  in defer [realprogs.janet] on line 72, column 53
+  in try [realprogs.janet] on line 72, column 28
+  in defer [realprogs.janet] on line 72, column 53
+  in try [realprogs.janet] on line 72, column 28
+@[1 2 3 0 2 6 0 8 30]
+@"abcabcab"
+1
+1
+1
+(string/find "b" "aaab" 1) (true 3)
+(string/find "ab" @"xxabab" 3) (true 4)
+(string/find "abc" "ab") (true nil)
+(string/has-suffix? "bc" "abc") (true true)
+(string/has-prefix? "abcd" "abc") (true false)
+1.500 -1.500 2.600
+(:k 5)
+7
+@{4 4 :a @{2 3} :k 5 :q 7 :z 3}
+a0
+c0
+b0
+a1
+b1
+c1
+a2
+c2
+b2
+main 1

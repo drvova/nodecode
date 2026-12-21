@@ -255,23 +255,23 @@
     (buffer/push b m (string/repeat " " (- width (length m)))))
   [(string b) rows])
 
-(defn- plen [prompt cols]
-  (var p (length prompt))
+(defn- plen [ps cols]
+  (var p (length ps))
   (while (and (> p 0) (> (+ p 16) cols)) (-- p))
   p)
 
 (defn render
   "shell.c's refresh: the bytes that redraw prompt and line on a cols-wide terminal, with
   the prompt truncated and the line scrolled so the cursor stays on screen."
-  [prompt st cols]
-  (def p (plen prompt cols))
+  [ps st cols]
+  (def p (plen ps cols))
   (var buf (st :buf))
   (var pos (st :pos))
   (while (>= (+ p pos) cols)
     (set buf (string/slice buf 1))
     (-- pos))
   (when (> (+ p (length buf)) cols) (set buf (string/slice buf 0 (- cols p))))
-  (string "\r" (string/slice prompt 0 p) buf "\e[0K\r"
+  (string "\r" (string/slice ps 0 p) buf "\e[0K\r"
           (if (> (+ pos p) 0) (string "\e[" (+ pos p) "C") "")))
 
 (defn editing-supported?

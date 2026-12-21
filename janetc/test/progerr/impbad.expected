@@ -1,0 +1,5 @@
+start
+start
+error: unk.janet:4:12: compile error: unknown symbol zz
+  in thunk [impbad.janet] (tail call) on line 2, column 1
+exit 1

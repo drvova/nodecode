@@ -1,0 +1,4 @@
+start
+dep.janet:2:40: compile warning (normal): deprec is deprecated
+dep.janet:3:39: compile warning (normal): ww is deprecated
+exit 0

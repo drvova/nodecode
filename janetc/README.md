@@ -4,7 +4,7 @@ An ahead-of-time compiler, written in Chez Scheme. It reads `.janet` source, low
 R6RS top-level program, and compiles that program at `optimize-level 3` into native machine code.
 
 ```
-scheme --script janetc/janetc.ss run       prog.janet             # compile natively, then run
+scheme --script janetc/janetc.ss run       [-o DIR] prog.janet [args...]   # compile natively, then run
 scheme --script janetc/janetc.ss build     prog.janet [-o DIR] [--exe]
 scheme --script janetc/janetc.ss --emit-ss prog.janet             # print the generated Scheme
 janetc/test/run.sh                                                # golden tests, .so and executable (each run killed after JANETC_TEST_TIMEOUT s, default 120)
@@ -57,7 +57,7 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 | `:kw`           | interned `jkw` record                                                                      |
 | `[..]` tuple    | vector. A quoted paren form is a list, and the runtime accepts both                        |
 | `@[..]`         | `jarray`, a growable vector                                                                |
-| `{..}` / `@{..}`| immutable / mutable `equal?` hashtable. Table prototypes live in a weak side table       |
+| `{..}` / `@{..}`| immutable / mutable hashtable whose keys compare as `=` does. Table prototypes live in a weak side table |
 | `@".."`         | `jbuffer`, a growable bytevector                                                           |
 | fiber           | `jfiber`, driven by one-shot `call/1cc` continuations                                      |
 
@@ -122,9 +122,24 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   a tuple and a trailing `$` requires the exact length. Struct patterns match dictionaries that hold every
   key. Anything else is compared with `=`. Guards run as soon as their pattern binds, not after the whole
   pattern as in Janet, so a guard cannot name a symbol bound later in the same pattern.
-- **Modules.** `(import ./path)` (with `:as name` or `:prefix "p/"`) and `(use ./path)` splice the module's
-  forms in at compile time. The module's top-level names are renamed to `prefix/name`
-  throughout the module, including in macro templates. Each module/prefix pair is included once.
+- **main.** As the janet CLI does for a script, a program whose top level binds `main` (itself,
+  or through `use`) calls it with `(dyn :args)` once its top-level forms have run; `run` takes
+  the arguments after the program's name.
+- **Modules.** `(import ./path)` (with `:as name`, `:prefix "p/"`, `:only [names]`, `:export true`
+  or `:fresh true`) and `(use ./path ...)` compile the module's forms in place, once however many
+  modules import it, as Janet's module cache does. A module is lowered in a scope of its own: it
+  sees the core and its own imports, not its importer's names, and its top-level names get
+  Scheme names of their own, so equal names in two modules never meet and a function shows its
+  own name. Its public names (macros included) enter the importer's scope under the prefix; only
+  `:export true` passes them on. `(dyn :current-file)` is the module's path while its forms run.
+  A module loaded this way is loaded again by a run-time `require` or `import*` of the same path.
+- **Compile errors and warnings.** A program that does not parse or compile is reported on stderr as
+  Janet does (`file:line:col: compile error: ...`), and `build` stops with status 1. Janet runs each
+  top-level form before it compiles the next, so `run` then runs the forms before the error (an
+  imported module's too), prints the error and exits with 1. An error in a macro is reported
+  without the macro's own stack frames. Warnings of the `:normal` level and below (a binding that
+  shadows a macro, a deprecated binding, wrong `&named` arguments, `maclintf`) are printed on
+  stderr when the program is built, before anything runs.
 - **Macros.** `defmacro` bodies are lowered and `eval`ed at compile time, in an environment holding the
   same runtime library. Top-level `defn`s are evaluated there too, so macros can call them, and
   top-level `def`/`var` values are computed there the first time a macro reads them (so top-level
@@ -229,7 +244,7 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   (`:normal`). An `if` whose condition is a literal, a quoted form or (inside a function) a
   `def` of one reports its untaken branch as `dead code, consider removing ...` (`:strict`);
   `if-let` is boot.janet's, so `(if-let [_ nil] ...)` does too. Lints carry no line or column.
-  The macro-shadowing lint and the unused-binding lint are not produced, and `*optimize*` is
+  The macro-shadowing lint is not produced here (it is for the program itself), and `*optimize*` is
   accepted but has no effect. An environment's `:missing-symbol` function supplies a binding
   entry for an unknown symbol, as in `compile.c`; `defglobal` and `varglobal` are boot.janet's.
 - **Special forms and macro values.** As in Janet, `def var fn do if quote quasiquote unquote
@@ -744,8 +759,8 @@ extra arguments, and replace copies the text before the start; as there, a tuple
   do their own search and do not consult them. `ev/to-file` shares the stream's ports instead of
   duplicating its descriptor, so closing the file closes the stream. `debug/arg-stack` is always
   empty (janetc fibers have no value stack). `debug/lineage` follows the fibers `resume` has
-  entered, below the root task. A function named by a keyword (`(fn :name [x] ...)`) compiles,
-  but prints as anonymous.
+  entered, below the root task. A function named by a keyword (`(fn :name [x] ...)`) shows that
+  name, which it does not bind.
 - Collection builtins follow `array.c`, `buffer.c`, `tuple.c` and `struct.c`, including `array/join`,
   `buffer/blit`, `buffer/push-at`, `buffer/format-at`, `buffer/from-bytes`, `tuple/join`, `tuple/type`,
   `struct/with-proto`, `struct/getproto`, `getproto`, `keyword/slice` and `symbol/slice`. `put` past a

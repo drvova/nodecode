@@ -163,7 +163,7 @@
 (defn- tty-getline
   "One line edited on the terminal: the line with its newline, nil at end of input, or
   :cancel. false when the terminal cannot be put in raw mode."
-  [prompt env]
+  [ps env]
   (if-let [saved (janetc/tty :raw)]
    (do
     (def st (le/new-state history))
@@ -177,8 +177,8 @@
       (err-out text)
       (set below rows)
       (err-out "\e[" below "A"))
-    (defn refresh [] (out (le/render prompt st cols)))
-    (out (string/slice prompt 0 (min (length prompt) (max 0 (- cols 16)))))
+    (defn refresh [] (out (le/render ps st cols)))
+    (out (string/slice ps 0 (min (length ps) (max 0 (- cols 16)))))
     (var result nil)
     (var reading true)
     (while reading
@@ -215,11 +215,11 @@
     result)
    false))
 
-(defn- getline [prompt env]
+(defn- getline [ps env]
   (cond
-    raw-stdin (do (out prompt) (file/read stdin :line))
+    raw-stdin (do (out ps) (file/read stdin :line))
     (and (os/isatty stdin) (le/editing-supported? (os/getenv "TERM")))
-    (let [r (tty-getline prompt env)]
+    (let [r (tty-getline ps env)]
       (if (= r false) (file/read stdin :line) r))
     (file/read stdin :line)))
 

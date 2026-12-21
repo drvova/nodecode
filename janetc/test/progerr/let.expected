@@ -1,0 +1,3 @@
+start
+let.janet:2:1: compile error: error: (macro) expected even number of bindings to let
+exit 1

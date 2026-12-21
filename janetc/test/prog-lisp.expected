@@ -1,0 +1,38 @@
+(+ 1 2 3) => 6
+(define x 10) => x
+(* x x) => 100
+(define (fact n) (if (< n 2) 1 (* n (fact (- n 1))))) => fact
+(fact 10) => 3628800
+(fact 20) => 2.43290200817664e+18
+(define (map f l) (if (null? l) (quote ()) (cons (f (car l)) (map f (cdr l))))) => map
+(map (lambda (x) (* x x)) (quote (1 2 3 4 5))) => (1 4 9 16 25)
+(define (fold f acc l) (if (null? l) acc (fold f (f acc (car l)) (cdr l)))) => fold
+(fold + 0 (map (lambda (x) (/ x 2)) (list 1 2 3))) => 3
+(define (make-counter) (let ((n 0)) (lambda () (set! n (+ n 1)) n))) => make-counter
+(define c (make-counter)) => c
+(c) => 1
+(c) => 2
+(c) => 3
+(define i 0) => i
+i=0
+i=1
+i=2
+(while (< i 3) (display (str "i=")) (display i) (newline) (set! i (+ i 1))) => nil
+(cond ((> 1 2) (quote a)) ((= 1 1) (str "yes\n\"q\"")) (else (quote c))) => "yes\n\"q\""
+(and 1 #f 2) => #f
+(or #f #f 7) => 7
+(append (quote (1 2)) (quote (3)) (quote (4 (5 6)))) => (1 2 3 4 (5 6))
+-3.25 => -3.25
+error: unbound symbol: foo status error
+(define x 1) => x
+error: not callable: 1 status error
+(define (f a b) a) => f
+error: f: expected 2 args, got 1 status error
+error: expected ) at 1:7 status error
+error: unexpected ")" at 1:8 status error
+error: unterminated string status error
+(car 5) => nil
+no error
+error: set!: unbound nope status error
+(define (fib n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2))))) => fib
+fib: 0,1,1,2,3,5,8,13,21,34,55,89,144,233,377,610,987,1597,2584,4181

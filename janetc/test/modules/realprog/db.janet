@@ -1,0 +1,12 @@
+(import ./util :as u)
+(import ./sub/util)
+(def- rows @[])
+(def limits {:max 3})
+(defn insert [row]
+  (when (>= (length rows) (limits :max)) (errorf "table full: %d" (length rows)))
+  (array/push rows (merge row {:id (util/next-id)}))
+  (u/tick)
+  (length rows))
+(defn all-rows [] (map freeze rows))
+(defn find [id] (first (filter |(= id ($ :id)) rows)))
+(defn- hidden [] 1)

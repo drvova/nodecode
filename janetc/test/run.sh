@@ -134,6 +134,27 @@ for src in "$root"/test/stacktrace/*.janet; do
     echo "FAIL stacktrace $name fallback diagnostic"; cat "$work/st.err"; status=1
   fi
 done
+# Programs with errors or warnings (test/progerr), run with arguments: NAME.expected is real
+# Janet's stdout, its stderr without boot.janet's frames, and its exit status. A build of a
+# program that does not compile reports the same error and exits with status 1.
+for src in "$root"/test/progerr/*.janet; do
+  name=$(basename "$src" .janet)
+  rc=0
+  (cd "$root/test/progerr" && ${SCHEME:-scheme} --script "$root/janetc.ss" run -o "$work/pe-$name" "$name.janet" a b >"$work/pe.out" 2>"$work/pe.err") || rc=$?
+  { cat "$work/pe.out" "$work/pe.err"; echo "exit $rc"; } >"$work/pe.all"
+  if diff "$work/pe.all" "$root/test/progerr/$name.expected" >/dev/null; then
+    echo "ok   progerr $name"
+  else
+    echo "FAIL progerr $name"; diff "$work/pe.all" "$root/test/progerr/$name.expected" || true; status=1
+  fi
+  if grep -q '^[^ ]*: \(compile\|parse\) error: ' "$root/test/progerr/$name.expected"; then
+    rc=0
+    (cd "$root/test/progerr" && ${SCHEME:-scheme} --script "$root/janetc.ss" build "$name.janet" -o "$work/pb-$name" >/dev/null 2>"$work/pe.err") || rc=$?
+    if [ "$rc" != 1 ] || ! diff "$work/pe.err" <(grep '^[^ ]*: \(compile\|parse\) \(error\|warning\)' "$root/test/progerr/$name.expected") >/dev/null; then
+      echo "FAIL progerr $name (build)"; cat "$work/pe.err"; status=1
+    fi
+  fi
+done
 if ${SCHEME:-scheme} --script "$root/test/address-check.ss" >"$work/addr.out"; then
   echo "ok   addresses ($(head -1 "$work/addr.out"))"
 else

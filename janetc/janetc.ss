@@ -227,6 +227,7 @@
     (cond [(null? args)
            (and (memq cmd '(run build)) input
                 (string-append (or out (string-append (path-root (path-last input)) ".build")) "/obj/libs"))]
+          [(and input (eq? cmd 'run)) (loop '() cmd input out)]
           [(member (car args) '("run" "build")) (loop (cdr args) (string->symbol (car args)) input out)]
           [(string=? (car args) "--emit-ss") (loop (cdr args) 'emit input out)]
           [(string=? (car args) "-o") (if (null? (cdr args)) #f (loop (cddr args) cmd input (cadr args)))]
@@ -262,7 +263,7 @@
     path))
 
 (define (usage)
-  (display "usage: scheme --script janetc.ss (run|build|--emit-ss) <input.janet> [-o DIR] [--exe]\n"
+  (display "usage: scheme --script janetc.ss (build|--emit-ss) <input.janet> [-o DIR] [--exe]\n       scheme --script janetc.ss run [-o DIR] <input.janet> [args...]\n"
            (current-error-port))
   (exit 2))
 
@@ -295,10 +296,21 @@
 
 ;; Runtime eval is always available: the lowering library and the prelude source are linked
 ;; into every output.
+;; An error in the program is reported on stderr as Janet does, with its compile warnings. A
+;; build then stops with status 1; a run goes on with a program that runs the forms before the
+;; error, as Janet has by then, and prints the error itself.
+(define run? #f)
 (define (generate input . janet-exe)
   (let* ([prelude-file (string-append lib-dir "/janet/prelude.janet")]
-         [body (lower-program (read-janet-file input) (path-parent input)
-                              (read-janet-file prelude-file) input)]
+         [body (let-values ([(body warnings err)
+                             (lower-program/report (read-janet-program input) (path-parent input)
+                                                   (read-janet-file prelude-file) input)])
+                 (unless (equal? input cli-src) (for-each (lambda (w) (display w (current-error-port))) warnings))
+                 (when (and err (not (and run? body)))
+                   (display err (current-error-port))
+                   (exit 1))
+                 (flush-output-port (current-error-port))
+                 body)]
          ;; disasm of a native function compiles its recorded source form to bytecode, so a
          ;; program that keeps such records (jfn-source!) links Janet's compiler.
          [bytecode? (let scan ([e body])
@@ -706,6 +718,7 @@ int main(int argc, char **argv) {
                      (reaches-eval? (cadr program))))))
     so))
 
+(define prog-args '())
 (define (main args)
   (let loop ([args args] [cmd #f] [input #f] [out #f] [exe? #f])
     (cond
@@ -715,8 +728,13 @@ int main(int argc, char **argv) {
          [(emit) (let-values ([(a stripped) (annotate-sites (generate input))]) (for-each pretty-print stripped))]
          [(build) (let ([so (build input out exe?)])
                     (printf "built ~a~a\n" so (if exe? (format " and ~a" (path-root so)) "")))]
-         [else (let ([so (build input out #f)])
+         ;; The program sees the command line janet would give the script: its path and arguments.
+         [else (set! run? #t)
+               (let ([so (build input out #f)])
+                 (command-line (cons input prog-args))
                  (load so))])]
+      ;; What follows run's program is the program's.
+      [(and input (eq? cmd 'run)) (set! prog-args args) (loop '() cmd input out exe?)]
       [(member (car args) '("run" "build" "--emit-ss"))
        (loop (cdr args) (cond [(string=? (car args) "run") 'run] [(string=? (car args) "build") 'build] [else 'emit])
              input out exe?)]

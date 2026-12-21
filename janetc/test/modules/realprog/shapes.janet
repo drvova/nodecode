@@ -1,0 +1,11 @@
+(def- pi* 3)
+(defn- sq [x] (* x x))
+(defn area "Area." [r] (* pi* (sq r)))
+(var counter 0)
+(defn bump [] (++ counter) counter)
+(defmacro unless* [c & body] ~(if ,c nil (do ,;body)))
+(defn boom [x]
+  (when (nil? x)
+    (error "nil shape"))
+  (+ 1 (sq x)))
+(defn get-sq [] sq)

@@ -1,0 +1,3 @@
+start
+mis.janet:3:17: parse error: mismatched delimiter ], ( opened at line 3, column 3
+exit 1

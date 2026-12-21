@@ -1,0 +1,41 @@
+producer a finished
+producer b finished
+producer c finished
+handled 15 by 3
+a @[0 1 4 9 16]
+b @[0 1 4]
+c @[0 1 4 9 16 25 36]
+  a sent 0
+  a sent 1
+  a sent 2
+  a sent 3
+  a sent 4
+  b sent 0
+  c sent 0
+  b sent 1
+  b sent 2
+  c sent 1
+  c sent 2
+  c sent 3
+  c sent 4
+  c sent 5
+  c sent 6
+-- gather
+@[:slow :fast 3]
+false gather boom
+-- supervisor
+ok fine dead
+error bad worker error
+-- select
+c2 two
+gave true
+:close
+nil
+false deadline expired
+-- lock and pipeline
+@[10 30 50 70]
+ticks 5
+-- cancel
+victim got: stop it
+cancelled dead
+sum 199690120
