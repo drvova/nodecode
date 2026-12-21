@@ -64,7 +64,8 @@ printf '\n# edited\n' >> "$work/j/cli/janet.janet"; touch -d 2001-01-01 "$work/j
 build f
 [ "$(cat "$cli.fp")" != "$fp1" ] || fail "CLI not rebuilt after an edit with an old mtime"
 fp2=$(cat "$cli.fp"); build g; [ "$(cat "$cli.fp")" = "$fp2" ] || fail "CLI rebuilt without a change"
-[ -e "$base/petite-stripped.boot.fp" ] || [ -e "$base/petite-vfasl.boot.fp" ] || fail "no petite.boot variant stamp"
+# Chez 9.5 strips petite.boot beside the sets; Chez 10's base boot holds libraries, so it is in their set.
+[ -e "$base/petite-stripped.boot.fp" ] || ls "$base"/*/vfasl*.boot.fp >/dev/null 2>&1 || fail "no petite.boot variant stamp"
 # An unwritable cache (its root is a regular file): the build compiles the libraries under its obj
 # directory, the compiler loads those same objects, and programs (eval included) run.
 : > "$work/notadir"
