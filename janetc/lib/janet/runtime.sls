@@ -123,7 +123,7 @@
       (active-tasks #f)       ; eq-hashtable of this thread's tasks, made on first use
       (pollers '())           ; tasks waiting on the OS: (fiber . check)
       (parked 0))             ; count of tasks waiting on anything
-    ;; Hot: a register each. Free: 10-15.
+    ;; Hot: a register each. Free: 8 and 10-15.
     (current-fiber 0 #f)
     (root-fiber 1 #f)
     (base-launch 2 #f)
@@ -131,8 +131,7 @@
     (ready-tail 4 '())
     (timers 5 '())            ; (wake-seconds fiber . value), soonest first
     (tf-stack 6 (make-vector 64 #f))
-    (tf-sp 7 -2)
-    (tf-tail 8 #f))
+    (tf-sp 7 -2))
   ;; Janet strings are byte strings. Here each byte is one Chez character (U+0000-U+00FF), and
   ;; the program's ports use Latin-1, which maps those characters to bytes one to one; UTF-8
   ;; text therefore passes through byte for byte. Text crossing into the OS (paths, the
@@ -1999,14 +1998,19 @@
     (let ([fs (jframes-get)])
       (when (pair? fs) (let ([fr (car fs)]) (vector-set! fr 3 line) (vector-set! fr 4 col)))))
   ;; Uncaught-error frames, recorded by every program that does not use debug/stack
-  ;; (lower-program). The running fiber's frames live in a vector in registers: slot i holds a
-  ;; function's static #(name source tail?) and slot i+1 the (line . column) of the call it
-  ;; makes; tf-sp is the innermost frame's slot (-2: none). A Janet function claims its slot on
-  ;; entry (jtf-enter returns it), each call site makes it the innermost again with the call's
-  ;; position, and every exit that is not a tail call pops it (jtf-exit). A tail call raises
-  ;; tf-tail: a Janet function entered then takes over the caller's slot, marked (tail call);
-  ;; a builtin leaves the caller in place, as a C function in Janet. Prelude (boot.janet)
-  ;; functions have no source and are not printed. resume-raw swaps these per fiber.
+  ;; (lower-program). The running fiber's frames live in a vector in registers: slot i (even)
+  ;; holds a function's static #(name source tail?) and slot i+1 the position of the call it
+  ;; makes (line * 2^24 + column: a fixnum store needs no GC write barrier; tf-pos in
+  ;; lower.sls). tf-sp is the innermost frame's slot (-2: none). A Janet function claims its
+  ;; slot on entry (jtf-enter returns it), each call site makes it the innermost again with the
+  ;; call's position, and every exit that is not a tail call pops it (jtf-exit). A tail call
+  ;; from slot i sets tf-sp to the odd i-1: a Janet function entered then takes over slot i,
+  ;; marked (tail call); a builtin leaves the caller in place, as a C function in Janet.
+  ;; (tf-top rounds an odd tf-sp up to the innermost slot.) This keeps a call's bookkeeping to
+  ;; a few loads and stores: fib-style code pays about as little as it can for traces.
+  ;; Prelude (boot.janet) functions have no source and are not printed. resume-raw swaps these
+  ;; per fiber.
+  (define-syntax tf-top (syntax-rules () [(_ sp) (fxlogand (fx+ sp 1) -2)]))
   (define (jtf-grow! i d)
     (let* ([old tf-stack] [new (make-vector (fx* 2 (fx+ i 2)) #f)])
       (do ([k 0 (fx+ k 1)]) ((fx= k (vector-length old))) (vector-set! new k (vector-ref old k)))
@@ -2015,27 +2019,30 @@
   (define-syntax jtf-enter
     (syntax-rules ()
       [(_ d0 d1)
-       (let* ([t tf-tail] [i (if t tf-sp (fx+ tf-sp 2))] [d (if t d1 d0)] [s tf-stack])
-         (when t (set! tf-tail #f))
-         (if (fx< (fx+ i 1) (vector-length s)) (vector-set! s i d) (jtf-grow! i d))
+       (let* ([sp tf-sp] [i (fxlogand (fx+ sp 2) -2)] [d (if (fxodd? sp) d1 d0)] [s tf-stack])
+         ;; A recursive function finds its own descriptor in the slot most times: comparing
+         ;; first skips the store's write barrier.
+         (if (fx< (fx+ i 1) (vector-length s))
+             (unless (eq? (vector-ref s i) d) (vector-set! s i d))
+             (jtf-grow! i d))
          (set! tf-sp i)
          i)]))
   (define-syntax jtf-call
     (syntax-rules ()
-      [(_ i pos) (begin (vector-set! tf-stack (fx+ i 1) pos) (set! tf-sp i) (set! tf-tail #f))]))
+      [(_ i pos) (begin (vector-set! tf-stack (fx+ i 1) pos) (set! tf-sp i))]))
   ;; A call site in a lambda of janetc's own (not a Janet function), which may run on another
   ;; fiber than the slot's.
   (define-syntax jtf-call-safe
     (syntax-rules ()
       [(_ i pos) (let ([s tf-stack])
                    (when (fx< (fx+ i 1) (vector-length s))
-                     (vector-set! s (fx+ i 1) pos) (set! tf-sp i) (set! tf-tail #f)))]))
+                     (vector-set! s (fx+ i 1) pos) (set! tf-sp i)))]))
   ;; A caught error unwinds the frames (try).
   (define-syntax jtf-sp (syntax-rules () [(_) tf-sp]))
-  (define-syntax jtf-sp-set! (syntax-rules () [(_ v) (begin (set! tf-sp v) (set! tf-tail #f))]))
+  (define-syntax jtf-sp-set! (syntax-rules () [(_ v) (set! tf-sp (tf-top v))]))
   (define-syntax jtf-tail
     (syntax-rules ()
-      [(_ i pos) (begin (vector-set! tf-stack (fx+ i 1) pos) (set! tf-sp i) (set! tf-tail #t))]))
+      [(_ i pos) (begin (vector-set! tf-stack (fx+ i 1) pos) (set! tf-sp (fx- i 1)))]))
   (define-syntax jtf-exit
     (syntax-rules () [(_ i) (set! tf-sp (fx- i 2))]))
   ;; Top-level forms run as Janet's "thunk" frame (slot 0 of the root fiber), which Janet
@@ -2043,18 +2050,18 @@
   (define (jframe-top-init! src)
     (when (fx< (vector-length tf-stack) 2) (set! tf-stack (make-vector 64 #f)))
     (vector-set! tf-stack 0 (vector "thunk" src #t))
-    (vector-set! tf-stack 1 '(0 . 0))
+    (vector-set! tf-stack 1 0)
     (set! tf-sp 0))
   ;; The running fiber's recorded frames, innermost first, as display-frames takes them.
   (define (tf-snapshot)
     (let ([s tf-stack])
-      (let loop ([i tf-sp] [acc '()])
+      (let loop ([i (tf-top tf-sp)] [acc '()])
         (if (fx< i 0)
             (reverse acc)
             (let ([d (vector-ref s i)] [p (vector-ref s (fx+ i 1))])
               (loop (fx- i 2)
                     (if (and (vector? d) (vector-ref d 1))
-                        (cons (vector #f (vector-ref d 0) #f (if (pair? p) (car p) 0) (if (pair? p) (cdr p) 0)
+                        (cons (vector #f (vector-ref d 0) #f (if (fixnum? p) (fxsra p 24) 0) (if (fixnum? p) (fxlogand p 16777215) 0)
                                       (vector-ref d 1) (vector-ref d 2))
                               acc)
                         acc)))))))
@@ -2241,7 +2248,7 @@
   ;; resumer keeps the child's frames first, as debug.c prints the fiber chain.
   (define failed-frames #f)
   (define (fiber-failed! fb c)
-    (when (fx>= tf-sp 0) (jfiber-frames-set! fb (tf-snapshot)))
+    (when (fx>= tf-sp -1) (jfiber-frames-set! fb (tf-snapshot)))
     (let ([fs (if (and failed-frames (eq? (car failed-frames) c))
                   (append (cdr failed-frames) (jfiber-frames fb))
                   (jfiber-frames fb))])
@@ -2321,14 +2328,14 @@
       (set! fiber-chain (cons fb chain))
       (unless root-fiber (set! root-fiber fb))
       (let ([pstack tf-stack] [psp tf-sp])
-        (set! tf-stack (or (jfiber-tstack fb) '#())) (set! tf-sp (jfiber-tsp fb)) (set! tf-tail #f)
+        (set! tf-stack (or (jfiber-tstack fb) '#())) (set! tf-sp (tf-top (jfiber-tsp fb)))
       (let ([r (call/1cc
                  (lambda (ret)
                    (jfiber-caller-set! fb ret)
                    (jfiber-status-set! fb 'alive)
                    (if (eq? st 'new) (fiber-start fb val) ((jfiber-k fb) val))))])
         (jfiber-tstack-set! fb (and (not (memq (jfiber-status fb) terminal-statuses)) tf-stack)) (jfiber-tsp-set! fb tf-sp)
-        (set! tf-stack pstack) (set! tf-sp psp) (set! tf-tail #f)
+        (set! tf-stack pstack) (set! tf-sp (tf-top psp))
         (set! current-fiber prev)
         (set! fiber-chain chain)
         (when (eq? root-fiber fb) (unless prev (set! root-fiber #f)))

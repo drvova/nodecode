@@ -2307,7 +2307,7 @@
                               `(,(car e) ,(walk (cadr e)) ,@(map walk (reverse (cdr r))) ,(fn-tail (car r) me)))]
                            [(and (pair? e) (eq? (car e) '%at))
                             (let ([l (cadr e)] [c (caddr e)])
-                              (tail-call (walk (cadddr e)) `(jtf-tail ,me '(,l . ,c)) `(jtf-call ,me '(,l . ,c)) restore))]
+                              (tail-call (walk (cadddr e)) `(jtf-tail ,me ,(tf-pos l c)) `(jtf-call ,me ,(tf-pos l c)) restore))]
                            [else (restore (walk e))]))
                    ;; A top-level form's tail positions: calls there are tail calls of the thunk.
                    (define (top-tail e)
@@ -2320,7 +2320,7 @@
                               `(,(car e) ,(walk (cadr e)) ,@(map walk (reverse (cdr r))) ,(top-tail (car r))))]
                            [(and (pair? e) (eq? (car e) '%at0))
                             (let ([l (cadr e)] [c (caddr e)])
-                              (tail-call (walk (cadddr e)) `(jtf-tail 0 '(,l . ,c)) `(jtf-call 0 '(,l . ,c)) (lambda (x) x)))]
+                              (tail-call (walk (cadddr e)) `(jtf-tail 0 ,(tf-pos l c)) `(jtf-call 0 ,(tf-pos l c)) (lambda (x) x)))]
                            [else (walk e)]))
                    (cond [(and (pair? e) (eq? (car e) '%frame-entry) tframed?)
                           (let ([me (temp "fi")] [src (and (not boot-frames?) (list-ref e 6))])
@@ -2330,11 +2330,11 @@
                           (fluid-let ([in-raw #t]) (cons (car e) (walk (cdr e))))]
                          [(and (pair? e) (eq? (car e) '%at) tframed?)
                           (if cur-me
-                              (tf-at (cadr e) (caddr e) (walk (cadddr e)) `(,(if in-raw 'jtf-call-safe 'jtf-call) ,cur-me '(,(cadr e) . ,(caddr e))))
+                              (tf-at (cadr e) (caddr e) (walk (cadddr e)) `(,(if in-raw 'jtf-call-safe 'jtf-call) ,cur-me ,(tf-pos (cadr e) (caddr e))))
                               (walk (cadddr e)))]
                          [(and (pair? e) (eq? (car e) '%at0))
                           (if tframed?
-                              (tf-at (cadr e) (caddr e) (walk (cadddr e)) `(,(if in-raw 'jtf-call-safe 'jtf-call) 0 '(,(cadr e) . ,(caddr e))))
+                              (tf-at (cadr e) (caddr e) (walk (cadddr e)) `(,(if in-raw 'jtf-call-safe 'jtf-call) 0 ,(tf-pos (cadr e) (caddr e))))
                               (walk (cadddr e)))]
                          [(and (pair? e) (eq? (car e) '%top-tail))
                           (if tframed? (top-tail (cadr e)) (walk (cadr e)))]
@@ -2391,6 +2391,12 @@
                                      body)])
                        (if interp? `(begin (jinterpret-fibers!) ,body) body))))
                 ,@file))))
+  ;; A call site's (line, column) as one fixnum for the uncaught-error frame vector: storing a
+  ;; fixnum needs no GC write barrier, which a pair constant would (runtime.sls tf-pos-line).
+  (define (tf-pos l c)
+    (if (and (fixnum? l) (fixnum? c) (fx>= l 0) (fx>= c 0))
+        (+ (* l 16777216) (min c 16777215))
+        0))
   ;; The interpreted-fiber switch: (setdyn :janetc-interpret-fibers true) among the program's
   ;; top-level forms. Programs with it keep local vars in jcells and top-level vars in :ref
   ;; arrays, and their fiber/new runs closures with recorded sources on the interpreter.
