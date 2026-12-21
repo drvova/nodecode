@@ -1258,4 +1258,22 @@
       (check (not= was now) (string/format "%s notch %d moved the text:\n%s" dir notch now))
       (set was now))))
 
+(deftest "band: a pinned prompt's [+N lines omitted] counts the lines it hides, a wrapped line once, at every width"
+  (defn pinned-rows [width h]
+    (def st (ig/make-state))
+    (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}
+                        "payload" {"content" "line one of the draft\nline two\nline three\nline four is longer than the width of the window here\nfive"
+                                   "disposition" "started" "role" "user"}})
+    (ig/ingest-message-fact st "assistant" (string/join (seq [i :range [0 30]] (string "Line " i " of the reply.")) "\n\n") :turn-id "t1")
+    (def [lines plains refs _ facts] (lay/transcript-line-table (lay/project-state st :width width)))
+    (def w (m/make-band-window :height h))
+    (put w :width width)
+    (m/band-window-set-lines w lines plains refs nil nil nil facts)
+    (m/band-window-goto-bottom w)
+    (map |(string/trim (lay/plain-frame-row ($ 0))) (m/band-window-visible w)))
+  (each [width h] [[30 22] [40 22] [60 18] [81 18]]
+    (def rows (pinned-rows width h))
+    (check (find |(= "[+3 lines omitted]" $) rows)
+           (string/format "%dx%d: lines two to four hidden, line four wrapped or not: %q" width h rows))))
+
 (finish)

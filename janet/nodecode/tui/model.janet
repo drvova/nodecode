@@ -181,6 +181,16 @@
       (- (- e s 2) (- head (- (inc s) from)) (if last 1 0)))
     0))
 
+(defn- band-rows-lines
+  "The lines rows [FROM, TO) of W hold, wrapped rows counting as the one
+  line they wrap: the rows that start a line, and the line FROM's row
+  continues, whose rest they hide."
+  [w from to]
+  (var n 0)
+  (for i from to
+    (when (or (= i from) (not (get-in (band-window-row w i) [3 :continues]))) (++ n)))
+  n)
+
 (def band-short-rows
   "A band this short (a short window, or one under a docked panel) ends on
   its last text: its trailing blank rows would take rows the reply needs."
@@ -554,18 +564,20 @@
     (def [from head last marker] (if (pos? omitted) (pin-cut pspan start rows) [start rows false false]))
     (when (pos? head) (array/push prefix [from head :pin]))
     (when marker
-      # One line hidden is that line, in the marker's own row: a marker
-      # would cover what it stands for and save nothing.
-      (array/push prefix (if (= 1 omitted)
-                           [(max (+ from head) (inc (pspan 0))) 1 :pin]
-                           [:omitted omitted (pspan 0)]))
       # The last line wrapped shows its first row: its last is a fragment
       # (a lone `|'), saying nothing of the prompt.  A line the rows over
       # the marker began keeps its end, the rows in order.
-      (when last
-        (var at (- (pspan 1) 2))
-        (while (and (> at (+ from head)) (get-in (band-window-row w at) [3 :continues])) (-- at))
-        (array/push prefix [(if (> at (+ from head)) at (- (pspan 1) 2)) 1 :pin])))
+      (def last-at
+        (when last
+          (var at (- (pspan 1) 2))
+          (while (and (> at (+ from head)) (get-in (band-window-row w at) [3 :continues])) (-- at))
+          (if (> at (+ from head)) at (- (pspan 1) 2))))
+      # One row hidden is that row, in the marker's own row: a marker
+      # would cover what it stands for and save nothing.
+      (array/push prefix (if (= 1 omitted)
+                           [(max (+ from head) (inc (pspan 0))) 1 :pin]
+                           [:omitted (band-rows-lines w (+ from head) (or last-at (dec (pspan 1)))) (pspan 0)]))
+      (when last (array/push prefix [last-at 1 :pin])))
     (when (> spacer 1) (array/push prefix [(dec (pspan 1)) 1]))
     # The row under the pin says how much of the answer it covers: a blank
     # there read as the answer starting mid-way.  At the bottom, where the
