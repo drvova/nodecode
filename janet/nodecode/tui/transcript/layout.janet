@@ -1276,14 +1276,19 @@
                               parts (string/split " · " t)]
                           # Too wide for one row: whole " · " parts go from the end
                           # (the time and the calls stay longest), never a lone word
-                          # wrapped; the time alone too wide is cut with its …, so
+                          # wrapped; the time alone too wide loses its "for"/"after"
+                          # (`Worked 4.5s'), then the time itself (`Worked'), never cut
+                          # inside its digits; only the bare word is cut with its …, so
                           # the line never takes a short window's rows from the reply.
+                          (def lead (peg/match ~(* (<- (to " ")) " " (+ "for " "after ") (<- (some 1)) -1)
+                                               (first parts)))
                           [(build (if (row :fork-point)
                                     (fork-line-fit row t room)
                                     (or (find |(<= (theme/text-display-width $) room)
-                                              (seq [n :down-to [(length parts) 1]]
-                                                (string/join (array/slice parts 0 n) " · ")))
-                                        (text/clip (first parts) room))))])
+                                              [;(seq [n :down-to [(length parts) 1]]
+                                                  (string/join (array/slice parts 0 n) " · "))
+                                               ;(if lead [(string (lead 0) " " (lead 1)) (lead 0)] [])])
+                                        (text/clip (if lead (lead 0) (first parts)) room))))])
         :eviction-divider (let [t (string/trim text)]
                             [(lline :text t :tone :muted :role :status :hang 2 :dim true :spans (diamond-spans t))])
         :pending-input nil
