@@ -743,7 +743,9 @@
 
 (set open-models-picker
   (fn open-models-picker
-    [model &named lands then provider tab setup select search chain]
+    [model &named lands then provider tab setup select search chain on-cancel]
+    # ON-CANCEL (model), when given, is Esc's way back (to the Connect step
+    # a provider's list was opened from) in place of closing.
     (def lands (or lands :session))
     (var state nil)
     (var aux nil)
@@ -774,10 +776,16 @@
                (cond
                  (= tokens :connect)
                  (let [here (on-tab)]
-                   (open-connect-dialog model (fn [model p] (open-models-picker model :lands lands :then then :provider p :tab here))
-                                        # Back as it was left: its tab, its search, the Connect row.
-                                        :on-cancel (fn [model] (open-models-picker model :lands lands :then then :tab here :select :connect
-                                                                                   :search (d :search)))))
+                   # The provider's list Esc's back to Connect, on that
+                   # provider: the step it came from, a step from the whole list.
+                   (defn connect [model &opt select]
+                     (open-connect-dialog model (fn [model p] (open-models-picker model :lands lands :then then :provider p :tab here
+                                                                                  :on-cancel (fn [model] (connect model p))))
+                                          # Back as it was left: its tab, its search, the Connect row.
+                                          :on-cancel (fn [model] (open-models-picker model :lands lands :then then :tab here :select :connect
+                                                                                     :search (d :search)))
+                                          :select select))
+                   (connect model))
                  (and (indexed? tokens) (= :backup (first tokens)))
                  (case (tokens 1)
                    # Asked first, Keep it on top, as /snapshots' Delete
@@ -876,12 +884,13 @@
                nil)
              :kind :models :searchable true :search (or search "") :search-placeholder "Type to search models…"
              :empty-label "Loading the model list…"
-             :hint (case lands
-                     :session "enter select  esc close  ↑↓ navigate  tab next tab"
-                     :backup "enter add as the last backup  esc back  ↑↓ navigate"
-                     # Main, Auxiliary, Decider, Backup: Tab walks them (setup
-                     # has the main one alone).
-                     (if setup "enter select  esc close  ↑↓ navigate" "enter select  esc close  ↑↓ navigate  tab next tab"))
+             :hint (string/replace "esc close" (if on-cancel "esc back" "esc close")
+                                   (case lands
+                                     :session "enter select  esc close  ↑↓ navigate  tab next tab"
+                                     :backup "enter add as the last backup  esc back  ↑↓ navigate"
+                                     # Main, Auxiliary, Decider, Backup: Tab walks them (setup
+                                     # has the main one alone).
+                                     (if setup "enter select  esc close  ↑↓ navigate" "enter select  esc close  ↑↓ navigate  tab next tab")))
              # Enter says what it does on the tabs' own rows: a switch turns
              # on or off, a backup goes out; on the auxiliary model or
              # decider in use it has nothing to do.
@@ -904,7 +913,7 @@
                          (cond (nil? verb) hint
                                (empty? verb) (hint-without-enter hint)
                                (string/replace "enter select" (string "enter " verb) hint)))
-             :on-cancel (and then (fn [model] (then model nil)))))
+             :on-cancel (or on-cancel (and then (fn [model] (then model nil))))))
     (defn restock [&opt seat]
       (def keep (unless seat (dialog/picker-highlighted-row d)))
       # A list the headings sort by provider (Add a backup, setup's) names it
@@ -922,7 +931,8 @@
                           [(row :label (if (local-provider? (get (provider/providers) provider {}))
                                          (string "No models from " provider ": start it on this machine, then open /models again")
                                          (string "No models listed under " provider))
-                                :heading true :tone :muted)]
+                                # Main's: Auxiliary's rows start at its own heading.
+                                :heading true :tone :muted :tab "main")]
                           [])
                        ;(auxiliary-rows aux model-rows) ;(decider-rows decider)
                        (row :label "Connect a provider…" :value :connect :detail "save a provider's key")
