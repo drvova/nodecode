@@ -348,15 +348,34 @@
   (def cap (e :max-height))
   (max 1 (if (pos? cap) (min rows cap) rows)))
 
-(defn- settle [e]
+(defn- settle
+  "E's wrapped rows, its offset brought to the caret's.  A sliding view
+  (:slide) of one row shows more than the caret's wrapped piece: that
+  piece with the text of its line before it, as much as the width holds,
+  so a short last piece never stands alone on a row of blanks."
+  [e]
   (def vs (visuals e))
   (def h (height e))
   (def cursor (cursor-visual e vs))
   (var offset (e :offset))
   (cond (< cursor offset) (set offset cursor)
         (>= cursor (+ offset h)) (set offset (inc (- cursor h))))
-  (put e :offset (max 0 (min offset (max 0 (- (length vs) h)))))
-  vs)
+  (def top (max 0 (min offset (max 0 (- (length vs) h)))))
+  (put e :offset top)
+  (def piece (get vs top))
+  (if (and (e :slide) (= h 1) piece (pos? (piece 1)))
+    (let [[r s en] piece
+          line ((e :lines) r)
+          w (max 1 (e :width))]
+      (var from s)
+      (var used (theme/text-display-width (string/slice line s en)))
+      (var going true)
+      (while (and going (pos? from))
+        (def k (width/prev-boundary line from))
+        (def cw (theme/text-display-width (string/slice line k from)))
+        (if (<= (+ used cw) w) (do (+= used cw) (set from k)) (set going false)))
+      (if (= from s) vs (put (array/slice vs) top [r from en])))
+    vs))
 
 (defn visible-lines
   "The visible rows, exactly `height` strings, blank past the content."
@@ -389,8 +408,10 @@
   (if (neg? bottom)
     [0 0 0 0 false false]
     (let [[first-line first-start] (vs top)
-          last-line ((vs bottom) 0)]
-      [top (- (length vs) 1 bottom)
+          last-line ((vs bottom) 0)
+          # Rows above that a sliding row shows after all are not out of view.
+          shown-above (count (fn [[r s]] (and (= r first-line) (>= s first-start))) (array/slice vs 0 top))]
+      [(- top shown-above) (- (length vs) 1 bottom)
        first-line (- (length (e :lines)) 1 last-line)
        (pos? first-start) (= last-line (get-in vs [(inc bottom) 0]))])))
 

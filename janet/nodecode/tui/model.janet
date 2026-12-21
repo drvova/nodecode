@@ -1006,6 +1006,8 @@
   # (lines of the draft below) stands at the row's right end, never
   # pushed off by a row of text that reaches it.
   (put ed :width (if (shell-footer? h) (composer-text-width w) (max 1 (- w (composer-text-indent h) 2 3))))
+  # Its one row slides along the caret's line, not just its wrapped piece.
+  (put ed :slide (not (shell-footer? h)))
   (put ed :max-height (draft-max-rows model))
   (def band (model :band))
   (def panel-rows (+ (or (model :panel-height) 0) (or (model :tray-height) 0)))

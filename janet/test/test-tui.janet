@@ -4313,4 +4313,21 @@ print(json.dumps({"seen": seen}))
   (check (and omission (string/find "+4 lines (click to expand)" omission)) (string/format "%j" plains))
   (put lay/scope :detail :standard))
 
+(deftest "a short window's one-row composer shows as much of the caret's line as the row holds, not just its last wrapped piece"
+  (def long "Please explain how the rendering pipeline handles wide tables in narrow windows ok")
+  (each [w h draft least] [[80 12 long 70] [80 7 long 70] [40 12 "abcdefghijabcdefghijabcdefghija" 30]]
+    (def model (m/make-model :session-id "s"))
+    (frame/update model (msg/window-size w h))
+    # The band's rows hold the transcript: the draft keeps to one row.
+    (ig/ingest-submitted-prompt (model :state) (string/join (seq [i :range [0 14]] (string "earlier line " i)) "\n"))
+    (frame/render-state model)
+    (editor/insert (model :editor) draft)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def tail (string/slice draft (- (length draft) least)))
+    (def row (find |(string/find tail $) rows))
+    (check (and row (string/has-prefix? "…" (string/trim row)))
+           (string/format "%dx%d: at least its last %d characters, an … where it is cut: %q" w h least rows))
+    (def [x] (editor/cursor-screen-position (model :editor)))
+    (check (= x least) (string/format "%dx%d: the caret after the text, at column %q" w h x))))
+
 (finish)
