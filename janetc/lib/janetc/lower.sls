@@ -220,6 +220,7 @@
           ct-env)
     ;; Compile-time code records no debug/stack frames.
     (eval '(define-syntax %frame-entry (syntax-rules () [(_ f n t p c u) c])) ct-env)
+    (eval '(define-syntax %tf-fn (syntax-rules () [(_ n s self target lam) lam])) ct-env)
     (eval '(define-syntax %at (syntax-rules () [(_ l c e) e])) ct-env)
     (eval '(define-syntax %at0 (syntax-rules () [(_ l c e) e])) ct-env)
     (eval '(define-syntax %top-tail (syntax-rules () [(_ e) e])) ct-env)
@@ -631,24 +632,37 @@
              [code (if (and traced? (not exact-opt?))
                        `(begin ,(trace (if more `(cons* ,@req-vars ,more) `(list ,@req-vars))) ,code)
                        code)]
-             ;; marshal: a fresh token per call, so closures made by one call share one funcenv.
-             ;; [a &opt b c]: (let ([B (lambda (a b c) body)]) (case-lambda [(a) (B a nil nil)] ...
-             ;; [(a b c) (B a b c)])). Chez names the case-lambda after the binding it is in, as it
-             ;; would the lambda; B's name is fixed, since only these clauses refer to it.
+             ;; marshal: a fresh token per call (%activation), so closures made by one call share
+             ;; one funcenv.
+             [envs (length (car frame))]
+             [envs-nm (and (fx> envs 0) (string->symbol (format "%janet-envs-~a" envs)))]
+             ;; S, the closure's own binding: the entry test of uncaught-error frames (%tf-fn,
+             ;; lower-program) compares it with the callee a tail call names. A defn's function
+             ;; is the letrec* binding of its name; an anonymous one is bound here.
+             [self-ok? (and self (not (memq self names)))]
+             [S (cond [self-ok? (mangle self)] [envs-nm envs-nm] [else (string->symbol (format "%jself~a" fn-depth))])]
+             [fn-name (and self (symbol->string self))]
+             [fn-src (and fn-source-marks? (not ct-lowering?) (string? fn-source-file) fn-source-file)]
+             [body-lam (if exact-opt?
+                           `(%tf-fn ,fn-name ,fn-src ,S %opt-body (lambda ,(append req-vars opt-vars) (%activation ,act ,code)))
+                           `(%tf-fn ,fn-name ,fn-src ,S ,S (lambda ,(if more (append req-vars more) req-vars) (%activation ,act ,code))))]
+             ;; [a &opt b c]: (letrec ([%opt-body (lambda (a b c) body)]) (case-lambda [(a)
+             ;; (%opt-body a nil nil)] ... [(a b c) (%opt-body a b c)])). Chez names the
+             ;; case-lambda after the binding it is in, as it would the lambda; %opt-body's name
+             ;; is fixed, since only these clauses refer to it.
              [inner (if exact-opt?
                         (let ([all (append req-vars opt-vars)] [n (length req-vars)])
-                          `(let ([%opt-body (lambda ,all (%activation ,act ,code))])
+                          `(letrec ([%opt-body ,body-lam])
                              (case-lambda
                                ,@(map (lambda (k)
                                         (let ([given (list-head all (+ n k))])
                                           (let ([call `(%opt-body ,@given ,@(make-list (- (length opt-vars) k) '(void)))])
                                             `[,given ,(if traced? `(begin ,(trace `(list ,@given)) ,call) call)])))
                                       (iota (+ (length opt-vars) 1))))))
-                        `(lambda ,(if more (append req-vars more) req-vars) (%activation ,act ,code)))]
-             [envs (length (car frame))]
-             [inner (if (fx> envs 0)
-                        (let ([nm (string->symbol (format "%janet-envs-~a" envs))]) `(let ([,nm ,inner]) ,nm))
-                        inner)])
+                        body-lam)]
+             ;; Chez names the lambda %janet-envs-N, from which marshal reads the env count.
+             [inner (cond [self-ok? (if envs-nm `(let ([,envs-nm ,inner]) ,envs-nm) inner)]
+                          [else `(letrec ([,S ,inner]) ,S)])])
         (let ([f (if named `(letrec ([,(mangle named) ,inner]) ,(mangle named)) inner)])
           (if (and rest (memq (car rest) '(keys named)))
               `(jkeys-fn! ,f ,(+ (length req) (length opt))
@@ -2217,13 +2231,80 @@
                              [else #f]))]
            [marshal? (or marshal? interp?)]
            [sources? (or disasm? marshal?)]
-           ;; Programs without debug/stack record frames only for uncaught-error stack traces
-           ;; (jframe-push! in the runtime), keeping tail calls.
+           ;; Programs without debug/stack print uncaught errors' stack traces from the
+           ;; continuation at the error (runtime.sls, tf-frames), keeping tail calls. Each call
+           ;; carries a source annotation, (%ann i call), which janetc.ss makes a Chez
+           ;; annotation at position i of the site table (#(kind fn line column), fn being
+           ;; #(name source tail? id)); the program's lambdas are annotated the same way. A
+           ;; call costs nothing for this; a function's entry tests whether a tail call named it
+           ;; (%tf-fn below).
            [tframed? (not framed?)]
-           [cur-me #f]
            [boot-frames? (dyn-switch? forms "janetc-boot-frames")]
-           ;; Inside a lambda of janetc's own, not a Janet function's body (see jtf-call-safe).
-           [in-raw #f]
+           [fn-ids 0]
+           [new-fn (lambda (name src tail?) (set! fn-ids (+ fn-ids 1)) (vector name src tail? fn-ids))]
+           [thunk-fn (new-fn "thunk" (and (not boot-frames?) (pair? file) (string? (car file)) (car file)) #t)]
+           [sites '()] [nsites 0] [site-tab (make-hashtable equal-hash equal?)]
+           [site! (lambda (kind d l c)
+                    (let* ([ok? (and (fixnum? l) (fixnum? c) (fx>= l 0) (fx>= c 0))]
+                           [l (if ok? l 0)] [c (if ok? c 0)] [key (list kind (vector-ref d 3) l c)])
+                      (or (hashtable-ref site-tab key #f)
+                          (let ([i nsites])
+                            (set! nsites (+ i 1))
+                            (set! sites (cons (vector kind d l c) sites))
+                            (hashtable-set! site-tab key i)
+                            i))))]
+           ;; A runtime procedure called at an annotated site is called through %jtfb, a
+           ;; vector of them, which whole-program optimization cannot see into: inlined, its
+           ;; calls would carry the runtime's source positions, and one that never returns
+           ;; would lose its caller's frame.
+           [builtins '()] [nbuiltins 0] [builtin-tab (make-eq-hashtable)]
+           [builtin-slot! (lambda (f)
+                            (or (hashtable-ref builtin-tab f #f)
+                                (let ([i nbuiltins])
+                                  (set! nbuiltins (+ i 1))
+                                  (set! builtins (cons f builtins))
+                                  (hashtable-set! builtin-tab f i)
+                                  i)))]
+           [mark-site (site! 2 thunk-fn 0 0)]
+           [thunk-site (site! 1 thunk-fn 0 0)]
+           ;; The function whose body is being walked, and its tail-entered test variable.
+           [cur-fn thunk-fn]
+           [cur-mk #f]
+           [has-tail #f]
+           ;; Every call in e not yet annotated gets site i. Lambdas made by %tf-fn are already
+           ;; annotated, so a call's annotation is that of the innermost %at around it.
+           [ann-apps (lambda (e i)
+                       (let a ([e e])
+                         (define (binds bs)
+                           (if (list? bs)
+                               (map (lambda (b) (if (and (pair? b) (pair? (cdr b)) (null? (cddr b))) (list (car b) (a (cadr b))) b)) bs)
+                               bs))
+                         (cond [(not (pair? e)) e]
+                               [(not (list? e)) e]
+                               [(memq (car e) '(quote quasiquote %ann define-syntax let-syntax letrec-syntax)) e]
+                               [(and (memq (car e) '(lambda set! define)) (pair? (cdr e))) `(,(car e) ,(cadr e) ,@(map a (cddr e)))]
+                               [(eq? (car e) 'case-lambda)
+                                `(case-lambda ,@(map (lambda (cl) (if (pair? cl) (cons (car cl) (map a (cdr cl))) cl)) (cdr e)))]
+                               [(and (memq (car e) '(let let* letrec letrec* fluid-let let-values let*-values)) (pair? (cdr e)))
+                                (if (and (symbol? (cadr e)) (pair? (cddr e)))
+                                    `(,(car e) ,(cadr e) ,(binds (caddr e)) ,@(map a (cdddr e)))
+                                    `(,(car e) ,(binds (cadr e)) ,@(map a (cddr e))))]
+                               [(and (eq? (car e) 'case) (pair? (cdr e)))
+                                `(case ,(a (cadr e)) ,@(map (lambda (cl) (if (pair? cl) (cons (car cl) (map a (cdr cl))) cl)) (cddr e)))]
+                               [(eq? (car e) 'cond) `(cond ,@(map (lambda (cl) (if (list? cl) (map a cl) cl)) (cdr e)))]
+                               [(and (eq? (car e) 'guard) (pair? (cdr e)) (pair? (cadr e)) (list? (cadr e)))
+                                `(guard (,(caadr e) ,@(map (lambda (cl) (if (list? cl) (map a cl) cl)) (cdadr e))) ,@(map a (cddr e)))]
+                               [(eq? (car e) 'do) e]
+                               [(memq (car e) '(if begin when unless and or)) (cons (car e) (map a (cdr e)))]
+                               [(builtin-proc? (car e)) `(%ann ,i ((vector-ref %jtfb ,(builtin-slot! (car e))) ,@(map a (cdr e))))]
+                               [else `(%ann ,i ,(map a e))])))]
+           ;; A call in tail position whose frame must stay, as a C function's or an
+           ;; instruction's does in Janet: not left as a Scheme tail call.
+           [keep (lambda (x)
+                   (if (or (not (pair? x)) (memq (car x) '(quote lambda case-lambda))
+                           (and (eq? (car x) '%ann) (pair? (caddr x)) (memq (car (caddr x)) '(lambda case-lambda))))
+                       x
+                       (let ([r (temp "r")]) `(let ([,r ,x]) (set! jtf-tb #f) ,r))))]
            ;; A call's position is set once its arguments are evaluated, just before the call.
            [at-call (lambda (l c e . set)
                       (let ([set (if (pair? set) (car set) `(jframe-pos! ,l ,c))])
@@ -2244,14 +2325,6 @@
                             [(memq (car e) '(+ - * fx+ fx- fx* fx< fx> fx<= fx>= fx= fixnum? and not jnorm jtruthy))
                              (and (list? e) (for-all p (cdr e)))]
                             [else #f])))]
-           [tf-at (lambda (l c e set)
-                    (let at ([e e])
-                      (cond [(pure? e) e]
-                            [(and (pair? e) (eq? (car e) 'let*) (pair? (cdr e)) (list? (cadr e)) (pair? (cddr e)) (list? (cddr e)))
-                             (let ([r (reverse (cddr e))]) `(let* ,(cadr e) ,@(reverse (cdr r)) ,(at (car r))))]
-                            [(and (pair? e) (eq? (car e) 'if) (= (length e) 4) (pure? (cadr e)))
-                             `(if ,(cadr e) ,(at (caddr e)) ,(at (cadddr e)))]
-                            [else (at-call l c e set)])))]
            ;; A call Janet makes as a tail call when it is one: to a Janet function (a global
            ;; or local binding, or a computed callee) or through apply; builtins and inlined
            ;; operations run in the caller's frame, as C functions and instructions in Janet.
@@ -2274,41 +2347,46 @@
                       (if (null? bs) (k (car e) ts) `(let* ,bs ,(k (car e) ts)))))]
            [scope-form? (lambda (e) (and (pair? e) (memq (car e) '(let let* letrec letrec*)) (pair? (cdr e))
                                          (list? (cadr e)) (pair? (cddr e)) (list? (cddr e))))]
-           ;; The walked call e in tail position: tail-set before a tail call, call-set before
-           ;; another call, finish around the latter's value.
-           [tail-call (lambda (e tail-set call-set finish)
+           ;; The walked call e in tail position: (tail-set f args) makes a tail call, finish
+           ;; wraps another call.
+           [tail-call (lambda (e tail-set finish)
                         (let tc ([e e])
-                          (cond [(pure? e) (finish e)]
+                          (cond [(pure? e) e]
                                 [(scope-form? e)
                                  (let ([r (reverse (cddr e))]) `(,(car e) ,(cadr e) ,@(reverse (cdr r)) ,(tc (car r))))]
                                 [(and (pair? e) (eq? (car e) 'if) (= (length e) 4)) `(if ,(cadr e) ,(tc (caddr e)) ,(tc (cadddr e)))]
                                 [(and (pair? e) (eq? (car e) 'begin) (pair? (cdr e)) (list? e))
                                  (let ([r (reverse (cdr e))]) `(begin ,@(reverse (cdr r)) ,(tc (car r))))]
-                                [(and (pair? e) (list? e) (tail-callee? (car e)))
-                                 (hoist e (lambda (f ts) `(begin ,tail-set (,f ,@ts))))]
-                                [(and (pair? e) (list? e) (symbol? (car e))
-                                      (not (memq (car e) '(quote lambda case-lambda set! let let* letrec letrec* if begin))))
-                                 (hoist e (lambda (f ts) (finish `(begin ,call-set (,f ,@ts)))))]
-                                [else (finish `(begin ,call-set ,e))])))]
+                                [(and (pair? e) (list? e) (tail-callee? (car e))) (hoist e tail-set)]
+                                [else (finish e)])))]
+           ;; The callee a tail call names, which the callee's entry test recognizes (%tf-fn):
+           ;; apply's function, a method (looked up by $method/tail), none for a boot.janet one.
+           [tail-set (lambda (f ts mk)
+                       (cond [(eq? f '$method) `($method/tail ,mk ,@ts)]
+                             [(memq f boot-fns) `(,f ,@ts)]
+                             [else (let ([callee (if (eq? f '$apply) (car ts) f)])
+                                     `(begin ,(if (eq? mk #f) `(set! jtf-ta ,callee) `(if ,mk (set! jtf-tb ,callee) (set! jtf-ta ,callee)))
+                                             (,f ,@ts)))]))]
            [body (let walk ([e body])
-                   ;; A function body's tail positions (me: its frame list): a call there is
-                   ;; made by tail-call, any other value restores the caller's list.
-                   (define (fn-tail e me)
-                     (define (restore x)
-                       (if (pair? x)
-                           (let ([r (temp "r")]) `(let ([,r ,x]) (jtf-exit ,me) ,r))
-                           `(begin (jtf-exit ,me) ,x)))
+                   ;; A function body's tail positions: a call there is made by tail-call, other
+                   ;; calls keep the function's frame.
+                   (define (fn-tail e)
                      (cond [(and (pair? e) (eq? (car e) 'begin) (pair? (cdr e)) (list? e))
-                            (let ([r (reverse (cdr e))]) `(begin ,@(map walk (reverse (cdr r))) ,(fn-tail (car r) me)))]
+                            (let ([r (reverse (cdr e))]) `(begin ,@(map walk (reverse (cdr r))) ,(fn-tail (car r))))]
                            [(and (pair? e) (eq? (car e) 'if) (= (length e) 4))
-                            `(if ,(walk (cadr e)) ,(fn-tail (caddr e) me) ,(fn-tail (cadddr e) me))]
+                            `(if ,(walk (cadr e)) ,(fn-tail (caddr e)) ,(fn-tail (cadddr e)))]
                            [(scope-form? e)
                             (let ([r (reverse (cddr e))])
-                              `(,(car e) ,(walk (cadr e)) ,@(map walk (reverse (cdr r))) ,(fn-tail (car r) me)))]
+                              `(,(car e) ,(walk (cadr e)) ,@(map walk (reverse (cdr r))) ,(fn-tail (car r))))]
+                           [(and (pair? e) (eq? (car e) '%activation))
+                            (if marshal? `(let ([,(cadr e) (jactivation)]) ,(fn-tail (caddr e))) (fn-tail (caddr e)))]
+                           [(and (pair? e) (eq? (car e) '%frame-entry)) (fn-tail (list-ref e 5))]
                            [(and (pair? e) (eq? (car e) '%at))
-                            (let ([l (cadr e)] [c (caddr e)])
-                              (tail-call (walk (cadddr e)) `(jtf-tail ,me ,(tf-pos l c)) `(jtf-call ,me ,(tf-pos l c)) restore))]
-                           [else (restore (walk e))]))
+                            (ann-apps (tail-call (walk (cadddr e))
+                                                 (lambda (f ts) (set! has-tail #t) (tail-set f ts cur-mk))
+                                                 keep)
+                                      (site! 0 cur-fn (cadr e) (caddr e)))]
+                           [else (keep (walk e))]))
                    ;; A top-level form's tail positions: calls there are tail calls of the thunk.
                    (define (top-tail e)
                      (cond [(and (pair? e) (eq? (car e) 'begin) (pair? (cdr e)) (list? e))
@@ -2320,24 +2398,78 @@
                               `(,(car e) ,(walk (cadr e)) ,@(map walk (reverse (cdr r))) ,(top-tail (car r))))]
                            [(and (pair? e) (eq? (car e) '%at0))
                             (let ([l (cadr e)] [c (caddr e)])
-                              (tail-call (walk (cadddr e)) `(jtf-tail 0 ,(tf-pos l c)) `(jtf-call 0 ,(tf-pos l c)) (lambda (x) x)))]
+                              (ann-apps (tail-call (walk (cadddr e))
+                                                   (lambda (f ts)
+                                                     (let ([t (tail-set f ts #f)])
+                                                       ;; The call is (f ts...) or ($method/tail #f ts...), last in t.
+                                                       (let ([call (car (last-pair t))])
+                                                         (if (eq? (car t) 'begin)
+                                                             `(begin ,@(list-head (cdr t) (- (length t) 2)) (%ann ,(site! 3 thunk-fn l c) ,call))
+                                                             `(%ann ,(site! (if (memq f boot-fns) 4 3) thunk-fn l c) ,t)))))
+                                                   (lambda (x) x))
+                                        (site! 0 thunk-fn l c)))]
                            [else (walk e)]))
-                   (cond [(and (pair? e) (eq? (car e) '%frame-entry) tframed?)
-                          (let ([me (temp "fi")] [src (and (not boot-frames?) (list-ref e 6))])
-                            `(let ([,me (jtf-enter ',(vector (caddr e) src #f) ',(vector (caddr e) src #t))])
-                               ,(fluid-let ([cur-me me] [in-raw #f]) (fn-tail (list-ref e 5) me))))]
+                   (cond [(and (pair? e) (eq? (car e) '%tf-fn) tframed?)
+                          ;; A Janet function: its entry tests whether a tail call named it (the
+                          ;; callee in jtf-ta). If so it runs again below a marker frame (%jtf-mark),
+                          ;; which makes it "(tail call)" in a trace; a function that is so entered
+                          ;; passes its own tail calls' callees in jtf-tb, which reuses the marker,
+                          ;; so tail-call chains stay in constant space.
+                          (let* ([d (new-fn (cadr e) (and (not boot-frames?) (caddr e)) #f)]
+                                 [S (cadddr e)] [T (list-ref e 4)] [lam (list-ref e 5)]
+                                 [formals (cadr lam)] [mk (temp "mk")])
+                            (let-values ([(body tail?)
+                                          (fluid-let ([cur-fn d] [cur-mk mk] [has-tail #f])
+                                            (let* ([r (reverse (cddr lam))]
+                                                   [b `(,@(map walk (reverse (cdr r))) ,(fn-tail (car r)))])
+                                              (values (map (lambda (x) (ann-apps x (site! 0 d 0 0))) b) has-tail)))])
+                              (let* ([call (lambda (T)
+                                             (if (list? formals)
+                                                 `(,T ,@formals)
+                                                 (let loop ([f formals] [acc '()])
+                                                   (if (pair? f) (loop (cdr f) (cons (car f) acc)) `(apply ,T ,@(reverse acc) ,f)))))]
+                                     [reentry (call T)] [me (temp "me")])
+                                `(%ann ,(site! 1 d 0 0)
+                                   (lambda ,formals
+                                     ;; A callee left by a tail call to another function (a
+                                     ;; builtin, which never takes it) is dropped.
+                                     (if jtf-ta
+                                         (if (eq? jtf-ta ,S)
+                                             (begin (set! jtf-ta #f) ((vector-ref %jtfb ,(builtin-slot! '%jtf-mark)) ,S ,T (lambda (,me) (%ann ,mark-site ,(call me)))))
+                                             (begin (set! jtf-ta #f) ,reentry))
+                                         ,(if tail?
+                                              `(let ([,mk (and jtf-tb (eq? jtf-tb ,S))]) (if ,mk (set! jtf-tb #f)) ,@body)
+                                              `(let () ,@body))))))))]
+                         [(and (pair? e) (eq? (car e) '%tf-fn)) (walk (list-ref e 5))]
+                         ;; The last expression of an escape continuation's body and of a try
+                         ;; handler runs in a lambda (janetc's or guard's): a call there keeps the
+                         ;; lambda's frame, so the function's position stays that of the call.
+                         [(and tframed? (pair? e) (eq? (car e) 'call/1cc) (list? e) (= (length e) 2)
+                               (pair? (cadr e)) (eq? (car (cadr e)) 'lambda) (list? (cadr e)) (pair? (cddr (cadr e))))
+                          (let ([lam (cadr e)])
+                            (fluid-let ([cur-mk #f])
+                              (let ([r (reverse (map walk (cddr lam)))])
+                                `(call/1cc (lambda ,(cadr lam) ,@(reverse (cdr r)) ,(keep (car r)))))))]
+                         [(and tframed? (pair? e) (eq? (car e) 'guard) (list? e) (pair? (cdr e)) (pair? (cadr e)) (list? (cadr e)))
+                          (fluid-let ([cur-mk #f])
+                            `(guard (,(caadr e)
+                                     ,@(map (lambda (cl)
+                                              (if (and (list? cl) (pair? (cdr cl)) (not (memq '=> cl)))
+                                                  (let ([r (reverse (map walk cl))]) (reverse (cons (keep (car r)) (cdr r))))
+                                                  (walk cl)))
+                                            (cdadr e)))
+                               ,@(map walk (cddr e))))]
                          [(and (pair? e) (memq (car e) '(lambda case-lambda)) tframed?)
-                          (fluid-let ([in-raw #t]) (cons (car e) (walk (cdr e))))]
+                          (fluid-let ([cur-mk #f]) (cons (car e) (walk (cdr e))))]
                          [(and (pair? e) (eq? (car e) '%at) tframed?)
-                          (if cur-me
-                              (tf-at (cadr e) (caddr e) (walk (cadddr e)) `(,(if in-raw 'jtf-call-safe 'jtf-call) ,cur-me ,(tf-pos (cadr e) (caddr e))))
-                              (walk (cadddr e)))]
+                          (ann-apps (walk (cadddr e)) (site! 0 cur-fn (cadr e) (caddr e)))]
                          [(and (pair? e) (eq? (car e) '%at0))
                           (if tframed?
-                              (tf-at (cadr e) (caddr e) (walk (cadddr e)) `(,(if in-raw 'jtf-call-safe 'jtf-call) 0 ,(tf-pos (cadr e) (caddr e))))
+                              (ann-apps (walk (cadddr e)) (site! 0 cur-fn (cadr e) (caddr e)))
                               (walk (cadddr e)))]
                          [(and (pair? e) (eq? (car e) '%top-tail))
                           (if tframed? (top-tail (cadr e)) (walk (cadr e)))]
+                         [(and (pair? e) (eq? (car e) '%frame-entry) tframed?) (walk (list-ref e 5))]
                          [(and (pair? e) (eq? (car e) '%frame-entry))
                           (let ([code (walk (list-ref e 5))])
                             (if framed?
@@ -2350,8 +2482,8 @@
                                 code))]
                          [(and (pair? e) (eq? (car e) '%at))
                           (if framed? (at-call (cadr e) (caddr e) (walk (cadddr e))) (walk (cadddr e)))]
-                         [(equal? e '(%frames-get)) (if framed? '(jframes-get) '(jtf-sp))]
-                         [(and (pair? e) (eq? (car e) '%frames-set!)) (if framed? `(jframes-set! ,(cadr e)) `(jtf-sp-set! ,(cadr e)))]
+                         [(equal? e '(%frames-get)) (if framed? '(jframes-get) #f)]
+                         [(and (pair? e) (eq? (car e) '%frames-set!)) (if framed? `(jframes-set! ,(cadr e)) '(void))]
                          [(and (pair? e) (eq? (car e) '%trace-entry))
                           (if traced?
                               `(if (eq? (unbox jtrace-on) 0) (void) (jtrace-call ,@(walk (cdr e))))
@@ -2384,19 +2516,35 @@
                          [(pair? e) (cons (walk (car e)) (walk (cdr e)))]
                          [else e]))])
       (let-values ([(names temps) (hashtable-entries kws)])
-        `(jmain (lambda ()
-                  (let ,(map (lambda (n t) `(,t ($kw ,n))) (vector->list names) (vector->list temps))
-                    ,(let ([body (if tframed?
-                                     `(begin (jframe-top-init! ,(and (not boot-frames?) (pair? file) (string? (car file)) (car file))) ,body)
-                                     body)])
-                       (if interp? `(begin (jinterpret-fibers!) ,body) body))))
-                ,@file))))
-  ;; A call site's (line, column) as one fixnum for the uncaught-error frame vector: storing a
-  ;; fixnum needs no GC write barrier, which a pair constant would (runtime.sls tf-pos-line).
-  (define (tf-pos l c)
-    (if (and (fixnum? l) (fixnum? c) (fx>= l 0) (fx>= c 0))
-        (+ (* l 16777216) (min c 16777215))
-        0))
+        (let* ([body (if tframed? (ann-apps (keep body) (site! 0 thunk-fn 0 0)) body)]
+               [body (if interp? `(begin (jinterpret-fibers!) ,body) body)]
+               [body (if tframed? `(begin (jtf-sites! ',(list->vector (reverse sites))) ,body) body)]
+               [binds (map (lambda (n t) `(,t ($kw ,n))) (vector->list names) (vector->list temps))]
+               ;; The tail-call marker: s runs below this frame, the function a tail call named.
+               ;; Functions reach it through %jtfb, so each refers to a variable of this thunk
+               ;; and none is a static closure: Chez 10's vfasl boot files (build-exe) can
+               ;; duplicate a static closure that several code objects refer to, which breaks
+               ;; eq? on Janet functions (trace, tables keyed by functions).
+               [binds (if tframed? (cons `(%jtfb (vector ,@(reverse builtins))) binds) binds)]
+               [binds (if tframed?
+                          (cons `(%jtf-mark (lambda (s t th) (set! jtf-tb s) (let ([r (%ann ,mark-site (th t))]) (set! jtf-tb #f) r)))
+                                binds)
+                          binds)]
+               [thunk `(lambda () (let* ,binds ,body))])
+          `(jmain ,(if tframed? `(%ann ,thunk-site ,thunk) thunk) ,@file)))))
+  ;; A runtime procedure's name ($name, not a Janet binding $:name), for lower-program's
+  ;; %jtfb.
+  (define rt-procs (make-eq-hashtable))
+  (define (builtin-proc? f)
+    (and (symbol? f)
+         (let ([s (symbol->string f)])
+           (and (fx>= (string-length s) 2) (char=? (string-ref s 0) #\$) (not (char=? (string-ref s 1) #\:))))
+         (let ([v (hashtable-ref rt-procs f 'unknown)])
+           (if (eq? v 'unknown)
+               (let ([v (guard (c [#t #f]) (procedure? (eval f (environment '(janet runtime)))))])
+                 (hashtable-set! rt-procs f v)
+                 v)
+               v))))
   ;; The interpreted-fiber switch: (setdyn :janetc-interpret-fibers true) among the program's
   ;; top-level forms. Programs with it keep local vars in jcells and top-level vars in :ref
   ;; arrays, and their fiber/new runs closures with recorded sources on the interpreter.

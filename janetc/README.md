@@ -15,7 +15,7 @@ janetc/test/run.sh                                                # golden tests
 | file         | what it is                                                                                  |
 |--------------|---------------------------------------------------------------------------------------------|
 | `prog.ss`    | generated R6RS program, `(import (chezscheme) (janet runtime))`                             |
-| `prog.so`    | `compile-whole-program` output with the runtime folded in; `scheme --program prog.so`       |
+| `prog.so`    | the linked libraries' objects followed by the program's; `scheme --program prog.so`         |
 | `prog.boot`  | `--exe`: `make-boot-file` of petite.boot (stripped on Chez 9.5 when the program cannot reach eval) + `prog-exe.so`, a variant of the program that registers itself as `scheme-start` |
 | `prog`       | `--exe`: standalone executable. A C launcher embeds the boot file, links `kernel.o`, and runs the program through `Sscheme_start`. Its exit status is the program's |
 
@@ -161,8 +161,12 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   function then pushes a frame on entry and pops it on return, which costs an allocation per
   call and turns tail calls into ordinary calls, and each call stores its position in the frame.
   `debug/stacktrace` and the uncaught-error report print the recorded frames as
-  `  in name [file] on line L, column C` (no top-level `_thunk` or builtin lines); other
-  programs print only the error line. Image functions are absent.
+  `  in name [file] on line L, column C` (no top-level `_thunk` or builtin lines). Other
+  programs print an uncaught error's trace as Janet does, read from the continuation at the
+  error: each call carries a source annotation that indexes a site table (its function, line
+  and column), kept as inspector information for the program's code only, so a call costs
+  nothing for it; a function entered by a tail call runs below a marker frame, its
+  "(tail call)". Image functions are absent.
   `debug/fbreak`/`debug/unfbreak` accept any pc and break on entry: the call raises a debug
   signal (the fiber is left `:debug` and resumable) before the body runs. They share `trace`'s
   entry hook: named functions compiled from Janet (`defn`, `(fn name ...)`) test it on entry,
@@ -192,8 +196,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   and `:vararg false`).
 - **Runtime eval.** `eval`, `eval-string`, `compile`, `curenv`, `dofile`, `make-env` and
   `import*` work in every program: each output is linked with janetc's
-  own reader and lowering (`(janetc lower)`, compiled with the runtime and folded in with
-  `compile-whole-program`'s libraries made visible) and the prelude source. At run time a form is
+  own reader and lowering (`(janetc lower)`, linked with the runtime) and the prelude
+  source. At run time a form is
   lowered exactly as at build time and run by Chez's interpreter (`interpret`, part of
   petite.boot, so no compiler boot file is added), in the environment the macros use. Free
   symbols resolve through the environment table: the program's top-level `def`s and `defn`s are
