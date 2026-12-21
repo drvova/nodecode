@@ -229,10 +229,11 @@
                            :wrap-rest (rest (inc i))))]))))))
 
 (defn picker-search-fields
-  "The fields a query ranks row R by, best first; nil for a heading, which no
-  query finds."
+  "The fields a query ranks row R by, best first; nil for a heading, and for
+  a row marked :unsearched (a section the search is not about, shown whole
+  under the matches as :search-stays), which no query finds."
   [r]
-  (unless (r :heading) [(r :label) (r :key) (r :detail) ;(if (bytes? (r :search)) [(r :search)] [])]))
+  (unless (or (r :heading) (r :unsearched)) [(r :label) (r :key) (r :detail) ;(if (bytes? (r :search)) [(r :search)] [])]))
 
 (defn picker-visible-rows
   "The rows DIALOG shows: the selected tab's, then those the query answers,

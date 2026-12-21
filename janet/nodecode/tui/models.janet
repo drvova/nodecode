@@ -491,12 +491,14 @@
                :value [:backup :remove i (b "provider") (b "model")]))
        (own :label "Add a backup…" :detail "pick a model; it goes last" :value [:backup :add] :search-stays true)
        ;(if none [] [(own :label "Test backups" :detail "asks each backup once" :value [:backup :test])])
-       (own :heading true)
-       (own :label "Switch when the model hits" :heading true)
+       # The triggers are no backups for the tab's search to find: shown
+       # whole under its matches and Add a backup…, under their heading.
+       (own :heading true :search-stays true)
+       (own :label "Switch when the model hits" :heading true :search-stays true)
        ;(seq [t :in (or (state "triggers") [])]
           (own :label (string (if (t "on") "✓" " ") " " (t "label"))
                :detail (if (t "on") "on · enter turns it off" "off · enter turns it on")
-               :value [:backup :toggle (t "id")]))])
+               :value [:backup :toggle (t "id")] :search-stays true :unsearched true))])
    (own :heading true)])
 
 (defn auxiliary-rows
