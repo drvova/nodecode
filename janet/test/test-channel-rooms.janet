@@ -325,9 +325,15 @@
 (deftest "a turn a restart of the channels cuts short is handed on: its line pauses, then its answer lands"
   (defn kit-now [sym] (let [env (get-in cells/state [:cells "channel-kit" :env])]
                         (get-in env [sym :value] (get-in env [sym :ref 0]))))
+  # The line of a turn that runs, as the stop finds it (running-handoff):
+  # the lane's turn is its digest's and the digest runs. The turn before,
+  # answered but not yet finished on its worker, still holds the lane's
+  # turn on a digest that has completed -- its line is settled, not paused.
   (defn running-lane []
     (when-let [[host] ((kit-now 'room-host) room)]
-      (find |(and ($ :active-turn-id) (get-in $ [:digest :status-id])) (values (host :lanes)))))
+      (find |(let [d ($ :digest)]
+               (and d ($ :active-turn-id) (= ($ :active-turn-id) (d :turn-id)) (= :running (d :phase)) (d :status-id)))
+            (values (host :lanes)))))
   (defn edited [id words]
     (find |(and (= (string id) (string (get-in $ [:json "message_id"])))
                 (string/find words (string (get-in $ [:json "rich_message" "html"] "") (md-of $))))
