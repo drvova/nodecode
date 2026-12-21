@@ -43,6 +43,7 @@
 (import /nodecode/api)
 (import /nodecode/backup)
 (import /nodecode/profiles)
+(import /nodecode/config)
 (import /nodecode/verbs)
 (import /nodecode/organism)
 (import /nodecode/import/worlds)
@@ -1420,7 +1421,7 @@ print(json.dumps(res))
   (check (= :danger ((rows 1) :tone)) "a failed cell stands out"))
 
 (var- status-api nil)
-(defn- status-screen [w h cells]
+(defn- status-screen [w h cells &named default session]
   (def lane commands/lane-call)
   (def admin commands/admin-call)
   (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "0.9.1-janet.468" "pid" 25543 "cells" cells}})))
@@ -1428,7 +1429,10 @@ print(json.dumps(res))
   (def api commands/api-call)
   (unless (= api status-api) (set commands/api-call (fn [model method path body then] (then model @{}))))
   (def model (frame-model w h))
-  (put model :target @{"provider" "anthropic" "model" "claude-sonnet-x"})
+  # The configured default, and the session's own (its pin's) over it.
+  (config/set-in! ["general" "default_model"] @{"provider" "anthropic" "model" (or default "claude-sonnet-x")})
+  (config/invalidate)
+  (put model :target @{"provider" "anthropic" "model" (or session default "claude-sonnet-x")})
   (commands/open-status-dialog model)
   (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
   (press model :escape)
@@ -4901,5 +4905,14 @@ print(json.dumps(res))
   (check (= "/gateway: setup does not take “x”: /gateway setup takes one channel"
             (verbs/extra-words-text "setup" ["x"] "/gateway setup takes one channel" :command "gateway"))
          "a usage saying what it does take keeps both clauses"))
+
+(deftest "/status names the default model /settings shows, and this session's model beside it when a pin moved it"
+  (def screen (status-screen 100 30 "" :default "claude-haiku-x" :session "claude-fable-x"))
+  (check (peg/find '(* "Default model" :s+ "claude-haiku-x · anthropic") screen) screen)
+  (check (peg/find '(* "This session's model" :s+ "claude-fable-x · anthropic") screen) screen)
+  (check (not (peg/find '(* "Default model" :s+ "claude-fable-x") screen)) "the session's model is not called the default")
+  (def same (status-screen 100 30 "" :default "claude-haiku-x"))
+  (check (peg/find '(* "Default model" :s+ "claude-haiku-x · anthropic") same) same)
+  (check (not (string/find "This session's model" same)) "no second row when the session runs on the default"))
 
 (finish)

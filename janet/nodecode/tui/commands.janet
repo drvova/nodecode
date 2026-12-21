@@ -35,6 +35,7 @@
 (import ../json)
 (import ../client)
 (import ../images)
+(import ../provider)
 (import ../term/message :as msg)
 (import ./theme)
 (import /nodecode/ui/text)
@@ -1566,8 +1567,8 @@
 
 (defn open-status-dialog
   "The serving organism right now: version, profile, uptime, active turns,
-  the target, cells that failed, running tasks, today's usage.  Enter
-  refreshes."
+  the default model (and this session's, when it runs on another), cells
+  that failed, running tasks, today's usage.  Enter refreshes."
   [model]
   (def d (dialog/open-picker-dialog model "Status" @[] nil :kind :status :empty-label "Reading…"
                                     :hint "enter refresh  esc close  ↑↓ scroll"))
@@ -1576,6 +1577,8 @@
                (fn [model r]
                  (def rep (or (r "response") {}))
                  (def target (or (model :target) {}))
+                 (def default (or (try (provider/target) ([_] nil)) {}))
+                 (defn target-text [t] (string (get t "model") " · " (or (get t "provider") "?")))
                  (def failed (failed-cell-rows (rep "cells")))
                  # Each refresh's Today lands on its own rows: a reply from an
                  # earlier Enter, still out, finds them replaced and adds nothing.
@@ -1592,9 +1595,16 @@
                                 # The runtime's own fibers (pollers and the like), not the model's
                                 # execs: /execs and the footer count those.
                                 (row :label "Runtime tasks" :detail (string (or (rep "tasks") 0)))
-                                (row :label "Default model" :detail (if (get target "model")
-                                                                       (string (get target "model") " · " (or (get target "provider") "?"))
+                                # The default a new session starts on, as /settings says it;
+                                # this session's own beside it when a pin moved it elsewhere.
+                                (row :label "Default model" :detail (if (get default "model")
+                                                                       (target-text default)
                                                                        "none chosen"))
+                                ;(if (and (get target "model")
+                                          (or (not= (get target "model") (get default "model"))
+                                              (not= (get target "provider") (get default "provider"))))
+                                   [(row :label "This session's model" :detail (target-text target))]
+                                   [])
                                 (row :label "Cells" :heading true)
                                 ;(let [cells (cell-status-rows (rep "cells"))]
                                    (if (empty? cells) [(row :label "none loaded: /cells turns one on" :tone :muted)] cells))])
