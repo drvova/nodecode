@@ -166,10 +166,8 @@
           (string (section-summary decl (config/get-in (decl :path))) "\n" (section-text decl)))
         found (off-channel-line word)
         # Refused, not answered: a shell keeps the line it typed.
-        word (error (verbs/no-such-text "channel" (first words)
-                                        (string "setup takes "
-                                                (if (< (length channels) 2) (string/join channels)
-                                                  (string (string/join (array/slice channels 0 -2) ", ") " or " (last channels))))
+        word (error (verbs/no-such-text "channel" (first words) (string "setup takes " (verbs/joined channels))
+                                        :near (get (verbs/resolve-choice word channels) 1)
                                         :command "channels"))
         (string (string/join (seq [[c running] :in known :let [d (sections (string "channels." c))]]
                                (if running (section-summary d (config/get-in (d :path))) (off-channel-line c)))

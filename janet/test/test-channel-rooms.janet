@@ -450,4 +450,9 @@
   (each choice ["(off)" "(on)" "(tts)" "replies says which is set"]
     (check (string/find choice line) (string choice " is glossed: " line))))
 
+(deftest "/channels setup with a slip on a channel's name asks after the nearest, as /gateway setup does"
+  (def [ok why] (try [true ((k 'channels-command) "setup slakc" "s-not-a-room")] ([e] [false (string e)])))
+  (check (and (not ok) (= "/channels has no channel named “slakc”: did you mean “slack”? setup takes discord, slack or telegram" why))
+         (string "the near name: " why)))
+
 (finish)
