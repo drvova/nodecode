@@ -106,9 +106,10 @@
   (if (empty? lead) "" (string lead " ")))
 
 (defn- refuse-args
-  "Say NAME's REFUSAL and put the line back as typed, to fix."
-  [model name args refusal]
-  (composer/refuse-line model (typed-line name args) refusal))
+  "Say NAME's REFUSAL and put the line back as typed, to fix; INFO, a
+  usage asked for, as refuse-line's."
+  [model name args refusal &named info]
+  (composer/refuse-line model (typed-line name args) refusal :info info))
 
 # ------------------------------------------------------------- the organism
 
@@ -1505,7 +1506,7 @@
   # The command word as typed (/effort), read now: the answer comes later.
   (def typed (string "/" (said-name "think")))
   (def usage (slash/usage-text (said-name "think")))
-  (defn refuse [why] (composer/refuse-line model line why))
+  (defn refuse [why &opt info] (composer/refuse-line model line why :info info))
   (api-call model "GET" (string "/api/gateway/target?session_id=" sid) nil
             (fn [model v]
               (def efforts (or (and (not (v :error)) (v "efforts")) []))
@@ -1520,7 +1521,9 @@
               (cond (slash/help-word? said)
                     (refuse (string usage " · " (cond (v :error) (string "Couldn't read the target: " (v :error))
                                                       (empty? efforts) "This model offers no reasoning control"
-                                                      takes)))
+                                                      takes))
+                            # Help asked for: no mistake, unless the target could not be read.
+                            (not (v :error)))
                     (v :error) (refuse (string "Couldn't read the target: " (v :error)))
                     (empty? efforts) (refuse "This model offers no reasoning control")
                     (and choice (not (rung? said)))
@@ -1969,7 +1972,7 @@
     (let [e (slash/find-command name)] (and e (not (e :own-help)) (slash/help-word? args (slash/takes-text? e))))
     (do (set typed-name typed)
       (defer (set typed-name nil)
-        (refuse-args model name (help-lead-line args) (slash/usage-text name)))
+        (refuse-args model name (help-lead-line args) (slash/usage-text name) :info true))
       [model nil])
     (let [e (slash/find-builtin name)] (and e (handlers (e :name))))
     (do (set typed-name typed)

@@ -5595,4 +5595,23 @@ print(json.dumps(res))
   (set commands/admin-call admin)
   (set commands/api-call api))
 
+(deftest "a help request is said in the plain status tone, a wrong word in the refusal's"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (= method "GET") @{"efforts" @["low" "high"]} @{}))))
+  (def model (frame-model 100 24))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (each line ["/think -h" "/rename -h" "/models help" "/clear ?"]
+    (history/replace-composer-text model "")
+    (run-line model line)
+    (check (string/has-prefix? "Usage: /" (status-said model)) (string line ": " (status-said model)))
+    (check (not (get-in model [:composer-status :error-p])) (string line " is no refusal"))
+    (check (string/has-prefix? (string/slice line 0 (string/find " " line)) (editor/value (model :editor)))
+           (string line ": the command stays to type on")))
+  (history/replace-composer-text model "")
+  (run-line model "/think zzz")
+  (check (get-in model [:composer-status :error-p]) "a wrong word is still a refusal")
+  (history/replace-composer-text model "")
+  (set commands/api-call was))
+
 (finish)
