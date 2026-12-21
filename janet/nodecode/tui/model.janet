@@ -743,11 +743,13 @@
   "How much a band HEIGHT rows tall over W shows at its bottom: 0 a
   fragment (band-fragment?), 1 text cut at its top opening on nothing to
   start from (a blank row, a word's wrapped tail), 2 text cut at its top,
-  3 the newest reply whole (band-whole?), 4 that under its prompt pinned
-  (the blank between them squeezed), 5 under its prompt inline -- the
-  whole turn as written."
+  3 the newest reply's text whole, its summary giving way where the band
+  ends (band-whole? ENDED), 4 the newest reply whole (band-whole?), 5
+  that under its prompt pinned (the blank between them squeezed), 6 under
+  its prompt inline -- the whole turn as written."
   [w height]
   (cond (band-fragment? w height) 0
+        (and (not (band-whole? w height)) (band-whole? w height true)) 3
         (not (band-whole? w height))
         (let [w (unshown-summary w height)
               opens (first (band-window-runs (merge w {:top (band-window-max-offset w)})))]
@@ -758,10 +760,10 @@
               top (band-window-max-offset w)
               [s e] (or (last (or (w :prompt-spans) [])) [0 0])
               pin (band-window-pinned (merge w {:top top}))]
-          (cond (= s e) 5
-                (and pin (<= s (pin 0)) (< (pin 0) e)) 4
-                (all blank-band-row? (band-window-range w (max s top) (min e (+ top height)))) 3
-                5))))
+          (cond (= s e) 6
+                (and pin (<= s (pin 0)) (< (pin 0) e)) 5
+                (all blank-band-row? (band-window-range w (max s top) (min e (+ top height)))) 4
+                6))))
 
 (defn- band-content-run
   "[first last] of the content rows W shows at offset TOP (the pinned

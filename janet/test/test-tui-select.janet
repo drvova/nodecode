@@ -1494,4 +1494,28 @@
     (check (= "Worked for 5.3s" (find |(string/has-prefix? "Worked" $) (reverse vis)))
            (string/format "%d rows: still ends on the turn's summary: %j" h vis))))
 
+(deftest "band: a cut reply takes the header's blanks, so a window a row taller never hides its first line"
+  (def reply (string "/rename is a client command, and I can't run it from here, so nothing was renamed. To rename the session, "
+                     "send the command again on its own line, in UTF-8, so the title arrives intact. If you meant something else, "
+                     "tell me what you'd like me to do with the text."))
+  (defn screen [w h]
+    (def model (m/make-model :session-id "s-pads"))
+    (frame/update model (msg/window-size w h))
+    (def at "2026-12-20T04:38:00Z")
+    (defn turn [tid prompt answer]
+      (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" prompt}] "disposition" "started" "role" "user"} "metadata" {"turn_id" tid "occurred_at" at}})
+      (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" answer}} "metadata" {"turn_id" tid "occurred_at" at}})
+      (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" tid "occurred_at" at}}))
+    (turn "t1" "Write a report" (string/join (seq [i :range [0 6]] (string "Para " i " of the report, long enough to wrap at narrow widths.")) "\n\n"))
+    (turn "t2" "/rename the session" reply)
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  # A window a row taller than one that shows the reply whole never cuts its first line.
+  (each [w h] [[60 11] [60 12] [60 13] [70 11] [70 12]]
+    (def rows (screen w h))
+    (check (find |(string/has-prefix? "/rename is a client command" $) rows) (string/format "%dx%d shows the reply's first line: %q" w h rows))
+    (check (find |(string/has-suffix? "the text." $) rows) (string/format "%dx%d shows the reply's last line: %q" w h rows))))
+
 (finish)
