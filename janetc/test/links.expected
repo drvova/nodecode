@@ -1,0 +1,7 @@
+nil
+nil
+nil
+("target" "target" @"hello\nworld\n")
+:link
+(false "Invalid argument: DIR/target")
+(false "File exists: DIR/target -> DIR/hl")

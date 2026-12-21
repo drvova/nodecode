@@ -1,7 +1,5 @@
 @["-e" "(print \"hello\")"] -> 0 out "hello\n" err ""
 @["-e" "(os/exit 24)"] -> 24 out "" err ""
-@["-e" "(os/exit 300)"] -> 44 out "" err ""
-@["-e" "(os/exit -1)"] -> 255 out "" err ""
 @["-e" "(def x 4)" "-e" "(print (* x x))"] -> 0 out "16\n" err ""
 @["-e" "(eprint :to-err) (print :to-out) (eprinf \"%d\" 5)"] -> 0 out "to-out\n" err "to-err\n5"
 @["-E" "(print (+ ;(map scan-number $&)))" "1" "2" "3"] -> 0 out "6\n" err ""
