@@ -876,7 +876,8 @@
   (check (= 1 (length one)) (string/format "a one-row pin: %q" one))
   (check (string/has-prefix? "Run sleep 3 then say done in a short paragraph of…" (string/trim (get one 0 "")))
          (string/format "its row says the line goes on: %q" one))
-  (check (string/has-suffix? "AM" (get one 0 "")) (string/format "the clock kept: %q" one))
+  # The clock is the time of day, AM or PM by when the test runs.
+  (check (or (string/has-suffix? "AM" (get one 0 "")) (string/has-suffix? "PM" (get one 0 ""))) (string/format "the clock kept: %q" one))
   # Pinned whole, nothing is cut.
   (def whole (pinned-rows "Run sleep 3 then say done in a short paragraph of about forty words" 9))
   (check (not (find |(string/find "…" $) whole)) (string/format "a whole pin has no …: %q" whole))
