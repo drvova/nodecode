@@ -397,10 +397,12 @@
                          :when (and (link? d) (knowledge-folder? d))]
                      (string "cells/" c))
                    @[]))
-  (defn written [f]
-    # The file system's own words (`Not a directory') after where it was.
-    (try (f) ([e] (fail "could not write the archive to " (util/home-abbreviated path) ": " e))))
   (def staging (util/path-join (util/dirname path) (string "." (util/basename path) ".making")))
+  (defn written [f]
+    # The file system's own words (`Not a directory') after where it was,
+    # the hidden folder it was packed in left out: not where it was asked.
+    (try (f) ([e] (let [e (string e) at (string/find (string ": " staging) e)]
+                    (fail "could not write the archive to " (util/home-abbreviated path) ": " (if at (string/slice e 0 at) e))))))
   (util/rm-rf staging)
   (written |(util/mkdirp (util/path-join staging folder)))
   (util/owner-only! staging 8r700)

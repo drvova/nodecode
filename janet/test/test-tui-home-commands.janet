@@ -5016,4 +5016,16 @@ print(json.dumps(res))
     (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
     (check (string/find (string dated "-2.tar.gz") screen) screen)))
 
+(deftest "/profile export to a place it cannot write says where it was asked, not the hidden folder it packs in"
+  # /proc is there and takes no new folder: the packing folder beside the
+  # archive cannot be made.
+  (when (os/stat "/proc")
+    (def model (frame-model 100 30))
+    (run-line model "/profile export default /proc/x.tar.gz")
+    (def said (status-said model))
+    (check (string/has-prefix? "Could not write the archive to /proc/x.tar.gz: " said) said)
+    (check (not (string/find ".making" said)) said)
+    (check (get-in model [:composer-status :error-p]) "said as a refusal")))
+
+
 (finish)
