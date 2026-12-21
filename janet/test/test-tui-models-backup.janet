@@ -892,4 +892,28 @@
     (press model :escape)))
 
 
+(deftest "/models: a status said in the panel goes when a click shows another tab"
+  (def model (m/make-model :session-id "s-mtabclick"))
+  (frame/update model (msg/window-size 80 24))
+  (defn rows [] (map lay/plain-frame-row (frame/compose-frame model)))
+  (models/open-models-picker model :tab "aux")
+  (highlight model "Same as main")
+  (press model :enter)
+  (check (find |(string/find "Already in use" $) (rows)) (string/join (rows) "\n"))
+  (def y (find-index |(and (string/find "Main" $) (string/find "Auxiliary" $)) (rows)))
+  (def x (inc (text/display-width (string/slice ((rows) y) 0 (string/find "Main" ((rows) y))))))
+  (each kind [:click :release] (frame/update model (msg/mouse kind x (inc y) :button :left)))
+  (check (= 0 ((dialog/current model) :tab)) "on Main")
+  (check (not (find |(string/find "Already in use" $) (rows))) (string "the keys are back:\n" (string/join (rows) "\n")))
+  (press model :escape))
+
+(deftest "/models Backup: a key ends a click's run of switches on the trigger row it ran"
+  (cells/api "POST" "/api/gateway/failover" {"chain" [] "on" ["rate_limit" "outage" "slow_start" "broken_answer" "refusal"]})
+  (def model (m/make-model :session-id "s-mclickrun"))
+  (frame/update model (msg/window-size 100 30))
+  (put model :click-ran ["Models" 3 :x])
+  (press model :down)
+  (check (nil? (model :click-ran)) "a key forgets the row a click ran")
+  (dialog/set-dialog model nil))
+
 (finish)

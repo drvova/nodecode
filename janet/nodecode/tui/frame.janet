@@ -1384,9 +1384,13 @@
   (var cmd nil)
   (var quiet false)
   (def overlay (m/top-overlay model))
-  # Which key press this is: a status said under an earlier one is not a
-  # dialog's this press opens (dialog.janet's footer).
-  (when (= :key (m :type)) (put model :key-epoch (inc (or (model :key-epoch) 0))))
+  # Which press this is, a key's or a mouse button's: a status said under an
+  # earlier one is not a dialog's this press opens (dialog.janet's footer),
+  # so a click on another tab or row gives the keys back as a key does.
+  (when (or (= :key (m :type)) (and (= :mouse (m :type)) (= :click (m :kind))))
+    (put model :key-epoch (inc (or (model :key-epoch) 0))))
+  # A key ends a click's run of Enters on the row it ran (dialog-mouse).
+  (when (= :key (m :type)) (put model :click-ran nil))
   (case (m :type)
     :key
     (let [r (and overlay (overlay :key) ((overlay :key) model m))]

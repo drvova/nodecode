@@ -2770,7 +2770,7 @@
             (and (tuple? pressed) (= :row (pressed 0)) (= (pressed 1) (dialog-hover-index model y))
                  (dialog-apply-hover model y))
             (do (def at [(dialog :title) (dialog :tab) (dialog :selection) (picker-highlighted-value dialog)])
-                (def ran [(dialog :title) (dialog :tab) (picker-highlighted-value dialog) (model :key-epoch)])
+                (def ran [(dialog :title) (dialog :tab) (picker-highlighted-value dialog)])
                 (if (or (deep= (dialog :last-click) at) (and (ran 2) (deep= ran (model :click-ran))))
                   (do (put dialog :last-click nil)
                       (picker-dialog-key model (msg/key :enter))
