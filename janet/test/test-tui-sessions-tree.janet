@@ -1594,4 +1594,32 @@
     (frame/update model (msg/key :escape)))
   (set commands/api-call was))
 
+(deftest "snapshots: the rename field says what a name holds and offers ctrl+u; Enter on the unchanged name says so in place"
+  (def was-call commands/admin-call)
+  (def was-names commands/snapshot-names)
+  (def calls @[])
+  (set commands/snapshot-names (fn [] @["snap-b" "snap-a"]))
+  (set commands/admin-call
+       (fn [model op args then]
+         (array/push calls [op ;args])
+         (case op
+           "images" (then model "snap-a  2026  1 MB  <- running now\nsnap-b  2026  1 MB\n" false)
+           (then model "" false))))
+  (defer (do (set commands/admin-call was-call) (set commands/snapshot-names was-names))
+    (def model (m/make-model :session-id "s-b-same"))
+    (frame/update model (msg/window-size 80 24))
+    (commands/open-snapshots-dialog model)
+    (dialog/picker-reseat-selection (dialog/current model) "snap-b")
+    (frame/update model (msg/key :f2))
+    (def f (dialog/current model))
+    (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (string/find "Letters, digits, . _ and -, at most 64 characters" screen) (string "the field says what a name holds:\n" screen))
+    (check (peg/find '(* "ctrl+u" :s+ "clear") screen) (string "and offers ctrl+u:\n" screen))
+    (frame/update model (msg/key :enter))
+    (check (= f (dialog/current model)) "the field stays: nothing to rename")
+    (check (= "That is its name already: type a new one" (f :input-context)) (f :input-context))
+    (check (not (find |(= "image-rename" (first $)) calls)) "nothing sent")
+    (frame/update model (msg/key :escape))
+    (frame/update model (msg/key :escape))))
+
 (finish)

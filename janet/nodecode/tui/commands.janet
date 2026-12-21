@@ -1680,14 +1680,16 @@
          (when-let [r (dialog/picker-highlighted-row dialog)]
            (unless (= "fresh" (r :value))
              (def f (dialog/picker-dialog :title (string "Rename " (r :value)) :input-label "New name" :input (r :value)
-                                          :hint "enter rename  esc back"))
+                                          :input-context "Letters, digits, . _ and -, at most 64 characters"
+                                          :hint "enter rename  esc back  ctrl+u clear"))
              (defn refuse [why] (dialog/dialog-input-refuse f (util/capitalized (string/trim why))))
              (put f :on-input (fn [model text]
                                 (def text (and text (string/trim text)))
                                 (cond
                                   # Esc: back on the list, on the row.
                                   (nil? text) (dialog/back-to model dialog)
-                                  (= text (r :value)) (dialog/back-to model dialog)
+                                  # Its own name: nothing to rename, said in place.
+                                  (= text (r :value)) (refuse "That is its name already: type a new one")
                                   # A name the store refuses stays in the field to fix.
                                   (images/image-name-refusal text) (refuse (snapshot-name-refusal text))
                                   (do (dialog/set-dialog model nil)
