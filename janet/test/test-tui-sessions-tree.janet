@@ -1713,4 +1713,25 @@
   (check (= "s-62KNHC97" (model :session-id)) (string "found by its listed name: " (get-in model [:composer-status :text] "")))
   (set commands/api-call was))
 
+(deftest "sessions: Enter on a fork row listed by its draft says the fork opened and its draft came back"
+  # Rewound to the start, the fork holds the prompt put back as a draft.
+  (def listed (map |(table/clone $) [@{"id" "s-p" "title" "say hi" "parent_id" :null "depth" 0
+                                       "updated_at" today "working_directory" "/w"}
+                                     @{"id" "s-pf" "parent_id" "s-p" "depth" 1
+                                       "updated_at" today "working_directory" "/w" "turn_count" 0}]))
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model listed))))
+  (def model (m/make-model :session-id "s-p"))
+  (frame/update model (msg/window-size 100 30))
+  (put (model :prompt-stashes) "s-pf" @{:text "say hi" :row 0 :col 6 :pastes @[] :images @[]})
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (frame/update model (msg/key :right))
+  (dialog/picker-reseat-selection d "s-pf")
+  (frame/update model (msg/key :enter))
+  (def said (get-in model [:composer-status :text] ""))
+  (check (= "Opened “Fork of say hi” · draft restored" said) (string "the fork and its draft named: " said))
+  (check (composer/composer-status-lines model 100) "shown under the draft")
+  (set commands/api-call was))
+
 (finish)
