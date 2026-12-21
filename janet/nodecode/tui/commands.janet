@@ -1016,16 +1016,19 @@
   (def said (said-name "sessions"))
   (def lists (string "/" said " alone lists them"))
   (defn refuse [&opt why] (composer/refuse-line model line (or why (verbs/no-such-text "session" typed lists))))
-  (defn refuse-unknown []
+  (defn listed-name [e]
+    (when-let [t (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")])]
+      (string/ascii-lower (util/first-line (string/trim t)))))
+  (defn refuse-unknown [&opt entries]
     (if short
       # The s- every id starts with is not counted: say so when it was typed.
       (refuse (verbs/no-such-text "session" typed
                                   (string "type at least 4 characters of an id"
                                           (if (string/has-prefix? "s-" (string/ascii-lower typed)) " after s-" ", or part of a name") "; " lists)))
-      (refuse)))
-  (defn listed-name [e]
-    (when-let [t (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")])]
-      (string/ascii-lower (util/first-line (string/trim t)))))
+      # A slip of a listed name (`say hii') names the session it likely meant.
+      (refuse (verbs/no-such-text "session" typed lists
+                                  :near (verbs/nearest-words (string/ascii-lower typed)
+                                                             (filter identity (map listed-name (or entries []))))))))
   (defn by-name [entries]
     (def want (string/ascii-lower typed))
     (def named (seq [e :in entries :when (= want (listed-name e))] e))
@@ -1044,7 +1047,7 @@
       0 (if id
           (refuse (verbs/extra-words-text id (array/slice words 1) (string "/" said " " id " takes nothing after it")
                                           :command said :as-written true))
-          (refuse-unknown))
+          (refuse-unknown entries))
       1 (open-id ((first hits) "id") refuse)
       # Several go by the words: the list shows them, searched for them, to pick one.
       (open-sessions-dialog model typed)))
@@ -2213,7 +2216,8 @@
                                                       (string "“" args "” matches " (length found) " themes: "
                                                               (string/join (array/slice found 0 (min 3 (length found))) ", ")
                                                               (if (> (length found) 3) ", …" "")))
-                                                    (string "No theme named “" args "”: /themes alone lists them"))
+                                                    (verbs/no-such-text "theme" args (string "/" (said-name "themes") " alone lists them")
+                                                                        :near ((verbs/resolve-choice args catalog) 1)))
                                                   (string "/themes: " e))))))
                            [model nil])
                 "details" (fn [model args]
@@ -2356,12 +2360,21 @@
                            # or backslashed spaces, as a dropped folder pastes.
                            (def [path why] (verbs/typed-path said "import"))
                            (def bare-word (when (one? (length words)) (string/ascii-lower (first words))))
+                           # Words in all: a slip on a label of more than one word
+                           # (`cladue code', `claude cod'), which /import takes too.
+                           (def labels (seq [n :in (worlds/world-names)
+                                             :let [l (string/ascii-lower (worlds/world-label n))]
+                                             :when (string/find " " l)] l))
+                           (def label-near (when (> (length words) 1)
+                                             (let [[label near] (verbs/resolve-choice said labels)]
+                                               (if label [label] near))))
+                           (def found-here (string "/" (said-name "import") " alone lists the agents found here"))
+                           (defn no-folder [] (not (util/exists? (util/resolve-path path (m/session-directory model)))))
                            (cond (empty? said) (home/open-import model)
                                  why (refuse-args model "import" said why)
                                  # The steps its description names, typed as words, and
                                  # no folder of that name here: where each is done.
-                                 (and (index-of bare-word ["apply" "preview"])
-                                      (not (util/exists? (util/resolve-path path (m/session-directory model)))))
+                                 (and (index-of bare-word ["apply" "preview"]) (no-folder))
                                  (refuse-args model "import" said
                                               (string (if (= "apply" bare-word) "Nothing to apply yet" "Name what to preview")
                                                       ": /" (said-name "import") " AGENT or /" (said-name "import")
@@ -2371,19 +2384,10 @@
                                  # code'), named as every command's choice is.
                                  (and (not (empty? words)) (nil? (worlds/find-world (first words))) (nil? (worlds/find-world said))
                                       (not (peg/match ~(+ "." (to (set "/\\~:\"'"))) said))
-                                      (not (util/exists? (util/resolve-path path (m/session-directory model)))))
-                                 (let [# Words in all: a slip on a label of more than one
-                                       # word (`cladue code'), which /import takes too.
-                                       labels (seq [n :in (worlds/world-names)
-                                                    :let [l (string/ascii-lower (worlds/world-label n))]
-                                                    :when (string/find " " l)] l)
-                                       label-near (when (> (length words) 1)
-                                                    (let [[label near] (verbs/resolve-choice said labels)]
-                                                      (if label [label] near)))
-                                       near (or label-near
+                                      (no-folder))
+                                 (let [near (or label-near
                                                 (let [[name near] (verbs/resolve-choice (first words) (worlds/world-names))]
-                                                  (if name [name] near)))
-                                       found-here (string "/" (said-name "import") " alone lists the agents found here")]
+                                                  (if name [name] near)))]
                                    # No near name: the agents it takes, for that list
                                    # holds only the ones found on this machine.  Words
                                    # after a near name are more than an agent takes.
@@ -2398,10 +2402,13 @@
                                                                           found-here)
                                                                     :near near)))
                                  # An agent named right, then words, and no folder of
-                                 # that whole name here: the words are refused.
+                                 # that whole name here: a slip on its longer label
+                                 # (`claude cod') names the label, else the words are refused.
                                  (and (> (length words) 1) (worlds/find-world (first words))
-                                      (nil? (worlds/find-world said))
-                                      (not (util/exists? (util/resolve-path path (m/session-directory model)))))
+                                      (nil? (worlds/find-world said)) (no-folder) label-near)
+                                 (refuse-args model "import" said (verbs/no-such-text "agent or folder" said found-here :near label-near))
+                                 (and (> (length words) 1) (worlds/find-world (first words))
+                                      (nil? (worlds/find-world said)) (no-folder))
                                  (refuse-args model "import" said
                                               (verbs/extra-words-text (first words) (array/slice words 1)
                                                                       (string "/" (said-name "import") " " (string/ascii-lower (first words)) " takes nothing after it")

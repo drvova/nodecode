@@ -5589,4 +5589,11 @@
   (check (= "/answer takes no argument; /answer alone opens the oldest open question" (slash/no-args-guard "answer" "zzqx")))
   (check (= "/execs takes no argument; /execs alone lists this window's execs" (slash/no-args-guard "execs" "zzqx"))))
 
+(deftest "/themes with a slip of an installed theme's name says which it likely meant"
+  (def model (frame-model 100 30))
+  (type-string model "/themes komorebii")
+  (press model :enter)
+  (check (= "No theme named “komorebii”: did you mean “Komorebi”? /themes alone lists them" (status-said model)) (status-said model))
+  (check (= "/themes komorebii" (string/trim (composer-value model))) "the line stays to fix"))
+
 (finish)

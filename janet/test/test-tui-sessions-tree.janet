@@ -1622,4 +1622,18 @@
     (frame/update model (msg/key :escape))
     (frame/update model (msg/key :escape))))
 
+(deftest "sessions: a slip of a listed session's name says which it likely meant"
+  (def was commands/api-call)
+  (def es @[@{"id" "s-SAYHI000" "title" "say hi"} @{"id" "s-OTHER000" "title" "Flows main"}])
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                                         @{:error "not found"}))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  ((commands/handlers "sessions") model "say hii")
+  (def said (get-in model [:composer-status :text] ""))
+  (check (= "No session named “say hii”: did you mean “say hi”? /sessions alone lists them" said) said)
+  (check (= "s-b" (model :session-id)) "nothing moves")
+  (set commands/api-call was))
+
 (finish)

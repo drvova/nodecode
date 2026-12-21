@@ -218,7 +218,9 @@
     (find |(= t (lower $)) choices) [(find |(= t (lower $)) choices) nil]
     (one? (length begun)) [(first begun) nil]
     (> (length begun) 1) [nil begun]
-    [nil (nearest-words t choices)]))
+    # Spelled near in any case, named as CHOICES write it.
+    [nil (when-let [near (nearest-words t (map lower choices))]
+           (map (fn [n] (find |(= n (lower $)) choices)) near))]))
 
 (defn no-choice-text
   "What every slash command says when TYPED is none of its CHOICES:

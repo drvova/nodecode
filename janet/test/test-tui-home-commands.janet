@@ -4763,4 +4763,15 @@ print(json.dumps(res))
   (check (nil? (dialog/current model)) "and Esc there puts /import away")
   (set home/admin-call was))
 
+(deftest "/import with an agent's name then a slip on the rest of its label names the label, not the extra words"
+  (def model (frame-model 100 30))
+  (run-line model "/import claude cod")
+  (check (= "No agent or folder named “claude cod”: did you mean “claude code”? /import alone lists the agents found here" (status-said model))
+         (status-said model))
+  (check (= "/import claude cod" (editor/value (model :editor))) "the line stays")
+  (history/replace-composer-text model "")
+  (run-line model "/import claude extra words")
+  (check (string/find "/import claude takes nothing after it" (status-said model)) (string "words no label's are still refused: " (status-said model)))
+  (history/replace-composer-text model ""))
+
 (finish)
