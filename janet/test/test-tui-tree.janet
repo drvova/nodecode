@@ -1389,4 +1389,33 @@
     (set was now))
   (check (= (length "Continue from this turn") ((shown 40) 0)) "40: the first move's name whole"))
 
+(deftest "tree at 50-60 columns: a stopped turn keeps its word where the time's blank head leaves room for it"
+  (defn turn [id n ask parent head ending &named forks steers]
+    @{"kind" "user_message" "turn_id" id "log_position" (* 10 n) "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "checkpoint_id" (string "cp" id)
+      "started_at" (string/format "2026-08-03T05:5%d:00.000Z" n) "ended_at" (string/format "2026-08-03T05:5%d:04.000Z" n)
+      "ending" ending "forks" forks "steers" steers})
+  (defn call [id n]
+    @{"kind" "tool_result" "turn_id" id "log_position" (inc (* 10 n)) "on_head_chain" true "tool_name" "bash"
+      "tool_command" "sleep 5" "tool_call_id" (string "c" id) "depth" 0 "lanes" @[] "fork" false})
+  (def entries @[(turn "a" 1 "say hi" nil false "completed")
+                 (turn "b" 2 "Run sleep 5 then say done" "a" false "completed" :steers @["also say ok after"]
+                       :forks @[@{"session_id" "s-F" "title" "Fork of x"}])
+                 (call "b" 2)
+                 (turn "c" 3 "Run sleep 8 then say done" "b" false "cancelled")
+                 (call "c" 3)
+                 (turn "d" 4 "say ok" "c" true "completed")])
+  (stub-gateway @{base [200 @{"checkpoints" entries}]})
+  (for w 50 61
+    (def model (frame-model w 20))
+    (commands/execute-slash-command model "/tree")
+    (frame/update model (msg/tick))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def forked (or (find |(string/find "Run sleep 5" $) rows) ""))
+    (def stopped (or (find |(string/find "Run sleep 8" $) rows) ""))
+    (check (string/find "1 fork" forked) (string/format "%d: the fork's note kept: %q" w forked))
+    (when (>= w 51)
+      (check (string/find "stopped" stopped) (string/format "%d: the stopped word kept: %q" w stopped)))))
+
 (finish)

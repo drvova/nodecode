@@ -474,9 +474,11 @@
   w)
 
 # The blank head of COLUMNS (a short time padded to its column) a row's
-# ask may take, a column kept before what they say.
-(defn- metro-blank-head [columns]
-  (max 0 (dec (length (first (peg/match ~(<- (any " ")) (string/join (map |($ :text) columns))))))))
+# ask may take, a column kept before what they say -- all of it after
+# WORDS, whose lane keeps its own two columns before them.
+(defn- metro-blank-head [columns &opt words]
+  (def n (length (first (peg/match ~(<- (any " ")) (string/join (map |($ :text) columns))))))
+  (if words n (max 0 (dec n))))
 
 (defn metro-row
   "One painted /tree row ROOM wide: LEFT, then LABEL -- SUFFIX after it, the
@@ -504,7 +506,7 @@
   (defn blanks [t] (length (first (peg/match ~(<- (any " ")) t))))
   # The columns' blank head is the label's while it is cut: the times stay
   # flush right, and no word goes beside blanks the ask could have had.
-  (defn spare-head [] (metro-blank-head columns))
+  (defn spare-head [] (metro-blank-head columns (and words (not (empty? words)))))
   # The words lane stands two columns from the ask, as from the columns
   # after it: counted here with the one every right lane keeps.
   (defn right-width []
@@ -995,7 +997,8 @@
                   :let [ask (metro-ask-segs node :muted false)
                         columns (metro-node-columns node (if (= (node :id) head) 0 room) :muted :muted)]]
               (+ 5 (length (cells-of i node)) (+ 2 metro-clock-width) 1
-                 (- (lay/segs-display-width columns) (metro-blank-head columns))
+                 (- (lay/segs-display-width columns)
+                    (metro-blank-head columns (pos? (metro-words-floor node (= (node :id) head)))))
                  (metro-words-floor node (= (node :id) head))
                  (max (metro-label-room ask)
                       (min (lay/segs-display-width ask) (+ metro-label-floor 2 metro-clock-width)))))))
