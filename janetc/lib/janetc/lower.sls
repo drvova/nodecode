@@ -2214,11 +2214,14 @@
                       (cond [(memq e '($trace $debug/fbreak $debug/unfbreak)) #t]
                             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
                             [else #f]))]
-           ;; Likewise frames are only recorded for debug/stack (the prelude's uses debug-frames).
-           [framed? (let scan ([e body])
-                      (cond [(eq? e '$debug-frames) #t]
-                             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
-                             [else #f]))]
+           ;; debug/stack records no frames on the call path: its frames are read from the
+           ;; continuation, as uncaught-error traces are (runtime.sls, $debug-frames), so every
+           ;; program is lowered the same way whether or not it refers to debug/stack.
+           [framed? #f]
+           [debug-stack? (let scan ([e body])
+                           (cond [(eq? e '$debug-frames) #t]
+                                 [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
+                                 [else #f]))]
            [disasm? (let scan ([e body])
                       (cond [(eq? e '$disasm) #t]
                             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
@@ -2231,14 +2234,15 @@
                              [else #f]))]
            [marshal? (or marshal? interp?)]
            [sources? (or disasm? marshal?)]
-           ;; Programs without debug/stack print uncaught errors' stack traces from the
-           ;; continuation at the error (runtime.sls, tf-frames), keeping tail calls. Each call
+           ;; Every program prints uncaught errors' stack traces, and builds debug/stack frames,
+           ;; from the continuation at the error or the debug/stack call (runtime.sls, tf-frames),
+           ;; keeping tail calls. Each call
            ;; carries a source annotation, (%ann i call), which janetc.ss makes a Chez
            ;; annotation at position i of the site table (#(kind fn line column), fn being
            ;; #(name source tail? id)); the program's lambdas are annotated the same way. A
            ;; call costs nothing for this; a function's entry tests whether a tail call named it
            ;; (%tf-fn below).
-           [tframed? (not framed?)]
+           [tframed? #t]
            [boot-frames? (dyn-switch? forms "janetc-boot-frames")]
            [fn-ids 0]
            [new-fn (lambda (name src tail?) (set! fn-ids (+ fn-ids 1)) (vector name src tail? fn-ids))]
@@ -2367,6 +2371,71 @@
                              [else (let ([callee (if (eq? f '$apply) (car ts) f)])
                                      `(begin ,(if (eq? mk #f) `(set! jtf-ta ,callee) `(if ,mk (set! jtf-tb ,callee) (set! jtf-ta ,callee)))
                                              (,f ,@ts)))]))]
+           ;; debug/stack reads a frame's :locals from the continuation, where Chez has folded
+           ;; away locals bound to literal constants. For a program that refers to debug/stack,
+           ;; each function's descriptor lists the constant locals in its scope that its body
+           ;; names, as (name . value), and those fill the frame's :locals (runtime.sls).
+           [fn-consts (let ([h (make-eq-hashtable)])
+                        (when debug-stack?
+                          (let ()
+                            (define (lit? x) (or (number? x) (string? x) (boolean? x)))
+                            (define (jname v)
+                              (and (symbol? v)
+                                   (let ([s (symbol->string v)])
+                                     (and (> (string-length s) 2) (string=? (substring s 0 2) "$:")
+                                          (string->symbol (substring s 2 (string-length s)))))))
+                            (define (drop cs vs) (filter (lambda (c) (not (memq (car c) vs))) cs))
+                            (define (formals->list f) (cond [(symbol? f) (list f)] [(pair? f) (cons (car f) (formals->list (cdr f)))] [else '()]))
+                            (define (mentions? x v)
+                              (cond [(eq? x v) #t]
+                                    [(pair? x) (and (not (eq? (car x) 'quote)) (or (mentions? (car x) v) (mentions? (cdr x) v)))]
+                                    [else #f]))
+                            (define (bind cs b)
+                              (if (and (pair? b) (symbol? (car b)) (pair? (cdr b)))
+                                  (let ([cs (drop cs (list (car b)))])
+                                    (if (and (lit? (cadr b)) (jname (car b))) (cons (cons (car b) (cadr b)) cs) cs))
+                                  cs))
+                            (let scan ([e body] [cs '()])
+                              (when (and (pair? e) (list? e))
+                                (case (car e)
+                                  [(quote) (void)]
+                                  [(%tf-fn)
+                                   (let* ([lam (list-ref e 5)]
+                                          [inner (if (and (pair? lam) (eq? (car lam) 'lambda) (pair? (cdr lam)))
+                                                     (drop cs (formals->list (cadr lam)))
+                                                     cs)])
+                                     (hashtable-set! h e (filter (lambda (c) (mentions? lam (car c))) inner))
+                                     (scan lam cs))]
+                                  [(lambda)
+                                   (when (pair? (cdr e))
+                                     (let ([cs (drop cs (formals->list (cadr e)))]) (for-each (lambda (x) (scan x cs)) (cddr e))))]
+                                  [(let* letrec* letrec let)
+                                   (if (and (pair? (cdr e)) (list? (cadr e)) (for-all pair? (cadr e)))
+                                       (let ([binds (cadr e)])
+                                         (case (car e)
+                                           [(let*) (let loop ([bs binds] [cs cs])
+                                                     (if (null? bs)
+                                                         (for-each (lambda (x) (scan x cs)) (cddr e))
+                                                         (begin (when (pair? (cdar bs)) (scan (cadar bs) cs)) (loop (cdr bs) (bind cs (car bs))))))]
+                                           [(let) (for-each (lambda (b) (when (pair? (cdr b)) (scan (cadr b) cs))) binds)
+                                                  (let ([cs2 (fold-left bind cs binds)]) (for-each (lambda (x) (scan x cs2)) (cddr e)))]
+                                           [else (let ([cs2 (fold-left bind cs binds)])
+                                                   (for-each (lambda (b) (when (pair? (cdr b)) (scan (cadr b) cs2))) binds)
+                                                   (for-each (lambda (x) (scan x cs2)) (cddr e)))]))
+                                       (for-each (lambda (x) (scan x cs)) (cdr e)))]
+                                  [else (for-each (lambda (x) (scan x cs)) e)])))
+                            (vector-for-each
+                              (lambda (k) (hashtable-update! h k (lambda (v) (map (lambda (c) (cons (jname (car c)) (cdr c))) v)) '()))
+                              (hashtable-keys h))))
+                        h)]
+           ;; The position (line . column) of a function's %frame-entry, or #f.
+           [fn-form-pos (lambda (lam)
+                          (let find ([x lam])
+                            (cond [(not (pair? x)) #f]
+                                  [(memq (car x) '(quote %tf-fn)) #f]
+                                  [(and (eq? (car x) '%frame-entry) (list? x) (= (length x) 7))
+                                   (let ([p (list-ref x 4)]) (and (pair? p) (fixnum? (car p)) (cons (car p) (cadr p))))]
+                                  [else (or (find (car x)) (find (cdr x)))])))]
            [body (let walk ([e body])
                    ;; A function body's tail positions: a call there is made by tail-call, other
                    ;; calls keep the function's frame.
@@ -2415,7 +2484,13 @@
                           ;; which makes it "(tail call)" in a trace; a function that is so entered
                           ;; passes its own tail calls' callees in jtf-tb, which reuses the marker,
                           ;; so tail-call chains stay in constant space.
-                          (let* ([d (new-fn (cadr e) (and (not boot-frames?) (caddr e)) #f)]
+                          (let* ([d (let ([d (new-fn (cadr e) (and (not boot-frames?) (caddr e)) #f)])
+                                      ;; For debug/stack: the constant locals (fn-consts) and the
+                                      ;; function form's position, a frame's position before
+                                      ;; its first call.
+                                      (if debug-stack?
+                                          (list->vector (append (vector->list d) (list (hashtable-ref fn-consts e '()) (fn-form-pos (list-ref e 5)))))
+                                          d))]
                                  [S (cadddr e)] [T (list-ref e 4)] [lam (list-ref e 5)]
                                  [formals (cadr lam)] [mk (temp "mk")])
                             (let-values ([(body tail?)

@@ -534,10 +534,11 @@
      (eprinf "trace: %j is " ',x)
      (eprintf "%q" ,s)
      ,s))
-# janetc has no VM frames and no runtime compiler. debug/stack returns the frames that
-# natively compiled functions record when a program refers to debug/stack (with :function,
-# :name, :locals and, for the program's own functions, :source, :source-line and
-# :source-column), innermost first, then, for the root fiber, one frame named thunk (as Janet
+# janetc has no VM frames and no runtime compiler. debug/stack returns the frames of natively
+# compiled functions, read from the fiber's continuation when it is called (nothing is recorded
+# on the call path): :name, :locals (the variables live at the frame's call, and constant
+# locals), :function when found, :tail and, for the program's own functions, :source,
+# :source-line and :source-column (the call's position), innermost first, then, for the root fiber, one frame named thunk (as Janet
 # names a compiled top-level form) with no source position; debug/stacktrace prints the error line and then those frames as debug.c does.
 # compile, eval and friends belong to janetc's opt-in eval mode (lib/janetc/lower.sls).
 (defn debug/stack [fiber]
