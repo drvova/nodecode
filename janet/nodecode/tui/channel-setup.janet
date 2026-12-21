@@ -147,6 +147,12 @@
           d (dialog/picker-dialog :title title :input ""
                                   :input-label (if secret (cs/display-label noun) (string/replace-all "_" " " (field "name")))
                                   :input-secret secret
+                                  # A secret already kept says so on the field's own row,
+                                  # which every panel height shows; the context under it
+                                  # gives way to the guide on a short one.
+                                  :input-placeholder (when (and secret set)
+                                                       (if (setup :check-failed) "kept, refused: paste another"
+                                                         "kept: Enter keeps it"))
                                   :input-context (if secret
                                                    (cond (and set (setup :check-failed)) "the one kept was refused: paste another"
                                                          set "set: Enter keeps it, or paste a new one"

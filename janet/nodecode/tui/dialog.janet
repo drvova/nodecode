@@ -176,7 +176,7 @@
            :hint nil :footer-hints nil :searchable false :search "" :search-placeholder ""
            :empty-label "No items" :no-match-label nil :option-marker false :header-rows nil
            :title-tone :dialog-accent :summary-tone :muted :kind nil :on-tick nil :on-delete nil
-           :on-toggle nil :marks @[] :input-label nil :input "" :input-secret false
+           :on-toggle nil :marks @[] :input-label nil :input "" :input-secret false :input-placeholder nil
            :input-context "" :input-context-rows nil :on-input nil :tabs nil :tab 0 :on-tab nil :picture nil :on-width nil})
   (each [k v] (partition 2 kvs) (put d k v))
   d)
@@ -1324,14 +1324,16 @@
 
 (defn dialog-field-rows
   "The rows DIALOG's body shows in place of a list in the input mode: the
-  field, else nil."
+  field, else nil.  An empty field reads its :input-placeholder (a token
+  already kept), else (empty)."
   [dialog width surface]
   (when (dialog :input-label)
     (let [[field-label _] (dialog-input-field dialog)
           [value] (dialog-input-window dialog width)]
       (array/concat
         @[(docked-panel-row [(seg :text field-label :tone :system) (seg :text (lay/spaces dialog-input-field-gap) :tone :system)
-                             (if (pos? (length value)) (seg :text value :tone :composer) (seg :text "(empty)" :tone :muted))]
+                             (if (pos? (length value)) (seg :text value :tone :composer)
+                               (seg :text (or (dialog :input-placeholder) "(empty)") :tone :muted))]
                             width surface)
           (docked-panel-row [] width surface)]
         # The context wraps rather than cut mid-word: its end is often the
@@ -2513,7 +2515,7 @@
   (def target (if-let [r (picker-highlighted-row dialog)] (or (r :wrap-rest) (r :label)) (dialog :empty-label)))
   (def [label value clip]
     (cond (dialog :input-label) (let [[label shown] (dialog-input-field dialog)]
-                                  [label (if (empty? shown) "(empty)" shown) text/clip-tail])
+                                  [label (if (empty? shown) (or (dialog :input-placeholder) "(empty)") shown) text/clip-tail])
           (pos? (length (or (dialog :search) ""))) [nil (dialog :search) text/clip-tail]
           [nil target text/clip]))
   (def value-width (theme/text-display-width (or value "")))

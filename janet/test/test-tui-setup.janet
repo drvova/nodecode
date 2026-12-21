@@ -1458,4 +1458,29 @@
               (get-in model [:composer-status :text]))
            (string/format "%j" (model :composer-status)))))
 
+(deftest "gateway setup: a token already kept reads kept on the field's own row at every panel height"
+  (def organism
+    (fn [method path body]
+      (cond
+        (= path "/api/gateway/cells") @{"cells" @[@{"name" "channel-discord" "on" true}]}
+        (and (= method "GET") (= path "/api/gateway/config"))
+        @{"sections" @[@{"key" "channels.discord" "path" @["channels" "discord"] "check" true "enabled" true
+                         "needs" "complete"
+                         "guide" "the developer portal: New Application, and give it a name; on its Bot page: Reset Token, then Copy; then paste it below and press Enter to go on"
+                         "secret" @{"noun" "bot token" "env" "token_env" "file" "token_file"}
+                         "fields" @[@{"name" "token_file" "type" "path" "doc" "file holding the bot token" "set" true}]}]}
+        (error (string "no stub for " method " " path)))))
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] organism))
+  (defer (set channel-setup/make-call saved)
+    (each [w h] [[80 24] [56 18] [40 16] [30 10]]
+      (def model (frame-model w h))
+      (channel-setup/open-channel-setup model "discord")
+      (settle model |(and $ ($ :input-label)))
+      (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+      (def text (string/join rows "\n"))
+      (check (rows-carry? rows "Bot token  kept") (string/format "%dx%d: the field says it is kept\n%s" w h text))
+      (check (not (rows-carry? rows "(empty)")) (string/format "%dx%d: never (empty)\n%s" w h text))
+      (press model :escape))))
+
 (finish)
