@@ -4962,4 +4962,21 @@ print(json.dumps(res))
   (check (= "~/exp-dir-out/bare.tar.gz is a file, not a folder" (status-said model)) (status-said model))
   (history/replace-composer-text model ""))
 
+(deftest "/profile's fields say a refusal as the typed command does, capitalised"
+  (def model (frame-model 100 30))
+  (spit (util/path-join home-dir "plain.md") "# not an archive\n")
+  (each [path] [[(util/path-join home-dir "plain.md")] [(util/path-join home-dir "nothere.tgz")]]
+    (run-line model (string "/profile import " path))
+    (def typed (status-said model))
+    (history/replace-composer-text model "")
+    (run-line model "/profile")
+    (dialog/picker-reseat-selection (dialog/current model) :import)
+    (press model :enter)
+    (type-string model path) (press model :enter)
+    (def said ((dialog/current model) :input-context))
+    (check (= typed said) (string/format "%q / %q" typed said))
+    (check (peg/match ~(range "AZ") said) said)
+    (press model :escape) (press model :escape)
+    (history/replace-composer-text model "")))
+
 (finish)

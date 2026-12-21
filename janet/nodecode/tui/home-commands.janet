@@ -802,7 +802,7 @@
          (cond
            (nil? text) (open-profiles model :seat back :search search)
            (empty? (string/trim text)) (do (dialog/dialog-input-refuse d empty) (dialog/set-dialog model d))
-           (let [[ok v] (try [true (act model (string/trim text))] ([e] [false (string e)]))]
+           (let [[ok v] (try [true (act model (string/trim text))] ([e] [false (profile-line-refusal e)]))]
              (if ok (open-profiles model :notice (v 1) :seat (v 0))
                (do (dialog/dialog-input-refuse d v) (dialog/set-dialog model d)))))))
   (dialog/set-dialog model d)
