@@ -1183,7 +1183,8 @@
   # as ~/work/home, the same path whatever the server's working folder.  A
   # relative path is read from this session's folder, as /export's is.
   (def base (m/session-directory model))
-  (def real (when (and (string? source) (nil? (worlds/find-world source)))
+  (def world (when (string? source) (worlds/find-world source)))
+  (def real (when (and (string? source) (nil? world))
               (def p (util/resolve-path source base))
               (when (util/exists? p) (os/realpath p))))
   (def source (or real source))
@@ -1193,7 +1194,11 @@
                      (def p (util/expand-home (string/trim (string named))))
                      (when (and (util/absolute? p) (not (some |(index-of $ ["." ".."]) (string/split "/" p))))
                        (string/trimr p "/"))))
-  (def named (if real (util/home-abbreviated (or (and (not (empty? (or typed-whole ""))) typed-whole) real)) named))
+  # An agent is named by its label, as the /import list shows it, however
+  # it was typed (`CLAUDE' reads as Claude Code).
+  (def named (cond real (util/home-abbreviated (or (and (not (empty? (or typed-whole ""))) typed-whole) real))
+                   world (world :label)
+                   named))
   (def request {"source" source "base" base})
   # The admin calls answer in turn: a second read would wait behind the
   # first, its answer landing on whatever line stands then.
