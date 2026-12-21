@@ -1509,4 +1509,21 @@
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
 
+(deftest "sessions: Ctrl+S after a move from another folder opens on All, on the session left"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) entries)))))
+  (def model (m/make-model :session-id "s-a"))
+  (put model :session-cwd "/w")
+  (frame/update model (msg/window-size 100 30))
+  (frame/switch-session model "s-b")
+  (put model :session-cwd "/v")
+  (check (= "s-a" (model :previous-session)) "the session left is remembered")
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (check (= 1 (d :tab)) "All: the session left began in another folder")
+  (check (= "s-a" (get (dialog/picker-highlighted-row d) :value))
+         (string "Enter goes back: " (get (dialog/picker-highlighted-row d) :value)))
+  (set commands/api-call was)
+  (frame/update model (msg/key :escape)))
+
 (finish)

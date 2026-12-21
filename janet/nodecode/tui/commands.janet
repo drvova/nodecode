@@ -942,8 +942,15 @@
                     # operator may already have moved to.
                     # The session open now begun in another folder: the
                     # list opens on All, where it is, unless a tab was picked.
-                    (def elsewhere (and (= 0 (d :tab)) (by-id (m/session-id model))
-                                        (not= here (session-folder by-id (m/session-id model)))))
+                    # So does the session left last, begun in another
+                    # folder: the seat below is on it, and This folder
+                    # would not list it.
+                    (def unsent (m/unsent-fork? model))
+                    (defn begun-elsewhere [sid] (and (by-id sid) (not= here (session-folder by-id sid))))
+                    (def elsewhere (and (= 0 (d :tab))
+                                        (or (begun-elsewhere (m/session-id model))
+                                            (and (not unsent) previous (not= previous (m/session-id model))
+                                                 (begun-elsewhere previous)))))
                     (dialog/register-picker-tabs d (sessions-folder-tabs entries by-id here) (if elsewhere 1 (d :tab)))
                     # A search typed while the read was out counts what it finds.
                     (when (searching?) (count-tabs))
@@ -958,7 +965,6 @@
                     # the open one would do nothing. Alone, the open one
                     # keeps the seat -- and so does a fork not sent yet,
                     # which leaving would drop.
-                    (def unsent (m/unsent-fork? model))
                     (def other (and (not unsent)
                                 (or (and previous (not= previous (m/session-id model))
                                         (find |(= previous ($ :value)) (dialog/picker-visible-rows d)))
