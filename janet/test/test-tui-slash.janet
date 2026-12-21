@@ -6043,4 +6043,14 @@
   (commands/execute-slash-command model "/rename Why ?")
   (check (not (string/has-prefix? "Usage: /rename" (status-said model))) (string "/rename Why ?: " (status-said model))))
 
+(deftest "smart single quotes (‘…’) are quotes too: a choice, a name and a path in them are the word inside"
+  (def model (frame-model 100 30))
+  (check (deep= ["high" nil] (verbs/resolve-choice "‘high’" ["low" "high"])) "a choice in smart single quotes")
+  (check (= "Smart Single" (util/unquoted "‘Smart Single’")) "a name keeps no quotes")
+  (check (deep= ["my notes.md" nil true] (verbs/typed-path "‘my notes.md’")) "a path in them, spaces and all")
+  (commands/execute-slash-command model "/details ‘developer’")
+  (check (= :developer (model :tool-detail)) (status-said model))
+  (commands/execute-slash-command model "/details ‘standard’")
+  (check (= :standard (model :tool-detail)) (status-said model)))
+
 (finish)

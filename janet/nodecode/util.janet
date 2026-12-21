@@ -40,11 +40,11 @@
 
 (def quote-pairs
   "The quotes a typed word may stand in, each opening with its close."
-  [["\"" "\""] ["'" "'"] ["“" "”"]])
+  [["\"" "\""] ["'" "'"] ["“" "”"] ["‘" "’"]])
 
 (defn unquoted
   "S trimmed, less one pair of matching quotes round the whole of it
-  (\"…\", '…' or “…”), as a shell reads a quoted word: `\"\"' is empty."
+  (\"…\", '…', “…” or ‘…’), as a shell reads a quoted word: `\"\"' is empty."
   [s]
   (def s (string/trim (string s)))
   (or (some (fn [[open close]]
