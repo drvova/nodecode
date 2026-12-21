@@ -4257,4 +4257,17 @@ print(json.dumps({"seen": seen}))
   (frame/update model (msg/key "o" :mod msg/mod-ctrl))
   (check (= before (top-line)) (string "back in Standard on the same line: " before " vs " (top-line))))
 
+(deftest "layout: a tool output's omission counts the lines it hides, not their wrapped rows"
+  (put lay/scope :detail :developer)
+  (def seq90 (string/join (map string (range 1 91)) ","))
+  (def out (string/join [seq90 "total 891276" "." ".." "-rwxr-xr-x 1 root root 2to3-3.11" "ls: write error: Broken pipe"] "\n"))
+  (def row (ig/make-row {:kind :tool-call :tool-name "sh" :tool-args "{\"command\":\"seq\"}" :tool-status "completed"
+                         :tool-call-id "c10" :text out}))
+  (def [_ plains] (lay/llines-rows (lay/tool-output-llines row 76) 76))
+  (def omission (find |(string/find "click to expand" $) plains))
+  # Two rows of the long line shown, its rest and three lines hidden, two
+  # whole lines at the end: four of the six lines are not shown whole.
+  (check (and omission (string/find "+4 lines (click to expand)" omission)) (string/format "%j" plains))
+  (put lay/scope :detail :standard))
+
 (finish)

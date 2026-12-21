@@ -1087,11 +1087,20 @@
   (def llines (seq [[i l] :pairs lines]
                 (lline :text l :tone (if error-p :danger :foreground) :dim true
                        :role (if (zero? i) :tool :tool-cont) :gutter-tone (if error-p :danger :muted))))
-  (def total (sum (map |(length (lline-fragments $ width)) llines)))
+  (def rows (map |(length (lline-fragments $ width)) llines))
+  (def total (sum rows))
+  # The count is of lines, as the card's `[text: N lines]' counts them: those
+  # the two windows do not show whole (a long line they cut counts as one),
+  # never the rows they wrap to.
+  (defn whole [rows]
+    (var left 2) (var n 0)
+    (each r rows (if (and (pos? left) (<= r left)) (do (++ n) (-= left r)) (set left 0)))
+    n)
   [;(if (or (detail-open? (tool-row-expand-key row)) (<= total 5))
       llines
       [;(llines-window llines width 2)
-       (lline :text (omission-text (- total 4)) :tone :muted :role :tool-omission :gutter-tone :muted)
+       (lline :text (omission-text (- (length llines) (whole rows) (whole (reverse rows))))
+              :tone :muted :role :tool-omission :gutter-tone :muted)
        ;(llines-window llines width 2 :from-end true :role :tool-cont)])
    ;(if stop [(lline :text (stop-words stop) :tone :muted :role (if (empty? llines) :tool :tool-cont) :gutter-tone :muted)] [])])
 
