@@ -1431,4 +1431,30 @@
       (def wrong (find (fn [[n k]] (not= n (+ lead (* 2 k)))) here))
       (check (nil? wrong) (string/format "%dx%d prompt %q: [count paragraph] %q, %d lines over the first paragraph" width h asked wrong lead)))))
 
+(deftest "band: PgDn through a table's tall records moves a page's worth on every press, not a row or two"
+  (def cell |(string "Row " $ " cell with a good number of words in it"))
+  (def src (string "Here is the markdown.\n\n```python\ndef stage(argument_number_one, argument_number_two, "
+                   (string/repeat "argument_number_three, " 4) "):\n    return 1\n```\n\n"
+                   "| Column One | Column Two | Column Three | Column Four | Column Five | Column Six |\n|---|---|---|---|---|---|\n"
+                   (string/join (seq [r :range [1 4]] (string "| " (string/join (seq [c :range [1 7]] (cell (+ (* 10 r) c))) " | ") " |")) "\n")
+                   "\n\nThe closing paragraph runs on long enough to wrap at a narrow width."))
+  (each [width h] [[36 24] [36 18] [46 20] [36 30]]
+    (def st (ig/make-state))
+    (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}
+                        "payload" {"content" "Reply with a code block and a table" "disposition" "started" "role" "user"}})
+    (ig/ingest-message-fact st "assistant" src :turn-id "t1")
+    (def [lines plains refs _ facts] (lay/transcript-line-table (lay/project-state st :width width)))
+    (def w (m/make-band-window :height (- h 10)))
+    (put w :width width)
+    (m/band-window-set-lines w lines plains refs nil nil nil facts)
+    (defn run [] (let [p (last (m/band-window-pieces w))] (if (indexed? p) p [-1 0])))
+    (m/band-window-goto-top w)
+    (var guard 0)
+    (while (and (not (m/band-window-at-bottom? w)) (< (++ guard) 40))
+      (def [from rows] (run))
+      (m/band-window-page w 1)
+      (unless (m/band-window-at-bottom? w)
+        (check (>= ((run) 0) (+ from (div rows 2)))
+               (string/format "%dx%d: PgDn from row %d (%d rows shown) drew from row %d" width h from rows ((run) 0)))))))
+
 (finish)

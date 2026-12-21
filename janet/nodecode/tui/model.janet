@@ -510,7 +510,11 @@
   (var head at)
   (while (and (> head (or floor 0)) (skip? head)) (-- head))
   (cond
-    (>= (- text-end at) room) at
+    # A run too tall for the window (a long record, a long wrapped line)
+    # opens anywhere in it: its first rows were read a page before, and
+    # a window could not show its last rows otherwise, short of skipping
+    # them.
+    (and (> text-end at) (not (skip? head)) (> (- text-end head) room)) at
     # Past the run, a window showing nothing of the reply (its summary and
     # blanks alone) would read less than the run's tail: the tail stays.
     (all summary-band-row? (band-window-range w end (+ end room))) at
@@ -734,13 +738,24 @@
       # leave the reader where they were.
       (if (pos? dir)
         # The furthest offset whose content starts at or before the row
-        # last seen, past the first so the page moves.  None (the record
+        # last seen, past the first so the page moves.  Where that moves
+        # under half the page (the rows after the last seen open nowhere
+        # nearer: a blank, a code block's bare edge), the one starting
+        # right after it: no row is passed unseen.  None (the record
         # after the page opens past that row): the first offset whose
         # content starts past the page's first row.
         (let [target (max last-row (inc first-row))]
-          (loop [t :down-to [(min max-off target) (inc cur)] :until (not= at cur)]
-            (def r (band-content-run w t))
-            (when (and r (< first-row (r 0) (inc target))) (set at t)))
+          (defn furthest [target]
+            (var found cur)
+            (loop [t :down-to [(min max-off target) (inc cur)] :until (not= found cur)]
+              (def r (band-content-run w t))
+              (when (and r (< first-row (r 0) (inc target))) (set found t)))
+            found)
+          (defn drawn-from [t] (get (band-content-run w t) 0 first-row))
+          (set at (furthest target))
+          (when (< (- (drawn-from at) first-row) (/ (- last-row first-row -1) 2))
+            (def next (furthest (inc target)))
+            (when (> (drawn-from next) (drawn-from at)) (set at next)))
           (loop [t :range-to [(inc cur) max-off] :until (not= at cur)]
             (def r (band-content-run w t))
             (when (and r (> (r 0) first-row)) (set at t)))
