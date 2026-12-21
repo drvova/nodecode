@@ -5672,4 +5672,20 @@
   (check (= "/doctor takes no argument; /doctor alone checks the gateway" (slash/no-args-guard "doctor" "x"))
          (slash/no-args-guard "doctor" "x")))
 
+(deftest "slash: /think's answer wraps on a narrow window, the effort it reports never cut"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _]
+                           (if (= method "GET") (then model @{"efforts" ["low" "medium" "high"] "effort" "low" "effort_set" true})
+                             (then model @{}))))
+  (each [w h] [[60 24] [40 16]]
+    (def model (frame-model w h))
+    (put model :target @{"provider" "acme" "model" "rocket" "effort" "medium"})
+    (commands/execute-slash-command model "/think default")
+    (def width (+ (length composer/status-lead) (composer/status-width model)))
+    (def shown (string/join (map string/trim (or (first (composer/composer-status-lines model width)) @[])) " "))
+    (def own ((paint/footer-identity model) 2))
+    (check own "the model's own rung is known")
+    (check (= (string "Reasoning effort: default (the model's own: " own ")") shown) (string w ": " shown)))
+  (set commands/api-call was))
+
 (finish)

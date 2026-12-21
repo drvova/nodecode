@@ -1406,7 +1406,7 @@
            model (fn [model effort]
                    (def was (d :effort-now))
                    (models/apply-effort model effort
-                                        (fn [model ok] (when ok (show model (models/effort-landed-text model effort was))))))))
+                                        (fn [model ok] (when ok (show model (models/effort-landed-text model effort was) :wrap true)))))))
   nil)
 
 (defn set-effort-named
@@ -1441,7 +1441,7 @@
                     (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= word "default") :null word)}
                               (fn [model v] (if (v :error) (refuse (v :error))
                                               (do (paint/refresh-target model)
-                                                (show model (models/effort-landed-text model (if (= word "default") nil word) was)))))))))
+                                                (show model (models/effort-landed-text model (if (= word "default") nil word) was) :wrap true))))))))
   nil)
 
 # ------------------------------------------------------------------ /evict
