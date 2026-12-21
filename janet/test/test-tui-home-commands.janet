@@ -4816,4 +4816,18 @@ print(json.dumps(res))
   (check (= "Nothing to export yet: the session has no turn" (status-said model)) (status-said model))
   (check (empty? calls) (string/format "the gateway is not asked: %j" calls)))
 
+(deftest "every text field's key row offers ctrl+u clear: /rename, /profile's New profile"
+  (with-home (fn []
+    (def model (frame-model 100 30))
+    (defn key-row []
+      (find |(string/find "esc" $) (reverse (map mouse/plain-frame-row (frame/compose-frame model)))))
+    (run-line model "/rename")
+    (check (= "Rename session" ((dialog/current model) :title)) "the rename field opens")
+    (check (peg/find '(* "esc" :s+ "cancel" :s+ "ctrl+u" :s+ "clear") (key-row)) (string "/rename: " (key-row)))
+    (press model :escape)
+    (run-line model "/profile")
+    (dialog/picker-reseat-selection (dialog/current model) :new) (press model :enter)
+    (check (peg/find '(* "ctrl+u" :s+ "clear") (key-row)) (string "New profile: " (key-row)))
+    (press model :escape) (press model :escape))))
+
 (finish)

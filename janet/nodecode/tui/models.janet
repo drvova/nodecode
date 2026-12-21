@@ -204,7 +204,7 @@
                                  # Under the field, where it wraps: a narrow panel cuts the
                                  # subtitle's one row, and where to get a key is what matters.
                                  :input-context (if-let [p (key-pages name)] (string "Get a key at " p ".") "")
-                                 :hint "enter save  esc back  ctrl+u clear  type secret"))
+                                 :hint "enter save  esc back  type secret"))
     (put d :on-input
          (fn [model key]
            (cond

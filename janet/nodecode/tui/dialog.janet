@@ -2233,8 +2233,8 @@
   way on every list: ↑↓ navigate while more than one row can be walked to,
   after Esc's key, and not while one or none can, though the panel's own
   hint names it; type search while its field asks for a search and none
-  is typed, after the arrows' (else Esc's).  A key UNITS name already
-  stands where it is."
+  is typed, after the arrows' (else Esc's); and ctrl+u clear on every
+  text field, after Esc's.  A key UNITS name already stands where it is."
   [dialog units]
   (defn at [us k] (find-index |(and (indexed? $) (string/has-prefix? k ($ 0))) us))
   (defn put-after [us k unit]
@@ -2249,6 +2249,7 @@
                 (and (<= walkable 1) (not (report-rows? rows)))
                 (filter |(not (and (indexed? $) (= "↑↓" ($ 0)) (= "navigate" ($ 1)))) units)
                 units))
+  (def us (if (and (dialog :input-label) (not (at us "ctrl+u"))) (put-after us "esc" ["ctrl+u" "clear"]) us))
   (if (and (dialog :searchable) (empty? (or (dialog :search) "")) (not (at us "type"))
            (string/has-prefix? "Type to search" (search-ghost dialog)))
     (put-after us (if (at us "↑↓") "↑↓" "esc") ["type" "search"])

@@ -1706,7 +1706,7 @@
            (unless (= "fresh" (r :value))
              (def f (dialog/picker-dialog :title (string "Rename " (r :value)) :input-label "New name" :input (r :value)
                                           :input-context "Letters, digits, . _ and -, at most 64 characters"
-                                          :hint "enter rename  esc back  ctrl+u clear"))
+                                          :hint "enter rename  esc back"))
              (defn refuse [why] (dialog/dialog-input-refuse f (util/capitalized (string/trim why))))
              (put f :on-input (fn [model text]
                                 (def text (and text (string/trim text)))

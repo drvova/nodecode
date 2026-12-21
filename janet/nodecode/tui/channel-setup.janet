@@ -154,7 +154,7 @@
                                   # A guide taller than the panel pages with
                                   # PgUp/PgDn while the field keeps the keys.
                                   :summary-scrolls true
-                                  :hint "enter save  esc close  ctrl+u clear" ;common)]
+                                  :hint "enter save  esc close" ;common)]
       (set lines (fn [room]
                    (def parts (seq [[i step] :pairs steps] (hung step room (string/format "  %d. " (inc i)) :foreground)))
                    (when (pos? (length parts))
