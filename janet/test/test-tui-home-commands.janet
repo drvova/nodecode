@@ -5035,4 +5035,15 @@ print(json.dumps(res))
     (check (string/find words help) (string words ": " help)))
   (press model :escape))
 
+(deftest "/import of a URL that names no repository says the URL once, then the shape it takes"
+  (def was home/admin-call)
+  (set home/admin-call (fn [model op args then]
+                         (then model "https://example.invalid/x.git names no repository: https://HOST/OWNER/REPO, or a GitHub /tree/REF/FOLDER URL" true)))
+  (def model (frame-model 100 30))
+  (run-line model "/import https://example.invalid/x.git")
+  (check (= "“https://example.invalid/x.git” names no repository: https://HOST/OWNER/REPO, or a GitHub /tree/REF/FOLDER URL" (status-said model))
+         (status-said model))
+  (check (= "/import https://example.invalid/x.git" (editor/value (model :editor))) "the line stays to fix")
+  (set home/admin-call was))
+
 (finish)

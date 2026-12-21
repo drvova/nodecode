@@ -1207,6 +1207,11 @@
                                             # A home missing (`no Codex home here: looked
                                             # for ~/.codex/') is a sentence of its own.
                                             (string/has-prefix? "no " text) (util/capitalized text)
+                                            # A reason that names the source itself (`URL names no
+                                            # repository: …') is said once, not after it again; in
+                                            # quotes, as every refusal names a typed word.
+                                            (string/has-prefix? (string named " ") text)
+                                            (string (verbs/curly named) (string/slice text (length named)))
                                             (string "Could not import " named ": " text))]
                                   (cond
                                     typed (composer/refuse-line model typed why)
