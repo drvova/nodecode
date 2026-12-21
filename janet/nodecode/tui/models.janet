@@ -284,10 +284,12 @@
   picked-or-nil said).  QUIET says nothing on success and hands THEN the
   line it held as SAID: the next view (setup's next step, the effort view)
   would lose its hints under a status, so it says it after.  The model the
-  session already runs on is said as already on it; a new default by NAME,
-  the model's name in the list, as its already-default line says it."
+  session already runs on is said as already on it.  Every line names the
+  model by NAME, its name in the list, as the list and its already-default
+  line do; `provider/model' where no name is given."
   [model tokens lands then &named quiet name]
   (def [p mdl] tokens)
+  (def shown (or name (string p "/" mdl)))
   (def [now-p now-mdl] (paint/footer-identity model))
   (def already (and (= lands :session) (= p now-p) (= mdl now-mdl)))
   (def path (if (= lands :session) (string "/api/gateway/sessions/" (m/session-id model) "/model") "/api/gateway/model"))
@@ -298,9 +300,9 @@
                 (leave-backups
                   model tokens
                   (fn [model left]
-                    (let [said (string (cond (= lands :default) (string (or name (string p "/" mdl)) " is the default model")
-                                             already (string "Already on " p "/" mdl)
-                                             (string "Model: " p "/" mdl))
+                    (let [said (string (cond (= lands :default) (string "Default model: " shown)
+                                             already (string "Already on " shown)
+                                             (string "Model: " shown))
                                        (if left " (taken out of the backups: a backup must be another model)" ""))
                           held (and quiet (not= "failed" (v "shared_config")))]
                       (paint/refresh-target model)
@@ -410,7 +412,7 @@
                                       (find |(= typed (lower ($ "provider"))) all)))
                 (cond (v :error) (refuse (string "Couldn't check the model list: " (v :error)))
                       provider-named (open-models-picker model :provider (provider-named "provider"))
-                      (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil)
+                      (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil :name ((hits 0) "name"))
                       (and (empty? hits) p-named)
                       (refuse (string "No model named “" mdl "” under " p-named ": /" said " alone lists them"))
                       # A model named right, then words it does not take.
@@ -675,7 +677,7 @@
               (cond (v :error) (show model (v :error) :error-p true)
                     (= tokens :default) (show model "Auxiliary model: each session's own (Same as main)")
                     (let [[p mdl] tokens
-                          landed (string "Auxiliary model: " p "/" mdl)]
+                          landed (string "Auxiliary model: " (or name (string p "/" mdl)))]
                       (if (empty? (filter |(not= $ "auto") (or (v "efforts") [])))
                         (show model landed)
                         (open-effort-view
@@ -795,7 +797,7 @@
                                                    (fn [model ok]
                                                      (when ok (show model (string said " · reasoning effort: " (or effort "Default")))))))
                                    :on-cancel (fn [model] (show model said)))))
-                             :quiet true)
+                             :quiet true :name (get (find |(deep= tokens ($ :value)) model-rows) :label))
                  (land-model model tokens lands then :quiet setup
                              :name (get (find |(deep= tokens ($ :value)) model-rows) :label)))
                nil)

@@ -34,9 +34,15 @@
   (def t (try (provider/target) ([_] nil)))
   (if (and t (t "model")) (string (t "provider") " · " (t "model")) "Not set"))
 
-(defn- model-text []
+(defn- model-text
+  "The default model by its name in the models picker (the flash a pick
+  says names it so too), the id where no list names it."
+  []
   (def t (try (provider/target) ([_] nil)))
-  (or (and t (t "model")) "Not set"))
+  (def listed (when (and t (t "model"))
+                (find |(and (= (t "provider") ($ "provider")) (= (t "model") ($ "model")))
+                      (first (try (provider/model-choices) ([_] [[]]))))))
+  (or (get listed "name") (and t (t "model")) "Not set"))
 
 (defn- effort-text
   "The rung chosen, else Default and the rung it resolves to, as the
