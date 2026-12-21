@@ -632,7 +632,8 @@
                                  (length (list-sheet-visible sheet)))
                           (index-of code [:up :down]))
       (put sheet :picked (list-sheet-chosen sheet)))
-    (and (= code :right) (sheet :stacked) (not (sheet :open))) (put sheet :open true)
+    # With nothing found there is no item to lay open: → is left to the search.
+    (and (= code :right) (sheet :stacked) (not (sheet :open)) (list-sheet-chosen sheet)) (put sheet :open true)
     (and (= code :left) (sheet :open)) (put sheet :open nil)
     (and (= code :enter) (sheet :on-enter)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-enter) model sheet i))
     (and (= code " ") (sheet :on-space)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-space) model sheet i))

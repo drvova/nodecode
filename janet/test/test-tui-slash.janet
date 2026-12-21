@@ -5902,4 +5902,17 @@
   (def at (find-index |(string/find "›Theme" $) back))
   (check (and at (string/find "General" (get back (dec at) ""))) (string "back on the section's first row, its name over it:\n" (string/join back "\n"))))
 
+(deftest "sheet: stacked, → on a search that found nothing opens no blank detail"
+  (def model (frame-model 70 20))
+  (def s (sheet/open-list-sheet model "Things" @[@{:label "alpha"} @{:label "beta"}]
+                                (fn [item] @[]) [["enter" "pick"] ["esc" "close"]]))
+  (frame/compose-frame model)
+  (check (s :stacked) "70 columns stack the detail over the list")
+  (type-string model "zzz")
+  (check (nil? (sheet/list-sheet-chosen s)) "nothing matches")
+  (press model :right)
+  (check (not (s :open)) "→ lays no empty detail open")
+  (check (= "zzz" (s :query)) "the search stays")
+  (press model :escape) (press model :escape))
+
 (finish)
