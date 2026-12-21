@@ -205,7 +205,8 @@
   {"clear" "starts a fresh session" "undo" "rewinds the last turn"
    "redo" "returns to the branch the last rewind left" "fork" "forks here"
    "snapshot" "takes one" "backup" "makes one" "web" "opens a browser tab"
-   "cancel" "stops the running turn"})
+   "cancel" "stops the running turn" "answer" "opens the oldest open question"
+   "execs" "lists this window's execs"})
 
 (defn help-word?
   "Whether ARGS asks for a command's usage: help or ? alone, or a help flag

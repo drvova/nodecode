@@ -5585,4 +5585,8 @@
          (status-said model))
   (check (= "/re" (composer-value model)) "the line stays to fix"))
 
+(deftest "slash: /answer and /execs with words say what each does alone, not that it opens something"
+  (check (= "/answer takes no argument; /answer alone opens the oldest open question" (slash/no-args-guard "answer" "zzqx")))
+  (check (= "/execs takes no argument; /execs alone lists this window's execs" (slash/no-args-guard "execs" "zzqx"))))
+
 (finish)
