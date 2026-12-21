@@ -655,6 +655,19 @@
       (and (get-in (band-window-row w top) [3 :headed])
            (not (get-in (band-window-row w (inc top)) [3 :follows])))
       (do (++ top) (-- room)
+        (array/push prefix [:hidden (band-rows-lines w 0 top)]))
+      # Nor on a row of an earlier turn's answer whose prompt is out of
+      # sight above it, no pin over it: the reply reads as one with no
+      # prompt.  (The newest answer's prompt is the one the header and the
+      # short window's rules speak for.)  The count says the rows above,
+      # in a blank row past the one the band ends on where it has one,
+      # else in the row it opens on.
+      (let [spans (or (w :prompt-spans) [])
+            i (ig/find-last-index |(<= ($ 0) top) spans)]
+        (and i (< i (dec (length spans))) (<= ((spans i) 1) top)))
+      (do (if (> (- (+ top room) (- (w :count) (band-trailing-blanks w))) 1)
+            (-- room)
+            (do (++ top) (-- room)))
         (array/push prefix [:hidden (band-rows-lines w 0 top)]))))
   (if (and (pos? room) (< top (w :count)))
     [;prefix [top (min room (- (w :count) top))]]

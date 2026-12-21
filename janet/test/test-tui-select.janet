@@ -1479,4 +1479,19 @@
     (m/band-window-goto-bottom w)
     (check (= "14. Owls fact number 14" (last (shown w))) "the follow ends on the reply")))
 
+(deftest "band: at the bottom, a window opening on an earlier reply with its prompt out of sight and no pin counts the lines above"
+  (def p1 (prompt-ref)) (def p2 (prompt-ref)) (def p3 (prompt-ref))
+  (def done @{:kind :finish-divider})
+  (def rows [["" p1] ["Count from 1 to 40" p1] ["" p1] "" "1,2,...,30," "31,...,40" "" ["Worked for 1.1s" done] ""
+             ["" p2] ["Run sleep 4 then say done" p2] ["" p2] "" "Waited 4s" "" ["" p3] ["also add the word banana" p3] ["" p3] ""
+             "done banana" "" ["Worked for 5.3s" done] "" ""])
+  (each h [11 19 20]
+    (def w (band-of h rows))
+    (m/band-window-goto-bottom w)
+    (def vis (map |(get $ 1) (m/band-window-visible w)))
+    (check (or (string/find "lines above" (first vis)) (find |(= $ (first vis)) ["Count from 1 to 40" "Run sleep 4 then say done"]))
+           (string/format "%d rows: the reply opens under its prompt or a count of the lines above: %j" h vis))
+    (check (= "Worked for 5.3s" (find |(string/has-prefix? "Worked" $) (reverse vis)))
+           (string/format "%d rows: still ends on the turn's summary: %j" h vis))))
+
 (finish)
