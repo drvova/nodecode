@@ -1253,6 +1253,26 @@
       (check (string/find "fork" forked) (string w ": the fork's note kept: " forked))
       (check (string/find "stopped" stopped) (string w ": the stopped word kept: " stopped)))))
 
+(deftest "tree: from 60 to 111 columns a HEAD row that showed its chip keeps it, the calls column giving way first"
+  (defn turn [id n ask parent head ending]
+    @{"kind" "user_message" "turn_id" id "log_position" (* 10 n) "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "checkpoint_id" (string "cp" id)
+      "started_at" (string/format "2026-08-03T11:5%d:00.000Z" n) "ended_at" (string/format "2026-08-03T11:5%d:04.100Z" n)
+      "ending" ending})
+  (def entries @[(turn "a" 1 "say hi" nil false "completed")
+                 (turn "c" 3 "Run sleep 8 then say done" "a" true "cancelled")
+                 @{"kind" "tool_result" "turn_id" "c" "log_position" 31 "on_head_chain" true "tool_name" "bash"
+                   "tool_command" "sleep 8" "tool_call_id" "cc" "depth" 0 "lanes" @[] "fork" false}
+                 (turn "d" 4 "Run sleep 3 then say done" "c" false "completed")])
+  (def head (find |(and ($ :paint) (= "c" (get-in $ [:value :turn-id])) (= "user_message" (get-in $ [:value :kind])))
+                  (tree/tree-fold-rows (tree/tree-fold-index entries))))
+  (var shown nil)
+  (for w 60 112
+    (def text (string/join (map |($ :text) (first ((head :paint) false w)))))
+    (if (string/find " HEAD " text) (unless shown (set shown w))
+      (check (nil? shown) (string/format "%d columns lost the chip shown at %d: %s" w shown text)))))
+
 (deftest "tree: a fork with no name of its own is counted, never named by the `Fork of' its parent's name gives it"
   (defn turn [id n ask parent head forks]
     @{"kind" "user_message" "turn_id" id "log_position" (* 10 n) "on_head_chain" true "is_head" head

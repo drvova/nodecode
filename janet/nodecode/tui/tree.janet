@@ -523,6 +523,10 @@
     (when (and (< (label-room with-chip) label-w) (get (first columns) :spare)
                (empty? (string/trim ((first columns) :text))))
       (set columns (array/slice columns 1)))
+    # The calls column gives way before the chip, said or blank: a wider
+    # window never trades HEAD for the calls a narrower one lacked.
+    (when (and (>= room 72) (get (first columns) :spare) (not (keeps? (label-room with-chip))))
+      (set columns (array/slice columns 1)))
     (when (if (>= room 72) (keeps? (label-room with-chip)) (>= (label-room with-chip) label-w))
       (set words with-chip)))
   # Short of room, a word takes its short form; then the :spare column
