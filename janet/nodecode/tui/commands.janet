@@ -2316,7 +2316,7 @@
                                                                                  :command (said-name "gc")))
                                             choice
                                             (show model (gc-report/gc-text choice) :title (string "/gc " choice) :wrap true)
-                                            (refuse-args model "gc" args (verbs/no-such-text "choice" (string/trim args) "/gc takes show or reset; alone, it shows what it does" :near near)))
+                                            (refuse-args model "gc" args (verbs/no-such-text "choice" (words 0) "/gc takes show or reset; /gc alone offers both" :near near)))
                        [model nil])
                 "privacy" (bare "privacy" open-privacy-dialog)
                 "status" (bare "status" open-status-dialog)

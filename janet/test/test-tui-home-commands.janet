@@ -1603,7 +1603,7 @@ print(json.dumps(res))
 (deftest "refusals of /gc, /profile, /import and /snapshots keep the line, in the TUI's words"
   (def model (frame-model 100 30))
   (run-line model "/gc foo")
-  (check (= "No choice named “foo”: /gc takes show or reset; alone, it shows what it does" (status-said model)) (status-said model))
+  (check (= "No choice named “foo”: /gc takes show or reset; /gc alone offers both" (status-said model)) (status-said model))
   (check (= "/gc foo" (editor/value (model :editor))))
   (history/replace-composer-text model "")
   (check (= "No verb named “zzz”: /profile help lists them" (home/profile-line-refusal "no profile verb \"zzz\". Run \"/profile help\" to see the verbs.")))
@@ -4554,6 +4554,15 @@ print(json.dumps(res))
   (def model (frame-model 100 30))
   (each [line said] [["/snapshots list x" "/snapshots: list does not take “x”: /snapshots list takes nothing after it"]
                      ["/snapshots fresh x" "/snapshots: fresh does not take “x”: /snapshots fresh takes nothing after it"]]
+    (run-line model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line " keeps the line"))
+    (history/replace-composer-text model "")))
+
+(deftest "/gc with a word that is no choice names that word, and says bare /gc offers both"
+  (def model (frame-model 100 30))
+  (each [line said] [["/gc nope" "No choice named “nope”: /gc takes show or reset; /gc alone offers both"]
+                     ["/gc list x" "No choice named “list”: /gc takes show or reset; /gc alone offers both"]]
     (run-line model line)
     (check (= said (status-said model)) (string line ": " (status-said model)))
     (check (= line (editor/value (model :editor))) (string line " keeps the line"))
