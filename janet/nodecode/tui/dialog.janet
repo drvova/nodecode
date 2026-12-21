@@ -534,6 +534,14 @@
   pulled just far enough to keep SELECTED in it (ui/list)."
   list/viewport)
 
+(defn- fact-end
+  "The index past the fact ROWS' row I starts: its :continuation rows
+  under it included."
+  [rows i]
+  (var end (inc i))
+  (while (and (< end (length rows)) (get (get rows end) :continuation)) (++ end))
+  end)
+
 (defn- report-fact-fits?
   "Whether the fact ROWS' row I is part of (its first row and the
   :continuation rows under it) fits in a VISIBLE-row view: one taller is
@@ -541,9 +549,7 @@
   [rows i visible]
   (var start i)
   (while (and (pos? start) (get (get rows start) :continuation)) (-- start))
-  (var end (inc i))
-  (while (and (< end (length rows)) (get (get rows end) :continuation)) (++ end))
-  (<= (- end start) visible))
+  (<= (- (fact-end rows i) start) visible))
 
 (defn- report-view-offset
   "OFFSET of a report's VISIBLE-row view over ROWS, moved a row more toward
@@ -620,6 +626,33 @@
   # The selection at the edge the view moved toward keeps it there.
   (put dialog :selection (if (pos? delta) (min (dec count) (+ off visible -1)) off)))
 
+(defn- list-step
+  "Move a list's selection DELTA rows (the arrows), past headings and a
+  fact's wrapped rest.  A selected fact wrapped past the view's edge is
+  read whole first: the view moves to its unseen rows -- one taller than
+  the view a row at a time -- and the next press moves on, so no row goes
+  by unseen.  A list with facts that take nothing (/usage's sentences and
+  stats) reads as a report: its arrows stop at its edges rather than wrap."
+  [dialog rows delta]
+  (def count (length rows))
+  (def sel (min (or (dialog :selection) 0) (dec count)))
+  (def off (or (dialog :view-offset) 0))
+  (def visible (min count (or (dialog :view-height) count)))
+  (def end (fact-end rows sel))
+  (def facts (find |(not (or ($ :value) ($ :heading) ($ :continuation))) rows))
+  (cond
+    (and (pos? delta) (> end (+ off (list/shown-rows rows off visible))))
+    (put dialog :view-offset (if (<= (- end sel) visible) (- end visible) (inc off)))
+    (and (neg? delta) (< sel off))
+    (put dialog :view-offset (dec off))
+    (let [to (past-headings rows (wrap-selection sel count delta) delta)]
+      (unless (and facts (if (pos? delta) (<= to sel) (>= to sel)))
+        (put dialog :selection to)
+        # A fact taller than the view, come to from below, shows its
+        # last rows: the rows above it are read going on up.
+        (when (and (neg? delta) (> (- (fact-end rows to) to) visible))
+          (put dialog :view-offset (- (fact-end rows to) visible)))))))
+
 (defn- pinned-heading
   "The index of the heading over the section a VISIBLE-row window from
   OFFSET over ROWS opens inside of, painted over the window's top row so
@@ -646,6 +679,11 @@
                                   (max 0 (- (or (dialog :selection) 0) (dec height))))))
   (put dialog :view-height height)
   (var [selection offset visible] (dialog-list-viewport (length rows) (dialog :selection) (dialog :view-offset) height))
+  # A selected fact taller than the view is in view while any row of it
+  # is: the arrows read it a row at a time (list-step).
+  (def stored (or (dialog :view-offset) 0))
+  (when (and (pos? visible) (< selection stored) (<= (+ stored visible) (fact-end rows selection)))
+    (set offset stored))
   (when (> (dialog :view-offset) selection)
     (set offset (list/headings-above rows selection offset visible)))
   # Nor does a section's first row show without its heading (a day's
@@ -2591,7 +2629,7 @@
         delta (when (pos? count)
                 (if (and (dialog :view-height) (report-rows? rows))
                   (report-scroll dialog rows (dialog :view-height) delta)
-                  (put dialog :selection (past-headings rows (wrap-selection (dialog :selection) count delta) delta))))
+                  (list-step dialog rows delta)))
         # While a query is typed the arrows, Home and End edit it, ahead of
         # a list's own use of them (Sessions folds, the page jumps).
         (and (pos? (length (or (dialog :search) "")))

@@ -5508,4 +5508,49 @@
              (string/format "40x%d: the panel opens on %q, the tail of %q" h (get-in rows [at :label]) (get-in rows [(dec at) :label]))))
     (press model :escape)))
 
+(deftest "usage on a short window: Down shows every row of a wrapped sentence in turn, each press moving"
+  (def answer @{"range" "7d" "from" "2026-12-01T00:00:00Z"
+                "totals" @{"cost_usd" 0.02 "unpriced" 0 "calls" 4 "sessions" 1 "turns" 2 "cached_share" 0.5 "failed_turns" 0 "saved_usd" 0.03}
+                "side_calls" @{"calls" 1 "cost_usd" 0.0005}
+                "models" @[@{"model" "cyber-v1" "calls" 4 "cached_share" 0.5 "cost_usd" 0.02}]
+                "sessions" @[@{"id" "s-x" "title" "Some session" "folder" "/home/work" "ms" 6500 "cost_usd" 0.02 "calls" 4}]
+                "folders" @[@{"folder" "/home/work" "sessions" 1 "ms" 6500 "cost_usd" 0.02}]
+                "wait_p50_ms" 820 "wait_p90_ms" 2400})
+  (stub-account @{"/api/gateway/usage?range=7d" answer
+                  "/api/gateway/account?fresh=1" @{"signed_in" false "meter" :null "free" :null "usage" :null}})
+  (defn screen [model] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (each h [6 7 8]
+    (def model (frame-model 40 h))
+    (put model :client @{})
+    (frame/run-slash model "/usage")
+    (var seen (screen model))
+    (var before seen)
+    (for _ 0 8
+      (press model :down)
+      (def now (screen model))
+      (check (not= now before) (string/format "40x%d: a Down press left the panel as it was:\n%s" h now))
+      (set seen (string seen now))
+      (set before now))
+    (each words ["session's title or a note," "<$0.001." "Reusing the prompt from" "Spend"]
+      (check (string/find words seen) (string/format "40x%d: going down never showed %q" h words)))
+    (press model :escape)))
+
+(deftest "usage: the arrows stop at the panel's edges, as /status's do, rather than wrap"
+  (stub-account @{"/api/gateway/usage?range=7d" (usage-answer "7d")
+                  "/api/gateway/account?fresh=1" @{"signed_in" false "meter" :null "free" :null "usage" :null}})
+  (defn screen [model] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (each h [7 14]
+    (def model (frame-model 40 h))
+    (put model :client @{})
+    (frame/run-slash model "/usage")
+    (def top (screen model))
+    (press model :up)
+    (check (= top (screen model)) (string/format "40x%d: Up on the first row moved the panel:\n%s" h (screen model)))
+    (for _ 0 40 (press model :down))
+    (def end (screen model))
+    (check (string/find "Folders" end) (string/format "40x%d: Down reaches the end" h))
+    (press model :down)
+    (check (= end (screen model)) (string/format "40x%d: Down at the end moved the panel:\n%s" h (screen model)))
+    (press model :escape)))
+
 (finish)
