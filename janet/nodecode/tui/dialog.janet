@@ -669,9 +669,10 @@
   # its last rows left blank, as the list's end allows.  (Going up, the
   # arrows start it at the fact's first row: report-view-offset.)  A fact
   # taller than the view could never be read whole: it is read a row at a
-  # time.
-  (when (report-rows? rows)
-    (def start (report-whole-start rows offset visible))
+  # time.  A list with a selection does so too where the selection stays
+  # in view (a /usage summary's sentence over its rows).
+  (def start (report-whole-start rows offset visible))
+  (when (or (report-rows? rows) (and (<= start selection) (< selection (+ start visible))))
     (when (> start offset) (set visible (min visible (- (length rows) start))))
     (set offset start))
   # A taller view that would end on one leaves its last row blank rather

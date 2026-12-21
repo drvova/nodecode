@@ -5486,4 +5486,20 @@
   (check (= :changes (get (dialog/current model) :kind)) "with a prompt, the live dialog opens")
   (dialog/set-dialog model nil))
 
+(deftest "usage on a 6- or 7-row window: Down never opens the panel on a wrapped sentence's tail"
+  (stub-account @{"/api/gateway/account?fresh=1" @{"signed_in" false "meter" :null "free" :null "usage" :null}})
+  (each h [6 7]
+    (def model (frame-model 40 h))
+    (put model :client @{})
+    (frame/run-slash model "/usage")
+    (for _ 0 6
+      (press model :down)
+      (frame/compose-frame model)
+      (def d (dialog/current model))
+      (def rows (dialog/picker-visible-rows d))
+      (def at (or (d :view-offset) 0))
+      (check (not (get-in rows [at :continuation]))
+             (string/format "40x%d: the panel opens on %q, the tail of %q" h (get-in rows [at :label]) (get-in rows [(dec at) :label]))))
+    (press model :escape)))
+
 (finish)
