@@ -5320,4 +5320,24 @@ print(json.dumps(res))
   (check (= "Something else" (status-said model)) (status-said model))
   (set commands/lane-call lane-was))
 
+(deftest "header: beside a lone context share the title keeps the same two blank columns as beside the wider lane forms"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (def model (frame-model 100 20))
+  (def title "Markdown formatting test with lists, table, code")
+  (put model :session-title title)
+  (ig/apply-event (model :state) {"type" "turn.input_committed"
+                                  "payload" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}
+                                  "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (put (model :state) :session-usage @{:input 7300 :output 0 :cached 0 :cost-known true :cost 0.03})
+  (put (model :state) :context-usage @{:input 7000 :cached 0 :cache-write 0 :provider "mock" :model "m"})
+  (var first-whole nil)
+  (each w (range 56 70)
+    (frame/update model (msg/window-size w 20))
+    (def h (or (find |(string/find "/1M" $) (array/slice (map mouse/plain-frame-row (frame/compose-frame model)) 0 3)) ""))
+    (when (and (nil? first-whole) (string/find title h))
+      (set first-whole w)
+      (check (string/find (string title "  0.7%/1M") h) (string/format "%d: two blank columns before the lane: %q" w h))))
+  (check (= 62 first-whole) (string/format "the whole title first shows at 62 columns, not %q" first-whole))
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
 (finish)

@@ -242,7 +242,8 @@
           # lane part: it joins only beside the whole lane, so a wider
           # window never drops a part for it.
           floor (min 15 (text/display-width full))
-          one (if right (+ 3 (text/segs-width (last right))) 0)
+          # Every form keeps the bar's two blank columns from the title.
+          one (if right (+ 2 (text/segs-width (last right))) 0)
           # A form joins at the columns of the narrowest form at least as
           # full (the bar shows the first of them that fits), and also
           # where it already fits beside the title the room leaves, so the
@@ -275,7 +276,7 @@
           # Where even the bare lane cannot stand beside the least title
           # (a dozen columns), the bar would drop it: the title then takes
           # the whole room rather than the dozen the lane left it.
-          right (and right (<= (+ (text/display-width cut) one -1) room) right)
+          right (and right (<= (+ (text/display-width cut) one) room) right)
           title (if right cut (fit room room))
           left (if id
                  [(seg :text title :tone :session-title) (seg :text " · " :tone :muted :dim true) (seg :text sid :tone :session-id)]
