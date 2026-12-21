@@ -1435,4 +1435,27 @@
     (def d (channel-setup/step-dialog model setup))
     (check (string/has-prefix? "enter select  esc close" (d :hint)) (string/format "%j: %j" (setup :step) (d :hint)))))
 
+(deftest "gateway setup: Slack refuses a bot token without xoxb-, and Esc after the bot token says it is kept"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (slack-organism)))
+  (defer (set channel-setup/make-call saved)
+    (def model (frame-model 100 30))
+    (channel-setup/open-channel-setup model "slack")
+    (settle model |(and $ ($ :input-label)))
+    (type-string model "abc")
+    (press model :enter)
+    (settle model |(and $ (not ($ :busy)) (frame-carries? model "starts with xoxb-")))
+    (check (= "Bot token" ((dialog/current model) :input-label)) "still the bot token")
+    (check (frame-carries? model "That is not a bot token: a bot token starts with xoxb-.")
+           (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (type-string model "xoxb-1")
+    (press model :enter)
+    (settle model |(and $ (= "App token" ($ :input-label))))
+    (press model :escape)
+    (var guard 0)
+    (while (and (empty? (get-in model [:composer-status :text] "")) (< (++ guard) 60)) (ev/sleep 0.05))
+    (check (= "Slack is not finished: what you entered is kept; /gateway setup slack finishes it"
+              (get-in model [:composer-status :text]))
+           (string/format "%j" (model :composer-status)))))
+
 (finish)

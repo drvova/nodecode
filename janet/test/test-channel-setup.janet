@@ -241,6 +241,28 @@
   (check (string/find "✗ bot token refused by the check" view) view)
   (check (not (string/find "bot token kept" view)) view))
 
+(deftest "Slack: a bot token without xoxb- is refused before it is kept, an app token named as one"
+  (def setup (cs/new-setup call "slack"))
+  (cs/start setup)
+  (check (= :token (setup :step)) "the bot token asked first")
+  (cs/token setup "abc")
+  (check (and (= :token (setup :step)) (= 0 (or (setup :secret-at) 0))) "still the bot token")
+  (check (= "That is not a bot token: a bot token starts with xoxb-." (get-in setup [:said 0])) (string/format "%q" (setup :said)))
+  (check (not (setup :wrote)) "nothing kept")
+  (cs/token setup "xapp-1-pasted-here")
+  (check (= "That looks like the app token (xapp-); the bot token starts with xoxb-." (get-in setup [:said 0]))
+         (string/format "%q" (setup :said)))
+  (check (not (setup :wrote)) "still nothing kept")
+  (cs/abandon setup))
+
+(deftest "Slack: leaving after the bot token, its cell on before, says the token is kept and how to finish"
+  (def setup (cs/new-setup (stub-organism @[]) "slack"))
+  (cs/start setup)
+  (cs/reply setup "xoxb-1")
+  (check (= 1 (setup :secret-at)) "on to the app token")
+  (check (= "Slack is not finished: what you entered is kept; /gateway setup slack finishes it" (cs/abandon setup)))
+  (check (nil? (cs/abandon setup)) "said once"))
+
 ((slack-api :close))
 
 (finish)

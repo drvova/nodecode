@@ -231,6 +231,16 @@
   stays while another channel still needs it.  Returns the words to say,
   or nil."
   [setup]
+  # A cell on before the setup stays on; what was kept for an unfinished
+  # channel is said, and where to finish it.
+  (when (and (not (setup :kept)) (setup :wrote) (not (setup :turned-on)))
+    (put setup :wrote nil)
+    (def key (string "channels." (setup :channel)))
+    (def section (try (find |(= key ($ "key")) (or (get (call setup "GET" "/api/gateway/config") "sections") []))
+                   ([_] nil)))
+    (unless (= "complete" (get section "needs"))
+      (break (string (channel-label setup) " is not finished: what you entered is kept; /gateway setup "
+                     (setup :channel) " finishes it"))))
   (when-let [cells (and (not (setup :kept)) (setup :turned-on))]
     (put setup :turned-on nil)
     (def off @[])
@@ -259,10 +269,11 @@
   (or (get section "secrets") (if-let [s (get section "secret")] [s] [])))
 
 (defn secret
-  "The secret the :token step asks, as [NOUN ENV FILE SET HINT], SET the
-  member that names it now, HINT the prefix its doc names (xapp-), or nil."
-  [setup]
-  (when-let [s (get (secrets (setup :section)) (or (setup :secret-at) 0))]
+  "The secret the :token step asks (the AT-th of the section's, when given),
+  as [NOUN ENV FILE SET HINT], SET the member that names it now, HINT the
+  prefix its doc names (xapp-), or nil."
+  [setup &opt at]
+  (when-let [s (get (secrets (setup :section)) (or at (setup :secret-at) 0))]
     (def env (s "env"))
     (def file (s "file"))
     (def fs (or (get (setup :section) "fields") []))
@@ -300,12 +311,24 @@
   pasted keeps the one set."
   [setup text]
   (def text (string/trim (or text "")))
-  (def [_ _ file has] (secret setup))
+  (def [noun _ file has hint] (secret setup))
+  # Another of the section's secrets, by the prefix its doc names (Slack's
+  # app token pasted where the bot token goes).
+  (def other (find |(and (get $ 4) (string/has-prefix? (get $ 4) text))
+                   (seq [i :range [0 (length (secrets (setup :section)))] :when (not= i (or (setup :secret-at) 0))]
+                     (secret setup i))))
   (def body @{"path" (setup :path) "secret" text})
   # The first secret is the section's own; a later one (Slack's app token)
   # is named by its file member.
   (when (pos? (or (setup :secret-at) 0)) (put body "field" file))
   (cond
+    # A secret whose doc names its prefix is refused without it, before it
+    # is kept: the platform's check waits for the rest.
+    (and hint (not (empty? text)) (not (string/has-prefix? hint text)))
+    (say setup (if other
+                 (string "That looks like the " (other 0) " (" (other 4) "); the " noun " starts with " hint ".")
+                 (string "That is not a " noun ": a " noun " starts with " hint "."))
+         :system)
     (not (empty? text))
     (ask setup (fn [] (call setup "POST" "/api/gateway/config" body))
          (fn [_] (put setup :wrote true) (read-section setup after-secret)))
