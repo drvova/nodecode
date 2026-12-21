@@ -9,3 +9,14 @@
 # Named functions are traced only when the program refers to trace.
 (defn sq [x] (* x x))
 (print (sq 12))
+# n-ary + - * and unary - fold through inline binary fixnum steps.
+(defn nary-g [a b c] (print (+ a b c) " " (- a b c) " " (* a b c) " " (- a) " " (+ a b c a) " " (* a b c a)))
+(nary-g 1 2 3) (nary-g 0 0 -1) (nary-g 4503599627370496 4503599627370496 1) (nary-g 9007199254740992 1 1) (nary-g 1.5 2 -0.0)
+(nary-g 3037000499 3037000499 3037000499) (nary-g -9007199254740992 -1 -1)
+(def NT @{:+ (fn [x y] 100) :- (fn [x y] 200) :* (fn [x y] 300)})
+(print (+ NT 1 2) " " (- NT 1 2) " " (* NT 1 2) " " (- NT))
+(var nx 5) (print (+ nx (do (set nx 1) nx) nx) " " (- nx nx nx))
+(try (+ 1 2 "a") ([e] (print e)))
+(try (- "a") ([e] (print e)))
+(try (* 1 nil 3) ([e] (print e)))
+(set nx 5) (print (+ nx (do (set nx 1) nx)) " " (< nx (do (set nx 0) nx)))
