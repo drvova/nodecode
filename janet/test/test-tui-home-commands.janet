@@ -1973,7 +1973,9 @@ print(json.dumps(res))
   (def out @[])
   (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "1" "pid" 1 "cells" ""}})))
   (set commands/admin-call (fn [model verb args then] (then model "" nil)))
-  (set commands/api-call (fn [model method path body then] (array/push out [then model])))
+  # The health facts answer at once; the usage reads stay out.
+  (set commands/api-call (fn [model method path body then]
+                           (if (= path "/api/gateway/health") (then model @[]) (array/push out [then model]))))
   (def model (frame-model 100 40))
   (commands/open-status-dialog model)
   (press model :enter)
@@ -5189,5 +5191,29 @@ print(json.dumps(res))
   (check (string/has-suffix? "/fresh/" (d :input-context)) (d :input-context))
   (press model :escape) (press model :escape)
   (profiles/delete-profile "taken"))
+
+(deftest "/status lists under Needs a look the health facts /doctor marks ✗, with what to do"
+  (def lane commands/lane-call)
+  (def api commands/api-call)
+  (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "1" "pid" 1 "cells" "channel-kit 0.1.0 peripheral LOADED\n"}})))
+  (set commands/api-call
+       (fn [model method path body then]
+         (then model (if (= path "/api/gateway/health")
+                       @[@{"key" "model" "label" "default model" "detail" "acme/rocket" "tone" "ok"}
+                         @{"key" "cells" "label" "cells" "detail" "cron did not start" "tone" "danger" "remedy" "see why in /cells"}
+                         @{"key" "section" "label" "channels.slack" "detail" "still needed: bot token" "tone" "warn"
+                           "remedy" "/settings sets it"}]
+                       @{}))))
+  (def model (frame-model 120 36))
+  (commands/open-status-dialog model)
+  (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (press model :escape)
+  (set commands/lane-call lane)
+  (set commands/api-call api)
+  (check (string/find "Needs a look" screen) screen)
+  (check (string/find "channels.slack" screen) screen)
+  (check (string/find "still needed: bot token — /settings sets it" screen) screen)
+  (check (not (string/find "cron did not start" screen)) "the cells' fact is left to the failed cells' own rows")
+  (check (not (string/find "acme/rocket — " screen)) "a fact that is fine is no problem"))
 
 (finish)

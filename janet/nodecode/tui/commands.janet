@@ -1593,23 +1593,31 @@
          :tone :danger :wrap true)))
 
 (defn open-status-dialog
-  "The serving organism right now: version, profile, uptime, active turns,
-  the default model (and this session's, when it runs on another), cells
-  that failed, running tasks, today's usage.  Enter refreshes."
+  "The serving organism right now: what needs a look (cells that failed,
+  and the health facts /doctor marks ✗), version, profile, uptime, active
+  turns, the default model (and this session's, when it runs on another),
+  running tasks, today's usage.  Enter refreshes."
   [model]
   (def d (dialog/open-picker-dialog model "Status" @[] nil :kind :status :empty-label "Reading…"
                                     :hint "enter refresh  esc close  ↑↓ scroll"))
   (defn refresh [model]
     (lane-call model {"type" "organism_report"}
                (fn [model r]
+                (api-call model "GET" "/api/gateway/health" nil
+                 (fn [model health]
                  (def rep (or (r "response") {}))
                  (def target (or (model :target) {}))
                  (def default (or (try (provider/target) ([_] nil)) {}))
                  (defn target-text [t] (string (get t "model") " · " (or (get t "provider") "?")))
                  (def failed (failed-cell-rows (rep "cells")))
+                 # The health facts that want doing, as /doctor marks them; the
+                 # cells' own is said above, a row a cell with its reason.
+                 (def problems (home/doctor-rows (filter |(and (dictionary? $) (not= "ok" (get $ "tone" "ok")) (not= "cells" (get $ "key")))
+                                                         (if (indexed? health) health []))))
+                 (def attention [;failed ;problems])
                  # Each refresh's Today lands on its own rows: a reply from an
                  # earlier Enter, still out, finds them replaced and adds nothing.
-                 (def rows @[;(if (empty? failed) [] [(row :label "Needs a look" :heading true :tone :danger) ;failed])
+                 (def rows @[;(if (empty? attention) [] [(row :label "Needs a look" :heading true :tone :danger) ;attention])
                                 (row :label "Runtime" :heading true)
                                 (row :label "Version" :detail (string (or (rep "version") "?")))
                                 (row :label "Profile" :detail (string (or (rep "profile") "?")))
@@ -1644,7 +1652,7 @@
                              (when (= rows (d :rows))
                                (array/concat rows [(row :label "Today" :heading true)
                                                    ;(usage-dialog/usage-dialog-rows model "today" v :report true)])
-                               (dialog/forget-visible-memo d)))))))
+                               (dialog/forget-visible-memo d)))))))))
   (put d :on-select (fn [model _] (dialog/set-dialog model d) (refresh model) nil))
   (refresh model)
   nil)

@@ -159,4 +159,10 @@
   (check (= "hmm" (util/text-of-blocks blocks "" "thinking")) "thinking is its own kind")
   (check (= "" (util/text-of-blocks nil)) "nil is none"))
 
+(deftest "health carries config.jsonc's facts, as the doctor does, once each"
+  (def facts (cells/api "GET" "/api/gateway/health"))
+  (check (find |(= "config" ($ "key")) facts) (string/format "the config fact in health: %j" (map |($ "key") facts)))
+  (def d ((cells/api "POST" "/api/gateway/doctor") "facts"))
+  (check (= 1 (count |(= "config" ($ "key")) d)) "the doctor lists it once"))
+
 (finish)
