@@ -182,6 +182,22 @@
     bare
     (string lead (text/clip-at-word title (max 8 room)) tail)))
 
+(defn under-status-rows
+  "The rows a status under MODEL's draft has: those the draft leaves of the
+  rows the composer may grow to, at least one."
+  [model]
+  (max 1 (- (m/composer-max-rows (model :term-height)) (max 1 (editor/height (model :editor))))))
+
+(defn status-fits?
+  "Whether TEXT, said as a status that wraps (held, or :wrap), shows whole
+  over MODEL's composer as it stands -- under its draft, or over it empty
+  -- with no row cut to a count of more lines."
+  [model text]
+  (def height (model :term-height))
+  (cond (not (m/shell-footer? height)) (<= (text/display-width text) (status-width model))
+        (= "" (composer-draft model)) (<= (length (status-text-lines text (status-width model))) (max 1 (m/composer-max-rows height)))
+        (<= (length (status-text-lines text (m/composer-text-width (or (model :term-width) 80)))) (under-status-rows model))))
+
 (defn more-lines-text
   "The row a status cut at N lines left out ends on, in ROOM columns: the
   count, and that a click shows them where that fits."
@@ -968,7 +984,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   # leaves: cut short there, its last row says how much more there is.
   # A draft that fills the composer leaves its status one row: the status
   # runs on there, cut with an "…", and a click reads it whole.
-  (def under-room (max 1 (- (m/composer-max-rows height) (max 1 (editor/height ed)))))
+  (def under-room (under-status-rows model))
   (def under-one (when (and under (= 1 under-room) (> (length status-lines) 1)) (cut-row-text (status-said model status) columns)))
   (def under-cut (if under-one (under-one 1) (and under (> (length status-lines) under-room))))
   (def under-lines

@@ -1126,8 +1126,10 @@
     ""))
 
 (defn navigated-text
-  "What a head move that answered R did, in words; a rewind's prompt goes
-  back into an empty composer of MODEL (as the tree's Rewind promises)."
+  "What a head move that answered R did, in words -- a function of the
+  model, giving the words that fit its window, as composer/show-status
+  takes; a rewind's prompt goes back into an empty composer of MODEL (as
+  the tree's Rewind promises)."
   [model cmd r]
   (def resp (let [v (r "response")] (if (dictionary? v) v {})))
   # The prompt and, a line each, what was typed into the turn as it ran.
@@ -1148,22 +1150,33 @@
   (def from-tree (model :rewound-from-tree))
   (put model :rewound-from-tree (and picked can-redo))
   (def redone (resp "redone_turns"))
-  (string (cond (= "redo" (cmd "direction"))
-                # The count the gateway put back decides: a /redo after an
-                # /undo-/redo pair can still return to a branch /tree left.
-                (cond (and (number? redone) (> redone 1)) (string "Redone: back on the branch you left (" (util/plural redone "turn") ")")
-                      from-tree "Redone: back on the branch you left"
-                      "Redone: the turn is back")
-                woken "Rewound: the woken turn is gone"
-                (not (empty? undone)) (cond (and restored (empty? steers)) "Rewound: your prompt is back in the composer"
-                                             restored "Rewound: your prompt and what you added as it ran are back in the composer"
-                                             "Rewound to before that prompt")
-                "Moved to that turn")
-          (files-moved-text resp)
-          # A move that left the files says so: what the dropped turns wrote stays.
-          (if (and (= false (cmd "restore_files")) (not= "redo" (cmd "direction"))) " · files left as they are" "")
-          (if (and (number? conflicts) (pos? conflicts)) (string " · " conflicts " file" (if (= 1 conflicts) "" "s") " left alone: changed outside this session") "")
-          (if (and can-redo (not= "redo" (cmd "direction"))) (if picked " · /redo returns to where you were" " · /redo brings the turn back") "")))
+  (def redo (= "redo" (cmd "direction")))
+  (def said (cond redo
+                  # The count the gateway put back decides: a /redo after an
+                  # /undo-/redo pair can still return to a branch /tree left.
+                  (cond (and (number? redone) (> redone 1)) (string "Redone: back on the branch you left (" (util/plural redone "turn") ")")
+                        from-tree "Redone: back on the branch you left"
+                        "Redone: the turn is back")
+                  woken "Rewound: the woken turn is gone"
+                  (not (empty? undone)) (cond (and restored (empty? steers)) "Rewound: your prompt is back in the composer"
+                                               restored "Rewound: your prompt and what you added as it ran are back in the composer"
+                                               "Rewound to before that prompt")
+                  "Moved to that turn"))
+  (def moved (files-moved-text resp))
+  # A move that left the files says so: what the dropped turns wrote stays.
+  (def left (if (and (= false (cmd "restore_files")) (not redo)) " · files left as they are" ""))
+  (def alone (if (and (number? conflicts) (pos? conflicts)) (string " · " conflicts " file" (if (= 1 conflicts) "" "s") " left alone: changed outside this session") ""))
+  (def again (if (and can-redo (not redo)) (if picked " · /redo returns to where you were" " · /redo brings the turn back") ""))
+  # Where the whole sentence would be cut on a narrow window, the parts the
+  # screen shows anyway give way first -- that files stayed, then what came
+  # back to the composer (the draft there says it) -- so the way back, /redo,
+  # is never the part cut.
+  (def short (if (string/has-prefix? "Rewound" said) "Rewound" said))
+  (def ladder [(string said moved left alone again)
+               (string said moved alone again)
+               (string short moved alone again)
+               (string short again)])
+  (fn [model] (or (find |(composer/status-fits? model $) ladder) (last ladder))))
 
 (defn- navigate
   "Send the navigate_checkpoint CMD down MODEL's lane: a move made says what
@@ -1180,7 +1193,7 @@
                            # view goes to the end, where the turn went or came
                            # back: scrolled up, it would look as if nothing moved.
                            (do (frame/pin-transcript-bottom model)
-                             (show model (navigated-text model cmd r) :held true)
+                             (show model (navigated-text model cmd r) :held true :wrap true)
                              # Back at the start, the session is still this one:
                              # the turns the rewind left, or true where uncounted.
                              (put model :rewound-to-start
