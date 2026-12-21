@@ -1115,7 +1115,7 @@
           [(and (jext? f) (jext-op f 2)) => (lambda (c) (apply c f args))]
           [(not (and (pair? args) (null? (cdr args))))
            (jfail "~a called with ~a arguments, possibly expected 1" ($describe f) (length args))]
-          [(or (hashtable? f) (jarray? f) (vector? f) (string? f) (jbuffer? f) (symbol? f) (jproc? f) (jstream? f) (jsock? f) (jfile? f) (jext? f)) ($get f (car args))]
+          [(or (hashtable? f) (jarray? f) (vector? f) (pair? f) (null? f) (string? f) (jbuffer? f) (symbol? f) (jproc? f) (jstream? f) (jsock? f) (jfile? f) (jext? f)) ($get f (car args))]
           ;; janet_in on the argument: it must be a data structure.
           [(or (hashtable? (car args)) (jarray? (car args)) (vector? (car args)) (pair? (car args)) (null? (car args))
                (string? (car args)) (jbuffer? (car args)) (abstract-get-able? (car args)) (jext? (car args)))
@@ -6717,8 +6717,9 @@
             ($parser/eof p)
             (let loop () (when ($parser/has-more p) ($parser/produce p) (loop)))
             (and (eq? (parser-status p) 'error) ($parser/error p))))))
-  ;; The reader gives a bracket tuple as a mutable vector (the compiler's form); parse's value
-  ;; holds a runtime bracket tuple, keeping its source map. Containers are rebuilt only if changed.
+  ;; The reader gives a bracket tuple as an immutable vector, a runtime bracket tuple, except
+  ;; the empty one (a fresh vector, to carry its own source map); parse's value holds a runtime
+  ;; bracket tuple there too, keeping its source map. Containers are rebuilt only if changed.
   (define (parsed-value x)
     (cond [(pair? x) (let ([ys (map parsed-value x)])
                        (if (for-all eq? ys x) x
@@ -7688,7 +7689,7 @@
           (cond
             [(not c) (fail "unexpected end of input")]
             [(char=? c #\() (next!) (let* ([l line] [c col]) (mapped l c (read-seq #\))))]
-            [(char=? c #\[) (next!) (let* ([l line] [c col]) (mapped l c (list->vector (read-seq #\]))))]
+            [(char=? c #\[) (next!) (let* ([l line] [c col]) (mapped l c (let ([v (list->vector (read-seq #\]))]) (if (fx= (vector-length v) 0) v (vector->immutable-vector v)))))]
             [(char=? c #\{) (next!) (dict $make-struct (read-seq #\}))]
             [(char=? c #\") (next!) (read-string-lit)]
             [(char=? c #\`) (read-long-string)]

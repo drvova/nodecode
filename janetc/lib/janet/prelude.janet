@@ -877,6 +877,111 @@
       (def [h t] (if (= :tuple (type n)) [(in n 0) (array/slice n 1)] [n @[]]))
       (keep-syntax! n (if last? (array/concat @[h] t @[prev]) (array/concat @[h prev] t))))
     (reduce fop x forms)))
+# Ports of boot.janet's case, try, the assignment operators and the loop family, for macex
+# only: janetc compiles these forms itself. Where boot.janet splices a macro value with
+# as-macro (,let ,when ,loop ...), these name the macro, which macex expands the same way.
+(defn- macex-case [dispatch & clauses]
+  (def atm (idempotent? dispatch))
+  (def sym (if atm dispatch (gensym)))
+  (defn aux [i]
+    (def restlen (- (length clauses) i))
+    (if (= restlen 0) nil
+      (if (= restlen 1) (in clauses i)
+        (tuple 'if (tuple = sym (in clauses i))
+               (in clauses (+ i 1))
+               (aux (+ i 2))))))
+  (if atm
+    (aux 0)
+    (tuple 'do
+           (tuple 'def sym dispatch)
+           (aux 0))))
+(defn- macex-try [body catch]
+  (assert (and (not (empty? catch)) (indexed? (catch 0))) "the first element of `catch` must be a tuple or array")
+  (let [[err fib] (catch 0)
+        r (gensym)
+        f (gensym)]
+    ~(let [,f (,fiber/new (fn :try [] ,body) :ie)
+           ,r (,resume ,f)]
+       (if (,= (,fiber/status ,f) :error)
+         (do
+           ,(if err ~(def ,err ,r))
+           ,(if fib ~(def ,fib ,f))
+           ,;(tuple/slice catch 1))
+         ,r))))
+(defn- macex-assign [op] (fn [x & ns] ~(set ,x (,op ,x ,;ns))))
+(defn- macex-for-var-template [i start stop step comparison delta body]
+  (def s (gensym))
+  (def st (if (idempotent? step) step (gensym)))
+  (def loop-body
+    ~(while (,comparison ,i ,s)
+       ,;body
+       (set ,i (,delta ,i ,st))))
+  ~(do
+     (var ,i ,start)
+     (def ,s ,stop)
+     ,;(if (= st step) [] [~(def ,st ,step)])
+     ,(if (and (number? st) (> st 0))
+        loop-body
+        ~(if (,> ,st 0) ,loop-body))))
+(defn- macex-for-template [binding start stop step comparison delta body]
+  (def i (gensym))
+  (macex-for-var-template i start stop step comparison delta
+                          [~(def ,binding ,i) ;body]))
+(defn- macex-range-template [binding object kind rest op comparison]
+  (if (not (indexed? object)) (error (string "expected tuple for range, got " object)))
+  (def [a b c] object)
+  (def [start stop step]
+    (case (length object)
+      1 (case kind :range [0 a 1] :down [a 0 1])
+      2 [a b 1]
+      [a b c]))
+  (macex-for-template binding start stop step comparison op [rest]))
+(defn- macex-each-template [binding inx kind body]
+  (def k (gensym))
+  (def ds (if (idempotent? inx) inx (gensym)))
+  ~(do
+     ,(unless (= ds inx) ~(def ,ds ,inx))
+     (var ,k (,next ,ds nil))
+     (while (,not= nil ,k)
+       (def ,binding
+         ,(case kind
+            :each ~(,in ,ds ,k)
+            :keys k
+            :pairs ~[,k (,in ,ds ,k)]))
+       ,;body
+       (set ,k (,next ,ds ,k)))))
+(defn- macex-loop1 [body head i]
+  (if (<= (length head) i)
+    ~(do ,;body)
+    (do
+      (def binding (in head i))
+      (def verb (get head (+ i 1)))
+      (if (keyword? binding)
+        (let [rest (macex-loop1 body head (+ i 2))]
+          (case binding
+            :until ~(do (if ,verb (break) nil) ,rest)
+            :while ~(do (if ,verb nil (break)) ,rest)
+            :let ~(let ,verb (do ,rest))
+            :after ~(do ,rest ,verb nil)
+            :before ~(do ,verb ,rest nil)
+            :repeat (let [iter (gensym)]
+                      ~(do (var ,iter ,verb) (while (,> ,iter 0) ,rest (-- ,iter))))
+            :when ~(when ,verb ,rest)
+            :unless ~(unless ,verb ,rest)
+            (error (string "unexpected loop modifier " binding))))
+        (let [object (get head (+ i 2))
+              rest (macex-loop1 body head (+ i 3))]
+          (case verb
+            :range (macex-range-template binding object :range rest + <)
+            :range-to (macex-range-template binding object :range rest + <=)
+            :down (macex-range-template binding object :down rest - >)
+            :down-to (macex-range-template binding object :down rest - >=)
+            :keys (macex-each-template binding object :keys [rest])
+            :pairs (macex-each-template binding object :pairs [rest])
+            :in (macex-each-template binding object :each [rest])
+            :iterate (let [it (gensym)]
+                       ~(do (var ,it nil) (while (set ,it ,object) (def ,binding ,it) ,rest)))
+            (error (string "unexpected loop verb " verb))))))))
 # Defined with macex1 and macex in one group of defns, as they call each other.
 (defn- macex-core-macro [h]
   (case h
@@ -890,7 +995,50 @@
     'comment (fn [&] nil)
     '-> (macex-thread false)
     '->> (macex-thread true)
-    'import macex-import))
+    'import macex-import
+    'case macex-case
+    'try macex-try
+    '++ (fn [x] ~(set ,x (,+ ,x ,1)))
+    '-- (fn [x] ~(set ,x (,- ,x ,1)))
+    '+= (macex-assign +)
+    '-= (macex-assign -)
+    '*= (macex-assign *)
+    '/= (macex-assign /)
+    'def- (fn [name & more] ~(def ,name :private ,;more))
+    'var- (fn [name & more] ~(var ,name :private ,;more))
+    'defn- (fn [name & more] ~(defn ,name :private ,;more))
+    'defmacro- (fn [name & more] ~(defn ,name :macro :private ,;more))
+    'defmacro (fn [name & more] ~(defn ,name :macro ,;more))
+    'defn macex-defn
+    'as-macro (fn [f & args] (f ;args))
+    'for (fn [i start stop & body] (macex-for-template i start stop 1 < + body))
+    'each (fn [binding x & body] (macex-each-template binding x :each body))
+    'eachk (fn [binding x & body] (macex-each-template binding x :keys body))
+    'eachp (fn [binding x & body] (macex-each-template binding x :pairs body))
+    'repeat (fn [n & body]
+              (def iter (gensym))
+              ~(do (var ,iter ,n) (while (,> ,iter 0) ,;body (-- ,iter))))
+    'loop (fn [head & body] (macex-loop1 body head 0))
+    'seq (fn [head & body]
+           (def accum (gensym))
+           ~(do (def ,accum @[]) (loop ,head (,array/push ,accum (do ,;body))) ,accum))
+    'generate (fn [head & body] ~(,fiber/new (fn :generate [] (loop ,head (,yield (do ,;body)))) :yi))
+    'coro (fn [& body] (tuple fiber/new (tuple 'fn :coro '[] ;body) :yi))))
+# boot.janet's defn: the modifiers, then the signature and docstring, then (fn name ...).
+(defn- macex-defn [name & more]
+  (def len (length more))
+  (def modifiers @[])
+  (var docstr "")
+  (var start 0)
+  (while (and (< start len) (not (tuple? (in more start))))
+    (def ith (in more start))
+    (if (string? ith) (set docstr ith) (array/push modifiers ith))
+    (++ start))
+  (def args (in more start))
+  (def buf (buffer "(" name))
+  (each a args (buffer/push-string buf " ") (buffer/format buf "%j" a))
+  (array/push modifiers (string buf ")\n\n" docstr))
+  ~(def ,name ,;modifiers (fn ,name ,;(tuple/slice more start))))
 (defn- macex-import [path & args]
   (assertf (even? (length args)) "args should have even length: %n" args)
   (def argm

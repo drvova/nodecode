@@ -248,7 +248,7 @@
          "(int/s64 5)" "(int/u64 7)" "[]" "@[]" "{}" "[:x [1 [2]]]"]))
 
 (defn gen-macro []
-  (case (rint 12)
+  (case (rint 16)
     0 (string "TOP(defmacro m@N@ [x] ~(+ ,x ,x))@@(m@N@ " (gen-num 1) ")")
     1 (string "(let [x " (gen-num 0) " xs " (gen-smallarr) "] ~(a ,x ,;xs b))")
     2 (string "TOP(defmacro sw@N@ [a b] ~(let [t ,a] (set ,a ,b) (set ,b t)))@@(var p 1) (var q " (gen-num 0) ") (sw@N@ p q) [p q]")
@@ -260,7 +260,12 @@
     8 (string "(as-> " (gen-num 0) " x (* x 2) (+ x 1) [x x])")
     9 (string "(let [g (gensym)] (symbol? g))")
     10 (string "(macex1 '(" (pick ["when" "if-not" "->" "forever"]) " [x 1] x))")
-    11 (string "(eval ~(+ 1 ,(* 2 " (gen-num 0) ")))")))
+    11 (string "(eval ~(+ 1 ,(* 2 " (gen-num 0) ")))")
+    # Code built with tuple: a run-time tuple is a paren tuple, so a call.
+    12 (string "TOP(defmacro tp@N@ [a b] (tuple '" (pick ["+" "*" "max" "array" "tuple"]) " a b))@@(tp@N@ " (gen-num 0) " " (gen-num 0) ")")
+    13 (string "TOP(defmacro tf@N@ [x] (tuple (tuple 'fn " (pick ["['y]" "(tuple 'y)" "'[y]"]) " (tuple '* 'y 2)) x))@@(tf@N@ " (gen-num 0) ")")
+    14 (string "TOP(defmacro tl@N@ [v] (tuple 'let " (pick ["(tuple 'z v)" "['z v]"]) " (tuple 'array 'z [(quote quote) 'z])))@@(tl@N@ " (gen-anyval) ")")
+    15 (string "TOP(defmacro tt@N@ [x] (tuple/type x))@@[(tt@N@ [1]) (tt@N@ (1 2)) (tuple/type '[a]) (tuple/type (tuple 1)) (eval (tuple '+ 1 " (gen-num 0) "))]")))
 
 (defn gen-loop []
   (def a (gen-smallarr))
