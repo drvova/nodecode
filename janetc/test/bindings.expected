@@ -27,7 +27,7 @@ rw
 print
 (false "expected positive integer")
 (false "bad slot #1, expected 32 bit signed integer, got 1.5")
-18
+true
 @"hello\n"
 @"world\n"
 (false "bad slot #0, expected string, got nil")

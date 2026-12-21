@@ -41,7 +41,8 @@
 (def target (string dir "/target"))
 (spit target "hello\nworld\n")
 (def old (os/umask 8r022))
-(pp (os/umask old))
+# os/umask returns the previous mask on POSIX and 0 on Windows.
+(pp (number? (os/umask old)))
 (def f (file/open target))
 (with-dyns [:in f]
   (def b (getline))

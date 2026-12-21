@@ -896,7 +896,8 @@
            (tuple 'def sym dispatch)
            (aux 0))))
 (defn- macex-try [body catch]
-  (assert (and (not (empty? catch)) (indexed? (catch 0))) "the first element of `catch` must be a tuple or array")
+  # Not `assert`: a program may define its own assert macro, which would capture this call.
+  (unless (and (not (empty? catch)) (indexed? (catch 0))) (error "the first element of `catch` must be a tuple or array"))
   (let [[err fib] (catch 0)
         r (gensym)
         f (gensym)]

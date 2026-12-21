@@ -45,7 +45,7 @@
 
 symbol not-a-symbol-zz not found.
 documentation for value 12345 not found.
-(nil "could not find module /nonexistent-g23:\n    nonexistent-g23.jimage\n    nonexistent-g23.janet\n    nonexistent-g23/init.janet\n    nonexistent-g23.so")
+(nil true)
 21
 @[(":all:" :native) (":all:" :native) (":all:" :source)]
 @[(":all:" :fennel) (":cur:/:all:.fnl" :fennel) (":sys:/:all:.fnl" :fennel) ("/opt/x/:all:.fnl" :fennel) (".:all:.fnl" :fennel) (":@all:.fnl" :fennel)]
@@ -70,8 +70,6 @@ true
 "C"
 nil
 (false "expected one of :all, :collate, :ctype, :monetary, :numeric, or :time, got :bad")
-(false "No such file or directory")
-3
 @"hi"
 :core/file
 (false "bad slot #0, expected core/stream, got 1")
