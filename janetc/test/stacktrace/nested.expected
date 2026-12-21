@@ -1,0 +1,4 @@
+error: bad 6
+  in inner [nested.janet] on line 3, column 3
+  in middle [nested.janet] on line 5, column 3
+  in outer [nested.janet] (tail call) on line 8, column 16

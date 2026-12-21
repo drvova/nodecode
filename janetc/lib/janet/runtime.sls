@@ -34,7 +34,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name $arity-fail $setdyn $fiber/getenv $fiber/setenv
+    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-enter jtf-call jtf-call-safe jtf-tail jtf-exit jtf-grow! jtf-sp jtf-sp-set! jframe-top-init! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name $arity-fail $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/builtin-names $os/open $method
@@ -1851,9 +1851,11 @@
             (mutable sched) (mutable canceled?)
             ;; Frames of natively compiled functions running on this fiber, innermost first,
             ;; recorded only by programs that use debug/stack (see jframes-get).
-            (mutable frames))
+            (mutable frames)
+            ;; The fiber's uncaught-error frame vector and slot while it is not running (tf-stack).
+            (mutable tstack) (mutable tsp))
     (protocol (lambda (new) (lambda (fn mask k caller status error last sig env wait sup)
-                              (new fn mask k caller status error last sig env wait sup 0 #f '()))))
+                              (new fn mask k caller status error last sig env wait sup 0 #f '() #f -2))))
     (nongenerative janet-fiber))
   (define-thread-local current-fiber 0 #f)
   (define-thread-local root-fiber 1 #f)
@@ -1868,16 +1870,81 @@
   (define (jframe-pos! line col)
     (let ([fs (jframes-get)])
       (when (pair? fs) (let ([fr (car fs)]) (vector-set! fr 3 line) (vector-set! fr 4 col)))))
+  ;; Uncaught-error frames, recorded by every program that does not use debug/stack
+  ;; (lower-program). The running fiber's frames live in a vector in registers: slot i holds a
+  ;; function's static #(name source tail?) and slot i+1 the (line . column) of the call it
+  ;; makes; tf-sp is the innermost frame's slot (-2: none). A Janet function claims its slot on
+  ;; entry (jtf-enter returns it), each call site makes it the innermost again with the call's
+  ;; position, and every exit that is not a tail call pops it (jtf-exit). A tail call raises
+  ;; tf-tail: a Janet function entered then takes over the caller's slot, marked (tail call);
+  ;; a builtin leaves the caller in place, as a C function in Janet. Prelude (boot.janet)
+  ;; functions have no source and are not printed. resume-raw swaps these per fiber.
+  (define-thread-local tf-stack 11 (make-vector 64 #f))
+  (define-thread-local tf-sp 12 -2)
+  (define-thread-local tf-tail 13 #f)
+  (define (jtf-grow! i d)
+    (let* ([old tf-stack] [new (make-vector (fx* 2 (fx+ i 2)) #f)])
+      (do ([k 0 (fx+ k 1)]) ((fx= k (vector-length old))) (vector-set! new k (vector-ref old k)))
+      (set! tf-stack new)
+      (vector-set! new i d)))
+  (define-syntax jtf-enter
+    (syntax-rules ()
+      [(_ d0 d1)
+       (let* ([t tf-tail] [i (if t tf-sp (fx+ tf-sp 2))] [d (if t d1 d0)] [s tf-stack])
+         (when t (set! tf-tail #f))
+         (if (fx< (fx+ i 1) (vector-length s)) (vector-set! s i d) (jtf-grow! i d))
+         (set! tf-sp i)
+         i)]))
+  (define-syntax jtf-call
+    (syntax-rules ()
+      [(_ i pos) (begin (vector-set! tf-stack (fx+ i 1) pos) (set! tf-sp i) (set! tf-tail #f))]))
+  ;; A call site in a lambda of janetc's own (not a Janet function), which may run on another
+  ;; fiber than the slot's.
+  (define-syntax jtf-call-safe
+    (syntax-rules ()
+      [(_ i pos) (let ([s tf-stack])
+                   (when (fx< (fx+ i 1) (vector-length s))
+                     (vector-set! s (fx+ i 1) pos) (set! tf-sp i) (set! tf-tail #f)))]))
+  ;; A caught error unwinds the frames (try).
+  (define-syntax jtf-sp (syntax-rules () [(_) tf-sp]))
+  (define-syntax jtf-sp-set! (syntax-rules () [(_ v) (begin (set! tf-sp v) (set! tf-tail #f))]))
+  (define-syntax jtf-tail
+    (syntax-rules ()
+      [(_ i pos) (begin (vector-set! tf-stack (fx+ i 1) pos) (set! tf-sp i) (set! tf-tail #t))]))
+  (define-syntax jtf-exit
+    (syntax-rules () [(_ i) (set! tf-sp (fx- i 2))]))
+  ;; Top-level forms run as Janet's "thunk" frame (slot 0 of the root fiber), which Janet
+  ;; always shows as a tail call.
+  (define (jframe-top-init! src)
+    (when (fx< (vector-length tf-stack) 2) (set! tf-stack (make-vector 64 #f)))
+    (vector-set! tf-stack 0 (vector "thunk" src #t))
+    (vector-set! tf-stack 1 '(0 . 0))
+    (set! tf-sp 0))
+  ;; The running fiber's recorded frames, innermost first, as display-frames takes them.
+  (define (tf-snapshot)
+    (let ([s tf-stack])
+      (let loop ([i tf-sp] [acc '()])
+        (if (fx< i 0)
+            (reverse acc)
+            (let ([d (vector-ref s i)] [p (vector-ref s (fx+ i 1))])
+              (loop (fx- i 2)
+                    (if (and (vector? d) (vector-ref d 1))
+                        (cons (vector #f (vector-ref d 0) #f (if (pair? p) (car p) 0) (if (pair? p) (cdr p) 0)
+                                      (vector-ref d 1) (vector-ref d 2))
+                              acc)
+                        acc)))))))
   ;; Stack trace lines as debug.c janet_stacktrace_ext prints them, for the recorded frames.
   (define (display-frames frames e)
     (for-each (lambda (fr)
+               (unless (or (not (vector? fr)) (and (fx= (vector-length fr) 7) (not (vector-ref fr 5))))
                 (display "  in " e)
                 (display (or (vector-ref fr 1) "<anonymous>") e)
                 (when (vector-ref fr 5) (display " [" e) (display (vector-ref fr 5) e) (display "]" e))
+                (when (and (fx= (vector-length fr) 7) (vector-ref fr 6)) (display " (tail call)" e))
                 (when (fx> (vector-ref fr 3) 0)
                   (display " on line " e) (display (vector-ref fr 3) e)
                   (display ", column " e) (display (vector-ref fr 4) e))
-                (newline e))
+                (newline e)))
               frames))
   ;; (debug/stack fiber) frames for the recorded functions, innermost first, shaped as
   ;; debug.c doframe: :function, :name and :locals (the parameters and the enclosing locals the
@@ -2045,11 +2112,16 @@
     (and (eq? val jnil) (fx> (hashtable-size bc-functions) 0)
          (let ([info (bc-function-info f)])
            (and info (let ([d (car info)]) (and (eqv? (bcdef-arity d) 0) (not (bcdef-vararg d))))))))
-  ;; The error a fiber with recorded frames (debug/stack programs) last failed with, and those
-  ;; frames, for the uncaught error report once the root task's error leaves it.
+  ;; The error a fiber with recorded frames last failed with, and those frames, for the uncaught
+  ;; error report once the root task's error leaves it. An error a child fiber passed on to its
+  ;; resumer keeps the child's frames first, as debug.c prints the fiber chain.
   (define failed-frames #f)
   (define (fiber-failed! fb c)
-    (when (pair? (jfiber-frames fb)) (set! failed-frames (cons c (jfiber-frames fb))))
+    (when (fx>= tf-sp 0) (jfiber-frames-set! fb (tf-snapshot)))
+    (let ([fs (if (and failed-frames (eq? (car failed-frames) c))
+                  (append (cdr failed-frames) (jfiber-frames fb))
+                  (jfiber-frames fb))])
+      (when (pair? fs) (set! failed-frames (cons c fs))))
     (jfiber-error-set! fb c) (jfiber-sig-set! fb sig-error) (jfiber-status-set! fb 'error)
     (jerror-value c))
   (define (fiber-start fb val)
@@ -2108,14 +2180,18 @@
       (when (memq st terminal-statuses) (jfail "cannot resume fiber with status :~a" st))
       (set! current-fiber fb)
       (unless root-fiber (set! root-fiber fb))
+      (let ([pstack tf-stack] [psp tf-sp])
+        (set! tf-stack (or (jfiber-tstack fb) '#())) (set! tf-sp (jfiber-tsp fb)) (set! tf-tail #f)
       (let ([r (call/1cc
                  (lambda (ret)
                    (jfiber-caller-set! fb ret)
                    (jfiber-status-set! fb 'alive)
                    (if (eq? st 'new) (fiber-start fb val) ((jfiber-k fb) val))))])
+        (jfiber-tstack-set! fb (and (not (memq (jfiber-status fb) terminal-statuses)) tf-stack)) (jfiber-tsp-set! fb tf-sp)
+        (set! tf-stack pstack) (set! tf-sp psp) (set! tf-tail #f)
         (set! current-fiber prev)
         (when (eq? root-fiber fb) (unless prev (set! root-fiber #f)))
-        r)))
+        r))))
   (define (resume-with fb val)
     (unless (jfiber? fb) (jfail "expected fiber, got ~a" ($describe fb)))
     (let loop ([val val])
@@ -5275,6 +5351,7 @@
                   [else #f])))))
   (define (reset-loop-state!)
     (set! current-fiber #f) (set! root-fiber #f) (set! base-launch #f)
+    (set! tf-stack (make-vector 64 #f)) (set! tf-sp -2) (set! tf-tail #f)
     (set! ready '()) (set! ready-tail '()) (set! timers '()) (set! parked 0) (set! pollers '())
     (set! intr-deadlines '()) (set! closed-copies #f))
   ;; The new thread's body: runs main as the only task of a fresh event loop. done is a

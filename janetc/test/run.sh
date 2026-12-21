@@ -105,6 +105,19 @@ else
     fi
   done
 fi
+# Uncaught errors (test/stacktrace): stderr holds Janet's stack trace. Each NAME.expected is
+# real Janet's stderr with its boot.janet frame lines removed, since janetc cannot match those.
+for src in "$root"/test/stacktrace/*.janet; do
+  name=$(basename "$src" .janet)
+  (cd "$root/test/stacktrace" && ${SCHEME:-scheme} --script "$root/janetc.ss" build "$name.janet" -o "$work/st-$name" --exe >/dev/null)
+  if "$work/st-$name/$name" >/dev/null 2>"$work/st.err"; then
+    echo "FAIL stacktrace $name (exited 0)"; status=1
+  elif diff "$work/st.err" "$root/test/stacktrace/$name.expected" >/dev/null; then
+    echo "ok   stacktrace $name"
+  else
+    echo "FAIL stacktrace $name"; diff "$work/st.err" "$root/test/stacktrace/$name.expected" || true; status=1
+  fi
+done
 if ${SCHEME:-scheme} --script "$root/test/address-check.ss" >"$work/addr.out"; then
   echo "ok   addresses ($(head -1 "$work/addr.out"))"
 else

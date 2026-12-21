@@ -5,6 +5,8 @@
 
 # Scripts, -e code and the REPL run in environments whose prototype is root-env, so the
 # dynamic bindings cli-main sets with setdyn (its fiber's environment is root-env) go there.
+# Stack traces leave out this program's frames, as Janet leaves out cli-main's.
+(setdyn :janetc-boot-frames true)
 (defn- setroot [k v] (put root-env k v))
 (def args (array/slice (dyn :args) 1))
 (setroot :args args)

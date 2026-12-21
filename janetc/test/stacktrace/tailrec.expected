@@ -1,0 +1,4 @@
+error: bottom
+  in countdown [tailrec.janet] (tail call) on line 4, column 5
+  in start [tailrec.janet] on line 6, column 16
+  in thunk [tailrec.janet] (tail call) on line 7, column 1
