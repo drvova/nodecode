@@ -754,7 +754,7 @@
   (var detail (string (row :detail) (if selected (row :suffix) "")))
   # The detail the row asks for, to tell one cut or dropped for room.
   (var asked detail)
-  (def primary (cond (row :heading) :muted
+  (def primary (cond (row :heading) (or (row :tone) :muted)
                      (and selected (index-of (row :tone) [nil :own-model])) :dialog-accent
                      (row :tone) (row :tone)
                      :system))

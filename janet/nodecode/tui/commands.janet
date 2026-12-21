@@ -1613,9 +1613,13 @@
                  (defn target-text [t] (string (get t "model") " · " (or (get t "provider") "?")))
                  (def failed (failed-cell-rows (rep "cells")))
                  # The health facts that want doing, as /doctor marks them; the
-                 # cells' own is said above, a row a cell with its reason.
-                 (def problems (home/doctor-rows (filter |(and (dictionary? $) (not= "ok" (get $ "tone" "ok")) (not= "cells" (get $ "key")))
-                                                         (if (indexed? health) health []))))
+                 # cells' own is said above, a row a cell with its reason.  In
+                 # the failed cells' form, the check's name leading its words:
+                 # a /doctor key column would push every fact below past it.
+                 (def problems (seq [f :in (if (indexed? health) health [])
+                                     :when (and (dictionary? f) (not= "ok" (get f "tone" "ok")) (not= "cells" (get f "key")))]
+                                 (row :label (string (f "label") ": " (f "detail") (if (f "remedy") (string " — " (f "remedy")) ""))
+                                      :tone :danger :wrap true)))
                  (def attention [;failed ;problems])
                  # Each refresh's Today lands on its own rows: a reply from an
                  # earlier Enter, still out, finds them replaced and adds nothing.

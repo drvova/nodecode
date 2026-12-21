@@ -5239,4 +5239,33 @@ print(json.dumps(res))
   (check (string/has-suffix? "… read" (status-shown model)) (status-shown model))
   (put model :composer-status nil))
 
+(deftest "/status's health problems leave every other row at the panel's left edge"
+  # A long check name (channels.telegram) once sized a key column every
+  # row below sat past, 21 columns of blank on each.
+  (def lane commands/lane-call)
+  (def api commands/api-call)
+  (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "1" "pid" 1 "cells" "channel-kit 0.1.0 peripheral LOADED\n"}})))
+  (set commands/api-call
+       (fn [model method path body then]
+         (then model (if (= path "/api/gateway/health")
+                       @[@{"key" "section" "label" "channels.telegram" "detail" "still needed: token" "tone" "warn"
+                           "remedy" "/settings sets it"}]
+                       @{}))))
+  (def model (frame-model 100 30))
+  (commands/open-status-dialog model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (press model :escape)
+  (set commands/lane-call lane)
+  (set commands/api-call api)
+  (def screen (string/join rows "\n"))
+  (defn col [word] (some |(string/find word $) rows))
+  (check (string/find "channels.telegram: still needed: token — /settings sets it" screen) screen)
+  (check (= (col "channels.telegram") (col "Needs a look") (col "Version") (col "Runtime")) screen))
+
+(deftest "a heading row given a tone is drawn in it"
+  (def r (dialog/picker-row :label "Needs a look" :heading true :tone :danger))
+  (check (= :danger ((first (dialog/dialog-entry-segs r false)) :tone)) (dialog/dialog-entry-segs r false))
+  (def plain (dialog/picker-row :label "Runtime" :heading true))
+  (check (= :muted ((first (dialog/dialog-entry-segs plain false)) :tone)) "a heading is muted otherwise"))
+
 (finish)
