@@ -397,9 +397,12 @@
                          :when (and (link? d) (knowledge-folder? d))]
                      (string "cells/" c))
                    @[]))
+  (defn written [f]
+    # The file system's own words (`Not a directory') after where it was.
+    (try (f) ([e] (fail "could not write the archive to " (util/home-abbreviated path) ": " e))))
   (def staging (util/path-join (util/dirname path) (string "." (util/basename path) ".making")))
   (util/rm-rf staging)
-  (util/mkdirp (util/path-join staging folder))
+  (written |(util/mkdirp (util/path-join staging folder)))
   (util/owner-only! staging 8r700)
   (defer (util/rm-rf staging)
     (def store (or store (store-path-of home)))
@@ -424,14 +427,45 @@
     (def made (util/path-join staging "home.tar.gz"))
     (try ((util/archive 'write-tar-gz) tar-entries made) ([e] (fail "packing failed: " e)))
     (when whole (util/owner-only! made 8r600))
-    (util/mkdirp (util/dirname path))
-    (util/rename-over made path))
+    (written |(do (util/mkdirp (util/dirname path)) (util/rename-over made path))))
   [path (if (and whole (util/file? (or store (store-path-of home)))) (array/concat @["history.jsonl"] entries) entries)])
 
+(defn export-path
+  "Where an export of NAME to PATH goes: PATH from the working folder with
+  its `..' folded; in it, as nodecode-profile-NAME-DATE.tar.gz (`-2', `-3'
+  ... past archives there), when it is a folder or ends in `/'; a file
+  named with no .tar.gz or .tgz gets .tar.gz.  A file named outright that
+  is already there is refused unless PATH ends in `!', as /export's is."
+  [name path]
+  (def force (string/has-suffix? "!" path))
+  (def typed (if force (string/slice path 0 -2) path))
+  (def given (util/resolve-path typed))
+  (def folded (util/folded-path given))
+  (def folded (if (empty? folded) "/" folded))
+  (cond
+    (or (util/path-separator? (last typed)) (util/dir? folded))
+    (let [d (os/date (os/time) true)
+          stem (util/path-join folded (string/format "nodecode-profile-%s-%04d-%02d-%02d"
+                                                     name (d :year) (inc (d :month)) (inc (d :month-day))))]
+      (var n 1)
+      (defn at [n] (string stem (if (= n 1) "" (string "-" n)) ".tar.gz"))
+      (while (util/exists? (at n)) (++ n))
+      (at n))
+    (let [path (if (some |(string/has-suffix? $ (string/ascii-lower folded)) [".tar.gz" ".tgz"])
+                 folded (string folded ".tar.gz"))
+          dir (util/dirname path)]
+      (cond
+        (and (util/exists? dir) (not (util/dir? dir))) (fail (util/home-abbreviated dir) " is a file, not a folder")
+        (util/dir? path) (fail (util/home-abbreviated path) " is a folder: name a file in it, or the folder itself without the name")
+        (and (util/exists? path) (not force)) (fail "a file named " (util/basename path) " is already there; end the path with ! to replace it")
+        path))))
+
 (defn export
-  "NAME's home as a gzipped tar at PATH (`export-home`). => PATH."
+  "NAME's home as a gzipped tar where `export-path' puts PATH (`export-home`).
+  => the path written."
   [name path &named whole]
-  (first (export-home ((require-profile name) :home) path :whole whole)))
+  (def home ((require-profile name) :home))
+  (first (export-home home (export-path name path) :whole whole)))
 
 (defn import-archive
   "A profile from the archive at PATH, as NAME (default: its manifest's name,
@@ -719,7 +753,7 @@
                (delete-profile name)
                (answer "deleted " name))
     "export" (let [whole (flag "--whole") name (positional "NAME") path (last-positional "PATH")]
-               (answer "exported " name " to " (export name path :whole whole)
+               (answer "exported " name " to " (util/home-abbreviated (export name path :whole whole))
                        (if whole ", its store and keys with it: keep it where you keep passwords" "")))
     "import" (let [name (option "--name") path (last-positional "PATH")
                    imported (import-archive path :name name)]

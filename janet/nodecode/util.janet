@@ -390,6 +390,29 @@
   [c]
   (truthy? (and c (string/find (string/from-bytes c) path-separators))))
 
+(defn folded-path
+  "P with its `.' steps dropped and each `..' folding the step before it,
+  read from the words alone (no link followed): `work/../x' as `x', so the
+  path said back is the file written.  Each step keeps the separator typed
+  before it."
+  [p]
+  (def steps @[])
+  (var sep "")
+  (var name @"")
+  (defn step [] (when (pos? (length name)) (array/push steps [sep (string name)])) (set name @""))
+  (each c (string p)
+    (if (path-separator? c)
+      (do (step) (set sep (string/from-bytes c)))
+      (buffer/push-byte name c)))
+  (step)
+  (def out @[])
+  (each [s n] steps
+    (case n
+      "." nil
+      ".." (when (pos? (length out)) (array/pop out))
+      (array/push out [s n])))
+  (string ;(map |(string ;$) out)))
+
 (defn path-key
   "P as a path compares: itself on POSIX; on Windows, whose file systems
   ignore case and take either separator, lowercased (ASCII) with every `/'

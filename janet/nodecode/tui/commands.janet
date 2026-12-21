@@ -1961,31 +1961,10 @@
   (def here (or here (os/cwd)))
   (def args (string/trim args))
   (def given (unless (empty? args) (util/resolve-path args here)))
-  (defn tidy
-    # `work/../RE' as `RE': the path said back is the file written.
-    [p]
-    # Each step with the separator before it, kept as typed: only the
-    # `.' and `..' steps fold.
-    (def steps @[])
-    (var sep "")
-    (var name @"")
-    (defn step [] (when (pos? (length name)) (array/push steps [sep (string name)])) (set name @""))
-    (each c p
-      (if (util/path-separator? c)
-        (do (step) (set sep (string/from-bytes c)))
-        (buffer/push-byte name c)))
-    (step)
-    (def out @[])
-    (each [s n] steps
-      (case n
-        "." nil
-        ".." (when (pos? (length out)) (array/pop out))
-        (array/push out [s n])))
-    (string ;(map |(string ;$) out)))
   (cond (nil? given) (util/path-join here name)
-        (or (string/has-suffix? "/" given) (util/dir? given)) (util/path-join (tidy given) name)
+        (or (string/has-suffix? "/" given) (util/dir? given)) (util/path-join (util/folded-path given) name)
         # A file named with no extension is Markdown all the same.
-        (let [path (tidy given)]
+        (let [path (util/folded-path given)]
           (if (string/find "." (util/basename path)) path (string path ".md")))))
 
 (defn export-path-words
