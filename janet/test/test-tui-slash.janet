@@ -6484,4 +6484,10 @@
     (check (string/find "never evicted" shown) (string command ": its point, not cut\n" shown))
     (check (nil? (dialog/current model)) (string command ": no menu opens"))))
 
+(deftest "slash: /snapshot and /backup given words say what they do alone, naming what they make"
+  (check (= "/snapshot takes no argument; /snapshot alone takes a snapshot of this organism" (slash/no-args-guard "snapshot" "zzz"))
+         (slash/no-args-guard "snapshot" "zzz"))
+  (check (= "/backup takes no argument; /backup alone backs this home up" (slash/no-args-guard "backup" "zzz"))
+         (slash/no-args-guard "backup" "zzz")))
+
 (finish)

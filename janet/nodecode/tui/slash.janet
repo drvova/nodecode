@@ -251,7 +251,7 @@
   no-arguments gate's line."
   {"clear" "starts a fresh session" "undo" "rewinds the last turn"
    "redo" "returns to the branch the last rewind left" "fork" "forks here"
-   "snapshot" "takes one" "backup" "makes one" "web" "opens a browser tab"
+   "snapshot" "takes a snapshot of this organism" "backup" "backs this home up" "web" "opens a browser tab"
    "cancel" "stops the running turn" "answer" "opens the oldest open question"
    "execs" "lists this window's execs" "logout" "signs you out of nodecode.ai on this machine"
    "doctor" "lists what this organism is missing"})
