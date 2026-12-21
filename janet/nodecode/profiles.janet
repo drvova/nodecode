@@ -132,10 +132,16 @@
       (profile-facts name (paths/profile-home name)))))
 
 (defn check-name
-  "NAME, or a refusal when it is no profile name."
+  "NAME, or a refusal when it is no profile name: one that is only in
+  capitals where a name has none (`Work') is told the name it would be."
   [name]
+  (def name (string (or name "")))
   (unless (paths/profile-name? name)
-    (fail (string/format "%j" (string (or name ""))) " is not a profile name: a-z, 0-9, _ and -, 64 at most, starting with a letter or digit"))
+    (def low (string/ascii-lower name))
+    (fail (string/format "%j" name) " is not a profile name: "
+          (if (paths/profile-name? low)
+            (string "names are lower case, as in " (string/format "%j" low))
+            "a-z, 0-9, _ and -, 64 at most, starting with a letter or digit")))
   name)
 
 (defn find-profile
@@ -153,6 +159,14 @@
   (when (paths/profile-name? name)
     (or (find-profile name)
         (when (= name (paths/profile-name)) (profile-facts name (paths/home))))))
+
+(defn home-named
+  "The profile NAME names: a profile's name is lower case only, so NAME in
+  another case (`HOME', `Work') names the home its lower case does, when
+  there is one; else NAME as typed."
+  [name]
+  (def low (string/ascii-lower (string name)))
+  (if (and (not= low name) (resolve-profile low)) low name))
 
 (defn require-profile
   "NAME's record (resolve-profile's), or a refusal naming the nearest
@@ -729,12 +743,14 @@
                :verb verb :missing what})
       (let [w (first words)] (array/remove words 0) w)))
   (defn last-positional [what] (def w (positional what)) (nothing-more) w)
+  # A home there named in capitals is that home, as a verb is in any case.
+  (defn last-home [] (home-named (last-positional "NAME")))
   (case verb
     "list" (do (nothing-more) (list-text))
-    "use" (let [name (last-positional "NAME")]
+    "use" (let [name (last-home)]
             (use-profile name)
             (string name " boots by default from the next launch on; this process stays on " (paths/profile-name)))
-    "switch" (let [name (last-positional "NAME")]
+    "switch" (let [name (last-home)]
                (def argv (switch-plan name ["nodecode"]))
                (unless switch-performer
                  (fail "nothing in this image performs a switch; `nodecode -p " name "' runs " name " in a new shell"))
@@ -745,7 +761,7 @@
                    clone (cond all :all blank :blank :settings)]
                (when (and all blank) (fail "create: --blank and --clone-all ask for opposite homes."))
                (answer (created-text name (create-profile name :clone clone :from from :description description) clone from runs)))
-    "delete" (let [yes (flag "--yes") name (last-positional "NAME")]
+    "delete" (let [yes (flag "--yes") name (last-home)]
                (deletable name)
                (unless yes
                  (error @{:needs-yes (string "delete removes " name "'s whole home: its store, layer and secrets. \""
@@ -754,7 +770,7 @@
                           :name name}))
                (delete-profile name)
                (answer "deleted " name))
-    "export" (let [whole (flag "--whole") name (positional "NAME") path (last-positional "PATH")]
+    "export" (let [whole (flag "--whole") name (home-named (positional "NAME")) path (last-positional "PATH")]
                # Said as typed, from the working folder when the path was
                # one: the archive's name, picked here, is read in full.
                (answer "exported " name " to " (util/path-as-typed (export name path :whole whole) path)
@@ -768,6 +784,6 @@
                         (if (string/has-prefix? "/" command)
                           (string command " update " installed " pulls it")
                           (string "`profile update " installed "' pulls it"))))
-    "update" (let [name (last-positional "NAME")]
+    "update" (let [name (last-home)]
                (string name ": " (update-distribution name)))
     "help" (error "help is answered above")))

@@ -826,11 +826,14 @@
                               " — enter takes this shell there")])
               # What it carries is the subtitle's, said once; the keys are the footer's.
               :empty "Type a name first"
-              # The folder the name typed makes, <name> while none is.
+              # The folder the name typed makes, <name> while none is; a name
+              # Enter would refuse says why instead, as Enter would.
               :input-context (fn [text]
                                (def name (string/trim text))
-                               (string "enter makes " (util/home-abbreviated (paths/profiles-dir)) "/"
-                                       (if (empty? name) "<name>" name) "/"))
+                               (if (or (empty? name) (paths/profile-name? name))
+                                 (string "enter makes " (util/home-abbreviated (paths/profiles-dir)) "/"
+                                         (if (empty? name) "<name>" name) "/")
+                                 (profile-line-refusal (try (profiles/check-name name) ([e] e)))))
               :hint "enter create  esc back" :back back :search search))
 
 (defn profile-delete
@@ -1025,10 +1028,7 @@
   # A profile's name is lower case only, so a home named in another case
   # (`Default', `switch Work') is that home, as a verb is in any case.
   (defn home-word [i]
-    (when-let [w (get words i)
-               low (string/ascii-lower w)
-               _ (and (not= w low) (profiles/resolve-profile low))]
-      (put words i low)))
+    (when-let [w (get words i)] (put words i (profiles/home-named w))))
   (unless (verbs/find-verb (string/ascii-lower (get words 0 "")) profiles/profile-verbs) (home-word 0))
   (when (= "switch" (string/ascii-lower (get words 0 ""))) (home-word 1))
   # A verb begun (`li', `del') is that verb, as every command's choice is
