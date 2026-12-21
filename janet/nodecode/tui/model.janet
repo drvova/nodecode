@@ -381,13 +381,16 @@
   "Whether a band HEIGHT rows tall over W, at its bottom, shows its newest
   text whole: its first row of text opens a line (a blank row, or the
   content's top, above it) and its last row is the content's last text,
-  the turn's summary included."
-  [w height]
+  the turn's summary included -- with ENDED, the last text where the band
+  ends (band-window-ending: a short band's summary may give way to the
+  reply)."
+  [w height &opt ended]
   (and (pos? height)
        (let [w (merge w {:height height})
              top (band-window-max-offset w)
              first-at (find |(not (summary-band-row? (band-window-row w $))) (range top (min (+ top height) (w :count))))
-             last-at (- (w :count) (band-trailing-blanks w) 1)]
+             end (if ended (band-window-ending w) w)
+             last-at (- (end :count) (band-trailing-blanks end) 1)]
          (and first-at
               (or (zero? first-at) (blank-band-row? (band-window-row w (dec first-at))))
               (< last-at (+ top height))))))
@@ -397,13 +400,13 @@
   rows of text (blank rows, bare edges and the turn's summary left out)
   and not its newest text whole: over a docked panel, at most the tail of
   a wrapped line between blanks, which says nothing.  A one-line reply
-  over its summary is not one."
+  is not one, over its summary or where a short band leaves it out."
   [w height]
   (or (<= height 0)
       (let [w (merge w {:height height})
             top (band-window-max-offset w)]
         (and (< (count |(not (summary-band-row? $)) (band-window-range w top (+ top height))) 2)
-             (not (band-whole? w height))))))
+             (not (band-whole? w height true))))))
 
 (defn band-window-offset "The first source row, clamped to the content." [w]
   (max 0 (min (w :top) (band-window-max-offset w))))

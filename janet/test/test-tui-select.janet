@@ -936,4 +936,31 @@
     (check (and at (> at 0) (not= "" (get rows (dec at) "")) (not (string/find "↑" (get rows (dec at) ""))))
            (string/format "50x%d with a 4-row draft shows two rows of the paragraph: %q" h rows))))
 
+(deftest "band: a window too short for a one-line reply's summary shows the reply, not the count of the rows above"
+  (defn screen [w h]
+    (def model (m/make-model :session-id "s-done"))
+    (frame/update model (msg/window-size w h))
+    (def at "2026-12-20T04:38:00Z")
+    (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" "Write a report"}] "disposition" "started" "role" "user"} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.assistant_message_completed"
+                                    "payload" {"message" {"content" (string/join (seq [i :range [0 12]] (string "Para " i " of the report, long enough to wrap at narrow widths.")) "\n\n")}}
+                                    "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" "t1" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" "Run sleep 3 then say done"}] "disposition" "started" "role" "user"} "metadata" {"turn_id" "t2" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" "Done."}}
+                                    "metadata" {"turn_id" "t2" "occurred_at" at}})
+    (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" "t2" "occurred_at" at}})
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  (each [w h] [[30 8] [30 7] [40 8] [60 8] [24 7] [20 6]]
+    (def rows (screen w h))
+    (check (find |(string/has-prefix? "Done." $) rows) (string/format "%dx%d shows the reply: %q" w h rows))
+    (check (not (find |(string/find "↑" $) rows)) (string/format "%dx%d counts no rows above: %q" w h rows)))
+  # With a row more, the summary shows under it.
+  (def rows (screen 30 9))
+  (check (and (find |(string/has-prefix? "Done." $) rows) (find |(string/has-prefix? "Worked" $) rows))
+         (string/format "30x9 shows the reply over its summary: %q" rows)))
+
 (finish)
