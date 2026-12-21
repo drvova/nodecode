@@ -74,17 +74,65 @@
   (import (chezscheme))
 
   (define jnil (void))
-  ;; Event-loop state is per OS thread (ev/thread runs its own loop). Each such variable lives
+  ;; Event-loop state is per OS thread (ev/thread runs its own loop). Each hot variable lives
   ;; in one of Chez's per-thread virtual registers, which cost about as much as a global
-  ;; (thread parameters made task switches several times dearer). The register number is
-  ;; given explicitly; this library owns registers 0-15; each number has one owner. A new thread must set every one of
-  ;; them before use (see `reset-loop-state!`).
-  (define-syntax define-thread-local
-    (syntax-rules ()
-      [(_ name reg init)
-       (begin (define init-reg (set-virtual-register! reg init))
-              (define-syntax name
-                (identifier-syntax [id (virtual-register reg)] [(set! id e) (set-virtual-register! reg e)])))]))
+  ;; (thread parameters made task switches several times dearer). Rarely touched ones share a
+  ;; single register holding a per-thread vector ("cold" slots), so registers stay free.
+  ;; All of them are declared in the one table below, nowhere else: expansion fails on a
+  ;; register number outside 0-15, a number used twice, or a name declared twice.
+  ;; `reset-thread-locals!` sets every one to its initial value (evaluated afresh, so a
+  ;; new thread gets its own vectors); it runs once here and at the start of each new thread.
+  (define-syntax define-thread-locals
+    (lambda (x)
+      (define (check-unique what xs ok? describe)
+        (let loop ([xs xs] [seen '()])
+          (unless (null? xs)
+            (let ([d (syntax->datum (car xs))])
+              (unless (ok? d) (syntax-violation 'define-thread-locals (describe d) x (car xs)))
+              (when (member d seen)
+                (syntax-violation 'define-thread-locals (format "~a used twice" what) x (car xs)))
+              (loop (cdr xs) (cons d seen))))))
+      (syntax-case x (cold)
+        [(_ reset! (cold creg (cname cinit) ...) (name reg init) ...)
+         (begin
+           (check-unique "register number" #'(creg reg ...)
+                         (lambda (d) (and (fixnum? d) (fx<= 0 d 15)))
+                         (lambda (d) (format "register ~s is not an integer in 0-15" d)))
+           (check-unique "name" #'(cname ... name ...) symbol? (lambda (d) "not a name"))
+           (with-syntax ([(ci ...) (iota (length #'(cname ...)))])
+             #'(begin
+                 (define-syntax name
+                   (identifier-syntax [id (virtual-register reg)]
+                                      [(set! id e) (set-virtual-register! reg e)]))
+                 ...
+                 (define-syntax cname
+                   (identifier-syntax [id (vector-ref (virtual-register creg) ci)]
+                                      [(set! id e) (vector-set! (virtual-register creg) ci e)]))
+                 ...
+                 (define (reset!)
+                   (set-virtual-register! reg init) ...
+                   (set-virtual-register! creg (vector cinit ...)))
+                 (define init-now (reset!)))))])))
+  (define-thread-locals reset-thread-locals!
+    ;; Cold: one register, one slot each.
+    (cold 9
+      (root-frames '())       ; debug/stack frames outside any fiber
+      (fiber-chain '())       ; fibers resume has entered, innermost first
+      (closed-copies #f)      ; #f, or files this thread closed its copy of
+      (intr-deadlines '())
+      (active-tasks #f)       ; eq-hashtable of this thread's tasks, made on first use
+      (pollers '())           ; tasks waiting on the OS: (fiber . check)
+      (parked 0))             ; count of tasks waiting on anything
+    ;; Hot: a register each. Free: 10-15.
+    (current-fiber 0 #f)
+    (root-fiber 1 #f)
+    (base-launch 2 #f)
+    (ready 3 '())             ; (fiber value . sched-id), oldest first
+    (ready-tail 4 '())
+    (timers 5 '())            ; (wake-seconds fiber . value), soonest first
+    (tf-stack 6 (make-vector 64 #f))
+    (tf-sp 7 -2)
+    (tf-tail 8 #f))
   ;; Janet strings are byte strings. Here each byte is one Chez character (U+0000-U+00FF), and
   ;; the program's ports use Latin-1, which maps those characters to bytes one to one; UTF-8
   ;; text therefore passes through byte for byte. Text crossing into the OS (paths, the
@@ -1938,12 +1986,9 @@
     (protocol (lambda (new) (lambda (fn mask k caller status error last sig env wait sup)
                               (new fn mask k caller status error last sig env wait sup 0 #f '() #f -2))))
     (nongenerative janet-fiber))
-  (define-thread-local current-fiber 0 #f)
-  (define-thread-local root-fiber 1 #f)
   ;; debug/stack frames: a program that refers to debug/stack has each function push
   ;; #(function name locals-thunk line column source) here on entry and restore the list on return (lower.sls,
   ;; %frame-entry); other programs never touch it. Outside any fiber the list lives in root-frames.
-  (define-thread-local root-frames 10 '())
   (define (jframes-get) (let ([f current-fiber]) (if f (jfiber-frames f) root-frames)))
   (define (jframes-set! v) (let ([f current-fiber]) (if f (jfiber-frames-set! f v) (set! root-frames v))))
   ;; Before each call in a recorded function, the frame's current position becomes the call's
@@ -1960,9 +2005,6 @@
   ;; tf-tail: a Janet function entered then takes over the caller's slot, marked (tail call);
   ;; a builtin leaves the caller in place, as a C function in Janet. Prelude (boot.janet)
   ;; functions have no source and are not printed. resume-raw swaps these per fiber.
-  (define-thread-local tf-stack 11 (make-vector 64 #f))
-  (define-thread-local tf-sp 12 -2)
-  (define-thread-local tf-tail 13 #f)
   (define (jtf-grow! i d)
     (let* ([old tf-stack] [new (make-vector (fx* 2 (fx+ i 2)) #f)])
       (do ([k 0 (fx+ k 1)]) ((fx= k (vector-length old))) (vector-set! new k (vector-ref old k)))
@@ -2179,7 +2221,6 @@
   ;; dearer. Instead a fiber starts on `base-launch`, a continuation captured once inside
   ;; jmain's handler, so its errors reach `fiber-error-handler` and never a handler of
   ;; whichever code happened to resume it first.
-  (define-thread-local base-launch 2 #f)
   (define (fiber-body fb val)
     (let ([f (jfiber-fn fb)])
       (when (cancel-token? val) ($error (cancel-token-error val)))
@@ -2258,7 +2299,6 @@
       (if (cancel-token? v) ($error (cancel-token-error v)) v)))
   ;; The fibers resume has entered and not yet left, innermost first: the child links
   ;; (fiber->child) that debug/lineage follows.
-  (define-thread-local fiber-chain 14 '())
   (define ($debug/lineage fb)
     (unless (jfiber? fb) (jfail "bad slot #0, expected fiber, got ~a" ($describe fb)))
     ;; Outermost first. The root task is entered by the event loop, not by resume.
@@ -3296,7 +3336,6 @@
   (define-record-type jfile (fields (mutable in) (mutable out) owner)
     (protocol (lambda (new) (lambda (in out) (new in out (get-thread-id)))))
     (nongenerative janet-file))
-  (define-thread-local closed-copies 9 #f)   ; #f, or files this thread closed its copy of
   (define (copy-closed? f) (and closed-copies (hashtable-ref closed-copies f #f)))
   (define (open-in f) (and (not (copy-closed? f)) (jfile-in f)))
   (define (open-out f) (and (not (copy-closed? f)) (jfile-out f)))
@@ -4983,9 +5022,6 @@
   (define sig-await (sig-user 9))
   (define-record-type jchan (fields capacity (mutable items) (mutable takers) (mutable givers) (mutable closed?))
     (nongenerative janet-channel))
-  (define-thread-local ready 3 '())          ; (fiber value . sched-id), oldest first
-  (define-thread-local ready-tail 4 '())
-  (define-thread-local timers 5 '())         ; (wake-seconds fiber . value), soonest first
   ;; FIFO queues (channel items, takers, givers): O(1) push and pop, no copying.
   (define-record-type jq (fields (mutable head) (mutable tail) (mutable n)) (sealed #t))
   (define (q-new) (make-jq '() '() 0))
@@ -5007,7 +5043,6 @@
   (define (q-remove! q x) (q-reset! q (remq x (jq-head q))))
   (define (now) (let ([t (current-time 'time-monotonic)]) (+ (time-second t) (/ (time-nanosecond t) 1e9))))
   ;; Tasks waiting on anything; as in ev.c's listener_count, they keep the loop alive.
-  (define-thread-local parked 6 0)
   (define (schedule! fb v)
     (unless (jfiber-canceled? fb)
       ;; ev.c janet_schedule_general: a fiber's first schedule makes it an active task.
@@ -5021,7 +5056,6 @@
             (begin (set-cdr! ready-tail cell) (set! ready-tail cell))))))
   (define (await req) (emit-checked sig-await req))
   ;; ev.c active_tasks: an eq-hashtable of this thread's tasks, made on first use.
-  (define-thread-local active-tasks 15 #f)
   (define (active-task-add! fb)
     (unless active-tasks (set! active-tasks (make-eq-hashtable)))
     (eq-hashtable-set! active-tasks fb #t))
@@ -5102,7 +5136,6 @@
       (when (and (pair? timers) (dline? (cadr (car timers))) (not (fiber-unfinished? (dline-tocheck (cadr (car timers))))))
         (set! timers (cdr timers))
         (loop))))
-  (define-thread-local intr-deadlines 8 '())
   ;; janet_fiber_can_resume: unlike fiber/can-resume? here, a running fiber counts.
   (define (fiber-unfinished? f) (not (memq (jfiber-status f) '(dead error user0 user1 user2 user3 user4))))
   (define intr-ticks 10000)
@@ -5347,7 +5380,6 @@
 ))
   ;; Tasks waiting on the OS (a pipe to read, a process to end): (fiber . check), where check
   ;; returns #f while the task must keep waiting, or the value to resume it with.
-  (define-thread-local pollers 7 '())
   ;; Inside a task: the check's value, waiting (and letting other tasks run) until it has one.
   (define (await-poll check) (or (check) (await (list 'poll check))))
   (define (run-pollers!)
@@ -5480,12 +5512,7 @@
                    (q-push! (jtchan-items c) (thread-copy ($get cl 1)))
                    (vector ($kw "give") c)]
                   [else #f])))))
-  (define (reset-loop-state!)
-    (set! current-fiber #f) (set! root-fiber #f) (set! base-launch #f)
-    (set! tf-stack (make-vector 64 #f)) (set! tf-sp -2) (set! tf-tail #f)
-    (set! ready '()) (set! ready-tail '()) (set! timers '()) (set! parked 0) (set! pollers '())
-    (set! intr-deadlines '()) (set! closed-copies #f)
-    (set! active-tasks #f) (set! fiber-chain '()))
+  (define (reset-loop-state!) (reset-thread-locals!))
   ;; The new thread's body: runs main as the only task of a fresh event loop. done is a
   ;; thread channel that receives one value when the loop ends.
   (define (thread-main main value task-id? sup done)
