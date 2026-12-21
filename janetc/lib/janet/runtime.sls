@@ -18,7 +18,7 @@
 ;; generated code runs at level 3; generated code only uses primitives it has guarded.
 (library (janet runtime)
   (export
-    jvar-entry! jcell jcell-ref jcell-set! jinterpret-fibers! jinterpret-fibers? jnil jtruthy jnorm jmain set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
+    jvar-entry! jcell jcell-ref jcell-set! jinterpret-fibers! jinterpret-fibers? jnil jtruthy jnorm jmul z0 jmain set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
     jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
     jext jext? make-jext jext-name jext-tag jext-ops
     jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted $tuple/brackets $pp
@@ -264,6 +264,14 @@
     (syntax-rules ()
       [(_ e) (let ([r e])
                (if (and (fixnum? r) (fx<= -9007199254740992 r 9007199254740992)) r (norm-slow r)))]))
+  ;; Exact multiplication, normalized as jnorm, with C's double sign rule: a zero product with
+  ;; a negative factor is -0.0. Operands are exact integers.
+  (define-syntax jmul
+    (syntax-rules ()
+      [(_ x y) (let* ([a x] [b y] [r (* a b)])
+                 (if (and (fixnum? r) (fx<= -9007199254740992 r 9007199254740992) (not (eq? r 0)))
+                     r
+                     (if (eq? r 0) (if (or (< a 0) (< b 0)) -0.0 0) (norm-slow r))))]))
   (define (norm-slow r)
     (if (and (exact? r) (integer? r) (> (abs r) 9007199254740992)) (inexact r) r))
   ;; who is an argument slot (janet_getnumber's error) or a function name.
@@ -291,12 +299,19 @@
         [(a) (op id a)]
         [(a b) (op a b)]
         [(a . rest) (fold-left op a rest)])))
+  ;; The double operation for a flonum operand. A -0.0 with an exact integer gives an exact
+  ;; integer result (or -0.0), which goes back to the exact representation so that one -0.0
+  ;; does not turn later integer arithmetic into flonum arithmetic.
+  (define-syntax fl-op
+    (syntax-rules ()
+      [(_ flprim a b) (let ([r (flprim (inexact a) (inexact b))])
+                        (if (or (and (eqv? a -0.0) (exact? b)) (and (eqv? b -0.0) (exact? a))) (jnum r) r))]))
   ;; Two or three fixnums (the common shapes of (+ a b c)) skip the fold and method dispatch.
   (define-syntax define-fx-fold
     (syntax-rules ()
       [(_ name who prim flprim id)
        (define name
-         (let ([f (fold-num 'who (lambda (a b) (if (or (flonum? a) (flonum? b)) (flprim (inexact a) (inexact b)) (jnorm (prim a b)))) id)])
+         (let ([f (fold-num 'who (lambda (a b) (if (or (flonum? a) (flonum? b)) (fl-op flprim a b) (jnorm (prim a b)))) id)])
            (case-lambda
              [(a b) (if (and (fixnum? a) (fixnum? b)) (jnorm (prim a b)) (f a b))]
              [(a b c) (if (and (fixnum? a) (fixnum? b) (fixnum? c))
@@ -305,13 +320,22 @@
              [args (apply f args)])))]))
   ;; Janet computes in doubles: with a flonum operand both go through the flonum operation,
   ;; so (* 0 inf) is NaN and (+ 0 -0.0) is +0 as in C, where Scheme's exact 0 would absorb.
-  (define-fx-fold $+ + + fl+ 0)
-  (define-fx-fold $* * * fl* 1)
+  (define $+
+    (let ([add (let () (define-fx-fold add + + fl+ 0) add)])
+      ;; A fixnum plus -0.0 is the fixnum (x + -0.0 is x, and 0 + -0.0 is +0).
+      (case-lambda
+        [(a b) (cond [(and (fixnum? a) (fixnum? b)) (jnorm (+ a b))]
+                     [(and (eqv? b -0.0) (fixnum? a)) a]
+                     [(and (eqv? a -0.0) (fixnum? b)) b]
+                     [else (add a b)])]
+        [(a b c) (add a b c)]
+        [args (apply add args)])))
+  (define-fx-fold $* * jmul fl* 1)
   ;; The compiler turns (- x) into x times -1 (cfuns.c opreduce), which keeps a NaN's sign.
   (define $-
-    (let ([sub (fold-num '- (lambda (a b) (if (or (flonum? a) (flonum? b)) (fl- (inexact a) (inexact b)) (jnorm (- a b)))) 0)])
+    (let ([sub (fold-num '- (lambda (a b) (if (or (flonum? a) (flonum? b)) (fl-op fl- a b) (jnorm (- a b)))) 0)])
       ;; MULTIPLY_IMMEDIATE goes to janet_mcall, which names only the operand's :* method.
-      (case-lambda [(a) (cond [(flonum? a) (fl* a -1.0)] [(number? a) (- a)]
+      (case-lambda [(a) (cond [(flonum? a) (fl* a -1.0)] [(eq? a 0) -0.0] [(number? a) (- a)]
                               [(method-lookup a "*") => (lambda (m) ($call m a -1))]
                               [else (jfail "could not find method :* for ~a" ($describe a))])]
                    [(a . rest) (apply sub a rest)])))
@@ -322,6 +346,7 @@
       (lambda (a b)
         (cond [(or (flonum? a) (flonum? b)) (fl/ (inexact a) (inexact b))]
               [(and (exact? b) (zero? b)) (/ (inexact a) 0.0)]
+              [(and (eq? a 0) (< b 0)) -0.0]
               [else (let ([r (/ a b)]) (if (and (exact? r) (not (integer? r))) (inexact r) r))]))))
   (define $/
     (case-lambda [(a) (div2 1 a)] [(a . rest) (fold-left div2 a rest)]))
@@ -333,8 +358,11 @@
   (define rem2
     (binop "%"
       (lambda (a b)
-        (if (and (exact? a) (exact? b) (not (zero? b))) (remainder a b)
+        (if (and (exact? a) (exact? b) (not (zero? b))) (rem-sign a (remainder a b))
             (c-fmod* (inexact a) (inexact b))))))
+  ;; fmod's zero result takes the dividend's sign.
+  (define-syntax rem-sign
+    (syntax-rules () [(_ a e) (let ([r e]) (if (and (< a 0) (eq? r 0)) -0.0 r))]))
   ;; C's fmod on x86-64 glibc: a NaN operand is returned, a new NaN (x infinite or y zero) is
   ;; the default -nan, and a finite x is its own remainder by an infinity.
   (define (c-fmod* x y)
@@ -353,14 +381,15 @@
   (define div-floor2
     (binop "div"
       (lambda (a b)
-        (if (and (exact? a) (exact? b) (not (zero? b)) (< (abs a) 2251799813685248)) (jnorm (floor (/ a b)))
+        (if (and (exact? a) (exact? b) (not (zero? b)) (< (abs a) 2251799813685248))
+            (if (and (eq? a 0) (< b 0)) -0.0 (jnorm (floor (/ a b))))
             (jnum (flfloor (fl/ (inexact a) (inexact b))))))))
   ;; Two fixnums with a nonzero divisor stay fixnums in Janet's integer range; they skip the fold
   ;; and method dispatch.
   (define $%
     (let ([f (varop 0 1 rem2)])
       (case-lambda
-        [(a b) (if (and (fixnum? a) (fixnum? b) (not (fx= b 0))) (fxremainder a b) (rem2 a b))]
+        [(a b) (if (and (fixnum? a) (fixnum? b) (not (fx= b 0))) (rem-sign a (fxremainder a b)) (rem2 a b))]
         [args (apply f args)])))
   (define $mod
     (let ([f (varop 0 1 mod2)])
@@ -683,6 +712,9 @@
         (if (eq? v missing)
             (let ([p (hashtable-ref protos t #f)]) (if (and p (hashtable? p)) (loop p) dflt))
             v))))
+  ;; -0.0 is the one integer-valued double kept as a flonum (see jmul); integer arguments
+  ;; and indices read it as 0, as C's (int32_t) conversion does.
+  (define-syntax z0 (syntax-rules () [(_ e) (let ([x e]) (if (eqv? x -0.0) 0 x))]))
   ;; Janet numbers are all doubles, so 1 and 1.0 must name the same key.
   (define (jkey k) (if (and (flonum? k) (flinteger? k) (< (abs k) 1e15)) (exact k) k))
   (define (new-table) (make-hashtable jhash equal?))
@@ -740,15 +772,19 @@
   (define ($tuple . xs) (list->vector xs))
 
   (define (index-ok? k n) (and (fixnum? k) (fx>= k 0) (fx< k n)))
+  ;; ok with k a valid index of n, else dflt; a -0.0 key is retried as 0 off the fast path.
+  (define-syntax index-case
+    (syntax-rules ()
+      [(_ k n ok dflt) (if (index-ok? k n) ok (if (and (eqv? k -0.0) (fx> n 0)) (let ([k 0]) ok) dflt))]))
   (define $get
     (case-lambda
       [(ds k) ($get ds k jnil)]
       [(ds k dflt)
-       (cond [(jarray? ds) (if (index-ok? k (jarray-count ds)) (vector-ref (jarray-data ds) k) dflt)]
-             [(vector? ds) (if (index-ok? k (vector-length ds)) (vector-ref ds k) dflt)]
+       (cond [(jarray? ds) (index-case k (jarray-count ds) (vector-ref (jarray-data ds) k) dflt)]
+             [(vector? ds) (index-case k (vector-length ds) (vector-ref ds k) dflt)]
              [(hashtable? ds) (table-lookup ds (jkey k) dflt)]
-             [(string? ds) (if (index-ok? k (string-length ds)) (char->integer (string-ref ds k)) dflt)]
-             [(jbuffer? ds) (if (index-ok? k (jbuffer-len ds)) (bytevector-u8-ref (jbuffer-bytes ds) k) dflt)]
+             [(string? ds) (index-case k (string-length ds) (char->integer (string-ref ds k)) dflt)]
+             [(jbuffer? ds) (index-case k (jbuffer-len ds) (bytevector-u8-ref (jbuffer-bytes ds) k) dflt)]
              [(list? ds) (if (and (fixnum? k) (fx>= k 0) (fx< k (length ds))) (list-ref ds k) dflt)]
              [(eq? ds jnil) dflt]
              [(jfiber? ds) (if (eqv? k 0) (jfiber-last ds) dflt)]
@@ -782,7 +818,8 @@
                [(string? ds) (bytevector-u8-ref (s->bv ds) (jkey k))]
                [else (let ([v ($get ds (if n (jkey k) k) jnil)]) (if (eq? v jnil) dflt v))]))]))
 
-  (define ($put ds k v)
+  (define ($put ds k0 v)
+    (define k (if (or (jarray? ds) (jbuffer? ds)) (z0 k0) k0))
     (cond [(jarray? ds)
            (unless (and (fixnum? k) (fx>= k 0)) (jfail "put: bad array index ~a" ($describe k)))
            (jarray-reserve! ds (fx+ k 1))
@@ -1536,7 +1573,8 @@
           [(fixnum? who) (jfail "bad slot #~a, expected string, symbol, keyword or buffer, got ~a" who ($describe x))]
           [else (jfail "~a: expected string, got ~a" who ($describe x))]))
   ;; capi.c's janet_getinteger.
-  (define (int32-arg slot x)
+  (define (int32-arg slot x0)
+    (define x (z0 x0))
     (unless (and (fixnum? x) (fx<= -2147483648 x 2147483647))
       (jfail "bad slot #~a, expected 32 bit signed integer, got ~a" slot ($describe x)))
     x)
@@ -1552,7 +1590,8 @@
   ;; Janet's slice index rule: negative indices count from the end, -1 being the length.
   ;; capi.c's janet_getstartrange/janet_getendrange: which is "start" or "end", slot the
   ;; argument position for janet_getinteger's error.
-  (define (slice-index which slot i n dflt)
+  (define (slice-index which slot i0 n dflt)
+    (define i (z0 i0))
     (cond [(eq? i jnil) dflt]
           [(not (and (fixnum? i) (fx<= -2147483648 i 2147483647)))
            (jfail "bad slot #~a, expected 32 bit signed integer, got ~a" slot ($describe i))]
@@ -1646,7 +1685,8 @@
   (define ($string/trimr s . set) (trim 'string/trimr s set #f #t))
   (define ($string/repeat s n)
     (let ([b (bytes-of 0 s)])
-      (when (fx< (int32-arg 1 n) 0) (jfail "expected non-negative number of repetitions")) (bv->string (bv-cat (make-list n b)))))
+      (let ([n (int32-arg 1 n)])
+        (when (fx< n 0) (jfail "expected non-negative number of repetitions")) (bv->string (bv-cat (make-list n b))))))
   (define ($string/reverse s)
     (bv->string (u8-list->bytevector (reverse (bytevector->u8-list (bytes-of 0 s))))))
   (define ($string/bytes s) (list->vector (bytevector->u8-list (bytes-of 0 s))))
@@ -5385,7 +5425,7 @@
   ;; Math results are doubles; integral ones are kept exact within 2^53 so they print and
   ;; index like Janet's.
   (define (jnum x)
-    (if (and (flonum? x) (flinteger? x) (fl< (flabs x) 9007199254740992.0)) (exact x) x))
+    (if (and (flonum? x) (flinteger? x) (fl< (flabs x) 9007199254740992.0) (not (eqv? x -0.0))) (exact x) x))
   (define-syntax defmath
     (syntax-rules ()
       [(_ (name who) f) (define (name x) (jnum (f (flo 0 x))))]))
@@ -5574,8 +5614,9 @@
   ;; Arrays. Indices follow Janet's slice rule where Janet uses it (array/insert, array/slice).
   ;; The checked argument is slot 0 in every caller (janet_getarray(argv, 0)); who is unused.
   (define (array-check who a) (unless (jarray? a) (jfail "bad slot #0, expected array, got ~a" ($describe a))))
-  (define ($array/new n) (make-jarray (make-vector (max n 0) jnil) 0))
-  (define ($array/new-filled n . v)
+  (define ($array/new n) (make-jarray (make-vector (max (z0 n) 0) jnil) 0))
+  (define ($array/new-filled n0 . v)
+    (define n (z0 n0))
     (unless (and (fixnum? n) (fx<= 0 n 2147483647))
       (jfail "bad slot #0, expected non-negative 32 bit signed integer, got ~a" ($describe n)))
     (make-jarray (make-vector n (if (pair? v) (car v) jnil)) n))
@@ -5602,7 +5643,8 @@
     (array-check 'array/fill a)
     (let ([x (if (pair? v) (car v) jnil)])
       (do ([i 0 (fx+ i 1)]) ((fx= i (jarray-count a)) a) (vector-set! (jarray-data a) i x))))
-  (define ($array/insert a i . xs)
+  (define ($array/insert a i0 . xs)
+    (define i (z0 i0))
     (array-check 'array/insert a)
     (let* ([n (jarray-count a)] [at (let ([at (if (and (fixnum? i) (fx< i 0)) (fx+ n i 1) i)])
                  (unless (and (fixnum? i) (fx<= -2147483648 i 2147483647))
@@ -5617,7 +5659,7 @@
            [k (if (pair? cnt) (car cnt) 1)])
       (when (or (fx< at 0) (fx> at n)) (jfail "removal index ~a out of range [0,~a]" at n))
       (when (fx< (int32-arg 2 k) 0) (jfail "expected non-negative integer for argument n, got ~a" ($describe k)))
-      (let* ([end (min n (fx+ at k))] [l ($->list a)]
+      (let* ([k (z0 k)] [end (min n (fx+ at k))] [l ($->list a)]
              [v (list->vector (append (list-head l at) (list-tail l end)))])
         (jarray-data-set! a v) (jarray-count-set! a (vector-length v)) a)))
   (define (slice-list who ds opt)
@@ -5661,7 +5703,7 @@
   ;; Buffers.
   ;; Slot 0 in every caller (janet_getbuffer(argv, 0)); who is unused.
   (define (buffer-check who b) (unless (jbuffer? b) (jfail "bad slot #0, expected buffer, got ~a" ($describe b))))
-  (define ($buffer/new n) (make-jbuffer (make-bytevector (max n 0) 0) 0))
+  (define ($buffer/new n) (make-jbuffer (make-bytevector (max (z0 n) 0) 0) 0))
   (define ($buffer/new-filled n . b)
     (make-jbuffer (make-bytevector n (if (pair? b) (bitwise-and (car b) 255) 0)) n))
   (define ($buffer . xs) (string->jbuffer (apply $string xs)))
@@ -5688,8 +5730,9 @@
   (define ($buffer/clear b) (buffer-check 'buffer/clear b) (jbuffer-len-set! b 0) b)
   (define ($buffer/popn b n)
     (buffer-check 'buffer/popn b)
-    (when (fx< (int32-arg 1 n) 0) (jfail "n must be non-negative"))
-    (jbuffer-len-set! b (max 0 (fx- (jbuffer-len b) n))) b)
+    (let ([n (int32-arg 1 n)])
+      (when (fx< n 0) (jfail "n must be non-negative"))
+      (jbuffer-len-set! b (max 0 (fx- (jbuffer-len b) n)))) b)
   (define ($buffer/slice b . opt) (string->jbuffer (apply $string/slice b opt)))
   (define ($buffer/trim b) (buffer-check 'buffer/trim b) b)
   (define ($buffer/fill b . opt)
@@ -5727,8 +5770,8 @@
         (jfail "expected index at to be in range [0, ~a), got ~a" n ($describe i)))
       (write-at! b at (lambda () (apply $buffer/format b fmt xs)))))
   ;; janet_gethalfrange: negative indices count from the end, -1 being the length.
-  (define (half-range who i n)
-    (let ([j (if (and (fixnum? i) (fx< i 0)) (fx+ i n 1) i)])
+  (define (half-range who i0 n)
+    (let* ([i (z0 i0)] [j (if (and (fixnum? i) (fx< i 0)) (fx+ i n 1) i)])
       (unless (and (fixnum? j) (fx>= j 0) (fx<= j n))
         (jfail "~a index ~a out of range [~a,~a]" who ($describe i) (fx- -1 n) n))
       j))
@@ -5911,7 +5954,8 @@
               xs)
     (apply $buffer/push-uint32 b ($kw "le") xs))
   (define (bit-op who f)
-    (lambda (b i)
+    (lambda (b i0)
+      (define i (z0 i0))
       (buffer-check who b)
       (num-check 1 i)
       ;; buffer.c bitloc: a non-negative integer whose byte lies in the buffer.

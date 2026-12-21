@@ -932,6 +932,21 @@
                          [(and (symbol? a) (bound? env a)) (hashtable-ref top-quoted a #f)]
                          [else #f])])
            (and (pair? d) (memq (car d) '(def def- var var- defn defn-)) d))))
+  ;; Code for a def's value. A top-level (def name x) is a constant slot in Janet, and a
+  ;; -0.0 constant is loaded with JOP_LOAD_INTEGER as +0 (see the -0.0 literal case in lower),
+  ;; so uses of the name see +0. Only values built with an operation that can make -0.0 are
+  ;; wrapped, so other programs compile as before.
+  (define negzero-ops '(- * % / div product math/round math/trunc math/ceil math/floor math/rint))
+  (define (mentions-negzero-op? x)
+    (cond [(symbol? x) (memq x negzero-ops)]
+          [(pair? x) (and (not (eq? (car x) 'quote)) (or (mentions-negzero-op? (car x)) (mentions-negzero-op? (cdr x))))]
+          [(vector? x) (exists mentions-negzero-op? (vector->list x))]
+          [else #f]))
+  (define (const-def-code f pat val env top?)
+    (if (and (eq? (car f) 'def) top? (= fn-depth 0) (symbol? pat) (not redef?) (pair? val)
+             (not (memq (car val) '(fn quote quasiquote))) (mentions-negzero-op? val))
+        `(z0 ,(lower val env))
+        (lower val env)))
   ;; top? is true for the forms of the program's top-level scope (Janet's JANET_SCOPE_TOP).
   (define (lower-body* forms env top?)
     (if (null? forms)
@@ -978,7 +993,7 @@
                      (hashtable-delete! top-quoted pat)))
                (with-scope-defs val env
                  (lambda (env)
-                   (let-values ([(binds names) (destructure pat (lower val env) env)])
+                   (let-values ([(binds names) (destructure pat (const-def-code f pat val env top?) env)])
                      (when (and (= fn-depth 0) (symbol? pat))
                        (ct-define-lazy! pat (cadar binds)))
                      (when (and redef? top? (= fn-depth 0) (symbol? pat))
@@ -1374,9 +1389,9 @@
               ($apply ,f (append ,@(map car pieces) '()))))]
         [(and (symbol? head) (not (bound? env head)) (not eval-isolated?) (assq head fast-ops) (= (length args) 2)
               (not (shadowed-builtin env head)))
-         (let* ([a (temp "x")] [b (temp "y")] [spec (cdr (assq head fast-ops))] [fast `(,(car spec) ,a ,b)])
+         (let* ([a (temp "x")] [b (temp "y")] [spec (cdr (assq head fast-ops))] [fast (if (eq? head '*) `(jmul ,a ,b) `(,(car spec) ,a ,b))])
            `(let* ([,a ,(car largs)] [,b ,(cadr largs)])
-              (if (and (fixnum? ,a) (fixnum? ,b)) ,(if (cdr spec) `(jnorm ,fast) fast) (,(rt-name head) ,a ,b))))]
+              (if (and (fixnum? ,a) (fixnum? ,b)) ,(if (and (cdr spec) (not (eq? head '*))) `(jnorm ,fast) fast) (,(rt-name head) ,a ,b))))]
         [(and (symbol? head) (not (bound? env head)) (hashtable-ref (builtins) head #f) (not eval-isolated?) (builtin-procedure? head)
               (not (shadowed-builtin env head)))
          ;; %bcall gives calls of runtime builtins the trace/debug/fbreak entry hook that

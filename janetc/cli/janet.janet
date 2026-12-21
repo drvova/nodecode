@@ -35,7 +35,8 @@
   (setroot :doc-color (if colorize true)))
 (apply-color (and (not (getenv-alias "NO_COLOR")) (os/isatty stdout) (os/isatty stderr)))
 
-# Every -e, -l and script shares one environment, as they share cli-main's in janet.
+# cli-main's own environment: -e and -E code runs in it and -l imports into it. A script and
+# the REPL each get a fresh environment whose prototype is this one, as cli-main's make-env.
 (def env (make-env))
 # -e code runs in cli-main's own environment in janet, so dyn and macex in it see its defs.
 (fiber/setenv (fiber/current) env)
@@ -113,7 +114,7 @@
 (defn- flycheck-source
   "Compiles every form of src without running it. Function and macro definitions and imports
   are run so later forms can refer to them; a form that does not compile is reported."
-  [src where]
+  [src where env]
   (def p (parser/new))
   (parser/consume p src)
   (parser/eof p)
@@ -133,13 +134,14 @@
 
 (defn- run-source [src where subargs]
   (set no-file false)
-  (put env :args subargs)
+  (def senv (make-env env))
+  (put senv :args subargs)
   (if compile-only
-    (flycheck-source src where)
+    (flycheck-source src where senv)
     (guarded (fn []
-               (put env :current-file where)
-               (eval-string src env)
-               (run-main env subargs)))))
+               (put senv :current-file where)
+               (eval-string src senv)
+               (run-main senv subargs)))))
 
 (defn- repl-print [x]
   (printf (dyn :pretty-format "%q") x)
@@ -211,7 +213,7 @@
     result)
    false))
 
-(defn- getline [prompt]
+(defn- getline [prompt env]
   (cond
     raw-stdin (do (out prompt) (file/read stdin :line))
     (and (os/isatty stdin) (le/editing-supported? (os/getenv "TERM")))
@@ -220,6 +222,7 @@
     (file/read stdin :line)))
 
 (defn- repl []
+  (def env (make-env env))
   (unless quiet
     (print "Janet " janet/version "-" janet/build " " (os/which) " - janetc"))
   (flush)
@@ -231,7 +234,7 @@
   (var line-no 1)
   (var done false)
   (while (not done)
-    (def line (getline (string "repl:" line-no ":" (parser/state p :delimiters) "> ")))
+    (def line (getline (string "repl:" line-no ":" (parser/state p :delimiters) "> ") env))
     (cond
       (nil? line) (do (parser/eof p) (set done true))
       (= line :cancel) (parser/flush p)
@@ -353,5 +356,5 @@
 
 (when (or should-repl no-file)
   (if compile-only
-    (flycheck-source (file/read stdin :all) "stdin")
+    (flycheck-source (file/read stdin :all) "stdin" (make-env env))
     (repl)))

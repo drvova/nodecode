@@ -1,0 +1,39 @@
+(- 0) -0 -inf
+(- z) -0 -inf
+(% -4 2) -0 -inf
+(% m4 2) -0 -inf
+(% m4 -2) -0 -inf
+(% 0 m4) 0 inf
+(mod m4 2) 0 inf
+(mod 4 -2) 0 inf
+(* z -1) -0 -inf
+(* -1 z) -0 -inf
+(* m4 z) -0 -inf
+(* z z) 0 inf
+(* z 2 m4) -0 -inf
+(* m4 z 1 2) -0 -inf
+(/ z m4) -0 -inf
+(/ z -1 2) -0 -inf
+(div z m4) -0 -inf
+(div z 4) 0 inf
+(- z z) 0 inf
+(+ (- z) 0) 0 inf
+(- (- z)) 0 inf
+(- (- z) 0) -0 -inf
+(* 1 (- z)) -0 -inf
+(product [m4 z]) -0 -inf
+(math/round -0.4) -0 -inf
+(math/trunc -0.5) -0 -inf
+(math/ceil -0.5) -0 -inf
+(math/floor -0.5) -1 -1
+(math/abs (- z)) 0 inf
+(map - [z]) 0 inf
+(apply * [z -3]) -0 -inf
+(true 0 false true false true true true true 1 1 97 :a "" @[0 1] @[] "abc" (1) () (1 2) @[5] @"B" @[0 1] @[2] true 1 @"abc" @"cb" "A\0" "0" "0" "0 -0.000000 -0 -0.0 0 0" -3.14159265358979 @[0 1 2] <core/s64 0> inf)
+d1 0 inf
+d2 0 inf
+d3 0 inf
+v1 -0 -inf
+(- d1) -0 -inf
+(f) -0 -inf
+(g) -0 -inf

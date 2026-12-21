@@ -117,6 +117,18 @@
 (run nil {} "-m" bsys "-u" "portbundle")
 (run nil {} "-m" bsys "-L")
 (run-err nil {} "-m" bsys "-u" "nosuch")
+# Environments, as cli-main: -e code and -l imports use cli-main's environment, and a script
+# and the REPL each get a fresh one (make-env) whose prototype is it, so a script's defs stay
+# out of the REPL and -e defs are inherited, not copied. table/rawget skips prototypes.
+(spit script (string "(def y 2)\n"
+                     "(print (table/rawget (curenv) 'x) \" \" (truthy? (table/rawget (curenv) 'y)) \" \" (get-in (curenv) ['x :value]))\n"
+                     "(defn main [& a] (pp [(get-in (curenv) ['y :value]) (dyn :args) (table/rawget (curenv) 'x)]))\n"))
+(run nil {} "-e" "(def x 4)" script "a")
+(run nil {} "-m" sys "-l" "plain" script)
+(run "(pp [(dyn 'y) (get-in (curenv) ['x :value]) (table/rawget (curenv) 'x)])\n" {} "-e" "(def x 4)" "-q" "-r" script)
+(run "(pp [(get-in (curenv) ['x :value]) (table/rawget (curenv) 'x)])\n(def x 5)\n(pp (get-in (curenv) ['x :value]))\n" {} "-e" "(def x 4)" "-q" "-r")
+(run nil {} "-m" sys "-l" "plain" "-e" "(pp [(get-in (table/rawget (curenv) 'x) [:value]) (table/rawget (curenv) 'y)])")
+(run nil {} "-k" script)
 (defn rmrf [x]
   (case (os/lstat x :mode)
     nil nil
