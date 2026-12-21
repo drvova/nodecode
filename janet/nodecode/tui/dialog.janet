@@ -2657,11 +2657,12 @@
           # Keys that edit typing (Backspace, ctrl+u, ctrl+w, Delete, Left and
           # Right) in such a list fix the typing, so they keep it aside too:
           # only a key that moves through the list makes Enter a choice again.
+          # Left and Right with nothing typed aside are no typing at all.
           editing-aside (and (not (dialog :searchable)) (not (dialog :input-label)) (not alt)
                              (if ctrl (index-of code ["u" "w"])
                                (or (= code :backspace)
                                    (and (= code :delete) (not (dialog :on-delete)))
-                                   (and (index-of code [:left :right])
+                                   (and (index-of code [:left :right]) typed-aside
                                         (not (or (dialog :tabs) (dialog :on-arrow) (dialog :on-detail)))))))]
       (put dialog :typed-aside nil)
       (cond

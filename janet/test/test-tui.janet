@@ -4109,4 +4109,17 @@ print(json.dumps({"seen": seen}))
            (string "the line below counted at the last row's end: " said))
     (check (not (find |(string/find " below" $) rows)) (string "no row given to it: " said))))
 
+(deftest "← or → in a list with no search and nothing typed is no typing: no note, and Enter still picks"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (var picked nil)
+  (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "One" :value 1) (dialog/picker-row :label "Two" :value 2)]
+                             (fn [m v] (set picked v) nil))
+  (frame/update model (msg/key :left))
+  (frame/update model (msg/key :right))
+  (check (not (string/find "takes no typing" (screen))) (screen))
+  (frame/update model (msg/key :enter))
+  (check (= 1 picked) "Enter picks the highlighted row"))
+
 (finish)

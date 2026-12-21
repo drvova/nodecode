@@ -5131,4 +5131,27 @@ print(json.dumps(res))
   (set home/switch-to was-switch)
   (stub))
 
+(deftest "/context: on a part's page and over time, ← goes back to /context's list as Esc does, and the footer says so"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"]
+                 (fn [body] (if (= "/context time" (body "line"))
+                              @{"text" "round 1  5.2k\nround 2  6.0k"}
+                              @{"text" "context" "context" context-data}))})
+  (def model (frame-model 80 24))
+  (run-line model "/context")
+  (press model :down) (press model :enter)
+  (check (= "Context / tools" ((dialog/current model) :title)))
+  (def rows (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "esc/←  back" rows) rows)
+  (press model :left)
+  (check (= "Context" ((dialog/current model) :title)) "← went back")
+  (check (not (string/find "takes no typing" (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n")))
+         "and no note on typing")
+  (press model :end) (press model :enter)
+  (check (= "Context / over time" ((dialog/current model) :title)))
+  (check (string/find "esc/←  back" (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n")))
+  (press model :left)
+  (check (= "Context" ((dialog/current model) :title)) "← went back from over time")
+  (press model :escape))
+
 (finish)

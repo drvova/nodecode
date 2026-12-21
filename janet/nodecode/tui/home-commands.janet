@@ -328,6 +328,11 @@
    "tools" "each tool's schema, sent with every request; /cells unloads a cell's tools"
    "history" "the conversation; the oldest turns leave first at the eviction line"})
 
+(defn- context-left-back
+  "A /context page's Left: back as its Esc goes."
+  [model d code]
+  (when (= code :left) (dialog/dismiss-dialog model (d :on-cancel)) true))
+
 (defn open-context-part
   "/context KEY: the part's items, largest first -- history's turns oldest
   first, where Enter evicts through one; Esc goes back (to BACK, the
@@ -369,10 +374,12 @@
     # Enter only on a turn it evicts through: the newest and a running
     # turn stay.  Narrow, Enter's words are cut short rather than left out:
     # Enter is what evicts.  (Its keys and Esc's as drawn: a chip pads each key.)
-    :hint-for (fn [d] (cond (not (get (dialog/picker-highlighted-row d) :value)) "esc back  ↑↓ navigate"
-                            (< (or (d :about-room) math/inf) (+ 4 (text/display-width "enter evict through  esc back")))
-                            "enter evict  esc back  ↑↓ navigate"
-                            "enter evict through  esc back  ↑↓ navigate"))
+    :hint-for (fn [d] (cond (not (get (dialog/picker-highlighted-row d) :value)) "esc/← back  ↑↓ navigate"
+                            (< (or (d :about-room) math/inf) (+ 4 (text/display-width "enter evict through  esc/← back")))
+                            "enter evict  esc/← back  ↑↓ navigate"
+                            "enter evict through  esc/← back  ↑↓ navigate"))
+    # Left goes back as Esc does, as /help's and /settings' details pages do.
+    :on-arrow context-left-back
     # Back at once to the list it came from, so a second Esc closes it; an
     # evict changed the figures, so the list is read again.
     :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model ""))))))
@@ -417,7 +424,8 @@
                       (put d :bar-room room)
                       (put d :rows (seq [l :in (context-time-lines lines room)] (row :label l)))
                       (dialog/forget-visible-memo d)))
-        :hint "esc back  ↑↓ scroll"
+        :hint "esc/← back  ↑↓ scroll"
+        :on-arrow context-left-back
         :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model "")))))))
 
 (set open-context
