@@ -1847,4 +1847,21 @@
   (set commands/admin-call was-call)
   (set commands/snapshot-names was-names))
 
+(deftest "sessions: the session opened is named afresh after a resize, cut at a word"
+  (def long "Parent session about colours and waiting, with a deliberately long name")
+  (def listed (map |(table/clone $) [;entries @{"id" "s-m" "title" long "parent_id" :null "depth" 0
+                                                 "updated_at" today "working_directory" "/w"}]))
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model listed))))
+  (def model (m/make-model :session-id "s-a"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (dialog/picker-reseat-selection (dialog/current model) "s-m")
+  (frame/update model (msg/key :enter))
+  (frame/update model (msg/window-size 30 10))
+  (def row (string/trim (string/join (or (first (composer/composer-status-lines model 30)) @[]) "\n")))
+  (check (and (string/has-prefix? "Opened “" row) (string/has-suffix? "…”" row)) (string "cut at a word with its closing quote: " row))
+  (check (not (string/find "read" row)) (string "nothing left to click for: " row))
+  (set commands/api-call was))
+
 (finish)

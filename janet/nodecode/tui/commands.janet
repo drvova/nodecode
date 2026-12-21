@@ -784,22 +784,24 @@
                            (index-of (st :text) [prompt-stash/restored-status prompt-stash/kept-status]))
                   (st :text)))
   (def tail (if restored (string " · " (string/ascii-lower (string/slice restored 0 1)) (string/slice restored 1)) ""))
-  # One row, never wrapped: a name cut under eight columns says nothing,
-  # so a narrow window says less.
-  (def room (composer/status-width model))
-  (def name-room (- room (text/display-width (string "Opened “”" tail))))
   (def untitled (when (and (nil? title) sid)
                    (string "Opened " sid " (untitled"
                            (if (and (string? cwd) (pos? (length cwd)) (not (util/same-path? cwd (os/cwd))))
                              (string ", in " (util/home-abbreviated cwd)) "")
                            ")" tail)))
-  (show model (cond (and title (>= name-room 8))
-                    (string "Opened “" (text/clip-at-word (util/first-line (string/trim title)) name-room) "”" tail)
-                    (and untitled (<= (text/display-width untitled) room)) untitled
-                    (<= (text/display-width (string "Opened the session" tail)) room) (string "Opened the session" tail)
-                    restored restored
-                    "Opened")
-        :held (truthy? restored)))
+  # One row, never wrapped: a name cut under eight columns says nothing,
+  # so a narrow window says less.  Asked again of the window it is painted
+  # on, so a resize cuts the name afresh at a word.
+  (defn opened [model]
+    (def room (composer/status-width model))
+    (def name-room (- room (text/display-width (string "Opened “”" tail))))
+    (cond (and title (>= name-room 8))
+          (string "Opened “" (text/clip-at-word (util/first-line (string/trim title)) name-room) "”" tail)
+          (and untitled (<= (text/display-width untitled) room)) untitled
+          (<= (text/display-width (string "Opened the session" tail)) room) (string "Opened the session" tail)
+          restored restored
+          "Opened"))
+  (show model opened :held (truthy? restored)))
 
 (defn open-sessions-dialog
   "Every session in its fork tree, newest first, under the tabs This folder
