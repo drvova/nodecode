@@ -1078,6 +1078,8 @@
       (put (model :left-running) (model :session-id) (or (format/text? (model :session-title)) ""))))
   (prompt-stash/switch-draft model (model :session-id) session-id)
   (put model :session-id session-id)
+  # The footer names the model this session's next turn runs on.
+  (paint/refresh-target model)
   (put model :state (ig/make-state))
   (put model :session-title nil)
   (put model :session-label nil)

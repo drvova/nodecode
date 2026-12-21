@@ -301,17 +301,38 @@
     (put workspace-label-memo :v (util/home-abbreviated cwd)))
   (workspace-label-memo :v))
 
+(var api-call "(fn [model method path body then]): tui/commands' control-surface call." nil)
+
+(defn- take-target
+  "Hold T as the target the next turn runs on, its connection measured as
+  the boot's was, so the footer's colour (private or not) never depends on
+  whether the shell restarted."
+  [model t]
+  (put model :target t)
+  (connection/check-connection t (fn [] (when-let [prog (model :program)]
+                                          (program/send prog @{:type :connection-checked})))))
+
 (defn refresh-target
-  "Read the target the next turn runs on again, for the footer: after a
-  model or effort lands, here or in any shell (model_changed). A read that
-  fails keeps the one held."
+  "Read the target the next turn runs on again, for the footer, /context
+  and /models: after a model or effort lands, here or in any shell
+  (model_changed), or another session opens.  With a gateway it is the
+  session's own, as the gateway binds it: a model /models pinned to the
+  session stays its model when /settings moves the default.  Without one,
+  or when the gateway's read fails, it is the default's; a read that fails
+  keeps the one held."
   [model]
-  (put model :target (try (provider/target) ([_] (model :target))))
-  # The new pick's connection measured as the boot's was, so the footer's
-  # colour (private or not) never depends on whether the shell restarted.
-  (connection/check-connection (model :target)
-                               (fn [] (when-let [prog (model :program)]
-                                        (program/send prog @{:type :connection-checked})))))
+  (defn local [] (take-target model (try (provider/target) ([_] (model :target)))))
+  (def sid (m/session-id model))
+  (if (and api-call (model :client) sid)
+    (api-call model "GET" (string "/api/gateway/target?session_id=" sid) nil
+              (fn [model v]
+                (if (or (not (dictionary? v)) (v :error) (not (string? (v "provider"))))
+                  (local)
+                  (take-target model (try (provider/target {"provider" (v "provider")
+                                                            "model" (when (string? (v "model")) (v "model"))
+                                                            "effort" (when (v "effort_set") (v "effort"))})
+                                          ([_] (model :target)))))))
+    (local)))
 
 (defn footer-identity
   "[provider model effort state] of the target the next turn runs on, state

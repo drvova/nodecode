@@ -34,7 +34,6 @@
 (import ./prompt-stash)
 (import ./composer)
 (import ./editor)
-(import ./connection)
 (import ../provider)
 (import ./gateway :as gw)
 (import ./commands)
@@ -203,7 +202,9 @@
       (program/send prog (images/probe-terminal))
       (array/push fibers (ev/go (fn [] (gw/read-loop lane (fn [message] (program/send prog message))))))
       (array/push fibers (ev/go (fn [] (while (prog :running) (ev/sleep frame-clock-seconds) (program/send prog (msg/tick))))))
-      (connection/check-connection (model :target) (fn [] (program/send prog @{:type :connection-checked})))
+      # The session's own target, a pin of its own over the default, its
+      # connection measured.
+      (paint/refresh-target model)
       (commands/refresh-gateway-commands model)
       # The footer's nodecode.ai badge, read once the lane is up.
       (account-meter/refresh model)

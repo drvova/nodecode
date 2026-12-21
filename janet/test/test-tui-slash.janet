@@ -5602,4 +5602,31 @@
     (check (nil? p) (string args ": no path: " (string/format "%j" p)))
     (check (= "/export: the quotes hold no path: type the path between them" why) (string args ": " why))))
 
+(deftest "the footer names the model a session's pin runs it on, not a default /settings moved"
+  (def before (config/get-in ["general" "default_model"]))
+  (def was paint/api-call)
+  (config/set-in! ["general" "default_model"] @{"provider" "anthropic" "model" "new-default" "effort" "medium"})
+  # The gateway binds s-pinned to the model /models pinned; s-free has no pin.
+  (def asked @[])
+  (set paint/api-call
+       (fn [model method path body then]
+         (array/push asked path)
+         (then model (if (string/has-suffix? "=s-pinned" path)
+                       @{"provider" "anthropic" "model" "pinned-model" "effort" "high" "effort_set" true}
+                       @{"provider" "anthropic" "model" "new-default" "effort" "medium" "effort_set" true}))))
+  (def model (frame-model 120 24))
+  (put model :client @{:session-id "s-pinned"})
+  (frame/fold-frame model @{"payload" @{"type" "model_changed"}})
+  (check (= "/api/gateway/target?session_id=s-pinned" (last asked)) "the session's own target is asked")
+  (check (deep= @["anthropic" "pinned-model" "high"] (array/slice (paint/footer-identity model) 0 3))
+         "the footer names the pinned model, not the new default")
+  (frame/switch-session model "s-free")
+  (check (= "new-default" (get (paint/footer-identity model) 1)) "a session with no pin names the default")
+  # A gateway that cannot answer leaves the default's.
+  (set paint/api-call (fn [model method path body then] (then model @{:error "no lane"})))
+  (frame/switch-session model "s-pinned")
+  (check (= "new-default" (get (paint/footer-identity model) 1)) "a failed read falls back to the default")
+  (set paint/api-call was)
+  (config/set-in! ["general" "default_model"] before))
+
 (finish)

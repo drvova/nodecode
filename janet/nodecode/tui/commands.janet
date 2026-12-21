@@ -2578,6 +2578,7 @@
   (set home/admin-call admin-call)
   (set home/switch-to switch-to)
   (set models/api-call api-call)
+  (set paint/api-call api-call)
   (set setup/admin-call admin-call)
   (set account-login/api-call api-call)
   (set account-login/admin-call admin-call)
