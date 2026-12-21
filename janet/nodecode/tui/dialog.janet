@@ -251,9 +251,13 @@
                           (dialog :search-filter) ((dialog :search-filter) shown search)
                           (dialog :search-match) (filter |((dialog :search-match) $ search) shown)
                       (list/rank shown search picker-search-fields))
-              out (wrapped-rows (if (empty? search) found
-                                  [;found ;(filter |(and ($ :search-stays) (not (index-of $ found))) shown)])
-                                room rows (truthy? (dialog :tabs)))
+              stays (if (empty? search) [] (filter |(and ($ :search-stays) (not (index-of $ found))) shown))
+              # Rows that stay would hide that the search found nothing:
+              # the no-match words head them, as an empty list says them.
+              lead (if (and (empty? found) (not (empty? stays)))
+                     [(picker-row :label (or (dialog :no-match-label) (no-match-text search)) :heading true :tone :muted)]
+                     [])
+              out (wrapped-rows [;found ;lead ;stays] room rows (truthy? (dialog :tabs)))
               # A blank heading spaces the sections under it: with none
               # under it (the end of a tab), it is no row of the list, and
               # counted would make a list that fits look one row too long.
