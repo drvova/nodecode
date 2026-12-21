@@ -6295,4 +6295,26 @@
   (os/rm (util/path-join snap "organism.jimage"))
   (os/rmdir snap))
 
+(deftest "slash: a command typed onto a line a usage answer or refusal kept runs alone, never as its words"
+  (def model (frame-model 100 30))
+  (def was commands/api-call)
+  (def called @[])
+  (set commands/api-call (fn [model method path & _] (array/push called [method path]) nil))
+  (each [first-line said] [["/export -h" "Usage: /export"] ["/rename help" "Usage: /rename"] ["/themes zzz" "No theme named"]]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (type-string model first-line)
+    (press model :enter)
+    (check (= first-line (composer-value model)) (string first-line ": the line is kept"))
+    (check (string/has-prefix? said (status-said model)) (string first-line ": " (status-said model)))
+    (type-string model "/status")
+    (press model :enter)
+    (check (not (string/find "/status" (status-said model))) (string first-line " then /status: " (status-said model)))
+    (check (= "Status" (get (dialog/current model) :title)) (string first-line " then /status opens Status: "
+                                                                  (string/format "%j" (get (dialog/current model) :title)))))
+  (check (empty? (filter |(not= "GET" (first $)) called)) (string/format "nothing renamed: %q" called))
+  (check (not (os/stat (string (os/cwd) "/-h"))) "no -h folder written")
+  (dialog/set-dialog model nil)
+  (set commands/api-call was))
+
 (finish)

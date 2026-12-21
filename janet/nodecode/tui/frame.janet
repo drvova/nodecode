@@ -614,12 +614,26 @@
   [name]
   (unless (or (m/slash-commands name) (slash/known-name? name)) (slash/begun-entry name)))
 
+(defn- command-after-kept-line
+  "The command typed onto the line a refusal or a usage answer put back
+  (composer/refuse-line), the next command as a user types it: `/status'
+  after `/export -h', never `-h/status' for /export to write.  Else nil."
+  [model text]
+  (when-let [kept (model :kept-line)]
+    (when (string/has-prefix? kept text)
+      (def tail (string/triml (string/slice text (length kept))))
+      (when-let [[name] (slash/parse-slash-input tail)]
+        (when (or (m/slash-commands name) (slash/known-name? name)) tail)))))
+
 (defn submit
   "Send the composer's text: a slash line to its command, a prompt to the
   running turn as a steer (or queued with QUEUE), else as a new turn.
   [model cmd]."
   [model &named queue]
   (def ed (model :editor))
+  (def after-kept (command-after-kept-line model (editor/value ed)))
+  (put model :kept-line nil)
+  (when after-kept (history/replace-composer-text model after-kept))
   (def text (editor/value ed))
   (cond
     # A setup reading lines (/gateway setup) takes the line as its reply.

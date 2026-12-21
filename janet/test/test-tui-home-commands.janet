@@ -3889,10 +3889,16 @@ print(json.dumps(res))
   (set home/api-call (fn [model method path body then & _] (array/push calls [method path body]) (array/push held then)))
   (def model (frame-model 100 30))
   (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
-  # The refusal leaves `/btw ' in the composer; a command typed onto it.
+  # The refusal leaves `/btw ' in the composer; a command typed onto it runs alone.
   (run-line model "/btw")
   (type-string model "/resume Printf demo")
   (press model :enter)
+  (check (nil? (dialog/current model)) "no pane opens")
+  (check (empty? calls) "the organism is not asked")
+  (check (= "No session named “Printf demo”: /resume alone lists them" (status-said model)) (status-said model))
+  (history/replace-composer-text model "")
+  # Typed after /btw on one line, the command alone is put back, to run.
+  (run-line model "/btw /resume Printf demo")
   (check (nil? (dialog/current model)) "no pane opens")
   (check (empty? calls) "the organism is not asked")
   (check (= "/resume is a command, not a question: Enter runs it" (status-said model)) (status-said model))
