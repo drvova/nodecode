@@ -4,6 +4,7 @@
 <cfunction table> <cfunction struct> <cfunction array> <cfunction tuple> <cfunction ev/acquire-lock> <cfunction ev/acquire-wlock> <cfunction ev/release-lock> <cfunction ev/release-wlock> <function compare>
 <function f> <function g> <function named> <function label>
 <function inner> <function kw> <function comp> <function partial> <function juxt> <function complement>
+<function > <function > <function short-fn>
 <function evaled> <function kw>
 <function named-in-module> <function priv>
 true

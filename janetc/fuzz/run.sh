@@ -4,7 +4,11 @@
 # Each batch is one program of CASES_PER_BATCH random cases (fuzz/gen.janet, run through
 # janetc), so one janetc build covers many cases. Outputs that differ are kept in
 # $FUZZ_OUT (default ./fuzz-out) as seed-S.janet, seed-S.janet.out and seed-S.janetc.out,
-# and the differing case numbers are printed. Exit status is 1 when any batch differs.
+# and the differing case numbers are printed.
+# Then $FUZZ_TRACES (default 100, 0 for none) small programs that end in an uncaught error
+# (fuzz/gen-trace.janet, seeded with FIRST_SEED) are compared by stdout, exit status and stack
+# trace. Those that differ are kept as t-S-I.janet with t-S-I.janet.out and t-S-I.janetc.out.
+# Exit status is 1 when anything differs.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 janet=${JANET:?set JANET to a reference janet binary}
@@ -39,4 +43,33 @@ for ((s = first; s < first + batches; s++)); do
   fi
 done
 echo "ran $total cases in $batches programs"
+traces=${FUZZ_TRACES:-100}
+if [ "$traces" -gt 0 ]; then
+  jc build "$root/fuzz/gen-trace.janet" -o "$out/gen-trace" >/dev/null || exit 2
+  ${SCHEME:-scheme} --program "$out/gen-trace/gen-trace.so" "$first" "$traces" "$out" || { echo "trace generator failed"; exit 2; }
+  limit=""; if command -v timeout >/dev/null 2>&1; then limit="timeout 60"; fi
+  # Frames of boot.janet and of C functions are Janet's only (see test/run.sh).
+  finish() {
+    echo "exit status $1" >>"$2"
+    sed -E -e '/^  in .* \[(boot\.janet|src\/core\/[a-z0-9_]+\.[ch])\]( |$)/d' "$3" >>"$2"
+    sed -i -E -e 's/0x[0-9A-Fa-f]+/0xADDR/g' \
+      -e 's/(could not find method :[^ ]+ for .*) or :r[^ ]+ for (-?[0-9]{1,3})$/\1/' "$2"
+    rm -f "$3"
+  }
+  bad=0
+  for ((i = 0; i < traces; i++)); do
+    t="t-$first-$i"
+    (cd "$out" && $limit "$janet" "$t.janet") >"$out/$t.janet.out" 2>"$out/$t.err"
+    finish $? "$out/$t.janet.out" "$out/$t.err"
+    (cd "$out" && $limit ${SCHEME:-scheme} --script "$root/janetc.ss" run "$t.janet") >"$out/$t.janetc.out" 2>"$out/$t.err"
+    finish $? "$out/$t.janetc.out" "$out/$t.err"
+    rm -rf "$out/$t.build"
+    if cmp -s "$out/$t.janet.out" "$out/$t.janetc.out"; then
+      rm -f "$out/$t.janet" "$out/$t.janet.out" "$out/$t.janetc.out" "$out/m-$first-$i.janet" "$out/n-$first-$i.janet"
+    else
+      status=1; bad=$((bad + 1)); echo "trace $t: differs"
+    fi
+  done
+  echo "ran $traces stack trace programs, $bad differ"
+fi
 exit $status

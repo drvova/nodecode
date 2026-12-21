@@ -1246,6 +1246,15 @@
          (unless (procedure? f) (bc-error "as-macro: expected a function"))
          (apply f (cdr args)))]
       [(try) (need 2) (expand-try (car args) (cadr args))]
+      ;; boot.janet defer-impl and edefer (see lower.sls).
+      [(%%guarded)
+       (let ([f (jgensym)] [r (jgensym)])
+         `(do (def ,f (,(global-value 'fiber/new) ,(car args) ,($kw "ti")))
+              (def ,r (,(global-value 'resume) ,f))
+              ,@(indexed->list (cadr args))
+              (if (,(global-value '=) (,(global-value 'fiber/status) ,f) ,($kw "dead"))
+                  ,r
+                  (do ,@(indexed->list (caddr args)) (,(global-value 'propagate) ,r ,f)))))]
       [(loop) (need 1) (loop1 (cdr args) (car args) 0)]
       [(seq catseq)
        (need 1)

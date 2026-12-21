@@ -1,0 +1,18 @@
+running
+- inner dstack.janet 9:19 tail
+- thunk dstack.janet 12:9 tail
+running
+- inner dstack.janet 9:19 tail
+- while dstack.janet 15:11
+- thunk dstack.janet 13:1 tail
+running
+- inner dstack.janet 9:19 tail
+suspended
+- gen dstack.janet 18:3
+  in gen [dstack.janet] on line 18, column 3
+failed
+- gen dstack.janet 19:11
+note: error: why
+  in gen [dstack.janet] on line 19, column 11
+error: end
+  in thunk [dstack.janet] (tail call) on line 27, column 9

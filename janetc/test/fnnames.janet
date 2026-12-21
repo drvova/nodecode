@@ -8,6 +8,7 @@
 (print f " " g " " (fn named [] 1) " " (fn :label [] 1))
 (defn mk [n] (fn inner [x] (+ x n)))
 (print (mk 1) " " (do (def z 3) (fn :kw [] z)) " " (comp inc dec) " " (partial + 1) " " (juxt inc dec) " " (complement odd?))
+(print (fn : [] 1) " " (do (def z 3) (fn : [] z)) " " |(+ $ 1))
 (print (eval '(fn evaled [] 1)) " " (eval '(do (def z 3) (fn :kw [] z))))
 (import ./modules/varfns :as m)
 (print m/named-in-module " " m/pfn)

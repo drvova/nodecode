@@ -53,3 +53,21 @@ a string literal of `gen.janet`. Of the 608 Janet root bindings that janetc defi
 runtime.sls or prelude.janet, the templates named 155 before `gen-lib` and 350 after it. Most
 of the 258 left are I/O, OS, networking, event loop, bundle, debugger and module bindings,
 which a deterministic single-process program cannot compare.
+
+## Stack traces
+
+`gen-trace.janet` writes small programs that end in an uncaught error: nested, mutual and self
+recursion, tail and other calls, closures, functions passed as values, `&`, `&opt`, `&named` and
+`&keys` parameters, destructuring, errors in the callbacks of map, filter, sort-by and the like
+and in every loop form, fibers and coroutines, re-raised and propagated errors, `try`, `protect`,
+`defer`, `with` and their relatives, tasks, user macros, threading macros, `short-fn`, imported
+modules (some fail while loading), and errors of builtins as well as `error`. Line breaks and
+columns are random. Some programs print `debug/stack` or `debug/stacktrace` on the way.
+
+`run.sh` ends with `$FUZZ_TRACES` of them (default 100, 0 for none), seeded with FIRST_SEED, and
+compares stdout, exit status and stderr without the frames of boot.janet and C functions; with
+BATCHES 0 it runs only these. A program takes a fraction of a second, since each is small. One
+that differs is kept as `t-S-I.janet` (with the module `m-S-I.janet` it imports, if any).
+
+The generator avoids what is known to differ (README.md, "Limited VM introspection"): where a
+value is dropped only calls raise, and a tail call never has a wrong argument count.

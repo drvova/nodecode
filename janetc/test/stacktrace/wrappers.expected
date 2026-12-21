@@ -1,0 +1,46 @@
+error: fail 1
+  in fail [wrappers.janet] on line 3, column 16
+  in defer [wrappers.janet] on line 7, column 5
+  in deferred [wrappers.janet] (tail call) on line 6, column 3
+error: fail 2
+  in fail [wrappers.janet] (tail call) on line 3, column 16
+  in try [wrappers.janet] on line 11, column 15
+error: fail 3
+  in fail [wrappers.janet] on line 3, column 16
+  in with-dyns [wrappers.janet] on line 15, column 19
+  in with [wrappers.janet] on line 14, column 9
+  in try [wrappers.janet] on line 12, column 7
+error: fail 4
+  in fail [wrappers.janet] on line 3, column 16
+  in when-with [wrappers.janet] on line 16, column 45
+  in try [wrappers.janet] on line 16, column 7
+error: fail 5
+  in fail [wrappers.janet] on line 3, column 16
+  in if-with [wrappers.janet] on line 17, column 43
+  in try [wrappers.janet] on line 17, column 7
+error: fail 6
+  in fail [wrappers.janet] on line 3, column 16
+  in prompt [wrappers.janet] on line 18, column 27
+  in try [wrappers.janet] on line 18, column 7
+error: fail 7
+  in try [wrappers.janet] on line 19, column 26
+error: fail 8
+  in fail [wrappers.janet] on line 3, column 16
+  in try [wrappers.janet] on line 20, column 20
+  in try [wrappers.janet] on line 20, column 37
+error: fail 9
+  in fail [wrappers.janet] on line 3, column 16
+  in coro [wrappers.janet] on line 21, column 40
+  in try [wrappers.janet] on line 23, column 9
+error: fail 1
+  in fail [wrappers.janet] on line 3, column 16
+  in generate [wrappers.janet] on line 24, column 39
+  in try [wrappers.janet] on line 24, column 7
+error: fail 11
+  in fail [wrappers.janet] (tail call) on line 3, column 16
+error: fail 2
+  in fail [wrappers.janet] on line 3, column 16
+  in defer [wrappers.janet] on line 30, column 15
+  in with-vars [wrappers.janet] on line 29, column 5
+  in last-one [wrappers.janet] on line 28, column 3
+  in thunk [wrappers.janet] (tail call) on line 32, column 9

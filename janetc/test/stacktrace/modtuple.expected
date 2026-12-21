@@ -1,0 +1,4 @@
+error: in a tuple
+  in thunk [lib/tuple2.janet] (tail call) on line 3, column 2
+  in thunk [lib/tuple.janet] (tail call) on line 1, column 1
+  in thunk [modtuple.janet] (tail call) on line 2, column 1

@@ -1,0 +1,20 @@
+error: 7
+  in inner [embedded.janet] (tail call) on line 5, column 24
+error: in lab
+  in lab [embedded.janet] on line 9, column 10
+  in named [embedded.janet] (tail call) on line 10, column 16
+error: no name
+  in  [embedded.janet] on line 13, column 25
+  in try [embedded.janet] on line 13, column 15
+error: bad 2
+  in rebound [embedded.janet] on line 16, column 3
+  in user [embedded.janet] (tail call) on line 17, column 16
+error: bad 3
+  in rebound [embedded.janet] on line 16, column 3
+  in user [embedded.janet] on line 17, column 16
+  in in-upscope [embedded.janet] (tail call) on line 19, column 31
+error: boom
+  in with-dyns [embedded.janet] on line 24, column 37
+  in defer [embedded.janet] on line 24, column 12
+  in last-one [embedded.janet] on line 24, column 3
+  in thunk [embedded.janet] (tail call) on line 26, column 1

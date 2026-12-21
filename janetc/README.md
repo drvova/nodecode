@@ -160,24 +160,26 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   prelude) give `macex1` and `dyn` Janet's expansions. They cover every macro of boot.janet
   except `ffi/defbind` and `ffi/defbind-alias`, as janetc has no FFI.
   A quoted `'[]` is an empty bracket tuple, kept apart from `()` (as `walk` and the parser keep it).
-- **Limited VM introspection.** `debug/stack` returns a frame per active natively compiled
-  function, innermost first, with `:name`, `:function` (named functions) and `:locals` (the
-  parameters and the enclosing locals the function refers to, at their current values; locals
-  defined later in its own body are not included), then one placeholder frame without a source
-  position for the top level. Functions from the program's source also get `:source` (the file)
-  and `:source-line`/`:source-column`: the function form's position, then that of each call the
-  function makes, set just before the call (so a failed fiber's frames point at the failing
-  call). There are no `:pc` or `:slots`, and builtins get no frames. Frames are only recorded
-  when the program (or a module it imports) refers to `debug/stack` or `debug/stacktrace`; each
-  function then pushes a frame on entry and pops it on return, which costs an allocation per
-  call and turns tail calls into ordinary calls, and each call stores its position in the frame.
-  `debug/stacktrace` and the uncaught-error report print the recorded frames as
-  `  in name [file] on line L, column C` (no top-level `_thunk` or builtin lines). Other
-  programs print an uncaught error's trace as Janet does, read from the continuation at the
-  error: each call carries a source annotation that indexes a site table (its function, line
-  and column), kept as inspector information for the program's code only, so a call costs
-  nothing for it; a function entered by a tail call runs below a marker frame, its
-  "(tail call)". Image functions are absent.
+- **Limited VM introspection.** Nothing is recorded on the call path: `debug/stack`,
+  `debug/stacktrace` and the uncaught-error report read a fiber's frames from its continuation.
+  Each call carries a source annotation that indexes a site table (its function, line and
+  column), kept as inspector information for the program's code only, so a call costs nothing
+  for it; a function entered by a tail call runs below a marker frame, its "(tail call)".
+  `debug/stack` gives the frames innermost first, with `:name`, `:function` when it can be
+  found, `:locals` (the Janet variables still live at the call), `:source`, `:source-line`,
+  `:source-column` and `:tail`; there are no `:pc` or `:slots`.
+  Names, files, positions and tail calls are Janet's, checked by `fuzz/gen-trace.janet`,
+  including the frames of constructs that run in place here but in a fiber or a function there
+  (`try`, `defer`, `edefer`, `with`, `with-dyns`, and `while` for a loop that creates a
+  closure). Different from Janet:
+  - boot.janet and C functions get no frames.
+  - The `while` frame is never marked "(tail call)"; Janet marks it from the second iteration.
+  - A tail call with a wrong number of arguments fails after its caller's frame is gone.
+  - Janet does not record the position of a `resume`, so `debug/stack` of a fiber waiting for
+    a child it resumed shows the call it made before; here it is the `resume`.
+  - Code run by `eval` or by a module loaded at run time has no frames.
+  - Janet drops an instruction whose result is unused together with its error, as in
+    `(do (+ 1 nil) 2)`; here that raises.
   `debug/fbreak`/`debug/unfbreak` accept any pc and break on entry: the call raises a debug
   signal (the fiber is left `:debug` and resumable) before the body runs. They share `trace`'s
   entry hook: named functions compiled from Janet (`defn`, `(fn name ...)`) test it on entry,
@@ -756,8 +758,7 @@ extra arguments, and replace copies the text before the start; as there, a tuple
   do their own search and do not consult them. `ev/to-file` shares the stream's ports instead of
   duplicating its descriptor, so closing the file closes the stream. `debug/arg-stack` is always
   empty (janetc fibers have no value stack). `debug/lineage` follows the fibers `resume` has
-  entered, below the root task. A function named by a keyword (`(fn :name [x] ...)`) compiles,
-  but prints as anonymous.
+  entered, below the root task.
 - Collection builtins follow `array.c`, `buffer.c`, `tuple.c` and `struct.c`, including `array/join`,
   `buffer/blit`, `buffer/push-at`, `buffer/format-at`, `buffer/from-bytes`, `tuple/join`, `tuple/type`,
   `struct/with-proto`, `struct/getproto`, `getproto`, `keyword/slice` and `symbol/slice`. `put` past a

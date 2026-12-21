@@ -364,6 +364,10 @@
            [libs-dir (or libs-dir (compile-linked-libs! (string-append obj-dir "/libs")))])
       (parameterize ([optimize-level 3]
                      [debug-level 0]
+                     ;; Lower than the default 20, so no Janet function is inlined: every one starts
+                     ;; with the tail-call test of stack traces (%tf-fn), which counts above it, and
+                     ;; an inlined function's frame is its caller's, whose position is then lost.
+                     [cp0-score-limit 10]
                      [generate-inspector-information #t]
                      [generate-procedure-source-information #f]
                      [compile-imported-libraries #f]

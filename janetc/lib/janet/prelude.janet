@@ -37,15 +37,16 @@
     1 (in functions 0)
     (do
       (def fs (reverse functions))
-      (fn comp [& args]
+      (fn :comp [& args]
         (var r (apply (in fs 0) args))
-        (for i 1 (length fs) (set r ((in fs i) r)))
-        r))))
-(defn complement [f] (fn complement [x] (not (f x))))
+        (def last-i (- (length fs) 1))
+        (for i 1 last-i (set r ((in fs i) r)))
+        (%%tail ((in fs last-i) r))))))
+(defn complement [f] (fn :complement [x] (not (f x))))
 (defn partial [f & more]
-  (if (zero? (length more)) f (fn partial [& r] (f ;more ;r))))
+  (if (zero? (length more)) f (fn :partial [& r] (%%tail (f ;more ;r)))))
 (defn juxt* [& funs]
-  (fn juxt* [& args]
+  (fn :juxt* [& args]
     (def ret @[])
     (each f funs (array/push ret (apply f args)))
     (tuple ;ret)))
@@ -284,8 +285,8 @@
   (put x key (f (get x key) ;args)))
 
 # ---- ordering and numbers ------------------------------------------------------------
-(defn sort-by [f x] (sort x (fn [i j] (< (f i) (f j)))))
-(defn sorted-by [f ind] (sorted ind (fn [x y] (< (f x) (f y)))))
+(defn sort-by [f x] (sort x (fn :sort-by-comp [i j] (< (f i) (f j)))))
+(defn sorted-by [f ind] (sorted ind (fn :sorted-by-comp [x y] (< (f x) (f y)))))
 (defn extreme [order args]
   (var ret nil)
   (var first? true)
@@ -414,12 +415,9 @@
   (each s syms (array/push bs s ~(gensym)))
   ~(let [,;bs] ,;body))
 (defmacro defer [form & body]
-  (def r (gensym))
-  (def e (gensym))
-  ~(do (def ,r (try (do ,;body) ([,e] ,form (error ,e)))) ,form ,r))
+  ~(%%guarded (fn :defer [] ,;body) [,form] []))
 (defmacro edefer [form & body]
-  (def e (gensym))
-  ~(try (do ,;body) ([,e] ,form (error ,e))))
+  ~(%%guarded (fn :edefer [] ,;body) [] [,form]))
 (defmacro forv [i start stop & body]
   ~(do (var ,i ,start) (while (< ,i ,stop) ,;body (++ ,i))))
 (defmacro forever [& body] ~(while true ,;body))
@@ -428,20 +426,29 @@
   (def args (gensym))
   (each f funs (array/push parts ~(apply ,f ,args)))
   ~(fn :juxt [& ,args] [,;parts]))
+# Needs tuple/type, tuple/setmap and tuple/sourcemap from the runtime.
+(defn keep-syntax [before after]
+  (if (and (= :tuple (type before)) (= :tuple (type after)))
+    (do
+      (def res (if (= :parens (tuple/type before)) (tuple/slice after) (tuple/brackets ;after)))
+      (tuple/setmap res ;(tuple/sourcemap before)))
+    after))
+(defn keep-syntax! [before after]
+  (keep-syntax before (if (= :array (type after)) (tuple/slice after) after)))
 # As boot.janet, any falsey step (false as well as nil) stops the pipeline.
 (defmacro -?> [x & forms]
   (var acc x)
   (each n forms
     (def s (gensym))
     (def [h t] (if (= :tuple (type n)) [(in n 0) (tuple/slice n 1)] [n []]))
-    (set acc ~(do (def ,s ,acc) (if ,s (,h ,s ,;t)))))
+    (set acc ~(do (def ,s ,acc) (if ,s ,(keep-syntax! n [h s ;t])))))
   acc)
 (defmacro -?>> [x & forms]
   (var acc x)
   (each n forms
     (def s (gensym))
     (def [h t] (if (= :tuple (type n)) [(in n 0) (tuple/slice n 1)] [n []]))
-    (set acc ~(do (def ,s ,acc) (if ,s (,h ,;t ,s)))))
+    (set acc ~(do (def ,s ,acc) (if ,s ,(keep-syntax! n [h ;t s])))))
   acc)
 (defmacro with-dyns [bindings & body]
   (def olds @[])
@@ -455,21 +462,12 @@
     (array/push sets ~(setdyn ,k ,(in bindings (+ i 1))))
     (array/push restores ~(setdyn ,k ,o))
     (+= i 2))
-  (def r (gensym))
-  (def e (gensym))
   ~(let [,;olds]
      ,;sets
-     (def ,r (try (do ,;body) ([,e] ,;restores (error ,e))))
-     ,;restores
-     ,r))
+     (%%guarded (fn :with-dyns [] ,;body) [,;restores] [])))
 (defmacro with [[binding ctor dtor] & body]
-  (def e (gensym))
-  (def r (gensym))
-  (def close (if dtor dtor :close))
   ~(do (def ,binding ,ctor)
-     (def ,r (try (do ,;body) ([,e] (,close ,binding) (error ,e))))
-     (,close ,binding)
-     ,r))
+     (%%guarded (fn :with [] ,;body) [(,(or dtor :close) ,binding)] [])))
 
 # ---- control and walking -----------------------------------------------------------
 (defmacro prompt [tag & body]
@@ -482,7 +480,7 @@
 (defmacro label [name & body]
   ~(do (def ,name @"") (prompt ,name ,;body)))
 (defn return [to &opt value] (signal 0 [to value]))
-(defn postwalk [f form] (f (walk (fn [x] (postwalk f x)) form)))
+(defn postwalk [f form] (%%tail (f (walk (fn [x] (postwalk f x)) form))))
 (defn prewalk [f form] (walk (fn [x] (prewalk f x)) (f form)))
 (defmacro as-> [x as & forms]
   (var prev x)
@@ -538,21 +536,15 @@
 # compiled functions, read from the fiber's continuation when it is called (nothing is recorded
 # on the call path): :name, :locals (the variables live at the frame's call, and constant
 # locals), :function when found, :tail and, for the program's own functions, :source,
-# :source-line and :source-column (the call's position), innermost first, then, for the root fiber, one frame named thunk (as Janet
-# names a compiled top-level form) with no source position; debug/stacktrace prints the error line and then those frames as debug.c does.
+# :source-line and :source-column (the call's position), innermost first. A top-level form's
+# frame is named thunk, as in Janet. debug/stacktrace prints the error line, when given a
+# prefix, and then those frames as debug.c does.
 # compile, eval and friends belong to janetc's opt-in eval mode (lib/janetc/lower.sls).
-(defn debug/stack [fiber]
-  (def frames (array ;(debug-frames fiber)))
-  (if (= fiber (fiber/root))
-    (array/push frames @{:name "thunk" :source "<unknown>" :source-line 0 :source-column 0})
-    frames))
+(defn debug/stack [fiber] (array ;(debug-frames fiber)))
 (defn debug/stacktrace [fiber &opt err prefix]
-  (eprint (or prefix "") "error: " (if (bytes? err) err (describe err)))
-  (each fr (debug-frames fiber)
-    (eprin "  in " (or (fr :name) "<anonymous>"))
-    (if (fr :source) (eprin " [" (fr :source) "]"))
-    (if (fr :source-line) (eprin " on line " (fr :source-line) ", column " (fr :source-column)))
-    (eprint))
+  # A finished fiber has no frames, and Janet prints the error line with the first one.
+  (if (and (not= nil prefix) (not= :dead (fiber/status fiber))) (eprint prefix (fiber/status fiber) ": " err))
+  (eprin (debug-trace fiber))
   fiber)
 
 # ---- more boot.janet macros and functions -------------------------------------------
@@ -629,9 +621,9 @@
      ,;restoreold
      (if (= (fiber/status ,f) :dead) ,ret (propagate ,ret ,f))))
 (defmacro when-with [[binding ctor dtor] & body]
-  ~(when-let [,binding ,ctor] (with [,binding ,binding ,dtor] ,;body)))
+  ~(when-let [,binding ,ctor] (%%guarded (fn :when-with [] ,;body) [(,(or dtor :close) ,binding)] [])))
 (defmacro if-with [[binding ctor dtor] truthy &opt falsey]
-  ~(if-let [,binding ,ctor] (with [,binding ,binding ,dtor] ,truthy) ,falsey))
+  ~(if-let [,binding ,ctor] (%%guarded (fn :if-with [] ,truthy) [(,(or dtor :close) ,binding)] []) ,falsey))
 (defmacro with-env [env & body]
   ~(resume (fiber/new (fn :with-env [] ,;body) "" ,env)))
 (defmacro delay [& forms]
@@ -816,15 +808,6 @@
   (var res nil)
   (loop [v :in x :until res] (set res v))
   res)
-# Needs tuple/type, tuple/setmap and tuple/sourcemap from the runtime.
-(defn keep-syntax [before after]
-  (if (and (= :tuple (type before)) (= :tuple (type after)))
-    (do
-      (def res (if (= :parens (tuple/type before)) (tuple/slice after) (tuple/brackets ;after)))
-      (tuple/setmap res ;(tuple/sourcemap before)))
-    after))
-(defn keep-syntax! [before after]
-  (keep-syntax before (if (= :array (type after)) (tuple/slice after) after)))
 (defn thaw-keep-keys [ds]
   (case (type ds)
     :array (map thaw-keep-keys ds)

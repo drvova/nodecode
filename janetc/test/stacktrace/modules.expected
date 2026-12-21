@@ -1,0 +1,14 @@
+error: in module 1
+  in private [lib/outer.janet] on line 2, column 28
+  in public [lib/outer.janet] on line 5, column 11
+  in try [modules.janet] on line 4, column 15
+error: in module 2
+  in private [lib/outer.janet] on line 2, column 28
+  in public [lib/outer.janet] (tail call) on line 5, column 11
+  in call [lib/outer.janet] on line 7, column 11
+  in try [modules.janet] on line 5, column 15
+error: while loading
+  in boom [lib/inner.janet] on line 2, column 24
+  in thunk [lib/inner.janet] (tail call) on line 4, column 3
+  in thunk [lib/chain.janet] (tail call) on line 1, column 1
+  in thunk [modules.janet] (tail call) on line 7, column 1
