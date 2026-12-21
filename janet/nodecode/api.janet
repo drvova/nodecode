@@ -1106,6 +1106,27 @@
                 (row :error) " · failed"
                 "")))
 
+(defn- markdown-literal
+  "TEXT, a prompt as typed, as Markdown that reads as the transcript shows
+  it: each of its lines a line (a hard break, not a space, between two), and
+  what Markdown would read as formatting -- `*`, `_`, a backtick, a leading
+  `#`, `-` or `1.` -- escaped.  Its blank lines part paragraphs."
+  [text]
+  (def lines (map |(string/trimr $ "\r") (string/split "\n" (string/trim text))))
+  (defn escape [mark & _] (string "\\" mark))
+  # A line's lead, which would open a heading, a quote or a list.
+  (def lead ~(% (* (<- (any (set " \t")))
+                   (+ (* (<- (some :d)) (/ (<- (set ".)")) ,escape)) (/ (<- (set "#+-=")) ,escape) 0)
+                   (<- (any 1)))))
+  (defn literal [line]
+    (first (peg/match lead (peg/replace-all ~(set "\\`*_[]<>~") escape line))))
+  (def out @"")
+  (eachp [i line] lines
+    (buffer/push out (literal line))
+    (when-let [next-line (get lines (inc i))]
+      (buffer/push out (if (or (util/blank? line) (util/blank? next-line)) "\n" "\\\n"))))
+  (string out))
+
 (defn session-markdown
   "SID as a Markdown document: its settled turns as the page shows them, a
   fork's parent turns above its own."
@@ -1159,7 +1180,7 @@
                      (array/push blocks (if (turns (row :turn-id)) "**You** (added while it ran)"
                                           (string "**You**" (if-let [t (local-stamp (stamps (row :turn-id)))] (string " · " t) ""))))
                      (put turns (row :turn-id) true)
-                     (array/push blocks (row :text))
+                     (array/push blocks (markdown-literal (row :text)))
                      (def n (length (get-in row [:metadata "images"] [])))
                      (when (pos? n) (array/push blocks (string "_Sent with " n " picture" (if (= n 1) "" "s") "_"))))
                    (do (speaking :nodecode) (array/push blocks (row :text)))))

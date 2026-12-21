@@ -184,4 +184,16 @@
   (check (= 2 (length (string/find-all "**You** · " md))) md)
   (put organism/state :store a))
 
+(deftest "a session's Markdown keeps a prompt's lines apart and its marks as typed"
+  (def f (open-store "k.jsonl"))
+  (store/append f "s7" "session.created" {"title" "lines" "cwd" "/tmp"})
+  (store/append f "s7" "turn.input_committed" {"message" "Run sleep 5 then say ok\nsecond queued\n# not a heading\n1. not a list *or bold*\n" "disposition" "started"} :turn-id "z1")
+  (store/append f "s7" "turn.started" {} :turn-id "z1")
+  (store/append f "s7" "turn.assistant_message_completed" {"blocks" [{"type" "text" "text" "ok"}]} :turn-id "z1")
+  (store/append f "s7" "turn.completed" {} :turn-id "z1")
+  (def md (string (api/session-markdown "s7")))
+  (check (string/find "\n\nRun sleep 5 then say ok\\\nsecond queued\\\n\\# not a heading\\\n1\\. not a list \\*or bold\\*\n\n**Nodecode**" md)
+         (string "a hard break between its lines, its marks escaped, no blank line kept after it: " md))
+  (put organism/state :store a))
+
 (finish)
