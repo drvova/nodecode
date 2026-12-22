@@ -312,7 +312,7 @@
           (when (and (since? reply-ts) (not= reply-ts ts))
             (hand channel reply))))))
   (when (pos? handed)
-    (tasks/log "slack: " handed " message" (if (= 1 handed) "" "s") " said while the bot was away handed on"))
+    (tasks/log "slack: " (util/plural handed "message") " said while the bot was away handed on"))
   handed)
 
 (defn start-catch-up

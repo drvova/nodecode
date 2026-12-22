@@ -1229,7 +1229,7 @@
   [resp]
   (def back (let [n (resp "restored")] (if (number? n) n 0)))
   (def gone (let [n (resp "removed")] (if (number? n) n 0)))
-  (def files |(string $ " file" (if (= 1 $) "" "s")))
+  (def files |(util/plural $ "file"))
   (cond
     (and (pos? back) (pos? gone)) (string " · " (files back) " put back, " gone " removed")
     (pos? back) (string " · " (files back) " put back")
@@ -1279,7 +1279,7 @@
   (def moved (files-moved-text resp))
   # A move that left the files says so: what the dropped turns wrote stays.
   (def left (if (and (= false (cmd "restore_files")) (not redo)) " · files left as they are" ""))
-  (def alone (if (and (number? conflicts) (pos? conflicts)) (string " · " conflicts " file" (if (= 1 conflicts) "" "s") " left alone: changed outside this session") ""))
+  (def alone (if (and (number? conflicts) (pos? conflicts)) (string " · " (util/plural conflicts "file") " left alone: changed outside this session") ""))
   (def again (cond redo ""
                    (and can-redo (not picked)) " · /redo brings the turn back"
                    (and can-redo forward) " · /redo goes further forward"

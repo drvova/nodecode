@@ -636,7 +636,7 @@
   (history/replace-composer-text
     model (string/join [;(map |(slash/escaped-text (string ($ :text))) rows) ;draft] "\n\n"))
   (def n (length rows))
-  (composer/show-status model (string n " queued prompt" (if (= 1 n) "" "s") " back in the composer: Enter sends" not-run)
+  (composer/show-status model (string (util/plural n "queued prompt") " back in the composer: Enter sends" not-run)
                         :held true)
   # The steers the stop leaves untaken join this sentence (give-back-steers).
   (merge-into (model :composer-status) {:queued n :not-run not-run})
@@ -932,7 +932,7 @@
       model (string/join (if queued [lines ;draft] [;draft lines]) "\n\n")))
   (def one (= 1 (length texts)))
   (composer/show-status model (if queued
-                                (string queued " queued prompt" (if (= 1 queued) "" "s")
+                                (string (util/plural queued "queued prompt")
                                         " and what you added as it ran are back in the composer: Enter sends" (or (s :not-run) ""))
                                 (string (if one "What you added as it ran was" "The lines you added as it ran were")
                                         " not sent: " (if one "it is back in the composer" "they are back in the composer") not-run))
@@ -982,7 +982,7 @@
           # Done, but not with what it put in the background: say so.
           (def running (count |(= :running ($ :status)) (or (get-in model [:state :background-rows]) [])))
           (composer/show-status model (if (pos? running)
-                                        (string "Completed · " running " exec" (if (= 1 running) "" "s")
+                                        (string "Completed · " (util/plural running "exec")
                                                 " still running in the background")
                                         "Completed")
                                 :ambient true)

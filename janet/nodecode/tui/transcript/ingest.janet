@@ -21,6 +21,7 @@
 # boundary); the reducer dims the rows of those turns and rests the seam
 # divider after the last of them.
 
+(import ../../util)
 (import ../format)
 (import ../../json)
 
@@ -467,7 +468,7 @@
   (def n (or (worked :tools) 0))
   (string lead (if elapsed (format/format-turn-elapsed elapsed) "")
           # No calls, no count: `0 tool calls' says nothing.
-          (if (pos? n) (string " · " n " tool call" (if (= 1 n) "" "s")) "")
+          (if (pos? n) (string " · " (util/plural n "tool call")) "")
           (if (pos? tokens) (string " · " (if (usage :estimated) "~" "") (format/format-token-count tokens) " tokens") "")
           (if (and cached (pos? cached)) (string " · " (format/format-cache-hit-percent input cached writes) " cached") "")))
 

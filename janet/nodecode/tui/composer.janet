@@ -248,7 +248,7 @@
   "The row a status cut at N lines left out ends on, in ROOM columns: the
   count, and that a click shows them where that fits."
   [n room]
-  (def said (string "… " n " more line" (if (= 1 n) "" "s")))
+  (def said (string "… " (util/plural n "more line")))
   (def hint (string said ": click to read"))
   (if (<= (text/display-width hint) room) hint said))
 

@@ -460,7 +460,7 @@
         (when (and (< handed catch-up-replays) (catch-up-message adapter guild-id message))
           (++ handed)))))
   (when (pos? handed)
-    (tasks/log "discord: " handed " message" (if (= 1 handed) "" "s") " sent while the bot was away handed on"))
+    (tasks/log "discord: " (util/plural handed "message") " sent while the bot was away handed on"))
   handed)
 
 (defn start-catch-up

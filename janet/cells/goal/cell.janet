@@ -255,7 +255,7 @@ note says so. The operator sets, reads and ends one from /goal.``)
     (string (case reason "met" "Goal met" "spent" "Goal not met" "Goal stopped") ": " detail)
     (= reason "met") (string "Goal met after " (util/plural spent "turn") ". The check (" (check-label goal) "): " detail)
     (= reason "spent") (string "Goal not met: all " (goal :turns) " turns spent. The last check (" (check-label goal) "): " detail)
-    (string "Goal stopped after " spent " checked turn" (if (= 1 spent) "" "s") ": " detail)))
+    (string "Goal stopped after " (util/plural spent "checked turn") ": " detail)))
 
 # --- the steps -----------------------------------------------------------------------
 

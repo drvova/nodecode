@@ -224,7 +224,7 @@
                (let [head (string (length rounds) " round" (if (= 1 (length rounds)) "" "s")
                                   " · peak " (format/format-token-count (max ;(map first rounds)))
                                   " · now " (format/format-token-count (if b (b :total) ((last rounds) 0)))
-                                  " · " evictions " eviction" (if (= 1 evictions) "" "s"))
+                                  " · " (util/plural evictions "eviction"))
                      # Then each round (the last 60): what it placed in the
                      # window, a bar against the window (or the peak), and
                      # ◆ where an eviction came before it.

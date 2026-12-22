@@ -62,7 +62,7 @@
 (defn checkpoint-file-change-label
   "\"N file change(s)\": the singular drops the s."
   [count]
-  (string count " file change" (if (= 1 count) "" "s")))
+  (util/plural count "file change"))
 
 (defn checkpoint-file-list-label
   "Up to MAX-PATHS paths \", \"-joined with a \", +K more\" overflow tail."
@@ -664,7 +664,7 @@
   (def calls (length (or (node :calls) [])))
   (def span (node :span))
   [;(if (>= room 72)
-      [(merge (seg :text (string/format "%8s" (if (pos? calls) (string calls " call" (if (= 1 calls) "" "s")) "")) :tone quiet)
+      [(merge (seg :text (string/format "%8s" (if (pos? calls) (util/plural calls "call") "")) :tone quiet)
               {:spare true})]
       [])
    ;(if span [(seg :text (string/format "  %7s " (format/format-turn-elapsed span)) :tone plain)] [])])

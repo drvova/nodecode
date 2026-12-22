@@ -95,7 +95,7 @@
                 (if (operator? host (press :user-id))
                   (raise-limit host)
                   (let [n (host :max-concurrent-turns)]
-                    (string "Only the room's operators can raise the limit (" n " turn" (if (= 1 n) "" "s")
+                    (string "Only the room's operators can raise the limit (" (util/plural n "turn")
                             " at once): ask one of them.")))))
 
 # ------------------------------------------------------------ Close thread

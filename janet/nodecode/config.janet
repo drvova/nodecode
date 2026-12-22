@@ -157,7 +157,7 @@
             (if (empty? added) "replaced" "added")
             (string "set " (string/join (map |(or (relative $) "value") moved) ", ")
                     " (" (length added) " added, " (length replaced) " replaced)"))
-          (if (pos? secrets) (string "; " secrets " secret" (if (= 1 secrets) "" "s")) "")))
+          (if (pos? secrets) (string "; " (util/plural secrets "secret")) "")))
 
 (defn set-in!
   "Write VALUE at PATH -- a list of member keys from the root -- into the

@@ -478,7 +478,7 @@
         (def report (with-dyns [:out stderr] (boot/load-evolved)))
         (def failed (length (filter |(index-of ($ :status) [:failed :refused]) (values (cells/state :cells)))))
         (when (pos? failed)
-          (eprint "warm-dump: " failed " failed record" (if (= 1 failed) "" "s") " frozen with the folder; the image replays the report"))
+          (eprint "warm-dump: " (util/plural failed "failed record") " frozen with the folder; the image replays the report"))
         (def [bytes unsaved] (freeze/freeze-state @{:folder-key (folder-key) :layer (report :layer)}))
         (unless (empty? unsaved)
           (error (string (length unsaved) " value" (if (= 1 (length unsaved)) "" "s")

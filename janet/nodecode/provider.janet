@@ -991,7 +991,7 @@
   (when (and shrunk (< cap min-usable-output-tokens))
     (def est (request-estimate t system messages tools))
     (def window (try (effective-window t) ([_] ((capability (t "provider") (t "model")) :context))))
-    {:provider-error (string "this request leaves " cap " token" (if (= 1 cap) "" "s") " for output: "
+    {:provider-error (string "this request leaves " (util/plural cap "token") " for output: "
                              (util/grouped est) " estimated prompt tokens against a " (util/grouped (or window 0))
                              "-token context window, and an answer needs " min-usable-output-tokens)
      :retryable false :no-output-room true}))
@@ -2171,7 +2171,7 @@
             (put r :note note))
           (def [stripped] (without-images messages |(= "image" ($ "type")) note))
           (set messages stripped)
-          (rerun-at-once (scope-name v) (string image-n " image" (if (= 1 image-n) "" "s") " withheld after: " (v :provider-error))))
+          (rerun-at-once (scope-name v) (string (util/plural image-n "image") " withheld after: " (v :provider-error))))
         (v :no-output-room) (do (set last-err v) (set going false) (set ti (length targets)))
         # The provider's context rejection, before the chain: the turn's
         # recovery records the ceiling, evicts and asks again.

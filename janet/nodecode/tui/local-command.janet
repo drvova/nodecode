@@ -65,7 +65,7 @@
   [bang raw]
   (def [line left] (cut (sanitize raw) line-characters))
   (++ (bang :written))
-  (array/push (bang :lines) (if left (string line "… [+" left " character" (if (= 1 left) "" "s") " left out]") line))
+  (array/push (bang :lines) (if left (string line "… [+" (util/plural left "character") " left out]") line))
   # Trimmed in steps, so a chatty command costs one copy per kept-lines
   # lines rather than one per line.
   (when (> (length (bang :lines)) (* 2 kept-lines))

@@ -82,7 +82,7 @@
           tail (split tail-text)
           tail (array/slice tail (max 0 (- (length tail) tail-cap)))
           omitted (max 0 (- total (length head) (length tail)))]
-      [[;head ;(if (pos? omitted) [(string "⋮ +" omitted " line" (if (= 1 omitted) "" "s") " hidden")] []) ;tail]
+      [[;head ;(if (pos? omitted) [(string "⋮ +" (util/plural omitted "line") " hidden")] []) ;tail]
        omitted total])))
 
 (defn- tool-row-of [state call-id]
@@ -162,7 +162,7 @@
   [row live]
   (if live
     (let [[_ omitted total] (row-output-lines row)]
-      (string " running · " total " line" (if (= 1 total) "" "s")
+      (string " running · " (util/plural total "line")
               (if (pos? omitted) (string " · +" omitted " hidden") "") " "))
     (string " " (if (row :exited) (exec-end (row :exited)) "exited") " ")))
 

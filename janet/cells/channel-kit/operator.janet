@@ -162,7 +162,7 @@
           :when (or (not (empty? people)) (pos? standing))]
       (string id ": paired "
               (if (empty? people) "nobody" (string/join (map |(string ($ "name") " (" ($ "id") ")") people) ", "))
-              (if (pos? standing) (string "; " standing " code" (if (= 1 standing) "" "s") " waiting") ""))))
+              (if (pos? standing) (string "; " (util/plural standing "code") " waiting") ""))))
   (if (empty? lines) "nobody is paired and no code is waiting" (string/join lines "\n")))
 
 (defn pairing-json

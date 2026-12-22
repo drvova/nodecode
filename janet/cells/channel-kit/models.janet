@@ -182,7 +182,7 @@
    [[:menu "Select provider"
      (seq [[p count] :in shown]
        (menu-choice p (string "/models " p)
-                    :description (string count " model" (if (= 1 count) "" "s") (if (= p current-provider) " · current" ""))))]
+                    :description (string (util/plural count "model") (if (= p current-provider) " · current" ""))))]
     ;(or (picker-pager "/models" page pages) [])
     [(choice (string "Backups (" (length (backups-chain)) ")") "/models backups")]]])
 

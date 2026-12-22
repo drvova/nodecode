@@ -159,7 +159,7 @@
 (defn- part-label [part data]
   (case (part "key")
     "tools" (string (part "label") " · " (length (part "items")))
-    "history" (let [n (length (data "units"))] (string (part "label") " · " n " turn" (if (= 1 n) "" "s")))
+    "history" (let [n (length (data "units"))] (string (part "label") " · " (util/plural n "turn")))
     (part "label")))
 
 (defn- opens-nothing?
@@ -268,10 +268,10 @@
        ;(if grade [(seg :text (string " · " grade) :tone :muted)] [])])
     ;(if (empty? bill) [] [[(seg :text (string/join bill " · ") :tone :muted)]])
     ;(if (pos? evictions)
-       [[(seg :text (string evictions " eviction" (if (= 1 evictions) "" "s")
+       [[(seg :text (string (util/plural evictions "eviction")
                             # A fork not yet sent has no round of its own to
                             # count, and /context time none to show.
-                            (if (pos? rounds) (string " over " rounds " round" (if (= 1 rounds) "" "s")
+                            (if (pos? rounds) (string " over " (util/plural rounds "round")
                                                       " · /context time traces them") "")) :tone :muted)]]
        [])])
 
@@ -312,7 +312,7 @@
   "An /evict that answered V: said, and the occupancy shown re-counted."
   [model v]
   (def n (v "evicted_turn_count"))
-  (show model (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))
+  (show model (string "Evicted " (util/plural n "turn") " from the context"))
   # The newest round counted the evicted turns.
   (when-let [u (get-in model [:state :context-usage])] (put u :stale true))
   (refresh-context-estimate model))

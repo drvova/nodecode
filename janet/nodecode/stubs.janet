@@ -128,7 +128,7 @@
   (def start (relief "evicted-start-sequence"))
   (def end (relief "watermark"))
   (def rounds (relief "evicted-round-count"))
-  (string "[turn history evicted: " rounds " round" (if (= 1 rounds) "" "s") " · seq " start "–" end
+  (string "[turn history evicted: " (util/plural rounds "round") " · seq " start "–" end
           " · recall: " (recall-example (dec start) (inc end)) "]"
           (if-let [n (notes-block (or (relief :notes) []))] (string "\n" n) "")))
 

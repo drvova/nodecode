@@ -132,8 +132,7 @@
       (for back 0 (- from)
         (set at (get parents at))
         (unless at
-          (fail ":from " from " goes back past this session's first turn: " back " turn"
-                (if (= 1 back) "" "s") " came before this one")))
+          (fail ":from " from " goes back past this session's first turn: " (util/plural back "turn") " came before this one")))
       at)
     (cond
       (= from turn-id) (fail ":from " from " is the turn running this call; leave :from out to fork here")
@@ -830,7 +829,7 @@
     (and best standing (>= (standing :calls) (limits :race-least)))
     (string "nothing beat what stands by " (math/round (* 100 (limits :race-faster))) "%: it takes " (us standing)
             " a call and the best version, " (best :label) ", " (us best) ", so " name " stays as it was.")
-    (string name " was called " calls " time" (if (= 1 calls) "" "s") " while the race listened (" (limits :race-seconds)
+    (string name " was called " (util/plural calls "time") " while the race listened (" (limits :race-seconds)
             " s), too few to time " (length passing) " version" (if (= 1 (length passing)) "" "s")
             " against what stands, " (limits :race-least) " calls each at least"
             (if (empty? broken) "" (string "; " (string/join broken ", ") " signalled on a live call"))

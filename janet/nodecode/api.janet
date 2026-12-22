@@ -1457,7 +1457,7 @@
   (util/write-atomic file restored)
   (config/invalidate)
   (config-text-json restored (string "config.jsonc saved"
-                                     (if (pos? secrets) (string ", " secrets " secret" (if (= 1 secrets) "" "s") " kept from the file") ""))))
+                                     (if (pos? secrets) (string ", " (util/plural secrets "secret") " kept from the file") ""))))
 
 (route "/api/gateway/config/raw"
        (fn [req]
@@ -1609,8 +1609,8 @@
       @[(fact "config" "config"
               (cond (or (nil? cfg) (empty? cfg)) "no config.jsonc yet"
                     (not (empty? wanting))
-                    (string "parses · " (length wanting) " of " n " declared section" (if (= 1 n) "" "s") " incomplete")
-                    (string "parses · " n " declared section" (if (= 1 n) "" "s") ", all complete")))
+                    (string "parses · " (length wanting) " of " (util/plural n "declared section") " incomplete")
+                    (string "parses · " (util/plural n "declared section") ", all complete")))
         ;(seq [[name path] :in (config/misplaced-keys cfg)]
            (fact "misplaced-key" name "read by nothing: a dot does not nest a key" :tone :warn
                  :remedy (string "write it nested: " (config/nested-spelling path (get cfg name)))))
@@ -2103,7 +2103,7 @@
       (each r listing (put counts (r "provider") (inc (get counts (r "provider") 0))))
       (each [p] (pairs (provider/providers)) (unless (counts p) (put counts p 0)))
       (string/join (seq [[p n] :in (sort-by first (pairs counts))]
-                     (string p ": " n " model" (if (= 1 n) "" "s")))
+                     (string p ": " (util/plural n "model")))
                    "\n"))))
 
 (defn- headless-models [args sid]
@@ -2176,7 +2176,7 @@
         (and (not ok) (dictionary? v) (v :refusal)) "nothing to evict"
         (not ok) (error v)
         (let [n (v :count)]
-          (string "Evicted " n " turn" (if (= 1 n) "" "s") " (" (or percent 50) "% of history context) · "
+          (string "Evicted " (util/plural n "turn") " (" (or percent 50) "% of history context) · "
                   (v :kept) " turn" (if (= 1 (v :kept)) "" "s") " retained"))))))
 
 (defn- headless-context [args sid]
@@ -2347,7 +2347,7 @@
           (def kind (string/ascii-lower (string (or (r :kind) :code))))
           (case (r :status)
             :failed (string "cell " (r :name) ": FAILED " (or (r :error) "did not load"))
-            (string "cell " (r :name) ": " kind ", " n " definition" (if (= 1 n) "" "s")
+            (string "cell " (r :name) ": " kind ", " (util/plural n "definition")
                     (case (r :status)
                       :loaded ", started"
                       :refused (string ", REFUSED" (if (r :error) (string ", " (r :error)) ""))
@@ -2396,7 +2396,7 @@
   (def newest (if (empty? changes) 0 ((first changes) :n)))
   (def n (length changes))
   (string (if (h :now) (string "on #" (h :now)) (string "past #" newest ", unsealed"))
-          " · " n " change" (if (= 1 n) "" "s") " · " newest " generation" (if (= 1 newest) "" "s")))
+          " · " (util/plural n "change") " · " (util/plural newest "generation")))
 
 (defn- history-row [h index current]
   (def c ((h :changes) index))
@@ -2425,7 +2425,7 @@
 (defn- edits-words [edits]
   (if (> (length edits) 1)
     (string (string/join (map first edits) ", ") " have uncommitted edits")
-    (let [[name n] (first edits)] (string name " has " n " uncommitted edit" (if (= 1 n) "" "s")))))
+    (let [[name n] (first edits)] (string name " has " (util/plural n "uncommitted edit")))))
 
 (defn- edits-them [edits] (if (or (> (length edits) 1) (not= 1 ((first edits) 1))) "them" "it"))
 
@@ -2462,7 +2462,7 @@
           back (> index cur)
           between (- (max index cur) (max 0 (min index cur)))
           cost (cond (pos? between)
-                     (string (if back "Undoes " "Redoes ") between " change" (if (= 1 between) "" "s")
+                     (string (if back "Undoes " "Redoes ") (util/plural between "change")
                              (if (and back (nil? current)) ", and what changed since the last seal" ""))
                      (and back (nil? current)) "Undoes what changed since the last seal"
                      "Nothing of yours moves")]
@@ -2640,7 +2640,7 @@
   (def [hot cold] (knowledge/hot-knowledge (knowledge/entries) stats stale))
   (defn cell-of [e] (or (e :cell) (e :kind)))
   (def meter (string (length hot) " hot · " (length cold) " cold · "
-                     (let [n (length (distinct (map cell-of [;hot ;cold])))] (string n " cell" (if (= 1 n) "" "s")))))
+                     (let [n (length (distinct (map cell-of [;hot ;cold])))] (util/plural n "cell"))))
   (cond
     (empty? args)
     (let [rows @[;(map |{:key (cell-of $) :label ($ :name) :detail (or ($ :summary) "") :value (string "$" ($ :name) " ")

@@ -762,7 +762,7 @@
   (if (and (number? cut) (pos? cut)) cut 0))
 
 (defn unlisted-files-text "`+N more files not listed'." [n]
-  (string "+" n " more file" (if (= 1 n) "" "s") " not listed"))
+  (string "+" (util/plural n "more file") " not listed"))
 
 (def diff-files-shown "Changed files a listed call names before `+N files'." 3)
 
@@ -832,7 +832,7 @@
     [(if (pos? over) (build (text/clip-path path (max 8 keep)) f open) line)
      ;(if open (diff-patch-llines f :role role :owner (diff-file-owner row f)) [])])
   [;(mapcat fit (take diff-files-shown files))
-   ;(if (pos? more) [(lline :text (string "    +" more " file" (if (= 1 more) "" "s")) :tone :muted :role (or role :prose))] [])
+   ;(if (pos? more) [(lline :text (string "    +" (util/plural more "file")) :tone :muted :role (or role :prose))] [])
    ;(if (pos? cut) [(lline :text (string "    " (unlisted-files-text cut)) :tone :muted :role (or role :prose))] [])])
 
 (defn changes-ledger
@@ -978,9 +978,9 @@
   # The `[text: N lines, …]' header the model reads is not a line of output.
   (def down (if (ember-call? row) 0 (line-count (util/without-text-header (or (row :text) "")))))
   # The noun agrees with the count next to it: `↑ 3 ↓ 1 line'.
-  (def counts (cond (and (pos? up) (pos? down)) (string "↑ " up " ↓ " down " line" (if (= 1 down) "" "s"))
-                    (pos? up) (string "↑ " up " line" (if (= 1 up) "" "s"))
-                    (pos? down) (string "↓ " down " line" (if (= 1 down) "" "s"))))
+  (def counts (cond (and (pos? up) (pos? down)) (string "↑ " up " ↓ " (util/plural down "line"))
+                    (pos? up) (string "↑ " (util/plural up "line"))
+                    (pos? down) (string "↓ " (util/plural down "line"))))
   [mark tone name (and words (not= words name) words) counts (call-duration row)])
 
 (defn run-tail-lline
@@ -1591,7 +1591,7 @@
         (let [head (first counts)]
           (string (util/capitalized head)
                   (string/join (map |(string ", " $) (array/slice counts 1)) "")
-                  (if (pos? mutations) (string ", Mutated " mutations " time" (if (= 1 mutations) "" "s")) "")
+                  (if (pos? mutations) (string ", Mutated " (util/plural mutations "time")) "")
                   (cond running "…" stopped " · stopped" all-failed " · failed"
                         (pos? failed) (string " · " failed " failed") "")))
         (some |(and (= :reasoning ($ :kind)) (thinking? $)) members) "Thinking…"

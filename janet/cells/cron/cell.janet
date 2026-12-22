@@ -1331,5 +1331,5 @@ line, and may pick its next wake with (cron/wake-next "2h" "why") inside the bou
     (set ticker-fiber (ev/go (fn [] (ticker-loop chan)))))
   (def active (count |(= :active ($ :state)) jobs))
   (when (pos? active)
-    (organism/keep-running (string active " cron job" (if (= 1 active) "" "s"))))
+    (organism/keep-running (util/plural active "cron job")))
   stop-cell)
