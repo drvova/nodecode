@@ -5727,4 +5727,14 @@ print(json.dumps(res))
   (press model :escape) (press model :escape)
   (each n ["wordy" "wordytwo" "wordythree"] (util/rm-rf (paths/profile-home n))))
 
+(deftest "/profile help takes a verb begun as that verb, as /profile itself does"
+  (def model (frame-model 100 30))
+  (each [line verb] [["/profile help del" "delete"] ["/profile help swi" "switch"] ["/profile -h exp" "export"]]
+    (run-line model line)
+    (check (= (string "/profile help " verb) (get (dialog/current model) :title)) (string line ": " (status-said model)))
+    (dialog/set-dialog model nil))
+  (run-line model "/profile help i")
+  (check (string/find "did you mean “import” or “install”?" (status-said model)) (status-said model))
+  (history/replace-composer-text model ""))
+
 (finish)

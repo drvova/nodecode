@@ -1156,7 +1156,12 @@
   (def lower (map string/ascii-lower words))
   (def asked (filter |(not (or (= "help" $) (help-flag? $))) lower))
   (def help-asked (or (= "help" (get lower 0)) (some help-flag? lower)))
-  (def help-of (when help-asked (verbs/find-verb (get asked 0) profiles/profile-verbs)))
+  # The topic of `help del' is that verb begun, as the first word is.
+  (def topic (get asked 0))
+  (def help-of (when help-asked
+                 (or (verbs/find-verb topic profiles/profile-verbs)
+                     (when (and topic (not= topic (lower 0)))
+                       (verbs/find-verb (first (verbs/resolve-choice topic (profiles/profile-verb-names))) profiles/profile-verbs)))))
   (cond
     (and (= 1 (length words)) (profiles/resolve-profile (words 0))) (open-profile-actions model (words 0))
     (and (= 1 (length words)) (= "list" (get (verbs/find-verb (lower 0) profiles/profile-verbs) :name))) (open-profiles model)
