@@ -4502,4 +4502,39 @@ print(json.dumps({"seen": seen}))
     (def version (find |(peg/match ~(* (any " ") "v" :d) $) rows))
     (check (and version (not (string/find "…" version))) (string "the version, " shown))))
 
+(deftest "frame: a stored fork's line stands after the eviction it carries from its parent, before its own turns"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 100 40))
+  (defn payload [p] (frame/update model @{:type :gateway-frame :frame {"payload" p}}) (frame/update model (msg/tick)))
+  (defn turn-evs [sid id text]
+    (map |@{"session_id" sid "event" $}
+         [(ev "turn.started" {"model" "m1" "provider" "mock"} id)
+          (ev "turn.input_committed" {"content" [{"type" "text" "text" text}] "disposition" "started" "role" "user"} id)
+          (ev "turn.completed" {"rounds" 1} id)]))
+  (defn own [type p] @{"session_id" "s-1" "event" (ev type p nil)})
+  (defn rows [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn at [s] (find-index |(string/find s $) (rows)))
+  (def evicted {"turns" ["t1"] "evicted-tokens" 1100 "carried" true})
+  (def parent [@{"session_id" "s-P" "event" (ev "session.created" {} nil)}
+               ;(turn-evs "s-P" "t1" "say one") ;(turn-evs "s-P" "t2" "say two")])
+  # The fork's own log as the gateway stores it: its birth, the evictions it
+  # carries, then its own facts.
+  (def from {"session_id" "s-P" "title" "say one" "turn_id" "t2" "turns" 2})
+  (payload {"type" "session_stream_resumed" "session_id" "s-1" "replay_chunk_index" 0 "replay_chunk_final" true
+            "forked_from" from
+            "accumulated_frames" [;parent (own "session.created" {}) (own "session.context.evicted" evicted)
+                                  ;(turn-evs "s-1" "t3" "say three")]})
+  (check (and (at "◆ Context evicted") (at "◆ Forked from") (at "say three")
+              (< (at "say two") (at "◆ Context evicted") (at "◆ Forked from") (at "say three")))
+         (string/format "the parent's eviction, the fork line, the fork's turn: %q" (rows)))
+  # An eviction made in the fork is its own: after its line.
+  (payload {"type" "session_resync_required"})
+  (payload {"type" "session_stream_resumed" "session_id" "s-1" "replay_chunk_index" 0 "replay_chunk_final" true
+            "forked_from" from
+            "accumulated_frames" [;parent (own "session.created" {}) ;(turn-evs "s-1" "t3" "say three")
+                                  (own "session.context.evicted" {"turns" ["t1"] "evicted-tokens" 1100})]})
+  (check (and (at "◆ Context evicted") (< (at "◆ Forked from") (at "say three") (at "◆ Context evicted")))
+         (string/format "the fork's own eviction stays below its line: %q" (rows))))
+
 (finish)
