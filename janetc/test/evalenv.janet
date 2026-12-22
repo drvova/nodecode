@@ -116,4 +116,6 @@
 (defn late [] (compif (dyn 'late) 1 2))
 (pp (late))
 (pp (map |(truthy? (dyn $)) ['when 'math/pi 'def 'map 'defn 'inc 'nan? 'curenv]))
+# Names that only janetc's runtime has are no core names.
+(pp (map |[(dyn $) (get load-image-dict $)] ['method 'apply-ds 'apply-ds1 'call 'getindex 'slice-from 'make-table '->list]))
 (pp (map |(truthy? (get (dyn $) :value)) ['math/pi 'when 'map 'root-env 'defn 'janet/version 'stdout 'default-peg-grammar 'nan?]))

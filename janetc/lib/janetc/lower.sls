@@ -142,12 +142,7 @@
   (define (builtins)
     (or builtins-table
     (let ([h (make-eq-hashtable)])
-      (for-each (lambda (s) (let ([str (symbol->string s)])
-                              (when (and (> (string-length str) 1) (char=? (string-ref str 0) #\$)
-                                         ;; the runtime's own helpers, which are no Janet names
-                                         (not (memq s '($->list $import-module $apply-ds $apply-ds1 $arity-fail $arith-imm $call $getindex $getkey $kw $make-array $make-buffer
-                                                        $make-struct $make-table $method $method-of $slice-from $splice-list))))
-                                (hashtable-set! h (string->symbol (substring str 1 (string-length str))) #t))))
+      (for-each (lambda (s) (let ([n (builtin-name s)]) (when n (hashtable-set! h n #t))))
                 (environment-symbols (runtime-env)))
       (set! builtins-table h)
       h)))

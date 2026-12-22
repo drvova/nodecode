@@ -68,7 +68,7 @@
     $os/sleep $os/cd $os/getpid $os/touch $os/chmod $os/realpath $os/stat $os/date $os/mktime $os/posix-exec $sandbox
     $table/weak $table/weak-keys $table/weak-values $gccollect $gcinterval $gcsetinterval $ev/lock $ev/rwlock
     $ev/thread $ev/thread-chan $ev/acquire-lock $ev/release-lock $ev/acquire-wlock $ev/release-wlock $ev/acquire-rlock $ev/release-rlock
-    $marshal $unmarshal $env-lookup $make-image-dict $load-image-dict jregister-core! set-core-macro-entry!
+    $marshal $unmarshal $env-lookup $make-image-dict $load-image-dict jregister-core! set-core-macro-entry! builtin-name
     $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all
     jint? jint-kind jint-v make-jint $int/s64 $int/u64 $int/to-number $int/to-bytes)
   (import (chezscheme))
@@ -8724,12 +8724,15 @@
   (define ($janetc/builtin-names)
     (list->jarray
       (list-sort (lambda (a b) (string<? (symbol->string a) (symbol->string b)))
-        (fold-left (lambda (acc s)
-                     (let ([str (symbol->string s)])
-                       (if (and (> (string-length str) 1) (char=? (string-ref str 0) #\$))
-                           (cons (string->symbol (substring str 1 (string-length str))) acc)
-                           acc)))
-                   '() (environment-symbols (environment '(janet runtime)))))))
+        (filter values (map builtin-name (environment-symbols (environment '(janet runtime))))))))
+  ;; The Janet name of the exported name s, or #f: $x is the builtin x, unless it is one of the
+  ;; helpers that only compiled code calls.
+  (define (builtin-name s)
+    (let ([str (symbol->string s)])
+      (and (fx> (string-length str) 1) (char=? (string-ref str 0) #\$)
+           (not (memq s '($->list $import-module $apply-ds $apply-ds1 $arity-fail $arith-imm $call $getindex $getkey $kw $make-array $make-buffer
+                          $make-struct $make-table $method $method-of $slice-from $splice-list)))
+           (string->symbol (substring str 1 (string-length str))))))
   ;; (janetc/tty op ...): the terminal primitives of the CLI's line editor, after shell.c (POSIX
   ;; only; on Windows :raw answers nil and the editor falls back to plain line reading).
   ;;   :raw         stdin to raw mode as shell.c's rawmode; the saved termios (a buffer), or nil
@@ -9650,18 +9653,14 @@
       (let ([e (environment '(janet runtime))])
         (for-each
           (lambda (s)
-            (let ([str (symbol->string s)])
-              (when (and (fx> (string-length str) 1) (char=? (string-ref str 0) #\$)
-                         ;; Internal names for table, struct and array.
-                         (not (memq s '($make-table $make-struct $make-array))))
+            (let ([name (builtin-name s)])
+              (when name
                 (let ([v (guard (c [#t #f]) (top-level-value s e))])
-                  (when (procedure? v)
-                    (let ([name (string->symbol (substring str 1 (string-length str)))])
-                      ;; A prelude registration made before the fill keeps its entry.
-                      (unless (hashtable-contains? $load-image-dict name)
-                        (unless (hashtable-contains? $make-image-dict v)
-                          (hashtable-set! $make-image-dict v name))
-                        (hashtable-set! $load-image-dict name v))))))))
+                  ;; A prelude registration made before the fill keeps its entry.
+                  (when (and (procedure? v) (not (hashtable-contains? $load-image-dict name)))
+                    (unless (hashtable-contains? $make-image-dict v)
+                      (hashtable-set! $make-image-dict v name))
+                    (hashtable-set! $load-image-dict name v))))))
           (environment-symbols e))
         (unless (hashtable-contains? $make-image-dict jminus-fn)
           (hashtable-set! $make-image-dict jminus-fn '-)))))
