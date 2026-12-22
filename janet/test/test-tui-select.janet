@@ -254,7 +254,9 @@
       # Cut in two at any cell, the halves hold every character once.
       (def bare |(peg/replace-all '(set " \t\n") "" $))
       (loop [l :in lines x :range [3 (- w 3) 7]]
-        (def halves (string (copy 3 l1 x l) (copy (inc x) l (- w 2) l2)))
+        # The right half of a wide character is that character's.
+        (def next (if (= (- x 2) (theme/text-display-width (theme/take-display-prefix (select/line-text model l) (- x 2)))) (inc x) (+ x 2)))
+        (def halves (string (copy 3 l1 x l) (copy (if (< x (+ 3 (theme/text-display-width (select/line-text model l)))) next (inc x)) l (- w 2) l2)))
         (check (= (string (bare want)) (string (bare halves)))
                (string/format "%d columns, cut at %d %d: %q" w x l halves)))))
   (def model (m/make-model :session-id "s-copy"))
@@ -264,6 +266,51 @@
   (def l (find-index |(string/find "To undo" (select/line-text model $)) (range ((model :band) :count))))
   (def [from to] (select/select-logical-line model (inc l)))
   (check (and (= l from) (string/find "lost." (select/line-text model to))) "the wrap is one logical line"))
+
+(deftest "select: either half of a wide character is that character, for the pointer and for the keys"
+  (def text "支払い設定 a🎉b cafe\u0301 x。")
+  (def glyphs ["支" "払" "い" "設" "定" " " "a" "🎉" "b" " " "c" "a" "f" "e\u0301" " " "x" "。"])
+  (each w [100 34]
+    (def model (m/make-model :session-id "s-wide"))
+    (array/push (get-in model [:state :tail-rows]) (ig/make-row {:kind :text :role "assistant" :text text :hydrated true}))
+    (frame/update model (msg/window-size w 30))
+    (frame/render-state model)
+    (def line (find-index |(string/find "支" (select/line-text model $)) (range ((model :band) :count))))
+    (def y (+ 1 (m/band-top model) line))
+    (defn press [x] (put model :last-press nil) (frame/update model (msg/mouse :click x y :button :left)))
+    (defn drag [from to]
+      (press from)
+      (frame/update model (msg/mouse :motion to y :button :left))
+      (frame/update model (msg/mouse :release to y :button :left))
+      (model :selection-text))
+    (def from (+ 3 (theme/text-display-width (string/slice (select/line-text model line) 0 (string/find "支" (select/line-text model line))))))
+    (def cells (mapcat (fn [i] (map (fn [_] i) (range (theme/text-display-width (glyphs i))))) (range (length glyphs))))
+    (eachp [a i] cells
+      (def want (string/triml (string/join (array/slice glyphs i))))
+      (check (= want (string/triml (drag (+ from a) (+ from (length cells) -1)))) (string/format "%d columns, from cell %d: %s" w a (model :selection-text)))
+      (def back (string/join (array/slice glyphs 0 (inc i))))
+      (check (= (string/trimr back) (drag (+ from a) from)) (string/format "%d columns, back from cell %d: %s" w a (model :selection-text))))
+    (defn key [& codes] (each c codes (frame/update model (msg/key c :text (if (bytes? c) c "")))))
+    (each [i glyph] (pairs glyphs)
+      (put model :mark nil)
+      (frame/update model (msg/key "y" :mod msg/mod-ctrl))
+      (put model :selection-text nil)
+      (key "0" ;(seq [_ :range [0 i]] "l") "v" "y")
+      (check (= (string/trim glyph) (string/trim (or (model :selection-text) ""))) (string/format "%d columns, l %d times is on %s, not %s" w i glyph (model :selection-text)))
+      (frame/update model (msg/key "y" :mod msg/mod-ctrl))
+      (put model :selection-text nil)
+      (key :escape "$" ;(seq [_ :range [i (dec (length glyphs))]] "h") "v" "y")
+      (check (= (string/trim glyph) (string/trim (or (model :selection-text) ""))) (string/format "%d columns, h back to %s, not %s" w glyph (model :selection-text)))
+      (key :escape))
+    # A word marked by two presses and taken up by the keys stays that word.
+    (press (inc from))
+    (put model :last-press [[(inc from) y] (select/now-ms)])
+    (frame/update model (msg/mouse :click (inc from) y :button :left))
+    (check (= "支払い設定" (select/mark-text model)) (string/format "%q" (select/mark-text model)))
+    (frame/update model (msg/mouse :release (inc from) y :button :left))
+    (frame/update model (msg/key "y" :mod msg/mod-ctrl))
+    (key "y")
+    (check (= "支払い設定" (model :selection-text)) (string/format "%q" (model :selection-text)))))
 
 (deftest "select: code marked from its first letter keeps the indentation of the lines under it"
   (defn copy [src from to]

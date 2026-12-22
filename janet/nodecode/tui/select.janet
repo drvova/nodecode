@@ -67,7 +67,17 @@
       (let [[w n] (theme/char-width-at text i)] (+= acc w) (+= i n))))
   (or found (length text)))
 
-(defn- column-of [text index] (theme/text-display-width (string/slice text 0 (min index (length text)))))
+(defn- glyph-column
+  "The first column of the glyph COLUMN falls in; COLUMN itself past TEXT."
+  [text column]
+  (def before (theme/take-display-prefix text column))
+  (if (= (length before) (length text)) column (theme/text-display-width before)))
+
+(defn- column-of "The first column of the glyph of TEXT byte INDEX is in." [text index]
+  (var column 0) (var i 0)
+  (while (and (< i (length text))
+              (let [[w n] (theme/char-width-at text i)] (when (<= (+ i n) index) (+= column w) (+= i n)))))
+  column)
 
 (defn word-byte? "Whether byte C belongs to a word: ASCII alphanumerics, _, and every non-ASCII byte." [c]
   (or (<= 48 c 57) (<= 65 c 90) (<= 97 c 122) (= c 95) (>= c 128)))
@@ -92,8 +102,8 @@
   r)
 
 (defn transcript-position
-  "The transcript point [LINE COLUMN] under frame cell X, Y (1-based), or
-  nil outside the lane; with CLAMP a cell past the lane's edge lands on its
+  "The transcript point [LINE COLUMN] under frame cell X, Y (1-based), COLUMN
+  the first of the glyph there, or nil outside the lane; with CLAMP a cell past the lane's edge lands on its
   nearest row and column."
   [model x y &opt clamp]
   (def [top bottom left right] (transcript-lane model))
@@ -107,7 +117,7 @@
       (var k r)
       (while (and (nil? line) (>= k 0)) (set line (m/band-window-row-index w k)) (-- k)))
     (when line
-      [line (- (max left (min right col)) left)])))
+      [line (glyph-column (line-text-with-clock model line) (- (max left (min right col)) left))])))
 
 (defn move-marks
   "Carry MODEL's marks ROWS content rows down: the rows above what the band
@@ -282,10 +292,15 @@
   (def text (line-text model line))
   [line (min (plain-column-index text col) (max 0 (dec (length text))))])
 
+(defn- beside "The byte before the glyph of TEXT at INDEX (DELTA -1), or the one after it (1)." [text index delta]
+  (+ index (if (or (neg? delta) (>= index (length text))) delta ((theme/char-width-at text index) 1))))
+
 (defn- step-char [model line index delta]
-  (def b (text-bounds (line-text model line)))
-  (if (and b (if (neg? delta) (> index (b 0)) (< index (b 1))))
-    [line (+ index delta)]
+  (def text (line-text model line))
+  (def b (text-bounds text))
+  (def to (beside text index delta))
+  (if (and b (if (neg? delta) (>= to (b 0)) (<= to (b 1))))
+    [line to]
     (do (var r nil) (var at (+ line delta))
       (while (and (nil? r) (< -1 at (line-count model)))
         (when-let [b (text-bounds (line-text model at))] (set r [at (if (neg? delta) (b 1) (b 0))]))
@@ -301,7 +316,7 @@
   (var r nil) (var at line)
   (while (and (nil? r) (< -1 at (line-count model)))
     (def text (line-text model at))
-    (var i (cond (= at line) (+ index delta) (pos? delta) 0 (dec (length text))))
+    (var i (cond (= at line) (beside text index delta) (pos? delta) 0 (dec (length text))))
     (while (and (nil? r) (< -1 i (length text)))
       (when (word-edge? text i edge) (set r [at i]))
       (+= i delta))
@@ -318,7 +333,7 @@
   (def at (max 0 (min (dec (line-count model)) (+ line rows))))
   (def text (line-text model at))
   (if-let [b (text-bounds text)]
-    [at (min (b 1) (plain-column-index text column))]
+    [at (min (b 1) (plain-column-index text (glyph-column text column)))]
     [at 0 (min column (let [[_ _ left right] (transcript-lane model)] (- right left)))]))
 
 (defn- boundary [model end]
@@ -422,7 +437,7 @@
     span (let [[from to] span
                text (line-text model (to 0))
                b (text-bounds text)
-               state @{:cursor (point-at model (to 0) (min (if b (b 1) 0) (plain-column-index text (to 1))))
+               state @{:cursor (point-at model (to 0) (min (if b (b 1) 0) (plain-column-index text (glyph-column text (to 1)))))
                        :anchor from :unit :char}]
            (put model :select state)
            (sync-select-mark model state)
