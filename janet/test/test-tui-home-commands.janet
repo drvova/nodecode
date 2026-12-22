@@ -4609,6 +4609,26 @@ print(json.dumps(res))
   (check (index-of "Stop booting it by default" (labels-of @{:name "work" :sticky true})) "another home booting by default can stop")
   (check (index-of "Boot it by default" (labels-of @{:name "default"})) "default, while another boots, can take it back"))
 
+(deftest "/profile keeps its verbs' names for itself, and a home already named so leaves them working"
+  (each v profiles/profile-verbs
+    (each w [(v :name) ;(v :aliases)]
+      (check (index-of w paths/reserved-profile-names) (string w " is reserved"))))
+  (def model (frame-model 100 30))
+  (run-line model "/profile create help")
+  (check (string/find "The name help is reserved" (status-said model)) (status-said model))
+  (check (= "/profile create help" (editor/value (model :editor))) "the line stays to fix")
+  (history/replace-composer-text model "")
+  # Homes made before the words were reserved.
+  (each name ["help" "list"] (util/mkdirp (paths/profile-home name)))
+  (run-line model "/profile help")
+  (check (= "/profile help" ((dialog/current model) :title)) "help opens the verbs")
+  (press model :escape)
+  (run-line model "/profile list")
+  (check (string/has-prefix? "Profiles" ((dialog/current model) :title)) ((dialog/current model) :title))
+  (check (find |(= "help" ($ :value)) ((dialog/current model) :rows)) "and the roster still lists the home named help")
+  (press model :escape)
+  (each name ["help" "list"] (util/rm-rf (paths/profile-home name))))
+
 (deftest "/profile with a home's name misspelt names the home it nearly spells, as a profile or verb"
   (def model (frame-model 100 30))
   (each [line said] [["/profile defualt" "No profile or verb named “defualt”: did you mean “default”? /profile lists the homes, /profile help the verbs"]

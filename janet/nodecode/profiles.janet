@@ -166,7 +166,7 @@
   (check-name name)
   (defn way [reason] (if otherwise (string "; " otherwise) reason))
   (when (index-of name paths/reserved-profile-names)
-    (fail "the name " name " is reserved" (way ": the default home, its folder, or a launch verb")))
+    (fail "the name " name " is reserved" (way ": the default home, its folder, or a verb")))
   (def home (paths/profile-home name))
   (when (util/exists? home) (fail "a profile named " name " already exists" (way (string " at " home))))
   (when (= name (paths/profile-name))

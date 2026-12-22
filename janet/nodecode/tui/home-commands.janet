@@ -1185,7 +1185,10 @@
                      (when (and topic (not= topic (lower 0)))
                        (verbs/find-verb (first (verbs/resolve-choice topic (profiles/profile-verb-names))) profiles/profile-verbs)))))
   (cond
-    (and (= 1 (length words)) (profiles/resolve-profile (words 0))) (open-profile-actions model (words 0))
+    # A verb or help is read first, though a home made before its word was
+    # reserved is named so: `switch NAME' and the roster reach that home.
+    (and (= 1 (length words)) (not (verbs/find-verb (lower 0) profiles/profile-verbs)) (profiles/resolve-profile (words 0)))
+    (open-profile-actions model (words 0))
     (and (= 1 (length words)) (= "list" (get (verbs/find-verb (lower 0) profiles/profile-verbs) :name))) (open-profiles model)
     (and help-asked (empty? asked)) (open-profile-help model command)
     # A verb's help takes the verb alone: words past it are refused, as

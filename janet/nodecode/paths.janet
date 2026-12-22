@@ -8,8 +8,13 @@
 (import ./util)
 
 (def reserved-profile-names
+  "The names no new profile takes: the default home and its folder, the
+  words a launch reads, and every word /profile reads as a verb
+  (profiles/profile-verbs), which would never reach a home of that name."
   ["default" "profiles" "nodecode" "test" "tmp" "root" "sudo" "serve" "trial"
-   "setup" "import" "profile" "gateway" "resume" "warm" "warm-dump" "web"])
+   "setup" "import" "profile" "gateway" "resume" "warm" "warm-dump" "web"
+   "list" "ls" "show" "use" "switch" "create" "new" "add" "delete" "rm" "remove"
+   "export" "install" "update" "help"])
 
 (def- profile-peg (peg/compile ~(* (range "az" "09") (between 0 63 (+ (range "az" "09") (set "_-"))) -1)))
 
