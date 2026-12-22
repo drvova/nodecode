@@ -87,6 +87,10 @@
   "Windows: end PID and every process descended from it, the deepest first
   (a Toolhelp snapshot, TerminateProcess); how many ended."
   n/pid-kill-tree)
+(def write-at
+  "Make the file at PATH its first OFFSET bytes followed by BYTES, or leave
+  it those OFFSET bytes and raise the system's reason alone."
+  n/write-at)
 (def shell-open "Windows: TARGET to the shell's open verb (ShellExecuteExW); whether it took." n/shell-open)
 (def pixels-png
   "Windows: RGB (3) or RGBA (4) pixel rows as a PNG's bytes, encoded by the

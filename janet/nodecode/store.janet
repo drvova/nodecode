@@ -10,8 +10,9 @@
 # The upstream store is SQLite; this one is an append-only file with an
 # in-memory offset index, which is all the access paths need (append, read
 # one session from a position, list sessions).  A torn final line -- a crash
-# mid-write -- is cut off at open, so the log is always a sequence of whole
-# facts.
+# mid-write -- is left out as the log opens and cut off by the next append,
+# and an append that fails (a full disk) takes back what reached the file, so
+# the log is always a sequence of whole facts.
 #
 # Ownership: <store>.lock carries an OS record lock held for the owner's
 # lifetime, freed by the OS however the owner exits; <store>.owner
@@ -105,8 +106,30 @@
       "session.moved" (when (string? (payload "cwd")) (put s "cwd" (payload "cwd")))
       nil)))
 
+(defn- record-in
+  "The fact the log's LINE holds and where in LINE it starts, or nil.  Before
+  an append took back what a full disk cut short, the next fact went on
+  behind the torn one on its line: that fact is whole, and is found."
+  [line]
+  (var out nil)
+  (var at 0)
+  (while (and at (nil? out))
+    (def [ok ev] (json/decode-safe (if (zero? at) line (string/slice line at))))
+    (if (and ok (dictionary? ev) (number? (ev "seq")))
+      (set out [ev at])
+      (set at (string/find `{"` line (inc at)))))
+  out)
+
+(defn- index-event!
+  "Fold EV into the indexes by type and by session."
+  [store ev]
+  (when-let [t (ev "type")]
+    (unless (get-in store [:types t]) (put (store :types) t @[]))
+    (array/push (get-in store [:types t]) (ev "seq")))
+  (index-session! store ev))
+
 (defn- scan
-  "Index every whole line of the file: [offsets-by-seq sessions last-seq good-bytes]."
+  "Index every whole line of the file into STORE. => the bytes they take."
   [path store]
   (def text (util/slurp-or path ""))
   (var pos 0)
@@ -118,38 +141,86 @@
       (set pos n) # torn tail
       (do
         (def line (string/slice text pos nl))
-        (def [ok ev] (try [true (json/decode line)] ([_] [false nil])))
-        (if (and ok (dictionary? ev) (number? (ev "seq")))
-          (do
-            (def q (ev "seq"))
-            (put (store :offsets) q [pos (- nl pos)])
-            (when-let [t (ev "type")]
-              (unless (get-in store [:types t]) (put (store :types) t @[]))
-              (array/push (get-in store [:types t]) q))
-            (set (store :seq) (max (store :seq) q))
-            (index-session! store ev)
-            (set good (inc nl)))
-          (set good (inc nl)))
+        (when-let [[ev at] (record-in line)]
+          (def q (ev "seq"))
+          (put (store :offsets) q [(+ pos at) (- nl pos at)])
+          (index-event! store ev)
+          (set (store :seq) (max (store :seq) q)))
+        (set good (inc nl))
         (set pos (inc nl)))))
   good)
+
+(defn- log-failed
+  "Raise that the log at PATH could not be DID (opened, written), and WHY."
+  [did path why]
+  (error (string "the session log could not be " did ": " path " (" why ")")))
 
 (defn open
   "Open (creating) the log at PATH."
   [path]
   (util/mkdirp (util/dirname path))
-  (def store @{:path path :seq 0 :offsets @{} :sessions @{} :types @{} :listeners @[] :decoded @{}})
-  (def good (scan path store))
-  (when (and (util/file? path) (< good (os/stat path :size)))
-    # Cut a torn final line so the next append starts on a line boundary.
-    (def keep (string/slice (slurp path) 0 good))
-    (util/write-atomic path keep))
-  (put store :out (file/open path :ab))
-  (put store :in (file/open (if (util/file? path) path (do (spit path "") path)) :rb))
+  # :size is where the next fact goes; :torn, set while the file may hold
+  # more than that, sends the next append through sys/write-at, which cuts it.
+  # :owed are the facts told and not yet written (append's REGARDLESS).
+  (def store @{:path path :seq 0 :offsets @{} :sessions @{} :types @{} :listeners @[] :decoded @{} :owed @[]})
+  (try
+    (do (put store :out (file/open path :abn))
+      (put store :in (file/open path :rbn)))
+    ([e] (log-failed "opened" path (last (string/split ": " (string e))))))
+  (put store :size (scan path store))
+  (put store :torn (< (store :size) (os/stat path :size)))
   store)
 
+(defn- write-out
+  "Append TEXT to STORE's file, whole or not at all. => where it starts."
+  [store text]
+  (def path (store :path))
+  (unless (store :in) (log-failed "written" path "it is closed"))
+  (def out (store :out))
+  (unless (and (not (store :torn))
+               (try
+                 (do
+                   (file/seek out :end)
+                   (put store :size (file/tell out))
+                   (file/write out text)
+                   (file/flush out)
+                   true)
+                 ([_] false)))
+    # What reached the file is cut off and TEXT written once more, by a call
+    # that says why it cannot.  The handles are made anew: one may still hold
+    # bytes of the write that failed, the other may have read them.
+    (put store :torn true)
+    (when out (try (file/close out) ([_] nil)))
+    (put store :out nil)
+    (def why (try (do (sys/write-at path (store :size) text) nil) ([why] why)))
+    (when-let [in (file/open path :rb)]
+      (file/close (store :in))
+      (put store :in in))
+    (when why (log-failed "written" path why))
+    (put store :out (file/open path :ab))
+    (put store :torn (nil? (store :out))))
+  (def at (store :size))
+  (put store :size (+ at (length text)))
+  at)
+
+(defn- write-facts
+  "Write FACTS, [seq line] each, after the ones STORE still owes its file."
+  [store facts]
+  (def owed (store :owed))
+  (def all (if (empty? owed) facts [;owed ;facts]))
+  (var at (write-out store (string/join (map |($ 1) all))))
+  (each [q line] all
+    (put (store :offsets) q [at (dec (length line))])
+    (+= at (length line)))
+  (array/clear owed))
+
 (defn close [store]
-  (when (store :out) (file/close (store :out)) (put store :out nil))
-  (when (store :in) (file/close (store :in)) (put store :in nil)))
+  (when (store :in)
+    (unless (empty? (store :owed))
+      (try (write-facts store []) ([e] (eprint e))))
+    (when (store :out) (file/close (store :out)) (put store :out nil))
+    (file/close (store :in))
+    (put store :in nil)))
 
 # Decoded events, by log position: an event is immutable once written, and
 # a turn reads its session several times, so each is decoded once.  The
@@ -159,9 +230,10 @@
 (defn- read-at [store q]
   (def cache (store :decoded))
   (or (get cache q)
-      (when-let [[off len] (get-in store [:offsets q])]
-        (file/seek (store :in) :set off)
-        (def e (json/decode (file/read (store :in) len)))
+      (when-let [line (if-let [[off len] (get-in store [:offsets q])]
+                        (do (file/seek (store :in) :set off) (file/read (store :in) len))
+                        (some |(when (= q ($ 0)) ($ 1)) (store :owed)))]
+        (def e (json/decode line))
         (when (>= (length cache) cache-limit) (table/clear cache))
         (put cache q e)
         e)))
@@ -178,8 +250,11 @@
   OCCURRED-AT, when given, is when the fact happened (UTC ISO-8601): a
   recorder folding in what happened elsewhere, earlier, keeps that clock.
   EVENT-ID, when given, is the fact's id (a session file brought back keeps
-  the ids its payloads name)."
-  [store session-id type payload &named turn-id command-id schema-version occurred-at event-id]
+  the ids its payloads name).  One the file cannot take raises and is no
+  fact, the file left as it was; REGARDLESS (a turn's end, what it was paid
+  for) it is told and read all the same, and written ahead of the next fact
+  the file takes."
+  [store session-id type payload &named turn-id command-id schema-version occurred-at event-id regardless]
   (def q (inc (store :seq)))
   (def ev @{"seq" q
             "session_id" session-id
@@ -191,16 +266,10 @@
             "occurred_at" (or occurred-at (util/iso-time))})
   (when schema-version (put ev "schema_version" schema-version))
   (def line (string (json/encode ev) "\n"))
-  (def out (store :out))
-  (file/seek out :end)
-  (def off (file/tell out))
-  (file/write out line)
-  (file/flush out)
+  (try (write-facts store [[q line]])
+    ([e f] (if regardless (array/push (store :owed) [q line]) (propagate e f))))
   (set (store :seq) q)
-  (put (store :offsets) q [off (dec (length line))])
-  (unless (get-in store [:types type]) (put (store :types) type @[]))
-  (array/push (get-in store [:types type]) q)
-  (index-session! store ev)
+  (index-event! store ev)
   (each f (store :listeners)
     (try (f ev) ([e] (eprint "store listener: " e))))
   ev)

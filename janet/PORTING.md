@@ -419,7 +419,9 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
     file, auth.json, `api_key_env`, `<ID>_API_KEY`) without running a
     `!command` key. How the TUI draws the order is the TUI's.
 - **Store.** An append-only JSONL event log (`history.jsonl`) with a
-  crash-safe tail repair and an OS file lock. Upstream keeps events in SQLite
+  crash-safe tail repair and an OS file lock. A write that fails is taken
+  back whole (`ncsys/write-at`: Janet's files can neither be cut nor say why
+  a flush failed). Upstream keeps events in SQLite
   (`history.db`) alongside request timings, usage rollups and spans. Janet
   has no SQLite binding, and adding one would be C beyond what TLS needs.
   Sessions, cursors and replay behave the same. The on-disk format differs,

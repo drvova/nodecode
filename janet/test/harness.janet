@@ -142,6 +142,15 @@
   (def c (if (= (chr "1") (version 0)) "2" "1"))
   (string c (string/slice version 1)))
 
+(defn stop-log
+  "The session log of the open store ST can be written no more, as when its
+  disk is gone. => a function that makes it writable again."
+  [st]
+  (def path (st :path))
+  (when (st :out) (file/close (st :out)))
+  (put st :path (string path ".gone/history.jsonl"))
+  (fn [] (put st :path path)))
+
 (defn wait-until [f &opt seconds]
   (def deadline (+ (os/clock :monotonic) (or seconds 10)))
   (var v nil)

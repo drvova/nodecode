@@ -847,6 +847,40 @@ static Janet cfun_lock_held(int32_t argc, Janet *argv) {
 #endif
 }
 
+/* ------------------------------------------------------------- the log */
+
+/* (write-at path offset bytes) -> nil: PATH becomes its first OFFSET bytes
+ * followed by BYTES, or stays those OFFSET bytes and the system's reason is
+ * raised.  The store's way back from a write that failed part way: Janet's
+ * files can neither be cut nor say why a flush failed. */
+#ifndef _WIN32
+static Janet cfun_write_at(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 3);
+    const char *path = janet_getcstring(argv, 0);
+    off_t offset = (off_t) janet_getnumber(argv, 1);
+    JanetByteView b = janet_getbytes(argv, 2);
+    struct stat st;
+    int why = 0;
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) janet_panic(strerror(errno));
+    int plain = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    if (plain && st.st_size < offset) {
+        close(fd);
+        janet_panic("the file is shorter than it was");
+    }
+    if (plain && st.st_size > offset && ftruncate(fd, offset) != 0) why = errno;
+    for (int32_t done = 0; !why && done < b.len;) {
+        ssize_t n = pwrite(fd, b.bytes + done, (size_t) (b.len - done), offset + done);
+        if (n >= 0) done += (int32_t) n;
+        else if (errno != EINTR) why = errno;
+    }
+    if (why && plain && ftruncate(fd, offset) != 0) { /* the next call cuts it */ }
+    close(fd);
+    if (why) janet_panic(strerror(why));
+    return janet_wrap_nil();
+}
+#endif
+
 /* --------------------------------------------------------------- Windows */
 /*
  * What Windows has in place of the POSIX calls the rest of the port reaches
@@ -2319,6 +2353,38 @@ static Janet cfun_pixels_png(int32_t argc, Janet *argv) {
     return png;
 }
 
+/* write-at (see the log, above). */
+static Janet cfun_write_at(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 3);
+    wchar_t *path = wide(janet_getcstring(argv, 0));
+    LARGE_INTEGER offset, size;
+    offset.QuadPart = (LONGLONG) janet_getnumber(argv, 1);
+    JanetByteView b = janet_getbytes(argv, 2);
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD why = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    janet_sfree(path);
+    if (!why) {
+        if (GetFileSizeEx(h, &size) && size.QuadPart < offset.QuadPart) {
+            CloseHandle(h);
+            janet_panic("the file is shorter than it was");
+        }
+        BOOL ok = SetFilePointerEx(h, offset, NULL, FILE_BEGIN) && SetEndOfFile(h);
+        for (DWORD done = 0, n = 0; ok && done < (DWORD) b.len; done += n)
+            ok = WriteFile(h, b.bytes + done, (DWORD) b.len - done, &n, NULL);
+        if (!ok) {
+            why = GetLastError();
+            if (SetFilePointerEx(h, offset, NULL, FILE_BEGIN)) SetEndOfFile(h);
+        }
+        CloseHandle(h);
+    }
+    if (why) {
+        SetLastError(why);
+        win_panic("write");
+    }
+    return janet_wrap_nil();
+}
+
 #define POSIX_ONLY(name) \
     static Janet name(int32_t argc, Janet *argv) { \
         (void) argc; (void) argv; \
@@ -3746,6 +3812,7 @@ static const JanetReg cfuns[] = {
     {"clipboard-put", cfun_clipboard_put, "(clipboard-put & format bytes)\n\nWindows: empty the clipboard and put each FORMAT's BYTES: :dib, :dibv5, :hdrop, :text (UTF-8, put as CF_UNICODETEXT) or a registered format's name; whether it took."},
     {"desktop-notice", cfun_desktop_notice, "(desktop-notice title body &opt seconds)\n\nWindows: a notification-area balloon (a toast on Windows 10 and 11) of TITLE and BODY, removed once it times out or is dismissed, or after SECONDS (10); whether the shell took it."},
     /* ---- win-native-archive ---- */
+    {"write-at", cfun_write_at, "(write-at path offset bytes)\n\nMake PATH its first OFFSET bytes followed by BYTES; a write that fails leaves those OFFSET bytes and raises the system's reason."},
     {"touch-folder", cfun_touch_folder, "(touch-folder path)\n\nWindows: PATH's last-write time made now, a folder's too (os/touch refuses one there)."},
     /* ---- win-native-proc ---- */
     {"pixels-png", cfun_pixels_png, "(pixels-png width height channels data)\n\nWindows: RGB (3) or RGBA (4) pixel rows as a PNG's bytes, by the Windows Imaging Component; nil when it could not."},
