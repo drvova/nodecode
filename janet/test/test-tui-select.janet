@@ -328,6 +328,24 @@
     (frame/update model (msg/mouse :release 3 y :button :left))
     (check (not (model :follow-bottom)) "a scroll meanwhile is the reader's own")))
 
+(deftest "select: a press beside the transcript's words marks its rows, not the screen's bars"
+  (def model (m/make-model :session-id "s-side"))
+  (def code (string/join (seq [i :range [0 60]] (string "  line " i " " (string/repeat "word " (if (= 0 (% i 7)) 25 2)) "end")) "\n"))
+  (array/push (get-in model [:state :tail-rows]) (ig/make-row {:kind :text :role "assistant" :text (string "```\n" code "\n```") :hydrated true}))
+  (frame/update model (msg/window-size 100 30))
+  (frame/render-state model)
+  (frame/scroll-transcript model :page-up)
+  (def y (+ 5 (m/band-top model)))
+  (defn copy [x to]
+    (frame/update model (msg/mouse :click x y :button :left))
+    (frame/update model (msg/mouse :motion to (+ y 9) :button :left))
+    (frame/update model (msg/mouse :release to (+ y 9) :button :left))
+    (model :selection-text))
+  (def want (copy 3 97))
+  (check (and (string/find want code) (string/find "\n" want)) (string/format "the code's own rows: %q" want))
+  (each x [1 2] (check (= want (copy x 100)) (string/format "from column %d: %q" x (model :selection-text))))
+  (check (nil? (model :selection)) "no mark on the frame's cells"))
+
 (deftest "select: a drag past the band's edge scrolls and carries the point"
   (def w (band-of 4 (seq [i :range [0 20]] (string "row " i))))
   (m/band-window-goto-bottom w)

@@ -313,7 +313,9 @@
         # A click on the home screen's mark plays its glint again.
         (mark-at? model y)
         (do (paint/play-mark-glow model :shine) (frame/render-state model) [model nil false])
-        (let [pos (select/transcript-position model x y)
+        (let [[_ _ left right] (select/transcript-lane model)
+              # Beside the words, a row is pressed at its nearer end.
+              pos (select/transcript-position model (max (inc left) (min (inc right) x)) y)
               last-press (model :last-press)
               now (select/now-ms)
               again (and last-press (= [x y] (last-press 0)) (< (- now (last-press 1)) select/double-click-ms))
