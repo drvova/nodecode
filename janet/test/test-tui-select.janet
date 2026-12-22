@@ -1544,9 +1544,10 @@
   # A longer one says it goes on above, and a taller window shows no less of it.
   (each [w h] [[40 16] [40 17] [40 18] [60 15] [60 16]]
     (def rows (screen w h 140))
-    (def at (find-index |(string/find "lines above" $) rows))
+    (def at (find-index |(or (string/find "lines above" $) (string/find "line above" $)) rows))
+    (def end (find-index |(string/has-suffix? "139,140" $) rows))
     (check at (string/format "%dx%d counts the lines above the reply's end: %q" w h rows))
-    (check (and at (string/has-suffix? "140" (rows (+ at 4)))) (string/format "%dx%d shows four rows of it under the count: %q" w h rows))))
+    (check (and at end (>= (- end at) 4)) (string/format "%dx%d shows four rows of it or more under the count: %q" w h rows))))
 
 (deftest "a reply's slash commands and units are no file links; its paths still are"
   (defn links [text]
@@ -1560,5 +1561,37 @@
   (each path ["/notes.txt" "/tmp/" "/tmp/x" "~/x" "./x"]
     (check (= 1 (length (links (string "see " path " now")))) (string path " in prose"))
     (check (= path (string/join (map first (links (string "see `" path "` now"))))) (string path " in code"))))
+
+(deftest "band: a footed window lends its header's blanks to a cut reply, so it never shows less of it than a 13-row one"
+  (def six (string "/rename is a client command, and I can't run it from here, so nothing was renamed. To rename the session, "
+                   "send the command again on its own line, in UTF-8, so the title arrives intact. If you meant something else, "
+                   "tell me what you'd like me to do with the text."))
+  (def long (string/join (seq [i :range [0 40]] (string "word" i " and more")) " "))
+  (defn shown [w h reply]
+    (def model (m/make-model :session-id "s-pads-footed"))
+    (frame/update model (msg/window-size w h))
+    (def at "2026-12-20T04:38:00Z")
+    (defn turn [tid prompt answer]
+      (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" prompt}] "disposition" "started" "role" "user"} "metadata" {"turn_id" tid "occurred_at" at}})
+      (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" answer}} "metadata" {"turn_id" tid "occurred_at" at}})
+      (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" tid "occurred_at" at}}))
+    (turn "t1" "Write a report" (string/join (seq [i :range [0 6]] (string "Para " i " of the report, long enough to wrap at narrow widths.")) "\n\n"))
+    (turn "t2" "The ask" reply)
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (def rows (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+    [rows (model :band-lent)])
+  (each h (range 13 21)
+    (def [rows] (shown 60 h six))
+    (check (find |(string/has-prefix? "/rename is a client command" $) rows) (string/format "60x%d shows the reply's first line: %q" h rows))
+    (check (find |(string/has-suffix? "with the text." $) rows) (string/format "60x%d shows the reply's last line: %q" h rows)))
+  # A reply no blank would show whole: as many of its rows as at 13.
+  (each h (range 13 18)
+    (def [rows] (shown 70 h long))
+    (check (= 6 (count |(string/find " and more" $) rows)) (string/format "70x%d: the long reply's rows: %q" h rows)))
+  # Tall, the header keeps its blanks over a reply they would not show whole, and over one that shows.
+  (each [w h reply] [[70 20 long] [60 24 six] [60 40 "Fine, done."]]
+    (check (nil? ((shown w h reply) 1)) (string/format "%dx%d: the header stands on its own row" w h))))
 
 (finish)

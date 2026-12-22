@@ -791,6 +791,19 @@
   (def top (band-window-offset w))
   (if (band-window-pinned w) (get (band-content-run w top) 0 top) top))
 
+(defn band-reply-whole?
+  "Whether a band HEIGHT rows tall over W, at its bottom, shows the newest
+  prompt's answer from its first row (its summary may give way); true
+  with no prompt."
+  [w height]
+  (def w (unshown-summary w height))
+  (def ended (band-window-ending w))
+  (if-let [span (last (or (w :prompt-spans) []))
+           opens (band-window-after-prompt w span)]
+    (and (<= (- (ended :count) (band-trailing-blanks ended) opens) height)
+         (<= (band-window-content-top (put w :top (band-window-max-offset w))) opens))
+    true))
+
 (defn band-window-open-on
   "Scroll W so the first content row it draws is ROW: under a pinned
   prompt and its count, which cover the rows the offset names, the offset
@@ -1185,13 +1198,20 @@
                             (let [now (band-reading band base)]
                               (and (< 0 now 3) (>= (band-reading band (+ base 2)) now)))) :header-pads
                        (not (shell-footer? h)) nil
-                       # Footed, a band a tall draft or a note leaves under
-                       # five rows takes one blank or both where it would
-                       # cut the reply: the reply whole, or more of it, five
-                       # rows counting the lines above (counted-band-rows).
-                       (and (not docked) (< 1 base counted-band-rows) (< 0 (band-reading band base) 3))
-                       (if (= 1 (- counted-band-rows base)) :header-pad :header-pads)
-                       (not docked) nil
+                       # Footed, the footer and the box take three rows more:
+                       # a newest reply cut by the band takes the blank or
+                       # two that show it whole, and in a band under the six
+                       # rows a 13-row window has, both, whole or not.  A
+                       # taller band under a running turn takes none: its
+                       # reply grows past the size they fit in a moment, and
+                       # the header would move up and back.
+                       (not docked)
+                       (unless (band-reply-whole? band base)
+                         (case (when (or (< base 6) (not (model :turn-in-flight)))
+                                 (find |(band-reply-whole? band (+ base $)) [1 2]))
+                           1 :header-pad
+                           2 :header-pads
+                           (when (< base 6) :header-pads)))
                        (neg? base) nil
                        (if (model :turn-in-flight) (< base 3)
                          (> (max ;(seq [k :range [1 4]] (band-reading band (+ base k)))) (band-reading band base))) :header))
