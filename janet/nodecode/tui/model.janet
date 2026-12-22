@@ -626,7 +626,10 @@
     (def hidden (- content-start after))
     # One row covered is shown, not counted: the count takes its place.
     (when (pos? spacer) (array/push prefix (cond (= 1 hidden) [(dec content-start) 1]
-                                                 (pos? hidden) [:hidden (band-rows-lines w after content-start)] :spacer)))
+                                                 # With no row of the prompt over it, the
+                                                 # count is of all above, as with no pin.
+                                                 (pos? hidden) [:hidden (band-rows-lines w (if (pos? rows) after 0) content-start)]
+                                                 :spacer)))
     (set top content-start)
     (-= room (+ rows spacer)))
   # Nor does a window cut at its top, pinned or not.

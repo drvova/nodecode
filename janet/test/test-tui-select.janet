@@ -1641,4 +1641,27 @@
   (def [_ plains] (lay/llines-rows (md/markdown-llines "see <https://example.com/auto>." 60) 60))
   (check (find |(string/find "see https://example.com/auto." $) plains) (string/format "%q" plains)))
 
+(deftest "band: with no prompt on screen, the count of the lines above is of the whole transcript's at every height"
+  (def events @[])
+  (defn shown [w h]
+    (def model (m/make-model :session-id "s-count"))
+    (frame/update model (msg/window-size w h))
+    (each [id type payload] events
+      (ig/apply-event (model :state) {"type" type "payload" payload "metadata" {"turn_id" id "occurred_at" "2026-12-20T04:38:00Z"}}))
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  (defn ask [id text how] [id "turn.input_committed" {"content" [{"type" "text" "text" text}] "disposition" how "role" "user"}])
+  (defn say [id text] [id "turn.assistant_message_completed" {"message" {"content" text}}])
+  (defn done [id] [id "turn.completed" {"rounds" 1}])
+  (array/concat events [(ask "t1" "Write a report" "started") (say "t1" "Para one.\n\nPara two.\n\nPara three.") (done "t1")
+                        (ask "t2" "The ask" "started") (say "t2" (string/join (seq [i :range [0 60]] (string "words" i " here")) " ")) (done "t2")])
+  (each w [60 70 90]
+    (each h (range 12 18)
+      (def rows (shown w h))
+      (def said (scan-number (get (peg/match ~(* "↑ " (<- :d+)) (or (find |(string/has-prefix? "↑ " $) rows) "")) 0 "-1")))
+      (check (or (index-of "Para three." rows) (find |(string/has-prefix? "The ask" $) rows) (> said 10))
+             (string/format "%dx%d counts the older turn's lines too: %q" w h rows)))))
+
 (finish)
