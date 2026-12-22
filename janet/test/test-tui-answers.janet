@@ -2092,4 +2092,22 @@
   (answer (first (moves sent)) @{"status" "rejected" "code" "connection_lost" "message" "the connection was lost before it answered"})
   (check (= "Not moved: the connection was lost before it answered" (status-said model)) (status-said model)))
 
+(deftest "gateway setup: a step at work says what it does, and for how long"
+  (def [model held answer settle] (late-shell {}))
+  (enter-line model "/gateway setup discord")
+  (settle)
+  (check (string/find "Reading the channels…" (painted-rows model)) (painted-rows model))
+  (put ((dialog/current model) :setup) :doing ["Reading the channels…" (- (os/clock :monotonic) 12.2)])
+  (settle)
+  (check (string/find "Reading the channels… 12s" (painted-rows model)) (painted-rows model))
+  (press model :escape)
+  (def [model held answer settle lane give] (setup-shell))
+  (check (string/find "Turning on Discord…" (painted-rows model)) (painted-rows model))
+  (give)
+  (type-string model "made-up")
+  (press model :enter)
+  (settle)
+  (check (string/find "Saving…" (painted-rows model)) (painted-rows model))
+  (check (not (string/find "made-up" (painted-rows model))) "the token is not shown"))
+
 (finish)

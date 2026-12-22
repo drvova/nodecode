@@ -156,7 +156,20 @@
 
 (defn channel-label [setup] (if (setup :channel) (display-label (setup :channel)) "a channel"))
 
-(defn- call [setup method path &opt body] ((setup :call) method path body))
+(defn- call
+  "METHOD PATH BODY asked of the organism; :doing is [what that is, in
+  words, since when], for a UI to show while it waits."
+  [setup method path &opt body]
+  (put setup :doing
+       [(case path
+          "/api/gateway/cells" (cond (nil? body) "Reading the channels…"
+                                     (string "Turning " (if (body "on") "on " "off ") (channel-label setup) "…"))
+          "/api/gateway/config" (if body "Saving…" "Reading the settings…")
+          "/api/gateway/config/probe" (if (body "field") (string "Asking " (channel-label setup) "…") "Checking the token…")
+          "/api/channels" (string "Waiting for " (channel-label setup) " to connect…")
+          "Starting the channels…")
+        (os/clock :monotonic)])
+  ((setup :call) method path body))
 
 (defn- save
   "Write BODY to the config, then THEN; :unsaved says it was refused, and

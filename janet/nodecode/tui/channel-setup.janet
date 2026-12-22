@@ -16,6 +16,7 @@
 # centred sheet with its per-step illustrations.
 
 (import ../channel-setup :as cs)
+(import ../util)
 (import ../verbs)
 (import ./gateway :as gw)
 (import ./dialog)
@@ -102,6 +103,7 @@
   back in the field."
   [model setup f &opt typed]
   (put setup :busy true)
+  (put setup :doing nil)
   (put setup :unsaved nil)
   (refresh model setup)
   (def busy (dialog/current model))
@@ -127,6 +129,9 @@
                                                                      :near near)))
                          (refresh model setup))))))
 
+(defn- waiting-text "What SETUP's open step waits for on the platform, on one line; nil at any other step." [setup]
+  (when (= :wait (setup :step)) (string/replace-all "\n" " " (or (setup :wait) ""))))
+
 (defn step-dialog
   "The open step of SETUP as a dialog."
   [model setup]
@@ -142,7 +147,15 @@
   (defn close-row [& kv] (row :label "Close" :value :close ;kv))
   (def d (wrapped-summary model setup (cond
     (setup :busy)
-    (dialog/picker-dialog :title title :rows @[] :empty-label "…" :hint "esc close" ;common)
+    # What it does now, and past a second for how long; a wait asking again
+    # goes on saying what it waits for.
+    (dialog/picker-dialog :title title :rows @[] :empty-label (or (waiting-text setup) "…") :hint "esc close"
+                          :on-tick (fn [_ d]
+                                     (def [words since] (or (setup :doing) ["…" (os/clock :monotonic)]))
+                                     (def secs (math/floor (- (os/clock :monotonic) since)))
+                                     (def shown (string (or (waiting-text setup) words)
+                                                        (if (pos? secs) (string " " (util/duration-text secs)) "")))
+                                     (unless (= shown (d :empty-label)) (put d :empty-label shown) true)) ;common)
     (= :channel (setup :step))
     (dialog/picker-dialog :title title :context "Which channel?" :hint "enter select  esc close  ↑↓ navigate"
                           :rows (seq [[i [id r]] :pairs (setup :cells)]
@@ -213,7 +226,7 @@
     (= :wait (setup :step))
     (let [since (os/clock :monotonic)
           d (dialog/picker-dialog :title title :context "Waiting" :rows @[]
-                                  :empty-label (string/replace-all "\n" " " (or (setup :wait) ""))
+                                  :empty-label (waiting-text setup)
                                   :hint (string "asking again every " cs/poll-seconds " s  esc close") ;common)]
       (put d :on-tick (fn [model d]
                         (when (and (not (setup :busy)) (>= (- (os/clock :monotonic) since) cs/poll-seconds))
