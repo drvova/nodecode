@@ -1286,11 +1286,8 @@
                            # back: scrolled up, it would look as if nothing moved.
                            (do (frame/pin-transcript-bottom model)
                              (show model (navigated-text model cmd r) :held true :wrap true)
-                             # Back at the start, the session is still this one:
-                             # the turns the rewind left, or true where uncounted.
-                             (put model :rewound-to-start
-                                  (when (= "" (get-in r ["response" "turn_id"]))
-                                    (let [n (get-in r ["response" "undone_turns"])] (if (and (number? n) (pos? n)) n true))))
+                             # Back at the start, the session is still this one.
+                             (put model :rewound-to-start (= "" (get-in r ["response" "turn_id"])))
                              (when (and (model :rewound-to-start) name
                                         (not (format/text? (model :session-title))) (not (format/text? (model :session-label))))
                                (put model :session-label name))

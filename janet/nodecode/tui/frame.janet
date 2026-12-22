@@ -1023,9 +1023,8 @@
   (MODEL's :rewound-to-start) still holds its turns: its empty transcript
   says so in a line, so the screen is that session's, header and meter on
   it, not a new session's landing; in a fork it stands under the line that
-  names what it was forked from.  It counts the turns the rewind left
-  where the gateway said how many (a number in :rewound-to-start); said
-  again, it takes the old line's place."
+  names what it was forked from.  Said again, it takes the old line's
+  place."
   [model]
   (def back (m/rewound-way-back model))
   (when (and back (paint/holds-no-turn? model))
@@ -1123,9 +1122,9 @@
         (ig/ingest-pending-input-fact (model :state) (q "text") :prompt-id (q "prompt_id") :steer (q "steer")))
       (put model :replaying false)
       # A fork was forked after a turn: one opened with none on its chain
-      # was rewound to its start, how many turns back is not said.
+      # was rewound to its start.
       (when (and (get from "turn_id") (p "replay_chunk_final") (nil? (p "resumed_after"))
-                 (nil? (model :rewound-to-start)) (paint/holds-no-turn? model))
+                 (paint/holds-no-turn? model))
         (put model :rewound-to-start true))
       (note-rewound-start model)
       # A session opened after an eviction its newest round came before:

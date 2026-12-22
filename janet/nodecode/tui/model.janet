@@ -1043,13 +1043,10 @@
 
 (defn rewound-way-back
   "How the turns a rewind to the start left MODEL's session come back, nil
-  when it was not rewound there: it counts them where the gateway said how
-  many (a number in :rewound-to-start)."
+  when it was not rewound there.  It counts none: /redo takes back one move,
+  however many led here, and /tree reaches every turn."
   [model]
-  (when-let [n (model :rewound-to-start)]
-    (string "/redo or /tree brings "
-            (cond (= n 1) "the turn" (number? n) (string "the " (util/plural n "turn")) "the turns")
-            " back")))
+  (when (model :rewound-to-start) "/redo goes forward, /tree lists every turn"))
 
 (defn session-directory
   "The folder MODEL's session works in, where its tools run: the one the
