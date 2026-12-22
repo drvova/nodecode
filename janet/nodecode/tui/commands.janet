@@ -1977,6 +1977,9 @@
                "rename" "/snapshots rename NAME NEW"))
   (def name (get words 1))
   (def what (if (= verb "rename") "a NAME and the NEW one" "one NAME"))
+  # What the organism refuses (NEW taken, say) keeps the line to fix too.
+  (def line (typed-line "snapshots" args))
+  (defn refuse [model text] (composer/refuse-line model line text))
   (cond
     (< (length words) wants)
     (refuse-args model "snapshots" args (verbs/missing-word-text verb (if (= verb "rename") what "a NAME") usage :command "snapshots"))
@@ -1997,10 +2000,10 @@
         (refuse-args model "snapshots" args why)
         (admin-call model "image-rename" [name new]
                     (fn [model out error-p]
-                      (if error-p (show model (util/capitalized (string/trim out)) :error-p true)
+                      (if error-p (refuse model out)
                         (show model (if (= name new) (string name " keeps its name") (string "Renamed " name " to " new))))))))
     (admin-call model (string "image-" verb) [name]
-                (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p)))))
+                (fn [model text error-p] (if error-p (refuse model text) (show model (util/capitalized (string/trim text))))))))
 
 (defn- step-checkpoint
   "/undo or /redo (DIRECTION): a refusal keeps the line typed, to send again."

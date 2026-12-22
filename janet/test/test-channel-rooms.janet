@@ -463,6 +463,9 @@
   (check (= "/channels paired takes nothing after it (not “extra”)" (why-of "paired extra")) (why-of "paired extra"))
   (check (= "/channels status takes nothing after it (not “x”)" (why-of "Status x")) (why-of "Status x"))
   (check (= "pair takes a code: /channels pair CODE" (why-of "pair")) "no code still asks for it")
+  # A code nobody was given and an id nobody has are refused, not answered: the shell keeps the line.
+  (check (= "no such pairing code standing; the person can write to the bot again for a new one" (why-of "pair ABCD")) (why-of "pair ABCD"))
+  (check (= "nobody paired has the id 99" (why-of "unpair 99")) (why-of "unpair 99"))
   (check (deep= ((k 'channels-command) "" outside) ((k 'channels-command) "status" outside)) "status answers as the bare command does"))
 
 (deftest "/channels, /sethome and /voice take a choice begun as that choice"

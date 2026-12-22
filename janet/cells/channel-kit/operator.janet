@@ -112,32 +112,46 @@
         (tell-operator (string id ": " name " (" user ") wrote to the bot and asks to be let in; /channels pair <their code> does it")
                        :host host)))))
 
-(defn pair
-  "Let in the person CODE was given to: what happened, as a line."
+(defn- code-key "CODE as pairing-codes keys it." [code] (string/ascii-upper (string/replace-all " " "" (or code ""))))
+
+(defn pair-refusal
+  "Why CODE lets nobody in, or nil: none standing by it, or its channel
+  not running."
   [code]
-  (def key (string/ascii-upper (string/replace-all " " "" (or code ""))))
-  (def entry (pairing-codes key))
-  (def host (and entry (hosts (entry :host))))
+  (def entry (pairing-codes (code-key code)))
   (cond
     (or (nil? entry) (> (- (util/now-ms) (entry :at)) pairing-code-ms))
     "no such pairing code standing; the person can write to the bot again for a new one"
-    (nil? host) (string "the " (entry :host) " channel is not running")
-    (let [user (entry :user)
-          id (host :id)]
-      (put pairing-codes key nil)
-      (save-paired id [;(filter |(not= user ($ "id")) (paired id))
-                       @{"id" user "name" (entry :name) "at" (util/iso-time)}])
-      ((host :enqueue) nil (fn [] ((host :post) (entry :target) "You're in: the operator let you in. Ask away." :what "pairing welcome")))
-      (string id ": " (entry :name) " (" user ") is let in"))))
+    (nil? (hosts (entry :host))) (string "the " (entry :host) " channel is not running")))
+
+(defn pair
+  "Let in the person CODE was given to: what happened, as a line."
+  [code]
+  (or (pair-refusal code)
+      (let [key (code-key code)
+            entry (pairing-codes key)
+            host (hosts (entry :host))
+            user (entry :user)
+            id (host :id)]
+        (put pairing-codes key nil)
+        (save-paired id [;(filter |(not= user ($ "id")) (paired id))
+                         @{"id" user "name" (entry :name) "at" (util/iso-time)}])
+        ((host :enqueue) nil (fn [] ((host :post) (entry :target) "You're in: the operator let you in. Ask away." :what "pairing welcome")))
+        (string id ": " (entry :name) " (" user ") is let in"))))
+
+(defn- paired-on "The hosts USER is paired on." [user]
+  (seq [id :in (sort (keys hosts)) :when (find |(= user ($ "id")) (paired id))] id))
+
+(defn unpair-refusal "Why USER cannot be unpaired, or nil." [user]
+  (when (empty? (paired-on user)) (string "nobody paired has the id " user)))
 
 (defn unpair
   "Take back the pairing of USER on every host: a line."
   [user]
-  (def ids (seq [id :in (sort (keys hosts)) :when (find |(= user ($ "id")) (paired id))] id))
-  (each id ids (save-paired id (filter |(not= user ($ "id")) (paired id))))
-  (if (empty? ids)
-    (string "nobody paired has the id " user)
-    (string (string/join ids ", ") ": " user " is no longer let in")))
+  (or (unpair-refusal user)
+      (let [ids (paired-on user)]
+        (each id ids (save-paired id (filter |(not= user ($ "id")) (paired id))))
+        (string (string/join ids ", ") ": " user " is no longer let in"))))
 
 (defn pairing-report
   "Who is paired on every host, and how many codes stand."

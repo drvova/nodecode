@@ -1697,6 +1697,14 @@ print(json.dumps(res))
   (run-line model "/snapshots rename before-tests keep")
   (check (deep= ["image-rename" "before-tests" "keep"] asked) (string/format "%q" asked))
   (check (= "Renamed before-tests to keep" (status-said model)) (status-said model))
+  # The organism's own refusal keeps the line too.
+  (each [line said] [["/snapshots rename before-tests keep" "a snapshot named keep is already kept here"]
+                     ["/snapshots switch before-tests" "snapshot before-tests was taken by another build"]]
+    (set commands/admin-call (fn [model op args then] (then model said true)))
+    (run-line model line)
+    (check (= (util/capitalized said) (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line " stays on the line: " (editor/value (model :editor))))
+    (history/replace-composer-text model ""))
   (set commands/admin-call was-admin)
   (set commands/snapshot-names was)
   (frame/update model @{:type :slash-output :text "No snapshot named x is kept here" :error-p true :line "/snapshots switch x"})

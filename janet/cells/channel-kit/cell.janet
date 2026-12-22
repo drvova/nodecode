@@ -225,11 +225,11 @@
     # Refused, not answered: a room says `/channels: …' and a shell keeps the line.
     "pair" (case (length words)
              1 (error (verbs/missing-word-text "pair" "a code" "/channels pair CODE"))
-             2 (pair (words 1))
+             2 (if-let [why (pair-refusal (words 1))] (error why) (pair (words 1)))
              (error (verbs/extra-words-text (first words) (array/slice words 2) "/channels pair takes one code")))
     "unpair" (case (length words)
                1 (error (verbs/missing-word-text "unpair" "a user id" "/channels unpair USER"))
-               2 (unpair (words 1))
+               2 (if-let [why (unpair-refusal (words 1))] (error why) (unpair (words 1)))
                (error (verbs/extra-words-text (first words) (array/slice words 2) "/channels unpair takes one user id")))
     # status is the bare report by name, as the command's description offers it.
     "status" (if (= 1 (length words)) [(channels-report) (channels-panel session-id)]
