@@ -1802,13 +1802,14 @@
   effort and the rungs it offers, or provider and model null when none is
   configured -- side work then runs on each session's own target.
   effort_set says whether the pin names its rung: without one, effort is
-  the lightest, Default's."
+  the lightest, Default's.  A pick's answer adds effort_dropped, the rung
+  set before that the new model lacks."
   []
   (def [p m effort configured] (side/auxiliary-model))
   @{"provider" (if configured p :null) "model" (if configured m :null)
     "effort" (if configured (or effort :null) :null)
     "effort_set" (truthy? (get (side/pin-of "auxiliary_model") "effort"))
-    "efforts" (if configured (filter |(not= "off" $) provider/efforts) @[])})
+    "efforts" (if configured (side/auxiliary-efforts p m) @[])})
 
 (route "/api/gateway/auxiliary-model"
        (fn [req]
@@ -1826,11 +1827,14 @@
                     (when m
                       (when-let [why (model-unoffered (or p ((provider/target) "provider")) m)]
                         (refuse 400 "unknown_provider" why)))
-                    (try (side/select-auxiliary-model m :provider p :effort effort :effort-given (names? req "effort"))
-                      ([e] (if (and (dictionary? e) (e :effort-refusal))
-                             (refuse 400 "effort_unsupported" (e :effort-refusal))
-                             (refuse 400 "unknown_provider" (string e)))))
-                    (auxiliary-json))
+                    (def [_ _ dropped]
+                      (try (side/select-auxiliary-model m :provider p :effort effort :effort-given (names? req "effort"))
+                        ([e] (if (and (dictionary? e) (e :effort-refusal))
+                               (refuse 400 "effort_unsupported" (e :effort-refusal))
+                               (refuse 400 "unknown_provider" (string e))))))
+                    (def out (auxiliary-json))
+                    (when dropped (put out "effort_dropped" dropped))
+                    out)
            (error-response 405 "method_not_allowed" "auxiliary-model is a GET or a POST"))))
 
 (defn decider-json

@@ -52,44 +52,35 @@
     (when-let [s (store/session (organism/store) sid)]
       (when (s "model") s))))
 
+(defn- ladder-of
+  "The (PROVIDER, MODEL) target's own rungs (provider/effort-ladder), the
+  default target's when neither is given; nil when it does not reason."
+  [provider-name model]
+  (def t (if (or provider-name model) {"provider" provider-name "model" model} (provider/target)))
+  (if (and (t "provider") (t "model"))
+    (provider/effort-ladder (t "provider") (t "model"))
+    provider/efforts))
+
+(defn auxiliary-efforts
+  "The rungs PROVIDER-NAME's MODEL offers side work, lightest first: its own
+  ladder without off, empty when it does not reason."
+  [provider-name model]
+  (filter |(not= "off" $) (or (ladder-of provider-name model) [])))
+
 (defn auxiliary-model
   "[PROVIDER MODEL EFFORT CONFIGURED]: the target side work runs on --
   general.auxiliary_model when one is configured, its effort the configured
-  rung or else the lightest; otherwise SID's own target (its pin over the
-  default) at the lightest rung. CONFIGURED says which."
+  rung or else the lightest the model offers; otherwise SID's own target
+  (its pin over the default) at its lightest rung. CONFIGURED says which."
   [&opt sid]
   (def pin (pin-of "auxiliary_model"))
   (def own (session-pin sid))
   (def t (provider/target (if pin
                             {"provider" (pin "provider") "model" (pin "model")}
                             {"provider" (and own (own "provider")) "model" (and own (own "model"))})))
-  [(t "provider") (t "model") (or (and pin (pin "effort")) (get provider/efforts 1)) (truthy? pin)])
-
-(defn select-auxiliary-model
-  "Make PROVIDER's MODEL general.auxiliary_model -- the one place an
-  auxiliary pick is made. A nil MODEL takes it out: side work runs on each
-  session's own target again. With EFFORT-GIVEN, EFFORT is the pin's rung
-  (nil the lightest); without it an effort already set stays. PROVIDER
-  defaults to the default model's. An unknown provider or rung refuses
-  before anything moves. Returns [PROVIDER MODEL]."
-  [model &named provider effort effort-given]
-  (if (nil? model)
-    (do (config/set-in! ["general" "auxiliary_model"] nil) [nil nil])
-    (let [p (or provider ((provider/target) "provider"))
-          t (provider/target {"provider" p "model" model})]
-      (when (or (nil? p) (nil? (t "spec")))
-        (error (string "no provider named " (or p "(none)") " is configured")))
-      (when (and effort-given effort)
-        (def ladder (provider/effort-ladder p model))
-        (unless (and ladder (index-of effort ladder))
-          (error {:effort-refusal (if ladder (string "this target's rungs are " (string/join ladder ", "))
-                                    (string p "/" model " does not reason: it has no effort to pick"))})))
-      (def old (pin-of "auxiliary_model"))
-      (def e (if effort-given effort (and old (old "effort"))))
-      (config/set-in! ["general" "auxiliary_model"] nil)
-      (config/set-in! ["general" "auxiliary_model"]
-                      (merge @{"provider" p "model" model} (if e {"effort" e} {})))
-      [p model])))
+  [(t "provider") (t "model")
+   (or (and pin (pin "effort")) (first (auxiliary-efforts (t "provider") (t "model"))) (get provider/efforts 1))
+   (truthy? pin)])
 
 (defn- record-side-call
   "The side call's spend as a side_call.usage fact of SID, PURPOSE what it
@@ -230,15 +221,6 @@
   [value]
   (and (string? value) (= (string/ascii-lower value) auto-effort)))
 
-(defn- ladder-of
-  "The (PROVIDER, MODEL) target's own rungs (provider/effort-ladder), the
-  default target's when neither is given; nil when it does not reason."
-  [provider-name model]
-  (def t (if (or provider-name model) {"provider" provider-name "model" model} (provider/target)))
-  (if (and (t "provider") (t "model"))
-    (provider/effort-ladder (t "provider") (t "model"))
-    provider/efforts))
-
 (defn effort-choices
   "What an effort pick on the (PROVIDER, MODEL) target (the default's when
   none is given) may name: its ladder, then auto while a decider is pinned
@@ -264,6 +246,33 @@
     (index-of effort ladder) nil
     (string (describe effort) " is not a reasoning effort " (t "provider") "/" (t "model") " offers; the ladder: "
             (string/join (if no-auto ladder (effort-choices :provider provider :model model)) " "))))
+
+(defn select-auxiliary-model
+  "Make PROVIDER's MODEL general.auxiliary_model -- the one place an
+  auxiliary pick is made. A nil MODEL takes it out: side work runs on each
+  session's own target again. With EFFORT-GIVEN, EFFORT is the pin's rung
+  (nil the lightest); without it an effort already set stays where MODEL
+  offers it. PROVIDER defaults to the default model's. An unknown provider
+  or rung refuses before anything moves. Returns [PROVIDER MODEL DROPPED],
+  DROPPED the rung set before that MODEL lacks."
+  [model &named provider effort effort-given]
+  (if (nil? model)
+    (do (config/set-in! ["general" "auxiliary_model"] nil) [nil nil])
+    (let [p (or provider ((provider/target) "provider"))
+          t (provider/target {"provider" p "model" model})]
+      (when (or (nil? p) (nil? (t "spec")))
+        (error (string "no provider named " (or p "(none)") " is configured")))
+      # No side call has a decider to pick its rung: auto is none of them.
+      (defn refusal [e] (effort-refusal e :no-auto true :provider p :model model))
+      (when-let [why (and effort-given (refusal effort))]
+        (error {:effort-refusal why}))
+      (def old (unless effort-given (get (pin-of "auxiliary_model") "effort")))
+      (def dropped (when (refusal old) old))
+      (def e (if effort-given effort (unless dropped old)))
+      (config/set-in! ["general" "auxiliary_model"] nil)
+      (config/set-in! ["general" "auxiliary_model"]
+                      (merge @{"provider" p "model" model} (if e {"effort" e} {})))
+      [p model dropped])))
 
 (registry/defl effort-rubrics
   "Each rung's rubric for the decider; a rung not here goes by its label alone."

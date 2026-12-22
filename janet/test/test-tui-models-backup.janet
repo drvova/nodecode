@@ -73,7 +73,7 @@
   (check (= "m2" (config/get-in ["general" "auxiliary_model" "model"])))
   (def e (cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "acme" "model" "m2" "effort" "high"}))
   (check (= "high" (e "effort")))
-  (check (string/find "rungs" (caught |(cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "acme" "model" "m2" "effort" "loud"}))))
+  (check (string/find "the ladder: off minimal low" (caught |(cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "acme" "model" "m2" "effort" "loud"}))))
   (check (string/find "no provider named" (caught |(cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "nope" "model" "x"}))))
   (check (= :null ((cells/api "POST" "/api/gateway/auxiliary-model" {"model" :null}) "model")) "null takes it out")
   (check (nil? (config/get-in ["general" "auxiliary_model"])))
@@ -1504,5 +1504,31 @@
     (check (and (string/find "Models" (strip)) (not (string/find "acme" (strip)))) (string "Backup: " (strip)))
     (check (index-of "1. Other One" (visible model)) (string/format "the backup by its name: %j" (visible model)))
     (dialog/set-dialog model nil)))
+
+(deftest "route: every rung the auxiliary ladder lists is one its model takes, and a rung the next model lacks is dropped"
+  (def saved (config/get-in ["providers" "acme" "models"]))
+  (defn ladder [& rungs] [{"type" "effort" "values" rungs}])
+  (config/set-in! ["providers" "acme" "models"]
+                  @[@{"id" "m1" "reasoning_options" (ladder "minimal" "low" "high")}
+                    @{"id" "m2" "reasoning_options" (ladder "low" "high")}])
+  (config/invalidate)
+  (defer (do (config/set-in! ["providers" "acme" "models"] saved)
+           (config/invalidate)
+           (cells/api "POST" "/api/gateway/auxiliary-model" {"model" :null}))
+    (each m ["m1" "m2"]
+      (cells/api "POST" "/api/gateway/auxiliary-model" {"model" :null})
+      (def v (cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "acme" "model" m}))
+      (check (= (first (v "efforts")) (v "effort")) (string/format "Default is the lightest it offers: %j" v))
+      (each e (v "efforts")
+        (def r (try (cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "acme" "model" m "effort" e}) ([err] (string err))))
+        (check (and (dictionary? r) (= e (r "effort"))) (string/format "%s at %s: %j" m e r))))
+    (cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "acme" "model" "m1" "effort" "minimal"})
+    (def moved (cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "acme" "model" "m2"}))
+    (check (= "minimal" (moved "effort_dropped")) (string/format "the drop is said: %j" moved))
+    (check (= [false "low"] [(moved "effort_set") (moved "effort")]) (string/format "m2 runs at its own lightest: %j" moved))
+    (check (nil? (config/get-in ["general" "auxiliary_model" "effort"])) "no rung m2 lacks is kept in the config")
+    (cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "acme" "model" "m2" "effort" "high"})
+    (def back (cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "acme" "model" "m1"}))
+    (check (= [nil "high"] [(back "effort_dropped") (back "effort")]) (string/format "a rung both have is carried: %j" back))))
 
 (finish)
