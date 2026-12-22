@@ -3,6 +3,7 @@
 deadline expired
 dead
 error
+error
 (:take true :x)
 hi you from obj
 6

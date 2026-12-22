@@ -8,9 +8,18 @@
 (pp [s2 (= f2 t2) (fiber/last-value f2)])
 (print (try (do (ev/deadline 0.05) (ev/sleep 1) :slept) ([e] e)))
 (def fast (ev/go (fn [] (ev/sleep 0.01) :done)))
-(ev/deadline 0.03 fast fast)
-(ev/sleep 0.05)
+# Far beyond the task's sleep: a machine that stalls past both would cancel it, as below.
+(ev/deadline 0.5 fast fast)
+(ev/sleep 0.6)
 (print (fiber/status fast))
+# Every overdue timer is handled before any task runs, so a deadline that passes together with
+# the task's sleep cancels the task
+(def stalled (ev/go (fn [] (ev/sleep 0.01) :done)))
+(ev/deadline 0.03 stalled stalled)
+(ev/sleep 0)
+(os/sleep 0.06)
+(ev/sleep 0.01)
+(print (fiber/status stalled))
 (def slow (ev/go (fn [] (ev/sleep 1) :never)))
 (ev/deadline 0.01 slow slow)
 (ev/sleep 0.03)
