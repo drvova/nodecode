@@ -1919,4 +1919,32 @@
   (check (= "s-OTHER333" (model :session-id)) "a name typed whole opens it")
   (set commands/api-call was))
 
+(deftest "sessions: a fork of a fork with no prompt of its own goes by the whole Fork of Fork of name, listed, searched and resumed"
+  # Both forks' own prompts were undone: neither has a title or a prompt.
+  (defn listed [] (map |(table/clone $) [@{"id" "s-p" "title" "Long run" "parent_id" :null "depth" 0
+                                           "updated_at" today "working_directory" "/w" "turn_count" 3}
+                                         @{"id" "s-f1" "title" :null "prompt" :null "parent_id" "s-p" "depth" 1
+                                           "updated_at" today "working_directory" "/w" "turn_count" 3}
+                                         @{"id" "s-f2" "title" :null "prompt" :null "parent_id" "s-f1" "depth" 2
+                                           "updated_at" today "working_directory" "/w" "turn_count" 3}]))
+  (def row (find |(= "s-f2" ($ :value)) (commands/session-tree-rows (listed) @{"s-p" true "s-f1" true} nil NOW-MS)))
+  (check (= "Fork of Fork of Long run" (row :name) (row :shown)) (string/format "the row and F2's name: %j %j" (row :name) (row :shown)))
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _]
+                           (cond (string/find "?limit=" path) (then model (listed))
+                                 (= path "/api/gateway/sessions/s-f1") (then model @{"title" "Fork of Long run"})
+                                 (= path "/api/gateway/sessions/s-f2") (then model @{"title" "Fork of Fork of Long run"})
+                                 (then model @{:error "session does not exist"}))))
+  (commands/put-handlers)
+  (def model (m/make-model :session-id "s-p"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (each c "fork of fork" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (check (find |(= "s-f2" ($ :value)) (dialog/picker-visible-rows d)) "its name finds it")
+  (dialog/set-dialog model nil)
+  ((commands/handlers "sessions") model "Fork of Fork of Long run")
+  (check (= "s-f2" (m/session-id model)) (string "/resume with its name opens it, not its parent: " (m/session-id model)))
+  (set commands/api-call was))
+
 (finish)

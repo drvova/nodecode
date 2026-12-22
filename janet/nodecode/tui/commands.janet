@@ -538,10 +538,12 @@
 (defn- session-fork-name
   "A fork E with no prompt of its own yet, named as the header names it:
   `Fork of' its parent's name, the parent read from BY-ID (the sessions
-  directory by id); nil when the parent has no name either."
+  directory by id) and named the same way when it is such a fork itself;
+  nil when the session they come off has no name either."
   [by-id e]
   (when-let [p (by-id (e "parent_id"))]
-    (def named (find |(and (string? $) (pos? (length (string/trim $)))) [(p "title") (p "prompt")]))
+    (def named (or (find |(and (string? $) (pos? (length (string/trim $)))) [(p "title") (p "prompt")])
+                   (session-fork-name by-id p)))
     (when named (string "Fork of " (util/first-line (string/trim named))))))
 
 (defn- session-row-name
