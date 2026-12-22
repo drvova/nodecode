@@ -6547,4 +6547,26 @@
   (slash/set-gateway-commands [])
   (set commands/api-call was))
 
+(deftest "a word that takes more ghosts what it takes, until the first of it is typed"
+  (def model (frame-model 100 36))
+  (each [line ghost] [["/snapshots restore " "NAME"] ["/snapshots switch " "NAME"] ["/snapshots rename " "NAME NEW"]
+                      ["/SNAPSHOTS Rename " "NAME NEW"] ["/snapshots fresh " nil] ["/snapshots restore x " nil] ["/snapshots restore" nil]
+                      ["/evict through " "TURN"] ["/gateway setup " "[CHANNEL]"] ["/cells new " "NAME|WHAT IT DOES"]
+                      ["/profile use " "NAME"] ["/btw through " nil] ["/snapshots " "[switch NAME|fresh|restore NAME|delete NAME|rename NAME NEW]"]]
+    (editor/reset (model :editor))
+    (type-string model line)
+    (check (= ghost (composer/composer-ghost-remainder model))
+           (string/format "%j ghosts %j, not %j" line ghost (composer/composer-ghost-remainder model))))
+  (editor/reset (model :editor))
+  (type-string model "/snapshots r")
+  (press model :tab)
+  (check (= "/snapshots restore " (composer-value model)))
+  (check (some |(string/find "/snapshots restore NAME" (text/strip-escapes $)) (frame/compose-frame model)) "Tab's word is followed by its NAME")
+  # A cell's command, by the words its gateway lists.
+  (slash/set-gateway-commands [{"name" "cron" "description" "Jobs" "args" "[jobs|show ID]"}])
+  (editor/reset (model :editor))
+  (type-string model "/cron show ")
+  (check (= "ID" (composer/composer-ghost-remainder model)) "/cron show ID")
+  (slash/set-gateway-commands []))
+
 (finish)

@@ -288,25 +288,32 @@
   (arg-opens-on? e ["PATH" "FOLDER"]))
 
 (defn arg-choices
-  "The fixed words entry E's :args writes out, as [WORDS MORE HOLE] in
+  "The fixed words entry E's :args writes out, as [WORDS MORE HOLE REST] in
   their order: each choice's lowercase words before any placeholder
   (`today', `7 days', `switch' of `switch NAME'), MORE true when a
   placeholder follows them, HOLE that placeholder without its brackets
-  (`NAME', `CHANNEL' of `setup [CHANNEL]'), else nil.  A choice that opens
+  (`NAME', `CHANNEL' of `setup [CHANNEL]'), else nil, REST all that follows
+  the words, as the usage writes it (`NAME NEW'), a second choice of the same
+  words beside it (`NAME|WHAT IT DOES').  A choice that opens
   on a placeholder gives WORDS empty (`THEME' of `[THEME]'), so a
   catalogue of its names can be offered there; each such placeholder is
   kept (`NAME' and `VERB' of `[NAME|VERB]')."
   [e]
   (def out @[])
-  (when-let [a (and e (e :args))]
-    (each choice (string/split "|" (string/trim a "[] "))
+  (when-let [a (and e (e :args) (string/trim (e :args)))]
+    # The one pair of brackets round it all says it may be left out.
+    (each choice (string/split "|" (if (and (string/has-prefix? "[" a) (string/has-suffix? "]" a)) (string/slice a 1 -2) a))
       (def words (filter |(not (empty? $)) (string/split " " choice)))
       (def n (or (find-index |(not (peg/match ~(* (some (+ (range "az" "09") "-")) -1) $)) words) (length words)))
       (def said (string/join (array/slice words 0 n) " "))
       (def hole (when-let [w (get words n)] (string/trim w "[]")))
-      (unless (or (and (empty? said) (nil? hole))
-                  (find |(and (= said ($ 0)) (or (not (empty? said)) (= hole ($ 2)))) out))
-        (array/push out [said (truthy? hole) hole]))))
+      (def rest (when hole (string/join (array/slice words n) " ")))
+      (def same (unless (empty? said) (find-index |(= said ($ 0)) out)))
+      (cond
+        same (let [[_ more first-hole first-rest] (out same)]
+               (when (and rest first-rest) (put out same [said more first-hole (string first-rest "|" rest)])))
+        (not (or (and (empty? said) (nil? hole)) (find |(and (= said ($ 0)) (= hole ($ 2))) out)))
+        (array/push out [said (truthy? hole) hole rest]))))
   out)
 
 (defn- arg-words

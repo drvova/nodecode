@@ -633,14 +633,16 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 (defn- arg-forms
   "slash/arg-choices of command E, /profile's VERB placeholder spelled out
   as each verb and the first word its arguments take (`switch NAME',
-  `export NAME', `list'), read from the verb table its help prints."
+  `export NAME PATH [--whole]', `list'), read from the verb table its help
+  prints."
   [e]
-  (mapcat (fn [[words more hole]]
+  (mapcat (fn [[words more hole rest]]
             (if (and (= "profile" (e :name)) (= "VERB" hole) (empty? words))
               (seq [v :in profiles/profile-verbs :when (not (v :internal))
-                    :let [arg (first (filter |(not (empty? $)) (string/split " " (or (v :arguments) ""))))]]
-                [(v :name) (truthy? arg) (when arg (string/trim arg "[]"))])
-              [[words more hole]]))
+                    :let [taken (v :arguments)
+                          arg (first (filter |(not (empty? $)) (string/split " " (or taken ""))))]]
+                [(v :name) (truthy? arg) (when arg (string/trim arg "[]")) (when arg taken)])
+              [[words more hole rest]]))
           (slash/arg-choices e)))
 
 (defn- typed-command
@@ -804,7 +806,9 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   "The selected row's remainder past the typed text, dim after the caret
   while it sits at the end of the text, or nil.  With no row, a command
   word and a blank typed (`/think ') ghost the words it takes, as its
-  usage line names them (`[EFFORT]'), until the first is typed."
+  usage line names them (`[EFFORT]'), until the first is typed; after a
+  word that takes more (`/snapshots rename '), what follows that one
+  (`NAME NEW')."
   [model]
   (def ed (model :editor))
   (def draft (composer-draft model))
@@ -813,9 +817,10 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       (let [r (pick :remainder)]
         (when (pos? (length r)) r))
       (when-let [[name args] (and (index-of (last draft) [32 9]) (slash/parse-slash-input draft))
-                 _ (empty? args)
                  e (typed-command name)]
-        (e :args)))))
+        (if (empty? args) (e :args)
+          (when-let [form (find |(= (string/ascii-lower args) ($ 0)) (arg-forms e))]
+            (form 3)))))))
 
 (defn- ghost-typed
   "LINE, the draft's row the ghost follows, as it is painted: a slash row's
