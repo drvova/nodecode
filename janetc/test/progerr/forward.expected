@@ -1,0 +1,2 @@
+forward.janet:1:12: compile error: unknown symbol b
+exit 1

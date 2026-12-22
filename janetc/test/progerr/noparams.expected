@@ -1,0 +1,2 @@
+noparams.janet:2:1: compile error: error: (macro) expected integer key for tuple in range [0, 1), got 1
+exit 1

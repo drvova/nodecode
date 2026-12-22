@@ -1,0 +1,3 @@
+error: nil called with 2 arguments, possibly expected 1
+  in f [applynil.janet] on line 1, column 36
+  in thunk [applynil.janet] (tail call) on line 2, column 1

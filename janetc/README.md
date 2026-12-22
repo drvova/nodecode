@@ -68,10 +68,12 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 - **Blocks** are lowered in order. `def`/`var` become nested `let*`, and runs of neighbouring
   `defn` become one `letrec*`, so the functions in a run can call each other; a name defined again
   starts a new run, so the redefinition shadows the first from there on. After a top-level
-  `(setdyn :redef true)` (a literal value), a top-level `def` of a name first defined under it
+  `(setdyn :redef true)` (a literal value), a top-level `def` or `defn` of a name first defined under it
   assigns instead, so earlier code sees the new value, until `(setdyn :redef nil)`. `set` becomes `set!`,
   and `(set (ds k) v)` becomes `put`. The whole file is one block, run by `jmain`. `jmain` prints an
-  uncaught error and exits 1.
+  uncaught error and exits 1. An uncaught yield or other signal of a top-level form is printed and
+  ends the program likewise; from `main`, a yield is printed and `main` goes on, and another signal
+  is the exit status.
 - **Argument order.** Arguments are evaluated left to right, as in Janet. Chez leaves the order open,
   so the lowerer binds temporaries to enforce it.
 - **Safety.** The program is compiled at `optimize-level 3`, but the runtime library is compiled at
@@ -131,7 +133,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   sees the core and its own imports, not its importer's names, and its top-level names get
   Scheme names of their own, so equal names in two modules never meet and a function shows its
   own name. Its public names (macros included) enter the importer's scope under the prefix; only
-  `:export true` passes them on. `(dyn :current-file)` is the module's path while its forms run.
+  `:export true` passes them on. Its forms run with a new environment as the current one, as under
+  Janet's `require`: `(dyn :current-file)` is the module's path, its `setdyn`s stay there, and
+  `eval`, `dyn` and `macex` called while it loads see its definitions.
   A module loaded this way is loaded again by a run-time `require` or `import*` of the same path.
 - **Compile errors and warnings.** A program that does not parse or compile is reported on stderr as
   Janet does (`file:line:col: compile error: ...`), and `build` stops with status 1. Janet runs each
@@ -145,7 +149,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   top-level `def`/`var` values are computed there the first time a macro reads them (so top-level
   side effects do not run at compile time unless a macro needs the value). When a macro assigns a
   top-level `var` (a number, string, keyword, boolean or nil), the program replays the assignment
-  before the top-level form whose expansion made it, as Janet observes it (issue #1191). A
+  before the top-level form whose expansion made it, as Janet observes it (issue #1191). A name
+  defined again gets a Scheme name of its own, so earlier functions, and values macros unquote,
+  keep the earlier definition. A
   top-level `(eval 'form)` or `(eval name)` (name a top-level `def` of a quoted form) whose form
   is a `def`, `var` or `defn` is compiled in place, so later code sees the binding; under
   `(dyn :debug)` such a `defn` records `:source-form`.
@@ -172,8 +178,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   (`@{:ref @[f]}` with the metadata) as it runs, and the top-level forms after it see the name as
   a var read from that array. So a name used in the form that holds the `varfn` is unknown, a
   name already defined by `def` or `defn` keeps its value, and a `varfn` run inside a function
-  rebinds the program's var (in a module's function, the module's, also after its import, when
-  Janet would rebind the importer's). When it is not certain that an earlier form ran a `varfn` (it was
+  rebinds the name in the environment of the running fiber: after an import, a module's function
+  makes or rebinds a name of the importer's, as in Janet. Macros see the function too. When it is not certain that an earlier form ran a `varfn` (it was
   nested in one), later uses of the name are looked up in the environment as they run.
 - **sort.** `sort`, `sort-by`, `sorted` and `sorted-by` are boot.janet's quicksort, so elements
   that compare equal end up in Janet's order.
@@ -204,14 +210,13 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
     a child it resumed shows the call it made before; here it is the `resume`.
   - Code run by `eval` or by a module loaded at run time has no frames.
   - Janet drops an instruction whose result is unused together with its error, as in
-    `(do (+ 1 nil) 2)`; here that raises.
+    `(do (+ 1 nil) 2)`; here that raises. Only the lookups of a binding pattern whose
+    names no code mentions are dropped here too.
   `debug/fbreak`/`debug/unfbreak` accept any pc and break on entry: the call raises a debug
   signal (the fiber is left `:debug` and resumable) before the body runs. They share `trace`'s
   entry hook: named functions compiled from Janet (`defn`, `(fn name ...)`) test it on entry,
   and direct calls of runtime builtins such as `map` test it at the call site when the program
   mentions `trace` or `debug/fbreak` (a builtin passed as a value and called elsewhere does not). `debug/break`/`debug/unbreak` need source positions and fail.
-  entry hook, so only named functions compiled from Janet (`defn`, `(fn name ...)`) can break,
-  not builtins such as `map`. `debug/break`/`debug/unbreak` need source positions and fail.
   `asm` assembles Janet's assembly format (asm.c) into 32-bit instruction words, run by a port
   of vm.c's bytecode interpreter; `disasm` gives the full description of such a function.
   `:o` runs a smaller optimizer than bytecode.c's (block-local constant folding into `ldi`,
@@ -295,7 +300,7 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   as `:ref` vars), the program's own top-level `def`, `var` and `defn` entries also record
   Janet's `:source-map` `[source line column]`: the source path as given to janetc and the
   defining form's position. Other programs omit it (their generated code is unchanged), and
-  imported modules' and the prelude's entries never record it. Private names are not registered, vars are registered (as `:ref` entries)
+  imported modules' and the prelude's entries never record it. Vars are registered (as `:ref` entries)
   only in programs that use runtime eval, and macros are registered only as described under runtime macro expansion.
 - **Program dynamics.** `(dyn :current-file)` is the source path as given to janetc,
   `(dyn :args)` is an array of the program path and its arguments (as janet gives a script), and

@@ -1,0 +1,4 @@
+1
+2
+atom.janet:3:13: compile error: unknown symbol nope
+exit 1

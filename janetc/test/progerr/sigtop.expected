@@ -1,0 +1,5 @@
+a
+user7: a
+  in f [sigtop.janet] on line 2, column 3
+  in thunk [sigtop.janet] (tail call) on line 4, column 1
+exit 11

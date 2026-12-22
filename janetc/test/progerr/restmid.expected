@@ -1,0 +1,2 @@
+restmid.janet:1:1: compile error: & in unexpected location
+exit 1

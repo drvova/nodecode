@@ -1,0 +1,2 @@
+(print "a")
+(require "./setc")

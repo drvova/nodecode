@@ -1,0 +1,4 @@
+m
+user0: 5
+  in main [sigmain.janet] (tail call) on line 1, column 30
+exit 4

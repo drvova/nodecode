@@ -722,17 +722,15 @@
       (error (string "invalid metadata " m))))
   [name fbody metadata])
 # As boot.janet: rebinds the function in the environment's entry as the form runs. The
-# forms after it see the name as a var (lower.sls, after-varfns). A module's entry is under a
-# name of its own, :janetc-varfn-key.
+# forms after it see the name as a var (lower.sls, after-varfns).
 (defmacro varfn [name & body]
   (def [_ fbody metadata] (macex-varfn name ;body))
   (def entry (gensym))
   (def old-entry (gensym))
   (def f (gensym))
-  (def key (dyn :janetc-varfn-key name))
-  ~(as-macro ,let [,old-entry (,dyn ',key)]
+  ~(as-macro ,let [,old-entry (,dyn ',name)]
      (def ,entry (as-macro ,or ,old-entry @{:ref @[nil]}))
-     (,setdyn ',key ,entry)
+     (,setdyn ',name ,entry)
      (def ,f ,fbody)
      (,put-in ,entry [:ref 0] ,f)
      (,merge-into ,entry ',metadata)

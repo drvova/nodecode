@@ -1,0 +1,2 @@
+optlast.janet:2:1: compile error: &opt cannot be last item in parameter list
+exit 1

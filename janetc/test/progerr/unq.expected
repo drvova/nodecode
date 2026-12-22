@@ -1,0 +1,2 @@
+unq.janet:2:3: compile error: cannot use unquote here
+exit 1

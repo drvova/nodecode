@@ -1,0 +1,5 @@
+a
+start
+error: setc.janet:4:3: compile error: cannot set constant
+  in thunk [requirebad.janet] (tail call) on line 2, column 1
+exit 1

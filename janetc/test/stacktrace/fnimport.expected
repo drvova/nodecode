@@ -1,0 +1,6 @@
+error: top
+  in q [lib/imptop.janet] on line 2, column 12
+  in thunk [lib/imptop.janet] (tail call) on line 3, column 13
+  in thunk [lib/impmid.janet] (tail call) on line 1, column 1
+  in f [fnimport.janet] on line 3, column 3
+  in thunk [fnimport.janet] (tail call) on line 4, column 1

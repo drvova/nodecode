@@ -1,0 +1,5 @@
+m
+after
+pending: 5
+  in main [yieldmain.janet] (tail call) on line 1, column 30
+exit 0

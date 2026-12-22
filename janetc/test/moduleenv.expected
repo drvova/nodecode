@@ -1,0 +1,23 @@
+loading modules/menv.janet  array
+true true 
+2
+2
+3
+(:second 1)
+nil
+1
+moduleenv.janet
+(do (own) (own))
+4
+(nil nil)
+3
+true
+nil
+@{:private true}
+4
+(:second 2)
+(:second 3)
+(:second 2)
+(:rebound 4)
+"fails while loading"
+moduleenv.janet 1

@@ -1,0 +1,20 @@
+(false "bad slot #0, expected core/lock, got 1")
+true
+false
+(false "bad slot #0, expected core/lock, got 1")
+false
+false
+(false "bad slot #0, expected core/rwlock, got 1")
+false
+true
+(false "bad slot #0, expected core/rwlock, got 1")
+false
+true
+(false "bad slot #0, expected core/rwlock, got 1")
+false
+true
+(false "bad slot #0, expected core/rwlock, got 1")
+false
+true
+(true "<core/rwlock 0")
+@[:core/lock :core/rwlock]

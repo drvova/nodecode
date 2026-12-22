@@ -21,7 +21,8 @@
 
   (define (read-janet-file path) (read-janet-string (file-text path) path))
 
-  ;; A program's or module's forms. Janet runs the forms before a parse error, so the error
+  ;; A program's or module's forms. One that does not record its own position, as a symbol or an
+  ;; array, is (|janetc at| (line . column) form). Janet runs the forms before a parse error, so the error
   ;; stands as a last form, (|janetc parse error| line column message), which the lowering reports.
   (define (read-janet-program path)
     (let ([src (file-text path)] [done (box '())])

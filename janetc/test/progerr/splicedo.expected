@@ -1,0 +1,3 @@
+1
+splicedo.janet:2:5: compile error: splice can only be used in function parameters and data constructors, it has no effect here
+exit 1

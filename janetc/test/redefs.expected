@@ -1,0 +1,14 @@
+(:old :new :old)
+:old
+@{:a 1}
+(:r1 :r2 false)
+<function rec> <function rec>
+(:new :local)
+3
+:old
+3
+(5 1)
+(1 2)
+("redefs.janet" 5 1)
+@[(("redefs.janet" 29 1) nil) (("redefs.janet" 30 1) true) (("redefs.janet" 31 3) nil)]
+(2 "(rd)\n\nagain")

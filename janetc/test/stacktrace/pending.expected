@@ -1,0 +1,4 @@
+pending: 1
+  in <anonymous> [pending.janet] on line 1, column 26
+  in g [pending.janet] on line 2, column 12
+  in thunk [pending.janet] (tail call) on line 3, column 1

@@ -1,0 +1,11 @@
+3
+0
+@{:column 21 :error "unknown symbol foo" :line 6}
+@{:column 15 :error "&opt cannot be last item in parameter list" :line 7}
+first
+false DEP:2:12: compile error: unknown symbol nah
+nil
+5
+1
+3
+1

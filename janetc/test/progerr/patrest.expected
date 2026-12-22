@@ -1,0 +1,3 @@
+a
+patrest.janet:2:1: compile error: expected a single symbol follow '& in destructuring pattern, found [y z]
+exit 1
