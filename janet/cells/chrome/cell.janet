@@ -137,15 +137,6 @@
 
 (defn- str [v] (if (nil? v) "" (string v)))
 
-(defn- url-decode [s]
-  (def out @"")
-  (var i 0)
-  (while (< i (length s))
-    (def b (s i))
-    (def code (and (= b 37) (<= (+ i 3) (length s)) (scan-number (string/slice s (inc i) (+ i 3)) 16)))
-    (if code (do (buffer/push-byte out code) (+= i 3)) (do (buffer/push-byte out b) (++ i))))
-  (string out))
-
 (defn- query-params [q]
   (def out @{})
   (each part (string/split "&" (or q ""))
@@ -394,7 +385,7 @@
   [b req]
   (def params (query-params (req :query)))
   (def raw (get params "name"))
-  (def name (when raw (url-decode raw)))
+  (def name (when raw (util/percent-decode raw)))
   (def instance (get params "instance"))
   (if (or (nil? name) (string/has-prefix? (b :name) name))
     (do (put b :last-seen (now))

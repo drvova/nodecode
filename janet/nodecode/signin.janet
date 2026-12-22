@@ -132,13 +132,7 @@
 (defn form-encode
   "TEXT percent-encoded as application/x-www-form-urlencoded does."
   [text]
-  (def out @"")
-  (each c (string text)
-    (cond
-      (or (<= 48 c 57) (<= 65 c 90) (<= 97 c 122) (index-of c [45 46 95 126])) (buffer/push-byte out c)
-      (= c 32) (buffer/push out "+")
-      (buffer/push out (string/format "%%%02X" c))))
-  (string out))
+  (string/replace-all "%20" "+" (util/percent-encode text)))
 
 (defn query
   "PARAMS, [[key value] ...] (a nil value left out), as a query string."
@@ -149,19 +143,6 @@
   (def q (query params))
   (if (empty? q) url (string url (if (string/find "?" url) "&" "?") q)))
 
-(defn- form-decode [s]
-  (def out @"")
-  (var i 0)
-  (def n (length s))
-  (while (< i n)
-    (def c (s i))
-    (cond
-      (and (= c 37) (<= (+ i 3) n) (scan-number (string/slice s (inc i) (+ i 3)) 16))
-      (do (buffer/push-byte out (scan-number (string/slice s (inc i) (+ i 3)) 16)) (+= i 3))
-      (= c 43) (do (buffer/push out " ") (++ i))
-      (do (buffer/push-byte out c) (++ i))))
-  (string out))
-
 (defn query-params
   "The query of URL (or a bare query) as a table, the first of a repeated
   name winning."
@@ -170,13 +151,7 @@
   (def mark (string/find "?" url))
   (def q (if mark (string/slice url (inc mark) (or (string/find "#" url mark) (length url)))
            (if (string/find "://" url) "" url)))
-  (def out @{})
-  (each part (string/split "&" q)
-    (unless (empty? part)
-      (def eq (string/find "=" part))
-      (def k (form-decode (if eq (string/slice part 0 eq) part)))
-      (unless (out k) (put out k (if eq (form-decode (string/slice part (inc eq))) "")))))
-  out)
+  (util/query-table q))
 
 (defn- without-query [url] (string/slice url 0 (or (string/find "?" url) (length url))))
 

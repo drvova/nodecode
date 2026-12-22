@@ -52,16 +52,6 @@
   [target]
   (or (target :thread-id) (target :channel-id)))
 
-(defn percent-encode
-  "TEXT percent-encoded as UTF-8, the unreserved characters kept."
-  [text]
-  (def out @"")
-  (each c (string text)
-    (if (or (<= 48 c 57) (<= 65 c 90) (<= 97 c 122) (index-of c [45 46 95 126]))
-      (buffer/push-byte out c)
-      (buffer/push out (string/format "%%%02X" c))))
-  (string out))
-
 # ------------------------------------------------------------ cards and controls
 
 (def discord-components-v2 "The IS_COMPONENTS_V2 flag: the message is its components alone." 32768)
@@ -516,7 +506,7 @@
   [target message-id emoji &opt previous timeout-seconds]
   (defn plan [method glyph label]
     (rest-plan method (string "/channels/" (target-rest-channel target) "/messages/" message-id
-                              "/reactions/" (percent-encode glyph) "/@me")
+                              "/reactions/" (util/percent-encode glyph) "/@me")
                label true timeout-seconds))
   (unless (= previous emoji)
     (array/concat @[] (if previous [(plan "DELETE" previous "remove_reaction")] [])

@@ -671,28 +671,7 @@
 (defn url-decode
   "S percent-decoded, `+` read as a space (a query's form encoding)."
   [s]
-  (def out @"")
-  (var i 0)
-  (def n (length s))
-  (while (< i n)
-    (def c (s i))
-    (cond
-      (and (= c (chr "%")) (< (+ i 2) n))
-      (if-let [v (scan-number (string/slice s (inc i) (+ i 3)) 16)]
-        (do (buffer/push-byte out v) (+= i 3))
-        (do (buffer/push-byte out c) (++ i)))
-      (= c (chr "+")) (do (buffer/push out " ") (++ i))
-      (do (buffer/push-byte out c) (++ i))))
-  (string out))
-
-(defn- parse-query [raw]
-  (def q @{})
-  (each part (string/split "&" (or raw ""))
-    (unless (empty? part)
-      (def i (string/find "=" part))
-      (def k (url-decode (if i (string/slice part 0 i) part)))
-      (unless (q k) (put q k (if i (url-decode (string/slice part (inc i))) "")))))
-  q)
+  (util/percent-decode s true))
 
 (defn- parse-request
   "An HTTP request HEAD as {:method :target :path :raw-query :query :headers}."
@@ -706,7 +685,7 @@
     :version (or version "HTTP/1.0")
     :path (if q (string/slice target 0 q) target)
     :raw-query (if q (string/slice target (inc q)) "")
-    :query (parse-query (if q (string/slice target (inc q)) ""))
+    :query (util/query-table (if q (string/slice target (inc q)) ""))
     :headers (tabseq [l :in (slice lines 1) :let [i (string/find ":" l)] :when i]
                (string/ascii-lower (string/trim (string/slice l 0 i))) (string/trim (string/slice l (inc i))))})
 
@@ -807,7 +786,7 @@
   (def req @{:method (string/ascii-upper (string method)) :target target
              :path (if q (string/slice target 0 q) target)
              :raw-query (if q (string/slice target (inc q)) "")
-             :query (parse-query (if q (string/slice target (inc q)) ""))
+             :query (util/query-table (if q (string/slice target (inc q)) ""))
              :headers @{} :body (if (nil? body) "" (json/encode body))})
   (def r (dispatch req true))
   (def v (r :body))

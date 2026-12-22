@@ -1044,9 +1044,7 @@
   endpoint's own to keep. A refusal is its answer too; a timeout, a 408, a
   429 or a 5xx is not, and the next request asks again."
   [t url]
-  (def model (string/join (map |(if (or (<= 48 $ 57) (<= 65 $ 90) (<= 97 $ 122) (index-of $ (string/bytes "-._~")))
-                                  (string/from-bytes $) (string/format "%%%02X" $))
-                               (string/bytes (t "model"))) ""))
+  (def model (util/percent-encode (t "model")))
   (def proxy (let [p (get-in t ["spec" "proxy"])] (unless (util/blank? p) (string/trim p))))
   (def resp (try (listing-get (string url "/" model) (auth-headers "anthropic" (t "key")) proxy) ([_] nil)))
   (def status (get resp :status))

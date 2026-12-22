@@ -260,6 +260,49 @@
         (buffer/push-byte out (band (brshift acc bits) 0xFF)))))
   out)
 
+(defn percent-encode
+  "TEXT percent-encoded as a URI spells it: the unreserved bytes (letters,
+  digits, - . _ ~) and those of KEPT as themselves, every other as %XX."
+  [text &opt kept]
+  (def out @"")
+  (each c (string text)
+    (if (or (<= 48 c 57) (<= 65 c 90) (<= 97 c 122) (index-of c [45 46 95 126]) (and kept (index-of c kept)))
+      (buffer/push-byte out c)
+      (buffer/push out (string/format "%%%02X" c))))
+  (string out))
+
+(defn percent-decode
+  "TEXT with each %XX escape read back as its byte, a % that opens none kept
+  as it is; with FORM, `+' read as a space too (a query's form encoding)."
+  [text &opt form]
+  (def out @"")
+  (var i 0)
+  (def n (length text))
+  (while (< i n)
+    (def c (text i))
+    (def v (when (and (= c (chr "%")) (<= (+ i 3) n))
+             (scan-number (string/slice text (inc i) (+ i 3)) 16)))
+    (if v
+      (do (buffer/push-byte out v) (+= i 3))
+      (do (buffer/push-byte out (if (and form (= c (chr "+"))) 32 c)) (++ i))))
+  (string out))
+
+(defn query-pairs
+  "QUERY (what follows a URL's ?, nil as none) as [[name value] ...],
+  decoded, in order; a name with no = has the value \"\"."
+  [query]
+  (seq [part :in (string/split "&" (or query "")) :when (not (empty? part))
+        :let [eq (string/find "=" part)]]
+    [(percent-decode (if eq (string/slice part 0 eq) part) true)
+     (if eq (percent-decode (string/slice part (inc eq)) true) "")]))
+
+(defn query-table
+  "QUERY as a table of its names, the first of a repeated name winning."
+  [query]
+  (def out @{})
+  (each [k v] (query-pairs query) (unless (out k) (put out k v)))
+  out)
+
 (defn sha256-hex [s] (hex (sys/sha256 (string s))))
 
 # ---------------------------------------------------------------------- ids

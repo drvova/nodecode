@@ -62,16 +62,6 @@
         (util/expand-home p)
         (string (workspace-directory) "/" p)))
 
-(defn percent-encode
-  "TEXT's octets as a URI path: unreserved bytes and / : @ as themselves."
-  [text]
-  (def out @"")
-  (each b text
-    (if (or (<= 48 b 57) (<= 65 b 90) (<= 97 b 122) (index-of b [45 46 95 126 47 58 64]))
-      (buffer/push-byte out b)
-      (buffer/push out (string/format "%%%02X" b))))
-  (string out))
-
 (defn percent-decode "TEXT with its %XX escapes decoded." [text]
   (peg/replace-all ~(* "%" (<- (2 :h))) (fn [_ h] (string/from-bytes (scan-number h 16))) text))
 
@@ -80,8 +70,8 @@
   [path &opt place]
   (when-let [abs (absolute-path path)]
     (def slashed (string/replace-all "\\" "/" abs))
-    (string "file://" (percent-encode (if (string/has-prefix? "/" slashed) slashed (string "/" slashed)))
-            (if (and place (pos? (length place))) (string "#" (percent-encode place)) ""))))
+    (string "file://" (util/percent-encode (if (string/has-prefix? "/" slashed) slashed (string "/" slashed)) "/:@")
+            (if (and place (pos? (length place))) (string "#" (util/percent-encode place "/:@")) ""))))
 
 (defn file-uri-path
   "The path a file: URI names, or nil.  On Windows it is native: `/C:/x' is

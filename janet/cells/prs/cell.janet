@@ -163,15 +163,6 @@
 (defn key-of [repo n] (string repo "#" n))
 (defn short [sha] (string/slice sha 0 (min 7 (length sha))))
 
-(defn url-encode "TEXT percent-encoded for a URL path segment." [text]
-  (def out @"")
-  (each c (string text)
-    (if (or (and (>= c (chr "a")) (<= c (chr "z"))) (and (>= c (chr "A")) (<= c (chr "Z")))
-            (and (>= c (chr "0")) (<= c (chr "9"))) (index-of c (map chr ["-" "_" "." "~"])))
-      (buffer/push-byte out c)
-      (buffer/push out (string/format "%%%02X" c))))
-  (string out))
-
 # --- a pull request, as GitHub answers it -------------------------------------------------
 
 (defn pull [repo n]
@@ -427,7 +418,7 @@
   (def names (label-names p))
   (each stale names
     (when (and (peg/match ~(* "review:p" (range "03") -1) stale) (not= stale label))
-      (api "DELETE" (repo-path repo "/issues/" n "/labels/" (url-encode stale)))))
+      (api "DELETE" (repo-path repo "/issues/" n "/labels/" (util/percent-encode stale)))))
   (unless (index-of label names)
     (api "POST" (repo-path repo "/issues/" n "/labels") :body @{"labels" [label]}))
   label)

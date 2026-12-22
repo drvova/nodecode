@@ -128,28 +128,11 @@
 (defn- timeout-error [server detail] (error (string "MCP-TIMEOUT: " server ": " detail)))
 (defn- tool-error [server tool detail] (error (string "MCP-TOOL-ERROR: " server "/" tool ": " detail)))
 
-(defn- url-decode [s]
-  (def out @"")
-  (var i 0)
-  (def n (length s))
-  (while (< i n)
-    (def c (s i))
-    (cond
-      (and (= c 37) (<= (+ i 3) n) (scan-number (string/slice s (inc i) (+ i 3)) 16))
-      (do (buffer/push-byte out (scan-number (string/slice s (inc i) (+ i 3)) 16)) (+= i 3))
-      (= c 43) (do (buffer/push out " ") (++ i))
-      (do (buffer/push-byte out c) (++ i))))
-  (string out))
-
 (defn query-params
   "The query of URL as [[key value] ...], decoded; nil when it has none."
   [url]
   (when-let [q (string/find "?" url)]
-    (def query (string/slice url (inc q) (or (string/find "#" url) (length url))))
-    (seq [part :in (string/split "&" query) :when (not (empty? part))
-          :let [eq (string/find "=" part)]]
-      (if eq [(url-decode (string/slice part 0 eq)) (url-decode (string/slice part (inc eq)))]
-        [(url-decode part) ""]))))
+    (util/query-pairs (string/slice url (inc q) (or (string/find "#" url) (length url))))))
 
 (defn- param [params key] (get (find |(= key ($ 0)) (or params [])) 1))
 

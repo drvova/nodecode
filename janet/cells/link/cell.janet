@@ -373,20 +373,15 @@
   (when-let [s (kept "secret")] (put o "secret" s))
   (json/encode o))
 
-(defn url-encode [s]
-  (string/join (map |(if (or (<= 48 $ 57) (<= 65 $ 90) (<= 97 $ 122) (index-of $ (string/bytes "-._~")))
-                       (string/from-bytes $) (string/format "%%%02X" $))
-                    (string s))))
-
 (defn line-url
   "The relay's line, its query naming this machine -- or, for a mint, what to
   call it. The secret goes only in the hello."
   []
   (def m (kept "machine"))
   (string relay "?" (if m "machine" "hint") "="
-          (url-encode (or m (string/ascii-lower (or (os/getenv "HOSTNAME")
-                                                    (try (string/trim (slurp "/etc/hostname")) ([_] nil))
-                                                    "machine"))))))
+          (util/percent-encode (or m (string/ascii-lower (or (os/getenv "HOSTNAME")
+                                                             (try (string/trim (slurp "/etc/hostname")) ([_] nil))
+                                                             "machine"))))))
 
 (defn relay-address
   "The relay's host:port, as a failure names where nothing listens."

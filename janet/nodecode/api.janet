@@ -885,8 +885,7 @@
   reader, and the name itself as RFC 5987 spells it."
   [name]
   (def ascii (string/join (map |(if (and (< 32 $ 127) (not (index-of $ [34 92]))) (string/from-bytes $) "_") name)))
-  (def enc (string/join (map |(if (or (<= 48 $ 57) (<= 65 $ 90) (<= 97 $ 122) (index-of $ (string/bytes "-._~")))
-                                 (string/from-bytes $) (string/format "%%%02X" $)) name)))
+  (def enc (util/percent-encode name))
   (string "attachment; filename=\"" ascii "\"; filename*=UTF-8''" enc))
 
 (defn- folder-file [steps path stat download]

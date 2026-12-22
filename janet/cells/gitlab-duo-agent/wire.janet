@@ -303,12 +303,7 @@
   (string/join (seq [[k v] :in pairs :unless (nil? v)] (string (form-encode k) "=" (form-encode v))) "&"))
 
 (defn path-segment "TEXT encoded as one URL path segment, as encodeURIComponent does." [text]
-  (def out @"")
-  (each c (string text)
-    (if (or (<= 97 c 122) (<= 65 c 90) (<= 48 c 57) (index-of c (string/bytes "-_.!~*'()")))
-      (buffer/push-byte out c)
-      (buffer/push out (string/format "%%%02X" c))))
-  (string out))
+  (util/percent-encode text "!*'()"))
 
 (def- url-peg
   (peg/compile

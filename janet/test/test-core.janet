@@ -23,6 +23,15 @@
   (check (= "hello world" (string (util/base64-decode "aGVsbG8gd29ybGQ="))))
   (check (= "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" (util/sha256-hex "abc"))))
 
+(deftest "percent encoding and queries"
+  (check (= "a-._~Z0%20%2F%25%E6%BC%A2%FF" (util/percent-encode "a-._~Z0 /%漢\xff")) "the unreserved bytes stand, every other is %XX")
+  (check (= "/a:b@c%20d" (util/percent-encode "/a:b@c d" "/:@")) "and those the caller keeps")
+  (check (= "漢+ %zz%4" (util/percent-decode "%E6%bc%A2+%20%zz%4")) "a % that opens no escape stands, + too")
+  (check (= "a b+" (util/percent-decode "a+b%2B" true)) "+ is a space in a form")
+  (check (deep= @[["a" "1"] ["a" "2 3"] ["b" ""] ["" "x"]] (util/query-pairs "a=1&&a=2+3&b&=x")) "a query's pairs, in order")
+  (check (deep= @{"a" "1" "b" ""} (util/query-table "a=1&a=2&b")) "the first of a repeated name wins")
+  (check (deep= @[] (util/query-pairs nil)) "no query, no pairs"))
+
 (deftest "semver ranges"
   (check (semver/satisfies? "1.2.3" ">=1.0.0"))
   (check (not (semver/satisfies? "0.9.0" ">=1.0")))

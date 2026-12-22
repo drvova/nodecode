@@ -815,21 +815,11 @@
     (detach session))
   nil)
 
-(defn- percent-decode [s]
-  (def out @"")
-  (var i 0)
-  (while (< i (length s))
-    (def c (s i))
-    (if-let [hex (and (= c (chr "%")) (<= (+ i 3) (length s)) (scan-number (string/slice s (inc i) (+ i 3)) 16))]
-      (do (buffer/push-byte out hex) (+= i 3))
-      (do (buffer/push-byte out c) (++ i))))
-  (string out))
-
 (defn- uri-path
   "URI as the path it names when it is a file: URI, else URI itself."
   [uri]
   (cond (not (string? uri)) ""
-        (string/has-prefix? "file://" uri) (percent-decode (string/slice uri 7))
+        (string/has-prefix? "file://" uri) (util/percent-decode (string/slice uri 7))
         uri))
 
 (defn- prompt-content

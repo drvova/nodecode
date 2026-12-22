@@ -142,23 +142,6 @@
     (string/from-bytes (bor 0xF0 (brshift cp 18)) (bor 0x80 (band (brshift cp 12) 0x3F))
                        (bor 0x80 (band (brshift cp 6) 0x3F)) (bor 0x80 (band cp 0x3F)))))
 
-(defn url-encode "S percent-encoded, every byte but the unreserved ones." [s]
-  (def out @"")
-  (each b (string s)
-    (if (or (<= 48 b 57) (<= 65 b 90) (<= 97 b 122) (index-of b [45 46 95 126]))
-      (buffer/push-byte out b)
-      (buffer/push out (string/format "%%%02X" b))))
-  (string out))
-
-(defn url-decode "S with its %XX escapes decoded." [s]
-  (def out @"")
-  (var i 0)
-  (while (< i (length s))
-    (def b (s i))
-    (def code (and (= b 37) (<= (+ i 3) (length s)) (scan-number (string/slice s (inc i) (+ i 3)) 16)))
-    (if code (do (buffer/push-byte out code) (+= i 3)) (do (buffer/push-byte out b) (++ i))))
-  (string out))
-
 (def- named-entities
   {"amp" "&" "lt" "<" "gt" ">" "quot" "\"" "apos" "'" "nbsp" " " "copy" "©" "reg" "®"
    "ndash" "–" "mdash" "—" "hellip" "…" "lsquo" "‘" "rsquo" "’" "ldquo" "“" "rdquo" "”"
@@ -588,7 +571,7 @@
   [provider key query n]
   (def [method url headers content path snippet date]
     (case provider
-      "brave" ["GET" (string (endpoints "brave") "?q=" (url-encode query) "&count=" n)
+      "brave" ["GET" (string (endpoints "brave") "?q=" (util/percent-encode query) "&count=" n)
                [["accept" "application/json"] ["x-subscription-token" key]]
                nil ["web" "results"] "description" "page_age"]
       "exa" ["POST" (endpoints "exa") [;(json-headers) ["x-api-key" key]]
@@ -787,7 +770,7 @@
   (first-hits n entries))
 
 (defn- arxiv-search [query n]
-  [nil (arxiv-parse (http-text "GET" (string (endpoints "arxiv") "?search_query=" (url-encode (arxiv-query query))
+  [nil (arxiv-parse (http-text "GET" (string (endpoints "arxiv") "?search_query=" (util/percent-encode (arxiv-query query))
                                             "&start=0&max_results=" n)
                                :headers [["user-agent" user-agent]
                                          ["accept" "application/atom+xml,application/xml;q=0.9,*/*;q=0.8"]]
@@ -818,7 +801,7 @@
   (def u (or (when-let [i (or (string/find "?uddg=" href) (string/find "&uddg=" href))]
                (let [v (string/slice href (+ i 6))
                      e (string/find "&" v)]
-                 (url-decode (if e (string/slice v 0 e) v))))
+                 (util/percent-decode (if e (string/slice v 0 e) v))))
              href))
   (when (and (string? u) (or (string/has-prefix? "http://" u) (string/has-prefix? "https://" u))) u))
 
@@ -860,7 +843,7 @@
                                 :headers (browser-headers "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
                                                           [["content-type" "application/x-www-form-urlencoded"]
                                                            ["referer" "https://html.duckduckgo.com/"]])
-                                :content (string "q=" (url-encode query) "&kl=us-en")
+                                :content (string "q=" (util/percent-encode query) "&kl=us-en")
                                 :timeout 20))
   (unless (= status 200) (fail "HTTP " status (if (= status 202) ", its bot challenge" "")))
   [nil (duckduckgo-parse body n)])
@@ -884,7 +867,7 @@
           host (let [a (if-let [at (string/find "@" authority)] (string/slice authority (inc at)) authority)
                      c (string/find ":" a)]
                  (string/ascii-lower (if c (string/slice a 0 c) a)))
-          kept (when query (filter |(and (not (empty? $)) (not (string/has-prefix? "utm_" (url-decode $))))
+          kept (when query (filter |(and (not (empty? $)) (not (string/has-prefix? "utm_" (util/percent-decode $))))
                                    (string/split "&" query)))]
       (string host (string/trimr path "/") (if (and kept (not (empty? kept))) (string "?" (string/join kept "&")) "")))))
 
