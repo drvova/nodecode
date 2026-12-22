@@ -505,6 +505,16 @@
   (check (= 2 (row "turn_count")) (string/format "two turns: %j" (row "turn_count")))
   (check (string/find "· 2 turns\n" (api/session-markdown sid)) "and /export says the same"))
 
+(deftest "the sessions list marks a session rewound to its start, which still holds its turns"
+  (def sid (turn/new-session :cwd (workspace)))
+  (defn row [] (find |(= sid ($ "id")) (cells/api "GET" "/api/gateway/sessions")))
+  (ask sid "first thing") (ask sid "second thing")
+  (check (= false ((row) "rewound_to_start")) "not while a turn is on its chain")
+  (slash "/clear" sid)
+  (check (= [0 true] [((row) "turn_count") ((row) "rewound_to_start")]) (string/format "%j" (row)))
+  (slash "/redo" sid)
+  (check (= [2 false] [((row) "turn_count") ((row) "rewound_to_start")]) (string/format "%j" (row))))
+
 (deftest "the sessions list carries every prompt asked in a session, for its search to find a renamed one"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid "say hi in three words") (ask sid "say banana after")

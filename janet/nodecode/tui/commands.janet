@@ -640,9 +640,12 @@
   (def one-folder (>= 1 (length (distinct (map |(string/trimr (or (get-in $ [1 "working_directory"]) "") "/\\") listed)))))
   # Turns, as /export and /context count them; a gateway that sends no
   # turn count yet has its messages counted. A fork not yet sent says so:
-  # it carries its parent's turns but holds none of its own.
+  # it carries its parent's turns but holds none of its own.  A session
+  # rewound to its start still holds the turns it left: `0 turns' is the
+  # word of an empty one.
   (defn msgs [e] (let [t (e "turn_count") c (e "message_count")]
                    (cond (e "unsent") "unsent"
+                         (= true (e "rewound_to_start")) "at its start"
                          (number? t) (string t (if (= 1 t) " turn" " turns"))
                          (number? c) (string c (if (= 1 c) " msg" " msgs"))
                          "")))

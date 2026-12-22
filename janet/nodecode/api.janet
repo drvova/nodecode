@@ -157,6 +157,8 @@
     "parent_id" (or (s "parent") :null)
     "message_count" (message-count events)
     "turn_count" (turn-count (s :id))
+    # Its turns are all off the chain, a /redo away: a count of 0 is not all.
+    "rewound_to_start" (checkpoint/rewound-to-start? (st) (s :id))
     "depth" depth
     "lanes" lanes
     "fork" fork

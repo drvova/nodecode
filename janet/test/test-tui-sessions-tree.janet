@@ -2084,4 +2084,14 @@
   (set commands/admin-call was-call)
   (set commands/snapshot-names was-names))
 
+(deftest "sessions: a session rewound to its start says so, where an empty one counts no turns"
+  (def es [@{"id" "a" "title" "one" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w"
+             "turn_count" 0 "rewound_to_start" true}
+           @{"id" "b" "title" "two" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w"
+             "turn_count" 0 "rewound_to_start" false}])
+  (def rows (filter |($ :value) (commands/session-tree-rows es @{} nil NOW-MS 40)))
+  (check (string/find "at its start" ((first rows) :detail)) ((first rows) :detail))
+  (check (not (string/find "0 turns" ((first rows) :detail))) "no count of none for turns it still holds")
+  (check (string/find "0 turns" ((last rows) :detail)) ((last rows) :detail)))
+
 (finish)
