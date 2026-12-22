@@ -7176,4 +7176,22 @@
   (check (= "Status" (get (dialog/current model) :title)) "a slip corrected runs")
   (set commands/api-call was))
 
+(deftest "sheet: a switch that works in /settings takes down what the one that failed before it said"
+  (def path (paths/config-path))
+  (def before (when (os/stat path) (string (slurp path))))
+  (defer (do (if before (spit path before) (os/rm path)) (config/invalidate))
+    (spit path "{\"general\": {}}")
+    (config/invalidate)
+    (def model (frame-model 100 30))
+    (frame/run-slash model "/settings")
+    (type-string model "popups")
+    (spit path "{\"general\" {}}")
+    (try (press model :enter) ([_] nil))
+    (check (string/find "config.jsonc does not parse" (status-said model)) (status-said model))
+    (spit path "{\"general\": {} }")
+    (config/invalidate)
+    (press model :enter)
+    (check (= "On" (get-in (sheet/list-sheet-chosen (dialog/current model)) [:badge 0])) "the switch works")
+    (check (= "" (status-said model)) (status-said model))))
+
 (finish)

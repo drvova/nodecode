@@ -24,6 +24,7 @@
 (import ../config)
 (import ../util)
 (import ../channel-setup :as cs)
+(import ./composer)
 (import ./sheet)
 (import ./dialog)
 (import ./themes)
@@ -202,6 +203,8 @@
     :on-enter (fn [model s item]
                 (unless (item :heading)
                   (def act (item :act))
+                  # What the Enter before this one said is not about this one.
+                  (composer/show-status model nil)
                   (cond
                     (= act :popups) (switch-popups item)
                     (= act :turn-end) (switch-turn-end item)
