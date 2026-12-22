@@ -69,7 +69,9 @@
   /api/gateway/slash), run in MODEL's session, DRAFT the composer's text for
   a command that reads it; THEN gets (model answer failure), FAILURE the
   refusal's words.  This shell names the effects it performs, so a command
-  words its text by what will happen here."
+  words its text by what will happen here.  It runs on its own fiber
+  organism-side, for as long as five minutes: a prompt, a dialog's read or
+  another command sent while a slow one works is not held behind it."
   [model line then &named draft]
   (def body @{"line" line "effects" (open-effect/shell-effect-names)})
   (when-let [sid (m/session-id model)] (put body "session_id" sid))
@@ -78,7 +80,8 @@
             (fn [model v]
               (if (and (dictionary? v) (v :error))
                 (then model nil (string (v :error)))
-                (then model v nil)))))
+                (then model v nil)))
+            :seconds 300 :detached true))
 
 (defn- show [model text &named error-p title wrap]
   (composer/show-status model text :error-p error-p :title title :wrap wrap))

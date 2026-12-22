@@ -114,6 +114,12 @@
     (def f (try ((get-in lane [:conn :recv])) ([_] nil)))
     (when (nil? f)
       (put lane :closed true)
+      # What was asked on it is never answered now: said at once, not after
+      # the wait a slow command is given.
+      (each id (keys (lane :awaiting))
+        (ev/give (get-in lane [:awaiting id])
+                 @{"status" "rejected" "message" "the connection was lost before it answered"})
+        (put (lane :awaiting) id nil))
       (unless (lane :store-path)
         (post @{:type :gateway-closed})
         (break))

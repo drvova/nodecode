@@ -890,9 +890,11 @@
   (check (has? onboard "chrome://extensions") onboard)
   (check (has? onboard (ch "extension-directory")))
   (check (util/file? (util/path-join (ch "extension-directory") "manifest.json")))
-  (with-cell-vars [["doctor-timeout-seconds" 0.3]]
+  (with-cell-vars [["doctor-timeout-seconds" 0.5]]
     (fn []
+      (def began (os/clock :monotonic))
       (def doctor (slash "doctor" sid))
+      (check (< (- (os/clock :monotonic) began) 0.9) (string "an extension that does not answer is waited for once: " (- (os/clock :monotonic) began)))
       (check (has? doctor "Chrome doctor:") doctor)
       (check (has? doctor "not polling") "no extension: the timeout class is the diagnosis")))
   (def sent @[])

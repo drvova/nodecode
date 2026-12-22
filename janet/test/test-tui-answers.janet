@@ -52,7 +52,7 @@
   function of the body); every body asked is kept in the array returned."
   [answers]
   (def asked @[])
-  (set cc/api-call (fn [model method path body then]
+  (set cc/api-call (fn [model method path body then & _]
                      (array/push asked body)
                      (def a (answers (body "line")))
                      (then model (cond (function? a) (a body) a a @{:error (string "no answer for " (body "line"))}))))
@@ -92,7 +92,7 @@
   (check (deep= ["clipboard" "draft" "dismiss"] ((asked 0) "effects")) "the effects this shell performs")
   (commands/execute-slash-command model "/ping")
   (check (nil? ((asked 1) "draft")) "a command that did not ask is sent no draft")
-  (set cc/api-call (fn [model method path body then] (then model @{:error "the cell failed"})))
+  (set cc/api-call (fn [model method path body then & _] (then model @{:error "the cell failed"})))
   (editor/reset (model :editor))
   (commands/execute-slash-command model "/ping now")
   (check (= "/ping: the cell failed" (status-said model)) "a refusal reads as a room says it")
@@ -366,7 +366,7 @@
 (deftest "answers: a cell command's help word shows the words it takes and its choices, the line kept"
   (def asked @[])
   (def was cc/api-call)
-  (set cc/api-call (fn [model method path body then] (array/push asked body) (then model @{"text" "ran"})))
+  (set cc/api-call (fn [model method path body then & _] (array/push asked body) (then model @{"text" "ran"})))
   (slash/set-gateway-commands [@{"name" "voice" "description" "How answers come back" "args" "[on|tts|off|replies]"}
                                @{"name" "threads" "description" "Every open thread"}])
   (def model (frame-model 100 30))
@@ -382,7 +382,7 @@
 
 (deftest "answers: a cell's refusal that names its command reads as a sentence, the name typed in lower case"
   (slash/set-gateway-commands [@{"name" "threads"}])
-  (set cc/api-call (fn [model method path body then]
+  (set cc/api-call (fn [model method path body then & _]
                      (then model @{:error "/threads takes no argument; /threads alone lists every open thread"})))
   (def model (frame-model))
   (commands/execute-slash-command model "/THREADS zz")
@@ -417,7 +417,7 @@
 
 (deftest "answers: a cell's refusal ends with no full stop, as the TUI's own refusals do; a question keeps its mark"
   (slash/set-gateway-commands [@{"name" "sethome"}])
-  (set cc/api-call (fn [model method path body then]
+  (set cc/api-call (fn [model method path body then & _]
                      (then model @{:error (if (= (body "line") "/sethome zz")
                                             "/sethome has no choice named “zz”: it takes here or off."
                                             "/sethome has no choice named “hre”: it takes here or off. Did you mean “here”?")})))

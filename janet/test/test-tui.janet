@@ -5148,4 +5148,17 @@ print(json.dumps({"seen": seen}))
       (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
       (check (>= (count |(string/find " of it" $) rows) (min n cap)) (string/format "whole again: %q" rows)))))
 
+(deftest "frame: a prompt sent before the turn ahead of it shows as running keeps its row, as a queued prompt's, once the organism queues it"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 100 30))
+  (editor/insert (model :editor) "then this")
+  (frame/update model (msg/key :enter))
+  (def id (model :pending-command-id))
+  (check id "sent as a turn's prompt")
+  (frame/update model @{:type :gateway-frame :frame {"payload" {"type" "gateway_turn_command_result"
+                                                                "result" {"status" "queued" "command" "start_turn" "command_id" id}}}})
+  (def rows (filter |(= "then this" ($ :text)) (ig/transcript-rows (model :state))))
+  (check (= 1 (length rows)) (string/format "one row: %j" (map |($ :kind) rows)))
+  (check (deep= [:pending-input id] [(get-in rows [0 :kind]) (get-in rows [0 :prompt-id])]) "a queued prompt's, taken back by Up under its id"))
+
 (finish)

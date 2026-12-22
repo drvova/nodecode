@@ -306,11 +306,14 @@
   (tail-row state {:kind :text :role "user" :retention :live-only :prompt-id prompt-id :text (or text "")})
   state)
 
+(defn- submitted-row? [row prompt-id]
+  (and prompt-id (= :text (row :kind)) (= "user" (row :role))
+       (not (row :hydrated)) (= prompt-id (row :prompt-id))))
+
 (defn drop-submitted-prompt
   "Take back the unhydrated prompt row painted under PROMPT-ID."
   [state prompt-id]
-  (remove-transcript-rows state |(and prompt-id (= :text ($ :kind)) (= "user" ($ :role))
-                                      (not ($ :hydrated)) (= prompt-id ($ :prompt-id)))))
+  (remove-transcript-rows state |(submitted-row? $ prompt-id)))
 
 (defn ingest-pending-input-fact
   "Record a queued prompt as a :pending-input row (queue state), one row per
@@ -321,6 +324,15 @@
   (put row :text (or content ""))
   (put row :turn-id (or turn-id (row :turn-id)))
   (put row :steer-p (or (and steer true) (row :steer-p)))
+  state)
+
+(defn queue-submitted-prompt
+  "The prompt painted under PROMPT-ID as if it began a turn waits behind one
+  after all: its row becomes a queued prompt's, never gone from the screen."
+  [state prompt-id]
+  (when-let [row (find-transcript-row |(submitted-row? $ prompt-id) state)]
+    (drop-submitted-prompt state prompt-id)
+    (ingest-pending-input-fact state (row :text) :prompt-id prompt-id))
   state)
 
 (defn clear-pending-input

@@ -1488,8 +1488,10 @@ Rules:
                 (def object @{"sessionKey" "doctor" "foreground" false})
                 (each [k v] (partition 2 kvs) (put object k v))
                 (bridge-send b action object :timeout doctor-timeout-seconds))]
+      # Asked before there is a tab to close: an extension that does not
+      # answer is waited for once, not again by the cleanup.
+      (def version (ask "tab.version"))
       (defer (try (ask "automation.cleanup") ([e fib] (when (= e registry/cancel-signal) (propagate e fib))))
-        (def version (ask "tab.version"))
         (ask "page.navigate" "url" (string (bridge-url b) "/status"))
         (def value (ask "page.evaluate" "expression" "1+1" "awaitPromise" true))
         (doctor-report b version value (ask "page.probe"))))

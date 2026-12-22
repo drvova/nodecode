@@ -1200,7 +1200,7 @@
                                                     (if-let [why (r "message")] (string ": " why) ""))
                                       :error-p true)))
             (and (= "start_turn" (r "command")) (= "queued" (r "status")))
-            (do (ig/drop-submitted-prompt (model :state) (r "command_id"))
+            (do (ig/queue-submitted-prompt (model :state) (r "command_id"))
               (composer/show-status model "Queued behind the running turn"))))
     # The organism's open questions: each new one shown once; a typed line
     # naming a choice of the oldest answers it (submit).
