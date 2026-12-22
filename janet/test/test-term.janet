@@ -623,4 +623,27 @@
   (check (< (length cell) 70) (string (length cell) " bytes"))
   (check (= (length heap) (width/next-boundary (string heap "b") 0)) "one step for the caret all the same"))
 
+(deftest "program: what still runs after it has quit prints no error of its stopped fibers"
+  # On a terminal of its own: util-linux's `script' gives it one.
+  (def script (and (= :linux (os/which)) (util/which "script")))
+  (if-not script (eprint "  (not checked: no `script' to make a terminal)")
+    (let [dir (scratch-home "term-quit")
+          main (util/path-join dir "quit.janet")
+          said (util/path-join dir "said")]
+      (spit main ``
+(import /nodecode/term/program)
+(import /nodecode/term/message :as msg)
+(def prog (program/make-program @{} :init (fn [_] nil) :update (fn [m _] [m nil]) :view (fn [_] @{:content ""})))
+(ev/go (fn [] (ev/sleep 0.3) (put prog :running false)))
+(program/run prog)
+(ev/sleep 0.5)
+(eprint "done")
+(eflush)
+(os/exit 0)
+``)
+      (util/run [script "-qec" (string "janet " main " 2>" said) "/dev/null"])
+      (def text (string (try (slurp said) ([_] ""))))
+      (check (string/find "done" text) text)
+      (check (not (string/find "stopped" text)) text))))
+
 (finish)

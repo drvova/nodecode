@@ -38,17 +38,17 @@
   (when (and util/windows? (try (sys/console-ctrl-arm hold-ms) ([_] false)))
     (var ending false)
     (def fiber
-      (ev/go (fn []
-               (forever
-                 (ev/sleep poll-seconds)
-                 (each e (sys/console-ctrl-take)
-                   (if (= e :interrupt)
-                     (on-event e)
-                     (unless ending
-                       (set ending true)
-                       (on-event e))))))))
+      (util/go-stoppable (fn []
+                        (forever
+                          (ev/sleep poll-seconds)
+                          (each e (sys/console-ctrl-take)
+                            (if (= e :interrupt)
+                              (on-event e)
+                              (unless ending
+                                (set ending true)
+                                (on-event e))))))))
     (fn []
-      (try (ev/cancel fiber "stopped") ([_] nil))
+      (util/stop-fiber fiber)
       (try (sys/console-ctrl-disarm) ([_] nil))
       nil)))
 

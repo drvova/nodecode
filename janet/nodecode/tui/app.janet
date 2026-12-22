@@ -210,8 +210,8 @@
       (gw/subscribe lane)
       # Ask the terminal how it takes a picture, its cell and its name.
       (program/send prog (images/probe-terminal))
-      (array/push fibers (ev/go (fn [] (gw/read-loop lane (fn [message] (program/send prog message))))))
-      (array/push fibers (ev/go (fn [] (frame-clock |(prog :running) |(program/send prog (msg/tick))))))
+      (array/push fibers (util/go-stoppable (fn [] (gw/read-loop lane (fn [message] (program/send prog message))))))
+      (array/push fibers (util/go-stoppable (fn [] (frame-clock |(prog :running) |(program/send prog (msg/tick))))))
       # The session's own target, a pin of its own over the default, its
       # connection measured.
       (paint/refresh-target model)
@@ -236,7 +236,7 @@
   (put prog :exits-after-run true)
   # An open channel setup is left as Esc leaves it, while the lane stands.
   (defer (do (when-let [left (try (setup-panel/leave-at-quit (or (prog :model) model)) ([_] nil))] (print left))
-           (each f fibers (try (ev/cancel f "stopped") ([_] nil)))
+           (each f fibers (util/stop-fiber f))
            (try ((get-in lane [:conn :close])) ([_] nil)))
     (program/run prog))
   # The draft left now, for the shell that opens its session next.

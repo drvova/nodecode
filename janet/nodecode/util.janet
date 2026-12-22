@@ -464,6 +464,15 @@
   []
   (when (and slice-end (>= (os/clock :monotonic) slice-end)) (yield)))
 
+(defn go-stoppable
+  "Run F in a fiber of its own that stop-fiber ends without a word: the event
+  loop prints any other error a fiber ends with, its stack too."
+  [f]
+  (ev/go (fn [] (try (f) ([e fib] (unless (= e :stopped) (propagate e fib)))))))
+
+(defn stop-fiber "End FIBER, a go-stoppable one." [fiber]
+  (try (ev/cancel fiber :stopped) ([_] nil)))
+
 (defn run-slice
   "Resume WORK, a fiber (flags :yei) that calls `pause`, for about SECONDS.
   Whether it is through, an error it raised included (its status says)."
