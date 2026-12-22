@@ -27,6 +27,7 @@
 # keeps no per-session KV, so there is nothing to fold.
 
 (import ./util)
+(import ./sys)
 (import ./json)
 (import ./store)
 (import ./organism)
@@ -37,11 +38,11 @@
 (def- snapshot-slot
   (slot/declare "./snapshot" ['anchor-tree 'capture-anchored 'capture-tree 'enabled? 'ensure-store
                               'note-anchoring-capture 'restore 'stage 'staged-changed-paths
-                              'staged-tree-diffs-batched 'windows-changed-paths 'workspace-diff-document]))
+                              'staged-tree-diffs-batched 'trees-with-app-writes 'windows-changed-paths 'workspace-diff-document]))
 (slot/stubs snapshot-slot "snapshot"
             [anchor-tree capture-anchored capture-tree enabled? ensure-store
              note-anchoring-capture restore stage staged-changed-paths
-             staged-tree-diffs-batched windows-changed-paths workspace-diff-document])
+             staged-tree-diffs-batched trees-with-app-writes windows-changed-paths workspace-diff-document])
 (def- snapshot/empty-tree
   "The empty tree, hardwired inside git itself (snapshot.janet's)."
   "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
@@ -391,9 +392,33 @@
       ([e] (when (= e registry/cancel-signal) (error e))
         (eprint "workspace capture skipped: " e) nil))))
 
+(def- app-writes
+  "What the app handed out to be written as a file, newest last: [log
+  position, git blob sha].  Live-only: a call's window closes with this
+  process too."
+  @[])
+
+(defn note-app-write
+  "TEXT leaves the app to be saved as a file (/export), wherever its reader
+  saves it.  A call running meanwhile did not write it, so a window open now
+  leaves a file that holds exactly TEXT out of what its call changed."
+  [st text]
+  (array/push app-writes [(store/cursor st) (util/hex (sys/sha1 (string "blob " (length text) "\0" text)))])
+  (when (> (length app-writes) 64) (array/remove app-writes 0)))
+
+(defn- less-app-writes
+  "TREES, what a window opened on at log POSITION, with the app's own writes
+  since in them as POST holds them (snapshot/trees-with-app-writes); TREES
+  as they are when there were none, or git cannot say."
+  [shadow trees post position]
+  (def blobs (seq [[at sha] :in app-writes :when (>= at position)] sha))
+  (if (or (empty? blobs) (= (last trees) post)) trees
+    (try (snapshot/trees-with-app-writes shadow trees post blobs)
+      ([e] (when (= e registry/cancel-signal) (error e)) trees))))
+
 (defn open-bracket
   "Open a mutation window over SID's workspace: a walk of its own, anchored.
-  Returns [store tree], or nil when captures are off or the capture degrades."
+  Returns [store tree log-position], or nil when captures are off or the capture degrades."
   [st sid note]
   (when (snapshot/enabled?)
     (try
@@ -401,7 +426,7 @@
         (def [shadow _] (snapshot/ensure-store cwd sid))
         (when shadow
           (def [tree _] (snapshot/capture-anchored shadow (string "baseline " (or note ""))))
-          (when tree [shadow tree])))
+          (when tree [shadow tree (store/cursor st)])))
       ([_] nil))))
 
 (defn close-detached-window
@@ -410,7 +435,8 @@
   past its yield keeps writing after its tool_result bracket closed, so its
   exit is the window's true end.  Recaptures SID's workspace and derives the
   diff from the call's ORIGINAL baseline (the pre tree its yield capture
-  stamped), one document over everything the call wrote.  Returns
+  stamped), one document over everything the call wrote, the app's own
+  writes since the yield left out.  Returns
   [document tree-sha yield-tree-sha], all nil when captures are off, the
   call has no capture fact, nothing changed since the yield capture, or the
   derivation degrades.  Never raises; writes no fact -- the caller owns
@@ -425,21 +451,25 @@
             (def [shadow _] (snapshot/ensure-store cwd sid))
             (when shadow
               (def tree (snapshot/capture-tree shadow))
-              (unless (= tree yield-tree)
+              (def [pre since] (less-app-writes shadow [(or (capture :pre-tree-sha) yield-tree) yield-tree]
+                                                tree (capture :log-position)))
+              (unless (= tree since)
                 (snapshot/anchor-tree shadow tree (string "completion " tool-call-id))
-                [(snapshot/workspace-diff-document shadow (or (capture :pre-tree-sha) yield-tree) tree)
-                 tree yield-tree]))))
+                [(snapshot/workspace-diff-document shadow pre tree) tree since]))))
         ([_] nil))
       [nil nil nil]))
 
 (defn close-bracket
-  "Close a bracket: one walk. Returns [post-tree document], the document the
-  diff from PRE when the tree changed; [nil nil] when the walk fails."
-  [shadow pre]
+  "Close the bracket open-bracket gave: one walk. Returns [post-tree
+  document pre-tree]: PRE-TREE the tree the calls started from, the app's
+  own writes since in it, DOCUMENT the diff from it when the calls changed
+  anything; [nil nil PRE] when the walk fails."
+  [shadow pre position]
   (try
-    (let [post (snapshot/capture-tree shadow)]
-      [post (when (not= post pre) (snapshot/workspace-diff-document shadow pre post))])
-    ([_] [nil nil])))
+    (let [post (snapshot/capture-tree shadow)
+          [pre] (less-app-writes shadow [pre] post position)]
+      [post (when (not= post pre) (snapshot/workspace-diff-document shadow pre post)) pre])
+    ([_] [nil nil pre])))
 
 # ----------------------------------------------------- restore targets
 

@@ -184,6 +184,25 @@
   (check (<= 2 (length captures)) "the completion tree is recorded as the call's capture")
   (wait-until |(<= 2 (length (events-of sid "turn.completed"))) 10))
 
+(deftest "an /export while a call runs on in the background is left out of what its exit says it wrote"
+  (def dir (util/path-join home "exported"))
+  (util/mkdirp dir)
+  (array/push (m :script) {:tools [{:name "eval" :id "call-on"
+                                    :input {"form" "(ev/sleep 2) (write-file \"late.txt\" \"late\n\") :ok" "yield_time_ms" 30}}]})
+  (array/push (m :script) {:text "running"})
+  (array/push (m :script) {:text "seen"})
+  (def sid (turn/new-session :cwd dir))
+  (def r (turn/submit sid (turn/content-of "write later")))
+  (turn/await-turn sid (r :turn_id) 10)
+  (def [status _ body] (client/http-raw port "GET" (string "/api/gateway/sessions/" sid "/export?format=markdown")))
+  (check (= 200 status))
+  (spit (util/path-join dir "t1.md") body)
+  (check (= 1 (length (events-of sid "turn.tool_result"))) "the call is still running")
+  (wait-until |(= 2 (length (events-of sid "turn.tool_result"))) 10)
+  (def files (get-in (events-of sid "turn.tool_result") [1 "payload" "metadata" "workspace_diff" "files"]))
+  (check (deep= @["late.txt"] (map |($ "path") (or files []))) (string/format "%j" files))
+  (wait-until |(<= 2 (length (events-of sid "turn.completed"))) 10))
+
 (defn attach [sid]
   (def conn (client/connect port))
   (def frames @[])

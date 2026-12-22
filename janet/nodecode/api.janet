@@ -1263,7 +1263,9 @@
                              {"content-type" "application/x-ndjson"
                               "content-disposition" (attachment-disposition
                                                       (string "nodecode-" (peg/replace-all ~(if-not (+ (range "az" "AZ" "09") (set "._-")) 1) "-" sid) ".jsonl"))})
-           "markdown" (response 200 (session-markdown sid)
+           "markdown" (response 200 (let [text (session-markdown sid)]
+                                      (checkpoint/note-app-write (st) text)
+                                      text)
                                 {"content-type" "text/markdown; charset=utf-8"
                                  "content-disposition" (attachment-disposition (markdown-file-name sid))})
            (refuse 400 "invalid_request" "format is jsonl or markdown"))))

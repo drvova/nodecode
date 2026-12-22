@@ -532,6 +532,33 @@
       (unless (empty? path) (put out path true))))
   out)
 
+(defn- changed-blobs
+  "Each file POST holds and PRE does not hold as it is there, as [path mode sha]."
+  [store pre post]
+  (def fields (split-nul (run-git store ["diff-tree" "-r" "--no-renames" "-z" pre post] :no-work-tree true)))
+  (seq [[record path] :in (partition 2 fields)
+        :let [[_ mode _ sha kind] (string/split " " record)]
+        :unless (= kind "D")]
+    [path mode sha]))
+
+(defn trees-with-app-writes
+  "TREES, the trees a call's window opened on, each holding what the app
+  itself wrote while it was open as POST, the tree it closed on, holds it:
+  the files POST changed from the last of TREES whose content is one of
+  BLOBS.  So a diff to POST tells what the call wrote and no more."
+  [store trees post blobs]
+  (def written (filter (fn [[_ _ sha]] (index-of sha blobs)) (changed-blobs store (last trees) post)))
+  (if (empty? written) trees
+    # An index of its own: the session's stays as its last walk left it.
+    (let [scratch (merge store {:index-path (store-file store (string "app-writes-" (util/token 8)))})]
+      (defer (try (os/rm (scratch :index-path)) ([_] nil))
+        (map (fn [tree]
+               (run-git scratch ["read-tree" tree] :no-work-tree true)
+               (run-git scratch ["update-index" "-z" "--index-info"] :no-work-tree true
+                        :input (string ;(map (fn [[path mode sha]] (string mode " " sha "\t" path "\0")) written)))
+               (util/trim (run-git scratch ["write-tree"] :no-work-tree true)))
+             trees)))))
+
 (defn- tree-files-beneath
   "Every file TREE records at or beneath one of PATHS, as [path mode sha]."
   [store tree paths]

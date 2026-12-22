@@ -793,7 +793,7 @@
                  calls refusals)))
         (each r results
           (when (and (dictionary? r) (= (r :error) registry/cancel-signal)) (error registry/cancel-signal)))
-        (def [post-tree diff] (if bracket (checkpoint/close-bracket ;bracket) [nil nil]))
+        (def [post-tree diff pre-tree] (if bracket (checkpoint/close-bracket ;bracket) [nil nil nil]))
         (eachp [i c] calls
           (def r (results i))
           (def [text err ms stamps image] (if (and (dictionary? r) (r :error))
@@ -824,7 +824,7 @@
           (def ev (append sid "turn.tool_result" payload tid))
           (when (and bracket (not (util/blank? (c "id"))))
             (checkpoint/capture-boundary st sid tid :command-id (turn :command-id) :boundary-kind "tool_result"
-                                         :tool-call-id (c "id") :pre-tree-sha (bracket 1) :tree-sha post-tree
+                                         :tool-call-id (c "id") :pre-tree-sha pre-tree :tree-sha post-tree
                                          :store (bracket 0) :anchor-position (ev "seq"))))
         # A round that called tools again after an earlier round's refusal ends the turn.
         (when (and closing (some identity refusals))

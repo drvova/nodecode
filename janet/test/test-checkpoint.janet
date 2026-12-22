@@ -687,6 +687,44 @@
   (check (= "two" (file ws "a.txt")))
   ((conn :close)))
 
+(defn export-during
+  "Session S's Markdown export, taken as the shell takes it, written to PATH."
+  [s path]
+  (def [status _ body] (client/http-raw port "GET" (string "/api/gateway/sessions/" s "/export?format=markdown")))
+  (check (= 200 status))
+  (spit path body))
+
+(deftest "an /export while a call runs is no work of the call's: neither its files nor what an undo takes back"
+  (def w (workspace))
+  (def s (turn/new-session :cwd w))
+  (defn run [form]
+    (array/push (m :script) {:tools [{:name "eval" :input {"form" form}}]})
+    (array/push (m :script) {:text "done"})
+    (def r (turn/submit s (turn/content-of form)))
+    (wait-until |(some (fn [e] (= (r :turn_id) (e "turn_id"))) (events-of s "turn.tool_call_started")) 10)
+    (ev/sleep 0.4)
+    r)
+  (defn changed [r]
+    (check (= "turn.completed" (get (turn/await-turn s (r :turn_id) 20) "type")))
+    (def result (find |(= (r :turn_id) ($ "turn_id")) (events-of s "turn.tool_result")))
+    (map |($ "path") (get-in result ["payload" "metadata" "workspace_diff" "files"] [])))
+  # A call that only slept changed nothing.
+  (def slept (run "(ev/sleep 1.5)"))
+  (export-during s (util/path-join w "t1.md"))
+  (check (deep= @[] (array ;(changed slept))) "the sleep is not credited with t1.md")
+  (check (= 0 (length (filter |(and (= (slept :turn_id) ($ "turn-id")) (= "tool_result" ($ "boundary-kind"))) (captures-of s)))) "and moved nothing")
+  # One that wrote a file too is credited with that file alone, in a folder or not.
+  (util/mkdirp (util/path-join w "notes"))
+  (def wrote (run "(ev/sleep 1.5) (write-file \"own.txt\" \"own\")"))
+  (export-during s (util/path-join w "notes/t2.md"))
+  (check (deep= @["own.txt"] (array ;(changed wrote))) "only the call's own file")
+  (check (= "accepted" ((turn/navigate s @{"direction" "undo"}) :status)))
+  (check (nil? (file w "own.txt")) "undo takes the call's file back")
+  (check (and (file w "t1.md") (file w "notes/t2.md")) "and leaves both exports")
+  # A call that copies an earlier export wrote the copy.
+  (def copied (run (string/format "(ev/sleep 0.5) (write-file \"copy.md\" (slurp %j))" (util/path-join w "t1.md"))))
+  (check (deep= @["copy.md"] (array ;(changed copied))) "an export from before the call is the call's to copy"))
+
 (gateway/stop)
 
 # ------------------------------------------------------------- restart
