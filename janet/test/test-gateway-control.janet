@@ -850,6 +850,35 @@
   (check (> fork-shown fork-own) "the fork's replay carries its parent's rounds")
   (check (= fork-own (fork-spent "input_tokens")) (string/format "its spend is its own: %j" fork-spent)))
 
+(deftest "subscribe: the replay of a session rewound to its start says so with its name, until a turn goes on from there"
+  (def sid (turn/new-session :cwd (workspace)))
+  (defn start-of [id]
+    (def c (attach id))
+    (def r (wait-until |(find |(and (= "session_stream_resumed" (get-in $ ["payload" "type"]))
+                                    (get-in $ ["payload" "replay_chunk_final"])) (c :frames))))
+    ((c :close))
+    (get-in r ["payload" "rewound_to_start"]))
+  (check (nil? (start-of sid)) "a new session was rewound from nowhere")
+  (ask sid "first thing")
+  (ask sid "second thing")
+  (slash "/undo" sid)
+  (check (nil? (start-of sid)) "a turn is still on its head's chain")
+  (slash "/undo" sid)
+  (check (deep= @{"name" "first thing"} (start-of sid)) (string/format "at the start: %j" (start-of sid)))
+  (slash "/redo" sid)
+  (check (nil? (start-of sid)) "a redo left the start")
+  (slash "/undo" sid)
+  (ask sid "third thing")
+  (check (nil? (start-of sid)) "a new turn left the start")
+  # A fork moved above the turn it was forked after, to the start.
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (check (nil? (start-of child)) "a fork not yet sent holds its parent's turns")
+  (gateway/materialize-standby child)
+  (ask child "the fork's own")
+  (slash "/undo" child) (slash "/undo" child)
+  (check (deep= @{"name" (string "Fork of " (gateway/shown-name sid))} (start-of child)) (string/format "the fork at the start: %j" (start-of child))))
+
 (deftest "/context counts each eviction the head's chain holds, two before one round as two, and none it left"
   (def sid (turn/new-session :cwd (workspace)))
   (def turns (seq [n :in ["one" "two" "three" "four"]] (ask sid (string "say " n))))

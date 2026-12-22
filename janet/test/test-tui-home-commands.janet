@@ -6037,6 +6037,7 @@ print(json.dumps(res))
   (def born [(ev "s-up" "session.created" {} nil)])
   (defn replay [model own & frames]
     (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "session_id" "s-home" "replay_chunk_index" 0 "replay_chunk_final" true
+                                          "rewound_to_start" (when (and (empty? frames) (= 1 (length own))) @{"name" "Fork of say one"})
                                           "forked_from" from "accumulated_frames" [;born ;frames ;own]}}))
   (def own-born [(ev "s-home" "session.created" {} nil)])
   (defn screen [model] (map string/trim (map mouse/plain-frame-row (frame/compose-frame model))))
@@ -6297,5 +6298,25 @@ print(json.dumps(res))
     (when (string/find " " line)
       (check (= line (string/trim (editor/value (model :editor)))) "a typed word keeps its line")))
   (check (empty? calls) (string/format "the gateway is not asked: %j" calls)))
+
+(deftest "a session rewound to its start and opened again is that session, not a new one: its line, its name, /tree, /export"
+  (stub)
+  (defn ev [type payload turn] {"event" {"type" type "payload" payload "metadata" {"turn_id" turn "occurred_at" "2026-01-01T10:00:00.000Z"}}})
+  (def note "Rewound to the start · /redo goes forward, /tree lists every turn")
+  (defn opened [start]
+    (def model (frame-model 100 30))
+    (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "session_id" "s-home" "replay_chunk_index" 0 "replay_chunk_final" true
+                                          "accumulated_frames" [(ev "session.created" {} nil)] "rewound_to_start" start}})
+    model)
+  (defn screen [model] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def model (opened @{"name" "say one"}))
+  (check (not (paint/home-screen? model)) "no landing")
+  (check (find |(string/find note $) (screen model)) (string/format "%q" (screen model)))
+  (def above (array/slice (screen model) 0 (find-index |(string/find note $) (screen model))))
+  (check (find |(string/find "say one" $) above) (string/format "the header names it: %q" above))
+  (run-line model "/tree")
+  (check (dialog/current model) (string "/tree opens: " (status-said model)))
+  # A new session's replay names no rewind: the landing shows.
+  (check (paint/home-screen? (opened nil)) "a new session lands on the landing screen"))
 
 (finish)

@@ -1139,11 +1139,12 @@
       (each q (or (p "pending_prompts") [])
         (ig/ingest-pending-input-fact (model :state) (q "text") :prompt-id (q "prompt_id") :steer (q "steer")))
       (put model :replaying false)
-      # A fork was forked after a turn: one opened with none on its chain
-      # was rewound to its start.
-      (when (and (get from "turn_id") (p "replay_chunk_final") (nil? (p "resumed_after"))
-                 (paint/holds-no-turn? model))
-        (put model :rewound-to-start true))
+      # A session rewound to its start carries no turn and is no new one:
+      # its last chunk says so, with the name it goes by when it has no title.
+      (when-let [start (p "rewound_to_start")]
+        (put model :rewound-to-start true)
+        (unless (or (p "title") (paint/session-display-title model nil))
+          (put model :session-label (format/text? (start "name")))))
       (note-rewound-start model)
       # A session opened after an eviction its newest round came before:
       # that round's occupancy counted the evicted turns, so the header

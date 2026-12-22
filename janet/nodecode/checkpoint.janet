@@ -290,6 +290,12 @@
              (or (nil? head) ((chain-set-from (composed-parents st sid) origin) head)))
     origin))
 
+(defn rewound-to-start?
+  "Whether SID's head was moved back before its first turn, its turns off
+  the chain and a redo away."
+  [st sid]
+  (and (nil? (head-turn-id st sid)) (truthy? (redo-origin st sid))))
+
 (defn broadcast-head-moved
   "Tell every peer the transcript changed: the resubscribe replay now serves
   only the visible chain."

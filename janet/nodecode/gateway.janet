@@ -278,6 +278,9 @@
     # What the session spent is its own rounds', not the replay's: those
     # on turns off its chain count, a fork's parent's do not.
     (when final (put payload "session_usage" (store/session-spend st sid)))
+    # A head rewound to the start replays no turn, as a new session does:
+    # said, with the name it goes by, so the shell tells the two apart.
+    (when (and final (checkpoint/rewound-to-start? st sid)) (put payload "rewound_to_start" @{"name" (shown-name sid)}))
     # What was typed and still waits is in no fact a replay carries.
     (when final (put payload "pending_prompts" (turn/pending-prompts sid)))
     (def frame @{"sequence" sequence "payload" payload "session_id" sid})
