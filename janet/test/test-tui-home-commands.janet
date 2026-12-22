@@ -6395,4 +6395,18 @@ print(json.dumps(res))
     (check (deep= @["eval" "channel_board_promote" "channel_post_file" "channel_react"] (labels model)) (string/format "%j" (labels model)))
     (dialog/set-dialog model nil)))
 
+(deftest "/context's header says a window is unknown once, on the tokens' line"
+  (def model (frame-model 80 30))
+  (defn rows [data]
+    (map |(string/join (map (fn [s] (s :text)) $))
+         (home/context-summary-rows model (merge @{"total" 1200 "trigger_ratio" 0.8 "summary_tone" "muted"} data))))
+  # As the server says it (context-view/context-summary), without the model and with it.
+  (check (deep= @["1.2k tokens · window unknown" "nothing evicts until a window is known"]
+                (rows {"window_line" "window unknown · nothing evicts until a window is known"}))
+         (string/format "%q" (rows {"window_line" "window unknown · nothing evicts until a window is known"})))
+  (def named (rows {"summary" "mock/m1 · window unknown · nothing evicts until a window is known"}))
+  (check (= 1 (length (string/find-all "window unknown" (string/join named "\n")))) (string/format "%q" named))
+  (def known (rows {"window" 200000 "window_line" "learned window · evicts at 80% (160k), down to 50%"}))
+  (check (string/has-suffix? "learned window" (last known)) (string/format "a known one keeps its grade: %q" known)))
+
 (finish)

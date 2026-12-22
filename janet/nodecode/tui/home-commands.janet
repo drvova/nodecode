@@ -249,9 +249,10 @@
     # The facts by worth, as a narrow panel drops them from the end: where
     # eviction starts and how far off it is (before the line's `, down to'
     # clause and its other facts), then the window's grade ("learned
-    # window"), which the server says first.
+    # window"), which the server says first.  An unknown window is said on
+    # the tokens' line, not here again.
     (let [line (or (data "window_line") (data "summary") "")
-          parts (string/split " · " line)
+          parts (filter |(or window (not= "window unknown" $)) (string/split " · " line))
           [grade facts] (if (and (> (length parts) 1) (not (peg/match '(to :d) (first parts))))
                           [(first parts) (array/slice parts 1)] [nil parts])
           at (or (find-index |(string/find ", " $) facts) (length facts))
