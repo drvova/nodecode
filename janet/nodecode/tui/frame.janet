@@ -1022,14 +1022,17 @@
   "A session whose head an /undo or a /tree rewind moved back to its start
   (MODEL's :rewound-to-start) still holds its turns: its empty transcript
   says so in a line, so the screen is that session's, header and meter on
-  it, not a new session's landing.  It counts the turns the rewind left
-  where the gateway said how many (a number in :rewound-to-start)."
+  it, not a new session's landing; in a fork it stands under the line that
+  names what it was forked from.  It counts the turns the rewind left
+  where the gateway said how many (a number in :rewound-to-start); said
+  again, it takes the old line's place."
   [model]
   (def back (m/rewound-way-back model))
-  (when (and back (paint/home-screen? model))
+  (when (and back (paint/holds-no-turn? model))
+    (ig/remove-transcript-rows (model :state) |(get-in $ [:metadata "rewound"]))
     (ig/ingest-system-notice (model :state)
                              (string "Rewound to the start · " back)
-                             :retention :live-only)
+                             :retention :live-only :metadata {"rewound" true})
     (put model :transcript-dirty true)))
 
 (def organism-notes-shown
@@ -1090,14 +1093,15 @@
       (def fork (model :replay-fork))
       # The turn it was forked after is named by the replay, /tree's
       # number for it: a head moved above it carries fewer inherited turns,
-      # and the line says the branch goes on from before it.
+      # and the line says the branch goes on from before it -- unless it
+      # carries none, moved to its start: no turn is there to go on from.
       (defn mark-fork []
         (when (and fork (fork :inherited) (not (fork :marked)))
           (put fork :marked true)
           (def anchor (get from "turn_id"))
           (ig/ingest-fork-point (model :state) :title (get from "title") :parent (get from "session_id")
                                 :turns (let [n (get from "turns")] (if (int? n) n (fork :turns)))
-                                :above (and anchor (not (fork :anchor-seen)))
+                                :above (and anchor (pos? (fork :turns)) (not (fork :anchor-seen)))
                                 :unsent (m/unsent-fork? model))))
       (each fr (or (p "accumulated_frames") [])
         (when fork
@@ -1114,6 +1118,11 @@
       # The replay's last chunk says what the session spent: its own rounds.
       (when-let [spent (p "session_usage")] (when (dictionary? spent) (ig/adopt-session-spend (model :state) spent)))
       (put model :replaying false)
+      # A fork was forked after a turn: one opened with none on its chain
+      # was rewound to its start, how many turns back is not said.
+      (when (and (get from "turn_id") (p "replay_chunk_final") (nil? (p "resumed_after"))
+                 (nil? (model :rewound-to-start)) (paint/holds-no-turn? model))
+        (put model :rewound-to-start true))
       (note-rewound-start model)
       # A session opened after an eviction its newest round came before:
       # that round's occupancy counted the evicted turns, so the header

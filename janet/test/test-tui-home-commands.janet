@@ -5937,4 +5937,60 @@ print(json.dumps(res))
   (check (nil? (dialog/current model)) "nor there")
   (check (= "Nothing to ask about yet: /btw answers over this session's turns, and it has none" (status-said model)) (status-said model)))
 
+(deftest "a fork rewound to its start says so under its line, live and opened again, and names no earlier turn"
+  (stub)
+  (def lane-was commands/lane-call)
+  (def api-was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (then model @{})))
+  (def from {"session_id" "s-up" "title" "say one" "turn_id" "t2" "turns" 2})
+  (defn ev [sid type payload turn]
+    {"session_id" sid "event" {"type" type "payload" payload "metadata" {"turn_id" turn "occurred_at" "2026-01-01T10:00:00.000Z"}}})
+  (defn turn-evs [sid id text]
+    [(ev sid "turn.input_committed" {"content" text "role" "user"} id) (ev sid "turn.started" {"input" text} id) (ev sid "turn.completed" {} id)])
+  (def born [(ev "s-up" "session.created" {} nil)])
+  (defn replay [model own & frames]
+    (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "session_id" "s-home" "replay_chunk_index" 0 "replay_chunk_final" true
+                                          "forked_from" from "accumulated_frames" [;born ;frames ;own]}}))
+  (def own-born [(ev "s-home" "session.created" {} nil)])
+  (defn screen [model] (map string/trim (map mouse/plain-frame-row (frame/compose-frame model))))
+  (defn count-of [model s] (count |(string/find s $) (screen model)))
+  (def fork-line "◆ Forked from “say one” after turn 2 · /tree marks the fork point")
+  # The move's answer and its replay come in either order.
+  (each replay-first [false true]
+    (def model (frame-model 120 36))
+    (replay model own-born ;(turn-evs "s-up" "t1" "one") ;(turn-evs "s-up" "t2" "two"))
+    (defn head-replay [] (put model :resync-pending true) (replay model own-born))
+    (set commands/lane-call (fn [model cmd then &]
+                              (when replay-first (head-replay))
+                              (then model @{"status" "accepted"
+                                            "response" @{"turn_id" "" "undone_turns" 2 "redo_available" true "conflicts" 0}})))
+    (run-line model "/undo")
+    (unless replay-first (head-replay))
+    (def shown (string/format "replay first %q: %q" replay-first (screen model)))
+    (check (= 1 (count-of model fork-line)) shown)
+    (check (= 1 (count-of model "Rewound to the start · /redo or /tree brings the 2 turns back")) shown)
+    (check (= 1 (count-of model "Rewound to the start")) (string "said once: " shown))
+    (check (< (find-index |(string/find fork-line $) (screen model)) (find-index |(string/find "Rewound to the start" $) (screen model)))
+           (string "under the fork line: " shown)))
+  # Opened again, the replay alone says the head is at the start.
+  (def model (frame-model 120 36))
+  (replay model own-born)
+  (def shown (string/format "opened again: %q" (screen model)))
+  (check (= 1 (count-of model fork-line)) shown)
+  (check (= 1 (count-of model "Rewound to the start · /redo or /tree brings the turns back")) shown)
+  # Moved to an earlier turn, not the start: the line names that, and no note.
+  (def model (frame-model 120 36))
+  (replay model own-born ;(turn-evs "s-up" "t1" "one"))
+  (def shown (string/format "at turn 1: %q" (screen model)))
+  (check (= 1 (count-of model "after turn 2 · continued from an earlier turn")) shown)
+  (check (= 0 (count-of model "Rewound to the start")) shown)
+  # Its own first prompt from the start on: no note, and no earlier turn named.
+  (def model (frame-model 120 36))
+  (replay model [;own-born ;(turn-evs "s-home" "t3" "three")])
+  (def shown (string/format "gone on from the start: %q" (screen model)))
+  (check (= 1 (count-of model fork-line)) shown)
+  (check (= 0 (count-of model "Rewound to the start")) shown)
+  (set commands/api-call api-was)
+  (set commands/lane-call lane-was))
+
 (finish)
