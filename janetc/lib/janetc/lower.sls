@@ -5152,11 +5152,14 @@
                                                   (walk cl)))
                                             (cdadr e)))
                                ,@(map walk (cddr e))))]
-                         ;; Its lambda is the function's own, as its calls are.
+                         ;; Its lambda is the function's own, as its calls are. A parameter that is a
+                         ;; variable is bound again (distinct): Chez may drop it for the argument.
                          [(join-fn? e)
-                          `(%ann ,(site! 1 cur-fn 0 0)
-                                 (lambda ,(cadr e)
-                                   ,(fluid-let ([live (append (filter (lambda (v) (memq v reads)) (cadr e)) live)]) (join-tail (caddr e)))))]
+                          (let* ([vars (if debug-stack? (filter (lambda (v) (memq v reads)) (cadr e)) '())]
+                                 [body (fluid-let ([live (append vars live)]) (join-tail (caddr e)))])
+                            `(%ann ,(site! 1 cur-fn 0 0)
+                                   (lambda ,(cadr e)
+                                     ,(if (null? vars) body `(let ,(distinct 'let (map (lambda (v) (list v v)) vars)) ,body)))))]
                          [(and (pair? e) (memq (car e) '(lambda case-lambda)))
                           (fluid-let ([cur-mk #f]) (cons (car e) (walk (cdr e))))]
                          [(and (pair? e) (memq (car e) '(%at %at0)))

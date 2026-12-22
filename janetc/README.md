@@ -226,7 +226,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   - `:function` is missing for the thunk of the program's own top-level forms, which is no
     function here. `:locals` has none of the names a macro generated, and no value for a
     variable Janet's optimizer has reused the slot of; it has a variable that only its own
-    updates read, and lacks a function's own name where the function does not use it. In an
+    updates read, and lacks a function's own name where the function does not use it and a
+    variable, read by nothing, that holds a call's result (Janet has it if the call wrote its
+    register). In an
     executable, code run by `eval` has frames but no `:locals`: Chez's interpreter runs it.
   - Janet shows `pc=N` instead of a position for code that `compile` was given no source for.
   - Janet's compiler removes an operation (arithmetic, comparison, `in`, `get`, `length`, ...)
