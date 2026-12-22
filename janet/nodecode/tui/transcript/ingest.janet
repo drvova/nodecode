@@ -538,12 +538,14 @@
 
 (defn- turn-empty?
   "Whether turn TURN-ID, begun and ended in STATE, holds no word and no call
-  of the model's."
+  of the model's, or none since the last prompt added as it ran."
   [state turn-id]
-  (not (find-last |(and (row-turn-matches? $ turn-id) (not ($ :voided))
-                        (or (= :tool-call ($ :kind))
-                            (and (= :text ($ :kind)) (= "assistant" ($ :role)) (format/text? (string/trim (string ($ :text)))))))
-                  (transcript-rows state))))
+  (def newest
+    (find-last |(and (row-turn-matches? $ turn-id) (not ($ :voided))
+                     (or ($ :steer-p) (= :tool-call ($ :kind))
+                         (and (assistant-text? $) (format/text? (string/trim (string ($ :text)))))))
+               (transcript-rows state)))
+  (or (nil? newest) (truthy? (newest :steer-p))))
 
 (defn- say-reply-short
   "Say under the reply of TURN-ID that it is not the whole answer it looks:

@@ -5664,4 +5664,28 @@ print(json.dumps({"seen": seen}))
   (put model :turn-started-at (- (os/clock :monotonic) 70))
   (check ((paint/live-turn-clock model) :fresh) "the call under the note still runs"))
 
+(deftest "a prompt added as the turn ran that the model answers with nothing is said so"
+  (defn status-of [after]
+    (def model (m/make-model :session-id "s-steered"))
+    (frame/update model (msg/window-size 90 30))
+    (defn say [text] ["turn.assistant_message_completed" {"message" {"content" text} "blocks" [{"type" "text" "text" text}]}])
+    (each [kind payload]
+      [["turn.started" {}]
+       ["turn.input_committed" {"role" "user" "message" "aa" "disposition" "started"}]
+       (say "The first answer.")
+       ["turn.input_committed" {"role" "user" "message" "bb" "disposition" "steered"}]
+       ;after
+       ["turn.completed" {"rounds" 2}]]
+      (frame/fold-event model (ev kind payload)))
+    [(get-in model [:composer-status :text])
+     (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n")])
+  (def [status screen] (status-of [["turn.assistant_message_completed" {"message" {"content" ""} "blocks" []}]]))
+  (check (= "The model sent an empty reply" status) status)
+  (check (string/find "■ The model sent an empty reply" screen) screen)
+  (check (string/find "The first answer." screen) screen)
+  (check (= "Completed" (first (status-of [["turn.assistant_message_completed" {"message" {"content" "Second."} "blocks" [{"type" "text" "text" "Second."}]}]]))) "answered, it is not")
+  (check (= "Completed" (first (status-of [["turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{}"}]
+                                           ["turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "5"}]])))
+         "nor is a round that did its work in a call"))
+
 (finish)
