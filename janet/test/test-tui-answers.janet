@@ -525,6 +525,16 @@
   (check (= refusal (status-said model)) (string "the running word leaves it be: " (status-said model)))
   (answer @{"text" "Timed out after 10s"})
   (check (string/find "Timed out after 10s" (painted model)) "the answer is read, not a blank")
+  # The same line again meanwhile is refused, and its answer opens all the same.
+  (each [late opened] [[(dialog-answer "Probes" [@{"label" "one"}]) "Probes"] [@{"text" "all well"} nil]]
+    (def model (fresh))
+    (run model "/probe")
+    (run model "/probe")
+    (check (= "/probe is still running: its answer comes here" (status-said model)) (status-said model))
+    (answer late)
+    (check (= opened (get (dialog/current model) :title)) (string/format "%q" (get (dialog/current model) :title)))
+    (unless opened (check (= "All well" (status-said model)) (status-said model)))
+    (check (= "" (composer-value model)) (string "the line refused is answered, and goes: " (composer-value model))))
   # (d) a tall answer opens over no typing: it waits for the line again.
   (each [name late opened] [["a tall answer" @{"text" tall} "/probe"] ["a panel" (dialog-answer "Probes" [@{"label" "one"}]) "Probes"]
                               ["an answer for the draft" @{"text" "set" "effects" @[@{"draft" "its words"}]}]]

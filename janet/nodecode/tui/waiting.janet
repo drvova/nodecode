@@ -31,7 +31,7 @@
   (when (model :program)
     (dialog/off-loop model (fn [] (ev/sleep seconds)) (fn [model _] (f model) nil))))
 
-(defn- line-key
+(defn line-key
   "What makes two typed LINES the same request in MODEL's session: the
   command, whichever of its names was typed, and its words."
   [model line]

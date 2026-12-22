@@ -397,9 +397,14 @@
   (def line (line-of name))
   (def sid (m/session-id model))
   (def [draft-then dialog-then] [(editor/value (model :editor)) (dialog/current model)])
+  # LINE entered again while it ran, refused and put back: this answers it.
+  (defn repeated? [model]
+    (def draft (editor/value (model :editor)))
+    (and (not (util/blank? draft)) (= draft (model :kept-line))
+         (= (waiting/line-key model draft) (waiting/line-key model line))))
   (defn busy? [model]
     (def draft (editor/value (model :editor)))
-    (or (and (not= draft draft-then) (not (util/blank? draft)))
+    (or (and (not= draft draft-then) (not (repeated? model)) (not (util/blank? draft)))
         (and (dialog/current model) (not= (dialog/current model) dialog-then))))
   (if-let [open (take-kept-answer model sid line)]
     (open model)
@@ -423,7 +428,7 @@
                        (cond (jobject answer "dialog") (open-answer-dialog model answer :line line :trigger trigger)
                              (answer-dismisses-dialog-p answer) (show-dismissed-answer model answer)
                              (show model said :title line :wrap true)))]
-            (cond (not busy) (open model)
+            (cond (not busy) (do (when (repeated? model) (editor/reset (model :editor))) (open model))
                   (or (jobject answer "dialog") (answer-sets-draft-p answer)
                       (and (string/find "\n" said) (not (composer/status-fits? model said))))
                   (keep-answer model sid line open)
