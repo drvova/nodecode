@@ -1900,12 +1900,18 @@
     (dialog/picker-seat-top d))
   (set refresh (fn [model]
     (put d :refresh nil)
-    (lane-call model {"type" "organism_report"}
-               (fn [model r]
+    # The facts read before stand meanwhile: they are said to be read again.
+    (waiting/saving model (unless (empty? (d :rows)) "Reading…")
+               (fn [done]
+                (lane-call model {"type" "organism_report"}
+                 (fn [model r]
+                  (if (dictionary? (r "response"))
+                    (api-call model "GET" "/api/gateway/health" nil (fn [model health] (done model r health)))
+                    (done model r nil)))))
+               (fn [model r health]
                 (def rep (r "response"))
                 (if-not (dictionary? rep) (failed model (or (dialog/off-loop-failure r) (r "message") "no answer"))
-                (api-call model "GET" "/api/gateway/health" nil
-                 (fn [model health]
+                 (do
                  (when (get health :error) (put d :refresh refresh))
                  (def target (or (model :target) {}))
                  (def default (or (try (provider/target) ([_] nil)) {}))
@@ -1958,7 +1964,8 @@
                              (when (= rows (d :rows))
                                (array/concat rows [(row :label "Today" :heading true)
                                                    ;(usage-dialog/usage-dialog-rows model "today" v :report true)])
-                               (dialog/forget-visible-memo d)))))))))))
+                               (dialog/forget-visible-memo d)))))))
+               :key d :only d)))
   (put d :on-select (fn [model _] (dialog/set-dialog model d) (refresh model) nil))
   (refresh model)
   nil)
