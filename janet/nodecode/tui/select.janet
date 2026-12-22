@@ -109,6 +109,15 @@
     (when line
       [line (- (max left (min right col)) left)])))
 
+(defn move-marks
+  "Carry MODEL's marks ROWS content rows down: the rows above what the band
+  shows were laid out again, the marked words were not."
+  [model rows]
+  (unless (zero? rows)
+    (each [holder k] [[:mark :anchor] [:mark :point] [:select :anchor] [:select :cursor]]
+      (when-let [[line col] (get-in model [holder k])]
+        (put-in model [holder k] [(+ line rows) col])))))
+
 (defn ordered-points "The two points in reading order." [a b]
   (if (or (< (a 0) (b 0)) (and (= (a 0) (b 0)) (<= (a 1) (b 1)))) [a b] [b a]))
 

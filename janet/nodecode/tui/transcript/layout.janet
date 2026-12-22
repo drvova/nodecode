@@ -507,16 +507,21 @@
                 (map shared-row (layout/strings el width h :pen layout/plain-pen))))
   [painted plains (seq [i :range [0 h] :let [slot (at i)]] (when slot (shift-facts (slot 1) (slot 0) (plains i))))])
 
+(defn- stacked
+  "[painted plains facts tops]: PARTS, each line's rows (`lline-rows`), one
+  under another, TOPS the row each line opens on."
+  [parts]
+  (def painted @[]) (def plains @[]) (def facts @[]) (def tops @[])
+  (each [p pl f] parts
+    (array/push tops (length plains))
+    (array/concat painted p) (array/concat plains pl) (array/concat facts f))
+  [painted plains facts tops])
+
 (defn llines-rows
   "[painted plains facts tops] for a column of LLINES at WIDTH, each line's
   own rows (`lline-rows`) one under another, TOPS the row each opens on."
   [llines width]
-  (def painted @[]) (def plains @[]) (def facts @[]) (def tops @[])
-  (each l llines
-    (def [p pl f] (lline-rows l width))
-    (array/push tops (length plains))
-    (array/concat painted p) (array/concat plains pl) (array/concat facts f))
-  [painted plains facts tops])
+  (stacked (seq [l :in llines] (util/pause) (lline-rows l width))))
 
 (def- pads @{})
 (defn block-pad-lline
@@ -1426,6 +1431,20 @@
    (row :metadata) (row :hydrated) (row :error-p) (row :evicted-p) (row :voided) (row :thought-ms)
    (row :reasoning-tokens) (row :started-ms) (row :ended-ms) (live-call-elapsed row)])
 
+(defn- look-key
+  "What every block's look is a function of at WIDTH beside its own rows:
+  ITEM the block's row or run, STATE what else shapes it."
+  [item width state]
+  [width theme/palette (theme/effective-color-profile) (scope :detail) (scope :expanded)
+   (scope :image-protocol) state (= item (scope :hover-row)) (scope :hover-target)])
+
+(defn- rewrap-alone?
+  "Whether a block kept under look key WAS needs only new wrapping, or new
+  words, to stand under KEY: the width differs, the view does not (where
+  the pointer rests aside)."
+  [was key]
+  (and (not= (was 0) (key 0)) (= (tuple/slice was 1 7) (tuple/slice key 1 7))))
+
 (def- block-cache (table/weak-keys 256))
 
 (defn- mark-fading-rows [lines fade item]
@@ -1449,14 +1468,21 @@
         (mark-fading-rows (b :lines) fade row))))
   b)
 
+(defn- line-owners
+  "The owner of each of ROW's block's COUNT rows, its LLINES opening on
+  TOPS, or nil when all are ROW's: a line a stand-in owns (a call's error
+  fold) answers for it."
+  [row llines tops count]
+  (when (some |($ :owner) llines)
+    (mapcat (fn [[i l]] (array/new-filled (- (get tops (inc i) count) (tops i)) (or (l :owner) row))) (pairs llines))))
+
 (defn row-display-block
   "One row's display block, its padding included when its policy owns any;
   memoized on everything the block is a function of; its rows marked for
   the fade of the place it stands in (note-row-fades)."
   [row &named width]
   (def width (or width 80))
-  (def key [width theme/palette (theme/effective-color-profile) (scope :detail) (scope :expanded)
-            (= row (scope :hover-row)) (scope :hover-target) (scope :image-protocol) (fold-flipped? row) (row-key row)])
+  (def key [(look-key row width (fold-flipped? row)) (row-key row)])
   (def hit (block-cache row))
   (if (and hit (deep= (hit 0) key))
     (note-row-fades row (hit 1))
@@ -1469,11 +1495,9 @@
           shown (row-hover-llines row llines)
           [lines plains facts tops] (llines-rows shown width)
           images (seq [[i l] :pairs shown :when (l :image)] [(tops i) (l :image)])
-          # A line a stand-in owns (a call's error fold) answers for it.
-          refs (when (some |($ :owner) shown)
-                 (mapcat |(array/new-filled (length (line-rows $ width layout/plain-pen)) (or ($ :owner) row)) shown))
           b (display-block :retention (row :retention) :kind (row :kind) :row row :fill fill
-                           :lines lines :plain-lines plains :facts facts :images images :refs refs)]
+                           :lines lines :plain-lines plains :facts facts :images images
+                           :llines shown :tops tops :refs (line-owners row shown tops (length lines)))]
       (put block-cache row [key b])
       (note-row-fades row b))))
 
@@ -1639,7 +1663,7 @@
                                        (and (= :reasoning ($ :kind)) (not (blank? ($ :text))))) (group :members))
                      (group :live) (newest-round (group :members))
                      (filter |(= :tool-call ($ :kind)) (group :members))))
-  (defn nodes [llines owner] (map |(put (line-node $ width) :owner (or ($ :owner) owner)) llines))
+  (defn nodes [llines owner] (seq [l :in llines] (util/pause) (put (line-node l width) :owner (or (l :owner) owner))))
   (def members
     (mapcat (fn [row]
               (def body (if (= :tool-call (row :kind))
@@ -1665,30 +1689,118 @@
   (def [lines plains facts] (element-rows card width))
   [lines plains (mapcat |(array/new-filled (($ :rect) 3) ($ :owner)) (card :children)) facts])
 
+(defn- group-look [group width] (look-key group width (group :live)))
+
+(defn- group-block
+  "GROUP's display block of a card laid out as [lines plains refs facts]."
+  [group [lines plains refs facts]]
+  (display-block :kind :tool-call :row group :lines lines :plain-lines plains :facts facts
+                 :refs (map |(if (= $ :group) group $) refs)))
+
 (defn group-display-block
   "A run rendered: its title (▸ shut, ▾ open), then its calls listed one line
   each while open, or while it is live the newest round under the title.
   Memoized on its first row, keyed on everything the card is a function
   of; the run's own table is new each projection, so its rows own refs."
   [group width]
-  (def key [width theme/palette (theme/effective-color-profile) (scope :detail) (scope :expanded)
-            (= group (scope :hover-row)) (scope :hover-target) (scope :image-protocol) (group :live)
-            ;(map row-key (group :members)) ;(map fold-flipped? (group :members))])
+  (def key [(group-look group width) ;(map row-key (group :members)) ;(map fold-flipped? (group :members))])
   (def members (tuple ;(group :members)))
   (def hit (group-cache (first members)))
-  (def [lines plains refs facts] (if (and hit (= (hit 1) members) (deep= (hit 0) key)) (hit 2)
-                                   (let [v (group-card group width)] (put group-cache (first members) [key members v]) v)))
-  (display-block :kind :tool-call :row group :lines lines :plain-lines plains :facts facts
-                 :refs (map |(if (= $ :group) group $) refs)))
+  (group-block group (if (and hit (= (hit 1) members) (deep= (hit 0) key)) (hit 2)
+                       (let [v (group-card group width)] (put group-cache (first members) [key members v]) v))))
+
+(defn- item-block [item width]
+  (if (item :group) (group-display-block item width) (row-display-block item :width width)))
+
+(defn- projection-items [state]
+  (group-rows (filter |(not= :pending-input ($ :kind)) (ig/transcript-rows state))))
+
+# A session whose width changed is long to lay out afresh.  Till that is
+# done (tui/frame, in slices) it is projected from drafts: a block as it
+# was laid out at the width before, only the lines near what the band shows
+# wrapped anew (`lay-near`).  A line's rows keep their facts and owners, so
+# a click, a copy and a held place read a draft as they do the real block.
+
+(defn- block-before
+  "ITEM's block as it was laid out at another width than WIDTH, or nil:
+  laid out at WIDTH, never, or in another view."
+  [item width]
+  (if (item :group)
+    (when-let [[[was] _ card] (group-cache (first (item :members)))]
+      (when (rewrap-alone? was (group-look item width)) (group-block item card)))
+    (when-let [[[was] b] (block-cache item)]
+      (when (rewrap-alone? was (look-key item width (fold-flipped? item))) b))))
+
+(defn lay-out-blocks
+  "Lay out every block of STATE at WIDTH into the caches, the newest first:
+  a reply still arriving is the first to go on."
+  [state width]
+  (each item (reverse (projection-items state)) (item-block item width)))
+
+(defn rows-to-rewrap
+  "The rows of STATE's blocks laid out at another width than WIDTH alone."
+  [state width]
+  (sum (map |(length (get (block-before $ width) :lines [])) (projection-items state))))
+
+(defn- draft-block
+  "ITEM's draft at WIDTH, or nil when its block is to be laid out for real;
+  a row's is kept in DRAFTS, the lines wrapped anew in it."
+  [item width drafts]
+  (when-let [before (block-before item width)]
+    (def kept (drafts item))
+    # A picture is fitted to the width it was laid out for: none here.
+    (def d (if (and kept (= before (kept :draft-of))) kept (merge before {:draft-of before :images nil})))
+    (unless (item :group) (put drafts item d))
+    (note-row-fades item d)))
+
+(def- whole-draft-rows "A block of so few rows is laid out for real once it nears the band." 60)
+
+(defn- wrap-draft-lines
+  "Wrap draft B's lines on its rows [FROM TO) at WIDTH.  Whether any was not yet."
+  [b from to width]
+  (def {:llines llines :tops tops :plain-lines plains :row row} b)
+  (def wrapped ((if (b :wrapped) b (put b :wrapped @{})) :wrapped))
+  (defn end-of [i] (get tops (inc i) (length plains)))
+  (def due (seq [i :range [0 (length llines)] :when (and (not (wrapped i)) (< (tops i) to) (> (end-of i) from))] i))
+  (when-let [head (first due) tail (last due)]
+    (def [at past] [(tops head) (end-of tail)])
+    (def [painted plain facts opens]
+      (stacked (seq [i :range [head (inc tail)]]
+                 (if (wrapped i)
+                   (map |(array/slice (b $) (tops i) (end-of i)) [:lines :plain-lines :facts])
+                   (do (put wrapped i true) (lline-rows (llines i) width))))))
+    (each [k rows] [[:lines painted] [:plain-lines plain] [:facts facts]]
+      (put b k (array/concat (array/slice (b k) 0 at) rows (array/slice (b k) past))))
+    (put b :tops (array/concat (array/slice tops 0 head) (map |(+ at $) opens)
+                               (map |(+ $ (- (length plain) (- past at))) (array/slice tops (inc tail)))))
+    (put b :refs (line-owners row llines (b :tops) (length (b :plain-lines))))
+    true))
+
+(defn lay-near
+  "Lay out at WIDTH what the drafts of BLOCKS (`project-state`'s, stacked by
+  `transcript-line-table`) hold on the content rows of SPANS, [from to)
+  each: a small block for real, of a long one the lines there.  Whether
+  any was not yet."
+  [blocks spans width]
+  (var any false)
+  (each b blocks
+    (when (b :draft-of)
+      (def [at rows] [(b :at) (length (b :lines))])
+      (each [from to] spans
+        (when (and at (< from (+ at rows)) (> to at))
+          (if (or (<= rows whole-draft-rows) (nil? (b :llines)))
+            (do (item-block (b :row) width) (set any true))
+            (when (wrap-draft-lines b (- from at) (- to at) width) (set any true)))))))
+  any)
 
 (defn project-state
   "Project STATE's conversation in order at WIDTH: one display block per
-  item, queued prompts left to the status band."
-  [state &named width]
+  item, queued prompts left to the status band.  With DRAFTS, a table kept
+  while the width stands, a block laid out at another width is a draft."
+  [state &named width drafts]
   (def width (or width 80))
-  (def rows (filter |(not= :pending-input ($ :kind)) (ig/transcript-rows state)))
-  (seq [item :in (group-rows rows)
-        :let [b (if (item :group) (group-display-block item width) (row-display-block item :width width))]
+  (seq [item :in (projection-items state)
+        :let [b (or (and drafts (draft-block item width drafts)) (item-block item width))]
         :when (and b (not (empty? (b :lines))))]
     b))
 
@@ -1696,7 +1808,7 @@
   "Flatten BLOCKS into parallel paint, copy and hit-test lanes: [lines
   plains refs bands facts], BANDS the picture bands as [LINE IMAGE] each,
   LINE the content index the band opens on, FACTS each plain row's
-  (`plain-facts`).  Blocks stand one canvas row apart: two touching canvas pads
+  (`plain-facts`); each block's :at is the row it opens on.  Blocks stand one canvas row apart: two touching canvas pads
   share one row, and a user or filled block with none gets an unowned one."
   [blocks]
   (def lines @[]) (def plains @[]) (def refs @[]) (def bands @[]) (def facts @[])
@@ -1718,6 +1830,7 @@
               (or closing-pad opening-pad) nil
               (or (and previous-fill fill) previous-heavy heavy) (emit "" "" nil)))
       (def base (length lines))
+      (put b :at base)
       (each [at image] (or (b :images) []) (array/push bands [(+ base at) image]))
       (eachp [i l] (b :lines)
         (emit l (get (b :plain-lines) i "") (if (b :refs) ((b :refs) i) row) (get (b :facts) i)))

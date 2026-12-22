@@ -453,6 +453,25 @@
 
 (defn monotonic [] (os/clock :monotonic))
 
+# Work too long for a loop that also reads keys is a fiber run a slice at a
+# time: the work calls `pause` between its steps, `run-slice` resumes it.
+
+(var- slice-end nil)
+
+(defn pause
+  "Between two steps of long work: hand back to `run-slice` once its slice
+  is used up.  Nothing where no slice runs."
+  []
+  (when (and slice-end (>= (os/clock :monotonic) slice-end)) (yield)))
+
+(defn run-slice
+  "Resume WORK, a fiber (flags :yei) that calls `pause`, for about SECONDS.
+  Whether it is through, an error it raised included (its status says)."
+  [work seconds]
+  (set slice-end (+ (os/clock :monotonic) seconds))
+  (defer (set slice-end nil) (resume work))
+  (not= :pending (fiber/status work)))
+
 # -------------------------------------------------------------------- paths
 
 (defn path-join [& parts]

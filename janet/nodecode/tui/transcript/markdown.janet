@@ -1193,6 +1193,7 @@
          [(mspan indent (+ indent (length bullet)) :tone :list-mark)]
          {:hang (min end theme/max-markdown-hang)}])))
   (while (< index line-count)
+    (util/pause)
     # Tabs are widened to 4-column stops before a line's shape is read, as
     # its indent is counted in blanks (a quoted fence's, past its marks).
     (def whole (if (pos? fence-depth) (lines index) (text/expand-tabs (lines index) 4)))

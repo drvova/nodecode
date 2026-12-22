@@ -292,14 +292,39 @@
   (put model :transcript-pin [session-id position])
   (apply-transcript-pin model))
 
+(def- rewrap-rows
+  "The most rows of a session a new width lays out at once: more are laid
+  out in slices, between the keys."
+  200)
+
+(def- rewrap-slice-seconds "How long the rewrap works in one tick of the frame clock." 0.025)
+
+(defn- projected
+  "MODEL's line table (layout/transcript-line-table) at WIDTH.  A long
+  session at a new width is drawn from drafts till all of it is laid out:
+  :rewrap, {:width :state :drafts :blocks :work}, WORK the fiber laying it
+  out, as MODEL stood when the width changed."
+  [model width]
+  (def state (model :state))
+  (with-scope model
+    (fn []
+      (def kept (when-let [r (model :rewrap)] (when (and (= width (r :width)) (= state (r :state))) r)))
+      (def r (or kept
+                 (when (and (not= width ((model :band) :width)) (> (lay/rows-to-rewrap state width) rewrap-rows))
+                   (def then (table/clone model))
+                   @{:width width :state state :drafts @{} :then then
+                     :work (fiber/new (fn [] (lay/lay-out-blocks state width)) :yei)})))
+      (def blocks (lay/project-state state :width width :drafts (get r :drafts)))
+      (put model :rewrap (when (some |($ :draft-of) blocks) (put r :blocks blocks)))
+      (lay/transcript-line-table blocks))))
+
 (defn render-state
   "Project the transcript at the band's text width, stack the live block
   under it (or the landing screen in its place), and hand both to the band."
   [model]
   (composer/note-status-rows model)
   (def width (m/transcript-text-width (model :term-width)))
-  (def [lines plains refs bands facts]
-    (with-scope model |(lay/transcript-line-table (lay/project-state (model :state) :width width))))
+  (def [lines plains refs bands facts] (projected model width))
   # Whether the landing shows is settled before the geometry: its band has
   # the header's rows (tui/model), a session's does not.
   (put model :landing (and (empty? lines) (paint/home-screen? model)))
@@ -326,6 +351,40 @@
   (when (model :follow-bottom) (m/band-window-goto-bottom band))
   (apply-transcript-pin model)
   model)
+
+(defn- keeping-place
+  "Lay MODEL out again by F, the line at the top of a scrolled band kept
+  there.  Rows no block holds yet (a turn's live text): the same share of
+  the rows down, as near as the rewrap allows."
+  [model f]
+  (def band (model :band))
+  (def anchor (hold-transcript-top model))
+  (def share (and (not anchor) (not (model :follow-bottom)) (not (model :landing))
+                  (let [total (length (or (band :refs) []))]
+                    (when (pos? total) (/ (m/band-window-offset band) total)))))
+  (f)
+  (when share
+    (m/set-band-window-offset band (math/round (* share (length (or (band :refs) [])))))))
+
+(defn- rewrap-in-place
+  "Project MODEL again under the rows it shows, the rows above them wrapped
+  anew: they and the marks on them stay where they are."
+  [model]
+  (def band (model :band))
+  (def top (m/band-window-content-top band))
+  (keeping-place model |(render-state model))
+  (select/move-marks model (- (m/band-window-content-top band) top)))
+
+(defn- lay-shown
+  "Wrap the drafts' lines the band shows, and a window's worth on each side."
+  [model]
+  (def band (model :band))
+  (defn near []
+    (def h (band :height))
+    (seq [[start n] :in (filter |(and (indexed? $) (number? (first $))) (m/band-window-pieces band))]
+      [(- start h) (+ start n h)]))
+  (while (when-let [r (model :rewrap)] (with-scope model |(lay/lay-near (r :blocks) (near) (r :width))))
+    (rewrap-in-place model)))
 
 (defn scroll-transcript
   "Apply one scroll ACTION (:page-up :page-down :line-up :line-down :home
@@ -487,6 +546,7 @@
   (when (and (model :landing) (or (not= (model :home-height) ((model :band) :height))
                                   (not (paint/home-screen? model))))
     (render-state model))
+  (lay-shown model)
   (def band (transcript-band model text-width bg))
   # Short windows keep the footer too, in the first of their two last rows:
   # without the model's name nothing says the shell is alive.
@@ -1871,20 +1931,11 @@
                 (composer/attach-composer-paste model text))
           (history/reset-history-navigation model))))
     :window-size
-    (do
-      # Scrolled up, the line at the top stays there through the rewrap.
-      (def anchor (hold-transcript-top model))
-      # Rows no block holds yet (a turn's live text): the same share of
-      # the rows down, as near as the rewrap allows.
-      (def share (and (not anchor) (not (model :follow-bottom)) (not (model :landing))
-                      (let [band (model :band) total (length (or (band :refs) []))]
-                        (when (pos? total) (/ (m/band-window-offset band) total)))))
-      (put model :term-width (m :width))
-      (put model :term-height (m :height))
-      (render-state model)
-      (when share
-        (def band (model :band))
-        (m/set-band-window-offset band (math/round (* share (length (or (band :refs) [])))))))
+    (keeping-place model
+                   (fn []
+                     (put model :term-width (m :width))
+                     (put model :term-height (m :height))
+                     (render-state model)))
     :mouse
     (let [r (and overlay (overlay :mouse) ((overlay :mouse) model m))]
       (cond r (set cmd (get r 1))
@@ -1992,6 +2043,15 @@
             (fn [model]
               (cond (or (animate/fade-due? model) (paint/mark-glowing? model)) (do (render-state model) true)
                     (animate/animation-moved? model) true)))
+
+# A long session's rewrap: a slice each tick, then all of it is drawn.
+(array/push tick-hooks
+            (fn [model]
+              (when-let [r (model :rewrap)]
+                (when (with-scope (r :then) |(util/run-slice (r :work) rewrap-slice-seconds))
+                  (put model :rewrap nil)
+                  (rewrap-in-place model)
+                  true))))
 
 # A running call's clock: once a second, while a listed call still runs,
 # the transcript projects afresh (its rows' keys carry the whole seconds).
