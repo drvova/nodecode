@@ -6619,4 +6619,43 @@ print(json.dumps(res))
     (press model :enter)
     (check (= (string/trim asked) (get-in (last calls) [2 "question"])) "sent as it stood in the field")))
 
+(deftest "/profile: every step on a home deleted meanwhile goes back to the roster, which says it is gone"
+  (with-home (fn []
+    (def model (frame-model 80 24))
+    (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (defn on-roster [what]
+      (def d (dialog/current model))
+      (check (and d (find |(= :new ($ :value)) (d :rows)) (nil? (d :input-label))) (string what " is back on the roster"))
+      (check (= "" (get d :search)) (string what ": the search that named it is cleared"))
+      (check (string/find "No profile named “gone-d” any more" (screen)) (string what " says so:\n" (screen)))
+      (composer/show-status model nil))
+    (defn roster-on [name]
+      (dialog/set-dialog model nil)
+      (profiles/create-profile name)
+      (run-line model "/profile")
+      (type-string model name)
+      (check (= name (dialog/picker-highlighted-value (dialog/current model))) "the search finds it"))
+    (defn gone [] (util/rm-rf ((profiles/resolve-profile "gone-d") :home)))
+    (each action [:export :export-whole :from :switch]
+      (roster-on "gone-d")
+      (press model :right)
+      (dialog/picker-reseat-selection (dialog/current model) action)
+      (press model :enter)
+      (gone)
+      (press model :escape)
+      (on-roster (string "Esc in " action)))
+    # Right on a row that is gone, and Cancel in the switch's question.
+    (roster-on "gone-d")
+    (gone)
+    (press model :right)
+    (on-roster "Right")
+    (roster-on "gone-d")
+    (press model :right)
+    (dialog/picker-reseat-selection (dialog/current model) :switch)
+    (press model :enter)
+    (gone)
+    (dialog/picker-reseat-selection (dialog/current model) :cancel)
+    (press model :enter)
+    (on-roster "Cancel"))))
+
 (finish)

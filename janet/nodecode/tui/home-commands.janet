@@ -969,7 +969,8 @@
   (def [ok e] (try [true (profiles/profile-command ["delete" name] :command "/profile")] ([e] [false e])))
   (cond
     ok (open-profiles model :notice e)
-    (not (profiles/needs-yes? e)) (open-profiles model :seat name :search search :notice (refusal-text e) :error-p true)
+    (not (profiles/needs-yes? e)) (open-profiles model :seat name :search (when (profiles/resolve-profile name) search)
+                                                 :notice (refusal-text e) :error-p true)
     (dialog/open-picker-dialog
       model "Delete profile"
       [(row :label "Cancel" :value :cancel) (row :label (string "Delete " name) :value :delete)]
@@ -1032,39 +1033,42 @@
   "Right on the home NAME: what can be done to it, seated on the action
   SEAT when given; Esc goes back to the roster, seated on it, SEARCH, the
   roster's query, still typed.  A field it opens comes back here on Esc,
-  seated on the action that opened it."
+  seated on the action that opened it.  A home gone since (deleted from
+  another shell) has none: the roster opens, and says so."
   [model name &named seat search]
-  (when-let [r (profiles/resolve-profile name)]
-    (defn done [model &opt notice error-p] (open-profiles model :seat name :search search :notice notice :error-p error-p))
-    (defn back-to [action] (fn [model] (open-profile-actions model name :seat action :search search)))
-    (def d (dialog/open-picker-dialog
-      model "Profiles"
-      (seq [[words detail action] :in (profile-actions r)] (row :label words :detail detail :value action))
-      (fn [model action]
-        (case action
-          :switch (confirm-switch model name (back-to :switch))
-          :use (done model (with-refusal |(profiles/profile-command ["use" name] :command "/profile")))
-          :unuse (done model (with-refusal |(profiles/profile-command ["use" "default"] :command "/profile")))
-          :export (open-field model (string " Export " name) "Archive path" "Where the tar.gz goes: a folder or a file"
-                              (path-act name |(profiles/profile-command ["export" name $] :command "/profile"))
-                              :empty "Type where the archive goes first" :back (back-to :export) :path true)
-          :export-whole (open-field model (string " Export " name " whole") "Archive path"
-                                    "Its keys and store ride with it: keep it where you keep passwords"
-                                    (path-act name |(profiles/profile-command ["export" name $ "--whole"] :command "/profile"))
-                                    :empty "Type where the archive goes first" :back (back-to :export-whole) :path true)
-          :from (open-profile-create model :from name :back (back-to :from))
-          :update (run-remote model ["update" name] "/profile" "Pulling" (string name "'s distribution")
-                              (fn [model ok v]
-                                (def said (if ok v (refusal-text v)))
-                                (if (unoccupied? model) (done model said (not ok))
-                                  (composer/say-late model said :error-p (not ok)))))
-          :delete (profile-delete model name search))
-        nil)
-      :kind :profiles :context (string " " name)
-      :hint "enter select  esc/← back  ↑↓ navigate"
-      :on-arrow (fn [model dialog code] (when (= code :left) (done model) true))
-      :on-cancel done))
-    (when seat (dialog/picker-reseat-selection d seat)))
+  (if-let [r (profiles/resolve-profile name)]
+    (do
+      (defn done [model &opt notice error-p] (open-profiles model :seat name :search search :notice notice :error-p error-p))
+      (defn back-to [action] (fn [model] (open-profile-actions model name :seat action :search search)))
+      (def d (dialog/open-picker-dialog
+        model "Profiles"
+        (seq [[words detail action] :in (profile-actions r)] (row :label words :detail detail :value action))
+        (fn [model action]
+          (case action
+            :switch (confirm-switch model name (back-to :switch))
+            :use (done model (with-refusal |(profiles/profile-command ["use" name] :command "/profile")))
+            :unuse (done model (with-refusal |(profiles/profile-command ["use" "default"] :command "/profile")))
+            :export (open-field model (string " Export " name) "Archive path" "Where the tar.gz goes: a folder or a file"
+                                (path-act name |(profiles/profile-command ["export" name $] :command "/profile"))
+                                :empty "Type where the archive goes first" :back (back-to :export) :path true)
+            :export-whole (open-field model (string " Export " name " whole") "Archive path"
+                                      "Its keys and store ride with it: keep it where you keep passwords"
+                                      (path-act name |(profiles/profile-command ["export" name $ "--whole"] :command "/profile"))
+                                      :empty "Type where the archive goes first" :back (back-to :export-whole) :path true)
+            :from (open-profile-create model :from name :back (back-to :from))
+            :update (run-remote model ["update" name] "/profile" "Pulling" (string name "'s distribution")
+                                (fn [model ok v]
+                                  (def said (if ok v (refusal-text v)))
+                                  (if (unoccupied? model) (done model said (not ok))
+                                    (composer/say-late model said :error-p (not ok)))))
+            :delete (profile-delete model name search))
+          nil)
+        :kind :profiles :context (string " " name)
+        :hint "enter select  esc/← back  ↑↓ navigate"
+        :on-arrow (fn [model dialog code] (when (= code :left) (done model) true))
+        :on-cancel done))
+      (when seat (dialog/picker-reseat-selection d seat)))
+    (open-profiles model :notice (string "No profile named " (verbs/curly name) " any more") :error-p true))
   nil)
 
 (defn- install-typed
