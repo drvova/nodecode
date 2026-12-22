@@ -114,6 +114,7 @@
                             (string/has-prefix? "mailto:" (string/ascii-lower uri))))))
 
 (defn- alpha? [b] (and b (or (<= 65 b 90) (<= 97 b 122))))
+(defn- word-byte? "Whether B is a byte of an ASCII word or name." [b] (and b (or (alpha? b) (<= 48 b 57) (= b 95))))
 (defn- alnum? [b] (and b (or (<= 48 b 57) (<= 65 b 90) (<= 97 b 122) (>= b 0x80))))
 
 (defn path-shaped?
@@ -389,8 +390,8 @@
   closer none before it, and where the inner side is punctuation the outer
   one is no ASCII letter or digit.  A mark of _ also never stands in a
   word, `__init__.py' one.  A star of code, of arithmetic or of a file
-  pattern is no mark: count(*), '*', 3*4*5, (a+b)*(c+d), src/**/*.py, .*x,
-  */*, *_test.go, /* x */."
+  pattern is no mark: count(*), '*', 3*4*5, 2*x, 2**10, (a+b)*(c+d),
+  src/**/*.py, .*x, */*, *_test.go, /* x */."
   [text start pos end]
   (def before (when (> pos start) (in text (dec pos))))
   (def after (get text end))
@@ -408,8 +409,10 @@
   (defn digit? [b] (and b (<= 48 b 57)))
   (def pattern (or (and (= before 47) (or (one-of? after "/_-{[?") (and (= after 46) after-word)))
                    (and star (or (and (= before after) (one-of? before `"'`))
-                                 (and (digit? before) (digit? after))
+                                 (and (digit? before) (or (digit? after) (alpha? after)))
                                  (and (one-of? before ")]") (= after 40))))
+                   # Two before a number raise what they stand right behind to it.
+                   (and (= 42 (in text pos)) (= 2 (- end pos)) (digit? after) (or (word-byte? before) (one-of? before ")]")))
                    (and one (or (one-of? before "*_") (one-of? after "*_"))
                         (peg/match glob-name text (if (one-of? before "*_") (dec pos) pos)))))
   (def opens (and left (not pattern)
@@ -474,6 +477,16 @@
         # `*.*' and `*.test.*' are file patterns: their stars are text.
         (and (= 1 (o :len) (run :len)) (= 46 (in text (dec (run :at))))
              (peg/match ~(* "." (! ".") (any :S) -1) (string/slice text (inc (o :at)) (run :at)))))
+      (defn products? [o]
+        # So are those of two products or powers, `w*h and x*y' or `x**n +
+        # y**n', and of one of single letters, `w*h*d': each stands between
+        # two names (foo*bar*baz has one word in italics).
+        (def before (get text (dec (o :at))))
+        (def after (get text (+ (run :at) (run :len))))
+        (and (= 42 (run :char)) (= (o :len) (run :len))
+             (or (word-byte? before) (index-of before [41 93]))
+             (or (word-byte? after) (index-of after [40 91 45]))
+             (peg/match ~(+ (* 1 -1) (thru :s)) (string/slice text (+ (o :at) (o :len)) (run :at)))))
       (var go (run :closes))
       (while (and go (pos? (run :len)))
         (var i (dec k))
@@ -481,7 +494,7 @@
         (if (< i from) (set go false)
           (let [o (runs i)
                 n (min 2 (o :len) (run :len))
-                text-only (pattern? o)]
+                text-only (or (pattern? o) (products? o))]
             (-= (o :len) n)
             (def at (+ (o :at) (o :len)))
             (unless text-only

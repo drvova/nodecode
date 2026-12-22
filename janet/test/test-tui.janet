@@ -4762,6 +4762,21 @@ print(json.dumps({"seen": seen}))
   (defn col [word] (some |(string/find word $) rows))
   (check (= (col "a") (col "b") (col "c")) (string/format "%q" rows)))
 
+(deftest "markdown: powers and products of names keep their stars, across the words between them too"
+  (defn shown [src] (map lay/shown-text (md/markdown-llines src :width 200)))
+  (each src ["2**10 = 1024 and 2**20 = 1048576, so x**2 + y**2 = z**2." "(a+b)**2 + (c+d)**2" "Only one power 2**10 here. (a+b)**2"
+             "x**n + y**n, (a+b)**n + (c+d)**n, arr[i]**2 + arr[j]**2"
+             "Set total = price*qty + tax*rate before rounding. The area is w*h and the volume is w*h*d."
+             "Euler: e^(i*pi) + 1 = 0, f(x) = 2*x + 3*y" "O(n*m) and O(n*log n), kernel*size + bias*2, x*y + z*(w)"]
+    (check (deep= @[src] (shown src)) (string/format "%q" (shown src))))
+  (defn styled [src key]
+    (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
+    (map |(string/slice text ($ :start) ($ :end)) (filter |($ key) spans)))
+  (each [src key want] [["**bold**text" :bold @["bold"]] ["te**xt**" :bold @["xt"]] ["**3 items**" :bold @["3 items"]] ["**Note:**text and/**or**" :bold @["Note:" "or"]]
+                        ["**Compute 2**10 first** then" :bold @["Compute 2**10 first"]] ["使用**两个 词**来 **共**3个" :bold @["两个 词" "共"]]
+                        ["foo*bar*baz" :italic @["bar"]] ["*Ctrl*+*C*" :italic @["Ctrl" "C"]] ["*two words*" :italic @["two words"]]]
+    (check (deep= want (styled src key)) (string/format "%s: %q" src (styled src key)))))
+
 (deftest "transcript: an arriving reply is drawn at every delta as a redraw of the whole of it"
   # A delta reads the reply again from its last settled place only; what
   # it draws must be what the whole text draws, wherever the text is cut.
