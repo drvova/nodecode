@@ -1948,13 +1948,14 @@ if os.environ.get('DRIVE_MODE') == 'setup':
     os.write(fd, b'\x1b[B')
     pump(0.3)
     os.write(fd, b'\r')
-    res['effort'] = wait_for('Choose reasoning effort · step 3', 20)
+    # The step draws before the target's rungs are read, and Enter over no
+    # rows takes nothing: the Default row is what it waits for.
+    res['effort'] = wait_for('Choose reasoning effort · step 3', 20) and wait_for("the model's own", 20)
     os.write(fd, b'\r')
     res['ready'] = wait_for('Ready', 20)
     res['named'] = wait_for('loop/m0', 5)
     os.write(fd, b'\r')
-    pump(1)
-    res['closed'] = 'Ready' not in scr.text()
+    res['closed'] = wait_for_gone('Ready', 10)
 else:
     res['footer'] = wait_for('sessions', 40)
     res['home'] = 'Tip' in scr.text()
@@ -2021,12 +2022,14 @@ else:
     pump(1)
 res['screen'] = scr.text()
 os.write(fd, b'\x11')
-pump(3)
 done = False
-for _ in range(50):
+end = time.time() + 20
+while time.time() < end:
+    # What it prints on its way out is read: a full terminal would hold it.
+    pump(0.1)
     p, status = os.waitpid(pid, os.WNOHANG)
     if p: done = True; break
-    time.sleep(0.1)
+    if not alive: time.sleep(0.05)
 if not done: os.kill(pid, 9)
 res['exited'] = done
 print(json.dumps(res))
