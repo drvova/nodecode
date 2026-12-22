@@ -5797,4 +5797,27 @@ print(json.dumps({"seen": seen}))
   (resize short 60 30)
   (check (nil? (short :rewrap)) "a short one is laid out at once"))
 
+(deftest "a prompt whose turn failed before the log held it goes back to the composer, and says why"
+  (def model (m/make-model :session-id "s-1" :width 100 :height 30))
+  (put model :client @{:session-id "s-1" :closed true})
+  (def why "the session log could not be written: /h/history.jsonl (No space left on device)")
+  (editor/insert (model :editor) "disk full prompt")
+  (frame/submit model)
+  (def id ((find |(= "disk full prompt" ($ :text)) (ig/transcript-rows (model :state))) :prompt-id))
+  (def failed @{"type" "turn.failed" "payload" @{"error" why}
+                "metadata" @{"turn_id" "t-1" "command_id" id "occurred_at" "2026-12-22T00:00:00Z"}})
+  (frame/fold-event model failed)
+  (check (= "disk full prompt" (editor/value (model :editor))) (editor/value (model :editor)))
+  (check (empty? (ig/transcript-rows (model :state))) "it is not drawn as sent, nor as a turn that failed")
+  (check (= (string "Not sent: " why) (get (composer/active-status model) :text)) (string/format "%j" (composer/active-status model)))
+  (check (nil? (model :pending-command-id)) "the shell is free")
+  # One whose prompt the log holds failed as a turn: it stays, with its end.
+  (frame/submit model)
+  (def id ((find |(= "disk full prompt" ($ :text)) (ig/transcript-rows (model :state))) :prompt-id))
+  (frame/fold-event model @{"type" "turn.input_committed" "payload" @{"message" "disk full prompt" "disposition" "started" "prompt-id" id}
+                            "metadata" @{"turn_id" "t-2" "command_id" id}})
+  (frame/fold-event model (merge failed {"metadata" @{"turn_id" "t-2" "command_id" id}}))
+  (check (empty? (editor/value (model :editor))))
+  (check (find |(string/find "turn failed: the session log" (or ($ :text) "")) (ig/transcript-rows (model :state)))))
+
 (finish)

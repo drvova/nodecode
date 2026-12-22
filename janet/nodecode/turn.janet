@@ -118,6 +118,12 @@
 (defn- append [sid type payload &opt turn-id command-id]
   (store/append (organism/store) sid type payload :turn-id turn-id :command-id command-id))
 
+(defn- append-regardless
+  "Append what a turn was given, paid for or ended on: it reaches every
+  client though the log cannot be written (store/append's REGARDLESS)."
+  [sid type payload turn-id &opt command-id]
+  (store/append (organism/store) sid type payload :turn-id turn-id :command-id command-id :regardless true))
+
 (defn- delta-frame
   "DELTA of TURN's running round as the gateway's item_delta frame."
   [turn delta]
@@ -298,7 +304,7 @@
       (append sid "turn.attempt_voided"
               @{"attempt" 1 "reasoning" reasoning "text" text "detail" "context-edge length cut"
                 "disposition" "rerun" "stream-duration-ms" 0} tid)
-      (append sid "turn.usage"
+      (append-regardless sid "turn.usage"
               @{"input-tokens" (or (u "input_tokens") 0) "output-tokens" (or (u "output_tokens") 0)
                 "cached-input-tokens" (or (u "cache_read") 0) "cache-write-tokens" (or (u "cache_write") 0)
                 "total-tokens" (+ (or (u "input_tokens") 0) (or (u "output_tokens") 0))
@@ -583,7 +589,8 @@
                   (merge @{"input" input "kind" (or (turn :kind) "prompt") "parent-turn-id" parent
                            "provider" (t "provider") "model" (t "model") "effort" (t "effort")}
                          (if (turn :source) {"source" (turn :source)} {}))
-                  :turn-id tid :command-id (turn :command-id) :schema-version 2))
+                  # Its prompt is in the log: from here on it is a turn, with an end.
+                  :turn-id tid :command-id (turn :command-id) :schema-version 2 :regardless true))
   (def live @{:started (util/now-ms) :rounds (if resumed (resumed :rounds) 0) :calls 0 :input 0 :output 0 :reasoning 0 :cached 0 :closing false
               :text-at (util/now-ms) :context-tokens nil :context-window nil
               :budget (budget-limits (try (turn-budget @{:session-id sid :turn-id tid :parent (s "parent")})
@@ -770,7 +777,7 @@
     (put turn :retry nil)
     (def u (or (result "usage") {}))
     (set cut (when (format/reply-cut-kind (result "stop_reason")) (result "stop_reason")))
-    (append sid "turn.assistant_message_completed"
+    (append-regardless sid "turn.assistant_message_completed"
             (merge @{"role" "assistant" "message" (assistant-wire (result "content")) "blocks" (result "content")
                      "stop_reason" (result "stop_reason") "provider" (result "provider") "model" (result "model")}
                    (if cut {"output_tokens" (u "output_tokens")} {})
@@ -779,7 +786,7 @@
     (def body (get-in result [:request :body]))
     # A round of the harness's own asked no provider: no request, no spend.
     (unless prefill
-      (append sid "turn.provider_request"
+      (append-regardless sid "turn.provider_request"
               (merge (if body (observe/request-fact-fields sid tid (live :rounds) body (turn :previous-body) (length msgs)) {})
                      (tabseq [[k v] :in [["provider" (result "provider")] ["model" (result "model")]
                                          ["ttft-ms" (ms (result :sent-at) (clock :first))]
@@ -790,7 +797,7 @@
       (def cost (catalog/round-cost (try (catalog/price (result "model") (result "provider")) ([_] nil))
                                     :input-tokens (u "input_tokens") :output-tokens (u "output_tokens")
                                     :cached-input-tokens (u "cache_read") :cache-write-tokens (u "cache_write")))
-      (append sid "turn.usage"
+      (append-regardless sid "turn.usage"
               @{"input-tokens" (or (u "input_tokens") 0) "output-tokens" (or (u "output_tokens") 0)
                 "cached-input-tokens" (or (u "cache_read") 0) "cache-write-tokens" (or (u "cache_write") 0)
                 "total-tokens" (+ (or (u "input_tokens") 0) (or (u "output_tokens") 0))
@@ -924,14 +931,14 @@
   (def r (rt sid))
   (def [key prompts] (queue-key r))
   (unless (= key (or (r :saved-queue) "[]"))
-    (put r :saved-queue key)
     (when-let [st (organism/state :store)]
       (def running (get (r :turn) :id))
-      (try (store/append st sid queue-snapshot-kind
-                         @{"session_id" sid
-                           "snapshot" @{"count" (length prompts) "active_turn" running
-                                        "active_turn_steerable" true "pending_prompts" prompts}}
-                         :turn-id running)
+      (try (do (store/append st sid queue-snapshot-kind
+                             @{"session_id" sid
+                               "snapshot" @{"count" (length prompts) "active_turn" running
+                                            "active_turn_steerable" true "pending_prompts" prompts}}
+                             :turn-id running)
+             (put r :saved-queue key))
         ([e] (tasks/log "the queue of " sid " was not written down: " e))))))
 
 (defn- retract-if-asked
@@ -959,7 +966,7 @@
   (put turn :partial nil)
   (unless (empty? text)
     (def blocks @[@{"type" "text" "text" text}])
-    (append sid "turn.assistant_message_completed"
+    (append-regardless sid "turn.assistant_message_completed"
             @{"role" "assistant" "message" (assistant-wire blocks) "blocks" blocks
               "stop_reason" "cancelled" "interrupted" true} (turn :id))))
 
@@ -988,7 +995,7 @@
                   (catalog/round-cost (try (catalog/price m p) ([_] nil))
                                       :input-tokens input :output-tokens output
                                       :cached-input-tokens (n "cache_read") :cache-write-tokens (n "cache_write"))))
-      (append sid "turn.usage"
+      (append-regardless sid "turn.usage"
               @{"input-tokens" input "output-tokens" output
                 "cached-input-tokens" (n "cache_read") "cache-write-tokens" (n "cache_write")
                 "total-tokens" (+ input output)
@@ -1007,10 +1014,13 @@
   (put r :task nil)
   (put turn :previous-body nil)
   (case status
-    :failed (append sid "turn.failed" @{"error" (string (if (dictionary? err) (or (err :provider-error) err) err))} (turn :id))
+    # Under the command that asked for it: a shell gives back a prompt whose
+    # turn failed before the log held it.
+    :failed (append-regardless sid "turn.failed" @{"error" (string (if (dictionary? err) (or (err :provider-error) err) err))}
+                               (turn :id) (turn :command-id))
     :cancelled (do (keep-partial sid turn)
                  (try (keep-partial-usage sid turn) ([e] (tasks/log "the spend of " (turn :id) " was not kept: " e)))
-                 (append sid "turn.cancelled" @{"retracted" (truthy? (turn :retract)) "reason" (turn :cancel-reason)} (turn :id))
+                 (append-regardless sid "turn.cancelled" @{"retracted" (truthy? (turn :retract)) "reason" (turn :cancel-reason)} (turn :id))
                  (try (retract-if-asked sid turn) ([e] (eprint "retract: " e))))
     nil)
   (pump sid))
@@ -1100,7 +1110,7 @@
         (array/remove (r :queue) i)
         # A turn a restart cut off was admitted: its cancel is its end.
         (when (queued :resumed)
-          (append sid "turn.cancelled" @{"retracted" false "reason" "cancelled before it resumed"} turn-id))
+          (append-regardless sid "turn.cancelled" @{"retracted" false "reason" "cancelled before it resumed"} turn-id))
         (save-queue sid)
         {:status "accepted" :turn_id turn-id})
       {:status "rejected" :code "no_turn" :message (string "no turn " turn-id " is running or queued")})))
@@ -1289,7 +1299,8 @@
       (when (= true (claim-turn-resumption st sid tid))
         (array/insert ((rt sid) :queue) 0 (resume-turn st entry (get (or notes {}) tid)))
         (array/push out tid))
-      ([e] (tasks/log "the turn " tid " of " sid " was not resumed: " e))))
+      ([e] (tasks/log "the turn " tid " of " sid " was not resumed: " e)
+        (append-regardless sid "turn.failed" @{"error" (string e)} tid))))
   # Every held session goes on: the resumed turn first, then the prompts
   # its queue kept (restore-queues).
   (eachp [sid r] runtime
@@ -1321,15 +1332,15 @@
     (store/append st sid "turn.started"
                   (merge @{"input" input "kind" "exchange" "parent-turn-id" parent}
                          (if source {"source" source} {}))
-                  :turn-id tid :command-id command-id :schema-version 2)
+                  :turn-id tid :command-id command-id :schema-version 2 :regardless true)
     (store/append st sid "turn.assistant_message_completed"
                   @{"role" "assistant" "message" @{"role" "assistant" "content" answer}
                     "blocks" @[@{"type" "text" "text" answer}] "stop_reason" "end_turn"}
-                  :turn-id tid)
+                  :turn-id tid :regardless true)
     (store/append st sid "turn.completed" @{"turn-number" (length (context/turn-order (store/session-events st sid)))
                                             "message-count" (length (context/messages st sid))
                                             "rounds" 0 "usage" @{} "exchange" true}
-                  :turn-id tid)
+                  :turn-id tid :regardless true)
     tid))
 
 (defn navigate

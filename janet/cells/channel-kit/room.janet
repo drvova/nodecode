@@ -265,11 +265,11 @@
                 @{"role" "user" "message" prompt "prompt-id" tid "disposition" "started"
                   "content" @[@{"type" "text" "text" prompt}]} :turn-id tid)
   (store/append st room "turn.started" @{"input" prompt "kind" "channel" "parent-turn-id" parent}
-                :turn-id tid :schema-version 2)
+                :turn-id tid :schema-version 2 :regardless true)
   (store/append st room "turn.assistant_message_completed"
                 @{"role" "assistant" "blocks" @[@{"type" "text" "text" answer}]
-                  "message" @{"role" "assistant" "content" answer}} :turn-id tid)
-  (store/append st room "turn.completed" @{"rounds" 0} :turn-id tid)
+                  "message" @{"role" "assistant" "content" answer}} :turn-id tid :regardless true)
+  (store/append st room "turn.completed" @{"rounds" 0} :turn-id tid :regardless true)
   tid)
 
 (defn write-back

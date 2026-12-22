@@ -1139,6 +1139,16 @@
 (defn- drop-rewound-note "Take note-rewound-start's line off MODEL's transcript." [model]
   (ig/remove-transcript-rows (model :state) |(get-in $ [:metadata "rewound"])))
 
+(defn- take-back-prompt
+  "The prompt sent as the command ID was not taken: its row goes, and what
+  the composer held goes back there, ahead of a draft."
+  [model id]
+  (def draft (get (ig/find-transcript-row |(= id ($ :prompt-id)) (model :state)) :draft))
+  (when (= id (model :pending-command-id)) (put model :pending-command-id nil))
+  (ig/drop-submitted-prompt (model :state) id)
+  (ig/clear-pending-input (model :state) id nil)
+  (when draft (prompt-stash/give-back model [draft])))
+
 (defn fold-event
   "Fold one stored EVENT into the model: the transcript reducers, then the
   turn's lifecycle and the bar's activity."
@@ -1152,7 +1162,14 @@
                        :when (and (= :pending-input (r :kind)) (r :steer-p)
                                   (not (empty? (string/trim (string (or (r :text) ""))))))]
                    (string (r :text)))))
-  (ig/apply-event (model :state) event)
+  # A turn that failed before the log held its prompt never began: the prompt
+  # is given back, not left on the screen as if it had been sent.
+  (def id (get-in event ["metadata" "command_id"]))
+  (if (and (= "turn.failed" kind) id (not (model :replaying))
+           (find |(= id ($ :prompt-id)) (ig/unconfirmed-prompts (model :state))))
+    (do (take-back-prompt model id)
+      (composer/show-status model (string "Not sent: " (get-in event ["payload" "error"])) :error-p true))
+    (ig/apply-event (model :state) event))
   (case kind
     "turn.started"
     (do (put model :turn-in-flight (or turn-id true))
@@ -1415,13 +1432,8 @@
       (when (and (= "rejected" (r "status")) turn-command (string? sid) (not= sid (m/session-id model)))
         (doubt-unconfirmed model sid))
       (cond (= "rejected" (r "status"))
-            (do (when (= (r "command_id") (model :pending-command-id)) (put model :pending-command-id nil))
-              # What was typed goes back to the composer, ahead of a draft there.
-              (when turn-command
-                (def draft (get (ig/find-transcript-row |(= (r "command_id") ($ :prompt-id)) (model :state)) :draft))
-                (ig/drop-submitted-prompt (model :state) (r "command_id"))
-                (ig/clear-pending-input (model :state) (r "command_id") nil)
-                (when draft (prompt-stash/give-back model [draft])))
+            (do
+              (when turn-command (take-back-prompt model (r "command_id")))
               (when (= (r "command") "cancel_turn") (put model :stopping nil))
               # An admin call's caller says its own refusal, in its own
               # place (a sheet's flash): the internal word would only echo it.
