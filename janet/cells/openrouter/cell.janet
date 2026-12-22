@@ -138,13 +138,6 @@
 
 # ------------------------------------------------------------ sign-in
 
-(defn pkce
-  "[VERIFIER CHALLENGE]: 96 random bytes as base64url, and its S256 (omp's
-  generatePKCE)."
-  []
-  (def verifier (signin/base64url (sys/random-bytes 96)))
-  [verifier (signin/base64url (sys/sha256 verifier))])
-
 (defn check-key
   "KEY, once OpenRouter accepts it."
   [key]
@@ -174,7 +167,7 @@
   "Listen for the browser, answer the address to open, and finish in the
   background once the code comes back (or is pasted)."
   []
-  (def [verifier challenge] (pkce))
+  (def [verifier challenge] (signin/pkce 96))
   (def flow (signin/listen-callback "OpenRouter" callback-path :port (endpoints :callback-port)
                                     :redirect-host "localhost"))
   (def url (signin/with-query (endpoints :authorize)
@@ -250,9 +243,7 @@
   :section ["openrouter"]
   :command ["openrouter" command "OpenRouter: sign in from the browser for a key"]
   :start (fn [cfg]
-           (def b (get cfg "base_url"))
-           (when (and (not (nil? b)) (not (string? b)))
-             (error (string "openrouter.base_url is " (string/format "%j" b) "; an address")))
+           (def b (signin/setting cfg "openrouter" "base_url"))
            (def v (get cfg "variant"))
            (when (and (not (nil? v)) (not (index-of v variants)))
              (error (string "openrouter.variant is " (string/format "%j" v) "; one of " (string/join variants ", "))))

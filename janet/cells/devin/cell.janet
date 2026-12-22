@@ -89,9 +89,7 @@
                  ["Sign out" "/devin logout" "forget the kept sign-in, or end one in progress"]]))
 
 (defn logout []
-  (signin/cancel id)
-  (signin/save id nil)
-  (notice nil :key id)
+  (signin/sign-out id)
   "devin: signed out")
 
 (defn command
@@ -109,9 +107,7 @@
   :section ["devin"]
   :command ["devin" command "Sign in to Devin, or out"]
   :start (fn [cfg]
-           (def b (get cfg "base_url"))
-           (when (and (not (nil? b)) (not (string? b)))
-             (error (string "devin.base_url is " (string/format "%j" b) "; an address")))
+           (def b (signin/setting cfg "devin" "base_url"))
            (set base (string/trimr (or b (endpoints :base)) "/"))
            (forget-roster)
            (provider/register-dialect dialect {:request request-of :folder folder :send send-round})

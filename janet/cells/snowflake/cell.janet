@@ -286,12 +286,6 @@
 
 # ------------------------------------------------------------ sign-in
 
-(defn pkce
-  "[VERIFIER CHALLENGE]: 96 random bytes as base64url, and its S256 (omp's generatePKCE)."
-  []
-  (def verifier (signin/base64url (sys/random-bytes 96)))
-  [verifier (signin/base64url (sys/sha256 verifier))])
-
 (defn- url? [text]
   (truthy? (peg/match ~(* (range "az" "AZ") (any (+ (range "az" "AZ" "09") (set "+.-"))) "://") text)))
 
@@ -311,7 +305,7 @@
   answer what to do; the rest runs in the background."
   [account]
   (def account-url (normalize-account-url (if (util/blank? account) (configured-account) account)))
-  (def [verifier challenge] (pkce))
+  (def [verifier challenge] (signin/pkce 96))
   (def state (signin/random-state))
   (def flow (signin/listen-callback "Snowflake" callback-path :port (endpoints :callback-port) :state state))
   (def redirect (flow :redirect-uri))

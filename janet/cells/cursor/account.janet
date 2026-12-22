@@ -73,25 +73,9 @@
 
 # ------------------------------------------------------------ PKCE and the poll
 
-(defn pkce
-  "[VERIFIER CHALLENGE]: 96 random bytes as base64url, and that text's
-  SHA-256 as base64url (generatePKCE)."
-  []
-  (def verifier (base64url (sys/random-bytes 96)))
-  [verifier (base64url (sys/sha256 verifier))])
-
 (defn login-url "The page the operator signs in on." [challenge uuid]
   (signin/with-query (endpoints :login)
                      [["challenge" challenge] ["uuid" uuid] ["mode" "login"] ["redirectTarget" "cli"]]))
-
-(defn- wait-seconds
-  "Sleep SECONDS, looking at LOGIN's :cancelled every twentieth of a
-  second. => false when it was cancelled."
-  [login seconds]
-  (def until (+ (os/clock :monotonic) seconds))
-  (while (and (not (login :cancelled)) (< (os/clock :monotonic) until))
-    (ev/sleep (min 0.05 (max 0 (- until (os/clock :monotonic))))))
-  (not (login :cancelled)))
 
 (defn poll-tokens
   "Poll until Cursor hands over the sign-in's tokens (pollCursorAuth):
@@ -104,7 +88,7 @@
   (var attempts 0)
   (while (and (nil? result) (< attempts (endpoints :poll-max-attempts)))
     (++ attempts)
-    (unless (wait-seconds login delay) (break))
+    (unless (signin/pause login delay) (break))
     (def r (try (signin/exchange "GET" (string (endpoints :poll) "?uuid=" uuid "&verifier=" verifier))
              ([_] nil)))
     (cond
@@ -180,7 +164,7 @@
 (defn login
   "Start a sign-in: answer what the operator must do, finish in the background."
   []
-  (def [verifier challenge] (pkce))
+  (def [verifier challenge] (signin/pkce 96))
   (def uid (uuid))
   (signin/run-login id
     (fn [l]

@@ -451,9 +451,7 @@
         (string id ": not signed in; /" id " signs in with Google")))
 
 (defn logout []
-  (signin/cancel id)
-  (signin/save id nil)
-  (notice nil :key id)
+  (signin/sign-out id)
   (string id ": signed out"))
 
 (defn panel [summary]
@@ -476,14 +474,10 @@
   :section ["google-gemini-cli"]
   :command ["google-gemini-cli" command "Sign in to Google Cloud Code Assist (Gemini CLI), or out"]
   :start (fn [cfg]
-           (def b (get cfg "base_url"))
-           (when (and (not (nil? b)) (not (string? b)))
-             (error (string "google-gemini-cli.base_url is " (string/format "%j" b) "; an address")))
+           (def b (signin/setting cfg "google-gemini-cli" "base_url"))
            (put settings :base b)
            (each [k key] [["client_id" :client-id] ["client_secret" :client-secret]]
-             (def v (get cfg k))
-             (when (and (not (nil? v)) (not (string? v)))
-               (error (string "google-gemini-cli." k " is " (string/format "%j" v) "; a string")))
+             (def v (signin/setting cfg id k "a string"))
              (put settings key v))
            (provider/register-dialect id {:request cca-request :folder cca-folder :send cca-send})
            (provider/register-provider id (spec))

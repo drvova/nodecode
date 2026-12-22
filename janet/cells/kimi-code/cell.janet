@@ -297,49 +297,19 @@
 (defn poll-once
   "Ask the token endpoint once: [:complete R], [:pending], [:slow-down] or [:failed WHY]."
   [l]
-  (def r (exchange (token-url) [["grant_type" "urn:ietf:params:oauth:grant-type:device_code"]
+  (def r (exchange (token-url) [["grant_type" signin/device-grant]
                                 ["client_id" client-id] ["device_code" (l :device-code)]]))
-  (def j (r :json))
-  (def err (when (dictionary? j) (j "error")))
-  (cond (and (ok? r) (nil? err)) [:complete r]
-        (= err "authorization_pending") [:pending]
-        (= err "slow_down") [:slow-down]
-        (= err "expired_token") [:failed "kimi-code device code expired; restart the login"]
-        (= err "access_denied") [:failed "kimi-code device authorization was denied"]
-        [:failed (string "kimi-code device token request failed: " (r :status)
-                         (let [d (or (when (dictionary? j) (let [x (j "error_description")] (when (string? x) x)))
-                                     (when (string? err) err))]
-                           (if d (string " " d) "")))]))
+  (signin/device-answer id r (ok? r)))
 
 (defn- pause [l seconds]
   (array/push (l :waits) seconds)
-  (def until (+ (os/clock :monotonic) (* seconds (endpoints :poll-scale))))
-  (while (and (not (l :cancelled)) (< (os/clock :monotonic) until))
-    (ev/sleep (min 0.2 (max 0 (- until (os/clock :monotonic)))))))
+  (signin/pause l (* seconds (endpoints :poll-scale))))
 
 (defn poll-flow
   "Poll until the grant completes: the oauth_tokens entry, or nil when
-  cancelled. omp's poller: slow_down adds five seconds to the interval."
+  cancelled."
   [l]
-  (var slowed 0)
-  (var result nil)
-  (while (and (nil? result) (not (l :cancelled)))
-    (when (and (l :deadline) (>= (signin/now) (l :deadline)))
-      (signin/fail (if (pos? slowed)
-                     "device flow timed out after one or more slow_down responses; this is often clock drift in a VM, so sync its clock and try again"
-                     "device flow timed out")))
-    (def [state v] (poll-once l))
-    (unless (l :cancelled)
-      (case state
-        :complete (set result (token-entry v))
-        :failed (signin/fail v)
-        :slow-down (do (++ slowed) (put l :interval (+ (l :interval) 5)))
-        nil)
-      (unless result
-        (pause l (if (l :deadline)
-                   (max 0 (min (l :interval) (- (l :deadline) (signin/now))))
-                   (l :interval))))))
-  (unless (l :cancelled) result))
+  (when-let [r (signin/poll-grant l poll-once :wait pause)] (token-entry r)))
 
 (defn- finish-flow [l]
   (try
@@ -366,17 +336,12 @@
   (def e (signin/entry id))
   (cond
     l (string "Kimi Code: waiting for the code " (l :user-code) " at " (l :url))
-    e (let [left (- (or (e "expires_at") 0) (signin/now))]
-        (string "Kimi Code: signed in" (if-let [a (e "account_id")] (string " as " a) "")
-                "; the token " (if (pos? left)
-                                 (string "expires in " (math/ceil (/ left 60)) " min")
-                                 "expired, and is refreshed at the next round")))
+    e (string "Kimi Code: signed in" (if-let [a (e "account_id")] (string " as " a) "")
+              "; the token " (signin/token-left-text e))
     "Kimi Code: not signed in; /kimi-code starts the sign-in"))
 
 (defn logout []
-  (signin/cancel id)
-  (signin/save id nil)
-  (notice nil :key id)
+  (signin/sign-out id)
   "Kimi Code: signed out")
 
 (defn panel [summary]
@@ -393,9 +358,7 @@
   :section ["kimi-code"]
   :command ["kimi-code" command "Sign in to Kimi Code with a device code"]
   :start (fn [cfg]
-           (def b (get cfg "base_url"))
-           (when (and (not (nil? b)) (not (string? b)))
-             (error (string "kimi-code.base_url is " (string/format "%j" b) "; an address")))
+           (def b (signin/setting cfg "kimi-code" "base_url"))
            (set base (string/trimr (or b (endpoints :base)) "/"))
            (provider/register-provider id (spec))
            (fn []

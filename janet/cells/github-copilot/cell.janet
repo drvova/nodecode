@@ -425,12 +425,6 @@
     (signin/fail "Invalid device code response fields"))
   f)
 
-(defn- wait [l seconds]
-  (def until (+ (os/clock :monotonic) seconds))
-  (while (and (not (l :cancelled)) (< (os/clock :monotonic) until))
-    (ev/sleep (min 0.05 (max 0 (- until (os/clock :monotonic))))))
-  (not (l :cancelled)))
-
 (defn poll-for-token
   "Poll DOMAIN until the operator confirms the code: the GitHub token, or nil
   when the sign-in was cancelled. omp's cadence: the interval GitHub named
@@ -447,7 +441,7 @@
   (var token nil)
   (var stop false)
   (while (and (nil? token) (not stop) (pos? (remaining)))
-    (if-not (wait l (min (* step multiplier) (remaining)))
+    (if-not (signin/pause l (min (* step multiplier) (remaining)))
       (set stop true)
       (let [r (signin/exchange "POST" (reach (string "https://" domain "/login/oauth/access_token"))
                                :headers oauth-headers :seconds 30
@@ -570,9 +564,7 @@
     "github-copilot: not signed in; /github-copilot signs in at github.com or at a GitHub Enterprise instance"))
 
 (defn logout []
-  (signin/cancel id)
-  (signin/save id nil)
-  (notice nil :key id)
+  (signin/sign-out id)
   "github-copilot: signed out")
 
 (defn panel [summary]
@@ -595,9 +587,7 @@
   :section ["github-copilot"]
   :command ["github-copilot" command "Sign in to GitHub Copilot, or out"]
   :start (fn [cfg]
-           (def b (get cfg "base_url"))
-           (when (and (not (nil? b)) (not (string? b)))
-             (error (string "github-copilot.base_url is " (string/format "%j" b) "; an address")))
+           (def b (signin/setting cfg "github-copilot" "base_url"))
            (set base (string/trimr (or b (endpoints :base)) "/"))
            (provider/register-provider id (spec))
            (fn []

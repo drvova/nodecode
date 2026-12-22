@@ -124,12 +124,6 @@
 
 # ------------------------------------------------------------ sign-in
 
-(defn pkce
-  "[VERIFIER CHALLENGE]: 48 random bytes as base64url (64 characters), and its S256."
-  []
-  (def verifier (signin/base64url (sys/random-bytes 48)))
-  [verifier (signin/base64url (sys/sha256 verifier))])
-
 (defn- origin [url]
   (def u (try (http/parse-url url) ([_] nil)))
   (when u [(string/ascii-lower (or (u :scheme) "")) (string/ascii-lower (or (u :host) "")) (u :port)]))
@@ -153,7 +147,7 @@
 (defn start-process
   "Open a sign-in at the console: @{:sign-in-url :poll-url :process-id :verifier}."
   []
-  (def [verifier challenge] (pkce))
+  (def [verifier challenge] (signin/pkce 48))
   (def r (signin/exchange "POST" (string (endpoints :console) "/api/vibe/sign-in")
                           :json {"code_challenge" challenge "code_challenge_method" "S256"}))
   (unless (signin/ok? r) (signin/fail "The console refused a sign-in: HTTP " (r :status)))
@@ -272,9 +266,7 @@ sent none. Billing is not guaranteed to be covered by a Vibe plan.")
   :help [:mistral-vibe "mistral-vibe: Mistral Vibe models on api.mistral.ai - /mistral-vibe login" manual]
   :command ["mistral-vibe" command "Mistral Vibe: sign in from the browser, or its key's state"]
   :start (fn [cfg]
-           (def b (get cfg "base_url"))
-           (when (and (not (nil? b)) (not (string? b)))
-             (error (string "mistral-vibe.base_url is " (string/format "%j" b) "; an address")))
+           (def b (signin/setting cfg "mistral-vibe" "base_url"))
            (set base (string/trimr (or b (endpoints :base)) "/"))
            (provider/register-provider id (spec))
            (fn []

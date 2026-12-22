@@ -46,11 +46,7 @@
 
 # ------------------------------------------------- PKCE and the address
 
-(defn pkce
-  "[VERIFIER CHALLENGE]: 96 random bytes base64url, and the S256 of it (omp's generatePKCE)."
-  []
-  (def verifier (signin/base64url (sys/random-bytes 96)))
-  [verifier (signin/base64url (sys/sha256 verifier))])
+(defn pkce "[VERIFIER CHALLENGE], 96 random bytes under it (omp's generatePKCE)." [] (signin/pkce 96))
 
 (defn redirect-uri [port] (string "http://localhost:" port callback-path))
 
@@ -213,10 +209,7 @@
   :section ["openai-codex"]
   :command ["openai-codex" command "Sign in to ChatGPT Plus/Pro in the browser, or out" :session false]
   :start (fn [cfg]
-           (each k ["base_url" "originator" "client_version"]
-             (def v (get cfg k))
-             (when (and (not (nil? v)) (not (string? v)))
-               (error (string "openai-codex." k " is " (string/format "%j" v) "; a string"))))
+           (each k ["base_url" "originator" "client_version"] (signin/setting cfg "openai-codex" k "a string"))
            (put settings :base (if (util/blank? (get cfg "base_url")) default-base (cfg "base_url")))
            (put settings :originator (if (util/blank? (get cfg "originator")) "codex_cli_rs" (cfg "originator")))
            (put settings :client-version (or (get cfg "client_version") ""))

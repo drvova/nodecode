@@ -319,18 +319,12 @@
                          ["scope" scope] ["code_challenge" challenge] ["code_challenge_method" "S256"]
                          ["state" (flow :state)]])))
 
-(defn- pkce96
-  "[VERIFIER CHALLENGE]: 96 random bytes as base64url, and its S256 (omp's generatePKCE)."
-  []
-  (def verifier (signin/base64url (sys/random-bytes 96)))
-  [verifier (signin/base64url (sys/sha256 verifier))])
-
 (defn login
   "Start a sign-in: answer the address to open; the code is waited for, and
   exchanged, in the background."
   []
   (signin/cancel id)
-  (def [verifier challenge] (pkce96))
+  (def [verifier challenge] (signin/pkce 96))
   (def flow (open-callback (signin/random-state)))
   (def url (authorize-url flow challenge))
   (put flow :launch url)
@@ -403,18 +397,12 @@
                    ["logout" (fn [_] (logout))]]
                   status-text panel))
 
-(defn- address [cfg key]
-  (def v (get cfg key))
-  (when (and (not (nil? v)) (not (string? v)))
-    (error (string "gitlab-duo." key " is " (string/format "%j" v) "; an address")))
-  v)
-
 (define-cell gitlab-duo
   :section ["gitlab-duo"]
   :command ["gitlab-duo" command "GitLab Duo (non-agentic chat): sign in with GitLab"]
   :start (fn [cfg]
-           (put settings :gitlab (address cfg "gitlab_url"))
-           (put settings :gateway (address cfg "gateway_url"))
+           (put settings :gitlab (signin/setting cfg id "gitlab_url"))
+           (put settings :gateway (signin/setting cfg id "gateway_url"))
            (clear-direct-access)
            (provider/register-provider id (spec))
            (fn []

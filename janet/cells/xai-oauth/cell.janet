@@ -59,56 +59,24 @@
     :token-url (token-url)
     # RFC 8628's five seconds when the answer names none, never under one
     :interval (max 1 (math/floor interval))
-    :deadline (when expires (+ (signin/now) expires))
-    :slowed 0})
+    :deadline (when expires (+ (signin/now) expires))})
 
 (defn poll-once
   "Ask the token endpoint once: [:complete answer], [:pending], [:slow-down]
   or [:failed why]."
   [flow]
   (def r (post-form (flow :token-url)
-                    [["grant_type" "urn:ietf:params:oauth:grant-type:device_code"]
+                    [["grant_type" signin/device-grant]
                      ["client_id" client-id] ["device_code" (flow :device-code)]]
                     true))
-  (def err (let [j (r :json)] (when (dictionary? j) (j "error"))))
-  (cond (and (ok? r) (nil? err)) [:complete r]
-        (= err "authorization_pending") [:pending]
-        (= err "slow_down") [:slow-down]
-        (= err "expired_token") [:failed "xai-oauth device code expired; restart the login"]
-        (= err "access_denied") [:failed "xai-oauth device authorization was denied"]
-        [:failed (string "xai-oauth device token request failed: " (r :status)
-                         (if-let [d (or (let [x (get (r :json) "error_description")] (when (string? x) x))
-                                        (when (string? err) err))]
-                           (string " " d) ""))]))
-
-(defn- pause [flow seconds]
-  (def until (+ (os/clock :monotonic) seconds))
-  (while (and (< (os/clock :monotonic) until) (not (flow :cancelled)))
-    (ev/sleep (min 0.2 (max 0 (- until (os/clock :monotonic)))))))
+  (signin/device-answer id r (ok? r)))
 
 (defn poll-flow
   "Poll until the grant completes. => the entry, or nil when the sign-in was
   cancelled; a refusal, an expired code or a transport failure fails."
   [flow]
-  (var result nil)
-  (var done false)
-  (while (not done)
-    (when (flow :cancelled) (break))
-    (when (and (flow :deadline) (>= (signin/now) (flow :deadline)))
-      (signin/fail (if (pos? (flow :slowed))
-                     "device flow timed out after one or more slow_down responses; this is often clock drift in a VM, so sync its clock and try again"
-                     "device flow timed out")))
-    (def [state value] (poll-once flow))
-    (when (flow :cancelled) (break))
-    (case state
-      :complete (do (set result (with-userinfo (token-entry value))) (set done true))
-      :failed (signin/fail value)
-      :slow-down (do (put flow :slowed (inc (flow :slowed))) (put flow :interval (+ (flow :interval) 5)))
-      nil)
-    (unless done
-      (def interval (or (endpoints :poll-seconds) (flow :interval)))
-      (pause flow (if (flow :deadline) (max 0 (min interval (- (flow :deadline) (signin/now)))) interval))))
-  result)
+  (when-let [r (signin/poll-grant flow poll-once :every (endpoints :poll-seconds))]
+    (with-userinfo (token-entry r))))
 
 (defn- finish-flow [flow]
   (try
@@ -132,19 +100,15 @@
           "\nWaiting in the background; the outcome comes as a notice."))
 
 (defn logout []
-  (signin/cancel id)
-  (signin/save id nil)
-  (say nil)
+  (signin/sign-out id notice-key)
   "xAI Grok: signed out")
 
 (defn status []
   (def flow (signin/waiting id))
   (def e (stored-entry))
   (cond flow (string "xAI Grok: waiting for the code " (flow :user-code) " at " (flow :url))
-        e (let [left (- (or (e "expires_at") 0) (signin/now))]
-            (string "xAI Grok: signed in" (if-let [who (or (e "email") (e "account_id"))] (string " as " who) "")
-                    "; the token " (if (pos? left) (string "expires in " (math/ceil (/ left 60)) " min")
-                                     "expired, and is refreshed at the next round")))
+        e (string "xAI Grok: signed in" (if-let [who (or (e "email") (e "account_id"))] (string " as " who) "")
+                  "; the token " (signin/token-left-text e))
         "xAI Grok: not signed in; /xai-oauth starts the sign-in"))
 
 (defn panel [summary]
@@ -169,10 +133,7 @@
   :command ["xai-oauth" command "Sign in to xAI Grok (SuperGrok or X Premium+) with a device code" :session false]
   :tool [image-tool image-description image-schema generate-image]
   :start (fn [cfg]
-           (each k ["base_url" "media_root" "image_model"]
-             (def v (get cfg k))
-             (when (and (not (nil? v)) (not (string? v)))
-               (error (string "xai-oauth." k " is " (string/format "%j" v) "; a string"))))
+           (each k ["base_url" "media_root" "image_model"] (signin/setting cfg "xai-oauth" k "a string"))
            (put settings :base (if (util/blank? (get cfg "base_url")) default-base (cfg "base_url")))
            (put settings :media-root (if (util/blank? (get cfg "media_root")) "." (cfg "media_root")))
            (put settings :image-model (if (util/blank? (get cfg "image_model")) "grok-imagine-image" (cfg "image_model")))

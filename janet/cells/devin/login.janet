@@ -32,12 +32,6 @@
   (string/format "%04d-%02d-%02d %02d:%02d:%02d UTC"
                  (d :year) (inc (d :month)) (inc (d :month-day)) (d :hours) (d :minutes) (d :seconds)))
 
-(defn pkce
-  "[VERIFIER CHALLENGE]: 96 random bytes as base64url, and its S256 (omp's generatePKCE)."
-  []
-  (def verifier (signin/base64url (sys/random-bytes 96)))
-  [verifier (signin/base64url (sys/sha256 verifier))])
-
 (defn token-expiry "When TOKEN is kept as expiring: its exp less the skew, else a year from now." [token]
   (or (signin/expiry-of token nil expiry-skew-seconds) (+ (signin/now) fallback-seconds)))
 
@@ -92,7 +86,7 @@
   "Start a sign-in: answer what the operator must do, finish in the background."
   []
   (signin/cancel id)
-  (def [verifier challenge] (pkce))
+  (def [verifier challenge] (signin/pkce 96))
   (def state (signin/uuid))
   (def flow (signin/listen-callback "Devin" (endpoints :callback-path)
                                     :port (endpoints :callback-port) :host (endpoints :callback-host)

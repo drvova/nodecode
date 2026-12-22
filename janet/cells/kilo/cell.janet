@@ -146,7 +146,7 @@
   [args session-id]
   (signin/command id args
                   [["login" (fn [_] (login))]
-                   ["logout" (fn [_] (signin/cancel id) (signin/save id nil) (notice nil :key id)
+                   ["logout" (fn [_] (signin/sign-out id)
                                "kilo: signed out; the kilo token is gone from auth.json")]]
                   status-text panel))
 
@@ -154,9 +154,7 @@
   :section ["kilo"]
   :command ["kilo" command "Sign in to Kilo Gateway with a device code, or out"]
   :start (fn [cfg]
-           (def b (get cfg "base_url"))
-           (when (and (not (nil? b)) (not (string? b)))
-             (error (string "kilo.base_url is " (string/format "%j" b) "; an address")))
+           (def b (signin/setting cfg "kilo" "base_url"))
            (set base (string/trimr (or b (endpoints :base)) "/"))
            (provider/register-provider id (spec))
            (fn []

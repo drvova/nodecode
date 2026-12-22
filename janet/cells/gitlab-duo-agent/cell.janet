@@ -243,20 +243,13 @@
                          ["scope" scope] ["code_challenge" challenge] ["code_challenge_method" "S256"]
                          ["state" state]])))
 
-(defn pkce
-  "[VERIFIER CHALLENGE]: 96 random bytes as base64url, and its S256
-  challenge. omp's generatePKCE."
-  []
-  (def verifier (signin/base64url (sys/random-bytes 96)))
-  [verifier (signin/base64url (sys/sha256 verifier))])
-
 (defn- login-minutes [] (math/floor (/ (endpoints :login-seconds) 60)))
 
 (defn start-login
   "Start a sign-in that waits for its pasted code in the background; =>
   what the operator does next."
   []
-  (def [verifier challenge] (pkce))
+  (def [verifier challenge] (signin/pkce 96))
   (def state (signin/random-state))
   (def url (authorize-url state challenge))
   (def flow @{:state state :title "GitLab"})
@@ -304,9 +297,7 @@
           (if-let [refs (discovered :refs)] (string " Models: " (string/join (map first refs) ", ") ".") "")))
 
 (defn logout "Forget the GitLab token and every workflow waiting on it." []
-  (signin/cancel id)
-  (signin/save id nil)
-  (organism/notice nil :key notice-key)
+  (signin/sign-out id notice-key)
   (end-sessions)
   "Signed out: the GitLab token is gone from auth.json.")
 
@@ -353,9 +344,7 @@
            (def cfg (or cfg {}))
            (each [k key dflt] [["gitlab_url" :gitlab-url nil] ["namespace_id" :namespace-id ""]
                                ["project" :project ""] ["workflow_definition" :workflow-definition workflow-definition]]
-             (def v (get cfg k))
-             (when (and (not (nil? v)) (not (string? v)))
-               (error (string "gitlab-duo-agent." k " is " (string/format "%j" v) "; a string")))
+             (def v (signin/setting cfg "gitlab-duo-agent" k "a string"))
              (put settings key (if (nil? v) dflt v)))
            (put settings :gitlab-url (string/trimr (or (settings :gitlab-url) (endpoints :gitlab)) "/"))
            (put discovered :refs nil)

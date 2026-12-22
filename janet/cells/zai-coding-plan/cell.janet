@@ -346,12 +346,9 @@
   :section ["zai-coding-plan"]
   :command ["zai-coding-plan" command "Z.AI GLM Coding Plan: sign in from the browser"]
   :start (fn [cfg]
-           (each k ["base_url" "anthropic_base_url"]
-             (def v (get cfg k))
-             (when (and (not (nil? v)) (not (string? v)))
-               (error (string "zai-coding-plan." k " is " (string/format "%j" v) "; an address"))))
-           (put settings :base (string/trimr (or (cfg "base_url") (endpoints :base)) "/"))
-           (put settings :anthropic-base (string/trimr (or (cfg "anthropic_base_url") (endpoints :anthropic-base)) "/"))
+           (def [b anthropic] (map |(signin/setting cfg id $) ["base_url" "anthropic_base_url"]))
+           (put settings :base (string/trimr (or b (endpoints :base)) "/"))
+           (put settings :anthropic-base (string/trimr (or anthropic (endpoints :anthropic-base)) "/"))
            (provider/register-provider id (spec))
            (fn []
              (signin/cancel id)

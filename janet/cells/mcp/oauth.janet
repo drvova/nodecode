@@ -340,14 +340,9 @@
 
 # --------------------------------------------------- PKCE and randomness
 
-(defn base64url "BYTES as unpadded base64url." [bytes]
-  (string/trimr (string/replace-all "/" "_" (string/replace-all "+" "-" (util/base64-encode bytes))) "="))
+(def base64url "Bytes as unpadded base64url." signin/base64url)
 
-(defn pkce-pair
-  "[VERIFIER CHALLENGE]: 32 random bytes as base64url, and its S256."
-  []
-  (def verifier (base64url (sys/random-bytes 32)))
-  [verifier (base64url (sys/sha256 verifier))])
+(def pkce-pair "[VERIFIER CHALLENGE]: 32 random bytes as base64url, and its S256." signin/pkce)
 
 (defn- fresh-nonce [] (util/hex (sys/random-bytes 24)))
 

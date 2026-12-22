@@ -79,19 +79,12 @@
         (signin/fail "the device token response is missing authorization_code or code_verifier"))
       [code verifier])))
 
-(defn- pause
-  "Wait SECONDS, or less once L is cancelled."
-  [l seconds]
-  (def until (+ (os/clock :monotonic) seconds))
-  (while (and (< (os/clock :monotonic) until) (not (l :cancelled)))
-    (ev/sleep (min 0.2 (max 0 (- until (os/clock :monotonic)))))))
-
 (defn- sign-in [l]
   (var done false)
   (var attempt 0)
   (while (and (not done) (< attempt (endpoints :max-polls)))
     (def interval (or (endpoints :poll-seconds) (l :interval)))
-    (pause l (if (zero? attempt) (min interval (endpoints :first-poll-cap)) interval))
+    (signin/pause l (if (zero? attempt) (min interval (endpoints :first-poll-cap)) interval))
     (++ attempt)
     (when (l :cancelled) (break))
     (when-let [[code verifier] (poll l)]
@@ -185,10 +178,7 @@
   :section ["openai-codex-device"]
   :command ["openai-codex-device" command "Sign in to ChatGPT Plus/Pro with a device code, or out" :session false]
   :start (fn [cfg]
-           (each k ["base_url" "originator"]
-             (def v (get cfg k))
-             (when (and (not (nil? v)) (not (string? v)))
-               (error (string "openai-codex-device." k " is " (string/format "%j" v) "; a string"))))
+           (each k ["base_url" "originator"] (signin/setting cfg "openai-codex-device" k "a string"))
            (put settings :base (if (util/blank? (get cfg "base_url")) default-base (cfg "base_url")))
            (put settings :originator (if (util/blank? (get cfg "originator")) "codex_cli_rs" (cfg "originator")))
            (provider/register-dialect dialect-name dialect)

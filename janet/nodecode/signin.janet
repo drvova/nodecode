@@ -201,9 +201,9 @@
   (try (util/base64-decode (string s (string/repeat "=" (% (- 4 (% (length s) 4)) 4)))) ([_] nil)))
 
 (defn pkce
-  "[VERIFIER CHALLENGE]: 32 random bytes as base64url, and its S256."
-  []
-  (def verifier (base64url (sys/random-bytes 32)))
+  "[VERIFIER CHALLENGE]: BYTES (32) random bytes as base64url, and its S256."
+  [&opt bytes]
+  (def verifier (base64url (sys/random-bytes (or bytes 32))))
   [verifier (base64url (sys/sha256 verifier))])
 
 (defn random-state "A fresh unguessable state." [] (util/hex (sys/random-bytes 16)))
@@ -428,6 +428,59 @@
         (set result r))))
   (unless (login :cancelled) result))
 
+(defn pause
+  "Wait SECONDS, or less once LOGIN is :cancelled. => false when it was."
+  [login seconds]
+  (def until (+ (os/clock :monotonic) seconds))
+  (while (and (not (login :cancelled)) (< (os/clock :monotonic) until))
+    (ev/sleep (min 0.05 (max 0 (- until (os/clock :monotonic))))))
+  (not (login :cancelled)))
+
+(def device-grant "The grant a device sign-in polls its token endpoint with (RFC 8628)."
+  "urn:ietf:params:oauth:grant-type:device_code")
+
+(defn device-answer
+  "What the token endpoint's answer R says of ID's device sign-in, GRANTED
+  whether its status is a success: [:complete R], [:pending], [:slow-down]
+  or [:failed WHY].  READ takes the words of an error member (a string's)."
+  [id r granted &opt read]
+  (default read (fn [v] (when (string? v) v)))
+  (def j (r :json))
+  (def err (when (dictionary? j) (j "error")))
+  (cond (and granted (nil? err)) [:complete r]
+        (= err "authorization_pending") [:pending]
+        (= err "slow_down") [:slow-down]
+        (= err "expired_token") [:failed (string id " device code expired; restart the login")]
+        (= err "access_denied") [:failed (string id " device authorization was denied")]
+        [:failed (string id " device token request failed: " (r :status)
+                         (if-let [d (or (when (dictionary? j) (read (j "error_description"))) (read err))] (string " " d) ""))]))
+
+(defn poll-grant
+  "Ask POLL, (fn [login]) answering as device-answer does, until the grant
+  completes: its answer, or nil once LOGIN is cancelled; a refusal or a
+  passed :deadline fails.  Between two asks WAIT (pause) waits EVERY
+  seconds, LOGIN's :interval without it, which each slow_down lengthens by
+  five (omp's poller)."
+  [login poll &named wait every]
+  (default wait pause)
+  (var slowed false)
+  (var out nil)
+  (while (and (nil? out) (not (login :cancelled)))
+    (when (and (login :deadline) (>= (now) (login :deadline)))
+      (fail (if slowed
+              "device flow timed out after one or more slow_down responses; this is often clock drift in a VM, so sync its clock and try again"
+              "device flow timed out")))
+    (def [state answer] (poll login))
+    (unless (login :cancelled)
+      (case state
+        :complete (set out answer)
+        :failed (fail answer)
+        :slow-down (do (set slowed true) (put login :interval (+ (login :interval) 5))))
+      (unless out
+        (def seconds (or every (login :interval)))
+        (wait login (if (login :deadline) (max 0 (min seconds (- (login :deadline) (now)))) seconds)))))
+  out)
+
 (defn signed-in
   "Say ID signed in, clearing a standing notice under KEY."
   [id text &opt key]
@@ -533,6 +586,31 @@
   (each name (or drop []) (take-out name))
   (eachp [k v] (or headers {}) (take-out k) (put hs k v))
   (merge req {:headers hs}))
+
+# --------------------------------------------- the parts of a sign-in cell
+
+(defn setting
+  "CFG's KEY, SECTION's in the config: a string or nil; anything else is
+  refused as not WHAT (an address)."
+  [cfg section key &opt what]
+  (def v (get cfg key))
+  (when (and (not (nil? v)) (not (string? v)))
+    (error (string section "." key " is " (string/format "%j" v) "; " (or what "an address"))))
+  v)
+
+(defn sign-out
+  "Forget ID's kept sign-in, end one in progress, and take down the notice
+  that stands under NOTICE-KEY (ID)."
+  [id &opt notice-key]
+  (cancel id)
+  (save id nil)
+  (organism/notice nil :key (or notice-key id)))
+
+(defn token-left-text "What a status line says of the token ENTRY keeps." [entry]
+  (def left (- (or (entry "expires_at") 0) (now)))
+  (if (pos? left)
+    (string "expires in " (math/ceil (/ left 60)) " min")
+    "expired, and is refreshed at the next round"))
 
 # ------------------------------------------------------------- accounts
 # Several accounts of one provider: the one in use is oauth_tokens.<id>

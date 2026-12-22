@@ -398,43 +398,9 @@
 
 (defn- poll-once [l]
   (def r (post-form (endpoints :token)
-                    [["grant_type" "urn:ietf:params:oauth:grant-type:device_code"]
+                    [["grant_type" signin/device-grant]
                      ["client_id" client-id] ["device_code" (l :device-code)]]))
-  (def j (r :json))
-  (def err (when (dictionary? j) (j "error")))
-  (cond (and (ok? r) (nil? err)) [:complete r]
-        (= err "authorization_pending") [:pending]
-        (= err "slow_down") [:slow-down]
-        (= err "expired_token") (signin/fail "factory-droid device code expired; restart the login")
-        (= err "access_denied") (signin/fail "factory-droid device authorization was denied")
-        (signin/fail "factory-droid device token request failed: " (r :status)
-                     (let [d (or (when (dictionary? j) (scalar (j "error_description"))) (scalar err))]
-                       (if d (string " " d) "")))))
-
-(defn- pause [seconds l]
-  (def until (+ (os/clock :monotonic) seconds))
-  (while (and (< (os/clock :monotonic) until) (not (l :cancelled)))
-    (ev/sleep (min 0.2 (max 0 (- until (os/clock :monotonic)))))))
-
-(defn- poll-flow
-  "Poll until the grant completes: the token answer, or nil when cancelled."
-  [l]
-  (var slowed 0)
-  (var out nil)
-  (while (and (nil? out) (not (l :cancelled)))
-    (when (and (l :deadline) (>= (signin/now) (l :deadline)))
-      (signin/fail (if (pos? slowed)
-                     "device flow timed out after one or more slow_down responses; this is often clock drift in a VM, so sync its clock and try again"
-                     "device flow timed out")))
-    (def [state r] (poll-once l))
-    (unless (l :cancelled)
-      (case state
-        :complete (set out r)
-        :slow-down (do (++ slowed) (put l :interval (+ (l :interval) 5)))
-        nil)
-      (unless out
-        (pause (if (l :deadline) (max 0 (min (l :interval) (- (l :deadline) (signin/now)))) (l :interval)) l))))
-  out)
+  (signin/device-answer id r (ok? r) scalar))
 
 (defn login
   "Ask WorkOS for a device code, answer where to enter it, and poll in the
@@ -445,7 +411,7 @@
   (signin/run-login id
     (fn [l]
       (try
-        (when-let [r (poll-flow l)]
+        (when-let [r (signin/poll-grant l poll-once)]
           (def entry (identify (token-entry r) (or (r :json) {}) nil true))
           (unless (l :cancelled)
             (signin/save id entry)
@@ -461,22 +427,18 @@
           "\nWaiting in the background; the outcome comes as a notice."))
 
 (defn logout []
-  (signin/cancel id)
-  (signin/save id nil)
-  (notice nil :key id)
+  (signin/sign-out id)
   "Factory Droid: signed out")
 
 (defn status-text []
   (def l (signin/waiting id))
   (def e (signin/entry id))
   (cond l (string "Factory Droid: waiting for the code " (l :user-code) " at " (l :url))
-        e (let [left (- (or (e "expires_at") 0) (signin/now))
-                who (or (e "email") (e "account_id"))]
+        e (let [who (or (e "email") (e "account_id"))]
             (string "Factory Droid: signed in" (if who (string " as " who) "")
                     (if (e "org_id") (string " (org " (e "org_id") ")") "")
                     "; the token "
-                    (if (pos? left) (string "expires in " (math/ceil (/ left 60)) " min")
-                      "expired, and is refreshed at the next round")))
+                    (signin/token-left-text e)))
         "Factory Droid: not signed in; /factory-droid starts the sign-in"))
 
 (defn panel [summary]
@@ -493,9 +455,7 @@
   :section ["factory-droid"]
   :command ["factory-droid" command "Sign in to Factory Droid with a WorkOS device code"]
   :start (fn [cfg]
-           (def b (get cfg "base_url"))
-           (when (and (not (nil? b)) (not (string? b)))
-             (error (string "factory-droid.base_url is " (string/format "%j" b) "; an address")))
+           (def b (signin/setting cfg "factory-droid" "base_url"))
            (put settings :base b)
            (provider/register-dialect google-dialect
                                       {:request google-request :folder provider/google-folder :send google-send})

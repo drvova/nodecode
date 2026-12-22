@@ -142,9 +142,7 @@
   :section ["cursor"]
   :command ["cursor" command "Sign in to Cursor, or out" :session false]
   :start (fn [cfg]
-           (def b (get cfg "base_url"))
-           (when (and (not (nil? b)) (not (string? b)))
-             (error (string "cursor.base_url is " (string/format "%j" b) "; an address")))
+           (def b (signin/setting cfg "cursor" "base_url"))
            (set base (string/trimr (or b (endpoints :base)) "/"))
            (provider/register-dialect dialect {:request cursor-request :folder cursor-folder :send send-round})
            (provider/register-provider id (spec))
