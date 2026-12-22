@@ -1595,4 +1595,34 @@
   (each [w h reply] [[70 20 long] [60 24 six] [60 40 "Fine, done."]]
     (check (nil? ((shown w h reply) 1)) (string/format "%dx%d: the header stands on its own row" w h))))
 
+(deftest "band: from 7 to 13 rows, a window a row taller never shows fewer rows of a cut reply, the header's blanks going to it"
+  (def paras (string/join (seq [i :range [0 8]] (string "Point " i " of it.")) "\n\n"))
+  (defn shown [w h reply]
+    (def model (m/make-model :session-id "s-monotone"))
+    (frame/update model (msg/window-size w h))
+    (def at "2026-12-20T04:38:00Z")
+    (defn ev [type payload] (ig/apply-event (model :state) {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" at}}))
+    (ev "turn.input_committed" {"content" [{"type" "text" "text" "The ask"}] "disposition" "started" "role" "user"})
+    (ev "turn.assistant_message_completed" {"message" {"content" reply}})
+    (ev "turn.completed" {"rounds" 1})
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  (def question (string paras "\n\nI'm still waiting on your answer: do you prefer red or blue?"))
+  (each h [8 9 10 11 12 13]
+    (def rows (shown 40 h question))
+    (check (index-of "I'm still waiting on your" rows) (string/format "40x%d shows the question from its first line: %q" h rows)))
+  (each reply [question
+               (string paras "\n\nIt has bold text, struck text, a named link and an end.\n\n[seq 734]")
+               (string paras "\n\nIt has bold text, struck text, a named link and an end.\n[seq 734]")]
+    (def words (string/replace-all "\n" " " reply))
+    (each w [30 40 60]
+      (var was 0)
+      (each h (range 7 14)
+        (def rows (shown w h reply))
+        (def now (count |(and (not (empty? $)) (string/find $ words)) rows))
+        (check (>= now was) (string/format "%dx%d shows %d rows of the reply, a row shorter %d: %q" w h now was rows))
+        (set was now)))))
+
 (finish)

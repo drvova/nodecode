@@ -641,7 +641,7 @@
     (cond
       (and (pos? pad) (> (+ pad (band-trailing-blanks w)) 1))
       (do (-- room)
-        (set top (min top (- (w :count) room)))
+        (set top (min top (- ((band-window-ending w) :count) room)))
         (array/push prefix [:hidden (band-rows-lines w 0 top)]))
       # Nor does it open on a row that shows nothing of a reply (a blank,
       # an earlier turn's summary) with text above it: the rows over it
@@ -804,6 +804,17 @@
     (and (<= (- (ended :count) (band-trailing-blanks ended) opens) height)
          (<= (band-window-content-top (put w :top (band-window-max-offset w))) opens))
     true))
+
+(defn band-reply-rows
+  "The rows of text a band HEIGHT rows tall over W, at its bottom, shows
+  under its pinned prompt and its count: blank rows, bare edges and the
+  turn's summary left out."
+  [w height]
+  (def w (unshown-summary w height))
+  (def run (last (band-window-runs (put w :top (band-window-max-offset w)))))
+  (if (and (indexed? run) (number? (first run)))
+    (count |(not (summary-band-row? $)) (band-window-range w (run 0) (+ (run 0) (run 1))))
+    0))
 
 (defn band-window-open-on
   "Scroll W so the first content row it draws is ROW: under a pinned
@@ -1186,28 +1197,25 @@
                        # left, the blank over the header goes: the band has
                        # two rows, as a window one row shorter gives it.
                        (and (not (shell-footer? h)) (not docked) (< base 1)) :header-pads
-                       # (Both, where the band of three shows more than the
-                       # band of two: the reply whole, or opening on a row
-                       # to start from, not a blank or a word's tail.)
-                       # A reply cut either way takes them too where its rows
-                       # read no worse: more of it, not a blank over it.
-                       (and (not (shell-footer? h)) (not docked) (= base 1)
-                            (let [two (band-reading band 2) three (band-reading band 3)]
-                              (or (> three two) (and (< 0 two 3) (>= three two))))) :header-pads
-                       (and (not (shell-footer? h)) (not docked) (= base 1)) :header-pad
-                       # Past that, a blank of theirs, or both, go where they
+                       # A reply the band cuts takes the fewest of them that
+                       # show the most of its rows, then its summary too
+                       # (band-reading): a taller window never shows less of
+                       # it than a shorter one.  A running turn's takes both:
+                       # each new row would move the header up or back.
+                       (and (not (shell-footer? h)) (not docked) (not (band-reply-whole? band base)))
+                       (if (model :turn-in-flight) :header-pads
+                         (let [least (if (= base 1) 1 0)
+                               shown (seq [k :range [least 3]] [(band-reply-rows band (+ base k)) (band-reading band (+ base k))])]
+                           ([nil :header-pad :header-pads] (+ least (index-of (max ;shown) shown)))))
+                       (and (not (shell-footer? h)) (not docked) (= base 1))
+                       (if (> (band-reading band 3) (band-reading band 2)) :header-pads :header-pad)
+                       # A whole one takes a blank of theirs, or both, where they
                        # show more of the newest turn (band-reading): a band
                        # of three that shows the reply's last row over its
                        # summary has four, its two rows over it, as a window
                        # a row shorter shows them.
                        (and (not (shell-footer? h)) (not docked) (> (band-reading band (+ base 1)) (band-reading band base))) :header-pad
                        (and (not (shell-footer? h)) (not docked) (> (band-reading band (+ base 2)) (band-reading band base))) :header-pads
-                       # A reply cut at the band's top either way takes both
-                       # where its rows read no worse: more of it, not blanks
-                       # over it (an 8-row window's band of three shows it so).
-                       (and (not (shell-footer? h)) (not docked)
-                            (let [now (band-reading band base)]
-                              (and (< 0 now 3) (>= (band-reading band (+ base 2)) now)))) :header-pads
                        (not (shell-footer? h)) nil
                        # Footed, the footer and the box take three rows more:
                        # a newest reply cut by the band takes the blank or
