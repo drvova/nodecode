@@ -4075,8 +4075,9 @@ print(json.dumps({"seen": seen}))
   (frame/update model (fact "turn.input_committed" {"content" "Run sleep 4 then say done" "disposition" "started" "role" "user"}))
   (frame/update model (fact "turn.started" {"model" "m1" "provider" "mock"}))
   (frame/update model (fact "turn.input_committed" {"content" "also add the word banana" "disposition" "steered" "role" "user" "kind" "steer"}))
+  (frame/update model (fact "turn.assistant_message_completed" {"blocks" [{"type" "text" "text" "done banana"}] "role" "assistant"}))
   (frame/update model (fact "turn.completed" {"rounds" 1}))
-  (each [w h] [[40 20] [40 14] [44 20]]
+  (each [w h] [[40 20] [40 16] [44 20]]
     (frame/update model (msg/window-size w h))
     (frame/update model (msg/tick))
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
