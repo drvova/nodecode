@@ -1199,7 +1199,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   (def hint-tone (if (and status (status :error-p)) :danger :muted))
   (def indent (m/composer-text-indent height))
   (def keys (when (m/shell-footer? height)
-              (cond (model :select) (map |(seg :text ($ :text) :tone ($ :tone)) (select/select-key-segs (model :select)))
+              (cond (model :select) (model :select)
                     steering (steer-key-segs model)
                     (and (not typed) (not (model :dialog))) (let [k (view-key-segs model)] (unless (empty? k) k)))))
   # The box's pad rows hold draft lines out of view while there are any:
@@ -1314,6 +1314,10 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       # names the keys at its right while they fit.
       (def last-row (dec (length rows)))
       (def side (if steering (lay/seg-render (seg :text "▐" :tone :tool) bg) (lay/blank-frame-row 1 bg)))
+      # The selection's keys are shed to the row's room, never all of them.
+      (def keys (if (and keys (model :select))
+                  (select/select-key-segs (model :select) (- (m/composer-box-width width) 2 (lay/segs-display-width (rows last-row))))
+                  keys))
       (def keys-node (when keys (bar/node {:left keys :width (lay/segs-display-width keys) :priority 0
                                            :pen (lay/pen surface :lines true)})))
       (def painted (layout/strings

@@ -25,6 +25,8 @@
 (import ./transcript/layout :as lay)
 (import ../ui/style)
 (import ../ui/canvas :as ui-canvas)
+(import ../ui/field)
+(import ../ui/hints)
 (import ../term/screen)
 
 (def double-click-ms "How soon a second press on the same cell marks its word." 400)
@@ -576,16 +578,22 @@
         (string "Copied " n " lines")))
 
 (defn select-key-segs
-  "The keys the keyboard selection answers, each a filled cap before its verb."
-  [state]
-  (mapcat (fn [[cap verb]] [@{:text (string " " cap " ") :tone :key-chip} @{:text (string " " verb "  ") :tone :muted}])
-          (if (state :anchor)
-            [["o" "swap ends"] ["y" "copy"] ["esc" "unmark"] ["↑↓" "extend"]]
-            [["v" "mark"] ["V" "lines"] ["esc" "leave"] ["↑↓" "move"]])))
+  "The keys the keyboard selection answers, each a filled cap before its
+  verb: as many as ROOM columns hold, esc first, then y."
+  [state &opt room]
+  (def gap @{:text "  " :tone :muted})
+  (def units (map (fn [[cap verb]] [@{:text (string " " cap " ") :tone :key-chip} @{:text (string " " verb) :tone :muted}])
+                  (if (state :anchor)
+                    [["o" "swap ends"] ["y" "copy"] ["esc" "unmark"] ["↑↓" "extend"]]
+                    [["v" "mark"] ["V" "lines"] ["esc" "leave"] ["↑↓" "move"]])))
+  [;(hints/fit units (- (or room math/inf) 2) gap
+               :rank (fn [[cap]] (case (cap :text) " esc " 0 " y " 1 2)))
+   gap])
 
 (defn transcript-select-key
-  "One key while the keyboard selection runs: [took copy-text], TOOK true
-  for every key but the quit chord, COPY-TEXT what a copy took.  MATCHES
+  "One key while the keyboard selection runs: [took copy-text note], TOOK
+  true for every key but the quit chord, COPY-TEXT what a copy took, NOTE
+  what to say of a letter that is no key here (a prompt typed).  MATCHES
   is (fn [action]) over the keymap; CODE, CTRL, ALT and SHIFT the press."
   [model matches code ctrl alt shift]
   (def state (model :select))
@@ -615,6 +623,7 @@
                     (char-key "g") :beginning
                     (char-key "G") :end))
   (var copied nil)
+  (var note nil)
   (def took
     (cond
       (matches :select-transcript) (do (end-transcript-select model) true)
@@ -633,5 +642,5 @@
                (select-move model state motion)
                true)
       (matches :quit) false
-      true))
-  [took copied])
+      (do (when (field/printable? code :ctrl ctrl :alt alt) (set note "Selecting text: esc, then type")) true)))
+  [took copied note])

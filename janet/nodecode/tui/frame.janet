@@ -1703,7 +1703,8 @@
   (cond
     # The keyboard selection owns every key but the quit chord while it runs.
     (and (model :select) (not dlg)
-         (let [[took copied] (select/transcript-select-key model matches code ctrl alt (msg/mod-contains md msg/mod-shift))]
+         (let [[took copied note] (select/transcript-select-key model matches code ctrl alt (msg/mod-contains md msg/mod-shift))]
+           (when note (composer/show-status model note :wrap true))
            (when copied
              (if (empty? (string/trim copied))
                (composer/show-status model (select/copied-text copied))

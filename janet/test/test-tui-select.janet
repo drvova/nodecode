@@ -584,10 +584,27 @@
 (deftest "select: the keys' caps follow the mark"
   (check (= " v " ((first (select/select-key-segs @{})) :text)))
   (check (= " o " ((first (select/select-key-segs @{:anchor [0 0]})) :text)))
-  (check (some |(= " move  " ($ :text)) (select/select-key-segs @{})) "the moving keys are named")
+  (check (some |(= " move" ($ :text)) (select/select-key-segs @{})) "the moving keys are named")
   (check (= "Copied 1 line" (select/copied-text "alpha\n")))
   (check (= "Nothing copied: the mark holds only blank rows" (select/copied-text "\n  \n")))
   (check (= "Copied 3 lines" (select/copied-text "alpha beta\ngamma delta\nepsilon"))))
+
+(deftest "select: ctrl+y's row of keys is shed to a narrow window, the way out kept, and a prompt typed there is told of"
+  (each w [100 70 56 50 48 40 34 30]
+    (def model (m/make-model :session-id "s-keys"))
+    (array/push (get-in model [:state :tail-rows]) (ig/make-row {:kind :text :role "assistant" :text "some words" :hydrated true}))
+    (frame/update model (msg/window-size w 20))
+    (defn shown [] (string/join (map lay/plain-frame-row (frame/compose-frame model)) "\n"))
+    (defn key [c &opt mod] (frame/update model (msg/key c :mod (or mod 0) :text (if mod "" c))))
+    (key "y" msg/mod-ctrl)
+    (check (string/find " esc  leave" (shown)) (string/format "%d columns:\n%s" w (shown)))
+    (when (>= w 56) (each k [" v  mark" " V  lines" " ↑↓  move"] (check (string/find k (shown)) (string/format "%d columns, %s" w k))))
+    (key "v")
+    (each k [" y  copy" " esc  unmark"] (check (string/find k (shown)) (string/format "%d columns, %s:\n%s" w k (shown))))
+    (when (>= w 70) (each k [" o  swap ends" " ↑↓  extend"] (check (string/find k (shown)) (string/format "%d columns, %s" w k))))
+    (key "p")
+    (check (string/find "Selecting text: esc, then type" (peg/replace-all '(some (set " \n")) " " (shown))) (string/format "%d columns:\n%s" w (shown)))
+    (check (string/find " esc  unmark" (shown)) "the keys still show")))
 
 (deftest "timestamps: elapsed reads in whole seconds"
   (check (= "<1s" (ts/format-message-elapsed 250)))
