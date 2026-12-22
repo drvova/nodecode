@@ -2034,4 +2034,44 @@
     (check (peg/find '(* "enter" (some " ") "add" (some " ") "esc" (some " ") "clear search") text) (string w "x" h ":\n" text))
     (dialog/set-dialog model nil)))
 
+(deftest "a model's row beside its badge keeps its version on a narrow window: `Claude' goes first, a name that needs its first word keeps it"
+  (def rows (models/models-rows {"models" [{"provider" "a" "model" "s" "name" "Claude Sonnet 5.5"}
+                                           {"provider" "a" "model" "h" "name" "Claude Haiku 5.5"}
+                                           {"provider" "a" "model" "o" "name" "Claude Opus 5.5"}
+                                           {"provider" "b" "model" "g" "name" "Rocket 4"}
+                                           {"provider" "c" "model" "x" "name" "Large One"}
+                                           {"provider" "c" "model" "y" "name" "Small One"}
+                                           {"provider" "d" "model" "z-1"}]}))
+  (check (deep= @["Sonnet 5.5" "Haiku 5.5" "Opus 5.5" nil nil nil nil]
+                (map |($ :label-narrow) (filter |(not ($ :heading)) rows)))
+         "left out only where every model of the provider opens with it and more than a version stays")
+  (put (rows 1) :badge ["default" :success])
+  (put (rows 2) :badge ["backup 1" :muted])
+  (put (rows 3) :badge ["backup 2" :muted])
+  (defer (theme/set-color-profile! :none)
+    # On a truecolor terminal the badge's ground takes two cells more.
+    (each profile [:none :truecolor]
+      (theme/set-color-profile! profile)
+      (each w (range 28 60)
+        (def model (m/make-model :session-id "s-mb-badge"))
+        (frame/update model (msg/window-size w 20))
+        (dialog/register-picker-tabs (dialog/open-picker-dialog model "Models" rows nil) models/models-tabs 0)
+        (def text (string/join (map lay/plain-frame-row (frame/compose-frame model)) "\n"))
+        (each want ['(* "Sonnet 5.5" (some " ") "default") '(* "Haiku 5.5" (some " ") "backup") '(* "Opus 5.5" (some " ") "backup")]
+          (check (peg/find want text) (string/format "%s, %d columns: %j\n%s" profile w want text)))
+        (when (>= w 30) (check (and (string/find "backup 1" text) (string/find "backup 2" text)) (string w " columns:\n" text)))
+        (when (>= w 42) (check (peg/find '(* "Claude Sonnet 5.5" (some " ") "default") text) (string w " columns, the whole name:\n" text)))
+        (dialog/set-dialog model nil)))))
+
+(deftest "/models Auxiliary: the model in use loses `Claude' before its version, and Same as main is said shorter, not cut"
+  (def rows (models/models-rows {"models" [{"provider" "a" "model" "s" "name" "Claude Sonnet 5.5"}
+                                           {"provider" "a" "model" "h" "name" "Claude Haiku 5.5"}]}))
+  (each [aux want] [[@{"provider" "a" "model" "s"} "Sonnet 5.5"] [@{"provider" :null} "As main"]]
+    (def model (m/make-model :session-id "s-mb-aux30"))
+    (frame/update model (msg/window-size 28 12))
+    (dialog/open-picker-dialog model "Models" (models/auxiliary-rows aux rows) nil)
+    (def text (string/join (map lay/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (string/find (string want " in use") text) text)
+    (dialog/set-dialog model nil)))
+
 (finish)

@@ -269,17 +269,29 @@
 
 # ------------------------------------------------------------- the picker
 
+(defn- narrow-name
+  "NAME less its first word, `Claude Opus 5.5' as `Opus 5.5', where every
+  one of NAMES, its provider's models, opens with that word: it tells none
+  of them apart.  Nil where it does, or where only a version would be left."
+  [name names]
+  (def lead (string (first (string/split " " name)) " "))
+  (def rest (string/slice name (min (length name) (length lead))))
+  (when (and (all |(string/has-prefix? lead $) names) (peg/find :a rest)) rest))
+
 (defn models-rows
   "The picker's rows from a /api/gateway/models answer: each provider's
   models under its heading, [provider model] the value."
   [answer]
   (def out @[])
   (var last-p nil)
-  (each r (or (get answer "models") [])
+  (def listed (or (get answer "models") []))
+  (defn named [r] (or (r "name") (r "model")))
+  (def names (tabseq [[p rs] :pairs (group-by |($ "provider") listed)] p (map named rs)))
+  (each r listed
     (unless (= last-p (r "provider"))
       (set last-p (r "provider"))
       (array/push out (row :label (r "provider") :heading true)))
-    (array/push out (row :label (or (r "name") (r "model")) :value [(r "provider") (r "model")]
+    (array/push out (row :label (named r) :label-narrow (narrow-name (named r) (names (r "provider"))) :value [(r "provider") (r "model")]
                          :key (r "provider") :detail (if-let [c (r "context")] (string (if (number? c) (format/format-token-count c) c) " context") "")
                          # The window's size only qualifies the name: narrow, it goes before
                          # the name loses its version (Claude Sonnet 5… is no model).
@@ -619,10 +631,10 @@
   (def named (and p (find |(deep= ($ :value) [p m]) model-rows)))
   (def in-use ["in use" :success])
   [(own :label "Side calls, recaps, summaries" :heading true)
-   ;(if p [(own :label (if named (named :label) m) :badge in-use :value [:aux p m]
+   ;(if p [(own :label (if named (named :label) m) :label-narrow (get named :label-narrow) :badge in-use :value [:aux p m]
                  :detail (string p (if (has-rungs? aux) (string " · " (aux "effort")) ""))
                  :detail-yields true :cut-tight true)] [])
-   (own :label "Same as main" :detail "each session's model" :badge (unless p in-use) :value [:aux :default])
+   (own :label "Same as main" :label-narrow "As main" :detail "each session's model" :badge (unless p in-use) :value [:aux :default])
    (own :heading true)])
 
 (defn decider-address

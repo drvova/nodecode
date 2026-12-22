@@ -67,7 +67,8 @@
   "One selectable dialog entry: :key :label :detail :suffix :path :mark
   :mark-tone :tone :value :heading, :search (more words a query matches,
   not shown), :uncounted (left out of the title's count), and live-only
-  :badge [TEXT TONE], :cut-tight (a label cut
+  :badge [TEXT TONE], :label-narrow (the label said shorter, shown whole
+  where the label and its badge do not fit the row), :cut-tight (a label cut
   at its column's end, not back to a word's start),
   :prefix [FIELD OFFSET TEXT], :detail-yields (a detail that only
   qualifies the label, dropped before the label is cut), :no-size (a label
@@ -100,10 +101,13 @@
   (put row :prefix [field offset (string prefix "  ")])
   row)
 
-(defn picker-badge-segs "BADGE [TEXT TONE] as the segments that follow a label." [badge]
+(defn picker-badge-segs
+  "BADGE [TEXT TONE] as the segments that follow a label; BARE, its words
+  without the ground a cell wide round them, for a row with no room for it."
+  [badge &opt bare]
   (def [text tone] badge)
   [(seg :text " " :tone :muted)
-   (if (lay/grounds-shown?)
+   (if (and (lay/grounds-shown?) (not bare))
      (seg :text (string " " text " ") :bold true
           :tone (theme/vstyle :fg ((theme/style-for-tone :sheet-chip-on) :fg)
                               :bg ((theme/style-for-tone tone) :fg)))
@@ -976,17 +980,30 @@
     # goes only before the title would be cut to a lone "…", which beside
     # it says nothing.  A row's :label-lead columns (a tree row's indent and
     # fold mark) are no title: the title's room is counted past them.
+    # A label with a shorter form (:label-narrow, a model's name without
+    # `Claude') takes it before either is cut, and keeps it whole: the
+    # badge loses its ground's two cells for it, then its own end.
+    (def narrow (and (row :label-narrow) (not (row :label-segs)) (> (lay/segs-display-width label-segs) room)))
+    (when narrow (set label-segs (label-segs-of (row :label-narrow))))
     (def badge (when (and (row :badge) (not (row :label-segs))) (picker-badge-segs (row :badge))))
     (def text (when badge (array/slice label-segs 0 (- (length label-segs) (length badge)))))
     (def lead (or (row :label-lead) 0))
+    (def text-width (if text (lay/segs-display-width text) 0))
+    (defn badge-in-room [b]
+      (def chip (picker-badge-segs b))
+      (if (> (+ text-width (lay/segs-display-width chip)) room) (picker-badge-segs b true) chip))
     (def badge
       (when badge
         (def [word tone] (row :badge))
-        (def keep (min 6 (- (lay/segs-display-width text) lead)))
+        (def badge (badge-in-room (row :badge)))
+        (def left (- room text-width))
+        (def keep (min 6 (- text-width lead)))
         (def plain (string/trimr (string/slice word 0 (or (string/find " (" word) (length word)))))
-        (def badge (if (and (< (- room lead (lay/segs-display-width badge)) keep) (not= plain word))
-                     (picker-badge-segs [plain tone])
-                     badge))
+        (def badge (cond (and (< (- room lead (lay/segs-display-width badge)) keep) (not= plain word))
+                         (badge-in-room [plain tone])
+                         (and narrow (< 4 left (lay/segs-display-width badge)))
+                         (lay/clip-segs badge left :mark "…")
+                         badge))
         (unless (< (- room lead (lay/segs-display-width badge)) 2) badge)))
     (def badge-width (if badge (lay/segs-display-width badge) 0))
     (when text (set label-segs (array/concat (array ;text) (or badge []))))
