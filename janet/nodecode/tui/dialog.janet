@@ -577,9 +577,12 @@
 
 (defn picker-search-mutate [dialog text]
   # Cleared or widened (Backspace), the search leaves the highlight on the
-  # row it found; narrowed, it seats the best match on top.
+  # row it found, and so does an edit that asks for the same words (a stray
+  # Space); narrowed, it seats the best match on top.
   (def old (or (dialog :search) ""))
-  (def widened (or (empty? text) (and (< (length text) (length old)) (string/has-prefix? text old))))
+  (def widened (or (empty? text)
+                   (= (query-words text) (query-words old))
+                   (and (< (length text) (length old)) (string/has-prefix? text old))))
   (def row (picker-highlighted-row dialog))
   # A search that matches nothing remembers the row it left, and a widening
   # out of it comes back there: a typo and its Backspace move nothing.

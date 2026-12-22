@@ -665,9 +665,11 @@
   "SHEET's search edited to Q, a key's or a paste's: the list narrowed to it."
   [sheet q]
   # The row it rested on stays while the new words still show it, if the
-  # operator picked it or the search was cleared or widened; else the best
-  # match.  Fewer characters anywhere (the caret moves) widen it.
-  (def widened (< (length q) (length (sheet :query))))
+  # operator picked it, the search was cleared or widened, or it asks for
+  # the same words (a stray Space); else the best match.  Fewer characters
+  # anywhere (the caret moves) widen it.
+  (def widened (or (< (length q) (length (sheet :query)))
+                   (= (dialog/query-words q) (dialog/query-words (sheet :query)))))
   # Out of a search nothing matched, the pick comes back.
   (def chosen (let [c (list-sheet-chosen sheet)]
                 (if c

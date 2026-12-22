@@ -1625,4 +1625,24 @@
   (def aside @[(turn "f1" nil true false) (turn "f2" "f1" true true) (turn "f3" "f1" false false)])
   (check (string/find "stays as a branch" (said aside "f3")) (said aside "f3")))
 
+(deftest "a stray Space in a list leaves the highlight on the row it opened on"
+  (def model (m/make-model :session-id "s-space"))
+  (frame/update model (msg/window-size 100 30))
+  (def d (dialog/open-picker-dialog model "Session tree"
+                                    (map |(dialog/picker-row :label $ :value $) ["say one" "say two" "say three"])
+                                    (fn [&] nil) :searchable true))
+  (dialog/picker-reseat-selection d "say three")
+  (defn on [] (dialog/picker-highlighted-value d))
+  (defn key [code &opt mod] (frame/update model (msg/key code :text (if (string? code) code "") :mod (or mod 0))))
+  (key " ")
+  (check (= "say three" (on)) (string "Space: " (on)))
+  (key "u" msg/mod-ctrl)
+  (check (= "say three" (on)) (string "ctrl+u after it: " (on)))
+  (each c ["t" "w" "o"] (key c))
+  (check (= "say two" (on)) "a search still seats its best match")
+  (key " ")
+  (check (= "say two" (on)) (string "a Space after a word: " (on)))
+  (key "u" msg/mod-ctrl)
+  (check (= "say two" (on)) "a cleared search stays on what it found"))
+
 (finish)
