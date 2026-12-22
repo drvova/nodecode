@@ -557,4 +557,38 @@
   (check (= 1 (width/prev-boundary s (+ 1 (length family)))) "and back")
   (check (= [2 4] (width/glyph-at (string "\xF0\x9F\x91\xA8\xE2\x80\x8D") 0)) "a joiner with nothing after it is not part of the glyph"))
 
+(deftest "a letter keeps the marks on it: one glyph of the letter's columns"
+  # Each mark was a glyph of no width, and the painter dropped it: Thai and
+  # Hindi lost their vowels, a decomposed é its accent.
+  (each [s columns glyphs]
+    [["สวัสดีครับ" 7 7] ["नमस्ते" 4 4] ["e\u0301te\u0301" 3 3]
+     ["می\u200Cخواهم" 7 7] ["क\u094D\u200Dष" 2 2]
+     ["\u1112\u1161\u11AB" 2 1] ["か\u3099" 2 1]]
+    (def b (screen/parse-styled-string [(string s "|")] 20 1))
+    (check (= (string s "|") (string/trimr (screen/row-text b 0))) (string/format "%s painted byte for byte: %q" s (screen/row-text b 0)))
+    (check (= "|" ((screen/cell b columns 0) :char)) (string s ": what follows stands after its columns"))
+    (check (= columns (sum (map |(get (width/glyph-at $ 0) 0) (width/glyphs s)))) (string s " measured as it paints"))
+    (def out @"")
+    (screen/render-diff nil b out)
+    (check (string/find s out) (string s " sent in one go"))
+    # The caret's steps are the glyphs', the same both ways.
+    (var at 0)
+    (def there @[0])
+    (while (< at (length s)) (set at (width/next-boundary s at)) (array/push there at))
+    (def back @[at])
+    (while (pos? at) (set at (width/prev-boundary s at)) (array/insert back 0 at))
+    (check (= glyphs (dec (length there))) (string/format "%s: %j" s there))
+    (check (deep= there back) (string/format "%s: %j, back %j" s there back))))
+
+(deftest "what shows nothing is still dropped, and marks heaped on a letter are cut"
+  (defn painted [s] (string/trimr (screen/row-text (screen/parse-styled-string [s] 20 1) 0)))
+  (check (= "ab" (painted "a\u200Eb\uFEFF\u202E")) "direction controls and a byte order mark")
+  (check (= "x" (painted "\u0301x")) "a mark on nothing")
+  (check (= "1 \u2764" (painted "1\uFE0F\u20E3 \u2764\uFE0F")) "a selector or a keycap where the letter's width stands")
+  (def heap (string "a" (string/repeat "\u0301" 200)))
+  (def cell (painted (string heap "b")))
+  (check (string/has-suffix? "\u0301b" cell) "the next letter follows")
+  (check (< (length cell) 70) (string (length cell) " bytes"))
+  (check (= (length heap) (width/next-boundary (string heap "b") 0)) "one step for the caret all the same"))
+
 (finish)

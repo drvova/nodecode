@@ -5396,4 +5396,12 @@ print(json.dumps({"seen": seen}))
     (def runs (seq [s :in (l :spans) :when (and (not (s :hidden)) (or (s :italic) (s :bold)))] (string/slice (l :text) (s :start) (s :end))))
     (check (deep= styled (tuple ;runs)) (string/format "%s: %j" src runs))))
 
+(deftest "Up and Down never leave the caret between a letter and its mark"
+  (def e (ed-make "e\u0301ab\nabcde"))
+  (for col 0 6
+    (put e :row 1) (put e :col col)
+    (ed-key e :up)
+    (check (= 0 (e :row)) "one row up")
+    (check (index-of (e :col) [0 3 4 5]) (string "from column " col ": byte " (e :col)))))
+
 (finish)

@@ -11,7 +11,7 @@
 # stray byte can never move the cursor.
 #
 #   (display-text s)          s, controls pictured
-#   (char-width-at s i)       [columns bytes] of the codepoint at byte i
+#   (char-width-at s i)       [columns bytes] of the character at byte i
 #   (display-width s)         columns s paints
 #   (expand-tabs s stop)      s with its tabs widened to STOP-column stops
 #   (take-prefix s n)         the longest prefix of s fitting n columns
@@ -73,11 +73,12 @@
 
 (defn char-width-at
   "[columns bytes] of the character at byte I of TEXT, as painted: a control
-  codepoint is 1 column, its picture; a flag or an emoji sequence one
-  glyph (term/width glyph-at)."
+  codepoint is 1 column, its picture; a flag, an emoji sequence or a letter
+  with its accents one glyph (term/width glyph-at)."
   [text i]
-  # Plain ASCII, most of any text, is its own byte and column.
-  (if (<= 32 (in text i) 126)
+  # Plain ASCII, most of any text, is its own byte and column: before a byte
+  # under 0xCC no mark rides on it.
+  (if (and (<= 32 (in text i) 126) (< (get text (inc i) 0) 0xCC))
     [1 1]
     (if-let [n (control-at text i)]
       [1 n]
@@ -185,7 +186,7 @@
   forward to a word's start."
   [text w &opt at-word]
   (if (<= (display-width text) w) text
-    (let [cs (width/chars text)
+    (let [cs (width/glyphs text)
           kept @[]]
       (var used 0)
       (var i (dec (length cs)))
@@ -504,8 +505,7 @@
           (when (and (pos? rest) (or (>= at len) (= (in text at) 32)))
             (var moved rest)
             (while (and (< moved tail) (> end (inc floor-at)))
-              (-- end)
-              (while (and (> end floor-at) (= 0x80 (band 0xC0 (in text end)))) (-- end))
+              (set end (max floor-at (width/prev-boundary text end)))
               (when (shown? end) (+= moved (first (char-width-at text end))))))
           (if (> end floor-at) end index))
         (defn banned-at? [at]
@@ -521,8 +521,7 @@
                 (and keep-word break-end)
                 (do (var back end)
                   (while (and (> back (+ floor-at 1)) (banned-at? back))
-                    (-- back)
-                    (while (and (> back floor-at) (= 0x80 (band 0xC0 (in text back)))) (-- back)))
+                    (set back (max floor-at (width/prev-boundary text back))))
                   (if (and (> back floor-at) (not (banned-at? back))) back end)))
             end))
         (def end

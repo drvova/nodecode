@@ -193,12 +193,12 @@
 (defn cursor-end "Caret to the end of its line." [e]
   (put e :col (length (current-line e))) e)
 
-(defn cursor-left "Caret one codepoint left, wrapping to the previous line." [e]
+(defn cursor-left "Caret one character left, wrapping to the previous line." [e]
   (cond (pos? (e :col)) (put e :col (out-of-marker (current-line e) (width/prev-boundary (current-line e) (e :col)) -1))
         (pos? (e :row)) (do (put e :row (dec (e :row))) (cursor-end e)))
   e)
 
-(defn cursor-right "Caret one codepoint right, wrapping to the next line." [e]
+(defn cursor-right "Caret one character right, wrapping to the next line." [e]
   (cond (< (e :col) (length (current-line e))) (put e :col (out-of-marker (current-line e) (width/next-boundary (current-line e) (e :col)) 1))
         (< (e :row) (dec (line-count e))) (do (put e :row (inc (e :row))) (put e :col 0)))
   e)
@@ -350,9 +350,11 @@
     (def offset (- (e :col) ((vs current) 1)))
     (def [r s en] (vs target))
     (put e :row r)
-    (var col (max s (min (+ s offset) en)))
+    # The last place a caret can stand on at or before that offset.
+    (def goal (min (+ s offset) en))
     (def line ((e :lines) r))
-    (while (and (> col s) (< col (length line)) (= 0x80 (band (in line col) 0xC0))) (-- col))
+    (var col s)
+    (while (and (< col goal) (<= (width/next-boundary line col) goal)) (set col (width/next-boundary line col)))
     (put e :col col)
     true))
 

@@ -948,4 +948,24 @@
       (check (deep= (array/slice whole 0 (min 2 (length whole))) (text/break-fragments t w w :soft true :most 2))
              (string/format "%d: the first two rows are the whole wrap's" w)))))
 
+(deftest "no cut, break or Backspace parts a letter from its marks"
+  (def e "e\u0301")
+  (def word (string/repeat e 10))
+  (check (= (string (string/repeat e 3) "…") (text/clip word 4)) (text/clip word 4))
+  (check (= (string "…" (string/repeat e 3)) (text/clip-tail word 4)) (text/clip-tail word 4))
+  (check (deep= @[(string/repeat e 4) (string/repeat e 4) (string/repeat e 2)] (text/wrap word 4)) (string/format "%q" (text/wrap word 4)))
+  (each s [word (string "ab " (string/repeat "สวัสดี" 6)) (string/repeat "ที่" 9) (string/repeat (string e ",") 8)]
+    (loop [w :range [2 14] row :in (text/wrap s w)]
+      (check (<= (text/display-width row) w))
+      (check (not (or (string/has-prefix? "\u0301" row) (string/has-prefix? "\u0E31" row) (string/has-prefix? "\u0E35" row)
+                      (string/has-prefix? "\u0E48" row)))
+             (string/format "%d columns: %q opens on a bare mark" w row))))
+  (check (= e (field/edit (string e e) :backspace)) "Backspace takes the letter and its accent")
+  (def f (field/make (string "a" e)))
+  (field/key f :left)
+  (check (= 1 (f :caret)) "Left steps over both")
+  (def c (canvas/make 6 1))
+  (canvas/write c 0 0 (string e "x") :text)
+  (check (= [e "x"] [(((c :chars) 0) 0) (((c :chars) 0) 1)]) "a canvas cell holds both"))
+
 (finish)

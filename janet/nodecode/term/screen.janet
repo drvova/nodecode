@@ -14,6 +14,7 @@
 # buffer; `render-diff` writes the minimal escape bytes that turn the
 # previous buffer into the new one.
 
+(import ../util)
 (import ./width)
 
 # --- attributes ------------------------------------------------------------
@@ -98,6 +99,11 @@
         (when (zero? (in (buf :w) (inc i)))
           (put (buf :ch) (inc i) " ") (put (buf :w) (inc i) 1)))))
 
+(def- cell-bytes
+  "The most bytes one cell sends: more than any emoji has, and an end to
+  marks heaped on one letter."
+  64)
+
 (defn- sgr-extended [v mode a b c]
   (if (= mode 5) (string v ";5;" a) (string v ";2;" a ";" b ";" c)))
 
@@ -106,10 +112,11 @@
   column X of row Y and each on the screen row below: SGR sequences set the
   style the following cells carry, OSC 8 sets the link, every other escape
   is skipped at zero width, a tab is one space, a wide glyph two cells (the
-  second blank at width 0), a zero-width glyph dropped.  A painted cell with
-  no background of its own keeps the one under it.  A row stops at WIDTH
-  columns from X (the buffer's right edge by default); with WRAP it goes on
-  at column X of the next screen row instead.  Returns BUFFER."
+  second blank at width 0), a mark with no letter under it and any other
+  zero-width glyph dropped.  A painted cell with no background of
+  its own keeps the one under it.  A row stops at WIDTH columns from X (the
+  buffer's right edge by default); with WRAP it goes on at column X of the
+  next screen row instead.  Returns BUFFER."
   [buffer rows &named x y width wrap]
   (def height (buffer :height))
   (def bw (buffer :width))
@@ -184,10 +191,12 @@
                 (when (string/has-prefix? "8;" body)
                   (def p2 (string/find ";" body 2))
                   (set link (when (and p2 (< (inc p2) (length body))) (string/slice body (inc p2)))))))))
-        # A flag, or an emoji with its skin tone and the emoji joined to
-        # it, is one glyph written in one go (term/width glyph-at).
+        # A flag, an emoji with its skin tone and the emoji joined to it, or
+        # a letter with its marks, is one glyph written in one go (term/width
+        # glyph-at).
         (let [[cw n] (width/glyph-at s i)]
-          (def ch (if (= b 9) " " (string/slice s i (+ i n))))
+          (def glyph (string/slice s i (+ i n)))
+          (def ch (cond (= b 9) " " (<= n cell-bytes) glyph (util/clip-utf8 glyph cell-bytes)))
           (+= i n)
           (unless (zero? cw)
             (when (> (+ cx cw) right)

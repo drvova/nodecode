@@ -32,12 +32,6 @@
 
 # ------------------------------------------------------------ append-only
 
-# Backspace by codepoint: the offset the last codepoint of TEXT starts at.
-(defn- last-char-start [text]
-  (var i (dec (length text)))
-  (while (and (pos? i) (= 0x80 (band (in text i) 0xC0))) (-- i))
-  (max 0 i))
-
 (defn printable?
   "Whether CODE, a key's code, types a character (no ctrl or alt held)."
   [code &named ctrl alt]
@@ -56,7 +50,7 @@
           cut (reduce (fn [acc i] (if (index-of (in t i) [32 9]) (inc i) acc)) 0 (range (length t)))]
       (string/slice t 0 cut))
     (= code :backspace)
-    (when (pos? (length text)) (string/slice text 0 (last-char-start text)))
+    (when (pos? (length text)) (string/slice text 0 (width/prev-boundary text (length text))))
     (printable? code :ctrl ctrl :alt alt)
     (if (or (nil? max) (< (width/char-count text) max)) (string text code) text)))
 

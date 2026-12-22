@@ -69,7 +69,7 @@
   (def end (min (or end x1) x1))
   (var x x)
   (var stop false)
-  (each ch (width/chars (text/display-text (string text)))
+  (each ch (width/glyphs (text/display-text (string text)))
     (unless stop
       (def w (text/display-width ch))
       (if (> (+ x w) end)
