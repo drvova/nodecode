@@ -5359,4 +5359,20 @@ print(json.dumps({"seen": seen}))
     (check (< took most) (string/format "%s: laid out in %.2fs of processor time" name took))
     (check (> (length plains) 900) (string/format "%s: %d rows" name (length plains)))))
 
+(deftest "markdown: italics and bold right before a citation or an ordinal's ending are styled, their stars gone"
+  (each [src shown styled]
+    [["the *n*th item and the *i*th row" "the nth item and the ith row" ["n" "i"]]
+     ["As shown by *Smith et al.*[1] and *Jones*[^2], this *matters*¹ a lot." "As shown by Smith et al.[1] and Jones[^2], this matters¹ a lot."
+      ["Smith et al." "Jones" "matters"]]
+     # The star after it is a note's own: the citation's name never pairs with it.
+     ["See *Smith et al.*[1], p < 0.05*, *p < 0.05, **p < 0.01" "See Smith et al.[1], p < 0.05*, *p < 0.05, **p < 0.01" ["Smith et al."]]
+     ["*the guide*(2020) and *a book*[12, 13]" "the guide(2020) and a book[12, 13]" ["the guide" "a book"]]
+     ["**Smith et al.**[1] and **n**th" "Smith et al.[1] and nth" ["Smith et al." "n"]]
+     ["foo*bar*baz, a*b*c, p[*i][j], p[*i][*j], f(*a)[1], g(b*)[2]" "foo*bar*baz, a*b*c, p[*i][j], p[*i][*j], f(*a)[1], g(b*)[2]" []]
+     ["x = *p*[i] and *n*their" "x = *p*[i] and *n*their" []]]
+    (def l (first (md/markdown-llines src)))
+    (check (= shown (lay/shown-text l)) (string/format "%s: %s" src (lay/shown-text l)))
+    (def runs (seq [s :in (l :spans) :when (and (not (s :hidden)) (or (s :italic) (s :bold)))] (string/slice (l :text) (s :start) (s :end))))
+    (check (deep= styled (tuple ;runs)) (string/format "%s: %j" src runs))))
+
 (finish)

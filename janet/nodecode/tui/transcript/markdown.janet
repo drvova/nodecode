@@ -433,6 +433,11 @@
                 :wide-before (* (> -1 (range "\x80\xFF")) (! (+ :letter-before :blank-before)))
                 :edge-before (+ :blank-before :wide-before (> -1 (set "([{\"'-+*_~")) (> -3 "br>") (> -2 "/>"))
                 :edge (+ :blank :wide (set ")]}\"'-+*_~") "<br" "\\\n" "¹" "²" "³" (* (set ".,;:!?") (! :letter)))
+                # What cites a source right after its name: *Smith et al.*[1],
+                # *Jones*[^2], *the guide*(2020); p[*i][j] and f(*a) cite none.
+                :cited (+ (* "[^" (some (if-not (set "] \n") 1)) "]")
+                          (* "[" (between 1 3 :d) (+ (set "],;-") "–"))
+                          (* "(" (4 :d) (? (range "az")) (set "),;")))
                 # A quote inside has words on its other side: "*" is a star.
                 :quote (* (set "\"'") (! (+ :blank (set "\"',;:)]}"))) 1)
                 :quote-before (> -2 (* (! (+ :blank (set "\"',([{"))) 1 (set "\"'")))
@@ -447,7 +452,10 @@
                               # The second of *he*/*she*, where the first closed.
                               (* (> -2 (* "*" (set "/|"))) "*" (+ :letter :wide) (constant :beside)))
                 :one-closes (* (+ :letter-before :wide-before :quote-before (> -1 (set ")]}>.,:;!?%`")) (> -2 (+ "**" "~~")))
-                               (+ (* :one (+ :edge :beside)) (* :symbol-before :one "(")) (constant :edge))
+                               (+ (* :one (+ :edge :beside :cited))
+                                  # f(x), and an ordinal's letter: the *n*th item.
+                                  (* :symbol-before :one (+ "(" (* (+ "th" "st" "nd" "rd") (! :letter)))))
+                               (constant :edge))
                 :two (+ (between 2 3 "*") "~~")
                 :under (between 2 3 "_")
                 :lead (+ :quote (* (set ".!:") :letter) (* (between 1 3 "*") :lead) (if-not (+ :blank (set "\"').!:/*]},;?")) 1))
@@ -458,7 +466,7 @@
                               (* (+ :letter-before (> -1 (set ")]}"))) :two :lead (constant :inside)))
                 :trail (* (! :blank-before) (+ :quote-before (! (> -1 (set "([{\"'")))))
                 :two-closes (* :trail
-                               (+ (* (+ :two :under) :edge (constant :edge))
+                               (+ (* (+ :two :under) (+ :edge :cited) (constant :edge))
                                   (* (! (* (+ :wide-before (> -1 (set "!=,:|"))) :two "/" (! "*"))) :two (! (+ :letter (set "([{"))) (constant :edge))
                                   # `**Note:**text'
                                   (* (+ :wide-before (> -1 (set ".:!?"))) :two :letter (constant :edge))
