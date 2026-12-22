@@ -214,6 +214,13 @@
   (if (>= from to) 0
     (+ 1 (- (band-line-starts w to) (band-line-starts w (inc from))))))
 
+(defn- lines-above
+  "The count of W's lines over row TO, all of them: with `+' while turns
+  above its rows are still being laid out (:more-above)."
+  [w to]
+  (def n (band-rows-lines w 0 to))
+  [:hidden (if (w :more-above) (string n "+") n)])
+
 (def band-short-rows
   "A band this short (a short window, or one under a docked panel) ends on
   its last text: its trailing blank rows would take rows the reply needs."
@@ -647,7 +654,7 @@
                        (index-of :spacer runs) (filter |(not= :spacer $) runs)
                        (and (= start from) (< under end) (blank-band-row? (band-window-row w under)))
                        [[start (- under start)] [(inc under) (- end under)]])]
-      (if spared [[:hidden (band-rows-lines w 0 start)] ;spared] runs))))
+      (if spared [(lines-above w start) ;spared] runs))))
 
 (defn- band-window-runs
   "band-window-pieces' runs of a band that is no fragment at its bottom."
@@ -735,7 +742,7 @@
     (when (pos? spacer) (array/push prefix (cond (= 1 hidden) [(dec content-start) 1]
                                                  # With no row of the prompt over it, the
                                                  # count is of all above, as with no pin.
-                                                 (pos? hidden) [:hidden (band-rows-lines w (if (pos? rows) after 0) content-start)]
+                                                 (pos? hidden) (if (pos? rows) [:hidden (band-rows-lines w after content-start)] (lines-above w content-start))
                                                  :spacer)))
     (set top content-start)
     (-= room (+ rows spacer)))
@@ -758,7 +765,7 @@
           (set top (max 0 (min top (- end room))))
           (do (-- room)
             (set top counted-top)
-            (array/push prefix [:hidden (band-rows-lines w 0 top)]))))
+            (array/push prefix (lines-above w top)))))
       # Nor does it open on a row that shows nothing of a reply (a blank,
       # an earlier turn's summary) with text above it: the rows over it
       # would be hidden unsaid.  The row counts them instead, as a window
@@ -769,7 +776,7 @@
            (>= ((band-window-ending w) :count) (- (w :count) (band-trailing-blanks w)))
            (not (band-rows-all? w blank-band-row? 0 top)))
       (do (++ top) (-- room)
-        (array/push prefix [:hidden (band-rows-lines w 0 top)]))
+        (array/push prefix (lines-above w top)))
       # Nor on a table's body row with its header out of sight: it reads
       # as rows of no table.  Its row counts the rows above instead, as
       # the count under a pin does, where the row after it opens a row of
@@ -777,7 +784,7 @@
       (and (get-in (band-window-row w top) [3 :headed])
            (not (get-in (band-window-row w (inc top)) [3 :follows])))
       (do (++ top) (-- room)
-        (array/push prefix [:hidden (band-rows-lines w 0 top)]))
+        (array/push prefix (lines-above w top)))
       # Nor on a row of an earlier turn's answer whose prompt is out of
       # sight above it, no pin over it: the reply reads as one with no
       # prompt.  Nor part-way into the newest answer, in a band with a row
@@ -795,7 +802,7 @@
       (do (if (> (- (+ top room) (- (w :count) (band-trailing-blanks w))) 1)
             (-- room)
             (do (++ top) (-- room)))
-        (array/push prefix [:hidden (band-rows-lines w 0 top)]))))
+        (array/push prefix (lines-above w top)))))
   (counted-steer w (if (and (pos? room) (< top (w :count)))
                      [;prefix [top (min room (- (w :count) top))]]
                      prefix)))
@@ -805,14 +812,14 @@
   the pinned prompt's), :spacer, [:hidden N] (the count of the N lines
   above the content: under the pin, the lines of its answer it covers;
   with no pin, the band's above the window; a wrapped line counts once,
-  so N does not change with the width), or [:omitted N prompt-start]
+  so N does not change with the width; `N+' of lines-above), or [:omitted N prompt-start]
   ([:omitted N prompt-start :rows] where N counts rows inside one
   wrapped line, no line hidden whole), the pinned prompt's header first.  A band too
   short to show more than a fragment at its bottom (:fragment, set with
   its height) is the count of its rows alone."
   [w]
   (if (and (w :fragment) (band-window-at-bottom? w))
-    [[:hidden (band-rows-lines w 0 (- (w :count) (band-trailing-blanks w)))]]
+    [(lines-above w (- (w :count) (band-trailing-blanks w)))]
     (band-window-runs w)))
 
 (defn- scroll-rows

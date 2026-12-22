@@ -1473,9 +1473,9 @@
 
 (defn- row-key
   "The fields of ROW its display is a function of, a running call's whole
-  seconds among them."
+  seconds among them, its text's revision first."
   [row]
-  [(row :kind) (row :role) (row :text) (row :text-rev) (row :tool-name) (row :tool-args) (row :tool-status)
+  [(row :text-rev) (row :kind) (row :role) (row :text) (row :tool-name) (row :tool-args) (row :tool-status)
    (row :metadata) (row :hydrated) (row :error-p) (row :evicted-p) (row :voided) (row :thought-ms)
    (row :reasoning-tokens) (row :started-ms) (row :ended-ms) (live-call-elapsed row)])
 
@@ -1763,6 +1763,35 @@
 (defn- projection-items [state]
   (group-rows (filter |(not= :pending-input ($ :kind)) (ig/transcript-rows state))))
 
+(defn- rebound
+  "Block B of a row that gives way, as the block of the row NOW (old row ->
+  new) has for it; nil where a stand-in owns a line of it."
+  [b now]
+  (when (all |(or (nil? $) (now $)) (or (b :refs) []))
+    (merge b {:row (now (b :row)) :refs (when (b :refs) (map |(when $ (now $)) (b :refs)))})))
+
+(defn keep-blocks
+  "The rows OLD give way to NEW, another session's or the same one's
+  replayed: a new row that says what an old one said is laid out already,
+  its block taken over.  Every other block is let go: the caches hold the
+  rows of what they keep, and would hold a session left for good."
+  [old new]
+  (defn place [row] [(row :log-position) (row :kind) (row :tool-call-id)])
+  (defn says [row] (tuple/slice (row-key row) 1))
+  (def at (tabseq [row :in new :when (row :log-position)] (place row) row))
+  (def now @{:group :group})
+  (each row old
+    (when-let [to (at (place row))] (when (deep= (says row) (says to)) (put now row to))))
+  (def blocks (seq [row :in old :let [to (now row) hit (block-cache row) b (and to hit (rebound (hit 1) now))] :when b]
+                [to [[((hit 0) 0) (row-key to)] b]]))
+  (def groups (seq [[key members [lines plains refs facts]] :in (filter identity (map |(group-cache $) old))
+                    :when (and (all now members) (all now refs))
+                    :let [to (tuple ;(map now members)) n (length to)]]
+                [(first to) [[(key 0) ;(map row-key to) ;(tuple/slice key (inc n))] to [lines plains (map now refs) facts]]]))
+  (each t [block-cache group-cache md-cache] (table/clear t))
+  (each [row v] blocks (put block-cache row v))
+  (each [row v] groups (put group-cache row v)))
+
 # A session whose width changed is long to lay out afresh.  Till that is
 # done (tui/frame, in slices) it is projected from drafts: a block as it
 # was laid out at the width before, only the lines near what the band shows
@@ -1785,10 +1814,44 @@
   [state width]
   (each item (reverse (projection-items state)) (item-block item width)))
 
-(defn rows-to-rewrap
-  "The rows of STATE's blocks laid out at another width than WIDTH alone."
+# A session just opened has no block at all: its newest turns show as soon
+# as they are laid out, the rest once all are (tui/frame).
+
+(defn- item-rows [item] (if (item :group) (item :members) [item]))
+
+(defn- never-laid? [item]
+  (nil? (if (item :group) (group-cache (first (item :members))) (block-cache item))))
+
+(defn never-laid
+  "The rows of STATE no block was ever laid out for, a set."
+  [state]
+  (tabseq [item :in (projection-items state) :when (never-laid? item) row :in (item-rows item)] row true))
+
+(defn rows-to-lay
+  "About how many rows of STATE have no layout at WIDTH: those laid out at
+  another width alone, and as many as the text of those never laid out fills."
   [state width]
-  (sum (map |(length (get (block-before $ width) :lines [])) (projection-items state))))
+  (sum (seq [item :in (projection-items state)]
+         (if-let [before (block-before item width)]
+           (length (before :lines))
+           (if (never-laid? item)
+             (sum (map |(let [t (string (or ($ :text) ""))] (+ 1 (length (string/find-all "\n" t)) (div (length t) width))) (item-rows item)))
+             0)))))
+
+(defn laid-from
+  "Where the turns of STATE that can show begin, WAITING the set of rows to
+  be laid out in slices (those that are now go from it): true, all of them;
+  the row of the first prompt with nothing left to lay out from it on; or
+  nil, not one whole turn yet."
+  [state waiting]
+  (var from nil)
+  (each item (projection-items state)
+    (def rows (item-rows item))
+    (if (and (some waiting rows) (never-laid? item))
+      (set from nil)
+      (do (each row rows (put waiting row nil))
+        (when (and (nil? from) (user-prompt? item) (not (item :steer-p))) (set from item)))))
+  (if (empty? waiting) true from))
 
 (defn- draft-block
   "ITEM's draft at WIDTH, or nil when its block is to be laid out for real;
@@ -1844,10 +1907,12 @@
 (defn project-state
   "Project STATE's conversation in order at WIDTH: one display block per
   item, queued prompts left to the status band.  With DRAFTS, a table kept
-  while the width stands, a block laid out at another width is a draft."
-  [state &named width drafts]
+  while the width stands, a block laid out at another width is a draft.
+  FROM, the row it begins at (`laid-from`'s), else at the first."
+  [state &named width drafts from]
   (def width (or width 80))
-  (seq [item :in (projection-items state)
+  (def items (projection-items state))
+  (seq [item :in (array/slice items (if (dictionary? from) (or (index-of from items) 0) 0))
         :let [b (or (and drafts (draft-block item width drafts)) (item-block item width))]
         :when (and b (not (empty? (b :lines))))]
     b))

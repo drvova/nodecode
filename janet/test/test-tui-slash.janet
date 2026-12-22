@@ -4467,8 +4467,11 @@
   (put d :selection (find-index |(= "s-costly" (get ($ :value) 1)) (dialog/picker-visible-rows d)))
   (press model :enter)
   (check (= "s-costly" (model :session-id)) "the session opens")
+  (check (= "Opening “Costly 7d”…" (status-said model)) (status-said model))
   # A fork's replay brings its parent's turns first.
+  (frame/fold-frame model {"payload" {"type" "session_stream_resumed" "accumulated_frames" []}})
   (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "the parent's prompt" :text-rev 0})
+  (frame/render-state model)
   (check (= "Costly 7d" (paint/session-display-title model nil)) (string "the header: " (paint/session-display-title model nil)))
   (check (= "Opened “Costly 7d”" (status-said model)) (status-said model)))
 

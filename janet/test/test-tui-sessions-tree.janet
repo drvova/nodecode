@@ -2151,4 +2151,60 @@
     (frame/update model (msg/key :escape)))
   (set commands/api-call was))
 
+(deftest "a session on its way says Opening over an empty place, never the landing, and Opened once it shows"
+  (def at "2026-12-20T10:00:00Z")
+  (defn replay [sid turns paras]
+    (def frames
+      (mapcat (fn [i]
+                (seq [[k type payload] :pairs
+                      [["turn.started" {}]
+                       ["turn.input_committed" {"content" (string "prompt " i) "role" "user" "disposition" "started" "prompt_id" (string "p" i)}]
+                       ["turn.assistant_message_completed"
+                        {"message" (string/join (seq [p :range [0 paras]] (string "Paragraph " i "." p " says **a thing** with `code`, at a length that wraps where the window is a narrow one.")) "\n\n")}]
+                       ["turn.completed" {"message-count" 2 "elapsed-ms" 1000}]]
+                      :let [[type payload] type]]
+                  {"session_id" sid "event" {"type" type "payload" payload
+                                             "metadata" {"turn_id" (string "t" i) "occurred_at" at "log_position" (+ k (* 10 i) 1) "event_id" (string sid i k)}}}))
+              (range turns)))
+    @{:type :gateway-frame
+      :frame @{"session_id" sid "payload" @{"type" "session_stream_resumed" "session_id" sid "accumulated_frames" frames
+                                            "replay_chunk_index" 0 "replay_chunk_final" true}}})
+  (defn shell [sid]
+    (def model (m/make-model :session-id sid :client @{:session-id sid :closed true}))
+    (frame/update model (msg/window-size 100 30))
+    model)
+  (defn shown [model] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn text [model] (string/join (shown model) "\n"))
+  (defn tick [model] (frame/update model (msg/tick)))
+  (defn settle [model] (tick model) (while (model :rewrap) (tick model)) (frame/compose-frame model) model)
+  (defn plains [model] (get-in model [:band :plains]))
+  (defn opened [sid turns paras] (def model (shell sid)) (frame/update model (replay sid turns paras)) (settle model))
+  (commands/put-handlers)
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (then model @{"title" "Mid start"})))
+  (def model (opened "s-from" 1 3))
+  (defer (set commands/api-call was)
+    ((commands/handlers "sessions") model "s-LONG0001"))
+  # The gateway is slow: nothing says the session is empty.
+  (each _ (range 3)
+    (tick model)
+    (def screen (text model))
+    (check (string/find "Opening “Mid start”…" screen) screen)
+    (check (not (string/find "Opened" screen)) screen)
+    (check (not (or (string/find "/profile" screen) (string/find "Paragraph" screen))) (string "no landing, nor the session left: " screen)))
+  (frame/update model (replay "s-LONG0001" 8 60))
+  (var ticks 0)
+  (while (not (frame/drawn? model))
+    (tick model) (++ ticks)
+    (unless (frame/drawn? model) (check (string/find "Opening “Mid start”…" (text model)) (text model))))
+  (def screen (text model))
+  (check (and (string/find "Opened “Mid start”" screen) (string/find "Paragraph 7.59" screen) (not (string/find "Opening" screen))) screen)
+  # One nothing was said in is the landing, once its replay says so.
+  (settle model)
+  (frame/switch-session model "s-NEW00001")
+  (check (not (string/find "/profile" (text model))) (text model))
+  (frame/update model (replay "s-NEW00001" 0 0))
+  (settle model)
+  (check (string/find "/profile" (text model)) (text model)))
+
 (finish)

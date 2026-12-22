@@ -294,30 +294,67 @@
   (apply-transcript-pin model))
 
 (def- rewrap-rows
-  "The most rows of a session a new width lays out at once: more are laid
-  out in slices, between the keys."
+  "The most rows of a session just opened, or at a new width, laid out at
+  once: more are laid out in slices, between the keys."
   200)
 
 (def- rewrap-slice-seconds "How long the rewrap works in one tick of the frame clock." 0.025)
 
+(def- rewrap-first-seconds
+  "How long it works at once while a session just opened has nothing to
+  show yet, or a key waits for the rows over those it has."
+  0.04)
+
+(defn drawn?
+  "Whether the band shows MODEL's session as it stands: not so between a
+  session's opening, an /undo or a reconnect and its first turns laid out."
+  [model]
+  (= (model :state) ((model :band) :of)))
+
+(defn- to-come?
+  "Whether turns above the first the band holds are still being laid out."
+  [model]
+  (not (empty? (get-in model [:rewrap :waiting] []))))
+
+(defn- enough?
+  "Whether the rows REFS own, those of the newest turns, can be shown while
+  the others are laid out: they reach over the window's top, or up to the
+  place pinned there."
+  [model refs]
+  (if-let [[_ position] (model :transcript-pin)]
+    (truthy? (find |(and (dictionary? $) ($ :log-position) (<= ($ :log-position) position)) refs))
+    (and (model :follow-bottom) (>= (length refs) (* 2 (model :term-height))))))
+
 (defn- projected
   "MODEL's line table (layout/transcript-line-table) at WIDTH.  A long
-  session at a new width is drawn from drafts till all of it is laid out:
-  :rewrap, {:width :state :drafts :blocks :work}, WORK the fiber laying it
-  out, as MODEL stood when the width changed."
+  session is laid out in slices: at a new width it is drawn from drafts till
+  all of it is; one just opened shows its newest turns first.  :rewrap,
+  {:width :state :drafts :waiting :from :blocks :work}, WAITING the rows
+  never laid out before, FROM where those drawn begin (layout/laid-from),
+  WORK the fiber laying it out, as MODEL stood when it began.  Till there is
+  a window of it the band keeps what it showed of the same session, or is
+  empty."
   [model width]
   (def state (model :state))
+  (def band (model :band))
   (with-scope model
     (fn []
-      (def kept (when-let [r (model :rewrap)] (when (and (= width (r :width)) (= state (r :state))) r)))
+      (def was (when-let [r (model :rewrap)] (when (= state (r :state)) r)))
+      (def kept (when (and was (= width (was :width)) (= (model :tool-detail) (get-in was [:then :tool-detail]))) was))
+      (def waiting (cond was (was :waiting) (not (drawn? model)) (lay/never-laid state)))
       (def r (or kept
-                 (when (and (not= width ((model :band) :width)) (> (lay/rows-to-rewrap state width) rewrap-rows))
-                   (def then (table/clone model))
-                   @{:width width :state state :drafts @{} :then then
+                 (when (and (not (state :opening)) (or waiting (not= width (band :width)))
+                            (> (lay/rows-to-lay state width) rewrap-rows))
+                   @{:width width :state state :drafts @{} :waiting waiting :then (table/clone model)
                      :work (fiber/new (fn [] (lay/lay-out-blocks state width)) :yei)})))
-      (def blocks (lay/project-state state :width width :drafts (get r :drafts)))
-      (put model :rewrap (when (some |($ :draft-of) blocks) (put r :blocks blocks)))
-      (lay/transcript-line-table blocks))))
+      (when r (put r :from (or (r :from) (lay/laid-from state (or (r :waiting) @{})))))
+      (def from (if r (r :from) (not (state :opening))))
+      (def blocks (if from (lay/project-state state :width width :drafts (get r :drafts) :from from) @[]))
+      (put model :rewrap (when (or (some |($ :draft-of) blocks) (not (empty? (get r :waiting [])))) (put r :blocks blocks)))
+      (def laid (lay/transcript-line-table blocks))
+      (cond (or (drawn? model) (= true from) (and from (enough? model (laid 2)))) (do (put band :of state) laid)
+            (= (model :session-id) (band :session)) (let [[lines plains refs facts] (band :given)] [lines plains refs (band :image-bands) facts])
+            (lay/transcript-line-table [])))))
 
 (defn render-state
   "Project the transcript at the band's text width, stack the live block
@@ -333,6 +370,8 @@
   (def band (model :band))
   (put band :width width)
   (put band :image-bands bands)
+  (put band :more-above (to-come? model))
+  (when (drawn? model) (put band :session (model :session-id)))
   (var lines lines) (var plains plains) (var refs refs) (var facts facts)
   # The height it was laid out for is kept even when it drew nothing (a
   # band too short for any of it): a panel that shrinks lays it out again.
@@ -351,6 +390,9 @@
   (unless (m/shell-footer? (model :term-height)) (m/sync-viewport-geometry model))
   (when (model :follow-bottom) (m/band-window-goto-bottom band))
   (apply-transcript-pin model)
+  (when-let [f (and (drawn? model) (model :when-drawn))]
+    (put model :when-drawn nil)
+    (f model))
   model)
 
 (defn- keeping-place
@@ -369,8 +411,9 @@
 
 (defn- rewrap-in-place
   "Project MODEL again under the rows it shows, the rows above them wrapped
-  anew: they and the marks on them stay where they are."
+  anew, or laid out since: they and the marks on them stay where they are."
   [model]
+  (when-let [r (model :rewrap)] (put r :from nil))
   (def band (model :band))
   (def top (m/band-window-content-top band))
   (keeping-place model |(render-state model))
@@ -387,11 +430,39 @@
   (while (when-let [r (model :rewrap)] (with-scope model |(lay/lay-near (r :blocks) (near) (r :width))))
     (rewrap-in-place model)))
 
+(defn- lay-more
+  "Lay out more of MODEL's session for about SECONDS, and draw it once all
+  is done, or a turn more is that the band or a scroll waits for."
+  [model seconds]
+  (def r (model :rewrap))
+  (def through (with-scope (r :then) |(util/run-slice (r :work) seconds)))
+  (when through (put model :rewrap nil))
+  (def from (when (and (not through) (r :waiting) (or (not (drawn? model)) (model :scrolls-due)))
+              (lay/laid-from (r :state) (r :waiting))))
+  (when (or through (not= from (r :from)))
+    (rewrap-in-place model)
+    true))
+
+(defn- over-top?
+  "Whether scroll ACTION of COUNT goes over the first row the band holds
+  while the turns above it are still to come."
+  [model action count]
+  (and (to-come? model)
+       (when-let [n (case action :home math/inf :page-up ((model :band) :height) :line-up (or count 1))]
+         (< (m/band-window-offset (model :band)) n))))
+
 (defn scroll-transcript
   "Apply one scroll ACTION (:page-up :page-down :line-up :line-down :home
-  :end) and re-pin the follow when the window lands at the bottom."
+  :end) and re-pin the follow when the window lands at the bottom.  One up
+  past the turns laid out so far waits for those above (scroll-due)."
   [model action &opt count]
   (def w (model :band))
+  (def up (index-of action [:page-up :line-up :home]))
+  (when (and up (not (model :scrolls-due)) (over-top? model action count)) (lay-more model rewrap-first-seconds))
+  (when (and up (or (model :scrolls-due) (over-top? model action count)))
+    (put model :scrolls-due [;(or (model :scrolls-due) []) [action count]])
+    (break model))
+  (put model :scrolls-due nil)
   (put model :transcript-pin nil)
   (put model :held-follow nil)
   (case action
@@ -404,7 +475,17 @@
   (put model :follow-bottom (m/band-window-at-bottom? w))
   model)
 
+(defn- scroll-due
+  "Make the scrolls that waited for the turns above (:scrolls-due), in
+  order, as far as there are rows for them now."
+  [model]
+  (when-let [due (model :scrolls-due)]
+    (put model :scrolls-due nil)
+    (each [action count] due (scroll-transcript model action count))
+    true))
+
 (defn pin-transcript-bottom "Re-pin the follow and snap to the tail." [model]
+  (put model :scrolls-due nil)
   (put model :transcript-pin nil)
   (put model :follow-bottom true)
   (m/band-window-goto-bottom (model :band))
@@ -1357,6 +1438,7 @@
       # a list an undo hid has no fact in it to overwrite it with.
       (when (and (nil? (p "resumed_after")) (= 0 (or (p "replay_chunk_index") 0)))
         (put (model :state) :todos nil)
+        (put (model :band) :of nil)
         # A replay the organism asked for (an undo, a rewind from /tree)
         # is the chain whole: the fold starts over, or the turns the move
         # left behind stay on the screen.
@@ -1374,7 +1456,7 @@
           # before the connection went is settle-unconfirmed's.
           (def kept (map |($ :id) (get-in model [:unconfirmed (m/session-id model) :prompts] [])))
           (put model :sent-since (filter |(not (index-of ($ :prompt-id) kept)) (ig/unconfirmed-prompts old)))
-          (put model :state (ig/make-state))
+          (put model :state (merge-into (ig/make-state) {:opening true :before (or (old :before) old)}))
           (each k [:session-usage :session-usage-rounds :ended-band-rows]
             (put (model :state) k (get old k)))
           # The model the window is measured for stays too, its count
@@ -1419,7 +1501,14 @@
                 (mark-fork)))
         (when-let [ev (get fr "event")] (fold-event model ev)))
       (def whole (or (nil? (p "replay_chunk_index")) (p "replay_chunk_final")))
-      (when whole (mark-fork))
+      (when whole
+        (mark-fork)
+        # The turns that stay as they were keep their layout.
+        (def state (model :state))
+        (when-let [before (state :before)]
+          (lay/keep-blocks (ig/transcript-rows before) (ig/transcript-rows state)))
+        (put state :before nil)
+        (put state :opening nil))
       # The replay's last chunk says what the session spent: its own rounds.
       (when-let [spent (p "session_usage")] (when (dictionary? spent) (ig/adopt-session-spend (model :state) spent)))
       # And what was typed and still waits, steered or queued: shown under the
@@ -1553,8 +1642,8 @@
 
 (defn switch-session
   "Start over on SESSION-ID: a fresh fold (the one in view stays drawn till
-  its replay comes), the lane re-subscribed; with
-  POSITION, the block at that log position pinned to the band's top once
+  its replay comes; another's place is empty till then), the lane
+  re-subscribed; with POSITION, the block at that log position pinned to the band's top once
   the replay lands.  [model cmd]."
   [model session-id &opt position]
   (def lane (model :client))
@@ -1569,7 +1658,9 @@
   # its end at its end.
   (unless (model :scroll-by-session) (put model :scroll-by-session @{}))
   (when left
-    (put (model :scroll-by-session) left (unless (model :follow-bottom) (transcript-top-anchor model))))
+    # One left before it was drawn keeps the place it was to open at.
+    (when (drawn? model)
+      (put (model :scroll-by-session) left (unless (model :follow-bottom) (transcript-top-anchor model)))))
   (def position (or position (get (model :scroll-by-session) session-id)))
   # A session left with turns in it is the way back the exit offers when
   # the one open then has none (/new by habit before quitting).
@@ -1599,6 +1690,9 @@
   (put model :resync-pending again)
   (put model :sent-since nil)
   (unless again
+    (when lane (merge-into state {:opening true :before (or (get-in model [:state :before]) (model :state))}))
+    (put model :when-drawn nil)
+    (composer/show-work model :opening)
     (put model :state state)
     (each k [:session-title :session-label :rewound-to-start :session-cwd] (put model k nil)))
   (put model :turn-in-flight nil)
@@ -2150,11 +2244,9 @@
 # A long session's rewrap: a slice each tick, then all of it is drawn.
 (array/push tick-hooks
             (fn [model]
-              (when-let [r (model :rewrap)]
-                (when (with-scope (r :then) |(util/run-slice (r :work) rewrap-slice-seconds))
-                  (put model :rewrap nil)
-                  (rewrap-in-place model)
-                  true))))
+              (def drew (when (model :rewrap)
+                          (lay-more model (if (drawn? model) rewrap-slice-seconds rewrap-first-seconds))))
+              (or (scroll-due model) drew)))
 
 # A running call's clock: once a second, while a listed call still runs,
 # the transcript projects afresh (its rows' keys carry the whole seconds).

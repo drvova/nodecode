@@ -2970,8 +2970,10 @@ print(json.dumps(res))
   (check (string/find "Rewound to the start · /redo goes forward, /tree lists every turn" screen) screen)
   (check (string/find "Main" screen) (string "the header names the session: " screen))
   (check (not (string/find "Tip " screen)) "no new-session tip")
-  # Another session opened: its landing is its own.
+  # Another session opened: its landing is its own, once its replay holds no turn.
   (frame/switch-session model "s-other")
+  (check (not (paint/home-screen? model)) "none before that")
+  (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true "accumulated_frames" []}})
   (check (paint/home-screen? model) "a new session lands")
   (set commands/lane-call lane-was))
 

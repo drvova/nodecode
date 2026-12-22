@@ -945,7 +945,16 @@
           (<= (text/display-width (string "Opened the session" tail)) room) (string "Opened the session" tail)
           restored restored
           "Opened"))
-  (show model opened :held (truthy? restored)))
+  (defn say [model] (show model opened :held (truthy? restored)))
+  # Said once it shows, unless another word has come meanwhile.
+  (if (frame/drawn? model) (say model)
+    (do (prompt-stash/say-opening model (if title (composer/titled-status model "Opening “" (util/first-line (string/trim title)) "”…" "Opening the session…")
+                                          "Opening the session…"))
+      (put model :when-drawn
+           (fn [model]
+             (def said (composer/active-status model))
+             (composer/show-work model :opening)
+             (when (or (nil? said) (said :work)) (say model)))))))
 
 (defn open-sessions-dialog
   "Every session in its fork tree, newest first, under the tabs This folder

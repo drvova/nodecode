@@ -5990,6 +5990,7 @@ sys.stdout.buffer.write(out)
                               [(ig/make-row {:kind :text :role "user" :text (string "prompt " i) :turn-id turn :hydrated true :at-ms 1700000000000 :log-position (* 2 i)})
                                (ig/make-row {:kind :text :role "assistant" :text text :turn-id turn :hydrated true :at-ms 1700000000000 :log-position (inc (* 2 i))})]))
     (frame/update model (msg/window-size w h))
+    (while (model :rewrap) (frame/update model (msg/tick)))
     (frame/compose-frame model)
     model)
   (defn plains [model] (get-in model [:band :plains]))
@@ -6107,5 +6108,102 @@ sys.stdout.buffer.write(out)
   (press model "1")
   (def shown (press model "2"))
   (check (string/find "No choice 12. Pick with ↑↓, then enter" shown) shown))
+
+(deftest "a long session opened: its newest turns show first, the rest is laid out between the keys and nothing shown moves"
+  (def at "2026-12-20T10:00:00Z")
+  (defn replay [sid turns paras]
+    (def frames
+      (mapcat (fn [i]
+                (seq [[k type payload] :pairs
+                      [["turn.started" {}]
+                       ["turn.input_committed" {"content" (string "prompt " i) "role" "user" "disposition" "started" "prompt_id" (string "p" i)}]
+                       ["turn.assistant_message_completed"
+                        {"message" (string/join (seq [p :range [0 paras]] (string "Paragraph " i "." p " says **a thing** with `code`, at a length that wraps where the window is a narrow one.")) "\n\n")}]
+                       ["turn.completed" {"message-count" 2 "elapsed-ms" 1000}]]
+                      :let [[type payload] type]]
+                  {"session_id" sid "event" {"type" type "payload" payload
+                                             "metadata" {"turn_id" (string "t" i) "occurred_at" at "log_position" (+ k (* 10 i) 1) "event_id" (string sid i k)}}}))
+              (range turns)))
+    @{:type :gateway-frame
+      :frame @{"session_id" sid "payload" @{"type" "session_stream_resumed" "session_id" sid "accumulated_frames" frames
+                                            "replay_chunk_index" 0 "replay_chunk_final" true}}})
+  (defn shell [sid]
+    (def model (m/make-model :session-id sid :client @{:session-id sid :closed true}))
+    (frame/update model (msg/window-size 100 30))
+    model)
+  (defn shown [model] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn text [model] (string/join (shown model) "\n"))
+  (defn tick [model] (frame/update model (msg/tick)))
+  (defn settle [model] (tick model) (while (model :rewrap) (tick model)) (frame/compose-frame model) model)
+  (defn plains [model] (get-in model [:band :plains]))
+  (defn opened [sid turns paras] (def model (shell sid)) (frame/update model (replay sid turns paras)) (settle model))
+  (def model (opened "s-from" 1 3))
+  (frame/switch-session model "s-LONG0001")
+  (frame/update model (replay "s-LONG0001" 8 60))
+  (while (not (frame/drawn? model)) (tick model))
+  (check (model :rewrap) "its newest turns show before the first ones are laid out")
+  (def first-shown (shown model))
+  (check (string/find "Paragraph 7.59" (string/join first-shown "\n")) "the end of the session")
+  (def fresh (opened "s-LONG0001" 8 60))
+  # Up past what is laid out waits for the turns above, and goes where it
+  # would have gone.
+  (def pages 24)
+  (repeat pages (frame/scroll-transcript model :page-up) (frame/compose-frame model))
+  (repeat pages (frame/scroll-transcript fresh :page-up))
+  (settle model)
+  (check (deep= (plains fresh) (plains model)) "every row a whole layout's")
+  (check (deep= (array/slice (shown fresh) 0 24) (array/slice (shown model) 0 24)) "the same page")
+  # Followed to its end, the rest comes in above without a row moving.
+  (def model (shell "s-LONG0001"))
+  (frame/update model (replay "s-LONG0001" 8 60))
+  (while (not (frame/drawn? model)) (tick model))
+  (def w (model :band))
+  (defn rows-shown [] (map |(string ($ 1)) (m/band-window-visible w)))
+  (def first-shown (rows-shown))
+  (def top (m/band-window-content-top w))
+  (put model :mark @{:anchor [(+ top 2) 0] :point [(+ top 6) 20]})
+  (def marked (select/mark-text model))
+  (settle model)
+  (check (= marked (select/mark-text model)) "the mark is on its words")
+  (put model :mark nil)
+  (check (deep= first-shown (rows-shown)) "no row moved")
+  # A window too short to name the prompt counts all the lines above: not
+  # all are known yet.
+  (def short (shell "s-LONG0001"))
+  (frame/update short (msg/window-size 60 12))
+  (frame/update short (replay "s-LONG0001" 8 60))
+  (while (not (frame/drawn? short)) (tick short))
+  (def before (text short))
+  (settle short)
+  (check (peg/find ~(* "↑ " :d+ "+ lines above") before) before)
+  (check (peg/find ~(* "↑ " :d+ " lines above") (text short)) (text short))
+  # Home waits for the first turn.
+  (def home-model (shell "s-LONG0001"))
+  (frame/update home-model (replay "s-LONG0001" 8 60))
+  (while (not (frame/drawn? home-model)) (tick home-model))
+  (frame/scroll-transcript home-model :home)
+  (settle home-model)
+  (check (string/find "prompt 0" (text home-model)) (text home-model))
+  # An /undo and a /redo lay out only what they bring back.
+  (defn moved [turns]
+    (put model :resync-pending true)
+    (frame/update model (replay "s-LONG0001" turns 60))
+    (lay/rows-to-lay (model :state) (m/transcript-text-width 100)))
+  (check (= 0 (moved 7)) "an /undo leaves every turn as it was laid out")
+  (check (string/find "Paragraph 7.59" (text model)) "the turns stay in view till the new ones are drawn")
+  (settle model)
+  (check (string/find "Paragraph 6.59" (text model)))
+  (check (deep= (plains (opened "s-LONG0001" 7 60)) (plains model)))
+  (check (< 60 (moved 8) 400) "a /redo lays out the turn it brings back")
+  (settle model)
+  (check (deep= (plains (opened "s-LONG0001" 8 60)) (plains model)))
+  # Left, a session's rows are let go: a shell that opened many keeps one.
+  (def rows (table/weak-keys 8))
+  ((fn [] (each r (ig/transcript-rows (model :state)) (put rows r true))))
+  (frame/switch-session model "s-from")
+  (frame/update model (replay "s-from" 1 3))
+  (settle model)
+  (gccollect)
+  (check (empty? rows) (string (length rows) " rows of the session left are still held")))
 
 (finish)

@@ -306,6 +306,15 @@
   (put (model :move) :landed session-id)
   (if (empty? ((model :move) :held)) (composer/show-work model :move) (say-move model)))
 
+(defn say-opening
+  "SAYING (`Opening “X”…') is the work under way till the session the shell
+  stands on is drawn (show-work :opening), a line held for it named after."
+  [model saying]
+  (composer/show-work model :opening saying)
+  (when-let [move (model :move)]
+    (put move :saying saying)
+    (unless (empty? (move :held)) (say-move model))))
+
 (defn hold-line
   "Enter on the way to a session: the composer's line waits for it, to be
   sent as it was entered (QUEUE, Tab's; the menu's row it was on).  True

@@ -174,6 +174,8 @@
     (try (gw/attach store-path :session session :continue continue :target target)
       ([e] (eprint "nodecode: could not start in " (util/dirname store-path) ": " e) (os/exit 1))))
   (def model (m/make-model :session-id (lane :session-id) :client lane))
+  # One opened again shows no landing till its replay says what it holds.
+  (when (and (or session continue) (not (lane :missing))) (put (model :state) :opening true))
   # Known from here on, whatever becomes of the folder.
   (m/shell-folder)
   # Each message's update and each paint are the spans /gc attributes.

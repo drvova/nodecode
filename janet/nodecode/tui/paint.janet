@@ -171,8 +171,12 @@
         (util/one-line (first (string/split "\n" (string (r :text)))) :cap 200))
       fallback))
 
-(defn home-screen? "Whether the transcript is empty: the landing screen shows." [model]
-  (empty? (filter |(not= :pending-input ($ :kind)) (ig/transcript-rows (model :state)))))
+(defn home-screen?
+  "Whether the transcript is empty: the landing screen shows.  Not while the
+  session's replay is still to come: nothing says yet that it is empty."
+  [model]
+  (and (not (get-in model [:state :opening]))
+       (empty? (filter |(not= :pending-input ($ :kind)) (ig/transcript-rows (model :state))))))
 
 (defn holds-no-turn?
   "Whether MODEL's transcript holds no turn, though it may show something:
