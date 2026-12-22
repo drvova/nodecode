@@ -15,6 +15,7 @@
 (import /nodecode/boot)
 (import /nodecode/turn)
 (import /nodecode/config)
+(import /nodecode/verbs)
 (import /test/mock)
 
 (def home (scratch-home "cell-goal"))
@@ -516,8 +517,23 @@
   (check (string/find "did you mean “--turns”? " (or (refusal |(slash "--turn 3 the tests pass" w)) "")) (string (refusal |(slash "--turn 3 the tests pass" w))))
   (each line ["\"\"" "' '" "“” --check true" "--options \"\""]
     (check (= "the quotes hold no goal: type the goal between them" (refusal |(slash line w))) (string line ": " (refusal |(slash line w)))))
+  # Its own words in quotes, or with a word or two after them.
+  (check (= "no goal on this session" (text-of (slash "\"status\"" w))))
+  (check (= "this session has no goal running" (refusal |(slash "“Stop”" w))) (refusal |(slash "“Stop”" w)))
+  (each [line why] [["stop now" "/goal stop takes nothing after it (not “now”); in quotes, it is the goal"]
+                    ["status now please" "/goal status takes nothing after it (not “now” “please”); in quotes, it is the goal"]
+                    ["\"" "nothing follows the quote: type the goal after it and close it"]
+                    ["\"the tests pass" "the quote before “the tests pass” is never closed: close it after the goal"]
+                    ["--check \"\"" "the quotes hold no command: type the command between them"]
+                    ["the tests pass --check \"just test" "the quote before “just test” is never closed: close it after the command"]]
+    (check (= why (refusal |(slash line w))) (string line ": " (refusal |(slash line w)))))
   (check (zero? (turns-of w)) "none starts a turn")
   (check (empty? (facts-of w "goal.set")) "or sets a goal")
   (check (= "[WORDS|status|stop]" (get-in cells/state [:commands "goal" :args])) "its usage names the words"))
+
+(deftest "a goal that only opens with one of /goal's own words is a goal, and so is one in quotes"
+  (def words (cell-fn 'own-words))
+  (each line ["stop the server leaking memory" "\"stop now\"" "clear out every compile warning" "'don't stop'" "st"]
+    (check (nil? (verbs/read-own-word "goal" line words "goal" :sentence true)) line)))
 
 (finish)

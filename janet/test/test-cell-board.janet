@@ -146,11 +146,36 @@
   (check (string/has-prefix? "board opr:" text))
   (check (string/find "operator: everyone rebase first" text) "/board reads the last posts")
   (check (= "On opr" (dialog :summary)) "typed alone, its panel says where it is")
-  (check (deep= @["/board off"] (seq [r :in (dialog :rows) :when (and (= :run (r :kind)) (= "/board off" (r :line)))] (r :line))))
+  (check (deep= @["/board leave"] (seq [r :in (dialog :rows) :when (and (= :run (r :kind)) (= "/board leave" (r :line)))] (r :line))))
   (check (deep= @["/board post" "/board"] (seq [r :in (dialog :rows) :when (= :ask (r :kind))] (r :line))))
-  (check (string/find "Leave opr: /board off" (cells/run-command "board" "" a)) "the line clients get the rows as lines")
+  (check (string/find "Leave opr: /board leave" (cells/run-command "board" "" a)) "the line clients get the rows as lines")
   (check (string/find "left board opr" (slash "off" a)))
   (join b nil))
+
+(deftest "/board's own words never join a board of that name"
+  (def [a] (sessions "a"))
+  (def slash (cell-fn 'run-slash))
+  (defn refusal [text] (get (protect (slash text a)) 1))
+  # Boards joined by mistake before the words were kept.
+  (def mistake ((cell-fn 'board-file) "leave"))
+  (util/mkdirp (util/dirname mistake))
+  (spit mistake "")
+  (slash "crew" a)
+  (each line ["status" "LIST" "“status”"]
+    (check (string/has-prefix? "board crew:" ((slash line a) 0)) (string line ": " (string/format "%j" (slash line a)))))
+  (check (not (find |(= "/board leave" ($ :line)) (filter |(string/has-prefix? "Join" ($ :label)) (((slash "" a) 1) :rows)))) "no row joins a board named leave")
+  (each [line why] [["off now" "/board off takes nothing after it (not “now”)"]
+                    ["leave the crew now" "/board leave takes nothing after it (not “the” “crew” “now”)"]
+                    ["\"\"" "the quotes hold no name: type the name between them"]
+                    ["\"crew" "the quote before “crew” is never closed: close it after the name"]
+                    ["post \"\"" "the quotes hold no post: type the post between them"]]
+    (check (= why (refusal line)) (string line ": " (refusal line))))
+  (check (string/has-prefix? "“my board” is no board name: " (refusal "my board")) "named in the refusals' quotes")
+  (check (= "“status” is a word /board takes: a board needs another name" (get (protect (join a "status")) 1)) "the verb keeps them too")
+  (check (= "crew" ((cell-fn 'member-board) a)) "and the session is where it was")
+  (check (string/has-prefix? "board night:" (slash "\"night\"" a)) "a name in quotes is the name")
+  (check (= "left board night" (slash "leave" a)))
+  (check (= "[NAME|status|post TEXT|leave]" (get-in cells/state [:commands "board" :args]))))
 
 (deftest "a mention starts an idle member's turn and no one else's"
   (def [a d e] (sessions "a" "d" "e"))

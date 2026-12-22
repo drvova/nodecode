@@ -300,9 +300,7 @@
   [e name args]
   (when (and (e :args) (not (words-required? e)))
     (def what (cond (takes-path? e) "path" (arg-opens-on? e ["NAME"]) "name" "word"))
-    (or (verbs/unclosed-quote-text args what name)
-        (when (and (not (util/blank? args)) (util/blank? (util/unquoted args)) (not (takes-text? e)))
-          (verbs/empty-quotes-text what name)))))
+    ((if (takes-text? e) verbs/unclosed-quote-text verbs/quotes-refusal) args what name)))
 
 (defn arg-choices
   "The fixed words entry E's :args writes out, as [WORDS MORE HOLE REST] in

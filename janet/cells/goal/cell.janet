@@ -1059,45 +1059,48 @@ note says so. The operator sets, reads and ends one from /goal.``)
              (ask-row "Checked by a command" "Command" (string (again check turns k) " --check")
                       :placeholder "a command that exits 0 once the goal holds" :verb "set"))]))
 
+(def- own-words "The words that are /goal's own, never what must hold." ["status" "stop" "off" "clear" "pause" "resume"])
+
 (defn- typed-request
   "parse-request of a /goal line's TEXT, refusing what is no condition: an
-  option it does not have (`--max'), or quotes round nothing."
+  option it does not have (`--max'), a quote never closed or quotes round
+  nothing, in the condition or the check."
   [text]
   (def [condition check turns k] (parse-request text))
   (when (string/has-prefix? "--" condition)
     (def word (first (string/split " " condition)))
     (def options ["--check" "--turns" "--k" "--options"])
-    (def [one some] (verbs/resolve-choice word options))
     (fail (verbs/no-such-text "option" word (string "it takes " (verbs/joined options) ", and what must hold in words")
-                              :command "goal" :near (if one [one] some))))
-  (when (and (not (util/blank? condition)) (util/blank? (util/unquoted condition)))
-    (fail (verbs/empty-quotes-text "goal")))
+                              :command "goal" :near (verbs/choice-near word options))))
+  (when-let [why (or (verbs/quotes-refusal condition "goal") (verbs/quotes-refusal (or check "") "command"))] (fail why))
   [condition check turns k])
 
 (defn run-slash
   "/goal typed alone, or status: the goal as it stands and its panel, whose
   rows run its lines -- CONDITION sets the goal and starts its first turn, or its
   attempts; --options before it answers the options panel instead; stop
-  ends it.  => the answer's text, and the panel."
+  ends it.  A line that opens with one of /goal's own words and is no goal
+  is refused (verbs/read-own-word).  => the answer's text, and the panel."
   [args session-id]
   (unless session-id (fail "this shell has no session"))
   (var text (trimmed args))
   (def options (option-at "--options" text))
   (when options
     (set text (trimmed (string (string/slice text 0 options) (string/slice text (+ options (length "--options")))))))
+  (def word (verbs/read-own-word "goal" text own-words "goal" :sentence true))
   (cond
     (and (= text "") options) ["goal: say what must hold first" (panel session-id)]
-    (index-of (string/ascii-lower text) ["" "status"]) [(standing session-id) (panel session-id)]
+    (or (= text "") (= word "status")) [(standing session-id) (panel session-id)]
     options (let [[condition check turns k] (typed-request text)
                   condition (when (not (empty? condition)) condition)]
               [(string "goal: " (or condition check)) (options-panel condition check turns k)])
-    (index-of (string/ascii-lower text) ["stop" "off" "clear"])
+    (index-of word ["stop" "off" "clear"])
     (let [goal (halt session-id "the operator stopped it" "operator")]
       (string "goal stopped: " (goal :condition)
               "\na turn already running finishes; stop it as you stop any turn"
               (if (> (goal :k) 1) "\nits attempts are stopped and their copies cleared away" "")))
     # A word for the goal itself, never what must hold.
-    (index-of (string/ascii-lower text) ["pause" "resume"])
+    (index-of word ["pause" "resume"])
     (fail "a goal cannot be paused or resumed: /goal stop ends it, and /goal with what must hold, in words, sets a new one")
     (let [[condition check turns k] (typed-request text)]
       (begin session-id condition check turns :k k :by "operator" :kickoff true)

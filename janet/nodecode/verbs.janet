@@ -226,6 +226,15 @@
     [nil (when-let [near (nearest-words t (map lower choices))]
            (map (fn [n] (find |(= n (lower $)) choices)) near))]))
 
+(defn choice-near
+  "What TYPED may have meant of CHOICES, for no-such-text's :near: the one
+  it names or begins, else those resolve-choice calls near, or nil."
+  [typed choices]
+  (def [one some] (resolve-choice typed choices))
+  (if one [one] some))
+
+(defn- choice-head "The word a choice (`show ID') is named by: its first." [choice] (first (string/split " " choice)))
+
 (defn no-choice-text
   "What every slash command says when TYPED is none of its CHOICES:
   `/COMMAND has no choice named “TYPED”: it takes A, B or C.', or, when
@@ -236,9 +245,7 @@
   shows and the suggestion leaves out."
   [command typed choices]
   (def typed (string (or typed "")))
-  (def heads (map |(first (string/split " " $)) choices))
-  (def [one some] (resolve-choice typed heads))
-  (def near (if one [one] some))
+  (def near (choice-near typed (distinct (map choice-head choices))))
   (no-such-text "choice" typed (string (if near "It" "it") " takes " (joined choices) ".") :command command :near near))
 
 (defn said-by
@@ -267,6 +274,15 @@
   (\"path\", \"word\") goes: they name none, so there is none to call unknown."
   [what &opt command]
   (said-by command (string "the quotes hold no " what ": type the " what " between them")))
+
+(defn quotes-refusal
+  "What COMMAND (said-by) says of TEXT opening with a quote it never closes
+  (unclosed-quote-text), or being quotes round nothing (empty-quotes-text),
+  WHAT naming what goes between them; else nil."
+  [text what &opt command]
+  (or (unclosed-quote-text text what command)
+      (when (and (not (util/blank? text)) (util/blank? (util/unquoted text)))
+        (empty-quotes-text what command))))
 
 (def- escaped-mark
   "A backslash before a space or a shell's mark, as a terminal writes a
@@ -368,3 +384,25 @@
   `/COMMAND: ' (said-by)."
   [verb what usage &named command]
   (said-by command (string (string/ascii-lower verb) " takes " what ": " usage)))
+
+# ------------------------------------------------------- a cell's own words
+
+(defn read-own-word
+  "The one of OWN, a command's own words, that ARGS is, where any other
+  text is what the command works on (a goal, a task, a board's name): whole,
+  in any case or in quotes, never begun, since `st' may be the text.  Nil
+  for that other text, and for nothing typed.  Raised, so that the line is
+  kept: a quote never closed, quotes round nothing, WHAT naming what goes
+  between them, and words after an own word (`/goal stop now').  With
+  SENTENCE the text may open with an own word: three words or more after
+  it are text (`stop the server leaking'), and so is all of it in quotes."
+  [command args own what &named sentence]
+  (def text (string/trim (string (or args ""))))
+  (when-let [why (quotes-refusal text what)] (error why))
+  (defn named [s] (let [w (string/ascii-lower (util/unquoted s))] (when (index-of w own) w)))
+  (def [first-word & tail] (or (peg/match ~(some (* :s* (<- :S+))) text) [""]))
+  (or (named text)
+      (when-let [word (named first-word)]
+        (unless (and sentence (> (length tail) 2))
+          (error (string (extra-words-text word tail (string "/" command " " word " takes nothing after it"))
+                         (if sentence (string "; in quotes, it is the " what) "")))))))

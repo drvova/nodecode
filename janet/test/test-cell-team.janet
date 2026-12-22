@@ -232,6 +232,14 @@
   (def op (session "op"))
   (check (= "team: no standing team yet" (text-of (slash op ""))) "before the first /team")
   (check (= "team: no standing team to stop" (slash op "stop")))
+  (check (= "team: no standing team yet" (text-of (slash op "status")) (text-of (slash op "“Status”"))) "status is the bare /team")
+  (each [typed why] [["\"\"" "the quotes hold no task: type the task between them"]
+                     ["\"" "nothing follows the quote: type the task after it and close it"]
+                     ["stop now" "/team stop takes nothing after it (not “now”); in quotes, it is the task"]
+                     ["pause" "a team cannot be paused or resumed: /team stop ends its turns, and /team with a task, in words, puts it to the team"]]
+    (check (= why (refusal |(slash op typed))) (string typed ": " (refusal |(slash op typed)))))
+  (check (= "team: no standing team yet" (text-of (slash op ""))) "none of them seats a node")
+  (check (= "[WORDS|status|stop]" (get-in cells/state [:commands "team" :args])))
   (def line (slash op "Make the build green."))
   (check (string/find "2 nodes took it" line) line)
   (def dir ((cell-fn 'standing-dir) op))

@@ -699,18 +699,22 @@ exec NODECODE lock best.lock "$1"
 
 (defn run-slash
   "/team typed alone: where SESSION-ID's standing team stands, and its
-  panel, whose rows run its lines -- TEXT seats the team with TEXT, `stop'
-  stops it.  => the answer's text, and the panel."
+  panel, whose rows run its lines -- status answers the same, TEXT seats
+  the team with TEXT, `stop' stops it.  => the answer's text, and the
+  panel."
   [args session-id]
   (unless (and session-id (session-exists? session-id)) (fail "this shell has no session to seat a team under"))
   (when (node-config session-id) (fail "a team node seats no team"))
   (def text (trimmed args))
+  (def word (verbs/read-own-word "team" text ["status" "stop" "pause" "resume"] "task" :sentence true))
+  (def bare (or (= text "") (= word "status")))
   (def dir (standing-dir session-id))
   (def config (try (read-config dir) ([_] nil)))
   (cond
-    (and (= text "") (nil? config)) ["team: no standing team yet" (panel nil)]
-    (= text "") [(result-text (result dir config false)) (panel config)]
-    (= "stop" (string/ascii-lower text)) (if config (stop dir "the operator stopped the team") "team: no standing team to stop")
+    (and bare (nil? config)) ["team: no standing team yet" (panel nil)]
+    bare [(result-text (result dir config false)) (panel config)]
+    (= word "stop") (if config (stop dir "the operator stopped the team") "team: no standing team to stop")
+    word (fail "a team cannot be paused or resumed: /team stop ends its turns, and /team with a task, in words, puts it to the team")
     (let [nodes (try (seat session-id text (string "c-" (string/join (map |(string/format "%02x" $) (os/cryptorand 6)) "")))
                   ([e] (fail "the standing team was not seated: " e)))]
       (string "team: " (plural (length nodes) "node") " took it (" (string/join nodes " ") "); /team says where they stand"))))
@@ -726,7 +730,8 @@ exec NODECODE lock best.lock "$1"
   :verb ["team/watch" watch "(team/watch \"dir\" :poll 15): wait for the team, then its best."]
   :verb ["team/best" best "(team/best \"dir\"): the team's best now."]
   :verb ["team/stop" stop "(team/stop \"dir\"): stop every node; the directory stays."]
-  :command ["team" run-slash "The session's standing team: put a task to it, read where it stands, or stop it"]
+  :command ["team" run-slash "The session's standing team: put a task to it, read where it stands, or stop it"
+            :args "[WORDS|status|stop]"]
   :start (fn [cfg]
            (def nodes (section-value cfg "team" "nodes" :integer :fallback 3 :min 1))
            (when (> nodes 5) (error (string "team.nodes is " nodes "; a team is 1 to 5 sessions")))
