@@ -62,6 +62,7 @@
 (import ./usage)
 (import ./backup)
 (import ./profiles)
+(import ./verbs)
 (import ./knowledge)
 (import ./settings)
 (import ./update)
@@ -2573,7 +2574,8 @@
                           :placeholder "its URL" :verb "install")]))
 
 (defn- headless-profile [args sid]
-  (def w (words-of args))
+  (def [w unclosed] (verbs/typed-words (or args "") "profile"))
+  (when unclosed (break @{"text" unclosed}))
   (def verb? |(find (fn [v] (= $ (v :name))) profiles/profile-verbs))
   (cond
     (and (= 1 (length w)) (not (verb? (first w))) (profile-named (first w)))

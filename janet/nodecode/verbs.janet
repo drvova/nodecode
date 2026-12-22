@@ -264,7 +264,9 @@
 (def- escaped-mark
   "A backslash before a space or a shell's mark, as a terminal writes a
   dropped path (`my\\ agent'): the mark it stands for."
-  (peg/compile ~(% (any (+ (* "\\" (<- (set " '\"()[]{}&;!$#*?<>|`~"))) (<- 1))))))
+  ~(* "\\" (<- (set " '\"()[]{}&;!$#*?<>|`~"))))
+
+(def- escaped-marks (peg/compile ~(% (any (+ ,escaped-mark (<- 1))))))
 
 (defn typed-path
   "The path TEXT names, as a shell reads one word: in quotes (\"…\", '…'
@@ -290,7 +292,38 @@
     [nil (said-by command "the quotes hold no path: type the path between them")]
     quoted [(quoted 0) nil true]
     util/windows? [t nil false]
-    [(first (peg/match escaped-mark t)) nil false]))
+    [(first (peg/match escaped-marks t)) nil false]))
+
+(def- escaped-mark-here (peg/compile escaped-mark))
+
+(defn typed-words
+  "The words of TEXT, a slash command's line, as a shell splits them: at
+  blanks, one that opens with a quote (\"…\", '…' or “…”) running to its
+  close, spaces and all, and a backslashed space or mark standing for
+  itself (not on Windows, where a backslash parts folders).  A quote inside
+  a word (`it's') is part of it.  => [WORDS nil], or [nil REFUSAL], said by
+  COMMAND (said-by), for a quote never closed."
+  [text &opt command]
+  (def t (string/trim (string text)))
+  (def words @[])
+  (var word nil)
+  (var refusal nil)
+  (var i 0)
+  (defn add [part to] (set word (string (or word "") part)) (set i to))
+  (while (and (< i (length t)) (nil? refusal))
+    (def quote-here (unless word (find |(string/has-prefix? ($ 0) (string/slice t i)) util/quote-pairs)))
+    (def mark (unless util/windows? (peg/match escaped-mark-here t i)))
+    (cond
+      (index-of (t i) (string/bytes " \t\n")) (do (when word (array/push words word) (set word nil)) (++ i))
+      quote-here
+      (let [from (+ i (length (quote-here 0)))]
+        (if-let [end (string/find (quote-here 1) t from)]
+          (add (string/slice t from end) (+ end (length (quote-here 1))))
+          (set refusal (unclosed-quote-text (string/slice t i) "word" command))))
+      mark (add (first mark) (+ i 2))
+      (add (string/slice t i (inc i)) (inc i))))
+  (when word (array/push words word))
+  (if refusal [nil refusal] [words nil]))
 
 (defn extra-words-text
   "What a slash command says of the words TAIL after VERB, which takes none

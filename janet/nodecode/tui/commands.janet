@@ -2592,7 +2592,8 @@
                           [model nil])
                 "account" (bare "account" open-account-dialog)
                 "snapshots" (fn [model args]
-                              (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
+                              (def [words unclosed] (verbs/typed-words args "snapshots"))
+                              (when unclosed (refuse-args model "snapshots" args unclosed) (break [model nil]))
                               # The verb in any case, as command names are, and begun (`fr',
                               # `del'); the names as typed.
                               (def [verb near] (verbs/resolve-choice (get words 0 "") ["list" "switch" "restore" "delete" "rename" "fresh"]))

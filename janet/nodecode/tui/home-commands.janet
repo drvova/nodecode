@@ -964,8 +964,14 @@
            (when (and (not (r :current)) (not= "default" (r :name)))
              ["Delete its whole home" "store, layer and secrets: asked first" :delete])]))
 
-(defn- command-field [words]
-  (fn [model text] [nil (profiles/profile-command [;words text] :command "/profile")]))
+(defn- path-act
+  "A field's ACT over the path typed in it, read as a slash command reads
+  one (verbs/typed-path): F gets it, and gives the notice."
+  [seat f]
+  (fn [model text]
+    (def [path why] (verbs/typed-path text))
+    (when why (error why))
+    [seat (f path)]))
 
 (defn open-profile-actions
   "Right on the home NAME: what can be done to it, seated on the action
@@ -984,11 +990,11 @@
           :use (done model (with-refusal |(profiles/profile-command ["use" name] :command "/profile")))
           :unuse (done model (with-refusal |(profiles/profile-command ["use" "default"] :command "/profile")))
           :export (open-field model (string " Export " name) "Archive path" "Where the tar.gz goes: a folder or a file"
-                              (fn [model path] [name (profiles/profile-command ["export" name path] :command "/profile")])
+                              (path-act name |(profiles/profile-command ["export" name $] :command "/profile"))
                               :empty "Type where the archive goes first" :back (back-to :export))
           :export-whole (open-field model (string " Export " name " whole") "Archive path"
                                     "Its keys and store ride with it: keep it where you keep passwords"
-                                    (fn [model path] [name (profiles/profile-command ["export" name path "--whole"] :command "/profile")])
+                                    (path-act name |(profiles/profile-command ["export" name $ "--whole"] :command "/profile"))
                                     :empty "Type where the archive goes first" :back (back-to :export-whole))
           :from (open-profile-create model :from name :back (back-to :from))
           :update (run-remote model ["update" name] "/profile" "Pulling" (string name "'s distribution")
@@ -1033,7 +1039,7 @@
     :new-blank (open-profile-create model :clone :blank :back value :search search)
     :new-all (open-profile-create model :clone :all :back value :search search)
     :import (open-field model " Bring in" "Archive" "The tar.gz an export wrote: the profile is named as it says"
-                        (fn [model path] [nil (profiles/profile-command ["import" path] :command "/profile" :runs shell-runs)])
+                        (path-act nil |(profiles/profile-command ["import" $] :command "/profile" :runs shell-runs))
                         :empty "Paste the archive's path first" :back value :search search)
     :install (open-field model " Install" "Repository" "A git repository laid out as a home, with a profile.jsonc naming it"
                          install-typed
@@ -1124,8 +1130,12 @@
   a delete nobody said yes to asked as the roster's delete is.  LINE is
   the command as typed, put back on a refusal."
   [model args &opt line]
-  # A word in quotes is that word (`"list"'), as a shell reads it.
-  (def words (filter |(not (empty? $)) (map util/unquoted (string/split " " args))))
+  # The command word as typed (/profiles), so what it says names that, in
+  # lower case as its usage writes it (/Profile says /profile).
+  (def command (string "/" (string/ascii-lower (or (when line (get (string/split " " (string/slice (string/trim line) 1)) 0)) "profile"))))
+  # A quoted or backslashed word is one word, as a shell reads it.
+  (def [words unclosed] (verbs/typed-words args command))
+  (when unclosed (break (composer/refuse-line model (or line (string "/profile " args)) unclosed)))
   # A profile's name is lower case only, so a home named in another case
   # (`Default', `switch Work') is that home, as a verb is in any case.
   (defn home-word [i]
@@ -1139,9 +1149,6 @@
              _ (not (verbs/find-verb (string/ascii-lower w) profiles/profile-verbs))
              verb (first (verbs/resolve-choice w (profiles/profile-verb-names)))]
     (put words 0 verb))
-  # The command word as typed (/profiles), so what it says names that, in
-  # lower case as its usage writes it (/Profile says /profile).
-  (def command (string "/" (string/ascii-lower (or (when line (get (string/split " " (string/slice (string/trim line) 1)) 0)) "profile"))))
   # A verb's own help, asked any way: `help VERB', `VERB --help', `VERB ?'
   # or `--help VERB'.  Help words alone (`-h', `help -h', `?' as every
   # other command takes it) open the verb list.

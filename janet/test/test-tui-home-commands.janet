@@ -5687,4 +5687,44 @@ print(json.dumps(res))
   (ev/close server)
   (press model :escape) (press model :escape))
 
+(deftest "a slash command's words are split as a shell splits them"
+  (each [text want] [["a  b\tc" @["a" "b" "c"]] ["" @[]]
+                     ["x \"a b\" 'c d' “e f”" @["x" "a b" "c d" "e f"]]
+                     ["it's \"\" z" @["it's" "" "z"]]
+                     ["\"a b\"!" @["a b!"]]]
+    (check (deep= want (get (verbs/typed-words text) 0)) (string/format "%s: %j" text (verbs/typed-words text))))
+  (unless util/windows?
+    (check (deep= @["my dir" "b"] (get (verbs/typed-words "my\\ dir b") 0)) (string/format "%j" (verbs/typed-words "my\\ dir b"))))
+  (check (deep= [nil "/x: the quote before “b c” is never closed: close it after the word"] (verbs/typed-words "a \"b c" "x"))
+         (string/format "%j" (verbs/typed-words "a \"b c" "x"))))
+
+(deftest "/profile and /snapshots read a quoted or backslashed word as one word, and refuse a quote never closed"
+  (def model (frame-model 100 30))
+  (defn said [line]
+    (history/replace-composer-text model "")
+    (run-line model line)
+    (def t (status-said model))
+    (history/replace-composer-text model "")
+    t)
+  (check (string/has-prefix? "Created wordy at " (said "/profile create wordy --description \"for my day job\"")) (status-said model))
+  (check (= "for my day job" (get (profiles/read-manifest (paths/profile-home "wordy")) "description")))
+  (def archive (util/path-join home-dir "a b.tar.gz"))
+  (check (string/has-prefix? "Exported wordy to " (said (string "/profile export wordy \"" archive "\""))) (status-said model))
+  (check (util/file? archive) "the archive's name keeps its space")
+  (check (string/has-prefix? "Imported wordytwo from " (said (string "/profile import '" archive "' --name wordytwo"))) (status-said model))
+  (unless util/windows?
+    (check (string/has-prefix? "Imported wordythree from "
+                               (said (string "/profile import " (string/replace-all " " "\\ " archive) " --name wordythree")))
+           (status-said model)))
+  (check (= "/profile: the quote before “a” is never closed: close it after the word" (said "/profile import \"a")) (status-said model))
+  (check (= "No snapshot named “a b”: /snapshots lists them" (said "/snapshots rename \"a b\" c")) (status-said model))
+  (check (= "/snapshots: the quote before “a b” is never closed: close it after the word" (said "/snapshots delete \"a b")) (status-said model))
+  # The Archive field takes the path as a shell pastes it, too.
+  (run-line model "/profile")
+  (dialog/picker-reseat-selection (dialog/current model) :import) (press model :enter)
+  (type-string model (string "\"" home-dir "/no such.tgz\"")) (press model :enter)
+  (check (= (string "No archive at " home-dir "/no such.tgz") (get-in model [:dialog :input-context])) (get-in model [:dialog :input-context]))
+  (press model :escape) (press model :escape)
+  (each n ["wordy" "wordytwo" "wordythree"] (util/rm-rf (paths/profile-home n))))
+
 (finish)
