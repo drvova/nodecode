@@ -22,6 +22,7 @@
 (import ../json)
 (import ../provider)
 (import ../account)
+(import ../config)
 (import ../secrets)
 (import ../util)
 (import ../verbs)
@@ -170,7 +171,8 @@
 (defn provider-rows
   "The connect step's rows: every provider this build and its config know
   or a key is saved for, the connected ones Suggested; :saved, a row whose
-  saved key can be replaced and removed."
+  saved key can be replaced and removed.  An auth.json that does not read
+  heads them: its providers stand unconnected for it alone."
   []
   (def saved (try (secrets/saved-key-ids) ([_] [])))
   (def known (provider/providers))
@@ -178,7 +180,8 @@
   (def all (sort-by first (pairs known)))
   (def on (filter (fn [[n s]] (provider-ready? n s)) all))
   (def off (unconnected-providers))
-  [;(if (empty? on) [] [(row :label "Suggested" :heading true)
+  [;(if-let [why (config/auth-trouble)] [(row :label why :heading true :tone :danger :wrap true)] [])
+   ;(if (empty? on) [] [(row :label "Suggested" :heading true)
                         ;(seq [[n s] :in on] (row :label n :value n :badge (provider-badge n s)
                                                   :saved (and (index-of n saved) (not (account/own-provider? n)))))])
    ;(if (empty? off) [] [(row :label "Connect another" :heading true)
@@ -278,7 +281,10 @@
                                       (result-dialog model (string "Could not ask " name ": " (v 1))
                                                      (fn [model] (ask-key model name spec)) back
                                                      :context "Not reached")))))))))
-    (dialog/set-dialog model d))
+    # No key is asked for that could not be saved.
+    (if-let [why (config/auth-trouble)]
+      (do (back model) (show model (string why ": mend it first") :error-p true :wrap true))
+      (dialog/set-dialog model d)))
   (defn remove-key [model name]
     (dialog/come-back-to model top)
     (dialog/open-picker-dialog
@@ -322,7 +328,7 @@
                      (ask-key model name (spec-of name)))))
     :on-delete (fn [model name]
                  (cond (get (dialog/picker-highlighted-row top) :saved) (do (remove-key model name) nil)
-                       (or (key-elsewhere name (spec-of name)) (string name " has no key saved"))))
+                       (or (key-elsewhere name (spec-of name)) (config/auth-trouble) (string name " has no key saved"))))
     :on-cancel on-cancel))
   # SELECT, the provider a walk comes back to, is where the list opens.
   (when-let [i (and select (find-index |(= select ($ :value)) (dialog/picker-visible-rows top)))]

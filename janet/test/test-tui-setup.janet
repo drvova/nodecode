@@ -1848,4 +1848,36 @@
     (check (panel-says? model "reasoning effort was not saved: nothing was saved, since the disk is full") (panel-text model))
     (check (not (panel-says? model "reasoning effort: high")) "not said as landed")))
 
+(deftest "connect: an auth.json that does not parse heads the list, and is what Del, F2 and Enter say, no key asked for"
+  (configure {"providers" {"held" {"sdk" "openai" "base_url" "https://held.invalid/v1"}}})
+  (def auth-file (util/path-join home "auth.json"))
+  (util/rm-rf auth-file)
+  (def broken "{\"api_keys\": {\"held\":{\"key\":\"made-up-cut")
+  (spit auth-file broken)
+  (defer (util/rm-rf auth-file)
+    (each width [100 60]
+      (def model (frame-model width 30))
+      (models/open-connect-dialog model nil)
+      (def providers (dialog/current model))
+      (def why "auth.json does not parse (malformed JSON at byte ")
+      (def rest "), so no key saved in it is used")
+      (check (and (panel-says? model why) (panel-says? model rest)) (panel-text model))
+      (check (dialog/picker-highlighted-value providers) "the list opens on a provider")
+      (each key [:delete :f2 :enter]
+        (highlight model "held")
+        (press model key)
+        (check (= providers (dialog/current model)) (string key " leaves the list"))
+        (check (string/find why (get-in model [:composer-status :text] "")) (string/format "%v: %j" key (get-in model [:composer-status :text])))
+        (check (not (panel-says? model "has no key saved")) (panel-text model))
+        (put model :composer-status nil))
+      (check (not (panel-says? model "made-up")) "no part of a key is shown"))
+    (check (= broken (string (slurp auth-file))) "left as it is")
+    # Mended, a key is asked for again.
+    (util/rm-rf auth-file)
+    (def model (frame-model))
+    (models/open-connect-dialog model nil)
+    (check (not (panel-says? model "auth.json")) (panel-text model))
+    (choose model "held")
+    (check (= "API key" ((dialog/current model) :input-label)))))
+
 (finish)

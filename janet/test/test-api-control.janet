@@ -179,4 +179,22 @@
       (check (not (string/find "made-up" why)) "no part of a key is said"))
     (check (= broken (string (slurp (paths/auth-path)))))))
 
+(deftest "health and doctor name an auth.json that does not read, with no part of a key"
+  (def before (util/slurp-or (paths/auth-path)))
+  (defn facts [] [(cells/api "GET" "/api/gateway/health") ((cells/api "POST" "/api/gateway/doctor") "facts")])
+  (defn auth-facts [] (map (fn [fs] (filter |(= "auth" ($ "key")) fs)) (facts)))
+  (defer (if before (spit (paths/auth-path) before) (os/rm (paths/auth-path)))
+    (each [text words] [["{\"api_keys\": {\"openai\":{\"key\":\"made-up-cut" "auth.json does not parse (malformed JSON at byte "]
+                        ["[1]" "auth.json is not a JSON object, so no key saved in it is used"]]
+      (spit (paths/auth-path) text)
+      (each found (auth-facts)
+        (check (= 1 (length found)) (string/format "%j" found))
+        (def f (or (first found) {}))
+        (check (= "danger" (f "tone")) (string/format "%j" f))
+        (check (string/has-prefix? words (string (f "detail"))) (string/format "%j" f))
+        (check (string/find "mend the file" (string (f "remedy"))) (string/format "%j" f))
+        (check (not (string/find "made-up" (string/format "%j" f))) "no part of a key")))
+    (spit (paths/auth-path) "{}")
+    (check (deep= @[@[] @[]] (auth-facts)) "one that reads is no problem")))
+
 (finish)

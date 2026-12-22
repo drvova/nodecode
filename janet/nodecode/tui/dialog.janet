@@ -1598,10 +1598,10 @@
   (def room (- (docked-panel-room width true) (if (= width (dialog :wrap-scrolls)) 1 0)
                (if (option-marker? dialog (docked-panel-surface-bg)) 2 0)))
   (def was (dialog :wrap-room))
-  # The selection counts wrapped rows: re-wrapped at a new width, it is
-  # moved to the same fact's first row, not left on the row now at its
-  # number (another fact, or a continuation no `›' marks).
-  (if (and was (not= was room) (find |($ :wrap) (dialog :rows)))
+  # The selection counts wrapped rows: wrapped first, or again at a new
+  # width, it is moved to the same fact's first row, not left on the row now
+  # at its number (another fact, or a continuation no `›' marks).
+  (if (and (not= was room) (find |($ :wrap) (dialog :rows)))
     (let [leads |(seq [[i r] :pairs $ :unless (r :continuation)] i)
           before (leads (picker-visible-rows dialog))
           nth (dec (length (filter |(<= $ (dialog :selection)) before)))]

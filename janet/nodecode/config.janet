@@ -309,6 +309,13 @@
   (when (and problem (string/has-prefix? "unreadable" (problem 0))) (auth-refusal (string "auth file " (problem 0))))
   (or auth @{}))
 
+(defn auth-trouble
+  "Why no key saved in this home's auth.json is used, a sentence with no byte
+  of the file; nil when it reads, or there is none."
+  []
+  (when-let [[_ fault] ((parse-auth (paths/auth-path)) 1)]
+    (string "auth.json " fault ", so no key saved in it is used")))
+
 (defn update-auth-file
   "Call CHANGE on the auth.json object at PATH (this home's) -- a fresh one
   when there is none -- and replace the file atomically (0700/0600), every

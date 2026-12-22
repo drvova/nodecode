@@ -1632,8 +1632,9 @@
 
 (defn health-facts
   "The standing facts: the default model, the cells that failed, the key,
-  and config.jsonc (config-facts): what /status and the web page's health
-  list as needing a look, and what /doctor starts from."
+  an auth.json that does not read, and config.jsonc (config-facts): what
+  /status and the web page's health list as needing a look, and what /doctor
+  starts from."
   []
   (def t (provider/target))
   (def out @[])
@@ -1656,6 +1657,9 @@
                   (fact "credential" "provider key" (string (t "provider") " has no key") :tone :warn
                         :remedy "add one: Settings on the web page, /models in a shell")
                   (fact "credential" "provider key" (string (t "provider") ": " source)))))
+  (when-let [why (config/auth-trouble)]
+    (array/push out (fact "auth" "saved keys" why :tone :danger
+                          :remedy "mend the file, or move it away and save the keys again: /models connect")))
   # What keeps the organism running once its last shell closes (upstream
   # health.lisp): where the platform has a unit at all.
   (when (background/gateway-unit-path)
