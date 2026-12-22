@@ -68,8 +68,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 - **Blocks** are lowered in order. `def`/`var` become nested `let*`, and runs of neighbouring
   `defn` become one `letrec*`, so the functions in a run can call each other; a name defined again
   starts a new run, so the redefinition shadows the first from there on. After a top-level
-  `(setdyn :redef true)` (a literal value), a top-level `def` or `defn` of a name first defined under it
-  assigns instead, so earlier code sees the new value, until `(setdyn :redef nil)`. `set` becomes `set!`,
+  `(setdyn :redef true)` (a literal value), and until `(setdyn :redef nil)`, a top-level `def` or
+  `defn` keeps its value in a `:ref` array, the one of the earlier definition of the name under it,
+  so earlier code sees the new value. `set` becomes `set!`,
   and `(set (ds k) v)` becomes `put`. The whole file is one block, run by `jmain`. `jmain` prints an
   uncaught error and exits 1. An uncaught yield or other signal of a top-level form is printed and
   ends the program likewise; from `main`, a yield is printed and `main` goes on, and another signal
@@ -147,6 +148,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   1. *Static*: the build finds the file as `module/find` would with Janet's own `module/paths` (and
      the build's syspath), it is a `.janet` file, and the import has no option of `dofile`'s or
      `:loader`. The module is compiled with the program and the import does not search when it runs.
+     An import that is run from its source (see "Runtime eval") gets the compiled module too,
+     whether or not its file is there.
   2. *Checked*: as static, but the program's text names, before the import (anywhere, for an
      import inside a form), what can change the module system: `module/paths`, `module/loaders`,
      `module/cache`, `module/loading`, `module/add-paths`, `module/add-file-extension`,
@@ -184,14 +187,25 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   is a `def`, `var` or `defn` is compiled in place, so later code sees the binding; under
   `(dyn :debug)` such a `defn` records `:source-form`.
   Macros expand in source order. `(defn name :macro ...)` and `(def name :macro (fn ...))` at top
-  level define macros too. A macro may put any value into its expansion. A program is written to
+  level define macros too. In the rest of the form that defines it (an `upscope`, a `do`, a form
+  given to `eval`) a macro is a function, as Janet compiles that form first. A macro may put any value into its expansion. A program is written to
   a file, so there the value becomes a reference: to the builtin or the top-level definition it
   came from, or else to a program-level variable, set before the top-level form to a copy built
   from the compile-time value (one per value, so identity and sharing hold). A closure is
   compiled natively from its source form over the values it captured, a captured `var` being
   shared by the closures of one activation; tables, arrays and buffers are rebuilt (cycles
   included); abstract values (pegs, channels) go through `marshal`. A fiber made at compile time,
-  or an abstract value janetc cannot marshal (`core/rng`), is a build error. A quoted array, table or buffer
+  or an abstract value janetc cannot marshal (`core/rng`), is a build error.
+  Janet expands a macro after the forms before it have run; here it runs as the program is built.
+  It gets the same state all the same: of a definition whose value or contents an earlier form
+  may have changed (`run-effects!` in `lib/janetc/lower.sls` works that out from the code those
+  forms reach), or whose value depends on the run (the clock, files, printing), the build knows
+  no value, so a form with a macro that reads it is compiled as the program runs, from its source
+  text. So is one with a macro that calls `eval`, `compile`, `require`
+  or `import*`, or uses `curenv` or the entry of a symbol. What a macro itself assigns to the
+  program's vars, or adds to and removes from its arrays, tables and buffers, is done again in the
+  program before the form, if it is plain data; else that form too runs from its source. The other
+  forms are compiled ahead of time. A quoted array, table or buffer
   literal is likewise one object, the same at each evaluation, as in Janet.
 - **Core names.** A program may define any name Janet's core has (`defmacro`, `defn`, `def`,
   `var`, or through `use`) without changing what core functions and macros do, as in Janet,
@@ -297,11 +311,23 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   `require` and `import*` are boot.janet's definitions, in the prelude, over `parser/*`, `compile`
   and fibers, so the options of `run-context` pass through `dofile` and `import`. As in
   `specials.c`, a definition's entry is made when the form is compiled and gets its value when it
-  runs; under `:redef` in the environment the value is in a `:ref` array. Limits: compiled
-  code binds names statically, so what an `eval` of a computed form defines is not seen by the
-  compiled code after it: a new name is an unknown symbol there, and a name defined again keeps
-  its earlier meaning (`eval` and `dyn` see it). `(eval 'form)` with a quoted form at the top
-  level has no such limit.
+  runs; under `:redef` in the environment the value is in a `:ref` array. 
+  Compiled code binds names statically, and still sees what evaluated code defines, by Janet's
+  rule: a form is compiled when the top-level forms before it have run, and what it was compiled
+  with stays. The forms after one that may evaluate code or change the environment (its code
+  reaches `eval`, `compile`, `curenv`, `setdyn` of a symbol, ...) are guarded. Before such a form
+  runs, the entries of the names it mentions are compared with what it was compiled for. A
+  definition made before that point and made again since gives its new value to the form, and
+  functions defined earlier keep the old one; a name the build does not know is read from its
+  entry. If a name has become a macro or is none any more, if a name of Janet's core was defined
+  again, or if a call has an argument count that Janet refuses at compile time, the rest of the
+  program is run from its source text, which every such program contains, by `run-context`. A
+  form that cannot be compiled ahead of time because it has an unknown name runs from its text alone.
+  A program without such a form, and the forms before the first one, have none of this. Elsewhere it
+  costs one check per top-level form, and nothing within functions: a function reads the values
+  its form was given. Measured with Chez 9.5.8: a loop over top-level names runs as fast as
+  before, and a program of 1200 definitions after an `eval` takes about twice as long to build and
+  is 5% larger.
   Code given to `eval` or `compile` may hold any value (functions, tables, fibers, channels,
   ...): it is a constant there, the same object; an unquoted table, array or buffer is, as in
   Janet, a constructor. A program that names one of these functions (or calls `dyn` on a quoted symbol) keeps each of
@@ -585,6 +611,15 @@ is available. The check has run on Linux x86-64 only.
 
 ## Known limitations
 
+- Because the program is compiled ahead of time, these stay different from Janet around `eval` and
+  macros. Macros run, and print, while the program is built, except those in forms that run from
+  their source; what they read from outside (files, environment variables, the clock) is that of
+  the build, and a build may run a macro more than once. An error
+  in a form after an `eval` that does not depend on a name the build does not know is
+  reported by a build, though the `eval` might have defined a name so that Janet would accept the form;
+  one that depends on such a name is reported when the program gets there, so a build of that program succeeds.
+  Forms run from their source are interpreted, as evaluated code is, and so slower. A
+  definition's `:deprecated` that `setdyn` adds later without a new value gives no warning.
 - `import` finds files as `module/find` does with boot.janet's `module/paths` (see "Modules" for
   what changing them does): `./x` and `../x` against the importing file, `/x` as given, `@name/x`
   under the dynamic binding `name`, and a bare name under `JANET_PATH` or `/usr/local/lib/janet`,

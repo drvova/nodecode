@@ -1,0 +1,15 @@
+0
+@[bar foo]
+@{bar 2 foo 1}
+300
+gen-x200
+500
+600
+@[bar foo]
+@[bar baz foo]
+@[bar foo baz]
+34
+4
+usea
+useb 1
+3

@@ -1,0 +1,55 @@
+2
+(2 3 "three")
+(2 4)
+5
+@[10]
+99
+(100 @[100])
+@[8]
+6
+"unknown symbol mm"
+:table
+:h
+51
+55
+(4 1000)
+@{:doc "three" :value 4}
+4
+4
+(false false)
+:dynamic
+4
+(11 2)
+true
+("p1" "p2")
+(:static "p2" :static)
+2
+3
+unknown symbol aa
+20
+3
+unknown symbol t3
+true
+true
+4
+2
+1
+:mymap
+@[2 3]
+@[2 3]
+e1
+x
+@[("debug/stack" "src/core/debug.c" 376 nil) ("fr" "evalenv.janet" 94 nil) ("thunk" "evalenv.janet" 95 true)]
+@[("debug/stack" "src/core/debug.c" 376 nil) ("fr" "evalenv.janet" 94 nil) ("thunk" "evalenv.janet" 96 true)]
+@[("debug/stack" "src/core/debug.c" 376 nil) ("fr" "evalenv.janet" 94 nil) ("thunk" "eval" 97 true) ("thunk" "evalenv.janet" 97 true)]
+@[("debug/stack" "src/core/debug.c" 376 nil) ("fr" "evalenv.janet" 94 nil) ("thunk" "ctx" 1 true)]
+(true false true true false)
+(1 2)
+true
+frob
+(true)
+(nil 3.14159265358979)
+true
+2
+@[true true false true true true true true]
+@[true true true true true true true true true]

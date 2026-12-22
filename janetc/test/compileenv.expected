@@ -1,0 +1,226 @@
+(5 11)
+("unknown symbol nope" 7 :nil)
+:function
+@[1]
+@[(:strict)]
+@["old is deprecated"]
+25
+(* 5 5)
+@[2]
+@[3]
+"cannot set constant"
+3
+@[a-b im k m old v]
+4
+nil
+(true false)
+2
+2
+1
+true
+(docd a &opt b)
+
+has doc
+:tuple
+(false {:a 1})
+3
+2
+true
+(a b)
+3
+42
+3
+"unknown symbol slurp"
+20
+25
+@["*" "+" "-" "map" "print" "x" "y"]
+2
+(1 2)
+4
+"unknown symbol twice"
+(2 4)
+true
+1
+map
+2
+(1 "unknown symbol only-clone")
+:inj
+(:own :inj)
+nil
+1
+1
+2
+(2 nil)
+true
+(true nil)
+(:strict 96 11 "binding x is unused")
+(:normal 96 11 "binding fm is shadowing a macro")
+(:strict 97 11 "binding x is unused")
+(:normal 97 11 "binding fz is shadowing a macro")
+(:strict 98 11 "binding x is unused")
+(:normal 98 11 "binding when is shadowing a macro")
+(:strict 99 11 "binding x is unused")
+(:strict 99 11 "top-level binding map is shadowing another top-level binding")
+(:strict 100 11 "binding x is unused")
+(:normal 101 15 "macro tag is ignored in inner scopes")
+(:strict 101 15 "binding x is unused")
+(:strict 101 11 "binding newtwo is unused")
+(:normal 102 15 "macro tag is ignored in inner scopes")
+(:strict 102 15 "binding x is unused")
+(:normal 102 15 "binding fm is shadowing a macro")
+(:strict 102 11 "binding fm is unused")
+(defn a [x] 1)
+(defmacro d "x" [x] [1 @{:a 1}])
+(varfn g [x] 1)
+{:doc "(h x)\n\nd" :private true :source-form (defn h :private {:x 1} "d" [x] {:a @[1]}) :source-map ("eval" -1 -1) :value 1 :x 1}
+@[1 2 3 4]
+@[(tuple :plus 1) (tuple :plus 2)]
+(true 3)
+(true -5)
+(true 0)
+(true 0)
+(false "nil called with 2 arguments, possibly expected 1")
+(false "could not find method :+ for 1 or :r+ for nil")
+(false "could not find method :- for \"a\"")
+(true true)
+"<function length> expects at most 1 argument, got 2"
+(false "nil called with 0 arguments, possibly expected 1")
+(true true)
+(true 6)
+(true 0)
+
+(true nil)
+"<function get> expects at least 2 arguments, got 1"
+(true true)
+(false "expected integer key for tuple in range [0, 1), got 3")
+(true 0)
+(true -1)
+"<function error> expects at least 1 argument, got 0"
+(false 1)
+(true 1)
+(false "could not find method :* for 2 or :r* for \"a\"")
+(:strict 1 5 "binding f is shadowing a top-level binding")
+(:strict 1 1 "binding + is shadowing a top-level binding")
+(false "could not find method :+ for \"a\"")
+(:dead 1 @[])
+(:dead 1 @[ev])
+(:error "unknown symbol +" @[])
+(:dead 1 @[ev b])
+(:error "unknown symbol defn" @[ev])
+(:dead :function @[z])
+(:dead @{:column 27 :error "unknown symbol +" :line 136} @[])
+(:dead 1 @[ev])
+(:dead nil @[])
+(:error "unknown symbol dyn" @[q :a])
+(:error "unknown symbol inc" @[:a])
+(:dead nil @[])
+(:error "unknown symbol zork" @[])
+(:dead @{:source-map ("eval" 1 1) :value 1} @[e2])
+(do (var x (if (< 0 5) 5 1)) (set x (bb :k 8)) x)
+"unknown symbol <"
+(do (var x (if (< 0 5) 5 1)) bb)
+"unknown symbol <"
+(do (if (< 0 5) 5 1) bb)
+"unknown symbol <"
+(do (< 0 5) bb)
+"unknown symbol <"
+(do (+ 0 5) bb)
+"unknown symbol +"
+(do (var x (+ 0 5)) bb)
+"unknown symbol +"
+(do (def x (+ 0 5)) bb)
+"unknown symbol +"
+(do (def x (map 0 5)) bb)
+"unknown symbol map"
+(do (var x (map 0 5)) (set x bb))
+"unknown symbol map"
+(do (var x (+ 0 5)) (set x bb))
+"unknown symbol +"
+(do (var x (+ 0 5)) (set x (bb)))
+"unknown symbol +"
+(do (var x (not 5)) (set x (bb)) x)
+"unknown symbol not"
+(do (when 1 2) (bb))
+"unknown symbol when"
+(do (length 1) (bb))
+"unknown symbol length"
+(if (< 1 2) bb)
+"unknown symbol <"
+(if (= 1 2) bb)
+"unknown symbol ="
+(if (nil? 1) bb)
+"unknown symbol nil?"
+(if (not 1) bb)
+"unknown symbol not"
+(if (not= 1 2) bb)
+"unknown symbol not="
+(while (< 1 2) bb)
+"unknown symbol <"
+(fn [x] (+ 1 2) bb)
+"unknown symbol +"
+own +
+own +
+7
+own +
+own +
+7
+(do (var x 1) (++ x aa) bb)
+"macro arity mismatch, expected at most 1, got 2"
+(do (var x 1) (++ x aa))
+"macro arity mismatch, expected at most 1, got 2"
+(++ x aa)
+"macro arity mismatch, expected at most 1, got 2"
+(for i aa bb cc)
+"unknown symbol aa"
+(for i aa bb)
+"unknown symbol aa"
+(for i 0 bb cc)
+"unknown symbol bb"
+(forv i aa bb cc)
+"unknown symbol aa"
+(loop [i :range [aa bb]] cc)
+"unknown symbol aa"
+(loop [i :range [aa bb cc]] dd)
+"unknown symbol aa"
+(loop [i :down [aa bb]] dd)
+"unknown symbol aa"
+(loop [i :in aa] dd)
+"unknown symbol aa"
+(loop [i :keys aa :until bb] dd)
+"unknown symbol aa"
+(+= aa bb)
+"unknown symbol aa"
+(-- aa bb)
+"macro arity mismatch, expected at most 1, got 2"
+(when aa bb cc)
+"unknown symbol aa"
+(when aa)
+"unknown symbol aa"
+(repeat aa bb)
+"unknown symbol aa"
+(unless aa bb cc)
+"unknown symbol aa"
+(cond aa bb cc)
+"unknown symbol aa"
+(default x aa bb)
+"macro arity mismatch, expected at most 2, got 3"
+(defer aa bb)
+"unknown symbol bb"
+(try)
+"macro arity mismatch, expected at least 2, got 0"
+(if)
+"expected 2 or 3 arguments to if"
+(each)
+"macro arity mismatch, expected at least 2, got 0"
+(let)
+"macro arity mismatch, expected at least 1, got 0"
+(let [x])
+"(macro) expected even number of bindings to let"
+(case)
+"macro arity mismatch, expected at least 1, got 0"
+(seq [i :in aa] bb)
+"unknown symbol aa"
+(generate [i :in aa] bb)
+"unknown symbol aa"
+(tabseq [i :in aa] bb cc)
+"unknown symbol aa"

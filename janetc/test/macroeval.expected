@@ -1,0 +1,59 @@
+3
+failed: boom
+E:bad
+@["bad"]
+(2 5)
+0123
+(false :function "(foo a)\n\ndocs")
+(true :function "(gen n)\n\n")
+(true false true true true true)
+(true true)
+("all-defs" "bar" "compile-time" "fibm" "foo" "gen" "has" "inspect" "log" "safe" "tr")
+1
+:fn
+1
+1
+3
+6
+{1 10 2 20 3 30}
+(0 1 2 (:red :green :blue))
+42
+3
+((1 2) 100)
+77
+42
+<function foo> expects at least 1 argument, got 0
+(:ok :bad :bad)
+100
+(upscope (def a 0) (def b 1))
+:bad
+1
+16252
+3
+30
+true
+true
+3
+unknown symbol zork
+12
+6
+(:tuple + 4 1)
+5
+(:tuple + 4 1)
+5
+(:tuple + 4 1)
+5
+(:tuple + 4 1)
+(:tuple + 4 1)
+(:tuple + 4 1)
+(:tuple + 1 1)
+2
+:new
+(true true "(mm x)\n\ndoc")
+function
+(true :function)
+3
+0
+(false "nil called with 2 arguments, possibly expected 1")
+(true nil)
+8

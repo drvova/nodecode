@@ -1,0 +1,56 @@
+3-5
+2
+21
+0
+@[:add :neg :two :zero]
+34
+@[1 2 3 4]
+4
+@[1 2 3 9]
+@[1 2]
+fastslow
+fastslowfastfast
+(a b [1 2] {:k v})
+(a b [1 2] {:k v})
+@[:m :n]
+2
+@[one two]
+2
+3
+@[one two three]
+@[:add :mul]
+312
+debugging
+one
+five
+f0f2extra
+122
+101101
+1102
+1020
+abc
+34
+(1 1)
+(1 1 2)
+(1 1)
+6
+3
+(3 4 5)
+@[a1 a2 a3 g3 g4 g5]
+@[a1 a2 a3 g3 g4 g5 rt]
+7
+778
+4
+24abcd
+1x
+(:one :two)
+2
+:four
+4
+7
+@[:a :b]
+(x y)
+(x y)
+a1,a2,a3,g3,g4,g5,rt,g7
+1
+main 181

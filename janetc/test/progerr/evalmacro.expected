@@ -1,0 +1,4 @@
+before
+evalmacro.janet:5:1: compile error: error: (macro) inside
+  in thunk [eval] (tail call) on line 3, column 25
+exit 1

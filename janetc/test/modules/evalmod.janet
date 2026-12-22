@@ -1,0 +1,11 @@
+# Entries of a module that evaluates code and has macros over its own state.
+(def registry @{})
+(var count 0)
+(defn get-count [] count)
+(defmacro register [name v] (++ count) (put registry name v) nil)
+(defmacro registered [] ~(quote ,(sorted (keys registry))))
+(defn- helper [x] (* x 100))
+(defmacro evald [x] (eval ~(,helper ,x)))
+(each n ['gen-x] (eval ~(defn ,n [] ,(string n))))
+(defmacro defgen [n v] ~(def ,n (,helper ,v)))
+(defgen gen-y 2)

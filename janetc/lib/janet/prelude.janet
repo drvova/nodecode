@@ -886,7 +886,7 @@
   (default on-compile-error bad-compile)
   (default on-compile-warning warn-compile)
   (default on-parse-error bad-parse)
-  (default evaluator (fn evaluate [x &] (janetc/tail-call x)))
+  (default evaluator (fn evaluate [x &] (%%tail (x))))
   (default default-where :<anonymous>)
   (default guard :ydt)
 
@@ -922,7 +922,7 @@
                 (<= lvl lint-warning) (on-compile-warning msg level where (or line l) (or col c)))))
           (when good
             (if (= (type res) :function)
-              (evaluator res source env where)
+              (%%tail (evaluator res source env where))
               (do
                 (set good false)
                 (def {:error err :line line :column column :fiber errf} res)
@@ -1138,6 +1138,51 @@
                 :parser parser
                 :read read
                 :source :repl}))
+
+# Runs a part of a program's source, that starts at line and col of the file where, as the program
+# itself is run by janet: one form, or all from there on (lib/janetc/lower.sls, form-guard).
+# main?: the source is the program's own, not a module's, so an error ends the program.
+(defn- run-source [text line col env where main?]
+  (def p (parser/new))
+  (parser/where p line (- col 1))
+  (var chunk text)
+  (var exit nil)
+  (var failed nil)
+  (defn fail [err fib]
+    (when main?
+      (eflush)
+      (os/exit 1))
+    (put env :exit true)
+    (set failed [err fib]))
+  (defn message [report & args]
+    (if main?
+      (report ;args)
+      (do
+        (def buf @"")
+        (with-dyns [*err* buf] (report ;args))
+        (string/slice buf 0 -2))))
+  (run-context
+    {:env env
+     :parser p
+     :source where
+     :chunks (fn [buf _] (buffer/push buf chunk) (set chunk ""))
+     :on-parse-error (fn [p where] (fail (message bad-parse p where) nil))
+     :on-compile-error (fn [msg macrof where &opt line col]
+                         (fail (message bad-compile msg (if main? macrof) where line col) macrof))
+     :on-compile-warning (fn [msg level where &opt line col]
+                           (unless (janetc/warned? msg level where line col)
+                             (warn-compile msg level where line col)))
+     :on-status (fn [f x]
+                  (if (= (fiber/status f) :dead)
+                    (set exit (env :exit))
+                    (do
+                      (if main? (debug/stacktrace f x ""))
+                      (fail x f))))})
+  (when failed
+    (def [err fib] failed)
+    (if fib (propagate err fib) (error err)))
+  # The forms after this one see it.
+  (if exit (put env :exit exit)))
 
 # ---- modules (boot.janet) ------------------------------------------------------------
 # boot.janet's. module/cache and module/loading are the runtime's, which an import that is
@@ -1819,7 +1864,7 @@
     (if (= 0 (length t)) (break ()))
     (def h (in t 0))
     (def s (in specs h))
-    (def entry (or (dyn h) {}))
+    (def entry (or (janetc/macro-entry h) {}))
     (def m (do (def r (get entry :ref)) (if r (in r 0) (get entry :value))))
     (def m? (in entry :macro))
     (cond

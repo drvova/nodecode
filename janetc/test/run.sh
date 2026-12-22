@@ -150,8 +150,9 @@ for src in "$root"/test/progerr/*.janet; do
   else
     echo "FAIL progerr $name"; diff "$work/pe.all" "$exp" || true; status=1
   fi
-  if [ "$name" = impnever ]; then
-    # Whether its last form compiles depends on an import that may run: the program reports it.
+  case "$name" in impnever|evalcall|evalmacro) late=1;; *) late=0;; esac
+  if [ "$late" = 1 ]; then
+    # Whether its last form compiles depends on what ran before it: the program reports it.
     rc=0
     (cd "$root/test/progerr" && ${SCHEME:-scheme} --script "$root/janetc.ss" build "$name.janet" -o "$work/pb-$name" --exe >/dev/null && "$work/pb-$name/$name" a b >"$work/pe.out" 2>"$work/pe.err") || rc=$?
     { cat "$work/pe.out" "$work/pe.err"; echo "exit $rc"; } >"$work/pe.all"

@@ -1780,10 +1780,10 @@
                   #f])
       (let* ([nested (pair? path)] [path (and nested (car path))])
         (fluid-let ([cur-scope #f] [buf (make-vector 64 0)] [mapbuf (make-vector 64 #f)] [nbuf 0]
-                    [cur-env (cond [(jtable? source) source] ; recorded by runtime eval: its environment
+                    [cur-env (cond [(pair? source) (car source)] ; recorded by runtime eval: its environment and source
                                    [else (let ([e ($curenv)]) (if (jtable? e) e $root-env))])]
                     [cur-globals globals]
-                    [cur-source (if (string? source) source jnil)] [cur-line -1] [cur-col -1]
+                    [cur-source (let ([s (if (pair? source) (cdr source) source)]) (if (string? s) s jnil))] [cur-line -1] [cur-col -1]
                     [guard-depth 1024]
                     [target-fn (and nested (follow-path form path))] [target-def #f])
           (when (and nested (not (pair? target-fn))) (bc-error "nested function form not found"))

@@ -1,0 +1,22 @@
+9
+a>b
+"dynf"
+"evaltrace.janet"
+("evaltrace.janet" 7 1)
+
+
+    function
+    evaltrace.janet on line 7, column 1
+
+    (dynf a b)
+
+
+
+in main
+error: boom 2
+  in boom [evaltrace.janet] (tail call) on line 3, column 16
+error: a>b
+  in dynf [evaltrace.janet] (tail call) on line 10, column 5
+error: a>b
+  in dynf [evaltrace.janet] (tail call) on line 10, column 5
+exit 1

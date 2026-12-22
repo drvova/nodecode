@@ -1,0 +1,6 @@
+m zz
+m 3
+bad 2
+macroout.janet:6:18: compile error: error: (macro) no
+  in bad [macroout.janet] on line 3, column 36
+exit 1

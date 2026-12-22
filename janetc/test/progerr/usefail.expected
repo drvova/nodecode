@@ -1,0 +1,5 @@
+usea
+useb 1
+error: 3
+  in thunk [../modules/usefail.janet] (tail call) on line 1, column 21
+exit 1

@@ -18,7 +18,7 @@
 ;; generated code runs at level 3; generated code only uses primitives it has guarded.
 (library (janet runtime)
   (export
-    jvar-entry! jcell jcell-ref jcell-set! jinterpret-fibers! jinterpret-fibers? jnil jtruthy jnorm jmul z0 jmain jset-main! shown-name set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
+    jrun-source jwarnings! $janetc/warned? jform-ok? jentry-use jentry-ok? jcall-ok? jentry-changed jreplay-array! jreplay-buffer! jreplay-table! jentry-binding jredef-entry! jredef-var-entry! jput-entry! jset-main-entry! jvar-entry! jcell jcell-ref jcell-set! jinterpret-fibers! jinterpret-fibers? jnil jtruthy jnorm jmul z0 jmain jset-main! shown-name set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
     jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
     jext jext? make-jext jext-name jext-tag jext-ops
     jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted $tuple/brackets $pp
@@ -34,10 +34,10 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $arith-imm $splice-list $janetc/dict-into $janetc/map-n $janetc/tail-call $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber call-as-macro jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of $debug-frames $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macros-clear! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jfn-mask jfn-mask! jvar-ref jlate-ref jlate-set! jbound? jentry jentry-value jentry-var? jentry-set! jmodule-env! jmodule-loaded! make-jmodule jmodule-register! make-module-error macro-fiber-frames module-file-for file-hash $import-module jimport! jexit? jexit-value jend-program! jform-end! $module/cache $module/loading $janetc/more-syspaths $janetc/compiled-module? $janetc/loads-compiled? $janetc/load-compiled $arity-fail $setdyn $fiber/getenv $fiber/setenv
+    $arith-imm $splice-list $janetc/dict-into $janetc/map-n $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber call-as-macro jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of $debug-frames $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macros-clear! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jfn-mask jfn-mask! jvar-ref jlate-ref jlate-set! jbound? jentry jentry-value jentry-var? jentry-set! jmodule-env! jmodule-loaded! make-jmodule jmodule-register! make-module-error macro-fiber-frames module-file-for file-hash $import-module jimport! jexit? jexit-value jend-program! jform-end! $module/cache $module/loading $janetc/more-syspaths $janetc/compiled-module? $janetc/loads-compiled? $janetc/load-compiled $arity-fail $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
-    $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/builtin-names $os/open $method
+    $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/builtin-names $janetc/macro-entry $os/open $method
     $net/connect $net/socket $net/listen $net/accept $net/accept-loop $net/server $net/read $net/chunk $net/write $net/close
     $net/address $net/address-unpack $net/localname $net/peername $net/recv-from $net/send-to
     $net/shutdown $net/setsockopt $net/flush
@@ -68,7 +68,7 @@
     $os/sleep $os/cd $os/getpid $os/touch $os/chmod $os/realpath $os/stat $os/date $os/mktime $os/posix-exec $sandbox
     $table/weak $table/weak-keys $table/weak-values $gccollect $gcinterval $gcsetinterval $ev/lock $ev/rwlock
     $ev/thread $ev/thread-chan $ev/acquire-lock $ev/release-lock $ev/acquire-wlock $ev/release-wlock $ev/acquire-rlock $ev/release-rlock
-    $marshal $unmarshal $env-lookup $make-image-dict $load-image-dict jregister-core!
+    $marshal $unmarshal $env-lookup $make-image-dict $load-image-dict jregister-core! set-core-macro-entry!
     $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all
     jint? jint-kind jint-v make-jint $int/s64 $int/u64 $int/to-number $int/to-bytes)
   (import (chezscheme))
@@ -1351,9 +1351,6 @@
           [(jfiber? ds) (lambda () (if (fiber-step! ds) (jfiber-last ds) no-more))]
           [(or (hashtable? ds) (string? ds) (list? ds) (symbol? ds) (jkw? ds)) (over ($->list ds))]
           [else (let ([k jnil]) (lambda () (set! k ($next ds k)) (if (eq? k jnil) no-more ($in ds k))))]))
-  ;; (janetc/tail-call f), for a prelude function that calls f in tail position: a trace shows
-  ;; it so, as calls in the prelude itself are not marked.
-  (define ($janetc/tail-call f) (set! jtf-ta f) (f))
   ;; boot.janet map-template: k is given (f x & xs) for the values of ds and of each of dss in
   ;; step, until one runs out or k returns a truthy value.
   (define ($janetc/map-n f0 ds dss k)
@@ -2824,7 +2821,11 @@
       (hashtable-set! t ($kw "value") f)
       t))
   ;; The program's own macros are in its environment, as Janet's defmacro puts them.
-  (define (jmacro-entry! name f . attrs) ($setdyn name (macro-entry f attrs)))
+  (define (jmacro-entry! env name f . attrs)
+    (let ([e (macro-entry f attrs)])
+      (hashtable-set! program-macros e f)
+      (jput-entry! env name e)))
+  (define program-macros (make-weak-eq-hashtable))   ; those entries -> their functions
   ;; Functions with &keys or &named parameters -> #(arity named-keys), named-keys a list of
   ;; keywords (&named) or #f (&keys), for the compiler's call lints (compile.c janetc_call).
   (define keys-fns (make-weak-eq-hashtable))
@@ -2836,17 +2837,58 @@
       [(k dflt) (let* ([e (current-env)] [v (if e (table-lookup e (jkey k) jnil) jnil)])
                   (cond [(not (eq? v jnil)) v]
                         [(and (symbol? k) (hashtable-ref macro-table k #f))]
+                        [(and (symbol? k) (core-entry e k))]
                         [else dflt]))]))
+  ;; What macex1 looks a form's head up with: dyn, but for lower.sls's init-ct-dyn!.
+  (define ($janetc/macro-entry k) ($dyn k))
+  ;; The entry of a core name in env's root: made when first asked for, as $root-env has only
+  ;; those of the prelude's definitions. #f for another name. lower.sls knows the core macros.
+  (define core-macro-entry (lambda (k) #f))
+  (define (set-core-macro-entry! f) (set! core-macro-entry f))
+  (define (core-datum k)
+    (case k
+      [(math/pi) $math/pi] [(math/e) $math/e] [(math/inf) $math/inf] [(math/-inf) $math/-inf] [(math/nan) $math/nan]
+      [(math/int-min) $math/int-min] [(math/int-max) $math/int-max]
+      [(math/int32-min) $math/int32-min] [(math/int32-max) $math/int32-max]
+      [(stdout) $stdout] [(stderr) $stderr] [(stdin) $stdin]
+      [(module/cache) $module/cache] [(module/loading) $module/loading] [(janet/config-bits) $janet/config-bits]
+      [(make-image-dict) $make-image-dict] [(load-image-dict) $load-image-dict]
+      [else jnil]))
+  (define (core-entry env k)
+    (and env
+         (let loop ([t env]) (or (eq? t $root-env) (let ([p (hashtable-ref protos t #f)]) (and (hashtable? p) (loop p)))))
+         (begin (fill-core-registry!)
+                (let* ([v (hashtable-ref $load-image-dict (jkey k) (core-datum k))]
+                       [e (if (eq? v jnil) (core-macro-entry k) ($make-table ($kw "value") v))])
+                  (when e (hashtable-set! $root-env (jkey k) e))
+                  e))))
   (define ($setdyn k v)
     (unless (ignored-key? k)
       (if (eq? v jnil) (hashtable-delete! (ensure-env!) (jkey k)) (hashtable-set! (ensure-env!) (jkey k) v)))
     v)
   ;; A program top-level var under runtime eval: its entry @{:ref @[v]} (with the var's
   ;; attributes) goes in the environment, and the program keeps the ref array as its storage.
-  (define (jvar-entry! name v . kvs)
+  (define (jvar-entry! env name v . kvs)
     (let ([r (make-jarray (vector v) 1)])
-      ($setdyn name (apply $make-table (append kvs (list ($kw "ref") r))))
+      (jput-entry! env name (apply $make-table (append kvs (list ($kw "ref") r))))
       r))
+  ;; Puts the entry of a definition in the environment its form is compiled in: a module's, or
+  ;; with #f the program's. The fiber that runs it may have another by then (fiber/setenv).
+  (define (jput-entry! env name e) (hashtable-set! (or env top-env) (jkey name) e) e)
+  ;; The same for a definition under (dyn :redef), whose array is that of an earlier one under it
+  ;; (specials.c defleaf and varleaf), so code compiled against that one sees the new value.
+  (define (jredef-entry! env name v . kvs)
+    (let* ([old (env-entry env name)]
+           [r (redef-ref v (and (jtable? old) (jtruthy ($get old ($kw "redef"))) ($get old ($kw "ref"))))])
+      (jput-entry! env name (apply $make-table (append kvs (list ($kw "redef") #t ($kw "ref") r))))
+      r))
+  (define (jredef-var-entry! env name v . kvs)
+    (let* ([old (env-entry env name)]
+           [r (redef-ref v (and (jtable? old) (not (jtruthy ($get old ($kw "redef")))) ($get old ($kw "ref"))))])
+      (jput-entry! env name (apply $make-table (append kvs (list ($kw "ref") r))))
+      r))
+  (define (redef-ref v old)
+    (if (jarray? old) (begin ($put old 0 v) old) (make-jarray (vector v) 1)))
   ;; As boot.janet's require, which runs a module's forms in a fiber whose environment is a new
   ;; one: that environment, now the running fiber's.
   (define (jmodule-env! file)
@@ -2858,6 +2900,7 @@
   (define (jmodule-loaded! file env outer)
     (jmodule-loading! file #f)
     ($put $module/cache file env)
+    (unless (hashtable-contains? compiled-modules file) (hashtable-set! compiled-modules file '(#f . #f)))
     ($fiber/setenv current-fiber outer))
   ;; boot.janet's module/cache and module/loading: the environments of the modules loaded, by
   ;; file, and the files being loaded. An import compiled into the program uses them as
@@ -2954,7 +2997,8 @@
            fb)))
   ;; The modules of the program whose imports ask the module system (lower.sls, import-mode),
   ;; by file, each with the hash of its source: module/find finds them and the :source loader
-  ;; runs them, unless the file has another text by now.
+  ;; runs them, unless the file has another text by now. One lowered in place, which is loaded
+  ;; once, has neither.
   (define compiled-modules (make-hashtable string-hash string=?))
   (define (jmodule-register! m hash) (hashtable-set! compiled-modules (jmodule-file m) (cons hash m)))
   (define (source-hash bv)
@@ -2973,6 +3017,7 @@
   ;; made otherwise, take the source.
   (define ($janetc/loads-compiled? file args)
     (and ($janetc/compiled-module? file)
+         (cdr (hashtable-ref compiled-modules file #f))
          (eq? ($dyn ($kw "module-make-env")) jnil)
          (let loop ([a ($->list args)])
            (or (null? a) (and (jkw? (car a)) (member (jkw-name (car a)) '("as" "prefix" "only" "export" "fresh" "exit")) (pair? (cdr a)) (loop (cddr a)))))))
@@ -3034,15 +3079,91 @@
   ;; The entry of a name that an import may have bound again, as code compiled now refers to
   ;; it: a constant's value, or a var's :ref array. core gives the core definition of a name that
   ;; has no entry.
-  (define-record-type jentry-record (fields ref value) (sealed #t))
+  (define-record-type jentry-record (fields ref value var?) (sealed #t))
   (define (jentry env name core)
     (let ([e (env-entry env name)])
       (if (table? e)
-          (let ([r ($get e ($kw "ref"))]) (make-jentry-record (and (jarray? r) r) ($get e ($kw "value"))))
-          (make-jentry-record #f (core)))))
+          (let ([r ($get e ($kw "ref"))]) (make-jentry-record (and (jarray? r) r) ($get e ($kw "value")) (entry-var? e r)))
+          (make-jentry-record #f (core) #f))))
   (define (jentry-value e) (let ([r (jentry-record-ref e)]) (if r ($get r 0) (jentry-record-value e))))
-  (define (jentry-var? e) (and (jentry-record-ref e) #t))
+  (define (jentry-var? e) (jentry-record-var? e))
+  (define (entry-var? e r) (and (jarray? r) (not (jtruthy ($get e ($kw "redef"))))))
   (define (jentry-set! e v) ($put (jentry-record-ref e) 0 v))
+  ;; ---- definitions made by code the program evaluates (lower.sls, form-guard) ----
+  ;; The entry of name where it is another definition than the one compiled code has, else #f.
+  ;; static: that one's value, or with ref? its :ref array.
+  (define (jentry-changed env name static ref?)
+    (let ([e (env-entry env name)])
+      (and (table? e)
+           (let* ([r ($get e ($kw "ref"))] [v ($get e ($kw "value"))])
+             (cond [(jarray? r) (if (and ref? (eq? r static)) #f (make-jentry-record r jnil (entry-var? e r)))]
+                   [(and (not ref?) (eqv? v static)) #f]
+                   [else (make-jentry-record #f v #f)])))))
+  ;; What a form uses for a name with entry record e (or #f): static's like.
+  (define (jentry-use e static) (cond [(not e) static] [(jentry-record-ref e)] [else (jentry-record-value e)]))
+  ;; The binding of source-globals (lower.sls) for a name that entry record e has.
+  (define (jentry-binding e) (let ([r (jentry-record-ref e)]) (if r (cons 'var r) (cons 'def (jentry-value e)))))
+  ;; Whether a form compiled for these names has the same code now. names: a list of core, names
+  ;; of Janet's core that nothing defines; macros, those of the program as it defined them;
+  ;; others, which are no macros; needs, names that have an entry. tests: the results of more tests.
+  (define (jform-ok? env names . tests)
+    (define-values (core macros others needs) (apply values names))
+    ;; varfn puts Janet's own entry of a core name in the environment.
+    (define (core-entry? n e)
+      (let ([c (table-lookup $root-env n jnil)])
+        (and (table? c) (for-all (lambda (k) (eqv? ($get e ($kw k)) ($get c ($kw k)))) '("value" "macro")) (not (jarray? ($get e ($kw "ref")))))))
+    (define (entry n) (let ([e (env-entry env n)]) (and (table? e) (not (core-entry? n e)) e)))
+    (define (macro? e) (jtruthy ($get e ($kw "macro"))))
+    (and (for-all values tests)
+         (for-all (lambda (n) (not (entry n))) core)
+         (for-all (lambda (n) (let ([e (entry n)]) (or (not e) (eq? ($get e ($kw "value")) (hashtable-ref program-macros e #f))
+                                                       (table? ($table/getproto e))))) macros)
+         (for-all (lambda (n) (let ([e (entry n)]) (not (and e (macro? e))))) others)
+         (for-all (lambda (n) (and (jbound? env n) (undeprecated? env n))) needs)))
+  (define (undeprecated? env n) (not (jtruthy ($get (env-entry env n) ($kw "deprecated")))))
+  ;; Whether name is bound, and where entry record e tells of another definition than the
+  ;; compiled one that is of the same kind, and its use needs no warning.
+  (define (jentry-ok? env name e ref?)
+    (and (jbound? env name)
+         (or (not e) (and (eq? (and (jentry-record-ref e) #t) ref?) (undeprecated? env name)))))
+  ;; Whether Janet compiles a call with n arguments, and some it splices, of the definition of
+  ;; entry record e, which is #f for the one compiled code has (compile.c janetc_call).
+  (define (jcall-ok? e n splice?)
+    (or (not e) (jentry-record-ref e)
+        (let ([v (jentry-record-value e)])
+          (cond [($cfunction? v) #t]
+                [(procedure? v)
+                 (let ([m (jfn-mask v)])
+                   (and (or (< m 0) (< n (integer-length m)))
+                        (or splice? (>= n (- (integer-length (logand m (- m))) 1)))))]
+                [(or (eq? v jnil) ($abstract? v)) #t]
+                [(jkw? v) (or splice? (> n 0))]
+                [else (if splice? (<= n 1) (= n 1))]))))
+  ;; What a macro did to a container of the program's as it was built (lower.sls, sync-containers!).
+  (define (jreplay-array! a keep . added)
+    (let loop () (when (> ($length a) keep) ($array/pop a) (loop)))
+    (for-each (lambda (x) ($array/push a x)) added))
+  (define (jreplay-buffer! b s) ($buffer/clear b) ($buffer/push-string b s))
+  (define (jreplay-table! t . kvs)
+    (let loop ([l kvs]) (unless (null? l) ($put t (car l) (cadr l)) (loop (cddr l)))))
+  ;; cli-main's run-main, where the program's main is known only now.
+  (define (jset-main-entry!)
+    (let ([e (env-entry #f 'main)])
+      (when (table? e)
+        (let ([m (jentry-value (jentry #f 'main void))])
+          (when (jtruthy m) (set! main-call (lambda () (set! jtf-ta m) ($apply m ($->list ($dyn ($kw "args")))))))))))
+  ;; The compile warnings the program's build has shown.
+  (define shown-warnings '())
+  (define (jwarnings! l) (set! shown-warnings l))
+  (define ($janetc/warned? msg level where line col)
+    (and (member (string-append ($string where ":" line ":" col ": compile warning (" level "): ") ($string msg "\n")) shown-warnings) #t))
+  ;; Runs a part of a program's or a module's text, by the prelude's run-source. env: the
+  ;; module's environment, or #f for the program's. Returns env.
+  (define (jrun-source run text env part)
+    (let-values ([(start end line col file main? rest?) (apply values part)])
+      (run (substring text start end) line col (or env ($fiber/getenv ($fiber/current))) file main?)
+      (when (and main? rest?) (jset-main-entry!))
+      env))
   ;; A name some varfn, or an import of a module that is not lowered here, may have bound by the
   ;; time it is used.
   (define (jlate-ref env name)
@@ -10156,12 +10277,13 @@
         (when (and e (table? e))
           (vector-for-each
             (lambda (k)
-              (when (and (symbol? k) (not (hashtable-contains? out k)))
+              ;; An outer environment's value replaces an inner one's (janet_env_lookup_into).
+              (when (symbol? k)
                 (let* ([entry (hashtable-ref e k jnil)]
                        [v (if (hashtable? entry)
                               (let ([v (hashtable-ref entry ($kw "value") jnil)]) (if (eq? v jnil) (hashtable-ref entry ($kw "ref") jnil) v))
                               jnil)])
-                  (unless (eq? v jnil) (hashtable-set! out k v)))))
+                  (if (eq? v jnil) (hashtable-delete! out k) (hashtable-set! out k v)))))
             (hashtable-keys e))
           ;; janetc's root env holds no entries: core bindings live in the image registry.
           ;; Reaching it stands for reaching Janet's core env, whose entries env-lookup lists.
@@ -10169,7 +10291,7 @@
               (begin
                 (fill-core-registry!)
                 (vector-for-each
-                  (lambda (k) (unless (hashtable-contains? out k) (hashtable-set! out k (hashtable-ref $load-image-dict k jnil))))
+                  (lambda (k) (hashtable-set! out k (hashtable-ref $load-image-dict k jnil)))
                   (hashtable-keys $load-image-dict)))
               (loop (hashtable-ref protos e #f)))))
       out))

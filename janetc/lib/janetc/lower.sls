@@ -172,7 +172,7 @@
             [(eq? (caar e) fn-frame-key) (loop (cdr e) (cons (cdar e) passed))]
             [(eq? (caar e) s)
              (when prog-lints
-               (let ([l (hashtable-ref deprecated-cells (car e) #f)]) (when l (lint! l (format "~a is deprecated" s)))))
+               (let ([l (hashtable-ref deprecated-cells (own-cell (car e)) #f)]) (when l (lint! l (format "~a is deprecated" s)))))
              (when unused-cands (hashtable-set! used-cells (car e) #t))
              (need-cell! (car e))
              (let ([cells (hashtable-ref destr-cells (car e) #f)]) (when (and cells (not dropped-ref?)) (use-destr! cells)))
@@ -438,7 +438,6 @@
     (set! ct-pending (make-eq-hashtable))
     (set! ct-keys '())
     (set! redef? #f)
-    (set! redef-names '())
     (set! macro-values (make-eq-hashtable))
     (set! value-names (make-eq-hashtable))
     (define-top-level-value 'jmacro-value jmacro-value ct-env)
@@ -454,9 +453,17 @@
     (set! varfns-seen '())
     (set! varfn-forms (make-eq-hashtable))
     (set! upscope-depth 0)
+    (set! form-macros '())
     (set! ct-values (make-eq-hashtable))
-    (define-top-level-value '%%ct-value ct-value ct-env)
-    (define-top-level-value '%%ct-set! (lambda (k n x) (hashtable-set! ct-values k x) (when (eq? k (ct-key n)) (ct-dirty! n x))) ct-env)
+    (define-top-level-value '%%ct-value (lambda (k n) (let ([v (ct-value k)]) (when expanding (note-read! n v)) v)) ct-env)
+    (define-top-level-value '%%ct-set!
+      (lambda (k n x)
+        (when expanding
+          (when (or evals-seen? (not (plain? x))) (want-dynamic!))
+          (note-macro-change! n))
+        (hashtable-set! ct-values k x)
+        (when (eq? k (ct-key n)) (ct-dirty! n x)))
+      ct-env)
     (define-top-level-value '%%ct-closure! (lambda (f form captures scope) (hashtable-set! ct-closures f (vector form captures scope)) f) ct-env)
     (eval '(define-syntax %ct-fn (syntax-rules () [(_ f form c s) (%%ct-closure! f form c s)])) ct-env)
     (vector-for-each
@@ -466,7 +473,9 @@
                 (define-top-level-value (rt-name (car p)) (cdr p) ct-env)
                 (register-value! (cdr p) (car p) (rt-name (car p))))
               (eval-procs))
-    (register-value! jminus-fn '- 'jminus-fn))
+    (register-value! jminus-fn '- 'jminus-fn)
+    (hashtable-clear! guarded-values)
+    (init-state!))
   ;; Whether an entry of value-names is a runtime builtin's own.
   (define (builtin-name? p) (or (eq? (cdr p) (rt-name (car p))) (eq? (cdr p) 'jminus-fn)))
   ;; A top-level name in ct-env, where each top-level form is visible to the macros after it,
@@ -486,6 +495,7 @@
   ;; self?: whether the names mean these definitions in exprs (defn).
   (define (ct-define! names exprs self?)
     (note-loaded! names)
+    (when ct-env-building? (for-each (lambda (n e) (hashtable-set! def-codes (mangle n) (cons e core-code?))) names exprs))
     (let ([before ct-keys])
       (for-each (lambda (name)
                   (let ([n (mangle name)])
@@ -515,9 +525,10 @@
           [(and (pair? expr) (not (eq? (car expr) 'quote))) (ct-need! (car expr)) (ct-need! (cdr expr))]
           [else (void)]))
   (define (ct-reference n key)
-    `(identifier-syntax [id (%%ct-value ',key)] [(set! id e) (%%ct-set! ',key ',n e)]))
+    `(identifier-syntax [id (%%ct-value ',key ',n)] [(set! id e) (%%ct-set! ',key ',n e)]))
   (define (ct-value k)
-    (let ([v (hashtable-ref ct-values k #f)])
+    ;; A module's name reaches its importers under another: both have one value.
+    (let* ([k (cond [(hashtable-ref unhoisted k #f) => ct-key] [else k])] [v (hashtable-ref ct-values k #f)])
       (if (ct-delayed? v)
           (let* ([expr (let ([e (ct-delayed-expr v)]) (if (procedure? e) (e) e))]
                  [old (filter values
@@ -525,7 +536,7 @@
                                      (let* ([n (car p)] [then (cond [(assq n (ct-delayed-keys v)) => cdr] [else n])])
                                        (and (not (eq? then (cdr p))) (mentions? expr n) (list n (ct-reference n then)))))
                                    ct-keys))]
-                 [x (ct-eval (if (null? old) expr `(let-syntax ,old ,expr)))])
+                 [x (fluid-let ([expanding #f]) (ct-eval (if (null? old) expr `(let-syntax ,old ,expr))))])
             (register-value! x (ct-delayed-name v) (ct-delayed-sym v))
             (hashtable-set! ct-values k x)
             x)
@@ -569,11 +580,255 @@
   (define (ct-replay!)
     (for-each (lambda (p)
                 (let ([n (hashtable-ref hoisted (car p) (car p))] [x (cdr p)])
-                  (when (and (memq (hashtable-ref top-vars n #f) '(var ref))
-                             (or (number? x) (string? x) (jkw? x) (boolean? x) (eq? x jnil)))
-                    (set! embed-code (cons (if (eq? (hashtable-ref top-vars n #f) 'ref) `(%ref-set! ,n ',x) `(set! ,n ',x)) embed-code)))))
+                  (when (memq (hashtable-ref top-vars n #f) '(var ref))
+                    (let ([x (quote-data x embed-env #f)])
+                      (set! embed-code (cons (if (eq? (hashtable-ref top-vars n #f) 'ref) `(%ref-set! ,n ,x) `(set! ,n ,x)) embed-code))))))
               (reverse ct-dirty))
     (set! ct-dirty '()))
+  ;; ---- the program's state in macros ----
+  ;; In Janet the forms before a macro call have run: a macro sees what they did to the program's
+  ;; vars, arrays, tables and dynamic bindings, and the forms after it see what the macro did. Here
+  ;; macros run as the program is built, when none of its forms has run. The value a macro
+  ;; reads is the same if no form before may have changed it, and what a macro assigns or adds is
+  ;; done again in the program before the form (ct-replay!, sync-containers!). A form with a macro
+  ;; that reads or changes anything else is run from its source text (dynamic-forms).
+  ;; Which definitions a form may have changed is found from the code it reaches: it is worked
+  ;; out only when a macro reads something changeable.
+  (define def-codes (make-eq-hashtable))      ; Scheme name -> (code . whether it is the prelude's)
+  (define def-infos (make-eq-hashtable))      ; Scheme name -> its code-info
+  (define ran-code '())                       ; what ran since run-effects!, reversed: (Scheme names . code)
+  (define changed-names (make-eq-hashtable))  ; those whose contents or value a form may have changed
+  (define unknown-names (make-eq-hashtable))  ; those whose value at build time may be another
+  (define macro-changed '())                  ; those a macro changed
+  (define linked-names (make-eq-hashtable))   ; name -> names whose values it may hold since a form ran
+  (define dyn-keys '())                       ; the names of the dynamic bindings a form may have set, or #t for any
+  (define (init-state!)
+    (set! def-codes (make-eq-hashtable)) (set! def-infos (make-eq-hashtable))
+    (set! ran-code '()) (set! changed-names (make-eq-hashtable)) (set! unknown-names (make-eq-hashtable))
+    (set! macro-changed '()) (set! linked-names (make-eq-hashtable)) (set! dyn-keys '()))
+  (define (note-ran! names code) (set! ran-code (cons (cons names code) ran-code)))
+  ;; Builtins that change what they are given, and those whose result or effect is not that of
+  ;; the same call made as the program is built.
+  (define (prefixed? s l) (exists (lambda (p) (let ([n (string-length p)]) (and (<= n (string-length s)) (string=? (substring s 0 n) p)))) l))
+  (define changers (make-eq-hashtable))
+  (define (builtin-effect s)
+    (or (hashtable-ref changers s #f)
+        (let* ([n (symbol->string s)]
+               [k (cond [(not (char=? (string-ref n 0) #\$)) 'none]
+                        [(or (memq s '($put $resume $cancel $propagate $sort $reverse! $table/clear $table/setproto $xprin $xprint $xprinf $xprintf
+                                       $math/rng-int $math/rng-uniform $math/rng-buffer))
+                             (prefixed? n '("$parser/")))
+                         'changes]
+                        [(memq s '($array/new $array/new-filled $array/weak $array/slice $array/peek $array/join
+                                   $buffer/new $buffer/new-filled $buffer/slice $buffer/bit $buffer/from-bytes
+                                   $os/which $os/arch $os/compiler))
+                         'none]
+                        [(prefixed? n '("$array/" "$buffer/")) 'changes]
+                        [(or (memq s '($slurp $spit $flush $eflush $pp $math/random $math/seedrandom $math/rng))
+                             (prefixed? n '("$os/" "$file/" "$print" "$prin" "$eprin" "$net/" "$filewatch/")))
+                         'outside]
+                        [(prefixed? n '("$ev/")) 'both]
+                        [else 'none])])
+          (hashtable-set! changers s k)
+          k)))
+  ;; What lowered code refers to: #(names assigned changes? outside? dynamic-keys), all of it, and the
+  ;; same of its functions alone, which is what the value it makes may do later.
+  (define (code-info e)
+    (define (fresh) (vector '() '() #f #f '()))
+    (define all (fresh))
+    (define inner (fresh))
+    (define (add! i x fn?)
+      (vector-set! all i (if (boolean? x) x (cons x (vector-ref all i))))
+      (when fn? (vector-set! inner i (if (boolean? x) x (cons x (vector-ref inner i))))))
+    (define (key x binds)
+      (let ([x (cond [(and (symbol? x) (assq x binds)) => cadr] [else x])])
+        (cond [(and (pair? x) (eq? (car x) '$kw)) (cadr x)]
+              [(and (pair? x) (eq? (car x) 'quote)) #f]   ; a definition: see evalers
+              [else #t])))
+    (let walk ([e e] [fn? #f])
+      (cond [(symbol? e)
+             (cond [(hashtable-ref unhoisted e #f) => (lambda (n) (add! 0 n fn?))]
+                   [(hashtable-contains? def-codes e) (add! 0 e fn?)]
+                   [else (case (builtin-effect e)
+                           [(changes) (add! 2 #t fn?)]
+                           [(outside) (add! 3 #t fn?)]
+                           [(both) (add! 2 #t fn?) (add! 3 #t fn?)]
+                           [else (when (eq? e '$setdyn) (add! 4 'any fn?))])])]
+            [(not (pair? e)) (void)]
+            [(eq? (car e) 'quote) (void)]
+            [(eq? (car e) '%fn-source) (walk (cadr e) fn?)]
+            [(memq (car e) '(%fn-source-outer %fn-src-let)) (walk (cadddr e) fn?)]
+            [(memq (car e) '(lambda case-lambda)) (walk (cdr e) #t)]
+            [(and (memq (car e) '(set! %ref-set! %entry-set! jcell-set!)) (symbol? (cadr e)))
+             (add! 1 (hashtable-ref unhoisted (cadr e) (cadr e)) fn?) (walk (cddr e) fn?)]
+            [(eq? (car e) '%form-set!) (walk `(%ref-set! ,@(cddr e)) fn?)]
+            [(and (eq? (car e) '%bcall) (eq? (cadr e) '$setdyn) (pair? (list-ref e 4)))
+             (let ([k (key (car (list-ref e 4)) (list-ref e 3))])
+               (when k (add! 4 (if (eq? k #t) 'any k) fn?))
+               (walk (cdddr e) fn?))]
+            [else (walk (car e) fn?) (walk (cdr e) fn?)]))
+    (cons all inner))
+  ;; The code-info of code run now, with all it reaches: its names are those of the definitions
+  ;; whose values it may use.
+  (define (reach code)
+    (define seen (make-eq-hashtable))
+    (define names '()) (define assigned '()) (define changes? #f) (define outside? #f) (define keys '())
+    (define (take! i)
+      (set! assigned (append (vector-ref i 1) assigned))
+      (when (vector-ref i 2) (set! changes? #t))
+      (when (vector-ref i 3) (set! outside? #t))
+      (set! keys (append (vector-ref i 4) keys))
+      (for-each visit (vector-ref i 0)))
+    (define (visit n)
+      (unless (hashtable-contains? seen n)
+        (hashtable-set! seen n #t)
+        (let* ([code (car (hashtable-ref def-codes n '(#f . #f)))] [fn? (function-code? code)]
+               [info (or (hashtable-ref def-infos n #f) (let ([i (code-info code)]) (hashtable-set! def-infos n i) i))])
+          (unless fn? (set! names (cons n names)))
+          (take! (cdr info))
+          (unless fn? (for-each visit (vector-ref (car info) 0)))
+          (for-each visit (hashtable-ref linked-names n '())))))
+    (take! (car (code-info code)))
+    (vector names assigned changes? outside? keys))
+  (define (run-effects!)
+    (let ([items (reverse ran-code)])
+      (set! ran-code '())
+      (for-each
+        (lambda (p)
+          (let* ([r (reach (cdr p))] [names (vector-ref r 0)] [mark! (lambda (n) (hashtable-set! changed-names n #t))])
+            (for-each mark! (vector-ref r 1))
+            (when (vector-ref r 2)
+              (for-each mark! names)
+              (when (and (pair? names) (pair? (cdr names)))
+                (for-each (lambda (n) (hashtable-set! linked-names n (append names (hashtable-ref linked-names n '())))) names)))
+            (set! dyn-keys (append (vector-ref r 4) dyn-keys))
+            (when (or (vector-ref r 3)
+                      (exists (lambda (n) (or (hashtable-contains? changed-names n) (hashtable-contains? unknown-names n) (memq n macro-changed)))
+                              (append (vector-ref r 1) names)))
+              (for-each (lambda (n) (hashtable-set! unknown-names n #t)) (car p)))))
+        items)))
+  ;; While a macro of the program runs: the containers it has read, ((value name . contents) ...), in a box.
+  (define expanding #f)
+  (define expanding-macros '())   ; the names of the macros that run, innermost first
+  (define (in-macro name thunk)
+    (if (or (not ct-env-building?) core-code?)
+        (thunk)
+        (fluid-let ([expanding-macros (if (symbol? name) (cons name expanding-macros) expanding-macros)])
+          (if expanding
+              (thunk)
+              (fluid-let ([expanding (box '())])
+                (let ([r (thunk)]) (sync-containers! (unbox expanding)) r))))))
+  (define (mutable? v)
+    (cond [(container? v) #t]
+          [(pair? v) (or (mutable? (car v)) (mutable? (cdr v)))]
+          [(vector? v) (exists mutable? (vector->list v))]
+          [(jstruct? v) (exists mutable? (vector->list (hashtable-values v)))]
+          [(or (number? v) (string? v) (symbol? v) (jkw? v) (boolean? v) (null? v) (eq? v jnil)) #f]
+          [else #t]))
+  (define (top-var? n) (and (memq (hashtable-ref top-vars n #f) '(var ref cell late)) #t))
+  ;; A macro reads v, the value of the definition with the Scheme name n.
+  (define (note-read! name v)
+    (let* ([n (hashtable-ref unhoisted name name)] [code (hashtable-ref def-codes n '(#f . #t))])
+      (unless (and (function-code? (car code)) (not (top-var? n)))
+        (run-effects!)
+        (when (or (hashtable-contains? unknown-names n)
+                  (and (or (hashtable-contains? changed-names n) (and evals-seen? (not (cdr code))))
+                       (or (top-var? n) (mutable? v))))
+          (want-dynamic!))
+        (when (mutable? v)
+          (let note ([v v])
+            (cond [(container? v)
+                   (unless (assq v (unbox expanding))
+                     (let ([c (contents-of v)])
+                       (set-box! expanding (cons (cons* v n c) (unbox expanding)))
+                       (for-each note c)))]
+                  [(pair? v) (note (car v)) (note (cdr v))]
+                  [(vector? v) (vector-for-each note v)]
+                  [(jstruct? v) (vector-for-each note (hashtable-values v))]
+                  ;; A fiber, a parser, a random number generator: what a macro does to it cannot
+                  ;; be done again.
+                  [(or (string? v) (jkw? v) (symbol? v) (number? v) (procedure? v)) (void)]
+                  [(member (jkw-name ($type v)) '("fiber" "core/rng" "core/parser" "core/channel" "core/file" "core/stream")) (want-dynamic!)]))))))
+  ;; Data a program can hold as a constant.
+  (define (plain? x)
+    (or (number? x) (string? x) (symbol? x) (jkw? x) (boolean? x) (null? x) (eq? x jnil)
+        (and (pair? x) (plain? (car x)) (plain? (cdr x)))
+        (and (vector? x) (for-all plain? (vector->list x)))
+        (and (jstruct? x) (for-all plain? (sorted-kvs x)))))
+  ;; A macro changed the value of the definition n: the values computed from it, which are made
+  ;; only when a macro reads them, may be others.
+  (define (note-macro-change! n)
+    (unless (memq n macro-changed)
+      (set! macro-changed (cons n macro-changed)))
+    (vector-for-each
+      (lambda (k)
+        (let ([v (hashtable-ref ct-values k #f)])
+          (when (ct-delayed? v)
+            (let* ([m (ct-delayed-sym v)] [code (hashtable-ref def-codes m '(#f . #t))])
+              (unless (or (cdr code) (function-code? (car code)) (eq? m n))
+                (when (memq n (vector-ref (reach (car code)) 0)) (hashtable-set! unknown-names m #t)))))))
+      (hashtable-keys ct-values)))
+  ;; What a macro did to the program's containers is done in the program too, before the form
+  ;; that calls it.
+  (define (sync-containers! read)
+    (for-each
+      (lambda (r)
+        (let* ([v (car r)] [n (cadr r)] [old (cddr r)] [new (contents-of v)])
+          (unless (and (= (length old) (length new)) (for-all eqv? old new))
+            (let ([keep (let loop ([o old] [w new] [i 0]) (if (and (pair? o) (pair? w) (eqv? (car o) (car w))) (loop (cdr o) (cdr w) (+ i 1)) i))]
+                  [target (hashtable-ref hoisted n n)])
+              ;; A container in the definition's value has no name.
+              (unless (and (hashtable-contains? top-vars target) (eq? v (ct-value (ct-key n)))) (want-dynamic!))
+              (set! embed-code
+                (cons (cond [(jarray? v)
+                             (let ([added (list-tail new keep)])
+                               (unless (for-all plain? added) (want-dynamic!))
+                               `(jreplay-array! ,(top-ref target) ,keep ,@(map (lambda (x) (quote-data x embed-env #f)) added)))]
+                            [(jbuffer? v) `(jreplay-buffer! ,(top-ref target) ,(jbuffer->string v))]
+                            [else
+                             ;; The keys, the values and the prototype.
+                             (let* ([half (quotient (length old) 2)] [olds (map cons (list-head old half) (list-head (list-tail old half) half))]
+                                    [half (quotient (length new) 2)] [news (map cons (list-head new half) (list-head (list-tail new half) half))]
+                                    [gone (remp (lambda (p) (assv (car p) news)) olds)]
+                                    [put (remp (lambda (p) (let ([o (assv (car p) olds)]) (and o (eqv? (cdr o) (cdr p))))) news)])
+                               (unless (and (eq? (car (last-pair old)) (car (last-pair new)))
+                                            (for-all (lambda (p) (and (plain? (car p)) (plain? (cdr p)))) (append gone put)))
+                                 (want-dynamic!))
+                               `(jreplay-table! ,(top-ref target)
+                                  ,@(apply append (map (lambda (p) (list (quote-data (car p) embed-env #f) '(void))) gone))
+                                  ,@(apply append (map (lambda (p) (list (quote-data (car p) embed-env #f) (quote-data (cdr p) embed-env #f)))
+                                                       (list-sort (lambda (a b) (string<? ($describe (car a)) ($describe (car b)))) put)))))])
+                      embed-code)))
+            (when (hashtable-contains? value-contents v) (hashtable-set! value-contents v new))
+            (note-macro-change! n))))
+      read))
+  ;; What a macro of the program gets for dyn and the others that look into the environment.
+  (define guarded-values (make-eq-hashtable))   ; those procedures by their names
+  (define (init-ct-dyn!)
+    (define (guarded name changes?)
+      (let* ([f (eval name ct-env)] [s (symbol->string name)]
+             [g (lambda args
+                  (when (and expanding (changes? args)) (want-dynamic!))
+                  (apply f args))])
+        (register-value! g (string->symbol (substring s 1 (string-length s))) name)
+        (hashtable-set! guarded-values name g)
+        (eval `(define ,name ',g) ct-env)))
+    (define (program-env? x) (eq? x ($curenv)))
+    (guarded '$dyn
+      (lambda (args)
+        (and (pair? args)
+             (let ([k (car args)])
+               (cond ;; That of a core name says the same in the program.
+                     [(symbol? k) (or evals-seen? (not (or (core-name? k) (hashtable-contains? core-macro-arities k)))
+                                      (bound? embed-env k) (hashtable-contains? macros k))]
+                     [(jkw? k) (run-effects!) (or (memq 'any dyn-keys) (member (jkw-name k) dyn-keys))]
+                     [else #f])))))
+    (guarded '$janetc/macro-entry (lambda (args) evals-seen?))
+    (guarded '$setdyn (lambda (args) (program-env? ($fiber/getenv ($fiber/current)))))
+    (guarded '$curenv (lambda (args) #t))
+    (guarded '$fiber/getenv (lambda (args) (and (pair? args) (program-env? ($fiber/getenv (car args))))))
+    (define-top-level-value '%%ct-root-env (lambda () (when expanding (want-dynamic!)) $root-env) ct-env)
+    (eval '(define-syntax $root-env (identifier-syntax (%%ct-root-env))) ct-env))
   (define macro-failures (make-weak-eq-hashtable))   ; the errors of macros -> their fibers
   (define (failed-macro-fiber c) (hashtable-ref macro-failures c #f))
   ;; Under runtime eval a macro sees its form as (dyn :macro-form), for maclintf.
@@ -653,6 +908,7 @@
            (cond [(core-public h) (core h)]
                  [(memq h core-specials) #f]
                  [core-code? (core (prelude-name h))]
+                 [(memq h form-macros) #f]
                  [(hashtable-ref macros h #f)]
                  [(hashtable-contains? top-defs h) #f]
                  [(let ([e (eval-entry h)]) (and (jtable? e) e))
@@ -661,6 +917,9 @@
                  [(and (core-visible? h) (core (hashtable-ref prelude-public h #f)))]
                  [else #f]))
          (boot-expander x env))))
+  ;; The macros the top-level form being lowered, an upscope or one that is evaluated, defined
+  ;; so far. Janet compiles the whole form first, where they are functions.
+  (define form-macros '())
   ;; ---- core macros janetc lowers itself ----
   ;; Their handlers (special) take the forms these macros are for. Of any other call, janetc makes
   ;; what boot.janet's macro does: its expansion, its error or its lints. The macro's function that
@@ -754,7 +1013,7 @@
                        (let ([top (filter (lambda (b) (or (core-public (car b)) (hashtable-ref top-vars (mangle (car b)) #f))) env)])
                          `(letrec ([%thunk (%tf-fn "thunk" ,(frame-source) %thunk %thunk (lambda () (%thunk-body ,(lower-top x top #t))))])
                             %thunk))))])
-        (run-thunk thunk)))
+        (in-macro #f (lambda () (run-thunk thunk)))))
     (case name
       [(comptime) value]
       [(compif) (case-lambda [(c then) (if (jtruthy (value c)) then jnil)]
@@ -764,7 +1023,7 @@
   ;; Janet macros that define or import, which lower-body* handles under their plain names.
   (define definers '(defn defmacro defn- defmacro- def- var- import use))
   (define (expansion-of m x)
-    (fluid-let ([cur-map (or (map-pos x) cur-map)]) (expand-once x (lambda () (call-macro m x)))))
+    (fluid-let ([cur-map (or (map-pos x) cur-map)]) (expand-once x (lambda () (in-macro (car x) (lambda () (call-macro m x)))))))
 
   ;; ---- operations Janet drops ----
   ;; Janet compiles (+ x 1), (in x k) and the like to an instruction, which its optimizer
@@ -824,10 +1083,10 @@
   ;; A global name as (janetc bytecode) takes it: its value matters when it is a core function
   ;; or a literal.
   (define (dropped-global n env)
-    (define (known v) (if (or (number? v) (string? v) (jkw? v) (boolean? v) (eq? v jnil)) v some-function))
+    (define (known v) (if (or (number? v) (string? v) (jkw? v) (boolean? v) (eq? v jnil) (core-function? v)) v some-function))
     (define some-function void)
     (define pub (core-public n))
-    (define cell (and (not pub) (assq n env)))
+    (define cell (and (not pub) (own-cell (assq n env))))
     (cond [(hashtable-ref const-aliases cell #f) => (lambda (a) (dropped-global (car a) (remq cell (cdr a))))]
           [(and cell (or (hashtable-ref const-cells cell #f) (eq? (cdr cell) 'fn)))
            (let ([i (hashtable-ref const-call-info cell #f)])
@@ -863,6 +1122,7 @@
                  (hashtable-delete! maybe-macros m)
                  (need-name! (car x)))
                (let ([y (expansion)])
+                 (guard-names! y)
                  ;; Under runtime eval, what a macro of the program expands to may need more of
                  ;; the prelude.
                  (when (and eval-env (not eval-isolated?)) (eval-load-prelude! (list y)))
@@ -1116,7 +1376,7 @@
       (if (pair? x) (or (mentions? (car x) names) (mentions? (cdr x) names)) (memq x names)))
     (cond [(symbol? e) e]
           [(not (pair? e)) #f]
-          [(memq (car e) '(%ref-get %late-ref %entry-ref jcell-ref jlate-ref)) e]
+          [(memq (car e) '(%ref-get %late-ref %entry-ref %form-ref jcell-ref jlate-ref)) e]
           [(and (eq? (car e) '$get) (pair? (cadr e)) (eq? (car (cadr e)) 'quote) (jarray? (cadr (cadr e)))) e]   ; under eval
           [(hashtable-ref set-slots e #f)]
           [(eq? (car e) '%pos) (slot-of (cadddr e))]
@@ -1171,35 +1431,34 @@
    (if (and (in-process?) (not quasi?))
     `',(quoted-value x)
     (let qd ([x x] [level 0])
-      (define (q x) (qd x level))
       ;; Inside a quasiquote ,;x splices x into the enclosing sequence; ;x alone is data.
-      (define (splice-of i)
+      (define (splice-of i level)
         (and quasi? (= level 0) (pair? i)
              (eq? (car i) 'unquote) (pair? (cdr i)) (splice-form? (cadr i))
              (cadr i)))
-      (define (seq items)
-        (if (exists splice-of items)
-            (placed (ordered-append (map (lambda (i) (let ([e (splice-of i)]) (if e (cons #t (lower-spliced e env)) (cons #f (q i))))) items)))
-            (ordered 'list (map q items))))
+      (define (seq items level)
+        (if (exists (lambda (i) (splice-of i level)) items)
+            (placed (ordered-append (map (lambda (i) (let ([e (splice-of i level)]) (if e (cons #t (lower-spliced e env)) (cons #f (qd i level))))) items)))
+            (ordered 'list (map (lambda (i) (qd i level)) items))))
       ;; A quoted tuple keeps the reader's source position (tuple/sourcemap), as in Janet.
       (define (keep-map x e)
         (let ([m (if quasi? '#(-1 -1) ($tuple/sourcemap x))])
           (if (eqv? (vector-ref m 0) -1) e `($tuple/setmap ,e ,(vector-ref m 0) ,(vector-ref m 1)))))
       (cond
         [(and quasi? (pair? x) (eq? (car x) 'unquote) (pair? (cdr x)))
-         (if (= level 0) (lower (cadr x) env) `(list 'unquote ,(qd (cadr x) (- level 1)) ,@(map q (cddr x))))]
+         (if (= level 0) (lower (cadr x) env) (seq x (- level 1)))]
         [(and quasi? (pair? x) (eq? (car x) 'quasiquote) (pair? (cdr x)))
-         `(list 'quasiquote ,@(map (lambda (i) (qd i (+ level 1))) (cdr x)))]
+         (seq x (+ level 1))]
         [(or (null? x) (and (vector? x) (mutable-vector? x) (fx= (vector-length x) 0))) ''#()]
-        [(list? x) (keep-map x (seq x))]
+        [(list? x) (keep-map x (seq x level))]
         ;; A tuple made when a macro ran (see macro-result).
-        [(and (vector? x) (mutable-vector? x)) (seq (vector->list x))]
+        [(and (vector? x) (mutable-vector? x)) (seq (vector->list x) level)]
         ;; A quoted array, table or buffer is one object, the same each time it is evaluated.
         [(and (container? x) (not quasi?) (not source-form?)) (value-ref x env)]
         ;; A quoted [...] keeps its brackets; see bracket-tuple? in the runtime.
-        [(vector? x) (keep-map x `(apply $tuple/brackets ,(seq (vector->list x))))]
-        [(jarray? x) `(list->jarray ,(seq ($->list x)))]
-        [(hashtable? x) `(apply ,(if (jtable? x) '$make-table '$make-struct) ,(seq (sorted-kvs x)))]
+        [(vector? x) (keep-map x `(apply $tuple/brackets ,(seq (vector->list x) level)))]
+        [(jarray? x) `(list->jarray ,(seq ($->list x) level))]
+        [(hashtable? x) `(apply ,(if (jtable? x) '$make-table '$make-struct) ,(seq (sorted-kvs x) level))]
         [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]
         [(jint? x) `(make-jint ',(jint-kind x) ,(jint-v x))]
         [(symbol? x) `',x]
@@ -1236,13 +1495,17 @@
   (define (source-globals x env)
     (define names (make-eq-hashtable))
     (define acc '())
-    (define (binding n)
-      (let ([cell (assq n env)])
-        (cond [(not cell) (let ([e (eval-entry n)]) (and (jtable? e) `',e))]
+    (define (binding n) (cell-binding n (assq n env)))
+    (define (cell-binding n cell)
+      (define own (own-cell cell))
+      (let ([v (and form-guard (not (in-process?)) (not (and cell (eq? own cell)))
+                    (cond [cell (form-entry n cell)] [(assq n form-entries) => cdr] [else #f]))])
+        (cond [v `(if ,v (jentry-binding ,v) ,(and cell (cell-binding n own)))]
+              [(not cell) (let ([e (eval-entry n)]) (and (jtable? e) `',e))]
               [(or (hashtable-ref top-locals cell #f) (memq (cdr cell) '(late entry))) #f]
               [(eq? (cdr cell) 'ref) `(cons 'var ,(mangle n))]
-              [(cell? env n) #f]
-              [(and (or (hashtable-ref const-cells cell #f) (eq? (cdr cell) 'fn)) (not (memq n redef-names)))
+              [(hashtable-ref cell-cells cell #f) #f]
+              [(or (hashtable-ref const-cells cell #f) (eq? (cdr cell) 'fn))
                `(cons 'def ,(mangle n))]
               [else `(cons 'var ($make-array ,(mangle n)))])))
     (let scan ([x x])
@@ -1884,6 +2147,10 @@
   (define hoisting #f)
   ;; The definitions of the modules hoisted out of the program-level form being lowered, reversed.
   (define hoist-code '())
+  ;; Those of a program that evaluates code: made as it starts, for its forms that are run from
+  ;; their source. A form's code holds that of the forms after it, which add theirs first.
+  (define early-code '())
+  (define early-place #f)   ; the begin form for them, before the program's first form
   ;; The Scheme names bound at the top level of the module being hoisted.
   (define hoist-names '())
   ;; Those of them whose value the code so far gives to the module's program-level variables.
@@ -1900,6 +2167,7 @@
   ;; The Scheme name of a binding of a hoisted module -> the program-level variable that holds
   ;; its value (a var's :ref array) once the module is loaded.
   (define hoisted (make-eq-hashtable))
+  (define unhoisted (make-eq-hashtable))   ; the reverse
   (define (out-name n)
     (let ([s (symbol->string n)]) (string->symbol (string-append "$:^" (substring s 2 (string-length s))))))
   ;; Extensions of the scope by the imports nested in the top-level form being lowered, made
@@ -1935,8 +2203,9 @@
     (set! imported (make-hashtable string-hash string=?))
     (set! module-scope #f) (set! module-count 0) (set! base-env #f)
     (set! modules-touched? #f) (set! modules-touched-yet? #f) (set! exit-set? #f)
-    (set! hoisting #f) (set! hoist-code '()) (set! hoist-names '()) (set! hoisted (make-eq-hashtable))
+    (set! hoisting #f) (set! hoist-code '()) (set! early-code '()) (set! hoist-names '()) (set! hoisted (make-eq-hashtable)) (set! unhoisted (make-eq-hashtable))
     (set! pending-imports '()) (set! maybe-macros (make-eq-hashtable)) (set! form-entries '())
+    (init-evalers!)
     (set! program-own (make-eq-hashtable))
     (set! top-vars (make-eq-hashtable)))
   ;; Before a top-level definition binds names (its value already lowered): a module's name, or
@@ -1974,11 +2243,11 @@
                               (filter values
                                       (map (lambda (k v) (and (not (hashtable-ref private k #f)) (list k v)))
                                            (vector->list ks) (vector->list vs))))))]
-          [(or (hashtable-ref seen (caar e) #f) (not (memq (cdar e) '(var fn ref late)))) (loop (cdr e) vars)]
+          [(or (hashtable-ref seen (caar e) #f) (not (memq (cdr (own-cell (car e))) '(var fn ref late)))) (loop (cdr e) vars)]
           [else (let ([n (caar e)])
                   (hashtable-set! seen n #t)
                   (loop (cdr e) (if (hashtable-ref private n #f) vars
-                                    (cons (list n (car e) (mangle n)) vars))))]))))
+                                    (cons (list n (own-cell (car e)) (mangle n)) vars))))]))))
   ;; Binds a module's exports in the scope being lowered, as boot.janet's merge-module: returns
   ;; the extended env. nested?: for an import that may not have run (see modules above); entries
   ;; for one that may also have bound other values than the module's own, all read from their
@@ -2007,7 +2276,7 @@
         (let ([cells (map (lambda (x)
                             (let* ([new (new-name (car x))] [cell (cadr x)] [conflict? (and nested? (or (eq? nested? 'entries) (known? new)))]
                                    [c (cons new (if conflict? 'entry (cdr cell)))])
-                              (cond [conflict? (hashtable-set! entry-cells c (vector env (caddr x)))]
+                              (cond [conflict? (hashtable-set! entry-cells c (vector env (caddr x) #f))]
                                     [nested? (hashtable-set! maybe-cells c #t)])
                               (hashtable-set! renames new (caddr x))
                               (mark-top-defs! (list new))
@@ -2096,14 +2365,20 @@
     (if (eq? (car f) 'use)
         (map (lambda (p) (list p ($kw "prefix") "")) (cdr f))
         (list (cdr f))))
-  ;; The forms that stand for an import form f, at top level or (nested?) anywhere else.
+  ;; The forms that stand for an import form f, at top level or (nested?) anywhere else. At top
+  ;; level the modules of a use after the first are left in a form for later: the first may load
+  ;; them itself.
   (define (load-modules f nested?)
-    (let* ([forms (apply append (map (lambda (spec) (load-module spec (eq? (car f) 'use) nested?)) (import-specs f)))]
+    (let* ([specs (import-specs f)]
+           [later (if (or nested? (null? specs) (null? (cdr specs))) '() (list (at-import (cons (car f) (cddr f)))))]
+           [specs (if (null? later) specs (list (car specs)))]
+           ;; use puts its calls of import* in a do, where the last is a tail call.
+           [last (and (eq? (car f) 'use) (null? later) (pair? specs) (car (last-pair specs)))]
+           [forms (apply append (map (lambda (spec) (load-module spec (eq? spec last) nested?)) specs))]
            [end (if (null? forms) #f (last-pair forms))])
-      ;; use puts its calls of import* in a do, where the last is a tail call.
-      (if (and (eq? (car f) 'use) end (pair? (car end)) (eq? (caar end) (core-sym 'import*)))
+      (if (and last end (pair? (car end)) (eq? (caar end) (core-sym 'import*)))
           (append (list-head forms (- (length forms) 1)) (list (at-import (list 'do (car end)))))
-          forms)))
+          (append forms later))))
   ;; Code that stands for the import form being lowered, at its position.
   (define (at-import x) (if cur-map ($tuple/setmap x (car cur-map) (cdr cur-map)) x))
   ;; How an import is resolved is decided here, and only here (README, Modules):
@@ -2178,7 +2453,8 @@
             (let ([new (filter (lambda (n) (not (memq n signals)))
                                (apply append (map definer-names (filter (lambda (f) (names? (cddr f) signals)) fns))))])
               (if (null? new) (and (names? others signals) #t) (grow (append new signals))))))))
-  (define (load-module spec use? nested?)
+  ;; tail?: whether its call of import* is a tail call the form's frame is gone for.
+  (define (load-module spec tail? nested?)
     (let* ([path (path-string (car spec))]
            [opts (cdr spec)]
            [found (and (not eval-env) (import-file path current-dir))]
@@ -2214,8 +2490,12 @@
            [import-form (lambda (m) (at-import (list '|janetc import| (or (minfo-var m) (minfo-file m)) prefix (and export? #t) only
                                                          (if (minfo-exports m) (map car (cadr (minfo-exports m))) '())
                                                          (and nested? (char=? (string-ref path 0) #\.) (string? fn-source-file) (cons path fn-source-file))
-                                                         (and exit? #t))))]
-           [run-import (lambda (path opts) (at-import (import-call path opts)))])
+                                                         (and exit? #t) (and tail? (not nested?)))))]
+           [run-import (lambda (path opts) (at-import (import-call path opts)))]
+           ;; So that the module system has the module without its file.
+           [register! (lambda (m)
+                        (when (and (minfo-var m) (minfo-exports m))
+                          (set! hoist-code (cons `(jmodule-register! ,(minfo-var m) ',(file-hash file)) hoist-code))))])
       (cond
         [eval-env (list (run-import path opts))]
         [(eq? mode 'run-time)
@@ -2231,12 +2511,13 @@
          ;; One lowered in place before is lowered again, as the program may load it again; one
          ;; still being lowered is the module that imports itself.
          (let ([m (let ([m (hashtable-ref imported file #f)]) (if (and m (or (minfo-var m) (not (minfo-exports m)))) m (hoist-module! file #f)))])
-           (when (and (minfo-var m) (minfo-exports m))
-             (set! hoist-code (cons `(jmodule-register! ,(minfo-var m) ',(file-hash file)) hoist-code)))
+           (register! m)
            (bind-after! m)
            (list (run-import path opts)))]
-        [(or nested? (and (not (hashtable-ref imported file #f)) (may-end? (read-janet-program (jnative file)))))
+        [(or nested? (and (not (hashtable-ref imported file #f)) (or evals-seen? (member file evaling-modules) (may-end? (read-janet-program (jnative file))))))
          (let ([m (or (and (not fresh?) (hashtable-ref imported file #f)) (hoist-module! file fresh?))])
+           ;; The import may be run from its source.
+           (when ref-vars? (register! m))
            (bind-after! m)
            (list (import-form m)))]
         [(and (not fresh?) (hashtable-ref imported file #f))
@@ -2253,7 +2534,7 @@
           (let ([forms (read-janet-program (jnative file))] [p cur-map] [m (make-minfo file #f #f #f)])
             (hashtable-set! imported file m)
             (note-definitions! forms)
-            `((|janetc begin module| ,(vector file module-in (if p (car p) 0) (if p (cdr p) 0) (if exit? 'exit use?)))
+            `((|janetc begin module| ,(vector file module-in (if p (car p) 0) (if p (cdr p) 0) (if exit? 'exit tail?)))
               ,@forms
               (|janetc end module| ,(lambda (exports)
                                       (minfo-exports-set! m exports)
@@ -2263,7 +2544,7 @@
   ;; before the top-level form being lowered, and returns its minfo. At its end, the thunk puts
   ;; the values of its top-level bindings in variables of the program.
   (define (hoist-module! file fresh?)
-    (let* ([var (temp "m")] [forms (read-janet-program (jnative file))] [m (make-minfo file #f var (may-end? forms))] [module (vector file #f 0 0 #f)] [code #f])
+    (let* ([var (temp "m")] [forms (read-janet-program (jnative file))] [m (make-minfo file #f var (or (may-end? forms) (and (member file evaling-modules) #t)))] [module (vector file #f 0 0 #f)] [code #f])
       (hashtable-set! imported file m)
       (set! embed-vars (cons var embed-vars))
       ;; A macro may run the import too.
@@ -2272,9 +2553,9 @@
       (fluid-let ([fn-depth 0] [break-target #f] [defn-self #f] [ct-lowering? #f] [core-code? #f]
                   [scope-stack '()] [module-in #f] [renames renames] [module-scope module-scope] [macros macros]
                   [top-defs top-defs] [runtime-prefixes runtime-prefixes] [current-dir current-dir] [fn-source-file fn-source-file]
-                  [upscope-depth 0] [varfns-top '()] [varfns-seen '()] [redef? #f] [form-seq form-seq]
+                  [upscope-depth 0] [form-macros '()] [varfns-top '()] [varfns-seen '()] [redef? #f] [form-seq form-seq]
                   [pending-imports '()] [form-entries '()] [ct-dirty '()] [cur-map #f] [block-map #f]
-                  [hoisting (box #f)] [hoist-names '()] [hoist-set '()])
+                  [hoisting (box #f)] [hoist-names '()] [hoist-set '()] [evals-yet? #f] [evals-pending? #f] [cur-form #f] [form-guard #f])
         (let* ([table (jmacro-table)]
                [body (lower-body*
                        `((|janetc begin module| ,module) ,@forms
@@ -2286,9 +2567,9 @@
                                  (lambda (p)
                                    (let ([o (cdr p)])
                                      (hashtable-set! hoisted (car p) o)
+                                     (hashtable-set! unhoisted o (car p))
                                      (hashtable-set! top-vars o (hashtable-ref top-vars (car p) #f))
-                                     (hashtable-set! ct-pending o #t)
-                                     (hashtable-set! ct-values o (make-ct-delayed #f o (car p) ct-keys))))
+                                     (hashtable-set! ct-pending o #t)))
                                  outs)
                                ;; What is lowered in the module's scope from now on (closure-code) is
                                ;; outside its thunk.
@@ -2314,9 +2595,9 @@
                         [(and (jkw? (car o)) (string=? (jkw-name (car o)) "only")) (cons* (car o) (list 'quote (cadr o)) (loop (cddr o)))]
                         [else (cons* (car o) (cadr o) (loop (cddr o)))]))))
   ;; The module being lowered, for the thunk frames of a stack trace (lower-program,
-  ;; module-thunk): #(file importer line column use?), its file as Janet names it, the
+  ;; module-thunk): #(file importer line column tail?), its file as Janet names it, the
   ;; importing module's own entry (#f for the program, or in a hoisted module) and the import's
-  ;; position. use? is exit for an import with :exit true, whose errors end the program there.
+  ;; position. tail? is exit for an import with :exit true, whose errors end the program there.
   ;; The code of a top-level (eval 'form) lowered in place (top-eval-form) is under an entry
   ;; that ends with eval, since it runs in a thunk of its own too.
   (define module-in #f)
@@ -2328,10 +2609,10 @@
       [(|janetc begin module|)
        (let ([file (vector-ref (cadr f) 0)] [outer (temp "env")] [own (temp "env")])
          (set! scope-stack (cons (list env renames module-scope macros current-dir fn-source-file module-in
-                                       (list upscope-depth varfns-top varfns-seen (jmacro-table) top-defs runtime-prefixes) outer)
+                                       (list upscope-depth varfns-top varfns-seen (jmacro-table) top-defs runtime-prefixes evals-yet? form-macros) outer)
                                  scope-stack))
          (set! module-in (cadr f))
-         (set! upscope-depth 0) (set! varfns-top '()) (set! varfns-seen '())
+         (set! upscope-depth 0) (set! varfns-top '()) (set! varfns-seen '()) (set! evals-yet? #f) (set! form-macros '())
          (jmacro-table! (hashtable-copy (or base-macro-table (jmacro-table)) #t))
          (set! module-count (+ module-count 1))
          (set! renames (make-eq-hashtable))
@@ -2349,7 +2630,8 @@
          (set! scope-stack (cdr scope-stack))
          (set! renames (cadr s)) (set! module-scope (caddr s)) (set! macros (cadddr s))
          (set! current-dir (list-ref s 4)) (set! fn-source-file (list-ref s 5)) (set! module-in (list-ref s 6))
-         (apply (lambda (depth top seen table defs prefixes)
+         (apply (lambda (depth top seen table defs prefixes evals? form)
+                  (set! evals-yet? evals?) (set! form-macros form)
                   (set! upscope-depth depth) (set! varfns-top top) (set! varfns-seen seen) (jmacro-table! table) (set! top-defs defs) (set! runtime-prefixes prefixes)) (list-ref s 7))
          (if (caddr f)   ; in place
              `(begin (jmodule-loaded! ,file ,own ,(list-ref s 8))
@@ -2374,6 +2656,205 @@
     (let ([s (symbol->string x)])
       (exists (lambda (p) (and (< (string-length p) (string-length s)) (string=? p (substring s 0 (string-length p)))))
               runtime-prefixes)))
+
+  ;; ---- definitions made by code the program evaluates --------------------------------
+  ;; Janet compiles a top-level form once the forms before it have run, so it sees what an eval in
+  ;; one of them defined. Code compiled here is bound to the program's own definitions. The
+  ;; two agree unless evaluated code changed the environment, which only a form whose code
+  ;; reaches one of evalers can do. After such a form (evals-yet?), each top-level form
+  ;; compares, before it runs, the entries of the names it refers to with what it was compiled
+  ;; for:
+  ;; - a definition of the program's or a module's is kind entry from then on: the form reads the
+  ;;   entry's value if that is another one (form-entry);
+  ;; - an unknown name is read from its entry, which must be there;
+  ;; - for a name that is a macro now, or a core name or a macro that is defined again, the form
+  ;;   has other code in Janet. The rest of the program is then run from its source text, by
+  ;;   run-context (run-source in the prelude).
+  ;; A form that cannot be compiled ahead of time after an eval, for the names it needs may be
+  ;; macros that eval defines, is run from its source text alone (dynamic-forms).
+  ;; Code that nothing evaluated precedes has none of this.
+  (define evals-yet? #f)
+  (define evals-seen? #f)      ; whether one came anywhere before, in the program or its modules
+  (define evals-found? #f)     ; whether a form that may was found as the program was lowered before
+  (define evals-pending? #f)   ; whether the form being lowered may evaluate code
+  ;; The Scheme names of the functions that may, builtins and functions that call one of them.
+  (define evalers (make-eq-hashtable))
+  (define (init-evalers!)
+    (set! evals-yet? #f) (set! evals-seen? #f) (set! evals-pending? #f)
+    (set! source-texts '())
+    (set! dynamic-macros '())
+    (set! evalers (make-eq-hashtable))
+    (for-each (lambda (n) (hashtable-set! evalers n #t)) '($eval $compile $curenv $fiber/getenv $root-env $setdyn)))
+  ;; Whether lowered code may change the environment other than by its own definitions.
+  (define (may-eval? e)
+    (define dyn-entry? #f)   ; whether it looks up the entry of a symbol, which it could change
+    (define puts? #f)
+    ;; The key of a dynamic binding, or the name of a varfn, whose effect after-varfns sees.
+    (define (harmless? k)
+      (cond [(pair? k)
+             (or (eq? (car k) '$kw)
+                 (and (eq? (car k) 'quote) (symbol? (cadr k)) (or (memq (cadr k) varfns-top) (memq (cadr k) varfns-seen))))]
+            [(symbol? k)
+             (let* ([s (symbol->string k)] [n (string-length s)])
+               (and (> n 4) (char=? (string-ref s (- n 1)) #\*)
+                    (exists (lambda (i) (and (memv (string-ref s i) '(#\: #\space)) (char=? (string-ref s (+ i 1)) #\*))) (iota (- n 2)))))]
+            [else #f]))
+    (define (walk e)
+      (cond [(symbol? e) (when (memq e '($put $put-in $table/setproto)) (set! puts? #t)) (hashtable-contains? evalers e)]
+            [(not (pair? e)) #f]
+            [(eq? (car e) 'quote) #f]
+            ;; A function's source form, for disasm and marshal.
+            [(eq? (car e) '%fn-source) (walk (cadr e))]
+            [(memq (car e) '(%fn-source-outer %fn-src-let)) (walk (cadddr e))]
+            [(and (eq? (car e) '%bcall) (memq (cadr e) '($dyn $setdyn)) (pair? (list-ref e 4)))
+             (let* ([a (car (list-ref e 4))] [k (cond [(and (symbol? a) (assq a (list-ref e 3))) => cadr] [else a])])
+               (if (harmless? k)
+                   (walk (cdddr e))
+                   (begin (set! dyn-entry? #t) (or (eq? (cadr e) '$setdyn) (walk (cdddr e))))))]
+            [else (let ([a (walk (car e))]) (or (walk (cdr e)) a))]))
+    (let ([e? (walk e)]) (or e? (and dyn-entry? puts?))))
+  (define (function-code? e)
+    (and (pair? e) (memq (car e) '(lambda letrec %tf-fn %opt-fn %fn-source %fn-source-outer %fn-src-let %ct-fn))))
+  ;; Notes the code e of a top-level form, or of the value of its definition of names (Scheme names).
+  (define (note-evals! e names)
+    (unless (or (in-process?) (> fn-depth 0))
+      (when (and ct-env-building? (not core-code?) (not (function-code? e))) (note-ran! names e))
+      (when (may-eval? e)
+        (for-each (lambda (n) (hashtable-set! evalers n #t)) names)
+        (unless (or core-code? (function-code? e)) (set! evals-pending? #t)))))
+  ;; The environment for the forms after one that may evaluate code.
+  (define (entries-env env)
+    (cond [(or (null? env) (eq? env base-env)) env]
+          [else
+           (let ([cell (car env)] [rest (entries-env (cdr env))])
+             (cons (if (memq (cdr cell) '(var fn ref))
+                       (let ([c (cons (car cell) 'entry)])
+                         (hashtable-set! entry-cells c (vector env (mangle (car cell)) #t))
+                         c)
+                       cell)
+                   rest))]))
+  ;; The cell a definition of the program's had before entries-env, or the cell itself.
+  (define (own-cell cell)
+    (let ([v (and cell (eq? (cdr cell) 'entry) (hashtable-ref entry-cells cell #f))])
+      (if (and v (vector-ref v 2)) (car (vector-ref v 0)) cell)))
+  ;; The variable of form-entry for a name evaluated code may have defined, else #f.
+  (define (evaluated-entry x env)
+    (and form-guard (symbol? x) (not (in-process?))
+         (let ([code (lower-symbol (canon x env) env)])
+           (cond [(and (pair? code) (eq? (car code) '%form-ref)) (cadr code)]
+                 [(and (pair? code) (eq? (car code) '%entry-ref) (not (bound? env (canon x env)))) (cadr code)]
+                 [else #f]))))
+  ;; What the form being lowered was compiled for (see form-guard): the names it mentions, by what
+  ;; they were, the unknown names it needs, further tests, and the bindings of the variables
+  ;; that hold the entries.
+  (define-record-type guard-record
+    (fields env (mutable core) (mutable macros) (mutable others) (mutable needs) (mutable tests) (mutable lets) seen))
+  (define form-guard #f)
+  (define (guard-names! x)
+    (when form-guard
+      (let ([g form-guard])
+        (let walk ([x x])
+          (cond [(symbol? x)
+                 (unless (hashtable-contains? (guard-record-seen g) x)
+                   (hashtable-set! (guard-record-seen g) x #t)
+                   (cond [(or (memq x core-specials) (core-public x)) (void)]
+                         [(hashtable-ref macros x #f) (guard-record-macros-set! g (cons x (guard-record-macros g)))]
+                         [(or (bound? (guard-record-env g) x) (not (core-name? x))) (guard-record-others-set! g (cons x (guard-record-others g)))]
+                         [else (guard-record-core-set! g (cons x (guard-record-core g)))]))]
+                [(or (pair? x) (vector? x) (jarray? x) (hashtable? x))
+                 (unless (hashtable-contains? (guard-record-seen g) x)
+                   (hashtable-set! (guard-record-seen g) x #t)
+                   (cond [(pair? x) (walk (car x)) (walk (cdr x))]
+                         [(vector? x) (vector-for-each walk x)]
+                         [(jarray? x) (for-each walk ($->list x))]
+                         [else (for-each walk (sorted-kvs x))]))])))))
+  (define (guard-test! t) (guard-record-tests-set! form-guard (cons t (guard-record-tests form-guard))))
+  ;; The variable that holds what an entry has now, for a name of kind entry (cell), or for an
+  ;; unknown one (#f): #f where that is the definition the form was compiled for.
+  (define (form-entry x cell)
+    (cond [(assq (or cell x) form-entries) => cdr]
+          [else
+           (let* ([v (temp "e")] [n (and cell (vector-ref (hashtable-ref entry-cells cell #f) 1))]
+                  [ref? (and n (eq? (hashtable-ref top-vars n #f) 'ref))])
+             (set! form-entries (cons (cons (or cell x) v) form-entries))
+             ;; setdyn may have removed it.
+             (if cell
+                 (guard-test! `(jentry-ok? ,(scope-env) ',x ,v ,ref?))
+                 (guard-record-needs-set! form-guard (cons x (guard-record-needs form-guard))))
+             (guard-record-lets-set! form-guard
+               (cons `(,v ,(if cell `(jentry-changed ,(scope-env) ',x ,(if ref? n (top-ref n)) ,ref?) `(jentry ,(scope-env) ',x void)))
+                     (guard-record-lets form-guard)))
+             ;; What the form uses: the value it has as a constant, or a var's array.
+             (when cell
+               (let ([u (temp "u")])
+                 (hashtable-set! entry-uses v u)
+                 (guard-record-lets-set! form-guard
+                   (cons `(,u (jentry-use ,v ,(if ref? n (top-ref n)))) (guard-record-lets form-guard)))))
+             v)]))
+  (define entry-uses (make-weak-eq-hashtable))   ; variables of form-entry -> those
+  ;; code, the forms from the one being lowered on, where they may run as compiled. env: the
+  ;; code of its scope's environment (scope-env).
+  (define (guarded g env code rest)
+    ;; One call of few arguments, for the reason run-source-code gives.
+    (let ([test `(jform-ok? ,env '(,(guard-record-core g) ,(guard-record-macros g) ,(guard-record-others g) ,(guard-record-needs g))
+                            ,@(reverse (guard-record-tests g)))])
+      `(let* ,(reverse (guard-record-lets g)) (if ,test ,code ,rest))))
+  ;; ---- source text ----
+  ;; The text of each file some forms of which may be run from it, with its variable.
+  (define source-texts '())
+  (define (source-text file)
+    (cond [(assoc file source-texts) => cdr]
+          [else
+           (let ([p (cons (temp "text") (let ([b (call-with-port (open-file-input-port (jnative file)) get-bytevector-all)]) (if (eof-object? b) "" (bv->s b))))])
+             (set! source-texts (cons (cons file p) source-texts))
+             p)]))
+  (define (form-place x)
+    (let-values ([(form at) (placed-form x)]) (or at (sourcemap-of form))))
+  (define (text-offset text p)
+    (let loop ([i 0] [line 1])
+      (if (= line (car p)) (+ i (cdr p) -1) (loop (+ i 1) (if (char=? (string-ref text i) #\newline) (+ line 1) line)))))
+  ;; Whether x is a form of the program's or a module's source.
+  (define (user-form? x)
+    (not (and (pair? x) (symbol? (car x)) (not (memq (car x) '(|janetc at| |janetc in|)))
+              (let ([s (symbol->string (car x))]) (and (> (string-length s) 7) (string=? (substring s 0 7) "janetc "))))))
+  ;; Code that runs the first of forms, or all to the end of the file, from the source text. It
+  ;; is one call without computed arguments: a long program has it for each form, and takes ten
+  ;; times as long to compile with a few calls more in each.
+  (define (run-source-code forms all?)
+    (let* ([t (source-text fn-source-file)] [p (form-place (car forms))]
+           [end (if (and (not all?) (pair? (cdr forms)) (user-form? (cadr forms)))
+                    (text-offset (cdr t) (form-place (cadr forms)))
+                    (string-length (cdr t)))])
+      (unless (memq (prelude-name 'run-source) prelude-names) (want-prelude! 'run-source))
+      `(jrun-source ,(mangle (prelude-name 'run-source)) ,(car t) ,(scope-env)
+         '(,(text-offset (cdr t) p) ,end ,(car p) ,(cdr p) ,fn-source-file ,(not hoisting) ,all?))))
+  ;; ---- forms run from their source ----
+  ;; (file line . column) of the forms, found as the program was lowered before.
+  (define dynamic-forms '())
+  (define dynamic-macros '())   ; names such forms define as macros: a form that has one is another
+  (define (dynamic-form? x)
+    (or (assoc (cons fn-source-file (form-place x)) dynamic-forms)
+        (and (pair? dynamic-macros) (exists (lambda (n) (mentions? x n)) dynamic-macros))))
+  (define (lower-dynamic forms env)
+    (let-values ([(f at) (placed-form (car forms))])
+      (let ([code (run-source-code forms #f)])
+        (when (and (pair? f) (or (memq (car f) '(defmacro defmacro-)) (macro-definition f)))
+          (set! dynamic-macros (cons (cadr f) dynamic-macros)))
+        ;; Of the forms after it, those that call the macro it was run for would be found next.
+        (let ([p (assoc (cons fn-source-file (or at (sourcemap-of f))) dynamic-forms)])
+          (when p (set! dynamic-macros (append (cdr p) dynamic-macros))))
+        (set! evals-pending? #t)
+        `(begin ,code ,(lower-body* (cdr forms) env #t)))))
+  ;; Starts lowering again, with the form being lowered among dynamic-forms.
+  (define (want-dynamic!)
+    (if (and wanted-k cur-form)
+        (wanted-k (make-wanted (cons* 'form cur-form expanding-macros)))
+        (error 'janetc "code run at build time cannot compile code")))
+  (define wanted-k #f)   ; lower-program/report's escape: a macro may catch what is raised
+  (define cur-form #f)   ; (file line . column) of the program's or a module's top-level form being lowered
+  ;; The modules in which a form that may evaluate code was found; they are loaded by their
+  ;; imports, as one that may end early is (hoist-module!).
+  (define evaling-modules '())
 
   ;; ---- blocks ------------------------------------------------------------------------
   (define (def-form? x) (and (pair? x) (memq (car x) '(def var))))
@@ -2437,7 +2918,7 @@
         (compiled-entries names attrs env)
         (let ([kvs (var-attr-kvs names attrs env)])
           ;; The prelude's definitions are core ones: their entries go where Janet's core env is.
-          (map (lambda (n) `(,@(if core-code? '($put $root-env) '($setdyn)) ',(public-name n) ($make-table ,@kvs ,(kw-ref ($kw "value")) ,(mangle n) ,@(eval-source-map attrs))))
+          (map (lambda (n) `(,@(if core-code? '($put $root-env) `(jput-entry! ,(scope-env))) ',(public-name n) ($make-table ,@kvs ,(kw-ref ($kw "value")) ,(mangle n) ,@(eval-source-map attrs))))
                (entry-names names)))))
   (define (entry-names names)
     (filter (lambda (n) (not (memv #\space (string->list (symbol->string (public-name n)))))) names))
@@ -2448,7 +2929,7 @@
     (if (compiled-entries?)
         (values '() (compiled-entries names attrs env))
         (let* ([ns (entry-names names)] [ts (map (lambda (n) (temp "e")) ns)] [kvs (var-attr-kvs names attrs env)])
-          (values (map (lambda (n t) `(,t (let ([e ($make-table ,@kvs ,@(eval-source-map attrs))]) ($setdyn ',(public-name n) e) e))) ns ts)
+          (values (map (lambda (n t) `(,t (let ([e ($make-table ,@kvs ,@(eval-source-map attrs))]) (jput-entry! ,(scope-env) ',(public-name n) e) e))) ns ts)
                   (map (lambda (n t) `($put ,t ,(kw-ref ($kw "value")) ,(mangle n))) ns ts)))))
   ;; Code compiled in this process gets its entries now, in the environment it is compiled in,
   ;; as specials.c defleaf does: a form compiled before this one runs finds them, without a
@@ -2490,9 +2971,13 @@
   ;; (defn name & more) attributes, as boot.janet's defn: keywords, structs and the docstring
   ;; in order, then a :doc of the signature "(name arg...)" followed by a blank line and the
   ;; docstring. A symbol parameter is written as is: janetc's internal names (with spaces)
-  ;; would not pass %j's check.
+  ;; would not pass %j's check. Under (dyn :debug) evaluated code records its :source-form too.
   (define (defn-attrs d)
-    (let loop ([rest (cddr d)] [mods '()] [doc ""])
+    (let loop ([rest (cddr d)]
+               [mods (if (and eval-env (not core-code?) (not ct-lowering?) (jtruthy ($dyn ($kw "debug"))))
+                         (list ($make-struct ($kw "source-form") d))
+                         '())]
+               [doc ""])
       (if (tuple-form? (car rest))
           (reverse (cons (apply string-append "(" (symbol->string (public-name (cadr d)))
                                 (append (map (lambda (p) (string-append " " (if (symbol? p) (symbol->string p) ($string/format "%j" p))))
@@ -2505,9 +2990,9 @@
   (define (with-entries entries body)
     (if (null? entries) body `(begin ,@entries ,body)))
   ;; (setdyn :redef x) at top level (boot.janet *redef*) changes how later top-level defs
-  ;; compile, as Janet compiles each top-level form after running the previous ones.
+  ;; compile, as Janet compiles each top-level form after running the previous ones: the value is
+  ;; in a :ref array, which a definition of the name that comes later uses too.
   (define redef? #f)
-  (define redef-names '())
   (define (redef-setting f env)
     (and (list? f) (= (length f) 3) (eq? (car f) 'setdyn) (not (bound? env 'setdyn))
          (let ([k (cadr f)] [v (caddr f)])
@@ -2554,7 +3039,7 @@
   ;; in place as a top-level form; other forms stay runtime evals. A defn so
   ;; evaluated records :source-form under (dyn :debug), as boot.janet's defn does.
   (define (top-eval-form f env top?)
-    (and top? (= fn-depth 0) (not free-symbol-hook)
+    (and top? (= fn-depth 0) (not free-symbol-hook) (not evals-yet?)
          (pair? f) (eq? (car f) 'eval) (not (bound? env 'eval))
          (pair? (cdr f)) (null? (cddr f))
          (let* ([a (cadr f)]
@@ -2606,31 +3091,73 @@
   (define (stop-here? n top?) (and stop-at top? base-env (= fn-depth 0) (>= (+ top-seq n) stop-at)))
   ;; The entry of module-stops for that form, where a hoisted module has an error.
   (define (module-stop n top?) (and hoisting top? (= fn-depth 0) (assv (+ top-seq n) module-stops)))
+  ;; What macros print while the program is lowered: in the ports, that of the form being
+  ;; lowered, and in the texts, that of the forms before it.
+  (define out #f)
+  (define err #f)
+  (define out-text "")
+  (define err-text "")
+  (define (start-output!)
+    (set! out (open-output-string)) (set! err (open-output-string))
+    (set! out-text "") (set! err-text ""))
+  (define (note-output!)
+    (define (more text port) (let ([s (get-output-string port)]) (if (string=? s "") text (string-append text s))))
+    (set! out-text (more out-text out))
+    (set! err-text (more err-text err)))
   ;; top? is true for the forms of the program's top-level scope (Janet's JANET_SCOPE_TOP).
   (define (lower-body* forms env top?)
     (cond
       [(not (and top? (= fn-depth 0) (not (in-process?)))) (lower-body/form forms env top?)]
       [(and (pair? forms) (eq? (car forms) upscope-end))
        (set! upscope-depth (- upscope-depth 1))
+       (when (= upscope-depth 0) (set! form-macros '()))
        (lower-body* (cdr forms) env top?)]
       [(and (= upscope-depth 0) (pair? pending-imports))
        (let ([extends (reverse pending-imports)])
          (set! pending-imports '())
          (lower-body* forms (fold-left (lambda (env extend) (extend env)) env extends) top?))]
       [(and (= upscope-depth 0) (or (pair? varfns-top) (pair? varfns-seen))) (after-varfns forms env)]
+      [(and (= upscope-depth 0) evals-pending? (pair? forms))
+       ;; What a module's forms define when it is loaded is known then (minfo-ends?).
+       (when (and module-scope (not hoisting)) (raise (make-wanted (cons 'module fn-source-file))))
+       (unless ref-vars? (raise (make-wanted '(vars))))
+       (set! evals-pending? #f)
+       (set! evals-yet? #t)
+       (set! evals-seen? #t)
+       (lower-body* forms (entries-env env) top?)]
       [else
        ;; The assignments macros made while the form before this one was expanded.
        (ct-replay!)
+       (when (= upscope-depth 0) (note-output!))
        ;; The program's variables for values embedded in this form are set before it, and the
        ;; modules it may import defined.
        (let* ([check (if (and (pair? forms) (not (and (pair? (car forms)) (eq? (caar forms) '|janetc begin module|)))) (exit-check env) '())]
+              [form? (and (= upscope-depth 0) base-env (pair? forms) (user-form? (car forms)))]
+              [guard (and form? evals-yet?
+                          (make-guard-record env '() '() '() '() '() '() (make-eq-hashtable)))]
               [lower-form
                (lambda ()
-                (fluid-let ([embed-env env] [embed-code '()] [form-entries (if (= upscope-depth 0) '() form-entries)])
-                  (let ([code (lower-body/form forms env top?)])
+                (fluid-let ([embed-env env] [embed-code '()] [form-entries (if (= upscope-depth 0) '() form-entries)]
+                            [cur-form (cond [form? (cons fn-source-file (form-place (car forms)))] [(= upscope-depth 0) #f] [else cur-form])]
+                            [form-guard (if (= upscope-depth 0) guard form-guard)])
+                  (when guard
+                    (let-values ([(f at) (placed-form (car forms))])
+                      ;; The name defined is not looked up.
+                      (guard-names! (if (and (pair? f) (memq (car f) '(def var defn def- var- defn-)) (pair? (cdr f)) (symbol? (cadr f)))
+                                        (cons (car f) (cddr f))
+                                        f))))
+                  (let* ([scope (scope-env)]
+                         [dynamic? (and form? (dynamic-form? (car forms)))]
+                         [rest (and guard (not dynamic?) (run-source-code forms #t))]
+                         [code (if dynamic? (lower-dynamic forms env) (lower-body/form forms env top?))])
                     (when (or (null? forms) (null? (cdr forms))) (ct-replay!))
-                    (let ([before (append check (if hoisting '() (reverse hoist-code)) (reverse embed-code))])
-                      (if (null? before) code `(begin ,@before ,code))))))])
+                    (let* ([before (append (cond [hoisting '()]
+                                                 [ref-vars? (set! early-code (append (reverse hoist-code) early-code)) '()]
+                                                 [else (reverse hoist-code)])
+                                           (reverse embed-code))]
+                           [code (if (null? before) code `(begin ,@before ,code))]
+                           [code (if rest (guarded guard scope code rest) code)])
+                      (if (null? check) code `(begin ,@check ,code))))))])
          (if hoisting (lower-form) (fluid-let ([hoist-code '()]) (lower-form))))]))
   ;; Code before a top-level form that ends the program or the module if a form before it asked
   ;; to with quit or the :exit binding, as run-context does: a hoisted module may be asked by
@@ -2656,7 +3183,8 @@
   ;; the top-level form, whether it ran is known only as the program runs (kind late).
   (define (after-varfns forms env)
     (define (free? n) (not (or (bound? env n) (hashtable-ref macros n #f) (core-name? n))))
-    (define (var? n) (and (memq (kind env n) '(var late)) (not (hashtable-ref const-cells (assq n env) #f))))
+    (define (own n) (own-cell (assq n env)))
+    (define (var? n) (and (own n) (memq (cdr (own n)) '(var late)) (not (hashtable-ref const-cells (own n) #f))))
     (let ([new (filter (lambda (n) (or (free? n) (var? n))) varfns-top)]
           [late (filter free? varfns-seen)]
           [seen (append varfns-top varfns-seen)])
@@ -2667,7 +3195,7 @@
       (let ([env (extend (extend env late 'late) new 'ref)])
         (note-top! env new)
         (for-each (lambda (n) (hashtable-set! maybe-cells (assq n env) #t)) late)
-        (for-each (lambda (n) (when (memq (kind env n) '(ref late)) (ct-varfn! n (hashtable-ref varfn-forms n #f) env))) seen)
+        (for-each (lambda (n) (when (memq (cdr (or (own-cell (assq n env)) '(#f . #f))) '(ref late)) (ct-varfn! n (hashtable-ref varfn-forms n #f) env))) seen)
         (if (null? new)
             (lower-body* forms env #t)
             `(let ,(map (lambda (n) `(,(mangle n) (jvar-ref ,(scope-env) ',n))) new)
@@ -2723,15 +3251,6 @@
                         (set! user-map '(-1 . -1)))
                  (begin (set! module-in (vector-ref module-in 1)) (set! user-map #f)))
              (lower-body* more env top?)]
-            [(and (def-form? f) top? (= fn-depth 0) (symbol? (cadr f)) (memq (cadr f) redef-names)
-                  (eq? (kind env (cadr f)) 'var))
-             ;; Under (dyn :redef), a top-level name defined again is assigned instead of
-             ;; shadowed, so code compiled against the earlier definition sees the new value.
-             (let* ([n (cadr f)]
-                    [entries (if (eq? (car f) 'def) (binding-entries (list n) (reverse (cdr (reverse (cddr f)))) env) '())])
-               `(begin (set! ,(mangle n) ,(lower (car (last-pair f)) env))
-                       ,@entries
-                       ,(if (null? more) (mangle n) (lower-body* more env top?))))]
             [(and (def-form? f) (eq? (car f) 'var) eval-env top? (= fn-depth 0))
              (eval-top-var f more env)]
             [(def-form? f)
@@ -2751,20 +3270,25 @@
                                                  (when (and top? (= fn-depth 0)) (declare-top! (definer-names f)))
                                                  (let-values ([(binds names) (fluid-let ([top-binding? (and top? (= fn-depth 0))]) (destructure pat code env))])
                                                    (values (if (and top? (= fn-depth 0)) (map (lambda (b) (list (car b) (in-module (cadr b)))) binds) binds) names)))])
-                     (when (and (= fn-depth 0) (symbol? pat))
-                       (ct-define! (list pat) (list (cadar binds)) #f))
-                     (when (and redef? top? (= fn-depth 0) (symbol? pat))
-                       (set! redef-names (cons pat redef-names)))
-                     (if (and (ref-var-names? names) top? (= fn-depth 0) (eq? (car f) 'var) (not eval-env) (not ct-lowering?)
+                     (when (= fn-depth 0)
+                       (if (symbol? pat)
+                           (ct-define! (list pat) (list (cadar binds)) #f)
+                           ;; A macro that reads one of these has its form run from the source.
+                           (when (and top? ct-env-building? (not core-code?))
+                             (ct-define! names (map (lambda (n) '(void)) names) #f)
+                             (for-each (lambda (n) (hashtable-set! unknown-names (mangle n) #t)) names))))
+                     (when top? (note-evals! (cadar binds) (map mangle names)))
+                     (if (and (or redef? (and (eq? (car f) 'var) (ref-var-names? names))) top? (= fn-depth 0) (not eval-env) (not ct-lowering?)
                               (for-all (lambda (n) (not (memv #\space (string->list (symbol->string n))))) names))
-                         (let ([env2 (fluid-let ([top-binding? #t] [shadow-ok? #t]) (extend env names 'ref))]
+                         (let* ([env2 (fluid-let ([top-binding? #t] [shadow-ok? #t]) (extend env names 'ref))]
+                               [env2 (if (eq? (car f) 'def) (const! env2 (length names)) env2)]
                                [last (caar binds)])
                            (define t (temp "v"))
                            `(let* ,(if (null? more) (append binds `((,t ,last))) binds)
                               (let* ,(let ([kvs (append (var-attr-kvs names attrs env) (eval-source-map attrs))])
                                        (note-top! env2 names)
                                        (mark-top-defs! names)
-                                       (map (lambda (n) `(,(mangle n) (jvar-entry! ',n ,(mangle n) ,@kvs))) names))
+                                       (map (lambda (n) `(,(mangle n) (,(cond [(not redef?) 'jvar-entry!] [(eq? (car f) 'def) 'jredef-entry!] [else 'jredef-var-entry!]) ,(scope-env) ',n ,(mangle n) ,@kvs))) names))
                                 ,(if (null? more) t (lower-body* more env2 top?)))))
                      (let* ([env2 (fluid-let ([top-binding? (and top? (= fn-depth 0))] [shadow-ok? (or (attr-set? "shadow" attrs) (and top? (= fn-depth 0) (eq? (car f) 'var)))]
                                               [unused-ok? (attr-set? "unused" attrs)])
@@ -2817,6 +3341,7 @@
                  ;; definition the name means the earlier one.
                  (if (and nxt (defn-form? nxt) (not (memq (cadr nxt) (map cadr fs)))
                           (or core-code? (not (or (bound? env (cadr nxt)) (core-name? (cadr nxt)))))
+                          (not (and evals-yet? top? (= fn-depth 0)))   ; each has its own tests (form-guard)
                           (not (and top? (= fn-depth 0) (macro-definition nxt))))
                      (begin
                        (count-top! top?)
@@ -2846,7 +3371,12 @@
                                                (binding-lints! outer (list (car env))))
                                              lam)))
                                        fs ps (cons env (list-head envs (- (length envs) 1))) envs)]
-                            [_ (when (and top? (= fn-depth 0)) (mark-top-defs! names))]
+                            [_ (when (and top? (= fn-depth 0))
+                                 (mark-top-defs! names)
+                                 ;; The prelude's functions call later ones too.
+                                 (let again ([n (hashtable-size evalers)])
+                                   (for-each (lambda (n l) (note-evals! l (list (mangle n)))) names lams)
+                                   (when (and core-code? (> (hashtable-size evalers) n)) (again (hashtable-size evalers)))))]
                             [entries (if top? (apply append (map (lambda (d p)
                                                                    (fluid-let ([user-map (and user-map (or p user-map))] [eval-map (or p eval-map)])
                                                                      (binding-entries (list (cadr d)) (defn-attrs d) env2)))
@@ -2863,9 +3393,12 @@
             [(and (pair? f) (eq? (car f) 'defmacro) (not core-code?) (not (and top? (= fn-depth 0))))
              (lower-body/form (cons (keep-position f (cons 'defn (cdr f))) more) env top?)]
             [(and (pair? f) (eq? (car f) 'defmacro))
-             (let ([shadows? (and prog-lints (not (attr-set? "shadow" (defn-attrs f))) (shadows-macro? env (cadr f)))])
+             (let* ([checked? (not (attr-set? "shadow" (defn-attrs f)))]
+                    [shadows? (and prog-lints checked? (shadows-macro? env (cadr f)))])
                (define-macro! (cadr f) `(fn ,(cadr f) ,@(cdr (defn->fn f))) env)
-               (when shadows? (lint! "normal" (format "binding ~a is shadowing a macro" (cadr f)))))
+               (when (or (> upscope-depth 0) (and eval-env (not core-code?))) (set! form-macros (cons (cadr f) form-macros)))
+               (when shadows? (lint! "normal" (format "binding ~a is shadowing a macro" (cadr f))))
+               (when (and eval-lints checked?) (fluid-let ([top-binding? #t]) (shadow-lints! env (list (cadr f))))))
              ;; With macex or runtime eval in the program, its macros also exist at run time, in
              ;; their environment entries; the core ones are boot.janet's (jboot-macros!).
              ;; A macro body that only works at compile time is left out. The function is named after
@@ -2874,19 +3407,20 @@
                                (guard (c [#t #f])
                                  (cons (lower `(fn ,(cadr f) ,@(cdr (defn->fn f))) env)
                                        (append (var-attr-kvs (list (cadr f)) (defn-attrs f) env) (eval-source-map)))))]
-                    [reg (and code `(jmacro-entry! ',(cadr f) ,@code))]
+                    [reg (and code `(jmacro-entry! ,(scope-env) ',(cadr f) ,@code))]
                     [rest (lower-body* more env top?)])
                ;; Under eval, a top-level macro also gets its environment entry, as Janet's
-               ;; defmacro, so dyn and macex in later evaluated code see it.
+               ;; defmacro, so dyn and macex in later evaluated code see it: made now, as
+               ;; compiled-entries makes them, without a value until the form runs.
                (let* ([ent (and eval-env top? (= fn-depth 0)
                                 (guard (c [#t #f])
-                                  `(let ([t ($make-table ,@(var-attr-kvs (list (cadr f)) (defn-attrs f) env) ,@(eval-source-map))])
-                                     ($put t ',($kw "macro") #t)
-                                     ;; Its lints were made as define-macro! lowered it.
-                                     ($put t ',($kw "value") ,(fluid-let ([eval-lints #f]) (lower `(fn ,(cadr f) ,@(cdr (defn->fn f))) env)))
-                                     ($put ',eval-env ',(cadr f) t)
-                                     ;; The form's own value is the macro's function.
-                                     ($get t ',($kw "value")))))]
+                                  ;; Its lints were made as define-macro! lowered it.
+                                  (let ([code (fluid-let ([eval-lints #f]) (lower `(fn ,(cadr f) ,@(cdr (defn->fn f))) env))]
+                                        [t (ct-eval `($make-table ,@(var-attr-kvs (list (cadr f)) (defn-attrs f) env) ,@(eval-source-map)))])
+                                    ($put t ($kw "macro") #t)
+                                    ($put eval-env (cadr f) t)
+                                    ;; The form's own value is the macro's function.
+                                    `(let ([f ,code]) ($put ',t ',($kw "value") f) f))))]
                       [pre (filter values (list reg ent))])
                  (cond [(null? pre) rest]
                        [(and ent (null? more)) `(begin ,@pre)]
@@ -2905,7 +3439,10 @@
                               `(begin ,e ,(lower-body* more env top?))))]
             [else (with-scope-defs f env
                     (lambda (env)
-                      (let* ([e (if (dropped? f env) '(void) (lower-top f env top?))] [rest (lower-body* more env top?)])
+                      (let* ([e (if (dropped? f env) '(void) (lower-top f env top?))]
+                             ;; An import of this kind binds names under its prefix only (load-module).
+                             [_ (when (and top? (not (eq? (car (if (pair? f) f '(#f))) (core-sym 'import*)))) (note-evals! e '()))]
+                             [rest (lower-body* more env top?)])
                         (if (and (pair? rest) (eq? (car rest) 'begin))
                             `(begin ,e ,@(cdr rest))
                             `(begin ,e ,rest)))))])))))]))
@@ -2992,8 +3529,10 @@
            (case (kind env x)
              [(ref) `(%ref-get ,(mangle x))]
              [(late) `(%late-ref ,(scope-env) ,x ,(mangle x))]
-             [(entry) (let* ([cell (assq x env)] [new (top-ref (vector-ref (hashtable-ref entry-cells cell #f) 1))])
-                        (if (in-process?) new `(%entry-ref ,(entry-var x cell) ,new)))]
+             [(entry) (let* ([cell (assq x env)] [v (hashtable-ref entry-cells cell #f)] [new (top-ref (vector-ref v 1))])
+                        (cond [(in-process?) new]
+                              [(vector-ref v 2) (let ([v (form-entry x cell)]) `(%form-ref ,v ,(hashtable-ref entry-uses v #f) ,new))]
+                              [else `(%entry-ref ,(entry-var x cell) ,new)]))]
              [else (if (cell? env x) `(jcell-ref ,(mangle x)) (mangle x))])]
           [(shadowed-builtin env x) => (lambda (code) (eval-deprecated-lint! x) code)]
           ;; A macro used as a value (as in ~(,defn ...)) is its expander function, as in Janet.
@@ -3010,6 +3549,7 @@
           [(core-bound? x env) (mangle x)]
           [(and free-symbol-hook (not core-code?) (free-symbol-hook x)) => (lambda (code) (eval-deprecated-lint! x) code)]
           [(and (core-visible? x) (or (special-macro? (public-name x)) (hashtable-contains? prelude-public x))) `(jmacro-value ',(public-name x))]
+          [(and form-guard (not (in-process?))) `(%entry-ref ,(form-entry x #f) (void))]
           [(and (not free-symbol-hook) (runtime-prefixed? x)) (need-name! x) `(jlate-ref ,(scope-env) ',x)]
           [else (fail "unknown symbol ~a" (public-name x))]))
 
@@ -3026,8 +3566,9 @@
       [(vector? x)
        (fluid-let ([cur-map (or (map-pos x) cur-map)])
          (if (const-negzero-tuple? x env) (const-tuple-code x env) (lower-elements 'vector (vector->list x) env)))]
-      [(jarray? x) (lower-elements '$make-array ($->list x) env)]
-      [(hashtable? x) (lower-elements (if (jtable? x) '$make-table '$make-struct) (sorted-kvs x) env)]
+      ;; One of those may be a splice.
+      [(jarray? x) (lower-elements '$make-array (map macro-result ($->list x)) env)]
+      [(hashtable? x) (lower-elements (if (jtable? x) '$make-table '$make-struct) (map macro-result (sorted-kvs x)) env)]
       [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]
       [(jint? x) `(make-jint ',(jint-kind x) ,(jint-v x))]
       [(pair? x) (lower-list x env)]
@@ -3086,7 +3627,8 @@
   (define (lower-list** x env)
     (let ([head (canon-head (car x) env)] [args (cdr x)])
       (cond
-        [(hashtable-contains? dropped-ops x)
+        [(and (hashtable-contains? dropped-ops x) (or (not (symbol? head)) (bound? env head) (core-visible? head)))
+         (when (special-of head env) (check-special-arity (public-name head) args))
          (let ([e `(let () ,@(map (lambda (a) (lower a env)) args) (void))])   ; no begin, which lower-body* would splice
            ;; A dropped change of a variable still has the variable's slot as its value.
            (when (and (memq (public-name head) '(++ -- += -= *= /=)) (symbol? (car args)))
@@ -3329,11 +3871,18 @@
                      (and (procedure? v) (not (logbit? n (jfn-mask v))) #t)))]
              [else #f]))))
   (define (call-arity-check! head args env)
-    (let ([info (callee-const-info head env)])
+    (let ([info (or (callee-const-info head env)
+                    (let ([own (and (symbol? head) (own-cell (assq head env)))]) (and own (hashtable-ref const-call-info own #f))))]
+          [v (evaluated-entry head env)])
       (when (and prog-lints info (vector? info) (fx= (vector-length info) 6)) (named-lints info args))
-      (when info
-        (let ([n (length (filter (lambda (a) (not (and (pair? a) (eq? (car a) 'splice)))) args))])
-          (check-call-arity info n (exists (lambda (a) (and (pair? a) (eq? (car a) 'splice))) args))))))
+      (let ([n (length (filter (lambda (a) (not (and (pair? a) (eq? (car a) 'splice)))) args))]
+            [splice? (exists (lambda (a) (and (pair? a) (eq? (car a) 'splice))) args)])
+        ;; Where evaluated code may have defined the callee, what it is now decides.
+        (cond [v
+               (guard-test! `(jcall-ok? ,v ,n ,splice?))
+               (when info
+                 (when (guard (c [#t #t]) (check-call-arity info n splice?) #f) (guard-test! v)))]
+              [info (check-call-arity info n splice?)]))))
   ;; The same lints for a call of a function the program defines, from its parameters.
   (define (named-lints info args)
     (unless (exists (lambda (a) (and (pair? a) (eq? (car a) 'splice))) args)
@@ -3371,9 +3920,10 @@
   (define imm-ops '((+ . "+") (- . "-") (* . "*") (/ . "/") (blshift . "<<") (brshift . ">>") (brushift . ">>")))
   (define (imm-arg? x env)
     (or (and (real? x) (or (fixnum? x) (and (flonum? x) (flinteger? x) (not (eqv? x -0.0)))) (<= -128 x 127))
-        (and (symbol? x) (bound? env x)
-             (let ([info (hashtable-ref const-call-info (assq x env) #f)])
-               (and (pair? info) (fixnum? (car info)) (fx<= -128 (car info) 127))))
+        (and (symbol? x)
+             (let ([info (if (bound? env x) (hashtable-ref const-call-info (own-cell (assq x env)) #f) (callee-const-info x env))])
+               (and (pair? info) (fixnum? (car info)) (fx<= -128 (car info) 127)
+                    (let ([v (evaluated-entry x env)]) (when v (guard-test! `(not ,v))) #t))))
         ;; The slot of a block is that of its last form.
         (and (pair? x) (list? (cdr x)) (memq (public-name (car x)) '(do let upscope)) (special-of (car x) env)
              (pair? (if (eq? (public-name (car x)) 'let) (and (pair? (cdr x)) (cddr x)) (cdr x)))
@@ -3553,18 +4103,27 @@
                   ,(cond [(eq? (kind env target) 'ref) `(%ref-set! ,(mangle target) ,t)]
                          [(eq? (kind env target) 'late) `(%late-set! ,(scope-env) ,target ,(mangle target) ,t)]
                          [(eq? (kind env target) 'entry)
-                          (if (in-process?)
-                              '(void)
-                              (let ([v (entry-var target (assq target env))])
-                                (add-before! `(if (jentry-var? ,v) (void) ,(stop-program (error-report 'janetc "cannot set constant" #f) #f)))
-                                `(%entry-set! ,v ,t)))]
+                          (let* ([cell (assq target env)] [own (own-cell cell)])
+                            (cond [(in-process?) (if (eq? own cell) '(void) `(%ref-set! ,(vector-ref (hashtable-ref entry-cells cell #f) 1) ,t))]
+                                  [(eq? own cell)
+                                   (let ([v (entry-var target cell)])
+                                     (add-before! `(if (jentry-var? ,v) (void) ,(stop-program (error-report 'janetc "cannot set constant" #f) #f)))
+                                     `(%entry-set! ,v ,t))]
+                                  [else
+                                   ;; Only evaluated code can have made a constant a var.
+                                   (unless (eq? (cdr own) 'ref) (want-dynamic!))
+                                   (let ([v (form-entry target cell)])
+                                     (guard-test! `(or (not ,v) (jentry-var? ,v)))
+                                     `(%form-set! ,(hashtable-ref entry-uses v #f) ,(vector-ref (hashtable-ref entry-cells cell #f) 1) ,t))]))]
                          [(cell? env target) `(jcell-set! ,(mangle target) ,t)]
                          [else `(set! ,(mangle target) ,t)])
                   ,t)
                 (variable-slot target env))))
            ;; A var of a module required at run time, or a top-level var under eval: its
            ;; environment entry's :ref array holds the value.
-           (let ([e (cond [(and (not free-symbol-hook) (runtime-prefixed? target)) 'module]
+           (let ([e (cond [(and form-guard (not (in-process?)) (not (user-binding? target)) (not (and (core-visible? target) (core-name? target))))
+                           (let ([v (form-entry target #f)]) (guard-test! `(jentry-var? ,v)) (list v))]
+                          [(and (not free-symbol-hook) (runtime-prefixed? target)) 'module]
                           [(and (jtable? eval-env) ($get eval-env target))
                            => (lambda (e) (and (jtable? e) (jarray? ($get e ($kw "ref"))) e))]
                           [else #f])]
@@ -3577,7 +4136,9 @@
              (when (symbol? e) (need-name! target))
              (set-code
               `(let ([,t ,(lower val env)])
-                 ,(if (symbol? e) `(jlate-set! ,(scope-env) ',target ,t) `($put ',($get e ($kw "ref")) 0 ,t))
+                 ,(cond [(symbol? e) `(jlate-set! ,(scope-env) ',target ,t)]
+                        [(pair? e) `(%entry-set! ,(car e) ,t)]
+                        [else `($put ',($get e ($kw "ref")) 0 ,t)])
                  ,t)
               (variable-slot target env))))]
       [(tuple-form? target)
@@ -3982,7 +4543,7 @@
        (lambda (a env)
          (let ([c `($import-module ,(car a) ,(cadr a) ,(caddr a) ',(cadddr a) ',(list-ref a 4) ',(list-ref a 5) ,(list-ref a 6))])
            (if (and cur-map fn-source-marks? (not ct-lowering?))
-               `(,(if (> fn-depth 0) '%at '%at0) ,(car cur-map) ,(cdr cur-map) ,c)
+               `(,(if (> fn-depth 0) '%at '%at0) ,(car cur-map) ,(cdr cur-map) ,c ,@(if (list-ref a 7) '(gone) '()))
                c)))]
       ;; A call of the program's own function that has a definer's name (see expand-macros).
       [(|janetc call|) (lambda (a env) (lower-application (car a) (cdr a) env))]
@@ -3994,17 +4555,19 @@
       [(splice) (lambda (a env) (fail "splice can only be used in function parameters and data constructors, it has no effect here"))]
       [(unquote) (lambda (a env) (fail "cannot use unquote here"))]
       ;; Placed by lower-program between the prelude and the program's forms.
-      [(|janetc user code|) (lambda (a env) (set! core-code? #f) (set! base-env env) (set! base-macro-table (hashtable-copy (jmacro-table) #t)) (set! fn-source-marks? #t) (set! pos-marks? #t) (set! ref-vars? ref-vars-wanted) (set! interp-fibers? interp-wanted) '(void))]
+      [(|janetc user code|) (lambda (a env) (set! core-code? #f) (set! base-env env) (set! base-macro-table (hashtable-copy (jmacro-table) #t)) (set! fn-source-marks? #t) (set! pos-marks? #t) (set! ref-vars? ref-vars-wanted) (set! interp-fibers? interp-wanted)
+                              (set! early-place (list 'begin '(void)))
+                              early-place)]
       ;; Placed before the import* of a native module; the driver links (janet cmod) for it.
       [(|janetc native module|) (lambda (a env) '(jcmod-install!))]
       ;; The program's last form when its source may bind main: as cli-main's run-main, main is
       ;; called with (dyn :args) once the top-level forms have run.
       [(|janetc run main|)
        (lambda (a env)
-         (if (bound? env 'main)
+         (if (and (bound? env 'main) (not evals-yet?))
              (let ([m (lower 'main env)])
                `(jset-main! (lambda () (set! jtf-ta ,m) ($apply ,m ($->list ($dyn ,(kw-ref ($kw "args"))))))))
-             '(void)))]
+             (if evals-yet? '(jset-main-entry!) '(void))))]
       ;; Emitted after the prelude definitions a program uses: (janetc register-core name)
       ;; puts the prelude function in the core registry under its Janet name (see
       ;; jregister-core! in the runtime). The space keeps the form unspellable in Janet source.
@@ -4078,9 +4641,9 @@
       [(for) (lambda (a env)
                (with-break
                  (lambda ()
-                   (let ([e (temp "end")])
-                     `(let ([,e ,(lower (caddr a) env)])
-                        ,(counted-loop (car a) (lower (cadr a) env) e 1 '< '+ 'num (cons 'do (cdddr a)) env))))))]
+                   (let* ([i (temp "i")] [e (temp "end")] [start (lower (cadr a) env)])
+                     `(let* ([,i ,start] [,e ,(lower (caddr a) env)])
+                        ,(counted-loop (car a) i e 1 '< '+ 'num (cons 'do (cdddr a)) env))))))]
       ;; (%%range i start end step cmp op nil-end body), from range-loop. nil-end is the test's
       ;; value for a nil end, or num when end is a number literal.
       [(%%range) (lambda (a env)
@@ -4202,15 +4765,17 @@
   (define (prelude-forms prelude forms dir)
     (let ([index (make-eq-hashtable)] [seen-files (make-hashtable string-hash string=?)]
           [mentioned (make-eq-hashtable)] [needed (make-eq-hashtable)])
+      (define walking '())
       (define import? #f)   ; whether something has an import that calls import*
       (define (walk x k)
         (cond [(symbol? x) (k x)]
               [(pair? x) (walk (car x) k) (walk (cdr x) k)]
               [(vector? x) (vector-for-each (lambda (e) (walk e k)) x)]
-              [(jarray? x) (for-each (lambda (e) (walk e k)) ($->list x))]
-              [(hashtable? x) (let-values ([(ks vs) (hashtable-entries x)])
+              [(and (or (jarray? x) (hashtable? x)) (memq x walking)) (void)]   ; it holds itself
+              [(jarray? x) (fluid-let ([walking (cons x walking)]) (for-each (lambda (e) (walk e k)) ($->list x)))]
+              [(hashtable? x) (fluid-let ([walking (cons x walking)]) (let-values ([(ks vs) (hashtable-entries x)])
                                 (vector-for-each (lambda (e) (walk e k)) ks)
-                                (vector-for-each (lambda (e) (walk e k)) vs))]))
+                                (vector-for-each (lambda (e) (walk e k)) vs)))]))
       (for-each (lambda (f) (for-each (lambda (n) (hashtable-set! index n f)) (definer-names f))) prelude)
       (let scan ([forms forms] [dir dir])
         (let ([own (make-eq-hashtable)])
@@ -4287,7 +4852,7 @@
                      (cons 'native $native))))
   (define (eval-init!)
     ;; There is one macro environment, which the program being built has.
-    (when ct-env-building? (error 'janetc "code run at build time cannot compile code"))
+    (when ct-env-building? (want-dynamic!))
     (unless eval-loaded
       (init-ct-env!)
       (set! eval-loaded (make-eq-hashtable))
@@ -4307,7 +4872,6 @@
     (and (jtable? eval-env) (not (bound? env x)) (hashtable-ref (builtins) x #f)
          (let ([e ($get eval-env x)])
            (and (jtable? e)
-                (not (jtruthy ($get e ($kw "macro"))))
                 (or (jarray? ($get e ($kw "ref")))
                     (not (eq? ($get e ($kw "value")) (guard (c [#t (void)]) (ct-eval (rt-name x))))))
                 (entry-ref e)))))
@@ -4382,13 +4946,13 @@
                               [ct-lowering? #f] [current-dir "."] [core-code? #f]
                               [expansions expansions] [noting-dropped? #f]
                               ;; What earlier forms defined is in env, each environment having its own.
-                              [macros (make-eq-hashtable)] [top-defs (make-eq-hashtable)]
+                              [macros (make-eq-hashtable)] [form-macros '()] [top-defs (make-eq-hashtable)]
                               [eval-isolated? (let loop ([e env]) (cond [(eq? e $root-env) #f]
                                                                         [(jtable? e) (loop ($table/getproto e))]
                                                                         [else #t]))])
                     (unless eval-isolated? (eval-load-prelude! (list form)))
                     (let ([rec? (bc-native-compiler-installed?)])
-                      (fluid-let ([eval-sources? rec?] [fn-source-marks? rec?] [fn-source-file `(quote ,env)])
+                      (fluid-let ([eval-sources? rec?] [fn-source-marks? rec?] [fn-source-file `(quote ,(cons env eval-source))])
                         (let ([x (with-exception-handler
                                    (lambda (c) (set! eval-error-map cur-map) (raise-continuable c))
                                    (lambda () (unused-scope (lambda () (lower-body* (list form) '() #t)))))])
@@ -4414,13 +4978,14 @@
           (hashtable-set! core-expander-names f name)
           (hashtable-set! core-expanders name f)
           f)))
-  (define (jmacro-value name)
+  (define (jmacro-value name) (or (core-macro-value name) (unknown-macro name)))
+  (define (core-macro-value name)
     (cond
       [(jboot-macro name)]
       [ct-env-building?
        ;; A macro body of the program being built: the form it makes is lowered as the macro.
        (core-expander name)]
-      [else (eval-init!) (load-boot-macros!) (or (jboot-macro name) (unknown-macro name))]))
+      [else (eval-init!) (load-boot-macros!) (jboot-macro name)]))
   (define (unknown-macro name) ($error ($string "unknown symbol " ($describe name))))
   ;; Under runtime eval, reads boot.janet's macros from the prelude.
   (define (load-boot-macros!)
@@ -4454,8 +5019,15 @@
                [(or (hashtable-ref (builtins) pub #f) (memq pub eval-names))
                 (guard (c [#t (values #f #f)]) (values 'def (ct-eval (rt-name pub))))]
                [else (values #f #f)])])))
+  ;; The environment given, or the fiber's: one without any gets an empty one (compile.c
+  ;; cfun_compile), where no core name is bound.
   (define (env-arg rest)
-    (if (and (pair? rest) (jtable? (car rest))) (car rest) ($curenv)))
+    (if (and (pair? rest) (jtable? (car rest)))
+        (car rest)
+        (let ([e ($curenv)] [f ($fiber/current)])
+          (if (and (eq? e jnil) (not (eq? f jnil)))
+              (let ([e ($make-table)]) ($fiber/setenv f e) e)
+              e))))
   (define ($curenv . n)
     (let ([f ($fiber/current)])
       (let loop ([e (if (eq? f jnil) jnil ($fiber/getenv f))] [n (if (and (pair? n) (fixnum? (car n))) (car n) 0)])
@@ -4479,7 +5051,7 @@
   (define ($eval . args)
     (let-values ([(form env) (form-and-env $eval args)])
       (check-compile-args (list form env))
-      (let-values ([(thunk msg) (eval-compile form (if (eq? env jnil) ($curenv) env))])
+      (let-values ([(thunk msg) (eval-compile form (env-arg (list env)))])
         (if thunk (run-thunk thunk) ($error msg)))))
   ;; Janet's compile returns a function, or a table describing the compile error.
   ;; The fourth argument, an array, collects maclintf warnings as [level line column message].
@@ -4533,37 +5105,66 @@
   ;; a program with an error runs the forms before it, then prints the text and exits with 1.
   (define (lower-program/report forms dir prelude file)
     (define (place f p) (format "~a:~a:~a" (if (string? f) f "<unknown>") (if p (car p) -1) (if p (cdr p) -1)))
+    ;; What macros print is shown at the end, once, not for each time lowering starts again.
+    ;; That of a form with an error, which is not lowered again, comes last.
+    (define failed-out "")
+    (define failed-err "")
+    (define (finish . results)
+      (note-output!)
+      (display (string-append out-text failed-out))
+      (display (string-append err-text failed-err) (current-error-port))
+      (apply values results))
     (define (report c) (error-report (and (who-condition? c) (condition-who c)) (condition-text c) (failed-macro-fiber c)))
     (set! module-stops '())
     (set! prelude-wanted '())
+    (set! dynamic-forms '())
+    (set! evals-found? #f)
+    (set! evaling-modules '())
     ;; lints: those of the forms up to the one with the error.
     (let try ([at #f] [text #f] [code #f] [lints #f])
       (set! stop-at at) (set! stop-code code) (set! prog-lints '())
       (let ([r (call/cc
                  (lambda (k)
+                   (set! wanted-k k)
+                   (start-output!)
                    (with-exception-handler
                      (lambda (c)
                        (cond [(wanted? c) (k c)]
+                             ;; It has a name that an eval must have defined, maybe as a macro.
+                             [(and form-guard (pair? (guard-record-needs form-guard)) (not (and (warning? c) (not (serious-condition? c)))))
+                              (k (make-wanted (list 'form cur-form)))]
                              [(and (warning? c) (not (serious-condition? c))) (raise-continuable c)]
-                             [else (k (cons (report c) (if hoisting (vector form-seq (failed-macro-fiber c)) form-seq)))]))
-                     (lambda () (list (lower-program forms dir prelude file))))))])
-        (cond [(wanted? r) (set! prelude-wanted (cons (wanted-name r) prelude-wanted)) (try at text code lints)]
+                             [else (set! failed-out (string-append failed-out (get-output-string out)))
+                                   (set! failed-err (string-append failed-err (get-output-string err)))
+                                   (k (cons (report c) (if hoisting (vector form-seq (failed-macro-fiber c)) form-seq)))]))
+                     (lambda ()
+                       (parameterize ([current-output-port out] [current-error-port err])
+                         (list (lower-program forms dir prelude file)))))))])
+        (set! wanted-k #f)
+        ;; Those a macro was loading when it was given up.
+        ($table/clear $module/loading)
+        (cond [(wanted? r)
+               (let ([w (wanted-name r)])
+                 (cond [(symbol? w) (set! prelude-wanted (cons w prelude-wanted))]
+                       [(eq? (car w) 'form) (set! dynamic-forms (cons (cdr w) dynamic-forms))]
+                       [(eq? (car w) 'vars) (set! evals-found? #t)]
+                       [else (set! evaling-modules (cons (cdr w) evaling-modules))]))
+               (try at text code lints)]
               [(vector? (cdr r))
                ;; An error in a module that an import loads as the program runs: that import fails.
-               (cond [(assv (vector-ref (cdr r) 0) module-stops) (set! prog-lints #f) (set! stop-at #f) (values #f '() (let ([t (car r)]) (if (pair? t) (string-append (car t) (cdr t)) t)))]
+               (cond [(assv (vector-ref (cdr r) 0) module-stops) (set! prog-lints #f) (set! stop-at #f) (finish #f '() (let ([t (car r)]) (if (pair? t) (string-append (car t) (cdr t)) t)))]
                      [else (set! module-stops (cons (cons* (vector-ref (cdr r) 0) (car r) (vector-ref (cdr r) 1)) module-stops))
                            (try at text code lints)])]
               [(null? (cdr r))
-               (let ([lints (reverse (or lints prog-lints))])
+               (let ([warnings (map (lambda (l) (format "~a: compile warning (~a): ~a\n" (place (car l) (cadr l)) (caddr l) (cadddr l)))
+                                    (filter (lambda (l) (member (caddr l) '("relaxed" "normal"))) (reverse (or lints prog-lints))))])
                  (set! prog-lints #f) (set! stop-at #f)
-                 (values (car r)
-                         (map (lambda (l) (format "~a: compile warning (~a): ~a\n" (place (car l) (cadr l)) (caddr l) (cadddr l)))
-                              (filter (lambda (l) (member (caddr l) '("relaxed" "normal"))) lints))
-                         text))]
+                 ;; Forms run from their source do not repeat them.
+                 (finish (if (and evals-seen? (pair? warnings)) `(begin (jwarnings! ',warnings) ,(car r)) (car r)) warnings text))]
               ;; An error before the program's own forms is janetc's.
               [(or (= (cdr r) 0) (and at (>= (cdr r) at)))
                (set! prog-lints #f) (set! stop-at #f)
-               (values #f '() (car r))]
+               (finish #f '() (car r))]
               [else (try (cdr r) (car r) `(begin ($eprin ,(car r)) ($os/exit 1)) prog-lints)]))))
   ;; Call sites and lambdas marked (%ann i e) by mark-frames become Chez annotations whose
   ;; source position is i, an index into the site table that sfd stands for; with inspector
@@ -4880,7 +5481,7 @@
                                   (hashtable-set! builtin-tab f i)
                                   i)))]
            [builtin-ref (lambda (f)
-                          (if ct? `(quote ,(runtime-value (if (eq? f '%jtf-mark) 'jtf-tail-mark f))) `(vector-ref %jtfb ,(builtin-slot! f))))]
+                          (if ct? `(quote ,(or (hashtable-ref guarded-values f #f) (runtime-value (if (eq? f '%jtf-mark) 'jtf-tail-mark f)))) `(vector-ref %jtfb ,(builtin-slot! f))))]
            ;; The descriptor of a loop Janet compiles as a function (loop-fn) in the function d:
            ;; its frames are d's own, and it ends with the site of the loop in d.
            [while-desc (lambda (d l c)
@@ -5210,6 +5811,9 @@
                                      ,(if (null? vars) body `(let ,(distinct 'let (map (lambda (v) (list v v)) vars)) ,body)))))]
                          [(and (pair? e) (memq (car e) '(lambda case-lambda)))
                           (fluid-let ([cur-mk #f]) (cons (car e) (walk (cdr e))))]
+                         ;; A call of import* that is a tail call in Janet, but not last here.
+                         [(and (pair? e) (eq? (car e) '%at0) (pair? (cddddr e)))
+                          (ann-apps (walk (cadddr e)) (site! 4 cur-fn (cadr e) (caddr e)))]
                          [(and (pair? e) (memq (car e) '(%at %at0)))
                           (ann-apps (walk (cadddr e)) (call-site! e))]
                          [(and (pair? e) (eq? (car e) '%pos))
@@ -5282,8 +5886,9 @@
                               (or (hashtable-ref kws (cadr e) #f)
                                   (let ([t (temp "kw")]) (hashtable-set! kws (cadr e) t) t)))]
                          ;; In ct-env a top-level var is the plain value ct-define! defines.
-                         [(and ct? (pair? e) (memq (car e) '(%ref-get %late-ref %entry-ref))) (car (last-pair e))]
+                         [(and ct? (pair? e) (memq (car e) '(%ref-get %late-ref %entry-ref %form-ref))) (let ([e (car (last-pair e))]) (if (pair? e) (walk e) e))]
                          [(and ct? (pair? e) (eq? (car e) '%entry-set!)) '(void)]
+                         [(and ct? (pair? e) (eq? (car e) '%form-set!)) `(set! ,(caddr e) ,(walk (cadddr e)))]
                          [(and ct? (pair? e) (eq? (car e) '%ref-set!)) `(set! ,(cadr e) ,(walk (caddr e)))]
                          [(and ct? (pair? e) (eq? (car e) '%late-set!)) `(set! ,(cadddr e) ,(walk (car (cddddr e))))]
                          [(and (pair? e) (eq? (car e) '%ref-get)) `($get ,(cadr e) 0)]
@@ -5291,6 +5896,8 @@
                          [(and (pair? e) (eq? (car e) '%destr)) (if (caadr e) (walk (cddr e)) '(void))]
                          [(and (pair? e) (eq? (car e) '%late-ref)) `(jlate-ref ,(cadr e) ',(caddr e))]
                          [(and (pair? e) (eq? (car e) '%entry-ref)) `(jentry-value ,(cadr e))]
+                         [(and (pair? e) (eq? (car e) '%form-ref)) (if (and (pair? (cadddr e)) (eq? (car (cadddr e)) '%ref-get)) `($get ,(caddr e) 0) (caddr e))]
+                         [(and (pair? e) (eq? (car e) '%form-set!)) `($put ,(cadr e) 0 ,(walk (cadddr e)))]
                          [(and (pair? e) (eq? (car e) '%entry-set!)) `(jentry-set! ,(cadr e) ,(caddr e))]
                          [(and (pair? e) (eq? (car e) '%late-set!)) `(jlate-set! ,(cadr e) ',(caddr e) ,(walk (car (cddddr e))))]
                          [(and (pair? e) (eq? (car e) 'quote)) e]
@@ -5308,6 +5915,7 @@
   (define (lower-program forms dir prelude . file)
     (init-ct-env!)
     (set! ct-env-building? #t)
+    (init-ct-dyn!)
     (jboot-macros-clear!)
     (init-modules!)
     (set! prelude (bind-prelude (or prelude '())))
@@ -5317,16 +5925,18 @@
     (let* ([dir (if (string=? dir "") "." (from-native dir))]
            [pforms (prelude-forms prelude forms dir)]
            [forms (append pforms (core-registrations pforms) (list (list '|janetc user code|)) forms
-                         (if (may-bind-main? forms) (list (list '|janetc run main|)) '()))]
+                         (if (or evals-found? (may-bind-main? forms) (eval-user? forms)) (list (list '|janetc run main|)) '()))]
            [interp? (interp-switch? forms)]
            [_ (set! prelude-names (apply append (map definer-names pforms)))]
            [body (fluid-let ([current-dir dir] [core-code? #t] [fn-source-marks? #f] [pos-marks? #f] [ref-vars? #f] [interp-fibers? #f]
                              [interp-wanted interp?]
-                             [ref-vars-wanted (or interp? (eval-user? (append pforms forms)))]
+                             [ref-vars-wanted (or interp? evals-found? (eval-user? (append pforms forms)))]
                              [fn-source-file (if (pair? file) (car file) jnil)]
                              [runtime-macros? (exists (lambda (f) (memq (core-sym 'macex1) (definer-names f))) pforms)])
                    (set! top-seq 0) (set! scope-stack '()) (set! module-in #f) (set! cur-map #f)
-                   (strip-ct-fns (lower-body* forms '() #t)))]
+                   (let ([code (lower-body* forms '() #t)])
+                     (set-cdr! early-place (append early-code (cdr early-place)))
+                     (strip-ct-fns code)))]
            [body (if (null? embed-vars) body `(let ,(map (lambda (v) `(,v #f)) embed-vars) ,body))]
            [kws (make-hashtable string-hash string=?)]
            ;; Names resolve statically, so a function can only become traced if the program
@@ -5348,7 +5958,7 @@
                     [(names temps) (hashtable-entries kws)])
         (let* ([body (if interp? `(begin (jinterpret-fibers!) ,body) body)]
                [body `(begin (jtf-sites! ',sites) ,@(if debug-stack? '((jkeep-locals!)) '()) ,body)]
-               [binds (map (lambda (n t) `(,t ($kw ,n))) (vector->list names) (vector->list temps))]
+               [binds (append (map (lambda (p) (list (cadr p) (cddr p))) source-texts) (map (lambda (n t) `(,t ($kw ,n))) (vector->list names) (vector->list temps)))]
                ;; The tail-call marker: s runs below this frame, the function a tail call named.
                ;; Functions reach it through %jtfb, the vector of builtins they call.
                [binds (cons* `(%jtf-mark (lambda (s t th) (set! jtf-tb s) (let ([r (%ann ,mark-site (th t))]) (set! jtf-tb #f) r)))
@@ -5382,4 +5992,8 @@
             forms))
   ;; eval and the others are core functions, in the registry under their names, as the
   ;; runtime's own are.
-  (for-each (lambda (p) (jregister-core! (car p) (cdr p))) (eval-procs)))
+  (for-each (lambda (p) (jregister-core! (car p) (cdr p))) (eval-procs))
+  (set-core-macro-entry!
+    (lambda (k)
+      (let ([m (and (hashtable-contains? core-macro-arities k) (core-macro-value k))])
+        (and m ($make-table ($kw "macro") #t ($kw "value") m))))))

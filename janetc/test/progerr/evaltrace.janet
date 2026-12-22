@@ -1,0 +1,20 @@
+# Traces, source forms and docs of functions that are run from their source, for their macros evaluate code.
+(defmacro ev [x] (eval x))
+(defn boom [x] (error (string "boom " x)))
+(def t (fiber/new (fn [] (boom (ev (+ 1 1)))) :e))
+(resume t)
+(debug/stacktrace t (fiber/last-value t) "")
+(defn dynf [a b]
+  (def c (ev (* 2 3)))
+  (if (> a b)
+    (error "a>b")
+    (+ a b c)))
+(print (dynf 1 2))
+(print (try (dynf 3 2) ([e f] (debug/stacktrace f e "") e)))
+(pp (disasm dynf :name))
+(pp (disasm dynf :source))
+(print (string/format "%q" ((dyn 'dynf) :source-map)))
+(print (doc dynf))
+(defn main [& args]
+  (print "in main")
+  (dynf 9 1))

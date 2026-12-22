@@ -1,0 +1,6 @@
+25
+3
+evalwarn.janet:5:1: compile warning (normal): binding m is shadowing a macro
+evalwarn.janet:6:12: compile warning (normal): macro tag is ignored in inner scopes
+evalwarn.janet:9:1: compile warning (normal): old is deprecated
+exit 0
