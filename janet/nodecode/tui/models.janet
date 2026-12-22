@@ -648,14 +648,22 @@
 
 
 (defn test-summary
-  "The status a backup test answers: each backup, how it went, how long."
-  [answer]
+  "The status a backup test's ANSWER is said as: a single backup by name
+  with how long it took, several as how many answered -- each one's time is
+  on its row -- and why any did not.  Named as MODEL-ROWS name them
+  (`backup-name')."
+  [answer &opt model-rows]
   (def results (or (answer "results") []))
-  (string "Backups: " (if (empty? results) "none to test"
-                        (string/join (seq [r :in results]
-                                       (string (r "model") " " (if (r "ok") "✓" (string "✗ " (r "reason")))
-                                               " " (string/format "%.1f" (or (r "seconds") 0)) " s"))
-                                     " · "))))
+  (def n (length results))
+  (def failed (filter |(not ($ "ok")) results))
+  (defn named [r] (backup-name r model-rows))
+  (case n
+    0 "No backups to test"
+    1 (let [r (results 0)]
+        (if (r "ok") (string (named r) " answered in " (string/format "%.1f" (or (r "seconds") 0)) " s")
+          (string (named r) " did not answer: " (r "reason"))))
+    (string (- n (length failed)) " of " n " backups answered"
+            ;(map |(string " · " (named $) " did not: " ($ "reason")) failed))))
 
 (varfn decider-answers?
   "Whether anything takes a connection at BASE (http://HOST:PORT...), within
@@ -1007,7 +1015,7 @@
                                      (fn [model v]
                                        (if (v :error) (show model (string "Couldn't test backups: " (v :error)) :error-p true :about (here))
                                          (do (read-into "/api/gateway/failover" nil take-backups)
-                                           (show model (test-summary v) :about (here)))))))
+                                           (show model (test-summary v all-rows) :wrap true :about (here)))))))
                    # The words typed over Add a backup… search its list where
                    # they name a model there: typed to find the model to add.
                    # Before the models are read nothing says they name none.

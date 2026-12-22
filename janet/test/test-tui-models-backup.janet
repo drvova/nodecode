@@ -224,8 +224,8 @@
   (check (deep= @[true false] (map |($ "ok") (r "results"))) (string/format "%j" r))
   (check (= 2 (length (mk :requests))) "once each: no retry, no chain")
   (check (string/find "401" (get-in r ["results" 1 "reason"])))
-  (check (string/has-prefix? "Backups: good ✓ " (models/test-summary r)))
-  (check (string/find "bad ✗ HTTP 401" (models/test-summary r))))
+  (def said (models/test-summary r))
+  (check (string/has-prefix? "1 of 2 backups answered · bad did not: HTTP 401" said) said))
 
 (deftest "a trigger switched off keeps a failure on the selection"
   (def mk (mock/start))
@@ -1381,7 +1381,7 @@
   (check (string/find "not used yet" ((rows 0) :detail)) "what the count is of, said plainly")
   (check (= "Test backups" ((dialog/picker-highlighted-row d) :label)) "still on Test backups")
   (def said (get-in model [:composer-status :text] ""))
-  (check (string/has-prefix? "Backups: good ✓" said) said)
+  (check (string/has-prefix? "1 of 2 backups answered · bad did not: HTTP 401" said) said)
   (dialog/set-dialog model nil)
   (cells/api "POST" "/api/gateway/failover" {"chain" []})
   ((mk :close)))
@@ -1917,5 +1917,35 @@
   (press model :tab)
   (check (= "/models backup" (string/trimr (editor/value (model :editor)))) (editor/value (model :editor)))
   (set models/api-call was))
+
+(deftest "/models' Test backups names a backup as its row does, with its time, on a narrow panel too"
+  (def was models/api-call)
+  (var chain @[])
+  (set models/api-call (fn [model method path body then]
+                         (then model (case path
+                                       "/api/gateway/models" @{"models" @[@{"provider" "acme" "model" "rocket-4" "name" "Rocket 4"}
+                                                                          @{"provider" "acme" "model" "rocket-5" "name" "Rocket 5"}]}
+                                       "/api/gateway/failover" @{"chain" chain "triggers" @[]}
+                                       "/api/gateway/failover/test" @{"results" chain}
+                                       @{}))))
+  (defer (set models/api-call was)
+    (def four @{"provider" "acme" "model" "rocket-4" "ok" true "reason" :null "seconds" 0.6})
+    (def five @{"provider" "acme" "model" "rocket-5" "ok" false "reason" "HTTP 401" "seconds" 0.1})
+    (each [answer said] [[[four] "Rocket 4 answered in 0.6 s"]
+                         [[five] "Rocket 5 did not answer: HTTP 401"]
+                         [[four five] "1 of 2 backups answered · Rocket 5 did not: HTTP 401"]
+                         [[four four] "2 of 2 backups answered"]
+                         [[five five] "0 of 2 backups answered · Rocket 5 did not: HTTP 401 · Rocket 5 did not: HTTP 401"]]
+      (set chain answer)
+      (def model (m/make-model :session-id "s-mb-test-words"))
+      (frame/update model (msg/window-size 40 16))
+      (models/open-models-picker model :tab "backup")
+      (highlight model "Test backups")
+      (press model :enter)
+      (check (= said (get-in model [:composer-status :text])) (string/format "%j" (get-in model [:composer-status :text])))
+      (when (= 1 (length answer))
+        (def shown (string/join (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)) " "))
+        (check (string/find said shown) (string "whole at 40 columns:\n" shown)))
+      (dialog/set-dialog model nil))))
 
 (finish)
