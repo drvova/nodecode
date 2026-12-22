@@ -1287,6 +1287,19 @@
                         (if (vector? n) (vector->immutable-vector (list->vector parts)) parts))))
                   (car args) (cdr args))]
       [(comment) jnil]
+      [(import)
+       (need 1)
+       (cons* (global-value 'import*) ($string (car args))
+              (let loop ([l (cdr args)])
+                (cond [(null? l) '()]
+                      [(not (and (pair? (cdr l)) (jkw? (car l)))) (bc-error "bad arguments of import")]
+                      [else (cons* (car l)
+                                   (case (string->symbol (jkw-name (car l)))
+                                     [(as) ($string (cadr l))]
+                                     [(only) (list 'quote (cadr l))]
+                                     [else (cadr l)])
+                                   (loop (cddr l)))])))]
+      [(use) `(do ,@(map (lambda (m) (list (global-value 'import*) ($string m) ($kw "prefix") "")) args))]
       [(as-macro)
        (need 1)
        (let ([f (car args)])

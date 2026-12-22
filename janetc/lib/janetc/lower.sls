@@ -4556,8 +4556,7 @@
   ;; The Janet locals of a function's lowered code, or of a top-level form's, whose value something
   ;; reads: what it binds, the locals of the functions around it that it refers to, and its own
   ;; name. A read by the value of a local that nothing reads is none, unless that value calls or
-  ;; is a closure (bytecode.c, janet_bytecode_movopt). One whose value an instruction that is never
-  ;; removed stores is there although nothing reads it. Parameters, and other names of a listed local, count as read. The locals of a
+  ;; is a closure (bytecode.c, janet_bytecode_movopt). Parameters, and other names of a listed local, count as read. The locals of a
   ;; loop that is a function (%while) are not its function's. outer: the variables around lam.
   (define (read-locals lam outer)
     (define bound (make-eq-hashtable))
@@ -4572,17 +4571,6 @@
     (define (calls? x)
       (and (pair? x) (not (memq (car x) '(quote lambda %tf-fn)))
            (or (and (janet-call? (car x)) (not (memq (car x) '($arith-imm $arith $length $in $get)))) (memq (car x) '(%bcall %opt-call %try-call apply)) (exists calls? (if (list? x) x (list (car x) (cdr x)))))))
-    (define (stored? x)
-      (and (pair? x)
-           (or (and (janet-call? (car x)) (not (memq (car x) '($arith-imm $arith $length $in $get))))
-               (memq (car x) '(%bcall %opt-call apply $next))
-               (and (memq (car x) '(%at %at0 %pos)) (stored? (cadddr x)))
-               (and (eq? (car x) 'if) (exists stored? (cddr x)))
-               (and (eq? (car x) 'begin) (stored? (car (last-pair x))))
-               (and (scope-form? x)
-                    (let ([y (car (last-pair x))])
-                      (or (stored? y)
-                          (and (local-name y) (let ([b (assq y (cadr x))]) (and b (stored? (cadr b)))))))))))
     (define in-while? #f)
     (define formals (if (and (pair? lam) (eq? (car lam) 'lambda)) (formal-names (cadr lam)) '()))
     (define rest (and (pair? formals) (not (list? (cadr lam))) (car (last-pair formals))))
@@ -4608,7 +4596,6 @@
         (define (bindings bs)
           (binds! bs)
           (for-each (lambda (b) (when (or (live? (car b)) (calls? (cadr b)) (closure? (cadr b))) (scan (cadr b) setting))
-                      (when (stored? (cadr b)) (hashtable-set! read (car b) #t))
                       (when (and (local-name (cadr b)) (hashtable-ref read (cadr b) #f)) (hashtable-set! read (car b) #t)))
                     bs))
         (define (seq xs) (unless (null? xs) (if (null? (cdr xs)) (scan (car xs) setting) (begin (effect (car xs)) (seq (cdr xs))))))
