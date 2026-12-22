@@ -82,11 +82,14 @@
   [title]
   (string "Fork of " (or title "(untitled)")))
 
-(defn holds-no-turn?
-  "Whether MODEL's transcript holds no turn, though it may show something:
-  a session rewound to its start shows only its notes."
-  [model]
-  (not (some |(or ($ :turn-id) (= "user" ($ :role))) (ig/transcript-rows (model :state)))))
+(defn rewound-text
+  "NOTHING (`Nothing to fork') in MODEL's session rewound to its start, and
+  how its turns come back, in the words its status row fits; nil when it
+  was not rewound there."
+  [model nothing]
+  (when-let [back (m/rewound-way-back model)]
+    (def long (string nothing ": the session is rewound to its start · " back))
+    (if (composer/status-fits? model long) long (string nothing ": " back))))
 
 (defn fork-session
   "/fork: a new session at the current head of this one, switched to.
@@ -100,14 +103,8 @@
     (break))
   # Nor has one rewound to its start: its fork would carry no turn, and
   # /redo there would bring none back.
-  (when (holds-no-turn? model)
-    (def back (m/rewound-way-back model))
-    (show model (if back
-                  (fn [model]
-                    (def long (string "Nothing to fork: the session is rewound to its start · " back))
-                    (if (composer/status-fits? model long) long (string "Nothing to fork: " back)))
-                  "Nothing to fork yet: the session has no turn")
-          :wrap true)
+  (when (paint/holds-no-turn? model)
+    (show model |(or (rewound-text $ "Nothing to fork") "Nothing to fork yet: the session has no turn") :wrap true)
     (break))
   # Mid-turn the fork would copy the turn still painting as running, so a
   # fork waits for it as /undo and /tree do, the line kept as theirs is.

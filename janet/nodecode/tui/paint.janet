@@ -170,6 +170,13 @@
 (defn home-screen? "Whether the transcript is empty: the landing screen shows." [model]
   (empty? (filter |(not= :pending-input ($ :kind)) (ig/transcript-rows (model :state)))))
 
+(defn holds-no-turn?
+  "Whether MODEL's transcript holds no turn, though it may show something:
+  a session rewound to its start shows only its notes."
+  [model]
+  (not (some |(and (not= :pending-input ($ :kind)) (or ($ :turn-id) (= "user" ($ :role))))
+             (ig/transcript-rows (model :state)))))
+
 (def- header-step-memo @{})
 (defn- header-title-step
   "How many of STEPS join a header title FULL in ROOM columns.  STEPS are

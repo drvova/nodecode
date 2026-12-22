@@ -2150,7 +2150,7 @@
   [model]
   (cond (paint/home-screen? model) "Nothing to export yet: the session has no prompt"
         (m/unsent-fork? model) (home/unsent-fork-text "export" model)
-        (home/holds-no-turn? model) "Nothing to export yet: the session has no turn"))
+        (paint/holds-no-turn? model) "Nothing to export yet: the session has no turn"))
 
 (defn- theme-names-matching
   "The catalog's themes the words WORDS find, best first, as the /themes
@@ -2439,7 +2439,7 @@
                             # names it and no menu opens.
                             # A stored session holding no turn (a fork rewound to its
                             # start): no menu opens only to say so after a pick.
-                            (home/holds-no-turn? model) (nothing (string "Nothing to " (said-name "evict") " yet: the session has no turn"))
+                            (paint/holds-no-turn? model) (nothing (string "Nothing to " (said-name "evict") " yet: the session has no turn"))
                             (one? (length held))
                             (nothing (string "Only " (tn (first held)) " is in the context, and the newest turn is never evicted"))
                             choice
@@ -2494,8 +2494,10 @@
                               (composer/refuse-line model (string/trim args)
                                                     (string "/" (home/btw-command args) " is a command, not a question: Enter runs it"))
                               # Said before the pane opens, the question kept, as /evict's amount is.
-                              (paint/home-screen? model)
-                              (refuse-args model "btw" (string/trim args) (string "Nothing to ask about yet: /" (said-name "btw") " answers over this session's turns, and it has none"))
+                              (paint/holds-no-turn? model)
+                              (refuse-args model "btw" (string/trim args)
+                                           |(or (home/rewound-text $ "Nothing to ask about")
+                                                (string "Nothing to ask about yet: /" (said-name "btw") " answers over this session's turns, and it has none")))
                               (home/open-btw model (string/trim args)))
                         [model nil])
                 "doctor" (bare "doctor" home/run-doctor)

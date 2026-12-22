@@ -157,14 +157,16 @@
   under it until the line is edited, as after Esc: Enter on the menu's
   row would only run it again.  WHILE-TURN, as show-status's.  INFO: the
   line answers a help request (`/think -h'), not a mistake: said in the
-  plain status tone, held as a refusal is."
+  plain status tone, held as a refusal is.  REFUSAL may be a function of
+  the model, as show-status's text."
   [model line refusal &named while-turn info]
   (when (empty? (editor/value (model :editor)))
     (history/replace-composer-text model line)
     (put model :suggestion-dismissed (editor/value (model :editor)))
     # Remembered so a command typed onto it runs alone (frame's submit).
     (put model :kept-line (editor/value (model :editor))))
-  (show-status model (util/capitalized (util/unstopped (string/trim (string refusal))))
+  (def said |(util/capitalized (util/unstopped (string/trim (string $)))))
+  (show-status model (if (function? refusal) |(said (refusal $)) (said refusal))
                :error-p (not info) :held true :while-turn while-turn)
   nil)
 

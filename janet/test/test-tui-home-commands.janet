@@ -5910,4 +5910,31 @@ print(json.dumps(res))
   (check (not (string/find "is ready" (screen model))) (screen model))
   (set home/admin-call was))
 
+(deftest "/btw in a session rewound to its start is refused with the way back, the question kept"
+  (stub)
+  # In an ordinary session, and in a fork, whose line is on the screen.
+  (each fork [false true]
+    (each [w h] [[100 30] [40 16]]
+      (def model (frame-model w h))
+      (when fork (ig/ingest-fork-point (model :state) :title "say one" :parent "s-up" :turns 3))
+      (put model :rewound-to-start 1)
+      (frame/note-rewound-start model)
+      (run-line model "/btw hello")
+      (check (nil? (dialog/current model)) "no pane opens")
+      (check (empty? calls) (string/format "the organism is not asked: %j" calls))
+      (check (= "/btw hello" (editor/value (model :editor))) "the question stays in the composer")
+      (def said (string/join (map string/trim (string/split "\n" (status-shown model))) " "))
+      (check (string/has-prefix? "Nothing to ask about: " said) said)
+      (check (string/find "/redo or /tree brings the turn back" said) (string w " columns: " said))
+      (when (= w 100)
+        (check (= "Nothing to ask about: the session is rewound to its start · /redo or /tree brings the turn back" (status-said model))
+               (status-said model)))
+      (history/replace-composer-text model "")))
+  # A stored fork opened at its start, where no way back is known.
+  (def model (frame-model 100 30))
+  (ig/ingest-fork-point (model :state) :title "say one" :parent "s-up" :turns 3)
+  (run-line model "/btw hello")
+  (check (nil? (dialog/current model)) "nor there")
+  (check (= "Nothing to ask about yet: /btw answers over this session's turns, and it has none" (status-said model)) (status-said model)))
+
 (finish)
