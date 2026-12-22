@@ -1696,28 +1696,29 @@
   already in use says so and the list stays, to pick another."
   [model]
   (def was themes/engaged-name)
-  (def names (try (themes/theme-catalog) ([e] (show model (string "themes: " e) :error-p true) nil)))
-  (when names
-    (def current (or was (themes/configured-theme-name)))
-    (var d nil)
-    (set d (dialog/open-picker-dialog
-             model (string "Themes (" (length names) ")")
-             (seq [n :in names] (row :label n :value n :badge (when (= n current) ["current" :success])))
-             (fn [model name]
-               (if (= name current (themes/launch-theme-name))
-                 (do (dialog/back-to model d) (string current " is already the theme"))
-                 (try (show model (land-theme model name current) :wrap true)
-                   ([e] (string "themes: " e)))))
-             :footer-hints current-row-keys
-             # Opened on the current theme: the preview of row 0 at open
-             # painted every screen in another palette.
-             :selection (or (index-of current names) 0)
-             :searchable true :search-placeholder "Type to search themes…"
-             # The pointer passing over a row does not repaint the app in it.
-             :hover-keeps-selection true
-             :on-highlight (fn [model row] (try (themes/engage-theme :name (row :value)) ([_] nil)) (put model :transcript-dirty true))
-             :on-cancel (fn [model] (try (themes/engage-theme :name current) ([_] nil)) (put model :transcript-dirty true))))
-    (put d :selection (or (index-of current names) 0)))
+  (def names (themes/theme-catalog))
+  (def current (or was (themes/configured-theme-name)))
+  (var d nil)
+  (set d (dialog/open-picker-dialog
+           model (string "Themes (" (length names) ")")
+           # A themes.json that cannot be read heads the list, as auth.json does Connect's.
+           [;(if-let [why (themes/user-themes-trouble)] [(row :label why :heading true :tone :danger :wrap true)] [])
+            ;(seq [n :in names] (row :label n :value n :badge (when (= n current) ["current" :success])))]
+           (fn [model name]
+             (if (= name current (themes/launch-theme-name))
+               (do (dialog/back-to model d) (string current " is already the theme"))
+               (try (show model (land-theme model name current) :wrap true)
+                 ([e] (string "themes: " e)))))
+           :footer-hints current-row-keys
+           # Opened on the current theme: the preview of row 0 at open
+           # painted every screen in another palette.
+           :selection (or (index-of current names) 0)
+           :searchable true :search-placeholder "Type to search themes…"
+           # The pointer passing over a row does not repaint the app in it.
+           :hover-keeps-selection true
+           :on-highlight (fn [model row] (try (themes/engage-theme :name (row :value)) ([_] nil)) (put model :transcript-dirty true))
+           :on-cancel (fn [model] (try (themes/engage-theme :name current) ([_] nil)) (put model :transcript-dirty true))))
+  (dialog/picker-reseat-selection d current)
   nil)
 
 # ---------------------------------------------------------------- /details

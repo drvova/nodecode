@@ -166,10 +166,26 @@
   (unless (dictionary? root) (error "themes document root is not an object"))
   root)
 
+(defn- theme-entries "The themes of the document TEXT, an entry with no name left out; raises where it holds no list of them." [text]
+  (def themes (or ((document-root text) "themes") []))
+  (unless (indexed? themes) (error "themes document \"themes\" is not an array"))
+  (filter |(and (dictionary? $) (string? ($ "name")) (not (empty? ($ "name")))) themes))
+
+(defn user-themes-trouble
+  "Why the operator's themes.json (USER, its text) adds no theme, a sentence;
+  nil when it reads, or there is none."
+  [&opt user]
+  (when-let [user (or user (read-user-themes))]
+    (try (do (theme-entries user) nil)
+      ([e] (string "themes.json cannot be read (" e "): showing the built-in themes")))))
+
+(defn- all-entries "The entries of BUNDLED, then USER's: none where it cannot be read." [bundled user]
+  [;(theme-entries bundled) ;(if user (try (theme-entries user) ([_] [])) [])])
+
 (defn theme-colors-for-name
   "The colour table of theme NAME: every matching entry of the BUNDLED
   document, then of the USER document, overlaid in order.  Raises when no
-  document names it."
+  document names it, saying so where USER's cannot be read."
   [name &named bundled user]
   (def bundled (if (nil? bundled) bundled-themes-json bundled))
   (def colors @{})
@@ -187,23 +203,18 @@
       (each [k wv wc bias] [[:background-chrome 3 1 2] [:background-inset-contrast 1 3 0]]
         (unless (explicit k)
           (put colors k (tuple ;(map (fn [v c] (div (+ (* wv v) (* wc c) bias) 4)) void canvas)))))))
-  (each document (filter identity [bundled user])
-    (def root (document-root document))
-    (when-let [themes (root "themes")]
-      (unless (indexed? themes) (error "themes document \"themes\" is not an array"))
-      (each th themes
-        (unless (dictionary? th) (error "themes document entry is not an object"))
-        (def n (th "name"))
-        (unless (string? n) (error "themes document entry has no name"))
-        (when (= n name)
-          (set matched true)
-          (when (has-key? th "transparent-background")
-            (def tb (th "transparent-background"))
-            (unless (boolean? tb)
-              (error (string/format "theme transparent-background is a boolean: %j" tb)))
-            (put colors :transparent-background tb))
-          (when (dictionary? (th "colors")) (overlay (th "colors")))))))
-  (unless matched (error (string/format "theme %j not found in any themes document" name)))
+  (each th (all-entries bundled user)
+    (when (= (th "name") name)
+      (set matched true)
+      (when (has-key? th "transparent-background")
+        (def tb (th "transparent-background"))
+        (unless (boolean? tb)
+          (error (string/format "theme transparent-background is a boolean: %j" tb)))
+        (put colors :transparent-background tb))
+      (when (dictionary? (th "colors")) (overlay (th "colors")))))
+  (unless matched
+    (error (or (and user (user-themes-trouble user))
+               (string/format "theme %j not found in any themes document" name))))
   colors)
 
 (defn theme-catalog
@@ -211,13 +222,7 @@
   naming winning."
   [&named user]
   (def user (if (nil? user) (read-user-themes) user))
-  (def names @[])
-  (each document (filter identity [bundled-themes-json user])
-    (def root (document-root document))
-    (each th (or (root "themes") [])
-      (def n (and (dictionary? th) (th "name")))
-      (when (and (string? n) (pos? (length n)) (not (index-of n names))) (array/push names n))))
-  names)
+  (distinct (map |($ "name") (all-entries bundled-themes-json user))))
 
 (defn canonical-theme-name
   "The catalog's spelling of NAME, matched ignoring case and taking runs of
