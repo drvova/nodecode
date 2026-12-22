@@ -1264,4 +1264,7 @@
   (spit path text)
   (config/invalidate))
 
+(deftest "/index searches for the words in quotes, not the quotes"
+  (check (string/has-prefix? "Nothing kept mentions “zzqx yy”:" ((slash "/index \"zzqx yy\"") "text")) ((slash "/index \"zzqx yy\"") "text")))
+
 (finish)

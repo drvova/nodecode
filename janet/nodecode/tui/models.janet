@@ -371,14 +371,19 @@
   (def word (or word "model"))
   # The line goes back as typed; the refusal names the command in lower case.
   (def said (string/ascii-lower word))
-  (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "/" " " (string/trim args)))))
-  (defn refuse [why] (composer/refuse-line model (string "/" word " " (string/trim args)) why))
+  (def line (string "/" word " " (string/trim args)))
+  (defn refuse [why] (composer/refuse-line model line why))
+  # A quoted name is the name, as a shell reads it.
+  (def [typed-words unclosed] (verbs/typed-words args said))
+  (when unclosed (break (refuse unclosed)))
+  (def args (string/join typed-words " "))
+  (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "/" " " args))))
   # Loose words (`sonnet 5.5'): tokens of one listed model's provider and
   # name, punctuation aside.
   (defn loose [x] (string/ascii-lower (string/join (peg/match ~(any (+ (/ (set "-._/") " ") (<- 1))) x))))
   (defn tokens [x] (filter |(not (empty? $)) (string/split " " (loose x))))
-  (def wanted (tokens (string/trim args)))
-  (def typed (string/ascii-lower (string/trim args)))
+  (def wanted (tokens args))
+  (def typed (string/ascii-lower args))
   (if (empty? words)
     (refuse (string "/" said " takes PROVIDER MODEL, or words of its name; /" said " alone opens the list"))
     (api-call model "GET" "/api/gateway/models" nil
@@ -465,11 +470,11 @@
                       (and (empty? hits) p (not (some |(in-order? (tokens (string ($ "provider") " " ($ "model"))) (tokens p)) all)))
                       (refuse (verbs/no-such-text "provider" p (string "/" said " alone lists them")
                                                   :near (get (verbs/resolve-choice p providers) 1)))
-                      (empty? hits) (refuse (verbs/no-such-text "model" (string/trim args) (string "/" said " alone lists them") :near near))
+                      (empty? hits) (refuse (verbs/no-such-text "model" args (string "/" said " alone lists them") :near near))
                       # What to do first, so a narrow status row still shows it;
                       # the ids bare when they share one provider.
                       (let [one (= 1 (length (distinct (map |($ "provider") hits))))]
-                        (refuse (string "“" (string/trim args) "” matches " (length hits) " models; name one: "
+                        (refuse (string "“" args "” matches " (length hits) " models; name one: "
                                         (string/join (map |(if one ($ "model") (string ($ "provider") "/" ($ "model")))
                                                           (array/slice hits 0 (min 3 (length hits)))) ", ")
                                         (if (> (length hits) 3) ", …" "")))))))))

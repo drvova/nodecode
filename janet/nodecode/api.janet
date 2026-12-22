@@ -2621,7 +2621,8 @@
   this conversation's next request (this port composes it fresh at every
   one); other text searches what is kept (upstream turn.lisp's INDEX-SLASH)."
   [args sid]
-  (def args (util/trim (or args "")))
+  # Words in quotes are the words, as every other list's search reads them.
+  (def args (util/unquoted (or args "")))
   (def {:stale-days stale} (knowledge/index-settings))
   (def stats (knowledge/knowledge-stats stale))
   (def [hot cold] (knowledge/hot-knowledge (knowledge/entries) stats stale))

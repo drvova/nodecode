@@ -6670,4 +6670,28 @@
     (def help ((slash/find-builtin "think") :help-detail))
     (check (string/find "in new sessions too while this one runs the default model" help) help)))
 
+(deftest "slash: /models reads a quoted name as the name, and refuses a quote never closed"
+  (def model (frame-model 100 30))
+  (def mwas models/api-call)
+  (set models/api-call (fn [model method path body then]
+                         (then model @{"models" @[@{"provider" "acme" "model" "rocket-5-5" "name" "Rocket 5.5"}
+                                                  @{"provider" "acme" "model" "rocket-4" "name" "Rocket 4"}
+                                                  @{"provider" "zeta" "model" "comet-2" "name" "Comet 2"}]})))
+  (defn said [line]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (put model :composer-status nil)
+    (commands/execute-slash-command model line)
+    (status-said model))
+  (def plain (said "/models rocket-4"))
+  (check (not (string/has-prefix? "No " plain)) plain)
+  (each line ["/models \"rocket-4\"" "/models \"acme/rocket-4\"" "/models 'acme' “rocket-4”" "/models \"Rocket 4\""]
+    (check (= plain (said line)) (string line ": " (status-said model))))
+  (check (= "No model named “comet 9”: /models alone lists them" (said "/models \"comet 9\"")) (status-said model))
+  (check (= "/models \"comet 9\"" (editor/value (model :editor))) "the line stays as typed")
+  (check (= "/models: the quote before “rocket-4” is never closed: close it after the word" (said "/models \"rocket-4"))
+         (status-said model))
+  (editor/reset (model :editor))
+  (set models/api-call mwas))
+
 (finish)
