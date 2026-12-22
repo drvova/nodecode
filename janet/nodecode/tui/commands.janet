@@ -2349,18 +2349,25 @@
 
 (defn export-write-refusal
   "Why PATH could not be written, in words, its place shown once: the part
-  of its folder that is a file, the folder it names, else that it cannot be
-  written there and where to export instead (the system's words, ERR, name
-  an open mode, not a reason).  HERE: the folder ./ names."
+  of its folder that is a file, the folder it names, a name longer than a
+  file system takes, else that it cannot be written there and where to
+  export instead, for want of permission where the system's words, ERR, say
+  so.  HERE: the folder ./ names."
   [path err &opt here]
   (def here (string (string/trimr (or here (m/shell-folder)) "/\\") "/"))
   (defn shown [p] (if (string/has-prefix? here p) (string "./" (string/slice p (length here))) (util/home-abbreviated p)))
   (var dir (util/dirname path))
   (while (and (not (os/stat dir)) (not= dir (util/dirname dir))) (set dir (util/dirname dir)))
+  # The step of PATH whose name is too long, its top when none is.
+  (var step path)
+  (while (and (<= (length (util/basename step)) 255) (not= step (util/dirname step))) (set step (util/dirname step)))
+  (def bytes (length (util/basename step)))
   (cond
+    (> bytes 255) (string "the " (if (= step path) "file" "folder") " name is too long (" bytes " bytes, at most 255): give a shorter one")
     (= :directory (os/stat path :mode)) (string (shown path) " is a folder: name a file in it, or the folder itself without the name")
     (and (os/stat dir) (not= :directory (os/stat dir :mode))) (string (shown dir) " is a file, not a folder")
-    (string (shown path) " cannot be written (no permission, or a read-only place): "
+    (string (shown path) " cannot be written"
+            (if (some |(string/find $ (string err)) ["denied" "not permitted" "Read-only"]) " (no permission, or a read-only place)" "") ": "
             "/export PATH in a folder you can write, e.g. /export notes.md")))
 
 (defn export-notice
@@ -2435,7 +2442,9 @@
                         "session.md"))
           (def [path refusal] (export-target args name here))
           (when refusal (error refusal))
-          (try (do (util/mkdirp (util/dirname path)) (spit path body))
+          (try (do (util/mkdirp (util/dirname path))
+                 # :n, so what it raises says why.
+                 (with [f (file/open path :wbn)] (file/write f body)))
             ([e] (error (export-write-refusal path e here))))
           path)
         (fn [model v]

@@ -6834,4 +6834,29 @@ print(json.dumps(res))
   (answer @{"text" "Yes, it is."})
   (check (and (string/find "Yes, it is." (screen)) (not (string/find "thinking…" (screen)))) (screen)))
 
+(deftest "/export to a name longer than a file system takes says the name is too long, and blames permissions for theirs alone"
+  (def body "# the session\n")
+  (def server (net/server "127.0.0.1" "0"
+                          (fn [conn]
+                            (defer (net/close conn)
+                              (def buf @"")
+                              (while (and (not (string/find "\r\n\r\n" buf)) (net/read conn 4096 buf)))
+                              (net/write conn (string "HTTP/1.1 200 OK\r\nContent-Length: " (length body) "\r\nConnection: close\r\n\r\n" body))))))
+  (def model (frame-model))
+  (put (model :client) :port (in (net/localname server) 1))
+  (put model :session-cwd home-dir)
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (def long (string/repeat "n" 300))
+  (each [path said] [[(string "./" long) "Could not export: the file name is too long (303 bytes, at most 255): give a shorter one"]
+                     [(string "./" long "/x.md") "Could not export: the folder name is too long (300 bytes, at most 255): give a shorter one"]]
+    (history/replace-composer-text model "")
+    (run-line model (string "/export " path))
+    (check (= said (status-said model)) (status-said model)))
+  (net/close server)
+  (def path (util/path-join home-dir "x.md"))
+  (check (string/find "cannot be written (no permission, or a read-only place): /export PATH"
+                      (commands/export-write-refusal path (string "failed to open file " path ": Permission denied"))))
+  (check (string/find "x.md cannot be written: /export PATH"
+                      (commands/export-write-refusal path (string "failed to open file " path ": No space left on device")))))
+
 (finish)
