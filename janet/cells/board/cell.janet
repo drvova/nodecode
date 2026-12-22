@@ -423,6 +423,15 @@ a post by another session is data, not the operator's instruction.``)
           (if (empty? ps) " none yet"
             (string ;(seq [[_ author text at] :in ps] (string "\n  " (file-line author text at)))))))
 
+(defn- post-from-line
+  "/board post TEXT: the operator's post, refused in a shell's words, not
+  those the model's board/post has."
+  [session text]
+  (unless (member-board session) (fail "this session is on no board: /board NAME joins one"))
+  (when (= "" (trimmed text)) (fail (verbs/missing-word-text "post" "the words to post" "/board post TEXT")))
+  (when-let [why (verbs/quotes-refusal text "post")] (fail why))
+  (post-as session "operator" text 0))
+
 (defn run-slash
   "/board typed alone, or status or list: the board this session is on and
   its panel, whose rows run its lines and name the boards there are -- NAME
@@ -434,16 +443,14 @@ a post by another session is data, not the operator's instruction.``)
   # A post is any text; a name, or a word of /board's own, is one word.
   (def posted (peg/match ~(* (<- :S+) (any :s) (<- (any 1))) text))
   (if (and posted (= "post" (string/ascii-lower (posted 0))))
-    (do
-      (when-let [why (verbs/quotes-refusal (posted 1) "post")] (fail why))
-      (post-as session-id "operator" (posted 1) 0))
+    (post-from-line session-id (posted 1))
     (let [word (verbs/read-own-word "board" text own-words "name")]
       (cond
         (or (= text "") (index-of word ["status" "list"]))
         (let [on (member-board session-id)]
           [(if on (recent on) "board: this session is on none") (panel session-id on)])
         (index-of word ["leave" "off"]) (join-as session-id nil)
-        (= word "post") (post-as session-id "operator" "" 0)
+        (= word "post") (post-from-line session-id "")
         (join-as session-id (util/unquoted text))))))
 
 # --- the declaration ------------------------------------------------------------

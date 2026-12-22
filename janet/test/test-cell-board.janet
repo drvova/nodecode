@@ -156,6 +156,9 @@
   (def [a] (sessions "a"))
   (def slash (cell-fn 'run-slash))
   (defn refusal [text] (get (protect (slash text a)) 1))
+  # On no board, a post typed here is told of /board, not of the model's call.
+  (each line ["post" "post hello all" "post \"\""]
+    (check (= "this session is on no board: /board NAME joins one" (refusal line)) (string line ": " (refusal line))))
   # Boards joined by mistake before the words were kept.
   (def mistake ((cell-fn 'board-file) "leave"))
   (util/mkdirp (util/dirname mistake))
@@ -168,6 +171,7 @@
                     ["leave the crew now" "/board leave takes nothing after it (not “the” “crew” “now”)"]
                     ["\"\"" "the quotes hold no name: type the name between them"]
                     ["\"crew" "the quote before “crew” is never closed: close it after the name"]
+                    ["post" "post takes the words to post: /board post TEXT"]
                     ["post \"\"" "the quotes hold no post: type the post between them"]]
     (check (= why (refusal line)) (string line ": " (refusal line))))
   (check (string/has-prefix? "“my board” is no board name: " (refusal "my board")) "named in the refusals' quotes")
