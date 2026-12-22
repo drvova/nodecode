@@ -1877,7 +1877,7 @@
       (set cmd ((switch-session model (model :session-id)) 1))
       (account-meter/refresh model)
       (refresh-open-panel model)
-      (unless (and refusal (= said (model :composer-status))) (composer/show-status model "Reconnected")))
+      (unless (or (waiting/say-lost model) (and refusal (= said (model :composer-status)))) (composer/show-status model "Reconnected")))
     :status (do (composer/show-status model (m :text) :error-p (m :error-p))
               (when-let [said (and (model :disconnected) (model :composer-status))] (put said :outage true)))
     :slash-output (do (when (and (m :line) (empty? (editor/value (model :editor))))

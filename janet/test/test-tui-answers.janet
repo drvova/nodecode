@@ -1217,4 +1217,29 @@
   (check (deep= @[["s-new" "for the new one"]] (map |[($ "session_id") (get-in $ ["request" "prompt"])] (asked "start_turn")))
          (string/format "sent there, once: %j" (asked "start_turn"))))
 
+(deftest "waiting: a command the lost connection left unanswered is still named once the shell is back on it"
+  (each [line after draft words]
+    [["/clear" nil "/clear" "No answer to /clear before the connection was lost: it is back in the composer"]
+     ["/undo" nil "/undo" "No answer to /undo before the connection was lost: it is back in the composer"]
+     ["/clear" "held words" "held words" "No answer to /clear before the connection was lost: it is kept in history (↑)"]]
+    (def [model sent answer drain lane] (waiting-shell))
+    (enter-line model line)
+    (when after (enter-line model after))
+    (drain)
+    # As the lane's reader does when its stream ends (tui/gateway).
+    (answer (first sent) @{"status" "rejected" "code" "connection_lost" "message" "the connection was lost before it answered"})
+    (frame/update model @{:type :gateway-lost})
+    (frame/update model @{:type :status :text "reconnecting to the organism (attempt 3)"})
+    (frame/update model @{:type :gateway-reattached})
+    (frame/update model @{:type :gateway-frame
+                          :frame @{"payload" @{"type" "session_stream_resumed" "session_id" "s-ans" "accumulated_frames" @[]
+                                               "replay_chunk_index" 0 "replay_chunk_final" true "pending_prompts" @[]}}})
+    (check (= draft (string/trim (composer-value model))) (string line ": " (composer-value model)))
+    (check (= words (status-said model)) (status-said model))
+    (check (string/find "before the connection was lost" (painted-rows model)) "on the screen, under the line")
+    # The next loss has nothing of this one's to say.
+    (frame/update model @{:type :gateway-lost})
+    (frame/update model @{:type :gateway-reattached})
+    (check (= "Reconnected" (status-said model)) (status-said model))))
+
 (finish)

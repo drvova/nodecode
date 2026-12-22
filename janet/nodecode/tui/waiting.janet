@@ -83,12 +83,20 @@
        (nil? (dialog/current model))
        (or (empty? draft) (= draft (request :kept)))))
 
+(defn- note-lost
+  "Keep REQUEST's line for say-lost when R, its answer, is that the
+  connection was lost."
+  [model request r]
+  (when (= "connection_lost" (get r "code"))
+    (put model :lost-lines [;(or (model :lost-lines) []) (request :kept)])))
+
 (defn- take-late-answer
   "REQUEST's answer R came after it was given up on: THEN gets it as if it
   were in time when nothing was begun meanwhile, the line put back gone; else
   it is only said."
   [model request r then]
   (drop-request model request)
+  (note-lost model request r)
   (def [line idle done] [(util/first-line (request :line)) (untouched? model request) (= "accepted" (get r "status"))])
   (if (and done (not idle))
     (composer/say-late model (string "The gateway has now answered " line ": check what it did before you run it again"))
@@ -131,6 +139,7 @@
                  (drop-request model request)
                  # Nothing was done: the line is there to send again.
                  (when (index-of code ["not_connected" "connection_lost"]) (composer/keep-line model line))
+                 (note-lost model request answer)
                  (def before (model :composer-status))
                  (def out (then model answer ;more))
                  # An answer waited for is not news of five seconds: it stands
@@ -166,6 +175,21 @@
                    (unless answered
                      (composer/show-work model work words)
                      (when (dialog/current model) (put (model :composer-status) :ambient false)))))))
+
+(defn say-lost
+  "MODEL is connected again: say which commands typed got no answer before
+  the connection was lost (what they said then went with it), and where
+  their lines are.  True when there were any."
+  [model]
+  (when-let [lines (model :lost-lines)]
+    (put model :lost-lines nil)
+    (composer/show-status model
+                          (string "No answer to " (string/join (map util/first-line lines) ", ") " before the connection was lost: "
+                                  (cond (> (length lines) 1) "they are kept in history (↑)"
+                                        (= (lines 0) (string/trim (editor/value (model :editor)))) "it is back in the composer"
+                                        "it is kept in history (↑)"))
+                          :error-p true :wrap true)
+    true))
 
 (defn prompt-answered
   "The gateway has answered for the prompt under way (ID, or whichever it
