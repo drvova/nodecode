@@ -221,16 +221,29 @@
   (put lane-sections sid nil)
   (eachp [k v] (table/clone (host :addresses)) (when (= v sid) (put (host :addresses) k nil))))
 
+(defn lane-settled?
+  "Whether LANE has no turn running, finishing or waiting for a slot."
+  [lane]
+  (not (or (lane :active-turn-id)
+           (index-of (get-in lane [:digest :phase]) [:queued :running]))))
+
 (set retire-room-lanes
   (fn [host room]
-    # Handing a room over retires its settled lanes and its threads': a
-    # lane works in its agent's folder, and a direct message's next line
-    # would otherwise go on with the agent it left.
+    # Handing a room over retires its lanes and its threads': a lane works
+    # in its agent's folder, and a direct message's next line would
+    # otherwise go on with the agent it left. A settled lane goes now; one
+    # whose turn still runs, waits for a slot, or has answered and is not
+    # finished yet goes when that is over (retire-left-lane), and until
+    # then no new line goes on with it.
     (each [sid lane] (pairs (host :lanes))
-      (when (and (not (lane :active-turn-id))
-                 (or (= room (lane :room))
-                     (= room (room-parent-session-id host (or (lane :target) @{})))))
-        (remove-lane host sid)))))
+      (when (or (= room (lane :room))
+                (= room (room-parent-session-id host (or (lane :target) @{}))))
+        (if (lane-settled? lane) (remove-lane host sid) (put lane :left true))))))
+
+(defn- retire-left-lane
+  "Remove LANE once it settled, when its room was handed over meanwhile."
+  [host lane]
+  (when (and (lane :left) (lane-settled? lane)) (remove-lane host (lane :session-id))))
 
 (defn operator? [host user-id]
   (truthy? (and (string? user-id) (index-of user-id (host :owners)))))
@@ -602,8 +615,9 @@
   [host]
   (try
     (let [entries (seq [ask :in (get-in host [:book :pending])
-                        :let [lane (find-lane host (ask :lane))]]
-                    (ask-handoff ask (and lane (lane :digest) ((lane :digest) :status-id))))]
+                        :let [lane (find-lane host (ask :lane))
+                              entry (ask-handoff ask (and lane (lane :digest) ((lane :digest) :status-id)))]]
+                    (do (when (and lane (lane :left)) (put entry "left" true)) entry))]
       (store/state-put (organism/store) (handoff-session host) queued-key
                        (unless (empty? entries) (json/encode entries))))
     ([e] (tasks/log (host :id) ": the waiting asks were not written down: " e))))
@@ -627,7 +641,8 @@
   (defer (do (put lane :last-active-ms (util/now-ms))
            (put lane :active-turn-id nil)
            (digest-forget-activity digest)
-           (promote-next host (lane :owner-id)))
+           (promote-next host (lane :owner-id))
+           (retire-left-lane host lane))
     (case (digest :phase)
       :completed
       (let [said (digest :answer)
@@ -953,7 +968,8 @@
                (host-post host (lane :target) (string "the ask could not start: " message)
                           :reply-to (lane-reference lane (lane :trigger-message-id)) :what "ask failure notice"))
              (settle-terminal-reactions host lane reaction-failed)
-             (promote-next host (lane :owner-id)))))
+             (promote-next host (lane :owner-id))
+             (retire-left-lane host lane))))
 
 (defn admit-ask
   "The gate let ASK through: its lane forks from the room, carries its
@@ -1021,6 +1037,7 @@
   (def status-id (let [v (entry "status")] (when (string? v) v)))
   (def fresh (<= (- now (or (ask :queued-since) now)) queued-horizon))
   (def lane (intern-ask-lane host ask))
+  (when (= true (entry "left")) (put lane :left true))
   # The line is the queued digest the gate notes, so the card the stop left
   # is the one edited, and admission keeps it.
   (when status-id (bind-addresses host lane (ask :target) [status-id]))
@@ -1099,6 +1116,7 @@
     (when value (put out key value)))
   (when (lane :voice) (put out "voice" (string (lane :voice))))
   (when (lane :origin) (put out "origin" (keyword-json (lane :origin))))
+  (when (lane :left) (put out "left" true))
   out)
 
 (defn running-handoff
@@ -1159,7 +1177,8 @@
                 :digest nil :reactions @{} :ended-turn-ids @[] :where (text "where")
                 :origin (json-keyword (entry "origin")) :voice (when-let [v (text "voice")] (keyword v))
                 # Watched by the beat until its turn's end is folded.
-                :taken-back true})
+                :taken-back true
+                :left (when (= true (entry "left")) true)})
     (each [id emoji] (or (entry "reactions") []) (put (lane :reactions) id emoji))
     (def started (let [v (entry "started_at")] (if (number? v) v (util/now-ms))))
     (def d (make-turn-digest :started-at-ms started :session-id sid :turn-id turn))
@@ -1217,6 +1236,15 @@
       (fold-fact host lane terminal)
       true)))
 
+(defn- onward-ask
+  "ASK, the next turn of LANE -- in a lane of its own when LANE's room was
+  handed to another agent, whose folder LANE does not work in."
+  [lane ask]
+  (when (and (lane :left) (ask :message-id))
+    (put ask :lane (lane-id (ask :room) (ask :message-id)))
+    (put ask :continue false))
+  ask)
+
 (defn continue-lane
   "LANE's next turn from ASK: a steer of the running turn, or a new turn
   through the gate once it settled. HEARD is a line the answer replies to
@@ -1226,7 +1254,7 @@
   (def active (lane :active-turn-id))
   (put lane :heard-line heard)
   (if (nil? active)
-    (gate-ask host ask)
+    (gate-ask host (onward-ask lane ask))
     (do
       (when (ask :message-id) (put lane :trigger-message-id (ask :message-id)))
       (put lane :last-active-ms (util/now-ms))
@@ -1238,16 +1266,19 @@
                  (def r (turn/steer (lane :session-id) active (turn/content-of @{"content" @[@{"type" "text" "text" prompt} ;images]})))
                  (unless (= "accepted" (r :status))
                    (put lane :active-turn-id nil)
-                   (gate-ask host ask)))))))
+                   (gate-ask host (onward-ask lane ask))
+                   (retire-left-lane host lane)))))))
 
 (defn thread-lane
   "HOST's live lane on the surface CANDIDATE was said on: the lane running a
-  turn there, else the one active there last; nil when it has none."
-  [host candidate]
+  turn there, else the one active there last; nil when it has none. With
+  STAYING, a lane whose room was handed to another agent is passed over."
+  [host candidate &named staying]
   (def target (channel-target candidate))
   (var best nil)
   (eachp [_ lane] (host :lanes)
-    (when (and (= (get-in lane [:target :channel-id]) (target :channel-id))
+    (when (and (not (and staying (lane :left)))
+               (= (get-in lane [:target :channel-id]) (target :channel-id))
                (= (get-in lane [:target :thread-id]) (target :thread-id)))
       (when (or (nil? best)
                 (and (lane :active-turn-id) (not (best :active-turn-id)))
@@ -1265,7 +1296,7 @@
   [host candidate]
   (when (or (= "direct_message" (source-field candidate "chat_kind")) (candidate-joined? candidate)
             (candidate-peer? candidate))
-    (thread-lane host candidate)))
+    (thread-lane host candidate :staying true)))
 
 # ------------------------------------------------------------ commands
 
@@ -1650,8 +1681,7 @@
   [host]
   (def now (util/now-ms))
   (def settled (seq [[sid lane] :pairs (host :lanes)
-                     :when (not (and (lane :digest) (index-of ((lane :digest) :phase) [:queued :running])))
-                     :when (not (lane :active-turn-id))]
+                     :when (lane-settled? lane)]
                  lane))
   (var doomed (filter |(>= (- now ($ :last-active-ms)) lane-idle-reap-ms) settled))
   (def excess (- (length (host :lanes)) lane-cap))

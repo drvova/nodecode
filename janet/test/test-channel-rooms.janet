@@ -225,6 +225,28 @@
   (check-error "a provider needs its model" ((k 'agent-entry) "telegram" "x" @{"provider" "mock"}))
   (check-error "matches nothing" ((k 'route-entry) "telegram" 0 @{"agent" "scout"} (host :agents))))
 
+(deftest "/agent while a turn still runs: the next line opens a lane in the new agent's folder, the old lane goes when its turn is over"
+  (def [host] ((k 'room-host) room))
+  (defn lane-of [id] ((host :lanes) (string room "-m" id)))
+  (defn cwd-of [id] (get (store/session (organism/store) (string room "-m" id)) "cwd"))
+  # The turn's answer is held until the room was handed over and answered.
+  (var go false)
+  (array/push (provider :script) {:fn (fn [_] (wait-until (fn [] go) 60) {:text "the old agent is done."})})
+  (deliver (message 31 "take your time"))
+  (check (wait-until |(and (empty? (provider :script)) (get (lane-of 31) :active-turn-id)) 15) "the turn runs")
+  ((k 'agent-command) "scout" room)
+  (check (lane-of 31) "the running turn keeps its lane")
+  (array/push (provider :script) {:text "scouted anew."})
+  (deliver (message 32 "and now?"))
+  (check (wait-until |(said "scouted anew.") 15) "the next line does not steer the old agent's turn")
+  (check (= agent-folder (cwd-of 32)) "it is answered in the agent's folder")
+  (check (not= agent-folder (cwd-of 31)))
+  (set go true)
+  (check (wait-until |(said "the old agent is done.") 15) "the old turn still answers")
+  (check (wait-until |(nil? (lane-of 31)) 15) "and then its lane goes")
+  (check (lane-of 32) "the new one stays")
+  ((k 'agent-command) "default" room))
+
 (deftest "a command's dialog row that asks for its text asks by force reply, and the reply runs it"
   (def src (util/path-join home "src" "asker"))
   (util/mkdirp src)
