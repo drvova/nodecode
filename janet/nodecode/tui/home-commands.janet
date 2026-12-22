@@ -675,7 +675,8 @@
                # line put back in the composer to run, as after /btw COMMAND.
                command
                (composer/refuse-line model text (string "/" command " is a command, not a question: Enter runs it"))
-               (open-btw model text (filter |(not ($ :error)) thread)))
+               (do (history/note-submitted-prompt model (string "/btw " text))
+                 (open-btw model text (filter |(not ($ :error)) thread))))
              nil)
            :kind :btw :searchable true :search-placeholder "Ask a follow-up…"
            :search-max verbs/btw-question-cap
@@ -709,6 +710,12 @@
             (fn [model v]
               (put x :pending nil)
               (if (v :error) (put x :error (v :error)) (put x "answer" (or (v "text") "")))
+              # Not answered: its words are in the field again, Enter asks them.
+              (when (and (x :error) (empty? (d :search)))
+                (put d :search (util/one-line question))
+                (dialog/picker-rows-filtered-for d (d :search)))
+              (when-let [now (gw/back-now (x :error))]
+                (put d :refresh (fn [_] (put x :error now) (btw-show-newest d thread (d :btw-width)))))
               (when (= waits (get (model :composer-status) :text)) (composer/show-status model nil))
               (btw-show-newest d thread (d :btw-width)))
             :seconds 300)
