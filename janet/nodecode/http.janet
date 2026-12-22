@@ -74,19 +74,8 @@
   (unless tls-ctx (set tls-ctx (sys/tls-context (os/getenv "NODECODE_CA_FILE"))))
   tls-ctx)
 
-(defn- write-lock
-  "A function running a thunk with SOCK's writes to itself: two fibers
-  writing one stream at once lose a write (a WebSocket's reader answers a
-  ping while a request goes out)."
-  []
-  (def token (ev/chan 1))
-  (ev/give token true)
-  (fn [thunk]
-    (ev/take token)
-    (defer (ev/give token true) (thunk))))
-
 (defn- plain-transport [sock]
-  (def locked (write-lock))
+  (def locked (util/write-lock))
   @{:read (fn [buf] (net/read sock 65536 buf))
     :write (fn [data] (locked (fn [] (net/write sock data) (net/flush sock))))
     :close (fn [] (net/close sock))
@@ -96,7 +85,7 @@
   "Wrap SOCK in TLS for HOST, running the handshake."
   [sock host]
   (def conn (sys/tls-client (ctx) host))
-  (def locked (write-lock))
+  (def locked (util/write-lock))
   (defn flush []
     (locked (fn [] (when-let [out (sys/tls-take conn)] (net/write sock out) (net/flush sock)))))
   (defn pump []

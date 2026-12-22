@@ -1044,6 +1044,17 @@
 (var- connecting 0)
 (var- saved-interval nil)
 
+(defn write-lock
+  "A function running a thunk with one stream's writes to itself: two fibers
+  writing a stream at once lose a write, and on Windows the first of them
+  is never woken again."
+  []
+  (def token (ev/chan 1))
+  (ev/give token true)
+  (fn [thunk]
+    (ev/take token)
+    (defer (ev/give token true) (thunk))))
+
 (defn line-reader
   "A function answering STREAM's next line, read through BUF, or nil at its
   end."

@@ -847,14 +847,12 @@
   (put-in state [:clients id] client)
   # The writer and the WebSocket reader (its pongs, its close) take turns:
   # two fibers writing one stream at once lose a write.
-  (def write-token (ev/chan 1))
-  (ev/give write-token true)
+  (def locked (util/write-lock))
   (defn write [bytes]
-    (ev/take write-token)
-    (defer (ev/give write-token true)
-      (net/write stream bytes)
-      # Frames are small: send each now, not after a delayed ACK.
-      (net/flush stream)))
+    (locked (fn []
+              (net/write stream bytes)
+              # Frames are small: send each now, not after a delayed ACK.
+              (net/flush stream))))
   (def writer
     (ev/go (fn []
              (var going true)
