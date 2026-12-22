@@ -940,7 +940,7 @@
   (check (rows-carry? rows "Source: https://github.com/x/cells (notes)") "the chosen entry says where it comes from")
   (press model " ")
   (check (= "GET" ((last calls) 0)) "the first Space only asks")
-  (check (rows-carry? (sheet-rows model) "Space again installs notes"))
+  (check (rows-carry? (sheet-rows model) "Enter or Space installs notes"))
   (check (rows-carry? (sheet-rows model) "runs with your authority") "the question is laid open")
   (press model " ")
   (check (deep= ["POST" "/api/gateway/cells" {"name" "notes" "on" true "commit" (string/repeat "a" 40)}]
@@ -7292,5 +7292,44 @@
     # A model whose window nobody knows has the count alone, no other's window.
     (put model :target {"provider" "mock" "model" "w-unlisted"})
     (check (= "ctx 5.2k" (first (first (paint/header-status-parts model)))) (string/format "%j" (paint/header-status-parts model)))))
+
+(deftest "sheet: Enter installs a hub cell as the pane says, and the offer goes with the row it was made on"
+  (def calls @[])
+  (set cells-sheet/api-call (fn [model method path body then]
+                              (array/push calls [method path body])
+                              (then model (cond (= path "/api/gateway/cells/hub") hub-answer
+                                                (= "GET" method) cells-answer
+                                                (merge cells-answer {"text" (string (body "name") " is on")})))))
+  (def model (frame-model 120 34))
+  (press model "/") (type-string model "cells") (press model :enter)
+  (def s (dialog/current model))
+  (press model :tab)
+  (defn posts [] (filter |(= "POST" ($ 0)) calls))
+  (defn offered [] (def rows (sheet-rows model)) (or (rows-carry? rows "Enter or Space installs") (rows-carry? rows "Install notes?")))
+  (each [name leave] [["Down" |(press model :down)]
+                      ["a letter" |(press model "t")]
+                      ["a paste" |(dialog/picker-dialog-paste model "zzz")]
+                      ["a paste the row still answers" |(dialog/picker-dialog-paste model "notes")]
+                      ["a click on another row" |(let [at (find-index |(string/find "theirs" $) (sheet-rows model))
+                                                       [_ left top] (s :layout)]
+                                                   (sheet/sheet-click model s (+ left 4) (+ top at)))]]
+    (press model " ")
+    (check (offered) (string "asked before " name))
+    (leave)
+    (check (not (offered)) (string name " takes the offer away: " (string/join (sheet-rows model) "\n")))
+    (check (nil? (s :flash)) name)
+    (unless (empty? (s :query)) (press model :escape))
+    (press model :home))
+  (check (empty? (posts)) "nothing was installed on the way")
+  # Found by a search, asked by the first Enter and installed by the second, once.
+  (type-string model "notes")
+  (press model :enter)
+  (check (offered) "the first Enter asks")
+  (check (empty? (posts)) "and installs nothing")
+  (press model :enter)
+  (check (deep= @[["POST" "/api/gateway/cells" {"name" "notes" "on" true "commit" (string/repeat "a" 40)}]] (posts))
+         (string/format "%q" (posts)))
+  (check (not (offered)) "the offer is taken")
+  (press model :escape) (press model :escape))
 
 (finish)

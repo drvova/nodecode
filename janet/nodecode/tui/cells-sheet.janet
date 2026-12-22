@@ -13,7 +13,8 @@
 # key row.  Its Hub tab (Tab, or Left and Right) lists the hub's entries
 # from /api/gateway/cells/hub, under the index that lists each; Space on
 # one asks in place, saying where it comes from and that it runs with the
-# operator's authority, and a second Space installs it at the commit read.
+# operator's authority, and a second installs it at the commit read; Enter
+# does as Space does.
 # /generations lists the sealed generations newest first, the one the
 # organism stands on marked; Enter on an older one goes back to it after a
 # confirm (the admin rollback op).
@@ -123,7 +124,7 @@
                [[(string "Install " (r "name") "?") :warning]
                 [(string "From " (hub-source r) " at " (short-pin (r "commit")) ".") :foreground]
                 ["It is code from outside this binary and runs with your authority." :foreground]
-                ["Space installs it; any other key leaves it." :muted]]
+                ["Enter or Space installs it; any other key leaves it." :muted]]
                [["Enter installs it at that commit: code from outside this binary, run with your authority." :muted]])]))
   [[(or (r "description") "") :foreground] ["" nil]
    ;(if-let [f (r "failures")] [["Failed" :danger] ;(seq [x :in f] [(x "text") :danger]) ["" nil]] [])
@@ -142,6 +143,20 @@
   [model &named choose]
   (def s (sheet/open-list-sheet model "Cells · Home" @[] cell-detail
                                 [["space" "on/off"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]))
+  # The install asked about, [ITEM QUERY FLASH]: it stands while that row is
+  # the chosen one under that search, however either changes (a key, a paste,
+  # a click, the hub read again).
+  (var offer nil)
+  (defn offered? [] (and offer (= (offer 0) (sheet/list-sheet-chosen s)) (= (offer 1) (s :query))))
+  (defn withdraw []
+    (when offer
+      (put (offer 0) :asked nil)
+      (when (= (offer 2) (s :flash)) (put s :flash nil))
+      (set offer nil)))
+  (def paint (s :paint))
+  (put s :paint (fn [model s width height]
+                  (unless (offered?) (withdraw))
+                  (paint model s width height)))
   # What the Home tab says of its cells while none is read.
   (var note nil)
   (defn say-note [text]
@@ -184,7 +199,7 @@
     (put s :offset (or (get-in s [:offset-by-tab tab]) 0))
     (put s :tab tab)
     (say-note note)
-    (put s :asked nil)
+    (withdraw)
     (put s :picked-under nil)
     (put s :title (if (= tab :home) "Cells · Home" "Cells · Hub"))
     (put s :items (if (= tab :home) (s :home-items) (or (s :hub-items) @[])))
@@ -244,12 +259,13 @@
                          (and on (not (item :hub)) (get-in item [:row "kept"]))
                          (sheet/sheet-flash s (string (item :value) " stays on: " (get-in item [:row "kept"])) :muted)
                          (and (item :hub) on) (sheet/sheet-flash s (string (item :value) " is installed; the Home tab turns it off") :muted)
-                         (and (item :hub) (not= (s :asked) (item :value)))
-                         (do (put s :asked (item :value))
+                         (and (item :hub) (not (offered?)))
+                         (do (withdraw)
                            (put item :asked true)
-                           (sheet/sheet-flash s (string "Space again installs " (item :value)) :warning :stays true))
+                           (sheet/sheet-flash s (string "Enter or Space installs " (item :value)) :warning :stays true)
+                           (set offer [item (s :query) (s :flash)]))
                          (item :hub)
-                         (do (put s :asked nil)
+                         (do (withdraw)
                            ((s :hub-install) model s item))
                          (switch model s {"name" (item :value) "on" (not on)}
                                  (string "Turning " (item :value) (if on " off…" " on…"))))))))
@@ -260,9 +276,7 @@
                            (item :heading) nil
                            ((s :on-space) model s item))))
   (put s :on-key (fn [model s k]
-                   (unless (= " " (k :code))
-                     (put s :asked nil)
-                     (each i (s :items) (put i :asked nil)))
+                   (unless (index-of (k :code) [" " :enter]) (withdraw))
                    (cond
                      (= :tab (k :code)) (do (show (if (= :home (s :tab)) :hub :home)) true)
                      (and (= :right (k :code)) (not (s :stacked)) (= :home (s :tab))) (do (show :hub) true)
