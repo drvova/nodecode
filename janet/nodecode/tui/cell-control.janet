@@ -64,6 +64,8 @@
   (when (and entry (index-of :draft (or (entry :reads) [])))
     (editor/value (model :editor))))
 
+(def running-shown-after "Seconds a cell's command runs before the composer says it does." 0.5)
+
 (defn gateway-slash-answer
   "Ask MODEL's gateway for its answer to the slash LINE (POST
   /api/gateway/slash), run in MODEL's session, DRAFT the composer's text for
@@ -71,17 +73,32 @@
   refusal's words.  This shell names the effects it performs, so a command
   words its text by what will happen here.  It runs on its own fiber
   organism-side, for as long as five minutes: a prompt, a dialog's read or
-  another command sent while a slow one works is not held behind it."
+  another command sent while a slow one works is not held behind it.  Not
+  answered within `running-shown-after', it says `Running LINE…' as work
+  under way, giving way to any answer that stands by then."
   [model line then &named draft]
   (def body @{"line" line "effects" (open-effect/shell-effect-names)})
   (when-let [sid (m/session-id model)] (put body "session_id" sid))
   (when draft (put body "draft" draft))
+  (def work @{})
+  (var answered false)
   (api-call model "POST" "/api/gateway/slash" body
             (fn [model v]
+              (set answered true)
+              (composer/show-work model work)
               (if (and (dictionary? v) (v :error))
                 (then model nil (string (v :error)))
                 (then model v nil)))
-            :seconds 300 :detached true))
+            :seconds 300 :detached true)
+  (unless answered
+    (dialog/off-loop
+      model (fn [] (ev/sleep running-shown-after))
+      (fn [model _]
+        (unless answered
+          (def standing (composer/active-status model))
+          (composer/show-work model work (fn [m] (composer/titled-status m "Running " (util/first-line line) "…")))
+          (when (and standing (not (standing :work))) (put model :composer-status standing)))
+        nil))))
 
 (defn- show [model text &named error-p title wrap]
   (composer/show-status model text :error-p error-p :title title :wrap wrap))
@@ -356,33 +373,72 @@
                  (reopen-answer-dialog model stack)))))
          :draft (command-draft model entry))))
 
+(def kept-answer-seconds
+  "How long an answer that came over a draft waits for its line to be run
+  again; a later run asks anew."
+  600)
+
+(defn- keep-answer
+  "Keep the answer to LINE, asked in SID, that would have opened over what
+  was typed or opened meanwhile, and say so: OPEN, (fn [model]), shows it
+  once LINE is run again."
+  [model sid line open]
+  (put-in model [:kept-answers [sid line]] {:open open :at (os/clock :monotonic)})
+  (composer/show-status model (fn [m] (composer/titled-status m "" (util/first-line line) " is done: run it again to read it")) :stays true))
+
+(defn- take-kept-answer "The OPEN of the answer kept for LINE in SID, forgotten here; nil for none." [model sid line]
+  (when-let [kept (get-in model [:kept-answers [sid line]])]
+    (put-in model [:kept-answers [sid line]] nil)
+    (when (< (- (os/clock :monotonic) (kept :at)) kept-answer-seconds) (kept :open))))
+
 (defn run-gateway-command
   "Run ENTRY, a cell's command MODEL's gateway serves, with its verbatim
   argument tail ARGS: the answer's effects done, then the panel it carries
   opened, or its text the notice (the Answer picker titled /NAME ARGS when
-  tall).  TRIGGER when the composer's trigger character opened it; TYPED
+  tall).  An answer that finds the user at something begun since -- a draft,
+  a dialog -- takes neither the keys nor the draft: it stands under them,
+  or, a panel or too tall for that, is kept until the line is run again
+  (keep-answer).  TRIGGER when the composer's trigger character opened it; TYPED
   the command word as typed, a refused line put back as it was."
   [model entry args &named trigger typed]
   (def name (entry :name))
   (defn line-of [word] (string "/" word (if (empty? (or args "")) "" (string " " args))))
   (def line (line-of name))
-  (gateway-slash-answer
-    model line
-    (fn [model answer failed]
-      (cond
-        # A refusal reads as a channel room says it, the line kept to fix;
-        # one that names its command already (`/threads takes no
-        # argument; ...') is a sentence of its own, the name typed in
-        # lower case, as the usage line writes it.
-        failed (composer/refuse-line model (line-of (or typed name))
-                                     (if (string/has-prefix? (string "/" name " ") failed)
-                                       (string "/" (string/ascii-lower (or typed name)) (string/slice failed (inc (length name))))
-                                       (string "/" name ": " failed)))
-        (do (perform-answer-effects model answer)
-          (cond (jobject answer "dialog") (open-answer-dialog model answer :line line :trigger trigger)
-                (answer-dismisses-dialog-p answer) (show-dismissed-answer model answer)
-                (show model (answer-status answer) :title line :wrap true)))))
-    :draft (command-draft model entry))
+  (def sid (m/session-id model))
+  (def [draft-then dialog-then] [(editor/value (model :editor)) (dialog/current model)])
+  (defn busy? [model]
+    (def draft (editor/value (model :editor)))
+    (or (and (not= draft draft-then) (not (util/blank? draft)))
+        (and (dialog/current model) (not= (dialog/current model) dialog-then))))
+  (if-let [open (take-kept-answer model sid line)]
+    (open model)
+    (gateway-slash-answer
+      model line
+      (fn [model answer failed]
+        (def busy (truthy? (busy? model)))
+        (if failed
+          # A refusal reads as a channel room says it, the line kept to fix;
+          # one that names its command already (`/threads takes no
+          # argument; ...') is a sentence of its own, the name typed in
+          # lower case, as the usage line writes it.
+          (composer/refuse-line model (line-of (or typed name))
+                                (if (string/has-prefix? (string "/" name " ") failed)
+                                  (string "/" (string/ascii-lower (or typed name)) (string/slice failed (inc (length name))))
+                                  (string "/" name ": " failed))
+                                :stays busy)
+          (let [said (answer-status answer)
+                open (fn [model]
+                       (perform-answer-effects model answer)
+                       (cond (jobject answer "dialog") (open-answer-dialog model answer :line line :trigger trigger)
+                             (answer-dismisses-dialog-p answer) (show-dismissed-answer model answer)
+                             (show model said :title line :wrap true)))]
+            (cond (not busy) (open model)
+                  (or (jobject answer "dialog") (answer-sets-draft-p answer)
+                      (and (string/find "\n" said) (not (composer/status-fits? model said))))
+                  (keep-answer model sid line open)
+                  (do (perform-answer-effects model answer)
+                    (composer/say-late model said))))))
+      :draft (command-draft model entry)))
   nil)
 
 (defn composer-trigger-command

@@ -150,10 +150,13 @@
   nil)
 
 (defn say-late
-  "TEXT as the answer to something asked a while ago: held, so it shows,
-  under whatever has been typed since."
-  [model text &named error-p]
-  (show-status model text :error-p error-p :wrap true :held (not (editor/empty-editor? (model :editor)))))
+  "TEXT as the answer to something asked a while ago: it shows under what
+  has been typed since, and stays there as the typing goes on (or once a
+  dialog opened since has closed) until Esc or another status.  TITLE, as
+  show-status's."
+  [model text &named error-p title]
+  (show-status model text :error-p error-p :title title :wrap true
+               :stays (or (truthy? (model :dialog)) (not (editor/empty-editor? (model :editor))))))
 
 (defn refuse-line
   "Say REFUSAL as a status sentence, its first letter up and no closing
@@ -164,8 +167,8 @@
   row would only run it again.  WHILE-TURN, as show-status's.  INFO: the
   line answers a help request (`/think -h'), not a mistake: said in the
   plain status tone, held as a refusal is.  REFUSAL may be a function of
-  the model, as show-status's text."
-  [model line refusal &named while-turn info]
+  the model, as show-status's text; STAYS, as show-status's."
+  [model line refusal &named while-turn info stays]
   (when (empty? (editor/value (model :editor)))
     (history/replace-composer-text model line)
     (put model :suggestion-dismissed (editor/value (model :editor)))
@@ -173,7 +176,7 @@
     (put model :kept-line (editor/value (model :editor))))
   (def said |(util/capitalized (util/unstopped (string/trim (string $)))))
   (show-status model (if (function? refusal) |(said (refusal $)) (said refusal))
-               :error-p (not info) :held true :while-turn while-turn)
+               :error-p (not info) :held true :while-turn while-turn :stays stays)
   nil)
 
 (defn show-work
