@@ -391,6 +391,7 @@
   [model action &opt count]
   (def w (model :band))
   (put model :transcript-pin nil)
+  (put model :held-follow nil)
   (case action
     :page-up (m/band-window-page w -1)
     :page-down (m/band-window-page w 1)

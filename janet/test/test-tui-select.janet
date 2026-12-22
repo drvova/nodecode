@@ -293,6 +293,41 @@
   (put model :mark @{:anchor [0 0] :point [1 99]})
   (check (= text (select/mark-text model)) (string/format "the output: %q" (select/mark-text model))))
 
+(deftest "select: a reply still being written does not scroll under a held button, and is followed again once it is let go"
+  (each h [40 30 24]
+    (def model (m/make-model :session-id "s-held"))
+    (put model :turn-in-flight true)
+    (def lines (fn [n] (string "```\n" (string/join (seq [i :range [0 n]] (string "line " i)) "\n"))))
+    (def row (ig/make-row {:kind :text :role "assistant" :text (lines 60)}))
+    (array/push (get-in model [:state :tail-rows]) (ig/make-row {:kind :text :role "user" :text "count" :at-ms 1700000000000}))
+    (array/push (get-in model [:state :tail-rows]) row)
+    (frame/update model (msg/window-size 80 h))
+    (frame/render-state model)
+    (var n 60)
+    (defn grow [] (put row :text (lines (+= n 5))) (put row :text-rev (inc (or (row :text-rev) 0))) (frame/render-state model))
+    (defn shown [y] (string/trim (get-in (m/band-window-visible (model :band)) [(- y 1 (m/band-top model)) 1] "") " ▌"))
+    # Four rows of the code from the top, the pinned prompt and its count above them.
+    (def y (find |(all (fn [k] (string/has-prefix? "line " (shown (+ $ k)))) [0 1 2 3]) (range (+ 1 (m/band-top model)) h)))
+    (def want (map shown [y (+ y 1) (+ y 2) (+ y 3)]))
+    (check (model :follow-bottom))
+    (frame/update model (msg/mouse :click 3 y :button :left))
+    (for i 1 4 (grow) (frame/update model (msg/mouse :motion 20 (+ y i) :button :left)))
+    (grow)
+    (check (deep= want (map shown [y (+ y 1) (+ y 2) (+ y 3)])) (string/format "%d rows: they stay under it: %q" h (map shown [y (+ y 1) (+ y 2) (+ y 3)])))
+    (frame/update model (msg/mouse :release 20 (+ y 3) :button :left))
+    (check (= (string/join want "\n") (model :selection-text)) (string/format "%d rows: what was crossed is copied: %q" h (model :selection-text)))
+    (check (and (model :follow-bottom) (m/band-window-at-bottom? (model :band))) "the end is followed again")
+    # A click alone, and a release the terminal never told of.
+    (frame/update model (msg/mouse :click 3 y :button :left))
+    (check (not (model :follow-bottom)))
+    (frame/update model (msg/mouse :motion 9 y))
+    (check (model :follow-bottom) "the button is up")
+    # Scrolled up while the button is down: the reader's place is kept.
+    (frame/update model (msg/mouse :click 3 y :button :left))
+    (frame/update model (msg/mouse :wheel 3 y :direction :up))
+    (frame/update model (msg/mouse :release 3 y :button :left))
+    (check (not (model :follow-bottom)) "a scroll meanwhile is the reader's own")))
+
 (deftest "select: a drag past the band's edge scrolls and carries the point"
   (def w (band-of 4 (seq [i :range [0 20]] (string "row " i))))
   (m/band-window-goto-bottom w)

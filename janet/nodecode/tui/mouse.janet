@@ -269,6 +269,14 @@
     (def r (- (dec y) dy))
     (when (and (>= r 0) (< r visible)) (+ top r))))
 
+(defn- hold-follow
+  "While the button is down on the transcript, a reply still being written
+  does not scroll it from under the pointer."
+  [model]
+  (when (model :follow-bottom)
+    (put model :follow-bottom false)
+    (put model :held-follow true)))
+
 (defn- handle-pointer [model mm x y]
   (case (mm :kind)
     :wheel
@@ -328,6 +336,7 @@
             (let [text (select/line-text model (pos 0))
                   armed (or (model :pressed-link) (and (model :pressed-row) (clickable? (model :pressed-row))))
               word (and double (not armed) (select/word-span-at text (select/plain-column-index text (pos 1))))]
+              (hold-follow model)
               (if word
                 (do (put model :mark @{:anchor [(pos 0) (theme/text-display-width (string/slice text 0 (word 0)))]
                                        :point [(pos 0) (dec (theme/text-display-width (string/slice text 0 (word 1))))]})
@@ -350,6 +359,7 @@
         (put model :mark-dragging true)
         (put model :pressed-row nil) (put model :pressed-link nil)
         (select/note-drag-edge model x y)
+        (unless (model :drag-edge) (hold-follow model))
         (select/drag-scroll-step model)
         [model nil false])
       (and (model :selection) (= :left (mm :button)))
@@ -422,6 +432,10 @@
   [model mm]
   (def x (mm :x))
   (def y (mm :y))
+  # The button is up, or down anew: the end is followed again.
+  (when (and (model :held-follow) (not= :wheel (mm :kind)) (not (and (= :motion (mm :kind)) (= :left (mm :button)))))
+    (put model :held-follow nil)
+    (frame/pin-transcript-bottom model))
   (def menu-row (and (composer/composer-suggestions model) (dropdown-index-at model y)))
   (cond
     # The wheel over the menu moves its highlight, not the transcript behind.
