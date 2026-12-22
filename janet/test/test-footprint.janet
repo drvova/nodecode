@@ -226,9 +226,15 @@
     # items) took the image to 5,885,953 bytes on Windows, the eager part
     # to 2,179,879 and 2,831 tables: no module landed eager.  The image's
     # limit moved to 5,960,000, its room kept.
-    (check (< (x :image) 5960000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
-    (check (< (x :eager) 2190000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
-    (check (< (x :tables) 2850) (string "the eager image holds " (x :tables) " tables"))
+    # The r59-r69 rounds (the setup and /profile fixes, git run off the
+    # TUI's loop and never asking on its terminal, a shell's word splitter,
+    # the auxiliary model's own efforts, an /export left out of a call's
+    # work) took the image to 5,954,498 bytes on Linux, the eager part to
+    # 2,192,324 and 2,840 tables: no module landed eager, eager ones grew.
+    # The limits moved to 6,030,000, 2,230,000 and 2,880, their room kept.
+    (check (< (x :image) 6030000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
+    (check (< (x :eager) 2230000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
+    (check (< (x :tables) 2880) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
     (check (>= (x :slots) 4) "the modules only a call reaches ride slots")
     (check (= (x :slots) (x :slots-deflated)) "every slot is packed, deflated")
