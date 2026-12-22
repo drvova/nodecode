@@ -1143,7 +1143,8 @@
              (when-let [sb (standby sid)] @{"parent" (sb :parent) "cwd" (sb :cwd) "anchor-turn-id" (sb :anchor)})
              @{}))
   (def running (turn/running-turn sid))
-  (def view (rows/fold-all sid (gateway/visible-events sid) running))
+  (def events (gateway/visible-events sid))
+  (def view (rows/fold-all sid events running))
   (def blocks @[])
   (def tools @[])
   (def turns @{})
@@ -1167,13 +1168,18 @@
   (def forked (and parent (s "anchor-turn-id")))
   (def parent-title (when forked (util/one-line (or (get (store/session (st) parent) "title") ""))))
   (def own (tabseq [e :in (events-of sid) :when (= "turn.started" (e "type"))] (e "turn_id") true))
-  (var fork-turns nil)
+  # The turn it was forked after by /tree's number for it, as the transcript
+  # says it: a head moved above it carries fewer of the parent's turns, and
+  # the mark says the branch goes on from before it.
+  (var fork-after nil)
   (defn fork-mark [rest]
     (flush) (set speaker nil)
-    (set fork-turns (length turns))
-    (array/push blocks (string "---\n\n_Forked from \"" parent-title "\" after turn " fork-turns rest "_")))
+    (def above (not (find |(and (= "turn.started" ($ "type")) (= forked ($ "turn_id"))) events)))
+    (set fork-after (string " after turn " (or (checkpoint/turn-number (st) parent forked) (length turns))
+                            (if above " · continued from an earlier turn" "")))
+    (array/push blocks (string "---\n\n_Forked from \"" parent-title "\"" fork-after rest "_")))
   (each row (view :rows)
-    (when (and forked (nil? fork-turns) (row :turn-id) (own (row :turn-id)) (pos? (length turns)))
+    (when (and forked (nil? fork-after) (row :turn-id) (own (row :turn-id)) (pos? (length turns)))
       (fork-mark ": the turns below are this fork's own."))
     (unless (or (row :voided) (and running (= running (row :turn-id))))
       (case (row :kind)
@@ -1212,7 +1218,7 @@
   (flush)
   # None of its own on this path: none yet, or those it has wait on a
   # branch the head moved off (a /tree Continue, an /undo).
-  (when (and forked (nil? fork-turns) (pos? (length turns)))
+  (when (and forked (nil? fork-after) (pos? (length turns)))
     (def n (length own))
     (fork-mark (if (zero? n) ": no turns of its own yet."
                  (string ": its own " (util/plural n "turn") (if (= 1 n) " is" " are") " on a branch /tree shows, not on this path."))))
@@ -1227,7 +1233,7 @@
                (string (length turns)) " turn" (if (= 1 (length turns)) "" "s") "\n")
   (when forked
     (buffer/push out "- Forked " (if started (string started " ") "") "from \"" parent-title "\""
-                 (if fork-turns (string " after turn " fork-turns) "") " (`" parent "`)\n"))
+                 (or fork-after "") " (`" parent "`)\n"))
   (each b blocks (buffer/push out "\n" b "\n"))
   (when running (buffer/push out "\n_A turn is running: this copy ends before it._\n"))
   (string out))

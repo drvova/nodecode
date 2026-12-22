@@ -1198,6 +1198,21 @@
   (turn/cancel sid (r :turn_id))
   (turn/await-turn sid (r :turn_id) 10))
 
+(deftest "/export of a fork that went on from an earlier turn names the turn it was forked after, as the transcript does"
+  (def sid (turn/new-session :cwd (workspace)))
+  (def t1 (ask sid "first of two"))
+  (ask sid "second of two")
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "Two turns"})
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (gateway/materialize-standby child)
+  (checkpoint/move-head (st) child t1)
+  (ask child "say red")
+  (def md (api/session-markdown child))
+  (check (not (string/find "second of two" md)) (string "the parent's second turn is off this path: " md))
+  (check (string/find "\n\n_Forked from \"Two turns\" after turn 2 · continued from an earlier turn: the turns below are this fork's own._" md) md)
+  (check (peg/find ~(* "- Forked " (thru " from \"Two turns\" after turn 2 · continued from an earlier turn (`")) md) (string "the header too: " md)))
+
 ((m :close))
 (deftest "the store's sessions: a rename is no activity, and a prompted session says so"
   (def st (store/open (util/path-join (scratch-home "store-activity") "history.jsonl")))
