@@ -172,6 +172,17 @@
       (def end (bare-run-end text pos scheme-end))
       (when (> end scheme-end) end))))
 
+(defn- autolink
+  "[end destination] of the autolink at POS, `<https://...>' or a mail
+  address in its brackets (END past the >); nil at any other <."
+  [text pos]
+  (when-let [m (peg/match ~{:main (* "<" (<- (+ :url (* :mailto :mail) :mail)) ">" ($))
+                            :url (* (+ "http" "HTTP") (? (+ "s" "S")) "://" (some (if-not (+ :s (set "<>")) 1)))
+                            :mailto (+ "mailto:" "MAILTO:")
+                            :mail (* (some (+ :w (set ".!#$%&'*+/=?^_`{|}~-"))) "@" (some (+ :w (set ".-"))))}
+                          text pos)]
+    [(m 1) (m 0)]))
+
 (defn bare-path-end "The end of the bare path anchored at POS, or nil." [text pos start]
   (when (and (or (= pos start) (not (alnum? (in text (dec pos)))))
              (peg/match ~(* (? (+ "~" ".." ".")) "/") text pos))
@@ -321,8 +332,8 @@
 
 (defn inline-spans
   "Inline markdown spans from START: `code`, **strong**, *em*, _em_,
-  ***both***, ~~strike~~, escapes, [text](url) links, bare URLs, paths, and
-  strict <span style=\"color:#RRGGBB\"> regions."
+  ***both***, ~~strike~~, escapes, [text](url) and <url> links, bare URLs,
+  paths, and strict <span style=\"color:#RRGGBB\"> regions."
   [text start &opt color-depth]
   (default color-depth 0)
   (def spans @[])
@@ -374,6 +385,12 @@
         (lay (inline-spans (string/slice text bs be) 0 (inc color-depth)) bs be [:tone tone]
              |(unless (dictionary? ($ :tone)) (put $ :tone tone)))
         (array/push spans (mspan be end :hidden true))
+        (set pos end))
+      (and (= ch 60) (autolink text pos))
+      (let [[end destination] (autolink text pos)]
+        (array/push spans (mspan pos (inc pos) :hidden true))
+        (array/push spans (mspan (inc pos) (dec end) :tone :link :underline true :link (markdown-target-uri destination)))
+        (array/push spans (mspan (dec end) end :hidden true))
         (set pos end))
       (= ch 96)
       (let [close (code-span-close text pos)]

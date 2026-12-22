@@ -1625,4 +1625,20 @@
         (check (>= now was) (string/format "%dx%d shows %d rows of the reply, a row shorter %d: %q" w h now was rows))
         (set was now)))))
 
+(deftest "a reply's autolink hides its angle brackets, like its other marks; other <...> text stays"
+  (defn shown [text]
+    (def spans (md/inline-spans text 0))
+    (var out "") (var at 0)
+    (each s spans
+      (set out (string out (string/slice text at (s :start)) (if (s :hidden) "" (string/slice text (s :start) (s :end)))))
+      (set at (s :end)))
+    [(string out (string/slice text at)) (filter truthy? (map |($ :link) spans))])
+  (check (deep= ["see https://example.com/a_b_c." @["https://example.com/a_b_c"]] (shown "see <https://example.com/a_b_c>."))
+         (string/format "%q" (shown "see <https://example.com/a_b_c>.")))
+  (check (= "write to me@example.com or mailto:me@example.com" ((shown "write to <me@example.com> or <mailto:me@example.com>") 0)) "mail addresses too")
+  (each text ["<b>html</b>" "a < b > c" "<https://two words>" "<div>" "<@U123>"]
+    (check (= text ((shown text) 0)) (string/format "%q stays as written: %q" text (shown text))))
+  (def [_ plains] (lay/llines-rows (md/markdown-llines "see <https://example.com/auto>." 60) 60))
+  (check (find |(string/find "see https://example.com/auto." $) plains) (string/format "%q" plains)))
+
 (finish)
