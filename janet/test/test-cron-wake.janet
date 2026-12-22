@@ -415,7 +415,9 @@
   (publish "dig-1" "turn.completed")
   (publish "dig-1" "goal.set" @{"goal" "gx" "condition" "ship it"})
   (publish "dig-1" "goal.ended" @{"goal" "gx" "reason" "met" "by" "judge"})
-  (put (m "settings") :clock os/time)
+  # A second ahead: os/time turns its second some milliseconds after the clock
+  # that stamps events, and an event is never read from the future.
+  (put (m "settings") :clock (fn [] (inc (os/time))))
   (def turns ((m "wake-source-turns") since))
   (check (string/find "turns in dig-1" (first turns)))
   (check (string/find "goal met by judge in dig-1: ship it" (first ((m "wake-source-goals") since))))
