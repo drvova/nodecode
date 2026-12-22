@@ -5937,6 +5937,38 @@ sys.stdout.buffer.write(out)
   (check (= (+ lead 2) (band "**Summary:**")) "a lead that is the whole line keeps a heading's two columns")
   (check (= (dec lead) (band "**Summary**: all pass.")) "a colon right after the lead stands off it"))
 
+(deftest "a long table is laid out a row at a time between the keys, and one still arriving works out its new rows alone"
+  (defn table [n]
+    (string "Here:\n\n| Name | What it does in words | State | Count |\n|---|---|---|---:|\n"
+            (string/join (seq [i :range [0 n]]
+                           (string "| item " i " | the **thing** number " i " that does `work-" (% (* i 7) 13) "` for a while | "
+                                   (if (odd? i) "ready and waiting" "blocked on review") " | " (* i 37) " |\n")))))
+  # Steps, not seconds: a slice of no time ends at the first pause.
+  (each w [100 60 30]
+    (var lines nil)
+    (def work (fiber/new (fn [] (set lines (md/markdown-llines (table 200) :width w))) :yei))
+    (var steps 1)
+    (while (not (util/run-slice work 0)) (++ steps))
+    (check (> steps 600) (string "at " w " a key is read between the table's rows, cells and widths: " steps " steps"))
+    (check (deep= (md/markdown-llines (table 200) :width w) lines) (string "and the rows are the same at " w)))
+  # What the reading before worked out is not worked out again, and
+  # changes nothing: a row longer, at another width and back.
+  (defn row [n] (ig/make-row {:kind :text :role "assistant" :text (table n) :at-ms 1700000000000 :turn-id "t"}))
+  (defn took [f] (def t (os/clock :monotonic)) (f) (- (os/clock :monotonic) t))
+  (def live (row 300))
+  (defn read-at [w] (lay/row-markdown-llines live (live :text) :width w))
+  (def whole (took |(read-at 70)))
+  (def more (min ;(seq [n :range [301 306]]
+                    (put live :text (table n))
+                    (put live :text-rev (inc (or (live :text-rev) 0)))
+                    (took |(read-at 70)))))
+  (check (< (* 4 more) whole) (string "a row more takes a small part of the whole table's time: " more " of " whole))
+  # But for when each chip arrived.
+  (defn still [lines] (map |(merge $ {:spans (map (fn [s] (merge s {:glint 0})) ($ :spans))}) lines))
+  (each w [70 40 24 110 70]
+    (def fresh (row 305))
+    (check (deep= (still (lay/row-markdown-llines fresh (fresh :text) :width w)) (still (read-at w))) (string "as a first reading lays it at " w))))
+
 (deftest "a long session's new width: what shows is drawn at once, the rest between the keys"
   (defn answer [n]
     (def b @"")

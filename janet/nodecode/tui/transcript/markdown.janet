@@ -810,15 +810,32 @@
   records: a cell that fits two rows of fewer columns may wrap that
   narrow." 12)
 
-(defn- two-rows? "Whether CELL wraps in at most two rows W columns wide." [cell w]
-  (<= (length (text/break-fragments cell w w :soft true :most 3)) 2))
+(defn- recall
+  "What MAKE made for KEY in the reading before, or makes now.  MEMO: :was
+  what that one asked for, :now what this one does, so that what no reading
+  asks for any more goes."
+  [memo key make]
+  (def now (memo :now))
+  (or (now key) (set (now key) (or ((memo :was) key) (make)))))
+
+(defn table-memo
+  "What a reading of a text's tables keeps for the next, its :now: each
+  row's cells, the rows a cell wraps in at a width, a row as it is laid
+  out.  WAS, what the reading before kept."
+  [&opt was]
+  @{:was (or was @{}) :now @{}})
+
+(defn- remembered-wraps [memo]
+  (fn [cell w]
+    (util/pause)
+    (recall memo [:wraps w cell] |(table/wrapped-rows cell w))))
 
 (defn- two-row-width
   "Fewest columns, from FROM (CELL's longest word) up to CAP, that CELL
-  wraps in at most two rows."
-  [cell from cap]
+  wraps in at most two rows (WRAPS, how many it takes)."
+  [cell from cap wraps]
   (var w from)
-  (while (and (< w cap) (not (two-rows? cell w))) (++ w))
+  (while (and (< w cap) (> (wraps cell w) 2)) (++ w))
   (min w cap))
 
 (defn table-column-floors
@@ -830,7 +847,8 @@
   floor is held to a third of it: a word that long (a URL) breaks inside
   its column, after its / . - or _, rather than squeezing the prose beside
   it."
-  [all-rows columns &opt content-width]
+  [all-rows columns &opt content-width wraps]
+  (default wraps table/wrapped-rows)
   (def word-cap (if content-width (max min-table-grid-column-width (math/floor (/ content-width 3))) math/inf))
   (seq [i :range [0 columns]]
     (var floor 0)
@@ -839,8 +857,8 @@
       (def word (text/longest-word-width cell))
       (set floor (max floor (min word-cap word)))
       # Only a cell the floor so far leaves over two rows can raise it.
-      (when (and (< floor min-table-grid-column-width) (pos? word) (not (two-rows? cell floor)))
-        (set floor (max floor (two-row-width cell word min-table-grid-column-width)))))
+      (when (and (< floor min-table-grid-column-width) (pos? word) (> (wraps cell floor) 2))
+        (set floor (max floor (two-row-width cell word min-table-grid-column-width wraps)))))
     floor))
 
 (defn table-column-widths
@@ -849,10 +867,10 @@
   ROOM, the columns the cells have, is shared when they do not all fit:
   each column keeps its floor (FLOORS) and they split the rest in
   proportion to how much more each would take."
-  [all-rows &opt columns room floors]
+  [all-rows &opt columns room floors wraps]
   (def n (or columns (max 0 ;(map length all-rows))))
   (table/widths (seq [i :range [0 n]] {:min (get floors i 0)}) all-rows (or room math/inf)
-                :gap 0 :fair true))
+                :gap 0 :fair true :wraps wraps))
 
 (defn table-separator? "Whether LINE is a table's separator row." [line]
   (and (string/find "|" line) (string/find "-" line)
@@ -908,8 +926,11 @@
   table whose columns cannot all keep their floors (table-column-floors)
   becomes one key/value record per row.  A row of more cells than the header
   has (a | its writer left bare) keeps them all, the last column holding
-  what is over with its | between."
-  [header-line separator-line row-lines &named content-width]
+  what is over with its | between.  MEMO, a table-memo: what of it stood in
+  the text read before is not worked out again."
+  [header-line separator-line row-lines &named content-width memo]
+  (default memo (table-memo))
+  (def rows-in (remembered-wraps memo))
   (def header (map table-cell (table-row-cells header-line)))
   (def most (length header))
   (defn row-cells [line]
@@ -918,7 +939,9 @@
     (if (> (length cells) most)
       [;(array/slice cells 0 (dec most)) (string/join (array/slice cells (dec most)) " | ")]
       cells))
-  (def rows (map |(map table-cell (row-cells $)) row-lines))
+  (def rows (seq [line :in row-lines]
+              (util/pause)
+              (recall memo [:cells most line] |(map table-cell (row-cells line)))))
   (def labels (map |(string/replace-all "\n" " " (first $)) header))
   (def values (cell-line-rows rows))
   (def grid [;(cell-line-rows [header]) ;values])
@@ -930,9 +953,17 @@
   # A floor's long word (a URL) is held to a third of the width, so such a
   # word wraps in its column rather than squeezing the prose beside it to
   # min-table-grid-column-width, or turning the table into records.
-  (def floors (table-column-floors grid (length header) content-width))
-  (def widths (if room (table-column-widths grid (length header) room floors) natural))
-  (if (and room (> (sum floors) room))
+  (def floors (table-column-floors grid (length header) content-width rows-in))
+  (def records (and room (> (sum floors) room)))
+  (def widths (if (and room (not records)) (table-column-widths grid (length header) room floors rows-in) natural))
+  # Each row as its lines in this layout, two rows alike each their own.
+  (defn laid [layout lay]
+    (def alike @{})
+    (seq [[ri cells] :pairs rows :let [line (row-lines ri) nth (get alike line 0)]]
+      (util/pause)
+      (put alike line (inc nth))
+      (recall memo [:laid layout line nth] |(lay cells))))
+  (if records
     # The labels' column is held to a third of the width, yet never under
     # the longest word of a label: a longer label wraps in it at its
     # words, bold on each of its rows, and the values keep the rest.
@@ -952,7 +983,7 @@
           stacked (> (+ label-width 3) (- content-width (min longest-value min-table-record-value-width)))
           value-indent (if stacked 3 (+ label-width 3))
           value-width (max 1 (- content-width value-indent))
-          out @[]]
+          layout [header-line content-width label-width stacked]]
       # A record reads from its first row, the `#' field's: every row
       # after it follows it, so a window cut at its top never opens
       # mid-record, on a field that reads as the record before's.
@@ -969,8 +1000,8 @@
                :hang value-indent :grid true :follows follows
                :spans (array/concat (if (pos? (length lead)) @[(mspan 1 (length lead) :bold true)] @[])
                                     (map |(shifted-span $ at) (or value-spans [])))))
-      (eachp [ri cells] rows
-        (unless (zero? ri) (array/push out (lline :tone :markdown-line :rule true :follows true)))
+      (defn record-llines [cells]
+        (def out @[])
         (set record-opened false)
         (eachp [i lbl] labels
           (def label-rows (map |(string " " $) (text/wrap lbl (max 1 (if stacked (dec content-width) (- value-indent 3))))))
@@ -984,7 +1015,12 @@
             (do (each l label-rows (array/push out (record-lline l ["" @[]])))
               (each v values (array/push out (record-lline "" v))))
             (for k 0 (max (length label-rows) (length values))
-              (array/push out (record-lline (get label-rows k "") (get values k ["" @[]])))))))
+              (array/push out (record-lline (get label-rows k "") (get values k ["" @[]]))))))
+        out)
+      (def out @[])
+      (each lines (laid layout record-llines)
+        (unless (empty? out) (array/push out (lline :tone :markdown-line :rule true :follows true)))
+        (array/concat out lines))
       out)
     (let [alignments (table-alignments separator-line)
           wraps (or (not (deep= widths natural)) (> (length values) (length rows)))
@@ -1015,9 +1051,9 @@
       # the header by one under it: without colour the header's band has
       # no fill, and only the rule keeps it from reading as the first
       # row's top.
-      (eachp [ri cells] rows
+      (each lines (laid [header-line separator-line content-width ;widths] |(grid-llines $ true))
         (when wraps (array/push out (lline :tone :markdown-line :rule true :follows true)))
-        (array/concat out (grid-llines cells true)))
+        (array/concat out lines))
       out)))
 
 # ------------------------------------------------------------------- the parse
@@ -1067,8 +1103,8 @@
   back to records; ARRIVING holds back a table's unsettled rows.  SETTLED, a
   table, is given the last place no later text can change what stands above
   and what follows reads the same on its own: :lines the lines of TEXT and
-  :llines the logical lines above it."
-  [text &named shadow width arriving settled]
+  :llines the logical lines above it.  MEMO, markdown-table-llines'."
+  [text &named shadow width arriving settled memo]
   (var fence nil)
   # What the open fence's lines leave open for the next (tokenize-line).
   (var fence-open nil)
@@ -1278,13 +1314,13 @@
     (if (and separator (table-separator? separator)
              (or (>= (length (table-row-cells body)) 2) (one-column-table? body separator)))
       (let [rows (do (def r @[]) (var i (inc index))
-                   (while (when-let [row (table-row-at i)] (array/push r row)) (++ i)) r)
+                   (while (when-let [row (table-row-at i)] (array/push r row)) (util/pause) (++ i)) r)
             # Under an item it stands at the item's column, as its words do.
             lead (string (bars-of depth) (if (and item-col (>= line-lead item-col)) (indent-to item-col) ""))
             room (and content-width (max 1 (- content-width (theme/text-display-width lead))))
-            table (markdown-table-llines body separator rows :content-width room)]
+            table (markdown-table-llines body separator rows :content-width room :memo memo)]
         (+= index (inc (length rows)))
-        (array/concat result (if (empty? lead) table (map |(led-table-lline $ lead (pos? depth) room) table)))
+        (array/concat result (if (empty? lead) table (map |(led-table-lline (merge $) lead (pos? depth) room) table)))
         # Like a fence, a table ends its block: what follows it, a list or
         # a quote, stands a row apart rather than reading as its last row.
         (set slab-ended true))

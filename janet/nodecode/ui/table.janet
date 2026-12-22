@@ -9,7 +9,7 @@
 # fixed and fitted columns leave); :align :left, :right or :center.  A row
 # is an indexed collection of cell strings.
 #
-#   (widths columns rows width &named gap fair)
+#   (widths columns rows width &named gap fair wraps)
 #                                            each column's width
 #   (place used width align)                 [before after]: the blank
 #                                            columns around a cell USED
@@ -31,6 +31,9 @@
 (import ./canvas)
 (import ./layout)
 
+(defn wrapped-rows "How many rows CELL wraps in, W columns wide." [cell w]
+  (length (text/break-fragments cell w w :soft true)))
+
 (defn widths
   "The width of each of COLUMNS over ROWS in WIDTH columns, GAP (2) between
   them: fixed and fitted columns as asked, :grow columns sharing what is
@@ -39,9 +42,11 @@
   its :min (a column's floor, its longest word say) and the rest of the
   room goes where the rows, their cells wrapped, are fewest: the table's
   rows first, then the rows of its cells (a short cell kept whole where
-  that costs the table no row)."
-  [columns rows width &named gap fair]
+  that costs the table no row).  WRAPS, a caller's own count of the rows
+  [CELL COLUMNS] wraps in, to remember it from one call to the next."
+  [columns rows width &named gap fair wraps]
   (default gap 2)
+  (default wraps wrapped-rows)
   (def n (length columns))
   (def room (- width (* gap (max 0 (dec n)))))
   (def out (seq [[i col] :pairs columns]
@@ -57,19 +62,26 @@
     (def floors (tabseq [i :in fitted] i (min (out i) (or (get (columns i) :min) 0))))
     (def excess (tabseq [i :in fitted] i (- (out i) (floors i))))
     (def spare (max 0 (+ left (sum excess))))
-    # The rows each cell of column I takes wrapped at W, one count a row
-    # (remembered: the search below asks for the same widths again).
+    # The rows each cell of column I takes wrapped at W, one count a row,
+    # and that of row R's alone (remembered: the search below asks for the
+    # same widths again).
     (def seen @{})
-    (defn lines [i w]
+    (defn counts-at [i w]
       (or (get-in seen [i w])
-          (let [counts (map |(let [cell (string (get $ i ""))]
-                               (if (<= (text/display-width cell) w) 1
-                                 (length (text/break-fragments cell (max 1 w) (max 1 w) :soft true))))
-                            rows)]
-            (put-in seen [i w] counts)
-            counts)))
+          (let [counts (array/new-filled (length rows))] (put-in seen [i w] counts) counts)))
+    (defn lines-of [r i w]
+      (def counts (counts-at i w))
+      (or (counts r)
+          (let [cell (string (get (rows r) i ""))]
+            (set (counts r) (if (<= (text/display-width cell) w) 1 (wraps cell (max 1 w)))))))
+    (defn lines [i w]
+      (def counts (counts-at i w))
+      (for r 0 (length rows) (unless (counts r) (lines-of r i w)))
+      counts)
     # The table's rows at WS, each row as tall as its tallest cell.
-    (defn height [ws] (sum (seq [r :range [0 (length rows)]] (max 1 ;(map |((lines $ (ws $)) r) fitted)))))
+    (defn height [ws]
+      (def columns (map |(lines $ (ws $)) fitted))
+      (sum (seq [r :range [0 (length rows)]] (max 1 ;(map |($ r) columns)))))
     # Fewest rows first: the narrowest widths at which no cell takes
     # more than T rows, for the least T the room holds.  Then the room
     # left goes to the widening that saves the most rows of the table per
@@ -101,13 +113,13 @@
     # that tallest takes a row less: the widths, {column width}, that do
     # that for row R, nil where the room left does not hold them all.
     (defn shorten [r]
-      (def tall (max 1 ;(map |((lines $ (ws $)) r) fitted)))
+      (def tall (max 1 ;(map |(lines-of r $ (ws $)) fitted)))
       (when (> tall 1)
         (def wide @{})
         (var held true)
         (each i fitted
-          (when (= tall ((lines i (ws i)) r))
-            (if-let [w (least (inc (ws i)) (min (+ (ws i) left-over) (out i)) |(< ((lines i $) r) tall))]
+          (when (= tall (lines-of r i (ws i)))
+            (if-let [w (least (inc (ws i)) (min (+ (ws i) left-over) (out i)) |(< (lines-of r i $) tall))]
               (put wide i w)
               (set held false))))
         (when (and held (<= (sum (seq [[i w] :pairs wide] (- w (ws i)))) left-over)) wide)))
