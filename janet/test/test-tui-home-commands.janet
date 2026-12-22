@@ -6367,4 +6367,22 @@ print(json.dumps(res))
   (press model :escape) (press model :escape)
   (util/rm-rf (paths/profile-home "client-research-archive")))
 
+(deftest "/context names the model whole on a narrow window: the provider goes first, then the word Model"
+  (defn named [room]
+    (def model (frame-model 80 24))
+    (put model :target @{"provider" "anthropic" "model" "claude-sonnet-5-5" "effort" "high"})
+    (string/join (map |($ :text) (first (home/context-summary-rows model context-data room)))))
+  (check (string/has-prefix? "Model anthropic/claude-sonnet-5-5 · thinking high" (named 60)) (named 60))
+  (check (string/has-prefix? "Model claude-sonnet-5-5 ·" (named 30)) (named 30))
+  (check (string/has-prefix? "claude-sonnet-5-5 ·" (named 22)) (named 22))
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"] (fn [body] @{"text" "context" "context" context-data})})
+  (each w [30 32 36 40 44 50 56]
+    (def model (frame-model w 16))
+    (put model :target @{"provider" "anthropic" "model" "claude-sonnet-5-5" "effort" "high"})
+    (run-line model "/context")
+    (def panel (take-while |(not (string/find "standing prompt" $)) (map mouse/plain-frame-row (frame/compose-frame model))))
+    (check (find |(string/find "claude-sonnet-5-5" $) panel) (string w " columns:\n" (string/join panel "\n")))
+    (press model :escape)))
+
 (finish)

@@ -198,7 +198,8 @@
   window, the window as a gauge with the eviction line's tick, the summary
   and the room left before the line; then the session's prompt cache and
   cost when a round has billed them (MODEL's usage), and the evictions so
-  far.  ROOM, the panel row's columns, sizes the gauge (never cut with …)."
+  far.  ROOM, the panel row's columns, sizes the gauge (never cut with …)
+  and says how much of the model's name fits."
   [model data &opt room]
   (def total (data "total"))
   (def window (data "window"))
@@ -220,14 +221,21 @@
                                " · read " (format/format-token-count cached) " · fresh " (format/format-token-count input)))]))
   (def rounds (or (data "rounds") 0))
   (def evictions (or (data "evictions") 0))
-  (def gauge-width (min 56 (max 8 (dec (or room (- (or (model :term-width) 80) 15))))))
+  (def columns (dec (or room (- (or (model :term-width) 80) 15))))
+  (def gauge-width (min 56 (max 8 columns)))
   (def t (or (model :target) {}))
   (def about (filter |(and $ (not= "" $)) [(and (t "effort") (not= "off" (t "effort")) (string "thinking " (t "effort")))
                                           (and window (string (format/format-token-count window) " window"))]))
   @[;(if (or (t "provider") (t "model"))
-       [[(seg :text "Model " :tone :muted)
-         (seg :text (string/join (filter identity [(t "provider") (t "model")]) "/") :bold true)
-         (seg :text (string/join ["" ;about] " · ") :tone :muted)]]
+       # Too wide for the row, the provider goes, then the word before it:
+       # the version, at the name's end, is never cut for them.
+       [(let [named (string/join (filter identity [(t "provider") (t "model")]) "/")
+              model (or (t "model") named)
+              [lead name] (or (find |(<= (text/display-width (string ;$)) columns) [["Model " named] ["Model " model]])
+                              ["" model])]
+          [;(if (empty? lead) [] [(seg :text lead :tone :muted)])
+           (seg :text name :bold true)
+           (seg :text (string/join ["" ;about] " · ") :tone :muted)])]
        [])
     [(seg :text (string (if (data "estimated") "~" "") (format/format-token-count total)
                         (if window (string " / " (format/format-token-count window)) "") " tokens") :bold true)
