@@ -14,6 +14,7 @@
 (import ../util)
 (import ../json)
 (import ../verbs)
+(import ../ui/text)
 
 (defn text?
   "S when it is a non-blank string, else nil (upstream's json-value :text)."
@@ -215,6 +216,17 @@
   them, of at most 64 characters: [NAME CUT], as util/clip-words cuts."
   [name]
   (util/clip-words (plain-error-text (unpictured name)) 64))
+
+(defn unseen-name
+  "Why NAME, typed as a session's name, is none: something was typed and
+  nothing of it shows.  Nil for one that shows, and for an empty one, which
+  gives the name up."
+  [name]
+  (def shown (util/plain-spaced (plain-error-text (unpictured name))))
+  # A soft hyphen, the braille blank and the Hangul fillers take a column and draw nothing in it.
+  (def drawn (peg/replace-all '(+ "\u00ad" "\u2800" "\u115f" "\u3164" "\uffa0") "" shown))
+  (when (and (not (util/blank? name)) (zero? (text/display-width (string/trim drawn))))
+    "that name has nothing to show: type one"))
 
 (defn- stack-context?
   "Whether LINE (raw, its indent kept) is a trace's context rather than what

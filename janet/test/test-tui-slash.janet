@@ -7195,4 +7195,36 @@
     (check (= "On" (get-in (sheet/list-sheet-chosen (dialog/current model)) [:badge 0])) "the switch works")
     (check (= "" (status-said model)) (status-said model))))
 
+(deftest "rename: a name nothing of which shows is refused and the old one kept; only an empty one clears it"
+  (def model (frame-model 100 24))
+  (ig/ingest-submitted-prompt (model :state) "say hi")
+  (put model :session-title "Good name")
+  (def was commands/api-call)
+  (def posted @[])
+  (set commands/api-call (fn [model method path body then & _] (array/push posted (body "title")) (then model @{"title" (body "title")})))
+  (each unseen ["\u200b\u200d" "\u2060" "\u200e" "\ufe0f" "\u00ad" "\u2800" "\a\a" "\e[31m\e[0m"]
+    (editor/reset (model :editor))
+    (put model :pastes @[])
+    (put model :composer-status nil)
+    (type-string model "/rename ")
+    (frame/update model (msg/paste unseen))
+    (frame/update model (msg/key :enter))
+    (check (= "That name has nothing to show: type one" (status-said model)) (string/format "%q: %s" unseen (status-said model)))
+    # The rename dialog keeps its field open on the same words.
+    (editor/reset (model :editor))
+    (commands/rename-session model "s-slash" "Good name")
+    (frame/update model (msg/key "u" :mod msg/mod-ctrl))
+    (def d (dialog/current model))
+    (put d :input unseen)
+    ((d :on-input) model unseen)
+    (check (= d (dialog/current model)) (string/format "%q: the field stays" unseen))
+    (dialog/set-dialog model nil))
+  (check (= "Good name" (model :session-title)) "the name is kept")
+  (check (empty? posted) (string/format "nothing is sent: %j" posted))
+  # What shows is a name, its joiners kept.
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/rename 👩\u200d💻 desk")
+  (check (deep= @["👩\u200d💻 desk"] posted) (string/format "%j" posted))
+  (set commands/api-call was))
+
 (finish)

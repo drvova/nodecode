@@ -265,6 +265,8 @@
             ((cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" wordy}) "title"))
          "cut at a word")
   (check (= "Investigate the flaky integration tests in the payments service" (turn/set-session-title sid wordy)))
+  (def why (last (protect (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "\u200b\u2060"}))))
+  (check (= "that name has nothing to show: type one" why) (string/format "%q" why))
   (def file (api/markdown-file-name sid))
   (check (= "investigate-the-flaky-integration-tests-in-the-payments.md" file) (string "the file name cut at a word: " file)))
 

@@ -380,6 +380,7 @@
          (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "title is a POST"))
          (def title ((request-json req) "title"))
          (unless (string? title) (refuse 400 "invalid_request" "title must be a string"))
+         (when-let [why (tfmt/unseen-name title)] (refuse 400 "invalid_request" why))
          # Another session named so, case aside, is said: the list would
          # show two rows alike, and /resume NAME could not tell them apart.
          (defn shared [out]
@@ -2038,6 +2039,7 @@
   (require-session sid "rename")
   (cond
     (standby sid) "nothing to name yet: a session is named once it has a prompt"
+    (tfmt/unseen-name args) (error (tfmt/unseen-name args))
     (empty? args) (string "this session is named " (string/format "%j" (or ((store/session (st) sid) "title") "")))
     (string "renamed: " (set-title! sid (if (= "default" (string/ascii-lower args)) "" args)))))
 
