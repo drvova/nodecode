@@ -581,9 +581,11 @@
                 (set output true))
               (on-event r)))))
       (unless ended (set piece (next-piece))))
-    # a clean end without the end-of-stream frame ends the round; an end inside a frame is a cut
+    # a clean end without the end-of-stream frame ends the round only when a
+    # frame said why it stopped (the folder's); an end inside a frame is a cut
     (unless (or ended (zero? ((reader :pending))))
       (incomplete "the stream ended inside a frame"))
+    (when ended (on-event {:devin-ended true}))
     {:status (resp :status) :headers (resp :headers)}))
 
 (defn request-of
@@ -607,6 +609,7 @@
   (var active nil)
   (def calls @[])   # @{:id :index :name :args}, in order of opening
   (var stop 0)
+  (var ended false)
   (var usage nil)
   (def credits @{})
   (defn fold-call [call]
@@ -629,8 +632,9 @@
           (on-delta {"kind" "tool_input" "index" (inc (entry :index)) "text" fragment})))))
   {:on-event
    (fn [r]
-     (if-let [m (r :devin-model)]
-       (set model m)
+     (cond
+       (r :devin-model) (set model (r :devin-model))
+       (r :devin-ended) (set ended true)
        (do
          (when (and (not (empty? (r :message-id))) (nil? message-id)) (set message-id (r :message-id)))
          (def th (r :delta-thinking))
@@ -668,7 +672,9 @@
                       "cache_read" (or (u :cache-read) 0) "cache_write" (or (u :cache-write) 0)})
      (eachp [k v] credits (put out-usage (string/replace-all "-" "_" (string k)) v))
      {"content" content
-      "stop_reason" (cond (not (empty? calls)) "tool_calls"
+      # none when nothing said the round was over: the stream was cut
+      "stop_reason" (cond (and (zero? stop) (not ended)) nil
+                          (not (empty? calls)) "tool_calls"
                           (= stop stop-reason-max-tokens) "length"
                           "stop")
       "usage" out-usage})})

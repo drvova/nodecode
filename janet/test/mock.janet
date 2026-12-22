@@ -9,6 +9,7 @@
 #   {:status 529 :body "..."}             an HTTP error
 #   {:fn (fn [req] reply)}                computed from the request
 #   :stop "length"                        the stop reason a reply ends on
+#                                         (:none: the end is said, no reason given)
 #   :reasoning "..."                      reasoning_content first (chat completions);
 #                                         a signed thinking block (anthropic, :signature)
 # :chunk-delay (seconds) spaces the stream's chunks; :hang-after N sends
@@ -59,6 +60,7 @@
         (array/push out ["content_block_stop" {"type" "content_block_stop" "index" i}])
         (++ i))
       (array/push out ["message_delta" {"type" "message_delta" "delta" {"stop_reason" (or (reply :stop) (if (empty? calls) "end_turn" "tool_use"))} "usage" {"output_tokens" usage-out}}])
+      (when (= :none (reply :stop)) (array/pop out))
       (array/push out ["message_stop" {"type" "message_stop"}])
       out)
     "openai-completions"
@@ -71,6 +73,7 @@
         (each p (pieces (c :input) 9)
           (array/push out [nil {"choices" [{"index" 0 "delta" {"tool_calls" [{"index" i "function" {"arguments" p}}]}}]}])))
       (array/push out [nil {"choices" [{"index" 0 "delta" {} "finish_reason" (or (reply :stop) (if (empty? calls) "stop" "tool_calls"))}]}])
+      (when (= :none (reply :stop)) (array/pop out))
       (array/push out [nil {"choices" [] "usage" {"prompt_tokens" usage-in "completion_tokens" usage-out}}])
       (array/push out [nil "[DONE]"])
       out)

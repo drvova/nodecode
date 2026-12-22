@@ -1336,6 +1336,8 @@
          "message_delta"
          (do (when-let [sr (get-in d ["delta" "stop_reason"])] (set stop sr))
            (note-usage (d "usage")))
+         # The end said with no reason given is an end all the same.
+         "message_stop" (unless stop (set stop "end_turn"))
          "error" (set err (or (get-in d ["error" "message"]) (e :data)))
          nil)))
    :result
@@ -1461,6 +1463,9 @@
   (var stop nil)
   {:on-event
    (fn [e]
+     # The end said with no reason given (some servers send no
+     # finish_reason) is an end all the same.
+     (when (and (= (e :data) "[DONE]") (nil? stop)) (set stop "stop"))
      (unless (= (e :data) "[DONE]")
        (def d (try (json/decode (e :data)) ([_] nil)))
        (when d
@@ -1592,7 +1597,11 @@
          (let [r (d "response")]
            (merge-into usage (or (r "usage") {}))
            (set stop (or (r "status") "completed")))
-         "response.incomplete" (set stop "incomplete")
+         # Cut short: by the output cap, or by the filter, as its details say.
+         "response.incomplete"
+         (let [r (or (d "response") {})]
+           (merge-into usage (or (r "usage") {}))
+           (set stop (or (get-in r ["incomplete_details" "reason"]) "incomplete")))
          "response.failed" (error {:provider-error (or (get-in d ["response" "error" "message"]) "response failed") :retryable true})
          "error" (error {:provider-error (or (d "message") (e :data)) :retryable false})
          nil)))
@@ -1664,6 +1673,9 @@
      (when d
        (when-let [err (d "error")] (error {:provider-error (or (err "message") (e :data)) :retryable false}))
        (when-let [u (d "usageMetadata")] (merge-into usage u))
+       # A prompt the filter refuses is answered with no candidate at all.
+       (when-let [why (and (empty? (or (d "candidates") [])) (get-in d ["promptFeedback" "blockReason"]))]
+         (error {:provider-error (string "Google blocked the request (" why ")") :retryable false}))
        (each c (or (d "candidates") [])
          (when (c "finishReason") (set stop (c "finishReason")))
          (each p (or (get-in c ["content" "parts"]) [])
@@ -1696,7 +1708,13 @@
     "openai-responses" {:request responses-request :folder responses-folder}
     "google" {:request google-request :folder google-folder}})
 
-(defn register-dialect [name d] (put dialects (string name) d))
+(defn register-dialect
+  "Add dialect NAME: D is {:request :folder} and, for a wire of its own,
+  :send. The folder's :result names a \"stop_reason\" once the provider has
+  said the reply is over: one without it was cut off, and is tried again
+  (stream-once)."
+  [name d]
+  (put dialects (string name) d))
 
 # ------------------------------------------------------------ streaming
 
@@ -1798,6 +1816,10 @@
               :retryable (retryable-status? (resp :status))
               :retry-after (when-let [ra (get-in resp [:headers "retry-after"])] (scan-number ra))}))
     (def result ((folder :result)))
+    # A stream that closed without saying the reply was over cut it off:
+    # what came is no answer, however clean the close.
+    (unless (result "stop_reason")
+      (error {:provider-error "the connection closed before the reply was finished" :retryable true}))
     # The reply's signed and redacted thinking replays only behind the
     # prefix its request digested (anthropic-request).
     (when-let [p (req0 :reasoning-prefix)]

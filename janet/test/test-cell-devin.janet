@@ -580,6 +580,20 @@
   (check (= "claude-opus-5-high" (pb-text f 21)) "the assigned uid, never the router's")
   (check (= "assign-jwt" (pb-text f 26)) "with the assignment JWT"))
 
+(deftest "a chat stream that closes with nothing said of its end is a cut, not an answer"
+  (array/push chat-answers {:status 200 :body (dv-frame 0 (dv-bytes (dv-len 1 "m2") (dv-len 3 "half an ans")))})
+  (def e (try (provider/stream-once (devin-target "swe-1-6") "s"
+                                    [@{"role" "user" "content" [@{"type" "text" "text" "hi"}]}] [] (fn [_]))
+           ([e] e)))
+  (check (= "the connection closed before the reply was finished" (get e :provider-error)) (string/format "%j" e))
+  (check (get e :retryable))
+  # the stop reason said, the trailer left out: an end all the same
+  (array/push chat-answers {:status 200 :body (dv-bytes (dv-frame 0 (dv-bytes (dv-len 1 "m2") (dv-len 3 "whole")))
+                                                        (dv-frame 0 (dv-varint 5 1)))})
+  (def r (provider/stream-once (devin-target "swe-1-6") "s"
+                               [@{"role" "user" "content" [@{"type" "text" "text" "hi"}]}] [] (fn [_])))
+  (check (= "stop" (r "stop_reason"))))
+
 (deftest "stopping the cell takes the provider and its dialect back"
   (cells/unload-cell "devin")
   (check (nil? (get provider/registered-providers "devin")))

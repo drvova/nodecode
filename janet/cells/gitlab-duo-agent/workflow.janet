@@ -687,7 +687,7 @@
      (when reasoning-seen (array/push content @{"type" "thinking" "text" (string reasoning)}))
      (unless (empty? text) (array/push content @{"type" "text" "text" (string text)}))
      (array/concat content calls)
-     {"content" content "stop_reason" (or stop "stop")
+     {"content" content "stop_reason" stop
       "usage" {"input_tokens" (or used 0) "output_tokens" 0 "cache_read" 0 "cache_write" 0}})})
 
 (defn duo-send
@@ -713,7 +713,8 @@
       (when stop (let [wid (held :workflow-id)] (ev/spawn (stop-workflow base token wid))))))
   (defn answer []
     (when-let [u (fold :usage)] (on-event [:usage (u 0)]))
-    (on-event [:finish (or (fold :finish) "stop")])
+    # none when the socket closed before the workflow said it was done: a cut
+    (on-event [:finish (fold :finish)])
     {:status 200 :headers {}})
   (var answered nil)
   # --- a workflow waiting on this round's tool result ---------------------
@@ -839,6 +840,8 @@
         :retryable-error (error (failure fold overflow))
         :step-limit (error (failure fold overflow))
         :stalled (error (failure fold overflow stall-message))
+        # silent twice over: said, and not asked a third time
+        :timeout (error (provider-failure "GitLab Duo went silent before its reply was finished"))
         (answer)))))
 
 (def dialect

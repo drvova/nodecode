@@ -307,6 +307,48 @@
   (check (find |(and (= :voided ($ :kind)) (= "continued" ($ :disposition))) events))
   (check (find |(and (= :retry ($ :kind)) ($ :continued)) events)))
 
+# ------------------------------------------------ a quiet cut
+
+(deftest "a stream closed before the reply is over is cut off and tried again, on every wire"
+  (each dialect ["openai-completions" "anthropic" "openai-responses" "google"]
+    (reset)
+    (mock-cfg dialect)
+    (array/push (m :script) {:text "first half of an answer" :hang-after 3})
+    (array/push (m :script) {:text "the whole answer"})
+    (def events @[])
+    (def r (provider/complete (provider/target) "sys" @[(user "hi")] @[] (fn [_]) :on-event |(array/push events $)))
+    (check (= "the whole answer" (text-of r)) (string dialect ": " (text-of r)))
+    (check (r "stop_reason") dialect)
+    (check (= 2 (length (m :requests))) dialect)
+    (def retry (find |(= :retry ($ :kind)) events))
+    (check (= "the connection closed before the reply was finished" (get retry :detail)) (string/format "%s %j" dialect events))
+    (check (find |(and (= :voided ($ :kind)) (not (empty? ($ :text)))) events) (string dialect ": what came is kept as cut"))))
+
+(deftest "a stream that says it is over without a reason is a whole answer"
+  (each dialect ["openai-completions" "anthropic"]
+    (reset)
+    (mock-cfg dialect)
+    (array/push (m :script) {:text "all of it" :stop :none})
+    (def r (complete))
+    (check (= "all of it" (text-of r)) dialect)
+    (check (= 1 (length (m :requests))) (string dialect ": asked once"))
+    (check (index-of (r "stop_reason") ["stop" "end_turn"]) (string dialect ": " (r "stop_reason")))))
+
+(deftest "the Responses wire says why a reply is incomplete, and what it cost"
+  (def f (provider/responses-folder (fn [_])))
+  ((f :on-event) {:data (json/encode {"type" "response.incomplete"
+                                      "response" {"status" "incomplete" "incomplete_details" {"reason" "max_output_tokens"}
+                                                  "usage" {"input_tokens" 7 "output_tokens" 80}}})})
+  (def r ((f :result)))
+  (check (= "max_output_tokens" (r "stop_reason")))
+  (check (= 80 (get-in r ["usage" "output_tokens"]))))
+
+(deftest "a prompt Google blocks says so rather than being tried again"
+  (def f (provider/google-folder (fn [_])))
+  (def e (try ((f :on-event) {:data (json/encode {"promptFeedback" {"blockReason" "SAFETY"}})}) ([e] e)))
+  (check (= "Google blocked the request (SAFETY)" (get e :provider-error)) (string/format "%j" e))
+  (check (not (get e :retryable))))
+
 # ------------------------------------------------ images
 
 (def png "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")

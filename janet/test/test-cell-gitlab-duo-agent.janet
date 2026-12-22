@@ -111,6 +111,7 @@
     (= goal "approve me") [(status-frame "TOOL_CALL_APPROVAL_REQUIRED") :close]
     (= goal "fail please") [(status-frame "FAILED" "the agent broke")]
     (= goal "say nothing") []
+    (= goal "hang up") [(checkpoint "RUNNING" ["agent" "h1" "Half an ans"]) :close]
     (and goal (string/has-prefix? "<|im_start|>" goal))
     [(checkpoint "FINISHED" ["request" "q" "x"] ["agent" "t1" "2+2 is 4."])]
     start [(checkpoint "RUNNING" ;first-log) (action "req-1" "eval" `{"form":"(+ 1 2)"}`)]
@@ -473,15 +474,20 @@
   (put ep :idle-seconds 0.5)
   (def posts (length (http-requests "POST" "/api/v4/ai/duo_workflows/workflows")))
   (def n (length (opens)))
-  (def r (round [@{"role" "user" "content" @[@{"type" "text" "text" "say nothing"}]}] "s6"))
+  (def r (try (round [@{"role" "user" "content" @[@{"type" "text" "text" "say nothing"}]}] "s6") ([e] e)))
   (put ep :idle-seconds 5)
   (check (= (+ n 2) (length (opens))) "one restart")
   (check (= (+ posts 2) (length (http-requests "POST" "/api/v4/ai/duo_workflows/workflows"))) "on a fresh workflow")
-  (check (empty? (r "content")) (string/format "%j" r))
-  (check (= "stop" (r "stop_reason")))
+  (check (= "GitLab Duo went silent before its reply was finished" (get r :provider-error)) (string/format "%j" r))
+  (check (not (r :retryable)) "the cell tried again already")
   (check (wait-until |(>= (length (filter |(string/find (string "/workflows/" (+ 554 posts 2)) ($ :path))
                                          (http-requests "PATCH"))) 1) 5)
          "the last workflow is stopped too"))
+
+(deftest "a socket that closes before the workflow is done is a cut, not an answer"
+  (def r (try (round [@{"role" "user" "content" @[@{"type" "text" "text" "hang up"}]}] "s7") ([e] e)))
+  (check (= "the connection closed before the reply was finished" (get r :provider-error)) (string/format "%j" r))
+  (check (get r :retryable)))
 
 (deftest "/gitlab-duo-agent: its panel, models, an unknown verb, logout"
   (def p (run ""))
