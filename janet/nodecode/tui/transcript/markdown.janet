@@ -304,37 +304,35 @@
       (array/push spans (mspan (+ start i) (+ start i 1) :tone piece :link link))))
   spans)
 
-(defn- escape?
-  "Whether a backslash at AT marks what stands after it as text.  Before a
-  , ; or : it is a formula's space, and stays."
-  [text at end]
-  (and (< (inc at) end) (= (in text at) 92)
-       (string/check-set "!\"#$%&'()*+-./<=>?@[\\]^_`{|}~" (string/from-bytes (in text (inc at))))))
+(def- escapable
+  "A backslash and the mark it makes text of, where that could be one."
+  (peg/compile ~(* "\\" (+ (set "*_`[]#~<>") (* "$" :d) (* "&" (some (+ :w "#")) ";")))))
 
-(defn- windows-path-end
-  "The end of the word at POS, a backslash, when a Windows path starts there
-  (\\\\server\\share, \\\\wsl$\\Ubuntu, \\\\?\\C:) or on the drive or the variable
-  before it (C:\\Users, %APPDATA%\\npm, $env:TEMP\\x): its backslashes are
-  the path's own.  Nil at any other."
-  [text pos]
-  (defn word-start? [at] (def b (get text (dec at))) (not (or (word-byte? b) (= b 92))))
-  (defn variable? []
-    (peg/match ~(thru (* (+ (* "%" :a (any (+ :w "_")) (? "(x86)") "%") (* "$" (? "{") (+ "env" "Env" "ENV") ":" (some (+ :w (set "_()"))) (? "}"))) -1))
-               (string/slice text (max 0 (- pos 64)) pos)))
-  (when (or (and (not= 92 (get text (inc pos)))
-                 (or (and (>= pos 2) (= 58 (in text (dec pos))) (alpha? (in text (- pos 2))) (word-start? (- pos 2)))
-                     (variable?)))
-            (and (word-start? pos) (peg/match ~(* `\\` (+ "?" (* (some (+ :w (set "._-"))) (? "$"))) `\` (+ :w (set "._$"))) text pos)))
-    ((peg/match ~(* (any :S) ($)) text pos) 0)))
+(defn- escaped-item?
+  "Whether the backslash at AT keeps a line's start from being a list's:
+  `1\\. x', `\\- x'."
+  [text at]
+  (var from at)
+  (while (and (pos? from) (index-of (in text (dec from)) (string/bytes " 0123456789"))) (-- from))
+  (and (or (zero? from) (= 10 (in text (dec from))))
+       (= at (first (or (peg/match ~(* (any " ") (+ (* (between 1 9 :d) ($) "\\" (set ".)")) (* ($) "\\" (set "-+"))) " ") text from) [])))))
+
+(def- own-backslashes
+  "What makes a word a path or a pattern, whose backslashes are its own: one
+  before what is no mark (C:\\Users, \\d+\\.\\d), one right after a folder's,
+  a variable's or a quote's end (..\\_x, ${env:TEMP}\\_x, '\\*'), src\\*.ts,
+  or a bare .+ or [^ of a pattern."
+  (peg/compile ~(thru (+ (* "\\" (if-not (set "*_`[]#~<>$&") 1))
+                         (* (set ".~}):%\"'") "\\" (set "*_["))
+                         (* (range "az" "AZ" "09") "\\*." :w)
+                         (* "." (+ "+" (* "*" (set "?)\\")))) "[^" "(?"))))
 
 (def- formula
   "A \\(formula\\) or \\[formula\\] that closes, and holds what only a formula
-  does: any other bracket after a backslash is an escaped one."
+  does: what stands in it is its own."
   (peg/compile (let [body (fn [close] ~(* (> 0 (* (any (if-not (+ ,close (set "\\^_={}")) 1)) (not ,close) (set "\\^_={}")))
                                           (thru ,close)))]
                  ~(* (+ (* `\(` ,(body `\)`)) (* `\[` ,(body `\]`))) ($)))))
-
-(def- punctuation (string/bytes "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"))
 
 (defn- run-end "The end of the run of the byte at POS in TEXT." [text pos]
   (var i pos)
@@ -425,115 +423,88 @@
             (and (not (text/control-at ch 0)) (pos? ((text/char-width-at ch 0) 0))) ch))
     (entities name)))
 
-(def- name-letter
-  "A letter, a digit or a raised one of a name that a star may multiply:
-  Latin, Greek or Cyrillic, as no blank parts a CJK word from its marks."
-  ~(+ :w "_" (* (range "\xC3\xD4") (range "\x80\xBF")) "µ" "¹" "²" "³"))
-
-(def- glob-name
-  "A star beside a _ in a file pattern, `*_test.go' or `test_*.py' (from
-  the first of the two): a name with an extension, no mark after it."
-  (peg/compile ~(* (+ (* "*_" (some (+ :w (set "_-")))) "_*") (some (* "." (some :w))) (! (+ :w (set "*_"))))))
+(def- mark-rules
+  "Where a run of * _ or ~ styles something, by what stands on each side of
+  it; anywhere else it is drawn as written.  It opens at a word's edge
+  outside with a word, a quote, a bracket or a mark inside, and closes with
+  the mirror image: 2*x, *.js, V^*, count(*) and AWS_* are text.  Two or more
+  may also stand inside a word (:inside), as in `**bold**text'."
+  (let [rules ~{# A letter of a script with blanks between its words; a CJK
+                # one, a dash or a sign (:wide) is an edge.
+                :accented (+ (* (range "\xC3\xD4") (range "\x80\xBF")) "µ" "¹" "²" "³")
+                :letter (+ :w "_" :accented)
+                :blank (+ -1 :s "\u3000" "\u00A0")
+                :wide (* (! (+ :blank :accented)) (range "\x80\xFF"))
+                :letter-before (+ (> -1 (+ :w "_")) (> -2 :accented))
+                :blank-before (+ (! (> -1 1)) (> -1 :s) (> -3 "\u3000") (> -2 "\u00A0"))
+                :wide-before (* (> -1 (range "\x80\xFF")) (! (+ :letter-before :blank-before)))
+                :edge-before (+ :blank-before :wide-before (> -1 (set "([{\"'-+*_~")) (> -3 "br>") (> -2 "/>"))
+                :edge (+ :blank :wide (set ")]}\"'-+*_~") "<br" "\\\n" (* (set ".,;:!?") (! :letter)))
+                # A quote inside has words on its other side: "*" is a star.
+                :quote (* (set "\"'") (! (+ :blank (set "\"',;:)]}"))) 1)
+                :quote-before (> -2 (* (! (+ :blank (set "\"',([{"))) 1 (set "\"'")))
+                # A star beside a _ is a file pattern's: *_test.go, AWS_*.
+                :one (+ (* (! (> -1 "_")) "*" (! "_"))
+                        (* (! (* (> -1 "*") (! (> -2 "**")))) "_" (! (* "*" (! "*")))))
+                :one-opens (* :edge-before :one (+ :letter :wide :quote (set "([`") (* (set "{<$") :letter) "**" "~~") (constant :edge))
+                :one-closes (* (+ :letter-before :wide-before :quote-before (> -1 (set ")]}>.,:;!?%`")) (> -2 (+ "**" "~~")))
+                               :one :edge (constant :edge))
+                :two (+ (between 2 3 "*") "~~")
+                :under (between 2 3 "_")
+                :lead (+ :quote (* (set ".!:") :letter) (if-not (+ :blank (set "\"').!:/*]},;?")) 1))
+                # /help and /usr/bin, but no **/dist/** or **/a.js of file patterns.
+                :rooted (* "/" (> 0 :letter) (to "**") (! (> -1 (+ :s (set "/,=!|")))))
+                :two-opens (+ (* :edge-before (+ :two :under) (+ :lead :rooted) (constant :edge))
+                              (* (! (+ :letter-before (> -1 (set ")]}")))) :two :lead (constant :edge))
+                              (* (+ :letter-before (> -1 (set ")]}"))) :two :lead (constant :inside)))
+                :trail (* (! :blank-before) (+ :quote-before (! (> -1 (set "([{\"'")))))
+                :two-closes (* :trail
+                               (+ (* (+ :two :under) :edge (constant :edge))
+                                  (* (! (* (+ :wide-before (> -1 (set "!=,:|"))) :two "/" (! "*"))) :two (! (+ :letter (set "([{"))) (constant :edge))
+                                  # `**Note:**text'
+                                  (* (+ :wide-before (> -1 (set ".:!?"))) :two :letter (constant :edge))
+                                  (* :two (+ :letter (set "([{")) (constant :inside))))}]
+    (tabseq [rule :in [:one-opens :one-closes :two-opens :two-closes]]
+      rule (peg/compile (merge (table ;(kvs rules)) {:main rule})))))
 
 (defn- flanks
-  "[opens closes] for the emphasis run [POS END) of TEXT, by what stands on
-  each side of it (START: the line's): an opener has no blank after it, a
-  closer none before it, and where the inner side is punctuation the outer
-  one is no ASCII letter or digit.  A mark of _ also never stands in a
-  word, `__init__.py' one.  A star of code, of arithmetic or of a file
-  pattern is no mark: count(*), '*', 3*4*5, 2*x, 2**10, (a+b)*(c+d),
-  src/**/*.py, 'src/**', .*x, */*, *_test.go, /* x */."
-  [text start pos end]
-  (def before (when (> pos start) (in text (dec pos))))
-  (def after (get text end))
-  (def one (= 1 (- end pos)))
-  (defn blank? [b at]
-    (or (nil? b) (theme/blank-byte? b) (peg/match ~(+ "\u3000" "\u00A0") text (max 0 at))))
-  (defn punct? [b] (index-of b punctuation))
-  (defn one-of? [b chars] (and b (index-of b (string/bytes chars))))
-  (def blank-before (blank? before (- pos (if (= before 0x80) 3 2))))
-  (def blank-after (blank? after end))
-  (def after-word (alnum? (get text (inc end))))
-  (def left (and (not blank-after) (or (not (punct? after)) blank-before (punct? before) (>= before 0x80))))
-  (def right (and (not blank-before) (or (not (punct? before)) blank-after (punct? after) (>= after 0x80))))
-  (def star (and one (= 42 (in text pos))))
-  (defn digit? [b] (and b (<= 48 b 57)))
-  (def pattern (or (and (= before 47) (or (one-of? after "/_-{[?") (and (= after 46) after-word)))
-                   # One that ends a quoted pattern, "src/**", not a quoted bold one.
-                   (when-let [_ (and (= before 47) (one-of? after `"'`))
-                              open (last (string/find-all (string/from-bytes after) (string/slice text start pos)))
-                              quoted (string/slice text (+ start open 1) pos)]
-                     (not (or (string/has-prefix? "**" quoted) (some theme/blank-byte? quoted))))
-                   (and star (or (and (= before after) (one-of? before `"'`))
-                                 (and (digit? before) (or (digit? after) (alpha? after)))
-                                 (and (one-of? before ")]") (= after 40))))
-                   # Two before a number raise what they stand right behind to it.
-                   (and (= 42 (in text pos)) (= 2 (- end pos)) (digit? after) (or (word-byte? before) (one-of? before ")]")))
-                   (and one (or (one-of? before "*_") (one-of? after "*_"))
-                        (peg/match glob-name text (if (one-of? before "*_") (dec pos) pos)))))
-  (def opens (and left (not pattern)
-                  (not (and (punct? before) (one-of? after ")]},;:")))
-                  # After a number or a bracket, or in a word before a number, a star multiplies.
-                  (not (and star (or (digit? before) (one-of? before ")]") (and (digit? after) (alnum? before)))))
-                  (not (and one (or (= before 46) (and (= after 47) (or (= 42 (get text (inc end))) (blank? (get text (inc end)) (inc end)))))))))
-  (def closes (and (not pattern) (not (one-of? before "([{")) (not (and star (= before 47)))
-                   # `**Note:**text' is bold too, as its writer meant.
-                   (or right (and (not one) (one-of? before ".:!?)") (alnum? after)))))
-  (if (= 95 (in text pos))
-    [(and opens (or (not right) (punct? before)))
-     (and closes (or (not left) (punct? after)) (not (and (= after 46) after-word)))]
-    [opens closes]))
+  "[opens closes] for the emphasis run [POS END) of TEXT, each :edge, :inside
+  a word or nil."
+  [text pos end]
+  (map |(first (or (peg/match (mark-rules $) text pos) []))
+       (case (- end pos) 1 [:one-opens :one-closes] (if (< (- end pos) 4) [:two-opens :two-closes] []))))
 
-(def- rooted
-  "What follows the ** of a bold path from a system's root, `**/usr/bin/**'."
-  (peg/compile ~(* "/" (+ "usr" "etc" "var" "home" "opt" "root" "proc" "srv" "mnt" "Users" "Library" "System" "Applications")
-                   (some (* "/" (some (+ :w (set "._-"))))) "/**" (any (set ".,:;!?")) -1)))
+(defn- unclosed
+  "How many brackets of BODY stay open, -1 when one closes that opened before
+  it; the ) of a leading number is none: `1) First'."
+  [body]
+  (var depth 0)
+  (each b (string/slice body (first (or (peg/match ~(* (between 1 3 :d) ")" ($)) body) [0])))
+    (cond (neg? depth) (break) (index-of b [40 91 123]) (++ depth) (index-of b [41 93 125]) (-- depth)))
+  depth)
 
-(defn- glob-end
-  "The end of the file pattern that the ** at [POS END) of TEXT leads,
-  `**/dist/**', `!**/a.ts' or `**/*.js'; nil at a mark of bold, `**/help**' or
-  `**/usr/bin/**' one.  OPEN is how many stars mark the run it may stand in,
-  or be the end of; nil for none."
-  [text pos end open]
-  (def before (get text (dec pos)))
-  (def quoted (and (index-of before [34 39]) (not (alnum? (get text (- pos 2))))))
-  (when (and (= 2 (- end pos)) (= 47 (get text end))
-             (or (not open) (nil? before) quoted (theme/blank-byte? before) (index-of before (string/bytes "([{=,"))
-                 (and (= before 33) (not (alnum? (get text (- pos 2)))))))
-    (def stop ((peg/match ~(* (any (+ (* "[" (some (if-not (+ :s (set "[]")) 1)) "]" (! "(")) (if-not (+ :s (set "\"'`<>()[]~")) 1))) ($)) text end) 0))
-    # The stars that close what is open are no part of it.
-    (def cut (when open (peg/match ~(thru (* (+ "/**" (if-not (set "/*") 1)) ($) ,(string/repeat "*" open) (any (set ".,:;!?")) -1))
-                                   (string/slice text end stop))))
-    (def stop (if cut (+ end (cut 0)) stop))
-    (def word (string/slice text end stop))
-    (when (and (or (string/find "*" word) (index-of before [33 61]) (and quoted (= before (get text stop))))
-               (not (peg/match ~(thru (* (if-not (set "/*") 1) "**" (any (set ".,:;!?")) -1)) word))
-               (not (peg/match rooted word)))
-      stop)))
+(defn- pairing
+  "Whether the marks O and RUN around [FROM TO) of TEXT style it: not where
+  one stands inside a word and the text has blanks, where a folder ends more
+  than a path (`src/** or test/**'), or where a bracket or a quote around one
+  ends before the other, as in f(*a) and g(b*).  :next when an opener before
+  O may still pair with RUN; O opens no more when what is wrong is its own."
+  [text o run from to]
+  (def body (string/slice text from to))
+  (def depth (unclosed body))
+  (def blanks (some theme/blank-byte? body))
+  (defn quoted? [at beside]
+    (def b (get text at))
+    (and (index-of b [34 39]) (not (word-byte? (get text beside))) (string/find (string/from-bytes b) body)))
+  (def after (+ (run :at) (run :len)))
+  (cond (= :inside (o :opens) (run :closes)) :next
+        (or (neg? depth) (and blanks (= :inside (o :opens))) (quoted? (dec (o :at)) (- (o :at) 2))) (do (put o :opens nil) :next)
+        (not (or (pos? depth) (and blanks (= :inside (run :closes))) (quoted? after (inc after))
+                 (and (string/has-suffix? "/" body) (not (peg/match ~(* (! "/") (some (+ :w (set "/._:~-"))) -1) body)))))))
 
-(def- dunder-names
-  "The names Python and C give a meaning of their own between two __."
-  (tabseq [name :in (string/split " " (string "init main name file doc all version author dict class repr str len iter next enter exit "
-                                              "call new del eq ne lt le gt ge hash bool add sub mul getattr setattr delattr getitem setitem delitem "
-                                              "contains slots post_init path package module annotations future import builtins pycache proto "
-                                              "aenter aexit await init_subclass FILE LINE FUNCTION func attribute"))]
-    name true))
-
-(defn- dunder-end
-  "The end of the Python name at POS of TEXT, `__init__' and its like: one
-  known, one in quotes, or one with code beside it -- a name and a dot
-  before it, or after it a call, an index, a folder's /, a dot and a name,
-  or an =.  Nil at any other mark."
-  [text pos]
-  (when-let [m (peg/match ~(* "__" (<- (some (if-not "__" (+ :w "_")))) "__" ($) (! (+ :w "_"))
-                              (<- (? (+ (set "([/") (* (any " ") "=") (* "." (+ :w "_"))))))
-                          text pos)]
-    (def [name end code] m)
-    (def before (get text (dec pos)))
-    (when (or (dunder-names name) (not (empty? code))
-              (and (index-of before [34 39]) (= before (get text end)))
-              (and (= 46 before) (word-byte? (get text (- pos 2)))))
-      end)))
+(def- dunder
+  "One name between two __, `__init__' or `__tests__': its own, not bold."
+  (peg/compile ~(* "__" (some (if-not "__" (+ :w "_"))) "__" (! (+ :w "_")) ($))))
 
 (defn- under
   "STYLE, an inner run's, with what OUTER, the style around it, adds: an
@@ -566,59 +537,37 @@
   (var paired 0)
   (def opened @[])
   (var pos start)
-  # Where the Windows path POS stands in ends.
-  (var path-end 0)
+  # Where the last backslash's word ends, and the word when its backslashes
+  # are its own.
+  (var word-end 0)
+  (var own nil)
   (defn piece [from to & style] (when (< from to) (array/push pieces (mspan from to ;style))))
   (defn mark [from to style] (piece from to :hidden true :style style :closes (nil? style)))
   (defn pair-runs
     # Pair the emphasis runs met since the FROMth, as CommonMark does: each
-    # closer with the nearest opener of its kind.  The openers left stay.
+    # closer with the nearest opener whose text it styles.  The openers left stay.
     [from]
     (var k (max from paired))
     (while (< k (length runs))
       (def run (runs k))
       (defn matches? [o]
-        (and (= (o :char) (run :char))
-             (or (not (or (and (o :opens) (o :closes)) (and (run :opens) (run :closes))))
-                 (pos? (% (+ (o :size) (run :size)) 3))
-                 (and (zero? (% (o :size) 3)) (zero? (% (run :size) 3))))))
-      (defn pattern? [o]
-        # `*.*' and `*.test.*' are file patterns: their stars are text.
-        (and (= 1 (o :len) (run :len)) (= 46 (in text (dec (run :at))))
-             (peg/match ~(* "." (! ".") (any :S) -1) (string/slice text (inc (o :at)) (run :at)))))
-      (defn products? [o]
-        # So are those of two products or powers, `w*h and x*y' or `x**n +
-        # y**n', and of one of single letters, `w*h*d': each stands between
-        # two names (foo*bar*baz has one word in italics).
-        (def before (o :at))
-        (and (= 42 (run :char)) (= (o :len) (run :len))
-             (or (index-of (get text (dec before)) [41 93 125])
-                 (some |(and (>= before $) (= before (get (peg/match ~(* ,name-letter ($)) text (- before $)) 0))) [1 2]))
-             (peg/match ~(+ ,name-letter (set "([{-")) text (+ (run :at) (run :len)))
-             (peg/match ~(+ (* ,name-letter -1) (thru :s)) (string/slice text (+ (o :at) (o :len)) (run :at)))))
-      (defn folders? [o]
-        # Nor do two of folders at any depth, `src/** or test/**', mark the
-        # words between them; one path between two is bold.
-        (def from (+ (o :at) (o :len)))
-        (and (= 42 (run :char)) (= 2 (o :len) (run :len))
-             (= 47 (get text (dec (run :at))))
-             (or (= 47 (get text (dec (o :at)))) (= 47 (get text from)))
-             (not (peg/match ~(* (some (+ :w (set "/._-"))) -1) (string/slice text from (run :at))))))
+        (and (o :opens) (= (o :char) (run :char)) (or (= (o :len) (run :len)) (= 3 (o :size)) (= 3 (run :size)))))
       (var go (run :closes))
       (while (and go (pos? (run :len)))
-        (var i (dec k))
-        (while (and (>= i from) (not (matches? (runs i)))) (-- i))
-        (if (< i from) (set go false)
+        (var i k)
+        (var fits :next)
+        (while (= :next fits)
+          (def o (get runs (-- i)))
+          (set fits (cond (< i from) false (matches? o) (pairing text o run (+ (o :at) (o :len)) (run :at)) :next)))
+        (if (not fits) (set go false)
           (let [o (runs i)
-                n (min 2 (o :len) (run :len))
-                text-only (or (pattern? o) (products? o) (folders? o))]
+                n (min 2 (o :len) (run :len))]
             (-= (o :len) n)
             (def at (+ (o :at) (o :len)))
-            (unless text-only
-              (mark at (+ at n) (cond (= 126 (run :char)) {:strike true}
-                                      (= n 2) {:tone :inline-strong :bold true :ground :chip}
-                                      {:italic true}))
-              (mark (run :at) (+ (run :at) n) nil))
+            (mark at (+ at n) (cond (= 126 (run :char)) {:strike true}
+                                    (= n 2) {:tone :inline-strong :bold true :ground :chip}
+                                    {:italic true}))
+            (mark (run :at) (+ (run :at) n) nil)
             (+= (run :at) n)
             (-= (run :len) n)
             (def left (if (zero? (o :len)) i (inc i)))
@@ -651,20 +600,28 @@
         (def c (in text i))
         (def end (if (index-of c [42 95 126]) (run-end text i) (inc i)))
         (when (or (and (= c 93) (innermost :label) (= 40 (get text end)))
-                  (and (some |(and (= c ($ :char)) ($ :opens)) runs) ((flanks text start i end) 1)))
+                  (and (some |(and (= c ($ :char)) ($ :opens)) runs) (get (flanks text i end) 1)))
           (set stop i))
         (set i end)))
     (find-end (if stop (string/slice text 0 stop) text) pos start))
   (while (< (set pos (first (peg/match plain-run text pos))) len)
     (def ch (in text pos))
     (case ch
-      92 (cond (or (< pos path-end) (when-let [end (windows-path-end text pos)] (set path-end end)))
-               (+= pos (if (escape? text pos len) 2 1))
-               (when-let [[end] (peg/match formula text pos)] (set pos end)) nil
-               (escape? text pos len) (do (piece pos (inc pos) :hidden true) (+= pos 2))
-               # A backslash ending a line that has one after it is a line break's.
-               (= 10 (get text (inc pos))) (do (piece pos (inc pos) :hidden true) (++ pos))
-               (++ pos))
+      92 (do
+           (when (>= pos word-end)
+             (var from pos)
+             (while (and (pos? from) (not (theme/blank-byte? (in text (dec from))))) (-- from))
+             # A drive's path goes on over a blank: C:\Program Files\_x.
+             (def drive (and own (= from (inc word-end)) (peg/match ~(thru (* :a `:\`)) own)))
+             (set word-end ((peg/match ~(* (any :S) ($)) text pos) 0))
+             (def word (string/slice text from word-end))
+             (set own (cond drive own (peg/match own-backslashes word) word)))
+           (def mark? (peg/match escapable text pos))
+           (cond (when-let [[end] (peg/match formula text pos)] (set pos end)) nil
+                 (or (and mark? (not own)) (escaped-item? text pos)) (do (piece pos (inc pos) :hidden true) (+= pos 2))
+                 # A backslash ending a line that has one after it is a line break's.
+                 (and (= 10 (get text (inc pos))) (not own)) (do (piece pos (inc pos) :hidden true) (++ pos))
+                 (+= pos (if (or mark? (= 92 (get text (inc pos)))) 2 1))))
       96 (if-let [[from to end] (code-span text pos)]
            (do (piece pos from :hidden true)
              (array/concat pieces (code-spans text from to))
@@ -706,17 +663,16 @@
             emphasis (or (= ch 42) (= ch 95) (and (= ch 126) (= 2 (- end pos))))
             url (and (peg/match ~(+ "http" "HTTP") text pos)
                      (bare bare-url-end))
-            glob (when (= ch 42)
-                   (glob-end text pos end (some |(and (= 42 ($ :char)) ($ :opens) (min 2 ($ :len))) (reverse runs))))
-            dunder (and (= ch 95) (dunder-end text pos))
+            name (and (= ch 95) (first (or (peg/match dunder text pos) [])))
             path (and (not emphasis) (peg/match ~(* (? (+ "~" ".." ".")) "/") text pos) (bare bare-path-end))]
-        (cond (or glob dunder) (set pos (or glob dunder))
-              emphasis (let [[opens closes] (flanks text start pos end)]
+        (cond name (set pos name)
+              emphasis (let [[opens closes] (flanks text pos end)]
                          (when (or opens closes)
                            (array/push runs @{:at pos :len (- end pos) :size (- end pos) :char ch :opens opens :closes closes})
                            # In a label they wait: a link's marks pair within it.
                            (when (empty? opened) (pair-runs 0) (set paired (length runs))))
-                         (set pos end))
+                         # The folder a file pattern's star stands before is no path.
+                         (set pos (if (or opens (not= 47 (get text end))) end (inc end))))
               url (let [link (string/replace-all "&amp;" "&" (string/slice text pos url))]
                     (each at [;(filter |(< $ url) (string/find-all "&amp;" text pos)) url]
                       (piece pos at :tone :link :underline true :link link)

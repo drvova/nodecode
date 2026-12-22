@@ -4547,9 +4547,9 @@ print(json.dumps({"seen": seen}))
   (defn styled [src key]
     (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
     (map |(string/slice text ($ :start) ($ :end)) (filter |($ key) spans)))
-  (each [src key want] [["a **bold** b" :bold "bold"] ["a *em* b" :italic "em"] ["foo*bar*baz" :italic "bar"] ["a _private_ b" :italic "private"]
-                        ["a __strong__ b" :bold "strong"] ["***both***" :italic "both"] ["(**x**)," :bold "x"] ["and/**or**" :bold "or"]
-                        ["**/usr/bin/**, y" :bold "/usr/bin/"] ["**Note:**text" :bold "Note:"] ["**加粗。**后面" :bold "加粗。"]
+  (each [src key want] [["a **bold** b" :bold "bold"] ["a *em* b" :italic "em"] ["a _private_ b" :italic "private"]
+                        ["a __strong words__ b" :bold "strong words"] ["***both***" :italic "both"] ["(**x**)," :bold "x"] ["and/**or**" :bold "or"]
+                        ["**/usr/bin**, y" :bold "/usr/bin"] ["**Note:**text" :bold "Note:"] ["**加粗。**后面" :bold "加粗。"]
                         ["**https://x.y/z** a" :bold "https://x.y/z"]]
     (check (deep= @[want] (styled src key)) (string/format "%s: %q" src (styled src key))))
   (check (deep= @["a " "b" " c"] (styled "*a **b** c*" :italic)) "bold inside italic closes neither early"))
@@ -4669,9 +4669,9 @@ print(json.dumps({"seen": seen}))
   (defn styled [src]
     (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
     [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |($ :italic) spans))])
-  (each [src want] [["foo*bar*baz" ["foobarbaz" "bar"]] ["*3 items* left" ["3 items left" "3 items"]] ["\"*em*\"" ["\"em\"" "em"]]
-                    ["and/*or* (*x*)" ["and/or (x)" "or" "x"]] ["*f*(x), *v2*" ["f(x), v2" "f" "v2"]]
-                    ["*_both_* _*two*_" ["both two" "both" "two"]] ["*_a.b_*" ["a.b" "a.b"]]]
+  (each [src want] [["foo*bar*baz" ["foo*bar*baz"]] ["*3 items* left" ["3 items left" "3 items"]] ["\"*em*\"" ["\"em\"" "em"]]
+                    ["and/*or* (*x*)" ["and/*or* (x)" "x"]] ["*f*(x), *v2*" ["*f*(x), v2" "v2"]]
+                    ["*_test_* _*x*_" ["*_test_* _*x*_"]] ["**_both_** _**two**_" ["both two" "both" "two"]]]
     (check (deep= want (styled src)) (string/format "%s: %q" src (styled src)))))
 
 (deftest "markdown: a list nested deeper than eight blanks keeps its marks, each item wrapping under its own words"
@@ -4774,7 +4774,7 @@ print(json.dumps({"seen": seen}))
     (map |(string/slice text ($ :start) ($ :end)) (filter |($ key) spans)))
   (each [src key want] [["**bold**text" :bold @["bold"]] ["te**xt**" :bold @["xt"]] ["**3 items**" :bold @["3 items"]] ["**Note:**text and/**or**" :bold @["Note:" "or"]]
                         ["**Compute 2**10 first** then" :bold @["Compute 2**10 first"]] ["使用**两个 词**来 **共**3个" :bold @["两个 词" "共"]]
-                        ["foo*bar*baz" :italic @["bar"]] ["*Ctrl*+*C*" :italic @["Ctrl" "C"]] ["*two words*" :italic @["two words"]]]
+                        ["foo*bar*baz" :italic @[]] ["*Ctrl*+*C*" :italic @["Ctrl" "C"]] ["*two words*" :italic @["two words"]]]
     (check (deep= want (styled src key)) (string/format "%s: %q" src (styled src key)))))
 
 (deftest "markdown: a Python name keeps its underscores beside a dot, a call, a folder's slash or an ="
@@ -4785,8 +4785,8 @@ print(json.dumps({"seen": seen}))
   (defn bold [src]
     (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
     [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |($ :bold) spans))])
-  (each [src want] [["__bold words__ (x)" ["bold words (x)" "bold words"]] ["(__bold__)" ["(bold)" "bold"]] ["It is __bold__." ["It is bold." "bold"]]
-                    ["__Note__: x" ["Note: x" "Note"]] ["**call x.__init__() now**" ["call x.__init__() now" "call x.__init__() now"]]]
+  (each [src want] [["__bold words__ (x)" ["bold words (x)" "bold words"]] ["(__in bold__)" ["(in bold)" "in bold"]] ["It is __in bold__." ["It is in bold." "in bold"]]
+                    ["__Note:__ x" ["Note: x" "Note:"]] ["**call x.__init__() now**" ["call x.__init__() now" "call x.__init__() now"]]]
     (check (deep= want (bold src)) (string/format "%s: %q" src (bold src)))))
 
 (deftest "markdown: a Windows path and a formula keep their backslashes, an escaped mark drops its own"
@@ -4794,9 +4794,9 @@ print(json.dumps({"seen": seen}))
   (each src [`The key is in C:\Users\me\.ssh\config and the share is \\server\share.` `在C:\a\_b\*.log 和 C:\x\*.tmp`
              `\( \|x\| \) and \[ \int_0^1 x^2 \, dx = \frac{1}{3} \]` `f(x)\, dx`]
     (check (deep= @[src] (shown src)) (string/format "%q" (shown src))))
-  (each [src want] [[`\*no\* a\_b 1\. x \$5 \(optional\) \[WIP\] \# \&gt;` `*no* a_b 1. x $5 (optional) [WIP] # &gt;`]
-                    [`**C:\Users\me** and "C:\\Users\\me"` `C:\Users\me and "C:\Users\me"`]
-                    [`\(unclosed_ x` `(unclosed_ x`]]
+  (each [src want] [[`1\. \*no\* a\_b \$5 \(optional\) \[WIP\] \# \&gt;` `1. *no* a_b $5 \(optional\) [WIP] # &gt;`]
+                    [`**C:\Users\me** and "C:\\Users\\me"` `C:\Users\me and "C:\\Users\\me"`]
+                    [`\(unclosed_ x` `\(unclosed_ x`]]
     (check (deep= @[want] (shown src)) (string/format "%s: %q" src (shown src)))))
 
 (deftest "markdown: code indented four columns after a blank line is a code block, drawn letter for letter"
@@ -4850,7 +4850,8 @@ print(json.dumps({"seen": seen}))
              `"**/foo.ts", "src/**"; path=**/x.js path=**/y.js` "ignore **/out and lib/**" "排除**/node_modules/**和**/dist/**。src/**、test/**"]
     (check (deep= [src] (drawn src)) (string/format "%q" (drawn src))))
   (each [src want] [["**/etc** and **~/.bashrc**, either/**or**" ["/etc and ~/.bashrc, either/or" "/etc" "~/.bashrc" "or"]]
-                    ["**/usr/bin/**, y" ["/usr/bin/, y" "/usr/bin/"]]
+                    # With a / at both ends it is a file pattern, whatever its folders.
+                    ["**/usr/bin/**, y" ["**/usr/bin/**, y"]]
                     ["**/compact** and **/clear**" ["/compact and /clear" "/compact" "/clear"]]
                     ["**/new is a command** x" ["/new is a command x" "/new is a command"]]
                     ["**src/** holds it, \"**src/**\" too, and/**src/** here" ["src/ holds it, \"src/\" too, and/src/ here" "src/" "src/" "src/"]]
@@ -4870,7 +4871,7 @@ print(json.dumps({"seen": seen}))
   (each src [`Without the guard if __name__ == "__main__": main() it runs on import. Override __init__ and __repr__ in Base, and set __version__ or __all__.`
              "__init__" "(__call__), __FILE__." `set "__esModule__" or '__x_y__'`]
     (check (deep= [src] (drawn src)) (string/format "%q" (drawn src))))
-  (each [src want] [["a __strong__ b" ["a strong b" "strong"]] ["__bold words__" ["bold words" "bold words"]] ["(__bold__), __Note__: x" ["(bold), Note: x" "bold" "Note"]]
+  (each [src want] [["a __strong__ b" ["a __strong__ b"]] ["__bold words__" ["bold words" "bold words"]] ["(__in bold__), __Note:__ x" ["(in bold), Note: x" "in bold" "Note:"]]
                     ["**__init__** runs" ["__init__ runs" "__init__"]] ["__init the name__ x" ["init the name x" "init the name"]] ["\"__two words__\"" ["\"two words\"" "two words"]]]
     (check (deep= want (drawn src)) (string/format "%s: %q" src (drawn src)))))
 
@@ -4895,7 +4896,7 @@ print(json.dumps({"seen": seen}))
     [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |($ :italic) spans))])
   (each src ["The area is π*r*r, and σ*x + μ*y is the sum." "α*β + γ*δ, r*π*h and и*я*ж" "{a}*{b} + {c}*{d}" "largeur*côté + hauteur*été" "x²*y + z²*w, µ*m + ρ**n + τ**k"]
     (check (deep= [src] (drawn src)) (string/format "%q" (drawn src))))
-  (each [src want] [["日*本*語 と *二 語*" ["日本語 と 二 語" "本" "二 語"]] ["foo*bar*baz" ["foobarbaz" "bar"]]
+  (each [src want] [["日*本*語 と *二 語*" ["日本語 と 二 語" "本" "二 語"]] ["foo*bar*baz" ["foo*bar*baz"]]
                     ["été *très bon* été, π *r s* q" ["été très bon été, π r s q" "très bon" "r s"]] ["«*un mot*» de l'*état major*" ["«un mot» de l'état major" "un mot" "état major"]]
                     ["a *x y* b {c} *d e* {f}" ["a x y b {c} d e {f}" "x y" "d e"]]]
     (check (deep= want (drawn src)) (string/format "%s: %q" src (drawn src)))))
@@ -4904,8 +4905,42 @@ print(json.dumps({"seen": seen}))
   (defn shown [src] (map lay/shown-text (md/markdown-llines src :width 200)))
   (each src [`Open \\wsl$\Ubuntu\home or %APPDATA%\.npmrc now.` `\\?\C:\x and \\.\pipe\x` `$env:APPDATA\.npm, ${env:TEMP}\_x and %ProgramFiles(x86)%\.a`]
     (check (deep= @[src] (shown src)) (string/format "%q" (shown src))))
-  (each [src want] [[`\*no\* and 5\%, 100%\_x\_` `*no* and 5%, 100%_x_`] [`~\$5 or \\$5, $x\_y and "%APPDATA%\\npm"` `~$5 or \$5, $x_y and "%APPDATA%\npm"`]]
+  (each [src want] [[`\*no\* and 5\%, 100\_x\_` `*no* and 5\%, 100_x_`] [`~\$5 or \\$5, $x\_y and "%APPDATA%\\npm"` `~$5 or \\$5, $x_y and "%APPDATA%\\npm"`]]
     (check (deep= @[want] (shown src)) (string/format "%s: %q" src (shown src)))))
+
+(deftest "markdown: a mark is hidden only where it plainly styles something, and drawn as written anywhere else"
+  (defn drawn [src]
+    (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
+    [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |(or ($ :bold) ($ :italic) ($ :strike)) spans))])
+  (each src [# Windows paths, relative and with a blank in them.
+             `Activate it with .\.venv\Scripts\activate, then edit src\.env and packages\_internal\x.py.`
+             `Delete C:\Program Files\Foo\*.dll and dir src\*.ts.` `C:\Program Files\_x, ..\_y and "C:\\Users\\me"`
+             `Run Set-Location ..\.github, then ..\..\_shared\setup.ps1`
+             # Patterns and what a shell reads.
+             `The regex ^\d+\.\d+$ matches 1.5. Run grep "foo\|bar" f and grep '\.js$' f; nginx has location ~ \.php$.`
+             `Use re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', s) and path.replace("\\", "/").`
+             `sed 's/\//_/g' f swaps slashes, find . \( -name a -o -name b \) lists both, echo \$HOME and date +\%Y`
+             # Formulas.
+             `The optimal policy $\pi^*$ and the value $V^*$ satisfy it. Let $x^*$ be optimal and $f^*(y)$ its conjugate.`
+             "The conjugate transpose is $A^*$, and $B^*$ is its dual." "foo*bar*baz, w*h*d and width*height*depth" "a**b**c, `x`*2 and 3*`y`"
+             # Wildcards, cron lines, pointers and arguments.
+             "Redact *_KEY and *_SECRET, and keep AWS_* and GCP_*." "Allow *.example.com, *.cdn.net and api.*.internal."
+             `Schedules: "*/10 * * * *" and "*/20 * * * *". Set it to '*/5 * * * *' (or '*/15 * * * *').`
+             "LIKE '*foo' or 'bar*', f(*args) and g(x*), int *p = (int*)q" "f(**kw) and x**n" "card ****1234 and ****5678"
+             # Names.
+             "Move the test into __tests__ and the stub into __mocks__; PHP has __DIR__ and __CLASS__, C has __VA_ARGS__ and __GNUC__."
+             "Jest reads __snapshots__ and __fixtures__; Next.js has __NEXT_DATA__."
+             "The **/api/users/** and **/admin/** endpoints, **/var/log/** and **/src/generated/**"]
+    (def want (string/replace-all "`" "" src))
+    (check (deep= [want] (drawn src)) (string/format "%q" (drawn src))))
+  (each [src & want] [["**/api/v1/users**, **/help:** and **/etc/hosts** x" "/api/v1/users, /help: and /etc/hosts x" "/api/v1/users" "/help:" "/etc/hosts"]
+                      ["*Hamlet*'s *one*, l'*état d'or*<br>*x*" "Hamlet's one, l'état d'or\nx" "Hamlet" "one" "état d'or" "x"]
+                      ["**1) First** ~~old~~ **\"q\"** **--flag** **.env**" "1) First old \"q\" --flag .env" "1) First" "old" "\"q\"" "--flag" ".env"]
+                      ["*see 'foo*' here* and **Compute x**n first** y" "see 'foo*' here and Compute x**n first y" "see 'foo*' here" "Compute x**n first"]
+                      ["使用**加粗**，然后**b**。" "使用加粗，然后b。" "加粗" "b"]
+                      ["\\- x\n2\\) y \\*no\\* \\_\\_init\\_\\_ \\`t\\` C\\#" "- x\n2) y *no* __init__ `t` C#"]]
+    (def got (drawn (string/replace-all "<br>" "\n" src)))
+    (check (deep= (tuple ;want) got) (string/format "%s: %q" src got))))
 
 (deftest "markdown: a code block's colours keep to its language, and a comment or a docstring its own over its lines"
   (defn runs [lang src tone]
@@ -4987,6 +5022,7 @@ print(json.dumps({"seen": seen}))
                  "     > never **run" "     > this** f.__init__()" "     > ```" "     > C:\\a\\.b" "" "- [x] # done" "" "    in it" "" "> ## q" ">" ">     w*h" "" "- a" "  > - q" "  > | t | u |" "  > |---|---|" "  > | 1 | 2 | 3 |" "" "  b &mdash; c" ""
                  "> | v | w |" "> |---|---|" "> | 3*4*5 | y |" "- after a quote" "    - deep" "        - deeper" "            - deepest" "" "```npm i``` and *" ""
                  "Skip **/dist/** and `\"**/*.ts\"`, \"src/**\", or **/usr/bin/**," "handlers[name](event), [this](int x) {} and see[it](a/b.md); __init__ or" "\"__main__\", π*r*r and σ*x +" "μ*y, \\\\wsl$\\Ub or %TEMP%\\.a" ""
+                 "Keep *_KEY and AWS_*, $V^*$ and *of" "two* w*h*d; **Note:**text and/**or** __tests__ is __in" "bold__. C:\\Program Files\\_x" "1\\. src\\*.ts, ^\\d+\\.\\d$ \\*no\\*" ""
                  "```js" "/* Don't" "" "- new" " isn't */ let a = 'b'" "```" "" "- ```bash" "  npm i \\" "    --x" "  ```" "" "```py" "\"\"\"doc" "" "class" "\"\"\"" "```" ""
                  "```" "never closed" "" "text"]
                "\n"))
