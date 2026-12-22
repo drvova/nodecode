@@ -2110,4 +2110,33 @@
   (check (string/find "Saving…" (painted-rows model)) (painted-rows model))
   (check (not (string/find "made-up" (painted-rows model))) "the token is not shown"))
 
+(import /nodecode/tui/sheet)
+
+(import /nodecode/config)
+
+(deftest "connect: a key saved from Settings comes back to Settings, on the Providers row, its count new"
+  (def checked models/key-check)
+  (write-config home {"providers" {"keyed-one" {"sdk" "openai" "base_url" "https://keyed.invalid/v1"}}})
+  (config/invalidate)
+  (set models/key-check (fn [name spec key] [:ok]))
+  (defer (do (set models/key-check checked) (write-config home {}) (config/invalidate) (os/rm (paths/auth-path)))
+    (def [model _ _ drain] (waiting-shell))
+    (settings-sheet/open-settings-sheet model {:connect (fn [model] (models/open-connect-dialog model nil))})
+    (def st (dialog/current model))
+    (put st :sel (find-index |(= "Providers" ($ :label)) (st :items)))
+    (check (not (string/find "connected" (get-in (sheet/list-sheet-chosen st) [:badge 0]))) (string/format "%q" ((sheet/list-sheet-chosen st) :badge)))
+    (press model :enter)
+    (pick-row model "keyed-one")
+    (type-string model "sk-good-key")
+    (press model :enter)
+    # The provider's answer comes off the loop: no key press closes the list.
+    (drain 0.05)
+    (def back (dialog/current model))
+    (check (and back (dialog/sheet? back) (= "Settings" (back :title))) (painted-rows model))
+    (when (and back (dialog/sheet? back))
+      (def r (sheet/list-sheet-chosen back))
+      (check (and (= "Providers" (r :label)) (string/has-prefix? "1 connected" (get-in r [:badge 0]))) (string/format "%q" [(r :label) (r :badge)])))
+    (check (string/find "keyed-one: key saved" (painted-rows model)) (painted-rows model))
+    (check (not (string/find "sk-good-key" (painted-rows model))))))
+
 (finish)

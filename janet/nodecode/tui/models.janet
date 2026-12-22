@@ -262,6 +262,8 @@
                      (fn [model] (keep model name key checked)) back
                      :again "Try again" :context "Key not saved" :remedy (util/capitalized why))
       (do (dialog/set-dialog model nil)
+        # Saved off the loop, no key closes the list: back to what opened it.
+        (unless on-success (dialog/leave-chain model))
         (show model (string name ": key saved" (if checked "" (string "; " name " " provider/public-listing-words))) :wrap true)
         (when on-success (on-success model name)))))
   (defn spec-of [name] (or (get (provider/providers) name) (provider/catalog-provider-spec name) {}))
