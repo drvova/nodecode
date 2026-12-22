@@ -1648,4 +1648,20 @@
   (answer "/api/gateway/cells" "not connected: try again once reconnected" true)
   (check (string/find "Could not read the cells:" (sheet-rows model)) (sheet-rows model)))
 
+(deftest "late: /cells off NAME then on NAME, both sent before the first answer, leaves the cell on"
+  (def [model held answer settle] (late-shell {}))
+  (var on true)
+  (defn rows [] {"cells" [{"name" "board" "on" on "started" on "source" "shipped" "description" "Boards"}]})
+  (enter-line model "/cells off board")
+  (enter-line model "/cells on board")
+  (settle)
+  (repeat 2 (answer "/api/gateway/cells" (rows)))
+  (each want [false true]
+    (def cmd (first held))
+    (check (deep= {"name" "board" "on" want} (freeze (get-in cmd ["args" 2]))) (string/format "%q" cmd))
+    (set on want)
+    (answer "/api/gateway/cells" (merge (rows) {"text" (string "board is " (if want "on" "off"))})))
+  (check on "on, as asked last")
+  (check (= "board is on" (status-said model)) (status-said model)))
+
 (finish)

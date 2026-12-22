@@ -2198,8 +2198,8 @@
               (def row (unless (answer :error) (cell-named model (or (answer "cells") []) name args)))
               (cond (answer :error) (do (done) (refuse (answer :error)))
                     (nil? row) (done)
-                    (and (= turning (truthy? (row "on"))) (not (row "failures")) (not (row "refused")))
-                    (do (done) (composer/say-late model (string (row "name") " is already " verb)))
+                    # Sent though the cell reads as asked: another switch may be
+                    # on its way, and the organism takes them in order.
                     (api-call model "POST" "/api/gateway/cells" {"name" (row "name") "on" turning}
                               (fn [model v]
                                 (done)

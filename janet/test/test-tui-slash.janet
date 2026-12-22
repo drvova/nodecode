@@ -6983,14 +6983,13 @@
       (editor/reset (model :editor)) (dialog/set-dialog model nil) (put model :composer-status nil) (array/clear posts)
       (commands/execute-slash-command model line))
     (each [line body said] [["/cells on cron" {"name" "cron" "on" true} "cron is on"]
-                            ["/cells OFF Board" {"name" "board" "on" false} "board is off"]]
+                            ["/cells OFF Board" {"name" "board" "on" false} "board is off"]
+                            # On as last read: the organism says so, not this shell.
+                            ["/cells on board" {"name" "board" "on" true} "board is on"]]
       (run line)
       (check (deep= @[body] posts) (string line ": " (string/format "%q" posts)))
       (check (= said (status-said model)) (string line ": " (status-said model)))
       (check (= "" (editor/value (model :editor))) (string line ": the line is done with")))
-    (run "/cells on board")
-    (check (empty? posts) "one already on is not turned again")
-    (check (= "board is already on" (status-said model)) (status-said model))
     (each [line why] [["/cells on nope" "No cell named “nope”: /cells alone lists them, and /cells new NAME makes one"]
                       ["/cells on" "/cells: on takes a cell's NAME: /cells on NAME"]
                       ["/cells off cron board" "/cells: off does not take “board”: /cells off NAME takes one cell"]

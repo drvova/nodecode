@@ -730,6 +730,7 @@
 
 (defn switch-cell-on [name &opt commit]
   (def dir (util/path-join (paths/cells-dir) name))
+  (def already (and (util/dir? dir) (cells/enabled? name) (= :loaded (get-in cells/state [:cells name :status]))))
   (when (and commit (not (util/dir? dir))) (hub/install name :commit commit))
   (if (util/dir? dir)
     (let [rec (get-in cells/state [:cells name])]
@@ -738,15 +739,17 @@
       (unless (and rec (= :loaded (rec :status))) (cells/reload-cell name)))
     (cells/install name))
   (def rec (get-in cells/state [:cells name]))
-  (string name " is on"
+  (string name (if already " is already on" " is on")
           (if (and rec (rec :error)) (string "; it did not start: " (util/first-line (rec :error))) "")))
 
 (defn switch-cell-off [name]
   (when-let [why (cells/cell-off-refusal name)] (refuse 400 "refused" (string name " stays on: " why)))
-  (unless (util/dir? (util/path-join (paths/cells-dir) name))
-    (refuse 400 "refused" (string name " is not in " (paths/cells-dir))))
-  (cells/remove-cell name)
-  (string name " is off"))
+  (def present (util/dir? (util/path-join (paths/cells-dir) name)))
+  (cond
+    (and present (or (cells/enabled? name) (= :loaded (get-in cells/state [:cells name :status]))))
+    (do (cells/remove-cell name) (string name " is off"))
+    (or present (cells/shipped name)) (string name " is already off")
+    (refuse 400 "refused" (string name " is not in " (paths/cells-dir)))))
 
 (route "/api/gateway/cells"
        (fn [req]

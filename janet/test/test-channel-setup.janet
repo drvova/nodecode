@@ -9,6 +9,7 @@
 
 (use /test/harness)
 (import /nodecode/util)
+(import /nodecode/paths)
 (import /nodecode/json)
 (import /nodecode/store)
 (import /nodecode/cells)
@@ -321,5 +322,22 @@
   (check (= "Telegram: nothing saved (the token was refused)" (cs/abandon setup)) "leaving says so"))
 
 ((slack-api :close))
+
+(deftest "a cell turned the way it already is: the organism says so, and does nothing"
+  (defn switch [name on] (get (call "POST" "/api/gateway/cells" @{"name" name "on" on}) "text"))
+  (switch "channel-slack" true)
+  (check (= "channel-slack is already on" (switch "channel-slack" true)))
+  (check (= "channel-slack is off" (switch "channel-slack" false)))
+  (check (= "channel-slack is already off" (switch "channel-slack" false)))
+  (check (= "channel-slack is on" (switch "channel-slack" true)))
+  # Kept but disabled, it is off: its folder stays.
+  (switch "channel-slack" false)
+  (def dir (util/path-join (paths/cells-dir) "kept-off"))
+  (util/mkdirp dir)
+  (config/set-in! ["cells" "kept-off" "enabled"] false)
+  (check (= "kept-off is already off" (switch "kept-off" false)))
+  (check (util/dir? dir) "not sent to the trash")
+  (def [ok why] (try [true (switch "no-such-cell" false)] ([e] [false (string e)])))
+  (check (and (not ok) (string/find "no-such-cell is not in " why)) why))
 
 (finish)
