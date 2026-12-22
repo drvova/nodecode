@@ -934,20 +934,21 @@
       :on-cancel (fn [model] (open-profiles model :seat name)))))
 
 (defn- confirm-switch
-  "The roster's Enter on the home NAME, asked first as its Delete is: the
-  switch closes this shell.  Cancel or Esc goes back to the roster, seated
-  on it."
-  [model name]
+  "A switch to the home NAME, asked first as its Delete is, for it closes
+  this shell.  Cancel or Esc calls BACK with the model, where it was asked
+  from: the roster, seated on NAME, unless said."
+  [model name &opt back]
+  (def back (or back (fn [model] (open-profiles model :seat name))))
   (dialog/open-picker-dialog
     model "Switch profile"
     [(row :label "Cancel" :value :cancel) (row :label (string "Run " name " here, now") :value :switch)]
     (fn [model answer]
-      (if (= answer :switch) (switch-here model name) (open-profiles model :seat name))
+      (if (= answer :switch) (switch-here model name) (back model))
       nil)
     :kind :profiles :context (string " " name)
     :subtitle "This shell closes and comes back in that home."
     :hint "enter select  esc cancel"
-    :on-cancel (fn [model] (open-profiles model :seat name))))
+    :on-cancel back))
 
 (defn profile-actions "What Right offers on the home R, as [label detail action]." [r]
   (filter identity
@@ -986,7 +987,7 @@
       (seq [[words detail action] :in (profile-actions r)] (row :label words :detail detail :value action))
       (fn [model action]
         (case action
-          :switch (switch-here model name)
+          :switch (confirm-switch model name (back-to :switch))
           :use (done model (with-refusal |(profiles/profile-command ["use" name] :command "/profile")))
           :unuse (done model (with-refusal |(profiles/profile-command ["use" "default"] :command "/profile")))
           :export (open-field model (string " Export " name) "Archive path" "Where the tar.gz goes: a folder or a file"

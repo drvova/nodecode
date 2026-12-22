@@ -5737,4 +5737,21 @@ print(json.dumps(res))
   (check (string/find "did you mean “import” or “install”?" (status-said model)) (status-said model))
   (history/replace-composer-text model ""))
 
+(deftest "/profile: Run it here, now in a home's menu asks first, and Esc and Cancel go back to the menu"
+  (set home/relaunch-profile nil)
+  (def model (frame-model))
+  (run-line model "/profile")
+  (dialog/picker-reseat-selection (dialog/current model) "default")
+  (press model :right)
+  (check (= "Run it here, now" (first (labels model))) (string/format "%j" (labels model)))
+  (each back [:escape :enter]
+    (press model :enter)
+    (check (nil? home/relaunch-profile) "one Enter switches nothing")
+    (check (deep= @["Cancel" "Run default here, now"] (labels model)) (string/format "%j" (labels model)))
+    (press model back)
+    (check (= :switch (dialog/picker-highlighted-value (dialog/current model))) (string/format "%j goes back to the menu, on its row" back)))
+  (press model :enter) (press model :down) (press model :enter)
+  (check (= "default" home/relaunch-profile) "the yes moves it")
+  (set home/relaunch-profile nil))
+
 (finish)
