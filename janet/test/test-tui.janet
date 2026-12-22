@@ -4863,6 +4863,17 @@ print(json.dumps({"seen": seen}))
     (check (deep= want (drawn src)) (string/format "%s: %q" src (drawn src))))
   (check (deep= @["Folder" "**/node_modules/**"] (map |(string/trim ($ :text)) (md/markdown-llines "| Folder |\n|---|\n| **/node_modules/** |" :width 60))) "in a table's cell too"))
 
+(deftest "markdown: a known Python name keeps its underscores in plain words, as one in quotes does"
+  (defn drawn [src]
+    (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
+    [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |($ :bold) spans))])
+  (each src [`Without the guard if __name__ == "__main__": main() it runs on import. Override __init__ and __repr__ in Base, and set __version__ or __all__.`
+             "__init__" "(__call__), __FILE__." `set "__esModule__" or '__x_y__'`]
+    (check (deep= [src] (drawn src)) (string/format "%q" (drawn src))))
+  (each [src want] [["a __strong__ b" ["a strong b" "strong"]] ["__bold words__" ["bold words" "bold words"]] ["(__bold__), __Note__: x" ["(bold), Note: x" "bold" "Note"]]
+                    ["**__init__** runs" ["__init__ runs" "__init__"]] ["__init the name__ x" ["init the name x" "init the name"]] ["\"__two words__\"" ["\"two words\"" "two words"]]]
+    (check (deep= want (drawn src)) (string/format "%s: %q" src (drawn src)))))
+
 (deftest "transcript: an arriving reply is drawn at every delta as a redraw of the whole of it"
   # A delta reads the reply again from its last settled place only; what
   # it draws must be what the whole text draws, wherever the text is cut.

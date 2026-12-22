@@ -485,17 +485,29 @@
                (not (peg/match rooted word)))
       stop)))
 
+(def- dunder-names
+  "The names Python and C give a meaning of their own between two __."
+  (tabseq [name :in (string/split " " (string "init main name file doc all version author dict class repr str len iter next enter exit "
+                                              "call new del eq ne lt le gt ge hash bool add sub mul getattr setattr delattr getitem setitem delitem "
+                                              "contains slots post_init path package module annotations future import builtins pycache proto "
+                                              "aenter aexit await init_subclass FILE LINE FUNCTION func attribute"))]
+    name true))
+
 (defn- dunder-end
-  "The end of the Python name at POS of TEXT, `__init__' and its like, where
-  code stands beside it: a name and a dot before it, or after it a call, an
-  index, a folder's /, a dot and a name, or an =.  Nil at any other mark."
+  "The end of the Python name at POS of TEXT, `__init__' and its like: one
+  known, one in quotes, or one with code beside it -- a name and a dot
+  before it, or after it a call, an index, a folder's /, a dot and a name,
+  or an =.  Nil at any other mark."
   [text pos]
-  (when-let [m (peg/match ~(* "__" (some (if-not "__" (+ :w "_"))) "__" ($) (! (+ :w "_"))
+  (when-let [m (peg/match ~(* "__" (<- (some (if-not "__" (+ :w "_")))) "__" ($) (! (+ :w "_"))
                               (<- (? (+ (set "([/") (* (any " ") "=") (* "." (+ :w "_"))))))
                           text pos)]
-    (when (or (not (empty? (m 1)))
-              (and (= 46 (get text (dec pos))) (word-byte? (get text (- pos 2)))))
-      (m 0))))
+    (def [name end code] m)
+    (def before (get text (dec pos)))
+    (when (or (dunder-names name) (not (empty? code))
+              (and (index-of before [34 39]) (= before (get text end)))
+              (and (= 46 before) (word-byte? (get text (- pos 2)))))
+      end)))
 
 (defn- under
   "STYLE, an inner run's, with what OUTER, the style around it, adds: an
