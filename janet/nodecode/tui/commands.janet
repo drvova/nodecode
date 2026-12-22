@@ -2568,7 +2568,7 @@
                 "fork" (bare "fork" |(home/fork-session $ (typed-line "fork" "")))
                 "context" (fn [model args] (home/open-context model (string/trim args) nil (typed-line "context" (string/trim args))) [model nil])
                 "btw" (fn [model args]
-                        (cond (empty? (string/trim args)) (refuse-args model "btw" "" "/btw takes a QUESTION: /btw what did we decide?")
+                        (cond (util/blank? (util/unquoted args)) (refuse-args model "btw" "" "/btw takes a QUESTION: /btw what did we decide?")
                               # A command after /btw (typed onto the line a refusal left): the
                               # command alone put back, to run, and no paid side call.
                               (home/btw-command args)

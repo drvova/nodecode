@@ -6547,4 +6547,20 @@ print(json.dumps(res))
     (run-line model "/snapshots switch One")
     (check (nil? asked) (string/format "%q" asked))))
 
+(deftest "/btw with only quotes round nothing asks for the question, and makes no call"
+  (def was home/api-call)
+  (def called @[])
+  (set home/api-call (fn [model & args] (array/push called args) [model nil]))
+  (defer (set home/api-call was)
+    (def model (frame-model))
+    (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+    (each line ["/btw \"\"" "/btw “ ”" "/btw ''"]
+      (put model :composer-status nil)
+      (run-line model line)
+      (check (= "/btw takes a QUESTION: /btw what did we decide?" (status-said model)) (string line ": " (status-said model)))
+      (check (nil? (dialog/current model)) (string line ": no pane opens"))
+      (check (empty? called) (string line ": nothing is asked of the model"))
+      (dialog/set-dialog model nil)
+      (history/replace-composer-text model ""))))
+
 (finish)
