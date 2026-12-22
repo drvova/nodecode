@@ -582,7 +582,8 @@
   each day the top-level sessions moved on; HERE badged current, and a
   folded session holding it `current inside'.
   DETAIL-WIDTH, the columns the details get, fits every row's folder in
-  what the age leaves; a forks count goes first when short of room.
+  what the age leaves; the turns beside it go first when short of room,
+  then the forks count.
   RUNNING, a table by id, holds the sessions with a turn running: their
   rows say so in the age's place, a folded one for any fork it hides."
   [entries open here &opt now-ms detail-width running]
@@ -643,15 +644,17 @@
   # it carries its parent's turns but holds none of its own.  A session
   # rewound to its start still holds the turns it left: `0 turns' is the
   # word of an empty one.
+  (defn standing [e] (cond (e "unsent") "unsent" (= true (e "rewound_to_start")) "at its start"))
   (defn msgs [e] (let [t (e "turn_count") c (e "message_count")]
-                   (cond (e "unsent") "unsent"
-                         (= true (e "rewound_to_start")) "at its start"
+                   (cond (standing e) (standing e)
                          (number? t) (string t (if (= 1 t) " turn" " turns"))
                          (number? c) (string c (if (= 1 c) " msg" " msgs"))
                          "")))
-  # After the folder: the forks count, or, where the folder takes the
-  # messages' column, a fork not yet sent says so there.
-  (defn tail-text [e n] (if (and (not one-folder) (e "unsent")) "  unsent" (forks-text n)))
+  # After the folder: the turns and the forks count, or, short of room for
+  # the turns, `unsent' or `at its start' alone.
+  (def turns-width (max 0 ;(map |(length (msgs ($ 1))) listed)))
+  (defn turns-tail [e n] (string "  " (string/format (string "%-" turns-width "s") (msgs e)) (forks-text n)))
+  (defn standing-tail [e n] (string (if-let [s (standing e)] (string "  " s) "") (forks-text n)))
   # The folder gets one room on every row, so it reads the same on each
   # row it names: what the age and the widest forks count leave, or, when
   # that leaves any listed folder naming nothing, what the age leaves, the
@@ -668,12 +671,15 @@
               n)))
   (defn folder-in [e room form]
     (short-folder (e "working_directory") room (shared-end (folder-parts (e "working_directory"))) form))
+  (defn room-beside [tail least]
+    (def beside (- detail-width 8 2 (max 0 ;(map |(length (tail ($ 1) ($ 2))) listed))))
+    (when (and (>= beside least) (all |(not= "" (folder-in ($ 1) beside nil)) listed)) beside))
+  # The turns are the first to go: they stand only beside a folder with 20
+  # columns, room for the end of its path.
+  (def turns-room (when (and detail-width (pos? turns-width)) (room-beside turns-tail 20)))
+  (def turns-shown (and (not one-folder) (pos? turns-width) (or (nil? detail-width) turns-room)))
   (def room (when detail-width
-              (def widest (max 0 ;(map |(length (tail-text ($ 1) ($ 2))) listed)))
-              (def beside (- detail-width 8 2 widest))
-              (if (and (>= beside 6) (all |(not= "" (folder-in ($ 1) beside nil)) listed))
-                beside
-                (- detail-width 8 2))))
+              (or turns-room (room-beside (if one-folder (fn [e n] (forks-text n)) standing-tail) 6) (- detail-width 8 2))))
   (defn folder-text [e form] (folder-in e room form))
   # Under six columns a folder is a lone "…" that names nothing; and where
   # one listed folder names nothing, the column names none, so a row
@@ -693,6 +699,8 @@
     (while (and (string? at) (not (holds-running at)))
       (put holds-running at true)
       (set at (get-in by-id [at "parent_id"]))))
+  # The turns start at one column, past the widest folder.
+  (def folder-width (when turns-shown (max 0 ;(map |(text/display-width (folder-text ($ 1) form)) listed))))
   (each [r e n] listed
     # The age first, at one width: two sessions with one title in one
     # folder differ by it, and every folder starts in one column after it.
@@ -702,13 +710,14 @@
     (def folded (and n (not (open (e "id")))))
     (put r :detail (let [age (string/format "%-8s" (if (get (if folded holds-running (or running {})) (e "id")) "running"
                                                      (format/age-ago (or (and folded (e "tree_updated_ms")) (e "updated_at")))))
-                         forks (tail-text e n)
+                         tail (cond one-folder (forks-text n) turns-shown (turns-tail e n) (standing-tail e n))
                          second (cond one-folder (string/format "%-8s" (msgs e))
                                       no-folder ""
+                                      turns-shown (text/pad (folder-text e form) folder-width)
                                       (folder-text e form))
-                         full (string/trimr (string age "  " second forks))]
+                         full (string/trimr (string age "  " second tail))]
                      # Short of room, whole columns go, never part of one: the
-                     # forks, then the messages or folder, then the age.
+                     # forks, then the turns or folder, then the age.
                      (if (or (nil? detail-width) (<= (text/display-width full) detail-width)) full
                        (or (find |(<= (text/display-width $) detail-width)
                                  [(string/trimr (string age "  " second)) (string/trimr age)])

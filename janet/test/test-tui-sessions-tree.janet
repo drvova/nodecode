@@ -2094,4 +2094,24 @@
   (check (not (string/find "0 turns" ((first rows) :detail))) "no count of none for turns it still holds")
   (check (string/find "0 turns" ((last rows) :detail)) ((last rows) :detail)))
 
+(deftest "sessions: on All a row counts its turns beside its folder, and short of room still says at its start"
+  (def es [@{"id" "a" "title" "Colour fork" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/tmp/x/r75c/home/work"
+             "turn_count" 3}
+           @{"id" "b" "title" "Colour fork" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/tmp/x/r75c/home/work"
+             "turn_count" 0 "rewound_to_start" true}
+           @{"id" "c" "title" "Colour fork" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "turn_count" 12}])
+  (defn details [w]
+    (def rows (commands/session-tree-rows es @{} nil NOW-MS w))
+    (map (fn [id] ((find |(= id ($ :value)) rows) :detail)) ["a" "b" "c"]))
+  (def [a b c] (details 60))
+  (check (and (string/find "home/work" a) (string/find "3 turns" a)) a)
+  (check (and (string/find "home/work" b) (string/find "at its start" b)) b)
+  (check (and (string/find "/w" c) (string/find "12 turns" c)) c)
+  (check (= (string/find "3 turns" a) (string/find "at its start" b) (string/find "12 turns" c)) "in one column")
+  (def [a b] (details 34))
+  (check (and (string/find "work" a) (not (string/find "turns" a))) (string "the turns go before the folder: " a))
+  (check (string/find "at its start" b) (string "at its start stays: " b))
+  (for w 10 80
+    (each d (details w) (check (<= (text/display-width d) w) (string/format "%d columns: %q" w d)))))
+
 (finish)
