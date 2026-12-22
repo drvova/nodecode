@@ -1981,4 +1981,21 @@
     (check (= 1 (length posts)) "one write, the rung's")
     (dialog/set-dialog model nil)))
 
+(deftest "/models offers the tab a slip on its name meant, and refuses the words after a tab's name"
+  (def was models/api-call)
+  (set models/api-call (fn [model method path body then]
+                         (then model (if (= path "/api/gateway/models") @{"models" @[@{"provider" "acme" "model" "rocket-4" "name" "Rocket 4"}]} @{}))))
+  (each [line said] [["/models auxilary" "No model named “auxilary”: did you mean “auxiliary”? /models alone lists them"]
+                     ["/models bakup" "No model named “bakup”: did you mean “backup”? /models alone lists them"]
+                     ["/models decidr" "No model named “decidr”: did you mean “decider”? /models alone lists them"]
+                     ["/models rokcet-4" "No model named “rokcet-4”: did you mean “rocket-4”? /models alone lists them"]
+                     ["/models zzz" "No model named “zzz”: /models alone lists them"]
+                     ["/models backup x" "/models backup takes nothing after it (not “x”)"]
+                     ["/model Main x y" "/model main takes nothing after it (not “x” “y”)"]]
+    (def model (m/make-model :session-id "s-mb"))
+    (frame/update model (msg/window-size 100 30))
+    (commands/execute-slash-command model line)
+    (check (= said (get-in model [:composer-status :text])) (string/format "%s: %q" line (get-in model [:composer-status :text]))))
+  (set models/api-call was))
+
 (finish)

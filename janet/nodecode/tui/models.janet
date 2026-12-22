@@ -371,8 +371,23 @@
   ok)
 
 (var open-models-picker nil)
-# By models-tabs, further down.
-(varfn tab-named "The tab WORD names, by its label or its value, or nil." [word] nil)
+(def models-tabs
+  "/models' strip: Main, the model this session runs on and new sessions
+  start on; Auxiliary, the model side work runs on -- the two share the
+  model rows; Decider, no chat model, its own rows alone; Backup, the
+  failover chain every session shares.  A list opened on one provider's
+  models is titled with it on Main and Auxiliary: the others show no model
+  rows, so theirs stays Models."
+  [{:label "Main" :value "main" :match (fn [r _] (index-of (r :tab) [nil "main"]))}
+   {:label "Auxiliary" :value "aux" :match (fn [r _] (index-of (r :tab) [nil "aux"]))}
+   {:label "Decider" :value "decider" :title "Models" :match (fn [r _] (= "decider" (r :tab)))}
+   {:label "Backup" :value "backup" :title "Models" :match (fn [r _] (= "backup" (r :tab))) :search-placeholder "Type to search backups…"
+    # Add a backup… and the triggers stay under a search that finds none of
+    # them: the words say it was the backups that were searched.
+    :search-noun "backup"}])
+
+(defn- tab-named "The tab WORD names, by its label or its value, or nil." [word]
+  (get (find |(or (= word (string/ascii-lower ($ :label))) (= word ($ :value))) models-tabs) :value))
 
 (defn land-model-named
   "/model ARGS: `PROVIDER MODEL', `provider/model', a model's id or name,
@@ -445,13 +460,18 @@
                 (def respelt (map |(if (or (index-of $ all-tokens) (peg/match ~(some :d) $)) $
                                      (or (first (verbs/nearest-words $ all-tokens)) $))
                                   wanted))
-                (def near (when (not= respelt wanted)
-                            (if-let [prov (and (one? (length respelt)) (find |(= (respelt 0) (lower $)) providers))]
-                              [prov]
-                              (let [ms (named-by respelt)
-                                    one (= 1 (length (distinct (map |($ "provider") ms))))]
-                                (map |(if one ($ "model") (string ($ "provider") "/" ($ "model")))
-                                     (array/slice ms 0 (min 3 (length ms))))))))
+                (def near-models
+                  (when (not= respelt wanted)
+                    (if-let [prov (and (one? (length respelt)) (find |(= (respelt 0) (lower $)) providers))]
+                      [prov]
+                      (let [ms (named-by respelt)
+                            one (= 1 (length (distinct (map |($ "provider") ms))))]
+                        (map |(if one ($ "model") (string ($ "provider") "/" ($ "model")))
+                             (array/slice ms 0 (min 3 (length ms))))))))
+                # None close: the tab a slip likely meant (`bakup', `auxil').
+                (def near (if (empty? (or near-models []))
+                            (let [[one some] (verbs/resolve-choice typed (map |(lower ($ :label)) models-tabs))] (if one [one] some))
+                            near-models))
                 # The provider P names, in any case, as the listing spells it.
                 (def p-named (when p (get (find |(= (lower p) (lower ($ "provider"))) all) "provider")))
                 # The provider P (or the one word typed) names that is not
@@ -483,6 +503,10 @@
                       (and (empty? hits) choice)
                       (refuse (verbs/extra-words-text (choice 0) (choice 1) (string "/" said " " (choice 0) " takes nothing after it")
                                                       :command said))
+                      # A tab named right, then words it does not take.
+                      (and (empty? hits) (> (length words) 1) (tab-named (lower (words 0))))
+                      (refuse (verbs/extra-words-text (words 0) (array/slice words 1)
+                                                      (string "/" said " " (lower (words 0)) " takes nothing after it") :command said))
                       # PROVIDER MODEL whose first word is in no model's name: no such provider.
                       (and (empty? hits) p (not (some |(in-order? (tokens (string ($ "provider") " " ($ "model"))) (tokens p)) all)))
                       (refuse (verbs/no-such-text "provider" p (string "/" said " alone lists them")
@@ -625,24 +649,6 @@
    ;(if (and state (state :error)) [(own :label "Could not read deciders" :detail (state :error))] [])
    ;(map |($ 1) (filter |($ 0) choices)) ;(map |($ 1) (filter |(not ($ 0)) choices))
    (own :heading true)])
-
-(def models-tabs
-  "/models' strip: Main, the model this session runs on and new sessions
-  start on; Auxiliary, the model side work runs on -- the two share the
-  model rows; Decider, no chat model, its own rows alone; Backup, the
-  failover chain every session shares.  A list opened on one provider's
-  models is titled with it on Main and Auxiliary: the others show no model
-  rows, so theirs stays Models."
-  [{:label "Main" :value "main" :match (fn [r _] (index-of (r :tab) [nil "main"]))}
-   {:label "Auxiliary" :value "aux" :match (fn [r _] (index-of (r :tab) [nil "aux"]))}
-   {:label "Decider" :value "decider" :title "Models" :match (fn [r _] (= "decider" (r :tab)))}
-   {:label "Backup" :value "backup" :title "Models" :match (fn [r _] (= "backup" (r :tab))) :search-placeholder "Type to search backups…"
-    # Add a backup… and the triggers stay under a search that finds none of
-    # them: the words say it was the backups that were searched.
-    :search-noun "backup"}])
-
-(varfn tab-named [word]
-  (get (find |(or (= word (string/ascii-lower ($ :label))) (= word ($ :value))) models-tabs) :value))
 
 (defn- tab-index [tab] (or (find-index |(= tab ($ :value)) models-tabs) 0))
 
