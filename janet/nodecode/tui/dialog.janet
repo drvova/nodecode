@@ -492,6 +492,17 @@
   (set-dialog model parent)
   (when way-back (put model :return-to (way-back 0))))
 
+(defn leave-chain
+  "The last dialog of a chain has closed: forget its way back (:return-to),
+  then run it where Esc closed it (ESCAPED) or where :return-on-pick is that
+  same fn."
+  [model &opt escaped]
+  (def back (model :return-to))
+  (put model :return-to nil)
+  (when (and back (or escaped (= back (model :return-on-pick))))
+    (put model :return-on-pick nil)
+    (back model)))
+
 (defn dismiss-dialog "Close the dialog, then call HANDLER (its on-cancel, or nil) on MODEL." [model handler]
   (set-dialog model nil)
   (when handler (handler model)))
@@ -2955,10 +2966,7 @@
                   (propagate e f))))
   (put model :in-dialog-key nil)
   (when (and back had (nil? (current model)) (= back (model :return-to)))
-    (put model :return-to nil)
-    (when (or (= :escape (k :code)) (= back (model :return-on-pick)))
-      (put model :return-on-pick nil)
-      (back model)))
+    (leave-chain model (= :escape (k :code))))
   # Full screen lasts while the key leaves a dialog open (a step it opened,
   # the list it came back to); the key that closes the last one ends it.
   (unless (current model) (put model :dialog-fullscreen nil))
