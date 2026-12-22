@@ -24,6 +24,7 @@
 (import /nodecode/ui/text)
 (import /nodecode/tui/theme)
 (import /nodecode/tui/history)
+(import /nodecode/tui/prompt-stash)
 (import /nodecode/tui/editor)
 (import /nodecode/tui/model :as m)
 (import /nodecode/tui/frame)
@@ -92,7 +93,7 @@
 (deftest "/fork mints a session at the head of this one and switches to it"
   (stub)
   (var switched nil)
-  (set home/switch-to (fn [model sid] (set switched sid)))
+  (set home/switch-to (fn [model sid] (set switched sid) (prompt-stash/end-move model)))
   (set answers @{["POST" "/api/gateway/sessions"] (fn [body] @{"session_id" (body "session_id")})})
   (def model (frame-model))
   (run-line model "/fork")
@@ -2089,7 +2090,7 @@ print(json.dumps(res))
 (deftest "a session opened from another folder is named by its own folder: the footer, /export's This folder, a /fork"
   (stub)
   # As the real switch does, the session's folder is forgotten.
-  (set home/switch-to (fn [model sid] (put model :session-cwd nil)))
+  (set home/switch-to (fn [model sid] (prompt-stash/end-move model) (put model :session-cwd nil)))
   (set answers @{["POST" "/api/gateway/sessions"] (fn [body] @{"session_id" (body "session_id")})})
   (def model (frame-model 120 36))
   (def there (string home-dir "/elsewhere/work"))
@@ -2662,7 +2663,7 @@ print(json.dumps(res))
 (deftest "/fork under a long title keeps its instruction whole: the title gives way"
   (stub)
   (def was-switch home/switch-to)
-  (set home/switch-to (fn [model sid] nil))
+  (set home/switch-to (fn [model sid] (prompt-stash/end-move model)))
   (set answers @{["POST" "/api/gateway/sessions"] (fn [body] @{"session_id" (body "session_id")})})
   (def title "A rather long session name that explains exactly what this experiment")
   (each [w h] [[80 24] [56 20] [44 20]]
@@ -2822,7 +2823,7 @@ print(json.dumps(res))
   (set commands/api-call was)
   # /fork itself, too narrow for any of the title: the instruction alone, whole.
   (def was-switch home/switch-to)
-  (set home/switch-to (fn [model sid] nil))
+  (set home/switch-to (fn [model sid] (prompt-stash/end-move model)))
   (set answers @{["POST" "/api/gateway/sessions"] (fn [body] @{"session_id" (body "session_id")})})
   (def model (frame-model 40 16))
   (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
@@ -5185,7 +5186,7 @@ print(json.dumps(res))
 (deftest "/fork's note never wraps one word onto a row: at 40-41 columns the short form, at 44 the instruction whole"
   (stub)
   (def was-switch home/switch-to)
-  (set home/switch-to (fn [model sid] nil))
+  (set home/switch-to (fn [model sid] (prompt-stash/end-move model)))
   (set answers @{["POST" "/api/gateway/sessions"] (fn [body] @{"session_id" (body "session_id")})})
   (defn forked [w]
     (def model (frame-model w 16))
@@ -6121,6 +6122,9 @@ print(json.dumps(res))
   # A fork whose own first prompt begins `Fork of' keeps that name.
   (put answers ["GET" "/api/gateway/sessions/s-FORK0001"] (fn [&] @{"title" "Fork of a repo: how"}))
   (commands/switch-to model "s-home")
+  # A command waits for the session on its way: its replay lands first.
+  (fold model {"type" "session_stream_resumed" "session_id" "s-home" "replay_chunk_index" 0 "replay_chunk_final" true
+               "accumulated_frames" @[]})
   (run-line model "/sessions s-FORK0001")
   (replay (turn "s-up" "t1" "say one") (turn "s-FORK0001" "t2" "Fork of a repo: how"))
   (rename-parent "Parent third")

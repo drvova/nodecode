@@ -41,6 +41,7 @@
 (import ../ui/text)
 (import ./execs :as tui-execs)
 (import ./gc-report)
+(import ./prompt-stash)
 (import ./setup)
 (import ./paint)
 (import ./theme)
@@ -112,9 +113,13 @@
   (when (m/unsent-fork? model)
     (show model (unsent-fork-text "fork" model) :wrap true)
     (break))
+  (def move (prompt-stash/begin-move model "Forking the session…"))
   (api-call model "POST" "/api/gateway/sessions" {"session_id" (util/random-id "s-" 8) "parent" parent}
             (fn [model v]
-              (if (v :error) (show model (string "Could not fork: " (v :error)) :error-p true)
+              (cond
+                (not (prompt-stash/arrive model move)) nil
+                (v :error) (do (prompt-stash/end-move model)
+                             (show model (string "Could not fork: " (v :error)) :error-p true))
                 # The parent's folder, and /context's count it holds (after
                 # an /evict), read before the switch forgets them.
                 (let [folder (string/trimr (m/session-directory model) "/\\")

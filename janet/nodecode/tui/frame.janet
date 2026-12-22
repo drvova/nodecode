@@ -641,8 +641,9 @@
   # The steers the stop leaves untaken join this sentence (give-back-steers).
   (merge-into (model :composer-status) {:queued n :not-run not-run})
   (def lane (model :client))
+  (def sid (m/session-id model))
   (def ids (map |($ :prompt-id) rows))
-  (fn [] (when lane (each id ids (gw/send-command lane {"type" "withdraw_prompt" "prompt_id" id}))) nil))
+  (fn [] (when lane (each id ids (gw/send-command lane {"type" "withdraw_prompt" "session_id" sid "prompt_id" id}))) nil))
 
 (defn interrupt-turn
   "Ask the gateway to stop the running turn; nil when none runs.  The
@@ -653,9 +654,10 @@
     (unless (model :stopping)
       (put model :stopping true)
       (def lane (model :client))
+      (def sid (m/session-id model))
       (def queued (queued-prompt-rows model))
       (def withdraw (when (not (empty? queued)) (take-back-queued model queued)))
-      (fn [] (when withdraw (withdraw)) (when lane (gw/cancel-turn lane turn)) nil))))
+      (fn [] (when withdraw (withdraw)) (when lane (gw/cancel-turn lane turn sid)) nil))))
 
 (var slash-dispatch
   "(fn [model line] -> [model cmd]): the catalog's dispatch, set by
@@ -716,7 +718,8 @@
 
 (defn submit
   "Send the composer's text: a slash line to its command, a prompt to the
-  running turn as a steer (or queued with QUEUE), else as a new turn.
+  running turn as a steer (or queued with QUEUE), else as a new turn.  On
+  the way to another session (tui/prompt-stash) the line waits for it.
   [model cmd]."
   [model &named queue]
   (def ed (model :editor))
@@ -743,6 +746,12 @@
       (editor/reset ed)
       (composer/show-status model (string "answered: " choice))
       [model (fn [] (when lane (gw/send-command lane (qs/answer-command q choice))) nil)])
+    # A session is on its way: the line is meant for it, not for the one
+    # still in view.  /exit alone needs none.
+    (and (model :move) (not (model :disconnected))
+         (not= "exit" (get (slash/find-command (get (slash/parse-slash-input text) 0 "")) :name))
+         (prompt-stash/hold-line model queue))
+    [model nil]
     # `!' runs the rest here, on this shell's machine, and nothing goes to
     # the session (tui/local-command.janet).
     (local-command/draft-local-command text)
@@ -799,6 +808,8 @@
     (let [text-out (composer/expand-composer-pastes model (slash/prompt-text text))
           content (composer/composer-content model text-out)
           lane (model :client)
+          # Named now: the command runs later, when the lane may be another session's.
+          sid (m/session-id model)
           running (model :turn-in-flight)
           id (util/random-id "c-" 10)]
       # History keeps the words sent, pastes in: a marker outlives its paste;
@@ -813,7 +824,7 @@
           # Seen at once under the live bar until a round takes it.
           (ig/ingest-pending-input-fact (model :state) text-out :prompt-id id :steer true)
           (render-state model)
-        [model (fn [] (when lane (gw/send-command lane {"type" "steer_turn" "command_id" id
+        [model (fn [] (when lane (gw/send-command lane {"type" "steer_turn" "command_id" id "session_id" sid
                                                          "request" (merge {"prompt" text-out "expected_turn_id" running}
                                                                           (if content {"content" content} {}))})) nil)])
         (do (if running
@@ -829,7 +840,7 @@
                 (m/keep-unsent-fork model)
                 (put model :pending-command-id id)))
           (render-state model)
-          [model (fn [] (when lane (gw/send-command lane {"type" "start_turn" "command_id" id
+          [model (fn [] (when lane (gw/send-command lane {"type" "start_turn" "command_id" id "session_id" sid
                                                            "request" (merge {"prompt" text-out
                                                                              "sigils" (lanes/composer-sigils-json model)}
                                                                             (if content {"content" content} {}))})) nil)])))))
@@ -860,6 +871,28 @@
       (composer/show-status model "A turn is running: the prompt waits in the composer (Enter steers it, Tab queues it)")
       (set cmd ((submit model) 1))))
   cmd)
+
+(defn- send-held
+  "The session the shell moved to stands replayed: the lines Enter held on
+  the way go to it in order, as if typed now, and a draft typed after them
+  stays.  => the commands to run."
+  [model]
+  (def cmds @[])
+  (when-let [held (prompt-stash/release-move model)]
+    (def draft (prompt-stash/take-draft model))
+    # A line refused comes back to the composer; one more to go, or a draft
+    # after it, sends it to the history (Up).
+    (defn clear-refused []
+      (when-let [refused (prompt-stash/take-draft model)] (history/note-cleared-draft model (refused :text))))
+    (each line held
+      (clear-refused)
+      (prompt-stash/put-draft model line)
+      (put model :suggestion-selection (line :picked))
+      (when-let [cmd ((submit model :queue (line :queue)) 1)] (array/push cmds cmd)))
+    (when draft
+      (clear-refused)
+      (prompt-stash/put-draft model draft)))
+  cmds)
 
 (defn toggle-tool-detail "Developer or Standard: NEXT, by default the other." [model &opt next]
   (def was (or (model :tool-detail) :standard))
@@ -966,6 +999,7 @@
     "turn.started"
     (do (put model :turn-in-flight (or turn-id true))
       (put model :stopping nil)
+      (put model :pending-command-id nil)
       (put model :turn-started-at (event-start-monotonic (get-in event ["metadata" "occurred_at"])))
       # Gone on from its start, the session has no rewind to go forward from.
       (when (model :rewound-to-start)
@@ -1075,12 +1109,24 @@
   (tui/home-commands, set by tui/commands)."
   nil)
 
+(def- session-frames
+  "The frames that speak of one session's transcript: one of a session left
+  since, still on its way, is not the one in view's."
+  ["session_stream_resumed" "session_stream_event" "item_delta"
+   "session_background_process_updated" "session_resync_required"])
+
+(defn- left-session?
+  "Whether frame F, its payload P, belongs to a session not in view."
+  [model f p]
+  (def sid (or (f "session_id") (p "session_id")))
+  (and sid (index-of (p "type") session-frames) (not= sid (m/session-id model))))
+
 (defn fold-frame
   "Fold one gateway FRAME into the model.  [model cmd]."
   [model f]
   (def p (or (f "payload") {}))
   (var cmd nil)
-  (case (p "type")
+  (case (if (left-session? model f p) :left-session (p "type"))
     "session_stream_resumed"
     (do (unless (model :gateway-lanes) (lanes/refresh-gateway-lanes model))
       (put model :replaying true)
@@ -1091,7 +1137,10 @@
         # A replay the organism asked for (an undo, a rewind from /tree)
         # is the chain whole: the fold starts over, or the turns the move
         # left behind stay on the screen.
-        (when (model :resync-pending)
+        # So does a second replay of one session's turns (left and opened
+        # again before the first came), or they would show twice.
+        (when (or (model :resync-pending)
+                  (and (get-in model [:state :replayed]) (not (empty? (or (p "accumulated_frames") [])))))
           (put model :resync-pending nil)
           # The session's spend stays: the rounds the move left behind
           # were billed all the same (only another session starts it over).
@@ -1107,7 +1156,8 @@
             (put (model :state) :context-usage @{:provider (u :provider) :model (u :model) :stale true}))
           (put model :expanded-tool-call nil)
           (put model :folds (table/weak-keys 64))
-          (put model :mark nil) (put model :select nil)))
+          (put model :mark nil) (put model :select nil))
+        (put-in model [:state :replayed] true))
       # A fork's inherited frames carry its parent's session id: a line
       # marks where they end, after the last of them, however the chunks fall.
       # The evictions its parent had made come after them, copied to the
@@ -1139,7 +1189,8 @@
                 (or (= "session.created" kind) (get-in fr ["event" "payload" "carried"])) nil
                 (mark-fork)))
         (when-let [ev (get fr "event")] (fold-event model ev)))
-      (when (or (nil? (p "replay_chunk_index")) (p "replay_chunk_final")) (mark-fork))
+      (def whole (or (nil? (p "replay_chunk_index")) (p "replay_chunk_final")))
+      (when whole (mark-fork))
       # The replay's last chunk says what the session spent: its own rounds.
       (when-let [spent (p "session_usage")] (when (dictionary? spent) (ig/adopt-session-spend (model :state) spent)))
       # And what was typed and still waits, steered or queued: shown under the
@@ -1166,12 +1217,16 @@
                    (or (get u :stale)
                        (and (pos? (ig/context-occupancy-tokens (get-in model [:state :session-usage])))
                             (zero? (ig/context-occupancy-tokens u))))
-                   (or (nil? (p "replay_chunk_index")) (p "replay_chunk_final")))
+                   whole)
           (refresh-context-estimate model)))
       (when-let [t (format/text? (p "title"))] (put model :session-title t))
       # A resume past the session's birth carries its folder all the same.
       (note-session-cwd model (p "cwd"))
-      (set cmd (send-launch-prompt model)))
+      (set cmd (send-launch-prompt model))
+      # In whole: what Enter held till the session stood goes to it.
+      (when whole
+        (def held (send-held model))
+        (unless (empty? held) (set cmd [;(if cmd [cmd] []) ;held]))))
     "session_stream_event" (when-let [ev (get-in p ["frame" "event"])] (fold-event model ev))
     "item_delta" (fold-delta model (or (p "delta") {}) (p "turn_id"))
     # Any session's rename is published: only this one's names the header.
@@ -1184,11 +1239,12 @@
                          # Its slash commands too: a cell switched on is /NAME at once.
                          (when on-commands-changed (on-commands-changed model)))
     "gateway_turn_command_result"
-    (let [r (or (p "result") {})]
+    (let [r (or (p "result") {})
+          turn-command (index-of (r "command") ["start_turn" "steer_turn"])]
       (cond (= "rejected" (r "status"))
-            (do (when (index-of (r "command") ["start_turn" "steer_turn"])
-                  (ig/drop-submitted-prompt (model :state) (r "command_id")))
-              (when (index-of (r "command") ["start_turn" "steer_turn"])
+            (do (when (= (r "command_id") (model :pending-command-id)) (put model :pending-command-id nil))
+              (when turn-command
+                (ig/drop-submitted-prompt (model :state) (r "command_id"))
                 (ig/clear-pending-input (model :state) (r "command_id") nil))
               (when (= (r "command") "cancel_turn") (put model :stopping nil))
               # An admin call's caller says its own refusal, in its own
@@ -1242,7 +1298,8 @@
     "session_resync_required" (let [lane (model :client)]
                                 (put model :resync-pending true)
                                 (set cmd (fn [] (when lane (gw/subscribe lane)) nil)))
-    "sync_protocol_error" (composer/show-status model (string "protocol: " (p "message")) :error-p true))
+    "sync_protocol_error" (do (prompt-stash/end-move model)
+                            (composer/show-status model (string "protocol: " (p "message")) :error-p true)))
   (put model :transcript-dirty true)
   [model cmd])
 
@@ -1252,12 +1309,14 @@
   the replay lands.  [model cmd]."
   [model session-id &opt position]
   (def lane (model :client))
+  (def left (model :session-id))
+  (prompt-stash/leave-other-move model session-id)
   (when lane (put lane :session-id session-id))
   # The draft stays with the session it was typed in, and so does where it
   # was read from: a session left scrolled up opens there again, one left at
   # its end at its end.
   (unless (model :scroll-by-session) (put model :scroll-by-session @{}))
-  (when-let [left (model :session-id)]
+  (when left
     (put (model :scroll-by-session) left (unless (model :follow-bottom) (transcript-top-anchor model))))
   (def position (or position (get (model :scroll-by-session) session-id)))
   # A session left with turns in it is the way back the exit offers when
@@ -1271,10 +1330,13 @@
     (put model :previous-session (model :session-id))
     # Left mid-turn, its turn runs on: a quit would stop it, so it asks
     # first while the organism says it runs (exit-guard/running-turn-hint).
-    (when (model :turn-in-flight)
+    (when (or (model :turn-in-flight) (model :pending-command-id))
       (unless (model :left-running) (put model :left-running @{}))
       (put (model :left-running) (model :session-id) (or (format/text? (model :session-title)) ""))))
-  (prompt-stash/switch-draft model (model :session-id) session-id)
+  (prompt-stash/switch-draft model left session-id)
+  (prompt-stash/land-move model session-id)
+  # With no gateway no replay comes to end it.
+  (unless lane (prompt-stash/end-move model))
   (put model :session-id session-id)
   # The footer names the model this session's next turn runs on.
   (paint/refresh-target model)
@@ -1284,6 +1346,10 @@
   (put model :rewound-to-start nil)
   (put model :session-cwd nil)
   (put model :turn-in-flight nil)
+  (put model :pending-command-id nil)
+  (put model :resync-pending nil)
+  (put model :replaying nil)
+  (put model :replay-fork nil)
   (put model :stopping nil)
   (put model :expanded-tool-call nil)
   (put model :folds (table/weak-keys 64))
@@ -1477,6 +1543,8 @@
     (do (history/note-cleared-draft model (composer/expand-composer-pastes model (editor/value ed)))
       (put model :rewound-draft nil)
       (editor/reset ed))
+    # A line held for the session on its way comes back first.
+    (and (= code :escape) (= 0 md) (nil? (composer/composer-suggestions model)) (prompt-stash/take-back-held model)) nil
     (and (= code :escape) (= 0 md))
     # An open menu goes first: Esc there means "not this", never "stop".
     # A lone `/' (Ctrl+P's, or typed) goes with its menu: kept, it only

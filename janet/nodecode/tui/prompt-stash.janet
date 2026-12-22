@@ -14,6 +14,9 @@
 # it was typed in (~/.nodecode/drafts), and put back when that session
 # opens in a later shell; staged pictures are not kept.
 #
+# What is typed on the way to a session (/clear, /fork, /resume, and until
+# its replay lands) goes there: see `on the way to a session' below.
+#
 # Narrowed: prime queues a new head in front of an unrestored draft; here
 # a switch always empties the composer before restoring, so a session's
 # draft is always restored on its opening and one draft per session is
@@ -25,6 +28,8 @@
 (import ./editor)
 (import ./history)
 (import ./composer)
+(import ./model :as m)
+(import ./slash)
 
 (def restored-status "What the composer says over a draft put back." "Draft restored")
 (def kept-status "What the composer says over a draft a quit left." "Your draft from last time is back")
@@ -42,23 +47,79 @@
 
 (defn- stashes [model] (model :prompt-stashes))
 
+(defn take-draft
+  "The composer's draft, its caret, pastes and pictures, taken out of it;
+  nil when it holds none (blanks are none, and go)."
+  [model]
+  (def ed (model :editor))
+  (if (editor/no-draft? ed) (do (editor/reset ed) nil)
+    (let [draft @{:text (editor/value ed) :row (ed :row) :col (ed :col)
+                  :pastes (array/slice (model :pastes))
+                  :images (array/slice (or (model :pending-images) @[]))}]
+      (editor/reset ed)
+      (put model :pastes @[])
+      (put model :pending-images @[])
+      (history/reset-history-navigation model)
+      draft)))
+
+(defn put-draft
+  "Put DRAFT, one take-draft gave, in an empty composer, the caret where it
+  was."
+  [model draft]
+  (def ed (model :editor))
+  (editor/insert ed (draft :text))
+  (def row (min (draft :row) (dec (editor/line-count ed))))
+  (put ed :row row)
+  (put ed :col (min (draft :col) (length ((ed :lines) row))))
+  (put model :pastes (array/concat @[] (model :pastes) (draft :pastes)))
+  # A paste made next numbers past the markers put back.
+  (put model :paste-counter (max (or (model :paste-counter) 0) ;(map |(or (get $ 0) 0) (draft :pastes))))
+  (put model :pending-images (array/concat @[] (or (model :pending-images) @[]) (draft :images)))
+  (history/reset-history-navigation model))
+
+(defn- joined
+  "OLDER and NEWER as one draft, a blank line between, the caret NEWER's;
+  either may be nil."
+  [older newer]
+  (cond (nil? older) newer
+        (nil? newer) older
+        (let [lead (string (older :text) "\n\n")]
+          @{:text (string lead (newer :text))
+            :row (+ (newer :row) (dec (length (string/split "\n" lead)))) :col (newer :col)
+            :pastes (array/concat @[] (older :pastes) (newer :pastes))
+            :images (array/concat @[] (older :images) (newer :images))})))
+
+(defn give-back
+  "Put DRAFTS, lines sent or held that no session took, back in the
+  composer, oldest first, ahead of the draft there.  A command line among
+  several pieces is no words for the model: it goes to the history (Up),
+  as a cleared draft does."
+  [model drafts]
+  (def draft (take-draft model))
+  (def all [;drafts ;(if draft [draft] [])])
+  (def words (filter |(or (= 1 (length all)) (nil? (slash/parse-slash-input ($ :text)))) all))
+  (each d all (unless (index-of d words) (history/note-cleared-draft model (d :text))))
+  (when-let [back (reduce joined nil words)] (put-draft model back)))
+
 (defn stash-draft
   "Keep the composer's draft, with its pastes and pictures, under
   SESSION-ID and empty the composer; true when there was a draft (blanks
-  are none)."
+  are none).  One already waiting there stays, ahead of it."
   [model session-id]
   (def ed (model :editor))
   (when (editor/no-draft? ed) (editor/reset ed))
   (unless (or (nil? session-id) (editor/no-draft? ed))
-    (put (stashes model) session-id
-         @{:text (editor/value ed) :row (ed :row) :col (ed :col)
-           :pastes (array/slice (model :pastes))
-           :images (array/slice (or (model :pending-images) @[]))})
-    (editor/reset ed)
-    (put model :pastes @[])
-    (put model :pending-images @[])
-    (history/reset-history-navigation model)
+    (put (stashes model) session-id (joined (get (stashes model) session-id) (take-draft model)))
     true))
+
+(defn stash-text
+  "Keep TEXT as a draft of SESSION-ID, a session not in view, for its next
+  opening."
+  [model session-id text]
+  (put (stashes model) session-id
+       (joined (get (stashes model) session-id)
+               @{:text text :row (dec (length (string/split "\n" text)))
+                 :col (length (last (string/split "\n" text))) :pastes @[] :images @[]})))
 
 (defn restore-draft
   "Put SESSION-ID's stashed draft back in an empty composer, the caret
@@ -68,28 +129,140 @@
   (def ed (model :editor))
   (when-let [s (and session-id (editor/empty-editor? ed) (get (stashes model) session-id))]
     (put (stashes model) session-id nil)
-    (editor/insert ed (s :text))
-    (def row (min (s :row) (dec (editor/line-count ed))))
-    (put ed :row row)
-    (put ed :col (min (s :col) (length ((ed :lines) row))))
-    (put model :pastes (array/concat @[] (model :pastes) (s :pastes)))
-    # A paste made next numbers past the markers put back.
-    (put model :paste-counter (max (or (model :paste-counter) 0) ;(map |(or (get $ 0) 0) (s :pastes))))
-    (put model :pending-images (array/concat @[] (or (model :pending-images) @[]) (s :images)))
-    (history/reset-history-navigation model)
+    (put-draft model s)
     (composer/show-status model (if (s :kept) kept-status restored-status))
     # Held under the draft until it changes: a draft hides a passing status.
     (when-let [st (model :composer-status)] (put st :held true))
     true))
 
+# ------------------------------------------------- on the way to a session
+# /clear, /fork and /resume wait for the gateway before the shell stands on
+# another session, and a session opened shows nothing until its replay
+# lands.  The model's :move is that wait: Enter holds its line for the
+# session the user was told they are going to (hold-line), a draft typed
+# meanwhile goes along, and a move that fails gives both back.
+
+(defn- say-move
+  "Say MODEL's move as work under way, naming the line that waits for it."
+  [model]
+  (def {:saying saying :held held} (model :move))
+  (def more (dec (length held)))
+  (composer/show-work model :move
+                      (if (empty? held) saying
+                        (fn [m] (composer/titled-status m (string saying " · “")
+                                                        (util/first-line (string/trim ((first held) :text)))
+                                                        (if (pos? more) (string "” and " more " more wait for it") "” waits for it")
+                                                        saying)))))
+
+(defn- take-held
+  "The lines Enter held for MODEL's move, taken off it; nil for none."
+  [model]
+  (when-let [move (model :move) held (move :held)]
+    (put move :held @[])
+    (unless (empty? held) held)))
+
+(defn leaving?
+  "Whether the session in view is on its way out: the move asked for has not
+  landed yet, and the composer is the next session's."
+  [model]
+  (truthy? (and (model :move) (not ((model :move) :landed)))))
+
+(defn end-move
+  "MODEL's move is over with no session reached, or not the one the held
+  lines were for: they go back to the composer, a draft put aside for the
+  session meanwhile (leaving?) too, when it holds none."
+  [model]
+  (def staying (leaving? model))
+  (when-let [held (take-held model)] (give-back model held))
+  (when (model :move)
+    (put model :move nil)
+    (composer/show-work model :move))
+  (when staying (restore-draft model (m/session-id model))))
+
+(defn begin-move
+  "A command asked the gateway for the session the shell goes to next:
+  SAYING (`Starting a new session…') stands until it answers, and what is
+  typed meanwhile goes along.  A move asked for before it is given up.
+  => the move, for arrive."
+  [model saying]
+  (end-move model)
+  (put model :move @{:saying saying :draft (editor/value (model :editor)) :held @[]})
+  (say-move model)
+  (model :move))
+
+(defn arrive
+  "MOVE's answer is in: true when the shell still waits for it, false once
+  another move or a session picked since took its place."
+  [model move]
+  (when (= move (model :move))
+    (put move :arrived true)
+    true))
+
+(defn goes-along?
+  "Whether the composer's draft was typed since the move now landing was
+  asked for: it goes with the user, not back to the session left."
+  [model]
+  (def move (model :move))
+  (truthy? (and move (move :arrived) (not (move :landed))
+                (not= (move :draft) (editor/value (model :editor))))))
+
+(defn leave-other-move
+  "The shell goes to SESSION-ID: a move to any other session is given up."
+  [model session-id]
+  (when-let [move (model :move)]
+    (unless (if (move :landed) (= session-id (move :landed)) (move :arrived))
+      (end-move model))))
+
+(defn land-move
+  "The shell stands on SESSION-ID, asked for its replay: Enter's lines are
+  held until it is in (release-move), so none goes above the turns there,
+  or starts a turn where one runs."
+  [model session-id]
+  (unless (model :move) (put model :move @{:saying "Opening the session…" :held @[]}))
+  (put (model :move) :landed session-id)
+  (if (empty? ((model :move) :held)) (composer/show-work model :move) (say-move model)))
+
+(defn hold-line
+  "Enter on the way to a session: the composer's line waits for it, to be
+  sent as it was entered (QUEUE, Tab's; the menu's row it was on).  True
+  when it was held."
+  [model &opt queue]
+  (when-let [move (model :move)]
+    (def picked (model :suggestion-selection))
+    (when-let [line (take-draft model)]
+      (array/push (move :held) (merge-into line {:picked picked :queue queue}))
+      (say-move model)
+      true)))
+
+(defn take-back-held
+  "Esc: the lines held for MODEL's move go back to the composer, unsent.
+  True when there were any."
+  [model]
+  (when-let [held (take-held model)]
+    (give-back model held)
+    (if ((model :move) :landed) (composer/show-work model :move) (say-move model))
+    (composer/show-status model (if (= 1 (length held)) "Not sent: it is back in the composer" "Not sent: they are back in the composer")
+                          :held true)
+    true))
+
+(defn release-move
+  "The session MODEL moved to is in view, its turns replayed: the move is
+  over.  => the lines it held, or nil."
+  [model]
+  (def held (take-held model))
+  (when (model :move)
+    (put model :move nil)
+    (composer/show-work model :move))
+  held)
+
 (defn switch-draft
   "Move the composer's draft off FROM onto the stash and put TO's back: a
   switch between two sessions.  The same session (a reattach) keeps the
   composer as it is; a draft typed under no session (the landing screen)
-  goes along with the person."
+  goes along with the person, and so does one typed on the way (goes-along?)."
   [model from to]
   (when (not= from to)
-    (stash-draft model from)
+    (unless (goes-along? model) (stash-draft model from))
     (restore-draft model to)))
 
 (defn- read-kept []
@@ -119,6 +292,8 @@
   ~/.nodecode/drafts, beside what another shell left there, for a later
   shell to put back; true when the composer's own draft was kept."
   [model session-id]
+  # A line held for a session not reached yet is a draft too.
+  (end-move model)
   (when-let [f (drafts-file)]
     (def out (read-kept))
     (defn keep [sid text row col pastes]
@@ -129,8 +304,10 @@
     (def ed (model :editor))
     (when session-id
       (if (editor/no-draft? ed)
-        (put out session-id nil)
-        (keep session-id (editor/value ed) (ed :row) (ed :col) (model :pastes))))
+        (unless (get (stashes model) session-id) (put out session-id nil))
+        (let [d (joined (get (stashes model) session-id)
+                        @{:text (editor/value ed) :row (ed :row) :col (ed :col) :pastes (model :pastes) :images @[]})]
+          (keep session-id (d :text) (d :row) (d :col) (d :pastes)))))
     (try
       (do (if (empty? out) (when (os/stat f) (os/rm f))
             (spit f (json/encode out)))

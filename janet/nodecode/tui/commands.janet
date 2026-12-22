@@ -117,6 +117,8 @@
   "Send CMD down MODEL's gateway lane off the loop; THEN gets (model result)."
   [model cmd then &opt seconds]
   (def lane (model :client))
+  # Named now: by the time it runs the lane may be on another session.
+  (def cmd (merge {"session_id" (m/session-id model)} cmd))
   (dialog/off-loop model
                    (fn [] (if lane (gw/await-command lane cmd seconds)
                             @{"status" "rejected" "message" "not connected"}))
@@ -353,15 +355,19 @@
   A draft typed in it has no session to wait in: it goes to the composer's
   history (Up), as a cleared one does.  So is a session named with /rename
   before its first prompt and left with no draft to wait in it: the rename
-  said its name is kept once a prompt is sent, so leaving says it was not."
+  said its name is kept once a prompt is sent, so leaving says it was not.
+  A draft typed since a move here was asked for (tui/prompt-stash) goes
+  along instead."
   [model sid &opt say]
+  (prompt-stash/leave-other-move model sid)
+  (def along (prompt-stash/goes-along? model))
   (def standby (model :standby-fork))
   (def dropped (and standby (= (m/session-id model) (standby "id")) (not= sid (standby "id"))))
   (def ed (model :editor))
   (def here (m/session-id model))
   (def unsent-name (and (not dropped) (not= sid here) (= here (model :name-pending)) (paint/home-screen? model)
-                        (editor/empty-editor? ed) (format/text? (model :session-title))))
-  (def drafted (and dropped (not (util/blank? (editor/value ed)))))
+                        (or along (editor/empty-editor? ed)) (format/text? (model :session-title))))
+  (def drafted (and dropped (not along) (not (util/blank? (editor/value ed)))))
   (when drafted
     (history/note-cleared-draft model (composer/expand-composer-pastes model (editor/value ed)))
     (editor/reset ed)
@@ -1138,13 +1144,17 @@
   (defn usual-of [t] (string "s-" (string/ascii-upper (if (string/has-prefix? "s-" (string/ascii-lower t)) (string/slice t 2) t))))
   (def usual (usual-of typed))
   (def short (< (length usual) (+ 2 4)))
+  # What is typed while the gateway looks goes to the session it finds.
+  (def move (prompt-stash/begin-move model "Opening the session…"))
+  (defn stay [f] (when (prompt-stash/arrive model move) (prompt-stash/end-move model) (f)))
   (defn open-id [sid then-not-found]
     (if (= sid (m/session-id model))
-      (show model "Already in this session")
+      (stay |(show model "Already in this session"))
       (api-call model "GET" (string "/api/gateway/sessions/" sid) nil
                 (fn [model v]
-                  (if (v :error)
-                    (then-not-found)
+                  (cond
+                    (v :error) (then-not-found)
+                    (not (prompt-stash/arrive model move)) nil
                     (do (switch-to model sid
                                    |(say-opened $ (let [t (v "title")] (when (and (string? t) (pos? (length (string/trim t)))) t))
                                                 sid (v "cwd")))
@@ -1153,7 +1163,7 @@
   # read now, for the refusals come from a later callback.
   (def said (said-name "sessions"))
   (def lists (string "/" said " alone lists them"))
-  (defn refuse [&opt why] (composer/refuse-line model line (or why (verbs/no-such-text "session" typed lists))))
+  (defn refuse [&opt why] (stay |(composer/refuse-line model line (or why (verbs/no-such-text "session" typed lists)))))
   (var by-id @{})
   # The name its row in the list shows, and the same in lower case.
   (defn shown-name [e]
@@ -1197,9 +1207,9 @@
           (refuse (verbs/extra-words-text id (array/slice words 1) (string "/" said " " id " takes nothing after it")
                                           :command said :as-written true))
           (refuse-unknown entries))
-      1 (if picked (open-id ((first hits) "id") refuse) (open-sessions-dialog model typed))
+      1 (if picked (open-id ((first hits) "id") refuse) (stay |(open-sessions-dialog model typed)))
       # Several go by the words: the list shows them, searched for them, to pick one.
-      (open-sessions-dialog model typed)))
+      (stay |(open-sessions-dialog model typed))))
   (defn by-prefix []
     (api-call model "GET" "/api/gateway/sessions?limit=300" nil
               (fn [model v]
@@ -1237,6 +1247,16 @@
     (pos? gone) (string " · " (files gone) " removed")
     ""))
 
+(defn- undone-steers
+  "What was typed into the turn a head move's answer RESP took back, as it ran."
+  [resp]
+  (filter |(and (bytes? $) (not (empty? (string/trim $)))) (let [v (get resp "undone_steers")] (if (indexed? v) v []))))
+
+(defn- undone-text
+  "The prompt RESP gives back and, a line each, its undone-steers; empty for none."
+  [resp]
+  (slash/escaped-text (string/join (filter |(not (empty? $)) [(prompt-text (get resp "undone_prompt")) ;(undone-steers resp)]) "\n")))
+
 (defn navigated-text
   "What a head move that answered R did, in words -- a function of the
   model, giving the words that fit its window, as composer/show-status
@@ -1244,9 +1264,8 @@
   the tree's Rewind promises)."
   [model cmd r]
   (def resp (let [v (r "response")] (if (dictionary? v) v {})))
-  # The prompt and, a line each, what was typed into the turn as it ran.
-  (def steers (filter |(and (bytes? $) (not (empty? (string/trim $)))) (let [v (resp "undone_steers")] (if (indexed? v) v []))))
-  (def undone (slash/escaped-text (string/join (filter |(not (empty? $)) [(prompt-text (resp "undone_prompt")) ;steers]) "\n")))
+  (def steers (undone-steers resp))
+  (def undone (undone-text resp))
   (def ed (model :editor))
   (def restored (and (not (empty? undone)) ed (empty? (editor/value ed))
                      (do (editor/insert ed undone) true)))
@@ -1309,8 +1328,18 @@
   # One a model wrote may go with the turns: the replay says what it goes
   # by then.
   (def name (unless (format/text? (model :session-title)) (paint/session-display-title model nil)))
+  (def here (m/session-id model))
   (lane-call model cmd (fn [model r]
-                         (if (= "accepted" (r "status"))
+                         (cond
+                           # Answered after the session was left, or on the
+                           # way out of it: the prompt it gives back waits
+                           # there, not in another's composer.
+                           (or (not= here (m/session-id model)) (prompt-stash/leaving? model))
+                           (if (= "accepted" (r "status"))
+                             (let [undone (undone-text (r "response"))]
+                               (unless (empty? undone) (prompt-stash/stash-text model here undone)))
+                             (show model (string "Not done in the session you left: " (or (r "message") (r "status"))) :error-p true))
+                           (= "accepted" (r "status"))
                            # Held: the rewound prompt fills the composer,
                            # and the word of what moved stands over it.  The
                            # view goes to the end, where the turn went or came
@@ -2433,11 +2462,11 @@
                                 # empty session would be one ctrl+s never lists.
                                 (if (and (m/session-id model) (paint/home-screen? model) (not (model :standby-fork)))
                                   (show model "Already a fresh session: nothing to clear")
-                                  (lane-call model {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}
-                                             (fn [model r]
-                                               (if-let [sid (get-in r ["response" "session_id"])]
-                                                 (switch-to model sid |(show $ "New session: ctrl+s lists the one before"))
-                                                 (show model (or (r "message") "could not start a session") :error-p true)))))))
+                                  (account-meter/start-session lane-call model
+                                    (fn [model sid why]
+                                      (if sid
+                                        (switch-to model sid |(show $ "New session: ctrl+s lists the one before"))
+                                        (show model (or why "could not start a session") :error-p true)))))))
                 "rename" (fn [model args]
                            (def sid (m/session-id model))
                            (if (empty? args)

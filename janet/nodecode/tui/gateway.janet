@@ -74,8 +74,8 @@
 (defn steer-turn "Steer TURN-ID with TEXT; the command id." [lane text turn-id]
   (send-command lane {"type" "steer_turn" "request" {"prompt" text "expected_turn_id" turn-id}}))
 
-(defn cancel-turn "Cancel TURN-ID." [lane turn-id]
-  (send-command lane {"type" "cancel_turn" "turn_id" turn-id}))
+(defn cancel-turn "Cancel TURN-ID of session SID, the lane's unless said." [lane turn-id &opt sid]
+  (send-command lane {"type" "cancel_turn" "session_id" (or sid (lane :session-id)) "turn_id" turn-id}))
 
 (def failed-after-seconds
   "How long an outage lasts before the status says the organism cannot be

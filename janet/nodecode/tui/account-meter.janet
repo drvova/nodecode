@@ -16,6 +16,7 @@
 (import ../account)
 (import ./theme)
 (import ./composer)
+(import ./prompt-stash)
 (import ./transcript/layout :as lay)
 
 (def seg lay/seg)
@@ -67,6 +68,20 @@
                 (when then (then model value)))))
   nil)
 
+(defn start-session
+  "Ask the gateway for a fresh session for this shell to go to, through
+  CALL (tui/commands' lane-call); THEN gets (model sid why), SID nil and WHY
+  its words when it made none.  What is typed meanwhile goes along
+  (tui/prompt-stash's moves)."
+  [call model then]
+  (def move (prompt-stash/begin-move model "Starting a new session…"))
+  (call model {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}
+        (fn [model r]
+          (when (prompt-stash/arrive model move)
+            (def sid (get-in r ["response" "session_id"]))
+            (unless sid (prompt-stash/end-move model))
+            (then model sid (r "message"))))))
+
 (defn land-account-change
   "This home's nodecode.ai sign-in moved (the organism's model_changed with
   ACCOUNT): signed out, the meter goes and the screen clears onto a fresh
@@ -78,10 +93,9 @@
     (do (put model :account-meter nil)
       (def said (or (text words) "Signed out of nodecode.ai"))
       (if (and lane-call switch-to (model :client))
-        (lane-call model {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}
-                   (fn [model r]
-                     (when-let [sid (get-in r ["response" "session_id"])] (switch-to model sid))
-                     (composer/show-status model said)))
+        (start-session lane-call model (fn [model sid _]
+                               (when sid (switch-to model sid))
+                               (composer/show-status model said)))
         (composer/show-status model said)))
     "signed_in" (refresh model))
   nil)
