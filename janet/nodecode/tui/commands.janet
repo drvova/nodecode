@@ -1291,6 +1291,11 @@
   (def steers (undone-steers resp))
   (def undone (undone-text resp))
   (def ed (model :editor))
+  (def redo (= "redo" (cmd "direction")))
+  # The turn is back, its prompt with it: the copy an /undo answered just
+  # before put in the composer, left as it came, would only send it twice.
+  (when (and redo ed (model :rewound-draft) (= (model :rewound-draft) (editor/value ed)))
+    (editor/reset ed))
   (def restored (and (not (empty? undone)) ed (empty? (editor/value ed))
                      (do (editor/insert ed undone) true)))
   # Typed over unchanged, `/' starts a command (frame): /redo is one step.
@@ -1308,7 +1313,6 @@
   # /redo still offers is an older rewind, further on, not the place left.
   (def forward (number? redone))
   (put model :rewound-from-tree (and picked can-redo (not forward)))
-  (def redo (= "redo" (cmd "direction")))
   (def said (cond redo
                   # The count the gateway put back decides: a /redo after an
                   # /undo-/redo pair can still return to a branch /tree left.

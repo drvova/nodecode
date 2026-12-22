@@ -1242,4 +1242,19 @@
     (frame/update model @{:type :gateway-reattached})
     (check (= "Reconnected" (status-said model)) (status-said model))))
 
+(deftest "/redo entered behind an /undo not answered yet takes the prompt it restored out of the composer"
+  (each [touched left] [[nil ""] [" more" "hi more"]]
+    (def [model sent answer drain] (waiting-shell))
+    (enter-line model "/undo")
+    (enter-line model "/redo")
+    (drain)
+    (def moves (filter |(= "navigate_checkpoint" ($ "type")) sent))
+    (check (deep= @["undo" "redo"] (map |($ "direction") moves)) (string/format "%j" moves))
+    (answer (moves 0) @{"response" @{"turn_id" "" "undone_prompt" "hi" "redo_available" true}})
+    (check (= "hi" (composer-value model)) (string "the undo gives the prompt back: " (composer-value model)))
+    (when touched (type-string model touched))
+    (answer (moves 1) @{"response" @{"turn_id" "t1" "redone_turns" 1}})
+    (check (= "Redone: the turn is back" (status-said model)) (status-said model))
+    (check (= left (composer-value model)) (string "after the redo: " (composer-value model)))))
+
 (finish)
