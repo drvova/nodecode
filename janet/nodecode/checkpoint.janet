@@ -290,6 +290,16 @@
              (or (nil? head) ((chain-set-from (composed-parents st sid) origin) head)))
     origin))
 
+(defn- redo-refusal
+  "Why SID has nothing to redo: its newest head move left turns on a branch
+  the head is not behind, or left none.  (A redo's own origin stays on the
+  chain.)"
+  [st sid]
+  (def origin (last-head-move-origin st sid))
+  (if (and origin (known-turn? st sid origin) (not ((first (visible-turn-set st sid)) origin)))
+    "nothing to redo: the turns you left are on another branch · /tree lists every turn"
+    "nothing to redo: no rewind to return to"))
+
 (defn rewound-to-start?
   "Whether SID's head was moved back before its first turn, its turns off
   the chain and a redo away."
@@ -872,9 +882,9 @@
     (unless (index-of direction [nil "undo" "redo"])
       (reject "invalid_request" "direction must be \"undo\" or \"redo\""))
     (case direction
-      "undo" (do (set target (or (head-turn-id st sid) (reject "noop" "nothing to undo")))
+      "undo" (do (set target (or (head-turn-id st sid) (reject "noop" "nothing to undo: the session is at its start")))
                (set boundary "user_message"))
-      "redo" (do (set target (or (redo-origin st sid) (reject "noop" "nothing to redo")))
+      "redo" (do (set target (or (redo-origin st sid) (reject "noop" (redo-refusal st sid))))
                (set boundary "turn")))
     (when (and target (not (known-turn? st sid target)))
       (reject "unknown_turn" "target turn is not in the session's tree"))

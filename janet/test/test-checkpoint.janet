@@ -206,7 +206,7 @@
   (check (= "redo" (get-in (last (events-of sid "session.head_moved")) ["payload" "reason"])))
   (check (nil? (checkpoint/redo-origin (st) sid)) "nothing more to redo")
   (def again (turn/navigate sid @{"direction" "redo"}))
-  (check (= ["rejected" "noop" "nothing to redo"] [(again :status) (again :code) (again :message)])))
+  (check (= ["rejected" "noop" "nothing to redo: no rewind to return to"] [(again :status) (again :code) (again :message)]) (string (again :message))))
 
 (deftest "a name written from a turn's prompt goes with that turn, and a /redo brings it back"
   (def w (turn/new-session :cwd ws))
@@ -235,6 +235,28 @@
   (check (= b (((turn/navigate s @{"direction" "redo"}) :response) "turn_id")) "the first redo")
   (check (= c (((turn/navigate s @{"direction" "redo"}) :response) "turn_id")) "the second goes on")
   (check (= "noop" ((turn/navigate s @{"direction" "redo"}) :code)) "then nothing more"))
+
+(deftest "a move onto another branch leaves no redo, and a redo asked then says where the turns left are"
+  (def w (workspace))
+  (def s (turn/new-session :cwd w))
+  (array/push (m :script) {:text "a"}) (def a (ask s "first"))
+  (array/push (m :script) {:text "b"}) (def b (ask s "second"))
+  (turn/navigate s @{"direction" "undo"})
+  (turn/navigate s @{"direction" "undo"})
+  (def none (turn/navigate s @{"direction" "undo"}))
+  (check (= "nothing to undo: the session is at its start" (none :message)) (string (none :message)))
+  (def on (turn/navigate s @{"target_turn_id" a "boundary" "turn" "restore_files" false}))
+  (check (= 1 ((on :response) "redone_turns")) (string/format "a move forward counts what it put back: %j" (on :response)))
+  (check (= true ((on :response) "redo_available")) "with an older rewind still ahead")
+  (turn/navigate s @{"direction" "undo"})
+  (array/push (m :script) {:text "c"}) (ask s "other")
+  (def over (turn/navigate s @{"target_turn_id" b "boundary" "user_message" "restore_files" false}))
+  (check (= 2 ((over :response) "undone_turns")) (string/format "a move across counts as leaving turns: %j" (over :response)))
+  (check (nil? ((over :response) "redo_available")) "with no redo to them")
+  (def refused (turn/navigate s @{"direction" "redo"}))
+  (check (= ["rejected" "noop" "nothing to redo: the turns you left are on another branch · /tree lists every turn"]
+            [(refused :status) (refused :code) (refused :message)])
+         (string/format "%j" (refused :message))))
 
 (deftest "a Continue back along the chain offers /redo, and the redo counts the turns it put back"
   (def w (workspace))

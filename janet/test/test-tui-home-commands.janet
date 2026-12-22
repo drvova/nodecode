@@ -2929,8 +2929,9 @@ print(json.dumps(res))
   (var answer nil)
   (set commands/lane-call (fn [model cmd then &] (then model answer)))
   (each [verb said] [["redo" "Nothing to redo: no rewind to return to"]
+                     ["redo" "Nothing to redo: the turns you left are on another branch · /tree lists every turn"]
                      ["undo" "Nothing to undo: the session is at its start"]]
-    (set answer @{"status" "rejected" "code" "noop" "message" (string "nothing to " verb)})
+    (set answer @{"status" "rejected" "code" "noop" "message" (string (string/ascii-lower (string/slice said 0 1)) (string/slice said 1))})
     (run-line model (string "/" verb))
     (check (= said (status-said model)) (status-said model))
     (check (not ((model :composer-status) :error-p)) "a note, not a failure")

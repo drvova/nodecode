@@ -1590,4 +1590,21 @@
   (def forked (drawn @[(turn "a" 1 nil false) (turn "b" 2 nil true) (turn "c" 3 "b" false) (turn "head" 4 "b" true "is_head" true)]))
   (check (deep= @["  ○ " "●─╮ " "│ ○ " "◉   "] forked) (string/format "%q" forked)))
 
+(deftest "a move forward in /tree says /redo goes further, one onto another branch that /tree goes back"
+  (def model (frame-model))
+  (check (= "Moved to that turn · files left as they are · /redo goes further forward"
+            (navigated-said model {"target_turn_id" "t1" "boundary" "turn" "restore_files" false}
+                            @{"response" @{"redone_turns" 1 "redo_available" true}}))
+         "forward from a rewound start: /redo has an older rewind's turns")
+  (check (= "Redone: the turn is back" (navigated-said model {"direction" "redo"} @{"response" @{"redone_turns" 1}}))
+         "and the /redo after it leads back to no branch")
+  (check (= "Moved to that turn · files left as they are"
+            (navigated-said model {"target_turn_id" "t2" "boundary" "turn" "restore_files" false}
+                            @{"response" @{"redone_turns" 1}}))
+         "forward to the last turn: nothing further, nothing left")
+  (check (= "Rewound: your prompt is back in the composer · files left as they are · /tree goes back to the branch you left"
+            (navigated-said model {"target_turn_id" "t3" "boundary" "user_message" "restore_files" false}
+                            @{"response" @{"undone_prompt" "say red" "undone_turns" 2}}))
+         "onto another branch: no /redo, so /tree is the way back"))
+
 (finish)

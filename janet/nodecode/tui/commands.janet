@@ -1247,8 +1247,11 @@
   (def picked (nil? (cmd "direction")))
   (def can-redo (= true (resp "redo_available")))
   (def from-tree (model :rewound-from-tree))
-  (put model :rewound-from-tree (and picked can-redo))
   (def redone (resp "redone_turns"))
+  # Forward along the turns ahead: the gateway counts them as put back. What
+  # /redo still offers is an older rewind, further on, not the place left.
+  (def forward (number? redone))
+  (put model :rewound-from-tree (and picked can-redo (not forward)))
   (def redo (= "redo" (cmd "direction")))
   (def said (cond redo
                   # The count the gateway put back decides: a /redo after an
@@ -1265,7 +1268,13 @@
   # A move that left the files says so: what the dropped turns wrote stays.
   (def left (if (and (= false (cmd "restore_files")) (not redo)) " · files left as they are" ""))
   (def alone (if (and (number? conflicts) (pos? conflicts)) (string " · " conflicts " file" (if (= 1 conflicts) "" "s") " left alone: changed outside this session") ""))
-  (def again (if (and can-redo (not redo)) (if picked " · /redo returns to where you were" " · /redo brings the turn back") ""))
+  (def again (cond redo ""
+                   (and can-redo (not picked)) " · /redo brings the turn back"
+                   (and can-redo forward) " · /redo goes further forward"
+                   can-redo " · /redo returns to where you were"
+                   # Turns left with no /redo to them: another branch has the head.
+                   (and picked (number? (resp "undone_turns"))) " · /tree goes back to the branch you left"
+                   ""))
   # Where the whole sentence would be cut on a narrow window, the parts the
   # screen shows anyway give way first -- that files stayed, then what came
   # back to the composer (the draft there says it) -- so the way back, /redo,
@@ -1318,10 +1327,8 @@
                            (cond
                              (index-of (r "code") ["turn_active" "turn_in_progress"])
                              (refuse (tree/turn-running-text (if-let [d (cmd "direction")] (string "/" d) "/tree")))
-                             (and (= "noop" (r "code")) (= "undo" (cmd "direction")))
-                             (show model "Nothing to undo: the session is at its start")
-                             (and (= "noop" (r "code")) (= "redo" (cmd "direction")))
-                             (show model "Nothing to redo: no rewind to return to")
+                             (and (= "noop" (r "code")) (cmd "direction"))
+                             (show model (util/capitalized (r "message")))
                              (refuse (util/capitalized (string (or (r "message") (r "status"))))))))))
 
 # --------------------------------------------------------------- /changes
