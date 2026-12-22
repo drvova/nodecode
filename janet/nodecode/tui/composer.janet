@@ -174,23 +174,29 @@
   (show-status model text :error-p error-p :title title :wrap true
                :stays (not (unoccupied? model))))
 
-(defn refuse-line
-  "Say REFUSAL as a status sentence, its first letter up and no closing
-  full stop, and put LINE, the command as typed, back in an empty composer
-  to fix: a refused command line is never lost; a command typed onto it
-  (`/status' after `/export -h') runs alone.  The slash menu stays shut
-  under it until the line is edited, as after Esc: Enter on the menu's
-  row would only run it again.  A paste it carried is its marker again
-  (fold-composer-pastes).  WHILE-TURN, as show-status's.  INFO: the
-  line answers a help request (`/think -h'), not a mistake: said in the
-  plain status tone, held as a refusal is.  REFUSAL may be a function of
-  the model, as show-status's text; STAYS, as show-status's."
-  [model line refusal &named while-turn info stays]
+(defn keep-line
+  "Put LINE, a command as typed, back in an empty composer: a line that did
+  not run is never lost.  A paste it carried is its marker again
+  (fold-composer-pastes)."
+  [model line]
   (when (empty? (editor/value (model :editor)))
     (history/replace-composer-text model (fold-composer-pastes model line))
     (put model :suggestion-dismissed (editor/value (model :editor)))
     # Remembered so a command typed onto it runs alone (frame's submit).
-    (put model :kept-line (editor/value (model :editor))))
+    (put model :kept-line (editor/value (model :editor)))))
+
+(defn refuse-line
+  "Say REFUSAL as a status sentence, its first letter up and no closing
+  full stop, and put LINE, the command as typed, back in an empty composer
+  to fix (keep-line); a command typed onto it
+  (`/status' after `/export -h') runs alone.  The slash menu stays shut
+  under it until the line is edited, as after Esc: Enter on the menu's
+  row would only run it again.  WHILE-TURN, as show-status's.  INFO: the
+  line answers a help request (`/think -h'), not a mistake: said in the
+  plain status tone, held as a refusal is.  REFUSAL may be a function of
+  the model, as show-status's text; STAYS, as show-status's."
+  [model line refusal &named while-turn info stays]
+  (keep-line model line)
   (def said |(util/capitalized (util/unstopped (string/trim (fold-composer-pastes model (string $))))))
   (show-status model (if (function? refusal) |(said (refusal $)) (said refusal))
                :error-p (not info) :held true :while-turn while-turn :stays stays)

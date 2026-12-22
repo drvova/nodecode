@@ -28,6 +28,7 @@
 (import /nodecode/tui/cell-control :as cc)
 (import /nodecode/tui/open-effect :as oe)
 (import /nodecode/util)
+(import /nodecode/tui/gateway :as gw)
 (import /nodecode/config)
 (import /nodecode/mailbox)
 (import /nodecode/tui/mouse)
@@ -705,5 +706,152 @@
   (if kept (spit path kept) (os/rm path))
   (os/setenv "NODECODE_HOME" node-was)
   (config/invalidate))
+
+(defn waiting-shell
+  "A shell over a lane whose gateway answers only when told: [MODEL SENT
+  ANSWER DRAIN LANE], SENT the commands it was sent, ANSWER giving one its
+  result, DRAIN folding what came for SECONDS."
+  []
+  (def sent @[])
+  (def lane (gw/make-lane @{:send (fn [f] (array/push sent (f "command")))} "s-ans" 0))
+  (def model (frame-model))
+  (def box (mailbox/new))
+  (put model :client lane)
+  (put model :program @{:running true :mailbox box})
+  # A session with a turn, so /undo, /clear and /fork have something to do.
+  (each [kind payload] [["turn.input_committed" @{"content" "hi" "disposition" "started" "role" "user"}] ["turn.started" @{}] ["turn.completed" @{}]]
+    (frame/fold-event model @{"type" kind "payload" payload "metadata" @{"turn_id" "t1" "event_id" kind}}))
+  (put model :composer-status nil)
+  (defn drain [&opt seconds]
+    (ev/sleep (or seconds 0.02))
+    (while (pos? (mailbox/depth box))
+      (def [_ cmd] (frame/update model (mailbox/take! box)))
+      (when (function? cmd) (cmd))
+      (ev/sleep 0.001))
+    (frame/update model @{:type :tick}))
+  (defn answer [cmd result]
+    (when-let [ch (get-in lane [:awaiting (cmd "command_id")])]
+      (put (lane :awaiting) (cmd "command_id") nil)
+      (ev/give ch (merge @{"command_id" (cmd "command_id") "status" "accepted"} result)))
+    (drain))
+  # The turn's end read the account's meter: no part of a test here.
+  (drain)
+  (array/clear sent)
+  (table/clear (lane :awaiting))
+  [model sent answer drain lane])
+
+(defn painted-rows [model] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+(defn enter-line [model line] (type-string model line) ((frame/update model (msg/key :enter)) 1))
+
+(deftest "waiting: a built-in command the gateway is slow to answer says it runs, and is not sent twice"
+  (each line ["/rename Frozen name" "/undo" "/clear" "/think high" "/snapshot" "/fork"]
+    (def [model sent answer drain] (waiting-shell))
+    (enter-line model line)
+    (drain)
+    (check (= "" (status-said model)) (string line " answered quickly says nothing first"))
+    (def asked (length sent))
+    (check (pos? asked) (string line " is sent"))
+    (drain 0.6)
+    (check (= (string "Running " line "…") (status-said model)) (string line ": " (status-said model)))
+    (enter-line model line)
+    (drain)
+    (check (= asked (length sent)) (string line " is not sent a second time"))
+    (check (string/find "is still running" (status-said model)) (status-said model))
+    (check (= line (string/trim (composer-value model))) "its line is kept"))
+  (def [model sent answer drain] (waiting-shell))
+  (enter-line model "/undo")
+  (drain 0.6)
+  (answer (first sent) @{"response" @{"turn_id" ""}})
+  (check (= "Moved to that turn" (status-said model)) (status-said model))
+  (check (empty? (model :work-notes)) "it runs no more")
+  (enter-line model "/undo")
+  (drain)
+  (check (= 2 (length (filter |(= "navigate_checkpoint" ($ "type")) sent))) "answered, the next one is sent"))
+
+(deftest "waiting: a dialog that opened and says it reads needs no word under it, and may be asked again"
+  (def [model sent answer drain] (waiting-shell))
+  (enter-line model "/sessions")
+  (check (dialog/current model) "the list opens")
+  (drain 0.6)
+  (press model :escape)
+  (check (not (string/find "Running" (painted-rows model))) (painted-rows model))
+  (enter-line model "/sessions")
+  (check (dialog/current model) "and opens again"))
+
+(deftest "waiting: the answer to a command that took a while stays until the draft changes"
+  (def [model sent answer drain] (waiting-shell))
+  (enter-line model "/snapshot")
+  (drain 0.6)
+  (answer (first sent) @{"response" @{"value" "Snapshot taken in 9s: /snapshots lists it"}})
+  (put (model :composer-status) :born (- (os/clock :monotonic) 20))
+  (frame/update model @{:type :tick})
+  (check (string/find "Snapshot taken in 9s" (painted-rows model)) "read by one who looked back later")
+  (type-string model "x")
+  (check (not (string/find "Snapshot taken in 9s" (painted-rows model))) "typing takes it down")
+  # A command with a word of its own for its work keeps it.
+  (def [model sent answer drain] (waiting-shell))
+  (each [line word] [["/cells on goal" "Turning goal on…"] ["/backup" "Backing up this home…"]]
+    (enter-line model line)
+    (drain 0.6)
+    (check (= word (status-said model)) (string line ": " (status-said model))))
+  # A quick one is news, as before.
+  (def [model sent answer drain] (waiting-shell))
+  (enter-line model "/snapshot")
+  (drain)
+  (answer (first sent) @{"response" @{"value" "Snapshot taken"}})
+  (put (model :composer-status) :born (- (os/clock :monotonic) 20))
+  (frame/update model @{:type :tick})
+  (check (not (string/find "Snapshot taken" (painted-rows model))) "a quick answer goes"))
+
+(deftest "waiting: a command given while disconnected is refused at once and its line kept"
+  (each line ["/undo" "/fork" "/clear" "/snapshot" "/rename New name"]
+    (def [model sent answer drain lane] (waiting-shell))
+    (put lane :closed true)
+    (enter-line model line)
+    (drain)
+    (check (string/find "ot connected: try again once reconnected" (status-said model)) (string line ": " (status-said model)))
+    (check (= line (string/trim (composer-value model))) (string line " is kept: " (composer-value model)))
+    (check (empty? (lane :awaiting)) "nothing waits on a lane that is gone")))
+
+(deftest "waiting: with no answer in its time a command says it may still happen, and a late answer is taken"
+  (def was gw/answer-seconds)
+  (set gw/answer-seconds 0.2)
+  (defer (set gw/answer-seconds was)
+    (def [model sent answer drain] (waiting-shell))
+    (enter-line model "/undo")
+    (drain 0.3)
+    (check (= "No answer from the gateway yet: /undo may still happen" (status-said model)) (status-said model))
+    (check (= "/undo" (string/trim (composer-value model))) "the line is kept")
+    (press model :enter)
+    (drain)
+    (check (= 1 (length sent)) "and Enter on it does not ask for a second one")
+    (check (string/find "not sent twice" (status-said model)) (status-said model))
+    (answer (first sent) @{"response" @{"turn_id" ""}})
+    (check (= "" (composer-value model)) (string "done after all, the line goes: " (composer-value model)))
+    (check (= "Moved to that turn" (status-said model)) (status-said model))
+    # Something else begun: a session that came late does not take the screen.
+    (def [model sent answer drain] (waiting-shell))
+    (enter-line model "/clear")
+    (drain 0.3)
+    (editor/reset (model :editor))
+    (type-string model "my next words")
+    (answer (first sent) @{"response" @{"session_id" "s-late"}})
+    (check (= "s-ans" (model :session-id)) "the session stays the one in view")
+    (check (= "my next words" (composer-value model)) "and so do the words")
+    (check (string/find "The gateway has now answered /clear" (status-said model)) (status-said model))))
+
+(deftest "waiting: a prompt the gateway says nothing of for a second says what it waits for"
+  (def [model sent answer drain] (waiting-shell))
+  ((enter-line model "say hi"))
+  (drain 0.3)
+  (check (= "" (status-said model)) "a quick gateway: nothing")
+  (drain 0.9)
+  (check (= "Waiting for the gateway…" (status-said model)) (status-said model))
+  (frame/update model @{:type :gateway-frame :frame @{"payload" @{"type" "gateway_turn_command_result" "result" @{"status" "accepted" "command" "start_turn" "command_id" (get (last sent) "command_id")}}}})
+  (check (= "" (status-said model)) "admitted, it waits no more")
+  ((enter-line model "say more"))
+  (frame/update model @{:type :gateway-lost})
+  (drain 1.1)
+  (check (not (string/find "Waiting" (status-said model))) (status-said model)))
 
 (finish)

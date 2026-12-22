@@ -119,7 +119,7 @@
               (cond
                 (not (prompt-stash/arrive model move)) nil
                 (v :error) (do (prompt-stash/end-move model)
-                             (show model (string "Could not fork: " (v :error)) :error-p true))
+                             (composer/refuse-line model (or line "/fork") (string "Could not fork: " (v :error))))
                 # The parent's folder, and /context's count it holds (after
                 # an /evict), read before the switch forgets them.
                 (let [folder (string/trimr (m/session-directory model) "/\\")

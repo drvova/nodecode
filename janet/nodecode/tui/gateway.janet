@@ -37,18 +37,25 @@
       ([_] (put lane :closed true))))
   id)
 
+(var answer-seconds "How long a command waits for its answer unless its caller says." 30)
+
 (defn await-command
   "Send CMD and wait for its result (the gateway_turn_command_result's
-  `result' object), at most SECONDS (default 30).  Call from a fiber the
-  reader is not: the reader hands the result over."
+  `result' object), at most SECONDS (default answer-seconds).  With no connection it is
+  refused at once, never sent.  Not answered in time it may still be done:
+  the refusal carries :late, the channel its result comes on when it does.
+  Call from a fiber the reader is not: the reader hands the result over."
   [lane cmd &opt seconds]
   (def id (util/random-id "c-" 10))
   (def ch (ev/chan 1))
   (put (lane :awaiting) id ch)
   (send-command lane (merge cmd {"command_id" id}))
-  (defer (put (lane :awaiting) id nil)
-    (try (ev/with-deadline (or seconds 30) (ev/take ch))
-      ([_] @{"status" "rejected" "message" "the gateway did not answer"}))))
+  (if (lane :closed)
+    (do (put (lane :awaiting) id nil)
+      @{"status" "rejected" "code" "not_connected" "message" "not connected: try again once reconnected"})
+    (try (ev/with-deadline (or seconds answer-seconds) (ev/take ch))
+      ([_] @{"status" "rejected" "code" "unanswered" :late ch
+             "message" "no answer from the gateway yet: it may still happen"}))))
 
 (defn api
   "METHOD PATH BODY on LANE's control surface, waited for at most SECONDS
@@ -116,7 +123,7 @@
       # the wait a slow command is given.
       (each id (keys (lane :awaiting))
         (ev/give (get-in lane [:awaiting id])
-                 @{"status" "rejected" "message" "the connection was lost before it answered"})
+                 @{"status" "rejected" "code" "connection_lost" "message" "the connection was lost before it answered"})
         (put (lane :awaiting) id nil))
       (unless (lane :store-path)
         (post @{:type :gateway-closed})

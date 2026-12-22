@@ -50,6 +50,7 @@
 (import ./connection)
 (import ./toast)
 (import ./dialog)
+(import ./waiting)
 (import ./sheet)
 (import ./slash)
 (import ./questions)
@@ -670,11 +671,14 @@
   (the line shell's handlers).  [model cmd]."
   [model line]
   (def [name args] (or (slash/parse-slash-input line) [nil ""]))
-  (cond (or (nil? name) (empty? name)) [model nil]
-        (m/slash-commands name) (or ((m/slash-commands name) model args) [model nil])
-        slash-dispatch (or (slash-dispatch model line) [model nil])
-        m/slash-fallback (m/slash-fallback model line)
-        (do (composer/show-status model (slash/unknown-text name) :error-p true) [model nil])))
+  (waiting/typed
+    model line
+    (fn []
+      (cond (or (nil? name) (empty? name)) [model nil]
+            (m/slash-commands name) (or ((m/slash-commands name) model args) [model nil])
+            slash-dispatch (or (slash-dispatch model line) [model nil])
+            m/slash-fallback (m/slash-fallback model line)
+            (do (composer/show-status model (slash/unknown-text name) :error-p true) [model nil])))))
 
 (defn take-cell-row
   "Do what ROW, a status row with an action, says: put its :draft in the
@@ -846,7 +850,8 @@
                 # The fork standing by is kept by this prompt: /fork, /export
                 # and the lists treat it as any session from here on.
                 (m/keep-unsent-fork model)
-                (put model :pending-command-id id)))
+                (put model :pending-command-id id)
+                (waiting/prompt-sent model id)))
           (render-state model)
           [model (fn [] (when lane (gw/send-command lane {"type" "start_turn" "command_id" id "session_id" sid
                                                            "request" (merge {"prompt" text-out
@@ -1297,6 +1302,7 @@
     (let [r (or (p "result") {})
           turn-command (index-of (r "command") ["start_turn" "steer_turn"])
           sid (r "session_id")]
+      (waiting/prompt-answered model (r "command_id"))
       # Refused in a session left since: given back when it is opened again.
       (when (and (= "rejected" (r "status")) turn-command (string? sid) (not= sid (m/session-id model)))
         (doubt-unconfirmed model sid))
@@ -1372,6 +1378,7 @@
   (prompt-stash/leave-other-move model session-id)
   # A prompt sent there and not yet begun may still be lost with the connection.
   (when (not= left session-id) (note-unconfirmed model left))
+  (waiting/prompt-answered model)
   (when lane (put lane :session-id session-id))
   # The draft stays with the session it was typed in, and so does where it
   # was read from: a session left scrolled up opens there again, one left at
@@ -1812,6 +1819,7 @@
     :gateway-closed
     (do (put model :disconnected true)
       (put model :turn-in-flight nil)
+      (waiting/prompt-answered model)
       (composer/show-status model "Lost the connection to the gateway" :error-p true))
     # The reconnect ladder (tui/gateway.janet): the stream ended and is
     # walked back; once on again the session folds afresh from its replay.
@@ -1821,6 +1829,7 @@
       (doubt-unconfirmed model)
       (put model :turn-in-flight nil)
       (put model :stopping nil)
+      (waiting/prompt-answered model)
       (composer/show-status model "Lost the connection to the gateway · reconnecting…"))
     :gateway-reattached
     (do (put model :disconnected nil)

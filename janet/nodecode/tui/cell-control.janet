@@ -29,6 +29,7 @@
 (import ./keys)
 (import ./composer)
 (import ./dialog)
+(import ./waiting)
 (import ./slash)
 (import ./frame)
 (import ./open-effect)
@@ -64,8 +65,6 @@
   (when (and entry (index-of :draft (or (entry :reads) [])))
     (editor/value (model :editor))))
 
-(def running-shown-after "Seconds a cell's command runs before the composer says it does." 0.5)
-
 (defn gateway-slash-answer
   "Ask MODEL's gateway for its answer to the slash LINE (POST
   /api/gateway/slash), run in MODEL's session, DRAFT the composer's text for
@@ -73,32 +72,24 @@
   refusal's words.  This shell names the effects it performs, so a command
   words its text by what will happen here.  It runs on its own fiber
   organism-side, for as long as five minutes: a prompt, a dialog's read or
-  another command sent while a slow one works is not held behind it.  Not
-  answered within `running-shown-after', it says `Running LINE…' as work
-  under way, giving way to any answer that stands by then."
+  another command sent while a slow one works is not held behind it: a slow
+  one says that it runs (waiting/follow)."
   [model line then &named draft]
   (def body @{"line" line "effects" (open-effect/shell-effect-names)})
   (when-let [sid (m/session-id model)] (put body "session_id" sid))
   (when draft (put body "draft" draft))
-  (def work @{})
-  (var answered false)
-  (api-call model "POST" "/api/gateway/slash" body
-            (fn [model v]
-              (set answered true)
-              (composer/show-work model work)
-              (if (and (dictionary? v) (v :error))
-                (then model nil (string (v :error)))
-                (then model v nil)))
-            :seconds 300 :detached true)
-  (unless answered
-    (dialog/off-loop
-      model (fn [] (ev/sleep running-shown-after))
-      (fn [model _]
-        (unless answered
-          (def standing (composer/active-status model))
-          (composer/show-work model work (fn [m] (composer/titled-status m "Running " (util/first-line line) "…")))
-          (when (and standing (not (standing :work))) (put model :composer-status standing)))
-        nil))))
+  (waiting/follow
+    model line
+    (fn [model v]
+      (if (and (dictionary? v) (v :error))
+        (then model nil (string (v :error)))
+        (then model v nil)))
+    (fn [then]
+      # Followed here, as LINE's: not once more as the typed line's.
+      (def typed (model :typed-line))
+      (put model :typed-line nil)
+      (defer (put model :typed-line typed)
+        (api-call model "POST" "/api/gateway/slash" body then :seconds 300 :detached true)))))
 
 (defn- show [model text &named error-p title wrap]
   (composer/show-status model text :error-p error-p :title title :wrap wrap))

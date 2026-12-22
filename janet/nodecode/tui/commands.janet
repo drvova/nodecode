@@ -50,6 +50,7 @@
 (import ./exit-guard)
 (import ./connection)
 (import ./dialog)
+(import ./waiting)
 (import ./slash)
 (import ./frame)
 (import ./format)
@@ -114,15 +115,18 @@
 # ------------------------------------------------------------- the organism
 
 (varfn lane-call
-  "Send CMD down MODEL's gateway lane off the loop; THEN gets (model result)."
+  "Send CMD down MODEL's gateway lane off the loop; THEN gets (model result).
+  Asked by a command the person typed, the wait is said (tui/waiting)."
   [model cmd then &opt seconds]
   (def lane (model :client))
   # Named now: by the time it runs the lane may be on another session.
   (def cmd (merge {"session_id" (m/session-id model)} cmd))
-  (dialog/off-loop model
-                   (fn [] (if lane (gw/await-command lane cmd seconds)
-                            @{"status" "rejected" "message" "not connected"}))
-                   then))
+  (waiting/follow model (model :typed-line) then
+                  (fn [then]
+                    (dialog/off-loop model
+                                     (fn [] (if lane (gw/await-command lane cmd seconds)
+                                              @{"status" "rejected" "message" "not connected"}))
+                                     then))))
 
 (defn api-value
   "The decoded answer of an admin api RESULT, or raises its refusal."
