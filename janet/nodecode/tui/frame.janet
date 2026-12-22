@@ -90,6 +90,14 @@
 
 # --------------------------------------------------------- the live block
 
+(defn- queued-room
+  "The rows the queued prompts may take under the live bar and a retry's
+  words (OVER rows): half the band's at most, and never the bar's, the
+  one sign a turn runs."
+  [model over]
+  (def room (m/band-tail-room model))
+  (min (div (inc room) 2) (- room over)))
+
 (defn compose-status-block
   "The live block the transcript ends on: a canvas row, the bar, a retry's
   words, the queued prompts.  [lines plains refs facts], empty while
@@ -97,7 +105,8 @@
   [model width blank-above]
   (def bar (paint/live-status-line model width))
   (def [said said-plains said-facts] (or (paint/retry-reason-rows model width) [@[] @[] @[]]))
-  (def [queued queued-plains queued-facts] (or (paint/pending-input-rows model width) [@[] @[] @[]]))
+  (def [queued queued-plains queued-facts]
+    (or (paint/pending-input-rows model width (queued-room model (+ (if bar 1 0) (length said)))) [@[] @[] @[]]))
   (def lines @[]) (def plains @[]) (def refs @[]) (def facts @[])
   (def height (model :term-height))
   (def spaced (and (m/shell-footer? height) (not (paint/home-screen? model))))
@@ -122,7 +131,7 @@
   [(model :turn-in-flight) (model :stopping) (model :turn-activity)
    (math/floor (/ elapsed theme/status-running-frame-ms))
    ((model :state) :retry-status) ((model :state) :turn-resting-status)
-   (model :term-width) (model :tool-detail)
+   (model :term-width) (model :tool-detail) (m/band-tail-room model)
    # The prompts waiting under the bar: one taken or sent changes the block.
    (string/join (seq [r :in (or ((model :state) :tail-rows) []) :when (= :pending-input (r :kind))]
                   (string (if (r :steer-p) "s" "q") (r :text)))

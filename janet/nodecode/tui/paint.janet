@@ -571,16 +571,26 @@
 (defn pending-input-rows
   "Queued follow-up prompts, under the live bar: `⌎ queued: TEXT', its
   tokens lit as the composer lights them; one sent to join the running
-  turn `⌎ joins the turn: TEXT' until a round takes it."
-  [model width]
+  turn `⌎ joins the turn: TEXT' until a round takes it.  In ROOM rows:
+  each prompt whole, on the rows it wraps to, where all fit; else each on
+  one row, cut with an …; else the newest alone with `+N more'; none
+  where ROOM has no row."
+  [model width &opt room]
   (def rows (filter |(= :pending-input ($ :kind)) ((model :state) :tail-rows)))
-  (unless (empty? rows)
+  (def one-row (- width ((theme/body-gutter :steer-band) 2) theme/transcript-right-padding))
+  (defn painted [rows &opt cut more]
     (lay/llines-rows (seq [r :in rows]
                        (let [lead (if (r :steer-p) "joins the turn: " "queued: ")
-                             text (util/one-line (string (r :text)) :cap 200)]
-                         (lay/lline :text (string lead text) :tone :muted :role :steer-band
+                             text (util/one-line (string (r :text)) :cap 200)
+                             text (if cut (text/clip text (- cut (length lead) (length (or more "")))) text)]
+                         (lay/lline :text (string lead text more) :tone :muted :role :steer-band
                                     :spans (lay/prompt-token-spans text true (length lead)))))
-                     width)))
+                     width))
+  (unless (or (empty? rows) (and room (< room 1)))
+    (def whole (painted rows))
+    (cond (or (nil? room) (<= (length (whole 1)) room)) whole
+          (<= (length rows) room) (painted rows one-row)
+          (painted [(last rows)] one-row (when (> (length rows) 1) (string " +" (dec (length rows)) " more"))))))
 
 # ----------------------------------------------------------- the home screen
 

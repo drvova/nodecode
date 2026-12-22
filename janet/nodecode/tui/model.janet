@@ -1160,6 +1160,24 @@
         (and (not (model :landing)) (<= want (+ own 3))) 3
         5))
 
+(defn band-own-rows
+  "The rows MODEL's window leaves the band past the chrome, a docked
+  panel's rows and the tray's (as the last frame laid them), none of the
+  header's lent to it; under 1 on a window too short for any."
+  [model]
+  (def h (model :term-height))
+  (- h (shell-overhead h (composer-visible-rows model)) (or (model :panel-height) 0) (or (model :tray-height) 0)))
+
+(defn band-tail-room
+  "The rows MODEL's band has for its live lanes, the bar among them: its
+  own, or on a short window with no panel docked the two at most the
+  header's blanks make them."
+  [model]
+  (def own (band-own-rows model))
+  (if (or (shell-footer? (model :term-height)) (pos? (or (model :panel-height) 0)))
+    own
+    (max own (min 2 (+ own 2)))))
+
 (def landing-block-rows
   "Rows the landing's whole block takes (tui/paint): the mark's three, the
   version, a blank, the tip, a blank and its three fact rows."
@@ -1183,7 +1201,6 @@
   (put ed :slide (not (shell-footer? h)))
   (put ed :max-height (draft-max-rows model))
   (def band (model :band))
-  (def panel-rows (+ (or (model :panel-height) 0) (or (model :tray-height) 0)))
   # Under a docked panel the band may go to nothing: the header stays.
   # The landing screen has no session to head: under a docked panel, or
   # short of the mark's rows, the header's row and its padding go to the
@@ -1204,7 +1221,7 @@
   # reply's end with its summary left off.
   # (:band-lent says which, for the frame's column.)
   (def docked (pos? (or (model :panel-height) 0)))
-  (def base (- h (shell-overhead h (composer-visible-rows model)) panel-rows))
+  (def base (band-own-rows model))
   (def menu (menu-lent-rows model (or (model :dropdown-height) 0)))
   # Footed, a menu that borrows 3 keeps the header: its blanks and the gap are lent.
   (def lent-kind (cond (and (= 3 menu) (shell-footer? h)) :menu-pads

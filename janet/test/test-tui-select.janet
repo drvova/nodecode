@@ -1694,4 +1694,34 @@
       (check (find |(string/has-prefix? "say hi" $) (array/slice rows at)) (string/format "80x%d keeps the turn after: %q" h rows))))
   (check (>= seen 4) (string seen " heights open on the added prompt")))
 
+(deftest "band: queued prompts never push the live bar off a short window: one row each, or the newest with `+N more'"
+  (defn screen [w h queued]
+    (def model (m/make-model :session-id "s-queued"))
+    (frame/update model (msg/window-size w h))
+    (defn ev [type payload] (ig/apply-event (model :state) {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" "2026-12-20T04:38:00Z"}}))
+    (ev "turn.input_committed" {"content" [{"type" "text" "text" "Write a report"}] "disposition" "started" "role" "user"})
+    (ev "turn.assistant_message_completed" {"message" {"content" (string/join (seq [i :range [0 9]] (string "Para " i " of it.")) "\n\n")}})
+    (each text queued (array/push ((model :state) :tail-rows) (ig/make-row {:kind :pending-input :text text})))
+    (put model :turn-in-flight "t1")
+    (put model :turn-started-at (os/clock :monotonic))
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  (def long "and mention that this is a long queued prompt with many words in it")
+  (each queued [[long] [long "a second one that is also quite long to read" "third"]]
+    (each [w h] [[20 6] [30 7] [30 8] [30 9] [30 10] [30 14] [40 8] [40 12] [60 10] [80 24]]
+      (def rows (screen w h queued))
+      (check (find |(string/find "waiting on" $) rows) (string/format "%dx%d with %d queued shows the live bar: %q" w h (length queued) rows))
+      (when (> h 6)
+        (check (find |(string/find "⌎ queued: " $) rows) (string/format "%dx%d with %d queued shows one: %q" w h (length queued) rows)))))
+  (each h [7 10]
+    (def rows (screen 30 h [long]))
+    (check (index-of "⌎ queued: and mention…" rows) (string/format "30x%d: one row, cut with an …: %q" h rows)))
+  (def rows (screen 40 8 [long "a second one" "third"]))
+  (check (index-of "⌎ queued: third +2 more" rows) (string/format "40x8: the newest, the others counted: %q" rows))
+  # Where they fit, they show whole.
+  (def rows (screen 80 24 [long]))
+  (check (index-of "in it" rows) (string/format "80x24 wraps it: %q" rows)))
+
 (finish)
