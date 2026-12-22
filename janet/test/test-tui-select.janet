@@ -1787,4 +1787,39 @@
   (m/band-window-set-lines w more more (map (fn [_] @{:kind :text :role "assistant"}) more))
   (check (= 28 (m/band-window-max-offset w)) "more rows'"))
 
+(deftest "band: a 7 or 8 row window shows a running reply's newest row, and a stopped one's rows, not the count of the lines above"
+  (defn screen [w h text running]
+    (def model (m/make-model :session-id "s-short"))
+    (frame/update model (msg/window-size w h))
+    (defn event [type payload at]
+      (ig/apply-event (model :state) {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" at}}))
+    (event "turn.input_committed" {"content" "Say what changed in the tests" "disposition" "started" "role" "user"} "2026-12-20T04:38:00Z")
+    (event "turn.started" {"model" "m1" "provider" "mock"} "2026-12-20T04:38:00Z")
+    (ig/apply-delta (model :state) {"type" "text" "text" text} "t1")
+    (if running
+      (merge-into model {:turn-in-flight "t1" :turn-started-at (os/clock :monotonic) :turn-activity ["streaming" :text (os/clock :monotonic)]})
+      (event "turn.cancelled" {} "2026-12-20T04:38:04Z"))
+    (put model :transcript-dirty true)
+    (frame/render-state model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  (def words (string/split " " "I added a test for it and ran the whole suite again. Nothing else in the repository changed, so that is all of it."))
+  (each [w h] [[30 7] [30 8] [40 8]]
+    (for n 1 (inc (length words))
+      (def text (string/join (array/slice words 0 n) " "))
+      (def rows (screen w h text true))
+      # The row over the live bar is the reply's last.
+      (def bar (find-index |(string/find "streaming" $) rows))
+      (def newest (get rows (dec (or bar 0)) ""))
+      (check (and bar (not (empty? newest)) (string/has-suffix? newest text)) (string/format "%dx%d after %d words: %q" w h n rows))))
+  # A code block's last line, not its bare edge under it.
+  (check (index-of "▌ y = 2" (screen 30 7 "So:\n\n```py\nx = 1\ny = 2\n```" true)) "a code block's newest line")
+  (each [w h] [[30 7] [30 8] [40 8]]
+    (def rows (screen w h "I added a test for it and ran it again." false))
+    (def at (find-index |(string/has-prefix? "I added a test" $) rows))
+    (check (and at (string/has-suffix? "again." (get rows (inc at) ""))) (string/format "stopped at %dx%d: both rows: %q" w h rows))
+    (check (not (find |(string/find "↑" $) rows)) (string/format "stopped at %dx%d: nothing counted: %q" w h rows)))
+  # A row more than the reply needs is the Stopped line's.
+  (def rows (screen 30 8 "I added a test for it and ran it again." false))
+  (check (find |(string/has-prefix? "Stopped after" $) rows) (string/format "the Stopped line where it fits: %q" rows)))
+
 (finish)

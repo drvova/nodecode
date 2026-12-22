@@ -93,11 +93,12 @@
 # ------------------------------------------------------------ the band window
 
 (defn make-band-window
-  "The transcript band's scroll model: :lines (painted projected rows),
-  :tail (live chrome under them), :height, :top (the requested first row)."
+  "The transcript band's scroll model: :lines (painted projected rows, those
+  of :given a :tight band keeps, fit-rows), :tail (live chrome under
+  them), :height, :top (the requested first row)."
   [&named height]
   @{:lines @[] :tail @[] :plains @[] :tail-plains @[] :refs @[] :tail-refs @[] :facts @[] :tail-facts @[]
-    :count 0 :base-count 0 :height (or height 1) :top 0})
+    :given [@[] @[] @[] @[]] :count 0 :base-count 0 :height (or height 1) :top 0})
 
 (def max-pinned-prompt-rows
   "Rows of a user prompt block the pinned band paints while the rows under
@@ -258,6 +259,9 @@
       (and (dictionary? row) (= :finish-divider (row :kind)) (not (row :fork-point)) (not (row :eviction-summary))
            (not= "cancelled" (row :outcome)))))
 
+(defn- stopped-row? "Whether ROW, a band row's owner, is a stopped turn's `Stopped after' line." [row]
+  (and (dictionary? row) (= :finish-divider (row :kind)) (= "cancelled" (row :outcome))))
+
 (defn- turn-closing-band-row?
   "Whether a band row shows nothing of a reply: a SUMMARY-BAND-ROW?, or a
   line that closes or marks a turn -- a fork's or an eviction's line, or
@@ -277,10 +281,14 @@
   one the summary under half a paragraph (a row more of the band would
   show the paragraph's row less: a taller window showing less of it);
   what fits under the paragraph whole still shows (a one-row call's
-  `Stopped after', a fork's line under it)."
+  `Stopped after', a fork's line under it).  In a :tight band (fit-rows)
+  a stopped turn's `Stopped after' gives way like a summary where the
+  paragraph shows whole without it; under one cut either way it stays."
   [w end]
   (def height (or (w :height) 0))
   (var n 0)
+  (def stopped (and (w :tight) (pos? end) (stopped-row? (get (band-window-row w (dec end)) 2))))
+  (when stopped (++ n))
   (while (and (< n end) (summary-band-row? (band-window-row w (- end n 1)))) (++ n))
   (var r 0)
   (while (and (< (+ n r) end) (not (blank-band-row? (band-window-row w (- end n r 1))))) (++ r))
@@ -290,6 +298,7 @@
                                   (or (blank-band-row? row) (bare-edge-band-row? row))))
             (++ cut))
           cut)
+        stopped 0
         (or (>= n height) (> r height)) n
         0))
 
@@ -480,29 +489,65 @@
 (defn set-band-window-offset "Scroll to OFFSET, clamped." [w offset]
   (put w :top (max 0 (min offset (band-window-max-offset w)))))
 
-(defn band-window-set-lines
-  "Replace the content with LINES (and PLAINS, REFS, FACTS) followed by
-  the TAIL lanes; an offset past the new end clamps.  The projection's
-  prompt spans are read here, for the pinned band."
-  [w lines plains refs &opt tail tail-plains tail-refs facts tail-facts]
-  (put w :lines lines) (put w :plains plains) (put w :refs refs) (put w :facts (or facts @[]))
-  (put w :tail (or tail @[])) (put w :tail-plains (or tail-plains @[])) (put w :tail-refs (or tail-refs @[]))
-  (put w :tail-facts (or tail-facts @[]))
-  (unless (= refs (w :spans-of))
-    (put w :prompt-spans (refs-prompt-spans refs))
-    (put w :spans-of refs))
-  (put w :base-count (length lines))
+(defn- closing-rows
+  "[FROM TO) of the rows of W's content that show nothing between its
+  newest reply and what closes it, the live lanes or a stopped turn's
+  `Stopped after' line: the blank over it, and a code block's bare edges
+  over that.  Never a prompt's own pad."
+  [w plains refs]
+  (defn row-is? [pred i]
+    (and (>= i 0) (not (transcript-user-prompt-row? (get refs i))) (pred [nil (get plains i) (get refs i)])))
+  (def end (length refs))
+  (def to
+    (if (not (empty? (w :tail))) end
+      (let [closes (if (row-is? blank-band-row? (dec end)) (- end 2) (dec end))]
+        (if (stopped-row? (get refs closes)) closes 0))))
+  (var from (if (row-is? blank-band-row? (dec to)) (dec to) to))
+  (while (row-is? bare-edge-band-row? (dec from)) (-- from))
+  [from to])
+
+(defn- fit-rows
+  "Set W's content rows from those it was given: all of them, or for a
+  :tight band without its closing-rows, whose room its reply needs."
+  [w]
+  (def [lines plains refs facts] (w :given))
+  (def out (if (w :tight) (closing-rows w plains refs) [0 0]))
+  (unless (and (= (w :given) (w :fitted)) (= out (w :without)))
+    (def [from to] out)
+    (defn less [rows] (if (< from (min to (length rows))) (array/remove (array/slice rows) from (- to from)) rows))
+    (put w :lines (less lines)) (put w :plains (less plains)) (put w :refs (less refs)) (put w :facts (less facts))
+    (put w :fitted (w :given))
+    (put w :without out))
+  (unless (= (w :refs) (w :spans-of))
+    (put w :prompt-spans (refs-prompt-spans (w :refs)))
+    (put w :spans-of (w :refs)))
+  (put w :base-count (length (w :lines)))
   (put w :max-offset-of nil)
   # The live lanes alone move while a turn runs: the lines' counts stay.
-  (unless (and (w :line-starts) (= (w :facts) (w :starts-of)) (= (length lines) (dec (length (w :line-starts)))))
-    (put w :line-starts (line-starts (w :facts) (length lines)))
+  (unless (and (w :line-starts) (= (w :facts) (w :starts-of)) (= (length (w :lines)) (dec (length (w :line-starts)))))
+    (put w :line-starts (line-starts (w :facts) (length (w :lines))))
     (put w :starts-of (w :facts)))
-  (def count (+ (length lines) (length (w :tail))))
+  (def count (+ (length (w :lines)) (length (w :tail))))
   # New rows (another turn) end where the band ends on its own again.
   (unless (= count (w :count)) (put w :summary-shown nil))
   (put w :count count)
   (set-band-window-offset w (w :top))
   w)
+
+(defn band-window-set-lines
+  "Replace the content with LINES (and PLAINS, REFS, FACTS) followed by
+  the TAIL lanes; an offset past the new end clamps.  The projection's
+  prompt spans are read here, for the pinned band."
+  [w lines plains refs &opt tail tail-plains tail-refs facts tail-facts]
+  (put w :given [lines plains refs (or facts @[])])
+  (put w :tail (or tail @[])) (put w :tail-plains (or tail-plains @[])) (put w :tail-refs (or tail-refs @[]))
+  (put w :tail-facts (or tail-facts @[]))
+  (fit-rows w))
+
+(defn- tighten-band "W TIGHT or not (fit-rows)." [w tight]
+  (unless (= tight (truthy? (w :tight)))
+    (put w :tight tight)
+    (fit-rows w)))
 
 (defn band-window-goto-top [w] (put w :summary-shown nil) (set-band-window-offset w 0))
 (defn band-window-goto-bottom [w] (set-band-window-offset w (band-window-max-offset w)))
@@ -570,8 +615,9 @@
     # them.
     (and (> text-end at) (not (skip? head)) (> (- text-end head) room)) at
     # Past the run, a window showing nothing of the reply (its summary and
-    # blanks alone) would read less than the run's tail: the tail stays.
-    (band-rows-all? w summary-band-row? end (+ end room)) at
+    # blanks alone, or in a :tight band the live lanes) would read less
+    # than the run's tail: the tail stays.
+    (band-rows-all? w summary-band-row? end (min (+ end room) (if (w :tight) (w :base-count) (w :count)))) at
     (and (> (+ end room) (w :count)) (not (skip? head))
          (band-rows-all? w |(or (blank-band-row? $) (bare-edge-band-row? $)) (+ head room) (+ at room)))
     head
@@ -1286,6 +1332,10 @@
   # (:band-lent says which, for the frame's column.)
   (def docked (pos? (or (model :panel-height) 0)))
   (def base (band-own-rows model))
+  # Two rows to counted-band-rows with both the header's blanks lent to
+  # it, a band has no row for the blank beside the live bar.  (One row is
+  # the bar's alone.)
+  (tighten-band band (and (not (shell-footer? h)) (not docked) (< 1 (+ base 2) counted-band-rows)))
   (def menu (menu-lent-rows model (or (model :dropdown-height) 0)))
   # Footed, a menu that borrows 3 keeps the header: its blanks and the gap are lent.
   (def lent-kind (cond (and (= 3 menu) (shell-footer? h)) :menu-pads

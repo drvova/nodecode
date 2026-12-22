@@ -148,9 +148,10 @@
   [model]
   (def band (model :band))
   (def width (m/transcript-text-width (model :term-width)))
-  (def [tl tp tr tf] (compose-status-block model width (last-blank? (band :lines))))
+  (def [lines plains refs facts] (band :given))
+  (def [tl tp tr tf] (compose-status-block model width (last-blank? lines)))
   (put model :status-key (status-chrome-key model))
-  (m/band-window-set-lines band (band :lines) (band :plains) (band :refs) tl tp tr (band :facts) tf)
+  (m/band-window-set-lines band lines plains refs tl tp tr facts tf)
   (when (model :follow-bottom) (m/band-window-goto-bottom band))
   model)
 
