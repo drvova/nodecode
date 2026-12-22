@@ -1168,7 +1168,7 @@
     [["/usage" "/api/gateway/usage?range=all" {"range" "all" "totals" {"calls" 7}} "requests to a model"]
      ["/doctor" "/api/gateway/doctor" {"facts" [{"label" "git" "detail" "present" "tone" "ok"}]} "present"]
      ["/think" "/api/gateway/target?session_id=s-ans" {"provider" "acme" "model" "m1" "effort" "low" "efforts" ["low" "high"]} "high"]
-     ["/sessions" "/api/gateway/sessions?limit=300&total=1" [{"id" "s-ans" "title" "Mine" "turns" 1 "prompt" "hi"}] "Mine"]]
+     ["/sessions" "/api/gateway/sessions?limit=300&total=1&include=s-ans" [{"id" "s-ans" "title" "Mine" "turns" 1 "prompt" "hi"}] "Mine"]]
     (def [model held answer settle] (late-shell {}))
     (enter-line model line)
     (settle)

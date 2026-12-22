@@ -879,13 +879,15 @@
 (def- sessions-listed "The most sessions the list reads at once, the newest." 300)
 
 (defn- read-sessions
-  "Ask for the newest sessions, or, given SEARCH, for those of all there are
+  "Ask for the newest sessions, the one open and the one left last with them
+  however old, or, given SEARCH, for those of all there are
   that answer it best: THEN takes (model entries total), TOTAL how many
   there are to list, or how many answer (nil from a gateway that does not
   say); a refusal goes to FAILED (fn [why])."
   [model search then failed]
   (api-call model "GET" (string "/api/gateway/sessions?limit=" sessions-listed "&total=1"
-                                (if search (string "&search=" (util/percent-encode search)) ""))
+                                (if search (string "&search=" (util/percent-encode search))
+                                  (string "&include=" (string/join (filter identity [(m/session-id model) (model :previous-session)]) ","))))
             nil
             (fn [model v]
               (cond (indexed? v) (then model v nil)

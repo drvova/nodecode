@@ -8,7 +8,8 @@
 # ported where this port has the subsystem behind them:
 #   /api/gateway/sessions        GET the directory in fork-tree order (?limit=N
 #                                its newest; &total=1 and how many there
-#                                are; &search=TEXT those it finds); POST
+#                                are; &include=ID,ID those too, however
+#                                old; &search=TEXT those it finds); POST
 #                                mints a session standing by (its first
 #                                prompt makes it durable)
 #   .../sessions/ID              GET its detail; DELETE it and every session
@@ -182,6 +183,12 @@
         (or (string/find text whole) (string/find text name)) 2
         (all |(string/find $ name) words) 3))
 
+(defn- keep-with-above "Put in KEPT the id of session S and of those it hangs from." [kept s]
+  (var up s)
+  (while (and up (not (kept (up :id))))
+    (put kept (up :id) true)
+    (set up (when (up "parent") (store/session (st) (up "parent"))))))
+
 (defn- found-sessions
   "[SESSIONS TOTAL]: of ALL, newest first, the LIMIT that answer TEXT best,
   with those they hang from, and how many answer it."
@@ -194,23 +201,23 @@
     (when (= 99 (% i 100)) (ev/sleep 0))
     (when-let [rank (search-rank s text words)] (array/push found [rank i s])))
   (def kept @{})
-  (each [_ _ s] (take limit (sort found))
-    (var up s)
-    (while (and up (not (kept (up :id))))
-      (put kept (up :id) true)
-      (set up (when (up "parent") (store/session (st) (up "parent"))))))
+  (each [_ _ s] (take limit (sort found)) (keep-with-above kept s))
   [(filter |(kept ($ :id)) all) (length found)])
 
 (defn- newest-sessions
   "[SESSIONS TOTAL]: of ALL, newest first, the first LIMIT something was said
   in (or that have a fork or are a named one: tui/commands'
-  listable-sessions), the empty ones between them too, and how many there are."
-  [all limit]
+  listable-sessions), the empty ones between them too, and how many there are.
+  The sessions INCLUDE names, and those they hang from, are among them
+  however old."
+  [all limit include]
+  (def kept @{})
+  (each id include (keep-with-above kept (store/session (st) id)))
   (def parents (tabseq [s :in all :when (s "parent")] (s "parent") true))
   (var total 0)
   (def out @[])
   (each s all
-    (when (< total limit) (array/push out s))
+    (when (or (< total limit) (kept (s :id))) (array/push out s))
     (when (or (s :prompted) (parents (s :id)) (and (s "parent") (s "title"))) (++ total)))
   [out total])
 
@@ -388,7 +395,7 @@
                        text (get-in req [:query "search"])
                        counted (or text (flag? req "total"))
                        [cut total] (cond text (found-sessions all text (or limit math/inf))
-                                         counted (newest-sessions all (or limit math/inf))
+                                         counted (newest-sessions all (or limit math/inf) (string/split "," (get-in req [:query "include"] "")))
                                          [(if limit (take limit all) all)])
                        rows (seq [[s depth lanes fork] :in (util/tree-order cut |($ :id) |($ "parent"))] (entry-json s depth lanes fork))]
                    (if counted @{"sessions" rows "total" total} rows))
