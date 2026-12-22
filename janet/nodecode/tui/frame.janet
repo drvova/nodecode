@@ -803,14 +803,14 @@
         (do (if running
               # Queued behind the running turn: shown under the bar until it starts.
               (ig/ingest-pending-input-fact (model :state) text-out :prompt-id id)
-              (do (ig/ingest-submitted-prompt (model :state) text-out :prompt-id id)
+              (do
                 # A fork is named by its own first prompt, as the sessions list names it.
+                (when (m/named-by-parent? model)
+                  (put model :session-label (util/first-line (string/trim text-out))))
+                (ig/ingest-submitted-prompt (model :state) text-out :prompt-id id)
                 # The fork standing by is kept by this prompt: /fork, /export
                 # and the lists treat it as any session from here on.
                 (m/keep-unsent-fork model)
-                (when (model :fork-label)
-                  (put model :fork-label nil)
-                  (put model :session-label (util/first-line (string/trim text-out))))
                 (put model :pending-command-id id)))
           (render-state model)
           [model (fn [] (when lane (gw/send-command lane {"type" "start_turn" "command_id" id
@@ -1089,7 +1089,7 @@
       # fork's own log (marked carried) as it was made: inherited as well.
       (def from (p "forked_from"))
       (when (and (nil? (p "resumed_after")) (= 0 (or (p "replay_chunk_index") 0)))
-        (put model :replay-fork (when (dictionary? from) @{:turns 0})))
+        (put model :replay-fork (when (dictionary? from) @{:turns 0 :parent (from "session_id")})))
       (def fork (model :replay-fork))
       # The turn it was forked after is named by the replay, /tree's
       # number for it: a head moved above it carries fewer inherited turns,
@@ -1249,7 +1249,6 @@
   (put model :state (ig/make-state))
   (put model :session-title nil)
   (put model :session-label nil)
-  (put model :fork-label nil)
   (put model :rewound-to-start nil)
   (put model :session-cwd nil)
   (put model :turn-in-flight nil)

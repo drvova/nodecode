@@ -136,7 +136,8 @@
   (put model :session-title "Printf demo")
   (run-line model "/fork")
   (check (= "Forked from “Printf demo”: send a prompt to keep it" (status-said model)) "a named one by its name")
-  # The switch starts the fork with no title of its own (the stub here does not).
+  # The switch opens the fork, with no title of its own (the stub here does not).
+  (put-in model [:client :session-id] switched)
   (put model :session-title nil)
   (check (= "Fork of Printf demo" (paint/session-display-title model nil)) (string "the header names the fork for its parent: " (paint/session-display-title model nil)))
   (editor/insert (model :editor) "Now reply with just: fork ok")
@@ -3568,7 +3569,6 @@ print(json.dumps(res))
   (ig/ingest-submitted-prompt (model :state) "say hi in three words" :prompt-id "c-1")
   (put model :standby-fork {"id" "s-home" "parent_id" "s-up" "title" nil "message_count" 0 "unsent" true})
   (put model :session-label (home/fork-label "say hi in three words"))
-  (put model :fork-label true)
   (ig/ingest-fork-point (model :state) :title "say hi in three words" :turns 3 :unsent true :parent "s-up")
   (defn line [] ((find |($ :fork-point) (ig/transcript-rows (model :state))) :text))
   (commands/rename-session model "s-up" "")
@@ -5835,7 +5835,6 @@ print(json.dumps(res))
   (def model (frame-model 100 30))
   (put model :standby-fork {"id" "s-home" "parent_id" "s-up" "title" nil "message_count" 0 "unsent" true})
   (put model :session-label "Fork of say one")
-  (put model :fork-label true)
   (run-line model "/rename foo")
   (run-line model "/rename \"\"")
   (check (= "Name cleared: now “Fork of say one” · kept once you send a prompt" (status-said model)) (status-said model))
@@ -5846,7 +5845,6 @@ print(json.dumps(res))
   (def model (frame-model 100 30))
   (put model :standby-fork {"id" "s-home" "parent_id" "s-up" "title" nil "message_count" 0 "unsent" true})
   (put model :session-label "Fork of say one")
-  (put model :fork-label true)
   (run-line model "/rename foo")
   (run-line model "/rename \"\"")
   (type-string model "say two")
@@ -6061,5 +6059,52 @@ print(json.dumps(res))
   (check (= 0 (count-of model "Rewound to the start")) shown)
   (set commands/api-call api-was)
   (set commands/lane-call lane-was))
+
+(deftest "a stored fork opened with no prompt of its own on its path is named by its parent till its next prompt, and follows the parent's rename"
+  (stub)
+  (def was commands/api-call)
+  (set commands/api-call home/api-call)
+  (set answers @{["GET" "/api/gateway/sessions/s-FORK0001"] (fn [&] @{"title" "Fork of say one"})
+                 ["POST" "/api/gateway/sessions/s-up/title"] (fn [body] @{"title" (body "title")})})
+  (def model (frame-model 100 30))
+  (defn turn [sid id text]
+    (map (fn [[type payload]] @{"session_id" sid
+                                "event" {"type" type "payload" payload
+                                         "metadata" {"turn_id" id "occurred_at" "2026-01-01T10:00:00.000Z"}}})
+         [["turn.started" {"model" "m1" "provider" "mock"}]
+          ["turn.input_committed" {"content" [{"type" "text" "text" text}] "disposition" "started" "role" "user"}]
+          ["turn.completed" {"rounds" 1}]]))
+  (defn replay [& turns]
+    (fold model {"type" "session_stream_resumed" "session_id" "s-FORK0001" "replay_chunk_index" 0 "replay_chunk_final" true
+                 "forked_from" {"session_id" "s-up" "title" "say one" "turn_id" "t1" "turns" 1}
+                 "accumulated_frames" (mapcat identity turns)}))
+  (defn named [] (paint/session-display-title model nil))
+  (defn rename-parent [to]
+    (commands/rename-session model "s-up" "")
+    (type-string model to)
+    (press model :enter))
+  (run-line model "/sessions s-FORK0001")
+  (replay (turn "s-up" "t1" "say one"))
+  (check (= "Fork of say one" (named)) (named))
+  # The parent renamed from inside it: the header follows, as the list does.
+  (rename-parent "Parent renamed")
+  (check (= "Fork of Parent renamed" (named)) (named))
+  (check (string/find "Fork of Parent renamed" (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n")) "the header redrawn")
+  # Its next prompt names it, and the parent's name no longer does.
+  (type-string model "say two")
+  (press model :enter)
+  (check (= "say two" (named)) (named))
+  (rename-parent "Parent again")
+  (check (= "say two" (named)) (named))
+  # A fork whose own first prompt begins `Fork of' keeps that name.
+  (put answers ["GET" "/api/gateway/sessions/s-FORK0001"] (fn [&] @{"title" "Fork of a repo: how"}))
+  (commands/switch-to model "s-home")
+  (run-line model "/sessions s-FORK0001")
+  (replay (turn "s-up" "t1" "say one") (turn "s-FORK0001" "t2" "Fork of a repo: how"))
+  (rename-parent "Parent third")
+  (type-string model "and then")
+  (press model :enter)
+  (check (= "Fork of a repo: how" (named)) (named))
+  (set commands/api-call was))
 
 (finish)

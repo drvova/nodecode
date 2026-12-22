@@ -125,7 +125,6 @@
                   (switch-to model (v "session_id"))
                   # Named for what it came off until its first prompt names it.
                   (put model :session-label (fork-label title))
-                  (put model :fork-label true)
                   # Kept by the gateway once a prompt is sent; till then the
                   # sessions list shows it from here, under its parent.
                   (put model :standby-fork {"id" (v "session_id") "parent_id" parent "title" nil "message_count" 0 "unsent" true

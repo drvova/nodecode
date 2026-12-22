@@ -400,14 +400,12 @@
     whole
     (composer/titled-status model lead title tail)))
 
-(defn- label-unnamed
-  "MODEL's open session has no name of its own: its header says TITLE, what
-  the gateway names it by (its first prompt, or `Fork of' its parent, which
-  its next prompt replaces)."
+(defn- label-session
+  "MODEL's header says TITLE while its open session has no name of its own:
+  what the gateway or the sessions list names it by (its first prompt, or
+  `Fork of' its parent)."
   [model title]
-  (def label (util/first-line (string/trim title)))
-  (put model :session-label label)
-  (put model :fork-label (when (string/has-prefix? "Fork of " label) true)))
+  (put model :session-label (util/first-line (string/trim title))))
 
 (defn- name-session
   "Name SID TEXT, cut at a word to 64 characters, and say the name now in
@@ -431,7 +429,7 @@
                   (do (def cleared (util/blank? title))
                       (when (= sid (m/session-id model))
                         (put model :session-title (unless cleared (v "title")))
-                        (when-let [t (and cleared (format/text? (v "title")))] (label-unnamed model t))
+                        (when-let [t (and cleared (format/text? (v "title")))] (label-session model t))
                         # Kept once a prompt is sent: leaving before that says it was not.
                         (put model :name-pending (when (v "pending") sid)))
                     # A fork not yet sent is listed from the shell's own row: it takes the name too.
@@ -440,12 +438,13 @@
                       # Stored already (a /context or /btw asked in it), the name lists it: kept.
                       (unless (v "pending") (m/keep-unsent-fork model :named-only)))
                     # The parent of the fork in view, kept or standing by: the
-                    # fork's line (and an unsent fork's name) say the parent's
-                    # new name, as the list does.  Cleared, the parent goes by
+                    # fork's line, and its header while no prompt of its own
+                    # names it, say the parent's new name, as the list does.  Cleared, the parent goes by
                     # its first prompt, the fork's first row.
                     (def parent (or (format/text? (v "title")) (paint/session-display-title @{:state (model :state)} nil)))
-                    (when (= sid (get (model :standby-fork) "parent_id"))
-                      (when (model :fork-label) (put model :session-label (home/fork-label parent))))
+                    (when (and (m/named-by-parent? model)
+                               (index-of sid [(get (model :standby-fork) "parent_id") (get (model :replay-fork) :parent)]))
+                      (label-session model (home/fork-label parent)))
                     (ig/retitle-fork-point (model :state) sid parent)
                     (show model |(named-text $ (v "title")
                                             # Least needed first: the cut gives way before the shared name.
@@ -833,8 +832,7 @@
   untitled one is named by its id SID, and by its folder CWD when that is
   not this shell's, when they are given."
   [model title &opt sid cwd]
-  (when title
-    (put model :session-label (util/first-line (string/trim title))))
+  (when title (label-session model title))
   # The session's draft just put back says so, held under it; said alone,
   # the opening would take its place and, unheld, be hidden by the draft.
   (def st (model :composer-status))
@@ -1305,7 +1303,7 @@
                                (api-call model "GET" (string "/api/gateway/sessions/" sid) nil
                                          (fn [model v]
                                            (when-let [t (and (not (v :error)) (= sid (m/session-id model)) (format/text? (v "title")))]
-                                             (label-unnamed model t)))))
+                                             (label-session model t)))))
                              (frame/note-rewound-start model)
                              # The head moved: the window holds another chain now.
                              (home/refresh-context-estimate model))

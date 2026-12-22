@@ -1019,6 +1019,15 @@
   (def f (model :standby-fork))
   (truthy? (and f (= (session-id model) (get f "id")))))
 
+(defn named-by-parent?
+  "Whether MODEL's open session is a fork with no prompt of its own on its
+  path, so its header says `Fork of' its parent (:session-label): its next
+  prompt names it, and a rename of the parent renames it."
+  [model]
+  (and (string/has-prefix? "Fork of " (or (model :session-label) ""))
+       (or (unsent-fork? model)
+           (and (truthy? (model :replay-fork)) (nil? (ig/own-first-prompt (model :state)))))))
+
 (defn keep-unsent-fork
   "MODEL's open session, if the fork /fork just made, is kept from here on:
   its first prompt makes the gateway store it, so leaving it no longer
