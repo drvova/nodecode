@@ -910,7 +910,7 @@
 
   # The column a tucked detail's label ends at, or false.
   (var tucked false)
-  # A yielding row in a section of its own (columns 6): its column, or no detail.
+  # A yielding row's section (columns 6): the column its details start at, or no detail.
   (def section (and columns (row :detail-yields) (not (row :no-size)) (get columns 6)))
   (def columns (if (number? section) (let [c (array ;columns)] (put c 1 section) c) columns))
   (when (= :drop section) (set detail ""))
@@ -929,15 +929,15 @@
     (defn room-past-key [] (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0)
                               (if (pos? (columns 2)) (inc (columns 2)) 0) (if marker 2 0)))
     # A headline whose detail only qualifies it (:detail-yields) is never
-    # cut for it: past its column, the detail follows it where both fit
-    # and is dropped where they do not.
+    # cut for it: past its section's column the detail is dropped, and
+    # with no section it follows the label where both fit.
     (def label-width (lay/segs-display-width label-segs))
     (def over (and room (> label-width (columns 1)) (or (row :detail-yields) (and (get columns 3) (not (row :no-size))))))
     # Under :label-column :most the label is what is read (a command's
     # name): it runs on whole, and the detail is what gets cut.
     # A report's labels never do: its facts line up, a long label cut to
     # the column (`channel-telegr…').
-    (def run-on (and over (not= :report (get columns 3))
+    (def run-on (and over (not= :report (get columns 3)) (not (number? section))
                      (or (<= (+ label-width 2 (theme/text-display-width detail)) (room-past-key))
                               (and (get columns 3) (not (row :detail-yields))
                                    (<= (+ label-width 2 8) (room-past-key))))))
@@ -2006,16 +2006,23 @@
                                (if (>= (- avail (need cs)) 6) [cs (- avail (need cs))] [@[] avail]))))
                 (put columns 1 (fit 1))
                 (put columns 4 (fit 0)))
-              # Rows whose detail yields beside rows that size the column
-              # (the roster's gestures beside its homes) are a section of
-              # their own: their details line up past the widest of their
-              # labels where each keeps 14 columns there, and give way
-              # together where not (columns 6, a width or :drop).
-              (when (and (not (empty? sizing)) (not (empty? yielding)))
-                (def col (max (columns 1) ;yielding))
-                (def want (min 14 (max 0 ;(seq [r :in (dialog :rows) :when (and (r :detail-yields) (detailed? r) (not (r :no-size)))]
-                                             (theme/text-display-width (r :detail))))))
-                (put columns 6 (if (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) col 2) want) col :drop)))
+              # Rows whose detail yields (a model's size, the roster's
+              # gestures beside its homes) are a section of their own: their
+              # details line up past the widest of their labels where each
+              # keeps its first part there (12 columns of a longer one),
+              # else past the widest that wears no badge, a badged one past
+              # it dropping its detail, and give way together where not
+              # (columns 6, a width or :drop).
+              (unless (empty? yielders)
+                (def base (if (empty? sizing) 0 (columns 1)))
+                (def plain (seq [[w r] :in yielders :unless (r :badge)] w))
+                (defn fits? [col]
+                  (all (fn [[w r]] (def d (r :detail))
+                         (or (> w col) (<= (min 12 (theme/text-display-width (or (last (detail-heads d)) d))) (- room key-room col 2))))
+                       yielders))
+                (put columns 6 (or (find fits?
+                                         [(max base ;yielding) ;(if (empty? plain) [] [(max base ;plain)])])
+                                   :drop)))
               # The short labels whose details may tuck past them (columns
               # 8, [label-width detail-heads] each): those that do, tuck at
               # one column, past the widest of them (picker-row-segs).

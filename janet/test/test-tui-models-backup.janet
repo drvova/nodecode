@@ -2074,4 +2074,32 @@
     (check (string/find (string want " in use") text) text)
     (dialog/set-dialog model nil)))
 
+(deftest "Add a backup: every size shown starts at one column, whole, at any width; a badged name past it goes without"
+  (def rows (models/models-rows {"models" (seq [[id size] :in [["Opus 5.6" 1000000] ["Opus 5.5" 1000000] ["Sonnet 5.6" 1000000] ["Sonnet 5.5" 1000000]
+                                                               ["Sonnet 5" 1000000] ["Haiku 5.5" 200000]]]
+                                            {"provider" "a" "model" id "name" (string "Claude " id) "context" size})}))
+  (each r rows (put r :key ""))
+  (put (rows 2) :badge ["backup 1" :muted])
+  (put (rows 4) :badge ["main" :success])
+  (put (rows 6) :badge ["backup 2" :muted])
+  (defer (theme/set-color-profile! :none)
+    (each profile [:none :truecolor]
+      (theme/set-color-profile! profile)
+      (each w (range 36 61)
+        (def model (m/make-model :session-id "s-mb-sizes"))
+        (frame/update model (msg/window-size w 20))
+        (dialog/open-picker-dialog model "Add a backup" rows nil)
+        (def shown (filter |(string/find "Claude" $) (map lay/plain-frame-row (frame/compose-frame model))))
+        (def text (string profile ", " w " columns:\n" (string/join shown "\n")))
+        # Where each row's detail starts, past its name and badge, two blanks or more.
+        (def at (seq [r :in shown :let [i (or (string/find "1M" r) (string/find "200k" r))] :when i] (text/display-width (string/slice r 0 i))))
+        (check (= 6 (length shown)) text)
+        (check (<= (length (distinct at)) 1) text)
+        (check (= (length at) (length (filter |(string/find "context" $) shown))) (string "no size is cut: " text))
+        (check (or (empty? at) (all |(or (string/find "context" $) (string/find "main" $) (string/find "backup" $)) shown))
+               (string "only a badged row goes without: " text))
+        (when (>= w 42) (check (not (empty? at)) text))
+        (when (= w 60) (check (= 6 (length at)) (string "with room every row has its size: " text)))
+        (dialog/set-dialog model nil)))))
+
 (finish)
