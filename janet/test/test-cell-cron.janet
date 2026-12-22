@@ -732,4 +732,13 @@
                              (caught |((m "slash") "re health" "s1")))
          (caught |((m "slash") "re health" "s1"))))
 
+(deftest "/cron: a quoted id is one word, and a quote never closed is refused"
+  (runtime)
+  (add "30m" "Ping" :name "health")
+  (check (string/has-prefix? "job health" ((m "slash") "show \"health\"" "s1")) "a quoted id is the id")
+  (def e (caught |((m "slash") "show \"a b\"" "s1")))
+  (check (= "/cron has no job named “a b”: the only job is “health”" e) e)
+  (def e (caught |((m "slash") "show \"a" "s1")))
+  (check (= "the quote before “a” is never closed: close it after the word" e) e))
+
 (finish)

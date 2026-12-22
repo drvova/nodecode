@@ -214,7 +214,8 @@
   status report and its panel; else the setup card (setup-command), or the pairing verbs
   -- pair CODE, unpair USER, paired."
   [args &opt session-id]
-  (def words (filter |(not (empty? $)) (string/split " " (string/trim (or args "")))))
+  (def [words unclosed] (verbs/typed-words args))
+  (when unclosed (error unclosed))
   # Begun (`sta') as every command's choice is read.
   (def verb (when-let [w (first words)]
               (or (first (verbs/resolve-choice w ["status" "setup" "pair" "unpair" "paired"])) (string/ascii-lower w))))

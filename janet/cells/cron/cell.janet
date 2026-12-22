@@ -1198,7 +1198,8 @@
   without its job, or a verb the job refuses is raised: the shell keeps the
   line to fix, a room says `/cron: …'."
   [args session-id]
-  (def ws (words args))
+  (def [ws unclosed] (verbs/typed-words args))
+  (when unclosed (error unclosed))
   (def typed (first ws))
   (def by-id ["show" "run" "pause" "resume" "remove"])
   # Begun (`jo', `pa') as every command's choice is read.

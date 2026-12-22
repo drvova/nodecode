@@ -470,4 +470,10 @@
             (caught |((m "wake-slash") "o" OPERATOR)))
          "a start two choices share names those two"))
 
+(deftest "/wake reads a quoted word as the word, and refuses a quote never closed"
+  (def e (caught |((m "wake-slash") "\"on\" \"a b\"" OPERATOR)))
+  (check (= "/wake on takes nothing after it (not “a b”)" e) e)
+  (def e (caught |((m "wake-slash") "\"on" OPERATOR)))
+  (check (= "the quote before “on” is never closed: close it after the word" e) e))
+
 (finish)

@@ -1037,7 +1037,8 @@ spoke.``)
   word it does not take, or a verb the wake refuses, is raised: the shell
   keeps the line to fix, a room says `/wake: …'."
   [args session-id]
-  (def ws (words args))
+  (def [ws unclosed] (verbs/typed-words args))
+  (when unclosed (error unclosed))
   (def typed (first ws))
   # Begun (`st') as every command's choice is read.
   (def head (when typed (or (first (verbs/resolve-choice typed ["status" "on" "off" "now"])) (string/ascii-lower typed))))

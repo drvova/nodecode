@@ -353,4 +353,10 @@
   (check (listed) "declared again when the cell starts again")
   (check ((k 'find-section) ["channels" "telegram"])))
 
+(deftest "/channels: a quoted word is one word, and a quote never closed is refused"
+  (defn said [args] (string (try (cells/run-command "channels" args "s") ([e] e))))
+  (check (= "pair does not take “ef”: /channels pair takes one code" (said "pair \"ab cd\" ef")) (said "pair \"ab cd\" ef"))
+  (check (not (string/find "does not take" (said "pair \"ab cd\""))) (said "pair \"ab cd\""))
+  (check (= "the quote before “ab” is never closed: close it after the word" (said "pair \"ab")) (said "pair \"ab")))
+
 (finish)
