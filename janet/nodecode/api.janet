@@ -1194,6 +1194,45 @@
       (buffer/push out (if (or (util/blank? line) (util/blank? next-line)) "\n" "\\\n"))))
   (string out))
 
+(defn- export-view
+  "The rows of SID's EVENTS (rows.janet) and, where the transcript shows them,
+  what those leave out of how a reply ended: the text the last attempts of a
+  turn that failed or was stopped had streamed, as the text it is, and why a
+  reply is not the whole answer it looks, an \"ending\"."
+  [sid events]
+  (def view (rows/new-view sid))
+  (var cut-off nil)
+  (var recorded nil)
+  (defn add [ev kind text]
+    (array/push (view :rows) @{:kind kind :role "assistant" :turn-id (ev "turn_id") :text text}))
+  (each ev events
+    (def p (or (ev "payload") {}))
+    (def tid (ev "turn_id"))
+    (case (ev "type")
+      "turn.started" (set cut-off nil)
+      "turn.input_committed" (when (= "recorded" (p "disposition")) (set recorded tid))
+      # An attempt run again takes the place of the one before it; one
+      # continued goes on from it.
+      "turn.attempt_voided" (unless (util/blank? (p "text"))
+                              (set cut-off [(p "disposition") (string (if (= "continued" (get cut-off 0)) (cut-off 1) "") (p "text"))]))
+      "turn.assistant_message_completed" (set cut-off nil))
+    (when (and cut-off (index-of (ev "type") ["turn.failed" "turn.cancelled"]))
+      (add ev "text" (cut-off 1)))
+    (rows/fold-event! view ev)
+    (case (ev "type")
+      "turn.assistant_message_completed"
+      (when-let [cut (tfmt/reply-cut-text (p "stop_reason") (p "output_tokens"))] (add ev "ending" cut))
+      "turn.completed"
+      # Nothing said and nothing done in it, or none since a steer.
+      (unless (or (p "steered") (= tid recorded)
+                  (when-let [newest (find |(and (= tid ($ :turn-id))
+                                                (or ($ :steer) (= "tool_call" ($ :kind))
+                                                    (and (= "text" ($ :kind)) (= "assistant" ($ :role)) (not (util/blank? ($ :text))))))
+                                          (reverse (view :rows)))]
+                    (not (newest :steer))))
+        (add ev "ending" tfmt/empty-reply-text))))
+  view)
+
 (defn session-markdown
   "SID as a Markdown document: its settled turns as the page shows them, a
   fork's parent turns above its own."
@@ -1205,7 +1244,7 @@
              @{}))
   (def running (get (turn/running-turn sid) :id))
   (def events (gateway/visible-events sid))
-  (def view (rows/fold-all sid events running))
+  (def view (export-view sid events))
   (def blocks @[])
   (def tools @[])
   (def turns @{})
@@ -1258,8 +1297,7 @@
                      (def n (length (get-in row [:metadata "images"] [])))
                      (when (pos? n) (array/push blocks (string "_Sent with " n " picture" (if (= n 1) "" "s") "_"))))
                    (do (speaking :nodecode) (array/push blocks (row :text)))))
-        # A turn an exit woke: its own, marked, the answer under it heard
-        # as a new reply rather than more of the one before.
+        "ending" (do (flush) (set speaker nil) (array/push blocks (string "_" (row :text) "_")))
         # A turn that did not finish says so: its last words read as
         # whole otherwise.
         "finish_divider" (when (= "cancelled" (row :outcome))
@@ -1268,6 +1306,8 @@
         "notice" (if (= "failed" (row :outcome))
                    (do (flush) (set speaker nil)
                      (array/push blocks (string "_Failed: " (util/one-line (string/replace "turn failed: " "" (or (row :text) ""))) "_")))
+                   # A turn an exit woke: its own, marked, the answer under it heard
+                   # as a new reply rather than more of the one before.
                    (when (row :wake)
                    (flush)
                    (put turns (row :turn-id) true)

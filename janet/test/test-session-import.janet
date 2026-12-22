@@ -13,6 +13,7 @@
 (import /nodecode/organism)
 (import /nodecode/gateway)
 (import /nodecode/api)
+(import /nodecode/tui/format)
 
 (def home (scratch-home "session-import"))
 
@@ -194,6 +195,39 @@
   (def md (string (api/session-markdown "s7")))
   (check (string/find "\n\nRun sleep 5 then say ok\\\nsecond queued\\\n\\# not a heading\\\n1\\. not a list \\*or bold\\*\n\n**Nodecode**" md)
          (string "a hard break between its lines, its marks escaped, no blank line kept after it: " md))
+  (put organism/state :store a))
+
+(deftest "a session's Markdown says how each reply ended, in the transcript's words, and keeps what a failed turn had said"
+  (def f (open-store "ends.jsonl"))
+  (store/append f "e1" "session.created" {"title" "ends" "cwd" "/tmp"})
+  (defn ask [tid text] (store/append f "e1" "turn.input_committed" {"message" text "disposition" "started"} :turn-id tid)
+    (store/append f "e1" "turn.started" {} :turn-id tid))
+  (defn reply [tid text &opt more]
+    (store/append f "e1" "turn.assistant_message_completed" (merge {"blocks" [{"type" "text" "text" text}]} (or more {})) :turn-id tid))
+  (defn cut [tid text disposition]
+    (store/append f "e1" "turn.attempt_voided" {"attempt" 1 "text" text "reasoning" "" "detail" "reset" "disposition" disposition} :turn-id tid))
+  (defn end [tid how &opt more] (store/append f "e1" (string "turn." how) (or more {}) :turn-id tid))
+  (ask "e-limit" "q-limit") (reply "e-limit" "half" {"stop_reason" "length" "output_tokens" 14}) (end "e-limit" "completed" {"stop-reason" "length"})
+  (ask "e-filter" "q-filter") (reply "e-filter" "part" {"stop_reason" "content_filter"}) (end "e-filter" "completed")
+  (ask "e-empty" "q-empty") (reply "e-empty" "") (end "e-empty" "completed")
+  (ask "e-fail" "q-fail") (cut "e-fail" "first try" "rerun") (cut "e-fail" "w0 w1" "continued") (cut "e-fail" " w2 w3" "stood")
+  (end "e-fail" "failed" {"error" "Connection reset by peer"})
+  (ask "e-stop" "q-stop") (cut "e-stop" "as far as" "rerun") (end "e-stop" "cancelled")
+  (ask "e-again" "q-again") (cut "e-again" "lost words" "rerun") (reply "e-again" "whole" {"stop_reason" "stop"}) (end "e-again" "completed")
+  (store/append f "e1" "turn.input_committed" {"message" "q-noted" "disposition" "recorded"} :turn-id "e-noted")
+  (store/append f "e1" "turn.started" {"kind" "recorded"} :turn-id "e-noted") (end "e-noted" "completed")
+  (def md (string (api/session-markdown "e1")))
+  (defn after [q] (def at (string/find q md))
+    (def rest (string/slice md (+ at (length q))))
+    (string/trim (string/slice rest 0 (or (string/find "**You**" rest) (length rest)))))
+  (each [q said] [["q-limit" (string "**Nodecode**\n\nhalf\n\n_" (format/reply-cut-text "length" 14) "_")]
+                  ["q-filter" (string "**Nodecode**\n\npart\n\n_" (format/reply-cut-text "content_filter") "_")]
+                  ["q-empty" (string "_" format/empty-reply-text "_")]
+                  ["q-fail" "**Nodecode**\n\nw0 w1 w2 w3\n\n_Failed: Connection reset by peer_"]
+                  ["q-stop" "**Nodecode**\n\nas far as\n\n_Stopped_"]
+                  ["q-again" "**Nodecode**\n\nwhole"]
+                  ["q-noted" ""]]
+    (check (= said (after q)) (string/format "%s: %j" q (after q))))
   (put organism/state :store a))
 
 (finish)
