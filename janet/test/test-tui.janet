@@ -4839,6 +4839,30 @@ print(json.dumps({"seen": seen}))
   (check (deep= @["   • a" "" "     A │ B" "     1 │ 2"] (rows "- a\n\n\t| A | B |\n\t|---|---|\n\t| 1 | 2 |" 60)) (string/format "a table indented by tabs: %q" (rows "- a\n\n\t| A | B |\n\t|---|---|\n\t| 1 | 2 |" 60)))
   (check (deep= @["x" "Title"] (map |($ :text) (md/markdown-llines "x\n  ## Title" :width 60))) "a heading may stand a few blanks in"))
 
+(deftest "markdown: the stars of a folder at any depth stay on screen, a bold path keeps its style"
+  (defn drawn [src]
+    (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
+    [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |(or ($ :bold) ($ :link)) spans))])
+  (each src ["Exclude **/node_modules/** and **/dist/** from the build."
+             `"exclude": ["**/*.spec.ts", "dist/**"], and "include": ["src/**", "test/**"]`
+             "Run prettier '**/*.js' '**/*.css' and add !**/*.d.ts and !**/dist/** to the list."
+             "**/node_modules/**" "(src/**) and (test/**), 'src/**/x/**'" "{**/a.js,**/b.js} **/*.{ts,tsx} **/[a-z]*.ts **/__tests__/** **/*_test.go"
+             `"**/foo.ts", "src/**"; path=**/x.js path=**/y.js` "ignore **/out and lib/**" "排除**/node_modules/**和**/dist/**。src/**、test/**"]
+    (check (deep= [src] (drawn src)) (string/format "%q" (drawn src))))
+  (each [src want] [["**/etc** and **~/.bashrc**, either/**or**" ["/etc and ~/.bashrc, either/or" "/etc" "~/.bashrc" "or"]]
+                    ["**/usr/bin/**, y" ["/usr/bin/, y" "/usr/bin/"]]
+                    ["**/compact** and **/clear**" ["/compact and /clear" "/compact" "/clear"]]
+                    ["**/new is a command** x" ["/new is a command x" "/new is a command"]]
+                    ["**src/** holds it, \"**src/**\" too, and/**src/** here" ["src/ holds it, \"src/\" too, and/src/ here" "src/" "src/" "src/"]]
+                    ["**Exclude **/dist/** and more** x" ["Exclude **/dist/** and more x" "Exclude **/dist/** and more"]]
+                    ["**Exclude **/*.ts** x" ["Exclude **/*.ts x" "Exclude **/*.ts"]]
+                    ["**Run \"src/**\" now** x" ["Run \"src/**\" now x" "Run \"src/**\" now"]]
+                    ["**/dist/** is **bold**" ["**/dist/** is bold" "bold"]]
+                    ["\"src/**\" is **the \"x\" one**" ["\"src/**\" is the \"x\" one" "the \"x\" one"]]
+                    ["**\"yes\"**/**\"no\"**" ["\"yes\"/\"no\"" "\"yes\"" "\"no\""]]]
+    (check (deep= want (drawn src)) (string/format "%s: %q" src (drawn src))))
+  (check (deep= @["Folder" "**/node_modules/**"] (map |(string/trim ($ :text)) (md/markdown-llines "| Folder |\n|---|\n| **/node_modules/** |" :width 60))) "in a table's cell too"))
+
 (deftest "transcript: an arriving reply is drawn at every delta as a redraw of the whole of it"
   # A delta reads the reply again from its last settled place only; what
   # it draws must be what the whole text draws, wherever the text is cut.
@@ -4850,7 +4874,9 @@ print(json.dumps({"seen": seen}))
                 "> quoted" "> - in a quote" ">" "> ```" "> code" "" "after" "```diff" "-old" "" "- not a list" "+new" "```" "- a list" "```" "" "broken<br>here" "and **on<br>" "it** goes" "" "after it" "" "    x = w*h" "" "      print(__name__)" "" "- x" "" "      in it" "" "  of x" "" "- x<br>y" "- z<br>" "" "9. nine<br>more" "10. ten" ""
                  "1. ```sh" "   ls" "   ```" "2. next" "" "3. ### in *an" "   item*" "   ## and under" "   - of it" "" "     | f | g |" "     |---|---|" "     | -a | 2**10 |" ""
                  "     > never **run" "     > this** f.__init__()" "     > ```" "     > C:\\a\\.b" "" "- [x] # done" "" "    in it" "" "> ## q" ">" ">     w*h" "" "- a" "  > - q" "  > | t | u |" "  > |---|---|" "  > | 1 | 2 | 3 |" "" "  b &mdash; c" ""
-                 "> | v | w |" "> |---|---|" "> | 3*4*5 | y |" "- after a quote" "    - deep" "        - deeper" "            - deepest" "" "```npm i``` and *" "" "```" "never closed" "" "text"]
+                 "> | v | w |" "> |---|---|" "> | 3*4*5 | y |" "- after a quote" "    - deep" "        - deeper" "            - deepest" "" "```npm i``` and *" ""
+                 "Skip **/dist/** and `\"**/*.ts\"`, \"src/**\", or **/usr/bin/**," "handlers[name](event), [this](int x) {} and see[it](a/b.md); __init__ or" "\"__main__\", π*r*r and σ*x +" "μ*y, \\\\wsl$\\Ub or %TEMP%\\.a" ""
+                 "```" "never closed" "" "text"]
                "\n"))
   (def old-profile (theme/effective-color-profile))
   (defer (theme/set-color-profile! old-profile)

@@ -416,7 +416,7 @@
   one is no ASCII letter or digit.  A mark of _ also never stands in a
   word, `__init__.py' one.  A star of code, of arithmetic or of a file
   pattern is no mark: count(*), '*', 3*4*5, 2*x, 2**10, (a+b)*(c+d),
-  src/**/*.py, .*x, */*, *_test.go, /* x */."
+  src/**/*.py, 'src/**', .*x, */*, *_test.go, /* x */."
   [text start pos end]
   (def before (when (> pos start) (in text (dec pos))))
   (def after (get text end))
@@ -433,6 +433,11 @@
   (def star (and one (= 42 (in text pos))))
   (defn digit? [b] (and b (<= 48 b 57)))
   (def pattern (or (and (= before 47) (or (one-of? after "/_-{[?") (and (= after 46) after-word)))
+                   # One that ends a quoted pattern, "src/**", not a quoted bold one.
+                   (when-let [_ (and (= before 47) (one-of? after `"'`))
+                              open (last (string/find-all (string/from-bytes after) (string/slice text start pos)))
+                              quoted (string/slice text (+ start open 1) pos)]
+                     (not (or (string/has-prefix? "**" quoted) (some theme/blank-byte? quoted))))
                    (and star (or (and (= before after) (one-of? before `"'`))
                                  (and (digit? before) (or (digit? after) (alpha? after)))
                                  (and (one-of? before ")]") (= after 40))))
@@ -452,6 +457,33 @@
     [(and opens (or (not right) (punct? before)))
      (and closes (or (not left) (punct? after)) (not (and (= after 46) after-word)))]
     [opens closes]))
+
+(def- rooted
+  "What follows the ** of a bold path from a system's root, `**/usr/bin/**'."
+  (peg/compile ~(* "/" (+ "usr" "etc" "var" "home" "opt" "root" "proc" "srv" "mnt" "Users" "Library" "System" "Applications")
+                   (some (* "/" (some (+ :w (set "._-"))))) "/**" (any (set ".,:;!?")) -1)))
+
+(defn- glob-end
+  "The end of the file pattern that the ** at [POS END) of TEXT leads,
+  `**/dist/**', `!**/a.ts' or `**/*.js'; nil at a mark of bold, `**/help**' or
+  `**/usr/bin/**' one.  OPEN is how many stars mark the run it may stand in,
+  or be the end of; nil for none."
+  [text pos end open]
+  (def before (get text (dec pos)))
+  (def quoted (and (index-of before [34 39]) (not (alnum? (get text (- pos 2))))))
+  (when (and (= 2 (- end pos)) (= 47 (get text end))
+             (or (not open) (nil? before) quoted (theme/blank-byte? before) (index-of before (string/bytes "([{=,"))
+                 (and (= before 33) (not (alnum? (get text (- pos 2)))))))
+    (def stop ((peg/match ~(* (any (+ (* "[" (some (if-not (+ :s (set "[]")) 1)) "]" (! "(")) (if-not (+ :s (set "\"'`<>()[]~")) 1))) ($)) text end) 0))
+    # The stars that close what is open are no part of it.
+    (def cut (when open (peg/match ~(thru (* (+ "/**" (if-not (set "/*") 1)) ($) ,(string/repeat "*" open) (any (set ".,:;!?")) -1))
+                                   (string/slice text end stop))))
+    (def stop (if cut (+ end (cut 0)) stop))
+    (def word (string/slice text end stop))
+    (when (and (or (string/find "*" word) (index-of before [33 61]) (and quoted (= before (get text stop))))
+               (not (peg/match ~(thru (* (if-not (set "/*") 1) "**" (any (set ".,:;!?")) -1)) word))
+               (not (peg/match rooted word)))
+      stop)))
 
 (defn- dunder-end
   "The end of the Python name at POS of TEXT, `__init__' and its like, where
@@ -526,6 +558,14 @@
              (or (word-byte? before) (index-of before [41 93]))
              (or (word-byte? after) (index-of after [40 91 45]))
              (peg/match ~(+ (* 1 -1) (thru :s)) (string/slice text (+ (o :at) (o :len)) (run :at)))))
+      (defn folders? [o]
+        # Nor do two of folders at any depth, `src/** or test/**', mark the
+        # words between them; one path between two is bold.
+        (def from (+ (o :at) (o :len)))
+        (and (= 42 (run :char)) (= 2 (o :len) (run :len))
+             (= 47 (get text (dec (run :at))))
+             (or (= 47 (get text (dec (o :at)))) (= 47 (get text from)))
+             (not (peg/match ~(* (some (+ :w (set "/._-"))) -1) (string/slice text from (run :at))))))
       (var go (run :closes))
       (while (and go (pos? (run :len)))
         (var i (dec k))
@@ -533,7 +573,7 @@
         (if (< i from) (set go false)
           (let [o (runs i)
                 n (min 2 (o :len) (run :len))
-                text-only (or (pattern? o) (products? o))]
+                text-only (or (pattern? o) (products? o) (folders? o))]
             (-= (o :len) n)
             (def at (+ (o :at) (o :len)))
             (unless text-only
@@ -627,9 +667,11 @@
             emphasis (or (= ch 42) (= ch 95) (and (= ch 126) (= 2 (- end pos))))
             url (and (peg/match ~(+ "http" "HTTP") text pos)
                      (bare bare-url-end))
+            glob (when (= ch 42)
+                   (glob-end text pos end (some |(and (= 42 ($ :char)) ($ :opens) (min 2 ($ :len))) (reverse runs))))
             dunder (and (= ch 95) (dunder-end text pos))
             path (and (not emphasis) (peg/match ~(* (? (+ "~" ".." ".")) "/") text pos) (bare bare-path-end))]
-        (cond dunder (set pos dunder)
+        (cond (or glob dunder) (set pos (or glob dunder))
               emphasis (let [[opens closes] (flanks text start pos end)]
                          (when (or opens closes)
                            (array/push runs @{:at pos :len (- end pos) :size (- end pos) :char ch :opens opens :closes closes})
