@@ -4617,4 +4617,13 @@ print(json.dumps({"seen": seen}))
   (check (deep= (drawn "1. x\n    ```bash\n    echo\n    ```\nafter") (drawn "1. x\n\t```bash\n\techo\n\t```\nafter"))
          (string/format "%q" (drawn "1. x\n\t```bash\n\techo\n\t```\nafter"))))
 
+(deftest "markdown: a table of one column is a table; prose with a lone pipe is not"
+  (def ls (md/markdown-llines "| Rule |\n|:--|\n| Only one column |" :width 60))
+  (check (deep= @["Rule" "Only one column"] (map |(string/trim ($ :text)) ls)) (string/format "%q" (map |($ :text) ls)))
+  (check (= :heading-band (get-in ls [0 :ground 0])) "its header stands on a band")
+  (def long (md/markdown-llines (string "| Rule |\n|---|\n| " (string/repeat "word " 30) "|") :width 40))
+  (check (all |(<= (uitext/display-width ($ :text)) 40) long) (string/format "a long cell wraps: %q" (map |($ :text) long)))
+  (check (not (some |(string/find "|" ($ :text)) long)) "no raw pipe")
+  (check (deep= @["either way |" "|---|"] (map |($ :text) (md/markdown-llines "either way |\n|---|" :width 60))) "prose stays prose"))
+
 (finish)

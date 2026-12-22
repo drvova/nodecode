@@ -859,6 +859,13 @@
       [spans (and (pos? width) width)])
     [spans nil]))
 
+(defn- one-column-table?
+  "Whether LINE over SEPARATOR heads a table of one column: only between
+  outer pipes, so prose with a lone | in it is none."
+  [line separator]
+  (all |(let [t (string/trim $ " ")] (and (> (length t) 2) (string/has-prefix? "|" t) (string/has-suffix? "|" t)))
+       [line separator]))
+
 (defn markdown-llines
   "TEXT's logical lines as the transcript draws an assistant or reasoning
   body.  SHADOW draws it under a shadow (a thought); WIDTH lets a table fall
@@ -991,7 +998,8 @@
       (or (fence-close? line fence)
           (and (pos? col) (>= line-lead col) (fence-close? (string/slice line col) fence))))
     (if (and (not fence) (string/find "|" line) (< index line-count)
-             (table-separator? (lines index)) (>= (length (table-row-cells line)) 2))
+             (table-separator? (lines index))
+             (or (>= (length (table-row-cells line)) 2) (one-column-table? line (lines index))))
       (let [separator (lines index)
             rows (do (def r @[]) (var i (inc index))
                    (while (and (< i line-count) (string/find "|" (lines i))) (array/push r (lines i)) (++ i)) r)]
