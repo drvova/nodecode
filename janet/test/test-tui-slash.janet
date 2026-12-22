@@ -5386,7 +5386,7 @@
   (def d (dialog/current model))
   (def visible (dialog/picker-visible-rows d))
   (put d :selection (find-index |(= "s-costly" (get ($ :value) 1)) visible))
-  (check (not (rows-carry? (frame/compose-frame model) "open session")) "no Enter on the session already open")
+  (check (not (rows-carry? (frame/compose-frame model) "enter  open")) "no Enter on the session already open")
   (press model :enter)
   (check (empty? switched) "nothing opened again")
   (check (= d (dialog/current model)) "the dialog stays")
@@ -5394,7 +5394,7 @@
   # (Down, a press: the key row's notice gives the keys back.)
   (press model :down)
   (check (= "s-cheap" (get (dialog/picker-highlighted-value d) 1)) "Down to the next session")
-  (check (rows-carry? (frame/compose-frame model) "open session") "another session's row offers Enter")
+  (check (rows-carry? (frame/compose-frame model) "enter  open") "another session's row offers Enter")
   (press model :enter)
   (check (deep= @["s-cheap"] switched) "and Enter opens it"))
 
@@ -6943,5 +6943,20 @@
   (check (= "[status|on|show ID|mode fast|mode slow]" (e :args)))
   (check (deep= @["status" "on" "show" "mode fast" "mode slow"] (map first (slash/arg-choices e))) "and the menu reads its usage")
   (check (deep= @["show" "check" "refresh"] (map first (slash/arg-choices {:args "[show ID|check [FOLDER] [HOST]|refresh]"})))))
+
+(deftest "/usage on a narrow window names Enter on a session's row, the one row it opens"
+  (stub-account)
+  (each [w h] [[40 16] [44 16] [56 18] [100 30]]
+    (def model (frame-model w h))
+    (put model :client @{})
+    (frame/run-slash model "/usage 7d")
+    (def d (dialog/current model))
+    # Drawn once: a sentence over the rows wraps at this width, moving them.
+    (frame/compose-frame model)
+    (put d :selection (find-index |(= "s-costly" (get ($ :value) 1)) (dialog/picker-visible-rows d)))
+    (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (rows-carry? frame "enter  open") (string w "x" h ":\n" (string/join frame "\n")))
+    (check (rows-carry? frame "esc  close") (string w "x" h ": and the way out"))
+    (press model :escape)))
 
 (finish)

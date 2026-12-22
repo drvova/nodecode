@@ -257,11 +257,11 @@
               :kind :usage :context "every session" :enter-keeps true
               :hint "tab range  esc close  ↑↓ navigate"
               # Enter is offered only on a row it opens: a session's, not
-              # the one already open.
+              # the one already open.  (Short, for a 40-column footer to hold.)
               :hint-for (fn [d]
                           (def v (get (dialog/picker-highlighted-row d) :value))
                           (if (and (indexed? v) (= :session (first v)) (not= (get v 1) (m/session-id model)))
-                            "tab range  enter open session  esc close  ↑↓ navigate"
+                            "tab range  enter open  esc close  ↑↓ navigate"
                             "tab range  esc close  ↑↓ navigate")))]
       (dialog/register-picker-tabs d (seq [[id word] :in usage-tabs] {:label word :value id})
                                    (find-index |(= range ($ 0)) usage-tabs))
