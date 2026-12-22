@@ -100,13 +100,7 @@
   (def us (get-in row ["upstreams" region]))
   (when (and (indexed? us) (not (empty? us))) (us 0)))
 
-(defn deterministic-uuid
-  "The leading 128 bits of SEED's SHA-256 in a UUID's shape: the same
-  session is the same id at every round."
-  [seed]
-  (def h (util/sha256-hex seed))
-  (string (string/slice h 0 8) "-" (string/slice h 8 12) "-" (string/slice h 12 16) "-"
-          (string/slice h 16 20) "-" (string/slice h 20 32)))
+(def deterministic-uuid "SEED's UUID: the same session is the same id at every round." util/seeded-uuid)
 
 (defn- assistant-in-body?
   "Whether the round's history, as BODY carries it, holds an assistant turn."

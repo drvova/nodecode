@@ -90,9 +90,7 @@
                      (if seconds (try (ev/with-deadline seconds (ev/take lines)) ([_] nil)) (ev/take lines))))
     (def last-line (channel-setup/run (channel-setup/new-setup (fn [method path body]
                                                                  (def r ((ctx :command) {"type" "admin" "op" "api" "args" [method path body]}))
-                                                                 (if (= "accepted" (r "status"))
-                                                                   (json/decode (get-in r ["response" "value"] "null"))
-                                                                   (error (string (r "message")))))
+                                                                 (client/admin-value r))
                                                                channel)
                                       show read-line))
     (when last-line (program/send prog @{:type :slash-output :text (last-line 0) :error-p (not (last-line 1))}))))

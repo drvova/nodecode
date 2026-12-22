@@ -83,16 +83,8 @@
   (def k (try (provider/credential name spec) ([_] nil)))
   (or (local-provider? spec) (and (string? k) (not= k "public"))))
 
-(defn key-check-request
-  "The request that asks provider NAME whether it takes KEY: its model
-  listing, the key where its dialect sends it."
-  [name spec key]
-  (def d (provider/dialect-of name spec))
-  (def base (string/trimr (or (get spec "base_url") (provider/default-endpoints d) "") "/"))
-  (case d
-    "anthropic" {:url (string base "/models") :headers {"x-api-key" key "anthropic-version" "2023-06-01"}}
-    "google" {:url (string base "/models?key=" key)}
-    {:url (string base "/models") :headers {"authorization" (string "Bearer " key)}}))
+(defn key-check-request "provider/key-check-request, as a step of the shell's own." [name spec key]
+  (provider/key-check-request name spec key))
 
 (defn refusal-words
   "A key check's refusal: `(HTTP 400): API key not valid', the provider's

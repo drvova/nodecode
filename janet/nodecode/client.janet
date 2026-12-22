@@ -117,22 +117,22 @@
     (error (string "no organism serves " store-path)))
   [port proc])
 
+(defn admin-value
+  "What R, the answer to an admin command, carries, decoded; a refusal
+  raises its words."
+  [r]
+  (if (= "accepted" (r "status"))
+    (json/decode (get-in r ["response" "value"] "null"))
+    (error (string (r "message")))))
+
 (defn connect
   "Connect to the gateway on PORT and authenticate. Returns a connection:
   {:send (fn [obj]) :recv (fn [] obj-or-nil) :close (fn []) :ack ack}."
   [port &named token scopes client-id]
   (def stream (util/connect "127.0.0.1" port))
-  (def buf @"")
+  (def next-line (util/line-reader stream @""))
   (defn recv []
-    (var line nil)
-    (var eof false)
-    (while (and (nil? line) (not eof))
-      (if-let [i (string/find "\n" buf)]
-        (do (set line (string (buffer/slice buf 0 i)))
-          (def rest (buffer/slice buf (inc i)))
-          (buffer/clear buf) (buffer/push buf rest))
-        (unless (net/read stream 65536 buf) (set eof true))))
-    (when line
+    (when-let [line (next-line)]
       (try (json/decode line)
         ([e] (error (string e " in a frame of " (length line) " bytes: " (util/truncate line 400)))))))
   (defn send [obj] (net/write stream (string (json/encode obj) "\n")) (net/flush stream))

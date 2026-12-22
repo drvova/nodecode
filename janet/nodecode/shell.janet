@@ -226,9 +226,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   [command]
   (fn [method path body]
     (def r (command {"type" "admin" "op" "api" "args" [method path body]}))
-    (if (= "accepted" (r "status"))
-      (json/decode (get-in r ["response" "value"] "null"))
-      (error (string (r "message"))))))
+    (client/admin-value r)))
 
 (defn main
   "Run the shell on STORE-PATH. SESSION resumes one; FIRST-PROMPT is the

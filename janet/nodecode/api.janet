@@ -241,6 +241,15 @@
   (def ids (seq [r :in (or rows []) :when (and (dictionary? r) (string? (r "id")))] (r "id")))
   (unless (empty? ids) ids))
 
+(defn- check-effort "Refuse a body's EFFORT that is no string and no null." [effort]
+  (unless (or (nil? effort) (string? effort))
+    (refuse 400 "invalid_request" "effort must be a string or null")))
+
+(defn- check-target "Refuse a body's provider P or model M that is set and no word." [p m]
+  (each v [p m]
+    (unless (or (nil? v) (and (string? v) (not (empty? v))))
+      (refuse 400 "invalid_request" "provider and model must be non-empty strings"))))
+
 (defn model-unoffered
   "Upstream's check-model-offered as a refusal: why PROVIDER cannot be asked
   for MODEL -- its listing answers and lacks the id -- or nil when it can:
@@ -492,9 +501,7 @@
          (def body (request-json req))
          (def p (body "provider"))
          (def m (body "model"))
-         (each v [p m]
-           (unless (or (nil? v) (and (string? v) (not (empty? v))))
-             (refuse 400 "invalid_request" "provider and model must be non-empty strings")))
+         (check-target p m)
          (when-let [why (target-refusal p)] (refuse 400 "unknown_provider" why))
          (def old (pin-of sid))
          (when m
@@ -520,8 +527,7 @@
        (fn [req sid]
          (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "effort is a POST"))
          (def effort ((request-json req) "effort"))
-         (unless (or (nil? effort) (string? effort))
-           (refuse 400 "invalid_request" "effort must be a string or null"))
+         (check-effort effort)
          (when-let [why (let [p (provider/target (tabseq [[k v] :pairs (pin-of sid) :when v] k v))]
                           (side/effort-refusal effort :provider (p "provider") :model (p "model")))]
            (refuse 400 "effort_unsupported" why))
@@ -564,8 +570,7 @@
                     (each v [p m ep]
                       (unless (or (nil? v) (and (string? v) (not (empty? v))))
                         (refuse 400 "invalid_request" "provider, model, and endpoint must be non-empty strings")))
-                    (unless (or (nil? effort) (string? effort))
-                      (refuse 400 "invalid_request" "effort must be a string or null"))
+                    (check-effort effort)
                     (unless (or p m ep effort-named)
                       (refuse 400 "invalid_request" "at least one of provider, model, endpoint, effort is required"))
                     (when-let [why (target-refusal p)] (refuse 400 "unknown_provider" why))
@@ -1066,12 +1071,7 @@
   (def files (let [f (get-in (if (dictionary? (row :metadata)) (row :metadata) {}) ["workspace_diff" "files"])]
                (if (indexed? f) (filter |(and (dictionary? $) (string? ($ "path"))) f) [])))
   (unless (empty? files)
-    (defn verb [f]
-      (def patch (string (or (f "patch") "")))
-      (cond (or (string/find "new file mode" patch) (string/find "--- /dev/null" patch)) "Created"
-            (or (string/find "deleted file mode" patch) (string/find "+++ /dev/null" patch)) "Deleted"
-            "Edited"))
-    (def verbs (distinct (map verb files)))
+    (def verbs (distinct (map |(util/patch-verb ($ "patch")) files)))
     (def added (sum (map |(let [n ($ "added")] (if (number? n) n 0)) files)))
     (def removed (sum (map |(let [n ($ "removed")] (if (number? n) n 0)) files)))
     (string (if (= 1 (length verbs)) (first verbs) "Changed") " "
@@ -1530,12 +1530,7 @@
   (fn [id key]
     (def spec (get (provider/providers) id))
     (if (nil? spec) [:unchecked (string id " is no provider this home knows; the key was not tried")]
-      (let [d (provider/dialect-of id spec)
-            base (string/trimr (or (get spec "base_url") (provider/default-endpoints d) "") "/")
-            req (case d
-                  "anthropic" {:url (string base "/models") :headers {"x-api-key" key "anthropic-version" "2023-06-01"}}
-                  "google" {:url (string base "/models?key=" key)}
-                  {:url (string base "/models") :headers {"authorization" (string "Bearer " key)}})
+      (let [req (provider/key-check-request id spec key)
             [ok r] (try [true (http/request (merge req {:timeout 15}))] ([e] [false (string e)]))]
         (cond (not ok) [:unreachable r]
               (= 200 (r :status)) [:works nil]
@@ -1831,13 +1826,10 @@
            "GET" (auxiliary-json)
            "POST" (let [body (request-json req)
                         p (body "provider") m (body "model")]
-                    (each v [p m]
-                      (unless (or (nil? v) (and (string? v) (not (empty? v))))
-                        (refuse 400 "invalid_request" "provider and model must be non-empty strings")))
+                    (check-target p m)
                     (unless (names? req "model") (refuse 400 "invalid_request" "model is required"))
                     (def effort (body "effort"))
-                    (unless (or (nil? effort) (string? effort))
-                      (refuse 400 "invalid_request" "effort must be a string or null"))
+                    (check-effort effort)
                     (when m
                       (when-let [why (model-unoffered (or p ((provider/target) "provider")) m)]
                         (refuse 400 "unknown_provider" why)))
@@ -1867,9 +1859,7 @@
            "GET" (decider-json)
            "POST" (let [body (request-json req)
                         p (body "provider") m (body "model")]
-                    (each v [p m]
-                      (unless (or (nil? v) (and (string? v) (not (empty? v))))
-                        (refuse 400 "invalid_request" "provider and model must be non-empty strings")))
+                    (check-target p m)
                     (unless (names? req "provider") (refuse 400 "invalid_request" "provider is required"))
                     (try (side/select-decider-model p :model m)
                       ([e] (refuse 400 "unknown_provider" (string e))))

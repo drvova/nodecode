@@ -60,9 +60,6 @@
   (unless (= "" t) (composer/show-status model t :error-p error-p :title title :wrap wrap))
   nil)
 
-(defn unoffered "What NAME answers a line it offers no row for." [name]
-  (string "/" name " offers no such choice; /" name " alone shows what it does"))
-
 # ------------------------------------------------------------------ /fork
 
 (defn unsent-fork-text

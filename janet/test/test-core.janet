@@ -36,6 +36,12 @@
   (check (deep= @["a" "b" "c\td"] (util/words "  a  b c\td ")) "the empty left out, a tab kept")
   (check (deep= @[] (util/words "   ")) "spaces alone are no word"))
 
+(deftest "a seeded id and what a patch did"
+  (check (= "ba7816bf-8f01-cfea-4141-40de5dae2223" (util/seeded-uuid "abc")) "SHA-256's first half, as a UUID")
+  (check (deep= ["Created" "Deleted" "Edited" "Edited"]
+                (tuple ;(map util/patch-verb ["--- /dev/null\n+++ b/x" "deleted file mode 100644" "@@ -1 +1 @@" nil])))
+         "a patch's verb"))
+
 (deftest "times in words"
   (check (deep= ["0.0s" "59.9s" "1m 00s" "59m 59s" "1h 00m" "26h 03m"]
                 (tuple ;(map util/elapsed-text [0 59999 60000 3599999 3600000 93780000]))) "an elapse")

@@ -107,18 +107,6 @@
     (websocket/message-reader (fn [b] (net/read stream 65536 b)) write buf))
   (fn [] (when-let [m (try (next-message) ([_] nil))] (string (m 1)))))
 
-(defn- line-reader [stream buf]
-  (fn []
-    (var line nil)
-    (var eof false)
-    (while (and (nil? line) (not eof))
-      (if-let [i (string/find "\n" buf)]
-        (do (set line (string (buffer/slice buf 0 i)))
-          (def rest (buffer/slice buf (inc i)))
-          (buffer/clear buf) (buffer/push buf rest))
-        (unless (net/read stream 65536 buf) (set eof true))))
-    line))
-
 # ------------------------------------------------------------- clients
 
 (defn- enqueue!
@@ -879,7 +867,7 @@
                    (set going false)))))))
   (send-raw! client {"type" "gateway_connect_challenge" "challenge_nonce" (client :nonce)
                      "protocol" {"min" 1 "max" 1}})
-  (def next-message (if ws (ws-reader stream buf write) (line-reader stream buf)))
+  (def next-message (if ws (ws-reader stream buf write) (util/line-reader stream buf)))
   (defer (do (put-in state [:clients id] nil)
            (mailbox/close! (client :outbox))
            (try (net/close stream) ([_] nil)))

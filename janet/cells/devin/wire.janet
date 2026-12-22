@@ -67,12 +67,7 @@
 
 # ------------------------------------------------------- small helpers
 
-(defn deterministic-uuid
-  "The leading 128 bits of SEED's SHA-256 in the 8-4-4-4-12 layout."
-  [seed]
-  (def h (util/hex (sys/sha256 seed)))
-  (string (string/slice h 0 8) "-" (string/slice h 8 12) "-" (string/slice h 12 16) "-"
-          (string/slice h 16 20) "-" (string/slice h 20 32)))
+(def deterministic-uuid "The leading 128 bits of SEED's SHA-256 in the 8-4-4-4-12 layout." util/seeded-uuid)
 
 (defn seed "PARTS joined by NUL, the way omp seeds a message id." [& parts]
   (string/join (map string parts) "\0"))

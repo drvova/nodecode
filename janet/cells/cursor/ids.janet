@@ -28,15 +28,11 @@
 
 (defn uuid "A random version-4 UUID (crypto.randomUUID)." [] ((ids :uuid)))
 
-(defn uuid-text "The first 32 HEX digits in the 8-4-4-4-12 layout." [h]
-  (string (string/slice h 0 8) "-" (string/slice h 8 12) "-" (string/slice h 12 16) "-"
-          (string/slice h 16 20) "-" (string/slice h 20 32)))
-
 (defn deterministic-uuid
   "The leading 128 bits of SEED's SHA-256 as a UUID-shaped string
   (utils/deterministic-id.ts): the same seed always names the same id."
   [seed]
-  (uuid-text (sha256-hex seed)))
+  (util/seeded-uuid seed))
 
 (defn base64url "BYTES in unpadded base64url." [bytes] (signin/base64url bytes))
 

@@ -212,9 +212,7 @@
   (def b (buffer (sys/random-bytes 16)))
   (put b 6 (bor 0x40 (band (b 6) 0x0f)))
   (put b 8 (bor 0x80 (band (b 8) 0x3f)))
-  (def h (util/hex b))
-  (string (string/slice h 0 8) "-" (string/slice h 8 12) "-" (string/slice h 12 16) "-"
-          (string/slice h 16 20) "-" (string/slice h 20)))
+  (util/uuid-text (util/hex b)))
 
 (defn jwt-claims
   "The claims of JWT TOKEN as a table, or nil when it is no JWT."

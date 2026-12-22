@@ -201,6 +201,17 @@
       (when (default-endpoints name) name)
       (when (= name "openai") "openai-responses")))
 
+(defn key-check-request
+  "The request that asks provider NAME whether it takes KEY: its model
+  listing, the key where its dialect sends it."
+  [name spec key]
+  (def d (dialect-of name spec))
+  (def base (string/trimr (or (get spec "base_url") (default-endpoints d) "") "/"))
+  (case d
+    "anthropic" {:url (string base "/models") :headers {"x-api-key" key "anthropic-version" "2023-06-01"}}
+    "google" {:url (string base "/models?key=" key)}
+    {:url (string base "/models") :headers {"authorization" (string "Bearer " key)}}))
+
 (var credential-command-seconds "How long a !command key may run." 10)
 
 (defn- key-command

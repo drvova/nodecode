@@ -221,6 +221,12 @@
     (buffer/push-byte out ch))
   (string (if neg "-" "") out))
 
+(defn patch-verb "What PATCH, a file's diff, did to it: Created, Deleted or Edited." [patch]
+  (def patch (string (or patch "")))
+  (cond (or (string/find "new file mode" patch) (string/find "--- /dev/null" patch)) "Created"
+        (or (string/find "deleted file mode" patch) (string/find "+++ /dev/null" patch)) "Deleted"
+        "Edited"))
+
 (defn words "The words of TEXT: what single spaces part, the empty left out." [text]
   (filter |(not (empty? $)) (string/split " " text)))
 
@@ -340,6 +346,13 @@
   out)
 
 (defn sha256-hex [s] (hex (sys/sha256 (string s))))
+
+(defn uuid-text "The first 32 HEX digits in a UUID's 8-4-4-4-12 layout." [h]
+  (string (string/slice h 0 8) "-" (string/slice h 8 12) "-" (string/slice h 12 16) "-"
+          (string/slice h 16 20) "-" (string/slice h 20 32)))
+
+(defn seeded-uuid "The leading 128 bits of SEED's SHA-256 in a UUID's layout." [seed]
+  (uuid-text (sha256-hex seed)))
 
 # ---------------------------------------------------------------------- ids
 
@@ -1030,6 +1043,21 @@
 # pending.  Allocation meanwhile is bounded by the raised interval.
 (var- connecting 0)
 (var- saved-interval nil)
+
+(defn line-reader
+  "A function answering STREAM's next line, read through BUF, or nil at its
+  end."
+  [stream buf]
+  (fn []
+    (var line nil)
+    (var eof false)
+    (while (and (nil? line) (not eof))
+      (if-let [i (string/find "\n" buf)]
+        (do (set line (string (buffer/slice buf 0 i)))
+          (def rest (buffer/slice buf (inc i)))
+          (buffer/clear buf) (buffer/push buf rest))
+        (unless (net/read stream 65536 buf) (set eof true))))
+    line))
 
 (defn connect
   "net/connect, with collection held off until the connection is made."

@@ -57,9 +57,7 @@
   [lane method path body &opt seconds]
   (def r (if lane (await-command lane {"type" "admin" "op" "api" "args" [method path body]} (or seconds 60))
            @{"status" "rejected" "message" "not connected"}))
-  (if (= "accepted" (r "status"))
-    (json/decode (get-in r ["response" "value"] "null"))
-    (error (string (r "message")))))
+  (client/admin-value r))
 
 (defn subscribe "Subscribe the connection to the lane's session." [lane]
   (unless (lane :closed)

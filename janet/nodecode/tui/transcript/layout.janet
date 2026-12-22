@@ -891,12 +891,7 @@
   (or (tool-note row)
       (unless (empty? files)
         # A file that was not there before was created, one now gone deleted.
-        (defn verb [f]
-          (def patch (string (or (f "patch") "")))
-          (cond (or (string/find "new file mode" patch) (string/find "--- /dev/null" patch)) "Created"
-                (or (string/find "deleted file mode" patch) (string/find "+++ /dev/null" patch)) "Deleted"
-                "Edited"))
-        (def verbs (distinct (map verb files)))
+        (def verbs (distinct (map |(util/patch-verb ($ "patch")) files)))
         (def lead (if (= 1 (length verbs)) (first verbs) "Changed"))
         (if (= 1 (length files))
           (when-let [path (format/text? ((first files) "path"))] (string lead " " path))
