@@ -392,7 +392,7 @@
          # it keeps a pin (gateway/materialize-standby).
          (shared
            (if-let [sb (standby sid)]
-             (let [t (first (util/clip-words title 64))]
+             (let [t (first (tfmt/session-name title))]
                (put sb :title (if (empty? (string/trim t)) nil t))
                # The name now in effect, as set-title! answers: cleared, a fork's `Fork of ...'.
                @{"session_id" sid "title" (gateway/shown-name sid) "pending" true})

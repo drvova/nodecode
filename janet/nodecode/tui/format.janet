@@ -190,7 +190,8 @@
 (def- terminal-escape
   ~(+ (* "\e[" (any (range "0?")) (any (range " /")) (range "@~"))
       (* "\e]" (any (if-not (+ "\a" "\e\\") 1)) (+ "\a" "\e\\" -1))
-      (* "\e" (? 1))))
+      (* "\e" (? (range " ~")))
+      (* "\xC2" (range "\x80\x9F"))))
 
 (defn plain-error-text
   "TEXT with its terminal escapes and control bytes gone (a tab kept, a CR
@@ -199,6 +200,21 @@
   (def t (peg/replace-all terminal-escape "" (string/replace-all "\r\n" "\n" (string (or text "")))))
   (string/trimr (string/join (seq [b :in t :when (or (>= b 32) (= b 9) (= b 10) (= b 13))]
                                (if (= b 13) "\n" (if (= b 127) "" (string/from-bytes b)))) "")))
+
+(defn- unpictured
+  "TEXT with the Control Pictures ui/text's display-text writes read back
+  as the controls they stand for, one for C1 dropped."
+  [text]
+  (peg/replace-all ~(* "\xE2\x90" (<- (+ (range "\x80\x9F") "\xA1" "\xA6")))
+                   (fn [_ [b]] (case b 0xA1 "\x7F" 0xA6 "" (string/from-bytes (- b 0x80))))
+                   text))
+
+(defn session-name
+  "NAME as a session's name: one line without the terminal escapes and
+  control bytes a paste may carry, or their pictures, as the composer holds
+  them, of at most 64 characters: [NAME CUT], as util/clip-words cuts."
+  [name]
+  (util/clip-words (plain-error-text (unpictured name)) 64))
 
 (defn- stack-context?
   "Whether LINE (raw, its indent kept) is a trace's context rather than what

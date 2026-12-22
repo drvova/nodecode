@@ -1702,4 +1702,14 @@
 (deftest "/index searches for the words in quotes, not the quotes"
   (check (string/has-prefix? "Nothing kept mentions “zzqx yy”:" ((slash "/index \"zzqx yy\"") "text")) ((slash "/index \"zzqx yy\"") "text")))
 
+(deftest "a session's name keeps no escape code or control byte, given to it or to a fork standing by"
+  (def sid (turn/new-session :cwd (workspace)))
+  (defn name [id text] ((cells/api "POST" (string "/api/gateway/sessions/" id "/title") {"title" text}) "title"))
+  (check (= "red name" (name sid "\e[31mred \e[0mname")))
+  (check (= "a bcd" (name sid "a\tb\0c\ad")))
+  (check (= "a bcd" (gateway/shown-name sid)) (gateway/shown-name sid))
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (check (= "red fork" (name child "\e[31mred\e[0m fork")) "standing by"))
+
 (finish)

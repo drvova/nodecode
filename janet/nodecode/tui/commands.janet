@@ -430,7 +430,7 @@
   refusal (else said as one); LANDS runs (fn [model]) as the name lands,
   before it is said; AFTER runs with the name once named."
   [model sid text &named refuse lands after]
-  (def [title cut] (util/clip-words text 64))
+  (def [title cut] (format/session-name text))
   (def cut-note (case cut
                   :word " · cut at a word (64-character limit)"
                   :chars " · cut to 64 characters"

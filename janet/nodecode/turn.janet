@@ -501,7 +501,7 @@
   name its first prompt makes.  Every attached surface is told the name now
   in effect.  Returns it."
   [sid title &named turn]
-  (def t (first (util/clip-words title 64)))
+  (def t (first (format/session-name title)))
   # Written from TURN's prompt, the name says so: a head move off that
   # turn takes it away (checkpoint/settle-auto-title).
   (store/append (organism/store) sid store/title-kind (if turn @{"title" t "turn_id" turn} @{"title" t}))

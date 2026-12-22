@@ -6774,4 +6774,20 @@ print(json.dumps(res))
   (run-line (do (history/replace-composer-text model "") model) (string "/btw " (string/repeat "x" 4000)))
   (check (= 4000 (length (get-in (last calls) [2 "question"] ""))) "a question of 4,000 characters is asked"))
 
+(deftest "/rename with a name copied with its colour codes names the session by its words alone"
+  (def was commands/api-call)
+  (def named @[])
+  (set commands/api-call (fn [model method path body then & _] (array/push named (body "title")) (then model body)))
+  (def model (frame-model 100 30))
+  (each [pasted name] [["\e[31mred \e[0mname" "red name"] ["a\tb\0c\ad\e]0;title\ae" "a bcde"]
+                       ["\e日本 \xC2\x9bé" "日本 é"]
+                       # Cut by what it reads, not by its codes.
+                       [(string (string/repeat "\e[1m" 30) "short") "short"]]
+    (type-string model "/rename ")
+    (frame/update model (msg/paste pasted))
+    (press model :enter)
+    (check (= name (last named)) (string/format "%q is named %q" pasted (last named)))
+    (check (= (string "Named: " name) (status-said model)) (status-said model)))
+  (set commands/api-call was))
+
 (finish)

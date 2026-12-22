@@ -1458,7 +1458,7 @@
   characters gone, and each space copied from a page a plain one -- but in
   a PATH, whose file may be named with one."
   [text &opt path]
-  (def plain (string/replace-all "\t" " " (peg/replace-all '(* "\xC2" (range "\x80\x9F")) "" (format/plain-error-text text))))
+  (def plain (string/replace-all "\t" " " (format/plain-error-text text)))
   (string/join (filter |(not (empty? $)) (map string/trim (string/split "\n" (if path plain (util/plain-spaced plain))))) " "))
 
 (defn dialog-input-insert
