@@ -33,6 +33,7 @@
 (import ./model :as m)
 (import ./composer)
 (import ./slash)
+(import ./format)
 (import ./editor)
 (import ./paint)
 (import ./transcript/layout :as lay)
@@ -297,12 +298,16 @@
         (r :found-in-place) ["" (r :label)]
         [(r :label) (r :key) (r :detail) ;(if (bytes? (r :search)) [(r :search)] [])]))
 
-(defn picker-query
-  "What DIALOG's search asks for: \"\" while it holds only blanks, which
-  name no row -- the list stands whole, and no matcher is handed them."
-  [dialog]
-  (def search (or (dialog :search) ""))
-  (if (util/blank? search) "" search))
+(defn query-words
+  "What a search holding TEXT asks for: its words, one space between them
+  whatever stood there (two blanks, a no-break space copied from a page);
+  \"\" while it holds only blanks, which name no row -- the list stands
+  whole, and no matcher is handed them."
+  [text]
+  (util/one-line (util/plain-spaced text)))
+
+(defn picker-query "What DIALOG's search asks for (query-words)." [dialog]
+  (query-words (dialog :search)))
 
 (defn picker-visible-rows
   "The rows DIALOG shows: the selected tab's, then those the query answers,
@@ -1377,6 +1382,15 @@
   (def fits (util/clip-chars text (max 0 (- most (util/char-count (f :text))))))
   (field/insert f fits)
   (< (length fits) (length text)))
+
+(defn pasted-line
+  "Pasted TEXT as the one line a field takes: its lines joined with a space,
+  not glued end to end, a tab a space, terminal colour codes and control
+  characters gone, and each space copied from a page a plain one -- but in
+  a PATH, whose file may be named with one."
+  [text &opt path]
+  (def plain (string/replace-all "\t" " " (peg/replace-all '(* "\xC2" (range "\x80\x9F")) "" (format/plain-error-text text))))
+  (string/join (filter |(not (empty? $)) (map string/trim (string/split "\n" (if path plain (util/plain-spaced plain))))) " "))
 
 (defn dialog-input-insert
   "TEXT put in DIALOG's field at its caret, held to :input-max characters.
@@ -3075,23 +3089,22 @@
   (composer/show-status model (string "Pasted text cut: this field holds at most " (util/grouped most) " characters") :about dialog))
 
 (defn picker-dialog-paste
-  "Route pasted TEXT to the open dialog as one typed line.  True when it landed."
+  "Route pasted TEXT to the open dialog as one typed line, at its field's or
+  its search's caret.  True when it landed."
   [model text]
   (def dialog (current model))
-  # Lines join with a space, not glued end to end.
-  (def line (string/join (filter |(not (empty? $)) (map |(string/trim $ " \t\r") (string/split "\n" (or text "")))) " "))
-  (def line (string/join (filter |(not= "" $) (peg/match ~(any (+ (/ (set "\t\r\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0b\x0c\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f") "") (<- 1))) line)) ""))
+  (def line (pasted-line text (and dialog (dialog :input-path))))
   (when (and dialog (pos? (length line)))
     (cond
       (sheet? dialog) (do ((dialog :paste) model dialog line) true)
-      # Pasted lines join with a space at the caret, not glued end to end.
       (dialog :input-label)
       (do (when (dialog-input-insert dialog line) (say-paste-cut model dialog (dialog :input-max))) true)
       (and (dialog :step) (not= :provider (dialog :step)) (not (dialog :searchable))) nil
       (dialog :searchable)
-      (do (picker-search-mutate dialog (let [t (string (dialog :search) line)]
-                                         (if (> (length t) keys/max-dialog-search-chars)
-                                           (string/slice t 0 keys/max-dialog-search-chars) t)))
+      (let [f @{:text (or (dialog :search) "") :caret (picker-search-caret dialog)}]
+        (when (insert-held f line keys/max-dialog-search-chars) (say-paste-cut model dialog keys/max-dialog-search-chars))
+        (picker-search-mutate dialog (f :text))
+        (put dialog :search-caret [(dialog :search) (f :caret)])
         (picker-notify-highlight model dialog)
         true))))
 

@@ -7026,4 +7026,61 @@
       # Measured a row at a time this is some milliseconds; it was minutes.
       (check (< (slowest 0) 1) (string label " " piece ": " (slowest 0) " s")))))
 
+(deftest "a search pasted from a page finds what its words name, in a list and in a sheet"
+  (def labels ["Claude Sonnet 5.6" "Claude Haiku 5.5" "Colour fork"])
+  (defn list-of []
+    (def model (frame-model 80 24))
+    (def d (dialog/open-picker-dialog model "Models" (map |(dialog/picker-row :label $ :value $) labels)
+                                      (fn [&] nil) :searchable true))
+    [model d :search (fn [] (map |($ :label) (dialog/picker-visible-rows d)))])
+  (defn sheet-of []
+    (def model (frame-model 80 24))
+    (def s (sheet/open-list-sheet model "Things" (map |@{:label $ :value $} labels) (fn [i] [["x"]]) [["esc" "close"]]))
+    [model s :query (fn [] (map |($ :label) (sheet/list-sheet-visible s)))])
+  (each make [list-of sheet-of]
+    (each [pasted held found]
+      [["Sonnet\u00a05.6" "Sonnet 5.6" "Claude Sonnet 5.6"]
+       ["\ufeffSonnet\u3000\u200b5.6\u200b" "Sonnet 5.6" "Claude Sonnet 5.6"]
+       ["Colour\tfork" "Colour fork" "Colour fork"]
+       ["\e[31mColour\e[0m\r\nfork\n" "Colour fork" "Colour fork"]
+       ["Hai\xC2\x85ku\x07" "Haiku" "Claude Haiku 5.5"]]
+      (def [model d field shown] (make))
+      (frame/update model (msg/paste pasted))
+      (check (= held (d field)) (string/format "%q is held as %q" pasted (d field)))
+      (check (deep= [found] (tuple ;(shown))) (string/format "%q finds %q" pasted (shown))))
+    # What shows nothing is no search.
+    (def [model d field shown] (make))
+    (frame/update model (msg/paste "\u200b\ufeff"))
+    (check (= "" (d field)) "a paste of nothing seen leaves the search empty")
+    (check (= 3 (length (shown))))
+    # Typed blanks, two or a wide one, are one.
+    (each typed ["Colour  fork" "Colour\u3000fork"]
+      (def [model d field shown] (make))
+      (each c (peg/match ~(any (<- (+ "\u3000" 1))) typed) (press model c))
+      (check (deep= ["Colour fork"] (tuple ;(shown))) (string/format "%q typed finds %q" typed (shown))))
+    # A paste goes in at the caret, and is cut on a character's start.
+    (def [model d field shown] (make))
+    (type-string model "fork")
+    (frame/update model (msg/key "a" :mod msg/mod-ctrl))
+    (frame/update model (msg/paste "Colour "))
+    (check (= "Colourfork" (d field)) (d field))
+    (press model " ")
+    (check (= "Colour fork" (d field)) "the caret stands after what was pasted")
+    (def [model d field] (make))
+    (frame/update model (msg/paste (string "a" (string/repeat "日" 200))))
+    (check (= (string "a" (string/repeat "日" 127)) (d field)) "whole characters only")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (rows-carry? rows "Pasted text cut: this field holds at most 128") (string "and the cut is said:\n" (string/join rows "\n")))))
+
+(deftest "a name field takes a paste as one clean line; a path's own spaces stay"
+  (def model (frame-model 100 30))
+  (each [path pasted held]
+    [[nil "two\nlines\there \e[31mred" "two lines here red"]
+     [nil "Sonnet\u00a05.6 " "Sonnet 5.6"]
+     [true "/tmp/Shot 3.04\u202fPM.tar.gz\n" "/tmp/Shot 3.04\u202fPM.tar.gz"]]
+    (def d (dialog/picker-dialog :title "T" :input-label "Name" :input "" :input-path path))
+    (dialog/set-dialog model d)
+    (frame/update model (msg/paste pasted))
+    (check (= held (d :input)) (string/format "%q" (d :input)))))
+
 (finish)

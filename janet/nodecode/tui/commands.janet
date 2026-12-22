@@ -964,7 +964,7 @@
                           out))
   # While a search is typed every fork is drawn, so a fork is found by its
   # title, and the match keeps tree order: a fork stays under its session.
-  (defn searching? [] (not (empty? (string/trim (or (d :search) "")))))
+  (defn searching? [] (not (empty? (dialog/picker-query d))))
   (var drawn-searching false)
   (defn rebuild [model]
     (set drawn-searching (searching?))
@@ -1026,7 +1026,7 @@
     (def shown (if (searching?)
                  (let [all (sessions-fold-rows entries by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") true)
                                                (m/session-id model) nil nil)
-                       found (tabseq [r :in all :when ((d :search-match) r (d :search))] (r :value) true)]
+                       found (tabseq [r :in all :when ((d :search-match) r (dialog/picker-query d))] (r :value) true)]
                    (filter |(found ($ "id")) entries))
                  entries))
     (eachp [i t] (sessions-folder-tabs shown by-id here) (put (get (d :tabs) i) :count (t :count))))
@@ -2370,7 +2370,7 @@
           (if (= v :here)
             (run-export model here)
             (let [d (dialog/picker-dialog :title "Export as Markdown" :kind :export
-                                          :input-label "Path" :input ""
+                                          :input-label "Path" :input "" :input-path true
                                           :input-context "A folder or a file, from this session's folder"
                                           :hint "enter save  esc back")]
               (put d :on-input (fn [model text]

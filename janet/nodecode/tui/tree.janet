@@ -1106,7 +1106,7 @@
   search's, not the fold's.  => true when the fold moved."
   [model dialog direction]
   (def state (dialog :tree-fold))
-  (when (and state (empty? (string/trim (or (dialog :search) ""))))
+  (when (and state (empty? (dialog/picker-query dialog)))
     (def value (dialog/picker-highlighted-value dialog))
     (def turn-id (and value (value :turn-id)))
     (when (and (string? turn-id) ((state :turns) turn-id))
@@ -1200,7 +1200,7 @@
       (when (and (node :start) (nil? (node :ending))
                  (if (string? running) (= running (node :id)) (node :head-p)))
         (put node :running true))))
-  (put state :searching (truthy? (pos? (length (string/trim (or (d :search) ""))))))
+  (put state :searching (not (empty? (dialog/picker-query d))))
   (def rows (tree-fold-rows state))
   (put d :tree-fold state)
   (put d :rows rows)
@@ -1212,7 +1212,7 @@
   # A search lists its rows apart from the graph, and the header counts
   # them: ` 1 matching ·  6 turns · 2 branches'.
   (put d :on-search (fn [d text]
-                      (def searching (truthy? (pos? (length (string/trim text)))))
+                      (def searching (not (empty? (dialog/query-words text))))
                       (unless (= searching (truthy? (state :searching)))
                         (put state :searching searching)
                         (put d :rows (tree-fold-rows state))
@@ -1256,7 +1256,7 @@
                            # turn row still offers the moves: a rewind of it).
                            (def stays (and turn (not on-turn) (turn :head-p)))
                            # A turn with no calls has nothing to fold; nor has a search's list.
-                           (def no-fold (or (pos? (length (string/trim (or (d :search) ""))))
+                           (def no-fold (or (not (empty? (dialog/picker-query d)))
                                             (and on-turn (empty? (or (and turn (turn :calls)) [])))))
                            (filter |(not (or (and stays (= "enter" ($ 0))) (and no-fold (= "←→" ($ 0)))))
                                    (get dialog/footer-hint-sets :session-tree)))

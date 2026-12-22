@@ -907,13 +907,14 @@
   to reopen the page the field was opened from.  An empty field is refused with EMPTY, the words that
   ask for what goes in it, before ACT sees it.  INPUT-CONTEXT, the line
   under the field, may be a function of its text, said again as it is
-  typed.  NARROW, SUBTITLE's words in the order a narrow panel wants them."
-  [model context field-label subtitle act &named narrow empty input-context hint back search]
+  typed.  NARROW, SUBTITLE's words in the order a narrow panel wants them.
+  PATH: what goes in it names a file, pasted as it is."
+  [model context field-label subtitle act &named narrow empty input-context hint back search path]
   (def context-for (when (function? input-context) input-context))
   (def d (dialog/picker-dialog :title "Profiles" :kind :profiles :context context :subtitle subtitle
                                # A window too short for the subtitle pages it with PgUp/PgDn.
                                :subtitle-narrow narrow :summary-scrolls true
-                               :input-label field-label :input ""
+                               :input-label field-label :input "" :input-path path
                                :input-context (if context-for (context-for "") (or input-context ""))
                                :input-context-for context-for
                                :hint (or hint "enter go  esc back")))
@@ -1045,11 +1046,11 @@
           :unuse (done model (with-refusal |(profiles/profile-command ["use" "default"] :command "/profile")))
           :export (open-field model (string " Export " name) "Archive path" "Where the tar.gz goes: a folder or a file"
                               (path-act name |(profiles/profile-command ["export" name $] :command "/profile"))
-                              :empty "Type where the archive goes first" :back (back-to :export))
+                              :empty "Type where the archive goes first" :back (back-to :export) :path true)
           :export-whole (open-field model (string " Export " name " whole") "Archive path"
                                     "Its keys and store ride with it: keep it where you keep passwords"
                                     (path-act name |(profiles/profile-command ["export" name $ "--whole"] :command "/profile"))
-                                    :empty "Type where the archive goes first" :back (back-to :export-whole))
+                                    :empty "Type where the archive goes first" :back (back-to :export-whole) :path true)
           :from (open-profile-create model :from name :back (back-to :from))
           :update (run-remote model ["update" name] "/profile" "Pulling" (string name "'s distribution")
                               (fn [model ok v]
@@ -1092,7 +1093,7 @@
     :new-all (open-profile-create model :clone :all :back value :search search)
     :import (open-field model " Bring in" "Archive" "The tar.gz an export wrote: the profile is named as it says"
                         (path-act nil |(profiles/profile-command ["import" $] :command "/profile" :runs shell-runs))
-                        :empty "Paste the archive's path first" :back value :search search)
+                        :empty "Paste the archive's path first" :back value :search search :path true)
     :install (open-field model " Install" "Repository" "A git repository laid out as a home, with a profile.jsonc naming it"
                          install-typed
                          :empty "Paste the repository's URL first" :back value :search search)))
@@ -1482,7 +1483,7 @@
      (row :label "A folder…" :value :folder :detail "another harness's home at a path")]
     (fn [model v]
       (if (= v :folder)
-        (let [d (dialog/picker-dialog :title "Import" :input-label "Folder" :input ""
+        (let [d (dialog/picker-dialog :title "Import" :input-label "Folder" :input "" :input-path true
                                       :input-context "another coding agent's home, from this session's folder"
                                       :hint "enter read  esc back")]
           # Enter on an empty field asks for a folder, under the field (it

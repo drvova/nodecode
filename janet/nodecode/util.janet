@@ -131,6 +131,20 @@
   (def line (string/join (filter |(not (empty? $)) (peg/match ~(any (+ (<- (some (if-not :s 1))) :s)) text)) " "))
   (if cap (clip-ellipsis line cap ellipsis) line))
 
+(def- wide-spaces
+  "The Unicode spaces text copied from a page or a chat carries where a
+  space is meant: no-break, en to hair, narrow no-break, ideographic."
+  ["\u00a0" "\u1680" "\u2000" "\u2001" "\u2002" "\u2003" "\u2004" "\u2005" "\u2006"
+   "\u2007" "\u2008" "\u2009" "\u200a" "\u202f" "\u205f" "\u3000"])
+
+(def- unseen "The zero-width space and the byte order mark, which show nothing." ["\u200b" "\ufeff"])
+
+(defn plain-spaced
+  "TEXT (nil as empty) with each wide space a plain one and what shows
+  nothing left out: the words as they are read on the screen."
+  [text]
+  (string (peg/replace-all ~(+ ,;unseen) "" (peg/replace-all ~(+ ,;wide-spaces) " " (or text "")))))
+
 (defn paragraphs
   "TEXT's paragraphs, each on one line: hard-wrapped source text (a prompt)
   split at its blank lines, a single line break read as a space."

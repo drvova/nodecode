@@ -396,9 +396,9 @@
   (`channel': Telegram, Slack, Discord), after every row found by its own
   words."
   [sheet]
-  (def q (sheet :query))
+  (def q (dialog/query-words (sheet :query)))
   (def items (sheet :items))
-  (if (util/blank? q) items
+  (if (empty? q) items
     (do
       (def own @[])
       (def under @[])
@@ -661,6 +661,25 @@
         (item-list sheet pane {:pad [0 (dec pad)]} true)])
     (key-row sheet pane {:pad [0 pad]})))
 
+(defn- list-sheet-search
+  "SHEET's search edited to Q, a key's or a paste's: the list narrowed to it."
+  [sheet q]
+  # The row it rested on stays while the new words still show it, if the
+  # operator picked it or the search was cleared or widened; else the best
+  # match.  Fewer characters anywhere (the caret moves) widen it.
+  (def widened (< (length q) (length (sheet :query))))
+  # Out of a search nothing matched, the pick comes back.
+  (def chosen (let [c (list-sheet-chosen sheet)]
+                (if c
+                  (and (or widened (= c (sheet :picked))) c)
+                  (and widened (sheet :picked)))))
+  (put sheet :query q)
+  (put sheet :sel (or (and chosen (find-index |(= $ chosen) (list-sheet-visible sheet))) 0))
+  (list-sheet-move sheet 0)
+  # Stacked, the open detail hides the list: typing goes back to it, the
+  # search and what it found in view, rather than swap the detail unseen.
+  (when (sheet :stacked) (put sheet :open nil)))
+
 (defn list-sheet-key
   "The list sheet's keys: ON-KEY first (truthy when it took K), then the
   selection, the detail's scroll, Right/Left, Enter, Space (space-acts?),
@@ -691,25 +710,7 @@
                                                 ((sheet :on-enter) model sheet i))
     # In a search a space is one of its words, unless the row is picked.
     (and (= code " ") (sheet :on-space) (space-acts? sheet)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-space) model sheet i))
-    (sheet-type-query sheet k
-                      (fn [q]
-                        # The row it rested on stays while the new words still
-                        # show it, if the operator picked it or the search was
-                        # cleared or widened; else the best match.
-                        # Fewer characters anywhere (the caret moves) widen it.
-                        (def widened (< (length q) (length (sheet :query))))
-                        # Out of a search nothing matched, the pick comes back.
-                        (def chosen (let [c (list-sheet-chosen sheet)]
-                                      (if c
-                                        (and (or widened (= c (sheet :picked))) c)
-                                        (and widened (sheet :picked)))))
-                        (put sheet :query q)
-                        (put sheet :sel (or (and chosen (find-index |(= $ chosen) (list-sheet-visible sheet))) 0))
-                        (list-sheet-move sheet 0)
-                        # Stacked, the open detail hides the list: typing
-                        # goes back to it, the search and what it found in
-                        # view, rather than swap the detail unseen.
-                        (when (sheet :stacked) (put sheet :open nil)))) nil
+    (sheet-type-query sheet k |(list-sheet-search sheet $)) nil
     (= code :escape)
     # Stacked, the detail stands where the list was: Esc goes back to the
     # list first.  The search cleared, the selection stays on its item.
@@ -739,7 +740,12 @@
                       (paint-sheet model sheet width height [110 32 (+ 9 (length (or (sheet :items) [])))]
                                    list-sheet-wide list-sheet-stacked)))
   (put sheet :key list-sheet-key)
-  (put sheet :paste (fn [model sheet text] (put sheet :query (string (sheet :query) text)) (put sheet :sel 0)))
+  (put sheet :paste (fn [model sheet line]
+                      (def f @{:text (sheet :query) :caret (query-caret sheet)})
+                      (when (dialog/insert-held f line keys/max-dialog-search-chars)
+                        (dialog/say-paste-cut model sheet keys/max-dialog-search-chars))
+                      (list-sheet-search sheet (f :text))
+                      (put sheet :query-caret [(sheet :query) (f :caret)])))
   (put sheet :wheel (fn [model sheet delta x y]
                       (def [lx ly lw lh] (or (sheet :list-rect) [-1 -1 0 0]))
                       # X, Y are the frame's cells; the rect is the sheet's.
