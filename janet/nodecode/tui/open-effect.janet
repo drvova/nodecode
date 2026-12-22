@@ -16,6 +16,7 @@
 (import ../util)
 (import ../paths)
 (import ../term/program)
+(import ./model :as m)
 
 (defn terminal-tab-command
   "[COMMAND DETACH]: the command that runs ARGV in a new tab of the terminal
@@ -24,7 +25,7 @@
   environment GETENV reads names no terminal this shell can drive.  The
   innermost wins: a tmux inside kitty opens a tmux window."
   [argv &named directory title getenv darwin]
-  (default directory (os/cwd))
+  (default directory (m/shell-folder))
   (default title "nodecode")
   (default getenv os/getenv)
   (default darwin (= :macos (os/which)))

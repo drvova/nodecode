@@ -17,6 +17,7 @@
 (import ./theme)
 (import ./composer)
 (import ./prompt-stash)
+(import ./model :as m)
 (import ./transcript/layout :as lay)
 
 (def seg lay/seg)
@@ -75,7 +76,7 @@
   (tui/prompt-stash's moves)."
   [call model then]
   (def move (prompt-stash/begin-move model "Starting a new session…"))
-  (call model {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}
+  (call model {"type" "create_session" "request" {"cwd" (m/shell-folder) "kind" "shell"}}
         (fn [model r]
           (when (prompt-stash/arrive model move)
             (def sid (get-in r ["response" "session_id"]))

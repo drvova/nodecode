@@ -1054,11 +1054,26 @@
   [model]
   (when (model :rewound-to-start) "/redo goes forward, /tree lists every turn"))
 
+(var- shell-folder-seen "The folder shell-folder last read." nil)
+
+(defn shell-folder
+  "The folder this shell runs in, first read at launch: once that folder is
+  deleted the system names it no more, and this still does."
+  []
+  (try (set shell-folder-seen (os/cwd)) ([e] (or shell-folder-seen (error e)))))
+
+(defn shell-folder-gone
+  "What to say when the shell's folder is no longer there, or nil."
+  []
+  (def folder (shell-folder))
+  (unless (util/dir? folder)
+    (string "The folder " (util/home-abbreviated folder) " is gone: start nodecode in another one")))
+
 (defn session-directory
   "The folder MODEL's session works in, where its tools run: the one the
   session says (:session-cwd), else this shell's."
   [model]
-  (or (model :session-cwd) (os/cwd)))
+  (or (model :session-cwd) (shell-folder)))
 
 (defn make-model
   "A fresh TUI model for SESSION-ID; CLIENT is the gateway lane

@@ -18,6 +18,7 @@
 (import ./editor)
 (import ./history)
 (import ./composer)
+(import ./model :as m)
 
 (def kept-lines
   "The most output lines a `!' command keeps, its last ones: the view and
@@ -77,7 +78,7 @@
   lines oldest last, :written, :exit (nil while it runs; the status, or the
   text of why it never ran)."
   [line &opt directory]
-  (def bang @{:line line :directory (or directory (os/cwd)) :lines @[] :written 0 :exit nil :stopped false})
+  (def bang @{:line line :directory (or directory (m/shell-folder)) :lines @[] :written 0 :exit nil :stopped false})
   (try
     (let [[r w] (os/pipe)
           # Windows: Janet makes the spawn's stdio files streams, and NUL
@@ -182,6 +183,9 @@
   (def line (draft-local-command text))
   (when (empty? line)
     (composer/show-status model "Type a command after ! to run it here" :error-p true)
+    (break nil))
+  (when-let [gone (m/shell-folder-gone)]
+    (composer/show-status model gone :error-p true)
     (break nil))
   (history/note-submitted-prompt model text)
   (editor/reset (model :editor))

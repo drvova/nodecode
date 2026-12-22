@@ -757,7 +757,9 @@
     # `!' runs the rest here, on this shell's machine, and nothing goes to
     # the session (tui/local-command.janet).
     (local-command/draft-local-command text)
-    [model (local-command/run-local-command model (composer/expand-composer-pastes model text))]
+    (let [line (composer/expand-composer-pastes model text)]
+      (put model :submitted line)
+      [model (local-command/run-local-command model line)])
     # A slash line nobody answers to, and no dropdown row under it: said,
     # the line kept to fix.
     (let [[name] (or (slash/parse-slash-input text) [nil])
@@ -802,6 +804,7 @@
           # What was pasted runs with the line; a refusal puts its marker
           # back (composer/refuse-line), so its paste is kept.
           line (composer/expand-composer-pastes model text)]
+      (put model :submitted line)
       (history/note-submitted-prompt model line)
       (editor/reset ed)
       (composer/show-status model nil)
@@ -821,6 +824,7 @@
       # History keeps the words sent, pastes in: a marker outlives its paste;
       # a `//' escape too, so a recalled line goes as the prompt it was.
       (history/note-submitted-prompt model (slash/escaped-text text-out))
+      (put model :submitted (slash/escaped-text text-out))
       (composer/show-status model nil)
       (pin-transcript-bottom model)
       (if (and running (not queue))
@@ -1568,6 +1572,7 @@
     (let [line (dialog/picker-typed-command dlg)]
       (dialog/dismiss-chain model)
       (history/note-submitted-prompt model line)
+      (put model :submitted line)
       (set cmd ((run-slash model line) 1)))
     # An open dialog owns every remaining key.
     dlg (dialog/picker-dialog-key model k)
@@ -1729,7 +1734,18 @@
   edge scroll, the animations' clocks)."
   @[])
 
-(defn update
+(defn- say-raise
+  "A fold of what the person did raised ERR: said in the composer, naming
+  the command it stopped, and the line it had taken (:submitted) back to
+  fix or to send again.  The program logs the error itself."
+  [model err]
+  (def line (model :submitted))
+  (def [_ _ command] (or (and line (slash/parse-slash-input line)) [nil nil nil]))
+  (def said (string (if command (string "/" command) "That") " did not work: " err))
+  (if line (composer/refuse-line model (string/trim line) said)
+    (composer/show-status model said :error-p true)))
+
+(defn- fold-message
   "Fold MSG into MODEL: [model cmd quiet]."
   [model m]
   (var cmd nil)
@@ -1843,6 +1859,20 @@
     (composer/note-status-rows model)
     (m/sync-viewport-geometry model))
   [model cmd quiet])
+
+(defn update
+  "Fold MSG into MODEL: [model cmd quiet].  A raise while folding what the
+  person did (a key, a click, a paste, an answer they asked for) is said to
+  them, their line kept (say-raise), and raised on for the log: an empty
+  composer and no word is never what a fault looks like."
+  [model m]
+  (put model :submitted nil)
+  (try (fold-message model m)
+    ([err fib]
+      (when (or (index-of (m :type) [:key :paste :off-loop :external-edited])
+                (and (= :mouse (m :type)) (= :click (m :kind))))
+        (say-raise model err))
+      (propagate err fib))))
 
 # The light's clock: a place whose old words have gone out, or a glowing
 # mark, is a render; a moving ember, fade or glint is the frame's paint.

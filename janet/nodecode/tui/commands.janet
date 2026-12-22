@@ -867,7 +867,7 @@
   (def tail (if restored (string " · " (string/ascii-lower (string/slice restored 0 1)) (string/slice restored 1)) ""))
   (def untitled (when (and (nil? title) sid)
                    (string "Opened " sid " (untitled"
-                           (if (and (string? cwd) (pos? (length cwd)) (not (util/same-path? cwd (os/cwd))))
+                           (if (and (string? cwd) (pos? (length cwd)) (not (util/same-path? cwd (m/shell-folder))))
                              (string ", in " (util/home-abbreviated cwd)) "")
                            ")" tail)))
   # One row, never wrapped: a name cut under eight columns says nothing,
@@ -2229,7 +2229,7 @@
   path from HERE, the session's folder (~/ the home's; default this shell's),
   NAME inside it when it is a folder, NAME in HERE when ARGS is empty."
   [args name &opt here]
-  (def here (or here (os/cwd)))
+  (def here (or here (m/shell-folder)))
   (def args (string/trim args))
   (def given (unless (empty? args) (util/resolve-path args here)))
   (cond (nil? given) (util/path-join here name)
@@ -2294,7 +2294,7 @@
   written there and where to export instead (the system's words, ERR, name
   an open mode, not a reason).  HERE: the folder ./ names."
   [path err &opt here]
-  (def here (string (string/trimr (or here (os/cwd)) "/\\") "/"))
+  (def here (string (string/trimr (or here (m/shell-folder)) "/\\") "/"))
   (defn shown [p] (if (string/has-prefix? here p) (string "./" (string/slice p (length here))) (util/home-abbreviated p)))
   (var dir (util/dirname path))
   (while (and (not (os/stat dir)) (not= dir (util/dirname dir))) (set dir (util/dirname dir)))
@@ -2460,13 +2460,16 @@
                               (fn [model]
                                 # Nothing said here yet, and no unsent fork to leave: another
                                 # empty session would be one ctrl+s never lists.
-                                (if (and (m/session-id model) (paint/home-screen? model) (not (model :standby-fork)))
+                                (def line (typed-line "clear" ""))
+                                (cond
+                                  (and (m/session-id model) (paint/home-screen? model) (not (model :standby-fork)))
                                   (show model "Already a fresh session: nothing to clear")
+                                  (m/shell-folder-gone) (composer/refuse-line model line (m/shell-folder-gone))
                                   (account-meter/start-session lane-call model
                                     (fn [model sid why]
                                       (if sid
                                         (switch-to model sid |(show $ "New session: ctrl+s lists the one before"))
-                                        (show model (or why "could not start a session") :error-p true)))))))
+                                        (composer/refuse-line model line (or why "could not start a session"))))))))
                 "rename" (fn [model args]
                            (def sid (m/session-id model))
                            (if (empty? args)

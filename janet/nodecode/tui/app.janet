@@ -182,6 +182,8 @@
     (try (gw/attach store-path :session session :continue continue :target target)
       ([e] (eprint "nodecode: could not start in " (util/dirname store-path) ": " e) (os/exit 1))))
   (def model (m/make-model :session-id (lane :session-id) :client lane))
+  # Known from here on, whatever becomes of the folder.
+  (m/shell-folder)
   # Each message's update and each paint are the spans /gc attributes.
   (def prog (program/make-program model :init init
                                   :update (gc-report/timed (fn [_ m] (if (dictionary? m) (m :type) m)) frame/update)
@@ -255,7 +257,7 @@
     # this is not the default home.
     (print "resume with: " (string/join (map util/shell-word (open-effect/shell-resume-argv back)) " "))
     # -c in this folder opens this session next.
-    (try (gw/note-left-session! (os/cwd) back) ([_] nil)))
+    (try (gw/note-left-session! (m/shell-folder) back) ([_] nil)))
   (when kept (print "your draft is kept: it is back when the session opens again"))
   (when-let [name home-commands/relaunch-profile]
     (util/run-in-place [;(client/self) "-p" name]))
