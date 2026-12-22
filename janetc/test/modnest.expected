@@ -1,0 +1,92 @@
+5
+2
+10
+nil
+2
+0
+1
+in when
+200
+:extra
+(false "unknown symbol pk/who")
+:table
+:done
+@{:private true}
+:lib
+:lib2
+4
+300
+100
+100
+4
+<function who>
+c1 start
+c2 start
+(false "circular dependency modules/nest/circ1.janet detected")
+(false "could not find module ./circ2:\n    circ2.jimage\n    circ2.janet\n    circ2/init.janet\n    circ2.so")
+c1 start
+c2 start
+(false "circular dependency modules/nest/circ1.janet detected")
+c1 start
+c2 start
+(false "circular dependency modules/nest/circ1.janet detected")
+(false "could not find module ./lib/pk:\n    lib/pk.jimage\n    lib/pk.janet\n    lib/pk/init.janet\n    lib/pk.so")
+(true :lib2)
+:lib
+5
+"could not find module ./lib/pk:\n    lib/pk.jimage\n    lib/pk.janet\n    lib/pk/init.janet\n    lib/pk.so"
+:error
+imported
+7
+:dead
+7
+(false "cannot resume fiber with status :dead")
+@["a" "b" "built-in" "c/load-abs" "c/load-it" "c/state" "c/yielder" "cnt" "extra" "f" "fib" "fr/f" "fr/inc!" "fr/k" "fr/n" "fr/tw" "go" "i1" "i2" "imp" "inc!" "k" "late" "lp/who" "mc/extra" "mc/f" "mc/inc!" "mc/k" "mc/n" "mc/tw" "n" "pk/who" "tw" "z/k"]
+no
+9
+:from-fn
+:table
+@[:ok :f nil]
+after import
+1
+3
+yf start
+in form
+got fiber
+form end
+required
+./modules/nest/yf -> keywordfin dead
+keyword
+required
+./modules/nest/yf -> keywordfin dead
+required
+./modules/nest/yq -> keywordfin dead
+e1
+e2
+required
+./modules/nest/yev -> keywordfin dead
+d1
+d2
+required
+./modules/nest/ydbg -> keywordfin dead
+loaded
+nil
+:dead
+loaded
+(true nil)
+"expected iterable type, got 3"
+:error
+d1
+3
+:user7
+d1
+3
+:user2
+loaded
+nil
+:dead
+loaded
+nil
+:dead
+"yerr"
+:error

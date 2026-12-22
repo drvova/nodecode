@@ -1,0 +1,5 @@
+(print "yf start")
+(def before 1)
+(do (print "in form") (print "got " (type (yield :val))) (print "form end"))
+(print "not run")
+(def after 2)

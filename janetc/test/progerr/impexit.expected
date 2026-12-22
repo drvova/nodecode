@@ -1,0 +1,6 @@
+start
+yf start
+in form
+pending: val
+  in thunk [../modules/ends/yf.janet] (tail call) on line 3, column 43
+exit 1

@@ -17,7 +17,7 @@
 ;; `import`/`use` lower a module's forms in place, once, in a scope of their own.
 (library (janetc lower)
   (export lower-program lower-program/report eval-names set-eval-prelude!
-          $eval $eval-string $compile $curenv $dofile $make-env $import* $require jmacro-value
+          $eval $compile $curenv $make-env $native jmacro-value
           janetc-global jgensym set-native-loader!
           annotate-sites refers? core-sym core-public core-macro-name special-macro? set-find-dropped! core-name? bt indexed->list idempotent? expand-match
           form-children (rename (map map-in-order)))
@@ -678,11 +678,14 @@
     (or (jboot-macro name)
         (begin
           ;; A program's build starts again, with these macros in the part of the prelude it takes.
-          (when ct-env-building? (raise boot-macros-wanted))
+          (when ct-env-building? (want-prelude! boot-macros-name))
           (load-boot-macros!)
           (jboot-macro name))))
-  (define boot-macros-wanted (list 'boot-macros-wanted))
-  (define with-boot-macros? #f)
+  ;; Names of the prelude that lowering found the program to need where its text does not
+  ;; mention them (lower-program/report starts again with them).
+  (define prelude-wanted '())
+  (define-record-type wanted (fields name))
+  (define (want-prelude! name) (raise (make-wanted name)))
   ;; Whether the handler of core macro name takes the arguments a. Those of a wrong count, which
   ;; it reports, are left to it.
   (define (handled? name a)
@@ -913,6 +916,7 @@
     (for-each (lambda (f) (for-each (lambda (n) (when (and (core-name? n) (not (memq n core-redefs))) (set! core-redefs (cons n core-redefs))))
                                     (definer-names f)))
               forms)
+    (when (sets-exit? forms) (set! exit-set? #t))
     (for-each (lambda (f)
                 (let scan ([x f] [top? #t])
                   (cond [(pair? x)
@@ -1874,14 +1878,25 @@
   ;; file -> the minfo of the module last lowered for it.
   (define imported (make-hashtable string-hash string=?))
   ;; exports: see module-exports, #f while the module's forms are lowered. var: the variable of a
-  ;; hoisted module's jmodule, #f for a module lowered in place.
-  (define-record-type minfo (fields file (mutable exports) var))
+  ;; hoisted module's jmodule, #f for a module lowered in place. ends?: see may-end?.
+  (define-record-type minfo (fields file (mutable exports) var ends?))
   ;; While a hoisted module is lowered: a box, set to #t when its code uses the escape %modstop.
   (define hoisting #f)
   ;; The definitions of the modules hoisted out of the program-level form being lowered, reversed.
   (define hoist-code '())
   ;; The Scheme names bound at the top level of the module being hoisted.
   (define hoist-names '())
+  ;; Those of them whose value the code so far gives to the module's program-level variables.
+  (define hoist-set '())
+  ;; Code giving those variables the values of the names bound since the last time.
+  (define (set-outs)
+    (let ([new (filter (lambda (n) (not (memq n hoist-set))) hoist-names)])
+      (set! hoist-set (append new hoist-set))
+      (map (lambda (n)
+             (let ([o (out-name n)])
+               (unless (memq o embed-vars) (set! embed-vars (cons o embed-vars)))
+               `(set! ,o ,n)))
+           new)))
   ;; The Scheme name of a binding of a hoisted module -> the program-level variable that holds
   ;; its value (a var's :ref array) once the module is loaded.
   (define hoisted (make-eq-hashtable))
@@ -1919,6 +1934,7 @@
     (set! renames (make-eq-hashtable))
     (set! imported (make-hashtable string-hash string=?))
     (set! module-scope #f) (set! module-count 0) (set! base-env #f)
+    (set! modules-touched? #f) (set! modules-touched-yet? #f) (set! exit-set? #f)
     (set! hoisting #f) (set! hoist-code '()) (set! hoist-names '()) (set! hoisted (make-eq-hashtable))
     (set! pending-imports '()) (set! maybe-macros (make-eq-hashtable)) (set! form-entries '())
     (set! program-own (make-eq-hashtable))
@@ -1964,7 +1980,9 @@
                   (loop (cdr e) (if (hashtable-ref private n #f) vars
                                     (cons (list n (car e) (mangle n)) vars))))]))))
   ;; Binds a module's exports in the scope being lowered, as boot.janet's merge-module: returns
-  ;; the extended env. nested?: for an import that may not have run (see modules above).
+  ;; the extended env. nested?: for an import that may not have run (see modules above); entries
+  ;; for one that may also have bound other values than the module's own, all read from their
+  ;; entries then.
   (define (bind-exports exports prefix export? only nested? env)
     (define (known? n) (or (bound? env n) (hashtable-ref macros n #f) (core-name? n)))
     (let ([take (lambda (l) (if only (filter (lambda (x) (memq (car x) only)) l) l))]
@@ -1987,7 +2005,7 @@
               (when runtime-macros? (jmacro-register! new (cadr x)))))
           ms)
         (let ([cells (map (lambda (x)
-                            (let* ([new (new-name (car x))] [cell (cadr x)] [conflict? (and nested? (known? new))]
+                            (let* ([new (new-name (car x))] [cell (cadr x)] [conflict? (and nested? (or (eq? nested? 'entries) (known? new)))]
                                    [c (cons new (if conflict? 'entry (cdr cell)))])
                               (cond [conflict? (hashtable-set! entry-cells c (vector env (caddr x)))]
                                     [nested? (hashtable-set! maybe-cells c #t)])
@@ -2017,18 +2035,20 @@
           [else
            (let* ([v (embed-var!)] [old (vector-ref (hashtable-ref entry-cells cell #f) 0)])
              (set! form-entries (cons (cons cell v) form-entries))
-             (add-before! `(set! ,v (jentry ,(scope-env) ',x (lambda () ,(if (bound? old x) '(void) (lower-symbol (canon x old) old))))))
+             (if (or (bound? old x) (core-name? x)) (void) (need-name! x))
+             (add-before! `(set! ,v (jentry ,(scope-env) ',x (lambda () ,(if (or (bound? old x) (not (core-name? x))) '(void) (lower-symbol (canon x old) old))))))
              v)]))
   ;; The code for a compile error the running program finds: it prints text and ends, or in a
-  ;; hoisted module fails the import. fb: the fiber of the macro that failed, or #f.
+  ;; hoisted module fails the import. text: a string, or (place . message) of a hoisted module.
+  ;; fb: the fiber of the macro that failed, or #f.
   (define (stop-program text fb)
     (cond [hoisting
            (set-box! hoisting #t)
            (let-values ([(sig frames) (if fb (macro-fiber-frames fb) (values #f #f))])
-             `(%modstop (make-module-error ,text ,sig ',frames)))]
+             `(%modstop (make-module-error ,@(if (pair? text) (list (car text) (cdr text)) (list "" text)) ,sig ',frames)))]
           [else `(begin ($eprin ,text) ($os/exit 1))]))
   ;; The text of an error at the current position, as run-context prints it; one in an imported
-  ;; module is the error of the import. For a hoisted module it is the error's value. fb is the
+  ;; module is the error of the import. For a hoisted module it is (place . message). fb is the
   ;; fiber of the macro that failed, or #f.
   (define (error-report who msg fb)
     (define (place f p) (format "~a:~a:~a" (if (string? f) f "<unknown>") (if p (car p) -1) (if p (cdr p) -1)))
@@ -2036,7 +2056,7 @@
           [frames (if fb (jfiber-trace fb) "")])
       ;; The thunks of the forms that import the module m or evaluate the form m.
       (define (thunks m)
-        (if m
+        (if (and m (not (eq? (vector-ref m 4) 'exit)))
             (let ([up (vector-ref m 1)])
               (string-append
                 (if (vector-ref m 4)   ; use makes a tail call of import*, so its thunk is gone
@@ -2049,53 +2069,14 @@
       (cond
         ;; boot.janet's eval raises the message alone.
         [(in-eval?) (if hoisting msg (string-append "error: " msg "\n" (thunks module-in)))]
-        [hoisting (string-append head msg)]
-        [(not module-in) (string-append head (if fb (format "~a: " (jkw-name ($fiber/status fb))) "") msg "\n" frames)]
+        [hoisting (cons head msg)]
+        [(or (not module-in) (eq? (vector-ref module-in 4) 'exit)) (string-append head (if fb (format "~a: " (jkw-name ($fiber/status fb))) "") msg "\n" frames)]
         [else (string-append "error: " head msg "\n" frames (thunks module-in))])))
-  ;; A path as module/expand-path leaves it: no . segments, and none that .. undoes.
-  (define (clean-path p)
-    (let* ([abs? (and (> (string-length p) 0) (char=? (string-ref p 0) #\/))]
-           [segs (let split ([cs (string->list p)] [seg '()] [acc '()])
-                   (cond [(null? cs) (reverse (cons (list->string (reverse seg)) acc))]
-                         [(char=? (car cs) #\/) (split (cdr cs) '() (cons (list->string (reverse seg)) acc))]
-                         [else (split (cdr cs) (cons (car cs) seg) acc)]))]
-           [out (let loop ([segs segs] [out '()])
-                  (cond [(null? segs) (reverse out)]
-                        [(member (car segs) '("" ".")) (loop (cdr segs) out)]
-                        [(and (string=? (car segs) "..") (pair? out) (not (string=? (car out) ".."))) (loop (cdr segs) (cdr out))]
-                        [else (loop (cdr segs) (cons (car segs) out))]))])
-      (string-append (if abs? "/" "")
-                     (if (null? out) "" (fold-left (lambda (a b) (string-append a "/" b)) (car out) (cdr out))))))
   (define (path-string p) (if (symbol? p) (symbol->string p) p))
-  ;; ./x and ../x resolve against the importing file's directory, /x is absolute, and a bare
-  ;; name is searched in JANET_PATH (Janet's syspath; ':' or ';' separated), then Janet's
-  ;; default syspath, then the importing file's directory. Each candidate is tried as
-  ;; x.janet and x/init.janet.
-  (define (with-ext p) (if (string=? (path-extension p) "janet") p (string-append p ".janet")))
-  (define (module-candidates base p)
-    (list (string-append base "/" (with-ext p)) (string-append base "/" p "/init.janet")))
-  (define (syspath-dirs)
-    (let ([env (getenv "JANET_PATH")] [dyn ($dyn ($kw "syspath"))])
-      (append (if (and (string? dyn) (not (string=? dyn ""))) (list (jnative dyn)) '())
-              (if env
-                  (let split ([s env])
-                    (let ([i (let loop ([i 0]) (cond [(= i (string-length s)) #f]
-                                                     [(memv (string-ref s i) '(#\: #\;))
-                                                      ;; keep a Windows drive letter such as C:/ together
-                                                      (if (and (= i 1) (char-alphabetic? (string-ref s 0))) (loop (+ i 1)) i)]
-                                                     [else (loop (+ i 1))]))])
-                      (if i (cons (substring s 0 i) (split (substring s (+ i 1) (string-length s)))) (list s))))
-                  '())
-              '("/usr/local/lib/janet"))))
-  (define (resolve-module p dir)
-    (let* ([p (jnative (path-string p))]
-           [rel? (or (and (>= (string-length p) 2) (string=? (substring p 0 2) "./"))
-                     (and (>= (string-length p) 3) (string=? (substring p 0 3) "../")))]
-           [cands (cond [(path-absolute? p) (list (with-ext p) (string-append p "/init.janet"))]
-                        [rel? (module-candidates dir p)]
-                        [else (apply append (map (lambda (b) (module-candidates b p))
-                                                 (append (syspath-dirs) (list dir))))])])
-      (or (find file-exists? cands) (car cands))))
+  (define (file-dir f) (let ([d (path-parent f)]) (if (string=? d "") "." d)))
+  ;; The file an import of path p in the module being lowered (dir: its directory) means by
+  ;; Janet's own module/paths, as (file . kind), or #f.
+  (define (import-file p dir) (module-file-for (path-string p) (string-append dir "/")))
   (define (definer-names f)
     (if (and (pair? f) (memq (car f) '(def def- var var- defn defn- defmacro defmacro- varfn)) (pair? (cdr f)))
         (let collect ([p (cadr f)])
@@ -2120,18 +2101,93 @@
     (let* ([forms (apply append (map (lambda (spec) (load-module spec (eq? (car f) 'use) nested?)) (import-specs f)))]
            [end (if (null? forms) #f (last-pair forms))])
       ;; use puts its calls of import* in a do, where the last is a tail call.
-      (if (and (eq? (car f) 'use) end (pair? (car end)) (eq? (caar end) 'import*))
+      (if (and (eq? (car f) 'use) end (pair? (car end)) (eq? (caar end) (core-sym 'import*)))
           (append (list-head forms (- (length forms) 1)) (list (at-import (list 'do (car end)))))
           forms)))
   ;; Code that stands for the import form being lowered, at its position.
   (define (at-import x) (if cur-map ($tuple/setmap x (car cur-map) (cdr cur-map)) x))
+  ;; How an import is resolved is decided here, and only here (README, Modules):
+  ;; - static: the file that Janet's own module/paths give as the program is built. Its module is
+  ;;   lowered with the program, in place or hoisted, and the import runs that.
+  ;; - checked: the same, where the program may have changed the module system before the import
+  ;;   runs (touches-modules?). It calls import*, which asks module/find and the loaders, and
+  ;;   the :source loader runs the module lowered here if that is the file they give. The
+  ;;   module's names are read from their entries, since another one may have been loaded.
+  ;; - run-time: anything else, a file not found now, one that is not source, or an import with
+  ;;   options of dofile's or a loader. It calls import*, and names under its prefix are
+  ;;   looked up as they are used.
+  ;; Runtime eval does as Janet: each import is a call of import*.
+  (define (import-mode found opts nested?)
+    (cond [(not (and found (eq? (cdr found) 'source) (string=? (path-extension (car found)) "janet") (static-options? opts))) 'run-time]
+          [(if (or nested? hoisting) modules-touched? modules-touched-yet?) 'checked]
+          [else 'static]))
+  (define (static-options? opts)
+    (or (null? opts)
+        (and (jkw? (car opts)) (pair? (cdr opts))
+             (case (string->symbol (jkw-name (car opts)))
+               [(as) (or (symbol? (cadr opts)) (string? (cadr opts)))]
+               [(prefix) (string? (cadr opts))]
+               [(only) #t]
+               [(export fresh exit) (boolean? (cadr opts))]
+               [else #f])
+             (static-options? (cddr opts)))))
+  ;; Whether any form of the program or its modules may change what module/find finds or how a
+  ;; module is loaded, for an import that runs later than its place; and whether one lowered so
+  ;; far may.
+  (define modules-touched? #f)
+  (define modules-touched-yet? #f)
+  ;; By its text: it names the module system's tables or the functions that change them, or
+  ;; their dynamic bindings. Reading (dyn :syspath) changes nothing.
+  (define (touches-modules? x)
+    (cond [(symbol? x)
+           (memq x '(module/paths module/loaders module/cache module/loading module/add-paths module/add-file-extension module/add-syspath
+                     *module-paths* *module-loaders* *module-cache* *module-loading* *module-make-env* *syspath*))]
+          [(jkw? x) (member (jkw-name x) '("module-paths" "module-loaders" "module-cache" "module-loading" "module-make-env" "syspath"))]
+          [(and (pair? x) (eq? (car x) 'dyn) (pair? (cdr x)) (or (eq? (cadr x) '*syspath*) (and (jkw? (cadr x)) (string=? (jkw-name (cadr x)) "syspath")))) #f]
+          [(pair? x) (or (touches-modules? (car x)) (touches-modules? (cdr x)))]
+          [(vector? x) (exists touches-modules? (vector->list x))]
+          [(jarray? x) (exists touches-modules? ($->list x))]
+          [(hashtable? x) (let-values ([(ks vs) (hashtable-entries x)]) (or (touches-modules? ks) (touches-modules? vs)))]
+          [else #f]))
+  ;; Whether a form names quit or sets :exit, so the forms after it may not run (exit-check).
+  (define (sets-exit? x)
+    (define (exit? x) (or (eq? x '*exit*) (and (jkw? x) (string=? (jkw-name x) "exit"))))
+    (cond [(eq? x 'quit) #t]
+          [(pair? x)
+           (or (and (memq (car x) '(setdyn put with-dyns)) (let mentions? ([x (cdr x)]) (cond [(pair? x) (or (mentions? (car x)) (mentions? (cdr x)))] [(vector? x) (exists mentions? (vector->list x))] [else (exit? x)])))
+               (sets-exit? (car x)) (sets-exit? (cdr x)))]
+          [(vector? x) (exists sets-exit? (vector->list x))]
+          [else #f]))
+  (define exit-set? #f)   ; whether a form of the program or its modules does
+  ;; Whether a module may end before its last form, by the text of its forms: one may set :exit,
+  ;; or one that is not a function's definition may signal, itself or by a function of the module.
+  ;; It is then loaded by its import (hoist-module!), in a fiber of its own.
+  (define (may-end? forms)
+    (define (function-def? f)
+      (and (pair? f) (pair? (cdr f))
+           (or (memq (car f) '(defn defn- defmacro defmacro- varfn))
+               (and (memq (car f) '(def def- var var-)) (pair? (cddr f)) (let ([v (car (last-pair f))]) (and (pair? v) (eq? (car v) 'fn)))))))
+    (define (names? x l)
+      (cond [(pair? x) (or (names? (car x) l) (names? (cdr x) l))]
+            [(vector? x) (exists (lambda (x) (names? x l)) (vector->list x))]
+            [(symbol? x) (memq x l)]
+            [else #f]))
+    (or (sets-exit? forms)
+        (let-values ([(fns others) (partition function-def? forms)])
+          (let grow ([signals '(yield signal debug)])
+            (let ([new (filter (lambda (n) (not (memq n signals)))
+                               (apply append (map definer-names (filter (lambda (f) (names? (cddr f) signals)) fns))))])
+              (if (null? new) (and (names? others signals) #t) (grow (append new signals))))))))
   (define (load-module spec use? nested?)
     (let* ([path (path-string (car spec))]
-           [file (clean-path (resolve-module (car spec) current-dir))]
            [opts (cdr spec)]
+           [found (and (not eval-env) (import-file path current-dir))]
+           [file (and found (car found))]
+           [mode (import-mode found opts nested?)]
            [opt (lambda (k) (import-opt opts k))]
            [prefix (cond [(opt "as") => (lambda (a) (string-append (path-string a) "/"))]
-                         [(opt "prefix") => path-string]
+                         ;; One only known as the program runs could be any.
+                         [(opt "prefix") => (lambda (p) (if (string? p) p ""))]
                          ;; the last segment of the path, up to its first dot
                          [else (let* ([n (path-last path)]
                                       [dot (let loop ([i 0]) (cond [(= i (string-length n)) i] [(char=? (string-ref n i) #\.) i] [else (loop (+ i 1))]))])
@@ -2139,6 +2195,7 @@
            [export? (and (opt "export") (jtruthy (opt "export")))]
            [only (cond [(opt "only") => (lambda (o) (cond [(vector? o) (vector->list o)] [(jarray? o) ($->list o)] [else o]))] [else #f])]
            [fresh? (and (opt "fresh") (jtruthy (opt "fresh")))]
+           [exit? (and (opt "exit") (jtruthy (opt "exit")))]
            [after! (lambda (extend) (unless ct-lowering? (set! pending-imports (cons extend pending-imports))))]
            ;; Names under the prefix of a module not lowered before are looked up dynamically.
            [runtime-prefix! (lambda ()
@@ -2146,34 +2203,46 @@
                               (cond [free-symbol-hook (void)]
                                     [nested? (after! (lambda (env) (add!) env))]
                                     [else (add!)]))]
+           [bind-after! (lambda (m)
+                          (when (or (eq? mode 'checked) (minfo-ends? m)) (runtime-prefix!))
+                          (after! (lambda (env)
+                                    ;; A module still being lowered here cannot have been imported yet.
+                                    (if (minfo-exports m)
+                                        (bind-exports (minfo-exports m) prefix export? only (if (or (eq? mode 'checked) (minfo-ends? m)) 'entries #t) env)
+                                        env))))]
            ;; Loads m's module, if it is not, and makes its entries.
            [import-form (lambda (m) (at-import (list '|janetc import| (or (minfo-var m) (minfo-file m)) prefix (and export? #t) only
                                                          (if (minfo-exports m) (map car (cadr (minfo-exports m))) '())
-                                                         (and nested? (char=? (string-ref path 0) #\.) (string? fn-source-file) (cons path fn-source-file)))))])
+                                                         (and nested? (char=? (string-ref path 0) #\.) (string? fn-source-file) (cons path fn-source-file))
+                                                         (and exit? #t))))]
+           [run-import (lambda (path opts) (at-import (import-call path opts)))])
       (cond
-        ;; Under runtime eval the module is loaded as Janet does, by a call of import*.
-        [eval-env (list (at-import (import-call path prefix opts)))]
-        ;; A native module, x.so beside where x.janet would be, is loaded when the import runs
-        ;; (lib/janet/cmod.sls); the marker links that library into the program.
-        [(native-file file)
-         => (lambda (so)
-              (runtime-prefix!)
-              `(,@(if free-symbol-hook '() '((|janetc native module|)))
-                ,(at-import `(import* ,so ,($kw "prefix") ,prefix))))]
-        ;; A module not found now (say one bundle/install puts on the syspath) is required at
-        ;; run time; at build time, names under its prefix are then looked up dynamically.
-        [(not (file-exists? file))
+        [eval-env (list (run-import path opts))]
+        [(eq? mode 'run-time)
          (runtime-prefix!)
-         (list (at-import (import-call path prefix opts)))]
-        [nested?
+         (if (and found (eq? (cdr found) 'native))
+             ;; A native module is loaded when the import runs (lib/janet/cmod.sls); the marker
+             ;; links that library into the program.
+             `(,@(if free-symbol-hook '() '((|janetc native module|)))
+               ,(run-import (if (path-absolute? file) file (string-append (from-native (current-directory)) "/" file))
+                            (cons* ($kw "prefix") prefix opts)))
+             (list (run-import path opts)))]
+        [(eq? mode 'checked)
+         ;; One lowered in place before is lowered again, as the program may load it again; one
+         ;; still being lowered is the module that imports itself.
+         (let ([m (let ([m (hashtable-ref imported file #f)]) (if (and m (or (minfo-var m) (not (minfo-exports m)))) m (hoist-module! file #f)))])
+           (when (and (minfo-var m) (minfo-exports m))
+             (set! hoist-code (cons `(jmodule-register! ,(minfo-var m) ',(file-hash file)) hoist-code)))
+           (bind-after! m)
+           (list (run-import path opts)))]
+        [(or nested? (and (not (hashtable-ref imported file #f)) (may-end? (read-janet-program (jnative file)))))
          (let ([m (or (and (not fresh?) (hashtable-ref imported file #f)) (hoist-module! file fresh?))])
-           (after! (lambda (env)
-                     ;; A module still being lowered here cannot have been imported yet.
-                     (if (minfo-exports m) (bind-exports (minfo-exports m) prefix export? only #t env) env)))
+           (bind-after! m)
            (list (import-form m)))]
         [(and (not fresh?) (hashtable-ref imported file #f))
          => (lambda (m)
-              (cond [(minfo-exports m)
+              (cond [(minfo-ends? m) (bind-after! m) (list (import-form m))]
+                    [(minfo-exports m)
                      => (lambda (exports) (list (import-form m) (list '|janetc bind module| exports prefix export? only)))]
                     ;; It is still being lowered: its names are not known here.
                     [else (runtime-prefix!) (list (import-form m))]))]
@@ -2181,10 +2250,10 @@
          (let ([m (hoist-module! file fresh?)])
            (list (import-form m) (list '|janetc bind module| (or (minfo-exports m) (list '() '())) prefix export? only)))]
         [else
-          (let ([forms (read-janet-program file)] [p cur-map] [m (make-minfo file #f #f)])
+          (let ([forms (read-janet-program (jnative file))] [p cur-map] [m (make-minfo file #f #f #f)])
             (hashtable-set! imported file m)
             (note-definitions! forms)
-            `((|janetc begin module| ,(vector file module-in (if p (car p) 0) (if p (cdr p) 0) use?))
+            `((|janetc begin module| ,(vector file module-in (if p (car p) 0) (if p (cdr p) 0) (if exit? 'exit use?)))
               ,@forms
               (|janetc end module| ,(lambda (exports)
                                       (minfo-exports-set! m exports)
@@ -2194,7 +2263,7 @@
   ;; before the top-level form being lowered, and returns its minfo. At its end, the thunk puts
   ;; the values of its top-level bindings in variables of the program.
   (define (hoist-module! file fresh?)
-    (let* ([var (temp "m")] [m (make-minfo file #f var)] [forms (read-janet-program file)] [module (vector file #f 0 0 #f)] [code #f])
+    (let* ([var (temp "m")] [forms (read-janet-program (jnative file))] [m (make-minfo file #f var (may-end? forms))] [module (vector file #f 0 0 #f)] [code #f])
       (hashtable-set! imported file m)
       (set! embed-vars (cons var embed-vars))
       ;; A macro may run the import too.
@@ -2205,7 +2274,7 @@
                   [top-defs top-defs] [runtime-prefixes runtime-prefixes] [current-dir current-dir] [fn-source-file fn-source-file]
                   [upscope-depth 0] [varfns-top '()] [varfns-seen '()] [redef? #f] [form-seq form-seq]
                   [pending-imports '()] [form-entries '()] [ct-dirty '()] [cur-map #f] [block-map #f]
-                  [hoisting (box #f)] [hoist-names '()])
+                  [hoisting (box #f)] [hoist-names '()] [hoist-set '()])
         (let* ([table (jmacro-table)]
                [body (lower-body*
                        `((|janetc begin module| ,module) ,@forms
@@ -2218,7 +2287,6 @@
                                    (let ([o (cdr p)])
                                      (hashtable-set! hoisted (car p) o)
                                      (hashtable-set! top-vars o (hashtable-ref top-vars (car p) #f))
-                                     (unless (memq o embed-vars) (set! embed-vars (cons o embed-vars)))
                                      (hashtable-set! ct-pending o #t)
                                      (hashtable-set! ct-values o (make-ct-delayed #f o (car p) ct-keys))))
                                  outs)
@@ -2228,7 +2296,7 @@
                                  (vector-for-each (lambda (k v) (hashtable-set! renames k (out v))) ks vs))
                                (minfo-exports-set! m (list (map (lambda (x) (list (car x) (cadr x) (out (caddr x)))) (car exports))
                                                            (cadr exports)))
-                               `(|janetc set| ,@outs)))
+                               '(|janetc set|)))
                           #f))
                        base-env #t)])
           (jmacro-table! table)
@@ -2236,17 +2304,19 @@
       (set! hoist-code
         (cons `(set! ,var (make-jmodule ,file ,(and fresh? #t) (%module-thunk ,module ,code))) hoist-code))
       m))
-  (define (import-call path prefix opts)
-    `(import* ,path ,($kw "prefix") ,prefix
+  ;; The call of import* that boot.janet's import makes.
+  (define (import-call path opts)
+    (unless (or (not ct-env-building?) (memq (core-sym 'import*) prelude-names)) (want-prelude! 'import*))
+    `(,(core-sym 'import*) ,path
               ,@(let loop ([o opts])
                   (cond [(or (null? o) (null? (cdr o))) '()]
-                        [(and (jkw? (car o)) (member (jkw-name (car o)) '("as" "prefix"))) (loop (cddr o))]
+                        [(and (jkw? (car o)) (string=? (jkw-name (car o)) "as")) (cons* (car o) (path-string (cadr o)) (loop (cddr o)))]
                         [(and (jkw? (car o)) (string=? (jkw-name (car o)) "only")) (cons* (car o) (list 'quote (cadr o)) (loop (cddr o)))]
                         [else (cons* (car o) (cadr o) (loop (cddr o)))]))))
   ;; The module being lowered, for the thunk frames of a stack trace (lower-program,
   ;; module-thunk): #(file importer line column use?), its file as Janet names it, the
   ;; importing module's own entry (#f for the program, or in a hoisted module) and the import's
-  ;; position.
+  ;; position. use? is exit for an import with :exit true, whose errors end the program there.
   ;; The code of a top-level (eval 'form) lowered in place (top-eval-form) is under an entry
   ;; that ends with eval, since it runs in a thunk of its own too.
   (define module-in #f)
@@ -2269,7 +2339,7 @@
          (set! macros (make-eq-hashtable))
          (set! top-defs (make-eq-hashtable))
          (set! runtime-prefixes '())
-         (set! current-dir (let ([d (path-parent file)]) (if (string=? d "") "." d)))
+         (set! current-dir (file-dir file))
          (set! fn-source-file file)
          `(let* ([,outer ($fiber/getenv ($fiber/current))] [,own (jmodule-env! ,file)])
             ,(lower-body* more (or base-env '()) top?)))]
@@ -2281,25 +2351,23 @@
          (set! current-dir (list-ref s 4)) (set! fn-source-file (list-ref s 5)) (set! module-in (list-ref s 6))
          (apply (lambda (depth top seen table defs prefixes)
                   (set! upscope-depth depth) (set! varfns-top top) (set! varfns-seen seen) (jmacro-table! table) (set! top-defs defs) (set! runtime-prefixes prefixes)) (list-ref s 7))
-         `(begin (jmodule-loaded! ,file ,own ,(list-ref s 8))
-                 ,@(if (caddr f) (let ([b (cdr next)]) `((jimport! ,own ,(cadr b) ,(and (caddr b) #t) ',(cadddr b)))) '())
-                 ,(lower-module-marker next more (car s) top?)))]
-      [(|janetc set|)   ; variable . program-level variable, at the end of a hoisted module
-       `(begin ,@(map (lambda (p) `(set! ,(cdr p) ,(car p))) (cdr f)) (void))]
+         (if (caddr f)   ; in place
+             `(begin (jmodule-loaded! ,file ,own ,(list-ref s 8))
+                     ,(let ([b (cdr next)]) `(jimport! ,own ,(cadr b) ,(and (caddr b) #t) ',(cadddr b)))
+                     ,(lower-module-marker next more (car s) top?))
+             `(begin ,(lower-module-marker next more (car s) top?) ,own)))]
+      [(|janetc set|) `(begin ,@(set-outs) (void))]   ; at the end of a hoisted module
       [else   ; (|janetc bind module| exports prefix export? only)
        (lower-body* more (bind-exports (cadr f) (caddr f) (cadddr f) (list-ref f 4) #f env) top?)]))
-  ;; The native module for an import resolved to file: x.so (x.dll on Windows) in place of
-  ;; x.janet, when only it exists. A path that already names the library is taken as given.
-  (define native-ext (if (memq (machine-type) '(i3nt ti3nt a6nt ta6nt arm64nt tarm64nt)) "dll" "so"))
-  (define (native-file file)
-    (and (not (file-exists? file))
-         (let* ([root (if (string=? (path-extension file) "janet") (path-root file) file)]
-                [so (if (string=? (path-extension root) native-ext) root (string-append root "." native-ext))])
-           (and (file-exists? so) (not (file-directory? so))
-                (if (path-absolute? so) so (string-append (current-directory) "/" so))))))
   ;; Set by (janet cmod) when a program links it: loads a native module's environment.
   (define native-loader #f)
   (define (set-native-loader! f) (set! native-loader f))
+  ;; corelib.c janet_core_native: the native module's entries go in env, a new one by default.
+  (define ($native path . env)
+    (unless native-loader ($error "native modules can only be loaded in a program that imports one"))
+    (let ([t (if (and (pair? env) (jtable? (car env))) (car env) ($make-env))] [m (native-loader path)])
+      (vector-for-each (lambda (k) ($put t k ($get m k))) (hashtable-keys m))
+      t))
   ;; Prefixes of the scope's imports deferred to run time.
   (define runtime-prefixes '())
   (define (runtime-prefixed? x)
@@ -2365,19 +2433,43 @@
   ;; entries omit it. The table goes in the environment, so (dyn 'name) finds it. Private names
   ;; are not registered; vars are, by eval-top-var and under ref-vars?.
   (define (binding-entries names attrs env)
-    (let ([kvs (var-attr-kvs names attrs env)])
-      ;; The prelude's definitions are core ones: their entries go where Janet's core env is.
-      (map (lambda (n) `(,@(if core-code? '($put $root-env) '($setdyn)) ',(public-name n) ($make-table ,@kvs ,(kw-ref ($kw "value")) ,(mangle n) ,@(eval-source-map attrs))))
-           (entry-names names))))
+    (if (compiled-entries?)
+        (compiled-entries names attrs env)
+        (let ([kvs (var-attr-kvs names attrs env)])
+          ;; The prelude's definitions are core ones: their entries go where Janet's core env is.
+          (map (lambda (n) `(,@(if core-code? '($put $root-env) '($setdyn)) ',(public-name n) ($make-table ,@kvs ,(kw-ref ($kw "value")) ,(mangle n) ,@(eval-source-map attrs))))
+               (entry-names names)))))
   (define (entry-names names)
     (filter (lambda (n) (not (memv #\space (string->list (symbol->string (public-name n)))))) names))
   ;; The same for a def whose value is computed, where that may look bindings up: Janet makes
   ;; the entry as it compiles the def, and the value it then computes is put there. Returns the
   ;; let* bindings that come before the value's, and the entries' code.
   (define (early-entries names attrs env)
-    (let* ([ns (entry-names names)] [ts (map (lambda (n) (temp "e")) ns)] [kvs (var-attr-kvs names attrs env)])
-      (values (map (lambda (n t) `(,t (let ([e ($make-table ,@kvs ,@(eval-source-map attrs))]) ($setdyn ',(public-name n) e) e))) ns ts)
-              (map (lambda (n t) `($put ,t ,(kw-ref ($kw "value")) ,(mangle n))) ns ts))))
+    (if (compiled-entries?)
+        (values '() (compiled-entries names attrs env))
+        (let* ([ns (entry-names names)] [ts (map (lambda (n) (temp "e")) ns)] [kvs (var-attr-kvs names attrs env)])
+          (values (map (lambda (n t) `(,t (let ([e ($make-table ,@kvs ,@(eval-source-map attrs))]) ($setdyn ',(public-name n) e) e))) ns ts)
+                  (map (lambda (n t) `($put ,t ,(kw-ref ($kw "value")) ,(mangle n))) ns ts)))))
+  ;; Code compiled in this process gets its entries now, in the environment it is compiled in,
+  ;; as specials.c defleaf does: a form compiled before this one runs finds them, without a
+  ;; value. Under :redef the value is in a ref array, the one of the earlier definition if that
+  ;; has one, so code compiled before reads the new value.
+  (define (compiled-entries?) (and eval-env (not core-code?) (not ct-lowering?)))
+  (define (compiled-entries names attrs env)
+    (let ([kvs (var-attr-kvs names attrs env)] [redef (jtruthy ($get eval-env ($kw "redef")))])
+      (map (lambda (n)
+             (let* ([name (public-name n)] [old ($get eval-env name)]
+                    [e (ct-eval `($make-table ,@kvs ,@(eval-source-map attrs)))])
+               ($put eval-env name e)
+               (cond [redef
+                      (let ([ref (if (and (jtable? old) (jtruthy ($get old ($kw "redef"))) (jarray? ($get old ($kw "ref"))))
+                                     ($get old ($kw "ref"))
+                                     (let ([r ($array/new 1)]) ($array/push r jnil) r))])
+                        ($put e ($kw "redef") #t)
+                        ($put e ($kw "ref") ref)
+                        `($put ',ref 0 ,(mangle n)))]
+                     [else `($put ',e ,(kw-ref ($kw "value")) ,(mangle n))])))
+           (entry-names names))))
   ;; Under runtime eval, the :source-map key and value an entry gets (specials.c defleaf).
   (define (eval-source-map . attrs)
     (cond [eval-env (list (kw-ref ($kw "source-map")) `',(source-map-tuple))]
@@ -2531,14 +2623,28 @@
        (ct-replay!)
        ;; The program's variables for values embedded in this form are set before it, and the
        ;; modules it may import defined.
-       (let ([lower-form
-              (lambda ()
+       (let* ([check (if (and (pair? forms) (not (and (pair? (car forms)) (eq? (caar forms) '|janetc begin module|)))) (exit-check env) '())]
+              [lower-form
+               (lambda ()
                 (fluid-let ([embed-env env] [embed-code '()] [form-entries (if (= upscope-depth 0) '() form-entries)])
                   (let ([code (lower-body/form forms env top?)])
                     (when (or (null? forms) (null? (cdr forms))) (ct-replay!))
-                    (let ([before (append (if hoisting '() (reverse hoist-code)) (reverse embed-code))])
+                    (let ([before (append check (if hoisting '() (reverse hoist-code)) (reverse embed-code))])
                       (if (null? before) code `(begin ,@before ,code))))))])
          (if hoisting (lower-form) (fluid-let ([hoist-code '()]) (lower-form))))]))
+  ;; Code before a top-level form that ends the program or the module if a form before it asked
+  ;; to with quit or the :exit binding, as run-context does: a hoisted module may be asked by
+  ;; its loader too (load-jmodule). A program's main runs if it is defined by then.
+  (define (exit-check env)
+    (cond [(or core-code? (not base-env) (> upscope-depth 0)) '()]
+          [hoisting
+           (set-box! hoisting #t)
+           `(,@(set-outs)
+             (if (jexit? ,(scope-env)) (%modstop (jexit-value ,(scope-env))) (void)))]
+          ;; A module of the program's own forms does not end early (load-module).
+          [(and exit-set? (not module-scope))
+           `((if (jexit? #f) (begin ,(lower '(|janetc run main|) env) (jend-program!)) (void)))]
+          [else '()]))
   ;; A top-level upscope is one form: what varfn makes in it is visible only after it. This
   ;; ends its spliced body.
   (define (at-block x) (if (and cur-map (not (sourcemap-of x))) (list '|janetc in| cur-map x) x))
@@ -2571,6 +2677,7 @@
       [(null? forms) '(void)]
       [else
        (let-values ([(form0 at) (placed-form (car forms))])
+        (when (and top? base-env (not modules-touched-yet?) (touches-modules? form0)) (set! modules-touched-yet? #t))
         (fluid-let ([cur-map (or (map-pos form0) at block-map)] [macro-depth block-depth])
         (let* ([f (begin (count-top! top?)
                          (if (or (stop-here? 0 top?) (module-stop 0 top?)) stop-form (expand-top form0 env top?)))]
@@ -2848,13 +2955,20 @@
   ;; A top-level program form f, macro expanded. Janet makes no tail call of a call in the top
   ;; scope itself, so a form that is a call (or a macro expanding to one) has none, and any other
   ;; form's tail calls are such (%top-tail, for stack traces).
+  ;; Where the program has dofile or names propagate, a form also ends where a fiber that is dead
+  ;; is propagated (jform-end!), as the form's fiber does in Janet.
+  (define form-ends? #f)
+  (define (form-end e)
+    (if (and (not (in-process?)) (not eval-env) (not hoisting) (not core-code?) (pair? e) form-ends?)
+        `(%form-end ,e)
+        e))
   (define (lower-top f0 env top?)
     (let* ([f (let expand ([f f0])
                 (cond [(and (pair? f) (memq (car f) '(-> ->>)) (special-of (car f) env) (pair? (cdr f)) (pair? (cddr f)))
                        (expand (expand-macros (thread-form (cdr f) (eq? (car f) '->>)) env))]
                       [else f]))]
            ;; A break that is in no loop ends the form.
-           [e (if (and top? (= fn-depth 0)) (with-break (lambda () (lower f0 env))) (lower f0 env))])
+           [e (if (and top? (= fn-depth 0)) (form-end (with-break (lambda () (lower f0 env)))) (lower f0 env))])
       (if (and top? (= fn-depth 0) pos-marks? (pair? f) (not (def-form? f)) (not (defn-form? f))
                (not (and (not (eq? (car f) 'apply)) (or (memq (car f) '(|janetc call| |janetc import|)) (not (special-of (car f) env))))))
           (in-module `(%top-tail ,e))
@@ -3503,58 +3617,6 @@
                                  x)]
                               [else (list step acc)]))
                       (car args) (cdr args)))
-  ;; boot.janet import*: runs the module (cached by resolved path unless :fresh) and merges its
-  ;; public bindings into the current environment under the prefix (:as, :prefix, or the file's stem).
-  (define ($import* path . args)
-    (apply $table args)
-    (let* ([opt (lambda (k) (let loop ([a args]) (cond [(or (null? a) (null? (cdr a))) jnil]
-                                                        [(and (jkw? (car a)) (string=? (jkw-name (car a)) k)) (cadr a)]
-                                                        [else (loop (cddr a))])))]
-           [menv (require-1 path (jtruthy (opt "fresh")))]
-           [prefix (cond [(jtruthy (opt "as")) (string-append ($string (opt "as")) "/")]
-                         [(jtruthy (opt "prefix")) ($string (opt "prefix"))]
-                         [else (let* ([base (path-root (path-last (path-string path)))]) (string-append base "/"))])]
-           [env ($curenv)])
-      (jimport! menv prefix (jtruthy (opt "export")) (and (jtruthy (opt "only")) (indexed->list (opt "only"))))
-      env))
-  ;; boot.janet module/find over its default module/paths: @dyn/x, ./x relative to the
-  ;; current file, /abs, and bare names under (dyn *syspath*), each as x.janet or x/init.janet;
-  ;; then janetc's build-time search (JANET_PATH, cwd).
-  (define (find-module path)
-    ;; module/paths' checks of the path's first characters come before module/expand-path.
-    (check-source-bytes path)
-    (unless (string? path) ($error (format "bad slot #0, expected string, got ~a" ($describe path))))
-    (let* ([p path]
-           [has? (lambda (pre) (and (>= (string-length p) (string-length pre)) (string=? pre (substring p 0 (string-length pre)))))]
-           [templates (cond [(has? "@") '(":@all:.janet" ":@all:/init.janet")]
-                            [(has? ".") '(":cur:/:all:.janet" ":cur:/:all:/init.janet" ":all:")]
-                            ;; As check-project-relative: /x names x under the working directory.
-                            [(has? "/") '(".:all:.janet" ".:all:/init.janet" ":all:")]
-                            [else '(":sys:/:all:.janet" ":sys:/:all:/init.janet")])]
-           [expand (lambda (ts) (map (lambda (t) ($string ($module/expand-path p t))) ts))]
-           [cands (expand templates)])
-      (or (find (lambda (f) (and (file-exists? (jnative f)) (not (file-directory? (jnative f))))) cands)
-          (and (not (has? "/")) (let ([f (resolve-module p ".")]) (and (file-exists? f) f)))
-          (jmodule-missing p))))
-  ;; boot.janet require-1: the module's environment, from (dyn *module-cache*) unless fresh.
-  (define (require-1 path fresh?)
-    (let* ([file (find-module path)]
-           [mc ($dyn ($kw "module-cache"))])
-      (cond [(and (not fresh?) (if (jtable? mc) (let ([e ($get mc file)]) (and (jtable? e) e)) (jmodule-env file)))]
-            [(jmodule-loading? file) ($error ($string "circular dependency " file " detected"))]
-            [else (let ([e (dynamic-wind (lambda () (jmodule-loading! file #t))
-                                         (lambda () (if (and native-loader (string=? (path-extension file) native-ext))
-                                                        (native-loader file)
-                                                        ($dofile file)))
-                                         (lambda () (jmodule-loading! file #f)))])
-                    (if (jtable? mc) ($put mc file e) (jmodule-env-set! file e))
-                    e)])))
-  (define ($require path . args)
-    (apply $struct args)
-    (require-1 path (let loop ([a args]) (cond [(or (null? a) (null? (cdr a))) #f]
-                                               [(and (jkw? (car a)) (string=? (jkw-name (car a)) "fresh")) (jtruthy (cadr a))]
-                                               [else (loop (cddr a))]))))
-
   ;; The start of a call of core macro name in a rewrite of a boot.janet macro that calls it as
   ;; (as-macro ,name ...): as-macro is a plain name there, so a program's own as-macro applies.
   (define (via-as-macro name)
@@ -3918,7 +3980,7 @@
       ;; jmodule, or its file. A call of import*, in Janet.
       [(|janetc import|)
        (lambda (a env)
-         (let ([c `($import-module ,(car a) ,(cadr a) ,(caddr a) ',(cadddr a) ',(list-ref a 4) ',(list-ref a 5))])
+         (let ([c `($import-module ,(car a) ,(cadr a) ,(caddr a) ',(cadddr a) ',(list-ref a 4) ',(list-ref a 5) ,(list-ref a 6))])
            (if (and cur-map fn-source-marks? (not ct-lowering?))
                `(,(if (> fn-depth 0) '%at '%at0) ,(car cur-map) ,(cdr cur-map) ,c)
                c)))]
@@ -4140,6 +4202,7 @@
   (define (prelude-forms prelude forms dir)
     (let ([index (make-eq-hashtable)] [seen-files (make-hashtable string-hash string=?)]
           [mentioned (make-eq-hashtable)] [needed (make-eq-hashtable)])
+      (define import? #f)   ; whether something has an import that calls import*
       (define (walk x k)
         (cond [(symbol? x) (k x)]
               [(pair? x) (walk (car x) k) (walk (cdr x) k)]
@@ -4156,6 +4219,7 @@
                       ;; varfn does not replace a core definition (see after-varfns).
                       (define (own!) (unless (and (pair? f) (eq? (car f) 'varfn)) (for-each (lambda (n) (hashtable-set! own n #t)) names)))
                       (define (mention! x) (walk x (lambda (s) (unless (hashtable-ref own s #f) (hashtable-set! mentioned s #t)))))
+                      (when (and ct-env-building? (touches-modules? f)) (set! modules-touched? #t))
                       (cond ;; A function's body means the function itself by its name.
                             [(and (pair? f) (memq (car f) '(defn defn-)) (pair? (cdr f))) (own!) (mention! (cons (car f) (cddr f)))]
                             [(and (pair? names) (symbol? (cadr f))) (mention! (cons (car f) (cddr f))) (own!)]
@@ -4169,19 +4233,26 @@
                                (when (and (memq (car x) '(import use)) (pair? (cdr x)) (list? x) (handled? (car x) (cdr x)))
                                  (for-each
                                    (lambda (spec)
-                                    (let ([file (clean-path (resolve-module (car spec) dir))])
-                                       (when (and (file-exists? file) (not (hashtable-ref seen-files file #f)))
-                                         (hashtable-set! seen-files file #t)
-                                         (scan (read-janet-program file) (let ([d (path-parent file)]) (if (string=? d "") "." d))))))
+                                     (let ([found (and ct-env-building? (import-file (car spec) dir))])
+                                       (if (eq? (import-mode found (cdr spec) #t) 'run-time)
+                                           (hashtable-set! mentioned 'import* #t)
+                                           (begin
+                                             (set! import? #t)
+                                             (unless (hashtable-ref seen-files (car found) #f)
+                                               (hashtable-set! seen-files (car found) #t)
+                                               (scan (read-janet-program (jnative (car found))) (file-dir (car found))))))))
                                    (import-specs x)))
                                (imports (car x)) (imports (cdr x))])))
                     forms)))
-      (when with-boot-macros? (hashtable-set! mentioned boot-macros-name #t))
+      (when (and import? modules-touched?) (hashtable-set! mentioned 'import* #t))
+      (for-each (lambda (n) (hashtable-set! mentioned n #t)) prelude-wanted)
+      (when ct-env-building? (set! form-ends? (hashtable-ref mentioned 'propagate #f)))
       (let need ([names (vector->list (hashtable-keys mentioned))])
         (for-each (lambda (n)
                     (let ([f (hashtable-ref index (if (eq? n boot-macros-name) n (or (prelude-name n) n)) #f)])
                       (when (and f (not (hashtable-ref needed f #f)))
                         (hashtable-set! needed f #t)
+                        (when (and ct-env-building? (memq (core-sym 'dofile) (definer-names f))) (set! form-ends? #t))
                         (let ([more '()])
                           (walk f (lambda (s) (set! more (cons s more))))
                           (need (if (memq (core-sym 'macex1) (definer-names f)) (cons boot-macros-name more) more))))))
@@ -4195,7 +4266,7 @@
   ;; janetc does at build time and runs them with Chez's interpreter in the macro environment.
   ;; Free symbols resolve through the environment table (the program's top-level defs and defns
   ;; are registered there by binding-entries), then through prelude definitions loaded on demand.
-  (define eval-names '(eval eval-string compile curenv dofile make-env import* require))
+  (define eval-names '(eval compile curenv make-env native))
   (define free-symbol-hook #f)
   ;; True while runtime eval lowers in a program that links Janet's compiler (marshal or
   ;; disasm): functions it makes record their source forms as the program's own do. In place of
@@ -4212,9 +4283,8 @@
     (when (and eval-loaded core-code?) (for-each (lambda (n) (hashtable-set! eval-loaded n 'defined)) names)))
   (define (set-eval-prelude! src) (set! eval-prelude-src src))
   (define eval-procs
-    (lambda () (list (cons 'eval $eval) (cons 'eval-string $eval-string) (cons 'compile $compile)
-                     (cons 'curenv $curenv) (cons 'dofile $dofile) (cons 'make-env $make-env)
-                     (cons 'import* $import*) (cons 'require $require))))
+    (lambda () (list (cons 'eval $eval) (cons 'compile $compile) (cons 'curenv $curenv) (cons 'make-env $make-env)
+                     (cons 'native $native))))
   (define (eval-init!)
     ;; There is one macro environment, which the program being built has.
     (when ct-env-building? (error 'janetc "code run at build time cannot compile code"))
@@ -4257,6 +4327,15 @@
   ;; Prelude definitions the forms need that no earlier eval loaded: lowering them at depth 0
   ;; defines them in the macro environment (macros, defns, and defs lazily).
   (define (eval-load-prelude! forms)
+    ;; A definition the program has itself is shared with it: module/paths is one table.
+    (define (share! f)
+      (let ([n (definer-names f)])
+        (when (and (pair? n) (null? (cdr n)) (not (hashtable-ref eval-loaded (car n) #f)) (core-public (car n)) (not (eq? (car f) 'defmacro)))
+          (let ([v ($get $load-image-dict (core-public (car n)))])
+            (unless (eq? v jnil)
+              (define-top-level-value (mangle (car n)) v ct-env)
+              (hashtable-set! eval-loaded (car n) 'defined))))))
+    (for-each share! (prelude-forms eval-prelude forms "."))
     (let ([need (filter (lambda (f) (not (for-all (lambda (n) (hashtable-ref eval-loaded n #f)) (definer-names f))))
                         (prelude-forms eval-prelude forms "."))])
       (for-each (lambda (f) (for-each (lambda (n) (hashtable-set! eval-loaded n #t)) (definer-names f))) need)
@@ -4265,12 +4344,16 @@
         (fluid-let ([eval-env #f] [fn-source-marks? #f] [pos-marks? #f] [core-code? #t] [fn-depth 0] [ct-lowering? #f] [current-dir "."]
                     [break-target #f] [defn-self #f] [eval-lints #f] [cur-map #f])
           (lower-body* (append need (core-registrations need)) '() #f)))))
-  ;; The registration forms for the public prelude functions among forms.
+  ;; The registration forms for the public prelude functions among forms, and for its tables
+  ;; (module/paths).
   (define (core-registrations forms)
+    (define (registered f)
+      (case (and (pair? f) (car f))
+        [(defn) (definer-names f)]
+        [(def) (if (or (string? (car (last-pair f))) (jkw? (car (last-pair f)))) '() (definer-names f))]
+        [else '()]))
     (append
-      (map (lambda (n) (list '|janetc register-core| n))
-           (filter core-public
-                   (apply append (map (lambda (f) (if (and (pair? f) (eq? (car f) 'defn)) (definer-names f) '())) forms))))
+      (map (lambda (n) (list '|janetc register-core| n)) (filter core-public (apply append (map registered forms))))
       (if (exists (lambda (f) (memq boot-macros-name (definer-names f))) forms) '((|janetc boot-macros|)) '())))
   ;; Lowering errors read as Janet's compiler messages ("unknown symbol x"), without the who.
   (define (condition-text c)
@@ -4312,19 +4395,8 @@
                           ;; The form's function, which is named thunk.
                           `(letrec ([%thunk (%tf-fn "thunk" ,(frame-source) %thunk %thunk (lambda () (%thunk-body ,x)))]) %thunk)))))])
         (let ([thunk (fluid-let ([eval-sources? (bc-native-compiler-installed?)]) (ct-eval expr))])
-          ;; Top-level defs register themselves in the current fiber's environment.
-          (letrec ([self
-                    (lambda ()
-                      ;; A tail call of this is one of the thunk (%tf-fn).
-                      (when (or (eq? jtf-ta self) (eq? jtf-tb self)) (set! jtf-ta thunk) (set! jtf-tb #f))
-                      (let ([f ($fiber/current)])
-                        (if (eq? f jnil)
-                            (thunk)
-                            (let ([old ($fiber/getenv f)])
-                              (dynamic-wind (lambda () ($fiber/setenv f env)) thunk
-                                            (lambda () ($fiber/setenv f old)))))))])
-            (jfn-named! self "thunk")
-            (values self #f))))))
+          (jfn-named! thunk "thunk")
+          (values thunk #f)))))
   ;; boot.janet's eval and run-context call it in tail position.
   (define (run-thunk thunk) (set! jtf-ta thunk) (thunk))
   ;; The function of core macro `name`. Macros of Janet's (defn, when, and, ...) that janetc
@@ -4397,7 +4469,7 @@
     (and (or (pair? x) (and (vector? x) (fx> (vector-length x) 0)))
          (let ([m (guard (c [#t '#(-1 -1)]) ($tuple/sourcemap x))])
            (and (fx>= (vector-ref m 0) 0) (cons (vector-ref m 0) (vector-ref m 1))))))
-  ;; The arguments of f, eval or eval-string: one, and one that may be left out. They take a list:
+  ;; The arguments of f, eval: one, and one that may be left out. They take a list:
   ;; Chez 10 would inline the clause of a case-lambda that adds nil, and the call's place with it.
   (define (form-and-env f args)
     (case (length args)
@@ -4437,51 +4509,6 @@
                 ($put t ($kw "column") (cdr eval-error-map)))
               (when eval-error-fiber ($put t ($kw "fiber") eval-error-fiber))
               t)))))
-  (define (eval-forms forms env . source)
-    (let loop ([forms forms] [last jnil])
-      (if (null? forms)
-          last
-          (loop (cdr forms)
-                (let-values ([(thunk msg) (apply eval-compile (car forms) env source)])
-                  (cond [thunk (run-thunk thunk)]
-                        ;; A file's error is as run-context reports it (boot.janet bad-compile),
-                        ;; with the frames of a macro that failed.
-                        [(and (pair? source) (string? (car source)))
-                         (let* ([m (or eval-error-map '(-1 . -1))]
-                                [text (format "~a:~a:~a: compile error: ~a" (car source) (car m) (cdr m) msg)])
-                           (if eval-error-fiber ($propagate text eval-error-fiber) ($error text)))]
-                        [else ($error msg)]))))))
-  (define ($eval-string . args)
-    (let-values ([(src env) (form-and-env $eval-string args)])
-      (check-source-bytes src)
-      ;; Reading errors as boot.janet's parse-all reports them.
-      (let* ([src (if (string? src) src ($string src))]
-             [forms (janet-read src "eval" (lambda (msg) ($error (or (parse-error-message src) msg))))])
-        (when (pair? forms) (check-compile-args (list (car forms) env)))
-        (eval-forms forms (if (eq? env jnil) ($curenv) env)))))
-  ;; The slot 1 of parser/consume and string/has-prefix?.
-  (define (check-source-bytes x)
-    (unless ($bytes? x) ($error (format "bad slot #1, expected string, symbol, keyword or buffer, got ~a" ($describe x)))))
-  ;; (dofile path-or-stream &named env): runs the source in env (default a fresh environment),
-  ;; with :current-file set to the path as boot.janet's dofile does, and returns env.
-  (define ($dofile f . opts)
-    (unless (or (string? f) (memq (string->symbol (jkw-name ($type f))) '(core/file core/stream)))
-      ($error (format "bad slot #0, expected string, got ~a" ($describe f))))
-    (let* ([given (let loop ([a opts]) (cond [(or (null? a) (null? (cdr a))) #f]
-                                            [(and (jkw? (car a)) (string=? (jkw-name (car a)) "env")) (cadr a)]
-                                            [else (loop (cddr a))]))]
-           [mk ($dyn ($kw "module-make-env"))]
-           [env (cond [(jtable? given) given] [(procedure? mk) (mk)] [else ($make-env)])]
-           [src (if (string? f)
-                    (let ([in ($file/open f ($kw "rb"))])
-                      (when (eq? in jnil) ($error (string-append "could not find file " f)))
-                      (let ([b ($file/read in ($kw "all"))]) ($file/close in) b))
-                    ($ev/read f ($kw "all")))])
-      (when (string? f) ($put env ($kw "current-file") f) ($put env ($kw "source") f))
-      (eval-forms (read-janet-string (if (string? src) src ($string src)) (if (string? f) f "<stream>")) env
-                  (if (string? f) f jnil))
-      env))
-
   ;; Whether forms can reach runtime eval or look a binding up by name: they name one of
   ;; eval-names, or call dyn on a quoted symbol. Only such programs keep their top-level vars
   ;; in environment entries (see ref-vars?).
@@ -4508,7 +4535,7 @@
     (define (place f p) (format "~a:~a:~a" (if (string? f) f "<unknown>") (if p (car p) -1) (if p (cdr p) -1)))
     (define (report c) (error-report (and (who-condition? c) (condition-who c)) (condition-text c) (failed-macro-fiber c)))
     (set! module-stops '())
-    (set! with-boot-macros? #f)
+    (set! prelude-wanted '())
     ;; lints: those of the forms up to the one with the error.
     (let try ([at #f] [text #f] [code #f] [lints #f])
       (set! stop-at at) (set! stop-code code) (set! prog-lints '())
@@ -4516,14 +4543,14 @@
                  (lambda (k)
                    (with-exception-handler
                      (lambda (c)
-                       (cond [(eq? c boot-macros-wanted) (k c)]
+                       (cond [(wanted? c) (k c)]
                              [(and (warning? c) (not (serious-condition? c))) (raise-continuable c)]
                              [else (k (cons (report c) (if hoisting (vector form-seq (failed-macro-fiber c)) form-seq)))]))
                      (lambda () (list (lower-program forms dir prelude file))))))])
-        (cond [(eq? r boot-macros-wanted) (set! with-boot-macros? #t) (try at text code lints)]
+        (cond [(wanted? r) (set! prelude-wanted (cons (wanted-name r) prelude-wanted)) (try at text code lints)]
               [(vector? (cdr r))
                ;; An error in a module that an import loads as the program runs: that import fails.
-               (cond [(assv (vector-ref (cdr r) 0) module-stops) (set! prog-lints #f) (set! stop-at #f) (values #f '() (car r))]
+               (cond [(assv (vector-ref (cdr r) 0) module-stops) (set! prog-lints #f) (set! stop-at #f) (values #f '() (let ([t (car r)]) (if (pair? t) (string-append (car t) (cdr t)) t)))]
                      [else (set! module-stops (cons (cons* (vector-ref (cdr r) 0) (car r) (vector-ref (cdr r) 1)) module-stops))
                            (try at text code lints)])]
               [(null? (cdr r))
@@ -4871,7 +4898,7 @@
                                       (let* ([d (new-fn "thunk" (and file (vector-ref m 0)) #t)]
                                              [up (get (vector-ref m 1))]
                                              ;; use makes a tail call of import*, so its thunk is gone.
-                                             [i (if (vector-ref m 4) (vector-ref up 6) (vector 3 up (vector-ref m 2) (vector-ref m 3)))])
+                                             [i (case (vector-ref m 4) [(exit) #f] [(#t) (vector-ref up 6)] [else (vector 3 up (vector-ref m 2) (vector-ref m 3))])])
                                         (vector-set! d 6 i)
                                         (hashtable-set! module-thunks m d)
                                         d)]))))]
@@ -4882,6 +4909,7 @@
            [cur-mk #f]
            [has-tail #f]
            [in-thunk? #f]
+           [form-end? #f]   ; whether what is walked is the form of a %form-end
            ;; Every call in e not yet annotated gets site i. Lambdas made by %tf-fn are already
            ;; annotated, so a call's annotation is that of the innermost %at around it.
            [ann-apps (lambda (e i)
@@ -4957,9 +4985,9 @@
            ;; or local binding, or a computed callee) or through apply; builtins and inlined
            ;; operations run in the caller's frame, as C functions and instructions in Janet.
            ;; Runtime builtins that are boot.janet functions in Janet, so Janet tail-calls them.
-           [boot-fns '($import-module $array? $buffer? $cfunction? $compare $dec $dofile $empty? $ev/call $eval $eval-string $even? $fiber? $filter $first
-                       $function? $identity $import* $inc $keys $keyword? $last $map $max $min $nan? $neg? $net/close $net/server $nil?
-                       $number? $odd? $pairs $parse $parse-all $pos? $pp $reduce $require $reverse $reverse! $slurp
+           [boot-fns '($import-module $array? $buffer? $cfunction? $compare $dec $empty? $ev/call $eval $even? $fiber? $filter $first
+                       $function? $identity $inc $keys $keyword? $last $map $max $min $nan? $neg? $net/close $net/server $nil?
+                       $number? $odd? $pairs $parse $parse-all $pos? $pp $reduce $reverse $reverse! $slurp
                        $sort $sorted $spit $string? $struct? $sum $symbol? $table? $tuple? $values $walk $zero?)]
            ;; C functions of Janet's that the prelude defines.
            [c-fns (map (lambda (n) (scheme-name "" (core-sym n))) '(debug/stack getline))]
@@ -5066,9 +5094,16 @@
                                             (tail-call x (lambda (f ts) (set! has-tail #t) (keep-live live (tail-set f ts cur-mk))) keep)))
                                       (call-site! e))]
                            [else (let* ([x (walk e)] [y (keep x)]) (if (eq? x y) (keep-live live x) y))]))
+                   ;; Code of a %form-end. The form's frame is that of the lambda, which its tail calls
+                   ;; leave and any other call keeps; the one around it is part of it, or that of a
+                   ;; tail call where the lambda's is gone.
+                   (define (end-form code)
+                     `(%ann ,(site! 7 thunk-fn 0 0) (call/1cc (lambda (%end) (jform-end! %end) ,code))))
                    ;; A top-level form's tail positions: calls there are tail calls of the thunk.
                    (define (top-tail e)
-                     (cond [(and (pair? e) (eq? (car e) 'begin) (pair? (cdr e)) (list? e))
+                     (cond [(and (pair? e) (eq? (car e) '%form-end))
+                            (end-form (fluid-let ([form-end? #t]) (top-tail (cadr e))))]
+                           [(and (pair? e) (eq? (car e) 'begin) (pair? (cdr e)) (list? e))
                             (let ([r (reverse (cdr e))]) `(begin ,@(map walk (reverse (cdr r))) ,(top-tail (car r))))]
                            [(and (pair? e) (eq? (car e) 'if) (= (length e) 4))
                             `(if ,(walk (cadr e)) ,(top-tail (caddr e)) ,(top-tail (cadddr e)))]
@@ -5088,8 +5123,9 @@
                                                              `(begin ,@(list-head (cdr t) (- (length t) 2)) (%ann ,(site! 3 thunk-fn l c) ,call))
                                                              `(%ann ,(site! (if (memq f boot-fns) 4 3) thunk-fn l c)
                                                                     ,(if (builtin-proc? f) `(,(builtin-ref f) ,@(cdr t)) t))))))
-                                                   (lambda (x) x))
+                                                   (if form-end? keep (lambda (x) x)))
                                         (site! 0 thunk-fn l c)))]
+                           [form-end? (keep (walk e))]
                            [else (walk e)]))
                    (cond [(and (pair? e) (eq? (car e) '%tf-fn))
                           ;; A Janet function: its entry tests whether a tail call named it (the
@@ -5105,7 +5141,7 @@
                                  [S (cadddr e)] [T (list-ref e 4)] [lam (list-ref e 5)]
                                  [formals (cadr lam)] [mk (temp "mk")])
                             (let-values ([(body tail?)
-                                          (fluid-let ([cur-fn d] [cur-mk mk] [has-tail #f] [in-thunk? #f] [live '()] [reads '()])
+                                          (fluid-let ([cur-fn d] [cur-mk mk] [has-tail #f] [in-thunk? #f] [form-end? #f] [live '()] [reads '()])
                                             (when debug-stack? (describe-locals! d lam '()))
                                             (let* ([r (reverse (cddr lam))] [me (temp "me")]
                                                    [b (fluid-let ([live (if debug-stack?
@@ -5215,6 +5251,7 @@
                             (hashtable-set! module-thunks (cadr e) d)
                             `(%ann ,(site! 1 d 0 0) (lambda () ,(fluid-let ([thunk-fn d] [cur-fn d] [cur-mk #f]) (walk (caddr e))))))]
                          [(and (pair? e) (eq? (car e) '%top-tail)) ((if ct? walk top-tail) (cadr e))]
+                         [(and (pair? e) (eq? (car e) '%form-end)) (end-form (keep (walk (cadr e))))]
                          [(and (pair? e) (eq? (car e) '%frame-entry)) (walk (list-ref e 5))]
                          [(and (pair? e) (eq? (car e) '%trace-entry))
                           (if traced?
@@ -5266,19 +5303,23 @@
     (cond [(memq e names) #t]
           [(pair? e) (and (not (eq? (car e) 'quote)) (or (refers? (car e) names) (refers? (cdr e) names)))]
           [else #f]))
+  ;; The names of the prelude's definitions that the program takes.
+  (define prelude-names '())
   (define (lower-program forms dir prelude . file)
     (init-ct-env!)
     (set! ct-env-building? #t)
+    (jboot-macros-clear!)
     (init-modules!)
     (set! prelude (bind-prelude (or prelude '())))
     (note-definitions! forms)
     (set! top-quoted (make-eq-hashtable))
     (set! ct-dirty '())
-    (let* ([dir (if (string=? dir "") "." dir)]
+    (let* ([dir (if (string=? dir "") "." (from-native dir))]
            [pforms (prelude-forms prelude forms dir)]
            [forms (append pforms (core-registrations pforms) (list (list '|janetc user code|)) forms
                          (if (may-bind-main? forms) (list (list '|janetc run main|)) '()))]
            [interp? (interp-switch? forms)]
+           [_ (set! prelude-names (apply append (map definer-names pforms)))]
            [body (fluid-let ([current-dir dir] [core-code? #t] [fn-source-marks? #f] [pos-marks? #f] [ref-vars? #f] [interp-fibers? #f]
                              [interp-wanted interp?]
                              [ref-vars-wanted (or interp? (eval-user? (append pforms forms)))]

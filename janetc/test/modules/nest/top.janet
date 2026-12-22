@@ -1,0 +1,5 @@
+(import ./callee2 :as c :export true)
+(def before 1)
+(c/yielder)
+(def after 2)
+(defn never [] 3)

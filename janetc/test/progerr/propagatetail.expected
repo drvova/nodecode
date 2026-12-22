@@ -1,0 +1,3 @@
+error: 1
+  in f [propagatetail.janet] (tail call) on line 2, column 13
+exit 1

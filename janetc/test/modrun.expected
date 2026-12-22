@@ -1,0 +1,57 @@
+failed broken.janet: t/plugins/broken.janet:2:21: compile error: unknown symbol string/revers
+failed fails.janet: {:code 7}
+failed syntax.janet: t/plugins/syntax.janet:2:29: parse error: unexpected end of source, ( opened at line 2, column 21
+{:name "rev" :order 1} cba nil
+{:name "upper" :order 2} ABC nil
+@["fails" "rev"]
+"xx"
+"xxx"
+@["t/api.janet" "t/plugins/rev.janet" "t/plugins/upper.janet"]
+false
+true
+false
+"Z"
+<h1>HELLO</h1>
+<li>1</li>
+<li>2</li>
+<li>3</li>
+<p>3</p><h1>AGAIN</h1>
+<p>0</p>(false "t/tpl/bad.tmpl: unknown symbol nope")
+("t/tpl/page.tmpl" :tmpl)
+"t/tpl/page.tmpl"
+loading m/data.cfg 0
+{:a 1 :b 2}
+nil
+2
+0
+1
+7
+11
+@["m/data.cfg" "m/util.janet"]
+true
+42
+100
+20
+:extra
+2
+10
+6
+:stub
+(false "could not find method :+ for :a")
+:lib
+:lib2
+2
+2
+:lib2
+(1 0 0)
+2
+(false "could not find module nope:\n    m/lib2/nope.cfg\n    m/lib2/nope.tmpl\n    m/lib2/nope.jimage\n    m/lib2/nope.janet\n    m/lib2/nope/init.janet\n    m/lib2/nope.so\n    m/nope.cfg\n    m/nope.tmpl\n    m/nope.jimage\n    m/nope.janet\n    m/nope/init.janet\n    m/nope.so")
+2
+4
+@["m/util.janet"]
+loader "foo" :function
+5
+4
+ev f
+ev inc!
+10

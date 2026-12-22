@@ -1,0 +1,7 @@
+(def d (fiber/new (fn [] 1)))
+(resume d)
+(def f (fiber/new (fn [] (print "a") (propagate 5 d) (print "b")) :yi))
+(pp (resume f)) (pp (fiber/status f))
+(do (print "x") (propagate 5 d) (print "y"))
+(print "z")
+(defn main [&] (print "m1") (propagate 5 d) (print "m2"))

@@ -1,7 +1,11 @@
 # A janet-compatible command-line program, compiled by janetc like any program. It follows
-# cli-main in Janet's src/boot/boot.janet, running scripts and -e code through janetc's runtime
-# eval. janetc builds it once into its cache and bakes its path into every program as
+# cli-main in Janet's src/boot/boot.janet, running scripts by dofile, the REPL by repl and -e
+# code by eval-string. janetc builds it once into its cache and bakes its path into every program as
 # (dyn :executable); see janetc/README.md.
+
+(import ./lineedit :as le)
+# The scripts' module cache has no module of this program.
+(table/clear module/cache)
 
 # Scripts, -e code and the REPL run in environments whose prototype is root-env, so the
 # dynamic bindings cli-main sets with setdyn (its fiber's environment is root-env) go there.
@@ -21,15 +25,11 @@
 (var compile-only false)
 (var expect-image false)
 
-# JANET_PATH and JANET_PROFILE as cli-main reads them: an empty value counts as unset. The
-# first JANET_PATH entry becomes (dyn :syspath); janetc has no module/paths to add the others
-# to, but its run-time module search already looks in every JANET_PATH entry after the syspath.
+# As cli-main, an empty value counts as unset. JANET_PATH is read as any program's is: its
+# first entry is (dyn :syspath), and module/paths has the others.
 (defn- getenv-alias [name]
   (def x (os/getenv name))
   (if (= x "") nil x))
-(when-let [jp (getenv-alias "JANET_PATH")]
-  (def path-sep (if (index-of (os/which) [:windows :mingw]) ";" ":"))
-  (setroot :syspath (first (string/split path-sep jp))))
 (var profile (getenv-alias "JANET_PROFILE"))
 (defn- apply-color [colorize]
   (setroot :pretty-format (if colorize "%.20Q" "%.20q"))
@@ -42,25 +42,6 @@
 (def env (make-env))
 # -e code runs in cli-main's own environment in janet, so dyn and macex in it see its defs.
 (fiber/setenv (fiber/current) env)
-
-(defn- source-of [path]
-  # boot.janet's dofile: a file that will not open is "not found".
-  (def f (file/open path :rb))
-  (unless f (error (string "could not find file " path)))
-  (def src (file/read f :all))
-  (file/close f)
-  src)
-
-(defn- report [err]
-  (eprint "error: " (if (string? err) err (describe err)))
-  (flush))
-
-(defn- guarded
-  "Runs thunk; a top-level error ends the program unless -p or -k turned exit-on-error off."
-  [thunk]
-  (if exit-on-error
-    (thunk)
-    (try (thunk) ([err] (report err)))))
 
 (defn- usage []
   (print "usage: " (dyn :executable "janet") " [options] script args...")
@@ -98,62 +79,40 @@
     ```)
   (os/exit 0))
 
-(defn- run-main
-  "Calls the environment's main function with the script arguments, as boot.janet's run-main."
-  [e subargs]
-  (when-let [entry (get e 'main)
-             main (get entry :value)]
-    (when (function? main)
-      # main runs on a fiber whose environment is e, so its (dyn :args) is e's :args.
-      (def f (fiber/new (fn [&] (main ;subargs)) :y))
-      (fiber/setenv f e)
-      (var res nil)
-      (while (fiber/can-resume? f) (set res (resume f res)))
-      true)))
-
-(def- defining '{defn true defn- true defmacro true defmacro- true import true use true})
-
-(defn- flycheck-source
-  "Compiles every form of src without running it. Function and macro definitions and imports
-  are run so later forms can refer to them; a form that does not compile is reported."
-  [src where env]
-  (def p (parser/new))
-  (parser/consume p src)
-  (parser/eof p)
-  (while (parser/has-more p)
-    (def form (parser/produce p))
-    (def f (compile form env))
-    (cond
-      (not (function? f)) (eprint where ": compile error: " (get f :error))
-      (and (tuple? form) (get defining (first form))) (guarded f))))
+(defn- run-main [env subargs]
+  (when-let [main (module/value env 'main true)]
+    (def guard (if (get env :debug) :ydt :y))
+    (defn wrap-main [&]
+      (main ;subargs))
+    (def f (fiber/new wrap-main guard env))
+    (var res nil)
+    (while (fiber/can-resume? f)
+      (set res (resume f res))
+      (when (not= :dead (fiber/status f))
+        ((debugger-on-status env) f res)))
+    (break true))
+  false)
 
 (defn- run-image [path subargs]
   (set no-file false)
-  (guarded (fn []
-             (def e (load-image (slurp path)))
-             (put e :args subargs)
-             (run-main e subargs))))
+  (def env (load-image (slurp path)))
+  (put env :args subargs)
+  (run-main env subargs))
 
-(defn- run-source [src where subargs]
+(defn- run-source [path subargs]
   (set no-file false)
-  (def senv (make-env env))
-  (put senv :args subargs)
+  (def env (make-env env))
+  (put env :args subargs)
   (if compile-only
-    (flycheck-source src where senv)
-    (guarded (fn []
-               (put senv :current-file where)
-               (eval-string src senv)
-               (run-main senv subargs)))))
-
-(defn- repl-print [x]
-  (printf (dyn :pretty-format "%q") x)
-  (flush))
+    (flycheck path :exit exit-on-error :env env)
+    (do
+      (dofile path :exit exit-on-error :env env)
+      (run-main env subargs))))
 
 # Line editing for the REPL, as shell.c's getline: on a terminal (stdin a tty, TERM not dumb)
 # lines are edited in raw mode with history and tab completion; otherwise, as shell.c's
 # simpleline, a plain line is read and no prompt is shown. With -s the prompt goes to stdout
 # and a plain line is read, as boot.janet's getstdin.
-(import ./lineedit :as le)
 (def- history (le/new-history))
 (var- builtin-names nil)
 
@@ -215,7 +174,7 @@
     result)
    false))
 
-(defn- getline [ps env]
+(defn- read-line [ps env]
   (cond
     raw-stdin (do (out ps) (file/read stdin :line))
     (and (os/isatty stdin) (le/editing-supported? (os/getenv "TERM")))
@@ -223,38 +182,22 @@
       (if (= r false) (file/read stdin :line) r))
     (file/read stdin :line)))
 
-(defn- repl []
+(defn- run-repl []
   (def env (make-env env))
   (unless quiet
     (print "Janet " janet/version "-" janet/build " " (os/which) " - janetc"))
   (flush)
+  (defn getprompt [p]
+    (when-let [custom-prompt (get env *repl-prompt*)] (break (custom-prompt p)))
+    (def [line] (parser/where p))
+    (string "repl:" line ":" (parser/state p :delimiters) "> "))
+  (defn getchunk [buf p]
+    (def line (read-line (getprompt p) env))
+    (if (= line :cancel) line (if line (buffer/push buf line))))
   (when profile
-    (put env :current-file profile)
-    (eval-string (slurp profile) env)
+    (dofile profile :exit true :env env)
     (put env :current-file nil))
-  (def p (parser/new))
-  (var line-no 1)
-  (var done false)
-  (while (not done)
-    (def line (getline (string "repl:" line-no ":" (parser/state p :delimiters) "> ") env))
-    (cond
-      (nil? line) (do (parser/eof p) (set done true))
-      (= line :cancel) (parser/flush p)
-      (do (++ line-no) (parser/consume p line)))
-    (when (= (parser/status p) :error)
-      (report (parser/error p))
-      (parser/flush p))
-    (while (parser/has-more p)
-      (def tup (parser/produce p true))
-      (def form (in tup 0))
-      (def [fline fcol] (tuple/sourcemap tup))
-      # As run-context: a form that fails to compile is reported as bad-compile does.
-      (def thunk (compile form env "repl"))
-      (if (function? thunk)
-        (try (repl-print (thunk))
-          ([err] (report err)))
-        (do (eprint "repl:" (or (thunk :line) fline) ":" (or (thunk :column) fcol) ": compile error: " (thunk :error))
-            (flush))))))
+  (repl getchunk nil env))
 
 (defn- lint-level [i]
   (def x (in args (+ i 1)))
@@ -290,11 +233,10 @@
          (set should-repl false)
          (set no-file false)
          (def lib (in args (+ i 1)))
-         (guarded (fn []
-                    (def tool-env (require lib))
-                    (def subargs (tuple/slice args (+ i 2)))
-                    (put tool-env :args subargs)
-                    (assertf (run-main tool-env subargs) "no main found for module %s" lib)))
+         (def tool-env (require lib :exit exit-on-error))
+         (def subargs (tuple/slice args (+ i 2)))
+         (put tool-env :args subargs)
+         (assertf (run-main tool-env subargs) "no main found for module %s" lib)
          math/inf)
    "p" (fn [i] (set exit-on-error false) 1)
    "q" (fn [i] (set quiet true) 1)
@@ -303,12 +245,11 @@
    "N" (fn [i] (apply-color true) 1)
    "-" (fn [i] (set handleopts false) 1)
    "l" (fn [i]
-         (def lib (in args (+ i 1)))
-         (guarded (fn [] (eval ~(import* ,lib :prefix "") env)))
+         (import* (in args (+ i 1)) :prefix "" :exit exit-on-error)
          2)
    "e" (fn [i]
          (set no-file false)
-         (eval-string (in args (+ i 1)) env)
+         (eval-string (in args (+ i 1)))
          2)
    "E" (fn [i]
          (set no-file false)
@@ -353,10 +294,10 @@
     (+= i (dohandler (string/slice arg 1) i))
     (do
       (def subargs (array/slice args i))
-      (if expect-image (run-image arg subargs) (run-source (source-of arg) arg subargs))
+      (if expect-image (run-image arg subargs) (run-source arg subargs))
       (set i lenargs))))
 
 (when (or should-repl no-file)
   (if compile-only
-    (flycheck-source (file/read stdin :all) "stdin" (make-env env))
-    (repl)))
+    (flycheck stdin :source :stdin :exit exit-on-error)
+    (run-repl)))

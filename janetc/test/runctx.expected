@@ -1,0 +1,154 @@
+== chunks
+(:dead 1)
+(:dead 2)
+(:dead 3)
+true 2 
+== compile error
+(:dead 1)
+(:ce "unknown symbol nope" :nil "file.x" 1 11)
+(:dead "file.x")
+(:error "x")
+(:pending 4)
+(:dead :resumed)
+(:dead :after)
+== parse error
+(1)
+(:pe :kw "unexpected closing delimiter )" (1 11))
+@{}
+== plain
+(1)
+(2)
+(3)
+(4)
+== warning
+(:warn "hey 3" :normal :<anonymous> 2 2)
+(:warn "binding m is shadowing a macro" :normal :<anonymous> 3 1)
+== evaluator
+(:ev (+ 1 2) :<anonymous>)
+(30)
+(:ev (print :hi) :<anonymous>)
+(:skipped)
+== expander
+(:ex (+ 1 2))
+((+ 1 2))
+(:ex foo)
+(foo)
+== read
+(:read :rd true)
+(5)
+(:read :rd true)
+(10)
+(:read :rd true)
+(nil)
+:bye
+true
+== flags
+(:pending 1)
+(:dead 9)
+(:error 2)
+3
+2
+("unknown symbol -" nil :cfg 1 21)
+1
+1
+1
+@["+" "len" "q"]
+3
+5
+5
+5
+nil
+:done
+dead 1
+pending 2
+dead r
+dead 3
+error 4
+dead 5
+@{}
+outer
+inner
+outer2
+2
+ev (tuple (quote (+ 1 2)) (+ 1 2)) :<anonymous>
+((+ 1 2) 3)
+ev (tuple (quote (def if 3)) (def if 3)) :<anonymous>
+((def if 3) 3)
+
+1
+2
+"runctx.janet"
+1
+9
+:table
+:dead
+(false "chunks")
+(false "<function run-context> called with 0 arguments, expected 1")
+(false "could not find file nofile")
+(false "bad slot #0, expected string, got 3")
+(false "unexpected end of source, ( opened at line 1, column 1")
+(false "unknown symbol nope")
+nil
+3
+(false "bad slot #1, expected table, got 3")
+(false "expected even number of arguments")
+(false "expected even number of arguments")
+@{:source-map (nil 81 11)}
+@{:ref @[nil] :source-map (nil 82 11)}
+@{:doc "(zf)\n\n" :source-map (nil 83 11)}
+:function
+nil
+(true nil)
+(true 4)
+(true 1)
+(true 1)
+(true 2)
+(true 2)
+(false "x")
+(true nil)
+@{:doc "doc" :meta 1 :source-map (nil 90 10) :tag true}
+(true nil)
+(true <function f>)
+(true 0)
+@{:doc "(f x)\n\ndocf" :source-map (nil 92 10) :value <function f>}
+(true 1)
+nil
+(true 2)
+(true (1 2))
+(true (1 2))
+(true (1 2))
+@{:source-map (nil 95 10) :value 1}
+(true 1)
+@{:private true :source-map (nil 96 10) :value 1}
+"unknown symbol nope"
+nil
+(true 1)
+(true <function g>)
+(true 2)
+(true 2)
+@{:redef true :ref @[2] :source-map (nil 100 58)}
+@{:doc "(g)\n\n" :redef true :ref @[<function g>] :source-map (nil 100 32)}
+(1 1)
+(1 1)
+((b c) (1 4) @[nil nil])
+([1 2] (2 6) @[nil nil])
+((quote (x)) (2 12) @[nil (2 13)])
+((short-fn (+ $ 1)) (2 17) @[nil (2 18)])
+((quasiquote (q (unquote z))) (2 26) @[nil (2 27)])
+(second)
+(3 2)
+(:error (true "unexpected end of source, ( opened at line 1, column 1") (1 1))
+(:error (true "unexpected end of source, [ opened at line 1, column 1") (1 1))
+(:dead (true nil) (1 1))
+(:error (true "unexpected end of source, [ opened at line 1, column 2") (1 2))
+(:error (true "unexpected end of source, \" opened at line 1, column 1") (1 1))
+(:error (true "unexpected end of source, ` opened at line 1, column 1") (1 1))
+(((a (b) c)) (1 1) (1 1))
+(((d)) (3 3) (3 3))
+((abc) (1 1) nil)
+(((e)) (1 5) (1 5))
+(((f)) (1 1) (1 1))
+((g) (1 4) nil)
+(((h)) (1 5) (1 5))
+((@[(i)]) (1 2) @[(1 3)])
+(({(k) (l)}) (1 1) @[(1 2)])

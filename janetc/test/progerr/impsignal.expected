@@ -1,0 +1,5 @@
+d1
+user2: 3
+  in thunk [../modules/ends/ysig2.janet] (tail call) on line 1, column 18
+  in thunk [impsignal.janet] (tail call) on line 1, column 8
+exit 1

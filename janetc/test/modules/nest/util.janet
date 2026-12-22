@@ -1,0 +1,5 @@
+(defn f [x] (+ x 1))
+(def k 10)
+(var n 0)
+(defn inc! [] (++ n))
+(defmacro tw [x] ~(do ,x ,x))

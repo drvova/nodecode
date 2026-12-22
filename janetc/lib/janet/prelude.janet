@@ -755,8 +755,10 @@
   (when (>= n 1)
     (def prmpt (in args 0))
     (unless (string? prmpt) (errorf "bad slot #0, expected string, got %v" prmpt))
-    (file/write outf prmpt)
-    (file/flush outf))
+    # shell.c, whose getline janet's own program has: only a terminal gets the prompt.
+    (when (os/isatty stdin)
+      (file/write outf prmpt)
+      (file/flush outf)))
   (buffer/clear buf)
   (forever
     (def c (file/read inf 1))
@@ -853,6 +855,494 @@
 # prelude function under its Janet name (runtime.sls, the core registry).
 (defn make-image [env] (marshal env make-image-dict))
 (defn load-image [image] (unmarshal image load-image-dict))
+# ---- run-context (boot.janet) --------------------------------------------------------
+# These are boot.janet's own definitions over parser/*, compile and fibers. The forms of a
+# program compiled ahead of time are not run by run-context; lib/janetc/lower.sls says where
+# they look for the :exit binding that quit sets (exit-check).
+(def- lint-levels
+  {:none 0
+   :relaxed 1
+   :normal 2
+   :strict 3
+   :all math/inf})
+(defn run-context
+  [opts]
+
+  (def {:env env
+        :chunks chunks
+        :on-status onstatus
+        :on-compile-error on-compile-error
+        :on-compile-warning on-compile-warning
+        :on-parse-error on-parse-error
+        :fiber-flags guard
+        :evaluator evaluator
+        :source default-where
+        :parser parser
+        :read read
+        :expander expand} opts)
+  (default env (or (fiber/getenv (fiber/current)) @{}))
+  (default chunks (fn chunks [buf p] (getline "" buf env)))
+  (default onstatus debug/stacktrace)
+  (default on-compile-error bad-compile)
+  (default on-compile-warning warn-compile)
+  (default on-parse-error bad-parse)
+  (default evaluator (fn evaluate [x &] (janetc/tail-call x)))
+  (default default-where :<anonymous>)
+  (default guard :ydt)
+
+  (var where default-where)
+
+  (if (string? where)
+    (put env *current-file* where))
+
+  # Evaluate 1 source form in a protected manner
+  (def lints @[])
+  (defn eval1 [source &opt l c]
+    (def source (if expand (expand source) source))
+    (var good true)
+    (var resumeval nil)
+    (def f
+      (fiber/new
+        (fn :compile-and-lint []
+          (array/clear lints)
+          (def res (compile source env where lints))
+          (when (next lints)
+            # Convert lint levels to numbers.
+            (def levels (get env *lint-levels* lint-levels))
+            (def lint-error (get env *lint-error*))
+            (def lint-warning (get env *lint-warn*))
+            (def lint-error (or (get levels lint-error lint-error) 0))
+            (def lint-warning (or (get levels lint-warning lint-warning) 2))
+            (each [level line col msg] (distinct lints) # some macros might cause code to be duplicated. Avoid repeated messages.
+              (def lvl (get lint-levels level 0))
+              (cond
+                (<= lvl lint-error) (do
+                                      (set good false)
+                                      (on-compile-error msg nil where (or line l) (or col c)))
+                (<= lvl lint-warning) (on-compile-warning msg level where (or line l) (or col c)))))
+          (when good
+            (if (= (type res) :function)
+              (evaluator res source env where)
+              (do
+                (set good false)
+                (def {:error err :line line :column column :fiber errf} res)
+                (on-compile-error err errf where (or line l) (or column c))))))
+        guard
+        env))
+    (while (fiber/can-resume? f)
+      (def res (resume f resumeval))
+      (when good (set resumeval (onstatus f res)))))
+
+  # Reader version
+  (when read
+    (forever
+      (if (in env :exit) (break))
+      (eval1 (read env where)))
+    (break (in env :exit-value env)))
+
+  # The parser object
+  (def p (or parser (parser/new)))
+  (def p-consume (p :consume))
+  (def p-produce (p :produce))
+  (def p-status (p :status))
+  (def p-has-more (p :has-more))
+
+  (defn parse-err
+    "Handle parser error in the correct environment"
+    [p where]
+    (def f (coro (on-parse-error p where)))
+    (fiber/setenv f env)
+    (resume f))
+
+  (defn produce []
+    (def tup (p-produce p true))
+    [(in tup 0) ;(tuple/sourcemap tup)])
+
+  # Loop
+  (def buf @"")
+  (var parser-not-done true)
+  (while parser-not-done
+    (if (env :exit) (break))
+    (buffer/clear buf)
+    (match (chunks buf p)
+      :cancel
+      (do
+        # A :cancel chunk represents a cancelled form in the REPL, so reset.
+        (:flush p)
+        (buffer/clear buf))
+
+      [:source new-where]
+      (do
+        (set where new-where)
+        (if (string? new-where)
+          (put env *current-file* new-where)))
+
+      (do
+        (var pindex 0)
+        (def len (length buf))
+        (when (= len 0)
+          (:eof p)
+          (set parser-not-done false))
+        (while (> len pindex)
+          (+= pindex (p-consume p buf pindex))
+          (while (p-has-more p)
+            (eval1 ;(produce))
+            (if (env :exit) (break)))
+          (when (= (p-status p) :error)
+            (parse-err p where)
+            (if (env :exit) (break)))))))
+
+  # Check final parser state
+  (unless (env :exit)
+    (while (p-has-more p)
+      (eval1 ;(produce))
+      (if (env :exit) (break)))
+    (when (= (p-status p) :error)
+      (parse-err p where)))
+
+  (put env :exit nil)
+  (in env :exit-value env))
+(defn quit [&opt value]
+  (setdyn :exit true)
+  (setdyn :exit-value value)
+  nil)
+(defn eval-string
+  [str &opt env]
+  (var ret nil)
+  (each x (parse-all str) (set ret (eval x env)))
+  ret)
+# boot.janet fills it with the dot functions of its debugger; janetc has none of them.
+(def debugger-env @{})
+(defn debugger
+  [fib &opt level]
+  (default level 1)
+  (def nextenv (make-env (fiber/getenv fib)))
+  (put nextenv :fiber fib)
+  (put nextenv :debug-level level)
+  (put nextenv :signal (fiber/last-value fib))
+
+  (merge-into nextenv debugger-env)
+  (defn debugger-chunks [buf p]
+    (def status (:state p :delimiters))
+    (def c ((:where p) 0))
+    (def prpt (string "debug[" level "]:" c ":" status "> "))
+    (getline prpt buf nextenv))
+  (eprint "entering debug[" level "] - (quit) to exit")
+  (flush)
+  (run-context
+    {:chunks debugger-chunks
+     :on-status (debugger-on-status nextenv (+ 1 level) true)
+     :env nextenv})
+  (eprint "exiting debug[" level "]")
+  (flush)
+  (nextenv :resume-value))
+(defn debugger-on-status
+  [env &opt level is-repl]
+  (default level 1)
+  (fn :debugger [f x]
+    (def fs (fiber/status f))
+    (if (= :dead fs)
+      (when is-repl
+        (put env '_ @{:value x})
+        (def pf (get env *pretty-format* "%q"))
+        (try
+          (printf pf x)
+          ([e]
+            (eprintf "bad pretty format %v: %v" pf e)
+            (eflush)))
+        (flush))
+      (do
+        (debug/stacktrace f x "")
+        (eflush)
+        (if (get env :debug) (debugger f level))))))
+(defn dofile
+  [path &named exit env source expander evaluator read parser]
+  (def f (case (type path)
+           :core/file path
+           :core/stream path
+           (file/open path :rb)))
+  (def path-is-file (= f path))
+  (default env ((dyn *module-make-env* make-env)))
+  (def spath (string path))
+  (put env :source (or source (if-not path-is-file spath path)))
+  (var exit-error nil)
+  (var exit-fiber nil)
+  (defn chunks [buf _] (:read f 4096 buf))
+  (defn bp [&opt x y]
+    (when exit
+      (bad-parse x y)
+      (os/exit 1))
+    (put env :exit true)
+    (def buf @"")
+    (with-dyns [*err* buf]
+      (bad-parse x y))
+    (set exit-error (string/slice buf 0 -2)))
+  (defn bc [&opt x y z a b]
+    (when exit
+      (bad-compile x y z a b)
+      (os/exit 1))
+    (put env :exit true)
+    (def buf @"")
+    (with-dyns [*err* buf]
+      (bad-compile x nil z a b))
+    (set exit-error (string/slice buf 0 -2))
+    (set exit-fiber y))
+  (unless f
+    (error (string "could not find file " path)))
+  (def nenv
+    (run-context {:env env
+                  :chunks chunks
+                  :on-parse-error bp
+                  :on-compile-error bc
+                  :on-status (fn [f x]
+                               (when (not= (fiber/status f) :dead)
+                                 (when exit
+                                   (debug/stacktrace f x "")
+                                   (eflush)
+                                   (os/exit 1))
+                                 (if (get env :debug)
+                                   ((debugger-on-status env) f x)
+                                   (do
+                                     (put env :exit true)
+                                     (set exit-error x)
+                                     (set exit-fiber f)))))
+                  :evaluator evaluator
+                  :expander expander
+                  :read read
+                  :parser parser
+                  :source (or source (if path-is-file :<anonymous> spath))}))
+  (if-not path-is-file (:close f))
+  (when exit-error
+    (if exit-fiber
+      (propagate exit-error exit-fiber)
+      (error exit-error)))
+  nenv)
+(defn repl
+  [&opt chunks onsignal env parser read]
+  (default env (make-env))
+  (default chunks
+    (fn :chunks [buf p]
+      (def custom-prompt (get env *repl-prompt*))
+      (def repl-prompt
+        (if custom-prompt
+          (custom-prompt p)
+          (string
+            "repl:"
+            ((:where p) 0)
+            ":"
+            (:state p :delimiters) "> ")))
+      (getline repl-prompt buf env)))
+  (run-context {:env env
+                :chunks chunks
+                :on-status (or onsignal (debugger-on-status env 1 true))
+                :parser parser
+                :read read
+                :source :repl}))
+
+# ---- modules (boot.janet) ------------------------------------------------------------
+# boot.janet's. module/cache and module/loading are the runtime's, which an import that is
+# compiled into the program shares with these functions (lib/janet/runtime.sls).
+(defn- fexists [path] (= :file (os/stat path :mode)))
+(defn- check-dyn-relative [x] (if (string/has-prefix? "@" x) x))
+(defn- check-relative [x] (if (string/has-prefix? "." x) x))
+(defn- check-preloadable [x] (if-not (or (string/has-prefix? "/" x) (string/find "." x) (string/find "@" x)) x))
+(defn- check-is-dep [x] (unless (or (string/has-prefix? "/" x) (string/has-prefix? "@" x) (string/has-prefix? "." x)) x))
+(defn- check-project-relative [x] (if (string/has-prefix? "/" x) x))
+(defn- module-add-paths-to [mp ext loader]
+  (defn- find-prefix
+    [pre]
+    (or (find-index |(and (string? ($ 0)) (string/has-prefix? pre ($ 0))) mp) 0))
+  (def dyn-index (find-prefix ":@all:"))
+  (array/insert mp dyn-index [(string ":@all:" ext) loader check-dyn-relative])
+  (def all-index (find-prefix ".:all:"))
+  (array/insert mp all-index [(string ".:all:" ext) loader check-project-relative])
+  (def sys-index (find-prefix ":sys:"))
+  (array/insert mp sys-index [(string ":sys:/:all:" ext) loader check-is-dep])
+  (def curall-index (find-prefix ":cur:/:all:"))
+  (array/insert mp curall-index [(string ":cur:/:all:" ext) loader check-relative])
+  mp)
+(defn- module-add-file-extension-to [mp ext loader]
+  (assert (string/has-prefix? "." ext) "file extension must have . prefix")
+  (array/insert mp 0 [":all:" loader (fn :check-ext [x] (string/has-suffix? ext x))])
+  mp)
+(defn- module-add-syspath-to [mp path]
+  (def copies @[])
+  (var last-index 0)
+  (eachp [index entry] mp
+    (def pattern (first entry))
+    (when (and (string? pattern) (string/has-prefix? ":sys:/" pattern))
+      (set last-index index)
+      (array/push copies [(string/replace ":sys:" path pattern) ;(drop 1 entry)])))
+  (array/insert mp (+ 1 last-index) ;copies)
+  mp)
+# The prelude splices definitions only, so boot.janet's top-level setup calls run here, and
+# cli-main's of module/add-syspath.
+(def module/paths
+  (do
+    (def mp @[])
+    (module-add-paths-to mp ":native:" :native)
+    (module-add-paths-to mp "/init.janet" :source)
+    (module-add-paths-to mp ".janet" :source)
+    (module-add-paths-to mp ".jimage" :image)
+    (module-add-file-extension-to mp ".janet" :source)
+    (module-add-file-extension-to mp ".jimage" :source)
+    (module-add-file-extension-to mp ".so" :native)
+    (module-add-file-extension-to mp ".dll" :native)
+    (array/insert mp 0
+                  [(fn is-cached [path] (if (in (dyn *module-cache* module/cache) path) path))
+                   :preload
+                   check-preloadable])
+    (each path (reverse (janetc/more-syspaths)) (module-add-syspath-to mp path))
+    mp))
+(defn module/add-paths [ext loader]
+  (module-add-paths-to (dyn *module-paths* module/paths) ext loader))
+(defn module/add-file-extension [ext loader]
+  (module-add-file-extension-to (dyn *module-paths* module/paths) ext loader))
+(defn module/add-syspath [path]
+  (module-add-syspath-to (dyn *module-paths* module/paths) path))
+(defn- mod-filter
+  [x path]
+  (case (type x)
+    :nil path
+    :string (string/has-suffix? x path)
+    (x path)))
+(defn module/find
+  [path &opt find-all]
+  (var ret nil)
+  (def mp (dyn *module-paths* module/paths))
+  (def all-matches (if find-all @[]))
+  (each [p mod-kind checker] mp
+    (when (mod-filter checker path)
+      (if (function? p)
+        (when-let [res (p path)]
+          (set ret [res mod-kind])
+          (if find-all (array/push all-matches ret) (break)))
+        (do
+          (def fullpath (string (module/expand-path path p)))
+          # A module compiled into the program stands for its file.
+          (when (or (fexists fullpath) (janetc/compiled-module? fullpath))
+            (set ret [fullpath mod-kind])
+            (if find-all (array/push all-matches ret) (break)))))))
+  (if find-all (break all-matches))
+  (if ret ret
+    (let [expander (fn :expander [[t _ chk]]
+                     (when (string? t)
+                       (when (mod-filter chk path)
+                         (module/expand-path path t))))
+          paths (filter identity (map expander mp))
+          str-parts (interpose "\n    " paths)]
+      [nil (string "could not find module " path ":\n    " ;str-parts)])))
+(def module/loaders
+  @{:native (fn native-loader [path &] (native path ((dyn *module-make-env* make-env))))
+    :source (fn source-loader [path args]
+              (if (janetc/loads-compiled? path args) (break (janetc/load-compiled path args)))
+              (def ml (dyn *module-loading* module/loading))
+              (put ml path true)
+              (defer (put ml path nil)
+                (dofile path ;args)))
+    :preload (fn preload-loader [path & args]
+               (def mc (dyn *module-cache* module/cache))
+               (when-let [m (in mc path)]
+                 (if (function? m)
+                   (set (mc path) (m path ;args))
+                   m)))
+    :image (fn image-loader [path &] (load-image (slurp path)))})
+(defn- require-1
+  [path args kargs]
+  (def [fullpath mod-kind]
+    (if-let [loader (get kargs :loader)]
+      [path loader]
+      (module/find path)))
+  (unless fullpath (error mod-kind))
+  (def mc (dyn *module-cache* module/cache))
+  (def ml (dyn *module-loading* module/loading))
+  (def mls (dyn *module-loaders* module/loaders))
+  (if-let [check (if-not (get kargs :fresh) (in mc fullpath))]
+    check
+    (if (get ml fullpath)
+      (error (string "circular dependency " fullpath " detected"))
+      (do
+        (def loader (if (keyword? mod-kind) (get mls mod-kind) mod-kind))
+        (unless loader (error (string "module type " mod-kind " unknown")))
+        (def env (loader fullpath args))
+        (put mc fullpath env)
+        env))))
+(defn require
+  [path & args]
+  (require-1 path args (struct ;args)))
+(defn import*
+  [path & args]
+  (def env (curenv))
+  (def kargs (table ;args))
+  (def {:as as
+        :prefix prefix
+        :export ep
+        :only only} kargs)
+  (def newenv (require-1 path args kargs))
+  (def prefix (or
+                (and as (string as "/"))
+                prefix
+                (string (first (string/split "." (last (string/split "/" path)))) "/")))
+  (merge-module env newenv prefix ep only))
+(defn- no-side-effects [src]
+  (cond
+    (tuple? src)
+    (if (= (tuple/type src) :brackets)
+      (all no-side-effects src))
+    (array? src)
+    (all no-side-effects src)
+    (dictionary? src)
+    (and (all no-side-effects (keys src))
+         (all no-side-effects (values src)))
+    true))
+# The :flycheck metadata boot.janet puts in the entries of core names (root-env has none here),
+# and its flycheck-specials.
+(defn- core-flycheck [name evaluator]
+  (defn safe-def [thunk source env where]
+    (if-let [ve (get env (source 1))
+             fc (get ve :flycheck)]
+      (cond
+        (function? fc)
+        (fc thunk source env where)
+        fc
+        (thunk))
+      (if (no-side-effects (last source))
+        (thunk))))
+  (defn importer [thunk source env where]
+    (let [[l c] (tuple/sourcemap source)
+          newtup (tuple/setmap (tuple ;source :evaluator evaluator) l c)]
+      ((compile newtup env where))))
+  (defn use-modules [thunk source env where]
+    (each a (drop 1 source) (import* (string a) :prefix "" :evaluator evaluator)))
+  (get {'defn true 'defn- true 'defmacro true 'defmacro- true 'assert true 'defdyn true 'varfn true
+        'ffi/defbind true 'ffi/defbind-alias true
+        'def safe-def 'var safe-def 'def- safe-def 'var- safe-def 'defglobal safe-def 'varglobal safe-def
+        'import importer 'import* importer 'dofile importer 'require importer
+        'use use-modules} name))
+(defn- flycheck-evaluator [thunk source env where]
+  (when (and (tuple? source) (= (tuple/type source) :parens))
+    (def head (source 0))
+    (def entry (get env head))
+    (def fc (if (or (nil? entry) (= head 'def) (= head 'var))
+              (core-flycheck head flycheck-evaluator)
+              (get entry :flycheck)))
+    (cond
+      (function? fc)
+      (fc thunk source env where)
+      fc
+      (thunk))))
+(defn flycheck [path &keys kwargs]
+  (def new-env (make-env (get kwargs :env)))
+  (put new-env *flychecking* true)
+  (put new-env *module-cache* @{})
+  (put new-env *module-loading* @{})
+  (put new-env *module-make-env* (fn :make-flycheck-env [&] (make-env new-env)))
+  (try
+    (dofile path :evaluator flycheck-evaluator ;(kvs kwargs) :env new-env)
+    ([e f]
+      (debug/stacktrace f e "")))
+  nil)
+
 # ---- runtime macro expansion ---------------------------------------------------------
 # janetc compiles most of boot.janet's macros itself, or from the definitions above, which
 # expand to code it lowers well. The definitions below are boot.janet's own, as functions:
@@ -1354,12 +1844,6 @@
     (set previous current)
     (set current (macex1 current on-binding)))
   current)
-# boot.janet's quit. A compiled program has no run-context reading the :exit binding between
-# top-level forms, so here it only sets the bindings, as quit does outside a run-context.
-(defn quit [&opt value]
-  (setdyn :exit true)
-  (setdyn :exit-value value)
-  nil)
 
 # boot.janet: dynamically created global bindings, visible to eval and dyn.
 (defn defglobal
@@ -1391,7 +1875,6 @@
 
 # boot.janet bundle tools. Bundle scripts and installed modules are loaded at run time by
 # `require`, which runs their source through runtime eval.
-(defn- fexists [path] (= :file (os/stat path :mode)))
 (def- seps {:windows "\\" :mingw "\\" :cygwin "\\"})
 (defn- sep [] (get seps (os/which) "/"))
 
@@ -1847,113 +2330,7 @@
   (each bundle (bundle/topolist)
     (bundle/reinstall bundle ;(kvs configs))))
 
-# ---- modules and documentation (boot.janet) ------------------------------------------
-# module/paths, module/find and the tables below are boot.janet's. janetc's import and
-# require do their own search (see README, Modules) and do not consult them.
-(defn- check-dyn-relative [x] (if (string/has-prefix? "@" x) x))
-(defn- check-relative [x] (if (string/has-prefix? "." x) x))
-(defn- check-preloadable [x] (if-not (or (string/has-prefix? "/" x) (string/find "." x) (string/find "@" x)) x))
-(defn- check-is-dep [x] (unless (or (string/has-prefix? "/" x) (string/has-prefix? "@" x) (string/has-prefix? "." x)) x))
-(defn- check-project-relative [x] (if (string/has-prefix? "/" x) x))
-(def module/cache @{})
-(def module/loading @{})
-(defn- module-add-paths-to [mp ext loader]
-  (defn- find-prefix
-    [pre]
-    (or (find-index |(and (string? ($ 0)) (string/has-prefix? pre ($ 0))) mp) 0))
-  (def dyn-index (find-prefix ":@all:"))
-  (array/insert mp dyn-index [(string ":@all:" ext) loader check-dyn-relative])
-  (def all-index (find-prefix ".:all:"))
-  (array/insert mp all-index [(string ".:all:" ext) loader check-project-relative])
-  (def sys-index (find-prefix ":sys:"))
-  (array/insert mp sys-index [(string ":sys:/:all:" ext) loader check-is-dep])
-  (def curall-index (find-prefix ":cur:/:all:"))
-  (array/insert mp curall-index [(string ":cur:/:all:" ext) loader check-relative])
-  mp)
-(defn- module-add-file-extension-to [mp ext loader]
-  (assert (string/has-prefix? "." ext) "file extension must have . prefix")
-  (array/insert mp 0 [":all:" loader (fn :check-ext [x] (string/has-suffix? ext x))])
-  mp)
-# The prelude splices definitions only, so boot.janet's top-level setup calls run here.
-(def module/paths
-  (do
-    (def mp @[])
-    (module-add-paths-to mp ":native:" :native)
-    (module-add-paths-to mp "/init.janet" :source)
-    (module-add-paths-to mp ".janet" :source)
-    (module-add-paths-to mp ".jimage" :image)
-    (module-add-file-extension-to mp ".janet" :source)
-    (module-add-file-extension-to mp ".jimage" :source)
-    (module-add-file-extension-to mp ".so" :native)
-    (module-add-file-extension-to mp ".dll" :native)
-    (array/insert mp 0
-                  [(fn is-cached [path] (if (in (dyn *module-cache* module/cache) path) path))
-                   :preload
-                   check-preloadable])
-    mp))
-(defn module/add-paths [ext loader]
-  (module-add-paths-to (dyn *module-paths* module/paths) ext loader))
-(defn module/add-file-extension [ext loader]
-  (module-add-file-extension-to (dyn *module-paths* module/paths) ext loader))
-(defn module/add-syspath
-  [path]
-  (def copies @[])
-  (var last-index 0)
-  (def mp (dyn *module-paths* module/paths))
-  (eachp [index entry] mp
-    (def pattern (first entry))
-    (when (and (string? pattern) (string/has-prefix? ":sys:/" pattern))
-      (set last-index index)
-      (array/push copies [(string/replace ":sys:" path pattern) ;(drop 1 entry)])))
-  (array/insert mp (+ 1 last-index) ;copies)
-  mp)
-(defn- mod-filter
-  [x path]
-  (case (type x)
-    :nil path
-    :string (string/has-suffix? x path)
-    (x path)))
-(defn module/find
-  [path &opt find-all]
-  (var ret nil)
-  (def mp (dyn *module-paths* module/paths))
-  (def all-matches (if find-all @[]))
-  (each [p mod-kind checker] mp
-    (when (mod-filter checker path)
-      (if (function? p)
-        (when-let [res (p path)]
-          (set ret [res mod-kind])
-          (if find-all (array/push all-matches ret) (break)))
-        (do
-          (def fullpath (string (module/expand-path path p)))
-          (when (fexists fullpath)
-            (set ret [fullpath mod-kind])
-            (if find-all (array/push all-matches ret) (break)))))))
-  (if find-all (break all-matches))
-  (if ret ret
-    (let [expander (fn :expander [[t _ chk]]
-                     (when (string? t)
-                       (when (mod-filter chk path)
-                         (module/expand-path path t))))
-          paths (filter identity (map expander mp))
-          str-parts (interpose "\n    " paths)]
-      [nil (string "could not find module " path ":\n    " ;str-parts)])))
-# :native and :image are boot.janet's; janetc's `native` is missing, so :native fails.
-(def module/loaders
-  @{:native (fn native-loader [path &] (error "native modules can only be imported at build time in janetc"))
-    :source (fn source-loader [path args]
-              (def ml (dyn *module-loading* module/loading))
-              (put ml path true)
-              (defer (put ml path nil)
-                (dofile path ;args)))
-    :preload (fn preload-loader [path & args]
-               (def mc (dyn *module-cache* module/cache))
-               (when-let [m (in mc path)]
-                 (if (function? m)
-                   (set (mc path) (m path ;args))
-                   m)))
-    :image (fn image-loader [path &] (load-image (slurp path)))})
-
+# ---- documentation (boot.janet) -------------------------------------------------------
 (defn doc-format
   `Reformat a docstring to wrap a certain width. Docstrings can either be plaintext
   or a subset of markdown. This allows a long single line of prose or formatted text to be

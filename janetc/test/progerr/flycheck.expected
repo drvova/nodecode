@@ -1,0 +1,4 @@
+
+error: ../modules/ends/checked.janet:1:13: compile error: unknown symbol nope
+error: could not find file nofile.janet
+exit 0

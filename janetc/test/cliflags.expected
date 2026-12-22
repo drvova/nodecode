@@ -11,3 +11,10 @@
 @["-c" "TMP/cliflags/img.janet"] -> 0 ""
 file
 @["--image" "TMP/cliflags/img.jimage"] -> 0 "main 11 4 \n"
+@["-e" "(import second)" "-e" "(import plain) (print second/y plain/x)"] -> 0 "second\n21\n"
+@["-m" "TMP/cliflags/sys" "-l" "plain" "-e" "(print plain/x)"] -> 1 "error: unknown symbol plain/x\n"
+@["-m" "TMP/cliflags/sys" "-k" "TMP/cliflags/bad.janet"] -> 0 "error: TMP/cliflags/bad.janet:3:12: compile error: unknown symbol nope\n"
+@["TMP/cliflags/quits.janet" "x"] -> 0 "one\nmain 2\n"
+@["-e" "(print 1) (quit) (print 2)" "-e" "(print 3)"] -> 0 "1\n2\n3\n"
+@["-s" "-q"] -> 0 "repl:1:> 1\nrepl:2:> repl:3:(> 2\nrepl:4:> 2\nrepl:5:> string\nnil\nrepl:6:> nil\n"
+@["-q"] -> 0 "pending: 3\n  in thunk [repl] (tail call) on line 1, column 8\nnil\nnil\n"

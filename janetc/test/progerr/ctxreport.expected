@@ -1,0 +1,43 @@
+fine
+1
+2
+3
+1
+from parser
+nil
+1
+1
+(:dead "other.janet")
+(:error "bad slot #0, expected core/parser, got nil")
+6
+1
+nil
+42
+1
+nil
+@{}
+no
+yes
+yes
+chunk
+a
+got 
+chunk
+b
+got 
+chunk
+got 12
+chunk
+end
+got 3
+a script:2:3: compile error: unknown symbol nope
+  in thunk [a script] (tail call) on line 3, column 1
+a script:5:1: compile error: error: (macro) in mac
+  in mm [a script] on line 4, column 17
+  in thunk [a script] (tail call) on line 7, column 1
+a script:2:11: parse error: unexpected closing delimiter )
+a script:2:9: parse error: unexpected end of source, ( opened at line 2, column 2
+a script:2:7: compile warning (normal): binding when is shadowing a macro
+a file:1:1: compile error: binding x is unused
+a file:1:1: compile warning (strict): binding x is unused
+exit 0

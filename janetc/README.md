@@ -142,7 +142,27 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   looked up in the environment, and are unknown symbols until it has; a macro among them is taken
   as defined. A module imported inside a form is compiled with the program and loaded when the
   import first runs, and a compile error in it is reported then. A run-time `require` or
-  `import*` of a module loaded this way gives the same instance.
+  `import*` of a module loaded this way gives the same instance, and `module/cache` holds it.
+  How an import is resolved is decided at one place, `import-mode` in `lib/janetc/lower.sls`:
+  1. *Static*: the build finds the file as `module/find` would with Janet's own `module/paths` (and
+     the build's syspath), it is a `.janet` file, and the import has no option of `dofile`'s or
+     `:loader`. The module is compiled with the program and the import does not search when it runs.
+  2. *Checked*: as static, but the program's text names, before the import (anywhere, for an
+     import inside a form), what can change the module system: `module/paths`, `module/loaders`,
+     `module/cache`, `module/loading`, `module/add-paths`, `module/add-file-extension`,
+     `module/add-syspath`, or the `:syspath`, `:module-*` dynamic bindings. The import then runs
+     boot.janet's `import*`, with its search, cache and loaders. When these end at the `:source`
+     loader with a file that was compiled in and has not changed on disk (or is not there), the
+     compiled module is run, otherwise the file is loaded through runtime eval. The module's names are read
+     through its entries, since another module may have been given.
+  3. *Run-time*: everything else (no such file at build time, another loader's file, other
+     options). `import*` runs, the file goes through runtime eval, and names under the import's
+     prefix are looked up in the environment as they are used.
+
+  Imports in code given to `eval`, `dofile` or `run-context` always call `import*`.
+  A module that may end early, because a top-level form of it yields, signals or calls `quit`,
+  is compiled as a function: the rest of it does not run, and the import then takes the names
+  defined so far or ends the importing form, as boot.janet's `dofile` makes it.
 - **Compile errors and warnings.** A program that does not parse or compile is reported on stderr as
   Janet does (`file:line:col: compile error: ...`), and `build` stops with status 1. Janet runs each
   top-level form before it compiles the next, so `run` then runs the forms before the error (an
@@ -261,8 +281,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   janetc builds from macro output, or forms the port rejects)
   fall back to only `:min-arity` (and, for a fixed-arity function, `:arity`, `:max-arity`
   and `:vararg false`).
-- **Runtime eval.** `eval`, `eval-string`, `compile`, `curenv`, `dofile`, `make-env` and
-  `import*` work in every program: each output is linked with janetc's
+- **Runtime eval.** `eval`, `eval-string`, `compile`, `curenv`, `run-context`, `dofile`, `repl`,
+  `flycheck`, `make-env` and `import*` work in every program: each output is linked with janetc's
   own reader and lowering (`(janetc lower)`, linked with the runtime) and the prelude
   source. At run time a form is
   lowered exactly as at build time and run by Chez's interpreter (`interpret`, part of
@@ -273,8 +293,11 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   function, or `@{:error msg}` when lowering fails, and collects `maclintf` warnings into its
   `lints` argument. `curenv` walks the fiber's environment and its prototypes (the program's
   environment inherits from `root-env`); an environment that does not reach `root-env` sees no
-  core names. `dofile` takes a path or a stream and returns the new environment; `import*` runs a
-  module once (unless `:fresh`) and merges its public bindings with a prefix. Limits: compiled
+  core names. `run-context`, with all its options, `eval-string`, `dofile`, `repl`, `flycheck`,
+  `require` and `import*` are boot.janet's definitions, in the prelude, over `parser/*`, `compile`
+  and fibers, so the options of `run-context` pass through `dofile` and `import`. As in
+  `specials.c`, a definition's entry is made when the form is compiled and gets its value when it
+  runs; under `:redef` in the environment the value is in a `:ref` array. Limits: compiled
   code binds names statically, so what an `eval` of a computed form defines is not seen by the
   compiled code after it: a new name is an unknown symbol there, and a name defined again keeps
   its earlier meaning (`eval` and `dyn` see it). `(eval 'form)` with a quoted form at the top
@@ -344,12 +367,12 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 script (through runtime eval, so it is interpreted by Chez, not compiled ahead of time) and then
 its `main` with the script arguments; `-` reads the script from stdin (an addition: janet itself
 rejects `-` as an unknown flag). Options: `-e code`, `-E code args...`, `-l lib`, `-q`, `-n`,
-`-N`, `-s`, `-r` (a line REPL over `parser/consume`), `-p`, `-k` (compiles every form without
-running it, running only `defn`, `defmacro`, `import` and `use` forms so later forms can refer
-to them), `-d`, `-w level`, `-x level`, `-v`, `-h`, `--` and the long names. `-m syspath` sets
-`(dyn :syspath)`; `JANET_PATH`'s first entry does the same at startup, and since janetc has no
-`module/paths` for `module/add-syspath` to extend, its other entries are reached through
-janetc's own module search, which tries every `JANET_PATH` entry after the syspath.
+`-N`, `-s`, `-r` (the REPL), `-p`, `-k` (compiles every form without
+running it, as `flycheck`: only definitions of functions and macros, `import` and `use` run), `-d`, `-w level`, `-x level`, `-v`, `-h`, `--` and the long names. `-m syspath` sets
+`(dyn :syspath)`; `JANET_PATH`'s first entry does the same at startup, and its other entries are
+added to `module/paths`. Scripts, `-l`, `-k` and the REPL are boot.janet's `dofile`, `import*`,
+`flycheck` and `repl`, and `-d` starts its `debugger` on an error (without the debugger's dot
+commands such as `(.stack)`, whose environment is not there).
 `-t lib args...` requires `lib` and calls its `main` with the arguments. `JANET_PROFILE` names a
 file run in the REPL's environment before the REPL starts; `-R` turns it off. `-c source
 [output]` runs `source` and writes its environment with `make-image` (to `source.jimage` when no
@@ -552,8 +575,7 @@ module fails to load with an undefined symbol error from `dlopen`. Values the mo
 (other than abstract values) are freed after the call returns, and the C copies of passed
 containers are too, so a module must not keep them in static variables between calls; an
 abstract value it keeps is valid only while the program holds it. Values made in
-`_janet_init` live for the whole process. Also unsupported: the `native` function itself,
-importing a native module from runtime `eval` or `require` without a build-time native import
+`_janet_init` live for the whole process. Also unsupported: importing a native module from runtime `eval` or `require` without a build-time native import
 in the same program, a bare-name native import found on the syspath (only the first syspath
 directory is checked), and the `JANET_NO_NANBOX` and 32-bit layouts. A module must be built
 against the vendored 1.43 headers, or another 1.43 build with the default configuration, as with
@@ -563,15 +585,19 @@ is available. The check has run on Linux x86-64 only.
 
 ## Known limitations
 
-- `import` resolves `./x` and `../x` against the importing file, `/x` as given, and a bare name
-  through `JANET_PATH`, `/usr/local/lib/janet`, then the importing file's directory, as `x.janet`
-  or `x/init.janet`. A native (C) module `x.so` is imported when no `x.janet` exists; only a
-  small part of Janet's C API is available to it (see "Native C modules").
+- `import` finds files as `module/find` does with boot.janet's `module/paths` (see "Modules" for
+  what changing them does): `./x` and `../x` against the importing file, `/x` as given, `@name/x`
+  under the dynamic binding `name`, and a bare name under `JANET_PATH` or `/usr/local/lib/janet`,
+  not beside the importing file. A native (C) module `x.so` is imported when no `x.janet`
+  exists; only a small part of Janet's C API is available to it (see "Native C modules").
   Private definitions (`def-`, `defn-`, ...) are usable inside their module and invisible to importers.
-  A module that cannot be found at build time (one `bundle/install` adds later, say) becomes a
-  run-time `require`: it is looked up under `(dyn *syspath*)` (and `@dyn/`, `./` paths) when the
-  import runs, loaded through runtime eval, and names under its prefix are resolved through the
-  current environment then. `require`, `module/value` and the boot.janet bundle tools
+  A module that cannot be found at build time (one `bundle/install` adds later, or one the program
+  writes) is loaded when the import runs. Its functions and vars can be used, but
+  its macros cannot: compiled code calls such a macro as a function. (`eval` of a quoted form
+  expands it.) That a program changes `module/paths` or its like is seen in its text; code it only
+  reads at run time is not, and a static import does not notice what that code changed. A module
+  whose top-level form signals through a function of another module is not known to end early
+  when the import is static. `require`, `module/value` and the boot.janet bundle tools
   (`bundle/install`, `uninstall`, `reinstall`, `replace`, `list`, `topolist`, `prune`, `manifest`,
   `installed?`, `whois`, `add`, `add-file`, `add-directory`, `add-bin`, `add-manpage`,
   `update-all`) are available. Top-level `var`s of a module loaded at run time are exported as
@@ -596,9 +622,6 @@ is available. The check has run on Linux x86-64 only.
   error propagates. As in `ev.c`, scheduling a task supersedes its earlier pending wakeups, and
   a pending cancel wins over later ones. A task that yields stays suspended (`:pending`) and, as
   in Janet, keeps the program from ending; its supervisor gets `[:yield fiber task-id]`.
-  A top-level form of a module that yields while a fiber loads the module leaves that fiber
-  pending; Janet runs the form to its end, then ends the fiber (or fails the import) with the
-  value yielded.
   `ev/deadline` cancels with "deadline expired"; with
   its interrupt argument a busy task is stopped too: Chez's timer interrupt (armed only while
   such a deadline is pending) raises the error in the running fiber of the task to cancel.
@@ -621,8 +644,8 @@ is available. The check has run on Linux x86-64 only.
   its wrap flag, `has-more`, `status`, `error`, `flush`, `where`, `clone`, `state` with
   `:frames`/`:delimiters`) port `parse.c`'s byte-driven state machine, with its error messages,
   line/column tracking and UTF-8 checks of symbols and keywords; a `core/parser` also answers
-  the matching methods (`(:consume p s)`). Produced tuples carry no source map (see
-  `tuple/sourcemap`). `parse` and `parse-all` still use the one-shot reader.
+  the matching methods (`(:consume p s)`). Produced tuples carry
+  their line and column (see `tuple/sourcemap`). `parse` and `parse-all` still use the one-shot reader.
 - `filewatch/new`, `filewatch/add`, `filewatch/remove`, `filewatch/listen` and
   `filewatch/unlisten` follow `filewatch.c`'s three backends, each with its own flag names and
   event types; events are structs given to the channel by a task on janetc's poller. Linux
@@ -635,9 +658,10 @@ is available. The check has run on Linux x86-64 only.
   `:type :file-name :dir-name` with `:added :removed :modified :renamed-old :renamed-new`.
   The kqueue and Windows backends are written from the C headers' layouts but not yet run, so
   test/run.sh still runs the filewatch tests on Linux only. NetBSD (whose `struct kevent`
-  differs) raises "filewatch not supported on this platform". `quit` is boot.janet's, but a
-  compiled program has no run-context between top-level forms, so it only sets `:exit` and
-  `:exit-value`.
+  differs) raises "filewatch not supported on this platform".
+- `quit` ends the program after the top-level form it runs in, and `main` still runs if a form
+  before that defined it, as in Janet; the check between forms is compiled only into programs
+  that name `quit` or set `:exit`.
 - `marshal` (with the reverse-lookup table, output buffer and no-cycles arguments), `unmarshal`
   (with a lookup table), `env-lookup`, `make-image` and `load-image` follow `marsh.c` and write
   Janet's byte format: lead bytes, the 1/2/5-byte integer encoding, reals as 8 little-endian
@@ -817,8 +841,9 @@ extra arguments, and replace copies the text before the start; as there, a tuple
 - `doc`, `doc*`, `doc-of` and `doc-format` are boot.janet's; runtime builtins carry no
   docstrings, so `doc` of one prints "no documentation found". `module/paths`, `module/find`,
   `module/add-paths`, `module/add-file-extension`, `module/add-syspath`, `module/cache`,
-  `module/loading` and `module/loaders` are boot.janet's too, but janetc's `import` and `require`
-  do their own search and do not consult them. `ev/to-file` shares the stream's ports instead of
+  `module/loading` and `module/loaders` are boot.janet's too, and `import` and `require` use them
+  (see "Modules"); `(native path)`, the `:native` loader, works only in a program that imports a
+  native module at build time. `ev/to-file` shares the stream's ports instead of
   duplicating its descriptor, so closing the file closes the stream. `debug/arg-stack` is always
   empty (janetc fibers have no value stack). `debug/lineage` follows the fibers `resume` has
   entered, below the root task.

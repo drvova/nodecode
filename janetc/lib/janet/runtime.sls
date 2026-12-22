@@ -34,7 +34,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $arith-imm $splice-list $janetc/dict-into $janetc/map-n $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber call-as-macro jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of $debug-frames $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jfn-mask jfn-mask! jvar-ref jlate-ref jlate-set! jbound? jentry jentry-value jentry-var? jentry-set! jmodule-env! jmodule-loaded! jmodule-env jmodule-env-set! jmodule-loading? jmodule-loading! make-jmodule make-module-error macro-fiber-frames jmodule-missing $import-module jimport! $arity-fail $setdyn $fiber/getenv $fiber/setenv
+    $arith-imm $splice-list $janetc/dict-into $janetc/map-n $janetc/tail-call $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber call-as-macro jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of $debug-frames $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macros-clear! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jfn-mask jfn-mask! jvar-ref jlate-ref jlate-set! jbound? jentry jentry-value jentry-var? jentry-set! jmodule-env! jmodule-loaded! make-jmodule jmodule-register! make-module-error macro-fiber-frames module-file-for file-hash $import-module jimport! jexit? jexit-value jend-program! jform-end! $module/cache $module/loading $janetc/more-syspaths $janetc/compiled-module? $janetc/loads-compiled? $janetc/load-compiled $arity-fail $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/builtin-names $os/open $method
@@ -1351,6 +1351,9 @@
           [(jfiber? ds) (lambda () (if (fiber-step! ds) (jfiber-last ds) no-more))]
           [(or (hashtable? ds) (string? ds) (list? ds) (symbol? ds) (jkw? ds)) (over ($->list ds))]
           [else (let ([k jnil]) (lambda () (set! k ($next ds k)) (if (eq? k jnil) no-more ($in ds k))))]))
+  ;; (janetc/tail-call f), for a prelude function that calls f in tail position: a trace shows
+  ;; it so, as calls in the prelude itself are not marked.
+  (define ($janetc/tail-call f) (set! jtf-ta f) (f))
   ;; boot.janet map-template: k is given (f x & xs) for the values of ds and of each of dss in
   ;; step, until one runs out or k returns a truthy value.
   (define ($janetc/map-n f0 ds dss k)
@@ -2490,7 +2493,7 @@
                [else
                 (let ([e (let ([e (entry (car items))]) (if (and (tfk-waiting? tk) (null? out)) (waiting e) e))])
                   (case (vector-ref e 0)
-                    [(3) (loop (cdr items) #f (importers e (if after-mark? out (cons (frame e #t (list (vector-ref (car items) 2))) out))))]
+                    [(3 7) (loop (cdr items) #f (importers e (if after-mark? out (cons (frame e #t (list (vector-ref (car items) 2))) out))))]
                     [(4) (loop (cdr items) #f (importers e out))]
                     [(6) (loop (cdr items) after-mark? out)]
                     [else
@@ -2502,7 +2505,7 @@
                        (cond [(and (not own) (pair? rest) (vector? (car rest)) (fx= (kind (car rest)) 6))
                               ;; The next call is the loop's.
                               (absorb (cdr rest) #f insps (vector-ref (car rest) 3) d (cons (vector-ref (entry (cadr rest)) 1) firsts))]
-                             [(and (not own) (pair? rest) (vector? (car rest)) (memv (kind (car rest)) (if current? '(0) '(0 5)))
+                             [(and (not own) (pair? rest) (vector? (car rest)) (memv (kind (car rest)) (if current? '(0 7) '(0 5 7)))
                                    (eqv? (fn-id (entry (car rest))) (fn-id e)))
                               (absorb (cdr rest) (own? (car rest)) (cons (vector-ref (car rest) 2) insps) (vector-ref (car rest) 3)
                                       (vector-ref (entry (car rest)) 1) firsts)]
@@ -2808,6 +2811,10 @@
             (hashtable-set! boot-macro-values k f)
             (unless (hashtable-contains? macro-table k) (jmacro-register! k f)))
           ks vs))))
+  ;; Forgets them, for a program lowered again: theirs are functions of the first time's prelude.
+  (define (jboot-macros-clear!)
+    (vector-for-each (lambda (k) (hashtable-delete! macro-table k)) (hashtable-keys boot-macro-values))
+    (hashtable-clear! boot-macro-values))
   (define (jboot-macro name) (hashtable-ref boot-macro-values name #f))
   (define (jboot-macro-name f) (hashtable-ref boot-macro-names f #f))
   (define (jmacro-register! name f) (hashtable-set! macro-table name (macro-entry f '())))
@@ -2830,7 +2837,10 @@
                   (cond [(not (eq? v jnil)) v]
                         [(and (symbol? k) (hashtable-ref macro-table k #f))]
                         [else dflt]))]))
-  (define ($setdyn k v) (unless (ignored-key? k) (hashtable-set! (ensure-env!) (jkey k) v)) v)
+  (define ($setdyn k v)
+    (unless (ignored-key? k)
+      (if (eq? v jnil) (hashtable-delete! (ensure-env!) (jkey k)) (hashtable-set! (ensure-env!) (jkey k) v)))
+    v)
   ;; A program top-level var under runtime eval: its entry @{:ref @[v]} (with the var's
   ;; attributes) goes in the environment, and the program keeps the ref array as its storage.
   (define (jvar-entry! name v . kvs)
@@ -2847,44 +2857,129 @@
   ;; The end of that module's forms: env is file's module, and outer the environment again.
   (define (jmodule-loaded! file env outer)
     (jmodule-loading! file #f)
-    (jmodule-env-set! file env)
+    ($put $module/cache file env)
     ($fiber/setenv current-fiber outer))
   ;; boot.janet's module/cache and module/loading: the environments of the modules loaded, by
-  ;; file, and the files being loaded.
-  (define loaded-modules (make-hashtable string-hash string=?))
-  (define loading-modules (make-hashtable string-hash string=?))
-  (define (jmodule-env file) (hashtable-ref loaded-modules file #f))
-  (define (jmodule-env-set! file env) (hashtable-set! loaded-modules file env))
-  (define (jmodule-loading? file) (hashtable-contains? loading-modules file))
-  (define (jmodule-loading! file on?)
-    (if on? (hashtable-set! loading-modules file #t) (hashtable-delete! loading-modules file)))
-  ;; A module compiled into the program that an import loads when it runs (lower.sls,
-  ;; hoist-module!). thunk runs its forms; it gives a module-error when Janet would not have
-  ;; compiled one of them. sig and frames are those of the macro's fiber when a macro failed
+  ;; file, and the files being loaded. An import compiled into the program uses them as
+  ;; require does.
+  (define $module/cache (new-table))
+  (define $module/loading (new-table))
+  (define (jmodule-loading! file on?) ($put $module/loading file (if on? #t jnil)))
+  ;; ---- where modules are ----
+  ;; The directories of bare module names: (dyn :syspath), which starts as the first entry of
+  ;; JANET_PATH or Janet's default (put-syspath!), then the other entries, which cli-main adds
+  ;; with module/add-syspath.
+  (define (janet-path)
+    (let split ([cs (string->list (or (native-getenv "JANET_PATH") ""))] [dir '()])
+      (cond [(null? cs) (list (list->string (reverse dir)))]
+            [(char=? (car cs) (if windows? #\; #\:)) (cons (list->string (reverse dir)) (split (cdr cs) '()))]
+            [else (split (cdr cs) (cons (car cs) dir))])))
+  (define (default-syspath) (let ([dir (car (janet-path))]) (if (string=? dir "") "/usr/local/lib/janet" dir)))
+  (define ($janetc/more-syspaths) (list->jarray (cdr (janet-path))))
+  ;; The files boot.janet's module/find tries for path p with the module/paths a program starts
+  ;; with, in order, each with the loader it names: ((file . kind) ...). cur and sys stand for
+  ;; (dyn :current-file) and (dyn :syspath).
+  (define (default-module-files p cur sys)
+    (define (has? s) (and (fx>= (string-length p) (string-length s)) (string=? s (substring p 0 (string-length s)))))
+    (define (ends? s) (let ([n (string-length p)] [k (string-length s)]) (and (fx>= n k) (string=? s (substring p (fx- n k) n)))))
+    (let ([bases (cond [(has? "@") '(":@all:")] [(has? ".") '(":cur:/:all:")] [(has? "/") '(".:all:")]
+                       [else (map (lambda (d) (string-append d "/:all:")) (cons ":sys:" (cdr (janet-path))))])])
+      (map (lambda (t) (cons (expand-module-path p (car t) cur sys) (cdr t)))
+           (append
+             (cond [(or (ends? ".dll") (ends? ".so")) '((":all:" . native))]
+                   [(or (ends? ".jimage") (ends? ".janet")) '((":all:" . source))]
+                   [else '()])
+             (apply append
+                    (map (lambda (b) (map (lambda (x) (cons (string-append b (car x)) (cdr x)))
+                                          '((".jimage" . image) (".janet" . source) ("/init.janet" . source) (":native:" . native))))
+                         bases))))))
+  (define (module-file? f) (let ([f (jnative f)]) (and (file-exists? f) (not (file-directory? f)))))
+  ;; The first of them that exists, as (file . kind), or #f, for an import of path p that is
+  ;; compiled in the file cur.
+  (define (module-file-for p cur) (find (lambda (f) (module-file? (car f))) (default-module-files p cur (default-syspath))))
+  ;; module/find's error for path p.
+  (define (jmodule-missing p)
+    ($error ($string "could not find module " p ":"
+                     (apply string-append (map (lambda (f) (string-append "\n    " (car f))) (default-module-files p (dynstr "current-file") (dynstr "syspath")))))))
+  ;; ---- modules compiled into the program that an import loads when it runs ----
+  ;; (lower.sls, hoist-module!). thunk runs the module's forms and gives its environment, or a
+  ;; module-error when Janet would not have compiled one of them. head is its place, text
+  ;; its message; sig and frames are those of the macro's fiber when a macro failed
   ;; (macro-fiber-frames), or #f.
   (define-record-type jmodule (fields file fresh? thunk) (sealed #t))
-  (define-record-type module-error (fields text sig frames) (sealed #t))
-  ;; As run-context, the forms run in a fiber.
-  (define (load-jmodule m)
-    (let* ([file (jmodule-file m)] [f ($fiber/new (jmodule-thunk m) ($kw "ydt"))] [_ (jmodule-loading! file #t)] [r ($resume f)])
-      (jmodule-loading! file #f)
-      (cond [(not (eq? (jfiber-status f) 'dead)) ($propagate r f)]
-            [(module-error? r) (raise-module-error (module-error-text r) (module-error-sig r) (module-error-frames r))]
-            [else (jmodule-env file)])))
-  ;; As dofile: a compile error with a macro's fiber is propagated from it.
-  (define (raise-module-error text sig frames)
-    (if sig
-        (let ([fb (make-jfiber void 0 #f #f (sig-status sig) jnil jnil sig jnil #f #f)])
-          (jfiber-frames-set! fb (cons #f frames))
-          ($propagate text fb))
-        ($error text)))
-  ;; module/find's error for path p, with the files the default module/paths name.
-  (define (jmodule-missing p)
-    (let* ([base (case (string-ref p 0) [(#\@) ":@all:"] [(#\.) ":cur:/:all:"] [(#\/) ".:all:"] [else ":sys:/:all:"])]
-           [templates (append (if (member (path-extension p) '("janet" "jimage" "so" "dll")) '(":all:") '())
-                              (map (lambda (x) (string-append base x)) '(".jimage" ".janet" "/init.janet" ":native:")))])
-      ($error ($string "could not find module " p ":"
-                       (apply string-append (map (lambda (t) (string-append "\n    " ($string ($module/expand-path p t)))) templates))))))
+  (define-record-type module-error (fields head text sig frames) (sealed #t))
+  ;; Runs the module's forms as boot.janet's dofile does by run-context: a signal of a form
+  ;; other than an error does not stop the form, but no form runs after it, and the last one's
+  ;; value, unless false or nil, stands for the environment: dofile propagates it from the form's
+  ;; fiber, dead by then, which ends the fiber of the :source loader's defer with it.
+  ;; exit?: the import has :exit true, so a failure ends the program.
+  (define (load-jmodule m exit?)
+    (define (loaded r f)
+      (cond [(not (module-error? r)) r]
+            [exit?   ; boot.janet bad-compile
+             ($eprin (module-error-head r))
+             (let ([f (macro-error-fiber r)])
+               (if f ($debug/stacktrace f (module-error-text r) "") ($eprint (module-error-text r))))
+             ($eflush)
+             ($os/exit 1)]
+            [else
+             (let ([f (macro-error-fiber r)] [text (string-append (module-error-head r) (module-error-text r))])
+               (if f ($propagate text f) ($error text)))]))
+    (let ([file (jmodule-file m)] [f ($fiber/new (jmodule-thunk m) ($kw "ydt"))])
+      (jmodule-loading! file #t)
+      (let run ([v jnil] [stop #f])
+        (let ([r ($resume f v)])
+          (cond [(eq? (jfiber-status f) 'dead)
+                 (jmodule-loading! file #f)
+                 (if (and stop (jtruthy (car stop))) (car stop) (loaded r f))]
+                [exit? ($debug/stacktrace f r "") ($eflush) ($os/exit 1)]
+                [($fiber/can-resume? f)
+                 ;; The module's forms look for :exit in its environment (jexit?).
+                 ($put (jfiber-env f) ($kw "exit") #t)
+                 (run f (list r))]
+                [else (jmodule-loading! file #f) ($propagate r f)])))))
+  ;; Whether a form of the program or module whose environment is env has asked to stop there
+  ;; (quit), as run-context finds after each form.
+  (define (jexit? env)
+    (let ([env (or env top-env)])
+      (and (jtruthy ($get env ($kw "exit")))
+           (begin ($put env ($kw "exit") jnil) #t))))
+  ;; What run-context returns for env.
+  (define (jexit-value env) (let ([v ($get env ($kw "exit-value"))]) (if (eq? v jnil) env v)))
+  ;; The fiber of the macro that failed, or #f.
+  (define (macro-error-fiber e)
+    (and (module-error-sig e)
+         (let ([fb (make-jfiber void 0 #f #f (sig-status (module-error-sig e)) jnil jnil (module-error-sig e) jnil #f #f)])
+           (jfiber-frames-set! fb (cons #f (module-error-frames e)))
+           fb)))
+  ;; The modules of the program whose imports ask the module system (lower.sls, import-mode),
+  ;; by file, each with the hash of its source: module/find finds them and the :source loader
+  ;; runs them, unless the file has another text by now.
+  (define compiled-modules (make-hashtable string-hash string=?))
+  (define (jmodule-register! m hash) (hashtable-set! compiled-modules (jmodule-file m) (cons hash m)))
+  (define (source-hash bv)
+    (let ([n (bytevector-length bv)])
+      (let loop ([i 0] [h1 #x811c9dc5] [h2 5381])
+        (if (fx= i n)
+            (list n h1 h2)
+            (let ([b (bytevector-u8-ref bv i)])
+              (loop (fx+ i 1) (fxlogand (fx* (fxlogxor h1 b) 16777619) #xffffffff) (fxlogand (fx+ (fx* h2 4093) b 1) #xffffffffffff)))))))
+  (define (file-hash file)
+    (source-hash (let ([bv (call-with-port (open-file-input-port (jnative file)) get-bytevector-all)]) (if (eof-object? bv) (bytevector) bv))))
+  (define ($janetc/compiled-module? file)
+    (let ([c (and (string? file) (hashtable-ref compiled-modules file #f))])
+      (and c (or (not (module-file? file)) (equal? (file-hash file) (car c))))))
+  ;; args: the options of the import. Those of dofile that change what runs, and an environment
+  ;; made otherwise, take the source.
+  (define ($janetc/loads-compiled? file args)
+    (and ($janetc/compiled-module? file)
+         (eq? ($dyn ($kw "module-make-env")) jnil)
+         (let loop ([a ($->list args)])
+           (or (null? a) (and (jkw? (car a)) (member (jkw-name (car a)) '("as" "prefix" "only" "export" "fresh" "exit")) (pair? (cdr a)) (loop (cddr a)))))))
+  (define ($janetc/load-compiled file args)
+    (load-jmodule (cdr (hashtable-ref compiled-modules file #f))
+                  (let loop ([a ($->list args)])
+                    (cond [(null? a) #f] [(string=? (jkw-name (car a)) "exit") (jtruthy (cadr a))] [else (loop (cddr a))]))))
   ;; A relative path is relative to (dyn :current-file) as the import runs, which is not the
   ;; file the import is in when a function of a module is called later. from: (path . that
   ;; file). The module that path then means, by its file; file when it is the same.
@@ -2893,31 +2988,36 @@
     (define (cur) (let ([f ($dyn ($kw "current-file"))]) (if (string? f) f "")))
     (if (string=? (dir (cur)) (dir (cdr from)))
         file
-        (let ([files (map (lambda (t) ($string ($module/expand-path (car from) t))) '(":cur:/:all:.janet" ":cur:/:all:/init.janet"))])
+        (let ([files (map car (filter (lambda (f) (eq? (cdr f) 'source)) (default-module-files (car from) (dynstr "current-file") (dynstr "syspath"))))])
           (cond [(member file files) file]
-                [(find jmodule-env files)]
-                [(exists file-exists? files) file]
+                [(find (lambda (f) (not (eq? ($get $module/cache f) jnil))) files)]
+                [(exists module-file? files) file]
                 [else (jmodule-missing (car from))]))))
   ;; boot.janet's import* of such a module, or of the file of one whose forms are among the
   ;; program's own. macros: the names of its macros, as compiled code keeps no entries for them
   ;; unless it may look one up. from: see module-file-now, #f for a path that is not relative.
-  (define ($import-module m prefix export? only macros from)
+  (define ($import-module m prefix export? only macros from exit?)
     (let* ([file (if (string? m) m (jmodule-file m))] [target (ensure-env!)]
            [now (if from (module-file-now file from) file)]
            [m (if (string=? now file) m now)] [file now]
-           [env (or (and (or (string? m) (not (jmodule-fresh? m))) (jmodule-env file))
-                    (if (or (string? m) (jmodule-loading? file))
-                        ($error ($string "circular dependency " file " detected"))
-                        (load-jmodule m)))])
+           [cached (if (or (string? m) (not (jmodule-fresh? m))) ($get $module/cache file) jnil)]
+           [env (cond [(jtruthy cached) cached]
+                      [(or (string? m) (jtruthy ($get $module/loading file)))
+                       ($error ($string "circular dependency " file " detected"))]
+                      [else (let ([env (load-jmodule m exit?)]) ($put $module/cache file env) env)])])
+      (jmodule-macros! env macros)
+      (jimport! env prefix export? only)
+      target))
+  (define (jmodule-macros! env macros)
+    (when (table? env)
       (for-each (lambda (n)
                   (unless (hashtable-contains? env n)
                     (hashtable-set! env n ($make-table ($kw "macro") #t))))
-                macros)
-      (jimport! env prefix export? only)
-      target))
+                macros)))
   ;; boot.janet merge-module, into the running environment. only: a list of names, or #f.
   (define (jimport! module prefix export? only)
-    (let-values ([(ks vs) (hashtable-entries module)])
+    ;; Another value has no symbol for a key, if it has keys at all.
+    (let-values ([(ks vs) (if (hashtable? module) (hashtable-entries module) (begin ($next module) (values '#() '#())))])
       (vector-for-each
         (lambda (k e)
           (when (and (symbol? k) (table? e) (not (jtruthy ($get e ($kw "private")))) (or (not only) (memq k only)))
@@ -2931,14 +3031,18 @@
   (define (jvar-ref env name)
     (let ([e (env-entry env name)]) (if (table? e) ($get e ($kw "ref")) jnil)))
   (define (jbound? env name) (table? (env-entry env name)))
-  ;; The entry of a name that an import may have bound again; core gives the core definition of
-  ;; one that has none.
+  ;; The entry of a name that an import may have bound again, as code compiled now refers to
+  ;; it: a constant's value, or a var's :ref array. core gives the core definition of a name that
+  ;; has no entry.
+  (define-record-type jentry-record (fields ref value) (sealed #t))
   (define (jentry env name core)
-    (let ([e (env-entry env name)]) (if (table? e) e ($make-table ($kw "value") (core)))))
-  (define (jentry-value e)
-    (let ([r ($get e ($kw "ref"))]) (if (jarray? r) ($get r 0) ($get e ($kw "value")))))
-  (define (jentry-var? e) (jarray? ($get e ($kw "ref"))))
-  (define (jentry-set! e v) ($put ($get e ($kw "ref")) 0 v))
+    (let ([e (env-entry env name)])
+      (if (table? e)
+          (let ([r ($get e ($kw "ref"))]) (make-jentry-record (and (jarray? r) r) ($get e ($kw "value"))))
+          (make-jentry-record #f (core)))))
+  (define (jentry-value e) (let ([r (jentry-record-ref e)]) (if r ($get r 0) (jentry-record-value e))))
+  (define (jentry-var? e) (and (jentry-record-ref e) #t))
+  (define (jentry-set! e v) ($put (jentry-record-ref e) 0 v))
   ;; A name some varfn, or an import of a module that is not lowered here, may have bound by the
   ;; time it is used.
   (define (jlate-ref env name)
@@ -3052,12 +3156,17 @@
   ;; try without a fiber binding, whose body Janet runs in a fiber (lower.sls, try-call):
   ;; (jtry f) is (f)'s value, or a jcaught for the error it raised.
   (define-record-type jcaught (fields c) (sealed #t))
+  ;; In the program's own fiber, f is what a propagated ok signal ends (see leave-fiber).
   (define (jtry f)
-    ((call/1cc
-       (lambda (esc)
-         (with-exception-handler
-           (lambda (c) (esc (lambda () (make-jcaught c))))
-           (lambda () (let ([v (f)]) (lambda () v))))))))
+    (let* ([own? (eq? current-fiber program-fiber)] [outer form-end]
+           [r (call/1cc
+                (lambda (esc)
+                  (when own? (set! form-end (lambda (v) (esc (lambda () v)))))
+                  (with-exception-handler
+                    (lambda (c) (esc (lambda () (make-jcaught c))))
+                    (lambda () (let ([v (f)]) (lambda () v))))))])
+      (when own? (set! form-end outer))
+      (r)))
   (define (jcaught-value x) (jerror-value (jcaught-c x)))
   (define (fiber-start fb val)
     (if base-launch
@@ -4086,13 +4195,14 @@
   ;; (module/expand-path path template), corelib.c janet_core_expand_path. Platform constants
   ;; as there: on Windows `\` also separates path segments and :native: is ".dll", else ".so".
   (define-cfun ($module/expand-path input template) (2 2 string string)
-    (define (dynstr k)
-      (let ([v ($dyn ($kw k))])
-        (cond [(eq? v jnil) ""] [(string? v) v] [else (jfail "expected string, got ~a" ($string/format "%v" v))])))
+    (string->jbuffer (expand-module-path input template (dynstr "current-file") (dynstr "syspath"))))
+  (define (dynstr k)   ; as janet_dynstring
+    (let ([v ($dyn ($kw k))])
+      (cond [(eq? v jnil) ""] [(string? v) v] [else (jfail "expected string, got ~a" ($string/format "%v" v))])))
+  (define (expand-module-path input template curfile syspath)
     (define (sep? c) (or (char=? c #\/) (and windows? (char=? c #\\))))
     (define (prefix? s i p) (let ([n (string-length p)]) (and (<= (+ i n) (string-length s)) (string=? (substring s i (+ i n)) p))))
-    (let* ([curfile (dynstr "current-file")] [syspath (dynstr "syspath")]
-           [ilen (string-length input)]
+    (let* ([ilen (string-length input)]
            [name-start (let loop ([i ilen]) (if (and (> i 0) (not (sep? (string-ref input (- i 1))))) (loop (- i 1)) i))]
            ;; As the C code, the scan for the directory of the current file starts at its
            ;; terminating NUL, so it stops at the last separator.
@@ -4127,7 +4237,7 @@
           (let loop ([scan 0] [print 0] [sections 0] [dots 0])
             (define (emit-dots p k) (let d ([p p] [k k]) (if (> k 0) (begin (string-set! out p #\.) (d (+ p 1) (- k 1))) p)))
             (if (= scan n)
-                (string->jbuffer (substring out 0 print))
+                (substring out 0 print)
                 (let ([c (string-ref s scan)])
                   (cond
                     [(char=? c #\.)
@@ -6549,14 +6659,13 @@
             [(and baked-janet (file-exists? baked-janet)) baked-janet]
             [else #f])))
   ;; (dyn :syspath) at the start, as cli-main: the first entry of JANET_PATH, or Janet's default.
-  (define (put-syspath!)
-    (let* ([env (or (native-getenv "JANET_PATH") "")] [n (string-length env)]
-           [sep (if (char=? (directory-separator) #\\) #\; #\:)]
-           [end (let loop ([i 0]) (if (or (fx= i n) (char=? (string-ref env i) sep)) i (loop (fx+ i 1))))])
-      ($put $root-env ($kw "syspath") (if (fx= n 0) "/usr/local/lib/janet" (substring env 0 end)))))
+  (define (put-syspath!) ($put $root-env ($kw "syspath") (default-syspath)))
   ;; The call of the program's main function, set by its last top-level form, or #f.
   (define main-call #f)
   (define (jset-main! f) (set! main-call f))
+  ;; Ends the program's top-level forms (lower.sls, exit-check).
+  (define program-end #f)
+  (define (jend-program!) (program-end jnil))
   (define (jmain thunk . file)
     (open-std-ports!)
     (fill-core-registry!)
@@ -6574,7 +6683,9 @@
           (hashtable-set! top-env (jkey ($kw "args")) args))))
     (run-event-loop
       (lambda ()
-        (let ([root (make-jfiber (lambda () (let ([r (thunk)]) (if main-call (main-call) r))) 0 #f #f 'new #f jnil #f top-env #f #f)])
+        (let ([root (make-jfiber (lambda ()
+                                    (let ([r (call/1cc (lambda (k) (set! program-end k) (thunk)))])
+                                      (if main-call (call/1cc (lambda (k) (jform-end! k) (main-call))) r))) 0 #f #f 'new #f jnil #f top-env #f #f)])
           (set! program-fiber root)
           (schedule! root jnil)
           root)))
@@ -7128,7 +7239,10 @@
     (when (memq (jfiber-status fb) '(new alive))
       (jfail "cannot propagate from fiber with status ~a" ($describe ($fiber/status fb))))
     (let ([sig (or (jfiber-sig fb) 0)])
-      (cond [(fx= sig 0) (if (and current-fiber (not (eq? current-fiber program-fiber))) (leave-fiber x) x)]
+      (cond [(fx= sig 0)
+             (cond [(and current-fiber (not (eq? current-fiber program-fiber))) (leave-fiber x)]
+                   [form-end (form-end x)]
+                   [else x])]
             [(fx= sig sig-error)
              ;; The propagated error's trace starts with fb's frames (vm.c, JOP_PROPAGATE).
              (let ([c (make-jerror x)])
@@ -7137,6 +7251,8 @@
             [else (uncancelled (signal-through fb sig x))])))
   ;; The signal of a finished fiber is ok, with which the current one ends where it stands, its
   ;; frames still there (vm.c, JOP_PROPAGATE). The program's own fiber only ends the form.
+  (define form-end #f)   ; the end of the program's form that runs, or #f
+  (define (jform-end! k) (set! form-end k))
   (define left-fibers (make-weak-eq-hashtable))
   (define (left? fb) (hashtable-ref left-fibers fb #f))
   (define (leave-fiber x)
@@ -7813,8 +7929,7 @@
   ;; ---- core/parser: a port of parse.c ----------------------------------------------
   ;; The incremental byte-driven parser behind parser/*. States are records on a list (top
   ;; first); each names its consumer as a symbol. Values are built in this runtime's model:
-  ;; ( ) tuples are lists, [ ] tuples immutable (bracket) vectors. Tuples carry no source map here (see
-  ;; tuple/sourcemap), so the root wrapping tuples and quote forms have none either.
+  ;; ( ) tuples are lists, [ ] tuples immutable (bracket) vectors.
   (define-record-type jparser
     (fields (mutable states) (mutable args) (mutable argcount) (mutable buf) (mutable bufcount)
             (mutable error) (mutable generated?) (mutable lookback) (mutable line) (mutable column)
@@ -7863,6 +7978,9 @@
     (let loop ([val val])
       (let ([top (car (jparser-states p))])
       (drop-state! p)
+      ;; Each tuple's place, for tuple/sourcemap (the empty one is one object in Chez).
+      (when (or (pair? val) (and (vector? val) (fx> (vector-length val) 0)))
+        ($tuple/setmap val (pstate-line top) (pstate-column top)))
       (let ([newtop (car (jparser-states p))])
         (cond [(pflag? newtop PF-CONTAINER)
                (pstate-argn-set! newtop (fx+ 1 (pstate-argn newtop)))
