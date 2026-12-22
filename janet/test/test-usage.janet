@@ -101,6 +101,15 @@
   (check (= before (json/encode (usage/usage-json "all" 1800000000))) "derived from the log")
   (check (util/file? path) "and written again"))
 
+(deftest "a turn that failed before it started counts among the turns its failure is counted in"
+  (defn totals [] ((usage/usage-json "all") "totals"))
+  (def was (totals))
+  (def s (turn/new-session :cwd "/work/unstarted"))
+  (fact s "t-unstarted" "turn.failed" @{"error" "config.jsonc does not parse"})
+  (def now (totals))
+  (check (= (inc (was "failed_turns")) (now "failed_turns")) (string/format "%j" now))
+  (check (= (inc (was "turns")) (now "turns")) (string/format "%j" now)))
+
 (deftest "a turn records its wait, its streaming time and its price"
   (array/push (m :script) {:text "a streamed answer in pieces" :chunk-delay 0.02 :input-tokens 120 :output-tokens 30})
   (def s (turn/new-session :cwd home))

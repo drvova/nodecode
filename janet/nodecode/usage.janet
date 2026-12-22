@@ -464,11 +464,13 @@
     (when (sum :cost) (put f :cost (+ (or (f :cost) 0) (sum :cost))))
     (unless (= root "") (++ (f :sessions))))
   (var failed 0)
-  (var started 0)
+  (var turns 0)
   (def timed @{})
   (eachp [_ s] (state :spans)
     (when (asked-span? s)
-      (when (and (s :started-at) (>= (s :started-at) since)) (++ started))
+      # One that failed before it started, or started before the range and
+      # ended in it, is a turn too: the failed are always some of them.
+      (when (some |(and (s $) (>= (s $) since)) [:started-at :ended-at]) (++ turns))
       (when (and (s :kind) (s :ended-at) (>= (s :ended-at) since))
         (def f (sum-of folders (or (get (session-meta (s :session)) "cwd") "")))
         (++ (f :turns))
@@ -487,7 +489,7 @@
   (def [p50 p90 medians streamed] (request-waits since))
   (def o @{"range" range
            "totals" (sum-json total "unpriced" (- (total :calls) (total :priced) account)
-                              "account_calls" account "saved_usd" saved "turns" started "failed_turns" failed)
+                              "account_calls" account "saved_usd" saved "turns" turns "failed_turns" failed)
            "side_calls" (sum-json side)
            "days" (if start
                     (seq [t :range [start (inc now) 86400] :let [day (local-day t)]]
