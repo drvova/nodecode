@@ -1016,12 +1016,10 @@
   it, not a new session's landing.  It counts the turns the rewind left
   where the gateway said how many (a number in :rewound-to-start)."
   [model]
-  (def n (model :rewound-to-start))
-  (when (and n (paint/home-screen? model))
+  (def back (m/rewound-way-back model))
+  (when (and back (paint/home-screen? model))
     (ig/ingest-system-notice (model :state)
-                             (string "Rewound to the start · /redo or /tree brings "
-                                     (cond (= n 1) "the turn" (number? n) (string "the " (util/plural n "turn")) "the turns")
-                                     " back")
+                             (string "Rewound to the start · " back)
                              :retention :live-only)
     (put model :transcript-dirty true)))
 

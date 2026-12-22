@@ -5816,4 +5816,28 @@ print(json.dumps(res))
   (check (= "say two" (paint/session-display-title model nil)) (paint/session-display-title model nil))
   (set commands/api-call was))
 
+(deftest "/fork in a session rewound to its start is refused with the way back"
+  (stub)
+  (def model (frame-model 100 30))
+  (put model :rewound-to-start 3)
+  (frame/note-rewound-start model)
+  (check (not (paint/home-screen? model)) "the note is on the screen")
+  (run-line model "/fork")
+  (check (= "Nothing to fork: the session is rewound to its start · /redo or /tree brings the 3 turns back" (status-said model))
+         (status-said model))
+  (check (empty? calls) (string/format "no fork is made: %j" calls))
+  # Too narrow for all of it, what to do stays whole.
+  (def model (frame-model 40 16))
+  (put model :rewound-to-start 1)
+  (frame/note-rewound-start model)
+  (run-line model "/fork")
+  (check (string/find "/redo or /tree brings the turn back" (string/join (map string/trim (string/split "\n" (status-shown model))) " "))
+         (status-shown model))
+  # A stored fork opened at its start: no count of what it left is known.
+  (def model (frame-model 100 30))
+  (ig/ingest-system-notice (model :state) "A note" :retention :live-only)
+  (run-line model "/fork")
+  (check (= "Nothing to fork yet: the session has no turn" (status-said model)) (status-said model))
+  (check (empty? calls) (string/format "no fork is made: %j" calls)))
+
 (finish)

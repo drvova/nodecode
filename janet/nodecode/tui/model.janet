@@ -28,6 +28,7 @@
 #     `slash-fallback`, by default the line shell's handlers.
 #   * `ingest/event-folds` -- stored event type -> reducer.
 
+(import ../util)
 (import ./editor)
 (import ./keys)
 (import ./theme)
@@ -990,6 +991,16 @@
     (put model :standby-fork nil)
     # Its transcript line now says /tree marks the fork point.
     (when-let [state (model :state)] (ig/keep-fork-point state))))
+
+(defn rewound-way-back
+  "How the turns a rewind to the start left MODEL's session come back, nil
+  when it was not rewound there: it counts them where the gateway said how
+  many (a number in :rewound-to-start)."
+  [model]
+  (when-let [n (model :rewound-to-start)]
+    (string "/redo or /tree brings "
+            (cond (= n 1) "the turn" (number? n) (string "the " (util/plural n "turn")) "the turns")
+            " back")))
 
 (defn session-directory
   "The folder MODEL's session works in, where its tools run: the one the

@@ -33,6 +33,7 @@
 (import ./model :as m)
 (import ./editor)
 (import ./history)
+(import ./transcript/ingest :as ig)
 (import ./transcript/layout :as lay)
 (import ./transcript/markdown :as md)
 (import ./format)
@@ -81,6 +82,12 @@
   [title]
   (string "Fork of " (or title "(untitled)")))
 
+(defn holds-no-turn?
+  "Whether MODEL's transcript holds no turn, though it may show something:
+  a session rewound to its start shows only its notes."
+  [model]
+  (not (some |(or ($ :turn-id) (= "user" ($ :role))) (ig/transcript-rows (model :state)))))
+
 (defn fork-session
   "/fork: a new session at the current head of this one, switched to.
   LINE, the command as typed, goes back to the composer when it is refused."
@@ -90,6 +97,17 @@
   # A session with no prompt has nothing to fork: /export says the same.
   (when (paint/home-screen? model)
     (show model "Nothing to fork yet: the session has no prompt")
+    (break))
+  # Nor has one rewound to its start: its fork would carry no turn, and
+  # /redo there would bring none back.
+  (when (holds-no-turn? model)
+    (def back (m/rewound-way-back model))
+    (show model (if back
+                  (fn [model]
+                    (def long (string "Nothing to fork: the session is rewound to its start · " back))
+                    (if (composer/status-fits? model long) long (string "Nothing to fork: " back)))
+                  "Nothing to fork yet: the session has no turn")
+          :wrap true)
     (break))
   # Mid-turn the fork would copy the turn still painting as running, so a
   # fork waits for it as /undo and /tree do, the line kept as theirs is.

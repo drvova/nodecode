@@ -2142,12 +2142,6 @@
           (if (string/has-prefix? here path) (string "./" (string/slice path (length here)))
             (util/path-as-typed path typed here))))
 
-(defn- holds-no-turn?
-  "Whether MODEL's transcript holds no turn, though it shows something: a
-  stored fork rewound to its start shows only its notes."
-  [model]
-  (not (some |(or ($ :turn-id) (= "user" ($ :role))) (ig/transcript-rows (model :state)))))
-
 (defn- nothing-to-export
   "Why MODEL's session has nothing to export, or nil: no prompt yet, a
   fork not yet sent, which is not stored until a prompt keeps it, as /fork,
@@ -2156,7 +2150,7 @@
   [model]
   (cond (paint/home-screen? model) "Nothing to export yet: the session has no prompt"
         (m/unsent-fork? model) (home/unsent-fork-text "export" model)
-        (holds-no-turn? model) "Nothing to export yet: the session has no turn"))
+        (home/holds-no-turn? model) "Nothing to export yet: the session has no turn"))
 
 (defn- theme-names-matching
   "The catalog's themes the words WORDS find, best first, as the /themes
@@ -2445,7 +2439,7 @@
                             # names it and no menu opens.
                             # A stored session holding no turn (a fork rewound to its
                             # start): no menu opens only to say so after a pick.
-                            (holds-no-turn? model) (nothing (string "Nothing to " (said-name "evict") " yet: the session has no turn"))
+                            (home/holds-no-turn? model) (nothing (string "Nothing to " (said-name "evict") " yet: the session has no turn"))
                             (one? (length held))
                             (nothing (string "Only " (tn (first held)) " is in the context, and the newest turn is never evicted"))
                             choice
