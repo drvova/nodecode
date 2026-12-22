@@ -300,13 +300,14 @@
   "WORDS after /cells new, the shell's and a room's alike, as [NAME WHAT]:
   one word names the cell, and so does a quoted phrase (\"My Cell\" or
   “My Cell”, what follows it saying what it does) or up to three words
-  each capitalised (My Cell); else the words say what it does."
+  each capitalised (My Cell); else the words say what it does.  Quotes
+  round nothing name no cell and say nothing of it."
   [words]
   (def w (string/trim (or words "")))
   (def parts (string/split " " w))
   (def quoted (peg/match ~(+ (* "\"" (<- (some (if-not "\"" 1))) "\"" (any " ") (<- (any 1)))
                              (* "“" (<- (some (if-not "”" 1))) "”" (any " ") (<- (any 1)))) w))
-  (cond (empty? w) [nil nil]
+  (cond (util/blank? (util/unquoted w)) [nil nil]
         quoted [(string/trim (quoted 0)) (if (empty? (quoted 1)) nil (quoted 1))]
         (not (string/find " " w)) [w nil]
         (and (<= (length parts) 3) (all |(peg/match ~(range "AZ") $) parts)) [w nil]

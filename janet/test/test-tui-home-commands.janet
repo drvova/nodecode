@@ -5737,13 +5737,16 @@ print(json.dumps(res))
 (deftest "a slash command's words are split as a shell splits them"
   (each [text want] [["a  b\tc" @["a" "b" "c"]] ["" @[]]
                      ["x \"a b\" 'c d' “e f”" @["x" "a b" "c d" "e f"]]
-                     ["it's \"\" z" @["it's" "" "z"]]
+                     ["it's z" @["it's" "z"]]
                      ["\"a b\"!" @["a b!"]]]
     (check (deep= want (get (verbs/typed-words text) 0)) (string/format "%s: %j" text (verbs/typed-words text))))
   (unless util/windows?
     (check (deep= @["my dir" "b"] (get (verbs/typed-words "my\\ dir b") 0)) (string/format "%j" (verbs/typed-words "my\\ dir b"))))
   (check (deep= [nil "/x: the quote before “b c” is never closed: close it after the word"] (verbs/typed-words "a \"b c" "x"))
-         (string/format "%j" (verbs/typed-words "a \"b c" "x"))))
+         (string/format "%j" (verbs/typed-words "a \"b c" "x")))
+  # Quotes round nothing hold no word to look for.
+  (check (deep= [nil "/x: the quotes hold no word: type the word between them"] (verbs/typed-words "it's \"\" z" "x"))
+         (string/format "%j" (verbs/typed-words "it's \"\" z" "x"))))
 
 (deftest "/profile and /snapshots read a quoted or backslashed word as one word, and refuse a quote never closed"
   (def model (frame-model 100 30))

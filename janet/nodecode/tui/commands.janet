@@ -2044,7 +2044,7 @@
     (do (set typed-name typed)
       (defer (set typed-name nil)
         (def e (slash/find-builtin name))
-        (if-let [why (slash/unclosed-quote-refusal e typed args)]
+        (if-let [why (slash/quote-refusal e typed args)]
           (do (refuse-args model (e :name) args why) [model nil])
           ((handlers (e :name)) model args))))
     (slash/find-builtin name) (fallback model line)

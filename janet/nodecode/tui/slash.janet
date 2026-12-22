@@ -14,6 +14,7 @@
 (import ../registry)
 (import ../catalog)
 (import ../cells)
+(import ../util)
 (import ../verbs)
 
 (defn entry
@@ -288,14 +289,20 @@
   [e]
   (arg-opens-on? e ["PATH" "FOLDER"]))
 
-(defn unclosed-quote-refusal
+(defn quote-refusal
   "What the command typed as NAME, entry E, says of ARGS opening with a
-  quote it never closes (verbs/unclosed-quote-text), or nil: asked before
-  any command that takes a word reads it.  A question (/btw) is any text,
-  its quotes its own."
+  quote it never closes (verbs/unclosed-quote-text), or being quotes round
+  nothing (verbs/empty-quotes-text), or nil: asked before any command that
+  takes a word reads it.  A question (/btw) is any text, its quotes its
+  own; one whose words may be any text (takes-text?) reads quotes round
+  nothing itself: `/rename \"\"' clears the name, `/help \"\"' searches for
+  nothing."
   [e name args]
   (when (and (e :args) (not (words-required? e)))
-    (verbs/unclosed-quote-text args (cond (takes-path? e) "path" (arg-opens-on? e ["NAME"]) "name" "word") name)))
+    (def what (cond (takes-path? e) "path" (arg-opens-on? e ["NAME"]) "name" "word"))
+    (or (verbs/unclosed-quote-text args what name)
+        (when (and (not (util/blank? args)) (util/blank? (util/unquoted args)) (not (takes-text? e)))
+          (verbs/empty-quotes-text what name)))))
 
 (defn arg-choices
   "The fixed words entry E's :args writes out, as [WORDS MORE HOLE REST] in

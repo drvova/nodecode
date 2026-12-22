@@ -6711,10 +6711,10 @@
            (string/format "%s: %q" line (get-in model [:composer-status :text])))
     (check (= line (editor/value (model :editor))) (string line " stays on the line"))
     (check (nil? (dialog/current model)) (string line " opens nothing")))
-  (check (nil? (slash/unclosed-quote-refusal (slash/find-builtin "btw") "btw" "\"why\" is it")) "a closed one is fine")
-  (check (nil? (slash/unclosed-quote-refusal (slash/find-builtin "btw") "btw" "\"why is it")) "a question is any text")
-  (check (nil? (slash/unclosed-quote-refusal (slash/find-builtin "cells") "cells" "new say \"hi")) "so is what a new cell does")
-  (check (nil? (slash/unclosed-quote-refusal (slash/find-builtin "help") "help" "it's")) "a quote inside a word is part of it"))
+  (check (nil? (slash/quote-refusal (slash/find-builtin "btw") "btw" "\"why\" is it")) "a closed one is fine")
+  (check (nil? (slash/quote-refusal (slash/find-builtin "btw") "btw" "\"why is it")) "a question is any text")
+  (check (nil? (slash/quote-refusal (slash/find-builtin "cells") "cells" "new say \"hi")) "so is what a new cell does")
+  (check (nil? (slash/quote-refusal (slash/find-builtin "help") "help" "it's")) "a quote inside a word is part of it"))
 
 (deftest "slash: /models reads a quoted name as the name, and refuses a quote never closed"
   (def model (frame-model 100 30))
@@ -6834,5 +6834,31 @@
   (check (= "/forecast belongs to the weather cell, which is not running: /cells says why" (said "/forecast")) (status-said model))
   (util/rm-rf dir)
   (editor/reset (model :editor)))
+
+(deftest "slash: quotes round nothing are refused as holding no word, the line kept, never named as a word nobody has"
+  (each line ["/think \"\"" "/effort ''" "/context \"\"" "/usage \"  \"" "/details \"\"" "/gc \"\"" "/gateway \"\"" "/evict \"\"" "/themes \"\""
+              "/themes ' '" "/cells \"\"" "/snapshots \"\"" "/snapshots switch \"\"" "/snapshots rename a “”" "/profile \"\"" "/models \"\""]
+    (def model (frame-model 100 30))
+    (commands/execute-slash-command model line)
+    (check (= (string (first (string/split " " line)) ": the quotes hold no word: type the word between them") (status-said model))
+           (string line ": " (status-said model)))
+    (check (= line (string/trim (composer-value model))) (string line " stays on the line: " (composer-value model)))
+    (check (nil? (dialog/current model)) (string line " opens nothing")))
+  # Quotes round nothing are a search for nothing and no name to keep.
+  (each line ["/help \"\"" "/cells new \"\""]
+    (def model (frame-model 100 30))
+    (commands/execute-slash-command model line)
+    (check (empty? (status-said model)) (string line ": " (status-said model)))
+    (if (= line "/help \"\"") (check (dialog/current model) "the whole list")
+      (check (= "Make a cell that " (composer-value model)) (composer-value model)))))
+
+(deftest "slash: /themes \"\" leaves the theme chosen before saved"
+  (def saved (themes/saved-theme-selection))
+  (def model (frame-model 100 30))
+  (commands/execute-slash-command model "/themes komorebi")
+  (commands/execute-slash-command model "/themes \"\"")
+  (check (= "Komorebi" (themes/saved-theme-selection)) (string/format "%q" (themes/saved-theme-selection)))
+  (themes/save-theme-selection saved)
+  (themes/engage-theme))
 
 (finish)

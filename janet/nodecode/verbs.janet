@@ -262,6 +262,12 @@
           (empty? quoted) (said-by command (string "nothing follows the quote: type the " what " after it and close it"))
           (said-by command (string "the quote before " (curly quoted) " is never closed: close it after the " what)))))
 
+(defn empty-quotes-text
+  "What COMMAND (said-by) says of quotes round nothing (`\"\"'), where a WHAT
+  (\"path\", \"word\") goes: they name none, so there is none to call unknown."
+  [what &opt command]
+  (said-by command (string "the quotes hold no " what ": type the " what " between them")))
+
 (def- escaped-mark
   "A backslash before a space or a shell's mark, as a terminal writes a
   dropped path (`my\\ agent'): the mark it stands for."
@@ -290,7 +296,7 @@
     [nil (said-by command (string (curly (quoted 1)) " is not part of the path: the path ends at its closing quote"))]
     # Quotes round nothing name no path, never this folder.
     (and quoted (util/blank? (quoted 0)))
-    [nil (said-by command "the quotes hold no path: type the path between them")]
+    [nil (empty-quotes-text "path" command)]
     quoted [(quoted 0) nil true]
     util/windows? [t nil false]
     [(first (peg/match escaped-marks t)) nil false]))
@@ -303,7 +309,7 @@
   close, spaces and all, and a backslashed space or mark standing for
   itself (not on Windows, where a backslash parts folders).  A quote inside
   a word (`it's') is part of it.  => [WORDS nil], or [nil REFUSAL], said by
-  COMMAND (said-by), for a quote never closed."
+  COMMAND (said-by), for a quote never closed or quotes round nothing."
   [text &opt command]
   (def t (string/trim (string text)))
   (def words @[])
@@ -324,6 +330,7 @@
       mark (add (first mark) (+ i 2))
       (add (string/slice t i (inc i)) (inc i))))
   (when word (array/push words word))
+  (when (and (nil? refusal) (some util/blank? words)) (set refusal (empty-quotes-text "word" command)))
   (if refusal [nil refusal] [words nil]))
 
 (defn extra-words-text
