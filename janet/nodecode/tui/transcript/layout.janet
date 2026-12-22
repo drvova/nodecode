@@ -1366,8 +1366,8 @@
 (defn row-llines-with-eviction
   "ROW-LLINES with evicted and voided rows dimmed, a sealed voided row closing
   on its label."
-  [row width]
-  (var lines (or (row-llines row width) @[]))
+  [row width &named inset]
+  (var lines (or (row-llines row width :inset inset) @[]))
   (when (or (row :evicted-p) (row :voided))
     (set lines (map |(copy-lline $ :dim true) lines)))
   (if (bytes? (row :voided))
@@ -1485,16 +1485,23 @@
   "ROWS as projection items, in order: a row, or -- in the Standard viewport --
   one run per turn holding its whole work trail (calls, thoughts, summarized
   notices) under one `Ran N commands', the turn's newest words after it.
+  A prompt added while the turn ran parts it: the words that answered what
+  came before stay too, unless calls followed them.
   Unsummarized notices and diagnostics stay their own items.  In Developer
   every row stands alone."
   [rows]
   (if (= (scope :detail) :developer)
     (array/slice rows)
     (let [ended @{} newest @{} items @[]]
-      (each row rows
-        (when-let [turn (row :turn-id)]
-          (cond (row :outcome) (put ended turn true)
-                (and (ig/assistant-text? row) (not (blank? (row :text)))) (put newest turn row))))
+      # From the end: a turn is DONE once the words to keep are found, up to
+      # the next prompt added to it.
+      (def done @{})
+      (loop [i :down-to [(dec (length rows)) 0] :let [row (rows i) turn (row :turn-id)] :when turn]
+        (cond (row :outcome) (put ended turn true)
+              (user-prompt? row) (put done turn :prompt)
+              (= true (done turn)) nil
+              (and (ig/assistant-text? row) (not (blank? (row :text)))) (do (put done turn true) (put newest row true))
+              (and (= :tool-call (row :kind)) (= :prompt (done turn))) (put done turn true)))
       (var run nil)
       (var aside @[])
       (defn close-run []
@@ -1511,7 +1518,7 @@
                     (array/push (run :members) row))
                   (= :system-notice (row :kind)) (do (close-run) (array/push items row))
                   (ig/assistant-text? row)
-                  (if (= row (newest (row :turn-id)))
+                  (if (newest row)
                     (array/push aside row)
                     # Earlier words of the turn (said between its calls) ride
                     # in the run: shown when it is opened, never dropped.
@@ -1572,13 +1579,15 @@
 (defn group-title
   "A run's one line: `Ran 3 commands, made 1 tool call' once done,
   `Running 3 commands, making 1 tool call…' while it works,
-  `Thinking…' / `Thought' before it has called anything."
+  and without calls by what it holds: `Thinking…' / `Thought', `2 cut-off
+  attempts', else `Earlier words'."
   [group]
   (def members (group :members))
   (def calls (filter |(= :tool-call ($ :kind)) members))
   # A call put in the background still runs: it is not done till its exit.
   (def running (some |(index-of ($ :tool-status) ["running" "background"]) calls))
   (def mutations (count row-notice-summary members))
+  (def cut-off (count |(bytes? ($ :voided)) members))
   (def tools (count |(not (command-call? $)) calls))
   (def commands (- (length calls) tools))
   # While a call still runs the verbs are the present's: "Ran" over a
@@ -1605,7 +1614,10 @@
                   (cond running "…" stopped " · stopped" all-failed " · failed"
                         (pos? failed) (string " · " failed " failed") "")))
         (some |(and (= :reasoning ($ :kind)) (thinking? $)) members) "Thinking…"
-        "Thought"))
+        # A failed attempt's label is on its last row.
+        (and (pos? cut-off) (all |($ :voided) members)) (util/plural cut-off "cut-off attempt")
+        (some |(= :reasoning ($ :kind)) members) "Thought"
+        "Earlier words"))
 
 (def- group-cache (table/weak-keys 64))
 
@@ -1636,9 +1648,9 @@
                            ;(if (detail-open? (tool-row-expand-key row))
                               [;(if (tool-command-string (row :tool-args)) (tool-command-llines row) []) ;(tool-output-llines row width)]
                               (call-error-llines row :role [:tool 2]))]
-                          (row-llines row width :inset 2)))
+                          (row-llines-with-eviction row width :inset 2)))
               (nodes (map |(copy-lline $ :role (if (index-of ($ :role) [:prose :disclosure :disclosure-open]) [($ :role) 2] ($ :role)))
-                          (or body @[]))
+                          body)
                      row))
             listing))
   # One call whose own words are the title: the title would say it twice
