@@ -503,19 +503,12 @@
                                                       (if derived "it is named after its parent"
                                                         "the first prompt's line names it"))
                                :hint (if after "enter save  esc back" "enter save  esc cancel")))
-  (def [about about-tone] [(d :input-context) (d :input-context-tone)])
-  (defn says [context]
-    (put d :input-context context)
-    (put d :input-context-tone about-tone)
-    (dialog/forget-visible-memo d))
   (defn save [model name]
-    (put d :saving true)
-    (says "Saving…")
+    (dialog/dialog-input-saving d "Saving…")
     (var stayed false)
     (name-session model sid name
                   :refuse (fn [why]
-                            (put d :saving nil)
-                            (says about)
+                            (dialog/dialog-input-saving d nil)
                             (if (= d (dialog/current model))
                               (dialog/dialog-input-refuse d (util/capitalized why))
                               (composer/say-late model (string "Not named “" name "”: " why) :error-p true)))
@@ -1931,11 +1924,10 @@
                # With a switch waiting, it is asked for: that calls it off.
                (do (dialog/back-to model d)
                    (show model (if (= name "fresh") "Already running fresh from files" (string "Already running from snapshot " name))))
-               (admin-call model "image-switch" [name]
-                           (fn [model text error-p]
-                             (when error-p (dialog/back-to model d))
-                             (composer/show-status model (util/capitalized (string/trim text)) :error-p error-p :wrap true
-                                                   :about (when error-p d)))))
+               (waiting/saving model "Switching…" |(admin-call model "image-switch" [name] $)
+                               (fn [model text error-p]
+                                 (def said (util/capitalized (string/trim text)))
+                                 (if error-p (dialog/back-refused model d said) (show model said :wrap true)))))
              nil)
            :searchable true :search-placeholder "Type to search snapshots…" :empty-label "No snapshots yet: /snapshot takes one"
            # Fresh from files is no snapshot: nothing to rename or delete.
@@ -1963,6 +1955,15 @@
                   (when (and (= 0 (d :selection)) (empty? (or (d :search) "")))
                     (when-let [i (find-index |(= running ($ :value)) (dialog/picker-visible-rows d))] (put d :selection i)))
                   (dialog/forget-visible-memo d))))
+  (defn done
+    "What a rename or a delete did, SAID: the list rebuilt, on the row
+    SEAT, unless a draft or another dialog has the keys by now."
+    [model said seat]
+    (if (or (= d (dialog/current model)) (composer/unoccupied? model d))
+      (do (open-snapshots-dialog model)
+        (dialog/picker-reseat-selection (dialog/current model) seat)
+        (show model said))
+      (composer/say-late model said)))
   (put d :on-delete
        (fn [model name]
          (unless (= name "fresh")
@@ -1972,21 +1973,15 @@
              [(row :label "Keep it" :value false) (row :label (string "Delete " name) :value true :tone :danger)]
              (fn [model yes]
                (if yes
-                 (admin-call model "image-delete" [name]
+                 (waiting/saving model (string "Deleting " name "…") |(admin-call model "image-delete" [name] $)
                              (fn [model text error-p]
-                               (if error-p
-                                 (do (dialog/back-to model d) (show model (util/capitalized (string/trim text)) :error-p true))
-                                 # Back on the list rebuilt, on the row after the one gone
-                                 # (the one before, when it was last).
+                               (def said (util/capitalized (string/trim text)))
+                               (if error-p (dialog/back-refused model d said)
+                                 # On the row after the one gone (the one before, when it was last).
                                  (let [was (map |($ :value) (dialog/picker-visible-rows d))
-                                       i (or (index-of name was) 0)
-                                       after (or (get was (inc i)) (get was (dec i)))]
+                                       i (or (index-of name was) 0)]
                                    (put model :return-to nil)
-                                   (open-snapshots-dialog model)
-                                   (when-let [nd (dialog/current model)
-                                              j (find-index |(= after ($ :value)) (dialog/picker-visible-rows nd))]
-                                     (put nd :selection j))
-                                   (show model (util/capitalized (string/trim text)))))))
+                                   (done model said (or (get was (inc i)) (get was (dec i))))))))
                  (dialog/back-to model d))
                nil)))
          nil))
@@ -2001,23 +1996,23 @@
              (put f :on-input (fn [model text]
                                 (def text (and text (string/trim text)))
                                 (cond
+                                  # Enter again while it is renamed asks nothing more.
+                                  (and text (f :saving)) nil
                                   # Esc: back on the list, on the row.
                                   (nil? text) (dialog/back-to model dialog)
                                   # Its own name: nothing to rename, said in place.
                                   (= text (r :value)) (refuse "That is its name already: type a new one")
                                   # A name the store refuses stays in the field to fix.
                                   (snapshot-name-refusal text) (refuse (snapshot-name-refusal text))
-                                  (do (dialog/set-dialog model nil)
+                                  (do (dialog/dialog-input-saving f "Renaming…")
                                       (admin-call model "image-rename" [(r :value) text]
                                                   (fn [model out error-p]
-                                                    (if error-p
-                                                      (do (refuse (string/trim out)) (dialog/set-dialog model f))
-                                                      # Back on the list, on the row by its new name.
-                                                      (do (open-snapshots-dialog model)
-                                                          (when-let [nd (dialog/current model)
-                                                                     i (find-index |(= text ($ :value)) (dialog/picker-visible-rows nd))]
-                                                            (put nd :selection i))
-                                                          (show model (string "Renamed " (r :value) " to " text))))))))))
+                                                    (def stayed (= f (dialog/current model)))
+                                                    (dialog/dialog-input-saving f nil)
+                                                    (when (and stayed (not error-p)) (dialog/set-dialog model nil))
+                                                    (cond (not error-p) (done model (string "Renamed " (r :value) " to " text) text)
+                                                          stayed (refuse out)
+                                                          (composer/say-late model (string "Not renamed to “" text "”: " (string/trim out)) :error-p true))))))))
              (dialog/set-dialog model f)))))
   nil)
 
@@ -2058,7 +2053,7 @@
     model (string "Delete " name "?")
     [(row :label "Keep it" :value false) (row :label (string "Delete " name) :value true :tone :danger)]
     (fn [model yes]
-      (when yes (admin-call model "image-delete" [name] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p))))
+      (when yes (waiting/saving model (string "Deleting " name "…") |(admin-call model "image-delete" [name] $) (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p))))
       nil)))
 
 (defn- fallback [model line]

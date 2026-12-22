@@ -1374,6 +1374,22 @@
     (put dialog :input-context (f (dialog :input)))
     (forget-visible-memo dialog)))
 
+(defn dialog-input-saving
+  "DIALOG's field stays open while what it holds is saved: WORDS
+  (`Saving…') stand under it, and :saving says so.  Nil WORDS: answered,
+  its own line is back."
+  [dialog words]
+  (if words
+    (do (input-edited dialog)
+      (put dialog :saving [(dialog :input-context) (dialog :input-context-tone)])
+      (put dialog :input-context words)
+      (put dialog :input-context-tone nil))
+    (when-let [[line tone] (dialog :saving)]
+      (put dialog :saving nil)
+      (put dialog :input-context line)
+      (put dialog :input-context-tone tone)))
+  (forget-visible-memo dialog))
+
 (defn- input-take
   "F, DIALOG's field as an edit left it, taken: its text and its caret."
   [dialog f]
