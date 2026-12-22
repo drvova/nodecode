@@ -805,6 +805,8 @@
     # Named as typed (/HELP/), its case kept.
     (let [[_ _ typed] (slash/parse-slash-input text)]
       (composer/show-status model (slash/unknown-text typed :escape true) :error-p true)
+      # Kept as a refused command's line is: the next command typed onto it runs alone.
+      (put model :kept-line text)
       [model nil])
     # The first letters of several commands (/snap: /snapshot and
     # /snapshots), the menu's highlight where it opened: Enter completes the

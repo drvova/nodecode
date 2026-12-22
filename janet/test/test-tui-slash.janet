@@ -7153,4 +7153,27 @@
   (check (= 4 (length ran)))
   (put m/slash-commands "zz-long" was))
 
+(deftest "slash: a command typed onto a name nobody answers to runs alone, never as a prompt with both"
+  (def was commands/api-call)
+  (set commands/api-call (fn [& _] nil))
+  (each unknown ["/foo" "/zzzz"]
+    (def model (frame-model 100 30))
+    (type-string model unknown)
+    (press model :enter)
+    (check (string/find (string "Unknown command " unknown) (status-said model)) (status-said model))
+    (check (= unknown (composer-value model)) "the line is kept to fix")
+    (type-string model "/status")
+    (press model :enter)
+    (check (= "Status" (get (dialog/current model) :title)) (string/format "/status opens Status: %j" (get (dialog/current model) :title)))
+    (check (empty? (get-in model [:state :tail-rows] [])) "no prompt was sent")
+    (check (= "" (composer-value model)) (composer-value model)))
+  # Fixed in place, it is the line typed.
+  (def model (frame-model 100 30))
+  (type-string model "/statuss")
+  (press model :enter)
+  (press model :backspace)
+  (press model :enter)
+  (check (= "Status" (get (dialog/current model) :title)) "a slip corrected runs")
+  (set commands/api-call was))
+
 (finish)
