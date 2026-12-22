@@ -1070,13 +1070,17 @@
   "What people typed that waits on SID: the lines its running turn has not
   taken yet (steer true), then the prompts queued behind it, oldest first,
   each under the id withdraw knows it by.  A wake and what a cell sent (a
-  :source, a kind of its own) are no one's words to give back."
+  :source, a kind of its own) are no one's words to give back.  A prompt
+  taken off the queue whose turn has not written it down yet (the decider
+  picks its effort first) still waits, or a client attaching then would
+  read it as never sent."
   [sid]
   (def r (rt sid))
+  (def turn (r :turn))
   (defn typed [entries kind]
     (seq [e :in entries :when (and (e :command-id) (= kind (e :kind)) (nil? (e :source)) (not (e :resumed)))]
       @{"prompt_id" (e :command-id) "text" (util/text-of-blocks (e :content) "\n") "steer" (= kind "steer")}))
-  [;(typed (or (get (r :turn) :steer) []) "steer") ;(typed (r :queue) nil)])
+  [;(typed (or (get turn :steer) []) "steer") ;(typed (if (and turn (nil? (turn :live))) [turn] []) nil) ;(typed (r :queue) nil)])
 
 # ------------------------------------------------- turns a restart cut off
 # Upstream: session/lifecycle.lisp (RECOVER-INTERRUPTED-TURNS,

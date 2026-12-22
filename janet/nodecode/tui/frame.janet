@@ -811,30 +811,29 @@
           # Named now: the command runs later, when the lane may be another session's.
           sid (m/session-id model)
           running (model :turn-in-flight)
+          draft (prompt-stash/take-draft model)
           id (util/random-id "c-" 10)]
       # History keeps the words sent, pastes in: a marker outlives its paste;
       # a `//' escape too, so a recalled line goes as the prompt it was.
       (history/note-submitted-prompt model (slash/escaped-text text-out))
-      (editor/reset ed)
-      (composer/clear-composer-attachments model)
       (composer/show-status model nil)
       (pin-transcript-bottom model)
       (if (and running (not queue))
         (do
           # Seen at once under the live bar until a round takes it.
-          (ig/ingest-pending-input-fact (model :state) text-out :prompt-id id :steer true)
+          (ig/ingest-pending-input-fact (model :state) text-out :prompt-id id :steer true :draft draft)
           (render-state model)
         [model (fn [] (when lane (gw/send-command lane {"type" "steer_turn" "command_id" id "session_id" sid
                                                          "request" (merge {"prompt" text-out "expected_turn_id" running}
                                                                           (if content {"content" content} {}))})) nil)])
         (do (if running
               # Queued behind the running turn: shown under the bar until it starts.
-              (ig/ingest-pending-input-fact (model :state) text-out :prompt-id id)
+              (ig/ingest-pending-input-fact (model :state) text-out :prompt-id id :draft draft)
               (do
                 # A fork is named by its own first prompt, as the sessions list names it.
                 (when (m/named-by-parent? model)
                   (put model :session-label (util/first-line (string/trim text-out))))
-                (ig/ingest-submitted-prompt (model :state) text-out :prompt-id id)
+                (ig/ingest-submitted-prompt (model :state) text-out :prompt-id id :draft draft)
                 # The fork standing by is kept by this prompt: /fork, /export
                 # and the lists treat it as any session from here on.
                 (m/keep-unsent-fork model)
@@ -893,6 +892,51 @@
       (clear-refused)
       (prompt-stash/put-draft model draft)))
   cmds)
+
+(defn- note-unconfirmed
+  "Keep the prompts of MODEL's session SID no turn is known to have taken
+  (ingest's unconfirmed-prompts) past the state that shows them: the
+  session is left, or the connection gone."
+  [model sid]
+  (unless (model :unconfirmed) (put model :unconfirmed @{}))
+  (def rows (ig/unconfirmed-prompts (model :state)))
+  (when (and sid (not (empty? rows)))
+    (def kept (or (get (model :unconfirmed) sid) @{:prompts @[]}))
+    (array/concat (kept :prompts)
+                  (seq [r :in rows :unless (find |(= (r :prompt-id) ($ :id)) (kept :prompts))]
+                    {:id (r :prompt-id)
+                     :draft (or (r :draft)
+                                (let [text (slash/escaped-text (string (r :text)))]
+                                  @{:text text :row 0 :col 0 :pastes @[] :images @[]}))}))
+    (put (model :unconfirmed) sid kept)))
+
+(defn- doubt-unconfirmed
+  "What was sent and not confirmed (note-unconfirmed), in session SID or in
+  any, may never have been taken: its session's next replay says which."
+  [model &opt sid]
+  (eachp [id kept] (or (model :unconfirmed) @{})
+    (when (or (nil? sid) (= sid id)) (put kept :doubted true))))
+
+(defn- settle-unconfirmed
+  "SID's replay is in, PENDING the prompts that wait there still: what was
+  sent before the connection was lost and is in neither goes back to the
+  composer, and the status says so."
+  [model sid pending]
+  (when-let [kept (get-in model [:unconfirmed sid])]
+    (put (model :unconfirmed) sid nil)
+    (def lost @[])
+    (each p (kept :prompts)
+      (def row (ig/find-transcript-row |(= (p :id) ($ :prompt-id)) (model :state)))
+      (cond
+        # Waiting there still: what the composer held stays with its row.
+        (find |(= (p :id) ($ "prompt_id")) pending) (when row (put row :draft (p :draft)))
+        (and (kept :doubted) (nil? row)) (array/push lost p)))
+    (unless (empty? lost)
+      (prompt-stash/give-back model (map |($ :draft) lost))
+      (composer/show-status model (if (= 1 (length lost))
+                                    "Not sent before the connection was lost: it is back in the composer"
+                                    "Not sent before the connection was lost: they are back in the composer")
+                            :held true :wrap true))))
 
 (defn toggle-tool-detail "Developer or Standard: NEXT, by default the other." [model &opt next]
   (def was (or (model :tool-detail) :standard))
@@ -1223,8 +1267,10 @@
       # A resume past the session's birth carries its folder all the same.
       (note-session-cwd model (p "cwd"))
       (set cmd (send-launch-prompt model))
-      # In whole: what Enter held till the session stood goes to it.
+      # In whole: what a lost connection left unsent, then what Enter held
+      # till the session stood.
       (when whole
+        (settle-unconfirmed model (m/session-id model) (or (p "pending_prompts") []))
         (def held (send-held model))
         (unless (empty? held) (set cmd [;(if cmd [cmd] []) ;held]))))
     "session_stream_event" (when-let [ev (get-in p ["frame" "event"])] (fold-event model ev))
@@ -1240,7 +1286,11 @@
                          (when on-commands-changed (on-commands-changed model)))
     "gateway_turn_command_result"
     (let [r (or (p "result") {})
-          turn-command (index-of (r "command") ["start_turn" "steer_turn"])]
+          turn-command (index-of (r "command") ["start_turn" "steer_turn"])
+          sid (r "session_id")]
+      # Refused in a session left since: given back when it is opened again.
+      (when (and (= "rejected" (r "status")) turn-command (string? sid) (not= sid (m/session-id model)))
+        (doubt-unconfirmed model sid))
       (cond (= "rejected" (r "status"))
             (do (when (= (r "command_id") (model :pending-command-id)) (put model :pending-command-id nil))
               (when turn-command
@@ -1311,6 +1361,8 @@
   (def lane (model :client))
   (def left (model :session-id))
   (prompt-stash/leave-other-move model session-id)
+  # A prompt sent there and not yet begun may still be lost with the connection.
+  (when (not= left session-id) (note-unconfirmed model left))
   (when lane (put lane :session-id session-id))
   # The draft stays with the session it was typed in, and so does where it
   # was read from: a session left scrolled up opens there again, one left at
@@ -1744,6 +1796,8 @@
     # walked back; once on again the session folds afresh from its replay.
     :gateway-lost
     (do (put model :disconnected true)
+      (note-unconfirmed model (model :session-id))
+      (doubt-unconfirmed model)
       (put model :turn-in-flight nil)
       (put model :stopping nil)
       (composer/show-status model "Lost the connection to the gateway · reconnecting…"))

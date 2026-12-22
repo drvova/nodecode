@@ -258,5 +258,51 @@
   (frame/switch-session model "s-a")
   (check (= "waiting here\n\ntyped on the way" (draft model)) (draft model)))
 
+(deftest "the organism killed with a steer waiting and a prompt sent: both come back to the composer, said"
+  (def [model post] (told "lost one"))
+  (def lane (model :client))
+  (array/push (m :script) {:text (string/repeat "slow " 200) :chunk-delay 0.1})
+  (typed post "lost slow\r")
+  (check (wait-until |(model :turn-in-flight) 20) "a turn runs")
+  (typed post "also say kiwi\r")
+  (check (wait-until |(find |(= :pending-input ($ :kind)) (ig/transcript-rows (model :state))) 5) "the line joins it")
+  (ev/sleep 0.3)
+  # The turn resumed in the next organism is answered at once.
+  (os/proc-kill proc false :kill)
+  (check (wait-until |(model :disconnected) 20) "the connection is lost")
+  # As the reconnect ladder says it (tui/gateway), this lane having none.
+  (post @{:type :gateway-lost})
+  (array/push (m :script) {:text "resumed end"} {:text "resumed end"})
+  (serve)
+  (put lane :conn (late (client/connect (serving-port store-path 60) :client-id "nodecode-tui")))
+  (put lane :closed false)
+  (((model :program) :reader))
+  (post @{:type :gateway-reattached})
+  (check (wait-until |(= "also say kiwi" (draft model)) 30) (string "the steer is back: " (draft model)))
+  (check (= "Not sent before the connection was lost: it is back in the composer" (said model)) (said model))
+  (check (not (find |(= "lost slow" (string/trim $)) (string/split "\n" (draft model)))) "the turn's own prompt was taken")
+  (try (os/proc-kill proc false :kill) ([_] nil)))
+
+(deftest "a prompt a lost connection left unread comes back with its paste; one the gateway holds does not"
+  (def model (tm/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 100 30))
+  (composer/attach-composer-paste model (string/join (seq [i :range [0 12]] (string "line " i)) "\n"))
+  (editor/insert (model :editor) "say ok")
+  (def text (draft model))
+  (frame/update model (msg/key :enter))
+  (def id (model :pending-command-id))
+  (defn lose [] (frame/update model @{:type :gateway-lost}) (frame/update model @{:type :gateway-reattached}))
+  (defn replay [pending]
+    (frame/update model @{:type :gateway-frame :frame @{"payload" @{"type" "session_stream_resumed" "session_id" "s-1" "accumulated_frames" @[]
+                                                                    "replay_chunk_index" 0 "replay_chunk_final" true "pending_prompts" pending}}}))
+  (lose)
+  (replay @[@{"prompt_id" id "text" "say ok"}])
+  (check (= "" (draft model)) "still queued there: not given back")
+  (lose)
+  (replay @[])
+  (check (= text (draft model)) (string "gone from there: back as typed: " (draft model)))
+  (check (string/find "line 11" (composer/expand-composer-pastes model (draft model))) "its paste whole")
+  (check (= "Not sent before the connection was lost: it is back in the composer" (said model)) (said model)))
+
 (try (os/proc-kill proc false :kill) ([_] nil))
 (finish)

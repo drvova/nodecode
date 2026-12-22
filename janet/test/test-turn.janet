@@ -445,4 +445,12 @@
 
 ((m :close))
 ((m2 :close))
+(deftest "a prompt taken off the queue still waits till its turn has written it down"
+  (def taken @{:command-id "c-taken" :content [{"type" "text" "text" "say ok"}] :steer @[]})
+  (put turn/runtime "s-taken" @{:queue @[] :steer @[] :turn taken})
+  (check (deep= @["c-taken"] (map |($ "prompt_id") (turn/pending-prompts "s-taken"))) "a client attaching then is told of it")
+  (put taken :live @{})
+  (check (empty? (turn/pending-prompts "s-taken")) "written down, the log says it")
+  (put turn/runtime "s-taken" nil))
+
 (finish)

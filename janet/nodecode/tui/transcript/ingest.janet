@@ -295,6 +295,7 @@
           row (if open (hydrate-row state open :text content turn-id)
                 (tail-row state {:kind :text :role role :turn-id turn-id :hydrated true :text content}))]
       (put row :prompt-id prompt-id)
+      (put row :draft nil)
       (put row :recorded (and recorded true))
       (put row :metadata metadata)
       (put row :steer-p (and steer true))))
@@ -302,9 +303,10 @@
 
 (defn ingest-submitted-prompt
   "Paint the prompt the composer just sent: an unhydrated live-only user row
-  under the start_turn's command id, hydrated in place by its input fact."
-  [state text &named prompt-id]
-  (tail-row state {:kind :text :role "user" :retention :live-only :prompt-id prompt-id :text (or text "")})
+  under the start_turn's command id, hydrated in place by its input fact.
+  DRAFT, what the composer held, is kept until then (unconfirmed-prompts)."
+  [state text &named prompt-id draft]
+  (tail-row state {:kind :text :role "user" :retention :live-only :prompt-id prompt-id :draft draft :text (or text "")})
   state)
 
 (defn- submitted-row? [row prompt-id]
@@ -318,14 +320,22 @@
 
 (defn ingest-pending-input-fact
   "Record a queued prompt as a :pending-input row (queue state), one row per
-  prompt id."
-  [state content &named prompt-id turn-id steer]
+  prompt id; DRAFT as ingest-submitted-prompt's."
+  [state content &named prompt-id turn-id steer draft]
   (def row (or (and prompt-id (find-transcript-row |(and (= :pending-input ($ :kind)) (= prompt-id ($ :prompt-id))) state))
                (tail-row state {:kind :pending-input :role "user" :prompt-id prompt-id :hydrated true})))
   (put row :text (or content ""))
   (put row :turn-id (or turn-id (row :turn-id)))
   (put row :steer-p (or (and steer true) (row :steer-p)))
+  (put row :draft (or draft (row :draft)))
   state)
+
+(defn unconfirmed-prompts
+  "The rows of STATE's prompts no fact says a turn took: sent and not yet
+  begun, joining the running turn, or queued behind it, oldest first."
+  [state]
+  (filter |(and ($ :prompt-id) (or (= :pending-input ($ :kind)) (submitted-row? $ ($ :prompt-id))))
+          (transcript-rows state)))
 
 (defn queue-submitted-prompt
   "The prompt painted under PROMPT-ID as if it began a turn waits behind one
@@ -333,7 +343,7 @@
   [state prompt-id]
   (when-let [row (find-transcript-row |(submitted-row? $ prompt-id) state)]
     (drop-submitted-prompt state prompt-id)
-    (ingest-pending-input-fact state (row :text) :prompt-id prompt-id))
+    (ingest-pending-input-fact state (row :text) :prompt-id prompt-id :draft (row :draft)))
   state)
 
 (defn clear-pending-input
