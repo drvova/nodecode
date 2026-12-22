@@ -2281,4 +2281,19 @@
     (check (= 2 (count-of "/api/gateway/failover")) (string/format "%j" asked))
     (check (index-of "Could not read backups" (visible model)))))
 
+(deftest "/models: each provider has one heading, its models under it newest first, however the two providers' models alternate"
+  (def rows (models/models-rows {"models" (seq [i :range [0 6]] {"provider" (if (even? i) "acme" "zed") "model" (string "m" i)})}))
+  (check (deep= @["acme" "m0" "m2" "m4" "zed" "m1" "m3" "m5"] (map |($ :label) rows)) (string/format "%j" (map |($ :label) rows)))
+  (check (deep= @["acme" "zed"] (map |($ :label) (filter |($ :heading) rows))) "two headings")
+  (def was models/api-call)
+  (set models/api-call (fn [model method path body then]
+                         (then model (if (= path "/api/gateway/models")
+                                       {"models" (seq [i :range [0 6]] {"provider" (if (even? i) "acme" "zed") "model" (string "m" i)})} @{}))))
+  (def model (m/make-model :session-id "s-group"))
+  (frame/update model (msg/window-size 100 40))
+  (models/open-models-picker model :provider "zed")
+  (def labels (map |($ :label) (dialog/picker-visible-rows (dialog/current model))))
+  (set models/api-call was)
+  (check (= 1 (length (filter |(= "zed" $) labels))) (string/format "%j" labels)))
+
 (finish)

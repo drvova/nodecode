@@ -272,22 +272,23 @@
 
 (defn models-rows
   "The picker's rows from a /api/gateway/models answer: each provider's
-  models under its heading, [provider model] the value."
+  models under its one heading, [provider model] the value.  The answer
+  runs newest first across providers: they stand in the order it first
+  names them, each one's models in its order."
   [answer]
   (def out @[])
-  (var last-p nil)
   (def listed (or (get answer "models") []))
   (defn named [r] (or (r "name") (r "model")))
-  (def names (tabseq [[p rs] :pairs (group-by |($ "provider") listed)] p (map named rs)))
-  (each r listed
-    (unless (= last-p (r "provider"))
-      (set last-p (r "provider"))
-      (array/push out (row :label (r "provider") :heading true)))
-    (array/push out (row :label (named r) :label-narrow (narrow-name (named r) (names (r "provider"))) :value [(r "provider") (r "model")]
-                         :key (r "provider") :detail (if-let [c (r "context")] (string (if (number? c) (format/format-token-count c) c) " context") "")
-                         # The window's size only qualifies the name: narrow, it goes before
-                         # the name loses its version (Claude Sonnet 5… is no model).
-                         :detail-yields true)))
+  (def by-provider (group-by |($ "provider") listed))
+  (each p (distinct (map |($ "provider") listed))
+    (def names (map named (by-provider p)))
+    (array/push out (row :label p :heading true))
+    (each r (by-provider p)
+      (array/push out (row :label (named r) :label-narrow (narrow-name (named r) names) :value [p (r "model")]
+                           :key p :detail (if-let [c (r "context")] (string (if (number? c) (format/format-token-count c) c) " context") "")
+                           # The window's size only qualifies the name: narrow, it goes before
+                           # the name loses its version (Claude Sonnet 5… is no model).
+                           :detail-yields true))))
   out)
 
 (defn- chain-pairs [state] (seq [b :in (or (and state (state "chain")) [])] {"provider" (b "provider") "model" (b "model")}))
