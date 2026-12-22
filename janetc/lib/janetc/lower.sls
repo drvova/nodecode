@@ -1028,6 +1028,7 @@
   (define find-dropped #f)
   (define (set-find-dropped! f) (set! find-dropped f))
   (define dropped-ops (make-weak-eq-hashtable))   ; the calls that are such operations
+  (define dropped-lookups (make-weak-eq-hashtable))   ; a binding pattern -> the keys of such lookups of its
   (define (note-dropped! f env)
     (set! expansions (make-weak-eq-hashtable))
     (when (and find-dropped (pair? f) (not core-code?))
@@ -1037,7 +1038,11 @@
         (when (vector? fs)
           (when (fx>= (vector-ref fs 1) 0) (set! cur-map (cons (vector-ref fs 1) (vector-ref fs 2))))
           (error 'janetc (vector-ref fs 0)))
-        (for-each (lambda (f) (hashtable-set! dropped-ops f #t)) fs))))
+        (for-each (lambda (f)
+                    (if (vector? f)
+                        (hashtable-update! dropped-lookups (vector-ref f 0) (lambda (keys) (cons (vector-ref f 1) keys)) '())
+                        (hashtable-set! dropped-ops f #t)))
+                  fs))))
   ;; A macro runs once for each form that calls it: what it gave while the operations were
   ;; looked for is what is lowered. key: the form, or its arguments. The lints it made are
   ;; reported when it is lowered.
@@ -1539,6 +1544,7 @@
   ;; Returns let* bindings that destructure the value of `expr` into `pat`, plus the names bound.
   ;; Janet drops a lookup whose value nothing reads, with its error (bytecode.c), so each one is
   ;; (%destr used lookup object key), used a cell that a reference to a name bound from it sets.
+  ;; No reference sets that of a lookup in dropped-lookups: what refers to it is dropped too.
   (define (destructure pat expr env)
     (fluid-let ([destr-seen '()])
       (define (lower) (destructure* pat expr env '()))
@@ -1555,20 +1561,19 @@
       (for-each (lambda (n) (use-destr! (hashtable-ref destr-names n '())) (hashtable-delete! destr-names n)) names)
       (values binds names)))
   (define (destructure* pat expr env cells)
-    (define (part op t k)
+    (define (part op t k key)
       (let ([cell (list #f)])
-        (values (placed `(%destr ,cell ,op ,t ,k)) (cons cell cells))))
+        (values (placed `(%destr ,cell ,op ,t ,k))
+                (if (memv key (hashtable-ref dropped-lookups pat '())) cells (cons cell cells)))))
     (cond
       [(symbol? pat)
        (unless (null? cells) (hashtable-set! destr-names pat cells))
        (when eval-lints (set! destr-seen (cons pat destr-seen)))
        (values (list (list (mangle pat) expr)) (list pat))]
       ;; A paren tuple destructures like a bracket tuple.
-      [(or (null? pat) (and (pair? pat) (list? pat))) (destructure* (list->vector pat) expr env cells)]
-      [(jarray? pat) (destructure* (list->vector ($->list pat)) expr env cells)]
-      [(vector? pat)
+      [(or (vector? pat) (jarray? pat) (list? pat))
        (let ([t (temp "d")])
-         (let loop ([ps (vector->list pat)] [i 0] [binds (list (list t expr))] [names '()])
+         (let loop ([ps ($->list pat)] [i 0] [binds (list (list t expr))] [names '()])
            (cond
              [(null? ps) (values (reverse binds) names)]
              [(eq? (car ps) '&)
@@ -1582,14 +1587,14 @@
               (let-values ([(bs ns) (destructure* (cadr ps) (placed `($slice-from ,t ,i)) env cells)])
                 (values (append (reverse binds) bs) (append ns names)))]
              [else
-              (let*-values ([(e cells) (part '$getindex t i)] [(bs ns) (destructure* (car ps) e env cells)])
+              (let*-values ([(e cells) (part '$getindex t i i)] [(bs ns) (destructure* (car ps) e env cells)])
                 (loop (cdr ps) (+ i 1) (append (reverse bs) binds) (append ns names)))])))]
       [(hashtable? pat)
        (let ([t (temp "d")])
          (let loop ([kv (sorted-kvs pat)] [binds (list (list t expr))] [names '()])
            (if (null? kv)
                (values (reverse binds) names)
-               (let*-values ([(e cells) (part '$getkey t (lower (car kv) env))] [(bs ns) (destructure* (cadr kv) e env cells)])
+               (let*-values ([(e cells) (part '$getkey t (lower (car kv) env) (car kv))] [(bs ns) (destructure* (cadr kv) e env cells)])
                  (loop (cddr kv) (append (reverse bs) binds) (append ns names))))))]
       [else (fail "unexpected type in destructuring, got ~a" ($string/format "%v" pat))]))
 
@@ -5280,7 +5285,7 @@
           [(%ct-fn %fn-source) (walk (cadr e))]
           [(%fn-source-outer %fn-src-let) (walk (cadddr e))]
           [(%opt-fn) (walk (cadddr e))]
-          [(%destr) (when (caadr e) (walk (cddr e)))]
+          [(%destr) (walk (if (caadr e) (cddr e) (list-ref e 4)))]
           [(%activation) (walk (caddr e))]
           [(%bcall) (for-each (lambda (b) (walk (cadr b))) (cadddr e)) (call! (cons (cadr e) (car (cddddr e))))]
           [(%opt-call) (for-each walk (cdddr e)) (commit!)]
@@ -5889,7 +5894,7 @@
                          [(and ct? (pair? e) (eq? (car e) '%late-set!)) `(set! ,(cadddr e) ,(walk (car (cddddr e))))]
                          [(and (pair? e) (eq? (car e) '%ref-get)) `($get ,(cadr e) 0)]
                          [(and (pair? e) (eq? (car e) '%ref-set!)) `($put ,(cadr e) 0 ,(walk (caddr e)))]
-                         [(and (pair? e) (eq? (car e) '%destr)) (if (caadr e) (walk (cddr e)) '(void))]
+                         [(and (pair? e) (eq? (car e) '%destr)) (if (caadr e) (walk (cddr e)) `(begin ,(walk (list-ref e 4)) (void)))]   ; the key is evaluated
                          [(and (pair? e) (eq? (car e) '%late-ref)) `(jlate-ref ,(cadr e) ',(caddr e))]
                          [(and (pair? e) (eq? (car e) '%entry-ref)) `(jentry-value ,(cadr e))]
                          [(and (pair? e) (eq? (car e) '%form-ref)) (if (and (pair? (cadddr e)) (eq? (car (cadddr e)) '%ref-get)) `($get ,(caddr e) 0) (caddr e))]

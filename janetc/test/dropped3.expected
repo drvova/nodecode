@@ -2,3 +2,39 @@ loading cnt
 3
 ok
 (false "expected integer key for tuple in range [0, 1), got 5")
+(true :r)
+(true :r)
+x
+(true :r)
+(true :r)
+(false "expected string, symbol, keyword, array, tuple, table, struct or buffer, got 2")
+(true :r)
+(true :r)
+(true :r)
+(true :r)
+(true :r)
+(true :r)
+(true :r)
+(true :r)
+(false "could not find method :+ for :a")
+(false "expected string, symbol, keyword, array, tuple, table, struct or buffer, got 2")
+(true :r)
+(true :r)
+(true :r)
+(true :r)
+(true :r)
+(true :r)
+(false "expected string, symbol, keyword, array, tuple, table, struct or buffer, got 1")
+(true :r)
+(false "expected string, symbol, keyword, array, tuple, table, struct or buffer, got 2")
+(false "expected string, symbol, keyword, array, tuple, table, struct or buffer, got 2")
+(true 1)
+(true 1)
+(false "expected string, symbol, keyword, array, tuple, table, struct or buffer, got 2")
+(true :r)
+(true :r)
+k
+:r
+k
+:r
+:r

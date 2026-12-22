@@ -701,9 +701,11 @@
                          (leaf (vector-ref values* (+ i 1)) nextright attr)
                          (freeslot! nextright)))
                      (begin
-                       (if (< i #x100)
-                           (emit-ssu! GETI nextright right i #t)
-                           (emit-sss! IN nextright right (cslot i) #t))
+                       (let ([start nbuf])
+                         (if (< i #x100)
+                             (emit-ssu! GETI nextright right i #t)
+                             (emit-sss! IN nextright right (cslot i) #t))
+                         (when finding (note-operation! (lookup-of left i) start)))
                        (set! guard-depth (- guard-depth 1))
                        (when (destructure! subval nextright leaf attr) (freeslot! nextright))
                        (set! guard-depth (+ guard-depth 1))
@@ -711,8 +713,9 @@
        #t]
       [(hashtable? left)
        (for-each (lambda (kv)
-                   (let* ([nextright (farslot)] [k (value (fopts-default) (car kv))])
+                   (let* ([nextright (farslot)] [k (value (fopts-default) (car kv))] [start nbuf])
                      (emit-sss! IN nextright right k #t)
+                     (when finding (note-operation! (lookup-of left (car kv)) start))
                      (set! guard-depth (- guard-depth 1))
                      (when (destructure! (cdr kv) nextright leaf attr) (freeslot! nextright))
                      (set! guard-depth (+ guard-depth 1))))
@@ -1800,13 +1803,15 @@
   ;; Its optimizer (movopt-full!) removes an instruction whose result nothing reads, even one
   ;; that would have raised an error or called an operator method; which registers are read
   ;; again is known only from the bytecode. dropped-operations: the call forms in the top-level
-  ;; form whose instructions are all removed, for native code to leave out too.
+  ;; form whose instructions are all removed, and the lookups of its binding patterns that are, as
+  ;; #(pattern key), for native code to leave out too.
   ;; expand: a form -> (values kind y): macro, expanded to y; special, janetc's own macro named
   ;; y; or #f. global: what janetc-global gives for a name, or kind unknown for a constant whose
   ;; value is not known at compile time.
   (define-record-type (analysis make-analysis analysis?)
     (fields expand global origins      ; origins: an operation's form -> the macro form it is from
-            (mutable ops)              ; (form . the source map entry of its instruction, or #f)
+            lookups                    ; a binding pattern -> its lookups: ((key . #(pattern key)) ...)
+            (mutable ops)              ; (form or lookup . the source map entry of its instruction, or #f)
             (mutable tops))            ; the names the form has defined at top level
     (nongenerative))
   (define finding #f)
@@ -1815,6 +1820,12 @@
   (define (check-known! s)
     (when (and finding (flag? (slot-flags s) SLOT-CONSTANT) (eq? (slot-constant s) unknown-constant))
       (bc-error "a test of an unknown constant")))
+  (define (lookup-of pattern key)
+    (let ([known (hashtable-ref (analysis-lookups finding) pattern '())])
+      (cond [(assv key known) => cdr]
+            [else (let ([l (vector pattern key)])
+                    (hashtable-set! (analysis-lookups finding) pattern (cons (cons key l) known))
+                    l)])))
   ;; The instructions from start on are those of the operation form.
   (define (note-operation! form start)
     (let ([form (hashtable-ref (analysis-origins finding) form form)])
@@ -1833,7 +1844,7 @@
                   '()])
       (fluid-let ([cur-scope #f] [buf (make-vector 64 0)] [mapbuf (make-vector 64 #f)] [nbuf 0]
                   [cur-source ""] [cur-line -1] [cur-col -1] [guard-depth 1024] [target-fn #f]
-                  [finding (make-analysis expand global (make-eq-hashtable) '() '())])
+                  [finding (make-analysis expand global (make-eq-hashtable) (make-eq-hashtable) '() '())])
         (push-scope! (fxior SCOPE-FUNCTION SCOPE-TOP) "root")
         (value (make-fopts (fxior FOPTS-TAIL SLOTTYPE-ANY) (nil-slot)) form)
         (let ([ops (analysis-ops finding)] [kept (make-eq-hashtable)] [live (make-eq-hashtable)])
