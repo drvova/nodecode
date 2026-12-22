@@ -364,6 +364,14 @@
         (boot/load-evolved)
         "running fresh from files now"))))
 
+(defn- call-off!
+  "Drop the switch waiting for the turn in flight to end; => where it was going, in words."
+  []
+  (def {:task task :switch [to]} (state :wait))
+  (put state :wait nil)
+  (tasks/cancel task)
+  (place-text to))
+
 (defn- stays?
   "Whether a switch to NAME asks to stay where the organism is while a
   switch away from it waits: that one is called off."
@@ -378,26 +386,32 @@
     (or (and name (saved-image-refusal name))
         (unless (organism/state :store) "only a booted organism switches; this process runs none")
         (and (nil? name) (nil? (organism/state :image)) "already running fresh from files")
-        (and (state :wait) (waiting-refusal)))))
+        # A switch waiting to somewhere else gives way to this one; a save
+        # or a restore, or the same switch, does not.
+        (when (state :wait)
+          (unless (when-let [[to] (waiting-switch)] (not= name to)) (waiting-refusal))))))
 
 (defn switch-image
   "Run snapshot NAME -- nil: the folder -- in this organism's place once no
   turn is in flight: the same process, its store held throughout. A restore
-  pointer left for the next launch gives way to it. Asked for what already
-  runs while a switch away from it waits, it calls that switch off. Returns
-  words."
+  pointer left for the next launch gives way to it, and so does a switch
+  to somewhere else that still waits. Asked for what already runs while a
+  switch away from it waits, it calls that switch off. The snapshot already
+  running can be asked for: it comes back as it was taken, what changed
+  since dropped. Returns words."
   [name]
   (when-let [r (switch-refusal name)] (error r))
   (if (stays? name)
-    (let [wait (state :wait)]
-      (put state :wait nil)
-      (tasks/cancel (wait :task))
-      (string "staying on " (place-text name) ": the switch to " (place-text (get-in wait [:switch 0])) " is called off"))
-    (do
+    (string "staying on " (place-text name) ": the switch to " (call-off!) " is called off")
+    (let [instead (when (state :wait) (call-off!))]
       (when (util/file? (restore-pointer-path)) (os/rm (restore-pointer-path)))
       (if (turn-in-flight?)
         (do (when-idle "image-switch-idle" (string "not switched to " (place-text name)) (fn [] (become! name)) [name])
-          (string "switching to " (place-text name) " once no turn is running"))
+          (string (if (and name (= name (running-image)))
+                    (string "going back to " (place-text name) " as it was taken")
+                    (string "switching to " (place-text name)))
+                  " once no turn is running"
+                  (if instead (string ", instead of " instead) "")))
         (become! name)))))
 
 # ------------------------------------------------------------- a restore

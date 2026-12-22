@@ -240,6 +240,39 @@
   (check (deep= @["Running fresh from files now"] said) (string/format "%j" said))
   (off))
 
+(deftest "asked for another place while a switch waits, the organism goes to the last one asked for"
+  (images/save-image "way-a")
+  (images/save-image "way-b")
+  (images/switch-image nil)
+  (def said @[])
+  (def off (organism/on-live (fn [p _] (when (= "organism.notice" (p "type")) (array/push said (p "text"))))))
+  (put turn/runtime "s-way" @{:turn @{:id "t-way"}})
+  (images/switch-image "way-a")
+  (check (= "no snapshot named way-c" (string/slice (string (get (protect (images/switch-image "way-c")) 1)) 0 23)) "one that cannot be run leaves the first waiting")
+  (check (= "switching to snapshot way-b once no turn is running, instead of snapshot way-a" (images/switch-image "way-b")))
+  (check (string/find "<- switching to it" (find |(string/has-prefix? "way-b  " $) (string/split "\n" (images/saved-images-text)))) "the list marks the new one")
+  (put turn/runtime "s-way" nil)
+  (check (wait-until |(not (empty? said)) 10) "said once the turn has ended")
+  (ev/sleep 1)
+  (check (deep= @["Running from snapshot way-b now"] said) (string/format "%j" said))
+  # Back to the running one as it was taken, then fresh instead.
+  (array/clear said)
+  (put turn/runtime "s-way" @{:turn @{:id "t-way"}})
+  (check (= "going back to snapshot way-b as it was taken once no turn is running" (images/switch-image "way-b")))
+  (check (= "switching to fresh from files once no turn is running, instead of snapshot way-b" (images/switch-image nil)))
+  (put turn/runtime "s-way" nil)
+  (check (wait-until |(not (empty? said)) 10))
+  (ev/sleep 1)
+  (check (deep= @["Running fresh from files now"] said) (string/format "%j" said))
+  # A save that waits is not given up for a switch.
+  (put turn/runtime "s-way" @{:turn @{:id "t-way"}})
+  (images/save-image "way-d")
+  (check (string/find "a save or a switch already waits" (string (get (protect (images/switch-image "way-a")) 1))))
+  (put turn/runtime "s-way" nil)
+  (check (wait-until |(= 2 (length said)) 10))
+  (images/switch-image nil)
+  (off))
+
 # ------------------------------------------------ the built program, restarted
 
 (def home2 (util/path-join (os/getenv "NODECODE_TEST_ROOT" "/tmp/nodecode-tests") (string "snapshot-cli-" (os/getpid))))
