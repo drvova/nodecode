@@ -104,6 +104,20 @@
                                      (tasks/log name " fiber: " e)
                                      (debug/stacktrace fib e "")))))))
 
+(defn last-heard-ms
+  "When ADAPTER's platform was last heard while connected -- this lane's
+  word, else the mark kept in FILE -- or nil when it never was."
+  [adapter file]
+  (or (adapter :heard-until-ms)
+      (let [text (try (slurp file) ([_] nil))
+            n (and text (scan-number (string/trim text)))]
+        (when (number? n) n))))
+
+(defn socket-error-text "The words of E, raised by a WebSocket that did not open." [e]
+  (cond (and (dictionary? e) (e :websocket-refused)) (e :websocket-refused)
+        (and (dictionary? e) (e :websocket-error)) (e :websocket-error)
+        (string e)))
+
 (defn start-supervised
   "Run LAP-FN, (fn [stop?] verdict), repeatedly in a fiber named NAME until
   stopped. A verdict of :stop ends quietly, :fatal ends with one warning, a

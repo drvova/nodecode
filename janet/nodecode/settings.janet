@@ -220,7 +220,10 @@
         (all |($ 1) gaps) (string "still needed: " (string/join (map |($ 1) gaps) " · "))
         (string/join (map first gaps) "; ")))
 
-(defn- essential? [decl field table]
+(defn essential?
+  "Whether FIELD is one DECL cannot go without over TABLE: required, half of
+  a secret pair TABLE holds, or one of a choice."
+  [decl field table]
   (cond (field :required) true
         (find |(or (= field ($ 0)) (= field ($ 1))) (secret-pairs decl)) (field-present? table field)
         (truthy? (some |(index-of (field :name) $) [;(decl :one-of) ;(decl :any-of)]))))

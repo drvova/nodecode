@@ -410,8 +410,6 @@
   (def exe (util/path-join target exe-name))
   (and (util/file? exe) (truthy? (first (answers exe)))))
 
-(defn- alive? [pid] (util/pid-live? pid))
-
 (defn- take-lock
   "Take the install lock under DIR: a folder holding its owner's pid (mkdir
   is atomic everywhere), so a lock whose owner died is taken over, never
@@ -426,7 +424,7 @@
       (set taken true)
       (let [holder (scan-number (util/trim (or (util/slurp-or (util/path-join lock "pid")) "")))]
         (cond
-          (and holder (not (alive? holder))) (util/rm-rf lock)
+          (and holder (not (util/pid-live? holder))) (util/rm-rf lock)
           (and (nil? holder) (>= waited 10)) (util/rm-rf lock)
           (do (++ waited)
             (when (> waited 600)

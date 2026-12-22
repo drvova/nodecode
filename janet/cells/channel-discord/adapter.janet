@@ -384,15 +384,6 @@
   (put adapter :heard-until-ms now)
   (when (> (- now (adapter :heard-saved-ms)) 60000) (save-heard adapter)))
 
-(defn last-heard-ms
-  "When the gateway was last heard while ready -- this lane's word, else the
-  mark on disk -- or nil when it never was."
-  [adapter]
-  (or (adapter :heard-until-ms)
-      (let [text (try (slurp (heard-file)) ([_] nil))
-            n (and text (scan-number (string/trim text)))]
-        (when (number? n) n))))
-
 (defn catch-up-bound
   "The moment a catch-up reads from, for a gateway last heard at HEARD-MS --
   never further back than catch_up_minutes -- or nil for none. Two seconds
@@ -473,11 +464,6 @@
 
 # ------------------------------------------------------------ the gateway lap
 
-(defn- socket-error-text [e]
-  (cond (and (dictionary? e) (e :websocket-refused)) (e :websocket-refused)
-        (and (dictionary? e) (e :websocket-error)) (e :websocket-error)
-        (string e)))
-
 (defn discord-ws-lap
   "One supervised connection to the gateway: connect, identify or resume,
   heartbeat, read until Discord or a dead link ends it. Returns :stop,
@@ -506,7 +492,7 @@
       (var last-dispatch-ms (unix-ms))
       # The gap a fresh READY catches up on, and the minute its guilds'
       # GUILD_CREATEs have to name their channels in.
-      (def heard (last-heard-ms adapter))
+      (def heard (last-heard-ms adapter (heard-file)))
       (var catch-up-from nil)
       (var catch-up-until 0)
       (put adapter :heartbeat-interval-ms nil)

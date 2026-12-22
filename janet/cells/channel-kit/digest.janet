@@ -79,9 +79,6 @@
 
 (defn digest-open-step [d] (find |(zero? ($ :ended-ms)) (reverse (d :steps))))
 
-(defn sentence-case [text]
-  (if (empty? text) text (string (string/ascii-upper (string/slice text 0 1)) (string/slice text 1))))
-
 (defn- step-words
   "The words a call reads as on a card: its tool's name, sentence-cased, and
   the first short string argument it names (a path, a command)."
@@ -90,7 +87,7 @@
   (def hint (when (dictionary? args)
               (some |(let [v (args $)] (when (and (string? v) (not (empty? v))) v))
                     ["path" "file_path" "command" "pattern" "url" "query" "name"])))
-  (def head (sentence-case (string/replace-all "_" " " (or name "tool"))))
+  (def head (util/capitalized (string/replace-all "_" " " (or name "tool"))))
   (if hint (string head " " (one-line hint)) head))
 
 (defn digest-note-said [d text]

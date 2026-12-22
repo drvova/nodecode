@@ -100,13 +100,11 @@
 (defn- sentinel-path [key] (util/path-join (warm-key-directory key) ".warming"))
 (defn- receipt-path [key &opt pid] (util/path-join (warm-key-directory key) (string "booting." (or pid (os/getpid)))))
 
-(defn- pid-live? [pid] (util/pid-live? pid))
-
 (defn- dead-receipts [key]
   (seq [f :in (util/list-dir (warm-key-directory key))
         :when (string/has-prefix? "booting." f)
         :let [pid (scan-number (string/slice f 8))]
-        :when (and pid (not (pid-live? pid)))]
+        :when (and pid (not (util/pid-live? pid)))]
     (util/path-join (warm-key-directory key) f)))
 
 (defn- mark-failed [key reason]

@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: MIT
 #
 # Ported from rooms/nodecode-channel-kit (operator.lisp: +card-said-rows+,
-# dialog-row-press, +card-row-buttons+, first-capital, card-columns,
+# dialog-row-press, +card-row-buttons+, card-columns,
 # dialog-card, confirm-card). A command answers a shell with a dialog
 # (cells/list-dialog) beside its words, and a room takes the words alone;
 # where the platform's messages carry choices, the room gets the dialog
@@ -39,11 +39,6 @@
         (= :ask (row :kind)) [line @{"label" (or (row :label) "") "line" line
                                      "placeholder" (or (row :placeholder) (row :what) "")}]
         [line nil]))
-
-(defn first-capital
-  "WORDS with their first letter capital."
-  [w]
-  (if (empty? w) w (string (string/ascii-upper (string/slice w 0 1)) (string/slice w 1))))
 
 (defn card-columns
   "TEXT, a row's detail laid out in a shell's columns, as words: its runs

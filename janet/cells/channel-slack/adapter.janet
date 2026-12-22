@@ -222,22 +222,13 @@
     (put adapter :heard-saved-ms now)
     (try (util/write-atomic (heard-file) (string now)) ([_] nil))))
 
-(defn last-heard-ms
-  "When Slack was last heard with the socket open -- this lane's word, else
-  the mark kept on disk -- or nil when it never was."
-  [adapter]
-  (or (adapter :heard-until-ms)
-      (let [text (try (slurp (heard-file)) ([_] nil))
-            n (and text (scan-number (string/trim text)))]
-        (when (number? n) n))))
-
 (defn catch-up-bound
   "The moment a catch-up reads from -- never further back than
   catch_up_minutes -- or nil when the bot was not away long enough to miss
   anything. Two seconds before the mark: a message minted as the link died
   is the one most likely missed, and one already taken is skipped anyway."
   [adapter]
-  (def heard (last-heard-ms adapter))
+  (def heard (last-heard-ms adapter (heard-file)))
   (def now (unix-ms))
   (when (and heard (pos? (adapter :catch-up-minutes)) (> (- now heard) catch-up-gap-ms))
     (max (- heard 2000) (- now (* 60000 (adapter :catch-up-minutes))))))
@@ -372,11 +363,6 @@
   (if (string? url)
     [(if (adapter :debug-reconnects) (string url "&debug_reconnects=true") url) false nil]
     [nil (truthy? (some |(string/find $ (or (r :error) "")) fatal-auth-codes)) (probe-failure r)]))
-
-(defn- socket-error-text [e]
-  (cond (and (dictionary? e) (e :websocket-refused)) (e :websocket-refused)
-        (and (dictionary? e) (e :websocket-error)) (e :websocket-error)
-        (string e)))
 
 (defn slack-socket-lap
   "One supervised Socket Mode connection: open, read until Slack moves the

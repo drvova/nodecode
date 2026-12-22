@@ -30,12 +30,7 @@
   [& parts]
   (error {:config-refusal (string ;parts)}))
 
-(defn refusal-text
-  "The words of an error E: a config refusal's own, else E printed."
-  [e]
-  (cond (and (dictionary? e) (e :config-refusal)) (e :config-refusal)
-        (and (dictionary? e) (e :message)) (string (e :message))
-        (string e)))
+(def refusal-text "The words of an error E: a config refusal's own, else E printed." settings/refusal-text)
 
 # ------------------------------------------------------------ accessors
 
@@ -181,11 +176,6 @@
   (unless (empty? (decl :guide)) (buffer/push out "\n" (decl :guide)))
   (string out))
 
-(defn- essential? [decl field table]
-  (cond (field :required) true
-        (find |(or (= field ($ 0)) (= field ($ 1))) (settings/secret-pairs decl)) (settings/field-present? table field)
-        (truthy? (some |(index-of (field :name) $) [;(decl :one-of) ;(decl :any-of)]))))
-
 (defn- field-text [field table]
   (def v (get table (field :name)))
   (case (field :type)
@@ -209,7 +199,7 @@
              "check" (truthy? (decl :check))
              "fields" (seq [f :in (decl :fields)]
                         (def o @{"name" (f :name) "type" (string (f :type)) "doc" (or (f :doc) "")
-                                 "set" (settings/field-present? table f) "essential" (essential? decl f table)
+                                 "set" (settings/field-present? table f) "essential" (settings/essential? decl f table)
                                  "text" (field-text f table)})
                         (unless (nil? (get table (f :name))) (put o "value" (get table (f :name))))
                         (unless (nil? (f :default)) (put o "default" (f :default)))
