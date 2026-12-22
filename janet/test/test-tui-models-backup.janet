@@ -1860,4 +1860,38 @@
            (string/format "still on Add a backup…: %j" ((dialog/picker-highlighted-row d) :label)))
     (dialog/set-dialog model nil)))
 
+(deftest "/models Auxiliary: the model in use shows its effort, Enter there opens it, and the list below does not name it again"
+  (def saved (config/get-in ["providers" "acme" "models"]))
+  (config/set-in! ["providers" "acme" "models"]
+                  @[@{"id" "m1"} @{"id" "m2" "reasoning_options" [{"type" "effort" "values" ["low" "medium" "high"]}]}])
+  (config/invalidate)
+  (defer (do (config/set-in! ["providers" "acme" "models"] saved)
+           (config/invalidate)
+           (cells/api "POST" "/api/gateway/auxiliary-model" {"model" :null}))
+    (cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "acme" "model" "m2" "effort" "medium"})
+    (def model (m/make-model :session-id "s-mb-auxuse"))
+    (frame/update model (msg/window-size 80 24))
+    (defn shown [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (models/open-models-picker model :tab "aux")
+    (check (= 1 (length (filter |(= "m2" $) (visible model)))) (string/format "m2 once: %j" (visible model)))
+    (check (= "acme · medium" ((dialog/picker-highlighted-row (dialog/current model)) :detail)) (string/format "%j" (dialog/picker-highlighted-row (dialog/current model))))
+    (check (peg/find '(* "enter" :s+ "select") (shown)) (string "Enter is offered:\n" (shown)))
+    (press model :enter)
+    (def ladder (dialog/current model))
+    (check (= :think (ladder :kind)) "its reasoning ladder opens")
+    (check (= "medium" ((dialog/picker-highlighted-row ladder) :label)) "on the effort set")
+    (highlight model "high")
+    (press model :enter)
+    (check (= "high" (config/get-in ["general" "auxiliary_model" "effort"])))
+    # Main lists it as ever.
+    (models/open-models-picker model)
+    (check (find |(= "m2" $) (visible model)) (string/format "%j" (visible model)))
+    (dialog/set-dialog model nil)
+    # A provider with no other model is no heading over nothing there.
+    (config/set-in! ["providers" "acme" "models"] @[@{"id" "m2"}])
+    (config/invalidate)
+    (models/open-models-picker model :tab "aux")
+    (check (not (find |(and ($ :heading) (= "acme" ($ :label))) (dialog/picker-visible-rows (dialog/current model)))) (string/format "%j" (visible model)))
+    (dialog/set-dialog model nil)))
+
 (finish)

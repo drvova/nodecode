@@ -555,11 +555,31 @@
                :value [:backup :toggle (t "id")] :search-stays true :found-in-place true))])
    (own :heading true)])
 
+(defn- has-rungs?
+  "Whether AUX (the auxiliary-model route's answer) names a model with
+  reasoning rungs to choose from."
+  [aux]
+  (not (empty? (or (get aux "efforts") []))))
+
+(defn- keep-off-auxiliary
+  "Leave the auxiliary model AUX names out of the catalog's ROWS on /models'
+  Auxiliary tab, whose first row it is already (`auxiliary-rows'), and its
+  provider's heading where it has no other model.  Main still lists both."
+  [aux rows]
+  (def in-use [(get aux "provider") (get aux "model")])
+  (var head nil)
+  (each r rows
+    (def main-alone (or (r :heading) (deep= (r :value) in-use)))
+    (put r :tab (when main-alone "main"))
+    (cond (r :heading) (set head r)
+          (and head (not main-alone)) (put head :tab nil))))
+
 (defn auxiliary-rows
   "The rows only /models' Auxiliary tab shows, over AUX (the auxiliary-model
   route's answer) and the catalog's MODEL-ROWS: what the auxiliary model
-  runs, the one in use, and Same as main, which takes it out. The one in
-  use comes first, so the tab opens on it."
+  runs, the one in use with the rung side work runs it at, and Same as
+  main, which takes it out. The one in use comes first, so the tab opens
+  on it."
   [aux model-rows]
   (defn own [& kv] (row :tab "aux" ;kv))
   (def p (and aux (not (aux :error)) (string? (aux "provider")) (aux "provider")))
@@ -567,7 +587,8 @@
   (def named (and p (find |(deep= ($ :value) [p m]) model-rows)))
   (def in-use ["in use" :success])
   [(own :label "Side calls, recaps, summaries" :heading true)
-   ;(if p [(own :label (if named (named :label) m) :detail p :badge in-use :value [:aux p m])] [])
+   ;(if p [(own :label (if named (named :label) m) :badge in-use :value [:aux p m]
+                 :detail (string p (if (has-rungs? aux) (string " · " (aux "effort")) "")))] [])
    (own :label "Same as main" :detail "each session's model" :badge (unless p in-use) :value [:aux :default])
    (own :heading true)])
 
@@ -817,8 +838,15 @@
     # change, so Enter is not offered there, and says so in place.
     (defn default-already? [r]
       (and (= lands :default) (not setup) (not then) (= "main" (on-tab)) (= "default" (get-in r [:badge 0]))))
+    # The auxiliary model or decider in use: nothing for Enter to change
+    # there, but the rung of an auxiliary model that has some.
+    (defn settled? [r]
+      (def v (get r :value))
+      (and (indexed? v) (index-of (first v) [:aux :decider]) (r :badge)
+           (not (and (= :aux (first v)) (not= :default (v 1)) (has-rungs? aux)))))
     (defn restock [&opt seat]
       (def keep (unless seat (dialog/picker-highlighted-row d)))
+      (keep-off-auxiliary aux model-rows)
       # A list the headings sort by provider (Add a backup, setup's) names it
       # once, there: no provider column on every row, still found by search.
       (defn by-heading [rows] (map |(if ($ :heading) $ (merge $ {:key "" :search ($ :key)})) rows))
@@ -989,13 +1017,13 @@
                                                           (def b {"provider" (picked 0) "model" (picked 1)})
                                                           (def chain [;(without-model (chain-pairs state) ;picked) b])
                                                           [{"chain" chain} (string (backup-name b all-rows) " is backup " (length chain))]))))))
-                 # The auxiliary model or the decider in use: nothing to
-                 # change.  The list stays on it, saying so, to pick another.
-                 (and (indexed? tokens) (index-of (first tokens) [:aux :decider])
-                      (get (find |(deep= tokens ($ :value)) (d :rows)) :badge))
+                 # In use, with nothing to change: the list stays on it,
+                 # saying so, to pick another.
+                 (settled? (find |(deep= tokens ($ :value)) (d :rows)))
                  (do (dialog/set-dialog model d) (show model "Already in use"))
                  (and (indexed? tokens) (= :aux (first tokens)))
-                 (land-aux (if (= :default (tokens 1)) :default [(tokens 1) (tokens 2)]))
+                 (if (= :default (tokens 1)) (land-aux :default)
+                   (land-aux [(tokens 1) (tokens 2)] ((find |(deep= tokens ($ :value)) (d :rows)) :label)))
                  (and (indexed? tokens) (= :decider (first tokens)))
                  (do (dialog/set-dialog model nil) (land-decider model (tokens 1)))
                  # The main model, the default, or one in the chain already,
@@ -1042,8 +1070,8 @@
                                      # has the main one alone).
                                      (if setup "enter select  esc close  ↑↓ navigate" "enter select  esc close  ↑↓ navigate  tab next tab")))
              # Enter says what it does on the tabs' own rows: a switch turns
-             # on or off, a backup goes out; on the auxiliary model or
-             # decider in use it has nothing to do.
+             # on or off, a backup goes out; on a row in use with nothing to
+             # change (settled?) it has nothing to do.
              :hint-for (fn [d]
                          (def r (dialog/picker-highlighted-row d))
                          (def v (get r :value))
@@ -1051,7 +1079,7 @@
                          (def verb
                            (cond (default-already? r) ""
                                  (not (indexed? v)) nil
-                                 (and (index-of (first v) [:aux :decider]) (r :badge)) ""
+                                 (settled? r) ""
                                  # Add a backup: the main model, or one in the chain already.
                                  (and (= lands :backup) (r :badge)) ""
                                  (not= :backup (first v)) nil
