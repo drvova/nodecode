@@ -895,8 +895,11 @@
   (var fence-depth 0)
   # The content column of the list item lines stand in, nil out of one: a
   # line indented to it is the item's (a fence there its code), until a
-  # line indented less that is no item of its own.
+  # line indented less that is no item of its own.  A quote has its own
+  # items; one that stands in an item keeps that item's column, OUTER-COL.
   (var item-col nil)
+  (var item-depth 0)
+  (var outer-col nil)
   (var slab-ended false)
   (def lines (if (and (bytes? text) (pos? (length text))) (string/split "\n" text) @[]))
   (def line-count (if arriving (settled-line-count lines) (length lines)))
@@ -995,37 +998,55 @@
     (when (and slab-ended (not (all theme/blank-byte? whole))) (gap))
     (set slab-ended false)
     (++ index)
-    # A fence in a quote reads its lines without the quote's marks; one
-    # opening there remembers how deep it stands.
+    # A quoted line's BODY stands after the quote's marks, and its lists
+    # and fences are read there.  An open fence has the marks of its own
+    # quote only: any other `>' is its code.
     (def depth (quote-depth whole))
-    (def quoted-rest (when (pos? depth) (string/slice whole (blockquote-prefix-end whole))))
-    (def opens-quoted (and (not fence) quoted-rest (fence-open-info quoted-rest)))
-    (def line (if (or opens-quoted (and fence (pos? fence-depth) (= depth fence-depth))) quoted-rest whole))
-    (def line-lead (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i))
+    (def body (if (and (pos? depth) (or (not fence) (= depth fence-depth)))
+                (string/slice whole (blockquote-prefix-end whole))
+                whole))
+    (defn lead-of [line] (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i))
+    (def line-lead (lead-of body))
+    (unless (or fence (= depth item-depth))
+      (when (zero? item-depth) (set outer-col (when (and item-col (>= (lead-of whole) item-col)) item-col)))
+      (set item-col (when (zero? depth) outer-col))
+      (set item-depth depth))
     # In an open item another may stand up to 3 columns past its words,
     # however deep they are.
-    (def item (unless fence (list-marker-end line (max 8 (+ 3 (or item-col 0))))))
-    (unless (or fence (all theme/blank-byte? line))
+    (def item (unless fence (list-marker-end body (max 8 (+ 3 (or item-col 0))))))
+    (unless (or fence (all theme/blank-byte? body))
       (if item
         (set item-col (item 0))
         (when (and item-col (< line-lead item-col)) (set item-col nil))))
-    # A fence indented to the open item's column (`1. x' then `    ```bash')
-    # opens there: its marks may stand up to 3 columns past that column.
-    (defn item-fence [line]
-      (when-let [f (and item-col (>= line-lead item-col) (fence-open-info (string/slice line item-col)))]
+    # A fence after an item's mark (`1. ```bash') or indented to the open
+    # item's column (`1. x' then `    ```bash') opens there: its marks may
+    # stand up to 3 columns past that column.
+    (defn item-fence []
+      (when-let [f (and item-col (or item (>= line-lead item-col)) (fence-open-info (string/slice body item-col)))]
         [;f item-col]))
-    (defn closes? [line]
+    (defn marked-line [body]
+      # A list item's line, a quote's, or an item's in a quote: its marks
+      # and hang, a quote's bars before them.
+      (def bars (string/repeat "▌ " depth))
+      (def [source head marks fields] (if item (list-item body item) [body "" [] {}]))
+      (prose source :head (string bars head) :depth depth
+             :starts (or item (all theme/blank-byte? body))
+             :marks [;(if (pos? depth) [(mspan 0 (length bars) :tone :markdown-bar)] []) ;(map |(shifted-span $ (length bars)) marks)]
+             :fields (if (zero? depth) fields
+                       {:tone :muted :dim (fields :dim) :hang (min (+ (* 2 depth) (get fields :hang 0)) theme/max-markdown-hang)
+                        :hang-mark (seg :text bars :tone :markdown-bar)})))
+    (defn closes? []
       (def col (get fence 4 0))
-      (or (fence-close? line fence)
-          (and (pos? col) (>= line-lead col) (fence-close? (string/slice line col) fence))))
-    (if (and (not fence) (string/find "|" line) (< index line-count)
+      (or (fence-close? body fence)
+          (and (pos? col) (>= line-lead col) (fence-close? (string/slice body col) fence))))
+    (if (and (not fence) (string/find "|" whole) (< index line-count)
              (table-separator? (lines index))
-             (or (>= (length (table-row-cells line)) 2) (one-column-table? line (lines index))))
+             (or (>= (length (table-row-cells whole)) 2) (one-column-table? whole (lines index))))
       (let [separator (lines index)
             rows (do (def r @[]) (var i (inc index))
                    (while (and (< i line-count) (string/find "|" (lines i))) (array/push r (lines i)) (++ i)) r)]
         (+= index (inc (length rows)))
-        (array/concat result (markdown-table-llines line separator rows :content-width content-width))
+        (array/concat result (markdown-table-llines whole separator rows :content-width content-width))
         # Like a fence, a table ends its block: what follows it, a list or
         # a quote, stands a row apart rather than reading as its last row.
         (set slab-ended true))
@@ -1034,10 +1055,10 @@
         # is read again outside it.
         (and fence (pos? fence-depth) (not= depth fence-depth))
         (do (slab :text "") (set fence nil) (set fence-depth 0) (set slab-ended true) (-- index))
-        (and fence (not (closes? line)))
+        (and fence (not (closes?)))
         (let [[_ _ language indent col] fence
               # A list item's code stands at the item's column, as its words do.
-              line (if (and col (>= line-lead col)) (string/slice line col) line)
+              line (if (and col (>= line-lead col)) (string/slice body col) body)
               # Code is tab-indented as an editor shows it: 4-column stops.
               line (text/expand-tabs line 4)
               lead (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i)
@@ -1049,39 +1070,23 @@
                                          :foreground))
             (slab :text line :spans (token-spans (syntax/tokenize-line line language)))))
         fence (do (slab :text "") (set fence nil) (set fence-depth 0) (set slab-ended true))
-        (set fence (or (fence-open-info line) (item-fence line)))
+        (set fence (or (fence-open-info body) (item-fence)))
         (let [[_ _ language indent] fence]
-          (set fence-depth (if opens-quoted depth 0))
-          (gap)
+          (set fence-depth depth)
+          (if item (marked-line (string/slice body 0 item-col)) (gap))
           (slab :text (if (pos? (length language)) (string (string/repeat " " indent) language) "") :tone :muted))
-        (thematic-break? line) (emit :text line :tone :markdown-line :rule true)
-        (heading-marker-end line)
-        (let [[marker-end level] (heading-marker-end line)]
-          (heading (strip-closing-hashes (string/slice line marker-end)) level))
-        item
-        (let [[source head marks fields] (list-item line item)]
-          (prose source :head head :marks marks :starts true :fields fields))
-        (blockquote-prefix-end line)
-        (let [end (blockquote-prefix-end line)
-              n (quote-depth line)
-              bars (string/repeat "▌ " n)
-              rest (string/slice line end)
-              # A list in a quote is a list: its mark and hang, the bars
-              # before them.
-              item (list-marker-end rest)
-              [source head marks fields] (if item (list-item rest item) [rest "" [] {}])]
-          (prose source :head (string bars head) :depth n
-                 :starts (or item (all theme/blank-byte? rest))
-                 :marks [(mspan 0 (length bars) :tone :markdown-bar) ;(map |(shifted-span $ (length bars)) marks)]
-                 :fields {:tone :muted :dim (fields :dim) :hang (min (+ (* 2 n) (get fields :hang 0)) theme/max-markdown-hang)
-                          :hang-mark (seg :text bars :tone :markdown-bar)}))
-        (all theme/blank-byte? line) (emit :text line)
+        (thematic-break? whole) (emit :text whole :tone :markdown-line :rule true)
+        (heading-marker-end whole)
+        (let [[marker-end level] (heading-marker-end whole)]
+          (heading (strip-closing-hashes (string/slice whole marker-end)) level))
+        (or item (pos? depth)) (marked-line body)
+        (all theme/blank-byte? whole) (emit :text whole)
         # A line of its own over a row of = is a title.
         (and (nil? item-col) (< index line-count) (peg/match ~(* (between 0 3 " ") (some "=") (any " ") -1) (lines index))
              (not= index (inc (get (last paragraph) :index -1))))
-        (do (heading (string/trim line " ") 1) (++ index))
+        (do (heading (string/trim whole " ") 1) (++ index))
         # A paragraph of an open list item wraps under its own start.
-        (prose line :plain true
+        (prose whole :plain true
                :fields {:hang (if (and item-col (>= line-lead item-col)) (min line-lead theme/max-markdown-hang) 0)}))))
   (settle)
   (each l result
