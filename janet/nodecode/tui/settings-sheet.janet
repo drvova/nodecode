@@ -184,9 +184,20 @@
               :doc "Sign this organism out of your nodecode account."}])])])
 
 (defn- detail [item]
-  [[(or (item :doc) "") :foreground]
+  [;(if-let [why (item :refused)] [[why :danger] ["" nil]] [])
+   [(or (item :doc) "") :foreground]
    ["" nil]
    ;(if-let [b (item :badge)] [[(string "Now: " (or (item :now) (b 0))) :muted]] [])])
+
+(defn- switch-row
+  "Run SWITCH on ITEM, the row of S chosen.  One that cannot be saved says
+  why in the row's own text, whole: the key row has no room for it.  A
+  narrow sheet opens that text."
+  [s item switch]
+  (try (switch item)
+    ([e] (put item :refused (string "That did not work: " e))
+         (put s :detail-offset 0)
+         (when (s :stacked) (put s :open true)))))
 
 (defn open-settings-sheet
   "/settings: every setting the Janet port reads.  ACTIONS maps each row's
@@ -205,9 +216,11 @@
                   (def act (item :act))
                   # What the Enter before this one said is not about this one.
                   (composer/show-status model nil)
+                  (put s :flash nil)
+                  (each i (s :items) (put i :refused nil))
                   (cond
-                    (= act :popups) (switch-popups item)
-                    (= act :turn-end) (switch-turn-end item)
+                    (= act :popups) (switch-row s item switch-popups)
+                    (= act :turn-end) (switch-row s item switch-turn-end)
                     (do
                       (if (indexed? act) ((actions (act 0)) model (act 1)) ((actions act) model))
                       # Esc in what that opened, a walk of several steps
@@ -226,9 +239,11 @@
       (put s :sel i)
       (sheet/list-sheet-move s 0)))
   (defn reread []
-    (def on (get (sheet/list-sheet-chosen s) :label))
+    (def was (sheet/list-sheet-chosen s))
     (put s :items (settings-items model))
-    (when on (seat on)))
+    (when was
+      (seat (was :label))
+      (when-let [now (sheet/list-sheet-chosen s)] (put now :refused (was :refused)))))
   # A model or an effort lands after its pick, off the loop: the rows are
   # read again once the target the footer reads has moved.
   (def paint (s :paint))
