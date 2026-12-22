@@ -545,13 +545,16 @@
     (string "- (" (job :state) ")")))
 
 (defn jobs-text
-  "Every job, one line each, oldest first: what (cron/jobs) answers."
+  "Every job, one line each, oldest first: what (cron/jobs) answers.  A job
+  that will not fire has said so by its state, one that never did says
+  `never fired': neither stands behind a label."
   []
   (if (empty? jobs)
     "no jobs; (cron/add \"every day at 9am\" \"...\") schedules one"
     (string/join (seq [job :in jobs]
                    (string (job :id) "  " (job :state) "  " ((job :schedule) :display)
-                           "  next " (next-text job) "  last " (last-text job)))
+                           (if (and (= :active (job :state)) (job :next-at)) (string "  next " (next-text job)) "")
+                           "  " (if (job :last) "last " "") (last-text job)))
                  "\n")))
 
 (defn job-timeout-seconds [job]
@@ -1175,7 +1178,7 @@
 
 # ------------------------------------------------------------------ /cron
 
-(def no-jobs-line "cron: no jobs; ask the agent for one, as in “every weekday at 9am, sum up my inbox”")
+(def no-jobs-line "No cron jobs: ask the agent for one, as in “every weekday at 9am, sum up my inbox”")
 
 (defn- summary-order [js]
   [;(sort-by |(or ($ :next-at) math/int-max) (filter |(= :active ($ :state)) js))
