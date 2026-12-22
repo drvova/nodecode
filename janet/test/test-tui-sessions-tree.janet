@@ -19,6 +19,8 @@
 (import /nodecode/tui/commands)
 (import /nodecode/tui/format)
 (import /nodecode/images)
+(import /nodecode/freeze)
+(import /nodecode/json)
 (import /nodecode/tui/transcript/layout :as lay)
 (import /nodecode/tui/transcript/ingest :as ig)
 (import /nodecode/tui/composer)
@@ -2009,5 +2011,44 @@
   (check (string/find "running" (line)) (string "and running again: " (line)))
   (frame/update model (msg/key :escape))
   (set commands/api-call was))
+
+(deftest "snapshots: one this build cannot boot says so on its row, offers no switch, and Enter keeps the list on it with the reason"
+  (def was-call commands/admin-call)
+  (each n ["2026-12-14-0251" "cut-short"]
+    (freeze/write-image (images/image-path n) "bytes")
+    (spit (images/manifest-path n)
+          (json/encode {"format" freeze/format-version "name" n "bytes" 22528 "saved" 1700000000 "saved_at" "2023-11-14"
+                        "build" "0.9.1-janet.26.g6be486727" "stamp" "0000000000000000"})))
+  (spit (images/image-path "cut-short") "x")
+  (set commands/admin-call
+       (fn [model op args then]
+         (case op
+           "images" (then model (images/saved-images-text) false)
+           "image-switch" (if-let [why (images/saved-image-refusal (first args))] (then model why true)
+                            (then model "running" false)))))
+  (each [w h] [[80 24] [40 16] [30 10]]
+    (def model (m/make-model :session-id "s-b"))
+    (frame/update model (msg/window-size w h))
+    (commands/open-snapshots-dialog model)
+    (def d (dialog/current model))
+    (each [name word why] [["2026-12-14-0251" "other build" "Only the build that took it boots"] ["cut-short" "incomplete" "is incomplete"]]
+      (dialog/picker-reseat-selection d name)
+      (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+      # At 30 columns the name, a date, has the row to itself.
+      (check (find |(and (string/find name $) (or (= w 30) (string/find word $))) rows)
+             (string w ": its row says " word "\n" (string/join rows "\n")))
+      (check (deep= @["f2" "del" "esc"] (map first ((d :footer-hints) d))) (string/format "no enter: %j" ((d :footer-hints) d)))
+      (frame/update model (msg/key :enter))
+      (check (= d (dialog/current model)) (string w ": the list stays"))
+      (check (= name (dialog/picker-highlighted-value d)) "on the same row")
+      (check (string/find why (get-in model [:composer-status :text] "")) (string/format "%j" (model :composer-status)))
+      (def said (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+      (check (string/find (if (= name "cut-short") "Snapshot cut-short is" "Only the build that") said)
+             (string w ": the reason shows in the panel\n" said))
+      (frame/update model (msg/key :down)))
+    (frame/update model (msg/key :escape))
+    (check (nil? (composer/active-status model)) "the reason goes with the list"))
+  (set commands/admin-call was-call)
+  (each n ["2026-12-14-0251" "cut-short"] (images/delete-saved-image n)))
 
 (finish)

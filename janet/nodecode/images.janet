@@ -116,14 +116,6 @@
   (if (number? s) (* 1000 s)
     (if-let [t (or (os/stat (image-path name) :modified) (os/stat (image-directory name) :modified))] (* 1000 t) 0)))
 
-(defn saved-image-details
-  "Every snapshot's {:saved MS :bytes N}, by name; :bytes only where its
-  manifest says."
-  []
-  (tabseq [name :in (saved-image-names)]
-    name (let [m (saved-image-manifest name) b (and m (m "bytes"))]
-           (if (number? b) {:saved (saved-image-taken-ms name) :bytes b} {:saved (saved-image-taken-ms name)}))))
-
 (defn restore-pointer
   "The NAME the restore pointer holds, or nil."
   []
@@ -132,22 +124,36 @@
     (def name (util/trim text))
     (unless (empty? name) name)))
 
+(defn- saved-image-fault
+  "What keeps snapshot NAME from booting on this build, as [KIND WHY] --
+  KIND :other-build, or :incomplete where part of it is missing -- or nil
+  when it boots."
+  [name]
+  (def manifest (saved-image-manifest name))
+  (cond
+    (not (util/file? (image-path name)))
+    [:incomplete (string "no snapshot named " name " is kept here: /snapshots lists them")]
+    (not (freeze/image-complete? (image-path name)))
+    [:incomplete (string "snapshot " name " is incomplete: taking it never finished")]
+    (nil? manifest)
+    [:incomplete (string "snapshot " name " has no manifest, so nothing says which build took it")]
+    (not= (freeze/build-label manifest) (freeze/build-label))
+    [:other-build (string "only the build that took it boots snapshot " name ": " (freeze/build-label manifest)
+                          "; this home runs " (freeze/build-label))]))
+
 (defn saved-image-refusal
   "Why snapshot NAME cannot boot on this build, or nil when it can."
   [name]
-  (def manifest (saved-image-manifest name))
-  (or (image-name-refusal name)
-      (cond
-        (not (util/file? (image-path name)))
-        (string "no snapshot named " name " is kept here: /snapshots lists them")
-        (not (freeze/image-complete? (image-path name)))
-        (string "snapshot " name " is incomplete: taking it never finished")
-        (nil? manifest)
-        (string "snapshot " name " has no manifest, so nothing says which build took it")
-        (not= (freeze/build-label manifest) (freeze/build-label))
-        (string "snapshot " name " was taken by " (freeze/build-label manifest) " and this home runs "
-                (freeze/build-label) ": only the build that took it boots it"))))
+  (or (image-name-refusal name) (get (saved-image-fault name) 1)))
 
+(defn saved-image-details
+  "Every snapshot's {:saved MS :bytes N :fault KIND}, by name; :bytes only
+  where its manifest says, :fault (saved-image-fault's KIND) only where it
+  cannot boot on this build."
+  []
+  (tabseq [name :in (saved-image-names)]
+    name (let [b (get (saved-image-manifest name) "bytes")]
+           {:saved (saved-image-taken-ms name) :bytes (when (number? b) b) :fault (get (saved-image-fault name) 0)})))
 
 (defn saved-images-text
   "The snapshots in words, one line each: name, when, size, build, the
@@ -161,14 +167,14 @@
     (buffer/push out "no snapshot in this home yet: /snapshot takes one (nodecode snapshot, from a shell)\n")
     (each name names
       (def m (saved-image-manifest name))
-      (def refusal (saved-image-refusal name))
+      (def [fault refusal] (or (saved-image-fault name) [nil nil]))
       (if m
         (buffer/push out name "  " (m "saved_at") "  " (util/size-text (m "bytes")) "  " (freeze/build-label m)
                      (if (m "generation") (string "  generation " (m "generation")) "")
                      (if (= name pending) "  <- the next launch boots it" "")
                      (if (= name running) "  <- running now" "")
                      (if (pos? (length (or (m "unsaved") []))) (string "  (" (length (m "unsaved")) " not kept)") "")
-                     (if (and refusal (not (string/find "was taken by" refusal))) (string "  (" refusal ")") "")
+                     (if (and refusal (not= :other-build fault)) (string "  (" refusal ")") "")
                      "\n")
         (buffer/push out name "  (" refusal ")\n"))))
   (when (and pending (not (index-of pending names)))

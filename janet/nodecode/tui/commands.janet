@@ -1766,7 +1766,7 @@
         (string/find "pointer" why) "restore is a word the snapshots keep for themselves"
         (util/capitalized (string/trim why))))
 
-(varfn snapshot-details "Each snapshot's {:saved MS :bytes N}, by name." []
+(varfn snapshot-details "Each snapshot's {:saved MS :bytes N :fault KIND}, by name (images/saved-image-details)." []
   (try (images/saved-image-details) ([_] @{})))
 
 (varfn snapshot-names
@@ -1780,22 +1780,28 @@
        ([_] @[])))
 
 (defn- snapshot-detail
-  "DETAIL, a snapshot's {:saved :bytes}, as `Dec 15 05:07 · 22 KB' on the
-  operator's clock; nil when nothing says."
+  "DETAIL, a snapshot's {:saved :bytes :fault}, as `Dec 15 05:07 · 22 KB' on
+  the operator's clock, after `other build' or `incomplete' where it cannot
+  boot; nil when nothing says."
   [detail]
-  (when-let [ms (get detail :saved)]
-    (when (pos? ms)
-      (def d (os/date (math/floor (/ ms 1000)) true))
-      (string (format/month-names (d :month)) " " (inc (d :month-day))
-              (string/format " %02d:%02d" (d :hours) (d :minutes))
-              (if-let [b (get detail :bytes)] (string " · " (util/size-text b)) "")))))
+  (def fault (case (get detail :fault) :other-build "other build" :incomplete "incomplete"))
+  (def ms (or (get detail :saved) 0))
+  (def taken (when (pos? ms)
+               (def d (os/date (math/floor (/ ms 1000)) true))
+               (string (format/month-names (d :month)) " " (inc (d :month-day))
+                       (string/format " %02d:%02d" (d :hours) (d :minutes)))))
+  (def said (filter truthy? [fault taken (when taken (when-let [b (get detail :bytes)] (util/size-text b)))]))
+  (unless (empty? said) (string/join said " · ")))
 
 (defn open-snapshots-dialog
   "The snapshots and Fresh from files: Enter switches, F2 renames, Delete
-  removes after a confirm."
+  removes after a confirm.  One this build cannot boot says so on its row;
+  a switch the organism refuses comes back to the list with the reason."
   [model]
   (def names (snapshot-names))
   (def details (snapshot-details))
+  # The value of the row this organism runs from, once the gateway says.
+  (var running nil)
   (var d nil)
   (set d (dialog/open-picker-dialog
            model (if (empty? names) "Snapshots" (string "Snapshots (" (length names) ")"))
@@ -1806,20 +1812,24 @@
             # When each was taken says which is newest; it gives way first.
             ;(seq [n :in names] (row :label n :value n :detail (snapshot-detail (get details n)) :detail-yields true))]
            (fn [model name]
-             (def r (find |(= name ($ :value)) (d :rows)))
-             (if (and r (r :badge))
+             (if (= name running)
                # The one already running: nothing to switch to.  The list
                # stays on it, as /profile's roster does, to pick another.
                (do (dialog/back-to model d)
                    (show model (if (= name "fresh") "Already running fresh from files" (string "Already running from snapshot " name))))
-               (admin-call model "image-switch" [name] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p))))
+               (admin-call model "image-switch" [name]
+                           (fn [model text error-p]
+                             (when error-p (dialog/back-to model d))
+                             (composer/show-status model (util/capitalized (string/trim text)) :error-p error-p :wrap error-p
+                                                   :about (when error-p d)))))
              nil)
            :searchable true :search-placeholder "Type to search snapshots…" :empty-label "No snapshots yet: /snapshot takes one"
            # Fresh from files is no snapshot: nothing to rename or delete.
-           # The one running has nothing to switch to.
+           # The one running has nothing to switch to; one that cannot boot is
+           # no switch to offer.
            :footer-hints (fn [d]
                            (def r (dialog/picker-highlighted-row d))
-                           [;(if (get r :badge) [] [["enter" "switch"]])
+                           [;(if (or (get r :badge) (get-in details [(get r :value) :fault])) [] [["enter" "switch"]])
                             ;(if (= "fresh" (get r :value)) [] [["f2" "rename"] ["del" "delete"]])
                             ["esc" "close"]])))
   # The snapshot this organism runs from (or Fresh from files) carries the
@@ -1827,14 +1837,14 @@
   (admin-call model "images" []
               (fn [model text error-p]
                 (unless error-p
-                  (def running (some |(when (string/find "<- running now" $) (first (string/split "  " $)))
-                                     (string/split "\n" text)))
-                  (each r (d :rows)
-                    (when (= (r :value) (or running "fresh")) (put r :badge ["current" :success])))
+                  (set running (or (some |(when (string/find "<- running now" $) (first (string/split "  " $)))
+                                         (string/split "\n" text))
+                                   "fresh"))
+                  (when-let [r (find |(= running ($ :value)) (d :rows))] (put r :badge ["current" :success]))
                   # The list opens on the one running, as /themes and /think
                   # do, unless the highlight was moved or a search typed meanwhile.
                   (when (and (= 0 (d :selection)) (empty? (or (d :search) "")))
-                    (when-let [i (find-index |($ :badge) (dialog/picker-visible-rows d))] (put d :selection i)))
+                    (when-let [i (find-index |(= running ($ :value)) (dialog/picker-visible-rows d))] (put d :selection i)))
                   (dialog/forget-visible-memo d))))
   (put d :on-delete
        (fn [model name]
