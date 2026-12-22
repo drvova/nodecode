@@ -6889,4 +6889,14 @@ print(json.dumps(res))
     (run-line model "/profile import nofile")
     (check (string/find "gone-folder/nofile" (status-said model)) (status-said model))))
 
+(deftest "a refusal names three of the words a command does not take, and counts the rest, its usage in sight"
+  (defn said [tail usage] (verbs/extra-words-text "pair" tail usage :command "channels"))
+  (check (= "/channels: pair does not take “a” “b” “c” “d”: /channels pair takes one code" (said ["a" "b" "c" "d"] "/channels pair takes one code"))
+         (said ["a" "b" "c" "d"] "/channels pair takes one code"))
+  (def many (said (array/new-filled 600 "word") "/channels pair takes one code"))
+  (check (= "/channels: pair does not take “word” “word” “word” and 597 more: /channels pair takes one code" many) many)
+  (check (= "/usage takes nothing after it (not “for” “my” “family” and 2 more)"
+            (verbs/extra-words-text "usage" ["for" "my" "family" "and" "me"] "/usage takes nothing after it"))
+         "the other form too"))
+
 (finish)

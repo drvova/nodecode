@@ -366,9 +366,12 @@
   COMMAND it opens `/COMMAND: ' (said-by).  A USAGE that already says the
   verb takes nothing after it is the one clause, the words after it
   named (`/usage 7 days takes nothing after it (not “x”)'): two clauses
-  would say the same thing twice."
+  would say the same thing twice.  Of more words than four the first three
+  are named and the rest counted, so that USAGE stays in sight."
   [verb tail usage &named command as-written]
-  (def words (string/join (map curly tail) " "))
+  (def more (if (> (length tail) 4) (- (length tail) 3) 0))
+  (def words (string (string/join (map curly (if (pos? more) (slice tail 0 3) tail)) " ")
+                     (if (pos? more) (string " and " more " more") "")))
   (if (string/has-suffix? " takes nothing after it" usage)
     (string usage " (not " words ")")
     (said-by command (string (if as-written verb (string/ascii-lower verb)) " does not take " words ": " usage))))
