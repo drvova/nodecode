@@ -36,9 +36,19 @@
 
 (defn- format-text [x] (when (and (bytes? x) (not (empty? x))) (string x)))
 
-(defn- kept [state k] (or (state k) (let [a @[]] (put state k a) a)))
+(defn- kept [state k &opt empty] (or (state k) (let [a (or empty @[])] (put state k a) a)))
 (defn- band-rows [state] (kept state :background-rows))
 (defn- ended-rows [state] (kept state :ended-band-rows))
+
+(defn keep-ended
+  "MODEL goes to SESSION-ID with NEXT, a new state: the execs that ended in
+  the session left stay kept for its next opening, and NEXT lists those of
+  SESSION-ID that ended in this window."
+  [model session-id next]
+  (def by-session (kept model :ended-execs @{}))
+  (when-let [left (model :session-id)] (put by-session left (ended-rows (model :state))))
+  (put next :ended-band-rows (get by-session session-id))
+  next)
 
 (defn find-band-row "The band row of exec ID in STATE, else nil." [state id]
   (find |(= id ($ :id)) (band-rows state)))
@@ -258,7 +268,7 @@
                          :value (r :id))))
   (def rows (list-rows (model :state)))
   (cond
-    (empty? rows) "No exec has run in this window yet"
+    (empty? rows) "No exec of this session has run in this window yet"
     (= 1 (length rows)) (open-exec-view model ((first rows) :value))
     (do (dialog/open-picker-dialog
           model (string "Execs (" (length rows) ")")

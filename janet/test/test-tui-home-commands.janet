@@ -903,7 +903,7 @@
 (deftest "/execs: one opens its view, live; Ctrl+X interrupts; more open a picker"
   (array/clear sent)
   (def model (frame-model))
-  (check (= "No exec has run in this window yet" (do (run-line model "/execs") (status-said model))))
+  (check (= "No exec of this session has run in this window yet" (do (run-line model "/execs") (status-said model))))
   (fold model (frame-of 1 "running" "tick 1\n" 0))
   (run-line model "/execs")
   (def d (dialog/current model))
@@ -6898,5 +6898,22 @@ print(json.dumps(res))
   (check (= "/usage takes nothing after it (not “for” “my” “family” and 2 more)"
             (verbs/extra-words-text "usage" ["for" "my" "family" "and" "me"] "/usage takes nothing after it"))
          "the other form too"))
+
+(deftest "/execs lists the execs that ended here after another session was opened, and after an undo"
+  (def model (frame-model))
+  (fold model (frame-of 31 "exited" "tick\n" 0 {"exit_code" 130}))
+  (frame/switch-session model "s-elsewhere")
+  (prompt-stash/end-move model)
+  (check (= "No exec of this session has run in this window yet" (do (run-line model "/execs") (status-said model))) (status-said model))
+  (frame/switch-session model "s-home")
+  (defn listed [] (map |($ :id) (or ((model :state) :ended-band-rows) [])))
+  (check (deep= @[31] (listed)) (string/format "back: %j" (listed)))
+  # The replay an undo asks for starts the fold over.
+  (put model :resync-pending true)
+  (frame/update model @{:type :gateway-frame :frame @{"payload" @{"type" "session_stream_resumed" "session_id" "s-home" "accumulated_frames" @[]
+                                                                  "replay_chunk_index" 0 "replay_chunk_final" true "pending_prompts" @[]}}})
+  (check (deep= @[31] (listed)) (string/format "after an undo: %j" (listed)))
+  (run-line model "/execs")
+  (check (= "Exec 31" (get (dialog/current model) :title)) (string/format "%j" (get (dialog/current model) :title))))
 
 (finish)

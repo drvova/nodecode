@@ -1357,6 +1357,7 @@
           (put model :resync-pending nil)
           # The session's spend stays: the rounds the move left behind
           # were billed all the same (only another session starts it over).
+          # So do the execs that ended here, which no replay carries.
           (def old (model :state))
           # A prompt sent since the replay was asked for may be in no fact
           # of it: its row goes on under the turns (restore-sent).  One sent
@@ -1364,7 +1365,7 @@
           (def kept (map |($ :id) (get-in model [:unconfirmed (m/session-id model) :prompts] [])))
           (put model :sent-since (filter |(not (index-of ($ :prompt-id) kept)) (ig/unconfirmed-prompts old)))
           (put model :state (ig/make-state))
-          (each k [:session-usage :session-usage-rounds]
+          (each k [:session-usage :session-usage-rounds :ended-band-rows]
             (put (model :state) k (get old k)))
           # The model the window is measured for stays too, its count
           # stale till /context's or a round of the new chain says it: a
@@ -1578,6 +1579,7 @@
   (prompt-stash/land-move model session-id)
   # With no gateway no replay comes to end it.
   (unless lane (prompt-stash/end-move model))
+  (def state (tui-execs/keep-ended model session-id (ig/make-state)))
   (put model :session-id session-id)
   # The footer names the model this session's next turn runs on.
   (paint/refresh-target model)
@@ -1587,7 +1589,7 @@
   (put model :resync-pending again)
   (put model :sent-since nil)
   (unless again
-    (put model :state (ig/make-state))
+    (put model :state state)
     (each k [:session-title :session-label :rewound-to-start :session-cwd] (put model k nil)))
   (put model :turn-in-flight nil)
   (put model :pending-command-id nil)
