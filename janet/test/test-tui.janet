@@ -4871,4 +4871,29 @@ print(json.dumps({"seen": seen}))
     (frame/interrupt-turn model)
     (check (= (string "say q1\n\n" draft) (editor/value (model :editor))) (editor/value (model :editor)))))
 
+(deftest "a note under a draft that fills the composer never hides the caret's row: the draft scrolls, and says so"
+  (each height [24 25 26 30]
+    (def cap (m/composer-max-rows height))
+    (each n [(dec cap) cap (inc cap) (+ 3 cap)]
+      (def model (m/make-model :session-id "s-1"))
+      (frame/update model (msg/window-size 80 height))
+      (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+      (history/replace-composer-text model (string/join (seq [i :range [1 (inc n)]] (string "row " i " of it")) "\n"))
+      (composer/show-status model "2 queued prompts back in the composer: Enter sends" :held true)
+      (frame/render-state model)
+      (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+      (def said (string/format "80x%d, %d rows: %q" height n rows))
+      (def at (find-index |(string/find (string "row " n " of it") $) rows))
+      (check at (string "the last row is drawn: " said))
+      (check (and at (string/find "2 queued prompts back" (get rows (inc at) ""))) (string "the note under it: " said))
+      (check (= at (get (model :parked-cursor) 1)) (string/format "the caret on that row, not in the note: %q %s" (model :parked-cursor) said))
+      (def hidden (- n (dec cap)))
+      (check (= (pos? hidden) (truthy? (find |(string/find (string "+" hidden " line" (if (= 1 hidden) "" "s") " above") $) rows)))
+             (string "what is out of view is counted: " said))
+      # The note gone, the draft has its row back.
+      (composer/show-status model nil)
+      (frame/render-state model)
+      (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+      (check (>= (count |(string/find " of it" $) rows) (min n cap)) (string/format "whole again: %q" rows)))))
+
 (finish)

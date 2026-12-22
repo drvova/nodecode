@@ -1109,7 +1109,9 @@
 # ------------------------------------------------------------ live geometry
 
 (defn draft-max-rows
-  "The rows MODEL's draft may take: the composer's cap; on a short window,
+  "The rows MODEL's draft may take: the composer's cap, less the row a
+  status standing under it needs on a footed window (the draft scrolls to
+  its caret in the rest, its rows out of view counted); on a short window,
   while no status stands under it, the band rows its text leaves blank
   too (all of them on the landing, whose mark and tips give way), up to
   half the window and never more than the box of a footed window holds:
@@ -1119,7 +1121,7 @@
   [model]
   (def h (model :term-height))
   (cond
-    (model :status-rows) (composer-max-rows h)
+    (model :status-rows) (max 1 (- (composer-max-rows h) (if (and (model :status-under) (shell-footer? h)) 1 0)))
     (shell-footer? h)
     (if (model :landing)
       (composer-max-rows h)

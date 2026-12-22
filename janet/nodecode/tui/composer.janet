@@ -340,12 +340,14 @@
 (defn note-status-rows
   "Record on MODEL the composer rows its status asks for this frame (read
   by model/composer-visible-rows): the status's lines over an empty
-  composer, the draft plus them under one."
+  composer, the draft plus them under one (:status-under, read by
+  model/draft-max-rows)."
   [model]
   (def columns (if (m/shell-footer? (model :term-height)) (m/composer-text-width (model :term-width)) (max 1 (- (model :term-width) 2))))
+  (def [lines under] (or (composer-status-lines model columns) [nil false]))
+  (put model :status-under under)
   (put model :status-rows
-       (when-let [[lines under] (composer-status-lines model columns)]
-         (if under (+ (editor/height (model :editor)) (length lines)) (length lines)))))
+       (when lines (if under (+ (editor/height (model :editor)) (length lines)) (length lines)))))
 
 # --------------------------------------------------------------- pastes
 
@@ -1161,7 +1163,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     (def slots (+ (if top-ok 1 0) (if bottom-ok 1 0)))
     (def n (min slots (+ above below)))
     # One each while both sides have lines out of view, else both to the one that has.
-    (def up (min above (- n (min below (- n (min above 1))))))
+    (def up (min above (- n (min below (max 0 (- n (min above 1)))))))
     (def top-text (and top-ok (pos? n) (or (= n slots) (pos? up))))
     [up (- n up) top-text (and bottom-ok (pos? n) (or (= n slots) (not top-text)))])
   (def [up down top-slot bottom-slot]
