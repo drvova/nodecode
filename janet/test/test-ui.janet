@@ -911,4 +911,14 @@
   (check (deep= @["Certificate CN=" "*.example.co.uk"] (text/wrap "Certificate CN=*.example.co.uk" 17 :soft true))
          (string/format "%j" (text/wrap "Certificate CN=*.example.co.uk" 17 :soft true))))
 
+(deftest "a path's leading slash never ends a row alone: the path starts the next one"
+  (check (deep= @["- Visit" "/tmp/" "nodecode-" "demo/" "notes.txt"]
+                (text/wrap "- Visit /tmp/nodecode-demo/notes.txt" 12 :soft true))
+         (string/format "%j" (text/wrap "- Visit /tmp/nodecode-demo/notes.txt" 12 :soft true)))
+  (each line ["- Visit /tmp/nodecode-demo/notes.txt" "Look into ~/projects/nodecode-demo/notes.txt" "Pass it --a-very-long-option-name-to-wrap"]
+    (for w 8 40
+      (each row (text/wrap line w :soft true)
+        (check (not (peg/match ~(* (thru " ") (any (* (some (if-not " " 1)) " ")) (some (set "~-/.")) -1) row))
+               (string/format "%q at %d ends a row on a word's opening punctuation: %q" line w row))))))
+
 (finish)

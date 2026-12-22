@@ -336,7 +336,7 @@
   (unless LITERAL).  HIDDEN, an indexed
   collection of booleans over TEXT's bytes, marks bytes never painted
   (Markdown's markers); SOFT breaks a word wider than the row after its last
-  , - / _ or . instead of where the row runs out.  Greedy and word-aware; a
+  , - / _ or . (never its opening ones) instead of where the row runs out.  Greedy and word-aware; a
   word wider than any row is the one hard break, begun on the row it
   reaches; empty text yields one empty fragment.  FROM, a fragment's start an earlier break found, resumes there:
   the fragments from it on, as the whole text's would be (the wrap is
@@ -442,6 +442,13 @@
         # fills a 20-column row, never `https://example.' `com/'.  A break
         # after = (a key's value: `CN=' `*.example.com') counts with / and
         # : when the rest fits the next row.
+        # The word's opening punctuation (a path's leading `/', `~/', an
+        # option's `--') is no piece of it: alone at the row's end it reads
+        # as punctuation after the word before.
+        (defn opening? [at]
+          (var i (dec at))
+          (while (and (> i start) (not= 32 (in text i)) (string/check-set "~,-/_.=" (string/from-bytes (in text i)))) (-- i))
+          (= 32 (in text i)))
         (defn soft-at [&opt reach]
           (var found nil)
           (var short nil)
@@ -452,7 +459,8 @@
             (def rest (rest-width at))
             (when (and (or (and after (string/check-set ",-/_.=" (string/from-bytes after)))
                            (and (string/check-set "?&" (string/slice text at (inc at))) (shown? at)))
-                       (not (and (= 47 (in text (dec at))) (= 47 (in text at)))))
+                       (not (and (= 47 (in text (dec at))) (= 47 (in text at))))
+                       (not (opening? at)))
               (if (>= rest tail)
                 (unless found (set found at))
                 (unless short (set short at))))
@@ -494,7 +502,11 @@
         (def end
           (cond (>= index len) len
                 (and break-end (> break-end start) (not keep-word)) break-end
-                (or (and soft (soft-at)) (kept-at))))
+                (or (and soft (soft-at))
+                    # A word that opens on such punctuation, with no break past
+                    # it in this row, starts the next: `Visit' `/tmp/'.
+                    (and soft keep-word (not marker-only) (opening? (inc break-end)) break-end)
+                    (kept-at))))
         (array/push out [start end])
         (set start (if (= end break-end) (+ end skip) end))
         (set width (max 1 cont-width)))
