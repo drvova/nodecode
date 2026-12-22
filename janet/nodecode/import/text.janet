@@ -98,19 +98,6 @@
 (defn short-digest [text &opt digits]
   (string/slice (util/sha256-hex (or text "")) 0 (or digits 8)))
 
-(defn utf8-encode
-  "Code point CP as UTF-8 bytes."
-  [cp]
-  (def b @"")
-  (cond
-    (< cp 0x80) (buffer/push-byte b cp)
-    (< cp 0x800) (buffer/push-byte b (bor 0xC0 (brshift cp 6)) (bor 0x80 (band cp 0x3F)))
-    (< cp 0x10000) (buffer/push-byte b (bor 0xE0 (brshift cp 12)) (bor 0x80 (band (brshift cp 6) 0x3F))
-                                     (bor 0x80 (band cp 0x3F)))
-    (buffer/push-byte b (bor 0xF0 (brshift cp 18)) (bor 0x80 (band (brshift cp 12) 0x3F))
-                      (bor 0x80 (band (brshift cp 6) 0x3F)) (bor 0x80 (band cp 0x3F))))
-  (string b))
-
 (defn hex-value
   "TEXT read as a hexadecimal number, or nil."
   [text]

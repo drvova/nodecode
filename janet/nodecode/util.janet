@@ -284,6 +284,15 @@
         (buffer/push-byte out (band (brshift acc bits) 0xFF)))))
   out)
 
+(defn utf8-encode "The code point CP as UTF-8 bytes, a string." [cp]
+  (cond
+    (< cp 0x80) (string/from-bytes cp)
+    (< cp 0x800) (string/from-bytes (bor 0xC0 (brshift cp 6)) (bor 0x80 (band cp 0x3F)))
+    (< cp 0x10000) (string/from-bytes (bor 0xE0 (brshift cp 12)) (bor 0x80 (band (brshift cp 6) 0x3F))
+                                      (bor 0x80 (band cp 0x3F)))
+    (string/from-bytes (bor 0xF0 (brshift cp 18)) (bor 0x80 (band (brshift cp 12) 0x3F))
+                       (bor 0x80 (band (brshift cp 6) 0x3F)) (bor 0x80 (band cp 0x3F)))))
+
 (defn percent-encode
   "TEXT percent-encoded as a URI spells it: the unreserved bytes (letters,
   digits, - . _ ~) and those of KEPT as themselves, every other as %XX."

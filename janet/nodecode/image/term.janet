@@ -36,17 +36,6 @@
   (each x xs (buffer/push buf (if (number? x) (string/format "%d" x) x)))
   buf)
 
-(defn utf8
-  "The code point CP as UTF-8."
-  [cp]
-  (cond
-    (< cp 0x80) (string/from-bytes cp)
-    (< cp 0x800) (string/from-bytes (bor 0xC0 (brshift cp 6)) (bor 0x80 (band cp 0x3F)))
-    (< cp 0x10000) (string/from-bytes (bor 0xE0 (brshift cp 12)) (bor 0x80 (band (brshift cp 6) 0x3F))
-                                      (bor 0x80 (band cp 0x3F)))
-    (string/from-bytes (bor 0xF0 (brshift cp 18)) (bor 0x80 (band (brshift cp 12) 0x3F))
-                       (bor 0x80 (band (brshift cp 6) 0x3F)) (bor 0x80 (band cp 0x3F)))))
-
 # ------------------------------------------------------------- the terminal
 
 (defn multiplexer
@@ -361,8 +350,8 @@
 
 # ------------------------------------------------------------- block glyphs
 
-(def- upper-half (utf8 0x2580))
-(def- lower-half (utf8 0x2584))
+(def- upper-half (util/utf8-encode 0x2580))
+(def- lower-half (util/utf8-encode 0x2584))
 
 (defn- cached-sgr [sgr]
   (def cache @{})
@@ -415,11 +404,11 @@
 (defn- mosaic-glyphs [pixels first elements elsewhere]
   (def table (array/new-filled (blshift 1 pixels) nil))
   (def skip (array/concat (map |(cells-mask ($ 0)) elements) (map cells-mask elsewhere)))
-  (each [cells cp] elements (put table (cells-mask cells) (utf8 cp)))
+  (each [cells cp] elements (put table (cells-mask cells) (util/utf8-encode cp)))
   (var code first)
   (for mask 0 (length table)
     (unless (index-of mask skip)
-      (put table mask (utf8 code))
+      (put table mask (util/utf8-encode code))
       (++ code)))
   table)
 

@@ -141,15 +141,6 @@
   dwControlKeyState (4)."
   20)
 
-(defn- utf8 "The UTF-8 bytes of the code point CODE." [code]
-  (cond
-    (< code 0x80) (string/from-bytes code)
-    (< code 0x800) (string/from-bytes (bor 0xC0 (brshift code 6)) (bor 0x80 (band code 0x3F)))
-    (< code 0x10000) (string/from-bytes (bor 0xE0 (brshift code 12)) (bor 0x80 (band (brshift code 6) 0x3F))
-                                        (bor 0x80 (band code 0x3F)))
-    (string/from-bytes (bor 0xF0 (brshift code 18)) (bor 0x80 (band (brshift code 12) 0x3F))
-                       (bor 0x80 (band (brshift code 6) 0x3F)) (bor 0x80 (band code 0x3F)))))
-
 (defn console-records-text
   "The text the input records in OCTETS carry, as [text pending]: only
   key-down key events with a character count -- releases, bare modifier
@@ -166,7 +157,7 @@
                     (or (pos? (u16 (+ base 4))) (pos? (u16 (+ base 6)))))]
     (def reps (max 1 (u16 (+ base 8))))
     (def unit (u16 (+ base 14)))
-    (defn emit [code] (repeat reps (buffer/push out (utf8 code))))
+    (defn emit [code] (repeat reps (buffer/push out (util/utf8-encode code))))
     (cond (zero? unit) nil
           (<= 0xD800 unit 0xDBFF) (set pend unit)
           (and pend (<= 0xDC00 unit 0xDFFF))
@@ -200,7 +191,7 @@
   (def mods (bor (if shift 1 0) (if alt 2 0) (if ctrl 4 0)))
   (def final ({38 "A" 40 "B" 39 "C" 37 "D" 36 "H" 35 "F" 112 "P" 113 "Q" 114 "R" 115 "S"} vk))
   (def tilde ({45 2 46 3 33 5 34 6 116 15 117 17 118 18 119 19 120 20 121 21 122 23 123 24} vk))
-  (defn alt-prefixed [code] (if (and alt (not alt-gr)) (string "\e" (utf8 code)) (utf8 code)))
+  (defn alt-prefixed [code] (if (and alt (not alt-gr)) (string "\e" (util/utf8-encode code)) (util/utf8-encode code)))
   (cond
     (= vk 13) (cond (and shift (not ctrl)) (string "\e[13;" (inc mods) "u")
                     ctrl (alt-prefixed 10)
@@ -248,9 +239,9 @@
           (def key
             (cond (<= 0xD800 unit 0xDBFF) (do (set sur unit) nil)
                   (and sur (<= 0xDC00 unit 0xDFFF))
-                  (let [k (utf8 (+ 0x10000 (blshift (- sur 0xD800) 10) (- unit 0xDC00)))] (set sur nil) k)
+                  (let [k (util/utf8-encode (+ 0x10000 (blshift (- sur 0xD800) 10) (- unit 0xDC00)))] (set sur nil) k)
                   (<= 0xDC00 unit 0xDFFF) nil
-                  (zero? vk) (do (set sur nil) (when (pos? unit) (utf8 unit)))
+                  (zero? vk) (do (set sur nil) (when (pos? unit) (util/utf8-encode unit)))
                   (do (set sur nil) (win32-key-text vk unit state))))
           (when key (repeat (max 1 reps) (buffer/push out key))))
         (set i (inc end)))))

@@ -33,6 +33,7 @@
   (check (deep= @[] (util/query-pairs nil)) "no query, no pairs"))
 
 (deftest "characters counted and cut"
+  (check (= "aé漢🙂" (string/join (map util/utf8-encode [97 0xE9 0x6F22 0x1F642]))) "one to four bytes")
   (check (= 3 (util/char-count "a漢🙂")) "characters, not bytes")
   (check (= 4 (util/char-offset "a漢🙂" 2)) "the byte two characters in")
   (check (= 8 (util/char-offset "a漢🙂" 9)) "past its end, the text's length")

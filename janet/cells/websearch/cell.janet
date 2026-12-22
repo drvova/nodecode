@@ -109,15 +109,6 @@
       (string (util/char-slice text 0 limit) (or ellipsis "...")))
     text))
 
-(defn- utf8 [cp]
-  (cond
-    (< cp 0x80) (string/from-bytes cp)
-    (< cp 0x800) (string/from-bytes (bor 0xC0 (brshift cp 6)) (bor 0x80 (band cp 0x3F)))
-    (< cp 0x10000) (string/from-bytes (bor 0xE0 (brshift cp 12)) (bor 0x80 (band (brshift cp 6) 0x3F))
-                                      (bor 0x80 (band cp 0x3F)))
-    (string/from-bytes (bor 0xF0 (brshift cp 18)) (bor 0x80 (band (brshift cp 12) 0x3F))
-                       (bor 0x80 (band (brshift cp 6) 0x3F)) (bor 0x80 (band cp 0x3F)))))
-
 (def- named-entities
   {"amp" "&" "lt" "<" "gt" ">" "quot" "\"" "apos" "'" "nbsp" " " "copy" "©" "reg" "®"
    "ndash" "–" "mdash" "—" "hellip" "…" "lsquo" "‘" "rsquo" "’" "ldquo" "“" "rdquo" "”"
@@ -149,7 +140,7 @@
                 rep (case kind
                       :name (named-entities (string/ascii-lower v))
                       (let [code (if (> (length v) 8) nil (scan-number v (if (= kind :hex) 16 10)))]
-                        (when (and code (< 0 code 0x110000)) (utf8 code))))]
+                        (when (and code (< 0 code 0x110000)) (util/utf8-encode code))))]
             (buffer/push out (or rep (string/slice text j end)))
             (set i end))))))
   (string out))
@@ -996,7 +987,7 @@
   "OCTETS as UTF-8 text, a Latin-1 or Windows-1252 page converted."
   [octets ct]
   (if (latin-1? ct)
-    (let [out @""] (each b octets (if (< b 0x80) (buffer/push-byte out b) (buffer/push out (utf8 b)))) (string out))
+    (let [out @""] (each b octets (if (< b 0x80) (buffer/push-byte out b) (buffer/push out (util/utf8-encode b)))) (string out))
     (string octets)))
 
 (defn- read-http [url s]

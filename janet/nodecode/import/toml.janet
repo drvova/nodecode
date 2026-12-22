@@ -16,6 +16,7 @@
 # TOML's grammar gives a reader no way to resynchronize inside a table it
 # has lost its place in.
 
+(import ../util)
 (import ./text)
 
 # --- the cursor -------------------------------------------------------------
@@ -79,14 +80,14 @@
                 (def code (text/hex-value (string/slice (in :text) (in :pos) end)))
                 (unless code (toml-fail in "a \\u escape that is not hex"))
                 (put in :pos end)
-                (text/utf8-encode code))
+                (util/utf8-encode code))
     (chr "U") (do
                 (def end (+ (in :pos) 8))
                 (unless (<= end (length (in :text))) (toml-fail in "a truncated \\U escape"))
                 (def code (text/hex-value (string/slice (in :text) (in :pos) end)))
                 (unless code (toml-fail in "a \\U escape that is not hex"))
                 (put in :pos end)
-                (text/utf8-encode code))
+                (util/utf8-encode code))
     (toml-fail in "\\" (if c (string/from-bytes c) "") " is not an escape")))
 
 (defn- read-string [in]

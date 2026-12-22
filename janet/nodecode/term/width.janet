@@ -15,6 +15,7 @@
 # offsets that always stand on a codepoint boundary, where upstream counts
 # characters.  `decode` is the one step from one boundary to the next.
 
+(import ../util)
 (import ./width-table)
 
 (def- ranges width-table/ranges)
@@ -57,18 +58,7 @@
         [b 1]))
     [b 1]))
 
-(defn encode
-  "The UTF-8 bytes of codepoint CP, as a string."
-  [cp]
-  (def buf @"")
-  (cond
-    (< cp 0x80) (buffer/push-byte buf cp)
-    (< cp 0x800) (buffer/push-byte buf (bor 0xC0 (brshift cp 6)) (bor 0x80 (band cp 0x3F)))
-    (< cp 0x10000) (buffer/push-byte buf (bor 0xE0 (brshift cp 12)) (bor 0x80 (band (brshift cp 6) 0x3F))
-                                     (bor 0x80 (band cp 0x3F)))
-    (buffer/push-byte buf (bor 0xF0 (brshift cp 18)) (bor 0x80 (band (brshift cp 12) 0x3F))
-                      (bor 0x80 (band (brshift cp 6) 0x3F)) (bor 0x80 (band cp 0x3F))))
-  (string buf))
+(def encode "The UTF-8 bytes of a codepoint, as a string: `decode's way back." util/utf8-encode)
 
 (defn chars
   "S as an array of its characters, each a string of one codepoint."

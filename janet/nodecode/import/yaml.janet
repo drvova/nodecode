@@ -14,6 +14,7 @@
 # directives are refused by name, whole; any other damage costs only the
 # top-level section it sits in.
 
+(import ../util)
 (import ./text)
 
 # --- lines ------------------------------------------------------------------
@@ -256,7 +257,7 @@
           (let [e (inner (inc i))
                 code (and (= e (chr "u")) (<= (+ i 6) n) (text/hex-value (string/slice inner (+ i 2) (+ i 6))))]
             (cond
-              code (do (buffer/push out (text/utf8-encode code)) (+= i 6))
+              code (do (buffer/push out (util/utf8-encode code)) (+= i 6))
               (do (buffer/push out (case e (chr "n") "\n" (chr "t") "\t" (chr "r") "\r" (string/from-bytes e)))
                 (+= i 2))))
           (do (buffer/push-byte out c) (++ i))))
