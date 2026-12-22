@@ -6694,4 +6694,36 @@
   (editor/reset (model :editor))
   (set models/api-call mwas))
 
+(deftest "/changes with nothing changed offers no search, and offers it once a call changes a file"
+  (def model (frame-model 120 36))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (commands/execute-slash-command model "/changes")
+  (def d (dialog/current model))
+  (defn screen [] (string/join (map lay/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "No call has changed a file yet." (screen)) (screen))
+  (check (string/find "esc  close" (screen)) (screen))
+  (check (not (string/find "search" (screen))) (string "no search field or key: " (screen)))
+  (type-string model "abc")
+  (check (= "Changes (0)" (dialog/shown-title d)) (dialog/shown-title d))
+  # A call that changes a file while it is open: the search is there.
+  (defn ev [type payload] {"type" type "payload" payload "metadata" {"turn_id" "t1"}})
+  (ig/apply-event (model :state) (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{}"}))
+  (ig/apply-event (model :state) (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "ok"
+                                                         "metadata" {"workspace_diff" {"files" [{"path" "a.txt" "added" 1 "removed" 0}]}}}))
+  (put model :transcript-dirty true)
+  (frame/update model (msg/tick))
+  (check (= d (dialog/current model)) "the same picker")
+  (check (string/find "Type to search files…" (screen)) (screen))
+  (type-string model "a")
+  (check (= "a" (d :search)) "and takes what is typed")
+  (press model :escape)
+  (press model :escape)
+  # With nothing changed, one Esc closes it.
+  (def model (frame-model 120 36))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (commands/execute-slash-command model "/changes")
+  (type-string model "abc")
+  (press model :escape)
+  (check (nil? (dialog/current model)) "one Esc closes"))
+
 (finish)

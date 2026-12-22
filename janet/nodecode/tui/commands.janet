@@ -1391,8 +1391,9 @@
   "/changes: every file the session's calls changed (the changes ledger),
   newest first, its lines added and removed summed and the turns that
   touched it, then how many files the bounded diffs did not list; live
-  while open.  Enter opens the file, Right lists the calls that changed it;
-  SEARCH and PATH, the highlighted file, are where it opens."
+  while open, its search offered once there is a file to find.  Enter opens
+  the file, Right lists the calls that changed it; SEARCH and PATH, the
+  highlighted file, are where it opens."
   [model &named search path]
   (var d nil)
   (defn calls [model path]
@@ -1413,6 +1414,7 @@
     (fn [entries ledger]
       (def keep (when-let [r (dialog/picker-highlighted-row d)] (r :value)))
       (put d :title (string "Changes (" (length entries) ")"))
+      (put d :searchable (not (empty? entries)))
       (put d :rows @[;(seq [e :in entries :let [turns (string "  " (e :turns) " turn" (if (= 1 (e :turns)) "" "s"))]]
                         (row :label (e :path) :value (e :path)
                              :detail (string (counts-text e) turns)
