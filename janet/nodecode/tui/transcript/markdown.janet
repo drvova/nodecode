@@ -320,11 +320,14 @@
 (def- own-backslashes
   "What makes a word a path or a pattern, whose backslashes are its own: one
   before what is no mark (C:\\Users, \\d+\\.\\d), one right after a folder's,
-  a variable's or a quote's end (..\\_x, ${env:TEMP}\\_x, '\\*'), src\\*.ts,
-  or a bare .+ or [^ of a pattern."
+  a variable's or a quote's end (..\\_x, ${env:TEMP}\\_x, '\\*') or a leading
+  ^, one in a quoted /pattern/ or s/pattern/, \\*.ts, or a bare .+ or [^ of a
+  pattern."
   (peg/compile ~(thru (+ (* "\\" (if-not (set "*_`[]#~<>$&") 1))
                          (* (set ".~}):%\"'") "\\" (set "*_["))
-                         (* (range "az" "AZ" "09") "\\*." :w)
+                         (* (+ (! (> -1 1)) (> -1 (set "\"'(|/"))) "^\\")
+                         (* (set "\"'") (? "s") "/" (thru "\\"))
+                         (* "\\*." :w)
                          (* "." (+ "+" (* "*" (set "?)\\")))) "[^" "(?"))))
 
 (def- formula
@@ -392,13 +395,13 @@
 
 (defn- code-call?
   "Whether the [WORDS](DESTINATION) after the byte BEFORE is code -- an index
-  and a call, handlers[name](event), or a lambda, [this](int x) -- and no
-  link: beside a name or a closing bracket, after what a lambda captures or
-  with blanks in it, a destination is an address, a #place, a folder's or a
-  file's."
+  and a call, handlers[name](event) or [Symbol.iterator](), or a lambda,
+  [this](int x) -- and no link: beside a name or a closing bracket, after what
+  a lambda captures or with blanks in it, a destination is an address, a
+  #place, a folder's or a file's."
   [before words destination]
   (def beside (or (word-byte? before) (index-of before [41 93])))
-  (and (or beside (= words "this") (index-of (in words 0) [38 61]) (some theme/blank-byte? destination))
+  (and (or beside (empty? destination) (= words "this") (index-of (in words 0) [38 61]) (some theme/blank-byte? destination))
        (not (or (peg/match ~(+ (set "#<") (thru "/") (* :a (any (+ :w (set "+.-"))) ":" (if-not (+ ":" :s) 1))) destination)
                 (if beside (source-file? destination)
                   (peg/match ~(thru (* "." (between 1 5 :w) -1)) destination))))))

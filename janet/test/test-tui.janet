@@ -4887,7 +4887,7 @@ print(json.dumps({"seen": seen}))
                     ["see[docs](https://e.org), (a)[b](c/d) and x[1](notes.md)" ["seedocs, (a)b and x1" "docs" "b" "1"]]
                     ["[x](docs/my file) [y](file) [z](<my file>) [t](a \"T\")" ["x y z t" "x" "y" "z" "t"]]
                     ["word[1](#fn), a[Sam](mailto:s@e.org), 见[文档](guide)" ["word1, aSam, 见文档" "Sam" "文档"]]
-                    ["code [string]() and [this file](a.md)" ["code string and this file" "this file"]]]
+                    ["code [string]() and [this file](a.md)" ["code [string]() and this file" "this file"]]]
     (check (deep= want (drawn src)) (string/format "%s: %q" src (drawn src)))))
 
 (deftest "markdown: products of names in other scripts, and of names in braces, keep their stars"
@@ -4941,6 +4941,14 @@ print(json.dumps({"seen": seen}))
                       ["\\- x\n2\\) y \\*no\\* \\_\\_init\\_\\_ \\`t\\` C\\#" "- x\n2) y *no* __init__ `t` C#"]]
     (def got (drawn (string/replace-all "<br>" "\n" src)))
     (check (deep= (tuple ;want) got) (string/format "%s: %q" src got))))
+
+(deftest "markdown: a star's backslash in a shell pattern, and the brackets of a call with no arguments, stay on screen"
+  (defn shown [src] (map lay/shown-text (md/markdown-llines src :width 200)))
+  (each src [`Use sed 's/\*/_/g' file, then grep '^\*' notes.md. Run find . -name \*.py | xargs wc.` `grep ^\* f and awk "/\*/" f, grep -r x --include=\*.py`
+             "The class has a [Symbol.iterator]() method." "async *[Symbol.asyncIterator]() { yield 1; } and [key]()"]
+    (check (deep= @[src] (shown src)) (string/format "%q" (shown src))))
+  (each [src want] [[`\*no\* \_x\_ and/\*or\* V^\*` "*no* _x_ and/*or* V^*"] ["[text](#anchor) and [x](https://a.b)" "text and x"]]
+    (check (deep= @[want] (shown src)) (string/format "%s: %q" src (shown src)))))
 
 (deftest "markdown: a code block's colours keep to its language, and a comment or a docstring its own over its lines"
   (defn runs [lang src tone]
