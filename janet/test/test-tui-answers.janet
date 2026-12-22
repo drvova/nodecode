@@ -1191,4 +1191,30 @@
     (check (nil? (dialog/current model)) "no list over a draft")
     (check (= "my draft" (composer-value model)))))
 
+(deftest "waiting: /clear behind an /undo answered first: the old session's replay ends no move, and the line held goes to the new session"
+  (def [model sent answer drain lane] (waiting-shell))
+  (defn frame [payload]
+    (def cmd ((frame/update model @{:type :gateway-frame :frame @{"payload" payload}}) 1))
+    (each c (if (indexed? cmd) cmd [cmd]) (when (function? c) (c)))
+    (drain))
+  (defn replayed [sid]
+    (frame @{"type" "session_stream_resumed" "session_id" sid "accumulated_frames" @[]
+             "replay_chunk_index" 0 "replay_chunk_final" true "pending_prompts" @[]}))
+  (defn asked [type] (filter |(= type ($ "type")) sent))
+  (enter-line model "/undo")
+  (enter-line model "/clear")
+  (enter-line model "for the new one")
+  (drain)
+  (frame @{"type" "session_resync_required" "session_id" "s-ans"})
+  (replayed "s-ans")
+  (answer (first (asked "navigate_checkpoint")) @{"response" @{"turn_id" ""}})
+  (check (empty? (asked "start_turn")) "the old session does not get it")
+  (check (string/find "“for the new one” waits for it" (painted-rows model)) (painted-rows model))
+  (answer (first (asked "create_session")) @{"response" @{"session_id" "s-new"}})
+  (check (= "s-new" (model :session-id)) "the shell goes to the new session")
+  (check (empty? (asked "start_turn")) "held till that one stands")
+  (replayed "s-new")
+  (check (deep= @[["s-new" "for the new one"]] (map |[($ "session_id") (get-in $ ["request" "prompt"])] (asked "start_turn")))
+         (string/format "sent there, once: %j" (asked "start_turn"))))
+
 (finish)

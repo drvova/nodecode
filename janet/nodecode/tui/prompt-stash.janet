@@ -257,14 +257,16 @@
     true))
 
 (defn release-move
-  "The session MODEL moved to is in view, its turns replayed: the move is
-  over.  => the lines it held, or nil."
+  "The session in view stands, its turns replayed: MODEL's move to it is
+  over.  => the lines it held, or nil.  A replay of the session being left
+  (an /undo answered before the /clear behind it) ends no move."
   [model]
-  (def held (take-held model))
-  (when (model :move)
-    (put model :move nil)
-    (composer/show-work model :move))
-  held)
+  (unless (leaving? model)
+    (def held (take-held model))
+    (when (model :move)
+      (put model :move nil)
+      (composer/show-work model :move))
+    held))
 
 (defn switch-draft
   "Move the composer's draft off FROM onto the stash and put TO's back: a

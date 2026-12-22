@@ -921,7 +921,8 @@
 (defn- send-held
   "The session the shell moved to stands replayed: the lines Enter held on
   the way go to it in order, as if typed now, and a draft typed after them
-  stays.  => the commands to run."
+  stays; on the way out of the one replayed they wait on.  => the commands
+  to run."
   [model]
   (def cmds @[])
   (when-let [held (prompt-stash/release-move model)]
