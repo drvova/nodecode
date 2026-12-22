@@ -1257,4 +1257,60 @@
     (check (= "Redone: the turn is back" (status-said model)) (status-said model))
     (check (= left (composer-value model)) (string "after the redo: " (composer-value model)))))
 
+(deftest "a reconnected shell whose session the gateway does not know stands on one it does, with all that was typed"
+  (defn unknown [model]
+    (def [_ cmd] (frame/update model @{:type :gateway-frame
+                                       :frame @{"payload" @{"type" "sync_protocol_error" "code" "no_session" "session_id" (m/session-id model)
+                                                            "message" (string "no session " (m/session-id model))}}}))
+    (when cmd (cmd)))
+  (defn reconnected [fork]
+    (def [model sent answer drain lane] (waiting-shell))
+    (when fork
+      (put model :standby-fork {"id" "s-ans" "parent_id" "s-up" "title" nil "message_count" 0 "unsent" true})
+      (put model :session-label "Fork of Lighthouse"))
+    (type-string model "half a thought")
+    (frame/update model @{:type :gateway-lost})
+    (frame/update model @{:type :gateway-reattached})
+    (drain)
+    (array/clear sent)
+    (unknown model)
+    (drain)
+    [model sent answer drain lane])
+  # An unsent fork: its parent, and why.
+  (def [model sent _ _ lane] (reconnected true))
+  (check (= "s-up" (m/session-id model) (lane :session-id)) (string (m/session-id model)))
+  (check (= "The unsent fork was lost when nodecode restarted: this is “Lighthouse”" (status-said model)) (status-said model))
+  (check (= "half a thought" (composer-value model)) "the draft goes along")
+  (check (nil? (model :standby-fork)) "and no fork is left")
+  (check (find |(= "s-up" (get-in $ ["subscriptions" 0 "session_id"])) sent) "its turns are asked for")
+  # Any other: a new session.
+  (def [model sent answer drain lane] (reconnected false))
+  (def ask (find |(= "create_session" ($ "type")) sent))
+  (check ask (string/format "a session is asked for: %j" sent))
+  (answer ask @{"response" @{"session_id" "s-new"}})
+  (check (= "s-new" (m/session-id model) (lane :session-id)) (string (m/session-id model)))
+  (check (= "That session is no longer in this home: this is a new one" (status-said model)) (status-said model))
+  (check (= "half a thought" (composer-value model)) (composer-value model)))
+
+(deftest "a prompt the gateway refuses goes back to the composer, ahead of what was typed since"
+  (def [model sent answer drain] (waiting-shell))
+  ((enter-line model "tell me more"))
+  (def asked (find |(= "start_turn" ($ "type")) sent))
+  (type-string model "and more")
+  (frame/update model @{:type :gateway-frame
+                        :frame @{"payload" @{"type" "gateway_turn_command_result"
+                                             "result" @{"command" "start_turn" "status" "rejected" "command_id" (asked "command_id")
+                                                        "session_id" "s-ans" "code" "bad_request" "message" "no room"}}}})
+  (check (= "tell me more\n\nand more" (composer-value model)) (composer-value model))
+  (check (= "Not sent: no room" (status-said model)) (status-said model)))
+
+(deftest "a fork not yet sent keeps its name over a reconnect"
+  (def [model] (waiting-shell))
+  (put model :standby-fork {"id" "s-ans" "parent_id" "s-up" "title" nil "message_count" 0 "unsent" true})
+  (put model :session-label "Fork of Lighthouse")
+  (frame/update model @{:type :gateway-lost})
+  (frame/update model @{:type :gateway-reattached})
+  (check (= "Fork of Lighthouse" (model :session-label)) (string (model :session-label)))
+  (check (m/unsent-fork? model) "and is still the fork standing by"))
+
 (finish)

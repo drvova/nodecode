@@ -226,6 +226,7 @@
 (defn- replay! [client sid &opt cursor]
   (def st (organism/store))
   (def s (store/session st sid))
+  (def sb (get-in state [:standby sid]))
   (def head-cursor (store/session-cursor st sid))
   # A resume stands only while the head never moved since the cursor: a move
   # takes turns off the chain, and then the whole replay comes instead.
@@ -257,7 +258,7 @@
                    "accumulated_frames" chunk
                    "admission_state" (if (turn/running-turn sid) "active" "ready")
                    "replay_chunk_index" i "replay_chunk_final" final})
-    (when (and s (s "title")) (put payload "title" (s "title")))
+    (when-let [title (if s (s "title") (get sb :title))] (put payload "title" title))
     (when (and s (string? (s "cwd"))) (put payload "cwd" (s "cwd")))
     # A fork's inherited frames carry its parent's session id: the shell
     # marks where they end and names what they came from.
@@ -368,7 +369,7 @@
             (each payload (execs/session-snapshots sid) (send! client payload sid))
             # A call's forks still running, as their last frame said.
             (each payload (try (fork/progress-snapshots sid) ([_] [])) (send! client payload sid)))))
-      (send! client @{"type" "sync_protocol_error" "message" (string "no session " sid)})))
+      (send! client @{"type" "sync_protocol_error" "code" "no_session" "session_id" sid "message" (string "no session " sid)})))
   # What was already running before this client attached.
   (send! client (activity-payload))
   # The standing board once to each client: whole (quiet entries too), then
@@ -384,6 +385,30 @@
   (when-let [words (and (not (client :note-sent)) (organism/note))]
     (put client :note-sent true)
     (send! client @{"type" "organism.note" "text" words})))
+
+(defn- standby-path [] (paths/home "standby.json"))
+(def standby-kept-seconds "How long a session minted and never spoken in is kept over restarts." (* 7 24 60 60))
+
+(defn keep-standby!
+  "Write down the sessions minted standing by, as they are now: no fact holds
+  one, and a gateway that starts again knows them from here alone."
+  []
+  # A process that does not serve this home leaves its file to the one that does.
+  (when (state :server)
+    (try (util/write-atomic (standby-path) (json/encode (state :standby)))
+      ([e] (tasks/log "gateway: the sessions standing by were not written down: " e)))))
+
+(defn load-standby!
+  "Take back what the gateway before this one had minted and not made:
+  neither what was made since, nor what nobody spoke in for days."
+  []
+  (def kept (try (json/decode (slurp (standby-path))) ([_] nil)))
+  (def st (organism/store))
+  (eachp [sid sb] (if (dictionary? kept) kept @{})
+    (when (and (dictionary? sb) (nil? (store/session st sid))
+               (> (or (sb "at") 0) (- (os/time) standby-kept-seconds))
+               (or (nil? (sb "parent")) (store/session st (sb "parent"))))
+      (put-in state [:standby sid] (tabseq [[k v] :pairs sb] (keyword k) v)))))
 
 (defn materialize-standby
   "Make the session SID minted standing by durable, as its first prompt
@@ -403,6 +428,7 @@
       (store/append st sid "session.model_selected" pin))
     (when-let [title (sb :title)]
       (store/append st sid store/title-kind @{"title" title}))
+    (keep-standby!)
     sid))
 
 (defn- can-write? [client] (index-of "sync.write" (client :scopes)))
@@ -1050,6 +1076,7 @@
   (def server (if-let [p (port-from-environment)] (net/listen host p) (listen host port)))
   (def [_ p] (net/localname server))
   (put state :server server)
+  (load-standby!)
   (put state :port p)
   # What this process is, on the manual while this gateway serves.
   (organism/set-help-topic :image image-help-summary image-help-text)

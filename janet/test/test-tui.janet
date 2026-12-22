@@ -707,6 +707,9 @@
   (frame/update model (frame-of {"type" "gateway_turn_command_result"
                                  "result" {"status" "rejected" "command" "steer_turn" "command_id" (again :prompt-id) "message" "no turn is running"}}))
   (check (not (find |(= :pending-input ($ :kind)) ((model :state) :tail-rows))) "a refused one goes")
+  # `late', given back as its turn ended, stood before it.
+  (check (= "lateagain" (editor/value (model :editor))) (string "back to the composer, where it can be sent again: " (editor/value (model :editor))))
+  (editor/reset (model :editor))
   (each c "next one" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
   (frame/update model (msg/key :tab))
   (check (string/find "queued: next one" (screen)) "Tab queues it, shown under the bar")

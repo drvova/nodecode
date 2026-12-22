@@ -300,12 +300,13 @@
   (when-let [why (side/effort-refusal (target "effort") :provider (target "provider") :model (target "model"))]
     (refuse 400 "effort_unsupported" why))
   (put-in gateway/state [:standby id]
-          @{:cwd cwd :parent parent :anchor anchor :kind "client"
+          @{:cwd cwd :parent parent :anchor anchor :kind "client" :at (os/time)
             # The parent's log as the fork saw it: its evictions so far carry.
             :seen (when parent (store/session-cursor (st) parent))
             :pin (unless (empty? target)
                    (let [t (provider/target target)]
                      @{"provider" (t "provider") "model" (t "model") "effort" (target "effort")}))})
+  (gateway/keep-standby!)
   (def out (standby-json id))
   (unless (empty? target) (put out "target" target))
   out)
@@ -394,6 +395,7 @@
            (if-let [sb (standby sid)]
              (let [t (first (tfmt/session-name title))]
                (put sb :title (if (empty? (string/trim t)) nil t))
+               (gateway/keep-standby!)
                # The name now in effect, as set-title! answers: cleared, a fork's `Fork of ...'.
                @{"session_id" sid "title" (gateway/shown-name sid) "pending" true})
              (let [t (set-title! sid title)
@@ -492,7 +494,7 @@
 
 (defn- pin! [sid pin]
   (if (standby sid)
-    (put (standby sid) :pin pin)
+    (do (put (standby sid) :pin pin) (gateway/keep-standby!))
     (store/append (st) sid "session.model_selected" pin)))
 
 (route "model"

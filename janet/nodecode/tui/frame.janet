@@ -1217,6 +1217,8 @@
   (def sid (or (f "session_id") (p "session_id")))
   (and sid (index-of (p "type") session-frames) (not= sid (m/session-id model))))
 
+(var- leave-lost-session "Below, after switch-session, which it calls." nil)
+
 (defn fold-frame
   "Fold one gateway FRAME into the model.  [model cmd]."
   [model f]
@@ -1346,9 +1348,12 @@
         (doubt-unconfirmed model sid))
       (cond (= "rejected" (r "status"))
             (do (when (= (r "command_id") (model :pending-command-id)) (put model :pending-command-id nil))
+              # What was typed goes back to the composer, ahead of a draft there.
               (when turn-command
+                (def draft (get (ig/find-transcript-row |(= (r "command_id") ($ :prompt-id)) (model :state)) :draft))
                 (ig/drop-submitted-prompt (model :state) (r "command_id"))
-                (ig/clear-pending-input (model :state) (r "command_id") nil))
+                (ig/clear-pending-input (model :state) (r "command_id") nil)
+                (when draft (prompt-stash/give-back model [draft])))
               (when (= (r "command") "cancel_turn") (put model :stopping nil))
               # An admin call's caller says its own refusal, in its own
               # place (a sheet's flash): the internal word would only echo it.
@@ -1360,7 +1365,8 @@
                                                       "cancel_turn" "Could not stop"
                                                       "Not done")
                                                     (if-let [why (r "message")] (string ": " why) ""))
-                                      :error-p true)))
+                                      :error-p true))
+              (when (and turn-command (= "no_session" (r "code"))) (set cmd (leave-lost-session model))))
             (= "cancel_turn" (r "command")) (when (model :stopping) (put model :stopping :answered))
             (and (= "start_turn" (r "command")) (= "queued" (r "status")))
             (do (ig/queue-submitted-prompt (model :state) (r "command_id"))
@@ -1401,8 +1407,11 @@
     "session_resync_required" (let [lane (model :client)]
                                 (put model :resync-pending true)
                                 (set cmd (fn [] (when lane (gw/subscribe lane)) nil)))
-    "sync_protocol_error" (do (prompt-stash/end-move model)
-                            (composer/show-status model (string "protocol: " (p "message")) :error-p true)))
+    "sync_protocol_error"
+    (if (and (= "no_session" (p "code")) (= (p "session_id") (m/session-id model)))
+      (set cmd (leave-lost-session model))
+      (do (prompt-stash/end-move model)
+        (composer/show-status model (string "protocol: " (p "message")) :error-p true))))
   (put model :transcript-dirty true)
   [model cmd])
 
@@ -1448,7 +1457,8 @@
   (paint/refresh-target model)
   (put model :state (ig/make-state))
   (put model :session-title nil)
-  (put model :session-label nil)
+  # The same one again, reconnected: a fork not yet sent is still `Fork of ...'.
+  (unless (= left session-id) (put model :session-label nil))
   (put model :rewound-to-start nil)
   (put model :session-cwd nil)
   (put model :turn-in-flight nil)
@@ -1464,6 +1474,36 @@
   (when position (put model :transcript-pin (if (indexed? position) [session-id ;position] [session-id position])))
   (render-state model)
   [model (fn [] (when lane (gw/subscribe lane)) nil)])
+
+(set leave-lost-session
+     # The gateway knows no session under the id in view: an unsent fork it no
+     # longer holds gives way to its parent, any other to a new session, and
+     # all that was typed goes along.  => the command to run, or nil.
+     (fn [model]
+       (def fork (when (m/unsent-fork? model) (model :standby-fork)))
+       (note-unconfirmed model (m/session-id model))
+       (def lost (get-in model [:unconfirmed (m/session-id model)]))
+       (when lost (put (model :unconfirmed) (m/session-id model) nil))
+       (prompt-stash/end-move model)
+       (when lost (prompt-stash/give-back model (map |($ :draft) (lost :prompts))))
+       (defn go [model sid said]
+         (def draft (prompt-stash/take-draft model))
+         (def [_ cmd] (switch-session model sid))
+         (when draft (prompt-stash/give-back model [draft]))
+         (composer/show-status model said :held true :wrap true)
+         cmd)
+       (if fork
+         (let [label (or (model :session-label) "")
+               parent (when (string/has-prefix? "Fork of " label) (string/slice label (length "Fork of ")))
+               lead "The unsent fork was lost when nodecode restarted: this is "]
+           (go model (fork "parent_id")
+               (if parent |(composer/titled-status $ (string lead "“") parent "”") (string lead "the session it came from"))))
+         (when (and account-meter/lane-call (model :client))
+           (account-meter/start-session account-meter/lane-call model
+             (fn [model sid why]
+               (if sid [model (go model sid "That session is no longer in this home: this is a new one")]
+                 (composer/show-status model (string "That session is no longer in this home, and no new one was started: " why) :error-p true))))
+           nil))))
 
 # ------------------------------------------------------------- the ladder
 

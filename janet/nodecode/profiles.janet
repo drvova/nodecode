@@ -43,6 +43,7 @@
    ["cells" true false true :settings "the cell folders"]
    ["profile.jsonc" false false true :manifest "what this profile is"]
    ["history.jsonl*" false false false :state "the store and its sidecars"]
+   ["standby.json" false false false :state "the sessions opened and not yet spoken in"]
    ["composer-history" false false false :state "what was typed"]
    ["usage.jsonl" false false false :state "the use ledger the index ranks by"]
    ["theme-selection" false false false :state "the theme in use"]
