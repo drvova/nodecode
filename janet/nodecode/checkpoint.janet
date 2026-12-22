@@ -700,9 +700,12 @@
             :started-at (when call (call :started-at)) :ended-at (e "occurred_at")
             :log-position (e "seq")}))))
   (def all-rows @[])
-  # The turns a fork copied from its parent are marked: /tree shows where it left.
-  (each [id anchor _] (lineage st sid)
-    (array/concat all-rows (map |(put $ :inherited true) (rows-for id (chain-set-from parents anchor)))))
+  # The turns a fork copied from its parent are marked: /tree shows where it
+  # left.  They are those up to its own anchor, whichever ancestor holds
+  # them: a turn its parent had copied and rewound past is none of its.
+  (def carried (chain-set-from parents (get (fork-edge st sid) 1)))
+  (each [id] (lineage st sid)
+    (array/concat all-rows (map |(put $ :inherited true) (rows-for id carried))))
   (array/concat all-rows (rows-for sid nil))
   (sort-by |($ :log-position) all-rows)
   (def rows (if limit (array/slice all-rows (max 0 (- (length all-rows) limit))) all-rows))

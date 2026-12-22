@@ -20,6 +20,7 @@
 (import /nodecode/gateway)
 (import /nodecode/client)
 (import /nodecode/registry)
+(import /nodecode/tui/tree)
 (import /test/mock)
 
 (def home (scratch-home "checkpoint"))
@@ -439,6 +440,29 @@
                  (filter |(= "user_message" ($ "kind")) ((checkpoint/listing-json (st) child gateway/shown-name) "checkpoints"))))
   (check (deep= @[["parent one" true] ["parent two" true] ["child one" nil]] asks)
          (string/format "the turns copied from the parent are marked: %j" asks)))
+
+(deftest "a fork of a rewound fork lists the turns up to its own fork point, not the ones its parent went back past"
+  (def pws (workspace))
+  (defn fork-of [sid anchor]
+    (turn/new-session :cwd pws :parent sid :kind "fork" :anchor-turn-id anchor
+                      :fork-cursor (checkpoint/turn-end-log-position (st) sid anchor)))
+  (def root (turn/new-session :cwd pws))
+  (each t ["r1" "r2" "r3" "f1" "g1"] (array/push (m :script) {:text t}))
+  (ask root "root one")
+  (def r2 (ask root "root two"))
+  (def r3 (ask root "root three"))
+  (def fork (fork-of root r3))
+  (ask fork "fork one")
+  (turn/navigate fork @{"target_turn_id" r2 "boundary" "turn"})
+  (check (= r2 (checkpoint/head-turn-id (st) fork)) "the fork went back to the second turn")
+  (def grand (fork-of fork r2))
+  (ask grand "grand one")
+  (def rows (filter |(= "user_message" ($ "kind")) ((checkpoint/listing-json (st) grand gateway/shown-name) "checkpoints")))
+  (check (deep= @[["root one" true] ["root two" true] ["grand one" nil]] (map |[($ "prompt") ($ "inherited")] rows))
+         (string/format "the turns it holds: %j" (map |[($ "prompt") ($ "inherited")] rows)))
+  (def state (tree/tree-fold-index rows))
+  (check (deep= @[r2] (map |($ :id) (filter |($ :fork-point) (state :nodes)))) "the fork point is the turn it was taken at")
+  (check (string/has-prefix? " 3 turns · forked after turn 2" (tree/tree-fold-context state)) (tree/tree-fold-context state)))
 
 (deftest "a parent's listing marks the turn each of its forks was taken at, by the fork's name"
   (def pws (workspace))
