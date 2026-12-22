@@ -1394,7 +1394,8 @@
     (check (= draft (string/trim (composer-value model))) (string line ": " (composer-value model)))
     (check (= words (status-said model)) (status-said model))
     (check (string/find "before the connection was lost" (painted-rows model)) "on the screen, under the line")
-    # The next loss has nothing of this one's to say.
+    # The next loss has nothing of this one's to say, once that is read.
+    (composer/show-status model nil)
     (frame/update model @{:type :gateway-lost})
     (frame/update model @{:type :gateway-reattached})
     (check (= "Reconnected" (status-said model)) (status-said model))))
@@ -1949,5 +1950,63 @@
   (pick-row model [:backup :test])
   (settle)
   (check (= 1 (length (tests))) "answered, another may be asked"))
+
+(deftest "late: a change lost with the connection is still said, by name, after Reconnected, until the next key"
+  (def cells {"/api/gateway/cells" {"cells" [{"name" "cron" "on" true "source" "shipped"}]} "/api/gateway/cells/hub" {"cells" []}
+              "/api/gateway/config" {"sections" []}})
+  (each [opens pick path words]
+    [[|(settings-sheet/open-settings-sheet $ @{:theme |(models/open-models-picker $ :lands :default)}) ["acme" "m2"]
+      "/api/gateway/model" "Default model not saved: the connection was lost"]
+     [|(settings-sheet/open-settings-sheet $ @{:theme |(commands/open-effort-dialog $ :default true)}) "high"
+      "/api/gateway/model" "Reasoning effort not saved: the connection was lost"]
+     [|(cells-sheet/open-cells-sheet $) nil "/api/gateway/cells" "cron not turned off: the connection was lost"]]
+    # The answer lost is folded with the news of the outage, or painted first.
+    (each painted [true false]
+      (def [model held answer settle lane] (late-shell (merge late-routes cells)))
+      (opens model)
+      (settle)
+      (press model :enter)
+      (settle)
+      (when pick (pick-row model pick) (settle))
+      (def s (dialog/current model))
+      (check (dialog/sheet? s) "the sheet stands")
+      (def [cmd] held)
+      (check (= path (get-in cmd ["args" 1])) (string/format "%q" held))
+      (answer path "the connection was lost before it answered" true)
+      (when painted (check (string/find words (sheet-text model)) (sheet-text model)))
+      (frame/update model @{:type :gateway-lost})
+      (when painted (sheet-text model))
+      (frame/update model @{:type :status :text "reconnecting to the organism (attempt 3)"})
+      (sheet-text model)
+      (frame/update model @{:type :gateway-reattached})
+      (settle)
+      (sheet-text model)
+      # Three seconds and more after.
+      (when-let [f (s :flash)] (put s :flash [(f 0) (f 1) (when (f 2) (- (f 2) 20))]))
+      (frame/update model @{:type :tick})
+      (check (string/find words (sheet-text model)) (string words "\n" (sheet-text model)))
+      (press model :down)
+      (check (not (string/find words (sheet-text model))) (sheet-text model))
+      # An outage with nothing refused before it ends as it did.
+      (frame/update model @{:type :gateway-lost})
+      (check (string/find "Lost the connection" (sheet-text model)) (sheet-text model))
+      (frame/update model @{:type :status :error-p true :text "the organism cannot be reached (31 s); still trying"})
+      (sheet-text model)
+      (frame/update model @{:type :gateway-reattached})
+      (check (string/find "Reconnected" (sheet-text model)) (sheet-text model)))))
+
+(deftest "late: a failure said on a list's key row is there until the next key, however long that takes"
+  (def [model held answer settle] (late-shell (merge late-routes {"/api/gateway/failover" {"chain" [{"provider" "acme" "model" "m2"}] "triggers" []}})))
+  (enter-line model "/models backup")
+  (settle)
+  (pick-row model [:backup :test])
+  (settle)
+  (answer "/failover/test" "no provider named acme is configured" true)
+  (def words "Couldn't test backups: no provider named acme is configured")
+  (put (model :composer-status) :born (- (os/clock :monotonic) 60))
+  (frame/update model @{:type :tick})
+  (check (string/find words (painted-rows model)) (painted-rows model))
+  (press model :up)
+  (check (not (string/find words (painted-rows model))) (painted-rows model)))
 
 (finish)

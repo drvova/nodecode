@@ -448,7 +448,9 @@
                     (leave-backups model tokens (fn [model left] (done model v left)))))))
     (fn [model v &opt left]
       (if (v :error)
-        (do (dialog/back-refused model back (v :error)) (when then (then model nil nil)))
+        (do (dialog/back-refused model back
+                                 (waiting/not-done (if (= lands :default) "Default model not saved" "Model not changed") "Saving…" (v :error)))
+          (when then (then model nil nil)))
         (let [moved (v "default_moved")
               said (string (cond (= lands :default) (string "Default model: " shown)
                                  already (string "Already on " shown (if moved ": new sessions start on it now too" ""))
@@ -889,7 +891,7 @@
     |(api-call model "POST" (if default "/api/gateway/model" (string "/api/gateway/sessions/" (m/session-id model) "/effort"))
                {"effort" (or effort :null)} $)
     (fn [model v]
-      (def why (or (v :error)
+      (def why (or (when-let [e (v :error)] (waiting/not-done (string "Reasoning effort not " (if default "saved" "changed")) "Saving…" e))
                    (when-let [unsaved (and default (unsaved-default v))] (string "Reasoning effort not saved: " unsaved))))
       (if why (do (dialog/back-refused model back why) (then model false))
         (do (paint/refresh-target model) (then model v))))

@@ -295,20 +295,26 @@
     # A failure said there is read until the next key.
     (when (and (sheet :failed) (> (or (model :key-epoch) 0) (sheet :failed)))
       (when (= :danger (get (sheet :flash) 1)) (put sheet :flash nil))
+      (when (get (model :composer-status) :on-sheet) (composer/show-status model nil))
       (put sheet :failed nil))
     # A line said under this press (a pick made in a step the sheet opened,
     # the sheet back on the row it changed) is said on its key row: the
     # composer it was said in is behind the sheet.  One too wide for the
     # key row, cut there, stays whole in the composer, read after Esc.
     # Work under way is said there until it is done, but for what the sheet
-    # says meanwhile.
+    # says meanwhile.  How an outage goes is said over no failure, and stays
+    # the composer's too: it keeps the refusal it was said over.
     (def status (dialog/press-status model))
     (def work (when (get status :work) status))
-    (def said (when (and status (not work) (not (status :on-sheet))) status))
+    (def outage (get status :outage))
+    (def said (when (and status (not work) (not (status :on-sheet))
+                         (not (and outage (= :danger (get (sheet :flash) 1)))))
+                status))
     (when (and (sheet :work-flash) (= (sheet :flash) (sheet :work-flash)) (not work)) (put sheet :flash nil))
     (cond
       said
-      (do (sheet-flash sheet (said :text) (if (said :error-p) :danger :success) :stays (said :error-p))
+      (do (sheet-flash sheet (said :text) (cond outage :warning (said :error-p) :danger :success)
+                       :stays (and (said :error-p) (not outage)))
         (when (said :error-p) (put sheet :failed (said :epoch))))
       (and work (or (nil? (sheet :flash)) (not= work (sheet :work))))
       (do (sheet-flash sheet (work :text) :muted :stays true)
@@ -323,7 +329,7 @@
       (set painted (paint)))
     (def [rows x y cursor] painted)
     (when said
-      (if (sheet :flash-cut)
+      (if (or outage (sheet :flash-cut))
         (do (put said :on-sheet true) (put said :held true))
         (composer/show-status model nil)))
     (put sheet :layout [rows x y (max 0 ;(map |(theme/text-display-width (text/strip-escapes $)) rows))])

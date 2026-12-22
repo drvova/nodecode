@@ -2290,15 +2290,15 @@
 
 (defn press-status
   "The composer status said under this press (the one that opened the
-  dialog, or one since) in the last five seconds, an answer to it: it takes
-  the open dialog's key row a while.  The next press gives the keys back,
+  dialog, or one since) in the last five seconds, or a failure said since,
+  an answer to it: it takes the open dialog's key row.  The next press gives the keys back,
   and one said under an earlier press belongs to whatever was there.  Work
   still under way stands: what this dialog asked for until its answer, any
   other until the next press."
   [model]
   (let [s (composer/active-status model)]
     (and s (or (and (s :work) (s :about) (= (s :about) (current model)))
-               (and (not (s :ambient)) (or (s :work) (< (- (os/clock :monotonic) (s :born)) 5))
+               (and (not (s :ambient)) (or (s :work) (s :error-p) (< (- (os/clock :monotonic) (s :born)) 5))
                     (>= (or (s :epoch) 0) (or (model :key-epoch) 0))))
          s)))
 

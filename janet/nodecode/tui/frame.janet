@@ -1166,6 +1166,15 @@
     (when-let [text (gw/back-now (at key))] (put at key text)))
   (when-let [[text & more] (d :flash) now (gw/back-now text)] (put d :flash [now ;more])))
 
+(defn- say-outage
+  "Say TEXT, how the outage goes.  A refusal nobody has read yet stands
+  behind it (:over), to be given back once the gateway is."
+  [model text &opt error-p]
+  (def was (or (composer/active-status model) {}))
+  (def refusal (if (was :outage) (was :over) (when (was :error-p) was)))
+  (composer/show-status model text :error-p error-p :stays (truthy? refusal))
+  (merge-into (model :composer-status) {:outage true :over refusal}))
+
 (defn- drop-rewound-note "Take note-rewound-start's line off MODEL's transcript." [model]
   (ig/remove-transcript-rows (model :state) |(get-in $ [:metadata "rewound"])))
 
@@ -2037,7 +2046,7 @@
       (put model :turn-in-flight nil)
       (put model :stopping nil)
       (waiting/prompt-answered model)
-      (composer/show-status model "Lost the connection to the gateway · reconnecting…"))
+      (say-outage model "Lost the connection to the gateway · reconnecting…"))
     :gateway-reattached
     (do (put model :disconnected nil)
       # A word of the outage said over a refusal gives it back.
@@ -2049,13 +2058,12 @@
       (set cmd ((switch-session model (model :session-id)) 1))
       (account-meter/refresh model)
       (refresh-open-panel model)
-      (unless (or (waiting/say-lost model) (and refusal (= said (model :composer-status)))) (composer/show-status model "Reconnected")))
-    :status (let [was (or (composer/active-status model) {})
-                  refusal (if (was :outage) (was :over) (when (was :error-p) was))]
-              (composer/show-status model (m :text) :error-p (m :error-p))
-              (when-let [said (and (model :disconnected) (model :composer-status))]
-                (put said :outage true)
-                (put said :over refusal)))
+      # A sheet's stands on its key row, where Reconnected would take its place.
+      (def on-sheet (= :danger (get-in model [:dialog :flash 1])))
+      (unless (or (waiting/say-lost model) (and refusal (= said (model :composer-status))))
+        (composer/show-status model (unless on-sheet "Reconnected"))))
+    :status (if (model :disconnected) (say-outage model (m :text) (m :error-p))
+              (composer/show-status model (m :text) :error-p (m :error-p)))
     :slash-output (do (when (and (m :line) (empty? (editor/value (model :editor))))
                        (history/replace-composer-text model (composer/fold-composer-pastes model (m :line))))
                      (show-answer model (m :text) (m :error-p) (m :title)) (render-state model))
