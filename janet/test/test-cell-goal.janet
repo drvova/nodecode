@@ -503,4 +503,21 @@
   (check (string/find "call this from a session's eval" (refusal |((cell-fn 'status)))))
   (check (zero? (turns-of h)) "a refusal starts nothing"))
 
+(deftest "/goal's own words, an option it does not have and quotes round nothing start no turn"
+  (def w (session "words"))
+  (check (= (text-of (slash "" w)) (text-of (slash "status" w)) (text-of (slash "STATUS" w))) "status is the bare /goal")
+  (check (= "no goal on this session" (text-of (slash "status" w))) (text-of (slash "status" w)))
+  (each word ["pause" "Resume"]
+    (check (= "a goal cannot be paused or resumed: /goal stop ends it, and /goal with what must hold, in words, sets a new one" (refusal |(slash word w)))
+           (string word ": " (refusal |(slash word w)))))
+  (each line ["--max" "--max 3 the tests pass" "--turns 3 --max"]
+    (check (= "/goal has no option named “--max”: it takes --check, --turns, --k or --options, and what must hold in words" (refusal |(slash line w)))
+           (string line ": " (refusal |(slash line w)))))
+  (check (string/find "did you mean “--turns”? " (or (refusal |(slash "--turn 3 the tests pass" w)) "")) (string (refusal |(slash "--turn 3 the tests pass" w))))
+  (each line ["\"\"" "' '" "“” --check true" "--options \"\""]
+    (check (= "the quotes hold no goal: type the goal between them" (refusal |(slash line w))) (string line ": " (refusal |(slash line w)))))
+  (check (zero? (turns-of w)) "none starts a turn")
+  (check (empty? (facts-of w "goal.set")) "or sets a goal")
+  (check (= "[WORDS|status|stop]" (get-in cells/state [:commands "goal" :args])) "its usage names the words"))
+
 (finish)

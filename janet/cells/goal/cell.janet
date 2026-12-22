@@ -1059,9 +1059,24 @@ note says so. The operator sets, reads and ends one from /goal.``)
              (ask-row "Checked by a command" "Command" (string (again check turns k) " --check")
                       :placeholder "a command that exits 0 once the goal holds" :verb "set"))]))
 
+(defn- typed-request
+  "parse-request of a /goal line's TEXT, refusing what is no condition: an
+  option it does not have (`--max'), or quotes round nothing."
+  [text]
+  (def [condition check turns k] (parse-request text))
+  (when (string/has-prefix? "--" condition)
+    (def word (first (string/split " " condition)))
+    (def options ["--check" "--turns" "--k" "--options"])
+    (def [one some] (verbs/resolve-choice word options))
+    (fail (verbs/no-such-text "option" word (string "it takes " (verbs/joined options) ", and what must hold in words")
+                              :command "goal" :near (if one [one] some))))
+  (when (and (not (util/blank? condition)) (util/blank? (util/unquoted condition)))
+    (fail (verbs/empty-quotes-text "goal")))
+  [condition check turns k])
+
 (defn run-slash
-  "/goal typed alone: the goal as it stands and its panel, whose rows run its
-  lines -- CONDITION sets the goal and starts its first turn, or its
+  "/goal typed alone, or status: the goal as it stands and its panel, whose
+  rows run its lines -- CONDITION sets the goal and starts its first turn, or its
   attempts; --options before it answers the options panel instead; stop
   ends it.  => the answer's text, and the panel."
   [args session-id]
@@ -1072,8 +1087,8 @@ note says so. The operator sets, reads and ends one from /goal.``)
     (set text (trimmed (string (string/slice text 0 options) (string/slice text (+ options (length "--options")))))))
   (cond
     (and (= text "") options) ["goal: say what must hold first" (panel session-id)]
-    (= text "") [(standing session-id) (panel session-id)]
-    options (let [[condition check turns k] (parse-request text)
+    (index-of (string/ascii-lower text) ["" "status"]) [(standing session-id) (panel session-id)]
+    options (let [[condition check turns k] (typed-request text)
                   condition (when (not (empty? condition)) condition)]
               [(string "goal: " (or condition check)) (options-panel condition check turns k)])
     (index-of (string/ascii-lower text) ["stop" "off" "clear"])
@@ -1081,7 +1096,10 @@ note says so. The operator sets, reads and ends one from /goal.``)
       (string "goal stopped: " (goal :condition)
               "\na turn already running finishes; stop it as you stop any turn"
               (if (> (goal :k) 1) "\nits attempts are stopped and their copies cleared away" "")))
-    (let [[condition check turns k] (parse-request text)]
+    # A word for the goal itself, never what must hold.
+    (index-of (string/ascii-lower text) ["pause" "resume"])
+    (fail "a goal cannot be paused or resumed: /goal stop ends it, and /goal with what must hold, in words, sets a new one")
+    (let [[condition check turns k] (typed-request text)]
       (begin session-id condition check turns :k k :by "operator" :kickoff true)
       (string (standing session-id) "\n" (if (and k (> k 1)) "the attempts start now" "turn 1 starts now")))))
 
@@ -1095,7 +1113,8 @@ note says so. The operator sets, reads and ends one from /goal.``)
   :verb ["goal/start" start "(goal/start \"condition\" :check \"cmd\" :turns n :k n): set this session's goal."]
   :verb ["goal/status" status "(goal/status): this session's goal as it stands."]
   :verb ["goal/stop" stop "(goal/stop \"why\"): end this session's goal."]
-  :command ["goal" run-slash "Keep working until a check passes: set a goal, read where it stands, or stop it"]
+  :command ["goal" run-slash "Keep working until a check passes: set a goal, read where it stands, or stop it"
+            :args "[WORDS|status|stop]"]
   :start (fn [cfg]
            (put settings :turns (section-value cfg "goal" "turns" :integer :fallback 10 :min 1))
            (put settings :check-seconds (section-value cfg "goal" "check_seconds" :integer :fallback 600 :min 1))
