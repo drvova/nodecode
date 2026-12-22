@@ -1335,10 +1335,13 @@
                           # (`Worked 4.5s'), then the time itself (`Worked'), never cut
                           # inside its digits; only the bare word is cut with its …, so
                           # the line never takes a short window's rows from the reply.
+                          # A retried turn's keeps the provider and what it said, cut
+                          # with its …: nothing else may say why it waited.
                           (def lead (peg/match ~(* (<- (to " ")) " " (+ "for " "after ") (<- (some 1)) -1)
                                                (first parts)))
-                          [(build (if (row :fork-point)
-                                    (fork-line-fit row t room)
+                          [(build (cond
+                                    (row :fork-point) (fork-line-fit row t room)
+                                    (row :retry-tally) (text/clip t room)
                                     (or (find |(<= (theme/text-display-width $) room)
                                               [;(seq [n :down-to [(length parts) 1]]
                                                   (string/join (array/slice parts 0 n) " · "))

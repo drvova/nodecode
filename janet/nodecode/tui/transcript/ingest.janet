@@ -205,23 +205,31 @@
   state)
 
 (defn ingest-provider-retry-fact
-  "Tally one turn.provider_retry fact for the line its turn leaves."
-  [state &named turn-id delay-seconds status provider detail scope]
+  "Tally one turn.provider_retry fact, said at AT-MS, for the line its turn
+  leaves.  Its own wait stands apart (:delay) from those that passed whole."
+  [state &named turn-id delay-seconds status provider detail scope at-ms]
   (unless (= scope "provider_relearn")
     (def tally (state :turn-retries))
     (def same (and tally (= turn-id (tally :turn-id))))
     (put state :turn-retries
          @{:turn-id turn-id :count (inc (if same (tally :count) 0))
-           :waited (+ (or delay-seconds 0) (if same (tally :waited) 0))
+           :waited (if same (+ (tally :waited) (tally :delay)) 0)
+           :delay (or delay-seconds 0) :at-ms at-ms
            :status status :provider (format/text? provider)
            :reason (and detail (format/provider-said detail))}))
   state)
 
-(defn retry-tally-text "The line a retried turn leaves." [tally]
-  (def n (tally :count))
+(defn retry-tally-text
+  "The line a retried turn leaves.  A turn that ended, at ENDED-AT-MS, in its
+  last wait says only what passed of it, and counts no retry for it: it was
+  never sent."
+  [tally &opt ended-at-ms]
+  (def passed (if (and ended-at-ms (tally :at-ms)) (max 0 (/ (- ended-at-ms (tally :at-ms)) 1000)) math/inf))
+  (def cut-short (< passed (tally :delay)))
+  (def n (if cut-short (dec (tally :count)) (tally :count)))
   (def said (retry-said tally))
-  (string "• Waited " (format/format-turn-elapsed (math/round (* 1000 (tally :waited))))
-          " through " n " retr" (if (= n 1) "y" "ies") (if said (string " · " said) "")))
+  (string "• Waited " (format/format-turn-elapsed (math/round (* 1000 (+ (tally :waited) (min passed (tally :delay))))))
+          (if (pos? n) (string " through " n " retr" (if (= n 1) "y" "ies")) " to retry") (if said (string " · " said) "")))
 
 (defn fallback-line-text
   "`• Fell back from claude-opus to deepseek-flash (refusal)'."
@@ -544,7 +552,7 @@
   (when-let [tally (state :turn-retries)]
     (when (= turn-id (tally :turn-id))
       (tail-row state {:kind :finish-divider :role "system" :turn-id turn-id :hydrated true
-                       :text (retry-tally-text tally)})))
+                       :retry-tally true :text (retry-tally-text tally ended-at-ms)})))
   (def started (state :turn-started-at-ms))
   (when (and started (= kind "completed") (not (state :turn-recorded)) (turn-empty? state turn-id))
     (say-reply-short state turn-id format/empty-reply-text))
@@ -961,6 +969,7 @@
       (def p (event "payload"))
       (ingest-provider-retry-fact state :delay-seconds (p "delay-seconds") :status (p "status")
                                   :provider (p "provider") :detail (p "detail") :scope (p "scope")
+                                  :at-ms (format/iso-8601-ms (meta event "occurred_at"))
                                   :turn-id (meta event "turn_id")))
     "turn.provider_fallback"
     (fn [state event]

@@ -716,6 +716,27 @@
                                                                       "prompt-id" (queued :prompt-id)} "t3")}}))
   (check (not (string/find "queued: next one" (screen))) "its turn starting takes it off"))
 
+(deftest "a retried turn's line says the time it waited, not the wait planned, and keeps who said what"
+  (defn at [type seconds payload]
+    {"type" type "payload" payload
+     "metadata" {"turn_id" "t1" "occurred_at" (string/format "2026-01-01T10:00:%06.3fZ" seconds)}})
+  (defn ended [retries end &opt how]
+    (def state (ig/make-state))
+    (ig/apply-event state (at "turn.started" 0 {}))
+    (each [when-at delay detail] retries
+      (ig/apply-event state (at "turn.provider_retry" when-at {"delay-seconds" delay "status" 429 "provider" "mock" "detail" (or detail "slow down")})))
+    (ig/apply-event state (at (or how "turn.cancelled") end {}))
+    (find |($ :retry-tally) (ig/transcript-rows state)))
+  (check (= "• Waited 0.6s to retry · mock 429: slow down" ((ended [[0.1 25]] 0.7) :text)) "stopped in its first wait: no retry was sent")
+  (check (= "• Waited 4.0s through 2 retries · mock 429: slow down" ((ended [[0 1] [1 2] [3.1 4]] 4.1) :text)) "the last wait only as far as it went")
+  (check (= "• Waited 3.0s through 2 retries · mock 429: slow down" ((ended [[0 1] [1 2]] 9 "turn.completed") :text)) "waits that passed count whole")
+  (def long (ended [[0 1] [1 2]] 9 "turn.completed"))
+  (put long :text (string "• Waited 3.0s through 2 retries · mock 429: " (string/repeat "too many words " 20)))
+  (each w [50 90 160]
+    (def plains ((lay/llines-rows (lay/row-llines long w) w) 1))
+    (check (and (= 1 (length plains)) (string/find "mock 429" (first plains)) (string/find "…" (first plains)))
+           (string/format "at %d the provider stays, the reason cut: %q" w plains))))
+
 (deftest "frame: scrolled up while a turn runs, its live bar stays pinned"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
