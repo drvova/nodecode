@@ -1088,8 +1088,9 @@
     (and (= 1 (length words)) (= "list" (get (verbs/find-verb (lower 0) profiles/profile-verbs) :name))) (open-profiles model)
     (and help-asked (empty? asked)) (open-profile-help model command)
     # A verb's help takes the verb alone: words past it are refused, as
-    # `/profile list extra' is, said in the words typed (`use -h').
-    (and help-of (> (length asked) 1))
+    # `/profile list extra' is, said in the words typed (`use -h').  A flag
+    # at the end, after the verb's own words (`use work -h'), is its help.
+    (and help-of (> (length asked) 1) (not (verbs/help-flag? (last lower))))
     (let [verb-at (find-index |(not (or (= "help" $) (help-flag? $))) lower)
           lead? (fn [i] (or (= i verb-at) (= "help" (lower i)) (help-flag? (lower i))))
           lead (string/join (seq [i :range [0 (length words)] :when (lead? i)] (lower i)) " ")]

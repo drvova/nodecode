@@ -5614,4 +5614,11 @@ print(json.dumps(res))
   (history/replace-composer-text model "")
   (set commands/api-call was))
 
+(deftest "/profile VERB NAME -h opens the verb's help, as VERB -h does"
+  (def model (frame-model 100 30))
+  (each line ["/profile create my-home -h" "/profile create my-home --help"]
+    (run-line model line)
+    (check (= "/profile help create" (get (dialog/current model) :title)) (string line ": " (status-said model)))
+    (dialog/set-dialog model nil)))
+
 (finish)

@@ -4941,7 +4941,7 @@
     (check (nil? (dialog/current model)) (string line ": nothing opens")))
   (check (empty? called) (string/format "nothing named or exported: %q" called))
   (check (not (os/stat (string (os/cwd) "/?.md"))) "no ?.md written")
-  (check (not (slash/help-word? "what ?" true)) "a ? after a question's words stays words")
+  (check (not (slash/help-word? "what ?" (slash/find-command "btw"))) "a ? after a question's words stays words")
   (set commands/api-call was))
 
 (deftest "/privacy at 30x10: 3-tick wheel gestures up from the end show every row, a fact taller than the view too"
@@ -6074,9 +6074,9 @@
   (each name ["rename" "sessions" "export" "import" "btw"]
     (def e (slash/find-command name))
     (check (slash/takes-text? e) (string "/" name " takes any text"))
-    (check (not (slash/help-word? "Why ?" (slash/takes-text? e))) (string "/" name " Why ? stays words"))
-    (check (not (slash/help-word? "my help" (slash/takes-text? e))) (string "/" name " my help stays words"))
-    (check (slash/help-word? "notes -h" (slash/takes-text? e)) (string "/" name " notes -h is still help")))
+    (check (not (slash/help-word? "Why ?" e)) (string "/" name " Why ? stays words"))
+    (check (not (slash/help-word? "my help" e)) (string "/" name " my help stays words"))
+    (check (slash/help-word? "notes -h" e) (string "/" name " notes -h is still help")))
   (each name ["think" "usage" "details" "snapshots" "cells" "models" "gateway" "themes"]
     (check (not (slash/takes-text? (slash/find-command name))) (string "/" name " takes a choice")))
   (check (slash/help-word? "high help") "help after a choice is its usage, as ? is")
@@ -6515,5 +6515,34 @@
   (def said (string/ascii-lower (get r :detail "")))
   (each word ["full screen" "restore"]
     (check (string/find word said) (string word ": " said))))
+
+(deftest "slash: a help flag at the end is the usage after any number of words, the words before it put back"
+  (slash/set-gateway-commands [@{"name" "cron" "description" "Scheduled jobs" "args" "[jobs|show ID|run ID]"}
+                               @{"name" "goal" "description" "Keep working"}])
+  (def model (frame-model 100 30))
+  (def was commands/api-call)
+  (def called @[])
+  (set commands/api-call (fn [model method path body then & _] (array/push called path) (then model @{"efforts" ["low" "high"]})))
+  (each [line usage kept] [["/usage 7 days -h" "Usage: /usage [" "/usage 7 days "]
+                           ["/usage 7 days ?" "Usage: /usage [" "/usage 7 days "]
+                           ["/evict three quarters help" "Usage: /evict [" "/evict three quarters "]
+                           ["/gateway setup telegram -h" "Usage: /gateway [setup [CHANNEL]]" "/gateway setup telegram "]
+                           ["/Gateway SETUP Telegram -H" "Usage: /gateway [setup [CHANNEL]]" "/Gateway SETUP Telegram "]
+                           ["/cron show x -h" "Usage: /cron [jobs|show ID|run ID]" "/cron show x "]
+                           ["/snapshots delete foo --help" "Usage: /snapshots [" "/snapshots delete foo "]
+                           ["/snapshots rename help new -h" "Usage: /snapshots [" "/snapshots rename help new "]
+                           ["/think high now -h" "Usage: /think [EFFORT]" "/think high now "]]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (commands/execute-slash-command model line)
+    (check (string/has-prefix? usage (status-said model)) (string line ": " (status-said model)))
+    (check (= (string/ascii-lower kept) (string/ascii-lower (editor/value (model :editor)))) (string line " puts back: " (editor/value (model :editor))))
+    (check (nil? (dialog/current model)) (string line ": nothing opens")))
+  (check (all |(string/has-prefix? "/api/gateway/target" $) called) (string/format "nothing run: %q" called))
+  (each line ["rename my -h name" "rename my name -h" "btw what is -h" "btw what does ls -h" "goal list what ls takes with -h" "snapshots rename foo help"]
+    (def [name args] (slash/parse-slash-input (string "/" line)))
+    (check (not (slash/help-word? args (slash/find-command name))) (string "/" line " keeps its words")))
+  (slash/set-gateway-commands [])
+  (set commands/api-call was))
 
 (finish)

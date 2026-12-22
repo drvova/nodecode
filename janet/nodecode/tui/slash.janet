@@ -309,29 +309,42 @@
         (array/push out [said (truthy? hole) hole]))))
   out)
 
+(defn- arg-words
+  "The words of ARGS, split at blanks and tabs."
+  [args]
+  (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (or args "")))))
+
 (defn help-word?
-  "Whether ARGS asks for a command's usage: help or ? alone, or a help flag
-  (verbs/help-flag?: --help, -h, -help), alone, before words, or a help
-  flag, a lone ? or help after a verb's one word (`setup -h', `high ?',
-  `high help'): an option, never a name, a path or a channel; `help me'
-  stays words, a question or a name.  SENTENCE (a command whose words are
-  any text: takes-text?) keeps `what ?' and `my help' its words."
-  [args &opt sentence]
-  (def a (string/ascii-lower (string/trim (or args ""))))
-  (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " a))))
-  (or (truthy? (index-of a ["help" "?"])) (verbs/help-flag? (first words))
-      (and (= 2 (length words))
-           (or (verbs/help-flag? (words 1)) (and (not sentence) (truthy? (index-of (words 1) ["?" "help"])))))))
+  "Whether ARGS asks for the usage of command E (its catalog entry, when
+  known): help or ? alone; a help flag (verbs/help-flag?: --help, -h,
+  -help) alone or before words; or, after the words of one choice
+  (`setup -h', `high ?', `7 days help'), a help flag, ? or help: an option,
+  never a name, a path or a channel.  `help me' stays words, a question or
+  a name.  A command whose words are any text (takes-text?) keeps `what ?'
+  and `what does ls -h' its words.  One whose choices are known takes a
+  flag at the end after any words (`setup telegram -h', `show ID -h'); a
+  cell command that names no :args may take text, and keeps them."
+  [args &opt e]
+  (def words (arg-words (string/ascii-lower (or args ""))))
+  (def lead (drop -1 words))
+  (def final (last words))
+  (def sentence (takes-text? e))
+  (defn one-choice? []
+    (or (one? (length lead)) (find |(= (string/join lead " ") ($ 0)) (arg-choices e))))
+  (truthy? (or (verbs/help-flag? (first words))
+               (if (verbs/help-flag? final)
+                 (or (one-choice?) (and e (not sentence) (or (e :args) (not= :gateway (e :owner)))))
+                 (and (index-of final ["?" "help"])
+                      (or (empty? lead) (and (not sentence) (one-choice?))))))))
 
 (defn help-lead
-  "The words of ARGS before its help word (help-word?), the line a usage
-  answer puts back to type on: `setup' of `setup -h', empty for `-h',
-  `help' or `-h extra'."
+  "The words before the help word of ARGS, which ask for help (help-word?):
+  the line a usage answer puts back to type on.  `setup' of `setup -h',
+  `7 days' of `7 days -h', empty for `-h', `help' or `-h extra'."
   [args]
-  (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/trim (or args ""))))))
-  (def at (or (find-index |(let [w (string/ascii-lower $)] (or (verbs/help-flag? w) (index-of w ["help" "?"]))) words)
-              (length words)))
-  (string/join (array/slice words 0 at) " "))
+  (def words (arg-words args))
+  (if (verbs/help-flag? (string/ascii-lower (get words 0 ""))) ""
+    (string/join (drop -1 words) " ")))
 
 (defn usage-text
   "The usage line of NAME (as typed, an alias say): /NAME, the words it
