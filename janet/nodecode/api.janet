@@ -538,7 +538,6 @@
                           (side/effort-refusal effort :provider (p "provider") :model (p "model")))]
            (refuse 400 "effort_unsupported" why))
          (def old (pin-of sid))
-         (pin! sid @{"provider" (old "provider") "model" (old "model") "effort" effort})
          # the default follows when the session runs on the default's model:
          # a rung, or Default (null), the model's own -- a default effort left
          # behind would answer for the session's none.  A session pinned to
@@ -546,13 +545,21 @@
          # model's ladder, not the default's.
          (def runs (provider/target (tabseq [[k v] :pairs old :when v] k v)))
          (def d (provider/target))
-         (when (and (= (runs "provider") (d "provider")) (= (runs "model") (d "model")))
-           (if effort
-             (set-default! nil nil effort)
-             (when (config/get-in ["general" "default_model" "effort"])
-               (config/set-in! ["general" "default_model" "effort"] :remove))))
+         (def follows (and (= (runs "provider") (d "provider")) (= (runs "model") (d "model"))))
+         # Null waits for the default to let its rung go: where that cannot be
+         # written it is refused, the session as it was.
+         (when (and follows (nil? effort) (config/get-in ["general" "default_model" "effort"]))
+           (config/set-in! ["general" "default_model" "effort"] :remove))
+         (pin! sid @{"provider" (old "provider") "model" (old "model") "effort" effort})
+         # A rung is the session's by now: a default that cannot be written is
+         # said beside it, as the model route says it.
+         (def why (when (and follows effort)
+                    (try (do (set-default! nil nil effort) nil) ([e] (string e)))))
          (broadcast-model-changed sid)
-         (target-json sid)))
+         (def out (target-json sid))
+         (when follows (put out "shared_config" (if why "failed" "saved")))
+         (when why (put out "shared_config_error" why))
+         out))
 
 (defn- model-json []
   (def t (provider/target))

@@ -272,6 +272,7 @@ export const ZH = {
   "Couldn't rename the session: {why}": "无法重命名会话：{why}",
   "Couldn't save the Markdown: {why}": "无法保存 Markdown：{why}",
   "Couldn't set reasoning to {value}: {why}": "无法把推理设为 {value}：{why}",
+  "This session reasons at {value}; the default was not saved: {why}": "本会话的推理为 {value}；默认值未保存：{why}",
   "Couldn't start a session: {why}": "无法开启会话：{why}",
   "Couldn't switch to {model}: {why}": "无法切换到 {model}：{why}",
   "Couldn't upload {name}: {why}": "无法上传 {name}：{why}",

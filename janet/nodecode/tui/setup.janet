@@ -374,8 +374,9 @@
              (set landing true)
              (models/apply-effort model effort
                                   (fn [model ok]
-                                    (if ok (note run (string "reasoning effort: " (or effort "provider default")))
-                                      (caveat run "reasoning effort was not saved"))
+                                    (def unsaved (and ok (models/unsaved-default ok)))
+                                    (if (and ok (not unsaved)) (note run (string "reasoning effort: " (or effort "provider default")))
+                                      (caveat run (string "reasoning effort was not saved" (if unsaved (string ": " unsaved) ""))))
                                     (when (= step (dialog/current model)) (finish model))))))
          :context (setup-context run :effort "Choose reasoning effort")
          :hint "enter select  esc keep current  ← back  ↑↓ navigate"

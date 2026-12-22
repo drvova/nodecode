@@ -389,6 +389,12 @@
                 (api-call model "POST" "/api/gateway/failover" {"chain" left}
                           (fn [model r] (then model (not (r :error)))))))))
 
+(defn unsaved-default
+  "Why the default a pick moves too was not saved, from the route's answer
+  V; nil when it was, or the pick moves none."
+  [v]
+  (when (= "failed" (v "shared_config")) (v "shared_config_error")))
+
 (defn land-model
   "Land the picked [provider model]: LANDS :session pins this session and
   makes it the default, and the line says new sessions start on it too when
@@ -423,10 +429,11 @@
                                  (string "Model: " shown (if moved ", for new sessions too" "")))
                            (if left " (taken out of the backups: a backup must be another model)" "")
                            (effort-dropped-text v))
-              held (and quiet (not= "failed" (v "shared_config")))]
+              unsaved (unsaved-default v)
+              held (and quiet (not unsaved))]
           (paint/refresh-target model)
           (unless held
-            (show-pick model (string said (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") ""))))
+            (show-pick model (string said (if unsaved (string " (not saved: " unsaved ")") ""))))
           (when then (then model tokens (when held said))))))))
 
 (defn- in-order?
@@ -835,10 +842,17 @@
                                  (show model (string said ": nothing answers there yet, so judgments go without it")
                                        :error-p true)))))))))
 
+(defn- unsaved-effort-text
+  "What an effort's line adds when the session took it and the default did
+  not (`unsaved-default'); empty otherwise."
+  [v]
+  (if-let [why (unsaved-default v)] (string " (not saved as the default: " why ")") ""))
+
 (defn apply-effort
   "Land EFFORT (nil: the model's own) on this session from its next turn,
   and as the default when the session runs on the default's model; with
-  DEFAULT, on the default model alone (/settings).  THEN gets the model and
+  DEFAULT, on the default model alone (/settings), where a default that
+  could not be saved is a refusal: nothing changed.  THEN gets the model and
   the route's answer, or false when it refused.  BACK, the ladder it was
   picked on, is where a refusal is read (dialog/back-refused)."
   [model effort then &named default back]
@@ -847,7 +861,9 @@
     |(api-call model "POST" (if default "/api/gateway/model" (string "/api/gateway/sessions/" (m/session-id model) "/effort"))
                {"effort" (or effort :null)} $)
     (fn [model v]
-      (if (v :error) (do (dialog/back-refused model back (v :error)) (then model false))
+      (def why (or (v :error)
+                   (when-let [unsaved (and default (unsaved-default v))] (string "Reasoning effort not saved: " unsaved))))
+      (if why (do (dialog/back-refused model back why) (then model false))
         (do (paint/refresh-target model) (then model v))))))
 
 (defn effort-landed-text
@@ -856,7 +872,8 @@
   comes to is on that row and in the footer, and a line long enough to
   name it too would push the keys off /settings' key row at 80 columns.
   ANSWER, the session's target as the route then gave it: on a model other
-  than the default's the rung is this session's alone, and says so.
+  than the default's the rung is this session's alone, and says so; so it does
+  where the default could not be saved, with why.
   WAS, the rung set before it (:default for none) when known: the same one
   is said as already set."
   [model effort answer &opt was]
@@ -865,7 +882,8 @@
   (def own (and (dictionary? base)
                 (not (and (= (base "provider") (answer "provider")) (= (base "model") (answer "model"))))))
   (string (if already "Reasoning effort is already " "Reasoning effort: ") (or effort "Default")
-          (if own ", for this session" "")))
+          (if (or own (unsaved-default answer)) ", for this session" "")
+          (unsaved-effort-text answer)))
 
 (defn open-effort-view
   "The target's reasoning ladder: ON-EFFORT (model effort) takes the pick,
@@ -998,7 +1016,7 @@
                   (fn [model effort]
                     (apply-effort model effort
                                   (fn [model ok]
-                                    (when ok (show-pick model (string said " · reasoning effort: " (or effort "Default")))))
+                                    (when ok (show-pick model (string said " · reasoning effort: " (or effort "Default") (unsaved-effort-text ok)))))
                                   :back ladder))
                   :on-cancel (fn [model] (show-pick model said))))
     (composer/say-late model (string said " · /think sets its effort"))))
@@ -1396,6 +1414,6 @@
                       next (efforts (if at (% (inc at) (length efforts)) 0))]
                   (apply-effort model next
                                 (fn [model answer]
-                                  (when answer (show model (string (effort-landed-text model next answer) " · shift+tab for the next")))))))))
+                                  (when answer (show model (string (effort-landed-text model next answer) " · shift+tab for the next") :wrap true))))))))
   nil)
 

@@ -2247,6 +2247,7 @@ async function chooseEffort(value, session = state.current) {
   try {
     const target = await api("POST", `/api/gateway/sessions/${encodeURIComponent(session)}/effort`, { effort: value || null });
     if (session === state.current && target?.model) { state.target = target; renderModel(); }
+    if (target?.shared_config === "failed") toast(t("This session reasons at {value}; the default was not saved: {why}", { value: value || t("Default"), why: target.shared_config_error }), { error: true });
   } catch (error) {
     toast(t("Couldn't set reasoning to {value}: {why}", { value: value || t("Default"), why: error.message }), { error, retry: () => chooseEffort(value, session) });
   }

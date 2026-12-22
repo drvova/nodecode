@@ -1830,4 +1830,22 @@
       (check (= providers (dialog/current model)) "the answer that comes late moves nothing")
       (check (= "made-up-old" (secrets/saved-key "slow")) "the key before stands"))))
 
+(deftest "setup: an effort whose default could not be saved holds the last page, with why"
+  (configure {"providers" {"loop" {"sdk" "openai" "base_url" "http://127.0.0.1:9/v1"}}})
+  (setup/decline-worlds (map |(($ :world) :name) (setup/offered-worlds)))
+  (def was models/api-call)
+  (set models/api-call (fn [model method path body then]
+                         (if (string/has-suffix? "/effort" path)
+                           (then model @{"provider" "loop" "model" "large" "shared_config" "failed" "shared_config_error" "nothing was saved, since the disk is full"})
+                           (surface model method path body then))))
+  (defer (set models/api-call was)
+    (def model (frame-model 100 30))
+    (setup/open-setup model)
+    (choose model "loop")
+    (choose model "large")
+    (choose model "high")
+    (check (= "Setup" ((dialog/current model) :title)) (context model))
+    (check (panel-says? model "reasoning effort was not saved: nothing was saved, since the disk is full") (panel-text model))
+    (check (not (panel-says? model "reasoning effort: high")) "not said as landed")))
+
 (finish)
