@@ -278,15 +278,27 @@
     (text-rules-refusal (setting :spawn) (if (= mode :command) (command-lines text) (loose-lines text)))))
 
 (defn call-shown
-  "What the question shows of a call: the commands it runs, else the call."
+  "What the question shows of a call, whole: Allow once runs all of it.  A
+  call that only runs one command shows that command; any other shows its
+  form as written, then each of the strings it carries."
   [form-text strings]
-  (def text (or (get (call-commands form-text strings) 0) (whole-call-text form-text strings)))
-  (if (> (length text) 1500) (string (string/slice text 0 1500) " ...") text))
+  (def forms (or (read-forms form-text) []))
+  (def call (first forms))
+  (or (and (= 1 (length forms)) (tuple? call) (spawn-operator? (get call 0))
+           # A setting beside the command (:dir) is part of the call too.
+           (not (find keyword? call))
+           (spawn-call-command call strings))
+      (string/join [form-text
+                    ;(seq [[name text] :pairs (if (dictionary? strings) strings {})]
+                       (string "\n($ \"" name "\"):\n" text))]
+                   "\n")))
 
 (defn ask-before-run
-  "With `ask' on, ask whether the call REFUSAL matched may run once.
+  "With `ask' on, ask whether the call REFUSAL matched may run once, on the
+  question board of the call's session SESSION-ID: the hook runs outside
+  the eval, so no context names it.
   => [answer why]: why :off, :nobody, :timeout or :answered."
-  [refusal form-text strings]
+  [refusal form-text strings session-id]
   (if (not (setting :ask))
     [nil :off]
     # The rule and its reason; the command itself is the detail beneath.
@@ -294,6 +306,7 @@
                           (string/slice refusal 0 (or (string/find " matched \"" refusal) (length refusal))))
                   :detail (call-shown form-text strings)
                   :choices [allow-once deny]
+                  :session-id session-id
                   :seconds (max 5 (or (setting :ask-seconds) 120)))))
 
 (defn refusal-text
@@ -318,7 +331,7 @@
   (def refusal (or (spawn-refusal text strings)
                    (text-rules-refusal (setting :anywhere) (whole-call-text text strings))))
   (if refusal
-    (let [[answer why] (ask-before-run refusal text strings)]
+    (let [[answer why] (ask-before-run refusal text strings (op :session-id))]
       (if (= answer allow-once)
         (next op)
         [(refusal-text refusal answer why) true]))
