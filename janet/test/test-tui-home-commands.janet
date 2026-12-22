@@ -378,6 +378,11 @@
   (run-line model "/evict")
   (check (nil? (dialog/current model)) "no menu opens")
   (check (= "A turn is running: Esc stops it, then /evict" (status-said model)) (status-said model))
+  (check (= "/evict" (string/trim (editor/value (model :editor)))) "the bare command is kept too")
+  (editor/reset (model :editor))
+  (run-line model "/compact")
+  (check (= "A turn is running: Esc stops it, then /compact" (status-said model)) (status-said model))
+  (check (= "/compact" (string/trim (editor/value (model :editor)))) "by the name it was typed by")
   (check (empty? calls) "the gateway is not asked")
   (put model :turn-in-flight nil))
 

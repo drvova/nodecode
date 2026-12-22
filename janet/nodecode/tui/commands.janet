@@ -2518,9 +2518,7 @@
                             (refuse-args model "evict" args (verbs/no-such-text "amount" t (string "/" (said-name "evict") " takes all, half, a quarter, three quarters, a percent or through TURN (" example ")")
                                                                 :near (get (verbs/resolve-choice t amount-words) 1)))
                             # Known here: the gateway would only refuse it, in its own words.
-                            (model :turn-in-flight) (let [why (tree/turn-running-text (string/trimr line))]
-                                                      (if (empty? t) (composer/show-status model why :while-turn true)
-                                                        (composer/refuse-line model line why :while-turn true)))
+                            (model :turn-in-flight) (composer/refuse-line model line (tree/turn-running-text (string/trimr line)) :while-turn true)
                             (empty? t) (open-evict-dialog model)
                             (home/api-call model "POST" (string "/api/gateway/sessions/" (m/session-id model) "/evict")
                                       (if through {"through" through} {"percent" percent})
