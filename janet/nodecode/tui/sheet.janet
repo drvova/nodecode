@@ -486,6 +486,20 @@
       (when badge
         (canvas/write canvas (- (+ x w) bw) r (badge 0) (sheet-ink (badge 1) :ground g))))))
 
+(defn- whole-lines
+  "PARAGRAPHS, [TEXT TONE] each, wrapped to W columns in at most H rows, as
+  [LINE TONE] rows: those that fit whole, from the first on, so that none
+  stops mid-sentence; a first one taller than H is cut, an … at its end."
+  [paragraphs w h]
+  (def rows @[])
+  (each [words tone] paragraphs
+    (def lines (if (empty? words) [""] (theme/wrapped-lines words w)))
+    (def whole (<= (+ (length rows) (length lines)) h))
+    (when (or whole (empty? rows))
+      (array/concat rows (map |[$ tone] (theme/cap-lines lines (max 0 h) w))))
+    (unless whole (break)))
+  rows)
+
 (defn- detail
   "The chosen item laid open on GROUND: its label, its lines wrapped and
   scrolled, a scroll mark in its last column.  The blank under the label
@@ -507,11 +521,9 @@
       # says in the wide pane what the list's column only names.
       (when-let [[title & lines] (and (empty? (list-sheet-visible sheet)) (sheet :empty-detail))]
         (canvas/write canvas x top (text/clip title w) (sheet-ink :title :ground ground :bold true))
-        (def [gap rows] (fitted (mapcat (fn [[text tone]]
-                                          (map |[$ tone] (if (empty? text) [""] (theme/wrapped-lines text w))))
-                                        lines)))
-        (for i 0 (min (length rows) (- h gap))
-          (def [text tone] (rows i))
+        (def [gap rows] (fitted (whole-lines lines w math/inf)))
+        (eachp [i [text tone]] (if (<= (length rows) (- h gap)) rows
+                                 (whole-lines (filter |(not (empty? ($ 0))) lines) w (- h gap)))
           (canvas/write canvas x (+ top gap i) text (sheet-ink (or tone :foreground) :ground ground))))
       (when-let [item (list-sheet-chosen sheet)]
         (canvas/write canvas x top (text/clip (item :label) w) (sheet-ink :title :ground ground :bold true))
@@ -547,19 +559,17 @@
         # WHOLE, the one pane a narrow sheet has: the empty detail's words
         # too, which the wide one lays beside the list.
         (def query (or (sheet :query) ""))
-        (def said (cond
-                    # Items there, none matching: the search, not the list, is empty.
-                    (and (not (empty? query)) (not (empty? (or (sheet :items) []))))
-                    [(dialog/no-match-text query)]
-                    (if-let [[_ & more] (and whole (sheet :empty-detail))]
-                      [(sheet :empty-label) ;(seq [[t] :in more :when (not (empty? t))] t)]
-                      [(sheet :empty-label)])))
-        (var r top)
-        (each text said
-          (each line (theme/wrapped-lines text (dec w))
-            (when (< r (+ top h))
-              (canvas/write canvas (inc x) r line (sheet-ink :muted :ground ground))
-              (++ r)))))
+        (def label (cond
+                     # Items there, none matching: the search, not the list, is empty.
+                     (and (not (empty? query)) (not (empty? (or (sheet :items) []))))
+                     (dialog/no-match-text query)
+                     (sheet :empty-label)))
+        (def more (if (and whole (= label (sheet :empty-label)))
+                    (filter |(not (empty? ($ 0))) (drop 1 (or (sheet :empty-detail) [])))
+                    []))
+        (def named (whole-lines [[label]] (dec w) h))
+        (eachp [i [line]] [;named ;(whole-lines more (dec w) (- h (length named)))]
+          (canvas/write canvas (inc x) (+ top i) line (sheet-ink :muted :ground ground))))
       (put sheet :offset
            (list/paint canvas x top w h (length v) sel (sheet :offset)
                        (fn [at r selected]

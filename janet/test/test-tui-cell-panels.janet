@@ -339,4 +339,32 @@
   (check (rows-carry? rows "No servers configured") (string/join rows "\n"))
   (check (deep= @["esc"] (map first (sheet/sheet-keys (dialog/current model)))) (string/format "%q" (sheet/sheet-keys (dialog/current model)))))
 
+(deftest "/cron: with no jobs, a short window explains in whole sentences, or cuts the first with an …"
+  (slash/set-gateway-commands [{"name" "cron" "description" "Scheduled jobs"}])
+  (set cell-panels/api-call (fn [model method path body then] (then model @{"jobs" @[]})))
+  (defn words [w h]
+    (def model (frame-model w h))
+    (slash-line model "/cron")
+    (def rows (map |(string/trim (string/replace-all "▌" "" $)) (sheet-rows model)))
+    (def from (find-index |(= "No jobs yet" $) rows))
+    (def till (find-index |(string/find "close" $) rows))
+    (filter |(not (empty? $)) (array/slice rows (inc from) till)))
+  (each [w h] [[40 7] [40 8] [30 9]]
+    (def said (words w h))
+    (check (string/has-suffix? "inbox”." (last said)) (string/format "%dx%d ends on its first sentence: %q" w h said)))
+  (check (string/has-suffix? "remove it." (last (words 40 14))) "both, where they fit")
+  (each [w h] [[20 6] [40 14] [40 10] [40 9] [30 8] [30 7] [24 12]]
+    (def said (words w h))
+    (check (or (empty? said) (string/has-suffix? "." (last said)) (string/has-suffix? "…" (last said)))
+           (string/format "%dx%d stops at a sentence's end or an …: %q" w h said)))
+  (check (string/has-suffix? "…" (last (words 20 6))) (string/format "20x6 marks the cut: %q" (words 20 6)))
+  # The wide sheet's pane, beside the list: 100x7 has the rows of the first alone.
+  (each [h second] [[7 false] [8 false] [9 true]]
+    (def model (frame-model 100 h))
+    (slash-line model "/cron")
+    (def rows (sheet-rows model))
+    (check (rows-carry? rows "sum up my inbox”.") (string/format "100x%d: the first sentence whole: %q" h rows))
+    (check (= second (truthy? (rows-carry? rows "Each job runs")) (truthy? (rows-carry? rows "remove it.")))
+           (string/format "100x%d: the second whole or not at all: %q" h rows))))
+
 (finish)
