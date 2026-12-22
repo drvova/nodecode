@@ -339,6 +339,8 @@ from the reference build:
 - `turn.completed` carries `turn-number` and `message-count`.
 - `item_delta` streams `text`, `reasoning`, and `tool_call` with its
   accumulated arguments.
+  A `session_stream_resumed` of a session whose reply is streaming is followed
+  by the round's stream so far, from its start.
 
 Eval results match upstream's format:
 - One form answers with its bare value.

@@ -149,8 +149,9 @@
 
 (defn ingest-stream-body
   "Coalesce a streamed assistant delta of KIND into the adjacent tail row of
-  that kind, or open one.  Adjacency is strict."
-  [state kind text &named turn-id]
+  that kind, or open one.  Adjacency is strict.  ELAPSED-MS, how long a
+  thought had taken when this client attached to it."
+  [state kind text &named turn-id elapsed-ms]
   (def tail (last-tail-row state))
   (put state :retry-status nil)
   (if (and tail (= tail (open-tail-row state kind turn-id :role "assistant")))
@@ -159,7 +160,7 @@
       (put tail :text-rev (inc (tail :text-rev))))
     (do (end-thinking tail)
       (tail-row state {:kind kind :role "assistant" :retention :live-only :turn-id turn-id
-                       :text (buffer text) :started-at (and (= kind :reasoning) (os/clock :monotonic))})))
+                       :text (buffer text) :started-at (and (= kind :reasoning) (- (os/clock :monotonic) (/ (or elapsed-ms 0) 1000)))})))
   state)
 
 (defn retry-status
@@ -1011,7 +1012,7 @@
   (def state (or state (make-state)))
   (case (delta "type")
     "text" (ingest-stream-body state :text (or (delta "text") "") :turn-id turn-id)
-    "reasoning" (ingest-stream-body state :reasoning (or (delta "text") "") :turn-id turn-id)
+    "reasoning" (ingest-stream-body state :reasoning (or (delta "text") "") :turn-id turn-id :elapsed-ms (delta "elapsed_ms"))
     "tool_call" (ingest-stream-tool state (delta "index") (delta "name") (delta "arguments") :turn-id turn-id)
     "stream_reset" (ingest-stream-reset state :turn-id turn-id :retry (retry-status (delta "retry")))
     state)

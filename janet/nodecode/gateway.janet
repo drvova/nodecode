@@ -309,10 +309,12 @@
   (shown-events sid |(not (checkpoint/replay-suppressed $))))
 
 (defn- open-rows!
-  "Fold SID's log into CLIENT's rows of it and send them whole (reset)."
+  "Fold SID's log, and what its running round has streamed, into CLIENT's rows
+  of it and send them whole (reset)."
   [client sid]
   (def running (turn/running-turn sid))
   (def view (rows/fold-all sid (visible-events sid) running))
+  (each payload (turn/streamed-so-far sid) (rows/fold-delta! view payload))
   (unless (client :rows) (put client :rows @{}))
   (put-in client [:rows sid] view)
   (send-rows! client sid))
@@ -357,6 +359,10 @@
           (put-in client [:subs sid] true)
           (unless (and (dictionary? s) (s "live_only"))
             (replay! client sid (when (dictionary? s) (s "cursor")))
+            # The running round's stream so far is in no fact yet: sent from
+            # its start in the step that attached the client, so the deltas
+            # after go on from it.
+            (each payload (turn/streamed-so-far sid) (send! client payload sid))
             # The band is live-only: replay never seeds it, so the evals
             # still running come as one snapshot frame each.
             (each payload (execs/session-snapshots sid) (send! client payload sid))

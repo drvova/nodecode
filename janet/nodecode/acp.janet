@@ -422,6 +422,30 @@
           (respond-error agent (pending :id) -32603
                          (or (text (payload "detail")) (text (payload "error")) "the turn failed")))))
 
+# What the client was sent of the running round: :said and :thought, as they
+# stream.  A replay is followed by the round's stream from its start, so what
+# was heard before it (:heard) is not sent again.
+
+(defn- forget-stream [session]
+  (merge-into session {:said "" :thought "" :heard @{}}))
+
+(defn- heard
+  "What the client has of SESSION's round under KEY, :said or :thought."
+  [session key]
+  (or (get-in session [:heard key]) (session key)))
+
+(defn- hear
+  "Take T, streamed under KEY; what of it the client does not have yet."
+  [session key t]
+  (def now (string (session key) t))
+  (put session key now)
+  (def before (get-in session [:heard key]))
+  (cond (nil? before) t
+        (string/has-prefix? now before) ""
+        (do (put-in session [:heard key] nil)
+          # An attempt that began again while the link was down says other words.
+          (if (string/has-prefix? before now) (string/slice now (length before)) now))))
+
 (defn- on-fact
   "Send the client what FACT, one durable fact of SESSION, says: as HISTORY
   (a load's replay) or as it lands."
@@ -446,16 +470,14 @@
     "turn.assistant_message_completed"
     (let [message (payload "message")]
       (chunk agent session "agent_thought_chunk"
-             (unsaid (if history "" (session :thought)) (thinking-text message payload)))
+             (unsaid (if history "" (heard session :thought)) (thinking-text message payload)))
       (chunk agent session "agent_message_chunk"
-             (unsaid (if history "" (session :said)) (message-text message)))
-      (put session :said "")
-      (put session :thought ""))
+             (unsaid (if history "" (heard session :said)) (message-text message)))
+      (forget-stream session))
     "turn.tool_call_started" (send-update agent session (tool-call payload))
     "turn.tool_result" (send-update agent session (tool-result payload))
     (when (index-of kind store/terminal-kinds)
-      (put session :said "")
-      (put session :thought "")
+      (forget-stream session)
       (unless history (turn-ended agent session turn kind payload)))))
 
 (defn- title-update
@@ -488,6 +510,10 @@
     (when final
       (when-let [c (frame "cursor")] (put session :cursor (max c (or (session :cursor) 0))))
       (put session :replay :quiet)
+      (each k [:said :thought]
+        (def had (heard session k))
+        (put-in session [:heard k] (unless (empty? had) had))
+        (put session k ""))
       (unless resumed (title-update agent session (text (payload "title"))))
       (when-let [id (session :opening)]
         (put session :opening nil)
@@ -519,12 +545,10 @@
   (def delta (or (payload "delta") {}))
   (def t (if (string? (delta "text")) (delta "text") ""))
   (case (delta "type")
-    "text" (do (put session :said (string (session :said) t))
-             (chunk agent session "agent_message_chunk" t))
-    "reasoning" (do (put session :thought (string (session :thought) t))
-                  (chunk agent session "agent_thought_chunk" t))
+    "text" (chunk agent session "agent_message_chunk" (hear session :said t))
+    "reasoning" (chunk agent session "agent_thought_chunk" (hear session :thought t))
     # A retry voids what its attempt streamed: the next streams anew.
-    "stream_reset" (do (put session :said "") (put session :thought ""))
+    "stream_reset" (forget-stream session)
     nil))
 
 (defn- subscribe
@@ -726,7 +750,7 @@
 
 (defn- new-session-record [id cwd &named replay opening]
   @{:id id :cwd cwd :ws nil :link :attaching :cursor nil :replay (or replay :quiet)
-    :opening opening :prompt nil :turns @[] :commands @[] :said "" :thought ""
+    :opening opening :prompt nil :turns @[] :commands @[] :said "" :thought "" :heard @{}
     :begun false :pick nil :questions @{}})
 
 (defn- open-session

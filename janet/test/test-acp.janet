@@ -313,6 +313,27 @@
   (os/proc-kill holder)
   (os/proc-wait holder))
 
+(deftest "a session attached again mid-reply goes on where its client was, no word said twice"
+  # The frames a link gets, folded in a process of their own: what the
+  # client reads is its stdout.
+  (def script ```
+(def acp (require "/nodecode/acp"))
+(defn private [name] (get-in acp [name :value]))
+(def agent @{:next-id 0 :asked @{}})
+(def session ((private 'new-session-record) "s-1" "/"))
+(defn frame [payload] ((private 'on-frame) agent session {"payload" payload}))
+(defn say [text] (frame {"type" "item_delta" "turn_id" "t1" "delta" {"type" "text" "text" text}}))
+(defn attached [] (frame {"type" "session_stream_resumed" "resumed_after" 1 "accumulated_frames" [] "replay_chunk_index" 0 "replay_chunk_final" true}))
+(defn answer [text] (frame {"type" "session_stream_event" "frame" {"turn_id" "t1" "event" {"type" "turn.assistant_message_completed"
+  "payload" {"message" {"role" "assistant" "content" text}}}}}))
+(say "The first ") (say "words") (attached) (say "The fir") (say "st words, and ") (say "more.") (answer "The first words, and more.")
+(say " Then") (attached) (answer " Then this.")
+(say " Cut") (attached) (say " Another try.") (answer " Another try.")
+```)
+  (def r (util/run ["janet" "-e" script] :env env))
+  (def said (texts (map json/decode (filter |(not (empty? $)) (string/split "\n" (r :out))))))
+  (check (= "The first words, and more. Then this. Cut Another try." said) (string/format "%q %s" said (r :err))))
+
 (deftest "acp takes no session id"
   (def r (util/run [;self "acp" "s-x"] :env env))
   (check (= 2 (r :code)) (r :err)))

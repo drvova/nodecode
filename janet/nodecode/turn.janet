@@ -118,25 +118,57 @@
 (defn- append [sid type payload &opt turn-id command-id]
   (store/append (organism/store) sid type payload :turn-id turn-id :command-id command-id))
 
-(defn- delta-publisher
-  "A provider's deltas as the gateway's item_delta frames: text, reasoning,
-  and tool calls whose arguments accumulate as they stream."
-  [sid turn-id]
-  (def calls @{})
-  (fn [d]
-    (def i (d "index"))
-    (def delta
-      (case (d "kind")
-        "text" @{"type" "text" "text" (d "text")}
-        "thinking" @{"type" "reasoning" "text" (d "text")}
-        "tool_call" (do (put calls i @{"name" (d "name") "arguments" @""})
-                      @{"type" "tool_call" "index" i "name" (d "name") "arguments" ""})
-        "tool_input" (when-let [c (calls i)]
-                       (buffer/push (c "arguments") (or (d "text") ""))
-                       @{"type" "tool_call" "index" i "name" (c "name") "arguments" (string (c "arguments"))})
-        nil))
-    (when delta
-      (organism/publish @{"type" "item_delta" "session_id" sid "turn_id" turn-id "delta" delta} sid))))
+(defn- delta-frame
+  "DELTA of TURN's running round as the gateway's item_delta frame."
+  [turn delta]
+  @{"type" "item_delta" "session_id" (turn :sid) "turn_id" (turn :id) "delta" delta})
+
+(defn- part-delta
+  "PART of a streaming round as a delta: whole, or of its text only TEXT, the
+  newest.  A call's arguments always go whole."
+  [part &opt text]
+  (if (= "tool_call" (part :type))
+    @{"type" "tool_call" "index" (part :index) "name" (part :name) "arguments" (string (part :text))}
+    @{"type" (part :type) "text" (string (or text (part :text)))}))
+
+(defn- stream-delta
+  "Add the provider's delta D to what TURN's round has streamed (:partial, its
+  thoughts, texts and calls in order) and publish it."
+  [turn d]
+  (def parts (turn :partial))
+  (def text (or (d "text") ""))
+  (defn part-of [kind]
+    (def newest (last parts))
+    (if (and newest (= kind (newest :type))) newest
+      (last (array/push parts @{:type kind :text @"" :started (util/monotonic)}))))
+  (def part
+    (case (d "kind")
+      "text" (part-of "text")
+      "thinking" (part-of "reasoning")
+      "tool_call" (last (array/push parts @{:type "tool_call" :index (d "index") :name (d "name") :text @"" :started (util/monotonic)}))
+      "tool_input" (find |(and (= "tool_call" ($ :type)) (= (d "index") ($ :index))) (reverse parts))))
+  (when part
+    (buffer/push (part :text) text)
+    (organism/publish (delta-frame turn (part-delta part text)) (turn :sid))))
+
+(defn- stream-afresh
+  "What TURN's round has streamed is void: another attempt streams it from
+  its start."
+  [turn]
+  (put turn :partial @[]))
+
+(defn streamed-so-far
+  "The item_delta frames that bring a client attaching now to where SID's
+  running round is: all it has streamed, which no fact holds yet.  A thought
+  says how long it took (elapsed_ms)."
+  [sid]
+  (def turn (get (rt sid) :turn))
+  (def parts (or (get turn :partial) []))
+  (seq [i :range [0 (length parts)]]
+    (def delta (part-delta (parts i)))
+    (when (= "reasoning" (delta "type"))
+      (put delta "elapsed_ms" (math/round (* 1000 (- (get-in parts [(inc i) :started] (util/monotonic)) ((parts i) :started))))))
+    (delta-frame turn delta)))
 
 (defn- assistant-wire
   "BLOCKS (the turn's content blocks) as the protocol's assistant message:
@@ -615,9 +647,9 @@
     (when (turn :cancel-asked) (error registry/cancel-signal))
     # The attempt's first and last delta: its wait and its streaming time.
     (def clock @{})
-    (def publish (delta-publisher sid tid))
-    # The round's streamed answer so far, what a cancel keeps (finish-turn).
-    (put turn :partial @"")
+    # The round so far: what a client attaching now is sent (streamed-so-far)
+    # and a cancel keeps (keep-partial).
+    (put turn :partial @[])
     # The provider's context rejections this round has recovered from: past
     # context/max-overflow-recoveries the rejection is no longer stopped
     # before the failover chain, and walks the chain and the retry ladder
@@ -631,6 +663,8 @@
       (def spent @{:provider (t "provider") :model (t "model") :chars 0
                    :prompt (fn [] (provider/estimate-tokens system msgs tools))})
       (put turn :partial-round spent)
+      # The request before was answered and is asked again over a smaller context.
+      (unless (empty? (turn :partial)) (stream-afresh turn))
       # a cache refresh due meanwhile waits: this round reads the prefix
       (cache-warming/with-round-in-flight sid
         (fn []
@@ -644,15 +678,11 @@
                                    (put clock :last now)
                                    (when (index-of (d "kind") ["text" "thinking" "tool_input"])
                                      (put spent :chars (+ (spent :chars) (length (or (d "text") "")))))
-                                   (when (and (= "text" (d "kind")) (turn :partial))
-                                     (buffer/push (turn :partial) (or (d "text") "")))
-                                   (publish d))))
+                                   (stream-delta turn d))))
                              :session sid :recovers (< overflow-recoveries context/max-overflow-recoveries)
                              :on-event (fn [e]
                                          (table/clear clock)
-                                         # a new attempt streams the answer afresh
                                          (when (index-of (e :kind) [:retry :voided])
-                                           (put turn :partial @"")
                                            (put spent :usage nil)
                                            (put spent :chars 0))
                                          (when (= :fallback (e :kind))
@@ -667,7 +697,8 @@
                                            :voided (append sid "turn.attempt_voided"
                                                            (tabseq [k :in [:attempt :reasoning :text :detail :stream-duration-ms :disposition]]
                                                              (string k) (e k)) tid)
-                                           :fallback (append sid "turn.provider_fallback" @{"provider" (e :provider) "model" (e :model) "reason" (e :reason)} tid)))))))
+                                           :fallback (append sid "turn.provider_fallback" @{"provider" (e :provider) "model" (e :model) "reason" (e :reason)} tid))
+                                         (stream-afresh turn))))))
     # The edit context.txt holds is taken at the request boundary, and its
     # receipt reaches the model with the request.
     (when-let [receipt (try (context/sync-workspace st sid tid)
@@ -912,7 +943,7 @@
   message marked interrupted, so the transcript shows it after a reload and
   the next turn's model sees how far it got."
   [sid turn]
-  (def text (string/trimr (string (or (turn :partial) ""))))
+  (def text (string/trimr (string/join (seq [part :in (or (turn :partial) []) :when (= "text" (part :type))] (part :text)))))
   (put turn :partial nil)
   (unless (empty? text)
     (def blocks @[@{"type" "text" "text" text}])

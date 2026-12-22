@@ -1426,6 +1426,47 @@
   (turn/cancel sid (r :turn_id))
   (turn/await-turn sid (r :turn_id) 10))
 
+(deftest "subscribe: a client attaching while a reply streams is sent what it has said so far, once, and then the rest"
+  (def words (string "# The answer\n\n" (string/join (seq [i :range [0 40]] (string "word" i)) " ")))
+  (array/push (m :script) {:reasoning "Weighing one option, then the other, then both again." :text words :chunk-delay 0.02
+                           :tools [{:name "eval" :input {"form" (string "(+ 1 2) # " (string/repeat "a long call " 80))}}]})
+  (array/push (m :script) {:text "Done."})
+  (def sid (turn/new-session :cwd (workspace)))
+  (def clients @{:start (attach sid)})
+  (def r (turn/submit sid (turn/content-of "Answer me")))
+  (defn newest [] (last (get (turn/running-turn sid) :partial [])))
+  (each [when-at kind chars] [[:in-thought "reasoning" 14] [:in-text "text" 60] [:in-call "tool_call" 10]]
+    (wait-until |(let [part (newest)] (and part (= kind (part :type)) (> (length (part :text)) chars))) 10)
+    (put clients when-at (attach sid)))
+  # The page's own: rows folded at the gateway.
+  (def page (attach sid))
+  ((page :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" sid "rows" true}]}})
+  (def first-rows (get-in (wait-until |(find |(= "session_rows" (get-in $ ["payload" "type"])) (page :frames))) ["payload" "rows"]))
+  (turn/await-turn sid (r :turn_id) 20)
+  (def blocks (get-in (find |(= "turn.assistant_message_completed" ($ "type")) (store/session-events (st) sid)) ["payload" "blocks"]))
+  (eachp [when-at c] clients
+    (wait-until |(find |(= "turn.completed" (get-in $ ["payload" "frame" "event" "type"])) (c :frames)))
+    (def heard @{"text" @"" "reasoning" @""})
+    (var call nil)
+    (def tui (ig/make-state))
+    (var drawn nil)
+    (each f (take-until |(= "turn.assistant_message_completed" (get-in $ ["payload" "frame" "event" "type"])) (c :frames))
+      (when (= "item_delta" (get-in f ["payload" "type"]))
+        (def d (get-in f ["payload" "delta"]))
+        (if (= "tool_call" (d "type")) (set call d) (buffer/push (heard (d "type")) (d "text")))
+        (ig/apply-delta tui d (get-in f ["payload" "turn_id"]))
+        (when (and (nil? drawn) (= "text" (d "type"))) (set drawn (string (get (last (ig/transcript-rows tui)) :text))))))
+    (check (= words (string (heard "text"))) (string/format "%v: the whole text, no word lost or doubled: %q" when-at (heard "text")))
+    (check (and drawn (string/has-prefix? "# The" drawn)) (string/format "%v: its first row is the reply's first: %q" when-at drawn))
+    (check (= "Weighing one option, then the other, then both again." (string (heard "reasoning"))) (string/format "%v: %q" when-at (heard "reasoning")))
+    (check (deep= (get (last blocks) "input") (json/decode (get call "arguments" "null"))) (string/format "%v: the call: %q" when-at call))
+    (check (deep= @[:reasoning :text :tool-call] (map |($ :kind) (ig/transcript-rows tui))) (string/format "%v: a row each" when-at))
+    ((c :close)))
+  (def text-row (find |(and (= "text" ($ "kind")) (= "assistant" ($ "role"))) (or first-rows [])))
+  (check (= words (get text-row "text")) (string/format "the page's rows hold the round so far: %q" first-rows))
+  (check (find |(= "tool_call" ($ "kind")) (or first-rows [])) "and its unfinished call")
+  ((page :close)))
+
 (deftest "/export of a fork that went on from an earlier turn names the turn it was forked after, as the transcript does"
   (def sid (turn/new-session :cwd (workspace)))
   (def t1 (ask sid "first of two"))
