@@ -969,9 +969,11 @@
           (open-profiles model :seat name :search search))
         nil)
       :kind :profiles :context (string " " name)
-      # Its folder: another home may go by the same name.
-      :subtitle (string "Removes " (util/home-abbreviated (string/trimr ((profiles/resolve-profile name) :home) "/"))
-                        " whole: store, layer and secrets.")
+      # What goes with it first, for a short window to show, then its
+      # folder: another home may go by the same name.
+      :subtitle (string "Removes its store, layer and secrets, all of "
+                        (util/home-abbreviated (string/trimr ((profiles/resolve-profile name) :home) "/")) ".")
+      :summary-scrolls true
       :hint "enter select  esc cancel"
       :on-cancel (fn [model] (open-profiles model :seat name :search search)))))
 
