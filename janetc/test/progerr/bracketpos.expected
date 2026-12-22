@@ -1,0 +1,3 @@
+before
+bracketpos.janet:6:4: compile error: unknown symbol unknown
+exit 1

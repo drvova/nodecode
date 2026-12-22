@@ -1,0 +1,4 @@
+0
+1
+loopverb.janet:3:1: compile error: error: (macro) unexpected loop verb 5
+exit 1

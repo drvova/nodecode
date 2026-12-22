@@ -1,0 +1,5 @@
+(false "cannot resume root fiber, use ev/go")
+(false "cannot cancel root fiber, use ev/cancel")
+error: cannot resume fiber with status :alive
+  in thunk [rootfiber.janet] (tail call) on line 4, column 1
+exit 1

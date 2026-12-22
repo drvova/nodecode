@@ -141,7 +141,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   Janet does (`file:line:col: compile error: ...`), and `build` stops with status 1. Janet runs each
   top-level form before it compiles the next, so `run` then runs the forms before the error (an
   imported module's too), prints the error and exits with 1. An error in a macro is reported
-  with the stack frames of the macro and of what it called. Warnings of the `:normal` level and below (a binding that
+  with the stack frames of the macro and of what it called. Janet's limits hold: 200 macro
+  expansions in a row, forms nested 1024 deep in expansions, 256 functions made directly in one
+  function or top-level form. Warnings of the `:normal` level and below (a binding that
   shadows a macro, a deprecated binding, wrong `&named` arguments, `maclintf`) are printed on
   stderr when the program is built, before anything runs.
 - **Macros.** `defmacro` bodies are lowered and `eval`ed at compile time, in an environment holding the
@@ -274,13 +276,12 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   path for `dofile`, `require` and `import*`; line and column are those of the innermost
   enclosing form that has a position, -1 when none has.
   `compile`'s lints argument also receives the compiler's own lints from `compile.c`: shadowing
-  (`binding x is shadowing a binding`, `... a top-level binding`, `top-level binding x is
-  shadowing another top-level binding`, all `:strict`) and, for calls to an environment-bound
-  `&keys`/`&named` function, an odd number of key arguments or an unknown `&named` key
-  (`:normal`). An `if` whose condition is a literal, a quoted form or (inside a function) a
-  `def` of one reports its untaken branch as `dead code, consider removing ...` (`:strict`);
-  `if-let` is boot.janet's, so `(if-let [_ nil] ...)` does too. Lints carry no line or column.
-  The macro-shadowing lint is not produced here (it is for the program itself), and `*optimize*` is
+  (`:strict`, or `:normal` for a macro), bindings nothing uses, deprecated bindings, wrong
+  `&keys`/`&named` arguments, a `defmacro` or `:macro` in an inner scope, and the branch an `if`
+  with a constant condition never takes (`dead code, consider removing ...`), each at the
+  innermost enclosing form that has a position, and also when the form has a compile error.
+  `eval`, `eval-string` and `dofile` collect none, as in Janet. A condition that is a macro call
+  expanding to a constant is not seen as one. `*optimize*` is
   accepted but has no effect. An environment's `:missing-symbol` function supplies a binding
   entry for an unknown symbol, as in `compile.c`; `defglobal` and `varglobal` are boot.janet's.
 - **Special forms and macro values.** As in Janet, `def var fn do if quote quasiquote unquote
@@ -570,7 +571,7 @@ is available. The check has run on Linux x86-64 only.
 - The program runs as the root task of an event loop (one per thread, as in Janet): `ev/go`,
   `ev/call`, `ev/spawn`, `ev/sleep`, `ev/chan`, `ev/give`, `ev/take`, `ev/chan-close`, `ev/count`,
   `ev/capacity`, `ev/full`, `ev/select`, `ev/cancel`, `ev/gather`, `ev/go-gather`. A waiting task
-  emits the await signal (user9), which passes through nested fibers to the scheduler. As in
+  emits the await signal (its status is `:suspended`), which passes through nested fibers to the scheduler. As in
   `ev.c`, a task left waiting on a channel keeps the program running forever. Tasks get Janet's
   `:t` mask and a child environment; an uncaught task error is printed and the loop goes
   on unless the task has a supervisor channel (`ev/go`'s third argument, inherited by child
@@ -783,9 +784,9 @@ extra arguments, and replace copies the text before the start; as there, a tuple
   brackets and source map),
   `if-let`, `when-let`, `assert`, `assertf`, `protect`, `defer`, `with-syms`, `with-dyns`,
   `with-vars`, `with-env`, `when-with`/`if-with`, `delay`, `chr`, `any?`, polymorphic `compare`
-  and `compare<` and friends, `ev/with-deadline`, `-?>`, ...). `comptime` and `compwhen`
-  evaluate their form at compile time by expanding a local macro, so the form may use only
-  what a macro body may. The compiler splices in
+  and `compare<` and friends, `ev/with-deadline`, `-?>`, ...). `comptime`, `compif`
+  and `compwhen` evaluate their form at compile time, so the form may use only what a macro
+  body may. The compiler splices in
   only the definitions a program (or a module it imports) mentions; a program's own definition
   of a name does not change the prelude's (see Core names above).
 - `doc`, `doc*`, `doc-of` and `doc-format` are boot.janet's; runtime builtins carry no

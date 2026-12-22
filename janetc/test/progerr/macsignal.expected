@@ -1,0 +1,4 @@
+before
+macsignal.janet:3:1: compile error: pending: (macro) 1
+  in m [macsignal.janet] on line 1, column 17
+exit 1

@@ -14,15 +14,8 @@
 (defn true? [x] (= x true))
 (defn false? [x] (= x false))
 (defn boolean? [x] (= (type x) :boolean))
-(defn bytes? [x] (def t (type x)) (or (= t :string) (= t :symbol) (= t :keyword) (= t :buffer)))
-(defn indexed? [x] (def t (type x)) (or (= t :array) (= t :tuple)))
-(defn dictionary? [x] (def t (type x)) (or (= t :table) (= t :struct)))
-# As janet_checkint: exactly representable as a 32-bit signed integer.
-(defn int? [x] (and (number? x) (= x (math/floor x)) (<= math/int32-min x math/int32-max)))
-(defn nat? [x] (and (int? x) (>= x 0)))
 (defn one? [x] (= x 1))
 (defn truthy? [x] (if x true false))
-(defn lengthable? [x] (or (bytes? x) (indexed? x) (dictionary? x)))
 (defn idempotent? [x]
   (def t (type x))
   (if (or (= t :array) (= t :tuple) (= t :table) (= t :struct) (= t :buffer) (= t :symbol))
@@ -77,9 +70,7 @@
   (var res nil)
   (if (empty? inds)
     (each x ind (def r (pred x)) (when r (set res r) (break)))
-    (do
-      (def n (min (length ind) ;(map length inds)))
-      (for i 0 n (def r (pred (in ind i) ;(map (fn [d] (in d i)) inds))) (when r (set res r) (break)))))
+    (janetc/map-n pred ind inds (fn [r] (if r (set res r)))))
   res)
 (defn every? [ind]
   (var res true)
@@ -90,17 +81,13 @@
   (var res true)
   (if (empty? inds)
     (each x ind (def r (pred x)) (unless r (set res r) (break)))
-    (do
-      (def n (min (length ind) ;(map length inds)))
-      (for i 0 n (def r (pred (in ind i) ;(map (fn [d] (in d i)) inds))) (unless r (set res r) (break)))))
+    (janetc/map-n pred ind inds (fn [r] (if r nil (do (set res r) true)))))
   res)
 (defn count [pred x & xs]
   (var res 0)
   (if (empty? xs)
     (each v x (when (pred v) (++ res)))
-    (do
-      (def n (min (length x) ;(map length xs)))
-      (for i 0 n (when (pred (in x i) ;(map (fn [d] (in d i)) xs)) (++ res)))))
+    (janetc/map-n pred x xs (fn [r] (if r (++ res)) nil)))
   res)
 
 # ---- slicing -------------------------------------------------------------------------
@@ -175,13 +162,16 @@
       (find pred ind)
       ind)))
 (defn drop-while [pred ind] (drop-until (complement pred) ind))
-(defn- partition-slice [f n x]
-  (var i 0)
-  (def len (length x))
-  (def ret @[])
-  (while (< i len)
-    (array/push ret (f x i (min len (+ i n))))
-    (+= i n))
+(defn- partition-slice [f n ind]
+  (var [start end] [0 n])
+  (def len (length ind))
+  (def parts (div len n))
+  (def ret (array/new-filled parts))
+  (for k 0 parts
+    (put ret k (f ind start end))
+    (set start end)
+    (+= end n))
+  (if (< start len) (array/push ret (f ind start)))
   ret)
 (defn partition [n x]
   (cond
@@ -244,10 +234,7 @@
   ret)
 (defn zipcoll [ks vs]
   (def res @{})
-  (def ka (values ks))
-  (def va (values vs))
-  (def n (min (length ka) (length va)))
-  (for i 0 n (put res (in ka i) (in va i)))
+  (janetc/map-n (fn [k v] (put res k v) nil) ks [vs] identity)
   res)
 (defn from-pairs [ps]
   (def ret @{})
@@ -339,8 +326,9 @@
   acc)
 (defn geomean [xs]
   (var acc 0)
-  (each x xs (+= acc (math/log x)))
-  (math/exp (/ acc (length xs))))
+  (var total 0)
+  (each x xs (+= acc (math/log x)) (++ total))
+  (math/exp (/ acc (if (lengthable? xs) (length xs) total))))
 (defn deep= [x y]
   (def tx (type x))
   (cond
@@ -420,7 +408,7 @@
 (defmacro default [sym val] ~(def ,sym :shadow (if (,= nil ,sym) ,val ,sym)))
 (defmacro with-syms [syms & body]
   (def bs @[])
-  (each s syms (array/push bs s ~(,gensym)))
+  (for i 0 (length syms) (array/push bs (in syms i) ~(,gensym)))
   ~(let [,;bs] ,;body))
 # defer, edefer, with, with-dyns, with-vars, prompt and protect are boot.janet's: the body runs
 # in a fiber, so a user signal (return, for one) runs the cleanup too, a break leaves only the
@@ -494,7 +482,8 @@
 (defmacro prompt [tag & body] (macex-prompt tag ;body))
 (defmacro protect [& body] (macex-protect ;body))
 (defmacro forv [i start stop & body]
-  ~(do (var ,i ,start) (while (,< ,i ,stop) ,;body (set ,i (,+ ,i 1)))))
+  (def end (gensym))
+  ~(do (var ,i ,start) (def ,end ,stop) (while (,< ,i ,end) ,;body (set ,i (,+ ,i 1)))))
 (defmacro forever [& body] ~(while true ,;body))
 (defmacro juxt [& funs]
   (def parts @[])
@@ -572,8 +561,6 @@
   ret)
 (defn file/lines [file]
   (fiber/new (fn [] (while true (def line (file/read file :line)) (if line (yield line) (break))))))
-(defn eprinf [fmt & args] (eprin (string/format fmt ;args)))
-(defn prinf [fmt & args] (prin (string/format fmt ;args)))
 (defn- macex-tracev [x]
   (def [l c] (tuple/sourcemap (dyn :macro-form ())))
   (def cf (dyn :current-file))
@@ -594,7 +581,7 @@
 # :source-line and :source-column (the call's position), innermost first. A top-level form's
 # frame is named thunk, as in Janet.
 # compile, eval and friends belong to janetc's opt-in eval mode (lib/janetc/lower.sls).
-(defn debug/stack [fiber] (array ;(debug-frames fiber)))
+(defn debug/stack [& args] (array ;(debug-frames ;args)))
 
 # ---- more boot.janet macros and functions -------------------------------------------
 # janet/version is the Janet release whose semantics janetc follows (src/conf/janetconf.h);
@@ -658,22 +645,11 @@
         (if ,loaded
           ,state
           (do (set ,loaded true) (set ,state (do ,;forms))))))))
-# janetc has no runtime eval; a macro body already runs at compile time, so the form is
-# evaluated by expanding a fresh local macro whose body it is.
-(defmacro comptime [x]
-  (def m (gensym))
-  ~(do (%%core defmacro ,m [] ,x) (,m)))
-(defmacro compwhen [cnd & body]
-  (def m (gensym))
-  ~(upscope (%%core defmacro ,m [] (if ,cnd '(upscope ,;body))) (,m)))
 (defmacro ev/with-deadline [sec & body]
   (def f (gensym))
   ~(as-macro ,let [,f (as-macro ,coro ,;body)]
      (,ev/deadline ,sec nil ,f)
      (,resume ,f)))
-(defmacro compif [cnd tru &opt fals]
-  (def m (gensym))
-  ~(do (%%core defmacro ,m [] (if ,cnd (quote ,tru) (quote ,fals))) (,m)))
 (defmacro %= [x & ns] ~(set ,x (,% ,x ,;ns)))
 (defmacro toggle [value] ~(set ,value (,not ,value)))
 (defmacro fiber-fn [flags & body] ~(,fiber/new (fn :fiber-fn [] ,;body) ,flags))
@@ -790,8 +766,8 @@
   buf)
 (defn bad-parse [p where]
   (def ec (dyn *err-color*))
-  (def [line col] (parser/where p))
-  (eprint (if ec "\e[31m" "") where ":" line ":" col ": parse error: " (parser/error p) (if ec "\e[0m"))
+  (def [line col] (:where p))
+  (eprint (if ec "\e[31m" "") where ":" line ":" col ": parse error: " (:error p) (if ec "\e[0m"))
   (eflush))
 (defn warn-compile [msg level where &opt line col]
   (def ec (dyn *err-color*))
@@ -970,7 +946,7 @@
          ,r))))
 (defn- macex-with-syms [syms & body]
   (def accum @[])
-  (each s syms (array/push accum s [gensym]))
+  (for i 0 (length syms) (array/push accum (in syms i) [gensym]))
   ~(let (,;accum) ,;body))
 (defn- macex-chr [c]
   (unless (and (string? c) (= (length c) 1))
@@ -1042,7 +1018,7 @@
     ~(do ,;body)
     (do
       (def binding (get head i))
-      (def verb (get head (+ i 1)))
+      (def verb (in head (+ i 1)))
       (if (keyword? binding)
         (let [rest (macex-loop1 boot body head (+ i 2))]
           (case binding
@@ -1056,7 +1032,7 @@
             :when ~(as-macro ,(boot 'when) ,verb ,rest)
             :unless ~(as-macro ,(boot 'unless) ,verb ,rest)
             (error (string "unexpected loop modifier " binding))))
-        (let [object (get head (+ i 2))
+        (let [object (in head (+ i 2))
               rest (macex-loop1 boot body head (+ i 3))]
           (case verb
             :range (macex-range-template binding object :range rest + <)

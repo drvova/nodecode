@@ -1,0 +1,4 @@
+before
+yes
+compif.janet:4:1: compile error: error: (macro) unknown symbol unknown
+exit 1

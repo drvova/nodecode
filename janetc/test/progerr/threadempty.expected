@@ -1,0 +1,3 @@
+before
+threadempty.janet:2:1: compile error: error: (macro) expected integer key for tuple in range [0, 0), got 0
+exit 1

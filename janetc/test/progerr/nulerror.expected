@@ -1,0 +1,4 @@
+before
+error: shown
+  in thunk [nulerror.janet] (tail call) on line 2, column 1
+exit 1

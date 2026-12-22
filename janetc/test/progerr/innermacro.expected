@@ -1,0 +1,5 @@
+(+ z z)
+(1)
+innermacro.janet:3:3: compile warning (normal): macro tag is ignored in inner scopes
+innermacro.janet:7:3: compile warning (normal): macro tag is ignored in inner scopes
+exit 0

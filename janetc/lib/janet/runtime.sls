@@ -22,7 +22,7 @@
     jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
     jext jext? make-jext jext-name jext-tag jext-ops
     jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted $tuple/brackets $pp
-    jminus-fn $< $> $<= $>= $= $not= $/ $% $mod $div $band $bor $bxor $bnot $blshift $brshift $brushift $abstract? $memcmp $math/gamma $math/log-gamma $math/rng $math/rng-int $math/rng-uniform $math/rng-buffer $+ $- $* $call $apply-ds jerror-raise jerror-value
+    jminus-fn $< $> $<= $>= $= $not= $/ $% $mod $div $band $bor $bxor $bnot $blshift $brshift $brushift $abstract? $bytes? $indexed? $dictionary? $lengthable? $int? $nat? $memcmp $math/gamma $math/log-gamma $math/rng $math/rng-int $math/rng-uniform $math/rng-buffer $+ $- $* $call $apply-ds jerror-raise jerror-value
     $make-struct $make-table $make-array $make-buffer $->list $each $eachk $eachp
     $print $prin $string $describe $length $get $getindex $getkey $in $put $array/push $array/pop $array/peek
     $array/concat $buffer/push-string $keys $values $pairs $map $filter $reduce $range $sum
@@ -34,7 +34,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $arith-imm $splice-list $janetc/dict-into $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of $debug-frames $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jvar-ref jlate-ref jlate-set! jmodule-env! jimport! $arity-fail $setdyn $fiber/getenv $fiber/setenv
+    $arith-imm $splice-list $janetc/dict-into $janetc/map-n $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber call-as-macro jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of $debug-frames $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jfn-mask jfn-mask! jvar-ref jlate-ref jlate-set! jmodule-env! jimport! $arity-fail $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/builtin-names $os/open $method
@@ -332,6 +332,107 @@
         [else (void)])
       (when (memv #\+ (string->list m)) (sandbox-assert sb-fs-write))))
 
+  ;; ---- C functions ----------------------------------------------------------
+  ;; Janet's C functions check the argument count first (janet_arity, janet_fixarity), then
+  ;; each argument in turn (capi.c's getters), before they do anything. (define-cfun ($name .
+  ;; formals) (lo hi type ...) body ...), or (define-cfun $name (lo hi type ...) proc), puts
+  ;; those checks around the function: hi is #f when any number of arguments is taken, and a
+  ;; type is a getter below, (? type) for an optional argument that may be nil, or (* type)
+  ;; for every argument from there on. A slice function, (first lo hi type), reads argument 0
+  ;; before janet_getslice counts the arguments.
+  (define (slot-fail i what x) (jfail "bad slot #~a, expected ~a, got ~a" i what ($describe x)))
+  (define (cfun-arity-fail lo hi n)
+    (cond [(eqv? lo hi) (jfail "arity mismatch, expected ~a, got ~a" lo n)]
+          [(< n lo) (jfail "arity mismatch, expected at least ~a, got ~a" lo n)]
+          [else (jfail "arity mismatch, expected at most ~a, got ~a" hi n)]))
+  (meta define (getter-name type)   ; T's getter is arg:T
+    (datum->syntax type (string->symbol (string-append "arg:" (symbol->string (syntax->datum type))))))
+  (define-syntax define-getter
+    (lambda (stx)
+      (syntax-case stx ()
+        [(_ (type x) what ok?)
+         (with-syntax ([name (getter-name #'type)]) #'(define (name i x) (unless ok? (slot-fail i what x))))])))
+  (define (byte-seq? x) (or (string? x) (jbuffer? x) (symbol? x) (jkw? x)))
+  (define (indexed-seq? x) (or (jarray? x) (vector? x) (pair? x) (null? x)))
+  (define-getter (number x) "number" (number? x))
+  (define-getter (int x) "32 bit signed integer"
+    (let ([x (z0 x)]) (and (fixnum? x) (fx<= -2147483648 x 2147483647))))
+  (define-getter (nat x) "non-negative 32 bit signed integer"
+    (let ([x (z0 x)]) (and (fixnum? x) (fx<= 0 x 2147483647))))
+  (define-getter (string x) "string" (string? x))
+  (define-getter (keyword x) "keyword" (jkw? x))
+  (define-getter (bytes x) "string, symbol, keyword or buffer" (byte-seq? x))
+  (define-getter (indexed x) "array or tuple" (indexed-seq? x))
+  (define-getter (bytes-or-indexed x) "string, symbol, keyword, array, tuple or buffer" (or (byte-seq? x) (indexed-seq? x)))
+  (define-getter (array x) "array" (jarray? x))
+  (define-getter (tuple x) "tuple" ($tuple? x))
+  (define-getter (table x) "table" (table? x))
+  (define-getter (keyword-or-table x) "table" (or (jkw? x) (table? x)))
+  (define-getter (struct x) "struct" (struct? x))
+  (define-getter (buffer x) "buffer" (jbuffer? x))
+  (define-getter (function x) "function" (and (procedure? x) (not ($cfunction? x))))
+  (define-getter (fiber x) "fiber" (jfiber? x))
+  (define-getter (file x) "core/file" (jfile? x))
+  (define-getter (stream x) "core/stream" (or (jstream? x) (jsock? x)))
+  (define-getter (proc x) "core/process" (jproc? x))
+  (define-getter (rng x) "core/rng" (jrng? x))
+  (define-getter (parser x) "core/parser" (jparser? x))
+  (define-syntax check-arg
+    (lambda (stx)
+      (syntax-case stx ()
+        [(_ (opt type) i x) #'(unless (eq? x jnil) (check-arg type i x))]
+        [(_ type i x)
+         (if (eq? (syntax->datum #'type) 'any) #'(void) (with-syntax ([get (getter-name #'type)]) #'(get i x)))])))
+  (define-syntax define-cfun
+    (lambda (stx)
+      (define (split types)   ; the types before a (* type), and its type or #f
+        (let loop ([ts types] [acc '()])
+          (syntax-case ts ()
+            [() (values (reverse acc) #f)]
+            [((star t)) (and (identifier? #'star) (eq? (syntax->datum #'star) '*)) (values (reverse acc) #'t)]
+            [(t . r) (loop #'r (cons #'t acc))])))
+      (define (checks types vars i)
+        (if (or (null? types) (null? vars)) '()
+            (cons #`(check-arg #,(car types) #,i #,(car vars)) (checks (cdr types) (cdr vars) (fx+ i 1)))))
+      (define (clause types n f)
+        (with-syntax ([(v ...) (generate-temporaries (iota n))])
+          #`[(v ...) #,@(checks types #'(v ...) 0) (#,f v ...)]))
+      (define (upto lo hi types f) (map (lambda (n) (clause types n f)) (map (lambda (k) (fx+ lo k)) (iota (fx- hi lo)))))
+      (syntax-case stx ()
+        [(_ (name . formals) sig body ...) #'(define-cfun name sig (lambda formals body ...))]
+        [(_ name (first lo hi type) proc)
+         (and (identifier? #'first) (eq? (syntax->datum #'first) 'first))
+         (with-syntax ([(c ...) (upto (syntax->datum #'lo) (fx+ 1 (syntax->datum #'hi)) (list #'type) #'f)])
+           #'(define name
+               (let ([f proc])
+                 (case-lambda
+                   c ...
+                   [() (cfun-arity-fail lo hi 0)]
+                   [(x . rest) (check-arg type 0 x) (cfun-arity-fail lo hi (fx+ 1 (length rest)))]))))]
+        [(_ name (lo hi type ...) proc)
+         (syntax->datum #'hi)
+         (with-syntax ([(c ...) (upto (syntax->datum #'lo) (fx+ 1 (syntax->datum #'hi)) #'(type ...) #'f)])
+           #'(define name
+               (let ([f proc]) (case-lambda c ... [rest (cfun-arity-fail lo hi (length rest))]))))]
+        [(_ name (lo hi type ...) proc)
+         (let-values ([(types star) (split #'(type ...))] [(least) (syntax->datum #'lo)])
+           (let ([k (max least (length types))])
+             (with-syntax ([(c ...) (upto least k types #'f)]
+                           [(v ...) (generate-temporaries (iota k))])
+               (with-syntax ([(check ...) (checks types #'(v ...) 0)]
+                             [(starred ...) (if star
+                                                (list #`(let loop ([xs rest] [i #,k])
+                                                          (unless (null? xs)
+                                                            (let ([x (car xs)]) (check-arg #,star i x))
+                                                            (loop (cdr xs) (fx+ i 1)))))
+                                                '())])
+                 #'(define name
+                     (let ([f proc])
+                       (case-lambda
+                         c ...
+                         [(v ... . rest) check ... starred ... (apply f v ... rest)]
+                         [rest (cfun-arity-fail lo hi (length rest))])))))))])))
+
   ;; ---- numbers --------------------------------------------------------------
   (define-syntax jnorm
     (syntax-rules ()
@@ -426,7 +527,7 @@
               [(and (eqv? a 0) (< b 0)) -0.0]
               [else (let ([r (/ a b)]) (if (and (exact? r) (not (integer? r))) (inexact r) r))]))))
   (define $/
-    (case-lambda [(a) (div2 1 a)] [(a . rest) (fold-left div2 a rest)]))
+    (case-lambda [() 1] [(a) (div2 1 a)] [(a . rest) (fold-left div2 a rest)]))
   ;; templatize_varop (corelib.c): no arguments give `nullary`, one argument x gives
   ;; (op unary x), more fold op from the left.
   (define (varop nullary unary op)
@@ -576,9 +677,8 @@
     (unless (<= -9007199254740992 (jint-v x) 9007199254740992)
       (jfail "cannot convert ~a to a number, must be in the range [-9007199254740992, 9007199254740992]" ($string/format "%q" x)))
     (jint-v x))
-  (define ($int/to-bytes x . opt)
+  (define-cfun ($int/to-bytes x . opt) (1 3)
     (unless (jint? x) (jfail "int/to-bytes: expected an int/s64 or int/u64, got ~a" ($string/format "%q" x)))
-    (when (> (length opt) 2) (jfail "arity mismatch, expected at most 3, got ~a" (+ 1 (length opt))))
     (let* ([e (if (or (null? opt) (eq? (car opt) jnil)) (native-endianness)
                   (let ([k (car opt)])
                     (unless (jkw? k) (jfail "bad slot #1, expected keyword, got ~a" ($describe k)))
@@ -660,8 +760,12 @@
             (cons "&" and_) (cons "r&" and_) (cons "|" or_) (cons "r|" or_) (cons "^" xor_) (cons "r^" xor_)
             (cons "~" (int-not kind)) (cons "<<" (op shl)) (cons ">>" (op shr))
             (cons "compare" (int-compare kind)))))
+  ;; C functions known only as methods.
+  (define method-cfuns (make-weak-eq-hashtable))
   (define s64-methods (int-methods 's64))
   (define u64-methods (int-methods 'u64))
+  (define int-methods-registered
+    (for-each (lambda (e) (hashtable-set! method-cfuns (cdr e) #t)) (append s64-methods u64-methods)))
   (define (int-method x name)
     (let ([e (assoc name (if (eq? (jint-kind x) 's64) s64-methods u64-methods))]) (and e (cdr e))))
 
@@ -723,6 +827,7 @@
   (define (chain-of two)
     (case-lambda
       [(a b) (two a b)]
+      [() #t]
       [(a . rest) (let loop ([a a] [xs rest])
                     (or (null? xs) (and (two a (car xs)) (loop (car xs) (cdr xs)))))]))
   (define $< (chain (lambda (c) (fx< c 0)) fx< <))
@@ -759,6 +864,7 @@
           [else #f]))
   (define $=
     (case-lambda [(a b) (jequal? a b)]
+                 [() #t]
                  [(a . rest) (for-all (lambda (x) (jequal? a x)) rest)]))
   (define ($not= . xs) (not (apply $= xs)))
 
@@ -782,7 +888,7 @@
     (unless (or (eq? p jnil) (table? p)) (jfail "bad slot #1, expected table, got ~a" ($describe p)))
     (with-mutex protos-lock (if (eq? p jnil) (hashtable-delete! protos t) (hashtable-set! protos t p)))
     t)
-  (define ($table/getproto t) (hashtable-ref protos t jnil))
+  (define-cfun ($table/getproto t) (1 1 table) (hashtable-ref protos t jnil))
   (define missing (list 'missing))
   (define (table-lookup t k dflt)
     (let loop ([t t])
@@ -803,7 +909,7 @@
   (define (fill-table! h kvs)
     (let loop ([xs kvs])
       (cond [(null? xs) h]
-            [(null? (cdr xs)) (jfail "odd number of arguments to struct/table")]
+            [(null? (cdr xs)) (jfail "expected even number of arguments")]
             [else (let ([v (cadr xs)])
                     (unless (or (eq? v jnil) (ignored-key? (car xs))) (hashtable-set! h (jkey (car xs)) v))
                     (loop (cddr xs)))])))
@@ -895,7 +1001,7 @@
                       [(string? ds) (string-length ds)]
                       [(symbol? ds) (bytevector-length (s->bv (symbol->string ds)))]
                       [(jkw? ds) (bytevector-length (s->bv (jkw-name ds)))]
-                      [(or (hashtable? ds) (jext? ds) (abstract-get-able? ds) (jfiber? ds)) #f]
+                      [(or (hashtable? ds) (jfiber? ds) (abstract? ds)) #f]
                       [else (jfail "expected string, symbol, keyword, array, tuple, table, struct or buffer, got ~a" ($describe ds))])])
          (cond [(and n (not (index-ok? (jkey k) n)))
                 (jfail "expected integer key for ~a in range [0, ~a), got ~a" (jkw-name ($type ds)) n ($describe k))]
@@ -903,14 +1009,24 @@
                [(string? ds) (char->integer (string-ref ds (jkey k)))]
                ;; value.c janet_in: a fiber has only key 0, and other non-data values fail.
                [(and (jfiber? ds) (not (eqv? (jkey k) 0))) (jfail "expected key 0, got ~a" ($describe k))]
-               [(or (eq? ds jnil) (number? ds) (boolean? ds) (procedure? ds))
-                (jfail "expected string, symbol, keyword, array, tuple, table, struct or buffer, got ~a" ($describe ds))]
+               [(and (abstract? ds) (abstract-in-fails ds k)) => (lambda (text) (jfail text ($describe k) ($describe ds)))]
                [else (let ([v ($get ds (if n (jkey k) k) jnil)]) (if (eq? v jnil) dflt v))]))]))
 
+  ;; Janet's abstract values.
+  (define (abstract? x) (or (abstract-get-able? x) (jext? x) (jlock? x) (jwatcher? x)))
+  ;; value.c janet_in on an abstract: the format of its error (of the key and the value), or #f.
+  (define (abstract-in-fails ds k)
+    (cond [(if (jext? ds) (not (jext-op ds 0)) (not (abstract-methods ds))) "no getter for ~*~a"]
+          [(or (not (eq? ($get ds k) jnil)) (and (jproc? ds) (jkw? k) (member (jkw-name k) '("in" "out" "err")))) #f]
+          [else "key ~a not found in ~a "]))
+  ;; getter_checkint for janet_put.
+  (define (put-index ds k)
+    (if (and (fixnum? k) (fx<= 0 k 2147483645)) k
+        (jfail "expected integer key for ~a in range [0, 2147483646), got ~a" (jkw-name ($type ds)) ($describe k))))
   (define ($put ds k0 v)
     (define k (if (or (jarray? ds) (jbuffer? ds)) (z0 k0) k0))
     (cond [(jarray? ds)
-           (unless (and (fixnum? k) (fx>= k 0)) (jfail "put: bad array index ~a" ($describe k)))
+           (put-index ds k)
            (jarray-reserve! ds (fx+ k 1))
            (vector-set! (jarray-data ds) k v)
            (when (fx>= k (jarray-count ds)) (jarray-count-set! ds (fx+ k 1)))]
@@ -918,13 +1034,14 @@
                              [(eq? v jnil) (hashtable-delete! ds (jkey k))]
                              [else (hashtable-set! ds (jkey k) v)])]
           [(jbuffer? ds)
-           (unless (and (fixnum? k) (fx>= k 0)) (jfail "put: bad buffer index ~a" ($describe k)))
+           (put-index ds k)
            (unless (fixnum? (jkey v)) (jfail "can only put integers in buffers, got ~a" ($describe v)))
            ;; Writing past the end grows the buffer, zero-filling the gap (value.c janet_put).
            (let ([n (jbuffer-len ds)])
              (when (fx>= k n) (jbuffer-append! ds (make-bytevector (fx- (fx+ k 1) n) 0))))
            (bytevector-u8-set! (jbuffer-bytes ds) k (bitwise-and (jkey v) 255))]
           [(jext? ds) (let ([f (jext-op ds 1)]) (if f (f ds k v) (jfail "no setter for ~a " ($describe ds))))]
+          [(abstract? ds) (jfail "no setter for ~a " ($describe ds))]
           [else (jfail "expected array, table or buffer, got ~a" ($describe ds))])
     ds)
 
@@ -938,6 +1055,10 @@
           [(symbol? ds) (bytevector-length (s->bv (symbol->string ds)))]
           [(jkw? ds) (bytevector-length (s->bv (jkw-name ds)))]
           [(and (jext? ds) (jext-op ds 5)) => (lambda (f) (f ds))]
+          ;; value.c janet_lengthv: an abstract's :length method.
+          [(abstract? ds)
+           (let ([m ($get ds ($kw "length"))])
+             (if (eq? m jnil) (jfail "could not find method :length for ~a" ($describe ds)) ($call m ds)))]
           [else (jfail "expected string, symbol, keyword, array, tuple, table, struct or buffer, got ~a" ($describe ds))]))
 
   ;; Values of an indexed or associative collection as a Scheme list (iteration order for tables is unspecified).
@@ -952,9 +1073,7 @@
                            (if (fx< i 0) acc (loop (fx- i 1) (cons (bytevector-u8-ref (jbuffer-bytes ds) i) acc))))]
           [(or (symbol? ds) (jkw? ds)) (bytevector->u8-list (bytes-of 'each ds))]
           [(jfiber? ds) (let loop ([acc '()]) (if (fiber-step! ds) (loop (cons (jfiber-last ds) acc)) (reverse acc)))]
-          [(and (jext? ds) (jext-op ds 6))
-           => (lambda (next) (let loop ([k (next ds jnil)] [acc '()])
-                               (if (eq? k jnil) (reverse acc) (loop (next ds k) (cons ($get ds k) acc)))))]
+          [(abstract? ds) (map (lambda (k) ($in ds k)) (keys-of ds))]
           [else (not-iterable ds)]))
   ;; value.c janet_next_impl.
   (define (not-iterable ds) (jfail "expected iterable type, got ~a" ($describe ds)))
@@ -1134,7 +1253,7 @@
   (define (keys-of ds)
     (cond [(hashtable? ds) (vector->list (dict-keys ds))]
           [(jfiber? ds) (map (lambda (v) 0) ($->list ds))]
-          [(jext? ds) (let loop ([k ($next ds jnil)] [acc '()]) (if (eq? k jnil) (reverse acc) (loop ($next ds k) (cons k acc))))]
+          [(abstract? ds) (let loop ([k ($next ds jnil)] [acc '()]) (if (eq? k jnil) (reverse acc) (loop ($next ds k) (cons k acc))))]
           [(or (jarray? ds) (vector? ds) (list? ds) (string? ds) (jbuffer? ds) (symbol? ds) (jkw? ds)) (iota ($length ds))]
           [else (not-iterable ds)]))
   ;; Arrays, buffers and tables may change under the loop: each step looks again.
@@ -1188,12 +1307,14 @@
                               (jarray-push! a p)))
               parts)
     a)
-  (define ($buffer/push-string b . ss)
-    (for-each (lambda (s)
-                (cond [(string? s) (jbuffer-append-string! b s)]
-                      [(jbuffer? s) (jbuffer-append-buffer! b s)]
-                      [else (jbuffer-append! b (s->bv s))]))
-              ss)
+  (define-cfun ($buffer/push-string b . ss) (1 #f buffer)
+    (let loop ([ss ss] [i 1])
+      (unless (null? ss)
+        (let ([s (car ss)])
+          (cond [(string? s) (jbuffer-append-string! b s)]
+                [(jbuffer? s) (jbuffer-append-buffer! b s)]
+                [else (jbuffer-append! b (bytes-of i s))]))
+        (loop (cdr ss) (fx+ i 1))))
     b)
   (define ($first ds) ($get ds 0))
   (define ($last ds) (let ([n ($length ds)]) (if (fx= n 0) jnil ($get ds (fx- n 1)))))
@@ -1212,11 +1333,34 @@
   (define $map
     (case-lambda
       [(f ds) (list->jarray (map-in-order (callee f) ($->list ds)))]
-      [(f0 . dss) (define f (callee f0))
-                 (let loop ([ls (map $->list dss)] [acc '()])
-                   (if (ormap null? ls)
-                       (list->jarray (reverse acc))
-                       (loop (map cdr ls) (cons (apply f (map car ls)) acc))))]))
+      [(f ds . dss)
+       (let ([acc '()])
+         ($janetc/map-n f ds dss (lambda (v) (set! acc (cons v acc)) jnil))
+         (list->jarray (reverse acc)))]))
+  ;; A walk over ds's values: a procedure that gives the next one, or no-more. What ds cannot
+  ;; do fails when the first value is asked for, as Janet's next does.
+  (define no-more (string #\e))
+  (define (cursor ds)
+    (define (over ls) (lambda () (if (null? ls) no-more (let ([x (car ls)]) (set! ls (cdr ls)) x))))
+    (cond [(or (jarray? ds) (jbuffer? ds) (vector? ds))
+           (let ([i -1]) (lambda () (set! i (fx+ i 1)) (if (fx< i ($length ds)) ($get ds i) no-more)))]
+          [(jfiber? ds) (lambda () (if (fiber-step! ds) (jfiber-last ds) no-more))]
+          [(or (hashtable? ds) (string? ds) (list? ds) (symbol? ds) (jkw? ds)) (over ($->list ds))]
+          [else (let ([k jnil]) (lambda () (set! k ($next ds k)) (if (eq? k jnil) no-more ($in ds k))))]))
+  ;; boot.janet map-template: k is given (f x & xs) for the values of ds and of each of dss in
+  ;; step, until one runs out or k returns a truthy value.
+  (define ($janetc/map-n f0 ds dss k)
+    (define f (callee f0))
+    (define first (cursor ds))
+    (define others (map cursor ($->list dss)))
+    (let loop ()
+      (let ([x (first)])
+        (unless (eq? x no-more)
+          (let ([xs (let next ([cs others] [acc '()])
+                      (if (null? cs) (reverse acc)
+                          (let ([y ((car cs))]) (and (not (eq? y no-more)) (next (cdr cs) (cons y acc))))))])
+            (when (and xs (not (jtruthy (k (apply f x xs))))) (loop))))))
+    jnil)
   (define ($filter p0 ds)
     (define p (callee p0))
     (list->jarray (let loop ([l ($->list ds)] [acc '()])
@@ -1244,7 +1388,7 @@
   ;; where Janet puts them. Elements are read with `in`, so a comparator that runs off the
   ;; ends fails as Janet's does.
   (define (sort-help! a lo hi less)
-    (let ([before? (if (and less (not (eq? less jnil))) (let ([less (callee less)]) (lambda (x y) (jtruthy (less x y)))) $<)])
+    (let ([before? (if (not (eq? less jnil)) (let ([less (callee less)]) (lambda (x y) (jtruthy (less x y)))) $<)])
       (let help ([lo lo] [hi hi])
         (when (< lo hi)
           (let* ([x ($in a lo)] [y ($in a (div (+ lo hi) 2))] [z ($in a hi)]
@@ -1266,13 +1410,16 @@
                              (when (< left hi) (help left hi)))
                       (loop left right))))))))
       a))
-  (define ($sorted ds . less)
-    (check-indexed 0 ds)
-    (let ([a (list->jarray ($->list ds))]) (sort-help! a 0 (- ($length a) 1) (and (pair? less) (car less)))))
+  (define $sorted
+    (case-lambda
+      [(ds) ($sorted ds jnil)]
+      [(ds less)
+       (check-indexed 0 ds)
+       (let ([a (list->jarray ($->list ds))]) (sort-help! a 0 (- ($length a) 1) less))]))
   ;; Like boot.janet, anything with length, in and put sorts in place: fewer than two elements
   ;; are returned untouched, and a longer immutable value fails at its first put.
-  (define ($sort a . less)
-    (sort-help! a 0 (- ($length a) 1) (and (pair? less) (car less))))
+  (define $sort
+    (case-lambda [(a) ($sort a jnil)] [(a less) (sort-help! a 0 (- ($length a) 1) less)]))
   ;; boot.janet: accum starts at 0 and each value is added on its right, (+ 0 x) included.
   (define ($sum ds) (fold-left (lambda (a x) ($+ a x)) 0 ($->list ds)))
   ;; As Janet's do-extreme: no arguments gives nil.
@@ -1284,7 +1431,7 @@
   (define ($dec x) (if (number? x) ($- x 1) ($arith-imm "-" x 1)))
   (define ($identity x) x)
   (define ($apply f . args)
-    (let ([all (let loop ([xs args]) (if (null? (cdr xs)) ($splice-list (car xs)) (cons (car xs) (loop (cdr xs)))))])
+    (let ([all (let loop ([xs args]) (if (null? xs) '() (if (null? (cdr xs)) ($splice-list (car xs)) (cons (car xs) (loop (cdr xs))))))])
       (when (and (procedure? f) (not (logbit? (length all) (procedure-arity-mask f))))
         ($arity-fail f (length all)))
       (apply $call f all)))
@@ -1306,10 +1453,10 @@
           [(and (jext? f) (jext-op f 2)) => (lambda (c) (apply c f args))]
           [(not (and (pair? args) (null? (cdr args))))
            (jfail "~a called with ~a arguments, possibly expected 1" ($describe f) (length args))]
-          [(or (hashtable? f) (jarray? f) (vector? f) (pair? f) (null? f) (string? f) (jbuffer? f) (jproc? f) (jstream? f) (jsock? f) (jfile? f) (jext? f)) ($in f (car args))]
+          [(or (hashtable? f) (jarray? f) (vector? f) (pair? f) (null? f) (string? f) (jbuffer? f) (jproc? f) (abstract? f)) ($in f (car args))]
           ;; janet_in on the argument: it must be a data structure.
           [(or (hashtable? (car args)) (jarray? (car args)) (vector? (car args)) (pair? (car args)) (null? (car args))
-               (string? (car args)) (symbol? (car args)) (jkw? (car args)) (jbuffer? (car args)) (abstract-get-able? (car args)) (jext? (car args)))
+               (string? (car args)) (symbol? (car args)) (jkw? (car args)) (jbuffer? (car args)) (jfiber? (car args)) (abstract? (car args)))
            ($in (car args) f)]
           [else (jfail "expected string, symbol, keyword, array, tuple, table, struct or buffer, got ~a" ($describe (car args)))]))
   (define (abstract-get-able? x) (or (jproc? x) (jstream? x) (jsock? x) (jaddr? x) (jfile? x) (jrng? x) (jpeg? x) (jchan? x) (jtchan? x) (jint? x) (jparser? x)))
@@ -1437,7 +1584,9 @@
           [(jbuffer? x) (jbuffer->string x)]
           [(symbol? x) (symbol->string x)]
           [else #f]))
-  (define ($describe x)
+  (define $describe
+    (case-lambda [(x) (describe1 x)] [xs (apply string-append (map describe1 xs))]))
+  (define (describe1 x)
     (cond [(eq? x jnil) "nil"]
           [(string? x) (escape-bytes (s->bv x))]
           [(jbuffer? x) (string-append "@" (escape-bytes (jbuffer-bytes-copy x)))]
@@ -1451,12 +1600,15 @@
   ;; <cfunction name>; only a function without a name shows its address.
   (define (function-text f)
     (let ([n (or (bc-function-name f) (jfn-name f))])
-      (cond [(and n (let ([s (string->symbol n)]) (and (janet-cfunction-name? s) (eq? (core-function-name f) s))))
-             (string-append "<cfunction " n ">")]
+      (cond [(core-cfunction? f) (string-append "<cfunction " (symbol->string (core-function-name f)) ">")]
             [n (string-append "<function " n ">")]
             [(core-function-name f)
              => (lambda (n) (string-append (if (janet-cfunction-name? n) "<cfunction " "<function ") (symbol->string n) ">"))]
-            [else (opaque-name "function" f)])))
+            [else (opaque-name (if ($cfunction? f) "cfunction" "function") f)])))
+  ;; A builtin that is a C function in Janet, unless it carries another function's name.
+  (define (core-cfunction? f)
+    (let ([c (core-function-name f)] [n (jfn-name f)])
+      (and c (janet-cfunction-name? c) (or (not n) (string=? n (symbol->string c))))))
   (define (bc-function-name f)
     (let ([info (bc-function-info f)]) (and info (let ([n (bcdef-name (car info))]) (and (string? n) n)))))
 
@@ -1495,18 +1647,22 @@
   ;; Names given to functions whose code is named otherwise: the ports of boot.janet's macros.
   (define fn-names (make-weak-eq-hashtable))
   (define (jfn-named! f name) (hashtable-set! fn-names f name) f)
+  ;; The arity masks of case-lambdas made by Chez's interpreter, whose own accept any count
+  ;; above the least (interpreter-marks).
+  (define fn-masks (make-weak-eq-hashtable))
+  (define (jfn-mask! f mask) (hashtable-set! fn-masks f mask) f)
+  (define (jfn-mask f) (or (hashtable-ref fn-masks f #f) (procedure-arity-mask f)))
   ;; The error for calling f with n arguments: vm.c's for a function (expected def->arity,
   ;; here the parameters the arity mask shows), janet_arity/janet_fixarity's for a builtin.
   ;; corelib.c builds these with janet_quick_asm: they are functions, reported as vm.c does.
   (define quick-asm-names '(apply cmp next propagate debug error yield cancel resume in get put length bnot))
   (define (arity-error-text f n)
-    (let* ([m (procedure-arity-mask f)]
+    (let* ([m (jfn-mask f)]
            [lo (let loop ([i 0]) (if (or (logbit? i m) (fx> i 64)) i (loop (fx+ i 1))))]
            [hi (if (< m 0) -1 (fx- (integer-length m) 1))]
            [ki (jkeys-fn-info f)])
       ;; Builtins that boot.janet defines (inc, odd?, ...) are functions in Janet too.
-      (if (and (core-function? f) (not (jfn-name f)) (not (memq (core-function-name f) quick-asm-names))
-               (core-function-name f) (janet-cfunction-name? (core-function-name f)))
+      (if (and (core-cfunction? f) (not (memq (core-function-name f) quick-asm-names)))
           (cond [(fx= lo hi) (format "arity mismatch, expected ~a, got ~a" lo n)]
                 [(< n lo) (format "arity mismatch, expected at least ~a, got ~a" lo n)]
                 [else (format "arity mismatch, expected at most ~a, got ~a" hi n)])
@@ -1520,8 +1676,8 @@
   ;; a Janet function with its own wording; a core function reports as it always does.
   (define (capi-call f args)
     (let ([n (length args)])
-      (if (and (procedure? f) (not (core-function? f)) (not (logbit? n (procedure-arity-mask f))))
-          (let* ([m (procedure-arity-mask f)]
+      (if (and (procedure? f) (not (core-function? f)) (not (logbit? n (jfn-mask f))))
+          (let* ([m (jfn-mask f)]
                  [lo (let loop ([i 0]) (if (or (logbit? i m) (fx> i 64)) i (loop (fx+ i 1))))]
                  [hi (if (< m 0) -1 (fx- (integer-length m) 1))])
             (cond [(fx= lo hi) (jfail "arity mismatch in ~a, expected ~a, got ~a" ($describe f) lo n)]
@@ -1715,6 +1871,10 @@
           [(and (jext? x) (jext-op x 3)) => (lambda (f) (f x))]
           [(procedure? x) (function-text x)]
           [else (or (scalar-string x) (opaque-name (ref-type-name x) x))]))
+  ;; An error's value in a stack trace, printed by debug.c as a C string: it ends at a NUL.
+  (define (error-text x)
+    (let* ([s (to-string x)] [n (string-length s)])
+      (let loop ([i 0]) (cond [(fx= i n) s] [(char=? (string-ref s i) #\nul) (substring s 0 i)] [else (loop (fx+ i 1))]))))
   ;; Addresses, as Janet prints them. Janet's objects never move, so an object prints the same
   ;; address for its whole life and no two live objects share one. Chez's collector moves
   ;; objects, so the address is taken from an identity cell bound to the object in a weak table.
@@ -1767,12 +1927,12 @@
     (let* ([items (if newline? (append items (list (lambda () "\n"))) items)]
            [all (lambda () (apply string-append (map (lambda (t) (t)) items)))])
       (cond [(jbuffer? dest) (for-each (lambda (t) ($buffer/push-string dest (t))) items)]
-            [(procedure? dest) (call-coerced dest (string->jbuffer (all)))]
+            [(and (procedure? dest) (not ($cfunction? dest))) (call-coerced dest (string->jbuffer (all)))]
             [(eq? dest jnil)
              (unless dflt (jfail "cannot print to nil"))
              (dflt (all))]
             [(jfile? dest) ($file/write dest (all))]
-            [(or (jpeg? dest) (jchan? dest) (jtchan? dest) (jproc? dest) (jstream? dest) (jsock? dest) (jaddr? dest)) (void)]
+            [($abstract? dest) (void)]
             [else (jfail "cannot print to ~a" ($describe dest))])
       jnil))
   (define (stdout-port s) (display s))
@@ -1780,11 +1940,10 @@
   (define (lazy-strings xs) (map (lambda (x) (lambda () (to-string x))) xs))
   (define ($prin . xs) (print-to ($dyn ($kw "out")) stdout-port (lazy-strings xs) #f))
   (define ($print . xs) (print-to ($dyn ($kw "out")) stdout-port (lazy-strings xs) #t))
-  (define ($xprin to . xs) (print-to to #f (lazy-strings xs) #f))
-  (define ($xprint to . xs) (print-to to #f (lazy-strings xs) #t))
-  (define ($string/join parts . sep)
-    (check-indexed 0 parts)
-    (let ([sep (cond [(null? sep) ""] [(symbol? (car sep)) (symbol->string (car sep))] [(jkw? (car sep)) (jkw-name (car sep))] [else (car sep)])]
+  (define-cfun ($xprin to . xs) (1 #f) (print-to to #f (lazy-strings xs) #f))
+  (define-cfun ($xprint to . xs) (1 #f) (print-to to #f (lazy-strings xs) #t))
+  (define-cfun ($string/join parts . sep) (1 2 indexed bytes)
+    (let ([sep (if (null? sep) "" (to-string (car sep)))]
           [ps (let loop ([xs ($->list parts)] [i 0])
                 ;; string.c janet_string_join: every part must be a byte sequence.
                 (if (null? xs) '()
@@ -1794,7 +1953,7 @@
                       (cons (to-string x) (loop (cdr xs) (fx+ i 1))))))])
       (cond [(null? ps) ""]
             [(null? (cdr ps)) (car ps)]
-            [(string? sep)
+            [else
              ;; One allocation; a left fold of string-append copied the prefix once per part.
              (let* ([sl (string-length sep)]
                     [out (make-string (fold-left (lambda (a s) (fx+ a sl (string-length s))) (fx- sl) ps))])
@@ -1804,8 +1963,7 @@
                      (let ([n (string-length (car ps))])
                        (string-copy! sep 0 out i sl)
                        (string-copy! (car ps) 0 out (fx+ i sl) n)
-                       (loop (cdr ps) (fx+ i sl n))))))]
-            [else (fold-left (lambda (a s) (string-append a sep s)) (car ps) (cdr ps))])))
+                       (loop (cdr ps) (fx+ i sl n))))))])))
   ;; ---- string/ (byte semantics, as in Janet: indices count UTF-8 bytes) ----------
   (define (bytes-of who x)
     (cond [(string? x) (s->bv x)]
@@ -1843,8 +2001,7 @@
           [(or (fx< (fx+ n i 1) 0) (fx> i n)) (jfail "~a index ~a out of range [~a,~a]" which i (fx- -1 n) n)]
           [(fx< i 0) (fx+ n i 1)]
           [else i]))
-  (define ($string/slice s . opt)
-    (when (> (length opt) 2) (jfail "arity mismatch, expected at most 3, got ~a" (+ 1 (length opt))))
+  (define-cfun ($string/slice s . opt) (first 1 3 bytes)
     ;; One character per byte, so a string slices directly; buffers and others go via bytes.
     (let* ([str (if (string? s) s (bv->s (bytes-of 0 s)))] [n (string-length str)]
            [from (slice-index "start" 1 (if (pair? opt) (car opt) jnil) n 0)]
@@ -1875,7 +2032,7 @@
           (when (fx< i 0) (jfail "expected non-negative start index"))
           i)
         0))
-  (define ($string/find pat s . start)
+  (define-cfun ($string/find pat s . start) (2 3 bytes bytes)
     (let* ([p (bytes-of 0 pat)] [b (find-view 1 s)] [i (find-start 2 start)] [p (nonempty-pattern p)])
       (or (cond [(string? b) (str-find p b i)]
                 [(jbuffer? b) (bv-find p (jbuffer-bytes b) i (jbuffer-len b))]
@@ -1894,12 +2051,12 @@
                           (and (fx= (char->integer (string-ref s (fx+ i j))) (bytevector-u8-ref pat j)) (next (fx+ j 1))))))
                i]
               [else (loop (#3%fx+ i 1))]))))
-  (define ($string/find-all pat s . start)
+  (define-cfun ($string/find-all pat s . start) (2 3 bytes bytes)
     (let* ([p (bytes-of 0 pat)] [b (bytes-of 1 s)] [i0 (find-start 2 start)] [p (nonempty-pattern p)])
       (let loop ([i i0] [acc '()])
         (let ([r (bv-find p b i)])
           (if r (loop (fx+ r 1) (cons r acc)) (list->jarray (reverse acc)))))))
-  (define ($string/has-prefix? pfx s)
+  (define-cfun ($string/has-prefix? pfx s) (2 2 bytes bytes)
     (if (and (string? pfx) (string? s))
         (string-at? pfx s 0)
         (let ([p (bytes-of 0 pfx)] [b (bytes-of 1 s)])
@@ -1917,7 +2074,7 @@
                [n (bytevector-length b)] [m (bytevector-length p)])
           (and (fx<= m n) (equal? p (bv-sub b (fx- n m) n))))))
   ;; (string/split delim s &opt start limit): limit caps the number of pieces.
-  (define ($string/split delim s . opt)
+  (define-cfun ($string/split delim s . opt) (2 4)
     (let* ([limit (if (and (pair? opt) (pair? (cdr opt))) (int32-arg 3 (cadr opt)) -1)]
            [d (bytes-of 0 delim)] [b (bytes-of 1 s)] [start (find-start 2 opt)]
            [d (nonempty-pattern d)] [m (bytevector-length d)])
@@ -1927,10 +2084,11 @@
           (if r
               (loop (fx+ r m) (fx+ r m) (fx+ count 1) (cons (bv->string (bv-sub b last r)) acc))
               (list->jarray (reverse (cons (bv->string (bv-sub b last (bytevector-length b))) acc))))))))
-  (define (replace-bytes who pat sub s all?)
-    (let* ([p (bytes-of 0 pat)] [b (bytes-of 2 s)] [p (nonempty-pattern p)] [m (bytevector-length p)])
+  ;; string.c: the search begins at start; what precedes it is kept.
+  (define (replace-bytes who pat sub s start all?)
+    (let* ([p (bytes-of 0 pat)] [b (bytes-of 2 s)] [start (find-start 3 start)] [p (nonempty-pattern p)] [m (bytevector-length p)])
       (let loop ([from 0] [acc '()])
-        (let ([r (bv-find p b from)])
+        (let ([r (bv-find p b (fxmax from start))])
           (if r
               (let ([sb (let ([x (if (procedure? sub) (sub pat) sub)])
                           ;; A non-byte replacement is stringified, as janet_to_string does.
@@ -1939,10 +2097,10 @@
                     (loop (fx+ r m) (cons* sb (bv-sub b from r) acc))
                     (bv->string (bv-cat (list (bv-sub b 0 r) sb (bv-sub b (fx+ r m) (bytevector-length b)))))))
               (bv->string (bv-cat (reverse (cons (bv-sub b from (bytevector-length b)) acc)))))))))
-  (define ($keyword/slice s . opt) ($kw (apply $string/slice s opt)))
-  (define ($symbol/slice s . opt) (string->symbol (apply $string/slice s opt)))
-  (define ($string/replace pat sub s) (replace-bytes 'string/replace pat sub s #f))
-  (define ($string/replace-all pat sub s) (replace-bytes 'string/replace-all pat sub s #t))
+  (define-cfun ($keyword/slice s . opt) (first 1 3 bytes) ($kw (apply $string/slice s opt)))
+  (define-cfun ($symbol/slice s . opt) (first 1 3 bytes) (string->symbol (apply $string/slice s opt)))
+  (define-cfun ($string/replace pat sub s . start) (3 4) (replace-bytes 'string/replace pat sub s start #f))
+  (define-cfun ($string/replace-all pat sub s . start) (3 4) (replace-bytes 'string/replace-all pat sub s start #t))
   (define (map-bytes who s f)
     (let* ([b (bytes-of 0 s)] [out (make-bytevector (bytevector-length b))])
       (do ([i 0 (fx+ i 1)]) ((fx= i (bytevector-length b)) (bv->string out))
@@ -1957,9 +2115,9 @@
            [from (if left? (let loop ([i 0]) (if (and (fx< i n) (in? i)) (loop (fx+ i 1)) i)) 0)]
            [to (if right? (let loop ([i n]) (if (and (fx> i from) (in? (fx- i 1))) (loop (fx- i 1)) i)) n)])
       (bv->string (bv-sub b from to))))
-  (define ($string/trim s . set) (trim 'string/trim s set #t #t))
-  (define ($string/triml s . set) (trim 'string/triml s set #t #f))
-  (define ($string/trimr s . set) (trim 'string/trimr s set #f #t))
+  (define-cfun ($string/trim s . set) (1 2 bytes bytes) (trim 'string/trim s set #t #t))
+  (define-cfun ($string/triml s . set) (1 2 bytes bytes) (trim 'string/triml s set #t #f))
+  (define-cfun ($string/trimr s . set) (1 2 bytes bytes) (trim 'string/trimr s set #f #t))
   (define ($string/repeat s n)
     (let ([b (bytes-of 0 s)])
       (let ([n (int32-arg 1 n)])
@@ -2090,13 +2248,12 @@
   ;; janet_buffer_format (pp.c): %[flags][width][.precision]conv, flags from "-+ #0", width
   ;; and precision at most two digits. Upper-case pretty directives only add colour in Janet,
   ;; omitted here.
-  (define ($string/format fmt . args)
-    (let ([fmt (cond [(string? fmt) fmt]
-                     ;; Janet takes only a string here (janet_getstring); janetc also takes other bytes.
-                     [(or (jbuffer? fmt) (symbol? fmt) (jkw? fmt)) (bv->s (bytes-of 0 fmt))]
-                     [else (jfail "bad slot #0, expected string, got ~a" ($describe fmt))])] [out (open-output-string)])
+  (define-cfun ($string/format fmt . args) (1 #f string) (format-from 0 fmt args))
+  ;; fmt is argument number `slot` of the calling function; errors number args after it.
+  (define (format-from slot fmt args)
+    (let ([out (open-output-string)])
       (define n (string-length fmt))
-      (define nargs (length args))
+      (define nargs (fx+ slot (length args)))
       (define (digits-at j)
         (let loop ([k j] [c 0])
           (if (and (fx< k n) (fx< c 2) (char-numeric? (string-ref fmt k))) (loop (fx+ k 1) (fx+ c 1)) k)))
@@ -2148,13 +2305,13 @@
                         (display (parameterize ([pretty-jdn? #t]) (pretty x #f #t 80 d #f)) out))]
                [else (jfail "invalid conversion '%~a' to 'format'" (substring fmt (fx+ i 1) (fxmin n (fx+ pe 1))))])
              (loop (fx+ pe 1) (cdr args)))]))))
-  (define (lazy-format fmt args) (list (lambda () (apply $string/format fmt args))))
-  (define ($printf fmt . args) (print-to ($dyn ($kw "out")) stdout-port (lazy-format fmt args) #t))
-  (define ($prinf fmt . args) (print-to ($dyn ($kw "out")) stdout-port (lazy-format fmt args) #f))
-  (define ($eprintf fmt . args) (print-to ($dyn ($kw "err")) stderr-port (lazy-format fmt args) #t))
-  (define ($eprinf fmt . args) (print-to ($dyn ($kw "err")) stderr-port (lazy-format fmt args) #f))
-  (define ($xprintf to fmt . args) (print-to to #f (lazy-format fmt args) #t))
-  (define ($xprinf to fmt . args) (print-to to #f (lazy-format fmt args) #f))
+  (define (lazy-format slot fmt args) (list (lambda () (format-from slot fmt args))))
+  (define-cfun ($printf fmt . args) (1 #f string) (print-to ($dyn ($kw "out")) stdout-port (lazy-format 0 fmt args) #t))
+  (define-cfun ($prinf fmt . args) (1 #f string) (print-to ($dyn ($kw "out")) stdout-port (lazy-format 0 fmt args) #f))
+  (define-cfun ($eprintf fmt . args) (1 #f string) (print-to ($dyn ($kw "err")) stderr-port (lazy-format 0 fmt args) #t))
+  (define-cfun ($eprinf fmt . args) (1 #f string) (print-to ($dyn ($kw "err")) stderr-port (lazy-format 0 fmt args) #f))
+  (define-cfun ($xprintf to fmt . args) (2 #f any string) (print-to to #f (lazy-format 1 fmt args) #t))
+  (define-cfun ($xprinf to fmt . args) (2 #f any string) (print-to to #f (lazy-format 1 fmt args) #f))
 
   ;; ---- fibers -------------------------------------------------------------------
   ;; A fiber runs its function on its own continuation. `resume` records where to return
@@ -2492,7 +2649,7 @@
           [(jfiber? fb)
            (let ([fs (jfiber-frames fb)] [k (jfiber-k fb)])
              (cond [(eq? (jfiber-status fb) 'error) (and (pair? fs) (tfk? (car fs)) (car fs))]
-                   [(and k (memq (jfiber-status fb) '(debug pending user0 user1 user2 user3 user4 user5 user6 user7 user8 user9))
+                   [(and k (memq (jfiber-status fb) '(debug pending user0 user1 user2 user3 user4 user5 user6 user7 interrupted suspended))
                          (guard (c [#t #f]) (eq? ((inspect/object k) 'type) 'continuation)))
                     (make-tfk k (fiber-base fb) #f)]
                    ;; A fiber waiting for a child it resumed: its frames are in the
@@ -2501,7 +2658,7 @@
                     => (lambda (child) (make-tfk (jfiber-caller child) (fiber-base fb) 'waiting))]
                    [else #f]))]
           [else #f]))
-  (define ($debug-frames fb)
+  (define-cfun ($debug-frames fb) (1 1 any)
     (define (frames tk)
       (guard (c [#t (when (trace-env-on? "JANETC_TRACE_DEBUG")
                       (guard (c2 [#t #f])
@@ -2513,16 +2670,17 @@
         (list->vector
           (map (lambda (fr) (dbg-frame-table (vector-ref fr 0) (vector-ref fr 1) (vector-ref fr 2)))
                (tf-frames tk vector)))))
+    ;; A macro that runs as a program is built is in no fiber: fiber/current is nil there.
+    (unless (or (jfiber? fb) (and (eq? fb jnil) (not current-fiber))) (jfail "bad slot #0, expected fiber, got ~a" ($describe fb)))
     (let ([tk (fiber-frames-k fb (call/cc (lambda (k) k)))]) (if tk (frames tk) '#())))
   ;; debug/stacktrace: debug.c janet_stacktrace_ext, to (dyn :err). A failed fiber's trace
   ;; starts with those of the child fibers the error came through. The error line, printed when
   ;; a prefix is given, goes before the first frame, so a finished fiber has none.
-  (define $debug/stacktrace
+  (define-cfun $debug/stacktrace (1 3 fiber any (? string))
     (case-lambda
       [(fb) ($debug/stacktrace fb jnil jnil)]
       [(fb err) ($debug/stacktrace fb err jnil)]
       [(fb err prefix)
-       (unless (jfiber? fb) (jfail "bad slot #0, expected fiber, got ~a" ($describe fb)))
        (let* ([k (call/cc (lambda (k) k))]
               [tk (fiber-frames-k fb k)]
               [frames (cond [(not tk) '()]
@@ -2534,7 +2692,7 @@
          ($eprin (if color? "\x1b;[31m" "")
                  (if (or (eq? prefix jnil) (eq? (jfiber-status fb) 'dead))
                      ""
-                     ($string prefix (jkw-name ($fiber/status fb)) ": " err "\n"))
+                     ($string prefix (jkw-name ($fiber/status fb)) ": " (error-text err) "\n"))
                  lines
                  (if color? "\x1b;[0m" ""))
          fb)]))
@@ -2548,7 +2706,7 @@
             [else (loop (cdr chain))])))
   (define sig-error 1) (define sig-debug 2) (define sig-yield 3)
   (define (sig-user n) (fx+ 4 n))
-  (define sig-statuses '#(dead error debug pending user0 user1 user2 user3 user4 user5 user6 user7 user8 user9))
+  (define sig-statuses '#(dead error debug pending user0 user1 user2 user3 user4 user5 user6 user7 interrupted suspended))
   (define (sig-status sig) (vector-ref sig-statuses sig))
   (define (bits . sigs) (fold-left (lambda (m s) (logor m (ash 1 s))) 0 sigs))
   (define (mask-of flags)
@@ -2568,25 +2726,25 @@
             [else (if (char-numeric? c) (bits (sig-user (fx- (char->integer c) 48)))
                       (jfail "invalid flag ~a, expected a, t, d, e, u, y, w, r, i, or p" c))])))
       0 (string->list flags)))
-  (define $fiber/new
+  (define-cfun $fiber/new (1 3 function)
     (case-lambda
-      [(f) ($fiber/new f ($kw "y"))]
-      [(f flags env)
-       (unless (or (table? env) (eq? env jnil)) (jfail "bad slot #2, expected table, got ~a" ($describe env)))
-       ;; The :i and :p flags set the environment last.
-       (let ([fb ($fiber/new f flags)]) (unless (or (eq? env jnil) (jfiber-env fb)) (jfiber-env-set! fb env)) fb)]
-      [(f flags)
-       (unless (and (procedure? f) (not ($cfunction? f))) (jfail "bad slot #0, expected function, got ~a" ($describe f)))
+      [(f) (new-fiber f "y" jnil)]
+      [(f flags) (new-fiber f flags jnil)]
+      [(f flags env) (new-fiber f flags env)]))
+  (define (new-fiber f flags env)
        ;; fiber.c checks min_arity at fiber/new time, not at the first resume.
-       (unless (fxlogtest (procedure-arity-mask f) 3) (jfail "fiber function must accept 0 or 1 arguments"))
-       (let ([f (if interpret-fibers? (interp-closure f) f)] [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])])
+       (unless (fxlogtest (jfn-mask f) 3) (jfail "fiber function must accept 0 or 1 arguments"))
+       (check-arg (? table) 2 env)
+       (arg:bytes 1 flags)
+       (let ([f (if interpret-fibers? (interp-closure f) f)] [fl (to-string flags)])
          ;; :i shares the creator's environment table, :p gets a new one whose prototype is the
          ;; creator's; otherwise the fiber has none and dyn sees nothing (fiber.c).
          (make-jfiber f (mask-of fl) #f #f 'new #f jnil #f
                       (cond [(memv #\i (string->list fl)) (ensure-env!)]
                             [(memv #\p (string->list fl)) (let ([t (new-table)]) ($table/setproto t (ensure-env!)) t)]
-                            [else #f])
-                      #f #f))]))
+                            [(eq? env jnil) #f]
+                            [else env])
+                      #f #f)))
   ;; The interpreted-fiber switch ((setdyn :janetc-interpret-fibers true) at a program's top
   ;; level; janetc then emits (jinterpret-fibers!)): fiber/new of a native closure with a
   ;; recorded source form runs its bytecode copy on the interpreter, so the fiber can be
@@ -2702,19 +2860,19 @@
       (if (and (table? e) (jarray? ($get e ($kw "ref"))))
           ($put ($get e ($kw "ref")) 0 v)
           (jfail "unknown symbol ~a" name))))
-  (define ($fiber/getenv f) (or (jfiber-env f) jnil))
+  (define-cfun ($fiber/getenv f) (1 1 fiber) (or (jfiber-env f) jnil))
   (define ($fiber/setenv f t)
     (jfiber-env-set! f (if (eq? t jnil) #f (begin (unless (table? t) (jfail "bad slot #1, expected table, got ~a" ($describe t))) t)))
     f)
-  (define ($fiber/last-value f) (jfiber-last f))
+  (define-cfun ($fiber/last-value f) (1 1 fiber) (jfiber-last f))
   ;; dead, error and user0-user4 are terminal (Janet's "termination" signals); a fiber stopped
-  ;; by debug, yield or user5-user9 may be resumed.
+  ;; by debug, yield or user5-user9 (the last two named interrupted and suspended) may be resumed.
   (define terminal-statuses '(dead error alive user0 user1 user2 user3 user4))
-  (define ($fiber/can-resume? f) (not (memq (jfiber-status f) terminal-statuses)))
+  (define-cfun ($fiber/can-resume? f) (1 1 fiber) (not (memq (jfiber-status f) terminal-statuses)))
   ;; The status keywords, looked up once rather than through the keyword table on every call.
   (define fiber-status-kws
     (map (lambda (s) (cons s ($kw (symbol->string s))))
-         '(dead alive pending new error debug suspended user0 user1 user2 user3 user4 user5 user6 user7 user8 user9)))
+         '(dead alive pending new error debug user0 user1 user2 user3 user4 user5 user6 user7 interrupted suspended)))
   (define ($fiber/status f)
     (unless (jfiber? f) (jfail "bad slot #0, expected fiber, got ~a" ($describe f)))
     (let ([s (jfiber-status f)])
@@ -2779,8 +2937,11 @@
     (call-with-string-output-port (lambda (o) (display-frames (chain-frames fb) o))))
   ;; The fiber of a macro that raised c, as compile gives it (compile.c, macrofiber): failed, its
   ;; frames read from k down to the caller of the macro, whose continuation is below.
-  (define (macro-fiber c k below)
-    (let ([fb (make-jfiber void 0 #f #f 'error c jnil sig-error jnil #f #f)])
+  ;; With a signal and its value, that of one that made this signal.
+  (define (macro-fiber c k below . signal)
+    (let ([fb (if (null? signal)
+                  (make-jfiber void 0 #f #f 'error c jnil sig-error jnil #f #f)
+                  (make-jfiber void 0 #f #f (sig-status (car signal)) jnil (cadr signal) (car signal) jnil #f #f))])
       (jfiber-frames-set! fb
         (cons (make-tfk k (frame-depth below) #f)
               (if (and failed-frames (eq? (car failed-frames) c)) (cdr failed-frames) '())))
@@ -2827,7 +2988,7 @@
           (begin
             (flush-output-port (current-output-port))
             (let ([e (current-error-port)])
-              (display "error: " e) (display (to-string (jerror-value c)) e) (newline e)
+              (display "error: " e) (display (error-text (jerror-value c)) e) (newline e)
               (display-frames (cond [(pair? root-frames) root-frames]
                                     [(and failed-frames (eq? (car failed-frames) c)) (cdr failed-frames)]
                                     [else '()])
@@ -2852,9 +3013,17 @@
                              " to error"))))
   (define (coerce-fail who)
     (when coerce-fiber (jfail "cannot ~a inside janet_call" who)))
+  ;; Janet runs a macro in a fiber of its own; here it runs in the fiber that compiles, which a
+  ;; signal of the macro must not suspend: it goes to on-signal, a procedure of the signal and its
+  ;; value that does not return.
+  (define macro-signals #f)   ; (fiber . on-signal) of the innermost macro that runs
+  (define (call-as-macro thunk on-signal)
+    (let ([outer macro-signals] [own (cons current-fiber on-signal)])
+      (dynamic-wind (lambda () (set! macro-signals own)) thunk (lambda () (set! macro-signals outer)))))
   ;; Suspends the current fiber with a signal; returns the value it is resumed with.
   (define (emit sig val)
     (let ([fb current-fiber])
+      (when (and macro-signals (eq? fb (car macro-signals))) ((cdr macro-signals) sig val))
       (unless (fx= sig sig-error) (coerce-check sig val))
       (unless fb
         (jfail "~a: not inside a fiber" (if (fx= sig sig-yield) "yield" "signal")))
@@ -2863,9 +3032,9 @@
                   (jfiber-sig-set! fb sig)
                   (jfiber-status-set! fb (sig-status sig))
                   ((jfiber-caller fb) val)))))
-  (define (emit-checked sig val)
-    (let ([v (emit sig val)])
-      (if (cancel-token? v) ($error (cancel-token-error v)) v)))
+  (define (emit-checked sig val) (uncancelled (emit sig val)))
+  ;; What a fiber is resumed with, unless cancel resumes it.
+  (define (uncancelled v) (if (cancel-token? v) ($error (cancel-token-error v)) v))
   ;; The fibers resume has entered and not yet left, innermost first: the child links
   ;; (fiber->child) that debug/lineage follows.
   (define ($debug/lineage fb)
@@ -2896,17 +3065,25 @@
         (set! fiber-chain chain)
         (when (eq? root-fiber fb) (unless prev (set! root-fiber #f)))
         r)))
+  (define program-fiber #f)
   (define (resume-with fb val)
     (unless (jfiber? fb) (jfail "expected fiber, got ~a" ($describe fb)))
+    ;; vm.c janet_check_can_resume: a task is the event loop's to run. The program's own code is
+    ;; no task in Janet, but a fiber that run-context resumes in one.
+    (when (and current-fiber (fx> (jfiber-sched fb) 0)
+               (not (and (eq? fb program-fiber) (eq? (jfiber-status fb) 'alive))))
+      (jfail (if (cancel-token? val) "cannot cancel root fiber, use ev/cancel" "cannot resume root fiber, use ev/go")))
     (let loop ([val val])
       (let* ([r (resume-raw fb val)] [sig (jfiber-sig fb)])
-        (cond [(or (fx= sig 0) (logbit? sig (jfiber-mask fb))) (jfiber-last-set! fb r) r]
+        (cond [(or (fx= sig 0) (logbit? sig (jfiber-mask fb)))
+               ;; Of a task's fiber that waits, what it waits for is the event loop's to know.
+               (let ([r (if (and current-fiber (fx= sig sig-await) (eq? r await-request)) jnil r)])
+                 (jfiber-last-set! fb r)
+                 r)]
               [(fx= sig sig-error) (raise (jfiber-error fb))]
               ;; Not ours to catch: the resumer's fiber signals in turn, and the value it is
               ;; resumed with goes on to the child.
-              [current-fiber
-               (when tf-sites (jfiber-frames-set! current-fiber (cons #f (signal-frames fb (fiber-frames-k fb #f)))))
-               (let ([v (emit sig r)]) (jfiber-frames-set! current-fiber #f) (loop v))]
+              [current-fiber (loop (signal-through fb sig r))]
               [else (jfiber-last-set! fb r) r]))))
   (define $resume
     (case-lambda [(fb) (resume-with fb jnil)] [(fb val) (resume-with fb val)]))
@@ -2923,12 +3100,12 @@
            (sig-user what)]
           [(jkw? what)
            (let ([n (jkw-name what)])
-             (cond [(string=? n "ok") 0] [(string=? n "error") 1] [(string=? n "debug") 2] [(string=? n "yield") 3]
-                   [(and (= (string-length n) 5) (string=? (substring n 0 4) "user") (char-numeric? (string-ref n 4)))
-                    (sig-user (fx- (char->integer (string-ref n 4)) 48))]
-                   [else (jfail "signal: unknown signal ~a" ($describe what))]))]
-          [else (jfail "signal: unknown signal ~a" ($describe what))]))
-  (define $signal
+             (let loop ([names '("ok" "error" "debug" "yield" "user0" "user1" "user2" "user3" "user4" "user5" "user6" "user7" "interrupt" "await")] [i 0])
+               (cond [(null? names) (jfail "unknown signal ~a" ($describe what))]
+                     [(string=? n (car names)) i]
+                     [else (loop (cdr names) (fx+ i 1))])))]
+          [else (slot-fail 0 "keyword" what)]))
+  (define-cfun $signal (1 2)
     (case-lambda
       [(what) ($signal what jnil)]
       [(what x) (let ([sig (signal-code what)])
@@ -2965,27 +3142,24 @@
   ;; raises a debug signal (status :debug, resumable) before the body runs. The breakpoint
   ;; shares trace's entry hook, so only named functions (defn, (fn name ...)) can break.
   (define fbreaks (make-weak-eq-hashtable))
-  (define (fbreak-check who f pc)
-    (trace-check who f)
-    (unless (or (eq? pc jnil) (and (fixnum? pc) (fx>= pc 0)))
-      (jfail "~a: expected non-negative integer, got ~a" who ($describe pc))))
-  (define $debug/fbreak
+  (define (fbreak-check pc) (when (< pc 0) (jfail "invalid bytecode offset")))
+  (define-cfun $debug/fbreak (1 2 function int)
     (case-lambda
-      [(f) ($debug/fbreak f jnil)]
-      [(f pc) (fbreak-check "debug/fbreak" f pc)
+      [(f) ($debug/fbreak f 0)]
+      [(f pc) (fbreak-check pc)
               (unless (hashtable-contains? fbreaks f)
                 (hashtable-set! fbreaks f #t) (set-box! jtrace-on (fx+ (unbox jtrace-on) 1)))
               jnil]))
-  (define $debug/unfbreak
+  (define-cfun $debug/unfbreak (1 2 function int)
     (case-lambda
-      [(f) ($debug/unfbreak f jnil)]
-      [(f pc) (fbreak-check "debug/unfbreak" f pc)
+      [(f) ($debug/unfbreak f 0)]
+      [(f pc) (fbreak-check pc)
               (when (hashtable-contains? fbreaks f)
                 (hashtable-delete! fbreaks f) (set-box! jtrace-on (fx- (unbox jtrace-on) 1)))
               jnil]))
   ;; debug/break and debug/unbreak take a source position, which janetc does not keep.
-  (define ($debug/break . _) (jfail "debug/break: janetc keeps no source positions; use debug/fbreak"))
-  (define ($debug/unbreak . _) (jfail "debug/unbreak: janetc keeps no source positions; use debug/unfbreak"))
+  (define-cfun ($debug/break . _) (3 3 string int int) (jfail "debug/break: janetc keeps no source positions; use debug/fbreak"))
+  (define-cfun ($debug/unbreak . _) (3 3 string int int) (jfail "debug/unbreak: janetc keeps no source positions; use debug/unfbreak"))
   ;; ---- Janet bytecode (asm.c, bytecode.c, vm.c) --------------------------------
   ;; janetc compiles Janet to native code, so its own functions have no bytecode. asm
   ;; assembles Janet's assembly format into a funcdef (32-bit instruction words, as asm.c
@@ -3740,7 +3914,7 @@
   ;; &opt and & parameters both compile to a rest argument, so for such a function only
   ;; :min-arity is known; a fixed-arity one also gets :arity, :max-arity and :vararg false.
   (define (bc-native-disasm f)
-    (let* ([m (procedure-arity-mask f)]
+    (let* ([m (jfn-mask f)]
            [lo (let loop ([i 0]) (if (or (logbit? i m) (fx> i 64)) i (loop (fx+ i 1))))]
            [hi (fx- (integer-length m) 1)])
       (if (< m 0)
@@ -3780,35 +3954,30 @@
             [else #f])))
   (define (bc-info-def f)
     (let ([info (bc-function-info f)]) (if info (car info) (bc-native-def f))))
-  (define $disasm
+  (define-cfun $disasm (1 2 function keyword)
     (case-lambda
       [(f) (sandbox-assert sb-asm)
-           (unless (procedure? f) (jfail "disasm: expected function, got ~a" ($describe f)))
            (let ([def (bc-info-def f)])
              (if def (bc-disasm def) (bc-native-disasm f)))]
       [(f field)
        (sandbox-assert sb-asm)
-       (unless (procedure? f) (jfail "disasm: expected function, got ~a" ($describe f)))
-       (unless (jkw? field) (jfail "disasm: expected keyword, got ~a" ($describe field)))
        (let ([def (bc-info-def f)])
          (if def
              (let ([v (bc-disasm-field def (jkw-name field))])
                (unless v (jfail "unknown disasm key ~a" ($describe field)))
                v)
              ($get (bc-native-disasm f) field)))]))
-  (define $asm
+  (define-cfun $asm (1 2 any keyword)
     (case-lambda
-      [(src) ($asm src #f)]
+      [(src) ($asm src ($kw ""))]
       [(src flags)
        (sandbox-assert sb-asm)
-       (let ([opt (and flags
-                       (begin
-                         (unless (jkw? flags) (jfail "asm: expected keyword, got ~a" ($describe flags)))
-                         (string-for-each
-                           (lambda (c) (unless (memv c '(#\o #\1 #\2 #\3))
-                                         (jfail "unexpected flag ~a, expected one of \"o123\"" c)))
-                           (jkw-name flags))
-                         (fx> (string-length (jkw-name flags)) 0)))])
+       (let ([opt (begin
+                    (string-for-each
+                      (lambda (c) (unless (memv c '(#\o #\1 #\2 #\3))
+                                    (jfail "unexpected flag ~a, expected one of \"o123\"" c)))
+                      (jkw-name flags))
+                    (fx> (string-length (jkw-name flags)) 0))])
          (let ([def (bc-asm1 #f src opt)])
            (unless (= 0 (vector-length (bcdef-environments def)))
              (jfail "tried to create thunk that needs upvalues"))
@@ -3821,17 +3990,13 @@
                                    (list ")\n"))))))
   ;; (module/expand-path path template), corelib.c janet_core_expand_path. Platform constants
   ;; as there: on Windows `\` also separates path segments and :native: is ".dll", else ".so".
-  (define ($module/expand-path input template)
-    (define (str who x)
-      (unless (string? x) (jfail "~a: expected string, got ~a" who ($describe x)))
-      x)
+  (define-cfun ($module/expand-path input template) (2 2 string string)
     (define (dynstr k)
       (let ([v ($dyn ($kw k))])
         (cond [(eq? v jnil) ""] [(string? v) v] [else (jfail "expected string, got ~a" ($string/format "%v" v))])))
     (define (sep? c) (or (char=? c #\/) (and windows? (char=? c #\\))))
     (define (prefix? s i p) (let ([n (string-length p)]) (and (<= (+ i n) (string-length s)) (string=? (substring s i (+ i n)) p))))
-    (let* ([input (str "module/expand-path" input)] [template (str "module/expand-path" template)]
-           [curfile (dynstr "current-file")] [syspath (dynstr "syspath")]
+    (let* ([curfile (dynstr "current-file")] [syspath (dynstr "syspath")]
            [ilen (string-length input)]
            [name-start (let loop ([i ilen]) (if (and (> i 0) (not (sep? (string-ref input (- i 1))))) (loop (- i 1)) i))]
            ;; As the C code, the scan for the directory of the current file starts at its
@@ -3911,8 +4076,8 @@
   (define (bv->jbuffer b) (make-jbuffer b (bytevector-length b)))
   ;; io.c's checkflags, for a mode given as a keyword (or a string, which janetc also takes).
   (define (mode-string who m)
-    (let ([s (cond [(eq? m jnil) "r"] [(jkw? m) (jkw-name m)] [(string? m) m]
-                   [else (jfail "bad slot #1, expected keyword, got ~a" ($describe m))])])
+    (arg:keyword 1 m)
+    (let ([s (jkw-name m)])
       (let ([n (string-length s)])
         (unless (fx<= 1 n 10) (jfail "file mode must have a length between 1 and 10"))
         (unless (memv (string-ref s 0) '(#\w #\a #\r))
@@ -3934,9 +4099,14 @@
         [(#\a) (let ([o (open-file-output-port p (file-options no-fail no-truncate append) bt)])
                  (make-jfile (and plus? (open-file-input-port p (file-options) bt)) o))]
         [else (jfail "file/open: bad mode ~a" mode)])))
-  (define $file/open
+  ;; io.c cfun_io_fopen reads the mode only when no buffer size follows it.
+  (define-cfun $file/open (1 3 string)
     (case-lambda
-      [(path) ($file/open path jnil)]
+      [(path) ($file/open path ($kw "r"))]
+      [(path mode size)
+       (let ([f ($file/open path)])
+         (unless (or (eq? f jnil) (eq? size jnil) (and (number? size) (integer? size) (>= size 0))) (slot-fail 2 "size" size))
+         f)]
       [(path mode) (let ([m (mode-string 'file/open mode)])
                      (file-mode-sandbox m)
                      (guard (c [(i/o-error? c)
@@ -3952,6 +4122,9 @@
     (cond [(i/o-file-does-not-exist-error? c) (c-strerror 2)]
           [(i/o-file-protection-error? c) (c-strerror 13)]
           [(i/o-file-already-exists-error? c) (c-strerror 17)]
+          ;; Chez's "failed for ~a: ~(~a~)": the last irritant is strerror's text.
+          [(and (irritants-condition? c) (pair? (condition-irritants c)) (string? (car (last-pair (condition-irritants c)))))
+           (car (last-pair (condition-irritants c)))]
           [(message-condition? c) (condition-message c)]
           [else "unknown error"]))
   (define (file-check f) (unless (jfile? f) (jfail "bad slot #0, expected core/file, got ~a" ($describe f))))
@@ -4016,12 +4189,11 @@
   (define $stdin (make-jfile (standard-input-port) #f))
   (define std-files (list $stdout $stderr $stdin))
   ;; (file/seek f whence &opt n): whence :cur, :set or :end; returns f.
-  (define ($file/seek f whence . n)
-    (file-check f)
+  (define-cfun ($file/seek f whence . n) (2 3 file)
     (let* ([port (or (open-in f) (open-out f) (jfail "file is closed"))]
-           [w (if (jkw? whence) (jkw-name whence) (jfail "bad slot #1, expected keyword, got ~a" ($describe whence)))]
+           [w (begin (arg:keyword 1 whence) (jkw-name whence))]
            [_ (unless (member w '("cur" "set" "end")) (jfail "expected one of :cur, :set, :end, got ~a" ($describe whence)))]
-           [off (if (pair? n) (exact (truncate (car n))) 0)])
+           [off (if (pair? n) (int-unwrap 's64 (car n)) 0)])
       (unless (port-has-set-port-position!? port) (jfail "file/seek: file is not seekable"))
       (set-port-position! port
         (cond [(string=? w "set") off]
@@ -4034,8 +4206,8 @@
                                      off)]
               [else 0]))
       f))
-  (define ($file/tell f)
-    (port-position (or (open-in f) (open-out f) (begin (file-check f) (jfail "file is closed")))))
+  (define-cfun ($file/tell f) (1 1 file)
+    (port-position (or (open-in f) (open-out f) (jfail "file is closed"))))
   ;; (file/temp): a temporary file opened for reading and writing, removed at once (POSIX)
   ;; so it disappears when closed, as tmpfile().
   (define ($file/temp) (sandbox-assert sb-fs-temp)
@@ -4058,18 +4230,15 @@
     jnil)
   (define (check-string i x) (unless (string? x) (jfail "bad slot #~a, expected string, got ~a" i ($describe x))))
   (define ($slurp path)
-    (check-string 0 path)
-    (sandbox-assert sb-fs-read)
-    (let ([f (guard (c [(i/o-error? c) (jfail "could not open file ~a" (to-string path))]) (open-jfile path "r"))])
+    (let ([f ($file/open path ($kw "rb"))])
+      (when (eq? f jnil) (jfail "could not open file ~a" (to-string path)))
       (let ([b ($file/read f ($kw "all"))]) ($file/close f) b)))
   (define $spit
     (case-lambda
-      [(path contents) ($spit path contents ($kw "w"))]
+      [(path contents) ($spit path contents jnil)]
       [(path contents mode)
-       (let* ([m (mode-string 'spit mode)]
-              [f (begin (file-mode-sandbox m)
-                        (guard (c [(i/o-error? c) (jfail "could not open file ~a" (to-string path))])
-                          (open-jfile path m)))])
+       (let* ([mode (if (eq? mode jnil) ($kw "wb") mode)] [f ($file/open path mode)])
+         (when (eq? f jnil) (jfail "could not open file ~a with mode ~a" (to-string path) (to-string mode)))
          ($file/write f contents) ($file/close f) jnil)]))
   (define (to-stderr . xs)
     (flush-output-port (current-output-port))
@@ -4104,14 +4273,25 @@
       [(code) (sandbox-assert sb-exit) (flush-output-port (current-output-port)) (flush-output-port (current-error-port))
               (exit (cond [(fixnum? code) code] [(eq? code #f) 1] [else 0]))]))
   (define ($os/cwd) (from-native (current-directory)))
-  (define ($os/mkdir p) (sandbox-assert sb-fs-write)
-    (let ([p (jnative (to-string p))]) (if (file-exists? p) #f (begin (mkdir p) #t))))
+  (define-cfun ($os/mkdir p) (1 1 string) (sandbox-assert sb-fs-write)
+    (if (file-exists? (jnative p)) #f (begin (path-op p mkdir) #t)))
+  ;; os.c's report of a failed call on a path. Chez's own file procedures raise conditions
+  ;; that carry the C library's text.
+  (define (path-op p f)
+    (guard (c [(and (condition? c) (message-condition? c)) (jfail "~a: ~a" (open-error-text c) p)])
+      (f (jnative p))))
   (define ($os/rm p) (sandbox-assert sb-fs-write)
     (let ([p (jnative (to-string p))])
       (if (file-directory? p) (delete-directory p #t) (delete-file p #t)) jnil))
-  (define ($os/rmdir p) (sandbox-assert sb-fs-write) (delete-directory (jnative (to-string p)) #t) jnil)
-  (define ($os/rename a b) (sandbox-assert sb-fs-write) (rename-file (jnative (to-string a)) (jnative (to-string b))) jnil)
-  (define ($os/dir p) (sandbox-assert sb-fs-read) (list->jarray (map from-native (directory-list (jnative (to-string p))))))
+  (define-cfun ($os/rmdir p) (1 1 string) (sandbox-assert sb-fs-write) (path-op p (lambda (q) (delete-directory q #t))) jnil)
+  (define-cfun ($os/rename a b) (2 2 string string) (sandbox-assert sb-fs-write)
+    (guard (c [(i/o-error? c) (jfail "~a" (open-error-text c))]) (rename-file (jnative a) (jnative b)))
+    jnil)
+  (define-cfun ($os/dir p . to) (1 2 string array) (sandbox-assert sb-fs-read)
+    (let ([names (map from-native
+                      (guard (c [(i/o-error? c) (jfail "cannot open directory ~a: ~a" p (open-error-text c))])
+                        (directory-list (jnative p))))])
+      (if (null? to) (list->jarray names) (begin (for-each (lambda (n) (jarray-push! (car to) n)) names) (car to)))))
   (define (os-name)
     (let ([mt (symbol->string (machine-type))])
       ($kw (cond [(string-search mt "osx") "macos"] [(string-search mt "nt") "windows"]
@@ -4361,10 +4541,8 @@
   ;; Janet makes both ends non-blocking unless :R or :W says otherwise, for its event loop;
   ;; here the descriptors are always blocking (the loop polls for readiness instead), which
   ;; is what :R and :W ask for, so the flags are only checked.
-  (define ($os/pipe . opt) (sandbox-assert (logor sb-fs-write sb-fs-temp))
-    (let ([fl (cond [(or (null? opt) (eq? (car opt) jnil)) ""]
-                    [(jkw? (car opt)) (jkw-name (car opt))]
-                    [else (jfail "bad slot #0, expected keyword, got ~a" ($describe (car opt)))])])
+  (define-cfun ($os/pipe . opt) (0 1 (? keyword)) (sandbox-assert (logor sb-fs-write sb-fs-temp))
+    (let ([fl (if (or (null? opt) (eq? (car opt) jnil)) "" (jkw-name (car opt)))])
       (for-each (lambda (c) (unless (memv c '(#\W #\R)) (jfail "unexpected flag ~a, expected one of \"WR\"" c)))
                 (string->list fl))
       (if windows?
@@ -4472,9 +4650,8 @@
       (jproc-code-set! p code)
       (check-exit 'os/proc-wait code (jproc-x? p))))
   ;; (os/proc-kill proc &opt wait? signal): SIGKILL unless a signal keyword is given.
-  (define ($os/proc-kill p . opt)
-    (unless (jproc? p) (jfail "bad slot #0, expected core/process, got ~a" ($describe p)))
-    (let ([sig (if (and (pair? opt) (pair? (cdr opt)) (jkw? (cadr opt)))
+  (define-cfun ($os/proc-kill p . opt) (1 3 proc)
+    (let ([sig (if (and (pair? opt) (pair? (cdr opt)) (begin (arg:keyword 2 (cadr opt)) #t))
                    (let ([e (assoc (jkw-name (cadr opt)) '(("hup" . 1) ("int" . 2) ("quit" . 3) ("kill" . 9) ("usr1" . 10) ("usr2" . 12) ("term" . 15)))])
                      (if e (cdr e) (jfail "undefined signal ~a" ($describe (cadr opt)))))
                    9)])
@@ -4512,7 +4689,8 @@
       (jfail "timeout")))
   ;; (ev/read stream n &opt buf timeout): up to n bytes (or :all to the end), appended to buf;
   ;; nil at end of stream.
-  (define ($ev/read s n . opt)
+  (define-cfun ($ev/read s n . opt) (2 4 stream any (? buffer) (? number))
+    (unless (and (jkw? n) (string=? (jkw-name n) "all")) (arg:nat 1 n))
     (let ([rd (stream-reader 'ev/read s (opt-deadline 'ev/read opt 1))] [buf (if (and (pair? opt) (jbuffer? (car opt))) (car opt) ($buffer/new 0))])
       (if (and (jkw? n) (string=? (jkw-name n) "all"))
           (let loop ()
@@ -4533,7 +4711,7 @@
       (cond [(eof-object? k) k]
             [(fx= k (bytevector-length buf)) buf]
             [else (let ([h (make-bytevector k)]) (bytevector-copy! buf 0 h 0 k) h)])))
-  (define ($ev/chunk s n . opt)
+  (define-cfun ($ev/chunk s n . opt) (2 4 stream nat (? buffer) (? number))
     (let ([rd (stream-reader 'ev/chunk s (opt-deadline 'ev/chunk opt 1))] [buf (if (and (pair? opt) (jbuffer? (car opt))) (car opt) ($buffer/new 0))])
       (let loop ([got 0])
         (if (fx>= got n) buf
@@ -4541,7 +4719,7 @@
               (if (eof-object? b)
                   (if (fx= got 0) jnil buf)
                   (begin (jbuffer-append! buf b) (loop (fx+ got (bytevector-length b))))))))))
-  (define ($ev/write s data . opt)
+  (define-cfun ($ev/write s data . opt) (2 3 stream any (? number))
     (if (jsock? s)
         (begin (sock-check 'ev/write s 'stream 'dgram) (sock-send s (bytes-of 1 data)) jnil)
         (begin
@@ -4571,12 +4749,10 @@
   ;; left off: readiness is polled instead); Windows maps the flags onto Chez file ports and
   ;; ignores mode, as Janet does. A stream that is neither readable nor writable (no :r, :w
   ;; (or :a on Windows), or :N / :V) keeps no descriptor: the file is opened for its side effects and closed.
-  (define ($os/open path . opt)
-    (let* ([p (jnative (to-string path))]
-           [fl (cond [(or (null? opt) (eq? (car opt) jnil)) "r"]
-                     [(jkw? (car opt)) (jkw-name (car opt))]
-                     [else (jfail "bad slot #1, expected keyword, got ~a" ($describe (car opt)))])]
-           [mode (if (or (null? opt) (null? (cdr opt)) (eq? (cadr opt) jnil)) #o666 (open-mode (cadr opt)))]
+  (define-cfun ($os/open path . opt) (1 3 string (? keyword))
+    (let* ([p (jnative path)]
+           [fl (if (or (null? opt) (eq? (car opt) jnil)) "r" (jkw-name (car opt)))]
+           [mode (if (or (null? opt) (null? (cdr opt))) #o666 (unix-mode 2 (cadr opt)))]
            [has (lambda (c) (memv c (string->list fl)))]
            [rd (and (has #\r) #t)]
            [wr (and (or (has #\w) (and windows? (has #\a))) #t)]
@@ -4590,14 +4766,6 @@
         (if (and usable (or rd wr))
             (make-jstream (and rd port) (and wr port))
             (begin (close-port port) (make-jstream #f #f))))))
-  (define (open-mode m)
-    (cond [(and (flonum? m) (integer? m)) (open-mode (exact m))]
-          [(and (fixnum? m) (fx<= 0 m #o777)) m]
-          [(and (or (string? m) (symbol? m) (jkw? m) (jbuffer? m)) (fx= 9 (string-length (to-string m))))
-           (let loop ([cs (string->list (to-string m))] [acc 0])
-             (if (null? cs) acc (loop (cdr cs) (+ (* acc 2) (if (char=? (car cs) #\-) 0 1)))))]
-          [(fixnum? m) (jfail "bad slot #2, expected integer in range [0, 8r777], got ~a" ($describe m))]
-          [else (jfail "bad slot #2: expected byte sequence of length 9, got ~a" ($describe m))]))
   (define (open-posix p has mode)
     (load-libc!)
     (let* ([bits (lambda (linux mac) (if macos? mac linux))]
@@ -5030,6 +5198,19 @@
     (sock-setopt (jsock-fd s) 6 1 0 4)
     s)
   ;; Methods and fields of the abstract types, as janet_proc_get and the stream methods.
+  ;; The names of an abstract type's methods in the order of its C table, #f for one without.
+  (define (abstract-methods x)
+    (cond [(jint? x) (map car (if (eq? (jint-kind x) 's64) s64-methods u64-methods))]
+          [(jparser? x) '("byte" "clone" "consume" "eof" "error" "flush" "has-more" "insert" "produce" "state" "status" "where")]
+          [(jrng? x) '("uniform" "int" "buffer")]
+          [(jproc? x) '("wait" "kill" "close" "in" "out" "err")]
+          [(jstream? x) '("close" "read" "chunk" "write")]
+          [(jsock? x) '("chunk" "close" "read" "write" "flush" "accept" "accept-loop" "send-to" "recv-from"
+                        "evread" "evchunk" "evwrite" "shutdown" "setsockopt")]
+          [(jfile? x) '("close" "flush" "read" "seek" "tell" "write")]
+          [(or (jchan? x) (jtchan? x)) '("select" "rselect" "count" "take" "give" "capacity" "full" "close")]
+          [(jpeg? x) '("match" "find" "find-all" "replace" "replace-all")]
+          [else #f]))
   (define (abstract-get x k)
     (let ([name (and (jkw? k) (jkw-name k))])
       (cond [(not name) jnil]
@@ -5050,12 +5231,15 @@
             [(jsock? x)
              (cond [(string=? name "read") $net/read] [(string=? name "chunk") $net/chunk]
                    [(string=? name "write") $net/write] [(string=? name "close") $ev/close]
-                   [(string=? name "accept") $net/accept] [(string=? name "recv-from") $net/recv-from]
+                   [(string=? name "accept") $net/accept] [(string=? name "accept-loop") $net/accept-loop]
+                   [(string=? name "evread") $ev/read] [(string=? name "evchunk") $ev/chunk] [(string=? name "evwrite") $ev/write]
+                   [(string=? name "recv-from") $net/recv-from]
                    [(string=? name "send-to") $net/send-to] [(string=? name "localname") $net/localname]
                    [(string=? name "peername") $net/peername] [(string=? name "shutdown") $net/shutdown]
                    [(string=? name "setsockopt") $net/setsockopt] [(string=? name "flush") $net/flush] [else jnil])]
             [(jfile? x)
              (cond [(string=? name "read") $file/read] [(string=? name "write") $file/write]
+                   [(string=? name "seek") $file/seek] [(string=? name "tell") $file/tell]
                    [(string=? name "flush") $file/flush] [(string=? name "close") $file/close] [else jnil])]
             [(or (jchan? x) (jtchan? x))
              ;; ev.c ev_chanat_methods.
@@ -5090,7 +5274,7 @@
   ;; Janet number syntax: decimal, 0x hex, 16rFF radix, underscores; nil when not a number.
   ;; corelib.c scan-number: janet_scan_number_base on the bytes, with an optional base that
   ;; replaces the radix prefix.
-  (define ($scan-number x . opt)
+  (define-cfun ($scan-number x . opt) (1 2 bytes (? int))
     (let ([base (if (or (null? opt) (eq? (car opt) jnil)) 0 (int32-arg 1 (car opt)))])
       (unless (or (= base 0) (<= 2 base 36)) (jfail "expected base between 2 and 36, got ~a" base))
       (or (janet-scan-number (bv->s (bytes-of 0 x)) base) jnil)))
@@ -5118,10 +5302,7 @@
                 '("d" "a" "w" "s" "h"))
       g))
   (define (peg-pattern x) (if (jpeg? x) (jpeg-pattern x) x))
-  (define ($peg/compile p) (if (jpeg? p) p (make-jpeg p (peg-compile p))))
-  (define (peg-head x)
-    (and (pair? x) (or (and (symbol? (car x)) (car x)) (and (fixnum? (car x)) 'repeat-n))))
-  (define (pfail fmt . args) (apply jfail (string-append "peg: " fmt) args))
+  (define-cfun ($peg/compile p) (1 1) (make-jpeg p (peg-compile p)))
   ;; Compilation turns a pattern into a matcher, (lambda (st i) ...) -> end index or #f, built
   ;; once from closures. Every matcher of one match shares a state: the input, the current end
   ;; of text (sub, til and split narrow it), the capture stack and the tagged captures.
@@ -5196,18 +5377,67 @@
     (let ([rules (make-eq-hashtable)]   ; grammar table -> (key -> box of matcher)
           [tagnums (make-hashtable jhash jkey=?)] [backref? #f])
       ;; Tags are numbered from 1 in order of first use, as emit_tag; only (debug) shows them.
-      (define (tag! k) (unless (hashtable-contains? tagnums k) (hashtable-set! tagnums k (fx+ 1 (hashtable-size tagnums)))) k)
-      (define (opt-tag rest) (if (and (pair? rest) (not (eq? (car rest) jnil))) (tag! (car rest)) jnil))
-      (define (nat x) (unless (and (fixnum? x) (fx>= x 0)) (pfail "expected non-negative integer, got ~a" ($describe x))) x)
-      (define (arity h a lo hi)
-        (let ([n (length a)]) (unless (and (fx<= lo n) (fx<= n hi)) (pfail "arity mismatch in ~a, expected ~a to ~a arguments, got ~a" h lo hi n))))
-      (define (rule k gs)
+      (define (tag! k)
+        (unless (hashtable-contains? tagnums k)
+          (when (fx= (hashtable-size tagnums) 255) (pfail "too many tags - up to 255 tags are supported per peg"))
+          (hashtable-set! tagnums k (fx+ 1 (hashtable-size tagnums))))
+        k)
+      (define (opt-tag rest)
+        (cond [(null? rest) jnil]
+              [(jkw? (car rest)) (tag! (car rest))]
+              [else (pfail "expected keyword for capture tag, got ~a" ($describe (car rest)))]))
+      (define (int-arg x)
+        (let ([x (z0 x)])
+          (unless (and (fixnum? x) (fx<= -2147483648 x 2147483647)) (pfail "expected integer, got ~a" ($describe x)))
+          x))
+      (define (nat x)
+        (let ([n (int-arg x)]) (when (fx< n 0) (pfail "expected non-negative integer, got ~a" ($describe x))) n))
+      ;; peg_fixarity, and peg_arity with no upper bound as hi #f.
+      (define (fixarity a n)
+        (unless (fx= (length a) n) (pfail "expected ~a argument~a, got ~a" n (if (fx= n 1) "" "s") (length a))))
+      (define (arity a lo hi)
+        (let ([n (length a)])
+          (cond [(fx< n lo) (pfail "arity mismatch, expected at least ~a, got ~a" lo n)]
+                [(and hi (fx> n hi)) (pfail "arity mismatch, expected at most ~a, got ~a" hi n)])))
+      (define (range-arg x)
+        (unless (string? x) (pfail "expected string for character range"))
+        (unless (fx= (string-length x) 2) (pfail "expected string to have length 2, got ~a" ($describe x)))
+        (when (char<? (string-ref x 1) (string-ref x 0)) (pfail "range ~a is empty" ($describe x))))
+      ;; What each special checks of its arguments before it compiles any of them.
+      (define (check-op h a)
+        (case h
+          [(range) (arity a 1 #f) (for-each range-arg a)]
+          [(set) (fixarity a 1) (unless (string? (car a)) (pfail "expected string for character set"))]
+          [(look >) (arity a 1 2) (when (pair? (cdr a)) (int-arg (car a)))]
+          [(if if-not lenprefix sub til split) (fixarity a 2)]
+          [(between) (fixarity a 3) (nat (car a)) (nat (cadr a))]
+          [(any some opt ? not ! to thru drop only-tags) (fixarity a 1)]
+          [(error) (unless (null? a) (fixarity a 1))]
+          [(at-least at-most repeat) (fixarity a 2) (nat (car a))]
+          [(capture <- quote accumulate % group unref backref ->) (arity a 1 2)]
+          [(nth) (arity a 2 3) (nat (car a))]
+          [(number) (arity a 1 3)]
+          [(position $ line column backmatch) (arity a 0 1)]
+          [(argument) (arity a 1 2) (nat (car a))]
+          [(constant) (unless (fx<= 1 (length a) 2) (cfun-arity-fail 1 2 (length a)))]
+          [(debug ??) (arity a 0 0)]
+          [(replace / cmt cms) (arity a 2 3)]
+          [(uint int uint-be int-be)
+           (arity a 1 2)
+           (when (fx> (nat (car a)) 8) (pfail "width must be between 0 and 8, got ~a" (car a)))]))
+      (define depth 1024)   ; JANET_RECURSION_GUARD
+      ;; A keyword that names another keyword is followed at once, as peg_compile1 does.
+      (define (rule k gs chain)
+        (define (in g p gs)
+          (cond [(not (jkw? p)) (rule-in g k p gs)]
+                [(fx= chain 0) (set! form p) (pfail "reference chain too deep")]
+                [else (set! form p) (rule p gs (fx- chain 1))]))
         (let loop ([gs gs])
           (cond [(null? gs)
                  (let ([b (hashtable-ref peg-builtins k #f)])
                    (unless b (pfail "unknown rule"))
-                   (rule-in peg-builtins k b '()))]
-                [(table-lookup (car gs) k #f) => (lambda (p) (rule-in (car gs) k p gs))]
+                   (in peg-builtins b '()))]
+                [(table-lookup (car gs) k #f) => (lambda (p) (in (car gs) p gs))]
                 [else (loop (cdr gs))])))
       ;; One matcher per rule of a grammar; a box breaks the cycle of recursive rules.
       (define (rule-in g k p gs)
@@ -5230,7 +5460,9 @@
       (define (c p gs)
         (let ([outer form])
           (set! form p)
-          (let ([m (c1 p gs)]) (set! form outer) m)))
+          (when (fx= depth 0) (pfail "peg grammar recursed too deeply"))
+          (set! depth (fx- depth 1))
+          (let ([m (c1 p gs)]) (set! form outer) (set! depth (fx+ depth 1)) m)))
       (define (c1 p gs)
         (cond
           [(jbuffer? p) (c (jbuffer->string p) gs)]
@@ -5243,25 +5475,28 @@
                         (cond [(null? cs) j]
                               [(fx= (car cs) (bytevector-u8-ref bytes j)) (loop (fx+ j 1) (cdr cs))]
                               [else #f]))))))]
-          [(fixnum? p)
+          [(number? p)
+           (int-arg p)
            (if (fx>= p 0)
                (lambda (st i) (and (fx<= (fx+ i p) (pst-n st)) (fx+ i p)))
                (lambda (st i) (and (fx< (fx- (pst-n st) i) (fx- p)) i)))]
           [(eq? p #t) (lambda (st i) i)]
           [(eq? p #f) (lambda (st i) #f)]
-          [(jkw? p) (rule p gs)]
+          [(jkw? p) (rule p gs 1024)]
           [(hashtable? p)
            (let ([main (table-lookup p ($kw "main") #f)])
              (unless main (pfail "grammar requires :main rule"))
              (rule-in p ($kw "main") main (cons p gs)))]
-          ;; peg.c reads every tuple, whatever its brackets, as an operator form when its head
-          ;; is a symbol or an integer (a repeat); other vectors are sequences here.
-          [(and (vector? p) (fx> (vector-length p) 0)
-                (let ([h (vector-ref p 0)]) (or (symbol? h) (fixnum? h))))
-           (c (vector->list p) gs)]
-          [(vector? p) (seq (map (lambda (x) (c x gs)) (vector->list p)))]
-          [(peg-head p) => (lambda (h) (when (eq? h 'repeat-n) (arity "repeat" p 2 2) (nat (car p))) (op h (if (eq? h 'repeat-n) p (cdr p)) gs))]
-          [else (pfail "bad pattern ~a" ($describe p))]))
+          ;; Every tuple, whatever its brackets, is an operator form.
+          [($tuple? p)
+           (let* ([l ($->list p)] [h (if (null? l) (pfail "tuple in grammar must have non-zero length") (z0 (car l)))])
+             (cond [(and (fixnum? h) (fx<= -2147483648 h 2147483647))
+                    (when (fx< h 0) (pfail "expected non-negative integer, got ~a" h))
+                    (fixarity l 2)
+                    (op 'repeat (cons h (cdr l)) gs)]
+                   [(symbol? h) (check-op h (cdr l)) (op h (cdr l) gs)]
+                   [else (pfail "expected grammar command, found ~a" ($describe h))]))]
+          [else (pfail "unexpected peg source")]))
       (define (seq ms)
         (cond [(null? ms) (lambda (st i) i)]
               [(null? (cdr ms)) (car ms)]
@@ -5336,7 +5571,7 @@
             [(between) (repeat (sub 2) (car a) (cadr a))]
             [(at-least) (repeat (sub 1) (car a) #f)]
             [(at-most) (repeat (sub 1) 0 (car a))]
-            [(repeat repeat-n) (repeat (sub 1) (car a) (car a))]
+            [(repeat) (repeat (sub 1) (car a) (car a))]
             [(if) (let ([m1 (sub 0)] [m2 (sub 1)]) (lambda (st i) (with-restore st (and (m1 st i) (m2 st i)))))]
             [(if-not) (let ([m1 (sub 0)] [m2 (sub 1)]) (lambda (st i) (and (not (probe st (m1 st i))) (m2 st i))))]
             [(not !) (let ([m (sub 0)]) (lambda (st i) (and (not (probe st (m st i))) i)))]
@@ -5376,7 +5611,6 @@
                                                   (if (or (jarray? v) (vector? v) (list? v)) ($->list v) (list v)))
                                         j)))))))]
             [(number)
-             (arity h a 1 3)
              (let* ([base (and (pair? (cdr a)) (not (eq? (cadr a) jnil))
                                (let ([b (cadr a)])
                                  (unless (and (fixnum? b) (fx<= 2 b 36)) (pfail "expected integer between 2 and 36, got ~a" ($describe b)))
@@ -5394,8 +5628,7 @@
                    (if (fx= k i)
                        (begin (pst-push! st (if (eq? h 'line) line col) tag) i)
                        (if (fx= (bytevector-u8-ref (pst-bytes st) k) 10) (loop (fx+ k 1) (fx+ line 1) 1) (loop (fx+ k 1) line (fx+ col 1)))))))]
-            [(argument) (arity h a 1 2) (nat (car a))
-                        (let ([k (car a)] [tag (opt-tag (cdr a))]) (lambda (st i) (pst-push! st (list-ref (pst-args st) k) tag) i))]
+            [(argument) (let ([k (car a)] [tag (opt-tag (cdr a))]) (lambda (st i) (pst-push! st (list-ref (pst-args st) k) tag) i))]
             [(drop) (let ([m (sub 0)])
                       (lambda (st i) (let ([t (pst-tags st)])
                                        (let-values ([(j got) (peg-collect st (lambda () (m st i)) 'inherit)])
@@ -5403,7 +5636,7 @@
             [(only-tags) (let ([m (sub 0)]) (lambda (st i) (let-values ([(j got) (peg-collect st (lambda () (m st i)) 'inherit)]) j)))]
             [(backref ->)
              (set! backref? #t)
-             (let ([key (tag! (car a))] [tag (opt-tag (cdr a))])
+             (let ([key (opt-tag a)] [tag (opt-tag (cdr a))])
                (lambda (st i) (let ([e (assoc key (pst-tags st))]) (and e (begin (pst-push! st (cdr e) tag) i)))))]
             [(backmatch)
              (set! backref? #t)
@@ -5475,7 +5708,7 @@
                  (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
                    (and j (fx< k (length got)) (begin (pst-push! st (list-ref got k) tag) j)))))]
             [(unref)
-             (let ([m (sub 0)] [key (and (pair? (cdr a)) (tag! (cadr a)))])
+             (let ([m (sub 0)] [key (let ([t (opt-tag (cdr a))]) (and (jkw? t) t))])
                (lambda (st i)
                  (let* ([before (pst-tags st)] [j (m st i)])
                    (and j (let keep ([ts (pst-tags st)] [acc '()])
@@ -5493,8 +5726,8 @@
                         ;; Wider than 6 bytes, RULE_READINT captures an int/s64 or int/u64.
                         (pst-push! st (if (fx> w 6) (make-jint (if signed? 's64 'u64) v) (jnorm v)) tag)
                         (fx+ i w)))))]
-            [(debug ??) (arity h a 0 0) peg-debug]
-            [else (pfail "unknown operator ~a" h)])))
+            [(debug ??) peg-debug]
+            [else (pfail "unknown special ~a" h)])))
       (let ([m (c pat '())]) (make-cpeg m backref? tagnums))))
   ;; RULE_CAPTURE_NUM: base #f reads any Janet number literal, as scan-number.
   (define (peg-number s base)
@@ -5520,7 +5753,7 @@
   (define compiled-patterns (make-weak-eq-hashtable))
   (define (peg-matcher p)
     (cond [(jpeg? p) (jpeg-matcher p)]
-          [(or (string? p) (fixnum? p) (boolean? p) (jkw? p)) (peg-compile p)]
+          [(not (or (pair? p) (vector? p) (jbuffer? p) (hashtable? p))) (peg-compile p)]
           [(hashtable-ref compiled-patterns p #f) => values]
           [else (let ([m (peg-compile p)]) (hashtable-set! compiled-patterns p m) m)]))
   (define (peg-run p bytes start args)
@@ -5535,7 +5768,7 @@
 
   (define (peg-input who x)
     (bytes-of (if (memq who '(peg/replace peg/replace-all)) 2 1) x))
-  (define ($peg/match p text . opt)
+  (define-cfun ($peg/match p text . opt) (2 #f)
     (with-pinned text (lambda () (apply peg-match p text opt))))
   (define (peg-match p text . opt)
     (let* ([pat (peg-matcher p)] [bytes (peg-input 'peg/match text)]
@@ -5545,7 +5778,7 @@
   ;; peg_cfun_init: the start is janet_gethalfrange's "offset", so -1 is the end of the text.
   (define (peg-start bytes opt)
     (if (pair? opt)
-        (begin (int32-arg 2 (car opt)) (half-range "offset" (car opt) (bytevector-length bytes)))
+        (half-range 2 "offset" (car opt) (bytevector-length bytes))
         0))
   ;; peg.c find, find-all and replace try a match at each start i < len, never at the end.
   (define (peg-scan p bytes from args)
@@ -5553,12 +5786,12 @@
       (cond [(fx>= i (bytevector-length bytes)) #f]
             [(peg-run p bytes i args) => (lambda (r) (list i (car r) (cdr r)))]
             [else (loop (fx+ i 1))])))
-  (define ($peg/find p text . opt)
+  (define-cfun ($peg/find p text . opt) (2 #f)
     (let* ([pat (peg-matcher p)] [b (peg-input 'peg/find text)]
            [r (peg-scan pat b (peg-start b opt) (if (pair? opt) (cdr opt) '()))])
       (if r (car r) jnil)))
-  (define ($peg/find-all p text . opt)
-    (let ([b (peg-input 'peg/find-all text)] [pat (peg-matcher p)] [args (if (pair? opt) (cdr opt) '())])
+  (define-cfun ($peg/find-all p text . opt) (2 #f)
+    (let* ([pat (peg-matcher p)] [b (peg-input 'peg/find-all text)] [args (if (pair? opt) (cdr opt) '())])
       (let loop ([i (peg-start b opt)] [acc '()])
         (let ([r (peg-scan pat b i args)])
           (if r
@@ -5568,8 +5801,8 @@
   ;; cfun_peg_replace_generic: bytes before the start are copied, an empty match advances one
   ;; byte past it (the byte is copied as trailing text).
   (define (peg-replace who p sub text all? opt)
-    (let* ([b (peg-input who text)] [pat (peg-matcher p)] [n (bytevector-length b)]
-           [start (if (pair? opt) (begin (int32-arg 3 (car opt)) (half-range "offset" (car opt) n)) 0)]
+    (let* ([pat (peg-matcher p)] [b (peg-input who text)] [n (bytevector-length b)]
+           [start (if (pair? opt) (half-range 3 "offset" (car opt) n) 0)]
            [args (if (pair? opt) (cdr opt) '())])
       (let loop ([i start] [trail 0] [out '()])
         (let ([r (peg-scan pat b i args)])
@@ -5582,8 +5815,8 @@
                     (loop (if (fx= to from) (fx+ to 1) to) to out)
                     (bv->jbuffer (bv-cat (reverse (cons (bv-sub b to n) out))))))
               (bv->jbuffer (bv-cat (reverse (cons (bv-sub b (fxmin trail n) n) out)))))))))
-  (define ($peg/replace p sub text . opt) (with-pinned text (lambda () (peg-replace 'peg/replace p sub text #f opt))))
-  (define ($peg/replace-all p sub text . opt) (with-pinned text (lambda () (peg-replace 'peg/replace-all p sub text #t opt))))
+  (define-cfun ($peg/replace p sub text . opt) (3 #f) (with-pinned text (lambda () (peg-replace 'peg/replace p sub text #f opt))))
+  (define-cfun ($peg/replace-all p sub text . opt) (3 #f) (with-pinned text (lambda () (peg-replace 'peg/replace-all p sub text #t opt))))
 
   ;; ---- event loop -------------------------------------------------------------------
   ;; The program runs as the root task. A task that must wait (sleep, a channel) emits the
@@ -5591,6 +5824,7 @@
   ;; scheduler, which parks the task and later resumes it with the result. Resuming a task
   ;; resumes the nested fiber that waited, as for any propagated signal.
   (define sig-await (sig-user 9))
+  (define sig-interrupt (sig-user 8))   ; janet_loop goes on with the fiber
   (define-record-type jchan (fields capacity (mutable items) (mutable takers) (mutable givers) (mutable closed?))
     (nongenerative janet-channel))
   ;; FIFO queues (channel items, takers, givers): O(1) push and pop, no copying.
@@ -5625,7 +5859,8 @@
         (when (cancel-token? v) (jfiber-canceled?-set! fb #t))
         (if (null? ready) (begin (set! ready cell) (set! ready-tail cell))
             (begin (set-cdr! ready-tail cell) (set! ready-tail cell))))))
-  (define (await req) (emit-checked sig-await req))
+  (define await-request #f)   ; the last one made
+  (define (await req) (set! await-request req) (emit-checked sig-await req))
   ;; ev.c active_tasks: an eq-hashtable of this thread's tasks, made on first use.
   (define (active-task-add! fb)
     (unless active-tasks (set! active-tasks (make-eq-hashtable)))
@@ -5763,11 +5998,10 @@
   (define ($ev/sleep secs)
     (unless (real? secs) (jfail "bad slot #0, expected number, got ~a" ($describe secs)))
     (await (list 'sleep (ts-delta (now-ms) secs))))
-  (define $ev/chan
+  (define-cfun $ev/chan (0 1 (? nat))
     (case-lambda
       [() ($ev/chan 0)]
-      [(cap) (unless (and (fixnum? cap) (fx>= cap 0)) (jfail "bad slot #0, expected non-negative 32 bit signed integer, got ~a" ($describe cap)))
-             (make-jchan cap (q-new) (q-new) (q-new) #f)]))
+      [(cap) (make-jchan (if (eq? cap jnil) 0 cap) (q-new) (q-new) (q-new) #f)]))
   (define (chan-check who c) (unless (jchan? c) (jfail "bad slot #0, expected core/channel, got ~a" ($describe c))))
   (define (queue-push l x) (append l (list x)))
   (define ($ev/count c)
@@ -5925,8 +6159,8 @@
       (do ([i (fx- (vector-length v) 1) (fx- i 1)]) ((fx< i 1))
         (let* ([j (random (fx+ i 1))] [t (vector-ref v i)]) (vector-set! v i (vector-ref v j)) (vector-set! v j t)))
       (apply $ev/select (vector->list v))))
-  (define ($ev/cancel fb err)
-    (unless (jfiber? fb) (jfail "bad slot #0, expected fiber, got ~a" ($describe fb)))
+  (define-cfun ($ev/cancel fb err) (2 2 fiber)
+    (when (fx= (jfiber-sched fb) 0) (jfail "cannot cancel non-task fiber"))
     (let ([w (jfiber-wait fb)])
       (when w (unpark! fb w))
       (schedule! fb (make-cancel-token err))
@@ -5959,7 +6193,7 @@
       [(v frames)
        (flush-output-port (current-output-port))
        (let ([e (current-error-port)])
-         (display "error: " e) (display (to-string v) e) (newline e)
+         (display "error: " e) (display (error-text v) e) (newline e)
          (display-frames frames e) (flush-output-port e))]))
   (define (step! fb v root)
     (if (and (not (eq? fb root)) (memq (jfiber-status fb) terminal-statuses))
@@ -5981,16 +6215,16 @@
                               (guard (c [#t (report-task-error (jerror-value c)) jnil])
                                 (resume-with fb v)))])
                    (let ([sig (or (jfiber-sig fb) 0)])
-                     (unless (or (fx= sig sig-await) (fx= sig sig-yield))
+                     (unless (or (fx= sig sig-await) (fx= sig sig-yield) (fx= sig sig-interrupt))
                        (cond [(and sup (or (fx= sig 0) (logbit? sig (jfiber-mask fb))))
                               (chan-push-nowait! sup (supervisor-event fb sup))]
                              [(eq? (jfiber-status fb) 'error) (report-task-error r (chain-frames fb))])))
                    r))])
       (when (eq? fb root)
         (let ([sig (or (jfiber-sig fb) 0)])
-          (unless (or (fx= sig 0) (fx= sig sig-await) (fx= sig sig-error)) (root-signal! fb r))))
+          (unless (or (fx= sig 0) (fx= sig sig-await) (fx= sig sig-interrupt) (fx= sig sig-error)) (root-signal! fb r))))
       (cond [(fx= (or (jfiber-sig fb) 0) sig-await) (park! fb r)]
-            [(eq? (jfiber-status fb) 'pending) (schedule! fb jnil)])))
+            [(memq (jfiber-status fb) '(pending interrupted)) (schedule! fb jnil)])))
   ;; A yield or another signal that nothing in the program caught. From a top-level form it ends
   ;; the program, as run-context and dofile do; from main it is reported, and the signal is the
   ;; exit status unless it was a yield (main.c).
@@ -6094,11 +6328,10 @@
   ;; Thread channels: a locked queue. A task waits on one by polling (see await-poll), so a
   ;; wakeup across threads takes up to a millisecond.
   (define-record-type jtchan (fields lock capacity items (mutable closed?)) (nongenerative janet-thread-channel))
-  (define $ev/thread-chan
+  (define-cfun $ev/thread-chan (0 1 (? nat))
     (case-lambda
       [() ($ev/thread-chan 0)]
-      [(cap) (unless (and (fixnum? cap) (fx>= cap 0)) (jfail "bad slot #0, expected non-negative 32 bit signed integer, got ~a" ($describe cap)))
-             (make-jtchan (make-mutex) cap (q-new) #f)]))
+      [(cap) (make-jtchan (make-mutex) (if (eq? cap jnil) 0 cap) (q-new) #f)]))
   (define-syntax with-tchan
     (syntax-rules () [(_ c body ...) (with-mutex (jtchan-lock c) body ...)]))
   (define (tchan-push! c v)
@@ -6210,12 +6443,19 @@
       (cond [(and env (not (string=? env ""))) env]
             [(and baked-janet (file-exists? baked-janet)) baked-janet]
             [else #f])))
+  ;; (dyn :syspath) at the start, as cli-main: the first entry of JANET_PATH, or Janet's default.
+  (define (put-syspath!)
+    (let* ([env (or (native-getenv "JANET_PATH") "")] [n (string-length env)]
+           [sep (if (char=? (directory-separator) #\\) #\; #\:)]
+           [end (let loop ([i 0]) (if (or (fx= i n) (char=? (string-ref env i) sep)) i (loop (fx+ i 1))))])
+      ($put $root-env ($kw "syspath") (if (fx= n 0) "/usr/local/lib/janet" (substring env 0 end)))))
   ;; The call of the program's main function, set by its last top-level form, or #f.
   (define main-call #f)
   (define (jset-main! f) (set! main-call f))
   (define (jmain thunk . file)
     (open-std-ports!)
     (fill-core-registry!)
+    (put-syspath!)
     (when (pair? file) (hashtable-set! top-env (jkey ($kw "current-file")) (car file)))
     (let ([cl (command-line)])
       (when (and (pair? cl) (string? (car cl)))
@@ -6228,6 +6468,7 @@
     (run-event-loop
       (lambda ()
         (let ([root (make-jfiber (lambda () (let ([r (thunk)]) (if main-call (main-call) r))) 0 #f #f 'new #f jnil #f top-env #f #f)])
+          (set! program-fiber root)
           (schedule! root jnil)
           root)))
     (flush-std-ports!)
@@ -6250,9 +6491,15 @@
                       (cond [(fx= i n) jnil]
                             [(jkey=? (vector-ref ks i) (jkey k)) (if (fx< (fx+ i 1) n) (vector-ref ks (fx+ i 1)) jnil)]
                             [else (loop (fx+ i 1))]))))]
-             [(jext? ds) (let ([f (jext-op ds 6)]) (if f (f ds k) (not-iterable ds)))]
+             [(jext? ds) (let ([f (jext-op ds 6)]) (if f (f ds k) jnil))]
+             ;; capi.c janet_nextmethod: the names of an abstract's methods.
+             [(abstract? ds)
+              (let ([names (or (abstract-methods ds) '())] [n (and (jkw? k) (jkw-name k))])
+                (let ([rest (if (eq? k jnil) names (let ([m (and n (member n names))]) (if m (cdr m) '())))])
+                  (if (null? rest) jnil ($kw (car rest)))))]
              [(or (jarray? ds) (vector? ds) (list? ds) (string? ds) (jbuffer? ds) (symbol? ds) (jkw? ds))
-              (let ([i (if (eq? k jnil) 0 (+ k 1))]) (if (< i ($length ds)) i jnil))]
+              (let* ([k (jkey k)] [i (cond [(eq? k jnil) 0] [(and (fixnum? k) (fx<= -2147483648 k 2147483647)) (+ k 1)] [else -1])])
+                (if (and (>= i 0) (< i ($length ds))) i jnil))]
              [else (not-iterable ds)])]))
   (define (flo who x) (num-check who x) (inexact x))
   ;; Math results are doubles; integral ones but -0.0 are kept exact within 2^53 so they print and
@@ -6345,10 +6592,8 @@
   (define ($math/frexp x)
     (let* ([e (make-bytevector 4 0)] [m (c-frexp (flo 0 x) e)])
       (vector (jnum m) (bytevector-s32-native-ref e 0))))
-  (define ($math/ldexp m e)
-    (unless (and (fixnum? e) (<= -2147483648 e 2147483647))
-      (jfail "bad slot #1, expected 32 bit signed integer, got ~a" ($describe e)))
-    (jnum (c-ldexp (flo 0 m) e)))
+  (define-cfun ($math/ldexp m e) (2 2 number int)
+    (jnum (c-ldexp (flo 0 m) (z0 e))))
   (define $math/pi (acos -1.0))
   (define $math/e (exp 1.0))
   (define $math/inf +inf.0)
@@ -6410,13 +6655,11 @@
        (if (= m 0) 0
            (let ([maxword (- 2147483647 (mod 2147483647 m))])
              (let loop () (let ([w (bitwise-arithmetic-shift-right (rng-u32! r) 1)]) (if (> w maxword) (loop) (mod w m))))))]))
-  (define $math/rng-buffer
+  (define-cfun $math/rng-buffer (2 3 rng nat (? buffer))
     (case-lambda
-      [(r n) ($math/rng-buffer r n ($buffer/new n))]
+      [(r n) ($math/rng-buffer r n jnil)]
       [(r n buf)
-       (rng-check 'math/rng-buffer r)
-       (unless (int-in? n 0 2147483647) (jfail "bad slot #1, expected non-negative 32 bit signed integer, got ~a" ($describe n)))
-       (let ([bv (make-bytevector (* 4 (quotient (+ n 3) 4)))])
+       (let ([buf (if (eq? buf jnil) ($buffer/new n) buf)] [n (z0 n)] [bv (make-bytevector (* 4 (quotient (+ n 3) 4)))])
          (do ([i 0 (+ i 4)]) ((>= i n)) (bytevector-u32-set! bv i (rng-u32! r) (endianness little)))
          ($buffer/push-string buf (bv->s (bv-sub bv 0 n)))
          buf)]))
@@ -6471,18 +6714,15 @@
   ;; Arrays. Indices follow Janet's slice rule where Janet uses it (array/insert, array/slice).
   ;; The checked argument is slot 0 in every caller (janet_getarray(argv, 0)); who is unused.
   (define (array-check who a) (unless (jarray? a) (jfail "bad slot #0, expected array, got ~a" ($describe a))))
-  (define ($array/new n) (make-jarray (make-vector (max (z0 n) 0) jnil) 0))
-  (define ($array/new-filled n0 . v)
+  (define-cfun ($array/new n) (1 1 int) (make-jarray (make-vector (max (z0 n) 0) jnil) 0))
+  (define-cfun ($array/new-filled n0 . v) (1 2 nat any)
     (define n (z0 n0))
-    (unless (and (fixnum? n) (fx<= 0 n 2147483647))
-      (jfail "bad slot #0, expected non-negative 32 bit signed integer, got ~a" ($describe n)))
     (make-jarray (make-vector n (if (pair? v) (car v) jnil)) n))
   (define ($array/clear a) (array-check 'array/clear a) (jarray-count-set! a 0) (jarray-data-set! a (make-vector 0)) a)
-  (define ($array/ensure a cap growth)
-    (array-check 'array/ensure a)
-    (unless (and (fixnum? (jkey cap)) (fx>= (jkey cap) 1)) (jfail "expected positive integer"))
-    (unless (and (fixnum? (jkey growth)) (fx>= (jkey growth) 1)) (jfail "expected positive integer for growth"))
-    (jarray-reserve! a (jkey cap)) a)
+  (define-cfun ($array/ensure a cap growth) (3 3 array int int)
+    (when (< cap 1) (jfail "expected positive integer"))
+    (when (< growth 1) (jfail "expected positive integer for growth"))
+    (jarray-reserve! a cap) a)
   (define (indexed-check who i x)
     (unless (or (jarray? x) (vector? x) (list? x))
       (jfail "expected indexed type for argument ~a, got ~a" i ($describe x))))
@@ -6496,8 +6736,7 @@
     a)
   (define ($array/trim a) (array-check 'array/trim a) (jarray-data-set! a (vector-head (jarray-data a) (jarray-count a))) a)
   (define (vector-head v n) (let ([o (make-vector n)]) (do ([i 0 (fx+ i 1)]) ((fx= i n) o) (vector-set! o i (vector-ref v i)))))
-  (define ($array/fill a . v)
-    (array-check 'array/fill a)
+  (define-cfun ($array/fill a . v) (1 2 array any)
     (let ([x (if (pair? v) (car v) jnil)])
       (do ([i 0 (fx+ i 1)]) ((fx= i (jarray-count a)) a) (vector-set! (jarray-data a) i x))))
   (define ($array/insert a i0 . xs)
@@ -6510,8 +6749,7 @@
                  at)] [l ($->list a)])
       (let ([v (list->vector (append (list-head l at) xs (list-tail l at)))])
         (jarray-data-set! a v) (jarray-count-set! a (vector-length v)) a)))
-  (define ($array/remove a i . cnt)
-    (array-check 'array/remove a)
+  (define-cfun ($array/remove a i . cnt) (2 3 array)
     (let* ([n (jarray-count a)] [i (int32-arg 1 i)] [at (if (fx< i 0) (fx+ n i) i)]
            [k (if (pair? cnt) (car cnt) 1)])
       (when (or (fx< at 0) (fx> at n)) (jfail "removal index ~a out of range [0,~a]" at n))
@@ -6524,8 +6762,8 @@
            [from (slice-index "start" 1 (if (pair? opt) (car opt) jnil) n 0)]
            [to (slice-index "end" 2 (if (and (pair? opt) (pair? (cdr opt))) (cadr opt) jnil) n n)])
       (if (fx< to from) '() (list-head (list-tail l from) (fx- to from)))))
-  (define ($array/slice ds . opt) (check-indexed 0 ds) (list->jarray (slice-list 'array/slice ds opt)))
-  (define ($tuple/slice ds . opt) (check-indexed 0 ds) (list->vector (slice-list 'tuple/slice ds opt)))
+  (define-cfun ($array/slice ds . opt) (first 1 3 indexed) (list->jarray (slice-list 'array/slice ds opt)))
+  (define-cfun ($tuple/slice ds . opt) (first 1 3 indexed) (list->vector (slice-list 'tuple/slice ds opt)))
   (define ($tuple/join . parts)
     (let loop ([ps parts] [i 0])
       (unless (null? ps) (indexed-check 'tuple/join i (car ps)) (loop (cdr ps) (fx+ i 1))))
@@ -6535,19 +6773,16 @@
     ($kw (if (bracket-tuple? t) "brackets" "parens")))
   ;; Tuples the reader builds carry its positions; others start at Janet's unset (-1 -1).
   (define tuple-maps (make-weak-eq-hashtable))
-  (define ($tuple/sourcemap t)
-    (unless ($tuple? t) (jfail "bad slot #0, expected tuple, got ~a" ($describe t)))
+  (define-cfun ($tuple/sourcemap t) (1 1 tuple)
     (let ([m (with-mutex protos-lock (hashtable-ref tuple-maps t #f))])
       (if m (vector (car m) (cdr m)) (vector -1 -1))))
-  (define ($tuple/setmap t line col)
-    (unless ($tuple? t) (jfail "bad slot #0, expected tuple, got ~a" ($describe t)))
+  (define-cfun ($tuple/setmap t line col) (3 3 tuple int int)
     (with-mutex protos-lock (hashtable-set! tuple-maps t (cons line col)))
     t)
-  (define ($slice ds . opt)
+  (define-cfun ($slice ds . opt) (first 1 3 bytes-or-indexed)
     ;; corelib.c: any byte sequence slices to a string.
     (cond [(or (string? ds) (jbuffer? ds) (jkw? ds) (symbol? ds)) (apply $string/slice ds opt)]
-          [(or (jarray? ds) (vector? ds) (list? ds)) (list->vector (slice-list 'slice ds opt))]
-          [else (jfail "bad slot #0, expected string, symbol, keyword, array, tuple or buffer, got ~a" ($describe ds))]))
+          [else (list->vector (slice-list 'slice ds opt))]))
   (define ($reverse ds)
     ;; As boot.janet: bytes reverse into a buffer, anything else into an array.
     (cond [(or (string? ds) (jkw? ds) (symbol? ds)) ($reverse (string->jbuffer (to-string ds)))]
@@ -6569,9 +6804,10 @@
   ;; Buffers.
   ;; Slot 0 in every caller (janet_getbuffer(argv, 0)); who is unused.
   (define (buffer-check who b) (unless (jbuffer? b) (jfail "bad slot #0, expected buffer, got ~a" ($describe b))))
-  (define ($buffer/new n) (make-jbuffer (make-bytevector (max (z0 n) 0) 0) 0))
-  (define ($buffer/new-filled n . b)
-    (make-jbuffer (make-bytevector n (if (pair? b) (bitwise-and (car b) 255) 0)) n))
+  (define-cfun ($buffer/new n) (1 1 int) (make-jbuffer (make-bytevector (max (z0 n) 0) 0) 0))
+  (define-cfun ($buffer/new-filled n . b) (1 2 int int)
+    (let ([n (max (z0 n) 0)])
+      (make-jbuffer (make-bytevector n (if (pair? b) (bitwise-and (z0 (car b)) 255) 0)) n)))
   (define ($buffer . xs) (string->jbuffer (apply $string xs)))
   (define ($buffer/push-byte b . xs)
     (buffer-check 'buffer/push-byte b)
@@ -6585,7 +6821,10 @@
     b)
   (define ($buffer/push b . xs)
     (buffer-check 'buffer/push b)
-    (let loop ([xs xs] [i 1])
+    (push-args! b xs 1))
+  ;; buffer.c buffer_push_impl: the values xs, the first being argument i.
+  (define (push-args! b xs i)
+    (let loop ([xs xs] [i i])
       (unless (null? xs)
         (let ([x (car xs)])
           (cond [(string? x) (jbuffer-append-string! b x)]
@@ -6599,8 +6838,8 @@
     (let ([n (int32-arg 1 n)])
       (when (fx< n 0) (jfail "n must be non-negative"))
       (jbuffer-len-set! b (max 0 (fx- (jbuffer-len b) n)))) b)
-  (define ($buffer/slice b . opt)
-    (if (and (jbuffer? b) (fx<= (length opt) 2))
+  (define-cfun ($buffer/slice b . opt) (first 1 3 bytes)
+    (if (jbuffer? b)
         (let* ([n (jbuffer-len b)]
                [from (slice-index "start" 1 (if (pair? opt) (car opt) jnil) n 0)]
                [to (slice-index "end" 2 (if (and (pair? opt) (pair? (cdr opt))) (cadr opt) jnil) n n)]
@@ -6609,18 +6848,12 @@
           (make-jbuffer out k))
         (string->jbuffer (apply $string/slice b opt))))
   (define ($buffer/trim b) (buffer-check 'buffer/trim b) b)
-  (define ($buffer/fill b . opt)
-    (buffer-check 'buffer/fill b)
-    (let ([byte (if (pair? opt)
-                    (let ([v (car opt)])
-                      (unless (and (fixnum? v) (<= -2147483648 v 2147483647))
-                        (jfail "bad slot #1, expected 32 bit signed integer, got ~a" ($describe v)))
-                      (fxand v 255))
-                    0)])
+  (define-cfun ($buffer/fill b . opt) (1 2 buffer int)
+    (let ([byte (if (pair? opt) (fxand (z0 (car opt)) 255) 0)])
       (let ([bv (jbuffer-bytes b)])
         (do ([i 0 (fx+ i 1)]) ((fx= i (jbuffer-len b))) (bytevector-u8-set! bv i byte)))
       b))
-  (define ($buffer/format b fmt . xs) (apply $buffer/push-string b (list (apply $string/format fmt xs))))
+  (define-cfun ($buffer/format b fmt . xs) (2 #f buffer string) ($buffer/push-string b (format-from 1 fmt xs)))
   ;; janet_getinteger(argv, i): the slot number counts from the first byte.
   (define ($buffer/from-bytes . xs)
     (let loop ([ys xs] [i 0])
@@ -6637,32 +6870,30 @@
       (thunk)
       (when (fx< (jbuffer-len b) old) (jbuffer-len-set! b old))
       b))
-  (define ($buffer/push-at b i . xs)
-    (buffer-check 'buffer/push-at b)
-    (int32-arg 1 i)
-    (unless (and (fixnum? i) (fx>= i 0) (fx<= i (jbuffer-len b)))
-      (jfail "index out of range [0, ~a)" (jbuffer-len b)))
-    (write-at! b i (lambda () (apply $buffer/push b xs))))
-  (define ($buffer/format-at b i fmt . xs)
-    (buffer-check 'buffer/format-at b)
-    (let* ([n (jbuffer-len b)] [at (if (and (fixnum? i) (fx< i 0)) (fx+ i n 1) i)])
-      (unless (and (fixnum? at) (fx>= at 0) (fx<= at n))
-        (jfail "expected index at to be in range [0, ~a), got ~a" n ($describe i)))
-      (write-at! b at (lambda () (apply $buffer/format b fmt xs)))))
+  (define-cfun ($buffer/push-at b i . xs) (2 #f buffer int)
+    (let ([i (z0 i)])
+      (unless (fx<= 0 i (jbuffer-len b)) (jfail "index out of range [0, ~a)" (jbuffer-len b)))
+      (write-at! b i (lambda () (push-args! b xs 2)))))
+  (define-cfun ($buffer/format-at b i . fmt+xs) (2 #f buffer int)
+    (let* ([n (jbuffer-len b)] [i (z0 i)] [at (if (fx< i 0) (fx+ i n 1) i)])
+      (unless (fx<= 0 at n) (jfail "expected index at to be in range [0, ~a), got ~a" n at))
+      (when (null? fmt+xs) (cfun-arity-fail 3 #f 2))
+      (arg:string 2 (car fmt+xs))
+      (write-at! b at (lambda () ($buffer/push-string b (format-from 2 (car fmt+xs) (cdr fmt+xs)))))))
   ;; janet_gethalfrange: negative indices count from the end, -1 being the length.
-  (define (half-range who i0 n)
-    (let* ([i (z0 i0)] [j (if (and (fixnum? i) (fx< i 0)) (fx+ i n 1) i)])
+  (define (half-range slot who i0 n)
+    (let* ([i (int32-arg slot i0)] [j (if (and (fixnum? i) (fx< i 0)) (fx+ i n 1) i)])
       (unless (and (fixnum? j) (fx>= j 0) (fx<= j n))
         (jfail "~a index ~a out of range [~a,~a]" who ($describe i) (fx- -1 n) n))
       j))
-  (define ($buffer/blit dest src . opt)
+  (define-cfun ($buffer/blit dest src . opt) (2 5 buffer bytes)
     (buffer-check 'buffer/blit dest)
     (let* ([sb (bytes-of 1 src)] [sn (bytevector-length sb)]
            [arg (lambda (k) (if (fx> (length opt) k) (list-ref opt k) jnil))]
-           [od (if (eq? (arg 0) jnil) 0 (half-range "dest-start" (arg 0) (jbuffer-len dest)))]
-           [os (if (eq? (arg 1) jnil) 0 (half-range "src-start" (arg 1) sn))]
+           [od (if (eq? (arg 0) jnil) 0 (half-range 2 "dest-start" (arg 0) (jbuffer-len dest)))]
+           [os (if (eq? (arg 1) jnil) 0 (half-range 3 "src-start" (arg 1) sn))]
            [len (if (fx> (length opt) 2)
-                    (max 0 (fx- (if (eq? (arg 2) jnil) sn (half-range "src-end" (arg 2) sn)) os))
+                    (max 0 (fx- (if (eq? (arg 2) jnil) sn (half-range 4 "src-end" (arg 2) sn)) os))
                     (fx- sn os))]
            [last (fx+ od len)] [n (jbuffer-len dest)])
       (when (fx> last n) (jbuffer-append! dest (make-bytevector (fx- last n) 0)))
@@ -6683,11 +6914,8 @@
   (define ($table/clear t) (table-arg t) (hashtable-clear! t) t)
   (define ($table/rawget t k) (table-arg t) (hashtable-ref t (jkey k) jnil))
   ;; (table/to-struct tab &opt proto): the struct gets proto, a struct, as its prototype.
-  (define ($table/to-struct t . opt)
-    (unless (table? t) (jfail "bad slot #0, expected table, got ~a" ($describe t)))
+  (define-cfun ($table/to-struct t . opt) (1 2 table (? struct))
     (let ([proto (if (pair? opt) (car opt) jnil)] [s (hashtable-copy t #f)])
-      (unless (or (eq? proto jnil) (struct? proto))
-        (jfail "bad slot #1, expected struct, got ~a" ($describe proto)))
       (unless (eq? proto jnil) (with-mutex protos-lock (hashtable-set! protos s proto)))
       s))
   ;; A struct's prototype lives in `protos` like a table's, so lookups follow it the same way.
@@ -6702,8 +6930,7 @@
   (define ($struct/getproto s) (struct-check 'struct/getproto s) (hashtable-ref protos s jnil))
   (define ($struct/rawget s k) (struct-check 'struct/rawget s) (hashtable-ref s (jkey k) jnil))
   (define ($getproto d) (if (hashtable? d) (hashtable-ref protos d jnil) jnil))
-  (define ($struct/to-table s . rec)
-    (struct-check 'struct/to-table s)
+  (define-cfun ($struct/to-table s . rec) (1 2 struct)
     (let ([t (hashtable-copy s #t)])
       (when (and (pair? rec) (jtruthy (car rec)))
         (let ([p (hashtable-ref protos s jnil)]) (unless (eq? p jnil) ($table/setproto t ($struct/to-table p #t)))))
@@ -6713,7 +6940,8 @@
   (define $root-env (new-table))
   ;; As in Janet, the program's environment inherits from the root environment.
   (define top-env-proto ($table/setproto top-env $root-env))
-  (define ($table/proto-flatten t)
+  (define-cfun ($table/proto-flatten t) (1 1 table) (proto-flatten t))
+  (define (proto-flatten t)
     (let ([out (new-table)])
       (let loop ([t t])
         (unless (eq? t jnil)
@@ -6723,7 +6951,7 @@
   ;; struct.c cfun_struct_flatten: the pairs of st and all its prototypes, nearer ones winning.
   (define ($struct/proto-flatten st)
     (struct-check 'struct/proto-flatten st)
-    (hashtable-copy ($table/proto-flatten st) #f))
+    (hashtable-copy (proto-flatten st) #f))
   ;; janet_hash: by value for numbers (1 and 1.0, 0 and -0 alike), strings, symbols,
   ;; keywords, tuples (whatever their brackets) and structs (whatever their construction
   ;; order); by identity for everything else. Every byte and the length take part, and the
@@ -6763,16 +6991,23 @@
           [else (hash-fin (hash-mix 10 (bitwise-and (object-address x) #xffffffffffff)))]))
   (define ($hash x) (let ([h (hash32 x)]) (if (>= h #x80000000) (- h #x100000000) h)))
   (define ($abstract? x) (fx= (type-rank x) 14))
-  (define $memcmp
+  (define-cfun ($bytes? x) (1 1 any) (byte-seq? x))
+  (define-cfun ($indexed? x) (1 1 any) (indexed-seq? x))
+  (define-cfun ($dictionary? x) (1 1 any) (hashtable? x))
+  (define-cfun ($lengthable? x) (1 1 any) (or (byte-seq? x) (indexed-seq? x) (hashtable? x)))
+  (define-cfun ($int? x) (1 1 any)
+    (if (flonum? x) (and (flinteger? x) (fl<= -2147483648.0 x 2147483647.0)) (and (fixnum? x) (fx<= -2147483648 x 2147483647))))
+  (define-cfun ($nat? x) (1 1 any)
+    (if (flonum? x) (and (flinteger? x) (fl<= 0.0 x 2147483647.0)) (and (fixnum? x) (fx<= 0 x 2147483647))))
+  (define-cfun $memcmp (2 5 bytes bytes (? nat) (? nat) (? nat))
     (case-lambda
-      [(a b) (let ([a (bytes-of 0 a)] [b (bytes-of 1 b)])
-               ($memcmp a b (min (bytevector-length a) (bytevector-length b)) 0 0))]
-      [(a b n) ($memcmp a b n 0 0)]
-      [(a b n oa) ($memcmp a b n oa 0)]
+      [(a b) ($memcmp a b jnil jnil jnil)]
+      [(a b n) ($memcmp a b n jnil jnil)]
+      [(a b n oa) ($memcmp a b n oa jnil)]
       [(a b n oa ob)
-       (let ([a (if (bytevector? a) a (bytes-of 0 a))] [b (if (bytevector? b) b (bytes-of 1 b))])
-         (for-each (lambda (v) (unless (int-in? v 0 2147483647) (jfail "memcmp: expected non-negative 32-bit integer, got ~a" ($describe v))))
-                   (list n oa ob))
+       (let* ([a (bytes-of 0 a)] [b (bytes-of 1 b)]
+              [n (if (eq? n jnil) (min (bytevector-length a) (bytevector-length b)) (z0 n))]
+              [oa (if (eq? oa jnil) 0 (z0 oa))] [ob (if (eq? ob jnil) 0 (z0 ob))])
          (when (> n (- (bytevector-length a) oa)) (jfail "invalid offset-a: ~a" oa))
          (when (> n (- (bytevector-length b) ob)) (jfail "invalid offset-b: ~a" ob))
          (let loop ([i 0])
@@ -6782,7 +7017,9 @@
 
   ;; (propagate x fiber): re-raise fiber's last signal with payload x in the current fiber.
   (define ($propagate x fb)
-    (unless (jfiber? fb) (jfail "propagate: expected fiber"))
+    (unless (jfiber? fb) (jfail "expected fiber, got ~a" ($describe fb)))
+    (when (memq (jfiber-status fb) '(new alive))
+      (jfail "cannot propagate from fiber with status ~a" ($describe ($fiber/status fb))))
     (let ([sig (or (jfiber-sig fb) 0)])
       (cond [(fx= sig 0) x]
             [(fx= sig sig-error)
@@ -6790,7 +7027,14 @@
              (let ([c (make-jerror x)])
                (when (pair? (jfiber-frames fb)) (set! failed-frames (cons c (chain-frames fb))))
                (raise c))]
-            [else (emit-checked sig x)])))
+            [else (uncancelled (signal-through fb sig x))])))
+  ;; The current fiber signals x, which came from fiber fb: in a trace fb's frames come first.
+  (define (signal-through fb sig x)
+    (when (and tf-sites current-fiber)
+      (jfiber-frames-set! current-fiber (cons #f (signal-frames fb (fiber-frames-k fb #f)))))
+    (let ([v (emit sig x)])
+      (when current-fiber (jfiber-frames-set! current-fiber #f))
+      v))
   ;; (walk f form): f applied to each element, the container kind preserved.
   (define ($walk f form)
     (cond [(pair? form)
@@ -6813,7 +7057,7 @@
                               (hashtable-keys form))
              (if (table? form) t (hashtable-copy t #f)))]
           [else form]))
-  (define ($string/check-set set s)
+  (define-cfun ($string/check-set set s) (2 2 bytes bytes)
     (let ([allowed (bytes-of 0 set)] [b (bytes-of 1 s)])
       (let loop ([i 0])
         (or (fx= i (bytevector-length b))
@@ -6847,15 +7091,15 @@
   (define $buffer/push-uint64 (push-binary 'buffer/push-uint64 8 (lambda (bv x e) (bytevector-u64-set! bv 0 (int-unwrap 'u64 x) e))))
   (define $buffer/push-float32 (push-binary 'buffer/push-float32 4 (lambda (bv x e) (bytevector-ieee-single-set! bv 0 (inexact (get-number x)) e))))
   (define $buffer/push-float64 (push-binary 'buffer/push-float64 8 (lambda (bv x e) (bytevector-ieee-double-set! bv 0 (inexact (get-number x)) e))))
-  (define ($buffer/push-word b . xs)
-    (buffer-check 'buffer/push-word b)
+  (define-cfun ($buffer/push-word b . xs) (1 #f buffer)
     (let loop ([xs xs] [i 1])
-      (unless (null? xs) (num-check i (car xs)) (loop (cdr xs) (fx+ i 1))))
-    (for-each (lambda (x)
-                (unless (and (number? x) (integer? x) (<= 0 x 4294967295))
-                  (jfail "cannot convert ~a to machine word" ($describe x))))
-              xs)
-    (for-each (lambda (x) ($buffer/push-uint32 b ($kw "le") x)) xs)
+      (unless (null? xs)
+        (let ([x (car xs)])
+          (arg:number i x)
+          (unless (and (integer? x) (<= 0 x 4294967295))
+            (jfail "cannot convert ~a to machine word" ($describe x)))
+          ($buffer/push-uint32 b ($kw "le") x))
+        (loop (cdr xs) (fx+ i 1))))
     b)
   (define (bit-op who f)
     (lambda (b i0)
@@ -6897,26 +7141,26 @@
     (if windows?
         (begin (load-shared-object "kernel32.dll") ((foreign-procedure "GetCurrentProcessId" () unsigned-32)))
         (begin (load-libc!) ((foreign-procedure "getpid" () int)))))
-  (define ($os/touch p . times) (sandbox-assert sb-fs-write)
-    (let ([path (jnative (to-string p))])
-      (if (file-exists? path)
-          (let ([now (current-time 'time-utc)])
-            (load-libc!)
-            ((foreign-procedure (if windows? "_utime" "utime") (string void*) int) path 0))
-          (close-port (open-file-output-port path (file-options no-fail no-truncate))))
+  (define-cfun ($os/touch p . times) (1 3 string number number) (sandbox-assert sb-fs-write)
+    ;; struct utimbuf (_utimbuf on Windows): two 64-bit times.
+    (let ([buf (make-bytevector 16)] [secs (lambda (t) (if (integer? t) (exact t) (exact (truncate t))))])
+      (when (pair? times)
+        (bytevector-s64-native-set! buf 0 (secs (car times)))
+        (bytevector-s64-native-set! buf 8 (secs (car (last-pair times)))))
+      (load-libc!)
+      (when (fx= -1 (if (pair? times)
+                        ((foreign-procedure (if windows? "_utime64" "utime") (string u8*) int) (jnative p) buf)
+                        ((foreign-procedure (if windows? "_utime64" "utime") (string void*) int) (jnative p) 0)))
+        (jfail "~a" (last-errno-string)))
       jnil))
-  (define ($os/chmod p mode) (sandbox-assert sb-fs-write)
-    (let ([m (if (string? mode)
-                 ;; "rwxr-xr--" form
-                 (let loop ([cs (string->list mode)] [acc 0])
-                   (if (null? cs) acc (loop (cdr cs) (+ (* acc 2) (if (char=? (car cs) #\-) 0 1)))))
-                 mode)])
-      (chmod (jnative (to-string p)) m)
+  (define-cfun ($os/chmod p mode) (2 2 string) (sandbox-assert sb-fs-write)
+    (let ([m (unix-mode 1 mode)])
+      (path-op p (lambda (q) (chmod q m)))
       jnil))
   (define (c-errno-string)
     ((foreign-procedure "strerror" (int) string)
      (foreign-ref 'int ((foreign-procedure (if macos? "__error" "__errno_location") () void*)) 0)))
-  (define ($os/link old new . opt)
+  (define-cfun ($os/link old new . opt) (2 3 string string)
     (sandbox-assert sb-fs-write)
     (when windows? (jfail "not supported on Windows or Plan 9"))
     (load-libc!)
@@ -6924,8 +7168,8 @@
            [r ((foreign-procedure (if (and (pair? opt) (jtruthy (car opt))) "symlink" "link") (string string) int) o n)])
       (when (fx= r -1) (jfail "~a: ~a -> ~a" (c-errno-string) o n))
       jnil))
-  (define ($os/symlink old new) (sandbox-assert sb-fs-write) ($os/link old new #t))
-  (define ($os/readlink p)
+  (define-cfun ($os/symlink old new) (2 2 string string) (sandbox-assert sb-fs-write) ($os/link old new #t))
+  (define-cfun ($os/readlink p) (1 1 string)
     (sandbox-assert sb-fs-read)
     (when windows? (jfail "not supported on Windows"))
     (load-libc!)
@@ -6936,7 +7180,7 @@
   (define ($os/umask mask)
     (sandbox-assert sb-fs-write)
     (load-libc!)
-    ((foreign-procedure (if windows? "_umask" "umask") (int) int) (unix-mode "os/umask" mask)))
+    ((foreign-procedure (if windows? "_umask" "umask") (int) int) (unix-mode 0 mask)))
   (define ($os/setlocale . opt)
     (sandbox-assert sb-locale)
     (when (fx> (length opt) 2) (jfail "arity mismatch, expected 0 to 2, got ~a" (length opt)))
@@ -7017,8 +7261,8 @@
                                   (loop (fx+ n 1))))))))
   ;; os/stat subset: :mode, :size, :modified, :accessed, :changed; nil when the path is missing.
   ;; os/lstat reports a symbolic link itself; os/stat follows it.
-  (define ($os/stat p . opt) (sandbox-assert sb-fs-read) (stat-path #t p opt))
-  (define ($os/lstat p . opt) (sandbox-assert sb-fs-read) (stat-path #f p opt))
+  (define-cfun ($os/stat p . opt) (1 2 string keyword-or-table) (sandbox-assert sb-fs-read) (stat-path #t p opt))
+  (define-cfun ($os/lstat p . opt) (1 2 string keyword-or-table) (sandbox-assert sb-fs-read) (stat-path #f p opt))
   (define (stat-path follow? p opt)
     (let ([path (jnative (to-string p))])
       (if (not (file-exists? path follow?))
@@ -7038,29 +7282,34 @@
             (let ([perm (logand (get-mode path follow?) #o777)])
               (hashtable-set! t ($kw "int-permissions") perm)
               (hashtable-set! t ($kw "permissions") ($os/perm-string perm)))
-            (if (and (pair? opt) (jkw? (car opt))) (hashtable-ref t (car opt) jnil) t)))))
+            (cond [(null? opt) t] [(table? (car opt)) (vector-for-each (lambda (k) (hashtable-set! (car opt) k (hashtable-ref t k jnil))) (hashtable-keys t)) (car opt)]
+                  [(hashtable-ref t (car opt) #f) => values]
+                  [else (jfail "unexpected keyword ~a" ($describe (car opt)))])))))
   ;; (os/date &opt time local): a struct of the broken-down time, 0-indexed as os.c.
+  (define (seconds->date secs local?)
+    (let ([t (make-time 'time-utc 0 secs)])
+      (cond [(not local?) (time-utc->date t 0)]
+            ;; Chez takes the -1 of mktime for a failure: that second has its neighbour's offset.
+            [(= secs -1) (time-utc->date t (date-zone-offset (seconds->date 0 #t)))]
+            [else (time-utc->date t)])))
   (define ($os/date . opt)
-    (let* ([secs (if (and (pair? opt) (not (eq? (car opt) jnil))) (exact (floor (car opt))) ($os/time))]
+    (let* ([secs (if (and (pair? opt) (not (eq? (car opt) jnil))) (int-unwrap 's64 (car opt)) ($os/time))]
            [local? (and (pair? opt) (pair? (cdr opt)) (jtruthy (cadr opt)))]
-           [t (make-time 'time-utc 0 secs)]
-           [d (if local? (time-utc->date t) (time-utc->date t 0))])
+           [d (seconds->date secs local?)])
       ($make-struct ($kw "seconds") (date-second d) ($kw "minutes") (date-minute d) ($kw "hours") (date-hour d)
                     ($kw "month-day") (- (date-day d) 1) ($kw "month") (- (date-month d) 1)
                     ($kw "year") (date-year d) ($kw "week-day") (date-week-day d)
                     ($kw "year-day") (date-year-day d) ($kw "dst") (and local? (date-dst? d)))))
   ;; (os/strftime fmt &opt time local): the C locale conversions of ISO C89 strftime, which
   ;; os.c accepts ("aAbBcdHIjmMpSUwWxXyYZ%"); a result of 250 bytes or more yields "" as there.
-  (define $os/strftime
+  (define-cfun $os/strftime (1 3 string)
     (let ([days '#("Sunday" "Monday" "Tuesday" "Wednesday" "Thursday" "Friday" "Saturday")]
           [months '#("January" "February" "March" "April" "May" "June" "July" "August"
                      "September" "October" "November" "December")])
       (lambda (fmt . opt)
-        (let* ([fmt (to-string fmt)] [n (string-length fmt)]
-               [secs (if (and (pair? opt) (not (eq? (car opt) jnil))) (exact (floor (car opt))) ($os/time))]
-               [local? (and (pair? opt) (pair? (cdr opt)) (jtruthy (cadr opt)))]
-               [t (make-time 'time-utc 0 secs)]
-               [d (if local? (time-utc->date t) (time-utc->date t 0))])
+        (let* ([n (string-length fmt)]
+               [secs (lambda () (if (and (pair? opt) (not (eq? (car opt) jnil))) (int-unwrap 's64 (car opt)) ($os/time)))]
+               [local? (and (pair? opt) (pair? (cdr opt)) (jtruthy (cadr opt)))])
           (let check ([i 0])
             (when (< i n)
               (if (char=? (string-ref fmt i) #\%)
@@ -7069,7 +7318,8 @@
                          (jfail "invalid conversion specifier '%~a'" (string-ref fmt (+ i 1)))]
                         [else (check (+ i 2))])
                   (check (+ i 1)))))
-          (let* ([wd (date-week-day d)] [yd (date-year-day d)] [h (date-hour d)]
+          (let* ([d (seconds->date (secs) local?)]
+                 [wd (date-week-day d)] [yd (date-year-day d)] [h (date-hour d)]
                  [p2 (lambda (x) (if (< x 10) (format "0~a" x) (number->string x)))]
                  [p3 (lambda (x) (cond [(< x 10) (format "00~a" x)] [(< x 100) (format "0~a" x)] [else (number->string x)]))]
                  [h12 (let ([x (mod h 12)]) (if (= x 0) 12 x))]
@@ -7112,19 +7362,23 @@
               (set! bv r))))
       (let ([buf (if (and (pair? opt) (jbuffer? (car opt))) (car opt) (make-jbuffer (make-bytevector 0) 0))])
         (jbuffer-append! buf bv) buf)))
-  (define (unix-mode who x)
-    (cond [(and (fixnum? x) (<= 0 x #o777)) x]
-          [(number? x) (jfail "bad slot #0, expected integer in range [0, 8r777], got ~a" ($string/format "%v" x))]
-          [else (let ([s (to-string x)])
+  ;; os.c os_get_unix_mode, on argument number slot.
+  (define (unix-mode slot x0)
+    (define x (z0 x0))
+    (cond [(and (fixnum? x) (fx<= 0 x #o777)) x]
+          [(and (fixnum? x) (fx<= -2147483648 x 2147483647))
+           (jfail "bad slot #~a, expected integer in range [0, 8r777], got ~a" slot ($describe x))]
+          [else (arg:bytes slot x)
+                (let ([s (to-string x)])
                   (unless (= (string-length s) 9)
-                    (jfail "bad slot #0: expected byte sequence of length 9, got ~a" ($string/format "%v" x)))
+                    (jfail "bad slot #~a: expected byte sequence of length 9, got ~a" slot ($describe x)))
                   (let loop ([i 0] [m 0])
                     (if (= i 9) m
                         (loop (+ i 1) (if (char=? (string-ref s i) (string-ref "rwxrwxrwx" i))
                                           (fxior m (fxsll 1 (- 8 i))) m)))))]))
-  (define ($os/perm-int x) (unix-mode "os/perm-int" x))
-  (define ($os/perm-string x)
-    (let ([m (unix-mode "os/perm-string" x)])
+  (define-cfun ($os/perm-int x) (1 1) (unix-mode 0 x))
+  (define-cfun ($os/perm-string x) (1 1)
+    (let ([m (unix-mode 0 x)])
       (list->string (map (lambda (i) (if (fxlogbit? (- 8 i) m) (string-ref "rwxrwxrwx" i) #\-)) (iota 9)))))
   (define ($os/mktime ds . opt)
     (let* ([g (lambda (k) (let ([v ($get ds ($kw k))]) (if (eq? v jnil) 0 v)))]
@@ -7164,10 +7418,10 @@
   (define weak-kinds-lock (make-mutex))
   (define (weak-register! x kind) (with-mutex weak-kinds-lock (hashtable-set! weak-kinds x kind)) x)
   (define (weak-kind x) (with-mutex weak-kinds-lock (hashtable-ref weak-kinds x #f)))
-  (define ($table/weak n) (weak-register! (make-weak-eqv-hashtable) 'kv))
-  (define ($table/weak-keys n) (weak-register! (make-weak-eqv-hashtable) 'k))
-  (define ($table/weak-values n) (weak-register! (new-table) 'v))
-  (define ($array/weak n) (weak-register! ($array/new n) 'array))
+  (define-cfun ($table/weak n) (1 1 nat) (weak-register! (make-weak-eqv-hashtable) 'kv))
+  (define-cfun ($table/weak-keys n) (1 1 nat) (weak-register! (make-weak-eqv-hashtable) 'k))
+  (define-cfun ($table/weak-values n) (1 1 nat) (weak-register! (new-table) 'v))
+  (define-cfun ($array/weak n) (1 1 int) (weak-register! ($array/new n) 'array))
   ;; Values that the collector can reclaim; numbers and immediates stay strong.
   (define (weakable? v) (not (or (number? v) (char? v) (boolean? v) (eq? v jnil) (symbol? v))))
   (define (weak-box v) (if (weakable? v) (weak-cons v '()) v))
@@ -7304,7 +7558,6 @@
                    (unless (<= 2 base 36) (bad))
                    (set! i (+ i 3))])
             (when (= base 0) (set! base 10))
-            (when (< base 2) (bad))
             (set! exp-base base)
             (let loop ()
               (when (and (< i n) (memv (ch i) '(#\0 #\.)))
@@ -7418,35 +7671,10 @@
             ($parser/eof p)
             (let loop () (when ($parser/has-more p) ($parser/produce p) (loop)))
             (and (eq? (parser-status p) 'error) ($parser/error p))))))
-  ;; The reader gives a bracket tuple as an immutable vector, a runtime bracket tuple, except
-  ;; the empty one (a fresh vector, to carry its own source map); parse's value holds a runtime
-  ;; bracket tuple there too, keeping its source map. Containers are rebuilt only if changed.
-  (define (parsed-value x)
-    (cond [(pair? x) (let ([ys (map parsed-value x)])
-                       (if (for-all eq? ys x) x
-                           (let ([m (with-mutex protos-lock (hashtable-ref tuple-maps x #f))])
-                             (when m (with-mutex protos-lock (hashtable-set! tuple-maps ys m)))
-                             ys)))]
-          [(and (vector? x) (mutable-vector? x))
-           (let ([b (vector->immutable-vector (vector-map parsed-value x))]
-                 [m (with-mutex protos-lock (hashtable-ref tuple-maps x #f))])
-             (when m (with-mutex protos-lock (hashtable-set! tuple-maps b m)))
-             b)]
-          [(jarray? x) (let ([ys (map parsed-value ($->list x))])
-                         (if (for-all eq? ys ($->list x)) x (list->jarray ys)))]
-          [(hashtable? x)
-           (let* ([ks (vector->list (hashtable-keys x))]
-                  [vs (map (lambda (k) (hashtable-ref x k jnil)) ks)]
-                  [ks2 (map parsed-value ks)] [vs2 (map parsed-value vs)])
-             (if (and (for-all eq? ks ks2) (for-all eq? vs vs2)) x
-                 (let ([t (new-table)])
-                   (for-each (lambda (k v) (hashtable-set! t (jkey k) v)) ks2 vs2)
-                   (if (table? x) t (hashtable-copy t #f)))))]
-          [else x]))
   (define ($parse str)
-    (let ([fs (map parsed-value (parse-forms 'parse str))])
+    (let ([fs (parse-forms 'parse str)])
       (if (null? fs) (jerror-raise "no value") (car fs))))
-  (define ($parse-all str) (list->jarray (map parsed-value (parse-forms 'parse-all str))))
+  (define ($parse-all str) (list->jarray (parse-forms 'parse-all str)))
 
   ;; ---- core/parser: a port of parse.c ----------------------------------------------
   ;; The incremental byte-driven parser behind parser/*. States are records on a list (top
@@ -7532,13 +7760,18 @@
     (case (integer->char c)
       [(#\x #\u #\U) 1] [(#\n) 10] [(#\t) 9] [(#\r) 13] [(#\0 #\z) 0] [(#\f) 12] [(#\v) 11]
       [(#\a) 7] [(#\b) 8] [(#\') 39] [(#\?) 63] [(#\e) 27] [(#\") 34] [(#\\) 92] [else -1]))
-  (define (write-codepoint! p cp)
-    (for-each (lambda (b) (push-buf! p b)) (bytevector->u8-list (string->utf8 (string (integer->char cp))))))
+  ;; The UTF-8 bytes of a code point; as parse.c's write_codepoint, those of a surrogate too.
+  (define (codepoint-bytes cp)
+    (define (tail shift) (fxior #x80 (fxand (fxsrl cp shift) #x3f)))
+    (cond [(fx<= cp #x7f) (list cp)]
+          [(fx<= cp #x7ff) (list (fxior #xc0 (fxsrl cp 6)) (tail 0))]
+          [(fx<= cp #xffff) (list (fxior #xe0 (fxsrl cp 12)) (tail 6) (tail 0))]
+          [else (list (fxior #xf0 (fxsrl cp 18)) (tail 12) (tail 6) (tail 0))]))
   (define (parser-whitespace? c) (memv c '(32 9 10 13 0 11 12)))
-  ;; parse.c's symchars table: A-Z a-z 0-9 !$%&*+-./:<=>?@^_| and every byte above 127.
+  ;; parse.c's symchars table: A-Z a-z 0-9 !$%&*+-./:<=>?@^_ and every byte above 127.
   (define (parser-symbol-char? c)
     (or (fx> c 127) (fx<= 65 c 90) (fx<= 97 c 122) (fx<= 48 c 57)
-        (memv c '(33 36 37 38 42 43 45 46 47 58 60 61 62 63 64 94 95 124))))
+        (memv c '(33 36 37 38 42 43 45 46 47 58 60 61 62 63 64 94 95))))
   (define (valid-utf8? bv start end)
     (let loop ([i start])
       (if (fx>= i end) #t
@@ -7641,16 +7874,8 @@
                (pstate-counter-set! s (fx- (pstate-counter s) 1))
                (when (fx= 0 (pstate-counter s))
                  (cond [(not u?) (push-buf! p (fxand (pstate-argn s) #xff)) (pstate-argn-set! s 0) (pstate-consumer-set! s 'string)]
-                       [(or (> (pstate-argn s) #x10ffff) (<= #xd800 (pstate-argn s) #xdfff))
-                        ;; Chez cannot build surrogate characters; parse.c encodes them as is.
-                        (if (> (pstate-argn s) #x10ffff)
-                            (jparser-error-set! p "invalid unicode codepoint")
-                            (let ([cp (pstate-argn s)])
-                              (push-buf! p (fxior #xe0 (fxand (fxsrl cp 12) #x0f)))
-                              (push-buf! p (fxior #x80 (fxand (fxsrl cp 6) #x3f)))
-                              (push-buf! p (fxior #x80 (fxand cp #x3f)))
-                              (pstate-argn-set! s 0) (pstate-consumer-set! s 'string)))]
-                       [else (write-codepoint! p (pstate-argn s)) (pstate-argn-set! s 0) (pstate-consumer-set! s 'string)])))))
+                       [(> (pstate-argn s) #x10ffff) (jparser-error-set! p "invalid unicode codepoint")]
+                       [else (for-each (lambda (b) (push-buf! p b)) (codepoint-bytes (pstate-argn s))) (pstate-argn-set! s 0) (pstate-consumer-set! s 'string)])))))
        #t]
       [(comment)
        (if (fx= c 10) (begin (drop-state! p) (jparser-bufcount-set! p 0)) (push-buf! p c))
@@ -7707,8 +7932,8 @@
   (define (parser-arg who p)
     (unless (jparser? p) (jfail "bad slot #0, expected core/parser, got ~a" ($describe p))) p)
   (define (parser-int who x)
-    (unless (and (number? x) (integer? x) (exact? (if (flonum? x) (exact x) x))) (jfail "bad slot, expected integer, got ~a" ($describe x)))
-    (exact x))
+    (arg:int 1 x)
+    (z0 x))
   (define (bytes-view who x)
     (cond [(string? x) (s->bv x)]
           [(jbuffer? x) (let ([b (make-bytevector (jbuffer-len x))]) (bytevector-copy! (jbuffer-bytes x) 0 b 0 (jbuffer-len x)) b)]
@@ -7716,8 +7941,7 @@
           [(jkw? x) (s->bv (jkw-name x))]
           [else (jfail "bad slot #1, expected bytes, got ~a" ($describe x))]))
   (define ($parser/new) (parser-init))
-  (define ($parser/consume p bytes . opt)
-    (parser-arg 'parser/consume p)
+  (define-cfun ($parser/consume p bytes . opt) (2 3 parser bytes int)
     (let* ([bv (bytes-view 'parser/consume bytes)] [len (bytevector-length bv)]
            [off (if (pair? opt) (parser-int 'parser/consume (car opt)) 0)])
       (when (or (< off 0) (> off len)) (jfail "invalid offset ~a out of range [0,~a]" off len))
@@ -7767,8 +7991,7 @@
           (parser-flush! p)
           e)
         jnil))
-  (define ($parser/produce p . opt)
-    (parser-arg 'parser/produce p)
+  (define-cfun ($parser/produce p . opt) (1 2 parser)
     (if (fx= 0 (jparser-pending p)) jnil
         (let* ([a (jparser-args p)] [n (jparser-argcount p)] [w (vector-ref a 0)])
           (do ([i 1 (fx+ i 1)]) ((fx= i n)) (vector-set! a (fx- i 1) (vector-ref a i)))
@@ -7777,8 +8000,7 @@
           (let ([root (car (last-pair (jparser-states p)))]) (pstate-argn-set! root (fx- (pstate-argn root) 1)))
           (if (and (pair? opt) (jtruthy (car opt))) w (car w)))))
   (define ($parser/flush p) (parser-arg 'parser/flush p) (parser-flush! p) p)
-  (define ($parser/where p . opt)
-    (parser-arg 'parser/where p)
+  (define-cfun ($parser/where p . opt) (1 3 parser int int)
     (when (pair? opt)
       (let ([line (parser-int 'parser/where (car opt))])
         (when (< line 1) (jfail "invalid line number ~a" line))
@@ -7827,11 +8049,9 @@
               (loop (cdr sts) (fx- end k) (cons (parse-state-frame s args buf) acc)))))))
   (define (parser-delimiters p)
     (apply string-append (map delim-open-string (reverse (jparser-states p)))))
-  (define ($parser/state p . opt)
-    (parser-arg 'parser/state p)
-    (if (and (pair? opt) (not (eq? (car opt) jnil)))
+  (define-cfun ($parser/state p . opt) (1 2 parser keyword)
+    (if (pair? opt)
         (let ([k (car opt)])
-          (unless (jkw? k) (jfail "bad slot #1, expected keyword, got ~a" ($describe k)))
           (cond [(string=? (jkw-name k) "frames") (parser-frames p)]
                 [(string=? (jkw-name k) "delimiters") (parser-delimiters p)]
                 [else (jfail "unexpected keyword ~a" ($describe k))]))
@@ -8287,11 +8507,10 @@
          (jwatcher-fd-set! w -1)]))
     jnil)
 
-  (define (symbol-char? c)
-    (or (char-alphabetic? c) (char-numeric? c)
-        (memv c '(#\! #\$ #\% #\& #\* #\+ #\- #\. #\/ #\: #\< #\= #\> #\? #\@ #\^ #\_ #\|))
-        (char>? c #\x7f)))
+  (define (symbol-char? c) (parser-symbol-char? (char->integer c)))
 
+  ;; The reader of whole sources. Its own messages say only that a source is malformed: the caller
+  ;; takes Janet's text and place for them from the parser (parse-error-place).
   ;; done, when given, is a box that holds the forms read so far, newest first.
   (define (janet-read src name fail-with . done)
     (let ([n (string-length src)] [pos 0] [line 1] [col 0])
@@ -8303,14 +8522,14 @@
           (if (char=? c #\newline) (begin (set! line (+ line 1)) (set! col 0)) (set! col (+ col 1)))
           c))
       ;; A tuple records where its opening bracket is (parse.c: line, and column counted
-      ;; from 1), for tuple/sourcemap.
+      ;; from 1), for tuple/sourcemap; but the empty one, which is one object in Chez.
       (define (mapped l c t)
-        (unless (null? t) (with-mutex protos-lock (hashtable-set! tuple-maps t (cons l c))))
+        (with-mutex protos-lock (hashtable-set! tuple-maps t (cons l c)))
         t)
       (define (skip-ws!)
         (let ([c (peek)])
           (cond [(not c) (void)]
-                [(char-whitespace? c) (next!) (skip-ws!)]
+                [(parser-whitespace? (char->integer c)) (next!) (skip-ws!)]
                 [(char=? c #\#) (let loop () (let ([c (peek)]) (when (and c (not (char=? c #\newline))) (next!) (loop)))) (skip-ws!)]
                 [else (void)])))
       (define (read-seq close)
@@ -8326,7 +8545,7 @@
             (let ([c (if (< pos n) (next!) (fail "unterminated string"))])
               (cond [(char=? c #\") (get-output-string out)]
                     [(char=? c #\\)
-                     (let ([e (next!)])
+                     (let ([e (if (< pos n) (next!) (fail "unterminated string"))])
                        (case e
                          [(#\n) (write-char #\newline out)] [(#\t) (write-char #\tab out)]
                          [(#\r) (write-char #\return out)] [(#\0) (write-char #\nul out)]
@@ -8337,15 +8556,20 @@
                          [(#\") (write-char #\" out)] [(#\\) (write-char #\\ out)]
                          [(#\x) (write-char (integer->char (hex-digits 2)) out)]
                          ;; \u and \U name a code point; the string holds its UTF-8 bytes.
-                         [(#\u) (put-string out (bv->s (string->utf8 (string (integer->char (hex-digits 4))))))]
-                         [(#\U) (put-string out (bv->s (string->utf8 (string (integer->char (hex-digits 6))))))]
+                         [(#\u) (codepoint! (hex-digits 4) out)]
+                         [(#\U) (codepoint! (hex-digits 6) out)]
                          [else (fail (format "bad escape \\~a" e))])
                        (loop))]
                     [else (write-char c out) (loop)])))))
       (define (hex-digits k)
-        (let ([s (make-string k)])
-          (do ([i 0 (+ i 1)]) ((= i k)) (string-set! s i (next!)))
-          (or (string->number s 16) (fail "bad hex escape"))))
+        (let loop ([k k] [v 0])
+          (if (= k 0)
+              v
+              (let ([d (if (< pos n) (to-hex (char->integer (next!))) -1)])
+                (if (< d 0) (fail "bad hex escape") (loop (- k 1) (+ (* v 16) d)))))))
+      (define (codepoint! cp out)
+        (when (> cp #x10ffff) (fail "bad code point"))
+        (for-each (lambda (b) (write-char (integer->char b) out)) (codepoint-bytes cp)))
       ;; `...` long strings: the opening run of backticks must be matched exactly. As parse.c's
       ;; stringend, the body is reindented by the opening backtick's column when every line holds
       ;; only spaces up to that column, then one leading and one trailing EOL are dropped.
@@ -8369,10 +8593,12 @@
           [(string=? tok "true") #t]
           [(string=? tok "false") #f]
           [(string=? tok "nil") jnil]
-          [(and (> (string-length tok) 0) (char=? (string-ref tok 0) #\:)) ($kw (substring tok 1 (string-length tok)))]
+          [(and (> (string-length tok) 0) (char=? (string-ref tok 0) #\:) (valid-utf8? (s->bv tok) 0 (string-length tok)))
+           ($kw (substring tok 1 (string-length tok)))]
           [(parse-number tok) => (lambda (x) x)]
           [(and (fx> (string-length tok) 0) (char<=? #\0 (string-ref tok 0) #\9)) (fail "symbol literal cannot start with a digit")]
-          [else (string->symbol tok)]))
+          [(valid-utf8? (s->bv tok) 0 (string-length tok)) (string->symbol tok)]
+          [else (fail "bad symbol")]))
       ;; janet_scan_numeric: a :s, :u or :n suffix reads an int/s64, an int/u64 or a number.
       (define (parse-number tok)
         (let ([n (string-length tok)])
@@ -8394,8 +8620,8 @@
         (let ([c (peek)])
           (cond
             [(not c) (fail "unexpected end of input")]
-            [(char=? c #\() (next!) (let* ([l line] [c col]) (mapped l c (read-seq #\))))]
-            [(char=? c #\[) (next!) (let* ([l line] [c col]) (mapped l c (let ([v (list->vector (read-seq #\]))]) (if (fx= (vector-length v) 0) v (vector->immutable-vector v)))))]
+            [(char=? c #\() (next!) (let* ([l line] [c col]) (let ([s (read-seq #\))]) (if (null? s) (vector) (mapped l c s))))]
+            [(char=? c #\[) (next!) (let* ([l line] [c col]) (let ([v (apply $tuple/brackets (read-seq #\]))]) (if (fx= (vector-length v) 0) v (mapped l c v))))]
             [(char=? c #\{) (next!) (dict $make-struct (read-seq #\}))]
             [(char=? c #\") (next!) (read-string-lit)]
             [(char=? c #\`) (read-long-string)]
@@ -8421,7 +8647,10 @@
         (skip-ws!)
         (when (pair? done) (set-box! (car done) acc))
         (if (peek)
-            (let* ([l line] [c (+ col (if (char=? (peek) #\@) 2 1))] [x (read-form)])
+            ;; The token of a leading @ starts at the character after it (parse.c, atsign).
+            (let* ([at? (char=? (peek) #\@)]
+                   [eol? (and at? (< (+ pos 1) n) (char=? (string-ref src (+ pos 1)) #\newline))]
+                   [l (if eol? (+ line 1) line)] [c (cond [eol? 0] [at? (+ col 2)] [else (+ col 1)])] [x (read-form)])
               (loop (cons (if (or (null? done) (and (pair? x) (hashtable-ref tuple-maps x #f))) x (list '|janetc at| (cons l c) x)) acc)))
             (reverse acc)))))
 
@@ -8458,7 +8687,8 @@
        backmatch to thru lenprefix readint line column unref capture-num sub til split nth
        only-tags matchsplice debug))
   (define (peg-op x) (let loop ([i 0]) (if (eq? (vector-ref peg-op-names i) x) i (loop (fx+ i 1)))))
-  (define (peg->bytecode pat)
+  (define (peg->bytecode pat)   ; pat has been through peg-compile, which reports its errors
+    (define (pfail fmt . args) (apply jfail (string-append "peg: " fmt) args))
     (let ([bc (make-vector 16 0)] [n 0] [consts '()] [nconst 0]
           [tags (make-hashtable jhash jkey=?)] [nexttag 1] [depth 1024]
           [root (cons (make-hashtable jhash jkey=?) #f)])
@@ -8776,7 +9006,9 @@
   ;; True for the runtime procedures that are C functions in Janet (type still answers
   ;; :function for them, as for every janetc procedure).
   (define ($cfunction? x)
-    (and (procedure? x) (let ([n (core-function-name x)]) (and n (janet-cfunction-name? n) #t))))
+    (and (procedure? x)
+         (or (let ([n (core-function-name x)]) (and n (janet-cfunction-name? n) #t))
+             (hashtable-contains? method-cfuns x))))
   (define (janet-cfunction-name? name)
     (unless janet-cfunction-names
       (let ([h (make-eq-hashtable)] [p (open-string-input-port "abstract? array array/clear array/concat array/ensure array/fill array/insert array/join
@@ -8974,7 +9206,7 @@
           0)))
   ;; Janet's fiber status codes (JANET_STATUS_*), for the flags word of a marshalled fiber.
   (define fiber-status-codes
-    '(dead error debug pending user0 user1 user2 user3 user4 user5 user6 user7 user8 user9 new alive))
+    '(dead error debug pending user0 user1 user2 user3 user4 user5 user6 user7 interrupted suspended new alive))
   (define FIB-HASCHILD #x20000000) (define FIB-HASENV #x40000000)
   (define FIB-NO-USEVAL #x2000000) (define FIB-NO-SKIP #x4000000)
   (define FRAME-ENTRANCE 2) (define FRAME-HASENV (- (expt 2 31)))
@@ -9030,14 +9262,12 @@
         (guard (e [#t v]) ($marshal v))))
   (define (tchan-unpack v)
     (if (jbuffer? v) ($unmarshal v) v))
-  (define ($marshal x . opt)
+  (define-cfun ($marshal x . opt) (1 4 any table buffer)
     ;; marsh.c takes rev-lookup and buf only when given: an explicit nil is a type error.
     (let* ([rreg (if (pair? opt) (car opt) #f)]
            [opt (if (pair? opt) (cdr opt) '())]
            [buf (if (pair? opt) (car opt) (make-jbuffer (make-bytevector 10 0) 0))]
            [cycles? (not (and (pair? opt) (pair? (cdr opt)) (jtruthy (cadr opt))))])
-      (when (and rreg (not (table? rreg))) (jfail "bad slot #1, expected table, got ~a" ($describe rreg)))
-      (unless (jbuffer? buf) (jfail "bad slot #2, expected buffer, got ~a" ($describe buf)))
       (let-values ([(port extract) (open-bytevector-output-port)])
         (marshal-into port x rreg cycles?)
         (jbuffer-append! buf (extract))
