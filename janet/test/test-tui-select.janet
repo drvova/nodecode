@@ -1548,4 +1548,17 @@
     (check at (string/format "%dx%d counts the lines above the reply's end: %q" w h rows))
     (check (and at (string/has-suffix? "140" (rows (+ at 4)))) (string/format "%dx%d shows four rows of it under the count: %q" w h rows))))
 
+(deftest "a reply's slash commands and units are no file links; its paths still are"
+  (defn links [text]
+    (map |(tuple (string/slice text ($ :start) ($ :end)) ($ :link))
+         (filter |($ :link) (md/inline-spans text 0))))
+  (each text ["see /help for commands" "/rename is a client command" "Input $/M" "run `/help` first" "(/clear)" "/think: how hard"]
+    (check (deep= @[] (links text)) (string/format "%q links nothing: %q" text (links text))))
+  (check (deep= @[["/tmp/nodecode-demo/notes.txt" "file:///tmp/nodecode-demo/notes.txt"]]
+                (links "Visit /tmp/nodecode-demo/notes.txt and see /help for commands."))
+         (string/format "%q" (links "Visit /tmp/nodecode-demo/notes.txt and see /help for commands.")))
+  (each path ["/notes.txt" "/tmp/" "/tmp/x" "~/x" "./x"]
+    (check (= 1 (length (links (string "see " path " now")))) (string path " in prose"))
+    (check (= path (string/join (map first (links (string "see `" path "` now"))))) (string path " in code"))))
+
 (finish)

@@ -114,13 +114,17 @@
 (defn- alnum? [b] (and b (or (<= 48 b 57) (<= 65 b 90) (<= 97 b 122) (>= b 0x80))))
 
 (defn path-shaped?
-  "Whether TEXT reads as a path rather than as prose."
+  "Whether TEXT reads as a path rather than as prose.  One name after a /
+  with no dot in it and no / closing it is a slash command (`/help') or a
+  unit (the `/M' of `$/M') far more often than a file in the root folder,
+  in code or out of it."
   [text &opt in-code]
   (def t (string/trim (or text "") " \t"))
   (and (> (length t) 1)
        (not (string/find "://" t))
        (not (some |(string/find $ t) [" " "\t" "\n" "\r" "*" "?" "[" "]" "{" "}" "|" "<" ">" "\"" "'" "`" "$" ";" "&" "="]))
        (some alpha? t)
+       (not (peg/match ~(* "/" (some (if-not (set "/.") 1)) -1) t))
        (or (absolute-path? t)
            (truthy? (peg/match ~(* (+ "~" ".." ".") "/") t))
            (and (string/find "/" t)
