@@ -29,10 +29,7 @@ into a file of its own and shrink it while the two outputs still differ. Exit st
 any batch differs. A batch of 150 to 300 cases takes one to three minutes; most of it is the
 Chez compile of the generated program.
 
-Masked before comparing: addresses (`0x...`), and the second half of "could not find method
-:op for x or :rop for k" when k is a small integer, since Janet compiles such an operation
-with a constant operand to an immediate instruction whose error names only x (janetc does
-not track which operands are constants at run time).
+Addresses (`0x...`) are masked before comparing.
 
 The generator avoids known, accepted differences: bit operations on out-of-range numbers
 (a C cast, undefined behaviour), sorting arrays holding NaN (excluded from the first round, before
@@ -70,4 +67,5 @@ BATCHES 0 it runs only these. A program takes a fraction of a second, since each
 that differs is kept as `t-S-I.janet` (with the module `m-S-I.janet` it imports, if any).
 
 The generator avoids what is known to differ (README.md, "Limited VM introspection"): where a
-value is dropped only calls raise, and a tail call never has a wrong argument count.
+value is dropped only calls raise, and a tail call never has a wrong argument count. The
+"(tail call)" of a `while` frame is not compared.

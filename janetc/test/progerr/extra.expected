@@ -1,0 +1,3 @@
+start
+extra.janet:3:19: parse error: unexpected closing delimiter )
+exit 1

@@ -1,0 +1,3 @@
+start
+strcall2.janet:2:12: compile error: "abc" expects 1 argument, got 2
+exit 1

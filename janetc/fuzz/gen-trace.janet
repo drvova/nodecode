@@ -313,18 +313,19 @@
     ~(let [,g 2] (apply ,f [,g]))))
 ``)
 
+# Janet marks a while frame as a tail call from the second iteration on, janetc never.
 (def top-src ``
 (defn show-top [frames]
   (each fr frames
     (unless (or (fr :c) (= (fr :source) "boot.janet") (nil? (fr :source)))
-      (print "T " (or (fr :name) "?") " " (fr :source-line) ":" (fr :source-column) " " (if (fr :tail) "tail" "-")))))
+      (print "T " (or (fr :name) "?") " " (fr :source-line) ":" (fr :source-column) " " (if (and (fr :tail) (not= (fr :name) "while")) "tail" "-")))))
 ``)
 (def show-src ``
 (defn show-frames [frames]
   (each fr frames
     (unless (or (fr :c) (= (fr :source) "boot.janet") (nil? (fr :source)) (= (fr :name) "thunk") (= (fr :name) "show-frames"))
       (print "F " (or (fr :name) "?") " " (fr :source) " " (fr :source-line) ":" (fr :source-column) " "
-             (if (fr :tail) "tail" "-")))))
+             (if (and (fr :tail) (not= (fr :name) "while")) "tail" "-")))))
 ``)
 
 (defn program [i]

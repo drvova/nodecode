@@ -1,0 +1,10 @@
+  arithmetic
+    FAIL (= 5 (+ 2 2)): 5 vs 4 -- on purpose
+    FAIL (even? 3)
+    FAIL nothing thrown by (1)
+  machine
+  query
+  control
+21 passed, 3 failed
+(let [it x] (if it y z))
+(if (if a (do b)) (break))

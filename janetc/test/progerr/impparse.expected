@@ -1,0 +1,5 @@
+start
+start
+error: unb.janet:5:0: parse error: unexpected end of source, ( opened at line 3, column 3
+  in thunk [impparse.janet] (tail call) on line 2, column 1
+exit 1

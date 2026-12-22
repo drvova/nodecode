@@ -4,3 +4,4 @@ false inf inf -inf
 inf
 nan nan NAN
 true -nan -nan
+-nan -nan

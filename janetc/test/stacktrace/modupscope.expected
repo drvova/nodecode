@@ -1,0 +1,5 @@
+error: boom
+  in g [lib/up.janet] on line 3, column 15
+  in thunk [lib/up.janet] (tail call) on line 5, column 12
+  in thunk [lib/up2.janet] (tail call) on line 1, column 1
+  in thunk [modupscope.janet] (tail call) on line 3, column 1

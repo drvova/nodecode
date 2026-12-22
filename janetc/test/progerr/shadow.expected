@@ -1,0 +1,6 @@
+shadow.janet:1:1: compile warning (normal): binding when is shadowing a macro
+shadow.janet:3:1: compile warning (normal): binding m is shadowing a macro
+shadow.janet:5:1: compile warning (normal): binding case is shadowing a macro
+shadow.janet:8:3: compile warning (normal): lint 3
+shadow.janet:10:11: compile error: unknown symbol undefined-fn
+exit 1

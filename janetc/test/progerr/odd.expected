@@ -1,0 +1,3 @@
+start
+odd.janet:2:7: parse error: struct and table literals expect even number of arguments
+exit 1

@@ -1,0 +1,4 @@
+start
+named.janet:3:1: compile warning (normal): odd number of named arguments to `&named` function <function f>
+named.janet:4:1: compile warning (normal): unused named argument :c to function <function f>
+exit 0

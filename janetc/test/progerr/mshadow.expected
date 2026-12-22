@@ -1,0 +1,5 @@
+start
+3
+mshadow.janet:3:1: compile warning (normal): binding doc is shadowing a macro
+mshadow.janet:3:12: compile warning (normal): binding when is shadowing a macro
+exit 0

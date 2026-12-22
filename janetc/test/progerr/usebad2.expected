@@ -1,0 +1,4 @@
+in usebad2
+start
+error: unk.janet:4:12: compile error: unknown symbol zz
+exit 1

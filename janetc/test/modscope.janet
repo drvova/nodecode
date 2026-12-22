@@ -1,0 +1,18 @@
+# A module keeps its own names when its macros, functions and varfns are used elsewhere: the
+# program below defines names of its own that the module also has.
+(import ./modules/scope :as s)
+(import ./modules/scope)
+(def secret 99)
+(def y 50)
+(defn helper [x] :main-helper)
+(defmacro local [x] ~(* 2 ,x))
+(defmacro xp [form] ~',(macex form))
+(pp [(scope/twice 3) (s/m-call 4) (s/m-clos 5) (s/m-add5 6) (s/m-uses-priv 2)])
+(let [secret 1 helper 2] (pp [(s/m-clos 5) (s/m-call 4)]))
+(pp [scope/twice s/add5 s/vf s/vg s/upf s/call-late])
+(pp [(s/vf 1) (s/vg 1) (s/call-vf 1) s/up s/up2 (scope/upf 3) (s/call-late 3) (scope/late 4)])
+(pp [scope/count (s/usewhen) (when true 1)])
+(pp [(s/xp (local 2)) (xp (when 1 2)) (xp (s/when 1 2)) (macex '(s/when 1 2)) (macex '(when 1 2))])
+(pp [(get (dyn 's/m-call) :doc) (get (dyn 's/vf) :doc) (get (dyn 's/m-call) :private)])
+(pp [(dyn 's/m-priv) (dyn 'twice) (= (get (dyn 's/twice) :value) scope/twice)])
+(pp (eval '(s/twice 4)))

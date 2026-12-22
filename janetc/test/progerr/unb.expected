@@ -1,0 +1,3 @@
+start
+unb.janet:5:0: parse error: unexpected end of source, ( opened at line 3, column 3
+exit 1

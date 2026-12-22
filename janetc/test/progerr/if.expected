@@ -1,0 +1,3 @@
+start
+if.janet:2:1: compile error: expected 2 or 3 arguments to if
+exit 1

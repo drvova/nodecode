@@ -1,0 +1,2 @@
+args.janet a+b
+exit 2

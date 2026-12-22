@@ -28,9 +28,6 @@ for ((s = first; s < first + batches; s++)); do
   total=$((total + per))
   # Addresses (<tuple 0x...>) differ between any two runs, so they are masked.
   sed -i -E 's/0x[0-9A-Fa-f]{6,16}/0xADDR/g' "$p.janet.out" "$p.janetc.out"
-  # Janet compiles (op x k), k a constant integer in [-128, 127], to an immediate instruction
-  # whose error names only x's method; janetc reports both operands. Known, masked.
-  sed -i -E 's/(could not find method :[^ ]+ for .*) or :r[^ ]+ for (-?[0-9]{1,3})"$/\1"/' "$p.janet.out" "$p.janetc.out"
   if cmp -s "$p.janet.out" "$p.janetc.out"; then
     rm -rf "$p" "$p".* "${p%.janet}.build"
   else
@@ -52,8 +49,8 @@ if [ "$traces" -gt 0 ]; then
   finish() {
     echo "exit status $1" >>"$2"
     sed -E -e '/^  in .* \[(boot\.janet|src\/core\/[a-z0-9_]+\.[ch])\]( |$)/d' "$3" >>"$2"
-    sed -i -E -e 's/0x[0-9A-Fa-f]+/0xADDR/g' \
-      -e 's/(could not find method :[^ ]+ for .*) or :r[^ ]+ for (-?[0-9]{1,3})$/\1/' "$2"
+    # Janet marks a while frame as a tail call from the second iteration on, janetc never.
+    sed -i -E -e 's/0x[0-9A-Fa-f]+/0xADDR/g' -e 's/^(  in while \[[^]]*\]) \(tail call\)/\1/' "$2"
     rm -f "$3"
   }
   bad=0

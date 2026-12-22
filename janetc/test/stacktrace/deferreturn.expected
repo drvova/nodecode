@@ -1,0 +1,8 @@
+edefer
+defer
+error: 3
+  in edefer [deferreturn.janet] on line 8, column 26
+  in with-dyns [deferreturn.janet] on line 7, column 5
+  in g [deferreturn.janet] (tail call) on line 6, column 3
+  in h [deferreturn.janet] on line 9, column 20
+  in thunk [deferreturn.janet] (tail call) on line 10, column 1

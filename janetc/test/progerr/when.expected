@@ -1,0 +1,3 @@
+start
+when.janet:2:1: compile error: macro arity mismatch, expected at least 1, got 0
+exit 1

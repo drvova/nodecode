@@ -1,0 +1,9 @@
+(60 40 68 31 3)
+(68 40)
+(<function twice> <function adder> <function vf> <function vg> <function upf> <function call-late>)
+(12 13 12 7 8 10 (:late 3) (:late 4))
+(6 (:mywhen 1) 1)
+((* 2 2) (if 1 (do 2)) (if 1 [:mywhen 2]) (if 1 [:mywhen 2]) (if 1 (do 2)))
+("(m-call x)\n\nCalls helper." "(vf x)\n\nSecond." true)
+(nil nil true)
+80

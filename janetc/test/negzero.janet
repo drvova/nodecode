@@ -8,3 +8,5 @@
 (print (/ 1 -1e-400))
 (print math/nan " " (string/format "%f %G" math/nan math/nan))
 (print (nan? (/ z z)) " " (/ z z) " " (string/format "%f" (/ z z)))
+# The square root and logarithm of a negative number are that NaN too.
+(print (math/sqrt -4) " " (math/log -1))
