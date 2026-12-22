@@ -5740,6 +5740,24 @@ print(json.dumps({"seen": seen}))
   (frame/update model (msg/window-size 41 20))
   (check (<= (first (steps)) (first before))))
 
+(deftest "a question's highlighted choice shows whole, or the window is said to be too small"
+  (def long "Allow for this whole session and never ask me again about it")
+  (def detail (string/join (seq [i :range-to [1 15]] (string "detail line " i " with some words")) "\n"))
+  (each [w h] [[40 12] [40 14] [40 10] [30 12] [60 12] [40 24] [40 8]]
+    (def model (question-model w h "Allow the release script to push to the main branch of the shared repository now?" detail
+                               ["Allow once" long "Deny" "Deny, and tell the model why"]))
+    (defn shown [] (map uitext/strip-escapes (frame/compose-frame model)))
+    (shown)
+    (frame/update model (msg/key :down))
+    (def rows (shown))
+    (def text (string/join (map |(string/trim (string/replace-all "█" "" $)) rows) " "))
+    (def at (string w "x" h ":\n" (string/join rows "\n")))
+    (if ((dialog/current model) :drawn)
+      (do (check (string/find (string/replace-all " " "" long) (string/replace-all " " "" text)) at)
+        (check (string/find "Allow the" text) (string "the question's own words still start: " at)))
+      (check (string/find "needs a ta" text) at))
+    (when (= [w h] [40 12]) (check ((dialog/current model) :drawn) "40x12 has the room"))))
+
 (deftest "the line-mode shell prints the whole of what a question asks about"
   (def detail (string/join (seq [i :range [0 40]] (string "line " i)) "\n"))
   (check (string/find detail (shell/question-text @{"title" "Go on?" "session_id" "s-1" "detail" detail "choices" ["Allow" "Deny"]} "s-1"))))

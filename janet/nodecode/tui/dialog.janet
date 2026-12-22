@@ -742,6 +742,11 @@
   (while (and (pos? start) (get (get rows start) :continuation)) (-- start))
   start)
 
+(defn- tallest-choice
+  "The rows the tallest of ROWS takes, wrapped."
+  [rows]
+  (max 0 ;(seq [[i r] :pairs rows :unless (r :continuation)] (- (fact-end rows i) i))))
+
 (defn- report-fact-fits?
   "Whether the fact ROWS' row I is part of (its first row and the
   :continuation rows under it) fits in a VISIBLE-row view: one taller is
@@ -877,6 +882,10 @@
     (set offset stored))
   (when (> (dialog :view-offset) selection)
     (set offset (list/headings-above rows selection offset visible)))
+  # A question's highlighted choice shows to its last word: Enter takes it.
+  (when (dialog :needs-room)
+    (def end (fact-end rows selection))
+    (when (and (> end (+ offset visible)) (<= (- end selection) visible)) (set offset (- end visible))))
   # Nor does a section's first row show without its heading (a day's
   # session under no date): the view takes the heading back while the
   # selection stays in view, else steps past that row too.
@@ -2367,7 +2376,12 @@
           room (cond (or fullscreen lends) (max reach full) landing (- height 3 draft-rows) frame-cap)
           over-here (over room)]
       (when (and (> summary 1) (pos? over-here) (nil? (dialog :header-rows)))
-        (put dialog :summary-cap (max (min summary (or (dialog :needs-room) 1)) (- summary over-here)))
+        # A question's words keep the rows it wants, but ahead of them the
+        # tallest choice shows whole: the words page, a choice does not.
+        (def least (if-let [wants (dialog :needs-room)]
+                     (max 2 (min wants (- (+ summary body) over-here (tallest-choice (picker-visible-rows dialog)))))
+                     1))
+        (put dialog :summary-cap (max (min summary least) (- summary over-here)))
         # The way to the rest: a cut panel already lends the rows full
         # screen would (`docked-dialog-heights'), so only a taller window
         # shows more.
@@ -2511,14 +2525,15 @@
   "The rows the open docked panel spans, or nil: no panel, or too short
   for its top row, its header and one row of its body (the compact
   panel's header its title row alone).  A question's (:needs-room, the
-  summary rows it must show) wants its key row and two choices too."
+  summary rows it must show) wants its key row and two choices too, or
+  its tallest choice whole."
   [model]
   (def dialog (current model))
   (when (and dialog (not (sheet? dialog)))
     (def [docked reach] (docked-dialog-heights model dialog))
     (def panel (if (model :dialog-fullscreen) reach docked))
     (def [header] (docked-panel-chrome model dialog))
-    (def least (if (dialog :needs-room) (+ 1 (min 2 (length (picker-visible-rows dialog)))) 1))
+    (def least (if (dialog :needs-room) (let [rows (picker-visible-rows dialog)] (+ 1 (max (min 2 (length rows)) (tallest-choice rows)))) 1))
     (when (or (and (>= panel 5) (>= (dec panel) (+ least (docked-panel-top-rows model) header)))
               (docked-panel-compact? model dialog (dec panel)))
       panel)))
