@@ -158,7 +158,7 @@
   (def m (images/saved-image-manifest "other-build"))
   (put m "stamp" "0000000000000000")
   (spit (images/manifest-path "other-build") (json/encode m))
-  (check (string/find "only the build that took it boots" (try (images/switch-image "other-build") ([e] e))) "another build's snapshot is refused")
+  (check (string/find (string "only another build of " organism/version " boots snapshot other-build") (try (images/switch-image "other-build") ([e] e))) "another build's snapshot is refused")
   (images/save-image "torn")
   (def bytes (slurp (images/image-path "torn")))
   (spit (images/image-path "torn") (string/slice bytes 0 (- (length bytes) 10)))

@@ -148,8 +148,10 @@
     (nil? manifest)
     [:incomplete (string "snapshot " name " has no manifest, so nothing says which build took it")]
     (not= (freeze/build-label manifest) (freeze/build-label))
-    [:other-build (string "only the build that took it boots snapshot " name ": " (freeze/build-label manifest)
-                          "; this home runs " (freeze/build-label))]))
+    # The build first, by its version alone: a narrow list shows two rows of
+    # this, and the stamp only tells apart two builds of one version.
+    [:other-build (let [took (string (manifest "build"))]
+                    (string "only " (if (= took organism/version) "another build of " "") took " boots snapshot " name))]))
 
 (defn saved-image-refusal
   "Why snapshot NAME cannot boot on this build, or nil when it can."

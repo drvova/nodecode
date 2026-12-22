@@ -19,6 +19,7 @@
 (import /nodecode/tui/commands)
 (import /nodecode/tui/format)
 (import /nodecode/images)
+(import /nodecode/organism)
 (import /nodecode/freeze)
 (import /nodecode/json)
 (import /nodecode/tui/transcript/layout :as lay)
@@ -2031,7 +2032,7 @@
     (frame/update model (msg/window-size w h))
     (commands/open-snapshots-dialog model)
     (def d (dialog/current model))
-    (each [name word why] [["2026-12-14-0251" "other build" "Only the build that took it boots"] ["cut-short" "incomplete" "is incomplete"]]
+    (each [name word why] [["2026-12-14-0251" "other build" "Only 0.9.1-janet.26.g6be486727 boots snapshot 2026-12-14-0251"] ["cut-short" "incomplete" "is incomplete"]]
       (dialog/picker-reseat-selection d name)
       (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
       # At 30 columns the name, a date, has the row to itself.
@@ -2043,12 +2044,20 @@
       (check (= name (dialog/picker-highlighted-value d)) "on the same row")
       (check (string/find why (get-in model [:composer-status :text] "")) (string/format "%j" (model :composer-status)))
       (def said (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
-      (check (string/find (if (= name "cut-short") "Snapshot cut-short is" "Only the build that") said)
+      (check (string/find (if (= name "cut-short") "Snapshot cut-short is" "Only 0.9.1-janet") said)
              (string w ": the reason shows in the panel\n" said))
+      (unless (= w 30)
+        (check (string/find why (string/join (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)) " "))
+               (string w ": and reads to its end\n" said)))
       (frame/update model (msg/key :down)))
     (frame/update model (msg/key :escape))
     (check (nil? (composer/active-status model)) "the reason goes with the list"))
   (set commands/admin-call was-call)
+  # Another build of the version this home runs is told apart by those words.
+  (spit (images/manifest-path "2026-12-14-0251")
+        (json/encode {"format" freeze/format-version "name" "2026-12-14-0251" "build" organism/version "stamp" "0000000000000000"}))
+  (check (= (string "only another build of " organism/version " boots snapshot 2026-12-14-0251") (images/saved-image-refusal "2026-12-14-0251"))
+         (string/format "%j" (images/saved-image-refusal "2026-12-14-0251")))
   (each n ["2026-12-14-0251" "cut-short"] (images/delete-saved-image n)))
 
 (finish)
