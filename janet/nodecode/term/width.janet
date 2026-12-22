@@ -124,12 +124,21 @@
   "The byte offset of the character before offset I in S (0 at its start),
   a glyph `glyph-at' draws as one stepped over whole."
   [s i]
-  # An ASCII byte is a glyph of its own and ends none: the walk starts
-  # just past the last one before I.
-  (var k (dec i))
-  (while (and (>= k 0) (>= (in s k) 0x80)) (-- k))
-  (var at (inc k))
-  (var before (max 0 k))
+  (defn codepoint-before [i]
+    (var k (max 0 (dec i)))
+    (while (and (pos? k) (= 0x80 (band (in s k) 0xC0))) (-- k))
+    k)
+  (defn code-at [k] (get (decode s k) 0))
+  # The walk starts at the nearest codepoint that surely opens a glyph: no
+  # half of a flag, nothing that rides on an emoji, nor what a joiner adds.
+  # (In a long line of Japanese that is the very one before I: walked from
+  # further back, each step cost the length of the line.)
+  (var at (codepoint-before i))
+  (while (and (pos? at)
+              (or (let [cp (code-at at)] (or (indicator? cp) (emoji-tail? cp) (= cp 0x200D)))
+                  (= 0x200D (code-at (codepoint-before at)))))
+    (set at (codepoint-before at)))
+  (var before at)
   (while (< at i) (set before at) (set at (next-boundary s at)))
   before)
 

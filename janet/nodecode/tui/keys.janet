@@ -16,7 +16,11 @@
 
 # ---------------------------------------------------------------- dialog search
 
-(def max-dialog-search-chars "Bound on one dialog's search buffer." 128)
+(def max-dialog-search-chars "Bound on one dialog's search buffer, in characters." 128)
+(def max-dialog-field-chars
+  "Bound on one dialog's text field, in characters: past any key, name or
+  path, and far short of the wrong clipboard pasted into it."
+  4096)
 
 # The matcher is the UI library's list query (ui/list).
 

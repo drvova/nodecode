@@ -16,6 +16,9 @@
 #   (insert f s)                           S typed at the caret
 #   (key f code &named ctrl alt max)       one key against the field: true
 #                                          when it took it
+#   (window-start text caret bound &opt lead)
+#                                          where a view of TEXT starts for
+#                                          the caret to stay in it
 #   (view f width)                         [shown caret-column]: the window
 #                                          of the text WIDTH columns hold,
 #                                          the caret kept in view
@@ -44,7 +47,7 @@
   "One keystroke against a one-line field: its new TEXT, or nil when the key
   is none of the field's.  Ctrl+U clears, Ctrl+W and Ctrl/Alt+Backspace drop
   the trailing word and the blanks after it, Backspace a character, a
-  printable key appends while the field is shorter than MAX bytes."
+  printable key appends while the field is shorter than MAX characters."
   [text code &named ctrl alt max]
   (cond
     (and ctrl (= code "u")) ""
@@ -55,7 +58,7 @@
     (= code :backspace)
     (when (pos? (length text)) (string/slice text 0 (last-char-start text)))
     (printable? code :ctrl ctrl :alt alt)
-    (if (or (nil? max) (< (length text) max)) (string text code) text)))
+    (if (or (nil? max) (< (width/char-count text) max)) (string text code) text)))
 
 # ------------------------------------------------------------ with a caret
 
@@ -89,7 +92,7 @@
   "One key against field F, editing at its caret: Left/Right and Ctrl+B/F
   (by word with Ctrl or Alt, Alt+B/F; Alt+D deletes one), Home/End and Ctrl+A/E, Backspace/Delete (Ctrl+W, Alt or
   Ctrl+Backspace a word), Ctrl+U to the start, Ctrl+K to the end, a
-  printable key typed while the text is under MAX bytes.  True when F took
+  printable key typed while the text is under MAX characters.  True when F took
   the key."
   [f code &named ctrl alt max]
   (def t (f :text))
@@ -109,7 +112,25 @@
     (= code :backspace) (if (pos? c) (cut (width/prev-boundary t c) c) true)
     (= code :delete) (if (< c (length t)) (cut c (width/next-boundary t c)) true)
     (printable? code :ctrl ctrl :alt alt)
-    (do (when (or (nil? max) (< (length t) max)) (insert f code)) true)))
+    (do (when (or (nil? max) (< (width/char-count t) max)) (insert f code)) true)))
+
+(defn window-start
+  "The byte offset a view of TEXT starts at for what stands before CARET, a
+  byte offset, to stay under BOUND columns: 0 where all of it does, else
+  the furthest back that leaves LEAD (0) columns free ahead of it.  Walked
+  back from the caret, so a long text costs no more than the columns shown."
+  [text caret bound &opt lead]
+  (default lead 0)
+  (var at caret)
+  (var w 0)
+  (var start nil)
+  (while (and (pos? at) (< w bound))
+    (def before (width/prev-boundary text at))
+    (def next (+ w (get (text/char-width-at text before) 0)))
+    (when (and (nil? start) (>= (+ lead next) bound)) (set start at))
+    (set at before)
+    (set w next))
+  (if (< w bound) 0 (or start caret)))
 
 (defn view
   "[shown caret-column]: the part of F's text a WIDTH-column window shows,
@@ -118,9 +139,7 @@
   [f width]
   (def t (text/display-text (f :text)))
   (def c (length (text/display-text (string/slice (f :text) 0 (f :caret)))))
-  (var start 0)
-  (while (and (< start c) (> (text/display-width (string/slice t start c)) (max 0 (dec width))))
-    (set start (width/next-boundary t start)))
+  (def start (window-start t c width))
   [(text/take-prefix (string/slice t start) width) (text/display-width (string/slice t start c))])
 
 (defn paint

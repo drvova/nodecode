@@ -7003,4 +7003,27 @@
       (check (dialog/current model) "the sheet opens")
       (check (= name (get (sheet/list-sheet-chosen (dialog/current model)) :value)) (string "on " name)))))
 
+(deftest "dialog: a long paste into a field is cut with a word, and every key after it is quick"
+  (each [label secret] [["API key" true] ["Archive" false] ["New empty profile" false]]
+    (each piece ["a" "word " "日"]
+      (def model (frame-model 80 24))
+      (def d (dialog/picker-dialog :title "Profiles" :input-label label :input "" :input-secret secret))
+      (dialog/set-dialog model d)
+      (def slowest @[0])
+      (defn timed [f]
+        (def t (os/clock :cputime))
+        (f)
+        (frame/compose-frame model)
+        (put slowest 0 (max (slowest 0) (- (os/clock :cputime) t))))
+      (timed |(frame/update model (msg/paste (string/repeat piece 20000))))
+      (check (= 4096 (util/char-count (d :input))) "the field takes what it holds")
+      (check (string/find "Pasted text cut: this field holds at most 4,096 characters" (status-said model)) (status-said model))
+      (timed |(press model :backspace))
+      (timed |(press model "q"))
+      (timed |(press model :left))
+      (timed |(press model "Z"))
+      (check (= 4096 (util/char-count (d :input))) "one out, one in, and no more than it holds")
+      # Measured a row at a time this is some milliseconds; it was minutes.
+      (check (< (slowest 0) 1) (string label " " piece ": " (slowest 0) " s")))))
+
 (finish)

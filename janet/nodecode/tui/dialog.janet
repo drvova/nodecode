@@ -186,7 +186,7 @@
            :hint nil :footer-hints nil :searchable false :search "" :search-placeholder ""
            :empty-label "No items" :no-match-label nil :option-marker false :header-rows nil
            :title-tone :dialog-accent :summary-tone :muted :kind nil :on-tick nil :on-delete nil
-           :on-toggle nil :marks @[] :input-label nil :input "" :input-secret false :input-placeholder nil
+           :on-toggle nil :marks @[] :input-label nil :input "" :input-max keys/max-dialog-field-chars :input-secret false :input-placeholder nil
            :input-context "" :input-context-rows nil :on-input nil :tabs nil :tab 0 :on-tab nil :picture nil :on-width nil})
   (each [k v] (partition 2 kvs) (put d k v))
   d)
@@ -1349,6 +1349,14 @@
     (put dialog :input-context (f (dialog :input)))
     (forget-visible-memo dialog)))
 
+(defn- input-take
+  "F, DIALOG's field as an edit left it, taken: its text and its caret."
+  [dialog f]
+  (def edited (not= (f :text) (dialog :input)))
+  (put dialog :input (f :text))
+  (put dialog :input-caret (f :caret))
+  (when edited (input-edited dialog)))
+
 (defn dialog-input-key
   "Key CODE against DIALOG's field at its caret, held to :input-max
   characters (not bytes: a name in Japanese gets the 64 the hint promises).
@@ -1357,36 +1365,27 @@
   # A masked field keeps its caret at the end, where the mask cannot hide
   # it: ctrl+u then clears the whole secret, as its hint says.
   (def f @{:text (dialog :input) :caret (if (dialog :input-secret) (length (dialog :input)) (dialog-input-caret dialog))})
-  (when (field/key f code :ctrl ctrl :alt alt)
+  (when (field/key f code :ctrl ctrl :alt alt :max (dialog :input-max))
     (when (dialog :input-secret) (put f :caret (length (f :text))))
-    # A character past the limit is not typed.
-    (when-let [m (dialog :input-max)]
-      (when (and (> (util/char-count (f :text)) m) (> (length (f :text)) (length (dialog :input))))
-        (put f :text (dialog :input))
-        (put f :caret (dialog-input-caret dialog))))
-    (def edited (not= (f :text) (dialog :input)))
-    (put dialog :input (f :text))
-    (put dialog :input-caret (f :caret))
-    (when edited (input-edited dialog))
+    (input-take dialog f)
     true))
 
+(defn insert-held
+  "TEXT put in the field F (ui/field) at its caret, as much of it as leaves
+  F at most MOST characters.  Whether some of it was cut."
+  [f text most]
+  (def fits (util/clip-chars text (max 0 (- most (util/char-count (f :text))))))
+  (field/insert f fits)
+  (< (length fits) (length text)))
+
 (defn dialog-input-insert
-  "TEXT put in DIALOG's field at its caret, held to :input-max characters."
+  "TEXT put in DIALOG's field at its caret, held to :input-max characters.
+  Whether some of it was cut."
   [dialog text]
   (def f @{:text (dialog :input) :caret (dialog-input-caret dialog)})
-  (def room (if-let [m (dialog :input-max)] (max 0 (- m (util/char-count (f :text)))) (length text)))
-  # The first ROOM characters of TEXT: cut on a character's start, never inside one.
-  (var cut 0)
-  (var seen 0)
-  (while (and (< cut (length text)) (< seen room))
-    (++ cut)
-    (while (and (< cut (length text)) (= 0x80 (band (in text cut) 0xC0))) (++ cut))
-    (++ seen))
-  (field/insert f (string/slice text 0 cut))
-  (def edited (not= (f :text) (dialog :input)))
-  (put dialog :input (f :text))
-  (put dialog :input-caret (f :caret))
-  (when edited (input-edited dialog)))
+  (def cut (insert-held f text (dialog :input-max)))
+  (input-take dialog f)
+  cut)
 
 (defn dialog-input-field "[label shown] of a dialog in input mode, or nil." [dialog]
   (when (and dialog (dialog :input-label))
@@ -1401,29 +1400,23 @@
   room for a `…': what stands before the caret shows, as much as fits."
   [value caret room]
   (def before (string/slice value 0 caret))
-  # The first byte the view starts at for the caret's column to stay under
-  # BOUND, LEAD columns drawn ahead of a view that does not start at 0.
-  (defn start-for [bound lead]
-    (var start 0)
-    (when (>= (theme/text-display-width before) bound)
-      (while (and (< start caret) (>= (+ lead (theme/text-display-width (string/slice value start caret))) bound))
-        (++ start)
-        (while (and (< start caret) (= 0x80 (band (in value start) 0xC0))) (++ start))))
-    start)
-  (defn view [start] (if (pos? start) [(string "…" (string/slice value start)) (string "…" (string/slice value start caret))]
-                       [value before]))
+  # A view that does not start at 0 has its … ahead of it, a column.
+  (defn view [bound]
+    (def start (field/window-start value caret bound 1))
+    (if (pos? start) [(string "…" (string/slice value start)) (string "…" (string/slice value start caret))]
+      [value before]))
   # Text going on past the room is cut there to a trailing `…', the
   # character under the caret kept left of it (a wide one needs its two
   # columns): the caret's bound narrows until it is.
   (if (< room 4)
-    (let [start (start-for room 0)]
+    (let [start (field/window-start value caret room)]
       [(text/take-prefix (string/slice value start) (max 0 room)) (string/slice value start caret)])
     (do (var bound room)
       (var out nil)
       (while (nil? out)
-        (def [shown at] (view (start-for bound 1)))
+        (def [shown at] (view bound))
         (def kept (text/take-prefix shown (dec room)))
-        (cond (<= (theme/text-display-width shown) room) (set out [shown at])
+        (cond (= (length shown) (length (text/take-prefix shown room))) (set out [shown at])
               (or (> (theme/text-display-width kept) (theme/text-display-width at)) (<= bound 2))
               (set out [(string kept "…") at]))
         (-- bound))
@@ -3076,6 +3069,11 @@
   (unless (current model) (put model :dialog-fullscreen nil))
   r)
 
+(defn say-paste-cut
+  "Say in DIALOG that a paste did not fit, its field holding MOST characters."
+  [model dialog most]
+  (composer/show-status model (string "Pasted text cut: this field holds at most " (util/grouped most) " characters") :about dialog))
+
 (defn picker-dialog-paste
   "Route pasted TEXT to the open dialog as one typed line.  True when it landed."
   [model text]
@@ -3088,7 +3086,7 @@
       (sheet? dialog) (do ((dialog :paste) model dialog line) true)
       # Pasted lines join with a space at the caret, not glued end to end.
       (dialog :input-label)
-      (do (dialog-input-insert dialog line) true)
+      (do (when (dialog-input-insert dialog line) (say-paste-cut model dialog (dialog :input-max))) true)
       (and (dialog :step) (not= :provider (dialog :step)) (not (dialog :searchable))) nil
       (dialog :searchable)
       (do (picker-search-mutate dialog (let [t (string (dialog :search) line)]
