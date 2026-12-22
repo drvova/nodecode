@@ -253,13 +253,14 @@
   “…”) it never closes, the whole of what follows the quote named, and
   WHAT (\"path\", \"name\") the close goes after; nil when it closes or
   opens with none.  A quote never closed is no part of a word: what was
-  meant is unsure."
+  meant is unsure.  With nothing after it, there is nothing to name."
   [text what &opt command]
   (def t (string/trim (string text)))
   (when-let [[open close] (find |(string/has-prefix? ($ 0) t) util/quote-pairs)]
-    (unless (string/find close t (length open))
-      (said-by command (string "the quote before " (curly (string/trim (string/slice t (length open))))
-                               " is never closed: close it after the " what)))))
+    (def quoted (string/trim (string/slice t (length open))))
+    (cond (string/find close t (length open)) nil
+          (empty? quoted) (said-by command (string "nothing follows the quote: type the " what " after it and close it"))
+          (said-by command (string "the quote before " (curly quoted) " is never closed: close it after the " what)))))
 
 (def- escaped-mark
   "A backslash before a space or a shell's mark, as a terminal writes a

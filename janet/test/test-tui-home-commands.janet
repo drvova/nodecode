@@ -6172,4 +6172,16 @@ print(json.dumps(res))
   (check (string/find "eviction line" (string/replace-all "  " " " text)) text)
   (press model :escape) (press model :escape))
 
+(deftest "a quote typed with nothing after it is refused saying so, no empty quotes named"
+  (def model (frame-model 100 30))
+  (each [line said] [["/rename \"" "/rename: nothing follows the quote: type the name after it and close it"]
+                     ["/think \"" "/think: nothing follows the quote: type the word after it and close it"]
+                     ["/export '" "/export: nothing follows the quote: type the path after it and close it"]]
+    (run-line model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line " stays on the line"))
+    (history/replace-composer-text model ""))
+  (check (deep= [nil "nothing follows the quote: type the word after it and close it"] (verbs/typed-words "pair \"  "))
+         "a blank after it is nothing too"))
+
 (finish)
