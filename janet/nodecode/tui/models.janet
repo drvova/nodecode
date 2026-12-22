@@ -370,11 +370,14 @@
   ok)
 
 (var open-models-picker nil)
+# By models-tabs, further down.
+(varfn tab-named "The tab WORD names, by its label or its value, or nil." [word] nil)
 
 (defn land-model-named
   "/model ARGS: `PROVIDER MODEL', `provider/model', a model's id or name,
   or words of it (`sonnet 5.5'), set as this session's model and the default once the
-  provider's listing names it; a provider alone opens the list of its models; refused, said, the line put back to fix,
+  provider's listing names it; a provider alone opens the list of its models,
+  and a tab's name (`backup') the list on that tab; refused, said, the line put back to fix,
   otherwise (a model nobody serves would only fail the next turn).  WORD
   is the command as typed (model, models), put back as it was."
   [model args &opt word]
@@ -460,7 +463,10 @@
                 # A provider named alone (`/models anthropic') opens its list.
                 (def provider-named (when (and (= 1 (length words)) (not exact))
                                       (find |(= typed (lower ($ "provider"))) all)))
-                (cond (v :error) (refuse (string "Couldn't check the model list: " (v :error)))
+                # No model's name: the tab it is (`auxiliary', or `aux').
+                (def tab (unless exact (tab-named typed)))
+                (cond tab (open-models-picker model :tab tab)
+                      (v :error) (refuse (string "Couldn't check the model list: " (v :error)))
                       provider-named (open-models-picker model :provider (provider-named "provider"))
                       (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil :name ((hits 0) "name"))
                       (and (empty? hits) p-named)
@@ -633,6 +639,9 @@
     # Add a backup… and the triggers stay under a search that finds none of
     # them: the words say it was the backups that were searched.
     :search-noun "backup"}])
+
+(varfn tab-named [word]
+  (get (find |(or (= word (string/ascii-lower ($ :label))) (= word ($ :value))) models-tabs) :value))
 
 (defn- tab-index [tab] (or (find-index |(= tab ($ :value)) models-tabs) 0))
 

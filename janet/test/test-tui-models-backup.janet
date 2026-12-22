@@ -1894,4 +1894,28 @@
     (check (not (find |(and ($ :heading) (= "acme" ($ :label))) (dialog/picker-visible-rows (dialog/current model)))) (string/format "%j" (visible model)))
     (dialog/set-dialog model nil)))
 
+(deftest "/models with a tab's name opens on that tab, Tab completes the names, and a model of that very name still wins"
+  (def was models/api-call)
+  (var listed @[@{"provider" "acme" "model" "rocket-4" "name" "Rocket 4"}])
+  (set models/api-call (fn [model method path body then]
+                         (then model (if (= path "/api/gateway/models") @{"models" listed} @{}))))
+  (defn opened [line]
+    (def model (m/make-model :session-id "s-mb"))
+    (frame/update model (msg/window-size 100 30))
+    (commands/execute-slash-command model line)
+    (def d (dialog/current model))
+    [(when d (get-in d [:tabs (or (d :tab) 0) :value])) (get-in model [:composer-status :text])])
+  (each [line tab] [["/models main" "main"] ["/models auxiliary" "aux"] ["/models aux" "aux"] ["/models Decider" "decider"]
+                    ["/model backup" "backup"] ["/models \"backup\"" "backup"]]
+    (check (= tab (first (opened line))) (string/format "%s: %q" line (opened line))))
+  (check (string/find "No model named “backups”" (last (opened "/models backups"))) (string/format "%q" (opened "/models backups")))
+  (set listed @[@{"provider" "acme" "model" "backup" "name" "Backup One"}])
+  (check (not= "backup" (first (opened "/models backup"))) "the model of that id is set, no tab opened")
+  (def model (m/make-model :session-id "s-mb"))
+  (frame/update model (msg/window-size 100 30))
+  (each c "/models ba" (press model (string/from-bytes c)))
+  (press model :tab)
+  (check (= "/models backup" (string/trimr (editor/value (model :editor)))) (editor/value (model :editor)))
+  (set models/api-call was))
+
 (finish)
