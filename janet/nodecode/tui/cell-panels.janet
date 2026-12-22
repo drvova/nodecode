@@ -23,6 +23,8 @@
 (import ./sheet)
 (import ../util)
 (import ./dialog)
+(import ./composer)
+(import ./waiting)
 
 (var api-call "(fn [model method path body then]): tui/commands' control-surface call." nil)
 
@@ -84,32 +86,30 @@
           (put s :title (string "MCP (" (length items) ")"))
           (put s :empty-label "No servers configured: mcp.servers in config.jsonc")
           (sheet/list-sheet-move s 0)))))
-  (defn act [model s body saying then]
-    (sheet/sheet-call model s (fn [] nil)
-                      (fn [model _]
-                        (api-call model "POST" "/api/mcp" body
-                                  (fn [model v]
-                                    (if (v :error) (sheet/sheet-flash s (v :error) :danger :stays true)
-                                      (do (then v)
-                                        (api-call model "GET" "/api/mcp" nil load))))))
-                      saying))
-  (defn said [v] (sheet/sheet-flash s (string "MCP: " (or (v "text") "done")) :success :stays true))
+  (defn act [model body saying failed then]
+    (waiting/saving model saying |(api-call model "POST" "/api/mcp" body $)
+                    (fn [model v]
+                      (if (v :error) (composer/say-late model (waiting/not-done failed saying (v :error)) :error-p true)
+                        (do (then model v)
+                          (api-call model "GET" "/api/mcp" nil load))))
+                    :key [:mcp (body "name")]))
+  (defn said [model v] (sheet/say-done model s (string "MCP: " (or (v "text") "done"))))
   (put s :on-enter (fn [model s item]
-                     (act model s {"op" "restart" "name" (item :value)} (string "Restarting " (item :value) "…") said)))
+                     (def name (item :value))
+                     (act model {"op" "restart" "name" name} (string "Restarting " name "…") (string name " not restarted") said)))
   (put s :on-key (fn [model s k]
                    (def item (sheet/list-sheet-chosen s))
                    (when (and item (zero? (length (s :query))) (index-of (k :code) ["t" "l" "o"]))
                      (def name (item :value))
                      (case (k :code)
-                       "t" (act model s {"op" "test" "name" name} (string "Testing " name "…")
-                                (fn [v] (def t (v "test"))
+                       "t" (act model {"op" "test" "name" name} (string "Testing " name "…") (string name " not tested")
+                                (fn [model v] (def t (v "test"))
                                   (if (t "ok")
-                                    (sheet/sheet-flash s (string name ": answers, " (util/plural (length (or (t "tools") [])) "tool")
-                                                                 (if (t "connect_ms") (string " in " (t "connect_ms") " ms") ""))
-                                                       :success :stays true)
-                                    (sheet/sheet-flash s (string name ": " (or (t "error") "no answer")) :danger :stays true))))
-                       "l" (act model s {"op" "login" "name" name} (string "Signing " name " in…") said)
-                       "o" (act model s {"op" "logout" "name" name} (string "Signing " name " out…") said))
+                                    (sheet/say-done model s (string name ": answers, " (util/plural (length (or (t "tools") [])) "tool")
+                                                                    (if (t "connect_ms") (string " in " (t "connect_ms") " ms") "")))
+                                    (composer/say-late model (string name ": " (or (t "error") "no answer")) :error-p true))))
+                       "l" (act model {"op" "login" "name" name} (string "Signing " name " in…") (string name " not signed in") said)
+                       "o" (act model {"op" "logout" "name" name} (string "Signing " name " out…") (string name " not signed out") said))
                      true)))
   (put s :refresh (fn [model] (api-call model "GET" "/api/mcp" nil load)))
   ((s :refresh) model)
@@ -202,21 +202,21 @@
                                 ["" nil]
                                 ["Each job runs its prompt on its schedule in a session of its own; here you pause, run or remove it." :muted]])
           (sheet/list-sheet-move s 0)))))
-  (defn act [model s op id saying]
-    (sheet/sheet-call model s (fn [] nil)
-                      (fn [model _]
-                        (api-call model "POST" (string "/api/cron/jobs?op=" op "&id=" id) nil
-                                  (fn [model v]
-                                    (if (v :error) (sheet/sheet-flash s (v :error) :danger :stays true)
-                                      (do (load model v)
-                                        (sheet/sheet-flash s (util/one-line (or (v "text") "done") :cap 200) :success :stays true))))))
-                      saying))
+  (defn act [model op id saying failed]
+    (def saying (string saying " " id "…"))
+    (waiting/saving model saying |(api-call model "POST" (string "/api/cron/jobs?op=" op "&id=" id) nil $)
+                    (fn [model v]
+                      (if (v :error)
+                        (composer/say-late model (waiting/not-done (string id " not " failed) saying (v :error)) :error-p true)
+                        (do (load model v)
+                          (sheet/say-done model s (util/one-line (or (v "text") "done") :cap 200)))))
+                    :key [:job id]))
   (put s :on-space (fn [model s item]
                      (def id (item :value))
                      (if (= "active" (get-in item [:row "state"]))
-                       (act model s "pause" id (string "Pausing " id "…"))
-                       (act model s "resume" id (string "Resuming " id "…")))))
-  (put s :on-enter (fn [model s item] (act model s "run" (item :value) (string "Running " (item :value) "…"))))
+                       (act model "pause" id "Pausing" "paused")
+                       (act model "resume" id "Resuming" "resumed"))))
+  (put s :on-enter (fn [model s item] (act model "run" (item :value) "Running" "run")))
   (put s :on-key (fn [model s k]
                    (when (and (= "x" (k :code)) (zero? (length (s :query))))
                      (when-let [item (sheet/list-sheet-chosen s)]
@@ -227,7 +227,7 @@
                           (dialog/picker-row :label (string "Remove " id) :value true :tone :danger)]
                          (fn [model yes]
                            (dialog/set-dialog model s)
-                           (when yes (act model s "remove" id (string "Removing " id "…")))
+                           (when yes (act model "remove" id "Removing" "removed"))
                            nil)
                          :subtitle "Its session keeps its history."
                          :on-cancel (fn [model] (dialog/set-dialog model s))))

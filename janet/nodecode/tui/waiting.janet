@@ -9,8 +9,9 @@
 # meanwhile is refused, for a second /undo rewinds a second turn.  With no
 # answer in the time it is given, or no connection to ask on, the line goes
 # back to the composer; an answer that comes after all is still taken.
-# So is a pick made in a dialog (saving): its dialog closes, `Saving…' is
-# said, and what its answer opens it opens only over a free shell.
+# So is a pick made in a dialog or a sheet (saving): `Saving…' is said until
+# its answer, the pick made again meanwhile is not sent, and what its answer
+# opens it opens only over a free shell.
 
 (import ../util)
 (import ./model :as m)
@@ -20,6 +21,7 @@
 (import ./composer)
 (import ./dialog)
 (import ./prompt-stash)
+(import ./gateway :as gw)
 
 (def running-shown-after "Seconds a command runs before the composer says it does." 0.5)
 (def saving-shown-after "Seconds a pick is being saved before it says so." 0.25)
@@ -39,9 +41,8 @@
   (def [name args] (or (slash/parse-slash-input line) [line ""]))
   [(m/session-id model) (get (slash/find-command name) :name name) args])
 
-(defn- unanswered [model line]
-  (def key (line-key model line))
-  (find |(= key ($ :key)) (or (model :unanswered) [])))
+(defn- unanswered [model key]
+  (when key (find |(= key ($ :key)) (or (model :unanswered) []))))
 
 (defn- drop-request [model request]
   (put model :unanswered (filter |(not= request $) (or (model :unanswered) [])))
@@ -53,7 +54,7 @@
   there that it reads, and one with a word of its own for its work (`Backing
   up this home…') keeps it.  LINE again while the first has no answer is refused."
   [model line run]
-  (if-let [request (unanswered model line)]
+  (if-let [request (unanswered model (line-key model line))]
     (do (composer/refuse-line model line
                               (string (util/first-line line) (if (request :overdue)
                                                                " has no answer yet and may still happen: it is not sent twice"
@@ -118,7 +119,13 @@
               (def out (then model answer ;more))
               (unless (and (dictionary? answer) (= "connection_lost" (get answer "code"))) (prompt-stash/say-not-run model))
               out))
-  (if (nil? line) (ask then)
+  (if (nil? line)
+    # A pick's (saving): one not answered in its time is out until it is.
+    (if-let [pick (model :asking)]
+      (ask (fn [model answer & more]
+             (when (dictionary? answer) (put pick :late (answer :late)))
+             (then model answer ;more)))
+      (ask then))
     (do
       # :kept is the line as the composer holds it, put back.
       (def request @{:line line :key (line-key model line) :kept (string/trim (composer/fold-composer-pastes model line))
@@ -165,24 +172,54 @@
                            (composer/show-work model request (fn [m] (composer/titled-status m "Running " (util/first-line (composer/fold-composer-pastes m line)) "…")))
                            (when (and standing (not (standing :work))) (put model :composer-status standing))))))))))
 
+(defn- say-pick
+  "Say that the pick REQUEST is out: on the key row of the dialog or sheet
+  that stands, for as long as it does, else in the composer."
+  [model request]
+  (def d (dialog/current model))
+  (def {:words words :only only} request)
+  (when (and words (or (nil? only) (= only d)))
+    (composer/show-work model request words)
+    (when d (merge-into (model :composer-status) {:ambient false :about d :only only}))))
+
 (defn saving
   "Ask the gateway through ASK (fn [then]) for what was picked in a dialog;
   THEN gets what ASK's does.  Past a moment with no answer WORDS
-  (`Saving…') say so: on the key row of the dialog or sheet that stands by
-  then, else in the composer."
-  [model words ask then]
-  (def work @{})
-  (var answered false)
-  (ask (fn [model & answer]
-         (set answered true)
-         (composer/show-work model work)
-         (then model ;answer)))
-  (unless answered
-    (after-delay model saving-shown-after
-                 (fn [model]
-                   (unless answered
-                     (composer/show-work model work words)
-                     (when (dialog/current model) (put (model :composer-status) :ambient false)))))))
+  (`Saving…') say so (say-pick); nil says nothing.  KEY names what is asked:
+  while one of that KEY is out another is not sent, and WORDS are said again.
+  ONLY: a read for that dialog, its words gone with it.  Whether it was sent."
+  [model words ask then &named key only]
+  (if-let [out (unanswered model key)]
+    (do
+      (if (out :late)
+        (composer/show-status model (string (util/capitalized gw/no-answer-yet) ", so it is not sent twice") :error-p true :wrap true)
+        (say-pick model out))
+      false)
+    (do
+      (def request @{:key key :words words :only only})
+      (var answered false)
+      (put model :unanswered [;(or (model :unanswered) []) request])
+      (put model :asking request)
+      (defer (put model :asking nil)
+        (ask (fn [model & answer]
+               (set answered true)
+               (if-let [late (request :late)]
+                 (do (composer/show-work model request)
+                   (dialog/off-loop model (fn [] (ev/take late)) (fn [model _] (drop-request model request))))
+                 (drop-request model request))
+               (then model ;answer))))
+      (unless answered
+        (after-delay model saving-shown-after (fn [model] (unless answered (say-pick model request)))))
+      true)))
+
+(defn not-done
+  "WHY, a refusal of the request said as WORDS, for the user: one the
+  gateway never gave names what was not done, WHAT (`cron not turned off'),
+  or, where it may still be, WORDS."
+  [what words why]
+  (cond (= why gw/no-answer-yet) (string words " " why)
+        (gw/unheard? why) (string what ": " why)
+        why))
 
 (defn say-lost
   "MODEL is connected again: say which commands typed got no answer before

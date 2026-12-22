@@ -276,19 +276,12 @@
   (put sheet :flash [text tone (if stays nil (os/clock :monotonic))])
   (put sheet :on-tick (unless stays sheet-tick)))
 
-(defn sheet-call
-  "Run THUNK off the loop, SHEET busy and SAYING so on its key row; THEN takes
-  (model answer) once it lands while SHEET is still the open dialog."
-  [model sheet thunk then saying]
-  (put sheet :busy true)
-  (sheet-flash sheet saying :muted :stays true)
-  (dialog/off-loop model thunk
-                   (fn [model answer]
-                     (when (= sheet (dialog/current model))
-                       (put sheet :busy nil)
-                       (put sheet :flash nil)
-                       (then model answer))))
-  nil)
+(defn say-done
+  "TEXT, what an action of SHEET's came to: on its key row, or in the
+  composer when the sheet was left meanwhile."
+  [model sheet text]
+  (if (= sheet (dialog/current model)) (sheet-flash sheet text :success :stays true)
+    (composer/say-late model text)))
 
 # ------------------------------------------------------------ the frame
 
@@ -299,16 +292,36 @@
   (def sheet (dialog/current model))
   (when (dialog/sheet? sheet)
     (put sheet :returns (truthy? (model :return-to)))
+    # A failure said there is read until the next key.
+    (when (and (sheet :failed) (> (or (model :key-epoch) 0) (sheet :failed)))
+      (when (= :danger (get (sheet :flash) 1)) (put sheet :flash nil))
+      (put sheet :failed nil))
     # A line said under this press (a pick made in a step the sheet opened,
     # the sheet back on the row it changed) is said on its key row: the
     # composer it was said in is behind the sheet.  One too wide for the
     # key row, cut there, stays whole in the composer, read after Esc.
-    (def said (when-let [s (dialog/press-status model)]
-                (unless (s :on-sheet)
-                  (sheet-flash sheet (s :text) (if (s :error-p) :danger :success))
-                  s)))
-    (put sheet :flash-cut nil)
-    (def [rows x y cursor] ((sheet :paint) model sheet width height))
+    # Work under way is said there until it is done, but for what the sheet
+    # says meanwhile.
+    (def status (dialog/press-status model))
+    (def work (when (get status :work) status))
+    (def said (when (and status (not work) (not (status :on-sheet))) status))
+    (when (and (sheet :work-flash) (= (sheet :flash) (sheet :work-flash)) (not work)) (put sheet :flash nil))
+    (cond
+      said
+      (do (sheet-flash sheet (said :text) (if (said :error-p) :danger :success) :stays (said :error-p))
+        (when (said :error-p) (put sheet :failed (said :epoch))))
+      (and work (or (nil? (sheet :flash)) (not= work (sheet :work))))
+      (do (sheet-flash sheet (work :text) :muted :stays true)
+        (put sheet :work-flash (sheet :flash))))
+    (put sheet :work work)
+    (defn paint [] (put sheet :flash-cut nil) ((sheet :paint) model sheet width height))
+    (put sheet :failure nil)
+    (var painted (paint))
+    # Too wide for the key row, a failure is read whole in the detail.
+    (when (and (sheet :flash-cut) (= :danger (get (sheet :flash) 1)))
+      (put sheet :failure (get (sheet :flash) 0))
+      (set painted (paint)))
+    (def [rows x y cursor] painted)
     (when said
       (if (sheet :flash-cut)
         (do (put said :on-sheet true) (put said :held true))
@@ -378,7 +391,7 @@
   "Open a sheet over MODEL: TITLE, and the sheet's :paint :key :paste :click
   :wheel :hover among KVS.  The sheet."
   [model title & kvs]
-  (def sheet (dialog/picker-dialog :title title :sheet true :hits (hit/regions) :flash nil :busy nil :layout nil ;kvs))
+  (def sheet (dialog/picker-dialog :title title :sheet true :hits (hit/regions) :flash nil :layout nil ;kvs))
   (dialog/set-dialog model sheet)
   sheet)
 
@@ -535,7 +548,8 @@
                                              path [[(string t (text/clip-path path (max 8 (- w (theme/text-display-width t))))) tone]]
                                              (empty? t) [["" tone]]
                                              (map |[$ tone] (theme/wrapped-lines t w))))
-                                         (or ((sheet :detail) item) []))))
+                                         [;(if-let [why (sheet :failure)] [[why :danger] ["" nil]] [])
+                                          ;(or ((sheet :detail) item) [])])))
         (def room (- h gap))
         (def offset (max 0 (min (sheet :detail-offset) (- (length lines) room))))
         (put sheet :detail-offset offset)

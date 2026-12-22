@@ -35,6 +35,7 @@
 (import ./dialog)
 (import ./composer)
 (import ./history)
+(import ./waiting)
 
 (var api-call "(fn [model method path body then]): tui/commands' control-surface call." nil)
 (var admin-call "(fn [model op args then]): tui/commands' admin call." nil)
@@ -243,13 +244,16 @@
       (put s :hub-stale (answer "stale"))
       (put s :hub-items (if (s :hub-failed) @[] (hub-items answer)))
       (when (= :hub (s :tab)) (show :hub))))
-  (defn switch [model s body saying]
-    (sheet/sheet-call model s (fn [] nil)
-                      (fn [model _]
-                        (api-call model "POST" "/api/gateway/cells" body
-                                  (fn [model v]
-                                    (if (v :error) (sheet/sheet-flash s (v :error) :danger) (load model v)))))
-                      saying))
+  # One change of a cell at a time: another Enter before its answer would
+  # be answered `already off'.  FAILED says it was not made, THEN goes on.
+  (defn switch [model s body saying failed &opt then]
+    (waiting/saving model saying |(api-call model "POST" "/api/gateway/cells" body $)
+                    (fn [model v]
+                      (cond (v :error) (composer/say-late model (waiting/not-done failed saying (v :error)) :error-p true)
+                            (= s (dialog/current model)) (load model v)
+                            (v "text") (composer/say-late model (v "text")))
+                      (when then (then model)))
+                    :key [:cell (body "name")]))
   (put s :on-space (fn [model s item]
                      # Space turns cells on and off; a new cell is Enter's.
                      (if (item :new) (sheet/sheet-flash s "Enter starts a new cell" :muted)
@@ -268,7 +272,8 @@
                          (do (withdraw)
                            ((s :hub-install) model s item))
                          (switch model s {"name" (item :value) "on" (not on)}
-                                 (string "Turning " (item :value) (if on " off…" " on…"))))))))
+                                 (string "Turning " (item :value) (if on " off…" " on…"))
+                                 (string (item :value) (if on " not turned off" " not turned on"))))))))
   # Enter does what Space does on a cell (on, off, install from the hub),
   # so the key a list is opened with is never a dead one.
   (put s :on-enter (fn [model s item]
@@ -285,13 +290,14 @@
                      (and (= "r" (k :code)) (= :home (s :tab)) (pos? (band (or (k :mod) 0) 4)))
                      (do (when-let [item (sheet/list-sheet-chosen s)]
                            (unless (or (item :heading) (item :new))
-                             (switch model s {"name" (item :value)} (string "Restarting " (item :value) "…"))))
+                             (switch model s {"name" (item :value)} (string "Restarting " (item :value) "…")
+                                     (string (item :value) " not restarted"))))
                        true))))
   (put s :hub-install
        (fn [model s item]
          (switch model s {"name" (item :value) "on" true "commit" (get-in item [:row "commit"])}
-                 (string "Installing " (item :value) " from the hub…"))
-         (api-call model "GET" "/api/gateway/cells/hub" nil load-hub)))
+                 (string "Installing " (item :value) " from the hub…") (string (item :value) " not installed")
+                 (fn [model] (api-call model "GET" "/api/gateway/cells/hub" nil load-hub)))))
   (set read (fn [model]
               (put s :refresh nil)
               (say-note "Reading the cells…")

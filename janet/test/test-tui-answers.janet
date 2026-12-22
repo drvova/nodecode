@@ -35,6 +35,8 @@
 (import /nodecode/json)
 (import /nodecode/tui/models)
 (import /nodecode/tui/settings-sheet)
+(import /nodecode/tui/cells-sheet)
+(import /nodecode/tui/cell-panels)
 (import /nodecode/ui/text)
 (import /nodecode/tui/transcript/ingest :as ig)
 
@@ -1854,5 +1856,69 @@
   (check (wait-until (fn [] (drain) (not= "Running /web…" (status-said model))) 5) "answered")
   (check (string/has-prefix? "The web cell is " (status-said model)) (status-said model))
   (net/close slow))
+
+(defn sheet-text "The open sheet's rows, as painted." [model]
+  (frame/compose-frame model)
+  (string/join (map text/strip-escapes (get-in (dialog/current model) [:layout 0] [])) "\n"))
+
+(deftest "late: a change made on a sheet says it is under way until its answer, and made again meanwhile is not sent"
+  (def cell {"name" "cron" "on" true "source" "shipped" "about" "jobs" "started" true})
+  (def jobs {"jobs" [{"id" "j1" "state" "active" "name" "daily" "session" "s-1" "schedule" {"display" "daily"} "prompt" "p"}]})
+  (each [opens route named says done]
+    [[|(cells-sheet/open-cells-sheet $) "/api/gateway/cells" {"cells" [cell] "text" "cron is off"} "Turning cron off…" "cron is off"]
+     [|(cell-panels/open-mcp-sheet $) "/api/mcp" {"text" "docs restarted" "servers" [{"name" "docs" "state" "ready"}]} "Restarting docs…" "MCP: docs restarted"]
+     [|(cell-panels/open-cron-sheet $) "/api/cron/jobs" (merge jobs {"text" "fired j1"}) "Running j1…" "fired j1"]]
+    (def [model held answer settle] (late-shell {"/api/gateway/cells" {"cells" [cell]} "/api/gateway/cells/hub" {"cells" []}
+                                                 "/api/mcp" {"servers" [{"name" "docs" "state" "ready"}]} "/api/cron/jobs" jobs}))
+    (opens model)
+    (settle)
+    (def s (dialog/current model))
+    (press model :enter)
+    (settle 0.3)
+    (check (string/find says (sheet-text model)) (string says "\n" (sheet-text model)))
+    # Past the time a line stays there, and past a key that says something else.
+    (press model :up)
+    (press model :down)
+    (settle)
+    (check (string/find says (sheet-text model)) (string says " stands after a key\n" (sheet-text model)))
+    (press model :enter)
+    (press model :enter)
+    (settle)
+    (check (= 1 (length held)) (string/format "once: %q" held))
+    (check (string/find says (sheet-text model)) (sheet-text model))
+    (answer (get-in held [0 "args" 1]) named)
+    (check (string/find done (sheet-text model)) (sheet-text model))
+    (check (not (string/find says (sheet-text model))) (sheet-text model))
+    (press model :enter)
+    (settle)
+    (check (= 1 (length held)) "answered, the next one is sent")
+    (settle 0.3)
+    # Left while it is out, what came of it is said in the composer.
+    (press model :escape)
+    (check (nil? (dialog/current model)))
+    (check (string/find "…" (status-said model)) (status-said model))
+    (answer (get-in held [0 "args" 1]) named)
+    (check (string/find done (status-said model)) (status-said model))))
+
+(deftest "late: a pick with no answer in its time is not sent again until the gateway has answered it"
+  (def [model held answer settle lane] (late-shell {"/api/gateway/cells" {"cells" [{"name" "cron" "on" true "source" "shipped"}]} "/api/gateway/cells/hub" {"cells" []}}))
+  (def seconds gw/answer-seconds)
+  (cells-sheet/open-cells-sheet model)
+  (settle)
+  (set gw/answer-seconds 0.1)
+  (defer (set gw/answer-seconds seconds)
+    (press model :enter)
+    (settle 0.4)
+    (check (string/find "still happen"
+                        (sheet-text model)) (sheet-text model))
+    (press model :enter)
+    (settle)
+    (check (= 1 (length held)) (string/format "%q" held))
+    (check (string/find "sent twice" (sheet-text model)) (sheet-text model))
+    (answer "/api/gateway/cells" {"cells" []})
+    (settle)
+    (press model :enter)
+    (settle)
+    (check (= 1 (length held)) "answered, it is sent")))
 
 (finish)

@@ -38,9 +38,10 @@
   id)
 
 (def away "The refusal of what is asked with no connection." "not connected: try again once reconnected")
+(def no-answer-yet "What is said of a request not answered in its time." "no answer from the gateway yet: it may still happen")
 (def- unheard
   "The words of what got no answer: nothing was looked at, or nobody can say."
-  [away "the connection was lost before it answered" "no answer from the gateway yet: it may still happen"])
+  [away "the connection was lost before it answered" no-answer-yet])
 
 (defn unheard?
   "Whether WHY, a refusal's words, is that the gateway did not answer rather

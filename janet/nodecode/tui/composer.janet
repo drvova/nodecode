@@ -228,11 +228,12 @@
 (defn active-status
   "The composer status while it stands, else the work under way last said
   (show-work), else nil: news stands its :for seconds (5 unless said), a
-  note about a dialog while that dialog is open."
+  note about a dialog, or work :only for one, while that dialog is open."
   [model]
   (def s (model :composer-status))
+  (defn works? [s] (or (nil? (s :only)) (= (s :only) (model :dialog))))
   (if (and s
-           (cond (s :work) true
+           (cond (s :work) (works? s)
                  (and (s :about) (not= (s :about) (model :dialog))) false
                  (s :stays) true
                  (s :held)
@@ -241,7 +242,7 @@
                       (or (nil? (s :for)) (< (- (os/clock :monotonic) (s :born)) (s :for))))
                  (< (- (os/clock :monotonic) (s :born)) (or (s :for) 5))))
     s
-    (let [work (last (model :work-notes))] (put model :composer-status work) work)))
+    (let [work (last (filter works? (model :work-notes)))] (put model :composer-status work) work)))
 
 (defn status-width
   "The columns a status over MODEL's empty composer has for one of its lines."
