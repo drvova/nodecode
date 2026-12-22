@@ -1113,11 +1113,12 @@
 # What a cell reaches the organism through: every public function of the
 # modules imported above, bound in the eval environment under its qualified
 # name (json/encode, turn/submit, ...).  The entries are the modules' own, so
-# an evolvable one stays late-bound.
+# an evolvable one stays late-bound -- the very tables, as the kit binds
+# them, not the one an import wraps each in (its prototype the module's).
 (eachp [k entry] (curenv)
   (when (and (symbol? k) (string/find "/" k) (table? entry)
              (not (get (evolve/env) k)))
-    (put (evolve/env) k entry)))
+    (put (evolve/env) k (or (table/getproto entry) entry))))
 
 # The cell machinery itself is in the kit: a cell that answers commands for
 # others (a channel's room) runs them through cells/run-command.
