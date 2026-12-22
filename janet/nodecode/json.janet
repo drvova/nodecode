@@ -7,7 +7,11 @@
 # true/false -> booleans.  Encoding accepts tables, structs, arrays, tuples,
 # strings, buffers, keywords (as strings), symbols, numbers, booleans, nil
 # and :null (both as null).  Keys are written in sorted order so a document
-# encodes the same bytes every time.
+# encodes the same bytes every time.  What is written is always UTF-8: a
+# string's broken bytes (a tool's Latin-1 output, a character cut in half)
+# go as U+FFFD, since a reader refuses the whole document for one of them.
+
+(import ./util)
 
 (defn- utf8-push [buf cp]
   (cond
@@ -28,7 +32,7 @@
         (error "bad hex digit")))
 
 (def- string-stop (peg/compile '(set "\"\\")))
-(def- needs-escape (peg/compile '(+ (range "\x00\x1f") (set "\"\\"))))
+(def- needs-escape (peg/compile ~(set ,(string/from-bytes ;(range 0x20) 34 92))))
 
 (defn decode
   "Parse one JSON value from TEXT. Errors name the byte where parsing failed.
@@ -160,12 +164,19 @@
 
 # ---------------------------------------------------------------- encoding
 
+(def- ascii (string/from-bytes ;(range 0x80)))
+(def- plain "The ASCII a string holds as it is." (string/from-bytes ;(filter |(not (index-of $ [34 92])) (range 0x20 0x80))))
+
 (defn- escape-into [buf s]
+  # Scans in C first: most strings need nothing, and only one past ASCII is
+  # read for broken bytes.
+  (def as-is (string/check-set plain s))
+  (def s (if (or as-is (string/check-set ascii s)) s (util/valid-utf8 s)))
   (buffer/push-byte buf 34)
   (var start 0)
   (def n (length s))
   # Jump from one character that needs escaping to the next.
-  (var i (peg/find needs-escape s 0))
+  (var i (unless as-is (peg/find needs-escape s 0)))
   (while i
     (def c (get s i))
     (buffer/push-string buf (string/slice s start i))
@@ -178,7 +189,7 @@
       9 (buffer/push-string buf "\\t")
       (buffer/push-string buf (string/format "\\u%04x" c)))
     (set i (peg/find needs-escape s start)))
-  (buffer/push-string buf (string/slice s start n))
+  (buffer/push-string buf (if (zero? start) s (string/slice s start n)))
   (buffer/push-byte buf 34))
 
 (defn- key-string [k]

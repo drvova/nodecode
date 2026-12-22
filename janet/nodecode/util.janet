@@ -54,13 +54,6 @@
             quote-pairs)
       s))
 
-(defn truncate
-  "S cut to at most N characters, marking the cut."
-  [s n]
-  (def s (string s))
-  (if (<= (length s) n) s
-    (string (string/slice s 0 n) "\n[... " (- (length s) n) " more characters cut]")))
-
 (defn clip-utf8
   "TEXT cut to at most N bytes, never inside a character; with TAIL, its
   last N bytes rather than its first."
@@ -80,6 +73,14 @@
   its bytes."
   [text]
   (count |(not= 0x80 (band $ 0xC0)) text))
+
+(defn truncate
+  "S cut to at most N bytes, never inside a character, marking the cut."
+  [s n]
+  (def s (string s))
+  (if (<= (length s) n) s
+    (let [kept (clip-utf8 s n)]
+      (string kept "\n[... " (- (char-count s) (char-count kept)) " more characters cut]"))))
 
 (defn char-offset
   "The byte offset N characters past byte offset START (0) of TEXT, or its
@@ -168,13 +169,31 @@
           space (last (string/find-all " " (string/slice line 0 (inc end))))]
       [(string/trimr (string/slice line 0 (or space end))) (if space :word :chars)])))
 
-(def- utf8-peg
-  (peg/compile ~(* (any (+ (range "\x00\x7f") (* (range "\xc2\xdf") (range "\x80\xbf"))
-                           (* (range "\xe0\xef") (2 (range "\x80\xbf")))
-                           (* (range "\xf0\xf4") (3 (range "\x80\xbf"))))) -1)))
+(def- utf8-char
+  "One well-formed UTF-8 character as RFC 3629 has it: no overlong form, no
+  surrogate, nothing past U+10FFFF."
+  (let [more '(range "\x80\xbf")]
+    ~(+ (range "\x00\x7f") (* (range "\xc2\xdf") ,more) (* (range "\xe1\xec" "\xee\xef") ,more ,more)
+        (* "\xe0" (range "\xa0\xbf") ,more) (* "\xed" (range "\x80\x9f") ,more)
+        (* (range "\xf1\xf3") ,more ,more ,more)
+        (* "\xf0" (range "\x90\xbf") ,more ,more) (* "\xf4" (range "\x80\x8f") ,more ,more))))
+
+(def- utf8-peg (peg/compile ~(* (any ,utf8-char) -1)))
 
 (defn utf8? "Whether BYTES are well-formed UTF-8." [bytes]
   (not (nil? (peg/match utf8-peg bytes))))
+
+# A character cut short is one mark, not one for each of its bytes.
+(def- utf8-mend
+  (peg/compile ~(% (any (+ (<- (some ,utf8-char))
+                           (* (range "\x80\xff") (between 0 2 (if-not ,utf8-char (range "\x80\xbf")))
+                              (constant "\xef\xbf\xbd")))))))
+
+(defn valid-utf8
+  "TEXT itself when it is well-formed UTF-8, else with U+FFFD for each
+  broken character: a byte of an older encoding, one a cut left half of."
+  [text]
+  (if (utf8? text) text (first (peg/match utf8-mend text))))
 
 (defn size-text
   "BYTES as a reader sizes a file by eye: B, whole KB, then MB, GB or TB to

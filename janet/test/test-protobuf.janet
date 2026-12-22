@@ -151,4 +151,11 @@
   (put g (- (length g) 6) 0)
   (check (refuses |(pb/gunzip g)) "a CRC that does not match"))
 
+(deftest "a string field is UTF-8 whatever it is given; a bytes field is as given"
+  (def fields (pb/decode (pb/cat (pb/str 1 "caf\xe9") (pb/bin 2 "\xe9\x00") (pb/str* 3 "漢") ;(pb/strs 4 ["\xe6\x97" "b"]))))
+  (check (= "caf\uFFFD" (pb/text fields 1)))
+  (check (= "\xe9\x00" (string (pb/value fields 2))))
+  (check (= "漢" (pb/text fields 3)))
+  (check (deep= @["\uFFFD" "b"] (pb/texts fields 4)) (string/format "%q" (pb/texts fields 4))))
+
 (finish)

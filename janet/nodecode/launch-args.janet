@@ -40,17 +40,11 @@
   [e]
   (when (dictionary? e) (get e :launch-usage)))
 
-(def- utf8-peg
-  (peg/compile ~(* (any (+ (range "\x01\x7f") (* (range "\xc2\xdf") (range "\x80\xbf"))
-                           (* (range "\xe0\xef") (2 (range "\x80\xbf")))
-                           (* (range "\xf0\xf4") (3 (range "\x80\xbf")))))
-                   -1)))
-
 (defn text-of
   "BYTES as text -- UTF-8, a leading byte order mark dropped -- or nil when
   they are not: undecodable, or holding a NUL, as no text file does."
   [b]
-  (when (peg/match utf8-peg b)
+  (when (and (util/utf8? b) (not (string/find "\0" b)))
     (def s (string b))
     (if (string/has-prefix? "\xEF\xBB\xBF" s) (string/slice s 3) s)))
 

@@ -183,4 +183,23 @@
   (check (= "s-new" ((first (store/sessions s)) :id)) "the newer session stays on top")
   (store/close s))
 
+(deftest "what is not UTF-8 is written as U+FFFD, what is stays byte for byte"
+  (def whole "a\tb \"q\" é 漢字 🙂 e\u0301 \x7f")
+  (check (= whole (json/decode (json/encode whole))) "well-formed text comes back as it went")
+  (check (= "\"漢字 🙂\"" (json/encode "漢字 🙂")) "and unescaped")
+  (check (= "\"caf\uFFFD r\uFFFDsum\uFFFD\"" (json/encode "caf\xe9 r\xe9sum\xe9")) "Latin-1: one mark a byte")
+  (check (= "\"x\uFFFD\\n[cut]\"" (json/encode "x\xe6\x97\n[cut]")) "half a character: one mark, the rest escaped as ever")
+  (check (= "{\"k\uFFFD\":\"\uFFFD\"}" (json/encode {"k\xff" @"\xed\xa0\xbd"})) "a key too, and half a surrogate pair")
+  (each s ["\xc0\xaf" "\xe0\x80\x80" "\xf4\x90\x80\x80" "\xed\xa0\x80" "\xe6\x97"]
+    (check (not (util/utf8? s)) (string/format "%q is not UTF-8" s))
+    (check (util/utf8? (util/valid-utf8 s)) "mended, it is")))
+
+(deftest "a long text is cut between characters, the rest counted in characters"
+  (check (= "abc" (util/truncate "abc" 3)))
+  (check (= "ab\n[... 3 more characters cut]" (util/truncate "abcde" 2)))
+  (each lead ["" "a" "ab"]
+    (def cut (util/truncate (string lead (string/repeat "日" 100)) 90))
+    (check (util/utf8? cut) (string "no half character after " (length lead) " letters"))
+    (check (string/has-suffix? (string "\n[... " (if (empty? lead) 70 71) " more characters cut]") cut) (string/slice cut -40))))
+
 (finish)

@@ -121,7 +121,7 @@
   (def limit context/thinned-result-chars)
   (def newline (last (string/find-all "\n" (string/slice text 0 (min limit (length text))))))
   (def end (if (and newline (> newline (div limit 2))) newline limit))
-  (string (string/slice text 0 end) (if (= end newline) "" "…")
+  (string (util/clip-utf8 text end) (if (= end newline) "" "…")
           "\n[thinned from " (util/grouped (length text)) " characters; (recall-entry " position ") reads it whole]"))
 
 (defn turn-stub-text [relief]

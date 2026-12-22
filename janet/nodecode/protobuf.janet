@@ -127,16 +127,19 @@
 
 # The proto3 field writers: nil when the field is left out.
 
-(defn str "A string field: left out when empty or nil." [number text]
-  (when (and text (pos? (length text))) (len-field number text)))
-
-(defn str* "An `optional' string field: written whenever TEXT is set." [number text]
-  (when text (len-field number text)))
-
-(defn bin "A bytes field: left out when empty or nil." [number bytes] (str number bytes))
+(defn bin "A bytes field: left out when empty or nil." [number bytes]
+  (when (and bytes (pos? (length bytes))) (len-field number bytes)))
 
 (defn bin* "An `optional' bytes field: written whenever BYTES is set." [number bytes]
-  (str* number bytes))
+  (when bytes (len-field number bytes)))
+
+# A string field is UTF-8, or its reader refuses the message whole.
+
+(defn str "A string field: left out when empty or nil." [number text]
+  (bin number (when text (util/valid-utf8 text))))
+
+(defn str* "An `optional' string field: written whenever TEXT is set." [number text]
+  (bin* number (when text (util/valid-utf8 text))))
 
 (defn int "An integer field (int32, int64, uint, an enum): left out at 0 or nil." [number value]
   (when (and value (not= value 0)) (varint-field number value)))
@@ -164,7 +167,8 @@
 (defn msgs "A repeated message (or string, or bytes) field, LIST already encoded." [number list]
   (map |(len-field number $) (or list [])))
 
-(defn strs "A repeated string field." [number list] (msgs number list))
+(defn strs "A repeated string field." [number list]
+  (msgs number (map util/valid-utf8 (or list []))))
 
 (defn packed "A repeated varint field, packed into one entry; left out when empty." [number values]
   (when (and values (not (empty? values)))
@@ -331,7 +335,7 @@
     (or (nil? value) (= value :null)) (cat (tag 1 0) (varint 0))
     (= value true) (cat (tag 4 0) (varint 1))
     (= value false) (cat (tag 4 0) (varint 0))
-    (or (string? value) (buffer? value)) (len-field 3 (string value))
+    (or (string? value) (buffer? value)) (str* 3 value)
     (number? value) (cat (tag 2 1) (double-bytes value))
     (dictionary? value)
     (len-field 5 (cat (seq [k :in (ordered-keys value)]

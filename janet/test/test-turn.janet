@@ -206,6 +206,23 @@
   (check ev "the eval is known to its turn")
   (check (= :interrupted (and ev (ev :status))) (string/format "%q" (and ev (ev :status)))))
 
+(deftest "a byte that is not UTF-8, printed, cut or typed, is no request a provider refuses"
+  # One such byte, once in the session, failed every later turn with HTTP 400.
+  (each dialect ["anthropic" "openai-completions" "openai-responses" "google"]
+    (use-dialect dialect)
+    (def strict (fn [reply] {:fn (fn [req] (if (util/utf8? (req :body)) reply {:status 400 :body "invalid UTF-8 in the request body"}))}))
+    (def sid (turn/new-session :cwd home))
+    (defn say [text & replies]
+      (each r replies (array/push (m :script) (strict r)))
+      (def end (turn/await-turn sid ((turn/submit sid (turn/content-of text)) :turn_id) 20))
+      (check (= "turn.completed" (end "type")) (string/format "%s, %q: %j" dialect text (end "payload")))
+      (array/clear (m :script)))
+    (say "print it" {:tools [{:name "eval" :input {"form" `(print "caf\xe9 latin1")`}}]} {:text "done"})
+    (each lead ["" "a" "ab"]
+      (say "a long file" {:tools [{:name "eval" :input {"form" (string `(print "` lead `" (string/repeat "日" 20000))`)}}]} {:text "done"}))
+    (say "a paste: r\xe9sum\xe9" {:text "done"})
+    (say "and on" {:text "done"})))
+
 (deftest "a steer joins the running turn at the next round"
   (use-dialect "anthropic")
   (array/clear (m :requests))
