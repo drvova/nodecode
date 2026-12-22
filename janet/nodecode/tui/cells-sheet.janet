@@ -141,8 +141,15 @@
   gives the name of the one the sheet opens on; it may close the sheet."
   [model &named choose]
   (def s (sheet/open-list-sheet model "Cells · Home" @[] cell-detail
-                                [["space" "on/off"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
-                                :empty-label "Reading the cells…"))
+                                [["space" "on/off"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]))
+  # What the Home tab says of its cells while none is read.
+  (var note nil)
+  (defn say-note [text]
+    (set note (when (<= (length (s :home-items)) 1) text))
+    (put s :note (when (= :home (s :tab)) note)))
+  # The cell CHOOSE is to name is still being read: Enter waits for it.
+  (var wanted choose)
+  (defn awaited? [] (and wanted (not (s :refresh))))
   (put s :tab :home)
   # The Home tab's keys follow the chosen row: Enter and r only where they act.
   (put s :keys-for
@@ -155,7 +162,7 @@
              (def item (sheet/list-sheet-chosen s))
              (def on (and item (truthy? (get-in item [:row "on"]))))
              (cond (nil? item) nil
-                   (item :new) [["enter" "new cell"] ["tab" "hub"] ["esc" "close"]]
+                   (item :new) [;(if (awaited?) [] [["enter" "new cell"]]) ["tab" "hub"] ["esc" "close"]]
                    (item :heading) nil
                    # A cell others need stays on: no Space offered (the detail says why).
                    # Short of room the keys shed from the end: Restart before
@@ -176,6 +183,7 @@
     (when-let [left (s :tab)] (put-in s [:offset-by-tab left] (s :offset)))
     (put s :offset (or (get-in s [:offset-by-tab tab]) 0))
     (put s :tab tab)
+    (say-note note)
     (put s :asked nil)
     (put s :picked-under nil)
     (put s :title (if (= tab :home) "Cells · Home" "Cells · Hub"))
@@ -189,7 +197,6 @@
     (sheet/list-sheet-move s 0)
     (when (and (= tab :hub) (s :hub-stale))
       (sheet/sheet-flash s (string "This is the copy last read: " (s :hub-stale)) :muted)))
-  (var wanted choose)
   (var read nil)
   (defn load [model answer]
     (def named (when (and wanted (= s (dialog/current model)) (not (answer :error)))
@@ -197,12 +204,13 @@
                  (set wanted nil)
                  (pick model (or (answer "cells") []))))
     (when (= s (dialog/current model))
-      (if (answer :error) (do (put s :empty-label (answer :error)) (put s :refresh read))
-        (do (def chosen (sheet/list-sheet-chosen s))
+      (if (answer :error) (do (say-note (string "Could not read the cells: " (answer :error))) (put s :refresh read))
+        (do (say-note nil)
+            (def chosen (sheet/list-sheet-chosen s))
             (def was (or named (when (and (= :home (s :tab)) chosen (chosen :row)) (chosen :value))))
           (put s :home-items @[(new-cell-item) ;(cell-items answer)])
           (when (= :home (s :tab))
-            (put s :items (s :home-items)) (put s :empty-label "No cells")
+            (put s :items (s :home-items))
             (if-let [at (and was (find-index |(= was ($ :value)) (sheet/list-sheet-visible s)))]
               # A cell turned on or off moves between the groups: the
               # selection goes with it, so a second Space turns it back.
@@ -248,7 +256,7 @@
   # Enter does what Space does on a cell (on, off, install from the hub),
   # so the key a list is opened with is never a dead one.
   (put s :on-enter (fn [model s item]
-                     (cond (item :new) (cells-new model)
+                     (cond (item :new) (unless (awaited?) (cells-new model))
                            (item :heading) nil
                            ((s :on-space) model s item))))
   (put s :on-key (fn [model s k]
@@ -272,6 +280,7 @@
          (api-call model "GET" "/api/gateway/cells/hub" nil load-hub)))
   (set read (fn [model]
               (put s :refresh nil)
+              (say-note "Reading the cells…")
               (api-call model "GET" "/api/gateway/cells" nil load)
               (api-call model "GET" "/api/gateway/cells/hub" nil load-hub)))
   (read model)

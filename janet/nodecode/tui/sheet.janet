@@ -546,7 +546,8 @@
 
 (defn- item-list
   "The items on GROUND, the chosen lifted, each a row to click; while there
-  are none, the empty label wrapped."
+  are none, the empty label wrapped.  The sheet's :note (`Reading the
+  cells…'), while it stands, is read under them, or alone where none shows."
   [sheet ground &opt props whole]
   (sheet-leaf
     (merge {:height :grow} (or props {}))
@@ -556,11 +557,18 @@
       (put sheet :list-rect [x top w h])
       (def v (list-sheet-visible sheet))
       (def sel (min (sheet :sel) (dec (length v))))
+      # Why the items are not all there: under them, or in their place.
+      (def note (sheet :note))
+      (def n (min h (length v)))
+      (when (and note (< 0 n h))
+        (eachp [i [line]] (whole-lines [[note]] (dec w) (- h n))
+          (canvas/write canvas (inc x) (+ top n i) line (sheet-ink :muted :ground ground))))
       (when (empty? v)
         # WHOLE, the one pane a narrow sheet has: the empty detail's words
         # too, which the wide one lays beside the list.
         (def query (or (sheet :query) ""))
         (def label (cond
+                     note note
                      # Items there, none matching: the search, not the list, is empty.
                      (and (not (empty? query)) (not (empty? (or (sheet :items) []))))
                      (dialog/no-match-text query)

@@ -35,6 +35,7 @@
 (import /nodecode/json)
 (import /nodecode/tui/models)
 (import /nodecode/tui/settings-sheet)
+(import /nodecode/ui/text)
 
 (def home (scratch-home "tui-answers"))
 (os/setenv "HOME" home)
@@ -1606,5 +1607,45 @@
   (check (= "s-forked" (model :session-id)) (status-said model))
   (check (= "Fork of Alpha9" (model :session-label)) (string (model :session-label)))
   (check (= "Forked from “Alpha9”: send a prompt to keep it" (status-said model)) (status-said model)))
+
+(defn sheet-rows
+  "The words of the sheet open over MODEL, as text."
+  [model]
+  (frame/compose-frame model)
+  (string/join (map text/strip-escapes (get-in (dialog/current model) [:layout 0] [])) "\n"))
+
+(deftest "late: /cells says it reads the cells, with a search and without, and Enter after /cells NAME waits for them"
+  (each [w h] [[100 30] [60 14]]
+    (def [model held answer settle] (late-shell {}))
+    (frame/update model (msg/window-size w h))
+    (enter-line model "/cells")
+    (settle)
+    (check (string/find "Reading the cells…" (sheet-rows model)) (sheet-rows model))
+    (check (string/find "+ New cell" (sheet-rows model)) (sheet-rows model))
+    (type-string model "board")
+    (check (string/find "Reading the cells…" (sheet-rows model)) (sheet-rows model))
+    (check (not (string/find "Nothing matches" (sheet-rows model))) (sheet-rows model))
+    (press model :tab)
+    (check (not (string/find "Reading the cells…" (sheet-rows model))) "the Hub tab reads its own")
+    (press model :tab)
+    (answer "/api/gateway/cells" {"cells" [{"name" "board" "on" false "source" "shipped" "description" "Boards"}]})
+    (check (not (string/find "Reading the cells…" (sheet-rows model))) (sheet-rows model))
+    (check (string/find "board" (sheet-rows model)) (sheet-rows model)))
+  (def [model held answer settle] (late-shell {}))
+  (enter-line model "/cells board")
+  (settle)
+  (def s (dialog/current model))
+  (check (not (string/find "enter  new cell" (sheet-rows model))) (sheet-rows model))
+  (press model :enter)
+  (check (= s (dialog/current model)) "the sheet stays")
+  (check (= "" (composer-value model)) (composer-value model))
+  (answer "/api/gateway/cells" {"cells" [{"name" "board" "on" false "source" "shipped" "description" "Boards"}]})
+  (check (string/find "Off: enter turns it on" (sheet-rows model)) (sheet-rows model))
+  # Not read: why is said, a search or not.
+  (def [model held answer settle] (late-shell {}))
+  (enter-line model "/cells")
+  (settle)
+  (answer "/api/gateway/cells" "not connected: try again once reconnected" true)
+  (check (string/find "Could not read the cells:" (sheet-rows model)) (sheet-rows model)))
 
 (finish)
