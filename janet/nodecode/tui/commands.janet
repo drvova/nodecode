@@ -2490,12 +2490,22 @@
                                                      " is not part of the path: quote a path with spaces"))]
     [path force nil]))
 
+(defn- gone-from
+  "The topmost folder missing on the way to the folder DIR, its parent as the
+  disk spells it; nil when DIR is there."
+  [dir]
+  (unless (os/stat dir)
+    (def up (util/dirname dir))
+    (if (or (= up dir) (os/stat up)) (util/path-join (util/real-path up) (util/basename dir)) (gone-from up))))
+
 (defn export-target
   "Where /export ARGS writes NAME, or [nil why]: a file named outright that
   already exists is kept unless ARGS end in `!' (WHY names it by its
   file's name, the path being on the line given back); a name the export chose
   (a folder, or no ARGS) steps to `NAME-2.md', `-3' ... past files there.
-  What is there and is no file (a named pipe, a device) is never written.
+  What is there and is no file (a named pipe, a device) is never written,
+  and a file whose folder went with the session's is refused: writing it
+  would make that folder again, empty, and the session would work in it.
   => [path nil] or [nil refusal].  HERE: the folder a relative path is from."
   [args name &opt here]
   (def [t force refusal] (export-path-words args here))
@@ -2504,6 +2514,9 @@
   (def chosen (when t (or (empty? t) (not (index-of (util/basename path) [(util/basename t) (string (util/basename t) ".md")])))))
   (cond
     refusal [nil refusal]
+    (and here (util/same-path? (gone-from (string/trimr here "/\\")) (gone-from (util/dirname path))))
+    [nil (string "this session's folder is gone (" (util/home-abbreviated (string/trimr here "/\\"))
+                 "): export to a folder that is there, e.g. /export ~/notes.md")]
     (not (os/stat path)) [path nil]
     (and chosen (not force))
     (let [base (util/basename path)

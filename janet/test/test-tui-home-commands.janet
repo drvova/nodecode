@@ -6981,4 +6981,36 @@ print(json.dumps(res))
     (check (deep= [gw/away true] (home/web-text port)) (string/format "%j" (home/web-text port))))
   (net/close mute) (net/close torn))
 
+(deftest "/export never makes the session's own folder again once it is gone"
+  (def root (util/path-join home-dir "gone-root"))
+  (def work (util/path-join root "up" "work"))
+  (util/mkdirp work)
+  (def body "# the session\n")
+  (def server (net/server "127.0.0.1" "0"
+                          (fn [conn]
+                            (defer (net/close conn)
+                              (net/read conn 4096)
+                              (net/write conn (string "HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=\"s-home.md\"\r\n"
+                                                      "Content-Length: " (length body) "\r\n\r\n" body))))))
+  (defn export [args]
+    (def model (frame-model 160 30))
+    (put (model :client) :port (in (net/localname server) 1))
+    (put model :session-cwd work)
+    (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+    (run-line model (string "/export " args))
+    (status-said model))
+  (os/rmdir work)
+  (def refusal (string "Could not export: this session's folder is gone (" (util/home-abbreviated work)
+                       "): export to a folder that is there, e.g. /export ~/notes.md"))
+  (each args ["x.md" "notes/x.md" (string work "/x.md") (string work "/")]
+    (check (= refusal (export args)) (string args ": " (export args)))
+    (check (not (os/stat work)) (string args " made the folder")))
+  (check (string/has-prefix? "Exported to " (export "../x.md")) "a file beside it, in a folder that is there")
+  (check (string/has-prefix? "Exported to " (export (string root "/new/x.md"))) "a new folder elsewhere is still made")
+  (check (= body (util/slurp-or (util/path-join root "new" "x.md"))))
+  (util/rm-rf (util/path-join root "up"))
+  (check (= refusal (export "../y.md")) "nor the folder above it, gone too")
+  (check (not (os/stat (util/path-join root "up"))) "which stays gone")
+  (net/close server))
+
 (finish)
