@@ -6590,12 +6590,14 @@ print(json.dumps(res))
   (check (near? (before "total") 3000) (string "nothing measured: four characters a token, " (before "total")))
   (store/append st sid "turn.started" @{"input" "one" "parent-turn-id" nil} :turn-id "t-1" :schema-version 2)
   (store/append st sid "turn.input_committed" @{"role" "user" "content" [@{"type" "text" "text" "one"}]} :turn-id "t-1")
-  # A long reply is no part of the request its round measured.
+  # A long reply is no part of the request its round measured, and is part
+  # of the next one.
   (store/append st sid "turn.assistant_message_completed" @{"blocks" [@{"type" "text" "text" (string/repeat "y" 20000)}]} :turn-id "t-1")
-  (store/append st sid "turn.usage" @{"input-tokens" 6000 "voided" false} :turn-id "t-1")
+  (store/append st sid "turn.usage" @{"input-tokens" 6000 "output-tokens" 4500 "voided" false} :turn-id "t-1")
   (store/append st sid "turn.completed" @{} :turn-id "t-1")
   (def one (answer sid))
-  (check (= 6000 (one "total")) "the round's own count")
+  (check (= 10500 (one "total")) (string "the round's own count, and the reply it wrote: " (one "total")))
+  (check (not (one "estimated")) "both counted by the provider")
   (check (near? (size one "prompt") 4000) (string "the prompt at twice its estimate: " (size one "prompt")))
   (checkpoint/move-head st sid nil)
   (def start (answer sid))

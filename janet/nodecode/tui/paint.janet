@@ -94,12 +94,13 @@
 (defn context-occupancy
   "[used window estimated]: the tokens the window holds -- /context's count
   while one is held (after an /evict or a head move, :estimate), else what
-  the newest round placed -- and that model's window (else, held with
+  the newest round placed and the reply it wrote, which the next request
+  carries too (as context-view counts them) -- and that model's window (else, held with
   /context's count, the window it named)."
   [state]
   (def usage (state :context-usage))
   (def estimate (get usage :estimate))
-  [(or estimate (ig/context-occupancy-tokens usage))
+  [(or estimate (+ (ig/context-occupancy-tokens usage) (or (get usage :output) 0)))
    (or (context-window usage) (when estimate (get usage :estimate-window)))
    (truthy? estimate)])
 

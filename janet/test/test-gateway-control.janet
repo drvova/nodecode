@@ -453,6 +453,47 @@
   (check (and (string/find "an eviction since the last round" text) (not (string/find "no provider round yet" text)))
          (string "the note names the eviction, not a missing round: " text)))
 
+(deftest "/context counts the reply the next request will carry: a turn's size holds when another is evicted, and evicting never raises the total"
+  (def st (store/open (util/path-join home "ctx-reply.jsonl")))
+  (def sid "s-ctx-reply")
+  (def system (string/repeat "s" 16000))
+  (defn view [] ((context/context-answer st sid "" :system system :tools []) "context"))
+  (defn size [data t] (get (find |(= t ($ "turn_id")) (data "units")) "tokens"))
+  (store/append st sid "session.created" @{"cwd" home})
+  # Three turns, the last one's reply the longest: each prompt as the
+  # provider counts it, a fifth over four characters a token.
+  (var sent 4800)
+  (each [t ask-chars reply-chars] [["t-1" 400 1200] ["t-2" 400 1600] ["t-3" 400 8000]]
+    (+= sent (* 1.2 (/ ask-chars 4)))
+    (store/append st sid "turn.started" @{"input" t} :turn-id t)
+    (store/append st sid "turn.input_committed" @{"role" "user" "content" [@{"type" "text" "text" (string/repeat "x" ask-chars)}]} :turn-id t)
+    (store/append st sid "turn.assistant_message_completed" @{"blocks" [@{"type" "text" "text" (string/repeat "y" reply-chars)}]} :turn-id t)
+    (def out (* 1.2 (/ reply-chars 4)))
+    (store/append st sid "turn.usage" @{"input-tokens" (math/round sent) "output-tokens" out "voided" false} :turn-id t)
+    (store/append st sid "turn.completed" @{} :turn-id t)
+    (+= sent out))
+  (def before (view))
+  (check (= (math/round sent) (before "total")) (string/format "the last prompt and its reply: %q, not %q" (before "total") (math/round sent)))
+  (check (not (before "estimated")) "both counted by the provider")
+  (check (> (size before "t-3") 2400) (string "the newest turn holds its reply: " (size before "t-3")))
+  # A prompt nothing has answered yet: the next request carries it too.
+  (store/append st sid "turn.started" @{"input" "t-4"} :turn-id "t-4")
+  (store/append st sid "turn.input_committed" @{"role" "user" "content" [@{"type" "text" "text" (string/repeat "z" 4000)}]} :turn-id "t-4")
+  (store/append st sid "turn.cancelled" @{} :turn-id "t-4")
+  (def asked (context/context-answer st sid "" :system system :tools []))
+  (check (<= 1100 (- (get-in asked ["context" "total"]) (before "total")) 1300)
+         (string/format "the prompt since is counted: %q -> %q" (before "total") (get-in asked ["context" "total"])))
+  (check (and (get-in asked ["context" "estimated"]) (string/find "after the last round estimated" (asked "text"))) (asked "text"))
+  (def before (asked "context"))
+  (store/append st sid "context.evicted" @{"turns" ["t-1"] "reason" "operator_requested"})
+  (def after (view))
+  (check (after "estimated"))
+  (check (< (after "total") (before "total")) (string/format "evicting frees room: %q -> %q" (before "total") (after "total")))
+  (each t ["t-2" "t-3"]
+    (check (< (math/abs (- (size before t) (size after t))) 3)
+           (string/format "%s is the size it was: %q -> %q" t (size before t) (size after t))))
+  (store/close st))
+
 (deftest "/context's history adds up: its turns' figures sum to the history part, round after round"
   (def sid (turn/new-session :cwd (workspace)))
   (each text ["say hi in five words" "name three colors" "and two more, with a longer sentence about why"]

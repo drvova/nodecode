@@ -781,7 +781,7 @@
     (put u k (or (format/text? v) (turn k))))
   (put state :usage u)
   (unless session-seen (put state :session-usage (plus-round (state :session-usage))))
-  (put state :context-usage @{:input input :cached cached :cache-write cache-write
+  (put state :context-usage @{:input input :cached cached :cache-write cache-write :output output
                               :model (or (format/text? model) (get-in state [:context-usage :model]))
                               :provider (or (format/text? provider) (get-in state [:context-usage :provider]))})
   (def row (find-last |(not (assistant-text? $)) (state :tail-rows)))

@@ -5,11 +5,14 @@
 # Port of src/tui/commands/context-view.lisp's breakdown and headless arm:
 # the window split into its parts -- the standing prompt, the tools, the
 # history -- each estimated from what the next request would carry and
-# scaled to the newest round's measured prompt when one stands (a round
-# measured before the newest eviction counted turns the window no longer
-# holds, so its calibration carries over to what remains and the total is
-# marked estimated until the next round reports; so does that of a round on
-# a branch an undo left, and, in a session with none, the model's own).
+# scaled to the newest round's measured prompt when one stands.  The next
+# request also carries the reply that round wrote, at the output it was
+# billed for, and what was logged since, which nothing has measured: the
+# total is then marked estimated.  A round measured before the newest
+# eviction counted turns the window no longer holds, so its calibration
+# carries over to what remains, marked estimated until the next round
+# reports; so does that of a round on a branch an undo left, and, in a
+# session with none, the model's own.
 # Narrowed: this organism's prompt has no skills-and-memories index part
 # and no [[note]] part of its own (both are inside the standing prompt or
 # the history here).  A slot (slot.janet): context.janet resolves it the
@@ -98,18 +101,19 @@
   (if (empty? sized) @[["standing prompt" total]]
     (sort-by |(- ($ 1)) (shares sized total))))
 
-(defn- round-ratio
-  "What the round of turn.usage fact ROUND measured over the estimate of
-  what it sent: STANDING, the prompt's and the tools' tokens, and the facts
-  among EVENTS that stood in its window, less the reply it was still to
-  write (logged before its usage).  PARENTS is the turn tree."
+(defn- round-measure
+  "[RATIO SENT REPLY]: what the round of turn.usage fact ROUND measured over
+  the estimate of what it sent -- STANDING, the prompt's and the tools'
+  tokens, and SENT, the facts among EVENTS that stood in its window, less
+  the reply it was still to write (REPLY, that fact, logged before its
+  usage).  PARENTS is the turn tree."
   [events parents round standing]
   (def chain (checkpoint/chain-set-from parents (round "turn_id")))
   (def before (filter |(and (< ($ "seq") (round "seq")) (checkpoint/turn-visible? ($ "turn_id") chain)) events))
   (def evicted (context/evicted-turns before chain))
   (def reply (last (filter |(and (= "turn.assistant_message_completed" ($ "type")) (= (round "turn_id") ($ "turn_id"))) before)))
   (def sent (sum (seq [e :in before :let [t (e "turn_id")] :when (and t (not= e reply) (not (evicted t)))] (context/fact-tokens e))))
-  (/ (usage-occupancy (round "payload")) (max 1 (+ standing sent))))
+  [(/ (usage-occupancy (round "payload")) (max 1 (+ standing sent))) sent reply])
 
 (defn context-breakdown
   "SID's window split into CONTEXT-PARTS: @{:total :estimated :parts
@@ -136,24 +140,35 @@
     # An eviction since then took turns that round measured: it no longer
     # is the total, but its ratio holds for what the window still has.
     (def evicted-after (and newest (find |(and (context/eviction-stands? $ visible) (> ($ "seq") (newest "seq"))) events)))
-    (def measured (and newest (not evicted-after) (usage-occupancy (newest "payload"))))
     # With no round on the head's chain, the newest one off it carried the
     # same prompt and tools; with none at all, the model's ratio is known
     # once this process has seen it answer.
-    (def factor (if-let [round (or newest (last rounds))]
-                  (round-ratio events (checkpoint/composed-parents st sid) round (+ standing tools-total))
-                  (context/estimate-ratio (get target "provider") (get target "model"))))
-    (def total (if measured measured (math/round (* factor estimate))))
+    (def [factor sent reply]
+      (if-let [round (or newest (last rounds))]
+        (round-measure events (checkpoint/composed-parents st sid) round (+ standing tools-total))
+        [(context/estimate-ratio (get target "provider") (get target "model")) 0 nil]))
+    # The newest round's reply is sent whole from here on: at the output the
+    # provider counted, which its own size only guesses at.
+    (def replied (when (and newest reply (find |(= (reply "turn_id") ($ :turn-id)) units)) reply))
+    (def reply-tokens (if replied (context/fact-tokens replied) 0))
+    (def written (when (and replied (not (get-in newest ["payload" "estimated"])))
+                   (let [n (get-in newest ["payload" "output-tokens"])] (when (and (number? n) (pos? n)) n))))
+    (def reply-over (if written (- written (* factor reply-tokens)) 0))
+    (def total (math/round (+ (* factor estimate) reply-over)))
+    # Counted by the provider to the last token, or not: something was
+    # evicted or logged since, or the reply's size was never said.
+    (def measured (and newest (not evicted-after) (or written (zero? reply-tokens)) (= history (+ sent reply-tokens))))
     (defn scaled [n] (math/round (* factor n)))
     (def prompt-s (scaled standing))
     (def tools-s (scaled tools-total))
     (def history-s (max 0 (- total prompt-s tools-s)))
     # The history's turns share its figure, so they add up to it: each
     # rounded apart, they could sum a token off the total they make up.
-    (def sized (seq [u :in units :when (pos? (u :tokens))] [u (u :tokens)]))
+    (def sized (seq [u :in units :when (pos? (u :tokens))]
+                 [u (+ (* factor (u :tokens)) (if (and replied (= (u :turn-id) (replied "turn_id"))) reply-over 0))]))
     (def shared (if (empty? sized) @{} (tabseq [[u n] :in (shares sized history-s)] u n)))
     (def scaled-units (seq [u :in units] (merge u {:tokens (get shared u 0)})))
-    @{:total total :estimated (not measured) :evicted (truthy? evicted-after) :units scaled-units
+    @{:total total :estimated (not measured) :measured-before (truthy? newest) :evicted (truthy? evicted-after) :units scaled-units
       :parts @[@{:key :prompt :tokens prompt-s :items (prompt-items sections prompt-s)}
                @{:key :tools :tokens tools-s :items (seq [[n k] :in tool-sizes] [n (scaled k)])}
                @{:key :history :tokens history-s
@@ -222,7 +237,7 @@
     @{"over_time" true
       "text" (if (empty? rounds) "No provider round in the log yet"
                (let [head (string (length rounds) " round" (if (= 1 (length rounds)) "" "s")
-                                  " · peak " (format/format-token-count (max ;(map first rounds)))
+                                  " · peak " (format/format-token-count (max (if b (b :total) 0) ;(map first rounds)))
                                   " · now " (format/format-token-count (if b (b :total) ((last rounds) 0)))
                                   " · " (util/plural evictions "eviction"))
                      # Then each round (the last 60): what it placed in the
@@ -280,6 +295,7 @@
                                      " (" grade ")")
                              " · window unknown")
                            (cond (b :evicted) " · an eviction since the last round, estimated until the next"
+                                 (and (b :estimated) (b :measured-before)) " · what came after the last round estimated until the next"
                                  (b :estimated) " · no provider round yet, estimated from the record" "") "\n"
                            "parts: " (format/format-token-count (+ ((get (b :parts) 0) :tokens) ((get (b :parts) 1) :tokens))) " standing (prompt "
                            (format/format-token-count ((get (b :parts) 0) :tokens)) " · tools " (format/format-token-count ((get (b :parts) 1) :tokens)) ") · "
