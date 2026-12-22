@@ -190,10 +190,21 @@
   (say-move model)
   (model :move))
 
-(defn arrive
-  "MOVE's answer is in: true when the shell still waits for it, false once
-  another move or a session picked since took its place."
+(defn give-up-waiting
+  "MOVE has had no answer in its time: the composer is the session in
+  view's again, the lines held back in it.  Its answer may still come
+  (arrive)."
   [model move]
+  (when (and move (= move (model :move)))
+    (end-move model)
+    (put move :overdue true)))
+
+(defn arrive
+  "MOVE's answer is in: true when the shell still waits for it, or gave up
+  waiting and stands where it was; false once another move or a session
+  picked since took its place."
+  [model move]
+  (when (and (move :overdue) (nil? (model :move))) (put model :move move))
   (when (= move (model :move))
     (put move :arrived true)
     true))

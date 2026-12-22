@@ -16,6 +16,7 @@
 (import ./slash)
 (import ./composer)
 (import ./dialog)
+(import ./prompt-stash)
 
 (def running-shown-after "Seconds a command runs before the composer says it does." 0.5)
 (def prompt-shown-after "Seconds a prompt sent waits for the gateway's word before the composer says it does." 1)
@@ -102,7 +103,9 @@
   (if (nil? line) (ask then)
     (do
       # :kept is the line as the composer holds it, put back.
-      (def request @{:line line :key (line-key model line) :kept (string/trim (composer/fold-composer-pastes model line))})
+      (def request @{:line line :key (line-key model line) :kept (string/trim (composer/fold-composer-pastes model line))
+                     # The session it asks for, where what is typed waits to go.
+                     :move (model :move)})
       (put model :unanswered [;(or (model :unanswered) []) request])
       (var answered false)
       (ask (fn [model answer & more]
@@ -115,6 +118,7 @@
                (do
                  (composer/show-work model request)
                  (put request :overdue true)
+                 (prompt-stash/give-up-waiting model (request :move))
                  (composer/keep-line model line)
                  (composer/show-status model (string "No answer from the gateway yet: " (util/first-line line) " may still happen")
                                        :error-p true :stays (not (untouched? model request)))

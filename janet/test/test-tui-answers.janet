@@ -28,8 +28,8 @@
 (import /nodecode/tui/cell-control :as cc)
 (import /nodecode/tui/open-effect :as oe)
 (import /nodecode/util)
+(import /nodecode/paths)
 (import /nodecode/tui/gateway :as gw)
-(import /nodecode/config)
 (import /nodecode/mailbox)
 (import /nodecode/tui/mouse)
 
@@ -691,21 +691,18 @@
   (check (get-in model [:composer-status :error-p]) "as a failure")
   (check (= "/status" (composer-value model)) "the line is kept")
   (put m/slash-commands "status" was)
-  (def path (util/path-join home "config.jsonc"))
-  (def [had] [(os/stat path)])
-  (def node-was (os/getenv "NODECODE_HOME"))
-  (os/setenv "NODECODE_HOME" home)
-  (def kept (when had (slurp path)))
-  (spit path "{\"channels\": nope}")
-  (config/invalidate)
+  # A home whose config never read: none from before stands in for it.
+  (def broken (util/path-join home "never-read"))
+  (util/mkdirp broken)
+  (def home-was (paths/home))
+  (paths/set-home! broken)
+  (spit (util/path-join broken "config.jsonc") "{\"channels\": nope}")
   (def model (frame-model))
   (type-string model "/settings")
   (enter model)
   (check (string/find "/settings did not work: config.jsonc: malformed JSON" (status-said model)) (status-said model))
   (check (= "/settings" (composer-value model)) "the line is kept")
-  (if kept (spit path kept) (os/rm path))
-  (os/setenv "NODECODE_HOME" node-was)
-  (config/invalidate))
+  (paths/set-home! home-was))
 
 (defn waiting-shell
   "A shell over a lane whose gateway answers only when told: [MODEL SENT
@@ -744,7 +741,7 @@
 (defn enter-line [model line] (type-string model line) ((frame/update model (msg/key :enter)) 1))
 
 (deftest "waiting: a built-in command the gateway is slow to answer says it runs, and is not sent twice"
-  (each line ["/rename Frozen name" "/undo" "/clear" "/think high" "/snapshot" "/fork"]
+  (each line ["/rename Frozen name" "/undo" "/think high" "/snapshot"]
     (def [model sent answer drain] (waiting-shell))
     (enter-line model line)
     (drain)
@@ -758,6 +755,18 @@
     (check (= asked (length sent)) (string line " is not sent a second time"))
     (check (string/find "is still running" (status-said model)) (status-said model))
     (check (= line (string/trim (composer-value model))) "its line is kept"))
+  # One that goes to another session says so at once, and holds what is
+  # entered meanwhile for it, itself too.
+  (each [line saying] [["/clear" "Starting a new session…"] ["/fork" "Forking the session…"]]
+    (def [model sent answer drain] (waiting-shell))
+    (enter-line model line)
+    (drain 0.6)
+    (check (= saying (status-said model)) (string line ": " (status-said model)))
+    (def asked (length sent))
+    (enter-line model line)
+    (drain)
+    (check (= asked (length sent)) (string line " is not sent a second time"))
+    (check (= (string saying " · “" line "” waits for it") (status-said model)) (status-said model)))
   (def [model sent answer drain] (waiting-shell))
   (enter-line model "/undo")
   (drain 0.6)
@@ -839,6 +848,27 @@
     (check (= "s-ans" (model :session-id)) "the session stays the one in view")
     (check (= "my next words" (composer-value model)) "and so do the words")
     (check (string/find "The gateway has now answered /clear" (status-said model)) (status-said model))))
+
+(deftest "waiting: a /clear given up on gives back the line held for its session, and Enter is this one's again"
+  (def was gw/answer-seconds)
+  (set gw/answer-seconds 0.2)
+  (defer (set gw/answer-seconds was)
+    (def [model sent answer drain] (waiting-shell))
+    (enter-line model "/clear")
+    (drain)
+    (enter-line model "for the new one")
+    (check (= "" (composer-value model)) "held on the way")
+    (drain 0.3)
+    (check (= "for the new one" (composer-value model)) (string "back: " (composer-value model)))
+    (check (nil? (model :move)) "no session is on its way any more")
+    (check (= "No answer from the gateway yet: /clear may still happen" (status-said model)) (status-said model))
+    # Nothing typed since: the session that comes late after all is opened.
+    (def [model sent answer drain] (waiting-shell))
+    (enter-line model "/clear")
+    (drain 0.3)
+    (check (= "/clear" (string/trim (composer-value model))) "the line is kept")
+    (answer (first sent) @{"response" @{"session_id" "s-late"}})
+    (check (= "s-late" (model :session-id)) (string "opened: " (model :session-id)))))
 
 (deftest "waiting: a prompt the gateway says nothing of for a second says what it waits for"
   (def [model sent answer drain] (waiting-shell))
