@@ -655,14 +655,19 @@
   (while (and (< end (length rows)) (get (get rows end) :continuation)) (++ end))
   end)
 
+(defn- fact-start
+  "The first row of the fact ROWS' row I is part of."
+  [rows i]
+  (var start i)
+  (while (and (pos? start) (get (get rows start) :continuation)) (-- start))
+  start)
+
 (defn- report-fact-fits?
   "Whether the fact ROWS' row I is part of (its first row and the
   :continuation rows under it) fits in a VISIBLE-row view: one taller is
   read a row at a time, from inside it too."
   [rows i visible]
-  (var start i)
-  (while (and (pos? start) (get (get rows start) :continuation)) (-- start))
-  (<= (- (fact-end rows i) start) visible))
+  (<= (- (fact-end rows i) (fact-start rows i)) visible))
 
 (defn- report-view-offset
   "OFFSET of a report's VISIBLE-row view over ROWS, moved a row more toward
@@ -672,12 +677,10 @@
   whole facts, as dialog-body-viewport settles it going down.  A fact
   taller than the view is stepped through a row at a time."
   [rows offset visible delta]
-  (var offset (if (list/heading-last? rows offset visible)
+  (def offset (if (list/heading-last? rows offset visible)
                 (max 0 (min (- (length rows) visible) (+ offset delta)))
                 offset))
-  (when (and (neg? delta) (report-fact-fits? rows offset visible))
-    (while (and (pos? offset) (get (get rows offset) :continuation)) (-- offset)))
-  offset)
+  (if (and (neg? delta) (report-fact-fits? rows offset visible)) (fact-start rows offset) offset))
 
 (defn- report-whole-start
   "OFFSET of a report's VISIBLE-row view over ROWS, moved off the wrapped
@@ -686,9 +689,8 @@
   taller than the view is read a row at a time, from inside it too."
   [rows offset visible]
   (if (and (pos? offset) (get (get rows offset) :continuation) (report-fact-fits? rows offset visible))
-    (let [next (do (var i offset) (while (and (< i (length rows)) (get (get rows i) :continuation)) (++ i)) i)]
-      (if (< next (length rows)) next
-        (do (var o offset) (while (and (pos? o) (get (get rows o) :continuation)) (-- o)) o)))
+    (let [next (fact-end rows offset)]
+      (if (< next (length rows)) next (fact-start rows offset)))
     offset))
 
 (defn- report-cut-start
@@ -699,10 +701,7 @@
   above it: there it starts at T."
   [rows from t visible]
   (if (and (< t (length rows)) (get (get rows t) :continuation))
-    (do (var lead t)
-      (if (report-fact-fits? rows t visible)
-        (while (and (pos? lead) (get (get rows lead) :continuation)) (-- lead))
-        (-- lead))
+    (let [lead (if (report-fact-fits? rows t visible) (fact-start rows t) (dec t))]
       (if (> lead from) lead t))
     t))
 
@@ -732,8 +731,7 @@
   (when (and (neg? delta) (some passed? (range (+ off (list/shown-rows rows off visible)) from)))
     (def low (max 0 (- from visible)))
     (def whole (report-whole-start rows low visible))
-    (set off (if (< whole from) whole
-               (do (var o low) (while (and (pos? o) (get (get rows o) :continuation)) (-- o)) o))))
+    (set off (if (< whole from) whole (fact-start rows low))))
   (def off (if (pos? delta) (max from off) off))
   (put dialog :view-offset off)
   # The selection at the edge the view moved toward keeps it there.
@@ -2806,10 +2804,11 @@
     # Down, a page is the rows that show (a heading held back to the next
     # page shows one fewer): the next page starts at the first row not seen.
     (def shown (get (dialog-body-viewport dialog visible) 2))
-    (def page (max 1 (if (index-of action [:page-down]) shown visible)))
+    (def page (max 1 (if (= action :page-down) shown visible)))
     (def sel (dialog :selection))
     (def off (dialog :view-offset))
-    (def down (index-of action [:page-down :scroll-end]))
+    (def page-down (= action :page-down))
+    (def down (or page-down (= action :scroll-end)))
     (def report (report-rows? rows))
     (def [seat window]
       (case action
@@ -2822,19 +2821,30 @@
     # at the fact the view's last row cut, and never above the view; in a
     # fact taller than the view, at the row it cut (shown to an …, its
     # words not read yet).  Up, it starts at a fact's first row, as the
-    # arrows do.
+    # arrows do.  A list's sentences (/usage's) page down as a report's do.
     (def window
-      (cond (not report) window
-            down (let [end (report-whole-start rows max-offset visible)
-                       next (if (= action :scroll-end) end (report-cut-start rows off (+ off page) visible))]
-                   (max off (min end next)))
-            (report-view-offset rows window visible -1)))
+      (cond (or page-down (and report down))
+            (let [end (report-whole-start rows max-offset visible)
+                  next (if page-down (report-cut-start rows off (+ off page) visible) end)]
+              (max off (min end next)))
+            report (report-view-offset rows window visible -1)
+            window))
     # A heading pinned over the next page's top row hides it: where that
     # row was not seen yet, the page starts a row sooner, on the last row
     # this one showed.
-    (def window (if (and (= action :page-down) (>= window (+ off shown)) (> (+ off shown -1) off)
+    (def window (if (and page-down (>= window (+ off shown)) (> (+ off shown -1) off)
                          (pinned-heading rows window visible))
                   (+ off shown -1) window))
+    # A page that starts back at a cut sentence seats the highlight in its
+    # own rows, on a sentence's first one: past them it would pull the view
+    # on, over the words the page came back for.  One taller than the view
+    # keeps it on the row above; its end in view, the row after takes it.
+    (def seat
+      (if (and page-down (not report))
+        (let [at (min seat (+ window (list/shown-rows rows window visible) -1))
+              [start end] [(fact-start rows at) (fact-end rows at)]]
+          (if (or (>= start window) (>= end (+ window visible))) start end))
+        seat))
     # A heading at the seat gives way to its first row; down the list, a
     # heading with no row below it (a trailing spacer) gives way upward
     # instead: stepping on past the end wraps to the top.  A report has no

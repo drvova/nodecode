@@ -6893,4 +6893,37 @@
   (check (empty? (dialog/picker-visible-rows (dialog/current model))) "a word nobody has finds nothing")
   (set slash/gateway-commands was))
 
+(deftest "/usage: PgDn starts the next page at the sentence the page cut, so every row of it is read"
+  (def answer (merge (usage-answer "30d")
+                     @{"side_calls" @{"calls" 12 "cost_usd" 0.01} "totals" (merge ((usage-answer "30d") "totals") {"cached_saved_usd" 0.26})}))
+  (each [w h] [[56 18] [40 16] [40 10] [36 12] [34 14] [30 10]]
+    (stub-account @{"/api/gateway/usage?range=30d" answer})
+    (def model (frame-model w h))
+    (put model :client @{})
+    (frame/run-slash model "/usage 30d")
+    (def d (dialog/current model))
+    (defn frame-rows [] (map |(string/trim (mouse/plain-frame-row $) " █›") (frame/compose-frame model)))
+    (def seen @[])
+    (var last-off -1)
+    (var steps 0)
+    (forever
+      (array/push seen (frame-rows))
+      (when (or (= last-off (d :view-offset)) (> (++ steps) 40)) (break))
+      (set last-off (d :view-offset))
+      (press model :page-down))
+    (check (= last-off (d :view-offset)) (string w "x" h ": PgDn comes to the list's end"))
+    (def rows (dialog/picker-visible-rows d))
+    (check (= (dialog/picker-highlighted-row d) (last (filter |(not (or ($ :heading) ($ :continuation))) rows)))
+           (string w "x" h ": and seats the highlight on its last row"))
+    (def at (find-index |(string/has-prefix? "12 calls" ($ :label)) rows))
+    (def sentence (map |($ :label) [(rows at) ;(take-while |($ :continuation) (array/slice rows (inc at)))]))
+    (check (string/has-suffix? "$0.01." (last sentence)) (string/format "%j" sentence))
+    (each words sentence
+      (check (find |(index-of words $) seen)
+             (string/format "%dx%d: %j is on a page:\n%s" w h words (string/join (map |(string/join $ "\n") seen) "\n====\n"))))
+    (when (<= (length sentence) (d :view-height))
+      (check (find |(string/find (string/join sentence " ") (string/join $ " ")) seen)
+             (string w "x" h ": the sentence is whole on one page")))
+    (press model :escape)))
+
 (finish)
