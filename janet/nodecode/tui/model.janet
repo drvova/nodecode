@@ -1269,14 +1269,6 @@
                            ([nil :header-pad :header-pads] (+ least (index-of (max ;shown) shown)))))
                        (and (not (shell-footer? h)) (not docked) (= base 1))
                        (if (> (band-reading band 3) (band-reading band 2)) :header-pads :header-pad)
-                       # A whole one takes a blank of theirs, or both, where they
-                       # show more of the newest turn (band-reading): a band
-                       # of three that shows the reply's last row over its
-                       # summary has four, its two rows over it, as a window
-                       # a row shorter shows them.
-                       (and (not (shell-footer? h)) (not docked) (> (band-reading band (+ base 1)) (band-reading band base))) :header-pad
-                       (and (not (shell-footer? h)) (not docked) (> (band-reading band (+ base 2)) (band-reading band base))) :header-pads
-                       (not (shell-footer? h)) nil
                        # Footed, the footer and the box take three rows more:
                        # a newest reply cut by the band takes the blank or
                        # two that show it whole, and in a band under the six
@@ -1284,13 +1276,23 @@
                        # taller band under a running turn takes none: its
                        # reply grows past the size they fit in a moment, and
                        # the header would move up and back.
-                       (not docked)
-                       (unless (band-reply-whole? band base)
-                         (case (when (or (< base 6) (not (model :turn-in-flight)))
-                                 (find |(band-reply-whole? band (+ base $)) [1 2]))
-                           1 :header-pad
-                           2 :header-pads
-                           (when (< base 6) :header-pads)))
+                       (and (shell-footer? h) (not docked) (not (band-reply-whole? band base)))
+                       (case (when (or (< base 6) (not (model :turn-in-flight)))
+                               (find |(band-reply-whole? band (+ base $)) [1 2]))
+                         1 :header-pad
+                         2 :header-pads
+                         (when (< base 6) :header-pads))
+                       # A whole one takes a blank of theirs, or both, where they
+                       # show more of the newest turn (band-reading): a band
+                       # of three that shows the reply's last row over its
+                       # summary has four, its two rows over it, as a window
+                       # a row shorter shows them; a footed one under those
+                       # six rows its prompt over the reply.
+                       (and (not docked) (or (not (shell-footer? h)) (< base 6))
+                            (> (band-reading band (+ base 1)) (band-reading band base))) :header-pad
+                       (and (not docked) (or (not (shell-footer? h)) (< base 6))
+                            (> (band-reading band (+ base 2)) (band-reading band base))) :header-pads
+                       (not (and docked (shell-footer? h))) nil
                        (neg? base) nil
                        (if (model :turn-in-flight) (< base 3)
                          (> (max ;(seq [k :range [1 4]] (band-reading band (+ base k)))) (band-reading band base))) :header))

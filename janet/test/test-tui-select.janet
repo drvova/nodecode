@@ -1746,8 +1746,14 @@
     (check (index-of opens rows) (string/format "%dx%d shows the prompt's first line: %q" w h rows))
     (check (index-of "Hi there." rows) (string/format "%dx%d shows the reply: %q" w h rows))
     (check (not (find |(string/find "↑ " $) rows)) (string/format "%dx%d counts no lines above: %q" w h rows)))
-  # The prompt out of sight is still counted.
-  (def rows (screen 30 14 words))
-  (check (find |(string/has-suffix? "lines above" $) rows) (string/format "30x14 counts the prompt above: %q" rows)))
+  # At 14 rows, where the footer comes, the header's blanks keep the prompt.
+  (each w [30 40 60 80 100]
+    (each h [12 13 14 15 16]
+      (def rows (screen w h words))
+      (check (find |(string/has-prefix? "Please write a short" $) rows) (string/format "%dx%d shows the prompt's first words: %q" w h rows))
+      (check (find |(string/has-prefix? "Hi there." $) rows) (string/format "%dx%d shows the reply under it: %q" w h rows))
+      (check (find |(string/has-prefix? "Worked" $) rows) (string/format "%dx%d ends on the summary: %q" w h rows))
+      (check (index-of "Zed" rows) (string/format "%dx%d keeps the header: %q" w h rows))
+      (check (not (find |(string/find "↑ " $) rows)) (string/format "%dx%d counts no lines above: %q" w h rows)))))
 
 (finish)
