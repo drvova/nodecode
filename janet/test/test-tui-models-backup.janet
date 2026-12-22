@@ -22,10 +22,12 @@
 (import /nodecode/tui/frame)
 (import /nodecode/tui/dialog)
 (import /nodecode/tui/composer)
+(import /nodecode/tui/slash)
 (import /nodecode/tui/models)
 (import /nodecode/tui/commands)
 (import /nodecode/tui/transcript/layout :as lay)
 (import /nodecode/provider)
+(import /nodecode/turn)
 (import /nodecode/ui/text)
 (import /test/mock)
 
@@ -1717,5 +1719,33 @@
     (press model :escape)
     (check (= "gpt" ((dialog/current model) :search)) "Esc is back on the search")
     (dialog/set-dialog model nil)))
+
+(deftest "/model PROVIDER MODEL says new sessions start on it too when that moved the default, and only then; /help says so"
+  (config/set-in! ["general" "default_model"] @{"provider" "acme" "model" "m1"})
+  (config/invalidate)
+  (def model (m/make-model :session-id (turn/new-session)))
+  (frame/update model (msg/window-size 100 40))
+  (defn default-model [] (config/get-in ["general" "default_model" "model"]))
+  (defn said [line]
+    (commands/execute-slash-command model line)
+    (get-in model [:composer-status :text] ""))
+  (put model :target @{"provider" "acme" "model" "m1"})
+  (def moved (said "/model acme m2"))
+  (check (= "m2" (default-model)) "the default moved with it")
+  (check (= "Model: acme/m2, for new sessions too" moved) moved)
+  # A session on another model than the default's: the model it already
+  # runs on becomes the default.
+  (config/set-in! ["general" "default_model"] @{"provider" "acme" "model" "m1"})
+  (config/invalidate)
+  (put model :target @{"provider" "acme" "model" "m2"})
+  (def already (said "/model acme m2"))
+  (check (= "Already on acme/m2: new sessions start on it now too" already) already)
+  (put model :target @{"provider" "acme" "model" "m1"})
+  (def stood (said "/model acme m2"))
+  (check (= "Model: acme/m2" stood) (string "the default was m2 already: " stood))
+  (config/set-in! ["general" "default_model"] @{"provider" "acme" "model" "m1"})
+  (config/invalidate)
+  (def help ((slash/find-builtin "models") :help-detail))
+  (check (string/find "sets this session's model, and the one new sessions start on, at once" help) help))
 
 (finish)

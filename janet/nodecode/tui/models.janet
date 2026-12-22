@@ -307,7 +307,8 @@
 
 (defn land-model
   "Land the picked [provider model]: LANDS :session pins this session and
-  makes it the default; :default moves the gateway default alone.  A
+  makes it the default, and the line says new sessions start on it too when
+  the default was another; :default moves the gateway default alone.  A
   backup it was leaves the chain, and the line says so.  THEN gets (model
   picked-or-nil said).  QUIET says nothing on success and hands THEN the
   line it held as SAID: the next view (setup's next step, the effort view)
@@ -328,9 +329,10 @@
                 (leave-backups
                   model tokens
                   (fn [model left]
-                    (let [said (string (cond (= lands :default) (string "Default model: " shown)
-                                             already (string "Already on " shown)
-                                             (string "Model: " shown))
+                    (let [moved (v "default_moved")
+                          said (string (cond (= lands :default) (string "Default model: " shown)
+                                             already (string "Already on " shown (if moved ": new sessions start on it now too" ""))
+                                             (string "Model: " shown (if moved ", for new sessions too" "")))
                                        (if left " (taken out of the backups: a backup must be another model)" "")
                                        (effort-dropped-text v))
                           held (and quiet (not= "failed" (v "shared_config")))]
@@ -363,7 +365,7 @@
 
 (defn land-model-named
   "/model ARGS: `PROVIDER MODEL', `provider/model', a model's id or name,
-  or words of it (`sonnet 5.5'), set as this session's model once the
+  or words of it (`sonnet 5.5'), set as this session's model and the default once the
   provider's listing names it; a provider alone opens the list of its models; refused, said, the line put back to fix,
   otherwise (a model nobody serves would only fail the next turn).  WORD
   is the command as typed (model, models), put back as it was."
