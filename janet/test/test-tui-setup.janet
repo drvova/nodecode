@@ -1694,6 +1694,87 @@
   "The frame's words, a wrapped line's joined."
   (string/join (util/words (string/join (map mouse/plain-frame-row (frame/compose-frame model)) " ")) " "))
 (defn panel-says? [model text] (string/find text (panel-text model)))
+(defn connect-row [model name] (find |(= name ($ :value)) ((dialog/current model) :rows)))
+(defn highlight [model name]
+  (put (dialog/current model) :selection (find-index |(= name ($ :value)) (dialog/picker-visible-rows (dialog/current model)))))
+
+(deftest "connect: F2 replaces a saved key, the old one kept until the new one is taken"
+  (configure {"providers" {"swap" {"sdk" "openai" "base_url" "https://swap.invalid/v1"}}})
+  (account/save-provider-api-key "swap" "made-up-old")
+  (set models/key-check (fn [name spec key] (case key "made-up-new" [:ok] "made-up-any" [:unchecked] [:refused "(HTTP 401)"])))
+  (defer (do (set models/key-check models/check-key) (account/save-provider-api-key "swap" nil))
+    (def model (frame-model))
+    (models/open-connect-dialog model nil)
+    (highlight model "swap")
+    (check (panel-says? model "f2 replace key") "the row says how")
+    (check (panel-says? model "del remove key"))
+    (press model :f2)
+    (check (= "API key" ((dialog/current model) :input-label)) "the key is asked for")
+    (type-string model "made-up-bad")
+    (press model :enter)
+    (check (panel-says? model "swap refused the key (HTTP 401)"))
+    (check (= "made-up-old" (secrets/saved-key "swap")) "a refused key leaves the old one")
+    (choose model "Try another key")
+    (type-string model "made-up-new")
+    (press model :enter)
+    (check (= "made-up-new" (secrets/saved-key "swap")))
+    (check (panel-says? model "swap: key saved"))
+    (models/open-connect-dialog model nil)
+    (highlight model "swap")
+    (press model :f2)
+    (type-string model "made-up-any")
+    (press model :enter)
+    (check (panel-says? model "swap: key saved; swap lists its models whatever the key, so the key was not checked")
+           (panel-text model))))
+
+(deftest "connect: Delete takes a saved key out, asked first"
+  (configure {"providers" {"gone" {"sdk" "openai" "base_url" "https://gone.invalid/v1"}}})
+  (account/save-provider-api-key "gone" "made-up-key")
+  (def model (frame-model))
+  (models/open-connect-dialog model (fn [model p] nil))
+  (def list-dialog (dialog/current model))
+  (highlight model "gone")
+  (press model :delete)
+  (check (panel-says? model "Remove gone's key?"))
+  (check (= false (dialog/picker-highlighted-value (dialog/current model))) "Keep it is first")
+  (press model :enter)
+  (check (= "made-up-key" (secrets/saved-key "gone")) "kept")
+  (check (= list-dialog (dialog/current model)) "back on the list")
+  (press model :delete)
+  (press model :escape)
+  (check (= "made-up-key" (secrets/saved-key "gone")) "Esc keeps it")
+  (check (= list-dialog (dialog/current model)))
+  (press model :delete)
+  (choose model "Remove the key")
+  (check (nil? (secrets/saved-key "gone")) "gone")
+  (check (panel-says? model "gone: key removed"))
+  (check (= list-dialog (dialog/current model)))
+  (check (= "gone" (dialog/picker-highlighted-value list-dialog)) "still on its row")
+  (check (nil? ((connect-row model "gone") :badge)) "no longer connected")
+  (press model :delete)
+  (check (panel-says? model "gone has no key saved")))
+
+(deftest "connect: a key kept elsewhere says where, and is neither replaced nor removed here"
+  (configure {"providers" {"inline" {"sdk" "openai" "base_url" "https://i.invalid/v1" "api_key" "made-up-inline"}
+                           "here" {"sdk" "openai" "base_url" "http://127.0.0.1:9/v1"}}})
+  (when (util/exists? (util/path-join home "auth.json")) (os/rm (util/path-join home "auth.json")))
+  (os/setenv "OPENROUTER_API_KEY" "made-up-env")
+  (account/save-provider-api-key "nodecode" "made-up-account")
+  (defer (do (os/setenv "OPENROUTER_API_KEY" nil) (account/save-provider-api-key "nodecode" nil))
+    (def model (frame-model))
+    (models/open-connect-dialog model nil)
+    (each [name words] [["openrouter" "openrouter's key is in OPENROUTER_API_KEY: change it where that is set"]
+                        ["inline" "inline's key is api_key in config.jsonc: change it there"]
+                        ["here" "here runs on this machine: it needs no key"]
+                        ["nodecode" "nodecode's key is your nodecode.ai account's: /logout takes it out"]]
+      (highlight model name)
+      (check (not (panel-says? model "f2 replace key")) name)
+      (each key [:f2 :delete]
+        (press model key)
+        (check (nil? ((dialog/current model) :input-label)) name)
+        (check (panel-says? model words) (panel-text model))))
+    (check (= "made-up-account" (secrets/saved-key "nodecode")))))
+
 (deftest "connect: a key that cannot be saved ends the check, says why, and is saved by Try again"
   (configure {"providers" {"full" {"sdk" "openai" "base_url" "https://full.invalid/v1"}}})
   (def auth-file (util/path-join home "auth.json"))

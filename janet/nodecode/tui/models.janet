@@ -122,7 +122,8 @@
   check-key)
 
 (defn save-key
-  "Keep KEY as provider NAME's in this home, and forget the models listed with the one before.  => why it was not saved,
+  "Keep KEY as provider NAME's in this home, nil to take its key out, and
+  forget the models listed with the one before.  => why it was not saved,
   nil when it was."
   [name key]
   (def why (try (do (account/save-provider-api-key name key) nil) ([e] (secrets/failure-text e))))
@@ -131,6 +132,27 @@
 
 # ------------------------------------------------------------- the wizard
 
+(defn- env-variable
+  "The variable of the environment provider NAME's KEY is in, or nil."
+  [name spec key]
+  (find |(and (string? $) key (= key (os/getenv $)))
+        ["NODECODE_API_KEY" (get spec "api_key_env")
+         (string (string/ascii-upper (string/replace-all "-" "_" name)) "_API_KEY")
+         "ANTHROPIC_API_KEY" "ANTHROPIC_AUTH_TOKEN" "GOOGLE_API_KEY" "GEMINI_API_KEY" "OPENAI_API_KEY"]))
+
+(defn key-elsewhere
+  "Where the key provider NAME with SPEC is sent comes from, when it is not
+  the one saved here, which alone is replaced and removed here; else nil."
+  [name spec]
+  (def key (try (provider/credential name spec) ([_] nil)))
+  (cond
+    (account/own-provider? name) (string name "'s key is your nodecode.ai account's: /logout takes it out, /login gets a new one")
+    (and key (= key (secrets/saved-key name))) nil
+    (env-variable name spec key) (string name "'s key is in " (env-variable name spec key) ": change it where that is set")
+    (get spec "api_key") (string name "'s key is api_key in config.jsonc: change it there")
+    (local-provider? spec) (string name " runs on this machine: it needs no key")
+    (provider-ready? name spec) (string name " is signed in with an account, not a saved key")))
+
 (defn provider-badge
   "The connect step's word for a ready provider NAME with SPEC: `local'
   for one served on this machine (no key; nothing says it answers),
@@ -138,12 +160,7 @@
   [name spec]
   (if (local-provider? spec)
     ["local" :muted]
-    (let [k (try (provider/credential name spec) ([_] nil))
-          vars ["NODECODE_API_KEY" (get spec "api_key_env")
-                (string (string/ascii-upper (string/replace-all "-" "_" name)) "_API_KEY")
-                "ANTHROPIC_API_KEY" "ANTHROPIC_AUTH_TOKEN" "GOOGLE_API_KEY" "GEMINI_API_KEY" "OPENAI_API_KEY"]
-          from-env (find |(and (string? $) (= k (os/getenv $))) vars)]
-      [(if from-env "connected (env)" "connected") :success])))
+    [(if (env-variable name spec (try (provider/credential name spec) ([_] nil))) "connected (env)" "connected") :success]))
 
 (defn- unconnected-providers
   "The names of the providers this build and its config know that have no key yet."
@@ -151,14 +168,19 @@
   (sort (seq [[n s] :pairs (try (provider/providers) ([_] {})) :when (not (provider-ready? n s))] n)))
 
 (defn provider-rows
-  "The connect step's rows: every provider this build and its config know,
-  the connected ones Suggested."
+  "The connect step's rows: every provider this build and its config know
+  or a key is saved for, the connected ones Suggested; :saved, a row whose
+  saved key can be replaced and removed."
   []
-  (def all (sort-by first (pairs (provider/providers))))
+  (def saved (try (secrets/saved-key-ids) ([_] [])))
+  (def known (provider/providers))
+  (each id saved (unless (known id) (put known id (or (provider/catalog-provider-spec id) {}))))
+  (def all (sort-by first (pairs known)))
   (def on (filter (fn [[n s]] (provider-ready? n s)) all))
   (def off (unconnected-providers))
   [;(if (empty? on) [] [(row :label "Suggested" :heading true)
-                        ;(seq [[n s] :in on] (row :label n :value n :badge (provider-badge n s)))])
+                        ;(seq [[n s] :in on] (row :label n :value n :badge (provider-badge n s)
+                                                  :saved (and (index-of n saved) (not (account/own-provider? n)))))])
    ;(if (empty? off) [] [(row :label "Connect another" :heading true)
                          ;(seq [n :in off] (row :label n :value n :detail (or (key-pages n) "")))])])
 
@@ -200,7 +222,9 @@
   "The connect wizard: a provider, then its key, then the provider's
   answer.  ON-SUCCESS gets (model provider) once a key is saved (or a
   ready provider picked); nil, a ready provider has nothing to do (Enter
-  is not offered there, and says so in place).  ON-CANCEL (model) on Esc.
+  is not offered there, and says so in place).  A saved key is replaced
+  with F2, the old one kept until the provider takes the new, and removed
+  with Delete, asked first.  ON-CANCEL (model) on Esc.
   CONTEXT labels the header (a walk's step), SEARCH is typed there already."
   [model on-success &named on-cancel context hint select search]
   (var top nil)
@@ -219,6 +243,7 @@
       (do (dialog/set-dialog model nil)
         (show model (string name ": key saved" (if checked "" (string "; " name " " provider/public-listing-words))) :wrap true)
         (when on-success (on-success model name)))))
+  (defn spec-of [name] (or (get (provider/providers) name) (provider/catalog-provider-spec name) {}))
   (defn ask-key [model name spec]
     # Whose key is in the title's row, so a short panel's rows are left to
     # the line under the field.
@@ -252,10 +277,30 @@
                                                      (fn [model] (ask-key model name spec)) back
                                                      :context "Not reached")))))))))
     (dialog/set-dialog model d))
+  (defn remove-key [model name]
+    (dialog/come-back-to model top)
+    (dialog/open-picker-dialog
+      model (string "Remove " name "'s key?")
+      [(row :label "Keep it" :value false) (row :label "Remove the key" :value true :tone :danger)]
+      (fn [model yes]
+        (dialog/back-to model top)
+        (when yes
+          (if-let [why (save-key name nil)]
+            (show model (string name "'s key was not removed: " why) :error-p true :wrap true)
+            (do (put top :rows (provider-rows))
+              (dialog/forget-visible-memo top)
+              (dialog/picker-reseat-selection top name)
+              (show model (string name ": key removed"
+                                  (if-let [left (key-elsewhere name (spec-of name))] (string "; " left) ""))
+                    :wrap true))))
+        nil)
+      :kind :connect
+      :subtitle (string "It is deleted from this machine; " (if-let [p (key-pages name)] (string "end it at " p) (string "end it at " name)) " too if it leaked.")
+      :hint "enter select  esc back  ↑↓ navigate"))
   (set top (dialog/open-picker-dialog
     model "Connect" (provider-rows)
     (fn [model name]
-      (def spec (get (provider/providers) name {}))
+      (def spec (spec-of name))
       (cond
         (not (provider-ready? name spec)) (do (ask-key model name spec) nil)
         on-success (do (on-success model name) nil)
@@ -265,8 +310,17 @@
     :kind :connect :searchable true :search (or search "") :search-placeholder "Type to search providers…"
     :context (or context "") :subtitle "Choose a provider."
     :hint (or hint (string "enter select  esc " (if on-cancel "back" "close") "  ↑↓ navigate"))
-    :hint-for (fn [d] (if (and (nil? on-success) (get (dialog/picker-highlighted-row d) :badge))
-                        (hint-without-enter (d :hint)) (d :hint)))
+    :hint-for (fn [d]
+                (def r (dialog/picker-highlighted-row d))
+                (string (if (and (nil? on-success) (get r :badge)) (hint-without-enter (d :hint)) (d :hint))
+                        (if (get r :saved) "  f2 replace key  del remove key" "")))
+    :on-rename (fn [model d]
+                 (when-let [name (dialog/picker-highlighted-value d)]
+                   (if-let [why (key-elsewhere name (spec-of name))] (show model why :wrap true)
+                     (ask-key model name (spec-of name)))))
+    :on-delete (fn [model name]
+                 (cond (get (dialog/picker-highlighted-row top) :saved) (do (remove-key model name) nil)
+                       (or (key-elsewhere name (spec-of name)) (string name " has no key saved"))))
     :on-cancel on-cancel))
   # SELECT, the provider a walk comes back to, is where the list opens.
   (when-let [i (and select (find-index |(= select ($ :value)) (dialog/picker-visible-rows top)))]
