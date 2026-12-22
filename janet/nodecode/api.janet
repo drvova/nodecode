@@ -821,8 +821,6 @@
   (def kind (case (stat :mode) :directory :directory :file :file :other))
   [real kind stat])
 
-(defn- iso-of [secs] (let [s (util/iso-time (* 1000 secs))] (string (string/slice s 0 19) "Z")))
-
 (defn- folder-row [folder dir name]
   (def path (util/path-join dir name))
   (def l (os/lstat path))
@@ -847,7 +845,7 @@
              "entries" (seq [[name kind stat leads] :in (array/slice rows 0 (- (length rows) more))]
                          (def e @{"name" name "kind" (string kind)})
                          (when (= kind :file) (put e "size" (stat :size)))
-                         (when stat (put e "modified" (iso-of (stat :modified))))
+                         (when stat (put e "modified" (util/iso-second (stat :modified))))
                          (when (string/has-prefix? "." name) (put e "hidden" true))
                          (when leads (put e "link" leads))
                          e)})
@@ -910,7 +908,7 @@
       (do (file/seek f :set 0) (response 200 (or (file/read f :all) "") (merge headers {"content-type" sniffed})))
       text (response 200 text (merge headers {"content-type" "text/plain; charset=utf-8"}))
       @{"kind" "file" "path" (string/join steps "/") "name" name "size" size
-        "modified" (iso-of (stat :modified))
+        "modified" (util/iso-second (stat :modified))
         "why" (if (or sniffed (and (> size folder-text-bytes)
                                    (do (file/seek f :set 0) (not (string/find "\0" (or (file/read f 4096) ""))))))
                 "too_large" "binary")}))

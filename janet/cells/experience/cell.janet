@@ -83,16 +83,11 @@
 
 (defn ledger-path "The use ledger." [] (home-path "usage.jsonl"))
 
-(defn- iso-now []
-  (def d (os/date (os/time)))
-  (string/format "%04d-%02d-%02dT%02d:%02d:%02dZ" (d :year) (inc (d :month)) (inc (d :month-day))
-                 (d :hours) (d :minutes) (d :seconds)))
-
 (defn note-use
   "Append one line to the use ledger: NAME (downcased), KIND, SESSION and
   EXTRA's members where a value is given.  => the line's table."
   [name kind session extra]
-  (def line @{"at" (iso-now) "name" (string/ascii-lower (string name)) "kind" kind "session" session})
+  (def line @{"at" (util/iso-second (os/time)) "name" (string/ascii-lower (string name)) "kind" kind "session" session})
   (eachp [k v] extra (unless (nil? v) (put line k v)))
   (def f (file/open (ledger-path) :ab))
   (file/write f (string (json-encode line) "\n"))

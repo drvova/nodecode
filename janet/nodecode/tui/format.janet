@@ -40,7 +40,7 @@
   (string/format "%d:%02d %s" (if (zero? h12) 12 h12) (d :minutes) (if (< (d :hours) 12) "AM" "PM")))
 
 (def weekday-names ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"])
-(def month-names ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"])
+
 
 (defn local-date
   "[key words]: EPOCH-SECONDS's date on the operator's clock, as [year month
@@ -48,7 +48,7 @@
   [epoch-seconds]
   (def d (os/date epoch-seconds true))
   [[(d :year) (inc (d :month)) (inc (d :month-day))]
-   (string (weekday-names (d :week-day)) " " (inc (d :month-day)) " " (month-names (d :month)))])
+   (string (weekday-names (d :week-day)) " " (inc (d :month-day)) " " (util/month-names (d :month)))])
 
 (defn day-heading
   "The heading over a day's rows -- the sessions list's, /tree's: Today,
@@ -95,13 +95,7 @@
   [start &opt now]
   (max 0 (math/trunc (* 1000 (- (or now (os/clock :monotonic)) start)))))
 
-(defn format-turn-elapsed
-  "An elapse: `N.Ns' under a minute, `Nm SSs' under an hour, `Nh MMm' beyond."
-  [elapsed-ms]
-  (def total (math/floor (/ elapsed-ms 1000)))
-  (cond (< total 60) (string/format "%d.%ds" total (math/floor (/ (% elapsed-ms 1000) 100)))
-        (< total 3600) (string/format "%dm %02ds" (math/floor (/ total 60)) (% total 60))
-        (string/format "%dh %02dm" (math/floor (/ total 3600)) (math/floor (/ (% total 3600) 60)))))
+(def format-turn-elapsed "An elapse: `N.Ns', `Nm SSs' or `Nh MMm'." util/elapsed-text)
 
 (defn format-token-count
   "Compact token count: plain below 1000, tenth-precision k to a million,

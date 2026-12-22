@@ -367,6 +367,24 @@
         (pos? h) (string h "h" (if coarse "" (string " " m "m")))
         (pos? m) (string m "m") (string s "s")))
 
+(defn elapsed-text
+  "MS as an elapse: `N.Ns' under a minute, `Nm SSs' under an hour, `Nh MMm'
+  beyond (upstream's format-turn-elapsed)."
+  [ms]
+  (def s (math/floor (/ ms 1000)))
+  (cond (< s 60) (string/format "%d.%ds" s (math/floor (/ (% ms 1000) 100)))
+        (< s 3600) (string/format "%dm %02ds" (math/floor (/ s 60)) (% s 60))
+        (string/format "%dh %02dm" (math/floor (/ s 3600)) (math/floor (/ (% s 3600) 60)))))
+
+(def month-names ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"])
+
+(defn iso-second
+  "EPOCH, in seconds, as a UTC timestamp in ISO 8601 with no fraction."
+  [epoch]
+  (def d (os/date epoch))
+  (string/format "%04d-%02d-%02dT%02d:%02d:%02dZ" (d :year) (inc (d :month)) (inc (d :month-day))
+                 (d :hours) (d :minutes) (d :seconds)))
+
 (defn iso-time
   "UTC timestamp in ISO 8601 with milliseconds."
   [&opt ms]

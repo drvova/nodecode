@@ -82,15 +82,6 @@
   (def h12 (% h 12))
   (string/format "%d:%02d %s" (if (zero? h12) 12 h12) (d :minutes) (if (< h 12) "AM" "PM")))
 
-(defn elapsed-text
-  "An elapse as upstream's FORMAT-TURN-ELAPSED prints it."
-  [ms]
-  (def s (math/floor (/ ms 1000)))
-  (cond
-    (< s 60) (string/format "%d.%ds" s (math/floor (/ (% ms 1000) 100)))
-    (< s 3600) (string/format "%dm %02ds" (math/floor (/ s 60)) (% s 60))
-    (string/format "%dh %02dm" (math/floor (/ s 3600)) (math/floor (/ (% s 3600) 60)))))
-
 (defn- identity-text [provider model effort]
   (when model
     (string (if (or (nil? provider) (string/find "/" model) (string/has-prefix? (string provider) model))
@@ -102,7 +93,7 @@
   [outcome &named provider model effort elapsed-ms ended-ms finish-reason]
   (def who (identity-text provider model effort))
   (string "• " (if who (string who " · ") "")
-          (if elapsed-ms (string (elapsed-text elapsed-ms) " ") "") outcome
+          (if elapsed-ms (string (util/elapsed-text elapsed-ms) " ") "") outcome
           (if ended-ms (string " (" (clock-minute ended-ms) ")") "")
           (if (and finish-reason (not (index-of finish-reason ["stop" "tool_calls"])))
             (string " (" finish-reason ")") "")))

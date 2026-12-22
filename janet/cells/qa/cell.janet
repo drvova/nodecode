@@ -55,12 +55,6 @@
 
 (defn- fail [& parts] (error (string ;parts)))
 
-(defn iso-now
-  "Now as UTC ISO-8601 with milliseconds."
-  []
-  (def t (os/clock :realtime))
-  (string (os/strftime "%Y-%m-%dT%H:%M:%S" (math/floor t)) (string/format ".%03dZ" (% (math/floor (* 1000 t)) 1000))))
-
 (defn iso-seconds
   "AT (ISO-8601) as epoch seconds, or nil."
   [at]
@@ -68,13 +62,6 @@
   (when m
     (def [y mo d h mi s] (map scan-number m))
     (os/mktime {:year y :month (dec mo) :month-day (dec d) :hours h :minutes mi :seconds s})))
-
-(defn duration-text
-  "SECONDS as the shortest honest reading: 45s, 13m, 2h 13m, 3d 4h."
-  [seconds]
-  (def s (max 0 (math/round seconds)))
-  (def d (div s 86400)) (def h (div (% s 86400) 3600)) (def m (div (% s 3600) 60))
-  (cond (pos? d) (string d "d " h "h") (pos? h) (string h "h " m "m") (pos? m) (string m "m") (string s "s")))
 
 # --- the rows -------------------------------------------------------------------
 
@@ -115,7 +102,7 @@
   "The consent moment, written once: the pages start at the log's head now,
   and the first one is due a period from here.  Nothing before it is folded."
   []
-  (write-row cursor-key @{"position" (log-head) "since" (iso-now) "last_sent" (iso-now)
+  (write-row cursor-key @{"position" (log-head) "since" (util/iso-time) "last_sent" (util/iso-time)
                           "stdio_offset" (or (when-let [p (stdio-log-path)] (os/stat p :size)) 0)}))
 
 (defn ensure-cursor [] (or (cursor) (begin-cursor)))
@@ -137,7 +124,7 @@
   [tool symptom note &opt ctx]
   (def session (get ctx :session-id))
   (def info (when session (session-info session)))
-  (def entry @{"id" (string "note-" (string/slice (fresh-nonce) 0 16)) "at" (iso-now)
+  (def entry @{"id" (string "note-" (string/slice (fresh-nonce) 0 16)) "at" (util/iso-time)
                "tool" tool "symptom" symptom
                "note" (let [n (string (or note ""))] (if (> (length n) note-length) (string/slice n 0 note-length) n))})
   (when session (put entry "session" session))
@@ -266,7 +253,7 @@
   (def [crashes end] (crash-lines (or (get cursor "stdio_offset") 0)))
   (def [rounds turns tools issues] (fold after head since))
   [@{"report" page-kind "nonce" nonce "version" (release-version) "platform" (release-platform)
-     "since" since "until" (iso-now) "rounds" rounds "turns" turns "tools" tools "issues" issues
+     "since" since "until" (util/iso-time) "rounds" rounds "turns" turns "tools" tools "issues" issues
      "crashes" (counts-object crashes)}
    end])
 
@@ -381,7 +368,7 @@
           (cond (settings :off-by-env) "off by NODECODE_QA"
                 (pending-answer) (pending-answer)
                 (= share "weekly") (string "sharing weekly with " (settings :url) ", next page in "
-                                           (duration-text (seconds-until-due))
+                                           (util/duration-text (seconds-until-due))
                                            (if (sender :last-error) (string ", last refused: " (sender :last-error)) ""))
                 (= share "never") "not sharing (share: never)"
                 unanswered)

@@ -645,14 +645,12 @@
             (if cost (format/usd-text cost) (counted (or (field totals "calls") 0) "model call"))
             " across " (counted (or (field totals "sessions") 0) "session") ".")))
 
-(def- months ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"])
-
 (defn since-text
   "The first local day USAGE counts, as Sep 20, or nil for everything."
   [usage]
   (when-let [e (util/iso-epoch (field usage "from"))]
     (def d (os/date e true))
-    (string (months (d :month)) " " (inc (d :month-day)))))
+    (string (util/month-names (d :month)) " " (inc (d :month-day)))))
 
 (defn- sentence-facts
   "What follows the headline, each [what sentence], the sentence nil where

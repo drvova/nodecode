@@ -32,13 +32,11 @@
 
 (defn ledger-path "The use ledger." [] (paths/home "usage.jsonl"))
 
-(defn- iso-now [] (string (string/slice (util/iso-time) 0 19) "Z"))
-
 (defn note-use
   "Append one line to the use ledger: NAME (downcased), KIND, SESSION and
   EXTRA's members where a value is given. => the line."
   [name kind &named session extra at]
-  (def line @{"at" (or at (iso-now)) "name" (string/ascii-lower (string name)) "kind" kind})
+  (def line @{"at" (or at (util/iso-second (os/time))) "name" (string/ascii-lower (string name)) "kind" kind})
   (when session (put line "session" session))
   (eachp [k v] (or extra {}) (unless (nil? v) (put line k v)))
   (util/mkdirp (paths/home))
@@ -208,11 +206,6 @@
   (def [hot cold] (hot-knowledge (entries) (knowledge-stats stale) stale))
   [;(map |[$ true] hot) ;(map |[$ false] cold)])
 
-(defn- iso-of [epoch]
-  (def d (os/date epoch))
-  (string/format "%04d-%02d-%02dT%02d:%02d:%02dZ" (d :year) (inc (d :month)) (inc (d :month-day))
-                 (d :hours) (d :minutes) (d :seconds)))
-
 (defn definition-json
   "ENTRY as the page lists it."
   [e stats hot]
@@ -223,7 +216,7 @@
   (when (e :type) (put o "type" (string/triml (string (e :type)) ":")))
   (when (e :project) (put o "project" (e :project)))
   (when (e :origin) (put o "origin" (e :origin)))
-  (when (and stat (pos? (stat 1))) (put o "last" (iso-of (stat 1))))
+  (when (and stat (pos? (stat 1))) (put o "last" (util/iso-second (stat 1))))
   o)
 
 (defn index-json

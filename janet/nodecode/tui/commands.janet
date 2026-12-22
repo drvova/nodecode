@@ -1818,7 +1818,7 @@
   (def ms (or (get detail :saved) 0))
   (def taken (when (pos? ms)
                (def d (os/date (math/floor (/ ms 1000)) true))
-               (string (format/month-names (d :month)) " " (inc (d :month-day))
+               (string (util/month-names (d :month)) " " (inc (d :month-day))
                        (string/format " %02d:%02d" (d :hours) (d :minutes)))))
   (def said (filter truthy? [fault taken (when taken (when-let [b (get detail :bytes)] (util/size-text b)))]))
   (unless (empty? said) (string/join said " · ")))

@@ -570,8 +570,6 @@
     (string/format "%.1fk" (/ (math/floor (/ n 100)) 10))
     (util/grouped n)))
 
-(def- month-names ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"])
-
 (defn ymd
   "[YEAR MONTH DAY] of the day an ISO timestamp names, or nil."
   [iso]
@@ -583,7 +581,7 @@
   "The day an ISO timestamp names, as Nov 3; nil for anything else."
   [iso]
   (when-let [[_ month day] (ymd iso)]
-    (when (<= 1 month 12) (string (month-names (dec month)) " " day))))
+    (when (<= 1 month 12) (string (util/month-names (dec month)) " " day))))
 
 (defn plan-tone
   "How a plan with LEFT of REQUESTS reads: success, tool under a tenth

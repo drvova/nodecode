@@ -371,16 +371,11 @@
             "That address belongs to another sign-in (its state differs): paste the one this sign-in's page sent."
             "That carries no code: paste the address the browser ended on, or the code in it."))))
 
-(defn- iso-time [epoch]
-  (def d (os/date epoch))
-  (string/format "%04d-%02d-%02dT%02d:%02d:%02dZ" (d :year) (inc (d :month)) (inc (d :month-day))
-                 (d :hours) (d :minutes) (d :seconds)))
-
 (defn status-text []
   (def e (signin/entry id))
   (cond (signin/waiting id) "A sign-in is waiting for the browser, or a code pasted in /gitlab-duo."
         e (string "Signed in to GitLab"
-                  (if (number? (e "expires_at")) (string "; the token is refreshed after " (iso-time (e "expires_at"))) "")
+                  (if (number? (e "expires_at")) (string "; the token is refreshed after " (util/iso-second (e "expires_at"))) "")
                   ".")
         (signin/env-key env-names) "Not signed in; GITLAB_TOKEN is set and is used."
         "Not signed in: /gitlab-duo signs in, or set GITLAB_TOKEN."))
