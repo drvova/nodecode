@@ -5563,6 +5563,7 @@ print(json.dumps({"seen": seen}))
   (enter model)
   (check (up? model) "nor the Enters after words meant for the composer")
   (read-it model)
+  (frame/update model (msg/key :down))
   (enter model)
   (check (not (up? model)) "read, Enter answers")
   # Over a draft the first Enter was meant to send it, however late it comes.
@@ -5680,6 +5681,48 @@ print(json.dumps({"seen": seen}))
   (frame/update model (msg/key :escape))
   (board model)
   (check (= "Time ran out: “Push now?” was not answered" (said model)) (said model)))
+
+(deftest "a question's choice is picked by its number, and no Enter after other typing takes one"
+  (def sent @[])
+  (defn ask [&opt w]
+    (array/clear sent)
+    (def model (question-model (or w 80) 24 "Delete the prod bucket?" "" ["Allow" "Deny"]))
+    (put model :client (answering-lane sent))
+    (frame/compose-frame model)
+    model)
+  (defn press [model code]
+    (when-let [d (dialog/current model)] (put d :read-since 0))
+    (frame/update model (msg/key code :text (if (bytes? code) code "")))
+    (string/join (map uitext/strip-escapes (frame/compose-frame model)) "\n"))
+  (defn answered [] (get-in (last sent) ["command" "answer"]))
+  (def model (ask))
+  (press model "2")
+  (check (empty? sent) "a number alone answers nothing")
+  (press model :enter)
+  (check (= "Deny" (answered)) (string/format "2 then Enter is the second choice: %q" (answered)))
+  (each typed [["n"] ["3"] ["0"] ["n" "1"] [" " "2"] [:backspace]]
+    (def model (ask))
+    (var shown nil)
+    (each c typed (set shown (press model c)))
+    (check (string/find "Pick with ↑↓, then enter" shown) shown)
+    (repeat 4 (press model :enter))
+    (check (empty? sent) (string/format "%j, then Enters, answers nothing: %q" typed (answered)))
+    (press model :down)
+    (press model :enter)
+    (check (= "Allow" (answered)) "an arrow brings the highlight back, and Enter takes it"))
+  # A digit that ended a draft is not the question's either.
+  (def model (m/make-model :session-id "s-1" :client (answering-lane sent)))
+  (array/clear sent)
+  (frame/update model (msg/window-size 80 24))
+  (editor/insert (model :editor) "wait ")
+  (frame/update model @{:type :gateway-frame
+                        :frame {"payload" {"type" "organism.questions"
+                                           "questions" @[@{"question_id" "q1" "session_id" "s-1" "title" "Go on?" "choices" @["Allow" "Deny"]
+                                                           "expires_at" (+ (os/time) 60)}]}}})
+  (frame/compose-frame model)
+  (press model "2")
+  (press model :enter)
+  (check (empty? sent) "the draft's own Enter answers nothing"))
 
 (deftest "the line-mode shell prints the whole of what a question asks about"
   (def detail (string/join (seq [i :range [0 40]] (string "line " i)) "\n"))

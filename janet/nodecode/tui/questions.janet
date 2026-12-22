@@ -57,12 +57,12 @@
 (defn- read-yet?
   "Whether an Enter on D, a question, is an answer: one on a question drawn
   `read-seconds' ago or more, with no Enter since -- and, where it came up
-  by itself over a draft, not the first on its first choice, which was
-  meant to send the draft.  One that is not is said."
+  by itself over a draft, not the first on its first choice or one a digit
+  picked, which was meant to send the draft.  One that is not is said."
   [model d]
   (def now (os/clock :monotonic))
   (def since (d :read-since))
-  (def held (and (d :draft-held) (zero? (d :selection))))
+  (def held (and (d :draft-held) (or (d :by-number) (zero? (d :selection)))))
   (put d :read-since (when (d :drawn) now))
   (put d :draft-held nil)
   (if (and since (not held) (>= (- now since) read-seconds))
@@ -139,6 +139,7 @@
                         (composer/show-status model "Question put away: /answer brings it back"))
            :kind :question :hint "enter answer  esc later  ↑↓ choose"
            :summary-scrolls true
+           :numbered true
            :enter-ready (fn [model d] (and (read-yet? model d) (connected? model d)))
            # The question itself shows, three rows of it at least, and the
            # line that counts the rest: a window with less room says so.

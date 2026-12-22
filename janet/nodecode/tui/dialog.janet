@@ -2165,7 +2165,8 @@
               (let [[selection offset visible] (dialog-body-viewport dialog count)
                     # A report (no row takes anything) lifts no row: its
                     # arrows only scroll.
-                    selection (if (report-rows? rows) -1 selection)
+                    # Nor does a question typed over: Enter takes no choice.
+                    selection (if (or (report-rows? rows) (dialog :unpicked)) -1 selection)
                     [thumb-top thumb-height] (theme/scrollbar-thumb count visible total offset :round-fn math/ceil :fits-nil true)]
                 # A fact wrapped onto continuation rows is one row to the
                 # arrows (ui/list), and its whole group is lifted.
@@ -2925,6 +2926,7 @@
     # A wrapped row's continuation stands for the row it continues.
     (def i (do (var i i) (while (and (pos? i) (get (get rows i) :continuation)) (-- i)) i))
     (unless (get (get rows i) :heading)
+      (put dialog :unpicked nil)
       (unless (= i (dialog :selection))
         (put dialog :selection i)
         (picker-notify-highlight model dialog :instant true))
@@ -3033,7 +3035,7 @@
   "What DIALOG, a list with no search, says to keys typed into it, in the
   panel footer's room on MODEL's window: a narrower one says less, but
   always what to do.  A report (/status, /privacy: nothing to pick) is a
-  panel, not a list."
+  panel, not a list.  A question says how it is answered."
   [model dialog]
   (def room (docked-panel-room (or (model :term-width) 80)))
   (def noun (if (or (nil? (dialog :on-select)) (report-rows? (picker-visible-rows dialog))) "panel" "list"))
@@ -3041,13 +3043,17 @@
              "No typing here: esc, then type in the composer"
              "esc, then type in the composer"
              "No typing here: esc"])
-  (or (find |(<= (theme/text-display-width $) room) says) (last says)))
+  (if (dialog :numbered) "Pick with ↑↓, then enter"
+    (or (find |(<= (theme/text-display-width $) room) says) (last says))))
 
 (defn- refuse-typing
   "Text meant for the composer came to DIALOG, a list with no search: say
-  so, rather than drop it unseen, and keep it from the Enter that ends it."
+  so, rather than drop it unseen, and keep it from the Enter that ends it.
+  A question (:numbered) then has no choice picked till a key or the
+  pointer picks one: no number of Enters approves its first."
   [model dialog]
   (put dialog :typed-aside true)
+  (when (dialog :numbered) (put dialog :unpicked true))
   (composer/show-status model (no-search-typing-text model dialog) :about dialog))
 
 (var connect-key-hook
@@ -3084,7 +3090,12 @@
                                (or (= code :backspace)
                                    (and (= code :delete) (not (dialog :on-delete)))
                                    (and (index-of code [:left :right]) typed-aside
-                                        (not (or (dialog :tabs) (dialog :on-arrow) (dialog :on-detail)))))))]
+                                        (not (or (dialog :tabs) (dialog :on-arrow) (dialog :on-detail)))))))
+          # A question's choice named by its number: picked, for Enter to
+          # take -- never a digit in the middle of other typing.
+          numbered (when (and (dialog :numbered) (not (dialog :unpicked)) (not ctrl) (not alt)
+                              (bytes? code) (= 1 (length code)) (<= (chr "1") (code 0) (chr "9")))
+                     (get (seq [[i r] :pairs rows :unless (r :continuation)] i) (- (code 0) (chr "1"))))]
       (put dialog :typed-aside nil)
       (cond
         # A field keeps its keys, but PgUp/PgDn page a scrolling summary
@@ -3098,7 +3109,11 @@
           (cond (= code :enter) (when on-input (on-input model (dialog :input)))
                 (= code :escape) (if on-input (on-input model nil) (put dialog :input-label nil))
                 (dialog-input-key model dialog code :ctrl ctrl :alt alt)))
+        # The highlight typing took away comes back where it was.
+        (and delta (dialog :unpicked)) (put dialog :unpicked nil)
+        numbered (do (put dialog :selection numbered) (put dialog :by-number true))
         delta (when (pos? count)
+                (put dialog :by-number nil)
                 (if (and (dialog :view-height) (report-rows? rows))
                   (report-scroll dialog rows (dialog :view-height) delta)
                   (list-step dialog rows delta)))
@@ -3127,6 +3142,8 @@
         # lost the words typed, or a walk's step, with nothing said.
         (and (= code :enter) (not (dialog :on-toggle)) (empty? rows))
         nil
+        (and (= code :enter) (dialog :unpicked))
+        (composer/show-status model (no-search-typing-text model dialog) :about dialog)
         # A question takes no Enter pressed before it could be read.
         (and (= code :enter) (dialog :enter-ready) (not ((dialog :enter-ready) model dialog)))
         nil
