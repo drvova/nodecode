@@ -7083,4 +7083,32 @@
     (frame/update model (msg/paste pasted))
     (check (= held (d :input)) (string/format "%q" (d :input)))))
 
+(deftest "/themes says a theme that could not be saved is set for now, and leaves no half-made file"
+  (def was themes/theme-selection-path)
+  (def before themes/engaged-name)
+  (def dir (string home "/unsaved"))
+  (def file (string dir "/theme-selection"))
+  # A folder stands where the file goes, so no write can land there.
+  (util/mkdirp file)
+  (set themes/theme-selection-path (fn [] file))
+  (defer (do (set themes/theme-selection-path was) (themes/engage-theme :name before))
+    (def model (frame-model 140 24))
+    (def said (string "Theme: Komorebi for now · could not save it in " (util/home-abbreviated file)))
+    (type-string model "/themes komorebi")
+    (press model :enter)
+    (check (string/has-prefix? said (status-said model)) (status-said model))
+    (composer/show-status model nil)
+    (type-string model "/themes")
+    (press model :enter)
+    (type-string model "kitty lo")
+    (press model :enter)
+    (check (string/has-prefix? "Theme: Hello Kitty Lo-Fi for now · could not save it in " (status-said model)) (status-said model))
+    (check (deep= @["theme-selection"] (os/dir dir)) (string/format "nothing half-made is left: %j" (os/dir dir)))
+    # Where it can be written again, it is saved, and nothing more is said.
+    (util/rm-rf file)
+    (type-string model "/themes komorebi")
+    (press model :enter)
+    (check (= "Theme: Komorebi" (status-said model)) (status-said model))
+    (check (= "Komorebi" (string (slurp file))) "saved")))
+
 (finish)

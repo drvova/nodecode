@@ -785,12 +785,12 @@
 
 (defn write-atomic
   "Write TEXT to P through a temporary file and a rename, so a reader never
-  sees half a file."
+  sees half a file; one that fails leaves none behind."
   [p text]
   (mkdirp (dirname p))
   (def tmp (string p ".tmp-" (os/getpid) "-" (token 4)))
-  (spit tmp text)
-  (rename-over tmp p)
+  (try (do (spit tmp text) (rename-over tmp p))
+    ([e f] (try (os/rm tmp) ([_] nil)) (propagate e f)))
   p)
 
 (defn rm-rf

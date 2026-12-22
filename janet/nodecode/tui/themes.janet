@@ -552,13 +552,14 @@
     (when (pos? (length t)) t)))
 
 (defn save-theme-selection
-  "Persist NAME as the /themes selection -- nil forgets it; best-effort."
+  "Persist NAME as the /themes selection -- nil forgets it.  Where it could
+  not be, and why, or nil."
   [name]
   (when theme-selection-path
-    (try (do (def p (theme-selection-path))
-           (if name (util/write-atomic p name) (when (util/exists? p) (os/rm p)))
-           true)
-      ([_] nil))))
+    (def p (theme-selection-path))
+    (try (do (if name (util/write-atomic p name) (when (util/exists? p) (os/rm p))) nil)
+      # (That the file beside it would not open says no more than the place.)
+      ([e] (string (util/home-abbreviated p) (if (string/find ".tmp-" e) "" (string ": " e)))))))
 
 (var engaged-name "The theme the palette was last engaged from, or nil." nil)
 

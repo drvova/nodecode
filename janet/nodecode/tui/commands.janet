@@ -1482,12 +1482,15 @@
 
 (defn- land-theme
   "Engage and save theme NAME => the line that says so; WAS, the theme in
-  use before it, the same one is said as already the theme."
+  use before it, the same one is said as already the theme.  One that
+  could not be saved is said to last only as long as this shell."
   [model name was]
   (themes/engage-theme :name name)
-  (themes/save-theme-selection name)
+  (def unsaved (themes/save-theme-selection name))
   (put model :transcript-dirty true)
-  (if (= name was) (string name " is already the theme") (string "Theme: " name)))
+  (cond unsaved (string "Theme: " name " for now · could not save it in " unsaved)
+        (= name was) (string name " is already the theme")
+        (string "Theme: " name)))
 
 (defn- current-row-keys
   "A picker's footer keys over D's highlighted row: Enter's, unless the row
