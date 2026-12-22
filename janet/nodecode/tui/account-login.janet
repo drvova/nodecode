@@ -132,13 +132,16 @@
 
 (defn open-logout
   "/logout: with nothing signed in (no key, no machine link, as /account
-  reads it) say so; else ask, then sign this home out of nodecode.ai."
+  reads it) say so; else ask, then sign this home out of nodecode.ai.  Not
+  known, nothing is asked; over another dialog, or a draft typed since, no
+  confirm opens."
   [model]
-  (if api-call
-    (api-call model "GET" "/api/gateway/account" nil
-              (fn [model v]
-                (if (and (dictionary? v) (not (v :error)) (= false (v "signed_in")) (not (v "machine_linked")))
-                  (show model "Not signed in to nodecode.ai: nothing to sign out of; /login signs in" :wrap true)
-                  (open-logout-confirm model))))
-    (open-logout-confirm model))
+  (api-call model "GET" "/api/gateway/account" nil
+            (fn [model v]
+              (cond
+                (v :error) (composer/say-late model (string "Could not read the account: " (v :error)) :error-p true)
+                (and (= false (v "signed_in")) (not (v "machine_linked")))
+                (composer/say-late model "Not signed in to nodecode.ai: nothing to sign out of; /login signs in")
+                (composer/unoccupied? model) (open-logout-confirm model)
+                (composer/say-late model "The account is read: /logout opens the sign-out"))))
   nil)
