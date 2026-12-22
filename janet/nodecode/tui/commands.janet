@@ -438,13 +438,20 @@
                   ""))
   # The name the open session goes by already: said so, and nothing sent.
   # A longer name whose cut is that name says the cut, or the typed name
-  # would seem ignored.
-  (if (and (= sid (m/session-id model)) (not (util/blank? title)) (= title (model :session-title)))
+  # would seem ignored.  With a rename of it not answered yet, the name now
+  # is not the one it is about to have: sent after it.
+  (unless (model :names-asked) (put model :names-asked @{}))
+  (def asked (model :names-asked))
+  (def already (and (= sid (m/session-id model)) (not (util/blank? title)) (= title (model :session-title))
+                    (nil? (asked sid))))
+  (unless already (put asked sid (inc (get asked sid 0))))
+  (if already
     (do (when lands (lands model))
       (show model (string "Already named “" title "”" cut-note (if (m/unsent-fork? model) " · kept once you send a prompt" "")) :wrap true)
       (when after (after model title)))
     (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
               (fn [model v]
+                (put asked sid (when (> (asked sid) 1) (dec (asked sid))))
                 (if (v :error) (if refuse (refuse (v :error)) (show model (v :error) :error-p true))
                   (do (def cleared (util/blank? title))
                       (when lands (lands model))
