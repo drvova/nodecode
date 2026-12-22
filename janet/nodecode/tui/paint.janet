@@ -700,20 +700,24 @@
 (defn home-band-lines
   "The landing screen as [painted plains], exactly BAND-HEIGHT rows: the
   mark, the version, the tip, the fact block, centred.  The band's rows
-  choose what shows: under the mark's (or on a window under 32 columns)
-  the version and the tip, the tip cut at a word."
+  choose what shows: under the mark's, the version and the tip, the tip
+  cut at a word.  A window under 32 columns has the rest without the mark."
   [model width band-height]
   (def height (model :term-height))
   (do
     (var meta (home-meta-rows width))
+    # A mark cut at the sides reads as stray blocks: a narrow window has none.
+    (def marked (>= (model :term-width) 32))
+    (def fixed (if marked 6 3)) # the mark, the version, a blank, the tip
     (defn extra [rows] (if (empty? rows) 0 (inc (length rows))))
     # The space above the mark gives way before the mark does.  The band
     # starts under the header's three rows, or on the top row when it has
     # them (tui/model): the mark stands on the same window row either way.
     (def above (if (index-of (model :band-lent) [:landing :landing-gaps]) 0 3))
-    (defn pad [rows] (max 0 (min (- (home-logo-start-row height (extra rows)) above)
-                                 (- band-height 6 (extra rows)))))
-    (while (and (not (empty? meta)) (> (+ (pad meta) 6 (extra meta)) band-height))
+    (defn pad [rows]
+      (def room (- band-height fixed (extra rows)))
+      (max 0 (if marked (min (- (home-logo-start-row height (extra rows)) above) room) (div room 2))))
+    (while (and (not (empty? meta)) (> (+ (pad meta) fixed (extra meta)) band-height))
       (set meta (array/slice meta 0 (dec (length meta)))))
     (defn line [segs &opt span id] (bar/node {:left segs :align :center :span span :id id}))
     (def heat (mark-glow-heat model))
@@ -722,11 +726,16 @@
                                         width :mark "…" :words true)
                         nil :tip))
     (def tip-command (when (string/has-prefix? "/" typed) (string/slice typed 1)))
-    (def version-line (line [(seg :text (string "v" (first (string/split "+" organism/version))) :tone :muted)]))
+    # A row too narrow for the version drops its last parts whole (the
+    # commit's), never cuts inside one.
+    (var version (string "v" (first (string/split "+" organism/version))))
+    (while (and (> (length version) width) (string/find "." version))
+      (set version (string/slice version 0 (last (string/find-all "." version)))))
+    (def version-line (line [(seg :text version :tone :muted)]))
     # Under the mark's rows (a short window, or a panel docked over one) a
     # cut mark reads as stray blocks: the version and the tip stand alone
     # (on two rows, with no blank between), and on one row the tip alone.
-    (when (or (< band-height 6) (< (model :term-width) 32))
+    (when (< band-height fixed)
       (put model :home-mark-row nil)
       (put model :home-links @[])
       (def small (cond (>= band-height 3)
@@ -742,7 +751,7 @@
     (def span (+ home-meta-label-width (max 0 ;(map |(theme/text-display-width ($ 1)) meta))))
     (def screen
       (layout/column {:pad [(pad meta) 0 0 0]}
-        ;(seq [[r l] :pairs home-mark] (line (mark-line-segs l r heat) nil (when (zero? r) :mark)))
+        ;(seq [[r l] :pairs (if marked home-mark [])] (line (mark-line-segs l r heat) nil (when (zero? r) :mark)))
         version-line
         (layout/space :height 1)
         tip-line
@@ -753,7 +762,7 @@
                       (seg :text value :tone tone)]
                      span (keyword "meta-" i)))])))
     (def lines (layout/strings screen width band-height :pen (lay/pen (lay/canvas-fill-bg) :lines true)))
-    (put model :home-mark-row (((layout/find screen :mark) :rect) 1))
+    (put model :home-mark-row (when marked (((layout/find screen :mark) :rect) 1)))
     # A click on a fact row runs its command, and on the tip, the command it
     # names (tui/mouse): [band-row command] each.
     (put model :home-links

@@ -4482,4 +4482,21 @@ print(json.dumps({"seen": seen}))
     (frame/render-state model)
     (check (summary) (string/format "%dx%d: the next frame keeps it" w h))))
 
+(deftest "the landing under 32 columns drops the mark alone: its fact rows show and run, and the version ends on a whole part"
+  (each [w h facts] [[30 30 3] [31 30 3] [24 24 3] [30 14 3] [30 9 1] [32 30 3]]
+    (def model (m/make-model :session-id "s-1"))
+    (put model :target @{"provider" "mock" "model" "m1" "effort" "medium"})
+    (frame/update model (msg/window-size w h))
+    (frame/update model (msg/tick))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def shown (string/format "%dx%d:\n%s" w h (string/join rows "\n")))
+    (def at (find-index |(string/find "/cells " $) rows))
+    (check (= facts (count |(peg/find ~(* "/" (+ "profile" "cells" "generations") " ") $) rows)) shown)
+    (when at
+      (check (find |(= "cells" ($ 1)) (model :home-links)) (string "/cells runs on a click, " shown)))
+    (check (= (>= w 32) (truthy? (find |(string/find "█" $) (array/slice rows 0 (or at 3))))) (string "the mark, " shown))
+    (check (= (>= w 32) (truthy? (model :home-mark-row))) (string "the mark's glow row, " shown))
+    (def version (find |(peg/match ~(* (any " ") "v" :d) $) rows))
+    (check (and version (not (string/find "…" version))) (string "the version, " shown))))
+
 (finish)
