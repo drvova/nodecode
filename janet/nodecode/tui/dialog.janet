@@ -297,6 +297,13 @@
         (r :found-in-place) ["" (r :label)]
         [(r :label) (r :key) (r :detail) ;(if (bytes? (r :search)) [(r :search)] [])]))
 
+(defn picker-query
+  "What DIALOG's search asks for: \"\" while it holds only blanks, which
+  name no row -- the list stands whole, and no matcher is handed them."
+  [dialog]
+  (def search (or (dialog :search) ""))
+  (if (util/blank? search) "" search))
+
 (defn picker-visible-rows
   "The rows DIALOG shows: the selected tab's, then those the query answers,
   best first (a stable sort, so rows of equal standing keep their order),
@@ -308,9 +315,9 @@
   query names it: the selection goes to it (picker-seat-top)."
   [dialog]
   (def rows (dialog :rows))
-  (def search (dialog :search))
+  (def search (picker-query dialog))
   (def room (dialog :wrap-room))
-  (if (and (dialog :filtered-for) (= (dialog :filtered-for) search))
+  (if (and (dialog :filtered-for) (= (dialog :filtered-for) (dialog :search)))
     rows
     (let [memo (dialog :visible-memo)
           tab (tab-value dialog)]
@@ -369,7 +376,7 @@
   window at the top." [dialog]
   (def rows (picker-visible-rows dialog))
   (def context (or (dialog :search-context) {}))
-  (def search (or (dialog :search) ""))
+  (def search (picker-query dialog))
   (def top (find-index |(and (not ($ :heading)) (not (context $))) rows))
   (def first-match (or (when (and top (not (empty? search)) (get-in rows [top :search-stays]))
                          (index-of (first (list/rank rows search picker-search-fields)) rows))

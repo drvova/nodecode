@@ -18,6 +18,7 @@
 # the layout's, never counted here.
 
 (import ../term/message :as msg)
+(import ../util)
 (import ../term/screen)
 (import ./theme)
 (import ./keys)
@@ -397,7 +398,7 @@
   [sheet]
   (def q (sheet :query))
   (def items (sheet :items))
-  (if (empty? q) items
+  (if (util/blank? q) items
     (do
       (def own @[])
       (def under @[])

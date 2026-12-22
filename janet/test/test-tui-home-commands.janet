@@ -6461,4 +6461,46 @@ print(json.dumps(res))
   (profiles/delete-profile "noted")
   (history/replace-composer-text model ""))
 
+(import /nodecode/tui/tree)
+
+(import /nodecode/tui/sheet)
+
+(deftest "a blank typed first into the search of any list leaves the list whole and drawn, and the words typed after it still search"
+  (stub)
+  (def was [commands/api-call tree/http-get])
+  (def sessions (seq [i :range [0 3]] @{"id" (string "s-" i) "title" (string "Say done " i) "parent_id" :null "depth" 0 "message_count" 2
+                                        "updated_at" "2026-08-03T12:00:00.000Z" "working_directory" (os/cwd)}))
+  (def turns [@{"kind" "user_message" "turn_id" "t1" "log_position" 1 "on_head_chain" true "is_head" true "turn_number" 1
+                "prompt" "say done" "parent_turn_id" :null "depth" 0 "lanes" @[true] "fork" false
+                "started_at" "2026-08-03T12:00:00.000Z" "ended_at" "2026-08-03T12:00:05.000Z" "ending" "completed"}])
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (string/has-prefix? "/api/gateway/sessions" path) (map table/clone sessions) @{}))))
+  (set tree/http-get (fn [model path then] (then model [200 @{"checkpoints" (array ;turns)}])))
+  (set answers @{["POST" "/api/gateway/doctor"] @{"facts" @[@{"label" "home" "detail" "fine: done" "tone" "ok"}]}})
+  (defer (do (set commands/api-call (was 0)) (set tree/http-get (was 1)))
+    (each [name open]
+      [["answer" (fn [model] (composer/show-status model (string/join [;(map string (range 20)) "done"] "\n")))]
+       ;(map (fn [line] [line (fn [model] (run-line model line))])
+             ["/help" "/history" "/sessions" "/tree" "/themes" "/snapshots" "/doctor" "/profile" "/settings" "/cells"])]
+      (def model (frame-model 100 30))
+      (ig/ingest-system-notice (model :state) "earlier turns" :retention :live-only)
+      (history/note-submitted-prompt model "all done")
+      (open model)
+      (def d (dialog/current model))
+      (check d (string name " opens a list: " (status-said model)))
+      (when d
+        (defn shown [] (if (dialog/sheet? d) (sheet/list-sheet-visible d) (dialog/picker-visible-rows d)))
+        (def before (map |($ :label) (shown)))
+        (check (not (empty? before)) (string name " has rows"))
+        (def [ok e] (try [true (do (press model " ") (frame/compose-frame model))] ([e] [false e])))
+        (check ok (string name ": a blank raises nothing: " (if ok "" e)))
+        (when ok
+          (check (deep= before (map |($ :label) (shown))) (string/format "%s: every row still stands: %j" name (map |($ :label) (shown))))
+          (type-string model "done")
+          (frame/compose-frame model)
+          (when (index-of name ["answer" "/history" "/sessions" "/tree" "/doctor"])
+            (check (some |(string/find "done" (string/ascii-lower (string ($ :label) ($ :detail)))) (shown))
+                   (string/format "%s: the words after it search: %j" name (map |($ :label) (shown))))
+            (check (not (find |(= "7" ($ :label)) (shown))) "and leave out what they miss")))))))
+
 (finish)
