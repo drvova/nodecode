@@ -921,4 +921,16 @@
         (check (not (peg/match ~(* (thru " ") (any (* (some (if-not " " 1)) " ")) (some (set "~-/.")) -1) row))
                (string/format "%q at %d ends a row on a word's opening punctuation: %q" line w row))))))
 
+(deftest "a search finds no word made of one word's end and the next one's start, past an item's name"
+  (defn found [query & fields] (truthy? (list/match-score query fields)))
+  (check (not (found "theme" "/index" "What you keep: the meter, the picker")) "the me|ter holds no theme")
+  (check (not (found "theme" "Tab" "Accept the highlighted suggestion in the menu")) "nor does the me|nu")
+  (check (not (found "thecell" "/backup" "memory, skills and the cells")) "nor the cell|s a thecell")
+  (check (found "theme" "/settings" "the theme, the transcript view") "the word itself is found")
+  (check (found "websearch" "/find" "runs a web search") "whole words typed as one are")
+  (check (found "web-sea" "/find" "runs a web search") "and a break typed as one")
+  (check (found "opus48" "Claude" "claude-opus-4-8") "an id's hyphens are passed over")
+  (check (found "udeop" "Claude" "claude-opus-4-8") "wherever in it the letters fall")
+  (check (found "newse" "New session" "") "an item's name is searched as before"))
+
 (finish)

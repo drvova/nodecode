@@ -175,11 +175,30 @@
 
 (defn- strip-seps [s] (string/from-bytes ;(filter |(not (sep? $)) s)))
 
+(defn- across-words?
+  "Whether BARE, a token without separators, stands in the prose FIELD with
+  its separators passed over: inside one blank-free stretch (`opus48' in
+  `claude-opus-4-8'), or as whole words (`websearch' in `a web search').
+  Letters that end one word and begin the next are no such place: `theme'
+  is not in `the meter'."
+  [bare field]
+  (defn stands-at? [from]
+    (var at from)
+    (var blank false)
+    (each b bare
+      (while (sep? (get field at)) (when (= 32 (field at)) (set blank true)) (++ at))
+      (if (and (< at (length field)) (= (lower-byte b) (lower-byte (field at)))) (++ at) (break (set at nil))))
+    (and at (or (not blank)
+                (and (word-start? field from) (or (= at (length field)) (sep? (field at)))))))
+  (some |(and (not (sep? (field $))) (stands-at? $)) (range (length field))))
+
 (defn match-score
   "How well an item exposing FIELDS (priority order) answers QUERY: a number
   to rank by, or nil when some query token answers no field.  A token found
   whole at a field's start ranks above one at a word start, above one
   inside a word, above its letters in order (in the first field alone).
+  Separators are passed over: anywhere in the first field, and in the
+  others where the token stands as words do (across-words?).
   A token led by `/' names a command: only a field that is one answers it,
   so a command typed into a list of models finds nothing, not the word in
   a row's detail."
@@ -199,7 +218,10 @@
               (lead-tier token field at) (lead-tier token field at)
               at (if (word-start? field at) 3 2)
               (let [bare (strip-seps token) plain (strip-seps field)
-                    bat (and (pos? (length bare)) (find-ci bare plain))]
+                    bat (and (pos? (length bare)) (find-ci bare plain))
+                    # Past the name, a token that writes no break of its own
+                    # finds none in the middle of words.
+                    bat (when (or (zero? index) (not= bare token) (and bat (across-words? bare field))) bat)]
                 # Letters in order answer only the item's name: across a
                 # long description they answer nearly any word.
                 (cond (lead-tier bare plain bat) (lead-tier bare plain bat)
