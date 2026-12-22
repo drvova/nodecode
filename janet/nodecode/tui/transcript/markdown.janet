@@ -1003,13 +1003,13 @@
   # The quote depth the open fence stands in: its lines lose that many
   # `>' marks, and its slab stands after that many quote bars.
   (var fence-depth 0)
-  # The content column of the list item lines stand in, nil out of one: a
-  # line indented to it is the item's (a fence there its code), until a
-  # line indented less that is no item of its own.  A quote has its own
-  # items; one that stands in an item keeps that item's column, OUTER-COL.
-  (var item-col nil)
+  # The content columns of the list items lines stand in, the innermost
+  # last: a line indented to one is that item's (a fence there its code),
+  # and closes those further in.  A quote has its own items; one that
+  # stands in an item keeps the columns around it, OUTER-COLS.
+  (var item-cols [])
   (var item-depth 0)
-  (var outer-col nil)
+  (var outer-cols [])
   (var slab-ended false)
   (def lines (if (and (bytes? text) (pos? (length text))) (string/split "\n" text) @[]))
   (def line-count (if arriving (settled-line-count lines) (length lines)))
@@ -1136,16 +1136,22 @@
     (defn lead-of [line] (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i))
     (def line-lead (lead-of body))
     (unless (or fence (= depth item-depth))
-      (when (zero? item-depth) (set outer-col (when (and item-col (>= (lead-of whole) item-col)) item-col)))
-      (set item-col (when (zero? depth) outer-col))
+      (when (zero? item-depth) (set outer-cols (filter |(<= $ (lead-of whole)) item-cols)))
+      (set item-cols (if (zero? depth) outer-cols []))
       (set item-depth depth))
     # In an open item another may stand up to 3 columns past its words,
     # however deep they are.
-    (def item (unless fence (list-marker-end body (max 8 (+ 3 (or item-col 0))))))
+    (def item (unless fence (list-marker-end body (max 8 (+ 3 (or (last item-cols) 0))))))
     (unless (or fence (all theme/blank-byte? body))
-      (if item
-        (set item-col (item 0))
-        (when (and item-col (< line-lead item-col)) (set item-col nil))))
+      (set item-cols (cond (not item) (filter |(<= $ line-lead) item-cols)
+                           (zero? line-lead) [(item 0)]
+                           [;(filter |(< $ (item 0)) item-cols) (item 0)])))
+    (def item-col (last item-cols))
+    # Four columns past where the words stand, after a blank line, is code.
+    (def code-col (+ 4 (or item-col 0)))
+    (def code (and (not fence) (not item) (>= line-lead code-col) (not (all theme/blank-byte? body))
+                   (or (= index 1) (all theme/blank-byte? (unquoted (lines (- index 2)))))
+                   (not (list-marker-end body line-lead))))
     # A fence after an item's mark (`1. ```bash') or indented to the open
     # item's column (`1. x' then `    ```bash') opens there: its marks may
     # stand up to 3 columns past that column.
@@ -1204,6 +1210,28 @@
           (set fence-depth depth)
           (if item (marked-line (string/slice body 0 item-col)) (gap))
           (slab :text (if (pos? (length language)) (string (string/repeat " " indent) language) "") :tone :muted))
+        code
+        # Up to the last line indented as far, the blank ones between with it.
+        (do
+          (gap)
+          (set fence-depth depth)
+          (slab :text "" :tone :muted)
+          (var line body)
+          (var blanks 0)
+          (var i index)
+          (while line
+            (if (all theme/blank-byte? line) (++ blanks)
+              (do (repeat blanks (slab :text ""))
+                (slab :text (string/slice line code-col) :spans (token-spans (syntax/tokenize-line (string/slice line code-col) "")))
+                (set blanks 0)
+                (set index i)))
+            (set line (when (and (< i line-count) (= depth (quote-depth (lines i))))
+                        (unquoted (text/expand-tabs (lines i) 4))))
+            (unless (or (nil? line) (all theme/blank-byte? line) (>= (lead-of line) code-col)) (set line nil))
+            (++ i))
+          (slab :text "")
+          (set fence-depth 0)
+          (set slab-ended true))
         (thematic-break? whole) (emit :text whole :tone :markdown-line :rule true)
         (heading-marker-end whole)
         (let [[marker-end level] (heading-marker-end whole)]

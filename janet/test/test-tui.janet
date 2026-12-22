@@ -4799,6 +4799,25 @@ print(json.dumps({"seen": seen}))
                     [`\(unclosed_ x` `(unclosed_ x`]]
     (check (deep= @[want] (shown src)) (string/format "%s: %q" src (shown src)))))
 
+(deftest "markdown: code indented four columns after a blank line is a code block, drawn letter for letter"
+  (defn drawn [src] (map |[(if (indexed? ($ :role)) (($ :role) 0) ($ :role)) (string/trimr (lay/shown-text $))] (md/markdown-llines src :width 60)))
+  (each [src want]
+    [["Use the indented form:\n\n    x = w*h\n    print(__name__)\n\n      ls build/*_a* *_b*\n    # 1\n\nand **then** go"
+      @[[:prose "Use the indented form:"] [:prose ""] [:code ""] [:code "x = w*h"] [:code "print(__name__)"] [:code ""] [:code "  ls build/*_a* *_b*"] [:code "# 1"] [:code ""]
+        [:prose ""] [:prose "and then go"]]]
+     ["    a*b*c\nx" @[[:code ""] [:code "a*b*c"] [:code ""] [:prose ""] [:prose "x"]]]
+     ["a\n\n\tx = *y*\n\t\tz" @[[:prose "a"] [:prose ""] [:code ""] [:code "x = *y*"] [:code "    z"] [:code ""]]]
+     ["> said\n>\n>     a*b*c\n> x" @[[:prose "▌ said"] [:prose "▌"] [:prose ""] [:code "▌"] [:code "▌ a*b*c"] [:code "▌"] [:prose ""] [:prose "▌ x"]]]
+     ["1. x\n\n       a*b*c\n\n   *y*" @[[:ordinal "1. x"] [:prose ""] [:code ""] [:code "a*b*c"] [:code ""] [:prose ""] [:prose "   y"]]]
+     # A paragraph goes on however far it is indented, and an item has its own.
+     ["a\n    *b*" @[[:prose "a"] [:prose "    b"]]]
+     ["- a\n  - b\n    - c\n\n      *of c*\n\n    *of b*\n\n  *of a*"
+      @[[:prose "• a"] [:prose "  ◦ b"] [:prose "    ◦ c"] [:prose ""] [:prose "      of c"] [:prose ""] [:prose "    of b"] [:prose ""] [:prose "  of a"]]]
+     ["10. a\n   - b\n\n    *of a*" @[[:ordinal "10. a"] [:prose "   ◦ b"] [:prose ""] [:prose "    of a"]]]]
+    (check (deep= want (drawn src)) (string/format "%q: %q" src (drawn src))))
+  (def ls (md/markdown-llines "a\n\n    x" :width 60))
+  (check (= :slab (get-in ls [3 :ground 0])) "it stands on a slab"))
+
 (deftest "transcript: an arriving reply is drawn at every delta as a redraw of the whole of it"
   # A delta reads the reply again from its last settled place only; what
   # it draws must be what the whole text draws, wherever the text is cut.
@@ -4807,7 +4826,7 @@ print(json.dumps({"seen": seen}))
                 "Setext" "======" "" "1. first" "2. second" "   more of it" "" "   ```janet" "   (def x 1)" "" "(at the margin)" "   ```" ""
                 "   - inner **bold" "     over a line**" "" "10. tenth" "" "- one" "- two | piped" "* three" "  1. deep" "+ four" "" "    indented" ""
                 "| a | b |" "|---|---|" "| `x` | a long cell that wraps in a narrow window |" "- not a | row" "- last" "" "| only |" "|:--|" "| one |" "- item" ""
-                "> quoted" "> - in a quote" ">" "> ```" "> code" "" "after" "```diff" "-old" "" "- not a list" "+new" "```" "- a list" "```" "" "broken<br>here" "and **on<br>" "it** goes" "" "after it" "- x<br>y" "- z<br>" "" "9. nine<br>more" "10. ten" ""
+                "> quoted" "> - in a quote" ">" "> ```" "> code" "" "after" "```diff" "-old" "" "- not a list" "+new" "```" "- a list" "```" "" "broken<br>here" "and **on<br>" "it** goes" "" "after it" "" "    x = w*h" "" "      print(__name__)" "" "- x" "" "      in it" "" "  of x" "" "- x<br>y" "- z<br>" "" "9. nine<br>more" "10. ten" ""
                  "1. ```sh" "   ls" "   ```" "2. next" "" "- a" "  > - q" "  > | t | u |" "  > |---|---|" "  > | 1 | 2 | 3 |" "" "  b &mdash; c" ""
                  "> | v | w |" "> |---|---|" "> | 3*4*5 | y |" "- after a quote" "    - deep" "        - deeper" "            - deepest" "" "```npm i``` and *" "" "```" "never closed" "" "text"]
                "\n"))
