@@ -1,0 +1,19 @@
+(:core 1 1)
+(:mine 2)
+3
+(if a (do b))
+(:core 1 1)
+((:mine 1) 1)
+(if (def a 1) a nil)
+5
+true
+3
+-4
+(:var- 1 2)
+@[0 1]
+(1 1 :mine)
+21
+21
+2
+:mine
+(:as-macro 2)

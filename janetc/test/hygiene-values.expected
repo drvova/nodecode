@@ -1,0 +1,22 @@
+(tuple :plus (tuple :plus 0 1) 2)
+@[(tuple :plus 1) (tuple :plus 2)]
+3
+4
+true
+1
+@[1]
+@[:a]
+(false "unknown method :user invoked on 1")
+(false "unknown method :user invoked on 1")
+(false "unknown method :user invoked on 0")
+(false "unknown method :x invoked on 2")
+@[7]
+true
+nil
+false
+true
+nil
+true
+3
+nil
+nil

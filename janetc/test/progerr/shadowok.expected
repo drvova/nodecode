@@ -1,0 +1,5 @@
+53
+shadowok.janet:5:1: compile warning (normal): binding seq is shadowing a macro
+shadowok.janet:6:1: compile warning (normal): binding when is shadowing a macro
+shadowok.janet:8:1: compile error: unknown symbol foo
+exit 1

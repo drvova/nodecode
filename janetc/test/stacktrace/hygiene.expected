@@ -1,0 +1,6 @@
+error: bad
+  in fail [hygiene.janet] (tail call) on line 3, column 16
+  in map [lib/redefs.janet] on line 3, column 9
+  in go [hygiene.janet] (tail call) on line 6, column 22
+  in seq [hygiene.janet] on line 7, column 22
+  in thunk [hygiene.janet] (tail call) on line 8, column 1

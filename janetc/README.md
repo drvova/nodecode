@@ -159,6 +159,15 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   included); abstract values (pegs, channels) go through `marshal`. A fiber made at compile time,
   or an abstract value janetc cannot marshal (`core/rng`), is a build error. A quoted array, table or buffer
   literal is likewise one object, the same at each evaluation, as in Janet.
+- **Core names.** A program may define any name Janet's core has (`defmacro`, `defn`, `def`,
+  `var`, or through `use`) without changing what core functions and macros do, as in Janet,
+  whose core is compiled first. Prelude definitions are bound under names no Janet source can
+  spell (`core-sym` in `lib/janetc/lower.sls`), prelude code sees only those, and a plain name in
+  the program or in a module means the core definition until that file defines it. The plain symbols of a
+  macro's expansion resolve in the program, also as in Janet: boot.janet's `try` and `protect`
+  expand to a plain `let` and `match` to a plain `and` and `=`, so a program's own `let`, `and` or
+  `=` applies there. As `compile.c`, a macro is looked up in the environment only: a local
+  variable does not hide the macro of its name.
 - **varfn.** boot.janet's: the form rebinds the function in the name's environment entry
   (`@{:ref @[f]}` with the metadata) as it runs, and the top-level forms after it see the name as
   a var read from that array. So a name used in the form that holds the `varfn` is unknown, a
@@ -765,8 +774,8 @@ extra arguments, and replace copies the text before the start; as there, a tuple
   and `compare<` and friends, `ev/with-deadline`, `-?>`, ...). `comptime` and `compwhen`
   evaluate their form at compile time by expanding a local macro, so the form may use only
   what a macro body may. The compiler splices in
-  only the definitions a program (or a module it imports) mentions, and a program's own
-  definition of a name replaces the prelude's.
+  only the definitions a program (or a module it imports) mentions; a program's own definition
+  of a name does not change the prelude's (see Core names above).
 - `doc`, `doc*`, `doc-of` and `doc-format` are boot.janet's; runtime builtins carry no
   docstrings, so `doc` of one prints "no documentation found". `module/paths`, `module/find`,
   `module/add-paths`, `module/add-file-extension`, `module/add-syspath`, `module/cache`,

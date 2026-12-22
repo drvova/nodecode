@@ -1,9 +1,14 @@
 # Prelude: the part of Janet's boot.janet that janetc provides in Janet itself.
 #
 # The compiler splices in only the definitions a program refers to (directly or through
-# other prelude definitions), so an unused helper costs nothing. A program's own top-level
-# definition of the same name replaces the prelude one. Semantics follow boot.janet of
-# Janet 1.43; dictionaries are walked with `eachk`/`eachp` rather than `next`.
+# other prelude definitions), so an unused helper costs nothing. As boot.janet, compiled before
+# the program exists, this file means Janet's own definitions by every name it uses, whatever
+# the program defines (core-sym in lib/janetc/lower.sls). In a macro's template a plain symbol
+# is resolved where the macro is used, so it means the program's definition if there is one:
+# templates unquote functions and macros (`,error`, `(as-macro ,let ...)`) wherever boot.janet
+# does, and leave plain only what boot.janet leaves plain. as-macro itself is such a plain name;
+# where boot.janet's template has no macro, `(%%core defmacro ...)` calls what janetc lowers
+# itself. Semantics follow boot.janet of Janet 1.43; dictionaries are walked with `eachk`/`eachp` rather than `next`.
 
 # ---- predicates ----------------------------------------------------------------------
 (defn true? [x] (= x true))
@@ -81,12 +86,13 @@
   (each x ind (set res x) (unless x (break)))
   res)
 (defn all [pred ind & inds]
+  # true, not the last result, when every one is truthy.
   (var res true)
   (if (empty? inds)
-    (each x ind (unless (set res (pred x)) (break)))
+    (each x ind (def r (pred x)) (unless r (set res r) (break)))
     (do
       (def n (min (length ind) ;(map length inds)))
-      (for i 0 n (unless (set res (pred (in ind i) ;(map (fn [d] (in d i)) inds))) (break)))))
+      (for i 0 n (def r (pred (in ind i) ;(map (fn [d] (in d i)) inds))) (unless r (set res r) (break)))))
   res)
 (defn count [pred x & xs]
   (var res 0)
@@ -406,15 +412,15 @@
   (if once
     ~(do (var ,ok true) (def ,res ,(aux 0)) (if ,ok ,res ,fal))
     (aux 0)))
-(defmacro when-let [bindings & body] ~(if-let ,bindings (do ,;body)))
+(defmacro when-let [bindings & body] ~(as-macro ,if-let ,bindings (do ,;body)))
 (defmacro if-not [condition then &opt else] ~(if ,condition ,else ,then))
 (defmacro assert [x &opt err]
   (def v (gensym))
-  ~(do (def ,v ,x) (if ,v ,v (error ,(if err err (string/format "assert failure in %j" x))))))
-(defmacro default [sym val] ~(def ,sym (if (= nil ,sym) ,val ,sym)))
+  ~(do (def ,v ,x) (if ,v ,v (,error ,(if err err (string/format "assert failure in %j" x))))))
+(defmacro default [sym val] ~(def ,sym :shadow (if (,= nil ,sym) ,val ,sym)))
 (defmacro with-syms [syms & body]
   (def bs @[])
-  (each s syms (array/push bs s ~(gensym)))
+  (each s syms (array/push bs s ~(,gensym)))
   ~(let [,;bs] ,;body))
 # defer, edefer, with, with-dyns, with-vars, prompt and protect are boot.janet's: the body runs
 # in a fiber, so a user signal (return, for one) runs the cleanup too, a break leaves only the
@@ -488,13 +494,13 @@
 (defmacro prompt [tag & body] (macex-prompt tag ;body))
 (defmacro protect [& body] (macex-protect ;body))
 (defmacro forv [i start stop & body]
-  ~(do (var ,i ,start) (while (< ,i ,stop) ,;body (++ ,i))))
+  ~(do (var ,i ,start) (while (,< ,i ,stop) ,;body (set ,i (,+ ,i 1)))))
 (defmacro forever [& body] ~(while true ,;body))
 (defmacro juxt [& funs]
   (def parts @[])
   (def args (gensym))
-  (each f funs (array/push parts ~(apply ,f ,args)))
-  ~(fn :juxt [& ,args] [,;parts]))
+  (each f funs (array/push parts ~(,apply ,f ,args)))
+  ~(fn :juxt [& ,args] (tuple ,;parts)))
 # Needs tuple/type, tuple/setmap and tuple/sourcemap from the runtime.
 (defn keep-syntax [before after]
   (if (and (= :tuple (type before)) (= :tuple (type after)))
@@ -510,19 +516,19 @@
   (each n forms
     (def s (gensym))
     (def [h t] (if (= :tuple (type n)) [(in n 0) (tuple/slice n 1)] [n []]))
-    (set acc ~(do (def ,s ,acc) (if ,s ,(keep-syntax! n [h s ;t])))))
+    (set acc ~(as-macro ,let [,s ,acc] (if ,s ,(keep-syntax! n [h s ;t])))))
   acc)
 (defmacro -?>> [x & forms]
   (var acc x)
   (each n forms
     (def s (gensym))
     (def [h t] (if (= :tuple (type n)) [(in n 0) (tuple/slice n 1)] [n []]))
-    (set acc ~(do (def ,s ,acc) (if ,s ,(keep-syntax! n [h ;t s])))))
+    (set acc ~(as-macro ,let [,s ,acc] (if ,s ,(keep-syntax! n [h ;t s])))))
   acc)
 
 # ---- control and walking -----------------------------------------------------------
 (defmacro label [name & body]
-  ~(do (def ,name @"") (prompt ,name ,;body)))
+  ~(do (def ,name @"") ,(macex-prompt name ;body)))
 (defn return [to &opt value] (signal 0 [to value]))
 (defn postwalk [f form] (%%tail (f (walk (fn [x] (postwalk f x)) form))))
 (defn prewalk [f form] (walk (fn [x] (prewalk f x)) (f form)))
@@ -542,10 +548,10 @@
   prev)
 (defmacro tabseq [head key-body & value-body]
   (def accum (gensym))
-  ~(do (def ,accum @{}) (loop ,head (put ,accum ,key-body (do ,;value-body))) ,accum))
+  ~(do (def ,accum @{}) (as-macro ,loop ,head (,put ,accum ,key-body (do ,;value-body))) ,accum))
 (defmacro catseq [head & body]
   (def accum (gensym))
-  ~(do (def ,accum @[]) (loop ,head (array/concat ,accum (do ,;body))) ,accum))
+  ~(do (def ,accum @[]) (as-macro ,loop ,head (,array/concat ,accum (do ,;body))) ,accum))
 (defn reduce2 [f ind]
   (var res nil)
   (var first? true)
@@ -635,11 +641,11 @@
   (in c 0))
 (defmacro assertf [x fmt & args]
   (def v (gensym))
-  ~(do (def ,v ,x) (if ,v ,v (errorf ,fmt ,;args))))
+  ~(do (def ,v ,x) (if ,v ,v (,errorf ,fmt ,;args))))
 (defmacro when-with [[binding ctor dtor] & body]
-  ~(when-let [,binding ,ctor] ,(macex-defer-impl :when-with [(or dtor :close) binding] body)))
+  ~(as-macro ,if-let [,binding ,ctor] ,(macex-defer-impl :when-with [(or dtor :close) binding] body)))
 (defmacro if-with [[binding ctor dtor] truthy &opt falsey]
-  ~(if-let [,binding ,ctor] ,(macex-defer-impl :if-with [(or dtor :close) binding] [truthy]) ,falsey))
+  ~(as-macro ,if-let [,binding ,ctor] ,(macex-defer-impl :if-with [(or dtor :close) binding] [truthy]) ,falsey))
 (defmacro with-env [env & body]
   ~(,resume (,fiber/new (fn :with-env [] ,;body) "" ,env)))
 (defmacro delay [& forms]
@@ -656,21 +662,20 @@
 # evaluated by expanding a fresh local macro whose body it is.
 (defmacro comptime [x]
   (def m (gensym))
-  ~(do (defmacro ,m [] ,x) (,m)))
+  ~(do (%%core defmacro ,m [] ,x) (,m)))
 (defmacro compwhen [cnd & body]
   (def m (gensym))
-  ~(upscope (defmacro ,m [] (if ,cnd '(upscope ,;body))) (,m)))
+  ~(upscope (%%core defmacro ,m [] (if ,cnd '(upscope ,;body))) (,m)))
 (defmacro ev/with-deadline [sec & body]
   (def f (gensym))
-  ~(let [,f (coro ,;body)]
-     (ev/deadline ,sec nil ,f)
-     (resume ,f)))
+  ~(as-macro ,let [,f (as-macro ,coro ,;body)]
+     (,ev/deadline ,sec nil ,f)
+     (,resume ,f)))
 (defmacro compif [cnd tru &opt fals]
   (def m (gensym))
-  ~(do (defmacro ,m [] (if ,cnd (quote ,tru) (quote ,fals))) (,m)))
-(defmacro %= [x & ns] ~(set ,x (% ,x ,;ns)))
-(defmacro toggle [value] ~(set ,value (not ,value)))
-(defmacro as-macro [f & args] (f ;args))
+  ~(do (%%core defmacro ,m [] (if ,cnd (quote ,tru) (quote ,fals))) (,m)))
+(defmacro %= [x & ns] ~(set ,x (,% ,x ,;ns)))
+(defmacro toggle [value] ~(set ,value (,not ,value)))
 (defmacro fiber-fn [flags & body] ~(,fiber/new (fn :fiber-fn [] ,;body) ,flags))
 (defmacro defdyn [alias & more]
   (assert (symbol? alias) "alias must be a symbol")
@@ -725,22 +730,22 @@
   (def old-entry (gensym))
   (def f (gensym))
   (def key (dyn :janetc-varfn-key name))
-  ~(let [,old-entry (dyn ',key)
-         ,entry (if ,old-entry ,old-entry @{:ref @[nil]})]
-     (setdyn ',key ,entry)
+  ~(as-macro ,let [,old-entry (,dyn ',key)]
+     (def ,entry (as-macro ,or ,old-entry @{:ref @[nil]}))
+     (,setdyn ',key ,entry)
      (def ,f ,fbody)
-     (put-in ,entry [:ref 0] ,f)
-     (merge-into ,entry ',metadata)
+     (,put-in ,entry [:ref 0] ,f)
+     (,merge-into ,entry ',metadata)
      ,f))
 (defmacro ev/with-lock [lock & body]
   (def l (gensym))
-  ~(do (def ,l ,lock) (ev/acquire-lock ,l) (defer (ev/release-lock ,l) ,;body)))
+  ~(do (def ,l ,lock) (,ev/acquire-lock ,l) (defer (,ev/release-lock ,l) ,;body)))
 (defmacro ev/with-rlock [lock & body]
   (def l (gensym))
-  ~(do (def ,l ,lock) (ev/acquire-rlock ,l) (defer (ev/release-rlock ,l) ,;body)))
+  ~(do (def ,l ,lock) (,ev/acquire-rlock ,l) (defer (,ev/release-rlock ,l) ,;body)))
 (defmacro ev/with-wlock [lock & body]
   (def l (gensym))
-  ~(do (def ,l ,lock) (ev/acquire-wlock ,l) (defer (ev/release-wlock ,l) ,;body)))
+  ~(do (def ,l ,lock) (,ev/acquire-wlock ,l) (defer (,ev/release-wlock ,l) ,;body)))
 (def *args* :args)
 (def *doc-color* :doc-color)
 (def *doc-width* :doc-width)
@@ -868,7 +873,7 @@
     (set (results i) (fiber/last-value (in results i))))
   results)
 (defmacro ev/gather [& bodies]
-  ~(ev/go-gather ,(seq [body :in bodies] ~(fn :ev/gather [] ,body))))
+  ~(,ev/go-gather ,(seq [body :in bodies] ~(fn :ev/gather [] ,body))))
 # ---- images --------------------------------------------------------------------------
 # make-image-dict and load-image-dict are runtime tables holding every core and used
 # prelude function under its Janet name (runtime.sls, the core registry).
@@ -953,8 +958,7 @@
                  (tuple 'do (tuple 'def $fi fi) (tuple 'if $fi $fi ret))))))
   ret)
 (defn- macex-try [body catch]
-  # Not `assert`: a program may define its own assert macro, which would capture this call.
-  (unless (and (not (empty? catch)) (indexed? (catch 0))) (error "the first element of `catch` must be a tuple or array"))
+  (assert (and (not (empty? catch)) (indexed? (catch 0))) "the first element of `catch` must be a tuple or array")
   (let [[err fib] (catch 0)
         r (gensym)
         f (gensym)]

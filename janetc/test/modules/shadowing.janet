@@ -1,0 +1,11 @@
+# uses core names, then defines macros of the same names
+(defn uses-when [x] (when x :core-when))
+(defn uses-count [xs] (count even? xs))
+(defn uses-error [x] (protect (error x)))
+(defmacro when [& xs] ~(tuple :mod-when ,;xs))
+(defn count [& xs] [:mod-count ;xs])
+(defmacro- unless [& xs] :mod-unless)
+(defn after [x] [(when x 1) (count 1 2) (unless x 1)])
+(defmacro filter [& xs] :mod-filter)
+(def take (partial take 2))
+(defn take2 [xs] (take xs))

@@ -18,7 +18,8 @@
 (library (janetc lower)
   (export lower-program lower-program/report eval-names set-eval-prelude!
           $eval $eval-string $compile $curenv $dofile $make-env $import* $require jmacro-value jmodule-ref jmodule-set!
-          janetc-global jgensym set-native-loader!)
+          janetc-global jgensym set-native-loader!
+          core-sym core-public core-macro-name special-macro? bt indexed->list idempotent? expand-match)
   (import (except (chezscheme) map) (janet runtime) (janetc reader))
 
   ;; Left to right, unlike Chez's map: lowering expands macros, and macros may have
@@ -35,13 +36,93 @@
   ;; calls runtime helpers such as $kw and $get by name, so a program binding kw or get must
   ;; not shadow them, either in the output or in the compile-time environment macros run in.
   (define (rt-name s) (string->symbol (string-append "$" (symbol->string s))))
-  ;; A module's top-level names, and a program's that hide one of the prelude or of an import,
-  ;; have a Scheme name of their own (see modules below): renames maps them, in the scope being
-  ;; lowered. Such a name is "$:" , a word, a space and the Janet name; what follows the first
+  ;; A module's top-level names, and a program's that hide one of an import, have a Scheme name
+  ;; of their own (see modules below): renames maps them, in the scope being lowered. Such a name
+  ;; is "$:" , a word, a space and the Janet name, as a core name's is; what follows the first
   ;; space is the name a function shows (runtime.sls shown-name).
   (define renames (make-eq-hashtable))
   (define (scheme-name scope s) (string->symbol (string-append "$:" scope (symbol->string s))))
   (define (mangle s) (or (hashtable-ref renames s #f) (scheme-name "" s)))
+  ;; ---- core names ----
+  ;; Janet compiles boot.janet before any program exists, so nothing a program defines changes
+  ;; what core code means. Here core code is lowered with the program, and the two are kept
+  ;; apart by name: core-sym maps a core name count to the symbol |core count|, which no Janet
+  ;; source can spell and which always means Janet's own definition (a prelude definition, a
+  ;; runtime builtin or a macro lowered as a special form), whatever the program binds.
+  ;; Prelude definitions are bound under these names; a plain name in the program's code
+  ;; means them only while its scope has no binding of its own (canon). A macro template's plain
+  ;; symbols stay plain, so they mean the program's definitions, as in Janet; a value unquoted
+  ;; into a template keeps its meaning.
+  (define core-syms (make-eq-hashtable))
+  (define core-publics (make-eq-hashtable))
+  (define (core-sym s)
+    (or (hashtable-ref core-syms s #f)
+        (let ([h (string->symbol (string-append "core " (symbol->string s)))])
+          (hashtable-set! core-syms s h)
+          (hashtable-set! core-publics h s)
+          h)))
+  ;; The name core-sym made h from, or #f.
+  (define (core-public h) (hashtable-ref core-publics h #f))
+  (define (public-name s) (or (core-public s) s))
+  ;; Prelude names -> the names their definitions are bound under. Private helpers get a name
+  ;; that only core code resolves to.
+  (define prelude-public (make-eq-hashtable))
+  (define prelude-private (make-eq-hashtable))
+  (define (prelude-name s) (or (hashtable-ref prelude-public s #f) (hashtable-ref prelude-private s #f)))
+  ;; True while prelude code is lowered: program bindings are invisible to it.
+  (define core-code? #f)
+  ;; The macros of the scope being lowered (the program or a module), and its top-level bindings
+  ;; that are not macros, imports included in both. Under runtime eval both hold only what the
+  ;; form being compiled defines; earlier definitions are in eval-env.
+  (define macros (make-eq-hashtable))
+  (define top-defs (make-eq-hashtable))
+  (define (mark-top-defs! names)
+    (unless core-code?
+      (for-each (lambda (n) (hashtable-delete! macros n) (hashtable-set! top-defs n #t)) names)))
+  (define (mark-macro! n m)
+    (hashtable-delete! top-defs n)
+    (hashtable-set! macros n m))
+  ;; Whether the scope itself binds x at top level. Local bindings do not count: as compile.c
+  ;; macroexpand1, a macro's name is looked up in the environment only.
+  (define (user-binding? x)
+    (and (not core-code?)
+         (or (hashtable-contains? macros x)
+             (hashtable-contains? top-defs x)
+             (jtable? (eval-entry x)))))
+  ;; Under runtime eval, the environment's entry for x.
+  (define (eval-entry x) (if (jtable? eval-env) ($get eval-env x) jnil))
+  ;; The symbol a plain name stands for: itself, or the prelude definition of that name.
+  (define (canon x env)
+    (if (bound? env x)
+        x
+        (let ([h (or (hashtable-ref prelude-public x #f) (and core-code? (hashtable-ref prelude-private x #f)))])
+          (if (and h (core-visible? x) (not (user-binding? x)) (core-bound? h env)) h x))))
+  ;; Whether x can mean a core definition: an isolated eval's environment has none.
+  (define (core-visible? x) (or core-code? (not eval-isolated?) (core-public x)))
+  (define (core-bound? h env) (or (bound? env h) (and eval-loaded (eq? (hashtable-ref eval-loaded h #f) 'defined))))
+  ;; The same for the head of a call, which may also be a core function a macro unquoted into
+  ;; its expansion (,resume f). A macro's function there is called, not expanded.
+  (define (canon-head x env)
+    (cond [(symbol? x) (canon x env)]
+          [(and (procedure? x) (find (lambda (p) (or (builtin-name? p) (and (core-public (car p)) (bound? env (car p)))))
+                                     (hashtable-ref value-names x '())))
+           => (lambda (p) (core-sym (public-name (car p))))]
+          [else x]))
+  ;; The runtime builtin (its public name) that calling or reading head means in env, or #f.
+  (define (builtin-of head env)
+    (cond [(or (not (symbol? head)) (bound? env head)) #f]
+          [(core-public head)
+           => (lambda (p) (and (not (core-bound? head env)) (hashtable-ref (builtins) p #f) p))]
+          [(and (hashtable-ref (builtins) head #f) (not eval-isolated?) (not (shadowed-builtin env head))) head]
+          [else #f]))
+  ;; The special-form handler a call's head selects in env, or #f.
+  (define (special-of head env)
+    (cond [(not (symbol? head)) #f]
+          [(core-public head) => (lambda (p) (and (not (core-bound? head env)) (special p)))]
+          [(or (memq head core-specials)
+               (not (or (user-binding? head) (and (hashtable-ref core-macro-arities head #f) (not (core-visible? head))))))
+           (special head)]
+          [else #f]))
   ;; Built on first use: enumerating the runtime's environment costs milliseconds, which
   ;; every compiled program would otherwise pay at startup whether or not it calls eval.
   ;; Making the environment copies all of its bindings, so there is one.
@@ -101,8 +182,8 @@
   (define extend
     (case-lambda [(env names) (extend env names 'var)]
                  [(env names kind)
-                  (when (and eval-env (memq kind '(var fn))) (shadow-lints! env names))
-                  (when (and prog-lints (memq kind '(var fn ref))) (macro-shadow-lints! env names))
+                  (when (and eval-env (not shadow-ok?) (memq kind '(var fn))) (shadow-lints! env names))
+                  (when (and prog-lints (not shadow-ok?) (memq kind '(var fn ref))) (macro-shadow-lints! env names))
                   (let ([new (map (lambda (n) (cons n kind)) names)])
                     (when (and unused-cands eval-env (not top-binding?) (memq kind '(var fn)))
                       (for-each (lambda (b) (unless (or (memv (string-ref (symbol->string (car b)) 0) '(#\_ #\%))
@@ -113,6 +194,10 @@
                     (when (and top-form (= fn-depth 0) (not top-binding?) (memq kind '(var fn)))
                       (for-each (lambda (b) (hashtable-set! top-locals b top-token)) new))
                     (append new env))]))
+  ;; True while a definition with :shadow metadata is made, which is not linted as shadowing.
+  (define shadow-ok? #f)
+  (define (shadow-attr? attrs)
+    (exists (lambda (a) (or (and (jkw? a) (string=? (jkw-name a) "shadow")) (and (jstruct? a) (jtruthy ($get a ($kw "shadow")))))) attrs))
   ;; Bindings Janet makes without JANET_SLOT_MUTABLE (def, parameters, defn names): their env
   ;; cells, so (set name v) is rejected with "cannot set constant" as specials.c does.
   (define const-cells (make-weak-eq-hashtable))
@@ -164,7 +249,8 @@
   ;; compile.c janetc_shadowcheck: a name that means no local or program binding, but a macro.
   (define (macro-shadow-lints! env names)
     (for-each (lambda (n)
-                (when (and (or (hashtable-ref macros n #f) (hashtable-ref core-macros n #f))
+                (when (and (or (hashtable-ref macros n #f)
+                               (and (hashtable-ref core-macro-arities n #f) (not (hashtable-contains? top-defs n))))
                            (not (assq n env)) (not (char=? (string-ref (symbol->string n) 0) #\_)))
                   (lint! "normal" (format "binding ~a is shadowing a macro" n))))
               names))
@@ -227,7 +313,7 @@
       (and p
            (not (and short-fn-body?
                      (or (macro-form? x env)
-                         (and (symbol? (car x)) (not (bound? env (car x))) (special-macro? (car x))))))
+                         (let ([h (canon-head (car x) env)]) (and (special-of h env) (special-macro? (public-name h)))))))
            p)))
   ;; The lints of the program being lowered, newest first, each (file position level message);
   ;; #f when none are collected (runtime eval has its own way, macro-lints).
@@ -239,7 +325,7 @@
   ;; The form the last top-level (eval 'form) lowered in place holds: eval reports no lints.
   (define evaled-form #f)
   ;; Janet 1.43.1's core macros with their least and greatest argument counts (-1: no limit).
-  (define core-macros
+  (define core-macro-arities
     (let ([t (make-eq-hashtable)])
       (for-each (lambda (e) (hashtable-set! t (car e) (cdr e)))
         '((%= 1 -1) (*= 1 -1) (++ 1 1) (+= 1 -1) (-- 1 1) (-= 1 -1) (-> 1 -1) (->> 1 -1) (-?> 1 -1)
@@ -271,12 +357,12 @@
         [(def var) (when (< n 2) (fail "expected at least 2 arguments to ~a" head))]
         [(unquote) (fail "cannot use unquote here")]
         [(fn) (when (= n 0) (fail "expected at least 1 argument to function literal"))]
-        [else (let ([a (hashtable-ref core-macros head #f)]) (when a (check-macro-arity (car a) (cadr a) n)))])))
+        [else (let ([a (hashtable-ref core-macro-arities head #f)]) (when a (check-macro-arity (car a) (cadr a) n)))])))
 
   ;; ---- compile-time evaluation (macros) -------------------------------------
   (define ct-env #f)
-  (define macros (make-eq-hashtable))
-  ;; Macro function -> its name, so a macro value unquoted into an expansion can be expanded.
+  ;; Janet's own macros from the prelude, by core-sym name, and the names of their functions.
+  (define core-macros (make-eq-hashtable))
   (define macro-values (make-eq-hashtable))
   ;; Procedure value -> Janet names bound to it (builtins, top-level defns, forced top-level
   ;; defs), each with its Scheme name. A value that a macro unquotes into its expansion is emitted as a reference to
@@ -302,13 +388,16 @@
   (define ct-lowering? #f)
   (define (init-ct-env!)
     (set! ct-env (copy-environment (environment '(chezscheme) '(janet runtime)) #t))
+    (set! core-macros (make-eq-hashtable))
     (set! macros (make-eq-hashtable))
+    (set! top-defs (make-eq-hashtable))
+    (set! core-code? #f)
     (set! ct-pending (make-eq-hashtable))
+    (set! ct-keys '())
     (set! redef? #f)
     (set! redef-names '())
     (set! macro-values (make-eq-hashtable))
     (set! value-names (make-eq-hashtable))
-    (set! user-macros (make-weak-eq-hashtable))
     (define-top-level-value 'jmacro-value jmacro-value ct-env)
     (set! value-contents (make-weak-eq-hashtable))
     (set! ct-closures (make-weak-eq-hashtable))
@@ -316,12 +405,13 @@
     (set! embed-cells '())
     (set! embed-vars '())
     (set! varfn-names '())
+    (set! core-redefs '())
     (set! varfns-top '())
     (set! varfns-seen '())
     (set! upscope-depth 0)
     (set! ct-values (make-eq-hashtable))
     (define-top-level-value '%%ct-value ct-value ct-env)
-    (define-top-level-value '%%ct-set! (lambda (n x) (hashtable-set! ct-values n x) (ct-dirty! n x)) ct-env)
+    (define-top-level-value '%%ct-set! (lambda (k n x) (hashtable-set! ct-values k x) (when (eq? k (ct-key n)) (ct-dirty! n x))) ct-env)
     ;; Code run at compile time keeps the trace test (see lower-program).
     (eval '(define-syntax %trace-entry
              (syntax-rules () [(_ f name args) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name args))]))
@@ -355,46 +445,70 @@
     (eval '(define-syntax %top-tail (syntax-rules () [(_ e) e])) ct-env)
     (vector-for-each
       (lambda (name) (guard (c [#t (void)]) (register-value! (ct-eval (rt-name name)) name (rt-name name))))
-      (hashtable-keys (builtins))))
+      (hashtable-keys (builtins)))
+    (register-value! jminus-fn '- 'jminus-fn))
+  ;; Whether an entry of value-names is a runtime builtin's own.
+  (define (builtin-name? p) (or (eq? (cdr p) (rt-name (car p))) (eq? (cdr p) 'jminus-fn)))
   ;; A top-level name in ct-env, where each top-level form is visible to the macros after it,
   ;; as in Janet, which runs a form before it compiles the next. Its value is computed only
   ;; when evaluated code first reads it: side effects of top-level code (I/O, sockets) do not
   ;; happen at compile time otherwise, and most functions, those of the prelude included, are
   ;; used by no macro. The name itself is defined once evaluated code mentions it (ct-need!).
-  (define ct-values (make-eq-hashtable))    ; Scheme name -> value, or a ct-delayed
-  (define-record-type ct-delayed (fields name expr))
-  (define ct-pending (make-eq-hashtable))   ; the Scheme names without a definition in ct-env
-  (define (ct-define! name expr)
-    (let ([n (mangle name)])
-      (unless (hashtable-contains? ct-values n) (hashtable-set! ct-pending n #t))
-      (hashtable-set! ct-values n (make-ct-delayed name expr))))
+  ;; A name defined again gets a new key, so code compiled against the earlier definition (its
+  ;; own value included) keeps it, as in Janet without (dyn :redef). Under runtime eval, later
+  ;; forms find a name through its environment entry instead.
+  (define ct-values (make-eq-hashtable))    ; key -> value, or a ct-delayed
+  (define ct-keys '())                      ; (Scheme name . key) of the names defined again
+  (define (ct-key n) (cond [(assq n ct-keys) => cdr] [else n]))
+  ;; keys: the ct-keys expr was lowered under.
+  (define-record-type ct-delayed (fields name sym expr keys))
+  (define ct-pending (make-eq-hashtable))   ; the Scheme names whose current key ct-env lacks
+  ;; self?: whether the names mean these definitions in exprs (defn).
+  (define (ct-define! names exprs self?)
+    (note-loaded! names)
+    (let ([before ct-keys])
+      (for-each (lambda (name)
+                  (let ([n (mangle name)])
+                    (cond [(not (hashtable-contains? ct-values n)) (hashtable-set! ct-pending n #t)]
+                          [(not (or redef? free-symbol-hook))
+                           (hashtable-set! ct-pending n #t)
+                           (set! ct-keys (cons (cons n (temp "ct")) (remp (lambda (p) (eq? (car p) n)) ct-keys)))])))
+                names)
+      (let ([keys (if self? ct-keys before)])
+        (for-each (lambda (name expr) (hashtable-set! ct-values (ct-key (mangle name)) (make-ct-delayed name (mangle name) expr keys)))
+                  names exprs))))
   (define (ct-need! expr)
     (cond [(symbol? expr)
            (when (hashtable-ref ct-pending expr #f)
              (hashtable-delete! ct-pending expr)
-             (eval `(define-syntax ,expr
-                      (identifier-syntax [id (%%ct-value ',expr)] [(set! id e) (%%ct-set! ',expr e)]))
-                   ct-env))]
+             (eval `(define-syntax ,expr ,(ct-reference expr (ct-key expr))) ct-env))]
           [(and (pair? expr) (not (eq? (car expr) 'quote))) (ct-need! (car expr)) (ct-need! (cdr expr))]
           [else (void)]))
-  (define (ct-value n)
-    (let ([v (hashtable-ref ct-values n #f)])
+  (define (ct-reference n key)
+    `(identifier-syntax [id (%%ct-value ',key)] [(set! id e) (%%ct-set! ',key ',n e)]))
+  (define (ct-value k)
+    (let ([v (hashtable-ref ct-values k #f)])
       (if (ct-delayed? v)
-          (let ([x (ct-eval (ct-delayed-expr v))])
-            (register-value! x (ct-delayed-name v) n)
-            (hashtable-set! ct-values n x)
+          (let* ([expr (ct-delayed-expr v)]
+                 [old (filter values
+                              (map (lambda (p)
+                                     (let* ([n (car p)] [then (cond [(assq n (ct-delayed-keys v)) => cdr] [else n])])
+                                       (and (not (eq? then (cdr p))) (mentions? expr n) (list n (ct-reference n then)))))
+                                   ct-keys))]
+                 [x (ct-eval (if (null? old) expr `(let-syntax ,old ,expr)))])
+            (register-value! x (ct-delayed-name v) (ct-delayed-sym v))
+            (hashtable-set! ct-values k x)
             x)
           v)))
   (define (ct-eval expr) (ct-need! expr) (eval expr ct-env))
   (define (define-macro! name fn-form env)
     (let ([m (ct-eval (fluid-let ([ct-lowering? #t]) (lower fn-form env)))])
-      (hashtable-set! macros name m)
-      (hashtable-set! macro-values m name)
-      ;; macex called by a macro expands the program's macros too.
-      (when fn-source-marks?
-        (hashtable-set! user-macros m #t)
-        (when runtime-macros? (jmacro-register! name m)))))
-  (define user-macros (make-weak-eq-hashtable))   ; the functions of the program's own macros
+      (note-loaded! (list name))
+      (cond [(core-public name) => (lambda (pub) (hashtable-set! core-macros name m) (hashtable-set! macro-values m pub))]
+            [else
+             (mark-macro! name m)
+             ;; macex called by a macro expands the program's macros too.
+             (when (and fn-source-marks? runtime-macros?) (jmacro-register! name m))])))
   ;; Top-level vars a macro assigned while the current form was expanded, as (Scheme name . value).
   ;; In Janet that assignment happens before the form runs, so the program replays it there.
   (define ct-dirty '())
@@ -446,15 +560,16 @@
                   r))
               (lambda () ($setdyn k old) (when lints ($setdyn lk old-lints) ($setdyn fk old-file)))))
           (run))))
+  ;; The copy y of x keeps a position x has (tuple/setmap, keep-syntax).
+  (define (keep-position x y)
+    (let ([m ($tuple/sourcemap x)])
+      (when (fx>= (vector-ref m 0) 0) ($tuple/setmap y (vector-ref m 0) (vector-ref m 1)))
+      y))
   ;; Source brackets are immutable vectors (bracket tuples) and source parens lists; a tuple a
   ;; macro builds at run time (`tuple`, `[...]` evaluated) is a mutable vector, which is a paren
   ;; tuple, so it becomes a list (tuple/type :parens is a call, as in Janet).
   (define (macro-result x)
-    ;; The copy y keeps a position x has (tuple/setmap, keep-syntax).
-    (define (keep y)
-      (let ([m ($tuple/sourcemap x)])
-        (when (fx>= (vector-ref m 0) 0) ($tuple/setmap y (vector-ref m 0) (vector-ref m 1)))
-        y))
+    (define (keep y) (keep-position x y))
     (cond [(and (vector? x) (mutable-vector? x) (fx> (vector-length x) 0))
            (keep (map macro-result (vector->list x)))]
           [(vector? x) (let ([v (vector-map macro-result x)])
@@ -462,39 +577,69 @@
           [(pair? x) (let ([a (macro-result (car x))] [d (macro-result (cdr x))])
                        (if (and (eq? a (car x)) (eq? d (cdr x))) x (if (list? x) (keep (cons a d)) (cons a d))))]
           [else x]))
+  ;; The macro a call's head names, or #f. As compile.c macroexpand1: a special form is never a
+  ;; macro, and the head resolves in the environment, so a local binding does not hide a macro of
+  ;; the same name. Only a symbol names a macro: a macro's function in head position is called.
   (define (macro-form? x env)
-    (and (pair? x)
-         ;; As compile.c macroexpand1: the head resolves in the environment, so a local
-         ;; binding does not hide a macro of the same name.
-         ;; Only a symbol names a macro: a macro's function in head position is called.
-         ;; Under runtime eval the environment's own entry for the name decides.
-         (and (symbol? (car x))
-              (let ([e (if (and eval-env (jtable? eval-env)) ($get eval-env (car x)) jnil)])
-                (if (and (jtable? e) (not (memq (car x) core-specials)))
-                    (let ([m ($get e ($kw "value"))])
-                      (and (jtruthy ($get e ($kw "macro"))) (procedure? m) m))
-                    (hashtable-ref macros (car x) #f))))))
+    (and (pair? x) (symbol? (car x))
+         (let ([h (car x)])
+           (define (core c) (and c (hashtable-ref core-macros c #f)))
+           (cond [(core-public h) (core h)]
+                 [(memq h core-specials) #f]
+                 [core-code? (core (prelude-name h))]
+                 [(hashtable-ref macros h #f)]
+                 [(hashtable-contains? top-defs h) #f]
+                 [(let ([e (eval-entry h)]) (and (jtable? e) e))
+                  => (lambda (e) (let ([m ($get e ($kw "value"))])
+                                   (and (jtruthy ($get e ($kw "macro"))) (procedure? m) m)))]
+                 [else (and (core-visible? h) (core (hashtable-ref prelude-public h #f)))]))))
+  ;; Janet macros that define or import, which lower-body* handles under their plain names.
+  (define definers '(defn defmacro defn- defmacro- def- var- import use))
   ;; Expands macros at the head, and maps private definers (defn- ...) to their public forms.
   (define (expand-macros x env)
     (let ([m (macro-form? x env)])
       (define (expansion) (fluid-let ([cur-map (or (map-pos x env) cur-map)]) (call-macro m x)))
       (cond ;; boot.janet's varfn (a prelude macro) works on the environment table as it runs. At
             ;; build time the names it may bind are noted for the forms after it (lower-body*).
-            [(and m (eq? (car x) 'varfn) (not free-symbol-hook) (not ct-lowering?) (pair? (cdr x)) (symbol? (cadr x)))
+            [(and m (eq? m (hashtable-ref core-macros (core-sym 'varfn) #f)) (not free-symbol-hook) (not ct-lowering?)
+                  (pair? (cdr x)) (symbol? (cadr x)))
              (unless (memq (cadr x) varfns-seen) (set! varfns-seen (cons (cadr x) varfns-seen)))
              (let ([k ($kw "janetc-varfn-key")])
                (expand-macros (dynamic-wind (lambda () ($setdyn k (varfn-key (cadr x)))) expansion (lambda () ($setdyn k jnil))) env))]
             [m (expand-macros (expansion) env)]
-            ;; Under runtime eval a private def or var keeps Janet's :private attribute, so its
-            ;; environment entry is not exported by import*.
-            [(and eval-env (pair? x) (memq (car x) '(def- var-)) (pair? (cdr x)) (pair? (cddr x)))
-             (cons* (if (eq? (car x) 'def-) 'def 'var) (cadr x) ($kw "private") (cddr x))]
-            [(and (pair? x) (assq (car x) '((def- . def) (var- . var) (defn- . defn) (defmacro- . defmacro))))
-             => (lambda (p)
-                  (when (and module-scope (= fn-depth 0))
-                    (for-each (lambda (n) (hashtable-set! (mscope-private module-scope) n #t)) (definer-names x)))
-                  (cons (cdr p) (cdr x)))]
-            [else x])))
+            [(not (and (pair? x) (symbol? (car x)))) x]
+            [(eq? (car x) '%%core) (expand-macros (cons (core-sym (cadr x)) (cddr x)) env)]
+            [(and (eq? (public-name (car x)) 'as-macro) (special-of (car x) env))
+             (expand-macros (expand-as-macro x) env)]
+            [(not (memq (public-name (car x)) definers)) x]
+            ;; The program's own function of that name: an ordinary call.
+            [(not (special-of (car x) env)) (cons '|janetc call| x)]
+            [else (expand-definer (if (core-public (car x)) (cons (core-public (car x)) (cdr x)) x))])))
+  (define (expand-definer x)
+    (cond ;; Under runtime eval a private def or var keeps Janet's :private attribute, so its
+          ;; environment entry is not exported by import*.
+          [(and eval-env (memq (car x) '(def- var-)) (pair? (cdr x)) (pair? (cddr x)))
+           (cons* (if (eq? (car x) 'def-) 'def 'var) (cadr x) ($kw "private") (cddr x))]
+          [(assq (car x) '((def- . def) (var- . var) (defn- . defn) (defmacro- . defmacro)))
+           => (lambda (p)
+                (when (and module-scope (= fn-depth 0))
+                  (for-each (lambda (n) (hashtable-set! (mscope-private module-scope) n #t)) (definer-names x)))
+                (cons (cdr p) (cdr x)))]
+          [else x]))
+  ;; boot.janet: (as-macro f & args) is (f ;args), expanded at compile time. f is a macro's
+  ;; function value, typically a macro unquoted into a template: (as-macro ,assert x).
+  (define (expand-as-macro x)
+    (let ([a (cdr x)])
+      (cond [(null? a) (check-macro-arity 1 -1 0)]
+            ;; A core macro janetc lowers itself: as if named.
+            [(core-macro-name (car a))
+             => (lambda (n) (if (special-macro? n) (cons (core-sym n) (cdr a)) (call-macro (car a) a)))]
+            [(procedure? (car a)) (call-macro (car a) a)]
+            ;; boot.janet calls f itself: a symbol called with arguments looks up its
+            ;; argument (a macro's name is not resolved), as real Janet fails here.
+            [(and (symbol? (car a)) (pair? (cdr a)))
+             (fail "(macro) expected string, symbol, keyword, array, tuple, table, struct or buffer, got ~a" ($describe (cadr a)))]
+            [else (fail "as-macro: ~a is not a macro or compile-time function" ($describe (car a)))])))
   ;; Names varfn forms seen so far may bind when they run (after-varfns), and those of the
   ;; top-level varfn forms.
   (define varfns-seen '())
@@ -505,7 +650,11 @@
   ;; Names bound by varfn anywhere in the program: its top-level vars among them live in their
   ;; environment entries, which varfn rebinds (see ref-vars?).
   (define varfn-names '())
-  (define (note-varfns! forms)
+  (define core-redefs '())   ; the core names the program or its modules define somewhere
+  (define (note-definitions! forms)
+    (for-each (lambda (f) (for-each (lambda (n) (when (and (core-name? n) (not (memq n core-redefs))) (set! core-redefs (cons n core-redefs))))
+                                    (definer-names f)))
+              forms)
     (let scan ([x forms])
       (cond [(pair? x)
              (when (and (eq? (car x) 'varfn) (pair? (cdr x)) (symbol? (cadr x)) (not (memq (cadr x) varfn-names)))
@@ -543,7 +692,7 @@
              (let ([c (hashtable-ref value-contents v #f)])
                (and c (let ([d (contents-of v)]) (and (= (length c) (length d)) (for-all eqv? c d))))))
          (let ([p (find (lambda (p)
-                          (or (eq? (cdr p) (rt-name (car p)))
+                          (or (builtin-name? p)
                               (let ([k (hashtable-ref top-vars (cdr p) #f)]) (and k (or (procedure? v) (eq? k 'const))))))
                         (hashtable-ref value-names v '()))])
            (and p (cdr p)))))
@@ -561,9 +710,8 @@
       [else n]))
   ;; The core macro whose function v is, if any: the program gets boot.janet's (jmacro-value).
   (define (macro-value-name v)
-    (or (jboot-macro-name v)
-        (let ([m (hashtable-ref macro-values v #f)])
-          (and m (not (hashtable-ref user-macros v #f)) m))))
+    (or (core-macro-name v)
+        (hashtable-ref macro-values v #f)))
   (define embedded (make-eq-hashtable))   ; value -> its variable in the program
   (define embed-vars '())                 ; every such variable, for lower-program to declare
   (define embed-cells '())                ; ((activation . name) . variable) of captured vars
@@ -629,7 +777,8 @@
     (let* ([top (fluid-let ([renames (vector-ref scope 1)]) (top-bindings (vector-ref scope 0)))]
            [code (fluid-let ([fn-depth 0] [break-target #f] [defn-self #f] [short-fn-body? #f] [embed-env top]
                              [renames (vector-ref scope 1)] [macros (vector-ref scope 2)] [module-scope (vector-ref scope 3)]
-                             [module-in (vector-ref scope 4)] [fn-source-file (vector-ref scope 5)])
+                             [module-in (vector-ref scope 4)] [fn-source-file (vector-ref scope 5)]
+                             [top-defs (vector-ref scope 6)] [core-code? (vector-ref scope 7)])
                    (lower-fn form
                              (fold-right (lambda (k e)
                                            (if (eq? (cdr k) 'const) (const! (extend e (list (car k))) 1) (extend e (list (car k)) 'ref)))
@@ -637,7 +786,7 @@
       `((set! ,var (let ,binds ,code)))))
   ;; Where a function is lowered, for closure-code: a form a macro of a module returns is
   ;; lowered in the importer's scope, but a function it returns belongs to the module.
-  (define (ct-scope env) (vector env renames macros module-scope module-in fn-source-file))
+  (define (ct-scope env) (vector env renames macros module-scope module-in fn-source-file top-defs core-code?))
   ;; The top-level bindings of env that the form being lowered can refer to.
   (define (top-bindings env)
     (let ([env (let loop ([e env] [top env])
@@ -745,7 +894,36 @@
   ;; True while a function's source form is written into the program (lower-fn), for disasm
   ;; and marshal: that is a copy, whose arrays and tables are never evaluated as such.
   (define source-form? #f)
-  (define (source-data x env) (fluid-let ([source-form? #t]) (quote-data x env #f)))
+  (define (source-data x env) (fluid-let ([source-form? #t]) (quote-data (pin-core x env) env #f)))
+  ;; The source form x, with a core name that the program defines only after it written as the
+  ;; core's own: Janet's compiler resolves the names when the function is marshalled. A name
+  ;; that x may bind itself (it is in brackets or after def or var) stays.
+  (define (pin-core x env)
+    (let ([ns (filter (lambda (n) (and (not (bound? env n)) (not (user-binding? n)) (mentions? x n) (not (may-bind? x n)))) core-redefs)])
+      (if (null? ns) x
+          (let ren ([x x])
+            (cond [(symbol? x) (if (memq x ns) (core-sym x) x)]
+                  [(and (pair? x) (eq? (car x) 'quote)) x]
+                  [(and (pair? x) (eq? (car x) 'quasiquote))
+                   (let qq ([x x] [level -1])
+                     (cond [(and (pair? x) (eq? (car x) 'quasiquote)) (cons (car x) (qq (cdr x) (+ level 1)))]
+                           [(and (pair? x) (eq? (car x) 'unquote)) (cons (car x) (if (= level 0) (ren (cdr x)) (qq (cdr x) (- level 1))))]
+                           [(pair? x) (cons (qq (car x) level) (qq (cdr x) level))]
+                           [(vector? x) (vector->immutable-vector (vector-map (lambda (e) (qq e level)) x))]
+                           [else x]))]
+                  [(pair? x) (keep-position x (cons (ren (car x)) (ren (cdr x))))]
+                  [(vector? x) (vector->immutable-vector (vector-map ren x))]
+                  [(jarray? x) (list->jarray (map ren ($->list x)))]
+                  [(hashtable? x) (apply (if (jtable? x) $make-table $make-struct) (map ren (sorted-kvs x)))]
+                  [else x])))))
+  (define (may-bind? x n)
+    (let scan ([x x])
+      (cond [(pair? x) (or (and (memq (car x) '(def var def- var- defn defn- defmacro defmacro- varfn)) (pair? (cdr x)) (mentions? (cadr x) n))
+                           (scan (car x)) (scan (cdr x)))]
+            [(vector? x) (mentions? x n)]
+            [(jarray? x) (exists scan ($->list x))]
+            [(hashtable? x) (exists scan (sorted-kvs x))]
+            [else #f])))
   ;; The value of a quoted form in this process: the form itself, except that () and [] are
   ;; the tuples a program has for them.
   (define (quoted-value x)
@@ -953,7 +1131,10 @@
   ;; kw-name: the name a keyword gives, or #f.
   (define (build-lambda named kw-name req opt rest body env)
     (let* ([self (or named defn-self)]
-[req-vars (map (lambda (p) (if (symbol? p) (mangle p) (temp "p"))) req)]
+           ;; What the function prints as: its name, even where a parameter hides it, or its
+           ;; keyword name, which binds nothing.
+           [label (or kw-name (and self (shown-name (symbol->string self) 0)))]
+           [req-vars (map (lambda (p) (if (symbol? p) (mangle p) (temp "p"))) req)]
            ;; &opt without a rest parameter: exact arities (a case-lambda below), so too many
            ;; arguments fail as vm.c does, in every call path. With a rest parameter, the
            ;; optional parameters are taken from the rest list.
@@ -995,7 +1176,7 @@
              ;; debug/stack: the frame records the parameters and the enclosing locals the body
              ;; refers to (lower-program drops %frame-entry unless the program uses debug/stack).
              [code `(%frame-entry ,(and self (not (memq self names)) (mangle self))
-                                  ,(and self (symbol->string self))
+                                  ,(and self label)
                                   (lambda () (list ,@(map (lambda (n) `(cons ',n ,(if (cell? env n) `(jcell-ref ,(mangle n)) (mangle n)))) (frame-locals env code))))
                                   ,(and pos (list (car pos) (cdr pos) (and (string? fn-source-file) fn-source-file)))
                                   ,code
@@ -1003,7 +1184,7 @@
                                   ,(and fn-source-marks? (not ct-lowering?) (string? fn-source-file) fn-source-file))]
              [code (if (null? binds) code `(let* ,binds ,code))]
              [traced? (and self (not (memq self names)))]
-             [trace (lambda (args) `(%trace-entry ,(mangle self) ,(symbol->string self) ,args))]
+             [trace (lambda (args) `(%trace-entry ,(mangle self) ,label ,args))]
              ;; With exact &opt arities each clause traces the arguments it was given.
              [code (if (and traced? (not exact-opt?))
                        `(begin ,(trace (if more `(cons* ,@req-vars ,more) `(list ,@req-vars))) ,code)
@@ -1011,9 +1192,6 @@
              ;; marshal: a fresh token per call (%activation), so closures made by one call share
              ;; one funcenv.
              [envs (length (car frame))]
-             ;; What the function prints as: its name, even where a parameter hides it, or its
-             ;; keyword name, which binds nothing.
-             [label (or kw-name (and self (shown-name (symbol->string self) 0)))]
              [envs-nm (and (fx> envs 0) (string->symbol (if label (format "%janet-envs-~a ~a" envs label) (format "%janet-envs-~a" envs))))]
              ;; S, the closure's own binding: the entry test of uncaught-error frames (%tf-fn,
              ;; lower-program) compares it with the callee a tail call names. A defn's function
@@ -1102,18 +1280,17 @@
   ;; Scheme names of the top-level bindings lowered so far -> their kind (see extend), const
   ;; for a def.
   (define top-vars (make-eq-hashtable))
-  ;; The environment and the macros of the prelude, which every module starts from.
+  ;; The environment of the prelude, which every module starts from.
   (define base-env #f)
-  (define base-macros #f)
   (define base-macro-table #f)   ; the runtime's (jmacro-table), for macex called by a macro
   (define (init-modules!)
     (set! renames (make-eq-hashtable))
     (set! imported (make-hashtable string-hash string=?))
-    (set! module-scope #f) (set! module-count 0) (set! base-env #f) (set! base-macros #f)
+    (set! module-scope #f) (set! module-count 0) (set! base-env #f)
     (set! program-own (make-eq-hashtable))
     (set! top-vars (make-eq-hashtable)))
   ;; Before a top-level definition binds names (its value already lowered): a module's name, or
-  ;; a program's that now means the prelude's or an import's, gets its Scheme name.
+  ;; a program's that now means an import's, gets its Scheme name.
   (define (declare-top! names)
     (when base-env
       (let ([own (if module-scope (mscope-own module-scope) program-own)])
@@ -1121,7 +1298,7 @@
           (lambda (n)
             (unless (hashtable-ref own n #f)
               (cond [module-scope (hashtable-set! renames n (scheme-name (mscope-id module-scope) n))]
-                    [(or (hashtable-ref renames n #f) (bound? base-env n)) (hashtable-set! renames n (scheme-name "main " n))])
+                    [(hashtable-ref renames n #f) (hashtable-set! renames n (scheme-name "main " n))])
               (hashtable-set! own n #t)))
           names))))
   (define (note-top! env names)
@@ -1142,8 +1319,7 @@
              (cons vars
                    (list-sort (lambda (a b) (string<? (symbol->string (car a)) (symbol->string (car b))))
                               (filter values
-                                      (map (lambda (k v) (and (not (eq? v (hashtable-ref base-macros k #f))) (not (hashtable-ref private k #f))
-                                                              (list k v (hashtable-ref entries k #f))))
+                                      (map (lambda (k v) (and (not (hashtable-ref private k #f)) (list k v (hashtable-ref entries k #f))))
                                            (vector->list ks) (vector->list vs))))))]
           [(or (hashtable-ref seen (caar e) #f) (not (memq (cdar e) '(var fn ref late)))) (loop (cdr e) vars)]
           [else (let ([n (caar e)])
@@ -1167,7 +1343,7 @@
       (for-each
         (lambda (x)
           (let ([new (new-name (car x))] [m (cadr x)] [code (caddr x)])
-            (hashtable-set! macros new m)
+            (mark-macro! new m)
             (scope! new code)
             (when runtime-macros? (jmacro-register! new m))
             (when (and code (not module-scope))
@@ -1177,7 +1353,7 @@
                    (map (lambda (x)
                           (let* ([new (new-name (car x))] [cell (cadr x)] [code (cadddr x)] [c (cons new (cdr cell))])
                             (hashtable-set! renames new (caddr x))
-                            (hashtable-delete! macros new)
+                            (mark-top-defs! (list new))
                             (scope! new code)
                             (for-each (lambda (t) (let ([v (hashtable-ref t cell #f)]) (when v (hashtable-set! t c v))))
                                       (list const-cells const-call-info local-call-info cell-cells deprecated-cells))
@@ -1244,13 +1420,6 @@
                 [(hashtable? p) (apply append (map collect (vector->list (hashtable-values p))))]
                 [else '()]))
         '()))
-  (define (rename-syms x m)
-    (cond [(symbol? x) (let ([r (hashtable-ref m x #f)]) (or r x))]
-          [(pair? x) (cons (rename-syms (car x) m) (rename-syms (cdr x) m))]
-          [(vector? x) (vector->immutable-vector (vector-map (lambda (e) (rename-syms e m)) x))]
-          [(jarray? x) (list->jarray (map (lambda (e) (rename-syms e m)) ($->list x)))]
-          [(hashtable? x) (apply (if (jtable? x) $make-table $make-struct) (rename-syms (sorted-kvs x) m))]
-          [else x]))
   ;; An import form's option, or #f.
   (define (import-opt opts k)
     (let loop ([o opts]) (cond [(or (null? o) (null? (cdr o))) #f]
@@ -1299,7 +1468,7 @@
         [else
           (hashtable-set! imported file 'loading)
           (let ([forms (read-janet-program file)] [p cur-map])
-            (note-varfns! forms)
+            (note-definitions! forms)
             `((|janetc begin module| ,(vector file module-in (if p (car p) 0) (if p (cdr p) 0) use?))
               ,@forms
               (|janetc end module| ,bind-form)))])))
@@ -1323,7 +1492,7 @@
       [(|janetc begin module|)
        (let ([file (vector-ref (cadr f) 0)])
          (set! scope-stack (cons (list env renames module-scope macros current-dir fn-source-file module-in
-                                       (list upscope-depth varfns-top varfns-seen (jmacro-table)))
+                                       (list upscope-depth varfns-top varfns-seen (jmacro-table) top-defs))
                                  scope-stack))
          (set! module-in (cadr f))
          (set! upscope-depth 0) (set! varfns-top '()) (set! varfns-seen '())
@@ -1331,7 +1500,8 @@
          (set! module-count (+ module-count 1))
          (set! renames (make-eq-hashtable))
          (set! module-scope (make-mscope (format "m~a " module-count) (make-eq-hashtable) (make-eq-hashtable) (make-eq-hashtable)))
-         (set! macros (hashtable-copy (or base-macros macros) #t))
+         (set! macros (make-eq-hashtable))
+         (set! top-defs (make-eq-hashtable))
          (set! current-dir (let ([d (path-parent file)]) (if (string=? d "") "." d)))
          (set! fn-source-file file)
          (set-file! file (lower-body* more (or base-env '()) top?)))]
@@ -1341,8 +1511,8 @@
          (hashtable-set! imported (vector-ref module-in 0) exports)
          (set! renames (cadr s)) (set! module-scope (caddr s)) (set! macros (cadddr s))
          (set! current-dir (list-ref s 4)) (set! fn-source-file (list-ref s 5)) (set! module-in (list-ref s 6))
-         (apply (lambda (depth top seen table)
-                  (set! upscope-depth depth) (set! varfns-top top) (set! varfns-seen seen) (jmacro-table! table)) (list-ref s 7))
+         (apply (lambda (depth top seen table defs)
+                  (set! upscope-depth depth) (set! varfns-top top) (set! varfns-seen seen) (jmacro-table! table) (set! top-defs defs)) (list-ref s 7))
          (let ([file fn-source-file])   ; the rest may change it
            (set-file! file (lower-module-marker ((cadr f) exports) more (car s) top?))))]
       [else   ; (|janetc bind module| exports prefix export? only)
@@ -1398,11 +1568,9 @@
   (define (scope-defs x env)
     (cond
       [(not (and (pair? x) (list? x))) '()]
-      [(and (memq (car x) '(def var def- var-)) (not (bound? env (car x))) (pair? (cdr x)) (pair? (cddr x)))
+      [(and (memq (car x) '(def var def- var-)) (special-of (car x) env) (pair? (cdr x)) (pair? (cddr x)))
        (append (definer-names (cons 'def (cdr x))) (scope-defs (car (last-pair x)) env))]
-      [(and (symbol? (car x)) (memq (car x) core-specials)) '()]
-      [(and (symbol? (car x)) (hashtable-ref macros (car x) #f)) '()]
-      [(and (symbol? (car x)) (not (bound? env (car x))) (special (car x))) '()]
+      [(or (macro-form? x env) (special-of (canon-head (car x) env) env)) '()]
       [else (apply append (map (lambda (a) (scope-defs a env)) x))]))
   ;; Lowers (build env2) with the scope-defs of `x` declared as variables first; a def
   ;; reached in expression position assigns them (see expr-def).
@@ -1435,8 +1603,8 @@
     (let ([kvs (var-attr-kvs names attrs env)])
       (define (entry n) `(,@kvs ,(kw-ref ($kw "value")) ,(mangle n) ,@(eval-source-map attrs)))
       (cond [module-scope (for-each (lambda (n) (module-entry! n (entry n))) names) '()]
-            [else (map (lambda (n) `($setdyn ',n ($make-table ,@(entry n))))
-                       (filter (lambda (n) (not (memv #\space (string->list (symbol->string n))))) names))])))
+            [else (map (lambda (n) `($setdyn ',(public-name n) ($make-table ,@(entry n))))
+                       (filter (lambda (n) (not (memv #\space (string->list (symbol->string (public-name n)))))) names))])))
   ;; A module's binding tables are made where it is imported, under the import's prefix. code is
   ;; the table's keys and values, or the varfn-key of the entry a varfn made.
   (define (module-entry! n code) (hashtable-set! (mscope-entries module-scope) n code))
@@ -1468,7 +1636,7 @@
   (define (defn-attrs d)
     (let loop ([rest (cddr d)] [mods '()] [doc ""])
       (if (tuple-form? (car rest))
-          (reverse (cons (apply string-append "(" (symbol->string (cadr d))
+          (reverse (cons (apply string-append "(" (symbol->string (public-name (cadr d)))
                                 (append (map (lambda (p) (string-append " " (if (symbol? p) (symbol->string p) ($string/format "%j" p))))
                                              (tuple-items (car rest)))
                                         (list ")\n\n" doc)))
@@ -1587,10 +1755,12 @@
   ;; defined as a constant (a def, a core function) still is. For a varfn that was not itself
   ;; the top-level form, whether it ran is known only as the program runs (kind late).
   (define (after-varfns forms env)
-    (define (free? n) (not (or (bound? env n) (hashtable-ref (builtins) n #f) (hashtable-ref macros n #f) (special n))))
-    (let ([new (filter (lambda (n) (or (free? n) (memq (kind env n) '(var late)))) varfns-top)]
+    (define (free? n) (not (or (bound? env n) (hashtable-ref macros n #f) (core-name? n))))
+    (define (var? n) (and (memq (kind env n) '(var late)) (not (hashtable-ref const-cells (assq n env) #f))))
+    (let ([new (filter (lambda (n) (or (free? n) (var? n))) varfns-top)]
           [late (filter free? varfns-seen)])
       (declare-top! (append new late))
+      (mark-top-defs! (append new late))
       (set! varfns-top '())
       (set! varfns-seen '())
       (let ([env (extend (extend env late 'late) new 'ref)])
@@ -1652,7 +1822,7 @@
              (eval-top-var f more env)]
             [(def-form? f)
              ;; (def pattern doc/meta... value): the value is always the last element.
-             (let ([pat (cadr f)] [val (car (last-pair f))])
+             (let ([pat (cadr f)] [val (car (last-pair f))] [attrs (reverse (cdr (reverse (cddr f))))])
                (when (and top? (= fn-depth 0) (symbol? pat))
                  (if (and (eq? (car f) 'def) (pair? val) (eq? (car val) 'quote) (pair? (cdr val)) (null? (cddr val)))
                      (hashtable-set! top-quoted pat (cadr val))
@@ -1663,30 +1833,30 @@
                                                  (when (and top? (= fn-depth 0)) (declare-top! (definer-names f)))
                                                  (destructure pat code env))])
                      (when (and (= fn-depth 0) (symbol? pat))
-                       (ct-define! pat (cadar binds)))
+                       (ct-define! (list pat) (list (cadar binds)) #f))
                      (when (and redef? top? (= fn-depth 0) (symbol? pat))
                        (set! redef-names (cons pat redef-names)))
                      (if (and (ref-var-names? names) top? (= fn-depth 0) (eq? (car f) 'var) (not eval-env) (not ct-lowering?)
                               (for-all (lambda (n) (not (memv #\space (string->list (symbol->string n))))) names))
-                         (let ([env2 (fluid-let ([top-binding? #t]) (extend env names 'ref))]
+                         (let ([env2 (fluid-let ([top-binding? #t] [shadow-ok? (shadow-attr? attrs)]) (extend env names 'ref))]
                                [last (caar (last-pair binds))])
                            (define t (temp "v"))
                            `(let* ,(if (null? more) (append binds `((,t ,last))) binds)
-                              (let* ,(let ([kvs (append (var-attr-kvs names (reverse (cdr (reverse (cddr f)))) env)
-                                                        (eval-source-map (reverse (cdr (reverse (cddr f))))))])
+                              (let* ,(let ([kvs (append (var-attr-kvs names attrs env) (eval-source-map attrs))])
                                        (when module-scope
                                          (for-each (lambda (n) (module-entry! n `(,@kvs ,(kw-ref ($kw "ref")) ,(mangle n)))) names))
                                        (note-top! env2 names)
+                                       (mark-top-defs! names)
                                        (map (lambda (n) `(,(mangle n) (jvar-entry! ',(if (and module-scope (not (memq n varfn-names))) #f (varfn-key n)) ,(mangle n) ,@kvs))) names))
                                 ,(if (null? more) t (lower-body* more env2 top?)))))
-                     (let* ([env2 (fluid-let ([top-binding? (and top? (= fn-depth 0))]) (extend env names))]
+                     (let* ([env2 (fluid-let ([top-binding? (and top? (= fn-depth 0))] [shadow-ok? (shadow-attr? attrs)]) (extend env names))]
                             [env2 (if (eq? (car f) 'def) (const! env2 (length names)) env2)]
                             [_ (when (and (eq? (car f) 'def) (symbol? pat))
                                  (if (and top? (= fn-depth 0))
                                      (unless redef? (note-const-def! env2 pat val))
                                      (note-local-fn! env2 pat val)))]
                             [entries (if (and top? (eq? (car f) 'def))
-                                         (binding-entries names (reverse (cdr (reverse (cddr f)))) env2)
+                                         (binding-entries names attrs env2)
                                          '())]
                             [last (caar (last-pair binds))]
                             [cells? (and (eq? (car f) 'var) (pair? more) (interp-cells?)
@@ -1694,7 +1864,8 @@
                             [_ (when cells? (cell! env2 (length names)))]
                             [_ (when (and top? (= fn-depth 0))
                                  (note-top! env2 names)
-                                 (note-deprecated! env2 names (reverse (cdr (reverse (cddr f))))))]
+                                 (mark-top-defs! names)
+                                 (note-deprecated! env2 names attrs))]
                             [binds (if cells? (append binds (map (lambda (n) `(,(mangle n) (jcell ,(mangle n)))) names)) binds)])
                        `(let* ,binds ,(if (null? more)
                                           (if (null? entries) last `(begin ,@entries ,last))
@@ -1708,10 +1879,17 @@
              (let loop ([fs (list f)] [more more] [ps (list cur-map)])
                (let-values ([(nxt pos) (if (and (pair? more) (not (eq? (car more) upscope-end)) (not (stop-here? 1 top?)))
                                            (fluid-let ([varfns-seen '()] [cur-map (or (map-pos (car more) env) block-map)])
-                                             (let ([d (expand-macros (car more) env)]) (values d (or (map-pos d env) cur-map))))
+                                             (let ([d ;; A call of a function of this run is not a macro call.
+                                                       (if (and (pair? (car more)) (memq (caar more) (map cadr fs)))
+                                                           (car more)
+                                                           (expand-macros (car more) env))])
+                                               (values d (or (map-pos d env) cur-map))))
                                            (values #f #f))])
                  ;; A name defined again ends the run: the redefinition shadows from there on.
+                 ;; So does the first definition of a name Janet's core has: until then the
+                 ;; name means the core one.
                  (if (and nxt (defn-form? nxt) (not (memq (cadr nxt) (map cadr fs)))
+                          (or core-code? (bound? env (cadr nxt)) (not (core-name? (cadr nxt))))
                           (not (and top? (= fn-depth 0) (macro-definition nxt))))
                      (begin
                        (count-top! top?)
@@ -1719,22 +1897,26 @@
                      (let* ([fs (reverse fs)] [names (map cadr fs)] [ps (reverse ps)]
                             [_ (when (and top? (= fn-depth 0)) (declare-top! names))]
                             [env2 (fluid-let ([top-binding? (and top? (= fn-depth 0))])
-                                    (fold-left (lambda (env n p) (fluid-let ([cur-map p]) (const! (extend env (list n) 'fn) 1))) env names ps))]
+                                    (fold-left (lambda (env d p)
+                                                 (fluid-let ([cur-map p] [shadow-ok? (shadow-attr? (defn-attrs d))])
+                                                   (const! (extend env (list (cadr d)) 'fn) 1)))
+                                               env fs ps))]
                             [_ (unless (and top? (= fn-depth 0) redef?)
                                  (for-each (lambda (d) ((if (and top? (= fn-depth 0)) note-const-def! note-local-fn!)
                                                         env2 (cadr d) (let ([fn (defn->fn d)]) `(fn ,(cadr d) ,@(cdr fn))))) fs))]
                             [lams (map (lambda (d p) (fluid-let ([defn-self (cadr d)] [cur-map p]) (lower-fn (defn->fn d) env2))) fs ps)]
+                            [_ (when (and top? (= fn-depth 0)) (mark-top-defs! names))]
                             [entries (if top? (apply append (map (lambda (d) (binding-entries (list (cadr d)) (defn-attrs d) env2)) fs)) '())])
                        (when (= fn-depth 0)
                          (when top?
                            (note-top! env2 names)
                            (for-each (lambda (d) (note-deprecated! env2 (list (cadr d)) (defn-attrs d))) fs))
-                         (for-each (lambda (n l) (ct-define! n l)) names lams))
+                         (ct-define! names lams #t))
                        `(letrec* ,(map (lambda (n l) (list (mangle n) l)) names lams)
                           ,(with-entries entries
                              (if (null? more) (mangle (car (last-pair names))) (lower-body* more env2 top?))))))))]
             [(and (pair? f) (eq? (car f) 'defmacro))
-             (when prog-lints (macro-shadow-lints! env (list (cadr f))))
+             (when (and prog-lints (not (shadow-attr? (defn-attrs f)))) (macro-shadow-lints! env (list (cadr f))))
              (define-macro! (cadr f) `(fn ,(cadr f) ,@(cdr (defn->fn f))) env)
              ;; With macex or runtime eval in the program, its macros also exist at run time, in
              ;; their environment entries; the core ones are boot.janet's (jboot-macros!).
@@ -1811,13 +1993,13 @@
   ;; form's tail calls are such (%top-tail, for stack traces).
   (define (lower-top f0 env top?)
     (let* ([f (let expand ([f f0])
-                (cond [(and (pair? f) (memq (car f) '(-> ->>)) (not (bound? env (car f))) (pair? (cdr f)) (pair? (cddr f)))
+                (cond [(and (pair? f) (memq (car f) '(-> ->>)) (special-of (car f) env) (pair? (cdr f)) (pair? (cddr f)))
                        (expand (expand-macros (thread-form (cdr f) (eq? (car f) '->>)) env))]
                       [else f]))]
            [e (lower f0 env)])
       (if (and top? (= fn-depth 0) fn-source-marks? (not ct-lowering?) (not eval-env)
                (pair? f) (not (def-form? f)) (not (defn-form? f))
-               (not (and (not (eq? (car f) 'apply)) (not (and (symbol? (car f)) (or (memq (car f) core-specials) (not (bound? env (car f)))) (special (car f)))))))
+               (not (and (not (eq? (car f) 'apply)) (or (eq? (car f) '|janetc call|) (not (special-of (car f) env))))))
           (in-module `(%top-tail ,e))
           (if (and top? (= fn-depth 0)) (in-module e) e))))
   ;; Marks the code of a module's top-level form, whose thunk is the module's (lower-program).
@@ -1830,26 +2012,34 @@
   ;; Integer results are normalized to the +/-2^53 range Janet's doubles represent exactly.
   (define fast-ops '((+ + . #t) (- - . #t) (* * . #t) (< fx< . #f) (> fx> . #f) (<= fx<= . #f) (>= fx>= . #f) (= fx= . #f)))
 
+  (define (lower-symbol x env)
+    (cond [(bound? env x)
+           (note-ref! env x)
+           (case (kind env x)
+             [(ref) `(%ref-get ,(mangle x))]
+             [(late) `(jlate-ref ',(late-key x))]
+             [else (if (cell? env x) `(jcell-ref ,(mangle x)) (mangle x))])]
+          [(shadowed-builtin env x)]
+          ;; A macro used as a value (as in ~(,defn ...)) is its expander function, as in Janet.
+          [(and (not core-code?) (hashtable-ref macros x #f)) => (lambda (m) (value-ref m env))]
+          [(hashtable-ref core-macros x #f)
+           => (lambda (m) (if ct-lowering? `',m `(jmacro-value ',(core-public x))))]
+          ;; The prelude's templates name core macros for as-macro: no need of boot.janet's.
+          [(and core-code? ct-lowering? (special-macro? x)) `',(core-expander x)]
+          ;; As a value, - is corelib's varop: one argument x gives (- 0 x), where a direct
+          ;; call (- x) is compiled to x times -1.
+          [(builtin-of x env) => (lambda (b) (if (eq? b '-) 'jminus-fn (rt-name b)))]
+          [(and (memq (public-name x) eval-names) (core-visible? x)) (rt-name (public-name x))]
+          ;; A core name's own definition, whatever the environment has.
+          [(core-bound? x env) (mangle x)]
+          [(and free-symbol-hook (not core-code?) (free-symbol-hook x))]
+          [(and (core-visible? x) (or (special-macro? (public-name x)) (hashtable-contains? prelude-public x))) `(jmacro-value ',(public-name x))]
+          [(and (not free-symbol-hook) (runtime-prefixed? x)) `(jmodule-ref ',x)]
+          [else (fail "unknown symbol ~a" (public-name x))]))
+
   (define (lower x env)
     (cond
-      [(symbol? x)
-       (cond [(bound? env x) (note-ref! env x) (cond [(eq? (kind env x) 'ref) `(%ref-get ,(mangle x))] [(eq? (kind env x) 'late) `(jlate-ref ',(late-key x))] [(cell? env x) `(jcell-ref ,(mangle x))] [else (mangle x)])]
-             [(shadowed-builtin env x)]
-             ;; As a value, - is corelib's varop: one argument x gives (- 0 x), where a direct
-             ;; call (- x) is compiled to x times -1.
-             [(and (eq? x '-) (hashtable-ref (builtins) x #f) (not eval-isolated?)) 'jminus-fn]
-             [(and (hashtable-ref (builtins) x #f) (not eval-isolated?)) (rt-name x)]
-             [(and ct-lowering? (hashtable-ref macros x #f)) => (lambda (m) `',m)]
-             [(memq x eval-names) (rt-name x)]
-             [(and free-symbol-hook (free-symbol-hook x))]
-             ;; A macro used as a value (as in ~(,defn ...)) is its expander function, as in Janet.
-             [(or (hashtable-ref macros x #f) (special-macro? x))
-              (let ([m (hashtable-ref macros x #f)])
-                (cond [(and free-symbol-hook m (not (hashtable-ref eval-loaded x #f))) `',m]
-                      [(and m (not free-symbol-hook)) (value-ref m env)]
-                      [else `(jmacro-value ',x)]))]
-             [(and (not free-symbol-hook) (runtime-prefixed? x)) `(jmodule-ref ',x)]
-             [else (fail "unknown symbol ~a" x)])]
+      [(symbol? x) (lower-symbol (canon x env) env)]
       [(jkw? x) (kw-ref x)]
       ;; emit.c loads an integer-valued literal in int16 range with JOP_LOAD_INTEGER, so an
       ;; evaluated -0.0 literal is +0 (quoted data and scan-number keep the sign).
@@ -1906,28 +2096,29 @@
         `(%pos ,(car cur-map) ,(cdr cur-map) ,e)
         e))
   (define (lower-list** x env)
-    (let ([head (car x)] [args (cdr x)])
+    (let ([head (canon-head (car x) env)] [args (cdr x)])
       (cond
         [(macro-form? x env) (lower (expand-macros x env) env)]
-        [(and (symbol? head) (or (memq head core-specials) (not (bound? env head))) (special head))
+        [(special-of head env)
          => (lambda (h)
               (set! last-special-form x)
-              (when (list? args) (check-special-arity head args))
+              (when (list? args) (check-special-arity (public-name head) args))
               (let ([e (h args env)]) (if (and fn-source-marks? (not ct-lowering?) (not (memq head '(quote quasiquote fn def var do)))) (placed e) e)))]
-        [else
-         ;; A call in a program form records its position for stack traces (%at in a
-         ;; function, %at0 in a top-level form; see lower-program).
-         ;; A form without a position (a macro made it) is at the enclosing form's.
-         (let ([p (and fn-source-marks? (not ct-lowering?) cur-map)])
-           (when p (set! last-pos p))
-           (let ([c (if (jkw? head)
-                        (let ([las (map (lambda (a) (lower a env)) args)])
-                          (call-arity-check! head args env)
-                          (ordered '$method (cons (kw-ref head) las)))
-                        (lower-call head args env))])
-             (cond [(not p) c]
-                   [(> fn-depth 0) `(%at ,(car p) ,(cdr p) ,c)]
-                   [else `(%at0 ,(car p) ,(cdr p) ,c)])))])))
+        [else (lower-application head args env)])))
+  ;; A call in a program form records its position for stack traces (%at in a function, %at0 in
+  ;; a top-level form; see lower-program). A form without a position (a macro made it) is at the
+  ;; enclosing form's.
+  (define (lower-application head args env)
+    (let ([p (and fn-source-marks? (not ct-lowering?) cur-map)])
+      (when p (set! last-pos p))
+      (let ([c (if (jkw? head)
+                   (let ([las (map (lambda (a) (lower a env)) args)])
+                     (call-arity-check! head args env)
+                     (ordered '$method (cons (kw-ref head) las)))
+                   (lower-call head args env))])
+        (cond [(not p) c]
+              [(> fn-depth 0) `(%at ,(car p) ,(cdr p) ,c)]
+              [else `(%at0 ,(car p) ,(cdr p) ,c)]))))
 
   ;; [a ;b] and @[;b c]: elements, with ;x spliced in, left to right.
   ;; An empty [] is the same constant as '(), as Janet's constant pool makes them one value.
@@ -2084,8 +2275,7 @@
                   [(procedure? v) (procedure-call-info v)]
                   [(or (number? v) (string? v) (jkw? v) (boolean? v) (symbol? v)) (list v)]
                   [else #f]))]
-         [(and (hashtable-ref (builtins) head #f) (not eval-isolated?) (not (shadowed-builtin env head)))
-          (hashtable-ref boot-fn-arities head #f)]
+         [(builtin-of head env) => (lambda (b) (hashtable-ref boot-fn-arities b #f))]
          [else #f])]
       [(or (number? head) (string? head) (jkw? head) (boolean? head)) (list head)]
       [(procedure? head) (procedure-call-info head)]
@@ -2112,10 +2302,10 @@
              [(fn-form-arity head env)
               => (lambda (info) (and (or (< n (vector-ref info 2)) (and (>= (vector-ref info 3) 0) (> n (vector-ref info 3))))
                                      (vector-ref info 1)))]
-             [(and (symbol? head) (hashtable-ref (builtins) head #f) (not eval-isolated?) (not (shadowed-builtin env head))
-                   (builtin-procedure? head))
-              (let ([v (runtime-value (rt-name head))])
-                (and (procedure? v) (not (logbit? n (procedure-arity-mask v))) #t))]
+             [(builtin-of head env)
+              => (lambda (b)
+                   (let ([v (runtime-value (rt-name b))])
+                     (and (procedure? v) (not (logbit? n (procedure-arity-mask v))) #t)))]
              [else #f]))))
   (define (call-arity-check! head args env)
     (let ([info (callee-const-info head env)])
@@ -2155,18 +2345,6 @@
                   (unless (or (and (jkw? k) (exists (lambda (m) ($= k m)) named)) (pair? k) (vector? k))
                     (lint "unused named argument ~a to function ~a" ($describe k) ($describe f))))
                 (loop (if (pair? (cdr ks)) (cddr ks) '())))))))))
-  (define (lower-call head args env)
-    (define (splice? a) (and (pair? a) (eq? (car a) 'splice)))
-    ;; A core function a macro unquoted into its expansion (,resume f), called as by its name.
-    (define core-name
-      (and (procedure? head)
-           (let ([p (find (lambda (p) (eq? (cdr p) (rt-name (car p)))) (hashtable-ref value-names head '()))])
-             (and p (car p)))))
-    (if (and core-name (not (exists splice? args)))
-        (if (or (bound? env core-name) (shadowed-builtin env core-name))
-            (ordered (rt-name core-name) (map (lambda (a) (lower a env)) args))
-            (lower-call core-name args env))
-        (lower-call* head args env)))
   ;; An arithmetic operator whose second operand is a constant integer in -128..127 is one of
   ;; the VM's immediate instructions (cfuns.c opreduce, can_slot_be_imm), which look for a
   ;; method of the first operand only.
@@ -2184,18 +2362,21 @@
     (if (and (assq head imm-ops) (imm-arg? arg env))
         `(if (number? ,a) (,(rt-name head) ,a ,b) ,(imm-fail head a b))
         `(,(rt-name head) ,a ,b)))
-  (define (lower-call* head args env)
+  (define (lower-call head args env)
     (define (splice? a) (and (pair? a) (eq? (car a) 'splice)))
+    ;; Janet compiles the callee first: its error comes before one in the arguments.
+    (define callee (and (symbol? head) (not (bound? env head)) (lower-symbol head env)))
+    (define (callee-code) (or callee (lower head env)))
     (when (and eval-env (symbol? head) (not (bound? env head)) (not (exists splice? args)))
       (call-lints head args))
-    (let ([largs (map (lambda (a) (if (splice? a) #f (lower a env))) args)])
+    (let ([largs (map (lambda (a) (if (splice? a) #f (lower a env))) args)] [builtin (builtin-of head env)])
       (call-arity-check! head args env)
       (cond
         [(runtime-arity-mismatch head args env)
          => (lambda (expected)
               (let ([f (temp "f")])
                 (let-values ([(ts binds) (bind-temps largs)])
-                  `(let* ([,f ,(lower head env)] ,@binds)
+                  `(let* ([,f ,(callee-code)] ,@binds)
                      ($arity-fail ,f ,(length args) ,@(if (fixnum? expected) (list expected) '()))))))]
         [(exists splice? args)
          ;; Janet evaluates the callee, then each argument left to right, but reads a bare
@@ -2210,11 +2391,10 @@
                                      (cons code #f)
                                      (let ([t (temp "a")]) (cons t `[,t ,code])))))
                              args largs)])
-           `(let* ([,f ,(lower head env)] ,@(filter values (map cdr pieces)))
+           `(let* ([,f ,(callee-code)] ,@(filter values (map cdr pieces)))
               ($apply ,f (append ,@(map car pieces) '()))))]
-        [(and (symbol? head) (not (bound? env head)) (not eval-isolated?) (assq head fast-ops) (= (length args) 2)
-              (not (shadowed-builtin env head)))
-         (let* ([a (temp "x")] [b (temp "y")] [spec (cdr (assq head fast-ops))] [fast (if (eq? head '*) `(jmul ,a ,b) `(,(car spec) ,a ,b))])
+        [(and builtin (assq builtin fast-ops) (= (length args) 2))
+         (let* ([head builtin] [a (temp "x")] [b (temp "y")] [spec (cdr (assq head fast-ops))] [fast (if (eq? head '*) `(jmul ,a ,b) `(,(car spec) ,a ,b))])
            ;; A bare variable is read when Janet pushes the operands, after the other one is
            ;; evaluated: (+ x (do (set x 1) x)) is 2.
            `(let* ,(if (and (simple? (car largs)) (not (simple? (cadr largs))))
@@ -2226,8 +2406,7 @@
                   ,(arith-slow head a b (cadr args) env)))))]
         ;; (+ a b c ...) is Janet's left fold of binary ops over the already evaluated arguments,
         ;; so each step gets the binary fast path. (- 0) is -0.0 in Janet, so zero takes the runtime path.
-        [(and (symbol? head) (memq head '(+ - *)) (not (bound? env head)) (not eval-isolated?)
-              (not (shadowed-builtin env head)) (or (> (length args) 2) (and (eq? head '-) (= (length args) 1))))
+        [(and builtin (memq builtin '(+ - *)) (or (> (length args) 2) (and (eq? builtin '-) (= (length args) 1))))
          (let-values ([(ts binds) (bind-temps largs)])
            (if (null? (cdr ts))
                `(let* ,binds (if (and (fixnum? ,(car ts)) (not (fx= ,(car ts) 0))) (- ,(car ts)) ($- ,(car ts))))
@@ -2235,17 +2414,16 @@
                   ,(fold-left (lambda (acc t arg)
                                 (let ([x (temp "x")])
                                   `(let ([,x ,acc])
-                                     (if (and (fixnum? ,x) (fixnum? ,t)) ,(if (eq? head '*) `(jmul ,x ,t) `(jnorm (,head ,x ,t)))
-                                         ,(arith-slow head x t arg env)))))
+                                     (if (and (fixnum? ,x) (fixnum? ,t)) ,(if (eq? builtin '*) `(jmul ,x ,t) `(jnorm (,builtin ,x ,t)))
+                                         ,(arith-slow builtin x t arg env)))))
                               (car ts) (cdr ts) (cdr args)))))]
-        [(and (symbol? head) (not (bound? env head)) (hashtable-ref (builtins) head #f) (not eval-isolated?) (builtin-procedure? head)
-              (not (shadowed-builtin env head)))
+        [(and builtin (builtin-procedure? builtin))
          ;; %bcall gives calls of runtime builtins the trace/debug/fbreak entry hook that
          ;; compiled named functions have (see lower-program).
          (let-values ([(ts binds) (bind-temps largs)])
-           (let ([call `(%bcall ,(rt-name head) ,(symbol->string head) ,(if (imm-op? head args env) '() binds) ,ts)])
-             (if (imm-op? head args env)
-                 `(let* ,binds (if (number? ,(car ts)) ,call ,(imm-fail head (car ts) (cadr ts))))
+           (let ([call `(%bcall ,(rt-name builtin) ,(symbol->string builtin) ,(if (imm-op? builtin args env) '() binds) ,ts)])
+             (if (imm-op? builtin args env)
+                 `(let* ,binds (if (number? ,(car ts)) ,call ,(imm-fail builtin (car ts) (cadr ts))))
                  call)))]
         [(and (symbol? head) (eq? (kind env head) 'fn))
          (note-ref! env head)
@@ -2264,7 +2442,7 @@
          ;; Unknown callee: a procedure, or a data structure/keyword used as a lookup.
          (let ([f (temp "f")])
            (let-values ([(ts binds) (bind-temps largs)])
-             `(let* ([,f ,(lower head env)] ,@binds)
+             `(let* ([,f ,(callee-code)] ,@binds)
                 (if (procedure? ,f) (,f ,@ts) ($apply-ds ,f (list ,@ts))))))])))
 
   ;; ---- special forms -----------------------------------------------------------------------
@@ -2315,7 +2493,7 @@
              `(let ([,t ,(lower val env)])
                 ,(if (symbol? e) `(jmodule-set! ',target ,t) `($put ',($get e ($kw "ref")) 0 ,t))
                 ,t)))]
-      [(and short-fn-body? (pair? target) (memq (car target) '(++ -- += -= *= /=)) (not (bound? env (car target))))
+      [(and short-fn-body? (pair? target) (memq (car target) '(++ -- += -= *= /=)) (not (user-binding? (car target))))
        (fail "expected 2 element tuple for l-value to set")]
       [(tuple-form? target)
        (unless (= (length (tuple-items target)) 2) (fail "expected 2 element tuple for l-value to set"))
@@ -2418,6 +2596,13 @@
                                                [(and (jkw? (car a)) (string=? (jkw-name (car a)) "fresh")) (jtruthy (cadr a))]
                                                [else (loop (cddr a))]))))
 
+  ;; The start of a call of core macro name in a rewrite of a boot.janet macro that calls it as
+  ;; (as-macro ,name ...): as-macro is a plain name there, so a program's own as-macro applies.
+  (define (via-as-macro name)
+    (if (user-binding? 'as-macro) `(as-macro ,(jmacro-value name)) (list (core-sym name))))
+  (define (repeat-form n body)
+    (let ([i (jgensym)])
+      `(do (var ,i ,n) (%%while (,(core-sym '>) ,i 0) ,@body (,@(via-as-macro '--) ,i)))))
   ;; (loop [bindings & modifiers] body): rewritten into the internal loops below. Each binding
   ;; level that a :while/:until/:iterate may cut short is wrapped in an escape (%%block).
   (define (loop-forms specs body)
@@ -2451,12 +2636,12 @@
            (case (string->symbol name)
              [(while) `(if ,arg ,rest ,(exit))]
              [(until) `(if ,arg ,(exit) ,rest)]
-             [(let) `(let ,arg ,rest)]
+             [(let) `(,@(via-as-macro 'let) ,arg ,rest)]
              [(before) `(do ,arg ,rest)]
              [(after) `(do ,rest ,arg)]
-             [(repeat) `(%%repeat ,arg ,rest)]
-             [(when) `(when ,arg ,rest)]
-             [(unless) `(unless ,arg ,rest)]
+             [(repeat) (if (user-binding? 'as-macro) (repeat-form arg (list rest)) `(%%repeat ,arg ,rest))]
+             [(when) `(,@(via-as-macro 'when) ,arg ,rest)]
+             [(unless) `(,@(via-as-macro 'unless) ,arg ,rest)]
              [else (macro-fail "unexpected loop modifier ~a" name)]))]
         [else
          (unless (and (pair? (cdr specs)) (pair? (cddr specs)) (jkw? (cadr specs)))
@@ -2472,7 +2657,7 @@
                         [(range-to) (range-loop pat arg '<= '+ inner)]
                         [(down) (range-loop pat arg '> '- inner)]
                         [(down-to) (range-loop pat arg '>= '- inner)]
-                        [(iterate) `(%%while #t (def ,pat ,arg) (if (nil? ,pat) (%%exit ,blk) ,inner))]
+                        [(iterate) `(%%while #t (def ,pat ,arg) (if (,(core-sym 'nil?) ,pat) (%%exit ,blk) ,inner))]
                         [else (macro-fail "unexpected loop verb ~a" (jkw-name verb))])])
            (if blk `(%%block ,blk ,form) form))])))
 
@@ -2556,6 +2741,144 @@
             ,fail-expr)]
       [else `(if ,(equal-test v pat (lower pat env)) ,(k env) ,fail-expr)]))
 
+  ;; ---- boot.janet's match ----
+  ;; The macro's own expansion of (match x cases...), for the bytecode compiler (janetc bytecode)
+  ;; and for a program that binds = or and, which the expansion names plainly. core gives what
+  ;; an unquoted core function stands for.
+  (define (bt . xs) (vector->immutable-vector (list->vector xs)))
+  (define (indexed->list x)
+    (cond [(vector? x) (vector->list x)] [(or (pair? x) (null? x)) x] [(jarray? x) ($->list x)] [else #f]))
+  (define (idempotent? x)
+    (not (or (jarray? x) (pair? x) (null? x) (vector? x) (hashtable? x) (jbuffer? x) (symbol? x))))
+  (define (expand-match x cases core fail)
+    (let* ([n (length cases)] [oddlen (odd? n)]
+           [else-form (if oddlen (list-ref cases (- n 1)) jnil)]
+           [patterns (let loop ([l (if oddlen (list-head cases (- n 1)) cases)])
+                       (cond [(null? l) '()]
+                             [(null? (cdr l)) (list (list (car l) jnil))]
+                             [else (cons (list (car l) (cadr l)) (loop (cddr l)))]))]
+           [x-sym (if (idempotent? x) x (jgensym))]
+           [accum '()]                       ; reversed
+           [symbols (list (cons (cons jnil jnil) x-sym))]
+           [length-symbols '()]
+           [branch (list 'branch)]
+           [jget (core 'get)] [jeq (core '=)])
+      (define (emit! f) (set! accum (cons f accum)))
+      (define (tup? p) (or (pair? p) (vector? p) (null? p)))
+      (define (tup p) (if (vector? p) (vector->list p) p))
+      (define (isarr? p) (or (jarray? p) (vector? p)))
+      (define (dict? p) (or (jstruct? p) (jtable? p)))
+      (define (dict-pairs p) (map (lambda (k) (cons k ($get p k))) ($->list ($keys p))))
+      (define (quoted? p) (and (tup? p) (= (length (tup p)) 2) (eq? (car (tup p)) 'quote)))
+      (define (unify? p) (and (tup? p) (= (length (tup p)) 2) (eq? (car (tup p)) '@)))
+      (define (get-sym parent key)
+        (let ([e (assoc (cons parent key) symbols)])
+          (if e (cdr e)
+              (let ([s (jgensym)])
+                (set! symbols (append symbols (list (cons (cons parent key) s))))
+                (emit! `(def ,s (,jget ,parent ,key)))
+                s))))
+      (define (get-length-sym parent)
+        (let ([e (assq parent length-symbols)])
+          (if e (cdr e)
+              (let ([s (jgensym)])
+                (set! length-symbols (cons (cons parent s) length-symbols))
+                (emit! `(def ,s (if (,(core 'indexed?) ,parent) (,(core 'length) ,parent))))
+                s))))
+      ;; b2g / gun: ordered alists symbol -> list of slots (mutable boxes as pairs).
+      (define (push-binding! tbl-box k v)
+        (let ([e (assq k (car tbl-box))])
+          (if e (set-cdr! e (append (cdr e) (list v)))
+              (set-car! tbl-box (append (car tbl-box) (list (cons k (list v))))))))
+      (define (visit1 b2g parent key pattern)
+        (unless (eq? pattern '_)
+          (let ([s (get-sym parent key)])
+            (cond
+              [(symbol? pattern) (push-binding! b2g pattern s)]
+              [(quoted? pattern) (void)]
+              [(dict? pattern) (for-each (lambda (kv) (visit1 b2g s (car kv) (cdr kv))) (dict-pairs pattern))]
+              [(isarr? pattern)
+               (get-length-sym s)
+               (let ([l (indexed->list pattern)])
+                 (let loop ([ps l] [i 0])
+                   (when (pair? ps)
+                     (let ([sub (car ps)])
+                       (cond
+                         [(eq? sub '&)
+                          (when (null? (cdr ps)) (fail "expected symbol following & in pattern"))
+                          (when (pair? (cddr ps)) (fail "expected a single symbol follow '& in pattern, found ~a" ($describe (apply bt (cdr ps)))))
+                          (unless (symbol? (cadr ps)) (fail "expected symbol following & in pattern, found ~a" ($describe (cadr ps))))
+                          (let ([e (assq (cadr ps) (car b2g))] [v (list `(,(core 'slice) ,s ,i))])
+                            (if e (set-cdr! e v) (set-car! b2g (append (car b2g) (list (cons (cadr ps) v))))))]
+                         [(eq? sub '$)
+                          (unless (null? (cdr ps)) (fail "expected $ to be last symbol in pattern"))]
+                         [else (visit1 b2g s i sub) (loop (cdr ps) (+ i 1))])))))]
+              [(unify? pattern) (void)]
+              [(and (tup? pattern) (>= (length (tup pattern)) 2)) (visit1 b2g parent key (car (tup pattern)))]
+              [else (void)]))))
+      (define (index-of x l) (let loop ([l l] [i 0]) (cond [(null? l) #f] [(eq? (car l) x) i] [else (loop (cdr l) (+ i 1))])))
+      (define anda '())                  ; reversed
+      (define (push-and! f) (set! anda (cons f anda)))
+      (define preds '())                 ; in order
+      (define (visit2 gun parent key pattern)
+        (unless (eq? pattern '_)
+          (let ([s (get-sym parent key)])
+            (when (isarr? pattern)
+              (let* ([l (indexed->list pattern)] [amp (index-of '& l)] [dol (index-of '$ l)])
+                (push-and! (get-length-sym s))
+                (push-and! `(,(core (if dol '= '<=)) ,(or dol amp (length l)) ,(get-length-sym s)))))
+            (cond
+              [(dict? pattern)
+               (for-each (lambda (kv)
+                           (push-and! `(,(core 'not=) ,jnil ,(get-sym s (car kv))))
+                           (visit2 gun s (car kv) (cdr kv)))
+                         (dict-pairs pattern))]
+              [(isarr? pattern)
+               (let loop ([ps (indexed->list pattern)] [i 0])
+                 (when (and (pair? ps) (not (memq (car ps) '($ &))))
+                   (visit2 gun s i (car ps))
+                   (loop (cdr ps) (+ i 1))))]
+              [(symbol? pattern) (void)]
+              [(quoted? pattern) (push-and! `(= ,s ,pattern))]
+              [(unify? pattern) (push-binding! gun (cadr (tup pattern)) s)]
+              [(and (tup? pattern) (>= (length (tup pattern)) 2))
+               (set! preds (append preds (cdr (tup pattern))))
+               (visit2 gun parent key (car (tup pattern)))]
+              [else (push-and! `(= ,s ,pattern))]))))
+      (define (jless? a b) (< ($cmp a b) 0))
+      (unless (eq? x x-sym) (emit! `(def ,x-sym ,x)))
+      (for-each
+        (lambda (pe)
+          (let ([b2g (list '())] [gun (list '())] [pattern (car pe)] [expression (cadr pe)])
+            (set! preds '())
+            (set! anda '())
+            (visit1 b2g jnil jnil pattern)
+            (visit2 gun jnil jnil pattern)
+            (let* ([unify (append
+                            (filter (lambda (u) u)
+                                    (map (lambda (e) (and (> (length (cdr e)) 1) `(,jeq ,@(cdr e)))) (car b2g)))
+                            (map (lambda (e) `(,jeq ,(car e) ,@(cdr e))) (car gun)))]
+                   [unify (sort (lambda (a b) (jless? (apply bt (cdr a)) (apply bt (cdr b)))) unify)]
+                   [sorted (sort (lambda (a b) (jless? (car a) (car b))) (car b2g))]
+                   [defs (map (lambda (e) `(def ,(car e) ,(cadr e))) sorted)]
+                   [unused-defs (map (lambda (e) `(def ,(car e) ,($kw "unused") ,(cadr e))) sorted)]
+                   [conds (append (reverse anda) unify
+                                  (if (null? preds) '() (list `(do ,@unused-defs (and ,@preds)))))])
+              (emit! branch)
+              (emit! `(and ,@conds))
+              (emit! `(do ,@(if (null? preds) defs unused-defs) ,expression)))))
+        patterns)
+      ;; accum is reversed already: walk it in that order, as boot.janet walks (reverse accum).
+      (let loop ([els accum] [stack (list else-form)])   ; stack: top first
+        (if (null? els)
+            `(do ,@stack)
+            (if (eq? (car els) branch)
+                (let* ([condition (car stack)] [truthy (cadr stack)] [rest (cddr stack)]
+                       [if-form `(if ,condition ,truthy
+                                     ,(case (length rest) [(0) jnil] [(1) (car rest)] [else `(do ,@rest)]))])
+                  (loop (cdr els) (list if-form)))
+                (loop (cdr els) (cons (car els) stack)))))))
+
   (define (lower-while a env)
     (let ([lp (temp "loop")])
       (while-fn `(let ,lp () (if ,(truthy (lower (car a) env)) (begin ,(lower-body (cdr a) env) (,lp)) (void))))))
@@ -2605,10 +2928,15 @@
       [(do) (lambda (a env) (lower-body a env))]
       [(def var def- var-) (lambda (a env) (expr-def (cons name a) env))]
       [(defn defmacro defn- defmacro- import use)
-       (lambda (a env) (lower-body (list (cons name a)) env))]
+       (lambda (a env) (lower-body (list (cons (core-sym name) a)) env))]
+      ;; A call of the program's own function that has a definer's name (see expand-macros).
+      [(|janetc call|) (lambda (a env) (lower-application (car a) (cdr a) env))]
+      ;; (%%core name args ...), in a prelude template: core macro name, where boot.janet's
+      ;; template has none.
+      [(%%core) (lambda (a env) (lower (cons (core-sym (car a)) (cdr a)) env))]
       [(upscope) (lambda (a env) (lower-body a env))]
       ;; Placed by lower-program between the prelude and the program's forms.
-      [(|janetc user code|) (lambda (a env) (set! base-env env) (set! base-macros (hashtable-copy macros #t)) (set! base-macro-table (hashtable-copy (jmacro-table) #t)) (set! fn-source-marks? #t) (set! ref-vars? ref-vars-wanted) (set! interp-fibers? interp-wanted) '(void))]
+      [(|janetc user code|) (lambda (a env) (set! core-code? #f) (set! base-env env) (set! base-macro-table (hashtable-copy (jmacro-table) #t)) (set! fn-source-marks? #t) (set! ref-vars? ref-vars-wanted) (set! interp-fibers? interp-wanted) '(void))]
       ;; Placed before the import* of a native module; the driver links (janet cmod) for it.
       [(|janetc native module|) (lambda (a env) '(jcmod-install!))]
       ;; The program's last form when its source may bind main: as cli-main's run-main, main is
@@ -2622,7 +2950,7 @@
       ;; Emitted after the prelude definitions a program uses: (janetc register-core name)
       ;; puts the prelude function in the core registry under its Janet name (see
       ;; jregister-core! in the runtime). The space keeps the form unspellable in Janet source.
-      [(|janetc register-core|) (lambda (a env) `(jregister-core! ',(car a) ,(lower (car a) env)))]
+      [(|janetc register-core|) (lambda (a env) `(jregister-core! ',(public-name (car a)) ,(lower (car a) env)))]
       ;; Installs boot.janet's macros for macex1 and dyn, in this process too, where macros of
       ;; the program (or, under runtime eval, the running code) may call macex.
       [(|janetc boot-macros|)
@@ -2631,24 +2959,7 @@
          `(jboot-macros! (,(mangle boot-macros-name))))]
       ;; A prelude function's call that boot.janet makes as a tail call (stack traces).
       [(%%tail) (lambda (a env) (let ([e (lower (car a) env)]) (if (> fn-depth 0) `(%at 0 0 ,e) e)))]
-      ;; boot.janet: (as-macro f & args) is (f ;args), expanded at compile time. f is a macro's
-      ;; function value, typically a macro unquoted into a template: (as-macro ,assert x).
-      [(as-macro)
-       (lambda (a env)
-         (let ([f (cond [(procedure? (car a)) (car a)]
-                        ;; boot.janet calls f itself: a symbol called with arguments looks up its
-                        ;; argument (a macro's name is not resolved), as real Janet fails here.
-                        [(and (symbol? (car a)) (pair? (cdr a)))
-                         (fail "(macro) expected string, symbol, keyword, array, tuple, table, struct or buffer, got ~a" ($describe (cadr a)))]
-                        [(and (symbol? (car a)) (hashtable-ref macros (car a) #f))]
-                        [else (fail "as-macro: ~a is not a macro or compile-time function" ($describe (car a)))])])
-           ;; A core macro janetc lowers itself: as if named.
-           (cond [(or (jboot-macro-name f) (hashtable-ref core-expander-names f #f))
-                  => (lambda (n)
-                       (cond [(hashtable-ref macros n #f) (lower (apply f (cdr a)) env)]
-                             [(special-macro? n) ((special n) (cdr a) env)]
-                             [else (lower (apply f (cdr a)) env)]))]
-                 [else (lower (macro-result (apply f (cdr a))) env)])))]
+      [(as-macro) (lambda (a env) (lower (expand-as-macro (cons name a)) env))]
       ;; A def in the condition is visible in both branches (specials.c janetc_if condscope).
       [(if) (lambda (a env)
               (dead-code-lint! (car a) (cdr a) env)
@@ -2666,7 +2977,10 @@
                         (cond [(null? cs) '(void)]
                               [(null? (cdr cs)) (lower (car cs) env)]
                               [else `(if ,(equal-test t (car cs) (lower (car cs) env)) ,(lower (cadr cs) env) ,(loop (cddr cs)))])))))]
-      [(match) lower-match]
+      [(match) (lambda (a env)
+                 (if (or (user-binding? '=) (user-binding? 'and))
+                     (lower (expand-match (car a) (cdr a) core-sym fail) env)
+                     (lower-match a env)))]
       [(and) (lambda (a env)
                (let loop ([a a])
                  (cond [(null? a) #t] [(null? (cdr a)) (lower (car a) env)]
@@ -2681,13 +2995,14 @@
                  (lower-body (let loop ([bs bs]) (if (null? bs) (cdr a) (cons `(def ,(car bs) ,(cadr bs)) (loop (cddr bs)))))
                              env)))]
       [(set) (lambda (a env) (lower-set (car a) (cadr a) env))]
-      [(++ --) (lambda (a env) (lower-set (car a) (list (if (eq? name '++) '+ '-) (car a) 1) env))]
+      [(++ --) (lambda (a env) (lower-set (car a) (list (core-sym (if (eq? name '++) '+ '-)) (car a) 1) env))]
       [(+= -= *= /=) (lambda (a env)
-                       (lower-set (car a) (list (string->symbol (substring (symbol->string name) 0 1)) (car a) (cadr a)) env))]
+                       (lower-set (car a) (list (core-sym (string->symbol (substring (symbol->string name) 0 1))) (car a) (cadr a)) env))]
       ;; User-facing loops own `break`; the %% variants are the targets of `loop` rewriting and do not.
       [(while) (lambda (a env) (with-break (lambda () (with-scope-defs (car a) env (lambda (env) (lower-while a env))))))]
       [(%%while) lower-while]
-      [(repeat) (lambda (a env) (with-break (lambda () (lower-repeat a env))))]
+      [(repeat) (lambda (a env)
+                  (with-break (lambda () (if (user-binding? 'as-macro) (lower (repeat-form (car a) (cdr a)) env) (lower-repeat a env)))))]
       [(%%repeat) lower-repeat]
       [(for) (lambda (a env)
                (with-break
@@ -2725,14 +3040,14 @@
                   (lambda () `(begin ,(lower (loop-forms (tuple-items (car a)) (cdr a)) env) (void)))))]
       [(seq) (lambda (a env)
                (let ([acc (jgensym)])
-                 (lower `(do (def ,acc (array)) (loop ,(car a) (array/push ,acc (do ,@(cdr a)))) ,acc) env)))]
-      [(generate) (lambda (a env) (lower `(fiber/new (fn ,($kw "generate") #() (loop ,(car a) (yield (do ,@(cdr a)))))) env))]
-      [(coro) (lambda (a env) (lower `(fiber/new (fn ,($kw "coro") #() ,@a)) env))]
+                 (lower `(do (def ,acc (,(core-sym 'array))) (,@(via-as-macro 'loop) ,(car a) (,(core-sym 'array/push) ,acc (do ,@(cdr a)))) ,acc) env)))]
+      [(generate) (lambda (a env) (lower `(,(core-sym 'fiber/new) (fn ,($kw "generate") #() (,@(via-as-macro 'loop) ,(car a) (,(core-sym 'yield) (do ,@(cdr a)))))) env))]
+      [(coro) (lambda (a env) (lower `(,(core-sym 'fiber/new) (fn ,($kw "coro") #() ,@a)) env))]
       ;; boot.janet: (ev/spawn & body) is (ev/go (fn [&] ;body)); ev/do-thread and ev/spawn-thread
       ;; are (ev/thread (fn [&] ;body)), the latter with :n. ev/gather is a prelude macro.
-      [(ev/spawn) (lambda (a env) (lower `(ev/go (fn ,($kw "spawn") #() ,@a)) env))]
-      [(ev/do-thread) (lambda (a env) (lower `(ev/thread (fn ,($kw "do-thread") #() ,@a)) env))]
-      [(ev/spawn-thread) (lambda (a env) (lower `(ev/thread (fn ,($kw "spawn-thread") #() ,@a) ,jnil ,($kw "n")) env))]
+      [(ev/spawn) (lambda (a env) (lower `(,(core-sym 'ev/go) (fn ,($kw "spawn") #() ,@a)) env))]
+      [(ev/do-thread) (lambda (a env) (lower `(,(core-sym 'ev/thread) (fn ,($kw "do-thread") #() ,@a)) env))]
+      [(ev/spawn-thread) (lambda (a env) (lower `(,(core-sym 'ev/thread) (fn ,($kw "spawn-thread") #() ,@a) ,jnil ,($kw "n")) env))]
       ;; (try body ([err fib] catch...)): err and fib are optional. Without fib the error is
       ;; caught in place; with fib the body runs in a fiber, as boot.janet's try does, so fib
       ;; names the fiber that raised. The body is a function's in boot.janet: a break leaves it.
@@ -2743,11 +3058,14 @@
                                     [(pair? b) b]
                                     [(jarray? b) ($->list b)]
                                     [else (fail "try: the first element of the catch form must be a tuple")]))])
-                 (if (and (pair? bind) (pair? (cdr bind)))
+                 (if (or (and (pair? bind) (pair? (cdr bind))) (user-binding? 'let))
+                     ;; boot.janet's expansion names let plainly, so a program's own let applies.
                      (let ([r (jgensym)] [f (jgensym)])
-                       (lower `(let #(,f (fiber/new (fn ,($kw "try") #() ,(car a)) ,($kw "ie")) ,r (resume ,f))
-                                 (if (= (fiber/status ,f) ,($kw "error"))
-                                   (do (def ,(car bind) ,r) (def ,(cadr bind) ,f) ,@(cdr handler))
+                       (lower `(let #(,f (,(core-sym 'fiber/new) (fn ,($kw "try") #() ,(car a)) ,($kw "ie")) ,r (,(core-sym 'resume) ,f))
+                                 (if (,(core-sym '=) (,(core-sym 'fiber/status) ,f) ,($kw "error"))
+                                   (do ,@(if (pair? bind) `((def ,(car bind) ,r)) '())
+                                       ,@(if (and (pair? bind) (pair? (cdr bind))) `((def ,(cadr bind) ,f)) '())
+                                       ,@(cdr handler))
                                    ,r))
                               env))
                      (let ([v (temp "t")])
@@ -2778,9 +3096,34 @@
   ;; Lowers a whole file to `(jmain (lambda () ...))`, with keywords hoisted. `dir` is where
   ;; relative imports resolve.
   ;; ---- prelude ----------------------------------------------------------------------------
-  ;; Prelude definitions the program needs: those whose names it (or a module it imports, or
-  ;; another needed prelude definition) mentions and does not define itself. Mentions are
-  ;; found syntactically, so a local binding that shadows a prelude name only costs code size.
+  ;; Whether Janet's core environment has a binding x.
+  (define (core-name? x)
+    (and (or (hashtable-ref (builtins) x #f) (hashtable-ref prelude-public x #f) (memq x eval-names)
+             (special x))
+         #t))
+  ;; The prelude with each definition bound under its core name (see core-sym). Only the
+  ;; defined names change: the bodies find the others through canon.
+  (define (bind-prelude prelude)
+    (hashtable-clear! prelude-public)
+    (hashtable-clear! prelude-private)
+    (for-each (lambda (f)
+                (for-each (lambda (n)
+                            (if (memq (car f) '(def- var- defn- defmacro-))
+                                (hashtable-set! prelude-private n (string->symbol (format "private ~a" n)))
+                                (hashtable-set! prelude-public n (core-sym n))))
+                          (definer-names f)))
+              prelude)
+    (map (lambda (f)
+           (if (and (pair? f) (pair? (definer-names f)))
+               (cons* (case (car f) [(def-) 'def] [(var-) 'var] [(defn-) 'defn] [(defmacro-) 'defmacro] [else (car f)])
+                      (prelude-name (cadr f))
+                      (cddr f))
+               f))
+         prelude))
+  ;; Prelude definitions the program needs: those whose names it (or a module it imports)
+  ;; mentions before defining the name itself, or another needed prelude definition mentions.
+  ;; Mentions are found syntactically, so a local binding that shadows a prelude name only
+  ;; costs code size. prelude is bind-prelude's.
   (define (prelude-forms prelude forms dir)
     (let ([index (make-eq-hashtable)] [seen-files (make-hashtable string-hash string=?)]
           [mentioned (make-eq-hashtable)] [needed (make-eq-hashtable)])
@@ -2792,22 +3135,20 @@
               [(hashtable? x) (let-values ([(ks vs) (hashtable-entries x)])
                                 (vector-for-each (lambda (e) (walk e k)) ks)
                                 (vector-for-each (lambda (e) (walk e k)) vs))]))
-      ;; Private prelude helpers get unspellable names, so programs can reuse those names.
-      (let ([m (make-eq-hashtable)])
-        (for-each (lambda (f) (when (and (pair? f) (eq? (car f) 'defn-))
-                                (hashtable-set! m (cadr f) (string->symbol (format "private ~a" (cadr f))))))
-                  prelude)
-        (set! prelude (map (lambda (f) (let ([g (rename-syms f m)]) (if (and (pair? g) (eq? (car g) 'defn-)) (cons 'defn (cdr g)) g)))
-                           prelude)))
       (for-each (lambda (f) (for-each (lambda (n) (hashtable-set! index n f)) (definer-names f))) prelude)
-      ;; Names each file mentions and does not define.
       (let scan ([forms forms] [dir dir])
-        (let ([own (make-eq-hashtable)] [here (make-eq-hashtable)])
+        (let ([own (make-eq-hashtable)])
           (for-each (lambda (f)
+                      (define names (definer-names f))
                       ;; varfn does not replace a core definition (see after-varfns).
-                      (unless (and (pair? f) (eq? (car f) 'varfn))
-                        (for-each (lambda (n) (hashtable-set! own n #t)) (definer-names f)))
-                      (walk f (lambda (s) (hashtable-set! here s #t)))
+                      (define (own!) (unless (and (pair? f) (eq? (car f) 'varfn)) (for-each (lambda (n) (hashtable-set! own n #t)) names)))
+                      (define (mention! x) (walk x (lambda (s) (unless (hashtable-ref own s #f) (hashtable-set! mentioned s #t)))))
+                      (cond ;; A function's body means the function itself by its name.
+                            [(and (pair? f) (memq (car f) '(defn defn-))) (own!) (mention! (cons (car f) (cddr f)))]
+                            [(and (pair? names) (symbol? (cadr f))) (mention! (cons (car f) (cddr f))) (own!)]
+                            [else (mention! f) (own!)])
+                      ;; match then takes boot.janet's expansion, which calls indexed?.
+                      (when (or (memq '= names) (memq 'and names)) (hashtable-set! mentioned 'indexed? #t))
                       (when (and (pair? f) (memq (car f) '(import use)) (pair? (cdr f)))
                         (for-each
                           (lambda (spec)
@@ -2816,16 +3157,15 @@
                                 (hashtable-set! seen-files file #t)
                                 (scan (read-janet-program file) (let ([d (path-parent file)]) (if (string=? d "") "." d))))))
                           (import-specs f))))
-                    forms)
-          (vector-for-each (lambda (n) (unless (hashtable-ref own n #f) (hashtable-set! mentioned n #t))) (hashtable-keys here))))
+                    forms)))
       (let need ([names (vector->list (hashtable-keys mentioned))])
         (for-each (lambda (n)
-                    (let ([f (hashtable-ref index n #f)])
+                    (let ([f (hashtable-ref index (or (prelude-name n) n) #f)])
                       (when (and f (not (hashtable-ref needed f #f)))
                         (hashtable-set! needed f #t)
                         (let ([more '()])
                           (walk f (lambda (s) (set! more (cons s more))))
-                          (need (if (memq 'macex1 (definer-names f)) (cons boot-macros-name more) more))))))
+                          (need (if (memq (core-sym 'macex1) (definer-names f)) (cons boot-macros-name more) more))))))
                   names))
       (filter (lambda (f) (hashtable-ref needed f #f)) prelude)))
   ;; The prelude function that makes the table of boot.janet's macros (see jboot-macros!).
@@ -2862,7 +3202,10 @@
   (define eval-isolated? #f)
   (define eval-prelude-src #f)
   (define eval-prelude #f)
+  ;; The prelude names loaded: name -> #t, or defined once its definition has been lowered.
   (define eval-loaded #f)
+  (define (note-loaded! names)
+    (when (and eval-loaded core-code?) (for-each (lambda (n) (hashtable-set! eval-loaded n 'defined)) names)))
   (define (set-eval-prelude! src) (set! eval-prelude-src src))
   (define eval-procs
     (lambda () (list (cons 'eval $eval) (cons 'eval-string $eval-string) (cons 'compile $compile)
@@ -2872,7 +3215,7 @@
     (unless eval-loaded
       (init-ct-env!)
       (set! eval-loaded (make-eq-hashtable))
-      (set! eval-prelude (if eval-prelude-src (read-janet-string eval-prelude-src "boot.janet") '()))
+      (set! eval-prelude (bind-prelude (if eval-prelude-src (read-janet-string eval-prelude-src "boot.janet") '())))
       (for-each (lambda (p) (define-top-level-value (rt-name (car p)) (cdr p) ct-env)) (eval-procs))))
   (define (env-lookup env x)
     (entry-ref (if (jtable? env) ($get env x) jnil)))
@@ -2896,7 +3239,6 @@
   (define (eval-hook env)
     (lambda (x)
       (cond [(env-lookup env x)]
-            [(and (not eval-isolated?) (hashtable-ref eval-loaded x #f)) (mangle x)]
             [(and (jtable? env) ($get env ($kw "missing-symbol"))) => (lambda (h) (missing-symbol h x))]
             [else #f])))
   ;; The environment's :missing-symbol handler supplies a binding entry for an unknown symbol
@@ -2914,13 +3256,12 @@
                         (prelude-forms eval-prelude forms "."))])
       (for-each (lambda (f) (for-each (lambda (n) (hashtable-set! eval-loaded n #t)) (definer-names f))) need)
       ;; Prelude code is not the user's: it reports no lints.
-      (unless (null? need) (fluid-let ([eval-env #f] [fn-source-marks? #f]) (lower-body* (append need (core-registrations need)) '() #f)))))
-  ;; The registration forms for the public prelude functions among forms (private helpers
-  ;; carry a space in their renamed names).
+      (unless (null? need) (fluid-let ([eval-env #f] [fn-source-marks? #f] [core-code? #t]) (lower-body* (append need (core-registrations need)) '() #f)))))
+  ;; The registration forms for the public prelude functions among forms.
   (define (core-registrations forms)
     (append
       (map (lambda (n) (list '|janetc register-core| n))
-           (filter (lambda (n) (not (memv #\space (string->list (symbol->string n)))))
+           (filter core-public
                    (apply append (map (lambda (f) (if (and (pair? f) (eq? (car f) 'defn)) (definer-names f) '())) forms))))
       (if (exists (lambda (f) (memq boot-macros-name (definer-names f))) forms) '((|janetc boot-macros|)) '())))
   ;; Lowering errors read as Janet's compiler messages ("unknown symbol x"), without the who.
@@ -2940,7 +3281,9 @@
                               [eval-source (if (pair? source) (car source) "eval")]
                               [eval-map (or (sourcemap-of form) '(-1 . -1))]
                               [eval-body-map (or (sourcemap-of form) '(-1 . -1))]
-                              [ct-lowering? #f] [current-dir "."]
+                              [ct-lowering? #f] [current-dir "."] [core-code? #f]
+                              ;; What earlier forms defined is in env, each environment having its own.
+                              [macros (make-eq-hashtable)] [top-defs (make-eq-hashtable)]
                               [eval-isolated? (let loop ([e env]) (cond [(eq? e $root-env) #f]
                                                                         [(jtable? e) (loop ($table/getproto e))]
                                                                         [else #t]))])
@@ -2960,23 +3303,27 @@
                             (dynamic-wind (lambda () ($fiber/setenv f env)) thunk
                                           (lambda () ($fiber/setenv f old)))))))
                   #f)))))
-  ;; The expander of macro `name` at run time: the same function eval expands it with.
-  ;; Macros of Janet's (defn, when, and, ...) that janetc lowers as special forms. Their
-  ;; expander value returns the form unchanged, which janetc then lowers as that macro.
-  (define (special-macro? x) (and (special x) (not (memq x core-specials)) (not (memq x '(as-macro)))))
-  (define definer-expanders (make-eq-hashtable))
+  ;; The function of core macro `name`. Macros of Janet's (defn, when, and, ...) that janetc
+  ;; lowers as special forms have, while a program is built, a function that returns the form
+  ;; unchanged; the others, and those a program sees, are boot.janet's.
+  (define (special-macro? x) (and (special x) (not (memq x core-specials)) #t))
+  ;; The core macro whose function f is, by which (as-macro ,when ...) is Janet's when whatever
+  ;; the program defines, or #f.
+  (define (core-macro-name f) (or (jboot-macro-name f) (hashtable-ref core-expander-names f #f)))
+  (define core-expanders (make-eq-hashtable))
   (define core-expander-names (make-weak-eq-hashtable))
+  (define (core-expander name)
+    (or (hashtable-ref core-expanders name #f)
+        (let ([f (lambda args (cons (core-sym name) args))])
+          (hashtable-set! core-expander-names f name)
+          (hashtable-set! core-expanders name f)
+          f)))
   (define (jmacro-value name)
     (cond
       [(jboot-macro name)]
       [ct-env-building?
        ;; A macro body of the program being built: the form it makes is lowered as the macro.
-       (unless (hashtable-ref definer-expanders name #f)
-         (let ([f (lambda args (cons name args))])
-           (hashtable-set! core-expander-names f name)
-           (hashtable-set! macro-values f name)
-           (hashtable-set! definer-expanders name f)))
-       (hashtable-ref definer-expanders name #f)]
+       (core-expander name)]
       [else (eval-init!) (load-boot-macros!) (or (jboot-macro name) (unknown-macro name))]))
   (define (unknown-macro name) ($error ($string "unknown symbol " ($describe name))))
   ;; Under runtime eval, reads boot.janet's macros from the prelude.
@@ -2988,26 +3335,28 @@
   ;; How Janet's compiler would see the global `name` in `env`, for (janetc bytecode):
   ;; (values kind value), kind 'def, 'var (value: the ref array), 'macro (value: the
   ;; expander), 'special (a macro of Janet's that janetc lowers itself), or #f (unknown).
+  ;; A core-sym name is Janet's own definition whatever env binds.
   (define (janetc-global name env)
     (eval-init!)
-    (let ([e (if (jtable? env) ($get env name) jnil)])
+    (let* ([pub (public-name name)] [h (core-sym pub)]
+           [e (if (and (jtable? env) (not (core-public name))) ($get env name) jnil)])
       (cond
         [(jtable? e)
          (cond [(jtruthy ($get e ($kw "macro"))) (values 'macro ($get e ($kw "value")))]
                [(jarray? ($get e ($kw "ref"))) (values 'var ($get e ($kw "ref")))]
                [else (values 'def ($get e ($kw "value")))])]
-        [(memq name core-specials) (values #f #f)]
-        [(special name) (values 'special #f)]
+        [(memq pub core-specials) (values #f #f)]
+        [(special pub) (values 'special #f)]
         [else
-         (unless (or (hashtable-ref macros name #f) (hashtable-ref (builtins) name #f))
+         (unless (or (hashtable-ref core-macros h #f) (hashtable-ref (builtins) pub #f))
            (guard (c [#t (void)])
              (fluid-let ([free-symbol-hook (eval-hook env)] [fn-depth 0] [ct-lowering? #f] [current-dir "."] [eval-env #f])
-               (eval-load-prelude! (list name)))))
-         (cond [(hashtable-ref macros name #f) => (lambda (m) (values 'macro m))]
-               [(hashtable-ref eval-loaded name #f)
-                (guard (c [#t (values #f #f)]) (values 'def (ct-eval (mangle name))))]
-               [(or (hashtable-ref (builtins) name #f) (memq name eval-names))
-                (guard (c [#t (values #f #f)]) (values 'def (ct-eval (rt-name name))))]
+               (eval-load-prelude! (list pub)))))
+         (cond [(hashtable-ref core-macros h #f) => (lambda (m) (values 'macro m))]
+               [(hashtable-ref eval-loaded h #f)
+                (guard (c [#t (values #f #f)]) (values 'def (ct-eval (mangle h))))]
+               [(or (hashtable-ref (builtins) pub #f) (memq pub eval-names))
+                (guard (c [#t (values #f #f)]) (values 'def (ct-eval (rt-name pub))))]
                [else (values #f #f)])])))
   (define (env-arg rest)
     (if (and (pair? rest) (jtable? (car rest))) (car rest) ($curenv)))
@@ -3133,20 +3482,21 @@
     ;; Functions made while the program is built carry the activation their vars belong to.
     (ct-eval '(define-syntax %activation (syntax-rules () [(_ v c) (let ([v (jactivation)]) c)])))
     (init-modules!)
-    (note-varfns! forms)
+    (set! prelude (bind-prelude (or prelude '())))
+    (note-definitions! forms)
     (set! top-quoted (make-eq-hashtable))
     (set! evaled-form #f)
     (set! ct-dirty '())
     (let* ([dir (if (string=? dir "") "." dir)]
-           [pforms (if prelude (prelude-forms prelude forms dir) '())]
+           [pforms (prelude-forms prelude forms dir)]
            [forms (append pforms (core-registrations pforms) (list (list '|janetc user code|)) forms
                          (if (may-bind-main? forms) (list (list '|janetc run main|)) '()))]
            [interp? (interp-switch? forms)]
-           [body (fluid-let ([current-dir dir] [fn-source-marks? #f] [ref-vars? #f] [interp-fibers? #f]
+           [body (fluid-let ([current-dir dir] [core-code? #t] [fn-source-marks? #f] [ref-vars? #f] [interp-fibers? #f]
                              [interp-wanted interp?]
                              [ref-vars-wanted (or interp? (eval-user? (append pforms forms)))]
                              [fn-source-file (if (pair? file) (car file) jnil)]
-                             [runtime-macros? (exists (lambda (f) (memq 'macex1 (definer-names f))) pforms)])
+                             [runtime-macros? (exists (lambda (f) (memq (core-sym 'macex1) (definer-names f))) pforms)])
                    (set! top-seq 0) (set! scope-stack '()) (set! module-in #f) (set! cur-map #f)
                    (strip-ct-fns (lower-body* forms '() #t)))]
            [body (if (null? embed-vars) body `(let ,(map (lambda (v) `(,v #f)) embed-vars) ,body))]

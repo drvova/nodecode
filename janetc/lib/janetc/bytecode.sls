@@ -21,7 +21,7 @@
 ;; specialised code and calls to other functions get no arity checks; lints are not kept.
 (library (janetc bytecode)
   (export janetc-bytecode-install! janetc-compile-function)
-  (import (chezscheme) (janet runtime) (only (janetc lower) janetc-global jgensym $curenv))
+  (import (chezscheme) (janet runtime) (only (janetc lower) core-sym core-public core-macro-name special-macro? bt indexed->list idempotent? expand-match janetc-global jgensym $curenv))
 
   (define (janetc-bytecode-install!) (set-bc-native-compiler! janetc-compile-function))
 
@@ -477,10 +477,11 @@
             (cond
               [(not (symbol? head)) (values #f x #f)]
               [(special-form head) => (lambda (s) (values #f x s))]
+              [(eq? head '%%core) (values #t (cons (core-sym (cadr x)) (cddr x)) #f)]
               [else
                (let ([m (macro-binding head)])
                  (cond [(not m) (values #f x #f)]
-                       [(eq? m 'special) (values #t (runtime-form (expand-janet-macro head (cdr x))) #f)]
+                       [(eq? m 'special) (values #t (runtime-form (expand-janet-macro (or (core-public head) head) (cdr x))) #f)]
                        [(procedure? m)
                         (values #t (runtime-form
                                      (guard (c [#t (bc-error "(macro) ~a" (if (condition? c) (condition-message* c) ($describe c)))])
@@ -1018,7 +1019,7 @@
   (define (init-fun-tags!)
     (let ([t (make-eq-hashtable)])
       (for-each (lambda (name tag)
-                  (let ([b (global-binding name)])
+                  (let ([b (global-binding (core-sym name))])
                     (when (and (eq? (car b) 'def) (procedure? (cdr b))) (hashtable-set! t (cdr b) tag))))
                 '(debug error apply yield resume in put length + - * / band bor bxor blshift brshift brushift
                   bnot > < >= <= = not= propagate get next mod % cmp cancel div)
@@ -1146,11 +1147,10 @@
       (cons #f (lambda (o a) (opreduce o a DIVF #f 1 1)))))
 
   ;; ---- boot.janet macros that janetc lowers as special forms ----
+  ;; Janet's own value of a core name, as boot.janet's templates unquote it.
   (define (global-value name)
-    (let ([b (global-binding name)])
+    (let ([b (global-binding (core-sym name))])
       (if (eq? (car b) 'def) (cdr b) (bc-error "unknown symbol ~a" name))))
-  (define (idempotent? x)
-    (not (or (jarray? x) (pair? x) (null? x) (vector? x) (hashtable? x) (jbuffer? x) (symbol? x))))
   (define (expand-janet-macro name args)
     (define (need n) (when (< (length args) n) (bc-error "macro arity mismatch, expected at least ~a, got ~a" n (length args))))
     (case name
@@ -1244,17 +1244,9 @@
        (need 1)
        (let ([f (car args)])
          (unless (procedure? f) (bc-error "as-macro: expected a function"))
-         (apply f (cdr args)))]
+         (cond [(core-macro-name f) => (lambda (n) (if (special-macro? n) (expand-janet-macro n (cdr args)) (apply f (cdr args))))]
+               [else (apply f (cdr args))]))]
       [(try) (need 2) (expand-try (car args) (cadr args))]
-      ;; boot.janet defer-impl and edefer (see lower.sls).
-      [(%%guarded)
-       (let ([f (jgensym)] [r (jgensym)])
-         `(do (def ,f (,(global-value 'fiber/new) ,(car args) ,($kw "ti")))
-              (def ,r (,(global-value 'resume) ,f))
-              ,@(indexed->list (cadr args))
-              (if (,(global-value '=) (,(global-value 'fiber/status) ,f) ,($kw "dead"))
-                  ,r
-                  (do ,@(indexed->list (caddr args)) (,(global-value 'propagate) ,r ,f)))))]
       [(loop) (need 1) (loop1 (cdr args) (car args) 0)]
       [(seq catseq)
        (need 1)
@@ -1279,16 +1271,14 @@
       [(ev/do-thread) `(,(global-value 'ev/thread) (fn ,($kw "do-thread") ,(bt '&) ,@args))]
       [(ev/spawn-thread) `(,(global-value 'ev/thread) (fn ,($kw "spawn-thread") ,(bt '&) ,@args) ,jnil ,($kw "n"))]
       [(short-fn) (need 1) (expand-short-fn (car args) (if (pair? (cdr args)) (cadr args) jnil))]
-      [(match) (need 1) (expand-match (car args) (cdr args))]
+      [(match) (need 1) (expand-match (car args) (cdr args) global-value bc-error)]
       [else (bc-error "~a is not supported by janetc's bytecode compiler" name)]))
 
   ;; Ports of the remaining boot.janet macros that janetc lowers itself (try, loop, seq,
   ;; generate, coro, ev/spawn..., short-fn, match), so disasm reproduces their bytecode.
-  (define (bt . xs) (vector->immutable-vector (list->vector xs)))
+  ;; match's port, expand-match, is in (janetc lower).
   ;; A macro function for (as-macro f ...), as boot.janet splices the macro's value.
   (define (bc-mac name) (lambda args (expand-janet-macro name args)))
-  (define (indexed->list x)
-    (cond [(vector? x) (vector->list x)] [(or (pair? x) (null? x)) x] [(jarray? x) ($->list x)] [else #f]))
   (define (jsym . parts)
     (string->symbol (apply string-append (map (lambda (p) (if (symbol? p) (symbol->string p) p)) parts))))
   (define (expand-try body catch)
@@ -1401,135 +1391,6 @@
           [(pair? x) (map from-runtime-form x)]
           [else (map-form from-runtime-form x)]))
   (define (bracket-form? x) (eq? ($tuple/type x) ($kw "brackets")))
-  (define (expand-match x cases)
-    (let* ([n (length cases)] [oddlen (odd? n)]
-           [else-form (if oddlen (list-ref cases (- n 1)) jnil)]
-           [patterns (let loop ([l (if oddlen (list-head cases (- n 1)) cases)])
-                       (cond [(null? l) '()]
-                             [(null? (cdr l)) (list (list (car l) jnil))]
-                             [else (cons (list (car l) (cadr l)) (loop (cddr l)))]))]
-           [x-sym (if (idempotent? x) x (jgensym))]
-           [accum '()]                       ; reversed
-           [symbols (list (cons (cons jnil jnil) x-sym))]
-           [length-symbols '()]
-           [branch (list 'branch)]
-           [jget (global-value 'get)] [jeq (global-value '=)])
-      (define (emit! f) (set! accum (cons f accum)))
-      (define (tup? p) (or (pair? p) (vector? p) (null? p)))
-      (define (tup p) (if (vector? p) (vector->list p) p))
-      (define (isarr? p) (or (jarray? p) (vector? p)))
-      (define (dict? p) (or (jstruct? p) (jtable? p)))
-      (define (dict-pairs p) (map (lambda (k) (cons k ($get p k))) ($->list ($keys p))))
-      (define (quoted? p) (and (tup? p) (= (length (tup p)) 2) (eq? (car (tup p)) 'quote)))
-      (define (unify? p) (and (tup? p) (= (length (tup p)) 2) (eq? (car (tup p)) '@)))
-      (define (get-sym parent key)
-        (let ([e (assoc (cons parent key) symbols)])
-          (if e (cdr e)
-              (let ([s (jgensym)])
-                (set! symbols (append symbols (list (cons (cons parent key) s))))
-                (emit! `(def ,s (,jget ,parent ,key)))
-                s))))
-      (define (get-length-sym parent)
-        (let ([e (assq parent length-symbols)])
-          (if e (cdr e)
-              (let ([s (jgensym)])
-                (set! length-symbols (cons (cons parent s) length-symbols))
-                (emit! `(def ,s (if (,(global-value 'indexed?) ,parent) (,(global-value 'length) ,parent))))
-                s))))
-      ;; b2g / gun: ordered alists symbol -> list of slots (mutable boxes as pairs).
-      (define (push-binding! tbl-box k v)
-        (let ([e (assq k (car tbl-box))])
-          (if e (set-cdr! e (append (cdr e) (list v)))
-              (set-car! tbl-box (append (car tbl-box) (list (cons k (list v))))))))
-      (define (visit1 b2g parent key pattern)
-        (unless (eq? pattern '_)
-          (let ([s (get-sym parent key)])
-            (cond
-              [(symbol? pattern) (push-binding! b2g pattern s)]
-              [(quoted? pattern) (void)]
-              [(dict? pattern) (for-each (lambda (kv) (visit1 b2g s (car kv) (cdr kv))) (dict-pairs pattern))]
-              [(isarr? pattern)
-               (get-length-sym s)
-               (let ([l (indexed->list pattern)])
-                 (let loop ([ps l] [i 0])
-                   (when (pair? ps)
-                     (let ([sub (car ps)])
-                       (cond
-                         [(eq? sub '&)
-                          (when (null? (cdr ps)) (bc-error "expected symbol following & in pattern"))
-                          (when (pair? (cddr ps)) (bc-error "expected a single symbol follow '& in pattern, found ~a" ($describe (apply bt (cdr ps)))))
-                          (unless (symbol? (cadr ps)) (bc-error "expected symbol following & in pattern, found ~a" ($describe (cadr ps))))
-                          (let ([e (assq (cadr ps) (car b2g))] [v (list `(,(global-value 'slice) ,s ,i))])
-                            (if e (set-cdr! e v) (set-car! b2g (append (car b2g) (list (cons (cadr ps) v))))))]
-                         [(eq? sub '$)
-                          (unless (null? (cdr ps)) (bc-error "expected $ to be last symbol in pattern"))]
-                         [else (visit1 b2g s i sub) (loop (cdr ps) (+ i 1))])))))]
-              [(unify? pattern) (void)]
-              [(and (tup? pattern) (>= (length (tup pattern)) 2)) (visit1 b2g parent key (car (tup pattern)))]
-              [else (void)]))))
-      (define (index-of x l) (let loop ([l l] [i 0]) (cond [(null? l) #f] [(eq? (car l) x) i] [else (loop (cdr l) (+ i 1))])))
-      (define anda '())                  ; reversed
-      (define (push-and! f) (set! anda (cons f anda)))
-      (define preds '())                 ; in order
-      (define (visit2 gun parent key pattern)
-        (unless (eq? pattern '_)
-          (let ([s (get-sym parent key)])
-            (when (isarr? pattern)
-              (let* ([l (indexed->list pattern)] [amp (index-of '& l)] [dol (index-of '$ l)])
-                (push-and! (get-length-sym s))
-                (push-and! `(,(global-value (if dol '= '<=)) ,(or dol amp (length l)) ,(get-length-sym s)))))
-            (cond
-              [(dict? pattern)
-               (for-each (lambda (kv)
-                           (push-and! `(,(global-value 'not=) ,jnil ,(get-sym s (car kv))))
-                           (visit2 gun s (car kv) (cdr kv)))
-                         (dict-pairs pattern))]
-              [(isarr? pattern)
-               (let loop ([ps (indexed->list pattern)] [i 0])
-                 (when (and (pair? ps) (not (memq (car ps) '($ &))))
-                   (visit2 gun s i (car ps))
-                   (loop (cdr ps) (+ i 1))))]
-              [(symbol? pattern) (void)]
-              [(quoted? pattern) (push-and! `(= ,s ,pattern))]
-              [(unify? pattern) (push-binding! gun (cadr (tup pattern)) s)]
-              [(and (tup? pattern) (>= (length (tup pattern)) 2))
-               (set! preds (append preds (cdr (tup pattern))))
-               (visit2 gun parent key (car (tup pattern)))]
-              [else (push-and! `(= ,s ,pattern))]))))
-      (define (jless? a b) (< ($cmp a b) 0))
-      (unless (eq? x x-sym) (emit! `(def ,x-sym ,x)))
-      (for-each
-        (lambda (pe)
-          (let ([b2g (list '())] [gun (list '())] [pattern (car pe)] [expression (cadr pe)])
-            (set! preds '())
-            (set! anda '())
-            (visit1 b2g jnil jnil pattern)
-            (visit2 gun jnil jnil pattern)
-            (let* ([unify (append
-                            (filter (lambda (u) u)
-                                    (map (lambda (e) (and (> (length (cdr e)) 1) `(,jeq ,@(cdr e)))) (car b2g)))
-                            (map (lambda (e) `(,jeq ,(car e) ,@(cdr e))) (car gun)))]
-                   [unify (sort (lambda (a b) (jless? (apply bt (cdr a)) (apply bt (cdr b)))) unify)]
-                   [sorted (sort (lambda (a b) (jless? (car a) (car b))) (car b2g))]
-                   [defs (map (lambda (e) `(def ,(car e) ,(cadr e))) sorted)]
-                   [unused-defs (map (lambda (e) `(def ,(car e) ,($kw "unused") ,(cadr e))) sorted)]
-                   [conds (append (reverse anda) unify
-                                  (if (null? preds) '() (list `(do ,@unused-defs (and ,@preds)))))])
-              (emit! branch)
-              (emit! `(and ,@conds))
-              (emit! `(do ,@(if (null? preds) defs unused-defs) ,expression)))))
-        patterns)
-      ;; accum is reversed already: walk it in that order, as boot.janet walks (reverse accum).
-      (let loop ([els accum] [stack (list else-form)])   ; stack: top first
-        (if (null? els)
-            `(do ,@stack)
-            (if (eq? (car els) branch)
-                (let* ([condition (car stack)] [truthy (cadr stack)] [rest (cddr stack)]
-                       [if-form `(if ,condition ,truthy
-                                     ,(case (length rest) [(0) jnil] [(1) (car rest)] [else `(do ,@rest)]))])
-                  (loop (cdr els) (list if-form)))
-                (loop (cdr els) (cons (car els) stack)))))))
-
   ;; ---- bytecode.c janet_bytecode_optimize (level 0) ----
   (define (opt-code def) (fdef-bytecode def))
   (define (leaders code)
