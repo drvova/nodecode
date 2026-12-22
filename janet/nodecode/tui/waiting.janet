@@ -111,6 +111,12 @@
   MODEL (nil: nobody typed it, and nothing is said); THEN gets (model answer
   & more) as ASK's does."
   [model line then ask]
+  # The answer said, so are the commands held behind a move it ended; after
+  # a lost connection, once the shell is back (say-lost).
+  (def then (fn [model answer & more]
+              (def out (then model answer ;more))
+              (unless (and (dictionary? answer) (= "connection_lost" (get answer "code"))) (prompt-stash/say-not-run model))
+              out))
   (if (nil? line) (ask then)
     (do
       # :kept is the line as the composer holds it, put back.
@@ -133,6 +139,7 @@
                  (composer/keep-line model line)
                  (composer/show-status model (string "No answer from the gateway yet: " (util/first-line line) " may still happen")
                                        :error-p true :stays (not (untouched? model request)))
+                 (prompt-stash/say-not-run model)
                  (dialog/off-loop model (fn [] (ev/take late))
                                   (fn [model r] (take-late-answer model request r then))))
                (do
@@ -189,6 +196,7 @@
                                         (= (lines 0) (string/trim (editor/value (model :editor)))) "it is back in the composer"
                                         "it is kept in history (↑)"))
                           :error-p true :wrap true)
+    (prompt-stash/say-not-run model)
     true))
 
 (defn prompt-answered

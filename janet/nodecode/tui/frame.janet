@@ -980,11 +980,8 @@
         (find |(= (p :id) ($ "prompt_id")) pending) (when row (put row :draft (p :draft)))
         (and (kept :doubted) (nil? row)) (array/push lost p)))
     (unless (empty? lost)
-      (prompt-stash/give-back model (map |($ :draft) lost))
-      (composer/show-status model (if (= 1 (length lost))
-                                    "Not sent before the connection was lost: it is back in the composer"
-                                    "Not sent before the connection was lost: they are back in the composer")
-                            :held true :wrap true))))
+      (prompt-stash/say-given-back model "Not sent before the connection was lost"
+                                   (prompt-stash/give-back model (map |($ :draft) lost))))))
 
 (defn toggle-tool-detail "Developer or Standard: NEXT, by default the other." [model &opt next]
   (def was (or (model :tool-detail) :standard))
@@ -1422,7 +1419,8 @@
     (if (and (= "no_session" (p "code")) (= (p "session_id") (m/session-id model)))
       (set cmd (leave-lost-session model))
       (do (prompt-stash/end-move model)
-        (composer/show-status model (string "protocol: " (p "message")) :error-p true))))
+        (composer/show-status model (string "protocol: " (p "message")) :error-p true)
+        (prompt-stash/say-not-run model))))
   (put model :transcript-dirty true)
   [model cmd])
 

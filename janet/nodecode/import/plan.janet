@@ -1288,7 +1288,7 @@
   [plan]
   (def held (filter |(not (empty? ($ :facts))) (plan :homes)))
   (def names (map |($ :name) (if (empty? held) (plan :homes) held)))
-  (if (empty? names) "nothing" (text/and-list names)))
+  (if (empty? names) "nothing" (util/and-list names)))
 
 (defn report-text
   "The report: the source, the summary, then one line per item."

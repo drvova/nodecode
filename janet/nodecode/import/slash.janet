@@ -35,7 +35,7 @@
     :summary "Another coding agent's home brought into this one: a preview first, nothing lands until you say so"
     :rows [(run-row "Every agent found here" "/import all"
                     (if (empty? found) "none found on this machine"
-                      (text/and-list (map |(get-in $ [:world :label]) found))))
+                      (util/and-list (map |(get-in $ [:world :label]) found))))
            ;(seq [row :in found :let [w (row :world)]]
               (run-row (w :label) (string "/import " (w :name))
                        (if-let [root (first (or (w :roots) []))] (string "~/" root) "")))

@@ -1455,4 +1455,42 @@
   (check (= "Fork of Lighthouse" (model :session-label)) (string (model :session-label)))
   (check (m/unsent-fork? model) "and is still the fork standing by"))
 
+(deftest "waiting: commands held for a session on its way are named where they went, whatever became of the move"
+  # Esc: the words come back, the commands go to the history, and the status says which.
+  (each [held draft words]
+    [[["/undo" "/details dev" "/foo"] "" "Not sent: /undo, /details dev and /foo are kept in history (↑)"]
+     [["/undo" "hello" "/status"] "hello" "Not sent: your prompt is back in the composer; /undo and /status are kept in history (↑)"]
+     [["one" "/undo" "two"] "one\n\ntwo" "Not sent: your prompts are back in the composer; /undo is kept in history (↑)"]
+     [["one" "two"] "one\n\ntwo" "Not sent: they are back in the composer"]
+     [["/undo"] "/undo" "Not sent: it is back in the composer"]]
+    (def [model sent answer drain] (waiting-shell))
+    (enter-line model "/fork")
+    (each line held (enter-line model line))
+    (frame/update model (msg/key :escape))
+    (check (= draft (composer-value model)) (composer-value model))
+    (check (= words (status-said model)) (status-said model))
+    (each line (filter |(string/has-prefix? "/" $) held)
+      (check (or (= line draft) (index-of line (model :prompt-history))) (string line " is in the history"))))
+  # The move is refused: the refusal ends on the commands not run.
+  (def [model sent answer drain] (waiting-shell))
+  (enter-line model "/fork")
+  (enter-line model "/rename Q")
+  (enter-line model "/think")
+  (drain)
+  (answer (last sent) @{"status" "rejected" "message" "no room"})
+  (check (= "/fork" (string/trim (composer-value model))) (composer-value model))
+  (check (= "Could not fork: no room · /rename Q and /think were not run (↑)" (status-said model)) (status-said model))
+  (check (nil? (model :not-run)) "named once")
+  # Lost with the connection: named once the shell is back.
+  (def [model sent answer drain] (waiting-shell))
+  (enter-line model "/fork")
+  (enter-line model "/undo")
+  (enter-line model "/tree")
+  (drain)
+  (answer (last sent) @{"status" "rejected" "code" "connection_lost" "message" "the connection was lost before it answered"})
+  (frame/update model @{:type :gateway-lost})
+  (frame/update model @{:type :gateway-reattached})
+  (check (= "No answer to /fork before the connection was lost: it is back in the composer · /undo and /tree were not run (↑)" (status-said model))
+         (status-said model)))
+
 (finish)

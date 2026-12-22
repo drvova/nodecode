@@ -146,6 +146,14 @@
   [text]
   (string (peg/replace-all ~(+ ,;unseen) "" (peg/replace-all ~(+ ,;wide-spaces) " " (or text "")))))
 
+(defn and-list
+  "XS as `a', `a and b', `a, b and c'."
+  [xs]
+  (case (length xs)
+    0 ""
+    1 (string (xs 0))
+    (string (string/join (map string (slice xs 0 -2)) ", ") " and " (last xs))))
+
 (defn paragraphs
   "TEXT's paragraphs, each on one line: hard-wrapped source text (a prompt)
   split at its blank lines, a single line break read as a space."

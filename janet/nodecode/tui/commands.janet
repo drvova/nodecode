@@ -392,6 +392,7 @@
         unsent-name (show model |(composer/titled-status $ "Left “" unsent-name "”: nothing was kept"
                                                          "Left the empty session: nothing was kept")
                           :wrap true))
+  (prompt-stash/say-not-run model)
   nil)
 
 (defn- named-text

@@ -85,14 +85,6 @@
 
 (defn join [xs sep] (string/join (map string xs) sep))
 
-(defn and-list
-  "XS as `a', `a and b', `a, b and c'."
-  [xs]
-  (case (length xs)
-    0 ""
-    1 (string (xs 0))
-    (string (join (slice xs 0 -2) ", ") " and " (last xs))))
-
 
 
 (defn short-digest [text &opt digits]
