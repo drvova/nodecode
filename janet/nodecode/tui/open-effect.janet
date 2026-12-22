@@ -14,7 +14,6 @@
 # text for that: the line that opens the session by hand.
 
 (import ../util)
-(import ../sys)
 (import ../paths)
 (import ../term/program)
 
@@ -82,15 +81,6 @@
   (try (os/proc-close proc) ([_] nil))
   [status (string err)])
 
-(defn- spawn-detached
-  "Start COMMAND apart from this process, its output appended to LOG: on
-  Windows one CreateProcess (sys/spawn-detached), on POSIX through sh's &."
-  [command log]
-  (util/mkdirp (util/dirname log))
-  (if util/windows?
-    (sys/spawn-detached (map string command) log)
-    (os/execute ["/bin/sh" "-c" "\"$@\" </dev/null >>\"$0\" 2>&1 &" log ;command] :p)))
-
 (defn open-session-tab
   "Open SESSION in a new tab of this shell's terminal, PROMPT its first
   prompt => [notice error-p]: where it opened, or the line that opens it by
@@ -105,7 +95,7 @@
      true])
   (cond
     (nil? command) (by-hand nil)
-    detach (if (try (do (spawn-detached command (util/path-join (paths/cache-dir) "open-session.log")) true) ([_] false))
+    detach (if (try (do (util/spawn-detached command (util/path-join (paths/cache-dir) "open-session.log")) true) ([_] false))
              [(string "Opened " session " in a new " (first command) " window") false]
              (by-hand nil))
     (let [[status err] (try (run-bounded command 5) ([e] [:failed (string e)]))]

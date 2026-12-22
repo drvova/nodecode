@@ -245,12 +245,6 @@ exec NODECODE lock best.lock "$1"
 (defn- dir? [p] (= :directory (os/stat p :mode)))
 (defn- session-exists? [sid] (not (nil? (session-info sid))))
 
-(defn- mkdirs [dir]
-  (var acc "")
-  (each part (string/split "/" dir)
-    (set acc (if (= acc "") (if (= part "") "/" part) (string acc (if (string/has-suffix? "/" acc) "" "/") part)))
-    (unless (or (= acc "") (exists? acc)) (os/mkdir acc))))
-
 (defn- write-file [path text &opt mode]
   (def tmp (string path ".tmp-" (os/getpid)))
   (spit tmp text)
@@ -329,14 +323,14 @@ exec NODECODE lock best.lock "$1"
   copied in, or a ./score already there -- also holds ./verify, SCORES and
   slots/; an unscored one holds none of them."
   [dir task score config]
-  (mkdirs (join dir "best"))
+  (util/mkdirp (join dir "best"))
   (write-file (join dir "TASK.md") task)
   (each name shared-files (write-file (join dir name) ""))
   (write-file (join dir "note") (script-text note-script) 8r755)
   (write-file (join dir "lock") (script-text lock-script) 8r755)
   (when score (write-file (join dir "score") (slurp score)))
   (when (scored? dir)
-    (mkdirs (join dir "slots"))
+    (util/mkdirp (join dir "slots"))
     (write-file (join dir "SCORES") "")
     (write-file (join dir "verify") (script-text verify-script) 8r755)
     (os/chmod (join dir "score") 8r755))

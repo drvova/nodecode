@@ -243,17 +243,6 @@
 
 (put fork/state :trial trial)
 
-(defn- spawn-detached
-  "Start COMMAND apart from this process -- its own, outliving it, reaped by
-  the system -- with its output appended to LOG.  On Windows one
-  CreateProcess with DETACHED_PROCESS (upstream's spawn-detached): no
-  console, stdin NUL, both outputs the log."
-  [command log]
-  (util/mkdirp (util/dirname log))
-  (if util/windows?
-    (sys/spawn-detached (map string command) log)
-    (os/execute ["/bin/sh" "-c" "\"$@\" </dev/null >>\"$0\" 2>&1 &" log ;command] :p)))
-
 # --------------------------------------------------------------- a launch
 
 (defn- thaw-image
@@ -279,7 +268,7 @@
              (not (util/file? (warm-image-path key)))
              (not (util/file? (warm-failed-path key)))
              (not (fresh-sentinel? key)))
-    (spawn-detached [;(client/self) "warm"] (util/path-join (warm-key-directory key) "warm.log"))
+    (util/spawn-detached [;(client/self) "warm"] (util/path-join (warm-key-directory key) "warm.log"))
     true))
 
 (defn boot-warm

@@ -467,15 +467,9 @@
           ": " (trimmed (r :err))))
   (r :out))
 
-(defn- mkdirs [dir]
-  (var acc "")
-  (each part (string/split "/" dir)
-    (set acc (if (= acc "") (if (= part "") "/" part) (string acc (if (string/has-suffix? "/" acc) "" "/") part)))
-    (unless (or (= acc "") (os/stat acc)) (os/mkdir acc))))
-
 (defn ensure-clone [repo dir]
   (unless (os/stat (string dir "/.git"))
-    (mkdirs dir)
+    (util/mkdirp dir)
     (git dir "init" "--quiet")
     (git dir "remote" "add" "origin" ((seams :clone-url) repo))
     # Nothing here pushes, and the clone could not if something did.
@@ -554,7 +548,7 @@
 (defn ensure-session "SESSION standing by, pinned to the section's model, unless it exists." [session repo]
   (unless (session-info session)
     (def dir ((seams :clone-dir) repo))
-    (mkdirs dir)
+    (util/mkdirp dir)
     (create-session :id session :cwd dir :kind "prs"
                     :target (when (or (settings :model) (settings :provider))
                               {"provider" (settings :provider) "model" (settings :model)}))))

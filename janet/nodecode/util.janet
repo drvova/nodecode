@@ -716,6 +716,17 @@
     (unless (dir? p) (os/mkdir p)))
   p)
 
+(defn spawn-detached
+  "Start COMMAND apart from this process -- its own, outliving it, reaped by
+  the system -- with its output appended to LOG.  On Windows one
+  CreateProcess with DETACHED_PROCESS (upstream's spawn-detached): no
+  console, stdin NUL, both outputs the log."
+  [command log]
+  (mkdirp (dirname log))
+  (if windows?
+    (sys/spawn-detached (map string command) log)
+    (os/execute ["/bin/sh" "-c" "\"$@\" </dev/null >>\"$0\" 2>&1 &" log ;command] :p)))
+
 (defn slurp-or [p &opt dflt]
   (if (file? p) (string (slurp p)) dflt))
 

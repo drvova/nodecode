@@ -509,12 +509,6 @@ note says so. The operator sets, reads and ends one from /goal.``)
   (def r (string root (if (string/has-suffix? "/" root) "" "/") (relative goal)))
   (if (and (string/has-suffix? "/" r) (> (length r) 1)) (string/slice r 0 -2) r))
 
-(defn- mkdirs [dir]
-  (var acc "")
-  (each part (string/split "/" dir)
-    (set acc (if (= acc "") (if (= part "") "/" part) (string acc (if (string/has-suffix? "/" acc) "" "/") part)))
-    (unless (or (= acc "") (os/stat acc)) (os/mkdir acc))))
-
 (defn- rm-tree [path]
   (when (os/stat path)
     (if (dir? path)
@@ -528,7 +522,7 @@ note says so. The operator sets, reads and ends one from /goal.``)
   [goal]
   (def id (goal :id))
   (def top (goal :top))
-  (mkdirs (goal-folder id))
+  (util/mkdirp (goal-folder id))
   (def index (string (goal-folder id) "index"))
   (def env {"GIT_INDEX_FILE" index
             "GIT_AUTHOR_NAME" "nodecode" "GIT_AUTHOR_EMAIL" "goal@nodecode.invalid"
@@ -620,7 +614,7 @@ note says so. The operator sets, reads and ends one from /goal.``)
     (def [out status err] (git (goal :top) "worktree" "add" "--detach" root base))
     (unless (= status 0) (fail "attempt " label "'s copy could not be made: " (said out err))))
   # git keeps no empty folder: the session's may be one
-  (mkdirs folder)
+  (util/mkdirp folder)
   (fork origin child folder (get (last-turn origin 0) 0))
   (unless (newest-goal child)
     (begin child (goal :condition) (goal :check) (goal :turns) :by "goal"
