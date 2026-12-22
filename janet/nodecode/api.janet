@@ -956,7 +956,7 @@
   (def sniffed (media/media-type head))
   (def text (when (and (not sniffed) (<= size folder-text-bytes))
               (let [b (or (file/read f :all) "")]
-                (when (and (not (string/find "\0" b)) (util/utf8? b)) b))))
+                (when (util/plain-text? b) b))))
   (def out
     (cond
       download (do (file/seek f :set 0)

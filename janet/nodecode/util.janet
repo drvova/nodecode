@@ -191,6 +191,9 @@
 (defn utf8? "Whether BYTES are well-formed UTF-8." [bytes]
   (not (nil? (peg/match utf8-peg bytes))))
 
+(defn plain-text? "Whether a file's BYTES are text: UTF-8, and no NUL in them." [bytes]
+  (and (not (string/find "\0" bytes)) (utf8? bytes)))
+
 # A character cut short is one mark, not one for each of its bytes.
 (def- utf8-mend
   (peg/compile ~(% (any (+ (<- (some ,utf8-char))

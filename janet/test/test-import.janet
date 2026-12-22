@@ -1244,4 +1244,23 @@ mcp_servers:
       (plan/apply-plan p)
       (check (not (util/exists? (util/path-join home (if (= name "SOUL.md") "SOUL.md" "AGENTS.md")))) "nothing of it lands"))))
 
+(deftest "an instruction or memory file that is no text is named as left out, never on the import side"
+  (def [home box] (fresh))
+  (def bytes (string/from-bytes ;(seq [i :range [0 5000]] (% (* 7919 (+ 3 i)) 256))))
+  (each [name kind text] [["CLAUDE.md" "instructions" bytes]
+                          ["AGENTS.md" "instructions" "Small diffs only.\n\0\e[2J"]
+                          ["CLAUDE.md" "instructions" "Grüße immer.\n\xe9t\xe9\n"]
+                          ["memory/notes.md" "memory" bytes]]
+    (each skill [false true]
+      (def folder (util/path-join box (string (string/replace "/" "-" name) (length text) skill)))
+      (write-file folder name text)
+      (when skill (write-file folder "skills/tidy/SKILL.md" "---\nname: tidy\ndescription: Tidy up.\n---\n\nTidy.\n"))
+      (def p (plan/make-plan (api/settings) :src folder))
+      (check (deep= @["skipped"] (statuses p kind)) (string/format "%s: %j" name (statuses p kind)))
+      (def said (reason p kind name))
+      (check (has? said (string name " is not text — save it as UTF-8 and run `nodecode import --source ")) said)
+      (check (string/has-prefix? (if skill "1 to import · 1 skipped" "0 to import · 1 skipped") (plan/summary-line p)) (plan/summary-line p))
+      (plan/apply-plan p)
+      (check (not (util/exists? (util/path-join home "AGENTS.md"))) "nothing of it lands"))))
+
 (finish)

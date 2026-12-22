@@ -478,6 +478,9 @@
   (string "left out: " (fact-file plan fact) " is " (util/size-text size) ", past the "
           (util/size-text limit) " " reader " reads — trim it and run `" (import-again fact) "'"))
 
+(defn- not-text-reason [plan fact]
+  (string "left out: " (fact-file plan fact) " is not text — save it as UTF-8 and run `" (import-again fact) "'"))
+
 (defn plan-instructions-file
   "One item per fact of FACTS, landing its text under its own heading in
   this home's file NAME: added after what the file holds, or in place of the
@@ -500,6 +503,7 @@
     (def size (measure (rules-text (landed pieces))))
     (def [status reason]
       (cond
+        (v fact :not-text) ["skipped" (not-text-reason plan fact)]
         (v fact :size) ["skipped" (too-long-reason plan fact (v fact :size) limit reader)]
         (some |(string/find (plain body) (plain ($ 1))) pieces) ["skipped" (string "already in " name)]
         (and old (not (plan :overwrite)))
@@ -596,6 +600,8 @@
   (each f (plan-facts plan :memory)
     (def name (string/ascii-lower (or (v f :name) (f :id))))
     (cond
+      (v f :not-text)
+      (add-item plan "memory" "skipped" :fact f :reason (not-text-reason plan f))
       (v f :size)
       (add-item plan "memory" "skipped" :fact f
                 :reason (too-long-reason plan f (v f :size) home/text-byte-cap "an import"))
