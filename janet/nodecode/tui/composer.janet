@@ -149,6 +149,12 @@
            :ambient (truthy? ambient) :about about :while-turn (truthy? while-turn)}))
   nil)
 
+(defn say-late
+  "TEXT as the answer to something asked a while ago: held, so it shows,
+  under whatever has been typed since."
+  [model text &named error-p]
+  (show-status model text :error-p error-p :wrap true :held (not (editor/empty-editor? (model :editor)))))
+
 (defn refuse-line
   "Say REFUSAL as a status sentence, its first letter up and no closing
   full stop, and put LINE, the command as typed, back in an empty composer

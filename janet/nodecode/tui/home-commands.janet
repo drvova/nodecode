@@ -840,13 +840,6 @@
   [model]
   (and (nil? (dialog/current model)) (editor/empty-editor? (model :editor))))
 
-(defn- say-late
-  "TEXT as the answer to something asked a while ago: held, so it shows,
-  under whatever has been typed since."
-  [model text &named error-p]
-  (composer/show-status model text :error-p error-p :wrap true
-                        :held (not (editor/empty-editor? (model :editor)))))
-
 (defn- esc-stops
   "What Esc does to the work under way: a turn running is Esc's first."
   [model]
@@ -870,7 +863,7 @@
                         (put model :under-way nil)
                         (composer/show-work model :under-way)
                         (end-git)
-                        (say-late model (fn [m] (composer/titled-status m (string "Stopped " (string/ascii-lower doing) " ") what "")))))
+                        (composer/say-late model (fn [m] (composer/titled-status m (string "Stopped " (string/ascii-lower doing) " ") what "")))))
       (put model :under-way work)
       (composer/show-work model :under-way (fn [m] (composer/titled-status m (string doing " ") what (string " · " (esc-stops m)))))
       (dialog/off-loop
@@ -1050,7 +1043,7 @@
                               (fn [model ok v]
                                 (def said (if ok v (refusal-text v)))
                                 (if (unoccupied? model) (open-profiles model :seat name :notice said :error-p (not ok))
-                                  (say-late model said :error-p (not ok)))))
+                                  (composer/say-late model said :error-p (not ok)))))
           :delete (profile-delete model name))
         nil)
       :kind :profiles :context (string " " name)
@@ -1071,7 +1064,7 @@
   (run-remote model ["install" url] "/profile" "Cloning" url
               (fn [model ok v]
                 (def said (if ok v (profile-line-refusal v)))
-                (cond (not (unoccupied? model)) (say-late model said :error-p (not ok))
+                (cond (not (unoccupied? model)) (composer/say-late model said :error-p (not ok))
                       ok (open-profiles model :notice said)
                       (do (dialog/dialog-input-refuse field said)
                         (dialog/set-dialog model field)))))
@@ -1238,7 +1231,7 @@
     (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1) (or line (string "/profile " args)) command)
     (let [answer (fn [model ok v]
                    # Wrapped as /export's answer is: an archive's path is read whole.
-                   (cond ok (say-late model v)
+                   (cond ok (composer/say-late model v)
                          (profiles/needs-yes? v) (profile-delete model (v :name))
                          (composer/refuse-line model (or line (string "/profile " args)) (profile-line-refusal v command (get words 0)))))
           named (get words (if (= "--name" (get words 1)) 3 1))]

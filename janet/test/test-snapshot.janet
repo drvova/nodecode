@@ -18,6 +18,7 @@
 (import /nodecode/cells)
 (import /nodecode/boot)
 (import /nodecode/images)
+(import /nodecode/turn)
 (import /nodecode/launch)
 (import /test/mock)
 
@@ -184,6 +185,29 @@
 (deftest "a dated name is taken when none is given"
   (def said (images/save-image))
   (check (peg/match ~(* "Snapshot " :d :d :d :d "-" :d :d "-" :d :d "-" :d :d :d :d) said) said))
+
+(deftest "a snapshot asked for while a turn runs says when it is taken, or why it was not"
+  (def said @[])
+  (def off (organism/on-live (fn [p _] (when (= "organism.notice" (p "type")) (array/push said p)))))
+  (put turn/runtime "s-late" @{:turn @{:id "t-late"}})
+  (check (= "snapshot late will be taken once no turn is running" (images/save-image "late")))
+  (def [ok why] (protect (images/save-image "later")))
+  (check (and (not ok) (string/find "a save or a switch already waits" why)) (string "a second is not promised: " why))
+  (put turn/runtime "s-late" nil)
+  (check (wait-until |(not (empty? said)) 10) "said once the turn has ended")
+  (check (string/has-prefix? "Snapshot late taken in " ((first said) "text")) (string/format "%j" (first said)))
+  (check (= [true "info"] [((first said) "answer") ((first said) "level")]) (string/format "%j" (first said)))
+  # One that fails says so as plainly: its name taken by a file meanwhile.
+  (array/clear said)
+  (put turn/runtime "s-late" @{:turn @{:id "t-late"}})
+  (images/save-image "blocked")
+  (spit (images/image-directory "blocked") "a file")
+  (put turn/runtime "s-late" nil)
+  (check (wait-until |(not (empty? said)) 10) "a failure is said too")
+  (check (string/has-prefix? "Snapshot blocked was not taken: " ((first said) "text")) (string/format "%j" (first said)))
+  (check (= "error" ((first said) "level")))
+  (os/rm (images/image-directory "blocked"))
+  (off))
 
 # ------------------------------------------------ the built program, restarted
 

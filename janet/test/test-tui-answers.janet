@@ -459,4 +459,19 @@
   (check (= "/exit" (composer-value model)) "the guard puts the line back")
   (check (and (string/find "quit" (hint)) (not (string/find "run" (hint)))) (string "Enter on it quits: " (hint))))
 
+(deftest "answers: what came of a command that waited for the turn stands in the composer; other news is a toast"
+  (def model (frame-model))
+  (defn heard [p] (frame/update model @{:type :gateway-frame :frame {"payload" p}}))
+  (heard @{"type" "organism.notice" "text" "Snapshot late taken in 0.1s" "level" "info" "answer" true})
+  (check (= "Snapshot late taken in 0.1s" (status-said model)) (status-said model))
+  (check (not (get-in model [:composer-status :error-p])))
+  (check (empty? (model :toasts)) "said once, where the answer would stand")
+  (type-string model "next")
+  (heard @{"type" "organism.notice" "text" "Snapshot late was not taken: no room" "level" "danger" "answer" true})
+  (check (= "Snapshot late was not taken: no room" (status-said model)) (status-said model))
+  (check (get-in model [:composer-status :error-p]) "a failure in the refusal's tone")
+  (check (= "next" (editor/value (model :editor))) "what was typed meanwhile stays")
+  (heard @{"type" "organism.notice" "text" "a cell's news" "level" "info"})
+  (check (= 1 (length (model :toasts))) "news nobody asked for is a toast"))
+
 (finish)

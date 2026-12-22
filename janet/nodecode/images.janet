@@ -283,16 +283,21 @@
   (or (new-image-name-refusal name)
       (unless (organism/state :store) "only a booted organism takes a snapshot; this process runs none")))
 
+(def- waiting-refusal "a save or a switch already waits for the turn in flight to end")
+
 (defn- when-idle
-  "Run F once no turn is in flight, in a task of its own; its words go to the log."
-  [task-name f]
+  "Run F once no turn is in flight, in a task of its own; its words, or
+  UNDONE and why it failed, go to the log and to whoever asked."
+  [task-name undone f]
   (put state :wait
        (tasks/spawn task-name
                     (fn []
                       (ev/sleep 0.3)
                       (while (turn-in-flight?) (ev/sleep 0.5))
                       (put state :wait nil)
-                      (tasks/log (try (f) ([e] (string task-name ": " e))))))))
+                      (def [ok said] (try [true (f)] ([e] [false (string undone ": " e)])))
+                      (tasks/log said)
+                      (organism/notice (util/capitalized said) :answer true :level (if ok :info :error))))))
 
 (defn save-image
   "Freeze this organism -- every value, closure and definition it holds now --
@@ -303,9 +308,10 @@
   (when-let [r (image-save-refusal name)] (error r))
   (if (turn-in-flight?)
     (do
-      (unless (state :wait) (when-idle "image-save-idle" (fn [] (take-image name))))
-      (string "taking snapshot " name " once no turn is in flight: the organism stops for a moment, "
-              "keeps its state in " (util/home-abbreviated (image-directory name)) " and goes on from it"))
+      # One wait at a time: a name it would not take is never promised.
+      (when (state :wait) (error waiting-refusal))
+      (when-idle "image-save-idle" (string "snapshot " name " was not taken") (fn [] (take-image name)))
+      (string "snapshot " name " will be taken once no turn is running"))
     (take-image name)))
 
 # ------------------------------------------------------------- a switch
@@ -343,7 +349,7 @@
   (or (and name (saved-image-refusal name))
       (unless (organism/state :store) "only a booted organism switches; this process runs none")
       (and (nil? name) (nil? (organism/state :image)) "already running fresh from files")
-      (and (state :wait) "a save or a switch already waits for the turn in flight to end")))
+      (and (state :wait) waiting-refusal)))
 
 (defn switch-image
   "Run snapshot NAME -- nil: the folder -- in this organism's place once no
@@ -353,7 +359,7 @@
   (when-let [r (switch-refusal name)] (error r))
   (when (util/file? (restore-pointer-path)) (os/rm (restore-pointer-path)))
   (if (turn-in-flight?)
-    (do (when-idle "image-switch-idle" (fn [] (become! name)))
+    (do (when-idle "image-switch-idle" (string "not switched to " (if name (string "snapshot " name) "fresh from files")) (fn [] (become! name)))
       (string "switching to " (if name (string "snapshot " name) "fresh from files")
               " once no turn is in flight: the same organism, its store held throughout"))
     (become! name)))
@@ -368,7 +374,7 @@
   (def restart (if (nil? restart) (truthy? (gateway/state :stop)) restart))
   (def text (request-image-restore name))
   (if restart
-    (do (when-idle "image-restore-idle" (fn [] ((gateway/state :stop)) (string "exiting for snapshot " name)))
+    (do (when-idle "image-restore-idle" (string "not restarted for snapshot " name) (fn [] ((gateway/state :stop)) (string "exiting for snapshot " name)))
       (string text "; this organism exits once no turn is in flight, and the next launch boots it"))
     (string text ": the next launch boots it")))
 

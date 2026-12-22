@@ -52,10 +52,11 @@
 
 (defn notice-payload
   "The organism.notice wire payload: TEXT at LEVEL, keyed when KEY names a
-  standing notice."
-  [text level &opt key]
+  standing notice, ANSWER when it answers what a person asked earlier."
+  [text level &opt key answer]
   (def o @{"type" "organism.notice" "text" text "level" (string level)})
   (when key (put o "key" key))
+  (when answer (put o "answer" true))
   o)
 
 (defn notices-payload
@@ -140,12 +141,14 @@
 (defn notice
   "Say TEXT to the operator. With :key it stands until replaced or cleared
   with a nil text, and the board is sent again; a :quiet one is said to no
-  one."
-  [text &named level key]
+  one.  An :answer is what came of something the operator asked for that had
+  to wait: a shell says it where it says a command's answer, popups on or
+  off."
+  [text &named level key answer]
   (def level (or level :info))
   (when key (note-standing key text level))
   (unless (or (nil? text) (= level :quiet))
-    (publish (notice-payload text level key)))
+    (publish (notice-payload text level key answer)))
   text)
 
 (defn standing-notices

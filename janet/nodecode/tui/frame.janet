@@ -1192,8 +1192,12 @@
                       (when-let [a (p "account")] (account-meter/land-account-change model a (p "text"))))
     # The board whole: the cells' status rows, the line over the footer.
     "organism.notices" (note-cell-rows model p)
-    "organism.notice" (toast/toast model (string (p "text")) :key (p "key")
-                                   :error-p (index-of (p "level") ["danger" "error"]))
+    "organism.notice" (let [text (string (p "text"))
+                            error-p (index-of (p "level") ["danger" "error"])]
+                        # What came of a command that had to wait (a snapshot
+                        # taken after the turn) stands where its answer would.
+                        (if (p "answer") (composer/say-late model text :error-p error-p)
+                          (toast/toast model text :key (p "key") :error-p error-p)))
     # A note the organism says once, in the model's words (a boot that is
     # back), once per text in this shell -- it comes again with every
     # attach while fresh.  A chat that has begun shows it as a notice row;
