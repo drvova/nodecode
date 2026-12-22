@@ -1334,7 +1334,7 @@
     (def m? (in entry :macro))
     (cond
       s (keep-syntax t (s t))
-      m? (do (setdyn :macro-form t) (m ;(tuple/slice t 1)))
+      m? (do (setdyn :macro-form t) (%%tail (m ;(tuple/slice t 1))))
       (keep-syntax! t (map recur t))))
   (case (type x)
     :tuple (if (= (tuple/type x) :brackets)

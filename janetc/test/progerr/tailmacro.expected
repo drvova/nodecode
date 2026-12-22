@@ -1,0 +1,24 @@
+2
+x error: (macro) expected string, symbol, keyword, array, tuple, table, struct or buffer, got 1
+x error: (macro) a
+x error: (macro) a
+x error: (macro) a
+x error: (macro) a
+x error: expected integer key for tuple in range [0, 2), got 3
+  in thunk [eval] (tail call) on line 6, column 11
+x error: a
+  in hh [tailmacro.janet] on line 2, column 14
+  in boom [tailmacro.janet] (tail call) on line 3, column 46
+  in thunk [eval] (tail call) on line 6, column 40
+x error: a
+  in hh [tailmacro.janet] on line 2, column 14
+  in boom [tailmacro.janet] (tail call) on line 3, column 46
+  in thunk [eval] (tail call) on line 6, column 59
+x error: a
+  in hh [tailmacro.janet] on line 2, column 14
+  in boom [tailmacro.janet] (tail call) on line 3, column 46
+  in z [tailmacro.janet] (tail call) on line 8, column 20
+tailmacro.janet:11:19: compile error: error: (macro) a
+  in hh [tailmacro.janet] on line 2, column 14
+  in boom [tailmacro.janet] (tail call) on line 3, column 46
+exit 1

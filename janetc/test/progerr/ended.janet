@@ -1,0 +1,21 @@
+# The frames of an ended task are still there for the error of resuming it.
+(def f (ev/spawn (defn q [] (error "x")) (q) 1))
+(ev/sleep 0)
+(ev/cancel f "bye")
+(ev/sleep 0)
+(def f (ev/spawn (print "done") 1))
+(ev/sleep 0)
+(ev/cancel f "bye")
+(ev/sleep 0)
+# propagate from a finished fiber ends the current one where it stands, with that value.
+(def d (fiber/new (fn [] 1) :e))
+(resume d)
+(def g (fiber/new (fn gg [] (print "in") (propagate 7 d) (print "after")) :a))
+(pp [(resume g) (fiber/status g)])
+(def g (ev/go (fn gt [] (string (propagate 7 d)) (print "after"))))
+(ev/sleep 0)
+(pp [(fiber/status g) (fiber/last-value g)])
+(propagate 9 d)
+(print "next form")
+# Texts of ev/thread and os/realpath.
+(pp (map |(protect ($)) [|(ev/thread 1) |(ev/thread :a 2) |(ev/thread (fn [] 1) 2 :zz) |(os/realpath 1)]))

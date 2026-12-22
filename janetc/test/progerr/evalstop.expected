@@ -1,0 +1,4 @@
+runs
+error: unknown symbol undefined-thing
+  in thunk [evalstop.janet] (tail call) on line 3, column 1
+exit 1

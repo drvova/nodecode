@@ -36,10 +36,10 @@ The generator avoids known, accepted differences: bit operations on out-of-range
 janetc used boot.janet's quicksort), comparing an `int/s64` with an `int/u64` (Janet orders them by the addresses of
 their type objects), `macex` of macros that make gensyms (the counters differ) or that splice
 core function values into their expansion (`++`, `+=`, `case`, the `loop` family, `try`: Janet
-prints `<function +>`, janetc an address for some of them), `macex` of `match` and of the
+prints `<function +>`, janetc an address for some of them), and `macex` of `match` and of the
 `ev/` spawning macros (janetc compiles them itself and has no run-time expansion for them, so
-they stay unexpanded), and reading a local `var` in the same call that later changes it (Janet
-reads the register when the call is made).
+they stay unexpanded), and setting a local `var` to an operation of three or more operands that
+reads it (Janet computes in the variable's register: `(set w (- 10 w w))` gives 0 for w = 3).
 
 Macros that build code with `tuple` are compared (`gen-macro`): a tuple made at run time is a
 paren tuple, so a call, and janetc accepts a paren tuple wherever Janet takes any tuple
@@ -54,7 +54,7 @@ which a deterministic single-process program cannot compare.
 ## Stack traces
 
 `gen-trace.janet` writes small programs that end in an uncaught error: nested, mutual and self
-recursion, tail and other calls, closures, functions passed as values, `&`, `&opt`, `&named` and
+recursion, tail and other calls, returns with `break`, closures, functions passed as values, `&`, `&opt`, `&named` and
 `&keys` parameters, destructuring, errors in the callbacks of map, filter, sort-by and the like
 and in every loop form, fibers and coroutines, re-raised and propagated errors, `try`, `protect`,
 `defer`, `with` and their relatives, tasks, user macros, threading macros, `short-fn`, imported

@@ -1862,7 +1862,7 @@
     (and (vector? x) (not (mutable-vector? x)) (or (fx> (vector-length x) 0) empty-brackets-distinct?)))
   (define ($tuple/brackets . xs) (vector->immutable-vector (list->vector xs)))
   ;; boot.janet: (printf (dyn *pretty-format* "%q") x)
-  (define ($pp x) ($printf ($dyn ($kw "pretty-format") "%q") x))
+  (define ($pp x) ($printf ($dyn ($kw "pretty-format") "%q") x) ($flush))
   (define (join-strs strs) (if (null? strs) "" (fold-left (lambda (a s) (string-append a " " s)) (car strs) (cdr strs))))
   ;; Janet's string/print conversion (pp.c janet_to_string_b): nil is empty, keywords and symbols
   ;; lose their sigil, and reference types print as `<type 0xADDRESS>`; only describe shows contents.
@@ -2634,7 +2634,11 @@
           (vector-for-each (lambda (k) ($put loc k (hashtable-ref before k jnil))) (hashtable-keys before))))
       (when (vector-ref d 0) ($put t ($kw "name") (vector-ref d 0)))
       (when (string? (vector-ref d 1)) ($put t ($kw "source") (vector-ref d 1)))
-      (cond [(eq? (vector-ref d 1) 'none) (void)]
+      (cond [c?   ; as Janet's C functions are registered
+             ($put t ($kw "source") "src/core/debug.c")
+             ($put t ($kw "source-line") 376)
+             ($put t ($kw "source-column") 1)]
+            [(eq? (vector-ref d 1) 'none) (void)]
             [(not (fx= (vector-ref e 2) 0))
              ($put t ($kw "source-line") (vector-ref e 2))
              ($put t ($kw "source-column") (vector-ref e 3))]
@@ -2687,14 +2691,15 @@
       [(fb err prefix)
        (let* ([k (call/cc (lambda (k) k))]
               [tk (fiber-frames-k fb k)]
-              [frames (cond [(not tk) '()]
+              [frames (cond [(left? fb) (chain-frames fb)]
+                            [(not tk) '()]
                             [(eq? (jfiber-status fb) 'error) (chain-frames fb)]
                             [(tfk-waiting? tk) (waiting-frames fb k)]
                             [else (signal-frames fb tk)])]
               [color? (jtruthy ($dyn ($kw "err-color")))]
               [lines (let-values ([(o get) (open-string-output-port)]) (display-frames frames o) (get))])
          ($eprin (if color? "\x1b;[31m" "")
-                 (if (or (eq? prefix jnil) (eq? (jfiber-status fb) 'dead))
+                 (if (or (eq? prefix jnil) (and (eq? (jfiber-status fb) 'dead) (not (left? fb))))
                      ""
                      ($string prefix (jkw-name ($fiber/status fb)) ": " (error-text err) "\n"))
                  lines
@@ -6083,7 +6088,7 @@
             (let ([t (vector-ref v i)]) (vector-set! v i (vector-ref v m)) (vector-set! v m t))
             (down m))))
       (cdr top)))
-  (define ($ev/call f . args) ($ev/go (lambda () (set! jtf-ta f) (apply f args))))   ; a tail call in boot.janet
+  (define ($ev/call f . args) ($ev/go (lambda () (if (procedure? f) (begin (set! jtf-ta f) (apply f args)) ($apply-ds f args)))))   ; a tail call in boot.janet
   (define ($ev/sleep secs)
     (unless (real? secs) (jfail "bad slot #0, expected number, got ~a" ($describe secs)))
     (await (list 'sleep (ts-delta (now-ms) secs))))
@@ -6292,7 +6297,7 @@
         (let ([sup (jfiber-sup fb)] [msg (format "cannot resume fiber with status :~a" (jfiber-status fb))])
           (if (and sup (logbit? sig-error (jfiber-mask fb)))
               (chan-push-nowait! sup (supervisor-event fb sup sig-error))
-              (report-task-error msg)))
+              (begin (flush-output-port (current-output-port)) ($debug/stacktrace fb msg ""))))
         (step-live! fb v root)))
   (define (step-live! fb v root)
     (define (run) (resume-with fb v))
@@ -6318,7 +6323,7 @@
                ;; deadline, what an await waits on), and keeps the loop alive.
                [suspended? (or (fx= sig sig-await) (fx= sig sig-yield) (fx= sig sig-interrupt))])
           (cond [(and sup (or (fx= sig 0) (masked? sig))) (chan-push-nowait! sup (supervisor-event fb sup sig))]
-                [(or suspended? (fx= sig 0)) (void)]
+                [(or suspended? (and (fx= sig 0) (not (left? fb)))) (void)]
                 [(fx= sig sig-error) (report-task-error r (chain-frames fb))]
                 [else (flush-output-port (current-output-port)) ($debug/stacktrace fb r "")])
           (cond [(fx= sig sig-interrupt) (schedule! fb jnil)]   ; janet_loop
@@ -6499,8 +6504,8 @@
                      [else (jfail "ev/thread: expected keyword flags, got ~a" ($describe flags))])])
       (cond [(procedure? main)
              (unless (fxlogtest (procedure-arity-mask main) 3) (jfail "function must take 0 or 1 arguments"))]
-            [(not (jfiber? main)) (jfail "ev/thread: expected function or fiber, got ~a" ($describe main))])
-      (for-each (lambda (c) (unless (memv c '(#\n #\a #\c #\t)) (jfail "ev/thread: invalid flag ~a" c))) (string->list fl))
+            [(not (jfiber? main)) (jfail "bad slot #0, expected fiber, got ~a" ($describe main))])
+      (for-each (lambda (c) (unless (memv c '(#\n #\a #\c #\t)) (jfail "unexpected flag ~a, expected one of \"nact\"" c))) (string->list fl))
       (let ([sup (cond [(jtchan? sup) sup]
                        [(eq? sup jnil) (let ([s (and root-fiber (jfiber-sup root-fiber))]) (and (jtchan? s) s))]
                        [else (jfail "ev/thread: supervisor must be a thread channel (ev/thread-chan), got ~a" ($describe sup))])]
@@ -7123,13 +7128,23 @@
     (when (memq (jfiber-status fb) '(new alive))
       (jfail "cannot propagate from fiber with status ~a" ($describe ($fiber/status fb))))
     (let ([sig (or (jfiber-sig fb) 0)])
-      (cond [(fx= sig 0) x]
+      (cond [(fx= sig 0) (if (and current-fiber (not (eq? current-fiber program-fiber))) (leave-fiber x) x)]
             [(fx= sig sig-error)
              ;; The propagated error's trace starts with fb's frames (vm.c, JOP_PROPAGATE).
              (let ([c (make-jerror x)])
                (when (pair? (jfiber-frames fb)) (set! failed-frames (cons c (chain-frames fb))))
                (raise c))]
             [else (uncancelled (signal-through fb sig x))])))
+  ;; The signal of a finished fiber is ok, with which the current one ends where it stands, its
+  ;; frames still there (vm.c, JOP_PROPAGATE). The program's own fiber only ends the form.
+  (define left-fibers (make-weak-eq-hashtable))
+  (define (left? fb) (hashtable-ref left-fibers fb #f))
+  (define (leave-fiber x)
+    (let ([fb current-fiber])
+      (jfiber-frames-set! fb (and tf-sites (list (make-tfk (call/cc (lambda (k) k)) (fiber-base fb) #f))))
+      (hashtable-set! left-fibers fb #t)
+      (jfiber-sig-set! fb 0) (jfiber-status-set! fb 'dead)
+      ((jfiber-caller fb) x)))
   ;; The current fiber signals x, which came from fiber fb: in a trace fb's frames come first.
   (define (signal-through fb sig x)
     (when (and tf-sites current-fiber)
@@ -7351,13 +7366,14 @@
            (let ([n ((foreign-procedure "sysconf" (int) long) (if (string=? (jkw-name (os-name)) "linux") 84 58))])
              (if (> n 0) n (if (pair? dflt) (car dflt) jnil)))]))
   (define ($os/realpath p) (sandbox-assert sb-fs-read)
+    (unless (string? p) (jfail "bad slot #0, expected string, got ~a" ($describe p)))
     (if windows?
         (from-native (let ([q (jnative (to-string p))]) (if (path-absolute? q) q (string-append (current-directory) "\\" q))))
         (begin
           (load-libc!)
           (let* ([buf (make-bytevector 4096 0)]
                  [r ((foreign-procedure "realpath" (string u8*) void*) (jnative (to-string p)) buf)])
-            (when (eqv? r 0) (jfail "os/realpath: ~a" ((foreign-procedure "strerror" (int) string) 2)))
+            (when (eqv? r 0) (jfail "~a: ~a" (last-errno-string) p))
             (let loop ([n 0]) (if (fx= 0 (bytevector-u8-ref buf n))
                                   (from-native (utf8->string (let ([b (make-bytevector n)]) (bytevector-copy! buf 0 b 0 n) b)))
                                   (loop (fx+ n 1))))))))

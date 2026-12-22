@@ -1,0 +1,38 @@
+@["debug/stack" "src/core/debug.c" 376 1 nil true]
+@[nil "cframes.janet" 4 16 nil nil]
+@["thunk" "cframes.janet" 5 7 true nil]
+@["debug/stack" "src/core/debug.c" 376 1 nil true]
+@["g" "cframes.janet" 6 13 true nil]
+@["thunk" "cframes.janet" 8 7 true nil]
+@["debug/stack" "src/core/debug.c" 376 1 nil true]
+@["g" "cframes.janet" 6 13 nil nil]
+@["k" "cframes.janet" 9 20 nil nil]
+@["thunk" "cframes.janet" 10 7 true nil]
+show @[]
+t1 @[fnn q]
+show @[]
+t2 @[fnn q]
+10
+show @[]
+t3 @[fnn q]
+10
+show @[]
+t4 @[fnn q]
+10
+show @[]
+while @[fnn i]
+t5 @[]
+show @[]
+while @[fnn i n]
+t6 @[]
+1
+error: bad slot #0, expected string, got 1
+  in try [cframes.janet] on line 12, column 26
+error: bad slot #0, expected fiber, got 1
+  in f3 [cframes.janet] on line 14, column 14
+  in try [cframes.janet] on line 12, column 26
+error: 1 called with 0 arguments, possibly expected 1
+error: unknown method :length invoked on 3
+error: could not find method :+ for 1 or :r+ for nil
+  in cc [cframes.janet] (tail call) on line 17, column 21
+exit 0

@@ -295,8 +295,34 @@
     4 (string "(match " v " (x (number? x)) (* 2 x) (x (indexed? x)) (length x) _ :no)")
     5 (string "(match " v " [_ _] :pair \"s\" :str (x (dictionary? x)) :dict)")))
 
+# Values that read the variables w and u or change them, u through a function too: Janet reads
+# a variable's slot when the operation that takes it runs, after the other operands.
+(var slot-u "u")   # its name; a top-level one has the case number
+(defn gen-slot [d]
+  (def s (fn [] (gen-slot (dec d))))
+  (if (or (<= d 0) (chance 0.4))
+    (pick ["w" slot-u "w" slot-u "1" (string "(i" slot-u ")") "(++ w)" (string "(++ " slot-u ")")
+           "(set w 5)" (string "(set " slot-u " 7)")])
+    (case (rint 14)
+      0 (string "(+ " (s) " " (s) ")")
+      1 (string "(- " (s) " " (s) " " (s) ")")
+      2 (string "(< " (s) " " (s) ")")
+      3 (string "[" (s) " " (s) " " (s) "]")
+      4 (string "@[" (s) " " (s) "]")
+      5 (string "(do " (s) " " (s) ")")
+      6 (string "(let [y " (s) "] " (pick ["y" (s)]) ")")
+      7 (string "(if " (pick ["true" "nil" (s)]) " " (s) " " (s) ")")
+      8 (string "~(," (s) " (a ," (s) ") ," (s) ")")
+      9 (string "~[," (s) " ,;[" (s) " " (s) "] ," (s) "]")
+      10 (string "(string " (s) " " (s) ")")
+      11 (string "(tuple " (s) " ;[" (s) " " (s) "] " (s) ")")
+      12 (string "(" (pick ["and" "or" "max"]) " " (s) " " (s) ")")
+      # Not an operation of three operands: Janet makes those in the variable's own register, so
+      # (set w (- 10 w w)) is 0 there.
+      13 (string "(set " (pick ["w" slot-u]) " " (gen-slot 0) ")"))))
+
 (defn gen-varfn []
-  (case (rint 8)
+  (case (rint 10)
     # varfn redefines a top-level binding, so this case is split: "TOP" forms run at top level
     # before the case, "@@" separates them from the expression; @N@ becomes the case number.
     0 (string "TOP(varfn vf@N@ [x] (+ x 1)) (def g@N@ vf@N@) (varfn vf@N@ [x] (* x " (pick ["10" "-1" "x"]) "))@@[(vf@N@ 2) (g@N@ 2)]")
@@ -306,7 +332,13 @@
     4 (string "(var x 1) (def f (fn [] (set x (* x 3)))) (f) (f) x")
     5 (string "(var l @[]) (for i 0 3 (set l (array/push l i))) l")
     6 (string "(var s \"\") (each c " (gen-str 1) " (set s (string s (string/from-bytes c) \".\"))) s")
-    7 (string "(do (var z 0) (while (< z " (pick ["3" "0" "10"]) ") (++ z)) z)")))
+    7 (string "(do (var z 0) (while (< z " (pick ["3" "0" "10"]) ") (++ z)) z)")
+    8 (string "(var w 1) (var u 2) (def iu (fn [] (++ u))) [" (gen-slot 2) " " (gen-slot 2) " " (gen-slot 2) " w u]")
+    9 (do
+        (set slot-u "u@N@")
+        (def c (string "TOP(var u@N@ 2) (defn iu@N@ [] (++ u@N@))@@(var w 1) [" (gen-slot 2) " " (gen-slot 2) " w u@N@]"))
+        (set slot-u "u")
+        c)))
 
 (def peg-inputs [`""` `"a"` `"abc"` `"12ab 34"` `"aab"` `"x1y22"` `"  hi  "` `"a,b,,c"` `"0x1f"` `"--3.5e2"` `"ABCdef"` `"\n\t"` `"aaaa"`])
 (defn gen-strpeg []

@@ -199,6 +199,11 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   prelude) give `macex1` and `dyn` Janet's expansions. They cover every macro of boot.janet
   except `ffi/defbind` and `ffi/defbind-alias`, as janetc has no FFI.
   A quoted `'[]` is an empty bracket tuple, kept apart from `()` (as `walk` and the parser keep it).
+- **Order of evaluation** is Janet's: arguments left to right, each variable among them read
+  only once all are evaluated (`(print x (++ x))` prints the new value twice). One accident of
+  Janet's registers is not reproduced: setting a local `var` to an operation of three or more
+  operands that reads it, `(set w (- 10 w w))`, computes in the variable's register there, and
+  gives 0 for w = 3 where janetc gives 4.
 - **Limited VM introspection.** Nothing is recorded on the call path: `debug/stack`,
   `debug/stacktrace` and the uncaught-error report read a fiber's frames from its continuation.
   Each call carries a source annotation that indexes a site table (its function, line and
@@ -213,7 +218,7 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   including the frames of constructs that run in place here but in a fiber or a function there
   (`try` without a fiber binding, and `while` for a loop that creates a closure). Different from
   Janet:
-  - boot.janet and C functions get no frames, but `debug/stack` its own (`:c` and `:name` only).
+  - boot.janet and C functions get no frames, but `debug/stack` its own.
   - A tail call with a wrong number of arguments fails after its caller's frame is gone.
   - Janet does not record the position of a `resume`, so a fiber waiting for a child it resumed
     is shown at the call it made before, as here; when a branch decides which call that was,
@@ -589,6 +594,9 @@ is available. The check has run on Linux x86-64 only.
   error propagates. As in `ev.c`, scheduling a task supersedes its earlier pending wakeups, and
   a pending cancel wins over later ones. A task that yields stays suspended (`:pending`) and, as
   in Janet, keeps the program from ending; its supervisor gets `[:yield fiber task-id]`.
+  A top-level form of a module that yields while a fiber loads the module leaves that fiber
+  pending; Janet runs the form to its end, then ends the fiber (or fails the import) with the
+  value yielded.
   `ev/deadline` cancels with "deadline expired"; with
   its interrupt argument a busy task is stopped too: Chez's timer interrupt (armed only while
   such a deadline is pending) raises the error in the running fiber of the task to cancel.

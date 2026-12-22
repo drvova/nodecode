@@ -1,0 +1,15 @@
+done
+in
+(7 :dead)
+(:dead 7)
+next form
+@[(false "bad slot #0, expected fiber, got 1") (false "bad slot #0, expected fiber, got :a") (false "unexpected flag z, expected one of \"nact\"") (false "bad slot #0, expected string, got 1")]
+error: x
+  in q [ended.janet] on line 2, column 29
+  in spawn [ended.janet] on line 2, column 42
+error: cannot resume fiber with status :error
+  in q [ended.janet] on line 2, column 29
+  in spawn [ended.janet] on line 2, column 42
+dead: 7
+  in gt [ended.janet] on line 15, column 33
+exit 0

@@ -1,0 +1,42 @@
+call new
+l1 new
+l2 new
+l3 555
+l4 555
+l5 55
+l6 424 (4 3 4 4)
+l7 (3 2 3 3)
+t1 (3 2 3 3)
+t2 (8 10 18 0 false true 200)
+t3 ({:a 11 :b 11} @{:a 12 :b 12} @[13 13] (14 14) @"a")
+t4 (15 15 16 16 16)
+t5 (41 41 41)
+t6 ((42 42 42))
+t7 (nil 1 :zz)
+t8 ("434343" (44 44) @[45 45] 46 141)
+t9 (47 49 48 48 49)
+@{:j 3 :m 4}
+t10 (true 1 0 53 false 0 2)
+q1 ((58 57 58 (a 58 58) 58))
+q2 ((59 59 60 60 60 60))
+q3 ([61 61] {:a 62 :b 62} @[63 63] @{1 64 2 64})
+abcdeq4 ((1 2 (x 3 3) nil))
+i1 (68 68 68 68)
+i2 (68 69 69 70 73 71 73 72 73 73)
+i3 (73 74 78 75 75 76 76 77 77 78)
+i4 (6 6 6 3 6 6 5 6)
+i5 (2 2 2 3 3)
+i6 (79 79 79)
+k(@{:b 5 :n 1})
+80 81
+i7 (2 3 3 4)
+i8 (3 3)(3 5 5)(6 6)
+i9 (2 2)
+s1s2((false "expected array or tuple, got 1"))
+m1 ((:second (1)))
+m2 (84 82 84 84 81)
+e1 (7 2 9 7 (5 5) (6 6) 7 7 7)
+e2 (8 8 4 4 4 (3 4))
+e3 (0 9 3 3 0 3)
+((5 5 5) (7 7) (8 8) (9 2 9))
+@[(false "could not find method :+ for :b") (false "could not find method :- for \"a\"") (false "could not find method :+ for \"a\" or :r+ for 1") (true 12) (false "could not find method :+ for 1 or :r+ for :a")]

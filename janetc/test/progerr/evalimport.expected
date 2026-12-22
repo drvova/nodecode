@@ -1,0 +1,6 @@
+evalbad loads
+error: ../modules/evalbad.janet:3:12: compile error: (macro) x
+  in qq [../modules/evalbad.janet] on line 2, column 17
+  in thunk [eval] (tail call) on line 2, column 8
+  in thunk [evalimport.janet] (tail call) on line 2, column 1
+exit 1
