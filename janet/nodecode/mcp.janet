@@ -81,6 +81,6 @@
                         (respond-error id -32603 r))))))
               "shutdown" (do (respond id {}) (set going false))
               (when id (respond-error id -32601 (string "method not found: " method)))))))))
-  (when proc (try (client/command conn {"type" "shutdown"}) ([_] nil)) (os/proc-wait proc))
+  (when proc (try (client/command conn {"type" "shutdown"}) ([_] nil)) (client/wait-ended proc))
   ((conn :close))
   0)

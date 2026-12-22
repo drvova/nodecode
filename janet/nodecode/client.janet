@@ -90,10 +90,36 @@
   (file/close out)
   proc)
 
+(defn- boot-failure
+  "Why the organism whose log lines start at byte FROM of the home's log
+  ended as it started: the error it logged last, else where to look."
+  [from]
+  (def text (try (with [f (file/open (paths/log-path) :rb)] (file/seek f :set from) (file/read f :all)) ([_] nil)))
+  (def said (last (filter |(string/has-prefix? "error: " $) (util/lines (or text "")))))
+  (if said (string/slice said (length "error: "))
+    (string "it stopped as it started; " (paths/log-path) " has its last words")))
+
+(defn- start-organism
+  "spawn-organism, its end watched and reaped (a dropped handle is
+  collected, and Janet's collector kills a process nobody waited on).
+  => @{:proc :failure}, :failure why it ended when it ended in an error."
+  [store-path extra-env]
+  (def from (or (os/stat (paths/log-path) :size) 0))
+  (def started @{:proc (spawn-organism store-path extra-env)})
+  (ev/spawn (let [code (try (os/proc-wait (started :proc)) ([_] nil))]
+              (when (and code (not= 0 code)) (put started :failure (boot-failure from)))))
+  started)
+
+(defn wait-ended
+  "Wait till PROC, an organism find-or-start started, has ended."
+  [proc]
+  (while (nil? (get proc :return-code)) (ev/sleep 0.02)))
+
 (defn find-or-start
   "The port of the organism serving STORE-PATH, starting one when none runs
   (and none is handing over to its successor). Returns [port
-  started-proc-or-nil]."
+  started-proc-or-nil]; raises why the one it started ended at once, when
+  it did."
   [store-path &named seconds no-start extra-env]
   # A port counts once it answers: the .owner a new organism finds still
   # names its predecessor's port until it writes its own, and between the
@@ -104,18 +130,19 @@
         (net/close c)
         port)))
   (var port (answering (owner-port store-path)))
-  (var proc nil)
+  (var started nil)
   (def deadline (+ (util/monotonic) (or seconds 30)))
   (while (and (nil? port) (< (util/monotonic) deadline))
-    (when (and (nil? proc) (not no-start) (not (store/owned-elsewhere? store-path))
+    (when-let [why (get started :failure)] (error why))
+    (when (and (nil? started) (not no-start) (not (store/owned-elsewhere? store-path))
                (not (handing-over? store-path)))
-      (set proc (spawn-organism store-path extra-env)))
+      (set started (start-organism store-path extra-env)))
     (ev/sleep 0.05)
     (set port (answering (owner-port store-path))))
   (unless port
-    (when proc (try (os/proc-kill proc) ([_] nil)))
+    (when started (try (os/proc-kill (started :proc)) ([_] nil)))
     (error (string "no organism serves " store-path)))
-  [port proc])
+  [port (get started :proc)])
 
 (defn admin-value
   "What R, the answer to an admin command, carries, decoded; a refusal
@@ -257,13 +284,15 @@
 (defn reattach
   "Connect again to the organism serving STORE-PATH, walking the ladder
   until it answers or SECONDS (default: for ever) pass; ON-ATTEMPT, a
-  function of the attempt number, the seconds since the outage began and
-  whether it stopped starting organisms, hears each failed rung. => the new connection, or nil past SECONDS."
+  function of the attempt number, the seconds since the outage began,
+  whether it stopped starting organisms and why the last one it started
+  ended at once (nil when none did), hears each failed rung. => the new connection, or nil past SECONDS."
   [store-path &named seconds client-id extra-env on-attempt]
   (def began (util/monotonic))
   (var attempt 0)
   (var spawns 0)
   (var spawned-at nil)
+  (var started nil)
   (var conn nil)
   (while (nil? conn)
     (++ attempt)
@@ -275,16 +304,13 @@
                  (or (nil? spawned-at) (>= (- (util/monotonic) spawned-at) resurrect-rearm-seconds)))
         (++ spawns)
         (set spawned-at (util/monotonic))
-        # Kept and reaped: a dropped handle is collected, and Janet's
-        # collector kills a process nobody waited on.
-        (when-let [proc (try (spawn-organism store-path extra-env) ([_] nil))]
-          (ev/spawn (try (os/proc-wait proc) ([_] nil))))))
+        (set started (try (start-organism store-path extra-env) ([_] nil)))))
     (when (nil? conn)
       (def elapsed (- (util/monotonic) began))
       # Given up starting: the budget spent and the last one long gone.
       (def stalled (and (>= spawns resurrect-budget) spawned-at
                         (>= (- (util/monotonic) spawned-at) resurrect-rearm-seconds)))
-      (when on-attempt (try (on-attempt attempt elapsed stalled) ([_] nil)))
+      (when on-attempt (try (on-attempt attempt elapsed stalled (get started :failure)) ([_] nil)))
       (when (and seconds (>= elapsed seconds)) (break))
       (ev/sleep (min backoff-max-seconds (* backoff-base-seconds (math/pow 2 (min 8 (dec attempt))))))))
   conn)

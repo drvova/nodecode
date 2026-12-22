@@ -293,9 +293,9 @@
   "Every declared section as the config reads right now, the file it reads,
   why it does not read if it does not, and SAID, what a write just did."
   [&opt said]
-  (def [ok e] (try [true (config/load)] ([e] [false e])))
+  (def why (config/problem))
   (def out @{"file" (paths/config-path) "sections" (map section-json (sections))})
-  (unless ok (put out "error" (refusal-text e)))
+  (when why (put out "error" (refusal-text why)))
   (when said (put out "said" said))
   out)
 

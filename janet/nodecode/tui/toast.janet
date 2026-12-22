@@ -46,7 +46,7 @@
   "Whether this shell shows notification popups (`tui.notification_popups');
   off by default, the notices remaining on /cells."
   []
-  (= true (config/get-in ["tui" "notification_popups"])))
+  (= true (try (config/get-in ["tui" "notification_popups"]) ([_] nil))))
 
 (defn place-toasts
   "Where the toasts stand: [[toast x y rows] ...], top right under the

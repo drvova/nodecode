@@ -673,10 +673,9 @@
       (let [[port proc] (client/find-or-start (agent :store-path) :seconds left)
             old (agent :proc)]
         # An organism this process started and that no longer serves is
-        # reaped; the one started now is stopped when stdin ends.
+        # let go; the one started now is stopped when stdin ends.
         (when (and old (or proc (not= (get old :pid) (get (store/read-owner (agent :store-path)) "pid"))))
-          (put agent :proc nil)
-          (ev/go (fn [] (try (os/proc-wait old) ([_] nil)))))
+          (put agent :proc nil))
         (when proc (put agent :proc proc))
         port)
       ([_] nil))))
@@ -999,7 +998,7 @@
   # Stop the organism this process started; one that was serving keeps running.
   (when-let [p (agent :proc)]
     (try (ask agent {"type" "shutdown"}) ([_] nil))
-    (os/proc-wait p))
+    (client/wait-ended p))
   (when-let [l (agent :control)] (close-link l))
   (if (= :eof (agent :outcome)) 0
     (do (eprint "nodecode: " (agent :outcome)) 1)))

@@ -1592,7 +1592,7 @@
   (def [ok cfg] (if (or (nil? text) (util/blank? text)) [true nil]
                   (try [true (json/decode-jsonc text)] ([e] [false (string e)]))))
   (if (not ok)
-    @[(fact "config" "config" "config.jsonc does not parse, so nothing reads it"
+    @[(fact "config" "config" "config.jsonc does not parse, so the settings from before are used"
             :tone :danger :remedy cfg)]
     (let [sections (settings/sections)
           table-of (fn [d] (let [t (util/get-path cfg (d :path))] (when (dictionary? t) t)))

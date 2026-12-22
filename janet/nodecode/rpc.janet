@@ -47,6 +47,6 @@
   # Stop the organism this rpc started; one that was serving keeps running.
   (when proc
     (try (client/command conn {"type" "shutdown"}) ([_] nil))
-    (os/proc-wait proc))
+    (client/wait-ended proc))
   ((conn :close))
   code)

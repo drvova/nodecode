@@ -175,6 +175,41 @@
   (spit (paths/config-path) "{\"general\": {}}")
   (check (nil? (config/start-notice))))
 
+(deftest "a config.jsonc edited into one that does not read: the settings from before stand, it is said once, and nothing is written into it"
+  (def p (paths/config-path))
+  (def good "{\n  \"general\": {\"theme\": \"dusk\"},\n  \"zz\": {\"a\": 1}\n}\n")
+  (def broken "{\n  \"general\": {\"theme\": \"dawn\"}\n  \"zz\": {\"a\": 1}\n}\n")
+  (def said @[])
+  (def kept config/on-problem)
+  (defer (do (set config/on-problem kept) (spit p "{}") (config/invalidate))
+    (spit p good)
+    (config/invalidate)
+    (check (= "dusk" (config/get-in ["general" "theme"])))
+    (set config/on-problem (fn [why] (array/push said (or why :reads))))
+    (spit p broken)
+    (config/invalidate)
+    (repeat 3 (check (= "dusk" (try (config/get-in ["general" "theme"]) ([e] (string e)))) "the settings from before"))
+    (check (string/find "config.jsonc: malformed JSON" (or (config/problem) "")) "and why it does not read")
+    (check (= 1 (length said)) (string/format "said once: %j" said))
+    # A write to a member before the slip, one after it, and one of its own.
+    (each path [["general" "theme"] ["zz" "a"] ["new"]]
+      (def refusal (try (config/set-in! path "x") ([e] (string e))))
+      (check (string/find "malformed JSON" refusal) (string/format "%j refused: %s" path refusal))
+      (check (= broken (string (slurp p))) "the file is as the operator left it"))
+    (spit p (string/replace "\"dawn\"}" "\"dawn\"}," broken))
+    (config/invalidate)
+    (check (= "dawn" (config/get-in ["general" "theme"])) "mended, it is read")
+    (check (nil? (config/problem)))
+    (check (= :reads (last said)) (string/format "and that is said: %j" said)))
+  # With no settings from before there is nothing to go on: the reader hears why.
+  (def other (string (util/dirname p) "/other"))
+  (os/mkdir other)
+  (spit (string other "/config.jsonc") broken)
+  (paths/set-home! other)
+  (def why (try (config/get-in ["general" "theme"]) ([e] (string e))))
+  (paths/set-home! home)
+  (check (string/find "config.jsonc: malformed JSON" (or why "")) (string/format "%j" why)))
+
 # ------------------------------------------------ random documents, one span
 
 (math/seedrandom 5)

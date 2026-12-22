@@ -449,8 +449,7 @@
   "Refuse before a one-time code is spent when the local stores could not
   take the key."
   []
-  (def [ok e] (try [true (config/load)] ([e] [false e])))
-  (unless ok (error (string "Fix the shared config before linking this machine: " e)))
+  (when-let [why (config/problem)] (error (string "Fix the shared config before linking this machine: " why)))
   (secrets/read-auth-file (paths/auth-path)))
 
 (defn save-machine-link

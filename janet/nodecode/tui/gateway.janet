@@ -95,10 +95,13 @@
   [lane post]
   (def conn (client/reattach (lane :store-path) :client-id "nodecode-tui"
                              :extra-env {"NODECODE_AUTO_EXIT" "1"}
-                             :on-attempt (fn [n elapsed &opt stalled]
-                                           (when (>= n 3)
-                                             (post @{:type :status :error-p (>= elapsed failed-after-seconds)
+                             :on-attempt (fn [n elapsed &opt stalled why]
+                                           (when (or why (>= n 3))
+                                             (post @{:type :status :error-p (or (truthy? why) (>= elapsed failed-after-seconds))
                                                      :text (cond
+                                                             why
+                                                             (string "the organism does not start: " why " · "
+                                                                     (if stalled "restart nodecode once it is mended" "still trying"))
                                                              # No more are started: say how to bring one back.
                                                              stalled
                                                              (string "the organism cannot be reached (" (math/floor elapsed)
@@ -168,8 +171,6 @@
   REFUSAL why the organism would not run on TARGET."
   [store-path &named session continue target]
   (def [port proc] (client/find-or-start store-path :extra-env {"NODECODE_AUTO_EXIT" "1"}))
-  # Reaped when it ends, or it lingers as a zombie under this shell.
-  (when proc (ev/spawn (try (os/proc-wait proc) ([_] nil))))
   (def conn (client/connect port :client-id "nodecode-tui"))
   (var sid session)
   (var notice nil)

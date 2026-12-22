@@ -22,8 +22,17 @@
    "fork" {"seconds" 900}
    "providers" {}})
 
+# The last config that read, of the file at :path, as its stamp was then;
+# :problem, why the file as it stands now does not read.
 (var- cache nil)
+(var- cache-path nil)
 (var- cache-mtime nil)
+(var- cache-problem nil)
+
+(var on-problem
+  "A function of why config.jsonc stopped reading, called once a change to
+  it, and of nil once it reads again (cells.janet tells the operator)."
+  nil)
 
 (defn- read-file []
   (def p (paths/config-path))
@@ -42,16 +51,33 @@
   (when-let [st (os/stat p)] [(st :modified) (st :inode) (st :size)]))
 
 (defn load
-  "The whole config, defaults beneath the file."
+  "The whole config, defaults beneath the file.  A file edited into one
+  that does not read changes nothing here: the settings from before stand
+  till it reads again (problem says why it does not).  With none from
+  before it raises."
   []
   (def p (paths/config-path))
   (def mtime (file-stamp p))
-  (when (or (nil? cache) (not= mtime cache-mtime))
-    (set cache (util/deep-merge default-config (read-file)))
-    (set cache-mtime mtime))
+  (when (or (nil? cache) (not= p cache-path) (not= mtime cache-mtime))
+    (def before (when (= p cache-path) cache))
+    (def [ok v] (try [true (read-file)] ([e] [false e])))
+    (unless (or ok before) (error v))
+    (def said cache-problem)
+    (set cache (if ok (util/deep-merge default-config v) before))
+    (set cache-path p)
+    (set cache-mtime mtime)
+    (set cache-problem (unless ok v))
+    (when (and on-problem (not= said cache-problem))
+      (try (on-problem cache-problem) ([_] nil))))
   cache)
 
-(defn invalidate [] (set cache nil))
+(defn invalidate "Have the next load read the file again." [] (set cache-mtime :unread))
+
+(defn problem
+  "Why config.jsonc as it stands does not read, nil when it does."
+  []
+  (def [ok e] (try [true (load)] ([e] [false e])))
+  (if ok cache-problem e))
 
 (defn get-in [path &opt dflt]
   (def v (util/get-path (load) (map string path)))
@@ -179,6 +205,11 @@
   (def p (or file (paths/config-path)))
   (def existing (util/slurp-or p))
   (def [text added replaced removed] (json/set-jsonc-path (or existing "") path value))
+  # The splice reads only what it passes: a slip elsewhere in the document
+  # is the operator's to mend before anything is written into it.
+  (unless (util/blank? (or existing ""))
+    (try (json/decode-jsonc existing)
+      ([e] (error (string (util/basename p) ": " e "; nothing was written")))))
   (unless (and (empty? added) (empty? replaced) (empty? removed))
     (util/mkdirp (util/dirname p))
     (def tmp (string p ".tmp-" (os/getpid) "-" (util/token 4)))
