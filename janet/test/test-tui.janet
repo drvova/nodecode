@@ -4907,6 +4907,34 @@ print(json.dumps({"seen": seen}))
   (each [src want] [[`\*no\* and 5\%, 100%\_x\_` `*no* and 5%, 100%_x_`] [`~\$5 or \\$5, $x\_y and "%APPDATA%\\npm"` `~$5 or \$5, $x_y and "%APPDATA%\npm"`]]
     (check (deep= @[want] (shown src)) (string/format "%s: %q" src (shown src)))))
 
+(deftest "markdown: a code block's colours keep to its language, and a comment or a docstring its own over its lines"
+  (defn runs [lang src tone]
+    # The text drawn in TONE on each line of a LANG fence of SRC.
+    (seq [l :in (array/slice (md/markdown-llines (string "```" lang "\n" src "\n```") :width 120) 1 -2)]
+      (seq [s :in (l :spans) :when (= tone (s :tone))] (string/slice (l :text) (s :start) (s :end)))))
+  (defn check-runs [lang src tone want] (check (deep= want (runs lang src tone)) (string/format "%s %q: %q" lang tone (runs lang src tone))))
+  (def sh "npm install @acme/ui-module-name && git switch new-class\nnpm i really-long-package-name \\\n  --save-dev x # new\nfor x in a; do cd /x; done")
+  (check-runs "bash" sh :syntax-keyword @[@[] @[] @[] @["for" "do" "done"]])
+  (check-runs "sh" sh :syntax-command @[@["npm" "git"] @["npm"] @[] @["cd"]])
+  (check-runs "zsh" sh :syntax-flag @[@[] @[] @["--save-dev"] @[]])
+  (check-runs "rust" "fn longest<'a>(x: &'a str, y: &'a str) -> &'a str { x }\nlet c = ['x', '\\n', '\"', 'é'];" :syntax-string
+              @[@[] @["'x'" "'\\n'" "'\"'" "'é'"]])
+  (def js "/**\n * Don't use this class for new code: it isn't safe.\n\n */ const x = 'it\\'s';\nlet y = 'a' // don't")
+  (check-runs "js" js :syntax-comment @[@["/**"] @[" * Don't use this class for new code: it isn't safe."] @[] @[" */"] @["// don't"]])
+  (check-runs "js" js :syntax-string @[@[] @[] @[] @["'it\\'s'"] @["'a'"]])
+  (check-runs "js" js :syntax-keyword @[@[] @[] @[] @["const"] @["let"]])
+  (def yaml "name: Don't run  # a comment\npath: dist/*\nclass: 'new' \"x\" true")
+  (check-runs "yaml" yaml :syntax-comment @[@["# a comment"] @[] @[]])
+  (check-runs "yaml" yaml :syntax-string @[@[] @[] @["'new'" "\"x\""]])
+  (check-runs "yaml" yaml :syntax-keyword @[@[] @[] @[]])
+  (def py "def f(x):\n    \"\"\"Don't use this\n    class\"\"\"\n    return f'a' + rb'x'")
+  (check-runs "python" py :syntax-string @[@[] @["\"\"\"Don't use this"] @["    class\"\"\""] @["'a'" "'x'"]])
+  (check-runs "python" py :syntax-keyword @[@["def"] @[] @[] @["return"]])
+  (check-runs "lisp" "(let-values '(a b) 'c)" :syntax-string @[@[]])
+  # What one block leaves open ends with it.
+  (def two (md/markdown-llines "```js\n/* a\n```\n\n```js\nlet x\n```" :width 60))
+  (check (deep= @[:syntax-keyword] (map |($ :tone) ((find |(= "let x" ($ :text)) two) :spans))) "the next one starts afresh"))
+
 (deftest "transcript: an arriving reply is drawn at every delta as a redraw of the whole of it"
   # A delta reads the reply again from its last settled place only; what
   # it draws must be what the whole text draws, wherever the text is cut.
@@ -4920,6 +4948,7 @@ print(json.dumps({"seen": seen}))
                  "     > never **run" "     > this** f.__init__()" "     > ```" "     > C:\\a\\.b" "" "- [x] # done" "" "    in it" "" "> ## q" ">" ">     w*h" "" "- a" "  > - q" "  > | t | u |" "  > |---|---|" "  > | 1 | 2 | 3 |" "" "  b &mdash; c" ""
                  "> | v | w |" "> |---|---|" "> | 3*4*5 | y |" "- after a quote" "    - deep" "        - deeper" "            - deepest" "" "```npm i``` and *" ""
                  "Skip **/dist/** and `\"**/*.ts\"`, \"src/**\", or **/usr/bin/**," "handlers[name](event), [this](int x) {} and see[it](a/b.md); __init__ or" "\"__main__\", π*r*r and σ*x +" "μ*y, \\\\wsl$\\Ub or %TEMP%\\.a" ""
+                 "```js" "/* Don't" "" "- new" " isn't */ let a = 'b'" "```" "" "- ```bash" "  npm i \\" "    --x" "  ```" "" "```py" "\"\"\"doc" "" "class" "\"\"\"" "```" ""
                  "```" "never closed" "" "text"]
                "\n"))
   (def old-profile (theme/effective-color-profile))

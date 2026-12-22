@@ -1085,6 +1085,8 @@
   :llines the logical lines above it."
   [text &named shadow width arriving settled]
   (var fence nil)
+  # What the open fence's lines leave open for the next (tokenize-line).
+  (var fence-open nil)
   # The quote depth the open fence stands in: its lines lose that many
   # `>' marks, and its slab stands after that many quote bars.
   (var fence-depth 0)
@@ -1318,11 +1320,12 @@
                                          (string/has-prefix? "+" mark) :diff-added
                                          (string/has-prefix? "-" mark) :diff-removed
                                          :foreground))
-            (slab :text line :spans (token-spans (syntax/tokenize-line line language)))))
+            (slab :text line :spans (token-spans (syntax/tokenize-line line language fence-open)))))
         fence (do (slab :text "") (set fence nil) (set fence-depth 0) (set slab-ended true))
         (set fence (or (fence-open-info body) (item-fence)))
         (let [[_ _ language indent] fence]
           (set fence-depth depth)
+          (set fence-open @{})
           (if item (marked-line (string/slice body 0 item-col)) (gap))
           (slab :text (if (pos? (length language)) (string (string/repeat " " indent) language) "") :tone :muted))
         code

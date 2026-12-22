@@ -57,29 +57,34 @@
   (word-set "Array" "Boolean" "Date" "JSON" "Math" "Object" "Promise"
             "String" "console" "dict" "echo" "eprint" "eprintln" "len"
             "list" "map" "print" "printf" "println" "range" "set" "std"))
-(def shell-builtin-set
-  (word-set "cd" "echo" "export" "printf" "pwd" "read" "set" "source" "test" "unset"))
 (def command-prefix-set
   (word-set "sudo" "env" "command" "time" "exec" "xargs" "nice" "nohup"
             "then" "do" "else" "elif"))
 
 (def language-profiles
-  "[aliases profile] rows: a language's keyword and builtin sets (or builtin
-  prefix byte) and its comment family -- :hash-comments, :sql-like (--), else
-  //.  A language no row names takes no tokens."
+  "[aliases profile] rows: a language's keyword set, builtin prefix byte and
+  comment family -- :hash-comments, :sql-like (--), else // and /* */.  In a
+  :data language the words are a file's own, constants aside; :shell is read
+  as tokenize-shell does; :char-quotes has ' around one character only, a
+  lifetime or a quoted form otherwise; :triple-quotes has ''' strings;
+  :word-bytes go on a word, `font-family'.  A language no row names takes no tokens."
   [[["zig"] {:keywords zig-keyword-set :builtin-prefix (chr "@")}]
-   [["python" "py"] {:keywords python-keyword-set :hash-comments true}]
-   [["bash" "sh" "shell" "zsh" "fish"]
-    {:keywords shell-keyword-set :builtins shell-builtin-set :hash-comments true}]
+   [["python" "py"] {:keywords python-keyword-set :hash-comments true :triple-quotes true}]
+   [["bash" "sh" "shell" "zsh" "fish"] {:shell true}]
    [["sql"] {:keywords sql-keyword-set :sql-like true}]
    [["go" "golang"] {:keywords go-keyword-set}]
    [["kotlin" "kt"] {:keywords kotlin-keyword-set}]
    [["swift"] {:keywords swift-keyword-set}]
-   [["ruby" "rb" "yaml" "yml" "toml" "make" "makefile" "r" "perl" "pl"] {:hash-comments true}]
-   [["lua" "haskell" "hs"] {:sql-like true}]
-   [["c" "h" "cc" "cpp" "c++" "hpp" "cs" "csharp" "java" "scala" "rust" "rs" "js" "javascript" "jsx" "mjs" "ts" "typescript" "tsx"
-     "json" "jsonc" "json5" "dart" "php" "css" "scss" "proto" "graphql"
-     "lisp" "cl" "common-lisp" "elisp" "emacs-lisp" "scheme" "clojure" "clj" "racket"] {}]])
+   [["ruby" "rb" "r" "perl" "pl"] {:hash-comments true}]
+   [["yaml" "yml" "make" "makefile"] {:hash-comments true :data true}]
+   [["toml"] {:hash-comments true :data true :triple-quotes true}]
+   [["lua"] {:sql-like true}]
+   [["haskell" "hs"] {:sql-like true :char-quotes true}]
+   [["rust" "rs"] {:char-quotes true}]
+   [["css" "scss"] {:word-bytes "-"}]
+   [["lisp" "cl" "common-lisp" "elisp" "emacs-lisp" "scheme" "clojure" "clj" "racket"] {:char-quotes true :word-bytes "-"}]
+   [["c" "h" "cc" "cpp" "c++" "hpp" "cs" "csharp" "java" "scala" "js" "javascript" "jsx" "mjs" "ts" "typescript" "tsx"
+     "json" "jsonc" "json5" "dart" "php" "proto" "graphql"] {}]])
 
 (defn- digit? [b] (and b (<= 48 b 57)))
 (defn- alnum? [b] (and b (or (<= 48 b 57) (<= 65 b 90) (<= 97 b 122))))
@@ -135,42 +140,6 @@
     (def l (string/ascii-lower language))
     (find |(index-of l ($ 0)) language-profiles)))
 
-(defn tokenize-line
-  "Classified tokens over one code LINE under LANGUAGE; none when no profile
-  knows LANGUAGE."
-  [line language]
-  (def [tokens st emit take] (collector))
-  (def known (profile-for language))
-  (def profile (if known (known 1) {}))
-  (def len (length line))
-  (while (and known (< (st :index) len))
-    (def i (st :index))
-    (def b (in line i))
-    (cond
-      (cond (profile :hash-comments) (and (= b 35) (or (zero? i) (whitespace? (in line (dec i)))))
-            (profile :sql-like) (prefix-at? line i "--")
-            (prefix-at? line i "//"))
-      (take len :comment)
-      (prefix-at? line i "/*")
-      (let [close (string/find "*/" line (+ i 2))] (take (if close (+ close 2) len) :comment))
-      (or (= b 34) (= b 39) (= b 96)) (take (scan-quoted-string line i b) :string)
-      (number-start? line i) (take (scan-run line i "_.+-") :number)
-      (< i (scan-run line i "_$@"))
-      (let [end (scan-run line i "_$@")
-            id (string/slice line i end)]
-        (var j end)
-        (while (and (< j len) (whitespace? (in line j))) (++ j))
-        (take end
-              (cond (constant-set id) :constant
-                    (or (keyword-set id) (get-in profile [:keywords id])) :keyword
-                    (or (builtin-type-set id) (<= 65 (in id 0) 90)) :type
-                    (or (builtin-set id) (get-in profile [:builtins id])
-                        (= (in id 0) (profile :builtin-prefix))) :builtin
-                    (and (< j len) (= (in line j) 40)) :function
-                    :plain)))
-      (take (inc i) (char-kind b))))
-  tokens)
-
 (defn- scan-shell-variable [text start]
   (def len (length text))
   (cond (>= (inc start) len) (inc start)
@@ -190,16 +159,22 @@
 (defn tokenize-shell
   "Classified tokens over full shell command TEXT, which may span newlines:
   command position, flags, $VARs, env-assignment prefixes, redirects and #
-  comments."
-  [text]
+  comments.  A line whose \\ goes on on the next one says in OPEN, a table
+  tokenize-line passes, whether a command may stand there."
+  [text &opt open]
+  (default open @{})
   (def [tokens st emit take] (collector))
   (def len (length text))
-  (var command-position true)
+  (var command-position (get open :command-position true))
+  (put open :command-position nil)
   (defn advance [end kind position] (take end kind) (set command-position position))
   (while (< (st :index) len)
     (def i (st :index))
     (def b (in text i))
     (cond
+      # A \ and what it escapes: a line's end does not end the command.
+      (= b 92) (do (put st :index (min len (+ i (if (alnum? (get text (inc i))) 1 2))))
+                 (when (= (inc i) len) (put open :command-position command-position)))
       (blank? b) (do (when (= b 10) (set command-position true)) (put st :index (inc i)))
       (and (= b 35) (or (zero? i) (blank? (in text (dec i)))))
       (take (or (string/find "\n" text i) len) :comment)
@@ -225,6 +200,78 @@
               command-position
               (advance end (if (or (keyword-set word) (shell-keyword-set word)) :keyword :command)
                        (truthy? (command-prefix-set word)))
-              (take end (if (shell-keyword-set word) :keyword :plain))))
+              (take end :plain)))
+      (take (inc i) (char-kind b))))
+  tokens)
+
+(def- char-literal
+  "A ' around one character or an escape."
+  (peg/compile ~(* "'" (+ (* "\\" (+ (* "u{" (thru "}")) (* "x" 2) 1)) (* (range "\xC0\xFF") (some (range "\x80\xBF"))) (if-not "'" 1)) "'" ($))))
+
+(def- single-quoted (peg/compile ~(* "'" (any (+ (* "\\" 1) (if-not "'" 1))) "'" ($))))
+
+(def- string-prefix
+  "The letters a language puts right before a string's quote, f'x' or N'x'."
+  (peg/compile ~(* (+ (* (set "rbfRBF") (set "rbfRBF")) (set "rbfuntexlRBFUNTEXL")) -1)))
+
+(defn- single-quote-end
+  "The end of the string or the character the ' at POS opens; nil at an
+  apostrophe, a lifetime or a quoted form."
+  [line pos profile]
+  (if (profile :char-quotes)
+    (get (peg/match char-literal line pos) 0)
+    (do
+      (var from pos)
+      (while (and (pos? from) (alnum? (in line (dec from)))) (-- from))
+      (when (or (= from pos) (peg/match string-prefix (string/slice line from pos)))
+        (get (peg/match single-quoted line pos) 0)))))
+
+(defn tokenize-line
+  "Classified tokens over one code LINE under LANGUAGE; none when no profile
+  knows LANGUAGE.  OPEN, one table for all the lines of a block in their
+  order, carries what a line leaves open to the next: a comment, a string
+  in three quotes, a shell command its \\ goes on with."
+  [line language &opt open]
+  (default open @{})
+  (def known (profile-for language))
+  (def profile (if known (known 1) {}))
+  (def [tokens st emit take] (collector))
+  (def len (length line))
+  (def hash-comments (profile :hash-comments))
+  (def word-bytes (string "_$@" (profile :word-bytes)))
+  (defn take-until [from closer kind]
+    # Up to CLOSER, on a line to come when none stands from FROM on.
+    (def at (string/find closer line from))
+    (put open :until (unless at [closer kind]))
+    (take (if at (+ at (length closer)) len) kind))
+  (when (profile :shell) (break (tokenize-shell line open)))
+  (when (open :until) (take-until 0 ;(open :until)))
+  (while (and known (< (st :index) len))
+    (def i (st :index))
+    (def b (in line i))
+    (cond
+      (cond hash-comments (and (= b 35) (or (zero? i) (whitespace? (in line (dec i)))))
+            (profile :sql-like) (prefix-at? line i "--")
+            (prefix-at? line i "//"))
+      (take len :comment)
+      (and (not hash-comments) (prefix-at? line i "/*")) (take-until (+ i 2) "*/" :comment)
+      (prefix-at? line i `"""`) (take-until (+ i 3) `"""` :string)
+      (and (profile :triple-quotes) (prefix-at? line i "'''")) (take-until (+ i 3) "'''" :string)
+      (= b 39) (if-let [end (single-quote-end line i profile)] (take end :string) (take (inc i) :plain))
+      (or (= b 34) (= b 96)) (take (scan-quoted-string line i b) :string)
+      (number-start? line i) (take (scan-run line i "_.+-") :number)
+      (< i (scan-run line i "_$@"))
+      (let [end (scan-run line i word-bytes)
+            id (string/slice line i end)]
+        (var j end)
+        (while (and (< j len) (whitespace? (in line j))) (++ j))
+        (take end
+              (cond (constant-set id) :constant
+                    (profile :data) :plain
+                    (or (keyword-set id) (get-in profile [:keywords id])) :keyword
+                    (or (builtin-type-set id) (<= 65 (in id 0) 90)) :type
+                    (or (builtin-set id) (= (in id 0) (profile :builtin-prefix))) :builtin
+                    (and (< j len) (= (in line j) 40)) :function
+                    :plain)))
       (take (inc i) (char-kind b))))
   tokens)
