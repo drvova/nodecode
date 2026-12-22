@@ -39,6 +39,8 @@
 (import ../tui/format)
 (import ../paths)
 (import ../config)
+(import ../secrets)
+(import ../account)
 (import ../layer)
 (import ../git)
 (import ../store)
@@ -130,21 +132,9 @@
 (defn config-present? [& path] (not (nil? (config/get-in path))))
 
 (defn auth-key-present?
-  "Whether auth.json already holds a key for ID."
+  "Whether this home already holds a key for ID."
   [id]
-  (def a (config/auth))
-  (truthy? (or (get-in a ["api_keys" id "key"]) (get-in a [id "key"]))))
-
-(defn save-api-key!
-  "Persist KEY for provider ID in auth.json as api_keys.<ID> = {provider, key},
-  every other member kept, the file 0600."
-  [id key]
-  (def a (config/auth))
-  (unless (dictionary? (a "api_keys")) (put a "api_keys" @{}))
-  (put (a "api_keys") id @{"provider" id "key" key})
-  (util/mkdirp (util/dirname (paths/auth-path)))
-  (util/write-atomic (paths/auth-path) (string (json/encode a 2) "\n"))
-  (util/owner-only! (paths/auth-path) 8r600))
+  (truthy? (secrets/saved-key id)))
 
 # --- providers ----------------------------------------------------------------
 
@@ -411,11 +401,11 @@
           (array/push landed id)
           (if (and (auth-key-present? id) (not (plan :overwrite)))
             (add-item plan "providers" "conflict" :fact f
-                      :reason "a key for it is already in auth.json (--overwrite replaces it)"
+                      :reason "a key for it is already saved here (--overwrite replaces it)"
                       :destination (string "auth.json api_keys." id))
             (add-item plan "providers" "imported" :fact f :reason (string "key from " (f :source))
                       :destination (string "auth.json api_keys." id)
-                      :action (fn [] (save-api-key! id key))))))))
+                      :action (fn [] (account/save-provider-api-key id key))))))))
   # the grants that stay behind, so the operator knows what to connect again
   (def seen @{})
   (each f (plan-facts plan :oauth)

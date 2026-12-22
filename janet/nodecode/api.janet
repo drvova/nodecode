@@ -1499,8 +1499,7 @@
     (env-key "NODECODE_API_KEY") ["env" (env-key "NODECODE_API_KEY")]
     (string? (spec "api_key")) ["config" (spec "api_key")]
     (try (secrets/provider-secret-key id :probe true) ([_] nil)) ["secret_file" (secrets/provider-secret-key id :probe true)]
-    (get-in auth ["api_keys" id "key"]) ["api_key" (get-in auth ["api_keys" id "key"])]
-    (get-in auth [id "key"]) ["api_key" (get-in auth [id "key"])]
+    (secrets/auth-api-key auth id) ["api_key" (secrets/auth-api-key auth id)]
     (when-let [v (spec "api_key_env")] (env-key v)) ["env" (env-key (spec "api_key_env"))]
     (env-key (string (string/ascii-upper (string/replace-all "-" "_" id)) "_API_KEY"))
     ["env" (env-key (string (string/ascii-upper (string/replace-all "-" "_" id)) "_API_KEY"))]
@@ -1513,7 +1512,6 @@
   (def ids @{})
   (def auth (try (config/auth) ([_] {})))
   (eachk id (or (get auth "api_keys") {}) (put ids id true))
-  (eachp [id v] auth (when (and (dictionary? v) (v "key")) (put ids id true)))
   (eachk id (or (config/get-in ["providers"]) {}) (put ids id true))
   (when-let [p (get (provider/target) "provider")] (put ids p true))
   (def out @{"file" (paths/auth-path)
@@ -1540,6 +1538,10 @@
               (index-of (r :status) [401 403]) [:refused (string id " refused the key (HTTP " (r :status) ")")]
               [:unreachable (string id " answered HTTP " (r :status))])))))
 
+(defn- save-key [id key]
+  (try (account/save-provider-api-key id key)
+    ([e] (refuse 500 "key_not_saved" (secrets/failure-text e)))))
+
 (route "/api/gateway/keys"
        (fn [req]
          (case (method req)
@@ -1561,12 +1563,12 @@
                      out @{"verdict" (string verdict)}]
                  (when words (put out "words" words))
                  out)
-               (nil? key) (do (account/save-provider-api-key id nil) (keys-json))
+               (nil? key) (do (save-key id nil) (keys-json))
                (string? key)
                (let [[verdict words] (key-check id (util/trim key))]
                  (when (index-of verdict [:refused :unreachable])
                    (refuse 400 "key_refused" (string words "; nothing was saved")))
-                 (account/save-provider-api-key id key)
+                 (save-key id key)
                  (keys-json (when (= verdict :unchecked) words)))
                (refuse 400 "invalid_request" "key must be a string, or null to take it out")))
            (error-response 405 "method_not_allowed" "keys is a GET or a POST"))))

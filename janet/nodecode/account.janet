@@ -334,44 +334,31 @@
 
 # ----------------------------------------------------- the keys, saved here
 
-(defn update-auth-file
-  "Call CHANGE on the auth.json object -- a fresh one when the file is
-  absent -- and write it back atomically (0700/0600), every field CHANGE
-  leaves alone preserved."
-  [change]
-  (def path (paths/auth-path))
-  (def auth (or (secrets/read-auth-file path) @{}))
-  (change auth)
-  (secrets/write-auth-file path auth)
-  auth)
-
 (defn save-provider-api-key
   "Keep KEY for PROVIDER in auth.json as api_keys.<id> = {provider, key};
   KEY nil takes it out. A key `nodecode secrets split` moved into its own
   file is answered from there first, so a new key replaces that file and
   none removes it. => the provider id."
   [provider key]
-  (def id (string/ascii-lower (util/trim provider)))
+  # As the config spells it: that is the name its key is looked up by.
+  (def id (util/trim provider))
   (def key (when key (util/trim key)))
   (when (empty? id) (error "provider id must be non-empty"))
   (when (and key (empty? key)) (error "api key must be non-empty"))
   (def file (secrets/provider-secret-file id))
   (def filed (and file (secrets/secret-file-regular? file)))
-  (when filed
-    (if key (secrets/write-secret-file file key) (os/rm file)))
-  (update-auth-file
+  (config/update-auth-file
     (fn [auth]
       (unless (table? (auth "api_keys")) (put auth "api_keys" @{}))
       (def api-keys (auth "api_keys"))
       (def vars (get-in api-keys [id "vars"]))
-      (cond
-        (nil? key) (put api-keys id nil)
-        filed (if (and (dictionary? vars) (not (empty? vars)))
-                (put api-keys id @{"provider" id "vars" vars})
-                (put api-keys id nil))
-        (put api-keys id (if (and (dictionary? vars) (not (empty? vars)))
-                           @{"provider" id "key" key "vars" vars}
-                           @{"provider" id "key" key})))))
+      (def entry @{"provider" id "key" (unless filed key)
+                   "vars" (when (and (dictionary? vars) (not (empty? vars))) vars)})
+      (put api-keys id (when (and key (or (entry "key") (entry "vars"))) entry))))
+  # The file after auth.json: one that could not be written leaves the key
+  # in it, the one in use, as it was.
+  (when filed
+    (if key (secrets/write-secret-file file key) (os/rm file)))
   id)
 
 (defn- config-provider [id] (try (config/get-in ["providers" id]) ([_] nil)))
@@ -398,7 +385,7 @@
   (def key (or (env "NODECODE_API_KEY")
                (key-of (get spec "api_key"))
                (try (secrets/provider-secret-key id :probe true) ([_] nil))
-               (key-of (get-in (or (try (secrets/read-auth-file (paths/auth-path)) ([_] nil)) {}) ["api_keys" id "key"]))
+               (key-of (secrets/auth-api-key (or (try (config/read-auth-file) ([_] nil)) {}) id))
                (env (string (string/ascii-upper (string/replace-all "-" "_" id)) "_API_KEY"))))
   (when key [key (or (get spec "base_url") default-api-base)]))
 
@@ -450,18 +437,18 @@
   take the key."
   []
   (when-let [why (config/problem)] (error (string "Fix the shared config before linking this machine: " why)))
-  (secrets/read-auth-file (paths/auth-path)))
+  (config/read-auth-file (paths/auth-path)))
 
 (defn save-machine-link
   "Keep the link this machine was let in by: its request ID and POLL
   secret, in auth.json's machine_link."
   [id poll]
-  (update-auth-file (fn [auth] (put auth "machine_link" @{"request" id "poll" poll}))))
+  (config/update-auth-file (fn [auth] (put auth "machine_link" @{"request" id "poll" poll}))))
 
 (defn machine-link
   "The machine_link auth.json keeps, or nil."
   []
-  (def link (get (or (try (secrets/read-auth-file (paths/auth-path)) ([_] nil)) {}) "machine_link"))
+  (def link (get (or (try (config/read-auth-file (paths/auth-path)) ([_] nil)) {}) "machine_link"))
   (when (dictionary? link) link))
 
 (defn machine-update
@@ -929,7 +916,7 @@
         (when (get (config-provider own-provider) "api_key")
           (config/set-in! ["providers" own-provider "api_key"] nil)))
       (when free (forget-free-key))
-      (when linked (update-auth-file (fn [auth] (put auth "machine_link" nil))))
+      (when linked (config/update-auth-file (fn [auth] (put auth "machine_link" nil))))
       (def still (credential))
       (def pin (model-pin))
       [(string (logout-words ended)

@@ -15,6 +15,7 @@
 (import /nodecode/json)
 (import /nodecode/paths)
 (import /nodecode/config)
+(import /nodecode/secrets)
 (import /nodecode/store)
 (import /nodecode/layer)
 (import /nodecode/cells)
@@ -1207,5 +1208,20 @@ mcp_servers:
     (def e (string (try (do (source/parse-source typed box) "read as a path") ([e] e))))
     (check (string/has-prefix? (string typed " names no repository: https://HOST/OWNER/REPO") e) e))
   (check (nil? (source/parse-source "C:\\agent\\home" box)) "a drive's path is a path"))
+
+(deftest "a key saved for a provider in any shape is a conflict, not written over"
+  (def [home box] (fresh))
+  (make-hermes box)
+  (each put-key [|(spit (util/path-join home "auth.json") (json/encode {"openrouter" {"type" "api" "key" "made-up-mine"}}))
+                 |(secrets/split-auth-secrets)]
+    (put-key)
+    (def p (hermes-plan))
+    (check (= "conflict" ((item p "providers" "api_keys.openrouter") :status)))
+    (check (has? (reason p "providers" "api_keys.openrouter") "already saved here"))
+    (plan/apply-plan p)
+    (check (= "made-up-mine" (secrets/saved-key "openrouter")) "the key here stands"))
+  (plan/apply-plan (hermes-plan :overwrite true))
+  (check (= fixture-key-2 (secrets/saved-key "openrouter")) "--overwrite replaces it, where it is kept")
+  (check (nil? (auth-key "openrouter")) "and nowhere else"))
 
 (finish)

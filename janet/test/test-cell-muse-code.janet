@@ -8,6 +8,7 @@
 (use /test/harness)
 (import /test/stub-http)
 (import /nodecode/util)
+(import /nodecode/account)
 (import /nodecode/json)
 (import /nodecode/store)
 (import /nodecode/cells)
@@ -100,9 +101,9 @@
   (sign-in-as {})
   (check (= "mk-1" (key)) "the minted key")
   (check (index-of "muse-code" (provider/connected-provider-ids)))
-  (config/auth-set! "api_keys" @{"muse-code" @{"provider" "muse-code" "key" "saved"}})
+  (account/save-provider-api-key "muse-code" "saved")
   (check (= "saved" (key)) "a key /connect saved answers first")
-  (config/auth-set! "api_keys" @{}))
+  (account/save-provider-api-key "muse-code" nil))
 
 (deftest "a round sends the minted key, the API version and no tool_choice"
   (sign-in-as {})

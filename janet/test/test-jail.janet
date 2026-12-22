@@ -291,9 +291,9 @@
   (os/chmod (util/path-join home "auth.json") 8r000)
   (def unreadable (not (try (slurp (util/path-join home "auth.json")) ([_] nil))))
   (when unreadable
-    (check (string/find "auth file unreadable" (string/format "%q" (try (secrets/read-auth-file) ([e] e)))))
+    (check (string/find "auth file unreadable" (string/format "%q" (try (config/read-auth-file) ([e] e)))))
     (os/setenv "NODECODE_SANDBOXED" "1")
-    (check (nil? (secrets/read-auth-file)) "inside the jail it is no store")
+    (check (nil? (config/read-auth-file)) "inside the jail it is no store")
     (check (deep= @{} (config/auth)) "nor does the config's read of it raise")
     (os/setenv "NODECODE_SANDBOXED" nil))
   # Writable again first: on Windows mode 000 is the read-only mark, which
@@ -631,4 +631,16 @@
       (check (string/find "this home has run under --sandbox since" (plain :err)) (plain :err)))))
 
 (each d [account folder outside] (util/rm-rf d))
+(deftest "a key saved as a member of its own holds --sandbox back until it is split, then has its stand-in"
+  (def f (util/path-join home "auth.json"))
+  (spit f (json/encode {"openrouter" {"type" "api" "key" "made-up-or"}}))
+  (check (deep= @["openrouter"] (jail/unsplit-keys)) "the jail is told of it")
+  (check (index-of "openrouter.ai" (jail/provider-hosts)) "and of where it goes")
+  (secrets/split-auth-secrets)
+  (check (nil? (jail/unsplit-keys)) "split, none is left there")
+  (check (find |(= "openrouter.ai" ($ 1)) (jail/secret-files)) "its file is masked for its provider's host")
+  (check (not (string/find "made-up-or" (slurp f))) "auth.json holds it no more")
+  (os/rm (secrets/provider-secret-file "openrouter"))
+  (os/rm f))
+
 (finish)

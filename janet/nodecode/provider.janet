@@ -257,8 +257,7 @@
   (or (key-command (env "NODECODE_API_KEY"))
       (key-command (get spec "api_key"))
       (secrets/provider-secret-key name)
-      (get-in a ["api_keys" name "key"])
-      (get-in a [name "key"])
+      (secrets/auth-api-key a name)
       # A provider that signs in answers for itself, and is sent nothing else.
       (if-let [f (get spec "credential")]
         (or (f name spec) "public")
@@ -485,10 +484,10 @@
       (when (and (or (spec "listing") (provider-listing-base id)) (try (f) ([_] nil)))
         (put ids id true))))
   (def a (config/auth))
-  (each id (distinct [;(keys (or (get a "api_keys") {})) ;(keys (or (config/get-in ["providers"]) {}))])
+  (each id (distinct [;(secrets/saved-key-ids a) ;(keys (or (config/get-in ["providers"]) {}))])
     (when (and (string? id) (provider-listing-base id)
                (let [spec (get (providers) id)]
-                 (or (get-in a ["api_keys" id "key"]) (and spec (spec "api_key")))))
+                 (or (secrets/saved-key id a) (and spec (spec "api_key")))))
       (put ids id true)))
   (sort (keys ids)))
 
@@ -602,13 +601,12 @@
   (defn env [v] (let [x (os/getenv v)] (unless (util/blank? x) x)))
   (def a (config/auth))
   (def all (providers))
-  (sort (seq [id :in (distinct [;(keys all) ;(keys (or (get a "api_keys") {})) ;(catalog/provider-ids)])
+  (sort (seq [id :in (distinct [;(keys all) ;(secrets/saved-key-ids a) ;(catalog/provider-ids)])
               :let [spec (or (all id) (catalog-provider-spec id))]
               :when (and (string? id) spec (dialect-of id spec)
                          (or (not (util/blank? (get spec "api_key")))
                              (when-let [f (get spec "connected")] (try (f) ([_] nil)))
-                             (try (secrets/provider-secret-key id) ([_] nil))
-                             (get-in a ["api_keys" id "key"])
+                             (secrets/saved-key id a)
                              (when-let [v (get spec "api_key_env")] (env v))
                              (env (string (string/ascii-upper (string/replace-all "-" "_" id)) "_API_KEY"))))]
           id)))

@@ -248,20 +248,84 @@
 
 # --------------------------------------------------------------------- auth
 
-(defn auth []
-  # A jailed organism (NODECODE_SANDBOXED) has auth.json denied -- on
-  # Windows the file is there and refuses its read -- and the store it
-  # cannot read is no store, as secrets/read-auth-file has it.
-  (def text (try (util/slurp-or (paths/auth-path))
-              ([e] (if (util/blank? (os/getenv "NODECODE_SANDBOXED")) (error e) nil))))
-  (if text (or (try (json/decode text) ([_] nil)) @{}) @{}))
+# The one reader and the one writer of auth.json.  Every API key is
+# api_keys.<id> = {provider, key}; /models > Connect once saved a key as a
+# member of its own, <id> = {type, key}, and those are read as if they sat
+# there too, and moved there by the next write.
 
-(defn auth-set! [provider entry]
-  (def a (auth))
-  (put a provider entry)
-  (util/write-atomic (paths/auth-path) (string (json/encode a 2) "\n"))
-  (util/owner-only! (paths/auth-path) 8r600)
-  a)
+(defn- auth-refusal [words]
+  (error {:provider-error words :retryable false}))
+
+(defn- keys-in-one-place
+  "AUTH with each key saved as a member of its own under api_keys.  An
+  api_keys entry holding a key stands: it is the one a turn was sent."
+  [auth]
+  (each id (keys auth)
+    (def e (auth id))
+    (when (and (not= id "api_keys") (dictionary? e) (string? (e "key")))
+      (unless (table? (auth "api_keys")) (put auth "api_keys" @{}))
+      (def held (let [k (get (auth "api_keys") id)] (if (dictionary? k) k {})))
+      (when (util/blank? (held "key"))
+        (put (auth "api_keys") id (put (merge e held {"provider" id "key" (e "key")}) "type" nil)))
+      (put auth id nil)))
+  auth)
+
+(defn- parse-auth
+  "[AUTH PROBLEM] of the file at PATH: nil and nil when it is absent or
+  blank, else its object, or [WHY FAULT], what is wrong with it (never a
+  byte of it) said after `auth file' and after its name."
+  [path]
+  (def [ok text] (if (util/exists? path) (try [true (string (slurp path))] ([e] [false (string e)])) [true ""]))
+  (def [parsed v] (if ok (try [true (json/decode text)] ([e] [false e])) [false nil]))
+  (cond
+    # A jailed organism (NODECODE_SANDBOXED) has auth.json denied -- on
+    # Windows the file is there and refuses its read: its keys sit in
+    # secrets/, masked, and the store it cannot read is no store there.
+    (not ok) (if (util/blank? (os/getenv "NODECODE_SANDBOXED"))
+               [nil [(string "unreadable: " text) (string "cannot be read (" text ")")]]
+               [nil nil])
+    (util/blank? text) [nil nil]
+    (> (length text) (* 1024 1024)) [nil ["exceeds the 1MiB bound" "is past 1 MiB"]]
+    (not parsed) [nil ["is not valid JSON"
+                       (string "does not parse (malformed JSON" (or (first (peg/match '(any (+ (<- (* " at byte " :d+)) 1)) (string v))) "") ")")]]
+    (not (table? v)) [nil ["is not a JSON object" "is not a JSON object"]]
+    [(keys-in-one-place v) nil]))
+
+(defn read-auth-file
+  "The auth.json object at PATH (this home's), or nil when there is none.
+  One that is unreadable, past 1 MiB or not a JSON object raises a
+  credential error: a store that cannot be trusted must stop, not read as
+  empty."
+  [&opt path]
+  (def [auth problem] (parse-auth (or path (paths/auth-path))))
+  (when problem (auth-refusal (string "credential resolution failed: auth file " (problem 0))))
+  auth)
+
+(defn auth
+  "This home's auth.json for a reader that goes on without it: empty when
+  there is none or it does not parse."
+  []
+  (def [auth problem] (parse-auth (paths/auth-path)))
+  (when (and problem (string/has-prefix? "unreadable" (problem 0))) (auth-refusal (string "auth file " (problem 0))))
+  (or auth @{}))
+
+(defn update-auth-file
+  "Call CHANGE on the auth.json object at PATH (this home's) -- a fresh one
+  when there is none -- and replace the file atomically (0700/0600), every
+  field CHANGE leaves alone kept.  A file that cannot be read whole is left
+  as it is, said.  => what CHANGE answers."
+  [change &opt path]
+  (def path (or path (paths/auth-path)))
+  (def [auth problem] (parse-auth path))
+  (def shown (util/home-abbreviated path))
+  (when problem (auth-refusal (string "nothing was saved, since " shown " " (problem 1) ": mend it first")))
+  (def auth (or auth @{}))
+  (def answer (change auth))
+  (def dir (util/dirname path))
+  (try (do (unless (util/dir? dir) (util/mkdirp dir) (util/owner-only! dir 8r700))
+         (util/write-atomic path (string (json/encode auth 2) "\n") 8r600))
+    ([e] (auth-refusal (string "nothing was saved, since " shown " could not be written (" e ")"))))
+  answer)
 
 (def secret-peg
   (peg/compile ~(+ (* "sk-" (some (+ :w (set "-_"))))

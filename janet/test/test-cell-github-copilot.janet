@@ -9,6 +9,7 @@
 (use /test/harness)
 (import /test/stub-http)
 (import /nodecode/util)
+(import /nodecode/account)
 (import /nodecode/json)
 (import /nodecode/store)
 (import /nodecode/cells)
@@ -170,9 +171,9 @@
   (check (string/has-prefix? "copilot/" (get-in (first asked) [:headers "user-agent"]))))
 
 (deftest "a key /connect saved answers before the variable; the sign-in before the variable"
-  (config/auth-set! "api_keys" @{"github-copilot" @{"provider" "github-copilot" "key" "ghp_saved"}})
+  (account/save-provider-api-key "github-copilot" "ghp_saved")
   (check (= "ghp_saved" (key)))
-  (config/auth-set! "api_keys" @{})
+  (account/save-provider-api-key "github-copilot" nil)
   (sign-in-as {"api_endpoint" "https://api.business.githubcopilot.com"})
   (check (= "gho_signed" (key)) "the sign-in, not COPILOT_GITHUB_TOKEN")
   (def [_ req] (round "claude-sonnet-4.5"))

@@ -90,49 +90,30 @@
   (unless (util/dir? dir)
     (util/mkdirp dir)
     (util/owner-only! dir 8r700))
-  (def tmp (string file ".tmp-" (os/getpid) "-" (util/token 4)))
-  (def f (file/open tmp :wb))
-  (util/owner-only! tmp 8r600)
-  (file/write f (string text "\n"))
-  (file/close f)
-  (util/rename-over tmp file)
+  (util/write-atomic file (string text "\n") 8r600)
   file)
 
 # ------------------------------------------------------------ auth.json
-
-(defn read-auth-file
-  "The parsed auth.json object at PATH, or nil when the file is absent. One
-  that is unreadable, past 1 MiB or not a JSON object raises a credential
-  error: a store that cannot be trusted must stop, not read as empty."
-  [&opt path]
-  (def path (or path (paths/auth-path)))
-  (when (util/exists? path)
-    (def [ok text] (try [true (string (slurp path))] ([e] [false e])))
-    # A jailed organism (`nodecode --sandbox`, NODECODE_SANDBOXED set) has
-    # auth.json denied: its keys sit in secrets/, masked, and the store it
-    # cannot read is no store there.
-    (when (and (not ok) (not (util/blank? (os/getenv "NODECODE_SANDBOXED")))) (break nil))
-    (unless ok (credential-fail "auth file unreadable: " text))
-    (when (> (length text) (* 1024 1024)) (credential-fail "auth file exceeds the 1MiB bound"))
-    (def [parsed v] (try [true (json/decode text)] ([_] [false nil])))
-    (unless parsed (credential-fail "auth file is not valid JSON"))
-    (unless (table? v) (credential-fail "auth file is not a JSON object"))
-    v))
 
 (defn auth-api-key
   "auth.json api_keys.<ID>.key, trimmed, or nil when absent or blank."
   [auth id]
   (present-text (get-in auth ["api_keys" id "key"])))
 
-(defn write-auth-file [path auth]
-  (def dir (util/dirname path))
-  (unless (util/dir? dir) (util/mkdirp dir) (util/owner-only! dir 8r700))
-  (def tmp (string path ".tmp-" (os/getpid) "-" (util/token 4)))
-  (def f (file/open tmp :wb))
-  (util/owner-only! tmp 8r600)
-  (file/write f (json/encode auth 2) "\n")
-  (file/close f)
-  (util/rename-over tmp path))
+(defn saved-key
+  "The key saved for provider ID, in its own file or in AUTH (auth.json as
+  read now), or nil: what every list of connected providers goes by."
+  [id &opt auth]
+  (or (provider-secret-key id :probe true) (auth-api-key (or auth (config/auth)) id)))
+
+(defn saved-key-ids
+  "The provider ids a key is saved for, in either place, sorted; never a
+  value.  AUTH is auth.json as read now."
+  [&opt auth]
+  (def auth (or auth (config/auth)))
+  (def held (auth "api_keys"))
+  (sort (distinct [;(secret-file-provider-ids)
+                   ;(filter |(and (string? $) (auth-api-key auth $)) (if (dictionary? held) (keys held) []))])))
 
 (defn inline-config-key-providers
   "The provider ids whose config.jsonc api_key is the key itself, not a
@@ -156,7 +137,7 @@
   [&named auth-path dir dry-run]
   (def auth-path (or auth-path (paths/auth-path)))
   (def dir (or dir (secrets-dir)))
-  (def auth (read-auth-file auth-path))
+  (def auth (config/read-auth-file auth-path))
   (def api-keys (when auth (get auth "api_keys")))
   (def moved @[])
   (def kept @[])
@@ -176,12 +157,13 @@
         (do (unless dry-run (write-secret-file file key))
           (array/push moved id)))))
   (when (and (not (empty? moved)) (not dry-run))
-    (def fresh (or (read-auth-file auth-path) @{}))
-    (when-let [ks (get fresh "api_keys")]
-      (when (table? ks)
-        (each id moved (put ks id nil))
-        (when (empty? ks) (put fresh "api_keys" nil))))
-    (write-auth-file auth-path fresh))
+    (config/update-auth-file
+      (fn [fresh]
+        (when-let [ks (get fresh "api_keys")]
+          (when (table? ks)
+            (each id moved (put ks id nil))
+            (when (empty? ks) (put fresh "api_keys" nil)))))
+      auth-path))
   {:moved moved :kept kept :inline (inline-config-key-providers) :dry-run (truthy? dry-run)})
 
 (defn secret-file-names

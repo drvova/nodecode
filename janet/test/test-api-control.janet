@@ -165,4 +165,18 @@
   (def d ((cells/api "POST" "/api/gateway/doctor") "facts"))
   (check (= 1 (count |(= "config" ($ "key")) d)) "the doctor lists it once"))
 
+(deftest "keys: an auth.json that does not parse is named, and left as it is"
+  (def broken "{ \"api_keys\": { \"openai\": { \"key\": \"made-up-keepme\" }, } }")
+  (def before (util/slurp-or (paths/auth-path)))
+  (def check-before api/key-check)
+  (set api/key-check (fn [id key] [:works nil]))
+  (spit (paths/auth-path) broken)
+  (defer (do (set api/key-check check-before)
+           (if before (spit (paths/auth-path) before) (os/rm (paths/auth-path))))
+    (each key ["made-up-new" :null]
+      (def why (caught |(cells/api "POST" "/api/gateway/keys" {"provider" "openai" "key" key})))
+      (check (string/find "auth.json does not parse (malformed JSON at byte " why) why)
+      (check (not (string/find "made-up" why)) "no part of a key is said"))
+    (check (= broken (string (slurp (paths/auth-path)))))))
+
 (finish)

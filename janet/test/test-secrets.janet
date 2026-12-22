@@ -11,6 +11,8 @@
 (import /nodecode/config)
 (import /nodecode/provider)
 (import /nodecode/secrets)
+(import /nodecode/account)
+(import /nodecode/signin)
 
 (def home (scratch-home "secrets"))
 (each v ["NODECODE_API_KEY" "OPENAI_API_KEY" "LOCAL_API_KEY" "ANTHROPIC_API_KEY" "ANTHROPIC_AUTH_TOKEN"]
@@ -161,5 +163,67 @@
   (def built (util/run [;(bin) "secrets" "list"] :env {"NODECODE_HOME" home "NODECODE_MODELS_CATALOG_URL" ""}))
   (check (= 2 (built :code)) "with offer-sandbox off, as built, secrets is no command")
   (check (string/find "no command \"secrets\"" (built :err)) (built :err)))
+
+(deftest "a key saved as a member of its own is read, listed, split and moved as any other"
+  (reset)
+  (put-auth {"openrouter" {"type" "api" "key" "made-up-or"}
+             "openai" {"key" "made-up-shadowed"}
+             "local" {"type" "api" "key" "made-up-local"}
+             "api_keys" {"openai" {"provider" "openai" "key" "made-up-oa"} "local" {"vars" {"ACCOUNT" "a1"}}}
+             "oauth_tokens" {"codex" {"access_token" "made-up-token"}}})
+  (check (deep= @["local" "openai" "openrouter"] (secrets/saved-key-ids)))
+  (check (= "made-up-or" (provider/credential "openrouter" {"sdk" "openai-completions"})))
+  (check (= "made-up-oa" (provider/credential "openai" {"sdk" "openai-completions"})) "the key in api_keys, the one in use, stands")
+  (check (index-of "openrouter" (provider/listable-provider-ids)) "its models can be asked for")
+  (check (index-of "openrouter" (provider/connected-provider-ids)) "and it is connected")
+  (account/save-provider-api-key "anthropic" "made-up-an")
+  (check (deep= @{"provider" "openrouter" "key" "made-up-or"} (get-in (read-auth) ["api_keys" "openrouter"])) "the next write moves it")
+  (check (deep= @["api_keys" "oauth_tokens"] (sort (keys (read-auth)))) "and leaves none beside")
+  (check (= "a1" (get-in (read-auth) ["api_keys" "local" "vars" "ACCOUNT"])) "an entry's own vars are kept")
+  (put-auth {"openrouter" {"type" "api" "key" "made-up-or"}})
+  (check (deep= @["openrouter"] ((secrets/split-auth-secrets) :moved)) "split moves it out of the sandbox's sight")
+  (check (empty? (read-auth)))
+  (check (= "made-up-or" (secrets/provider-secret-key "openrouter")))
+  (check (index-of "openrouter" (provider/listable-provider-ids)) "a key in a file of its own is listed too")
+  (check (index-of "openrouter" (provider/connected-provider-ids)))
+  (account/save-provider-api-key "openrouter" "made-up-two")
+  (check (= "made-up-two" (secrets/provider-secret-key "openrouter")) "a new key replaces its file")
+  (check (nil? (get (config/auth) "openrouter")) "and stays out of auth.json")
+  (account/save-provider-api-key "openrouter" nil)
+  (check (nil? (secrets/saved-key "openrouter"))))
+
+(deftest "a provider's key is saved under the name the config gives it"
+  (reset)
+  (account/save-provider-api-key "MyProxy" "made-up-proxy")
+  (check (= "made-up-proxy" (provider/credential "MyProxy" {"sdk" "openai-completions"}))))
+
+(deftest "an auth.json that does not parse is never written over, and says so without a byte of it"
+  (reset)
+  (def broken "{ \"api_keys\": { \"openai\": { \"key\": \"made-up-keepme\" }, } }\n")
+  (each [text words] [[broken "does not parse (malformed JSON at byte "] ["[1]" "is not a JSON object"]]
+    (spit auth-file text)
+    (each write [|(account/save-provider-api-key "openrouter" "made-up-new")
+                 |(account/save-provider-api-key "openai" nil)
+                 |(signin/save "codex" @{"access_token" "made-up-token"})]
+      (def why (try (do (write) "") ([e] (secrets/failure-text e))))
+      (check (string/find (string "auth.json " words) why) why)
+      (check (string/has-prefix? "nothing was saved, since " why) why)
+      (check (string/has-suffix? ": mend it first" why) why)
+      (check (not (string/find "made-up" why)) "no part of a key is said")
+      (check (= text (string (slurp auth-file))) "the file is byte for byte as it was")))
+  (check (deep= @{} (config/auth)) "a reader goes on without it")
+  (spit auth-file "")
+  (account/save-provider-api-key "openrouter" "made-up-new")
+  (check (= "made-up-new" (secrets/saved-key "openrouter")) "an empty one holds nothing to lose"))
+
+(deftest "a key that cannot be written leaves the one before, and no half-written file"
+  (reset)
+  (account/save-provider-api-key "openai" "made-up-old")
+  (def before (string (slurp auth-file)))
+  (check-mode auth-file 8r600 "auth.json is the operator's alone")
+  # A path under a file can be neither made nor written, on every system.
+  (check (try (do (config/update-auth-file |(put $ "a" 1) (util/path-join auth-file "x")) false) ([e] (string/find "nothing was saved, since " (secrets/failure-text e)))))
+  (check (= before (string (slurp auth-file))))
+  (check (empty? (filter |(string/find ".tmp-" $) (os/dir home))) "nothing is left beside it"))
 
 (finish)

@@ -24,7 +24,7 @@
 (import ./paths)
 (import ./http)
 (import ./sys)
-(import ./secrets)
+(import ./config)
 (import ./organism)
 (import ./provider)
 
@@ -51,7 +51,7 @@
   "The kept sign-in of provider ID (oauth_tokens.<ID>), or nil when there is
   none or it holds neither an access token nor a key."
   [id &opt path]
-  (def auth (try (secrets/read-auth-file (or path (auth-path))) ([_] nil)))
+  (def auth (try (config/read-auth-file (or path (auth-path))) ([_] nil)))
   (def e (get-in auth ["oauth_tokens" id]))
   (when (and (dictionary? e)
              (or (not (util/blank? (e "access_token"))) (not (util/blank? (e "api_key")))))
@@ -65,18 +65,16 @@
   tables (fresh copies), and write it back atomically at mode 0600, every
   other field kept. => what F answers."
   [path f]
-  (def auth (or (secrets/read-auth-file path) @{}))
-  (defn copy [k] (let [t (get auth k)] (if (dictionary? t) (table ;(kvs t)) @{})))
-  (def tokens (copy "oauth_tokens"))
-  (def accounts (copy "oauth_accounts"))
-  (def answer (f tokens accounts))
-  (put auth "oauth_tokens" tokens)
-  (put auth "oauth_accounts" (if (empty? accounts) nil accounts))
-  (def dir (util/dirname path))
-  (unless (util/dir? dir) (util/mkdirp dir) (util/owner-only! dir 8r700))
-  (util/write-atomic path (string (json/encode auth 2) "\n"))
-  (util/owner-only! path 8r600)
-  answer)
+  (config/update-auth-file
+    (fn [auth]
+      (defn copy [k] (let [t (get auth k)] (if (dictionary? t) (table ;(kvs t)) @{})))
+      (def tokens (copy "oauth_tokens"))
+      (def accounts (copy "oauth_accounts"))
+      (def answer (f tokens accounts))
+      (put auth "oauth_tokens" tokens)
+      (put auth "oauth_accounts" (if (empty? accounts) nil accounts))
+      answer)
+    path))
 
 (defn- name-of [e] (let [n (when (dictionary? e) (get e account-field))] (if (util/blank? n) default-account n)))
 
@@ -634,7 +632,7 @@
   "ID's accounts, the one in use first and the rest by name: each
   {:name :in-use :signed-in :entry}. Empty when ID has none kept."
   [id &opt path]
-  (def auth (try (secrets/read-auth-file (or path (auth-path))) ([_] nil)))
+  (def auth (try (config/read-auth-file (or path (auth-path))) ([_] nil)))
   (def current (get-in auth ["oauth_tokens" id]))
   (def waiting (let [w (get-in auth ["oauth_accounts" id])] (if (dictionary? w) w {})))
   (def out @[])
@@ -651,7 +649,7 @@
 (defn account-ids
   "Every provider id with an account kept, signed in or not, sorted."
   [&opt path]
-  (def auth (try (secrets/read-auth-file (or path (auth-path))) ([_] nil)))
+  (def auth (try (config/read-auth-file (or path (auth-path))) ([_] nil)))
   (def ids @{})
   (each k ["oauth_tokens" "oauth_accounts"]
     (def t (get auth k))

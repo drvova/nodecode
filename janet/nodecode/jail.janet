@@ -306,7 +306,7 @@
   (eachp [id entry] (or (config/get-in ["providers"]) {})
     (when (and (dictionary? entry) (some |(get entry $) ["base_url" "api_key" "api_key_env"]))
       (put ids id true)))
-  (def auth (try (secrets/read-auth-file) ([_] nil)))
+  (def auth (try (config/read-auth-file) ([_] nil)))
   (eachk id (or (when (dictionary? auth) (get auth "api_keys")) {}) (put ids id true))
   (each id (try (secrets/secret-file-provider-ids) ([_] [])) (put ids id true))
   (sort (keys ids)))
@@ -375,7 +375,7 @@
   "The provider ids auth.json still holds an API key for: keys a jail could
   only be given whole, so --sandbox asks for `nodecode secrets split` first."
   [&opt auth-path]
-  (def auth (try (secrets/read-auth-file auth-path) ([_] nil)))
+  (def auth (try (config/read-auth-file auth-path) ([_] nil)))
   (def keys-object (when (dictionary? auth) (get auth "api_keys")))
   (when (and (dictionary? keys-object) (not (empty? keys-object)))
     (sort (keys keys-object))))

@@ -19,13 +19,15 @@
 # no custom-provider id step, no cell install for a provider a cell
 # serves); a provider on this machine (Ollama) is offered without a key.
 
-(import ../config)
-(import ../http)
 (import ../json)
+(import ../http)
 (import ../provider)
+(import ../account)
+(import ../secrets)
 (import ../util)
 (import ../verbs)
 (import ../ui/list)
+(import ../ui/text)
 (import ./dialog)
 (import ./format)
 (import ./composer)
@@ -123,9 +125,12 @@
   check-key)
 
 (defn save-key
-  "Keep KEY as provider NAME's in this home's auth.json."
+  "Keep KEY as provider NAME's in this home, and forget the models listed with the one before.  => why it was not saved,
+  nil when it was."
   [name key]
-  (config/auth-set! name @{"type" "api" "key" key}))
+  (def why (try (do (account/save-provider-api-key name key) nil) ([e] (secrets/failure-text e))))
+  (unless why (try (provider/drop-provider-models [name]) ([_] nil)))
+  why)
 
 # ------------------------------------------------------------- the wizard
 
@@ -161,17 +166,20 @@
                          ;(seq [n :in off] (row :label n :value n :detail (or (key-pages n) "")))])])
 
 (defn- result-dialog
-  "The connect step's :result: WORDS (and REMEDY, a muted row of its own,
-  so a long refusal never cuts it), CONTEXT the step's name, Enter on a
-  row, Esc back."
-  [model words retry back &named remedy context]
+  "The connect step's :result: WORDS (and REMEDY, a muted row of its own),
+  CONTEXT the step's name, Enter on a row, Esc back.  AGAIN names the row
+  that tries."
+  [model words retry back &named remedy context again]
   (dialog/open-picker-dialog model "Connect"
-                             [(row :label "Try another key" :value :retry) (row :label "Back to providers" :value :back)]
+                             [(row :label (or again "Try another key") :value :retry) (row :label "Back to providers" :value :back)]
                              (fn [model v] (if (= v :retry) (retry model) (back model)) nil)
                              :kind :connect :context (or context "Key not checked") :subtitle "Credential setup needs attention."
-                             :summary-rows @[[(seg :text words :tone :danger)]
-                                             ;(if remedy [[(seg :text remedy :tone :muted)]] [])]
-                             :hint "enter select  esc back" :on-cancel back))
+                             # Wrapped, not cut: the end is what says what to do.
+                             :on-width (fn [d panel]
+                                         (def room (dialog/docked-panel-room panel))
+                                         (defn said [t tone] (map |[(seg :text $ :tone tone)] (text/wrap (or t "") room :soft true)))
+                                         (put d :summary-rows @[;(said words :danger) ;(if remedy (said remedy :muted) [])]))
+                             :summary-scrolls true :hint "enter select  esc back" :on-cancel back))
 
 (defn- checking-dialog
   "The connect step's :checking: a clock counting up to the wait."
@@ -204,6 +212,16 @@
   (defn back [model]
     (if top (dialog/back-to model top)
       (open-connect-dialog model on-success :on-cancel on-cancel :context context :hint hint)))
+  # The key saved, or why not, with the way to save it again: no provider
+  # is asked twice, and nothing is typed twice, for a disk that was full.
+  (defn keep [model name key]
+    (if-let [why (save-key name key)]
+      (result-dialog model (string name " took the key, but it could not be saved")
+                     (fn [model] (keep model name key)) back
+                     :again "Try again" :context "Key not saved" :remedy (util/capitalized why))
+      (do (dialog/set-dialog model nil)
+        (show model (string name ": key saved"))
+        (when on-success (on-success model name)))))
   (defn ask-key [model name spec]
     # Whose key is in the title's row, so a short panel's rows are left to
     # the line under the field.
@@ -227,10 +245,7 @@
                                   (when (= checking (dialog/current model))
                                     (def v (if (dialog/off-loop-failure verdict) [:unreachable (dialog/off-loop-failure verdict)] verdict))
                                     (case (v 0)
-                                      :ok (do (save-key name (string/trim key))
-                                            (dialog/set-dialog model nil)
-                                            (show model (string name ": key saved"))
-                                            (when on-success (on-success model name)))
+                                      :ok (keep model name (string/trim key))
                                       :refused (result-dialog model (string name " refused the key " (v 1))
                                                               (fn [model] (ask-key model name spec)) back
                                                               :context "Key refused"

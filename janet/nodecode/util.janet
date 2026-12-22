@@ -840,11 +840,13 @@
 
 (defn write-atomic
   "Write TEXT to P through a temporary file and a rename, so a reader never
-  sees half a file; one that fails leaves none behind."
-  [p text]
+  sees half a file; one that fails leaves none behind.  MODE (8r600, a
+  secret's) is the file's before it holds a byte (owner-only!)."
+  [p text &opt mode]
   (mkdirp (dirname p))
   (def tmp (string p ".tmp-" (os/getpid) "-" (token 4)))
-  (try (do (spit tmp text) (rename-over tmp p))
+  (try (do (when mode (spit tmp "") (owner-only! tmp mode))
+         (spit tmp text) (rename-over tmp p))
     ([e f] (try (os/rm tmp) ([_] nil)) (propagate e f)))
   p)
 
