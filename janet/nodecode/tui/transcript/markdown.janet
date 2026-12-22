@@ -215,11 +215,13 @@
     [(m 1) (length (m 0))]))
 
 (defn list-marker-end
-  "[end task] of a list-marker prefix (task :done / :open / nil), else nil."
-  [line]
+  "[end task] of a list-marker prefix (task :done / :open / nil), else nil.
+  The mark stands at most MOST columns in, 8 by default."
+  [line &opt most]
+  (default most 8)
   # A number with nothing after it yet (`60.' while its item streams in)
   # is an item already, so it does not draw as prose and then jump.
-  (when-let [m (peg/match ~(* (between 0 8 " ")
+  (when-let [m (peg/match ~(* (between 0 ,most " ")
                              (+ (* (set "-*+") " ")
                                 (* (between 1 9 :d) (set ".)") (+ " " (> 0 (* (any " ") -1)))))
                              (? (* "[" (<- (set " xX")) "] ")) ($)) line)]
@@ -965,9 +967,9 @@
           :hang (if banded 2 0) :hang-mark (when banded (seg :text "▌" :tone :subheading))
           :ground (and banded [(if (= level 1) :title-band :heading-band) 1 :text 36])
           :spans spans))
-  (defn list-item [line]
-    # [source head marks fields] of LINE's list item: its mark drawn, its hang.
-    (def [end task] (list-marker-end line))
+  (defn list-item [line [end task]]
+    # [source head marks fields] of LINE's list item, END and TASK its
+    # list-marker-end: its mark drawn, its hang.
     (def indent (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i))
     (def source (string/slice line end))
     (def indented (string/slice line 0 indent))
@@ -1000,9 +1002,12 @@
     (def opens-quoted (and (not fence) quoted-rest (fence-open-info quoted-rest)))
     (def line (if (or opens-quoted (and fence (pos? fence-depth) (= depth fence-depth))) quoted-rest whole))
     (def line-lead (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i))
+    # In an open item another may stand up to 3 columns past its words,
+    # however deep they are.
+    (def item (unless fence (list-marker-end line (max 8 (+ 3 (or item-col 0))))))
     (unless (or fence (all theme/blank-byte? line))
-      (if-let [[end] (list-marker-end line)]
-        (set item-col end)
+      (if item
+        (set item-col (item 0))
         (when (and item-col (< line-lead item-col)) (set item-col nil))))
     # A fence indented to the open item's column (`1. x' then `    ```bash')
     # opens there: its marks may stand up to 3 columns past that column.
@@ -1053,8 +1058,8 @@
         (heading-marker-end line)
         (let [[marker-end level] (heading-marker-end line)]
           (heading (strip-closing-hashes (string/slice line marker-end)) level))
-        (list-marker-end line)
-        (let [[source head marks fields] (list-item line)]
+        item
+        (let [[source head marks fields] (list-item line item)]
           (prose source :head head :marks marks :starts true :fields fields))
         (blockquote-prefix-end line)
         (let [end (blockquote-prefix-end line)
@@ -1064,7 +1069,7 @@
               # A list in a quote is a list: its mark and hang, the bars
               # before them.
               item (list-marker-end rest)
-              [source head marks fields] (if item (list-item rest) [rest "" [] {}])]
+              [source head marks fields] (if item (list-item rest item) [rest "" [] {}])]
           (prose source :head (string bars head) :depth n
                  :starts (or item (all theme/blank-byte? rest))
                  :marks [(mspan 0 (length bars) :tone :markdown-bar) ;(map |(shifted-span $ (length bars)) marks)]

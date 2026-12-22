@@ -4674,4 +4674,20 @@ print(json.dumps({"seen": seen}))
                     ["*_both_* _*two*_" ["both two" "both" "two"]] ["*_a.b_*" ["a.b" "a.b"]]]
     (check (deep= want (styled src)) (string/format "%s: %q" src (styled src)))))
 
+(deftest "markdown: a list nested deeper than eight blanks keeps its marks, each item wrapping under its own words"
+  (def words " item that is long enough to wrap in a window of eighty columns, I think so, yes it is")
+  (defn check-list [marks src]
+    (def ls (md/markdown-llines src :width 80))
+    (check (deep= marks (map |(first (peg/match ~(* (any " ") (<- (to " "))) ($ :text))) ls)) (string/format "%q" (map |($ :text) ls)))
+    (each l ls
+      (check (= (l :hang) (uitext/display-width (string/slice (l :text) 0 (string/find "item" (l :text))))) (string/format "hangs under its words: %d %q" (l :hang) (l :text)))))
+  (check-list @["•" "◦" "◦" "◦" "◦"]
+              (string/join (seq [i :range [0 5]] (string (string/repeat "    " i) "-" words)) "\n"))
+  (check-list @["•" "◦" "◦" "◦" "◦" "◦" "◦"]
+              (string/join (seq [i :range [0 7]] (string (string/repeat "  " i) "-" words)) "\n"))
+  (check-list @["1." "◦" "◦" "◦" "◦"]
+              (string "1." words "\n" (string/join (seq [i :range [0 4]] (string "   " (string/repeat "    " i) "-" words)) "\n")))
+  (def far "text\n\n            - no list is open")
+  (check (= "            - no list is open" ((last (md/markdown-llines far :width 80)) :text)) "with no item open the limit stays"))
+
 (finish)
