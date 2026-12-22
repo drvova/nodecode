@@ -575,6 +575,44 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
       (put out (e "turn_id") (merge (e "payload") {"seq" (e "seq")}))))
   out)
 
+(defn- fact-fragment
+  "The fragment fact E stands as in the replay of a turn no eviction took
+  whole, or nil for a fact the model is never sent.  RELIEF is its turn's
+  newest relief, when it has one."
+  [e &opt relief]
+  (def t (e "turn_id"))
+  (def p (e "payload"))
+  (def id (string (e "seq")))
+  (case (e "type")
+    "turn.input_committed" @["user" (without-old-preamble (or (p "content") [])) id t]
+    "turn.assistant_message_completed"
+    @["assistant" (if (and relief (< (e "seq") (relief "seq")))
+                    # a relief takes the reasoning of every round it found standing
+                    (filter |(not= "thinking" ($ "type")) (or (p "blocks") []))
+                    (or (p "blocks") []))
+      id t]
+    "turn.tool_result"
+    # A backgrounded eval's exit fact is the transcript's, not the
+    # model's: its call was answered at the handoff, and the wake tells it.
+    (unless (= "exited" (get-in p ["metadata" "background_shell" "status"]))
+      (def result (string (p "result")))
+      (def text (if (and relief (<= (e "seq") (or (relief "thinned") 0)) (thin-result? result))
+                  (thinned-result-text result (e "seq"))
+                  result))
+      @["tool" [@{"type" "tool_result" "id" (p "call-id") "name" (p "tool-name")
+                  "text" (string text "\n" (seq-line (e "seq") (get-in p ["metadata" "spend"]))) "is_error" (p "failed")}] id t])
+    # A cancelled turn says so where it ended, as the harness's own
+    # message: the next prompt is then not read as asking for both.
+    "turn.cancelled"
+    (unless (p "retracted")
+      @["user" [@{"type" "text" "text" (string system-stub-prefix cancelled-turn-text)}] nil t :reminder])
+    # A prompt change stands where it was noticed, as the harness's own
+    # message (turn-prompt).
+    "turn.context.prompt"
+    (when-let [text (p "text")]
+      (unless (util/blank? text)
+        @["user" [@{"type" "text" "text" (string system-stub-prefix text)}] nil t :reminder]))))
+
 (defn fragments
   "SID's visible conversation as fragments, in log order, and the running
   turn's facts marked: [FRAGMENTS EVENTS]."
@@ -626,7 +664,6 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   (each e all-events
     (def t (e "turn_id"))
     (def p (e "payload"))
-    (def id (string (e "seq")))
     (def relief (and t (reliefs t)))
     (cond
       (and t (not (visible t))) nil
@@ -645,36 +682,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
                                     (string system-stub-prefix
                                             ((stub 'turn-stub-text) (merge relief {:notes (filter |(<= ($ 0) (relief "watermark")) (get notes t @[]))})))}]
                           nil t :stub]))
-      (case (e "type")
-        "turn.input_committed" (array/push out @["user" (without-old-preamble (or (p "content") [])) id t])
-        "turn.assistant_message_completed"
-        (array/push out @["assistant" (if (and relief (< (e "seq") (relief "seq")))
-                                        # a relief takes the reasoning of every round it found standing
-                                        (filter |(not= "thinking" ($ "type")) (or (p "blocks") []))
-                                        (or (p "blocks") []))
-                          id t])
-        "turn.tool_result"
-        # A backgrounded eval's exit fact is the transcript's, not the
-        # model's: its call was answered at the handoff, and the wake tells it.
-        (unless (= "exited" (get-in p ["metadata" "background_shell" "status"]))
-          (def result (string (p "result")))
-          (def text (if (and relief (<= (e "seq") (or (relief "thinned") 0)) (thin-result? result))
-                      (thinned-result-text result (e "seq"))
-                      result))
-          (array/push out @["tool" [@{"type" "tool_result" "id" (p "call-id") "name" (p "tool-name")
-                                      "text" (string text "\n" (seq-line (e "seq") (get-in p ["metadata" "spend"]))) "is_error" (p "failed")}] id t]))
-        # A cancelled turn says so where it ended, as the harness's own
-        # message: the next prompt is then not read as asking for both.
-        "turn.cancelled"
-        (unless (p "retracted")
-          (array/push out @["user" [@{"type" "text" "text" (string system-stub-prefix cancelled-turn-text)}] nil t :reminder]))
-        # A prompt change stands where it was noticed, as the harness's own
-        # message (turn-prompt).
-        "turn.context.prompt"
-        (when-let [text (p "text")]
-          (unless (util/blank? text)
-            (array/push out @["user" [@{"type" "text" "text" (string system-stub-prefix text)}] nil t :reminder])))
-        nil)))
+      (when-let [f (fact-fragment e relief)] (array/push out f))))
   [out all-events])
 
 (defn call-ids [blocks] (seq [b :in blocks :when (= "tool_call" (b "type"))] (b "id")))
@@ -998,14 +1006,15 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   (math/ceil (/ (length (json/encode x)) 4)))
 
 (defn fact-tokens
-  "What fact E puts in the conversation's replay, in tokens (chars/4): its
-  payload, but of a prompt fact only the reminder it sends -- a pin rides
-  as the system message and the tools, counted there, not in the turn it
-  was taken on."
+  "What fact E puts in the conversation's replay, in tokens, sized as the
+  request is (provider/estimate-tokens): its fragment, and nothing for a
+  fact the model is never sent -- a turn's start, end and usage, a call's
+  start (the message that made the call carries it), or a prompt pin, which
+  rides as the system message and the tools and is counted there."
   [e]
-  (if (= prompt-kind (e "type"))
-    (if-let [text (get-in e ["payload" "text"])] (estimate-tokens text) 0)
-    (estimate-tokens (e "payload"))))
+  (if-let [[role blocks] (fact-fragment e)]
+    (provider/estimate-tokens nil [{"role" role "content" blocks}] nil)
+    0))
 
 # ------------------------------------------------------------ the window
 
@@ -1080,7 +1089,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 (defn record-eviction
   "Evict TURNS (ids, oldest first) of SID: one session.context.evicted fact
   saying which, the span of the log they cover, the tokens they held
-  (chars/4, as evict-for-budget counts them) and who asked (REASON:
+  (fact-tokens) and who asked (REASON:
   budget_fill, provider_rejected, operator_requested).  TID is the turn
   that evicted, when one did; NOTED, when given, the token figure the operator
   was shown for them.  Returns TURNS, or nil when empty."

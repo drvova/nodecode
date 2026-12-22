@@ -1082,13 +1082,18 @@
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid "one") (ask sid "two") (ask sid "six")
   (defn sizes [id] (map |($ :tokens) (context/turn-units (st) id nil)))
+  # What the harness wrote into the turns of ID beside their words, sent with them.
+  (defn reminders [id]
+    (sum (seq [e :in (store/session-events (st) id) :when (= context/prompt-kind (e "type"))] (context/fact-tokens e))))
+  (def noted (reminders sid))
   (def [first-turn second-turn] (sizes sid))
   # The first turn took the conversation's pin: the standing prompt and
   # the tools, sent as the system message, not as the turn's words.
-  (check (< first-turn (* 2 second-turn)) (string/format "the turn that pinned is no bigger than the next: %j" (sizes sid)))
+  (check (< noted 400) (string "the pin itself is counted in no turn: " noted))
+  (check (< (- first-turn noted) (* 2 second-turn)) (string/format "the turn that pinned is no bigger than the next: %j" (sizes sid)))
   (def ev (cells/api "POST" (string "/api/gateway/sessions/" sid "/evict") {"through" "t1"}))
   (def fact (find |(context/eviction-fact? $) (reverse (store/session-events (st) sid))))
-  (check (< (get-in fact ["payload" "evicted-tokens"]) (* 2 second-turn))
+  (check (< (- (get-in fact ["payload" "evicted-tokens"]) noted) (* 2 second-turn))
          (string/format "the eviction frees the turn's words only: %j" (fact "payload")))
   (def child (util/random-id "s-" 8))
   (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
@@ -1098,7 +1103,7 @@
   (check (not (string/find "answer to one" body)) "the evicted turn is not sent again")
   (def fork-sizes (sizes child))
   (check (= 3 (length fork-sizes)) (string/format "the fork holds its parent's two and its own: %j" fork-sizes))
-  (check (< (last fork-sizes) (* 2 second-turn))
+  (check (< (- (last fork-sizes) (reminders child)) (* 2 second-turn))
          (string/format "the fork's first turn, which pins again, is its own size: %j" fork-sizes)))
 
 (deftest "a fork standing by shows the evictions it carries, once, ahead of its first prompt"
