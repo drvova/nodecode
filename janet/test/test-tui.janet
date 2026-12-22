@@ -4821,4 +4821,19 @@ print(json.dumps({"seen": seen}))
     (check (> (length before) 300) (string name ": a long reply"))
     (check (<= again 2) (string/format "%s: %d of %d lines made again for one delta" name again (length before)))))
 
+(deftest "app: the frame clock rests after a slow frame, so waiting keys go before the next one"
+  # A frame of 150 ms made the next tick due the moment it was drawn: a
+  # key pressed meanwhile waited for a second frame.
+  (defn busy [seconds] (def end (+ (os/clock :monotonic) seconds)) (while (< (os/clock :monotonic) end)))
+  (defn gaps [cost]
+    (def out @[])
+    (var ended nil)
+    (app/frame-clock |(< (length out) 3)
+                     (fn [] (when ended (array/push out (- (os/clock :monotonic) ended)))
+                       # The frame is drawn by the loop, after the tick is posted.
+                       (ev/go (fn [] (busy cost) (set ended (os/clock :monotonic))))))
+    out)
+  (check (all |(> $ 0.08) (gaps 0.15)) "a slow frame is followed by a rest about as long")
+  (check (some |(< $ 0.08) (gaps 0.001)) "a quick one by the clock's own period"))
+
 (finish)

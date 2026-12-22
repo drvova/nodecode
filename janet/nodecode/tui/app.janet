@@ -54,6 +54,24 @@
 
 (def frame-clock-seconds "The frame clock's period." (/ 1 30))
 
+(def frame-rest-max-seconds
+  "The longest the frame clock rests after a slow frame: a process stopped
+  for an hour was not drawing for one."
+  0.5)
+
+(defn frame-clock
+  "Call TICK every frame period while RUNNING? answers true.  The clock runs
+  on the loop that draws, so it wakes late when a tick's frame took longer
+  than a period; it then rests as long as it was late, so the keys that
+  waited are taken and shown before the next frame of an arriving reply is
+  drawn, whatever one costs."
+  [running? tick]
+  (while (running?)
+    (def due (+ (os/clock :monotonic) frame-clock-seconds))
+    (ev/sleep frame-clock-seconds)
+    (ev/sleep (min frame-rest-max-seconds (max 0 (- (os/clock :monotonic) due))))
+    (tick)))
+
 (defn init
   "The model's first command: none; the lane's fibers start in `run`."
   [model]
@@ -201,7 +219,7 @@
       # Ask the terminal how it takes a picture, its cell and its name.
       (program/send prog (images/probe-terminal))
       (array/push fibers (ev/go (fn [] (gw/read-loop lane (fn [message] (program/send prog message))))))
-      (array/push fibers (ev/go (fn [] (while (prog :running) (ev/sleep frame-clock-seconds) (program/send prog (msg/tick))))))
+      (array/push fibers (ev/go (fn [] (frame-clock |(prog :running) |(program/send prog (msg/tick))))))
       # The session's own target, a pin of its own over the default, its
       # connection measured.
       (paint/refresh-target model)
