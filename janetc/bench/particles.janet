@@ -1,0 +1,23 @@
+# A simulation: particles as tables, their vectors as structs; keyword calls and new structs.
+(def rng (math/rng 42))
+(defn vec [x y] {:x x :y y})
+(defn vadd [a b] {:x (+ (a :x) (b :x)) :y (+ (a :y) (b :y))})
+(defn vscale [a s] {:x (* (a :x) s) :y (* (a :y) s)})
+(def ps (seq [i :range [0 500]]
+  @{:id i :pos (vec (math/rng-uniform rng) (math/rng-uniform rng))
+    :vel (vec (- (math/rng-uniform rng) 0.5) (- (math/rng-uniform rng) 0.5)) :hits 0}))
+(def gravity {:x 0 :y -0.1})
+(defn step [p dt]
+  (def v (vadd (p :vel) (vscale gravity dt)))
+  (def pos (vadd (p :pos) (vscale v dt)))
+  (put p :vel v)
+  (put p :pos pos)
+  (when (or (< (pos :x) 0) (> (pos :x) 1))
+    (put p :vel (struct ;(kvs v) :x (- (v :x))))
+    (update p :hits inc))
+  (when (< (pos :y) 0)
+    (put p :vel {:x (v :x) :y (math/abs (v :y))})
+    (++ (p :hits))))
+(for i 0 300 (each p ps (step p 0.01)))
+(print (sum (map |($ :hits) ps)))
+(printf "%.10f" (sum (map |(get-in $ [:pos :x]) ps)))

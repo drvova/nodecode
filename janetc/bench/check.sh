@@ -7,7 +7,7 @@
 # baseline AND more than $BENCH_FLOOR seconds (default 0.02) slower, so 50 ms programs do not flake.
 # --update rewrites baseline.txt from this run. Baselines are machine-specific: update them on
 # the machine you compare on, and commit the file only with numbers from the reference machine
-# (Chez 9.5). Other Chez versions differ (10.3 is ~2x slower on collections): point
+# (Chez 9.5). Other Chez versions differ: point
 # $BENCH_BASELINE at a separate file for them.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)

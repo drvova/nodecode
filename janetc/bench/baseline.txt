@@ -1,5 +1,7 @@
 chan 0.055
 collections 0.105
 fib 0.056
+particles 0.135
 peg 0.054
-strings 0.112
+stream 0.121
+strings 0.081

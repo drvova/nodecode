@@ -1,0 +1,695 @@
+("bccc" "c" -4 5 :string :buffer 1 "E:expected non-negative start index" @[1 2 3] "E:expected non-negative start index" false true @["b" "" "" ""] "E:expected non-negative start index" "E:expected non-negative start index" "bXYcc" "b" "E:expected non-negative start index" "E:expected non-negative start index" "b" "bccc" "b" "BCCC" "cccb" "E:expected non-negative number of repetitions" "ccc" "E:end index 5 out of range [-5,4]" "E:end index 5 out of range [-5,4]" "E:end index 5 out of range [-5,4]" (98 99 99 99) false "E:src-start index 5 out of range [-5,4]" "E:src-start index 5 out of range [-5,4]" "E:src-start index 5 out of range [-5,4]" "bccccccbccc")
+(@[11 79 97 65 92 58 65 81] @[] () @[11 79 97 65 92 1 2 3 58 65 81] @[11 79 97 65 58 65 81] @[11 79 97 65] @[11 79 97 65 92 58 65 81 11 79 97 65 92 58 65 81 1 2 3 11 79 97 65 92 58 65 81] @[11 79 97 65 92 58 65 81 11 79 97 65 92 58 65 81] @[11 79 97 65 92 58 65 81 -4 5] @[97 65 92 58 65 81 nil nil nil 1] @[81 65 58 92 65 97 79 11] @[81 65 58 92 65 97 79 11] @[(11 79) (97 65) (92 58) (65 81)] @["bcc" "c"] @[11 58 65 65 79 81 92 97] @[97 92 81 79 65 65 58 11] (79 97 65 92 58 65 81))
+("aabb" "aca" 12 6 :buffer :symbol nil nil @[] @[] false false @["aabb"] @["aabb"] @["aabb"] "aabb" "aabb" "aabb" "aabb" "bb" "aabb" "aabb" "AABB" "bbaa" "aabbaabbaabbaabbaabbaabbaabbaabbaabbaabbaabbaabb" "E:start index 12 out of range [-5,4]" "E:start index 12 out of range [-5,4]" "E:start index 12 out of range [-5,4]" "E:start index 12 out of range [-5,4]" (97 97 98 98) false "E:dest-start index 12 out of range [-5,4]" "E:dest-start index 12 out of range [-11,10]" "E:dest-start index 12 out of range [-5,4]" "aabbacaacaacaaabb")
+(@[] "E:start index 12 out of range [-1,0]" "E:start index 12 out of range [-1,0]" "E:insertion index 12 out of range [0,0]" "E:removal index 12 out of range [0,0]" "E:removal index 12 out of range [0,0]" @[1 2 3] @[] @[12 6] @[nil nil nil nil nil nil nil nil nil 1] @[] @[] @[] @["aab" "b"] @[] @[] ())
+("abcabcb" "b" 1 -1 :string :buffer 1 1 @[1 4 6] @[1 4 6] false true @["a" "ca" "c" ""] @["a" "ca" "c" ""] @["a" "ca" "c" ""] "aXYcabcb" "acac" "abbcabbcbb" "akcabcb" "abcabc" "abcabcb" "abcabc" "ABCABCB" "bcbacba" "abcabcb" "bcabcb" "bcabcb" @"bcabcb" "bcabcb" (97 98 99 97 98 99 98) false @"abcabcb" @"0123456789" @"abcabcb" "abcabcbbbbabcabcb")
+(@[70 52 55] @[52 55] (52 55) @[70 1 2 3 52 55] @[70 55] "E:expected non-negative integer for argument n, got -1" @[70 52 55 70 52 55 1 2 3 70 52 55] @[70 52 55 70 52 55] @[70 52 55 1 -1] @[55 nil nil nil nil nil nil nil nil 1] @[55 52 70] @[55 52 70] @[(70 52) (55)] @["abc" "abc" "b"] @[52 55 70] @[70 55 52] (52 55))
+("acccabbcc" "acb" -1 2 :symbol :keyword nil "E:expected non-negative start index" @[] "E:expected non-negative start index" false false @["acccabbcc"] "E:expected non-negative start index" "E:expected non-negative start index" "acccabbcc" "acccabbcc" "E:expected non-negative start index" "E:expected non-negative start index" "" "acccabbcc" "" "ACCCABBCC" "ccbbaccca" "E:expected non-negative number of repetitions" "" "" @"" "" (97 99 99 99 97 98 98 99 99) true @"acccabbccccabbcc" @"0123456789ccabb" @"acccabbccccabbcc" "acccabbccacbacbacbacccabbcc")
+(@[55 16 29 46] @[] () @[55 16 29 46 1 2 3] @[55 16 29] @[55 16 29] @[55 16 29 46 55 16 29 46 1 2 3 55 16 29 46] @[55 16 29 46 55 16 29 46] @[55 16 29 46 -1 2] @[29 46 nil nil nil nil nil nil nil 1] @[46 29 16 55] @[46 29 16 55] @[(55 16) (29 46)] @["acc" "cab" "bcc"] @[16 29 46 55] @[55 46 29 16] (16 29 46))
+("acaaaaabbcb" "b" 1 14 :symbol :string 7 7 @[7 8 10] @[7 8 10] false true @["acaaaaa" "" "c" ""] @["acaaaaa" "" "c" ""] @["acaaaaa" "" "c" ""] "acaaaaaXYbcb" "acaaaaac" "acaaaaabbbbcbb" "acaaaaakbcb" "acaaaaabbc" "acaaaaabbcb" "acaaaaabbc" "ACAAAAABBCB" "bcbbaaaaaca" "acaaaaabbcb" "caaaaabbcb" "E:end index 14 out of range [-12,11]" "E:end index 14 out of range [-12,11]" "E:end index 14 out of range [-12,11]" (97 99 97 97 97 97 97 98 98 99 98) false "E:src-start index 14 out of range [-12,11]" "E:src-start index 14 out of range [-12,11]" "E:src-start index 14 out of range [-12,11]" "acaaaaabbcbbbbacaaaaabbcb")
+(@[76 74 25 79 45 65 4 11] "E:end index 14 out of range [-9,8]" "E:end index 14 out of range [-9,8]" @[76 1 2 3 74 25 79 45 65 4 11] @[76 25 79 45 65 4 11] @[76] @[76 74 25 79 45 65 4 11 76 74 25 79 45 65 4 11 1 2 3 76 74 25 79 45 65 4 11] @[76 74 25 79 45 65 4 11 76 74 25 79 45 65 4 11] @[76 74 25 79 45 65 4 11 1 14] @[25 79 45 65 4 11 nil nil nil 1] @[11 4 65 45 79 25 74 76] @[11 4 65 45 79 25 74 76] @[(76 74) (25 79) (45 65) (4 11)] @["aca" "aaa" "abb" "cb"] @[4 11 25 45 65 74 76 79] @[79 76 74 65 45 25 11 4] (74 25 79 45 65 4 11))
+("abcacbcbaab" "" 7 1 :symbol :string "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" true true "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "abcacbcbaab" "abcacbcbaab" "abcacbcbaab" "ABCACBCBAAB" "baabcbcacba" "abcacbcbaababcacbcbaababcacbcbaababcacbcbaababcacbcbaababcacbcbaababcacbcbaab" "baab" "" @"" "" (97 98 99 97 99 98 99 98 97 97 98) false @"abcacbcbcacbcbaab" @"0123456bc9" @"abcacbcbcacbcbaab" "abcacbcbaababcacbcbaab")
+(@[59 31 54 38 81] "E:start index 7 out of range [-6,5]" "E:start index 7 out of range [-6,5]" "E:insertion index 7 out of range [0,5]" "E:removal index 7 out of range [0,5]" "E:removal index 7 out of range [0,5]" @[59 31 54 38 81 59 31 54 38 81 1 2 3 59 31 54 38 81] @[59 31 54 38 81 59 31 54 38 81] @[59 31 54 38 81 7 1] @[54 38 81 nil nil nil nil nil nil 1] @[81 38 54 31 59] @[81 38 54 31 59] @[(59 31) (54 38) (81)] @["abc" "acb" "cba" "ab"] @[31 38 54 59 81] @[81 59 54 38 31] (31 54 38 81))
+("abbbcccaacabc" "" 9 -5 :string :buffer "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" true true "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "abbbcccaacabc" "abbbcccaacabc" "abbbcccaacabc" "ABBBCCCAACABC" "cbacaacccbbba" "abbbcccaacabcabbbcccaacabcabbbcccaacabcabbbcccaacabcabbbcccaacabcabbbcccaacabcabbbcccaacabcabbbcccaacabcabbbcccaacabc" "cabc" "" @"" "" (97 98 98 98 99 99 99 97 97 99 97 98 99) false @"abbbcccaacabc" @"0123456789" @"abbbcccaacabc" "abbbcccaacabcabbbcccaacabc")
+(@[62] "E:start index 9 out of range [-2,1]" "E:start index 9 out of range [-2,1]" "E:insertion index 9 out of range [0,1]" "E:removal index 9 out of range [0,1]" "E:removal index 9 out of range [0,1]" @[62 62 1 2 3 62] @[62 62] @[62 9 -5] @[nil nil nil nil nil nil nil nil nil 1] @[62] @[62] @[(62)] @["abb" "bcc" "caa" "cab" "c"] @[62] @[62] ())
+("bcbbbc" "c" 10 10 :keyword :keyword 1 nil @[1 5] @[] false true @["b" "bbb" ""] @["bcbbbc"] @["bcbbbc"] "bXYbbbc" "bbbb" "bcbbbc" "bcbbbc" "bcbbb" "bcbbbc" "bcbbb" "BCBBBC" "cbbbcb" "bcbbbcbcbbbcbcbbbcbcbbbcbcbbbcbcbbbcbcbbbcbcbbbcbcbbbcbcbbbc" "E:start index 10 out of range [-7,6]" "E:start index 10 out of range [-7,6]" "E:start index 10 out of range [-7,6]" "E:start index 10 out of range [-7,6]" (98 99 98 98 98 99) false "E:dest-start index 10 out of range [-7,6]" "E:src-start index 10 out of range [-7,6]" "E:dest-start index 10 out of range [-7,6]" "bcbbbccccbcbbbc")
+(@[26] "E:start index 10 out of range [-2,1]" "E:start index 10 out of range [-2,1]" "E:insertion index 10 out of range [0,1]" "E:removal index 10 out of range [0,1]" "E:removal index 10 out of range [0,1]" @[26 26 1 2 3 26] @[26 26] @[26 10 10] @[nil nil nil nil nil nil nil nil nil 1] @[26] @[26] @[(26)] @["bcb" "bbc"] @[26] @[26] ())
+("aacc" "baa" 1 -4 :string :keyword nil nil @[] @[] false false @["aacc"] @["aacc"] @["aacc"] "aacc" "aacc" "aacc" "aacc" "cc" "aacc" "aacc" "AACC" "ccaa" "aacc" "acc" "" @"" "" (97 97 99 99) false @"aacc" @"0ac3456789" @"aacc" "aaccbaabaabaaaacc")
+(@[32 4 0 75 93 63] @[4 0] (4 0) @[32 1 2 3 4 0 75 93 63] @[32 0 75 93 63] "E:expected non-negative integer for argument n, got -4" @[32 4 0 75 93 63 32 4 0 75 93 63 1 2 3 32 4 0 75 93 63] @[32 4 0 75 93 63 32 4 0 75 93 63] @[32 4 0 75 93 63 1 -4] @[0 75 93 63 nil nil nil nil nil 1] @[63 93 75 0 4 32] @[63 93 75 0 4 32] @[(32 4) (0 75) (93 63)] @["aac" "c"] @[0 4 32 63 75 93] @[93 75 63 32 4 0] (4 0 75 93 63))
+("cbbabbcbaab" "" -3 5 :keyword :buffer "E:expected non-empty pattern" "E:expected non-negative start index" "E:expected non-empty pattern" "E:expected non-negative start index" true true "E:expected non-empty pattern" "E:expected non-negative start index" "E:expected non-negative start index" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-negative start index" "E:expected non-negative start index" "cbbabbcbaab" "cbbabbcbaab" "cbbabbcbaab" "CBBABBCBAAB" "baabcbbabbc" "E:expected non-negative number of repetitions" "ab" "" @"" "" (99 98 98 97 98 98 99 98 97 97 98) false @"cbbabbcbabcbaab" @"01234567bc" @"cbbabbcbabcbaab" "cbbabbcbaabcbbabbcbaab")
+(@[48 15 88 63 91] @[63 91] (63 91) @[48 15 88 1 2 3 63 91] @[48 15 63 91] @[48 15] @[48 15 88 63 91 48 15 88 63 91 1 2 3 48 15 88 63 91] @[48 15 88 63 91 48 15 88 63 91] @[48 15 88 63 91 -3 5] @[88 63 91 nil nil nil nil nil nil 1] @[91 63 88 15 48] @[91 63 88 15 48] @[(48 15) (88 63) (91)] @["cbb" "abb" "cba" "ab"] @[15 48 63 88 91] @[91 88 63 48 15] (15 88 63 91))
+("babaccb" "b" 6 7 :string :symbol 0 6 @[0 2 6] @[6] true true @["" "a" "acc" ""] @["babacc" ""] @["babacc" ""] "XYabaccb" "aacc" "babaccbb" "babacck" "abacc" "babaccb" "babacc" "BABACCB" "bccabab" "babaccbbabaccbbabaccbbabaccbbabaccbbabaccb" "b" "b" @"b" "b" (98 97 98 97 99 99 98) false @"babaccb" @"0123456789" @"babaccb" "babaccbbbbbabaccb")
+(@[7] "E:start index 6 out of range [-2,1]" "E:start index 6 out of range [-2,1]" "E:insertion index 6 out of range [0,1]" "E:removal index 6 out of range [0,1]" "E:removal index 6 out of range [0,1]" @[7 7 1 2 3 7] @[7 7] @[7 6 7] @[nil nil nil nil nil nil nil nil nil 1] @[7] @[7] @[(7)] @["bab" "acc" "b"] @[7] @[7] ())
+("acbbcbacccbaa" "ac" 13 -5 :symbol :buffer 0 nil @[0 6] @[] true false @["" "bbcb" "ccbaa"] @["acbbcbacccbaa"] @["acbbcbacccbaa"] "XYbbcbacccbaa" "bbcbccbaa" "acbbcbacccbaa" "acbbcbacccbaa" "bbcbacccb" "acbbcbacccbaa" "acbbcbacccb" "ACBBCBACCCBAA" "aabcccabcbbca" "acbbcbacccbaaacbbcbacccbaaacbbcbacccbaaacbbcbacccbaaacbbcbacccbaaacbbcbacccbaaacbbcbacccbaaacbbcbacccbaaacbbcbacccbaaacbbcbacccbaaacbbcbacccbaaacbbcbacccbaaacbbcbacccbaa" "" "" @"" "" (97 99 98 98 99 98 97 99 99 99 98 97 97) false @"acbbcbacccbaacbaa" "E:dest-start index 13 out of range [-11,10]" @"acbbcbacccbaacbaa" "acbbcbacccbaaacacacacbbcbacccbaa")
+(@[27 91 61 62 70 82 58 89] "E:start index 13 out of range [-9,8]" "E:start index 13 out of range [-9,8]" "E:insertion index 13 out of range [0,8]" "E:removal index 13 out of range [0,8]" "E:removal index 13 out of range [0,8]" @[27 91 61 62 70 82 58 89 27 91 61 62 70 82 58 89 1 2 3 27 91 61 62 70 82 58 89] @[27 91 61 62 70 82 58 89 27 91 61 62 70 82 58 89] @[27 91 61 62 70 82 58 89 13 -5] @[61 62 70 82 58 89 nil nil nil 1] @[89 58 82 70 62 61 91 27] @[89 58 82 70 62 61 91 27] @[(27 91) (61 62) (70 82) (58 89)] @["acb" "bcb" "acc" "cba" "a"] @[27 58 61 62 70 82 89 91] @[91 89 82 70 62 61 58 27] (91 61 62 70 82 58 89))
+("acc" "c" 8 -2 :keyword :buffer 1 nil @[1 2] @[] false true @["a" "" ""] @["acc"] @["acc"] "aXYc" "a" "acc" "acc" "a" "acc" "a" "ACC" "cca" "accaccaccaccaccaccaccacc" "E:start index 8 out of range [-4,3]" "E:start index 8 out of range [-4,3]" "E:start index 8 out of range [-4,3]" "E:start index 8 out of range [-4,3]" (97 99 99) false "E:dest-start index 8 out of range [-4,3]" @"0123456789" "E:dest-start index 8 out of range [-4,3]" "acccccacc")
+(@[13 87 8 46 63 42] "E:start index 8 out of range [-7,6]" "E:start index 8 out of range [-7,6]" "E:insertion index 8 out of range [0,6]" "E:removal index 8 out of range [0,6]" "E:removal index 8 out of range [0,6]" @[13 87 8 46 63 42 13 87 8 46 63 42 1 2 3 13 87 8 46 63 42] @[13 87 8 46 63 42 13 87 8 46 63 42] @[13 87 8 46 63 42 8 -2] @[8 46 63 42 nil nil nil nil nil 1] @[42 63 46 8 87 13] @[42 63 46 8 87 13] @[(13 87) (8 46) (63 42)] @["acc"] @[8 13 42 46 63 87] @[87 63 46 42 13 8] (87 8 46 63 42))
+("bbaccc" "cc" 14 10 :buffer :keyword 3 nil @[3 4] @[] false true @["bba" "c"] @["bbaccc"] @["bbaccc"] "bbaXYc" "bbac" "bbaccc" "bbaccc" "bba" "bbaccc" "bba" "BBACCC" "cccabb" "bbacccbbacccbbacccbbacccbbacccbbacccbbacccbbacccbbacccbbacccbbacccbbacccbbacccbbaccc" "E:start index 14 out of range [-7,6]" "E:start index 14 out of range [-7,6]" "E:start index 14 out of range [-7,6]" "E:start index 14 out of range [-7,6]" (98 98 97 99 99 99) false "E:dest-start index 14 out of range [-7,6]" "E:dest-start index 14 out of range [-11,10]" "E:dest-start index 14 out of range [-7,6]" "bbacccccccccbbaccc")
+(@[88 8 47 78 48] "E:start index 14 out of range [-6,5]" "E:start index 14 out of range [-6,5]" "E:insertion index 14 out of range [0,5]" "E:removal index 14 out of range [0,5]" "E:removal index 14 out of range [0,5]" @[88 8 47 78 48 88 8 47 78 48 1 2 3 88 8 47 78 48] @[88 8 47 78 48 88 8 47 78 48] @[88 8 47 78 48 14 10] @[47 78 48 nil nil nil nil nil nil 1] @[48 78 47 8 88] @[48 78 47 8 88] @[(88 8) (47 78) (48)] @["bba" "ccc"] @[8 47 48 78 88] @[88 78 48 47 8] (8 47 78 48))
+("" "b" -4 -1 :buffer :buffer nil "E:expected non-negative start index" @[] "E:expected non-negative start index" false false @[""] "E:expected non-negative start index" "E:expected non-negative start index" "" "" "E:expected non-negative start index" "E:expected non-negative start index" "" "" "" "" "" "E:expected non-negative number of repetitions" "E:start index -4 out of range [-1,0]" "E:start index -4 out of range [-1,0]" "E:start index -4 out of range [-1,0]" "E:start index -4 out of range [-1,0]" () true "E:dest-start index -4 out of range [-1,0]" "E:src-end index 1 out of range [-1,0]" "E:dest-start index -4 out of range [-1,0]" "bbb")
+(@[16 3 5 64 66 54] @[64 66 54] (64 66 54) @[16 3 5 1 2 3 64 66 54] @[16 3 64 66 54] "E:expected non-negative integer for argument n, got -1" @[16 3 5 64 66 54 16 3 5 64 66 54 1 2 3 16 3 5 64 66 54] @[16 3 5 64 66 54 16 3 5 64 66 54] @[16 3 5 64 66 54 -4 -1] @[5 64 66 54 nil nil nil nil nil 1] @[54 66 64 5 3 16] @[54 66 64 5 3 16] @[(16 3) (5 64) (66 54)] @[] @[3 5 16 54 64 66] @[66 64 54 16 5 3] (3 5 64 66 54))
+("ccaaaaabbb" "bb" 14 -5 :symbol :buffer 7 nil @[7 8] @[] false true @["ccaaaaa" "b"] @["ccaaaaabbb"] @["ccaaaaabbb"] "ccaaaaaXYb" "ccaaaaab" "ccaaaaabbb" "ccaaaaabbb" "ccaaaaa" "ccaaaaabbb" "ccaaaaa" "CCAAAAABBB" "bbbaaaaacc" "ccaaaaabbbccaaaaabbbccaaaaabbbccaaaaabbbccaaaaabbbccaaaaabbbccaaaaabbbccaaaaabbbccaaaaabbbccaaaaabbbccaaaaabbbccaaaaabbbccaaaaabbbccaaaaabbb" "E:start index 14 out of range [-11,10]" "E:start index 14 out of range [-11,10]" "E:start index 14 out of range [-11,10]" "E:start index 14 out of range [-11,10]" (99 99 97 97 97 97 97 98 98 98) false "E:dest-start index 14 out of range [-11,10]" "E:dest-start index 14 out of range [-11,10]" "E:dest-start index 14 out of range [-11,10]" "ccaaaaabbbbbbbbbccaaaaabbb")
+(@[56 74 0 8 29 58 32] "E:start index 14 out of range [-8,7]" "E:start index 14 out of range [-8,7]" "E:insertion index 14 out of range [0,7]" "E:removal index 14 out of range [0,7]" "E:removal index 14 out of range [0,7]" @[56 74 0 8 29 58 32 56 74 0 8 29 58 32 1 2 3 56 74 0 8 29 58 32] @[56 74 0 8 29 58 32 56 74 0 8 29 58 32] @[56 74 0 8 29 58 32 14 -5] @[0 8 29 58 32 nil nil nil nil 1] @[32 58 29 8 0 74 56] @[32 58 29 8 0 74 56] @[(56 74) (0 8) (29 58) (32)] @["cca" "aaa" "abb" "b"] @[0 8 29 32 56 58 74] @[74 58 56 32 29 8 0] (74 0 8 29 58 32))
+("cacacbbbbab" "ca" -2 -1 :keyword :keyword 0 "E:expected non-negative start index" @[0 2] "E:expected non-negative start index" true false @["" "" "cbbbbab"] "E:expected non-negative start index" "E:expected non-negative start index" "XYcacbbbbab" "cbbbbab" "E:expected non-negative start index" "E:expected non-negative start index" "bbbbab" "cacacbbbbab" "cacacbbbbab" "CACACBBBBAB" "babbbbcacac" "E:expected non-negative number of repetitions" "b" "b" @"b" "b" (99 97 99 97 99 98 98 98 98 97 98) false @"cacacbbbbab" @"0123456789" @"cacacbbbbab" "cacacbbbbabcacacacacacbbbbab")
+(@[56] @[56] (56) @[1 2 3 56] "E:removal index -1 out of range [0,1]" "E:removal index -1 out of range [0,1]" @[56 56 1 2 3 56] @[56 56] @[56 -2 -1] @[nil nil nil nil nil nil nil nil nil 1] @[56] @[56] @[(56)] @["cac" "acb" "bbb" "ab"] @[56] @[56] ())
+("abaccbaccbbbb" "b" -1 -4 :symbol :string 1 "E:expected non-negative start index" @[1 5 9 10 11 12] "E:expected non-negative start index" false true @["a" "acc" "acc" "" "" "" ""] "E:expected non-negative start index" "E:expected non-negative start index" "aXYaccbaccbbbb" "aaccacc" "E:expected non-negative start index" "E:expected non-negative start index" "abaccbacc" "abaccbaccbbbb" "abaccbacc" "ABACCBACCBBBB" "bbbbccabccaba" "E:expected non-negative number of repetitions" "" "" @"" "" (97 98 97 99 99 98 97 99 99 98 98 98 98) false @"abaccbaccbbbbbbb" @"0123456789" @"abaccbaccbbbbbbb" "abaccbaccbbbbbbbabaccbaccbbbb")
+(@[7 51 7] @[] () @[7 51 7 1 2 3] @[7 51] "E:expected non-negative integer for argument n, got -4" @[7 51 7 7 51 7 1 2 3 7 51 7] @[7 51 7 7 51 7] @[7 51 7 -1 -4] @[7 nil nil nil nil nil nil nil nil 1] @[7 51 7] @[7 51 7] @[(7 51) (7)] @["aba" "ccb" "acc" "bbb" "b"] @[7 7 51] @[51 7 7] (51 7))
+("aca" "b" 5 7 :symbol :buffer nil nil @[] @[] false false @["aca"] @["aca"] @["aca"] "aca" "aca" "aca" "aca" "aca" "aca" "aca" "ACA" "aca" "acaacaacaacaaca" "E:start index 5 out of range [-4,3]" "E:start index 5 out of range [-4,3]" "E:start index 5 out of range [-4,3]" "E:start index 5 out of range [-4,3]" (97 99 97) false "E:dest-start index 5 out of range [-4,3]" "E:src-start index 7 out of range [-4,3]" "E:dest-start index 5 out of range [-4,3]" "acabbbaca")
+(@[] "E:start index 5 out of range [-1,0]" "E:start index 5 out of range [-1,0]" "E:insertion index 5 out of range [0,0]" "E:removal index 5 out of range [0,0]" "E:removal index 5 out of range [0,0]" @[1 2 3] @[] @[5 7] @[nil nil nil nil nil nil nil nil nil 1] @[] @[] @[] @["aca"] @[] @[] ())
+("babcacab" "b" 1 10 :symbol :symbol 0 2 @[0 2 7] @[2 7] true true @["" "a" "caca" ""] @["ba" "caca" ""] @["ba" "caca" ""] "XYabcacab" "acaca" "babbcacabb" "bakcacab" "abcaca" "babcacab" "babcaca" "BABCACAB" "bacacbab" "babcacab" "abcacab" "E:end index 10 out of range [-9,8]" "E:end index 10 out of range [-9,8]" "E:end index 10 out of range [-9,8]" (98 97 98 99 97 99 97 98) false "E:src-start index 10 out of range [-9,8]" "E:src-start index 10 out of range [-9,8]" "E:src-start index 10 out of range [-9,8]" "babcacabbbbbabcacab")
+(@[34 85] "E:end index 10 out of range [-3,2]" "E:end index 10 out of range [-3,2]" @[34 1 2 3 85] @[34] @[34] @[34 85 34 85 1 2 3 34 85] @[34 85 34 85] @[34 85 1 10] @[nil nil nil nil nil nil nil nil nil 1] @[85 34] @[85 34] @[(34 85)] @["bab" "cac" "ab"] @[34 85] @[85 34] (85))
+("ba" "bb" 0 2 :buffer :buffer nil nil @[] @[] false false @["ba"] @["ba"] @["ba"] "ba" "ba" "ba" "ba" "a" "ba" "ba" "BA" "ab" "" "ba" "ba" @"ba" "ba" (98 97) false @"ba" @"0123456789" @"ba" "babbbbbbba")
+(@[76 97 33 36 12 98 77] @[76 97] (76 97) @[1 2 3 76 97 33 36 12 98 77] @[97 33 36 12 98 77] @[33 36 12 98 77] @[76 97 33 36 12 98 77 76 97 33 36 12 98 77 1 2 3 76 97 33 36 12 98 77] @[76 97 33 36 12 98 77 76 97 33 36 12 98 77] @[76 97 33 36 12 98 77 0 2] @[33 36 12 98 77 nil nil nil nil 1] @[77 98 12 36 33 97 76] @[77 98 12 36 33 97 76] @[(76 97) (33 36) (12 98) (77)] @["ba"] @[12 33 36 76 77 97 98] @[98 97 77 76 36 33 12] (97 33 36 12 98 77))
+("baac" "" 4 12 :buffer :symbol "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" true true "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "baac" "baac" "baac" "BAAC" "caab" "baacbaacbaacbaac" "" "E:end index 12 out of range [-5,4]" "E:end index 12 out of range [-5,4]" "E:end index 12 out of range [-5,4]" (98 97 97 99) false "E:src-start index 12 out of range [-5,4]" "E:src-start index 12 out of range [-5,4]" "E:src-start index 12 out of range [-5,4]" "baacbaac")
+(@[53 38 82 81 2 24 87 20] "E:end index 12 out of range [-9,8]" "E:end index 12 out of range [-9,8]" @[53 38 82 81 1 2 3 2 24 87 20] @[53 38 82 81 24 87 20] @[53 38 82 81] @[53 38 82 81 2 24 87 20 53 38 82 81 2 24 87 20 1 2 3 53 38 82 81 2 24 87 20] @[53 38 82 81 2 24 87 20 53 38 82 81 2 24 87 20] @[53 38 82 81 2 24 87 20 4 12] @[82 81 2 24 87 20 nil nil nil 1] @[20 87 24 2 81 82 38 53] @[20 87 24 2 81 82 38 53] @[(53 38) (82 81) (2 24) (87 20)] @["baa" "c"] @[2 20 24 38 53 81 82 87] @[87 82 81 53 38 24 20 2] (38 82 81 2 24 87 20))
+("bbacbcbbbbcaa" "" 7 8 :string :string "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" true true "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "bbacbcbbbbcaa" "bbacbcbbbbcaa" "bbacbcbbbbcaa" "BBACBCBBBBCAA" "aacbbbbcbcabb" "bbacbcbbbbcaabbacbcbbbbcaabbacbcbbbbcaabbacbcbbbbcaabbacbcbbbbcaabbacbcbbbbcaabbacbcbbbbcaa" "bbbcaa" "b" @"b" "b" (98 98 97 99 98 99 98 98 98 98 99 97 97) false @"bbacbcbbbcaaa" @"0123456789" @"bbacbcbbbcaaa" "bbacbcbbbbcaabbacbcbbbbcaa")
+(@[12] "E:start index 7 out of range [-2,1]" "E:start index 7 out of range [-2,1]" "E:insertion index 7 out of range [0,1]" "E:removal index 7 out of range [0,1]" "E:removal index 7 out of range [0,1]" @[12 12 1 2 3 12] @[12 12] @[12 7 8] @[nil nil nil nil nil nil nil nil nil 1] @[12] @[12] @[(12)] @["bba" "cbc" "bbb" "bca" "a"] @[12] @[12] ())
+("bcabcaabcacb" "" 11 12 :buffer :buffer "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" true true "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "bcabcaabcacb" "bcabcaabcacb" "bcabcaabcacb" "BCABCAABCACB" "bcacbaacbacb" "bcabcaabcacbbcabcaabcacbbcabcaabcacbbcabcaabcacbbcabcaabcacbbcabcaabcacbbcabcaabcacbbcabcaabcacbbcabcaabcacbbcabcaabcacbbcabcaabcacb" "b" "b" @"b" "b" (98 99 97 98 99 97 97 98 99 97 99 98) false @"bcabcaabcacb" "E:dest-start index 11 out of range [-11,10]" @"bcabcaabcacb" "bcabcaabcacbbcabcaabcacb")
+(@[] "E:start index 11 out of range [-1,0]" "E:start index 11 out of range [-1,0]" "E:insertion index 11 out of range [0,0]" "E:removal index 11 out of range [0,0]" "E:removal index 11 out of range [0,0]" @[1 2 3] @[] @[11 12] @[nil nil nil nil nil nil nil nil nil 1] @[] @[] @[] @["bca" "bca" "abc" "acb"] @[] @[] ())
+("bcbbcbbac" "a" 6 2 :buffer :string 7 7 @[7] @[7] false false @["bcbbcbb" "c"] @["bcbbcbb" "c"] @["bcbbcbb" "c"] "bcbbcbbXYc" "bcbbcbbc" "bcbbcbbaac" "bcbbcbbkc" "bcbbcbbac" "bcbbcbbac" "bcbbcbbac" "BCBBCBBAC" "cabbcbbcb" "bcbbcbbacbcbbcbbacbcbbcbbacbcbbcbbacbcbbcbbacbcbbcbbac" "bac" "" @"" "" (98 99 98 98 99 98 98 97 99) false @"bcbbcbbbcbbac" @"012345bbcbba" @"bcbbcbbbcbbac" "bcbbcbbacaaabcbbcbbac")
+(@[98 94 48 48 8 12 44 46] @[] () @[98 94 48 48 8 12 1 2 3 44 46] @[98 94 48 48 8 12 46] @[98 94 48 48 8 12] @[98 94 48 48 8 12 44 46 98 94 48 48 8 12 44 46 1 2 3 98 94 48 48 8 12 44 46] @[98 94 48 48 8 12 44 46 98 94 48 48 8 12 44 46] @[98 94 48 48 8 12 44 46 6 2] @[48 48 8 12 44 46 nil nil nil 1] @[46 44 12 8 48 48 94 98] @[46 44 12 8 48 48 94 98] @[(98 94) (48 48) (8 12) (44 46)] @["bcb" "bcb" "bac"] @[8 12 44 46 48 48 94 98] @[98 94 48 48 46 44 12 8] (94 48 48 8 12 44 46))
+("ca" "" 0 -5 :buffer :symbol "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" true true "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "ca" "ca" "ca" "CA" "ac" "" "ca" "E:end index -5 out of range [-3,2]" "E:end index -5 out of range [-3,2]" "E:end index -5 out of range [-3,2]" (99 97) false "E:src-start index -5 out of range [-3,2]" "E:src-start index -5 out of range [-3,2]" "E:src-start index -5 out of range [-3,2]" "caca")
+(@[84 26 9 38] @[] () @[1 2 3 84 26 9 38] @[26 9 38] "E:expected non-negative integer for argument n, got -5" @[84 26 9 38 84 26 9 38 1 2 3 84 26 9 38] @[84 26 9 38 84 26 9 38] @[84 26 9 38 0 -5] @[9 38 nil nil nil nil nil nil nil 1] @[38 9 26 84] @[38 9 26 84] @[(84 26) (9 38)] @["ca"] @[9 26 38 84] @[84 38 26 9] (26 9 38))
+("ccacaaa" "c" 4 6 :symbol :buffer 0 nil @[0 1 3] @[] true false @["" "" "a" "aaa"] @["ccacaaa"] @["ccacaaa"] "XYcacaaa" "aaaa" "ccacaaa" "ccacaaa" "acaaa" "ccacaaa" "ccacaaa" "CCACAAA" "aaacacc" "ccacaaaccacaaaccacaaaccacaaa" "aaa" "aa" @"aa" "aa" (99 99 97 99 97 97 97) false @"ccacaaa" @"0123456789" @"ccacaaa" "ccacaaacccccacaaa")
+(@[] "E:start index 4 out of range [-1,0]" "E:start index 4 out of range [-1,0]" "E:insertion index 4 out of range [0,0]" "E:removal index 4 out of range [0,0]" "E:removal index 4 out of range [0,0]" @[1 2 3] @[] @[4 6] @[nil nil nil nil nil nil nil nil nil 1] @[] @[] @[] @["cca" "caa" "a"] @[] @[] ())
+("abcbbbb" "bc" 4 7 :buffer :symbol 1 nil @[1] @[] false false @["a" "bbbb"] @["abcbbbb"] @["abcbbbb"] "aXYbbbb" "abbbb" "abcbbbb" "abcbbbb" "a" "abcbbbb" "a" "ABCBBBB" "bbbbcba" "abcbbbbabcbbbbabcbbbbabcbbbb" "bbb" "bbb" @"bbb" "bbb" (97 98 99 98 98 98 98) false @"abcbbbb" @"0123456789" @"abcbbbb" "abcbbbbbcbcbcabcbbbb")
+(@[80 27 40 80] "E:end index 7 out of range [-5,4]" "E:end index 7 out of range [-5,4]" @[80 27 40 80 1 2 3] @[80 27 40 80] @[80 27 40 80] @[80 27 40 80 80 27 40 80 1 2 3 80 27 40 80] @[80 27 40 80 80 27 40 80] @[80 27 40 80 4 7] @[40 80 nil nil nil nil nil nil nil 1] @[80 40 27 80] @[80 40 27 80] @[(80 27) (40 80)] @["abc" "bbb" "b"] @[27 40 80 80] @[80 80 40 27] (27 40 80))
+("abacacabbbbbc" "ccc" 12 8 :keyword :string nil nil @[] @[] false false @["abacacabbbbbc"] @["abacacabbbbbc"] @["abacacabbbbbc"] "abacacabbbbbc" "abacacabbbbbc" "abacacabbbbbc" "abacacabbbbbc" "abacacabbbbb" "abacacabbbbbc" "abacacabbbbb" "ABACACABBBBBC" "cbbbbbacacaba" "abacacabbbbbcabacacabbbbbcabacacabbbbbcabacacabbbbbcabacacabbbbbcabacacabbbbbcabacacabbbbbcabacacabbbbbcabacacabbbbbcabacacabbbbbcabacacabbbbbcabacacabbbbbc" "c" "" @"" "" (97 98 97 99 97 99 97 98 98 98 98 98 99) false @"abacacabbbbbbbbbc" "E:dest-start index 12 out of range [-11,10]" @"abacacabbbbbbbbbc" "abacacabbbbbccccccccccabacacabbbbbc")
+(@[17 45 61 6 68] "E:start index 12 out of range [-6,5]" "E:start index 12 out of range [-6,5]" "E:insertion index 12 out of range [0,5]" "E:removal index 12 out of range [0,5]" "E:removal index 12 out of range [0,5]" @[17 45 61 6 68 17 45 61 6 68 1 2 3 17 45 61 6 68] @[17 45 61 6 68 17 45 61 6 68] @[17 45 61 6 68 12 8] @[61 6 68 nil nil nil nil nil nil 1] @[68 6 61 45 17] @[68 6 61 45 17] @[(17 45) (61 6) (68)] @["aba" "cac" "abb" "bbb" "c"] @[6 17 45 61 68] @[68 61 45 17 6] (45 61 6 68))
+("baaabcacbbaab" "caa" -4 -4 :string :string nil "E:expected non-negative start index" @[] "E:expected non-negative start index" false false @["baaabcacbbaab"] "E:expected non-negative start index" "E:expected non-negative start index" "baaabcacbbaab" "baaabcacbbaab" "E:expected non-negative start index" "E:expected non-negative start index" "baaabcacbbaab" "baaabcacbbaab" "baaabcacbbaab" "BAAABCACBBAAB" "baabbcacbaaab" "E:expected non-negative number of repetitions" "aab" "" @"" "" (98 97 97 97 98 99 97 99 98 98 97 97 98) false @"baaabcacbbaab" @"0123456789" @"baaabcacbbaab" "baaabcacbbaabcaacaacaabaaabcacbbaab")
+(@[78] "E:start index -4 out of range [-2,1]" "E:start index -4 out of range [-2,1]" "E:insertion index -2 out of range [0,1]" "E:removal index -3 out of range [0,1]" "E:removal index -3 out of range [0,1]" @[78 78 1 2 3 78] @[78 78] @[78 -4 -4] @[nil nil nil nil nil nil nil nil nil 1] @[78] @[78] @[(78)] @["baa" "abc" "acb" "baa" "b"] @[78] @[78] ())
+("cbbacb" "abc" 4 10 :keyword :buffer nil nil @[] @[] false false @["cbbacb"] @["cbbacb"] @["cbbacb"] "cbbacb" "cbbacb" "cbbacb" "cbbacb" "" "cbbacb" "" "CBBACB" "bcabbc" "cbbacbcbbacbcbbacbcbbacb" "cb" "E:end index 10 out of range [-7,6]" "E:end index 10 out of range [-7,6]" "E:end index 10 out of range [-7,6]" (99 98 98 97 99 98) true "E:src-start index 10 out of range [-7,6]" "E:src-start index 10 out of range [-7,6]" "E:src-start index 10 out of range [-7,6]" "cbbacbabcabcabccbbacb")
+(@[45 35 58 10] "E:end index 10 out of range [-5,4]" "E:end index 10 out of range [-5,4]" @[45 35 58 10 1 2 3] @[45 35 58 10] @[45 35 58 10] @[45 35 58 10 45 35 58 10 1 2 3 45 35 58 10] @[45 35 58 10 45 35 58 10] @[45 35 58 10 4 10] @[58 10 nil nil nil nil nil nil nil 1] @[10 58 35 45] @[10 58 35 45] @[(45 35) (58 10)] @["cbb" "acb"] @[10 35 45 58] @[58 45 35 10] (35 58 10))
+("cacbb" "" 11 -5 :buffer :string "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" true true "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "cacbb" "cacbb" "cacbb" "CACBB" "bbcac" "cacbbcacbbcacbbcacbbcacbbcacbbcacbbcacbbcacbbcacbbcacbb" "E:start index 11 out of range [-6,5]" "E:start index 11 out of range [-6,5]" "E:start index 11 out of range [-6,5]" "E:start index 11 out of range [-6,5]" (99 97 99 98 98) false "E:dest-start index 11 out of range [-6,5]" "E:dest-start index 11 out of range [-11,10]" "E:dest-start index 11 out of range [-6,5]" "cacbbcacbb")
+(@[79 61 1 53 57 31 27] "E:start index 11 out of range [-8,7]" "E:start index 11 out of range [-8,7]" "E:insertion index 11 out of range [0,7]" "E:removal index 11 out of range [0,7]" "E:removal index 11 out of range [0,7]" @[79 61 1 53 57 31 27 79 61 1 53 57 31 27 1 2 3 79 61 1 53 57 31 27] @[79 61 1 53 57 31 27 79 61 1 53 57 31 27] @[79 61 1 53 57 31 27 11 -5] @[1 53 57 31 27 nil nil nil nil 1] @[27 31 57 53 1 61 79] @[27 31 57 53 1 61 79] @[(79 61) (1 53) (57 31) (27)] @["cac" "bb"] @[1 27 31 53 57 61 79] @[79 61 57 53 31 27 1] (61 1 53 57 31 27))
+("baabbcabc" "a" 3 8 :symbol :buffer 1 6 @[1 2 6] @[6] false false @["b" "" "bbc" "bc"] @["baabbc" "bc"] @["baabbc" "bc"] "bXYabbcabc" "bbbcbc" "baabbcaabc" "baabbckbc" "baabbcabc" "baabbcabc" "baabbcabc" "BAABBCABC" "cbacbbaab" "baabbcabcbaabbcabcbaabbcabc" "bbcabc" "bbcab" @"bbcab" "bbcab" (98 97 97 98 98 99 97 98 99) false @"baacbcabc" @"0123456789" @"baacbcabc" "baabbcabcaaabaabbcabc")
+(@[14 36 30 1 56 68 3] "E:end index 8 out of range [-8,7]" "E:end index 8 out of range [-8,7]" @[14 36 30 1 2 3 1 56 68 3] @[14 36 30 56 68 3] @[14 36 30] @[14 36 30 1 56 68 3 14 36 30 1 56 68 3 1 2 3 14 36 30 1 56 68 3] @[14 36 30 1 56 68 3 14 36 30 1 56 68 3] @[14 36 30 1 56 68 3 3 8] @[30 1 56 68 3 nil nil nil nil 1] @[3 68 56 1 30 36 14] @[3 68 56 1 30 36 14] @[(14 36) (30 1) (56 68) (3)] @["baa" "bbc" "abc"] @[1 3 14 30 36 56 68] @[68 56 36 30 14 3 1] (36 30 1 56 68 3))
+("abaacab" "bb" 1 5 :buffer :keyword nil nil @[] @[] false false @["abaacab"] @["abaacab"] @["abaacab"] "abaacab" "abaacab" "abaacab" "abaacab" "abaaca" "abaacab" "abaaca" "ABAACAB" "bacaaba" "abaacab" "baacab" "baac" @"baac" "baac" (97 98 97 97 99 97 98) false @"aabacab" @"0a23456789" @"aabacab" "abaacabbbbbbbabaacab")
+(@[29 85 84 87 0 48 41] @[85 84 87 0] (85 84 87 0) @[29 1 2 3 85 84 87 0 48 41] @[29 84 87 0 48 41] @[29 41] @[29 85 84 87 0 48 41 29 85 84 87 0 48 41 1 2 3 29 85 84 87 0 48 41] @[29 85 84 87 0 48 41 29 85 84 87 0 48 41] @[29 85 84 87 0 48 41 1 5] @[84 87 0 48 41 nil nil nil nil 1] @[41 48 0 87 84 85 29] @[41 48 0 87 84 85 29] @[(29 85) (84 87) (0 48) (41)] @["aba" "aca" "b"] @[0 29 41 48 84 85 87] @[87 85 84 48 41 29 0] (85 84 87 0 48 41))
+("bcbabcb" "bba" 1 4 :string :keyword nil nil @[] @[] false false @["bcbabcb"] @["bcbabcb"] @["bcbabcb"] "bcbabcb" "bcbabcb" "bcbabcb" "bcbabcb" "cbabc" "bcbabcb" "bcbabc" "BCBABCB" "bcbabcb" "bcbabcb" "cbabcb" "cba" @"cba" "cba" (98 99 98 97 98 99 98) false @"bbcbbcb" @"0b23456789" @"bbcbbcb" "bcbabcbbbabbabbabcbabcb")
+(@[44 60] "E:end index 4 out of range [-3,2]" "E:end index 4 out of range [-3,2]" @[44 1 2 3 60] @[44] @[44] @[44 60 44 60 1 2 3 44 60] @[44 60 44 60] @[44 60 1 4] @[nil nil nil nil nil nil nil nil nil 1] @[60 44] @[60 44] @[(44 60)] @["bcb" "abc" "b"] @[44 60] @[60 44] (60))
+("babccccbcbaa" "" 7 7 :keyword :symbol "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" true true "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "babccccbcbaa" "babccccbcbaa" "babccccbcbaa" "BABCCCCBCBAA" "aabcbccccbab" "babccccbcbaababccccbcbaababccccbcbaababccccbcbaababccccbcbaababccccbcbaababccccbcbaa" "bcbaa" "" @"" "" (98 97 98 99 99 99 99 98 99 98 97 97) false @"babccccbcbaa" @"0123456789" @"babccccbcbaa" "babccccbcbaababccccbcbaa")
+(@[62 61 10 26 72 4 34] @[] () @[62 61 10 26 72 4 34 1 2 3] @[62 61 10 26 72 4 34] @[62 61 10 26 72 4 34] @[62 61 10 26 72 4 34 62 61 10 26 72 4 34 1 2 3 62 61 10 26 72 4 34] @[62 61 10 26 72 4 34 62 61 10 26 72 4 34] @[62 61 10 26 72 4 34 7 7] @[10 26 72 4 34 nil nil nil nil 1] @[34 4 72 26 10 61 62] @[34 4 72 26 10 61 62] @[(62 61) (10 26) (72 4) (34)] @["bab" "ccc" "cbc" "baa"] @[4 10 26 34 61 62 72] @[72 62 61 34 26 10 4] (61 10 26 72 4 34))
+("bbacaac" "bc" 12 -4 :string :buffer nil nil @[] @[] false false @["bbacaac"] @["bbacaac"] @["bbacaac"] "bbacaac" "bbacaac" "bbacaac" "bbacaac" "acaa" "bbacaac" "bbacaa" "BBACAAC" "caacabb" "bbacaacbbacaacbbacaacbbacaacbbacaacbbacaacbbacaacbbacaacbbacaacbbacaacbbacaacbbacaac" "E:start index 12 out of range [-8,7]" "E:start index 12 out of range [-8,7]" "E:start index 12 out of range [-8,7]" "E:start index 12 out of range [-8,7]" (98 98 97 99 97 97 99) false "E:dest-start index 12 out of range [-8,7]" "E:dest-start index 12 out of range [-11,10]" "E:dest-start index 12 out of range [-8,7]" "bbacaacbcbcbcbbacaac")
+(@[] "E:start index 12 out of range [-1,0]" "E:start index 12 out of range [-1,0]" "E:insertion index 12 out of range [0,0]" "E:removal index 12 out of range [0,0]" "E:removal index 12 out of range [0,0]" @[1 2 3] @[] @[12 -4] @[nil nil nil nil nil nil nil nil nil 1] @[] @[] @[] @["bba" "caa" "c"] @[] @[] ())
+("cabab" "" 8 9 :symbol :symbol "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" true true "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "E:expected non-empty pattern" "cabab" "cabab" "cabab" "CABAB" "babac" "cababcababcababcababcababcababcababcabab" "E:start index 8 out of range [-6,5]" "E:start index 8 out of range [-6,5]" "E:start index 8 out of range [-6,5]" "E:start index 8 out of range [-6,5]" (99 97 98 97 98) false "E:dest-start index 8 out of range [-6,5]" "E:src-start index 9 out of range [-6,5]" "E:dest-start index 8 out of range [-6,5]" "cababcabab")
+(@[35 70 55 15 50 23 68] "E:start index 8 out of range [-8,7]" "E:start index 8 out of range [-8,7]" "E:insertion index 8 out of range [0,7]" "E:removal index 8 out of range [0,7]" "E:removal index 8 out of range [0,7]" @[35 70 55 15 50 23 68 35 70 55 15 50 23 68 1 2 3 35 70 55 15 50 23 68] @[35 70 55 15 50 23 68 35 70 55 15 50 23 68] @[35 70 55 15 50 23 68 8 9] @[55 15 50 23 68 nil nil nil nil 1] @[68 23 50 15 55 70 35] @[68 23 50 15 55 70 35] @[(35 70) (55 15) (50 23) (68)] @["cab" "ab"] @[15 23 35 50 55 68 70] @[70 68 55 50 35 23 15] (70 55 15 50 23 68))
+("abcbcbb" "b" 0 6 :keyword :buffer 1 1 @[1 3 5 6] @[1 3 5 6] false true @["a" "c" "c" "" ""] @["a" "c" "c" "" ""] @["a" "c" "c" "" ""] "aXYcbcbb" "acc" "abbcbbcbbbb" "akcbcbb" "abcbc" "abcbcbb" "abcbc" "ABCBCBB" "bbcbcba" "" "abcbcbb" "abcbcb" @"abcbcb" "abcbcb" (97 98 99 98 99 98 98) false @"bbcbcbb" @"0123456789" @"bbcbcbb" "abcbcbbbbbabcbcbb")
+(@[36 90 24 54 35 62 45 66] @[36 90 24 54 35 62] (36 90 24 54 35 62) @[1 2 3 36 90 24 54 35 62 45 66] @[90 24 54 35 62 45 66] @[45 66] @[36 90 24 54 35 62 45 66 36 90 24 54 35 62 45 66 1 2 3 36 90 24 54 35 62 45 66] @[36 90 24 54 35 62 45 66 36 90 24 54 35 62 45 66] @[36 90 24 54 35 62 45 66 0 6] @[24 54 35 62 45 66 nil nil nil 1] @[66 45 62 35 54 24 90 36] @[66 45 62 35 54 24 90 36] @[(36 90) (24 54) (35 62) (45 66)] @["abc" "bcb" "b"] @[24 35 36 45 54 62 66 90] @[90 66 62 54 45 36 35 24] (90 24 54 35 62 45 66))
+("caaac" "cc" 5 -4 :buffer :keyword nil nil @[] @[] false false @["caaac"] @["caaac"] @["caaac"] "caaac" "caaac" "caaac" "caaac" "aaa" "caaac" "caaa" "CAAAC" "caaac" "caaaccaaaccaaaccaaaccaaac" "" "" @"" "" (99 97 97 97 99) false @"caaacaac" @"01234a6789" @"caaacaac" "caaaccccccccaaac")
+(@[46 91 67 55] "E:start index 5 out of range [-5,4]" "E:start index 5 out of range [-5,4]" "E:insertion index 5 out of range [0,4]" "E:removal index 5 out of range [0,4]" "E:removal index 5 out of range [0,4]" @[46 91 67 55 46 91 67 55 1 2 3 46 91 67 55] @[46 91 67 55 46 91 67 55] @[46 91 67 55 5 -4] @[67 55 nil nil nil nil nil nil nil 1] @[55 67 91 46] @[55 67 91 46] @[(46 91) (67 55)] @["caa" "ac"] @[46 55 67 91] @[91 67 55 46] (91 67 55))
+("bbc" "c" 3 9 :symbol :buffer 2 nil @[2] @[] false true @["bb" ""] @["bbc"] @["bbc"] "bbXY" "bb" "bbc" "bbc" "bb" "bbc" "bb" "BBC" "cbb" "bbcbbcbbc" "" "E:end index 9 out of range [-4,3]" "E:end index 9 out of range [-4,3]" "E:end index 9 out of range [-4,3]" (98 98 99) false "E:src-start index 9 out of range [-4,3]" "E:src-start index 9 out of range [-4,3]" "E:src-start index 9 out of range [-4,3]" "bbccccbbc")
+(@[17] "E:start index 3 out of range [-2,1]" "E:start index 3 out of range [-2,1]" "E:insertion index 3 out of range [0,1]" "E:removal index 3 out of range [0,1]" "E:removal index 3 out of range [0,1]" @[17 17 1 2 3 17] @[17 17] @[17 3 9] @[nil nil nil nil nil nil nil nil nil 1] @[17] @[17] @[(17)] @["bbc"] @[17] @[17] ())
+("aababbc" "ba" 1 12 :string :symbol 2 2 @[2] @[2] false false @["aa" "bbc"] @["aa" "bbc"] @["aa" "bbc"] "aaXYbbc" "aabbc" "aabababbc" "aakbbc" "c" "aababbc" "aababbc" "AABABBC" "cbbabaa" "aababbc" "ababbc" "E:end index 12 out of range [-8,7]" "E:end index 12 out of range [-8,7]" "E:end index 12 out of range [-8,7]" (97 97 98 97 98 98 99) false "E:src-start index 12 out of range [-8,7]" "E:src-start index 12 out of range [-8,7]" "E:src-start index 12 out of range [-8,7]" "aababbcbababaaababbc")
+(@[33 36 98 86 28 80] "E:end index 12 out of range [-7,6]" "E:end index 12 out of range [-7,6]" @[33 1 2 3 36 98 86 28 80] @[33 98 86 28 80] @[33] @[33 36 98 86 28 80 33 36 98 86 28 80 1 2 3 33 36 98 86 28 80] @[33 36 98 86 28 80 33 36 98 86 28 80] @[33 36 98 86 28 80 1 12] @[98 86 28 80 nil nil nil nil nil 1] @[80 28 86 98 36 33] @[80 28 86 98 36 33] @[(33 36) (98 86) (28 80)] @["aab" "abb" "c"] @[28 33 36 80 86 98] @[98 86 80 36 33 28] (36 98 86 28 80))
+("ccababacbbacb" "ca" 5 -1 :symbol :keyword 1 nil @[1] @[] false false @["c" "babacbbacb"] @["ccababacbbacb"] @["ccababacbbacb"] "cXYbabacbbacb" "cbabacbbacb" "ccababacbbacb" "ccababacbbacb" "babacbbacb" "ccababacbbacb" "ccababacbbacb" "CCABABACBBACB" "bcabbcababacc" "ccababacbbacbccababacbbacbccababacbbacbccababacbbacbccababacbbacb" "bacbbacb" "bacbbacb" @"bacbbacb" "bacbbacb" (99 99 97 98 97 98 97 99 98 98 97 99 98) false @"ccababacbbacb" @"0123456789" @"ccababacbbacb" "ccababacbbacbcacacaccababacbbacb")
+(@[48 30 15 33 43 99 50] @[99 50] (99 50) @[48 30 15 33 43 1 2 3 99 50] @[48 30 15 33 43 50] "E:expected non-negative integer for argument n, got -1" @[48 30 15 33 43 99 50 48 30 15 33 43 99 50 1 2 3 48 30 15 33 43 99 50] @[48 30 15 33 43 99 50 48 30 15 33 43 99 50] @[48 30 15 33 43 99 50 5 -1] @[15 33 43 99 50 nil nil nil nil 1] @[50 99 43 33 15 30 48] @[50 99 43 33 15 30 48] @[(48 30) (15 33) (43 99) (50)] @["cca" "bab" "acb" "bac" "b"] @[15 30 33 43 48 50 99] @[99 50 48 43 33 30 15] (30 15 33 43 99 50))
+("aabaabcbaacbc" "ccc" -4 12 :keyword :keyword nil "E:expected non-negative start index" @[] "E:expected non-negative start index" false false @["aabaabcbaacbc"] "E:expected non-negative start index" "E:expected non-negative start index" "aabaabcbaacbc" "aabaabcbaacbc" "E:expected non-negative start index" "E:expected non-negative start index" "aabaabcbaacb" "aabaabcbaacbc" "aabaabcbaacb" "AABAABCBAACBC" "cbcaabcbaabaa" "E:expected non-negative number of repetitions" "cbc" "cb" @"cb" "cb" (97 97 98 97 97 98 99 98 97 97 99 98 99) false @"aabaabcbaacbc" @"0123456789" @"aabaabcbaacbc" "aabaabcbaacbccccccccccaabaabcbaacbc")
+(@[76 35 99 99 84 51 40] "E:end index 12 out of range [-8,7]" "E:end index 12 out of range [-8,7]" @[76 35 99 99 1 2 3 84 51 40] @[76 35 99 84 51 40] @[76 35 99] @[76 35 99 99 84 51 40 76 35 99 99 84 51 40 1 2 3 76 35 99 99 84 51 40] @[76 35 99 99 84 51 40 76 35 99 99 84 51 40] @[76 35 99 99 84 51 40 -4 12] @[99 99 84 51 40 nil nil nil nil 1] @[40 51 84 99 99 35 76] @[40 51 84 99 99 35 76] @[(76 35) (99 99) (84 51) (40)] @["aab" "aab" "cba" "acb" "c"] @[35 40 51 76 84 99 99] @[99 99 84 76 51 40 35] (35 99 99 84 51 40))
+("accabaaccccb" "aa" 5 8 :string :keyword 5 5 @[5] @[5] false false @["accab" "ccccb"] @["accab" "ccccb"] @["accab" "ccccb"] "accabXYccccb" "accabccccb" "accabaaaaccccb" "accabkccccb" "ccabaaccccb" "accabaaccccb" "accabaaccccb" "ACCABAACCCCB" "bccccaabacca" "accabaaccccbaccabaaccccbaccabaaccccbaccabaaccccbaccabaaccccb" "aaccccb" "aac" @"aac" "aac" (97 99 99 97 98 97 97 99 99 99 99 98) false @"accabcccbccb" @"0123456789" @"accabcccbccb" "accabaaccccbaaaaaaaccabaaccccb")
+(@[6 65] "E:start index 5 out of range [-3,2]" "E:start index 5 out of range [-3,2]" "E:insertion index 5 out of range [0,2]" "E:removal index 5 out of range [0,2]" "E:removal index 5 out of range [0,2]" @[6 65 6 65 1 2 3 6 65] @[6 65 6 65] @[6 65 5 8] @[nil nil nil nil nil nil nil nil nil 1] @[65 6] @[65 6] @[(6 65)] @["acc" "aba" "acc" "ccb"] @[6 65] @[65 6] (65))
+("a\naaaa" :symbol @["a" "a" "a" "a" "a"] @[] nil @[0 1 2 3 4 5] @"_" @"<a\naaaa>5")
+("a\naaaa" :symbol @["a"] nil nil @[0 2 3 4 5] @"_\naaaa" @"<a>1\n<aaaa>1")
+("a\naaaa" :symbol @[6] @[6] nil @[0 1 2 3 4 5] @"_" @"<a\naaaa>1")
+("a\naaaa" :symbol nil nil nil @[] @"a\naaaa" @"a\naaaa")
+("a\naaaa" :symbol nil nil nil @[] @"a\naaaa" @"a\naaaa")
+("a\naaaa" :symbol @[] nil nil @[0 2 3 4 5] @"_\naaaa" @"<a>0\n<a>0<a>0<a>0<a>0")
+("a\naaaa" :symbol @["a"] nil nil @[0 2 3 4 5] @"_\naaaa" @"<a>1\n<aaa>1<a>1")
+("a\naaaa" :symbol @["X\nXXXX"] @[""] nil @[0 1 2 3 4 5] @"_" @"<a\naaaa>1")
+("a\naaaa" :symbol @[@["a" 1 2 "\n" 2 1 "a" 2 2 "a" 2 3 "a" 2 4 "a" 2 5]] @[@[]] nil @[0 1 2 3 4 5] @"_" @"<a\naaaa>1")
+("a\naaaa" :symbol @[] nil nil @[0 2 3 4 5] @"_\naaaa" @"<a>0\n<aaaa>0")
+("a\naaaa" :symbol nil nil nil @[] @"a\naaaa" @"a\naaaa")
+("a\naaaa" :symbol nil nil nil @[] @"a\naaaa" @"a\naaaa")
+("a\naaaa" :symbol nil nil nil @[] @"a\naaaa" @"a\naaaa")
+("a\naaaa" :symbol @["a\naaaa"] @[""] nil @[0 1 2 3 4 5] @"_" @"<a\naaaa>1")
+("a\naaaa" :symbol "E:match error at line 2, column 1" nil nil "E:match error at line 2, column 1" "E:match error at line 2, column 1" "E:match error at line 2, column 1")
+("a\naaaa" :symbol nil nil nil @[] @"a\naaaa" @"a\naaaa")
+("a\naaaa" :symbol nil @[] nil @[1] @"a_\naaaa" @"a<>0\naaaa")
+("a\naaaa" :symbol @["a" "\n" "a" "a" "a" "a"] @[] nil @[0 1 2 3 4 5] @"_" @"<a\naaaa>6")
+("a\naaaa" :symbol @["\n"] nil nil @[0 1 2 3 4] @"_aaaa" @"<a\n>1<aa>1<aa>1")
+("a\naaaa" :symbol nil nil nil @[] @"a\naaaa" @"a\naaaa")
+("a\naaaa" :symbol nil @[6] nil @[4 5] @"a\naa_aa" @"a\naa<>1a<>1a")
+("a\naaaa" :symbol @["a"] @[] nil @[0 1 2 3 4 5] @"_\naaaa" @"<a>1<>0\n<aa>2<aa>2")
+("a\naaaa" :symbol nil nil nil @[2 3 4] @"a\n_aa" @"a\n<aa>2<aa>2")
+("a\naaaa" :symbol @[true] nil nil @[0 2 3 4 5] @"_\naaaa" @"<a>1\n<a>1<a>1<a>1<a>1")
+("a\naaaa" :symbol @[] nil nil @[0 1 2 3 4 5] @"_\naaaa" @"<a>0<\n>0<a>0<a>0<a>0<a>0")
+("a\naaaa" :symbol @[7 "\n" "a"] nil nil @[0 1 2 3] @"_aaa" @"<a\na>3<aaa>3")
+("ccccaacbcc" :buffer @[1 2 1 1 3 2 1 4 3 1 5 4 "a" "a" 1 8 7 "b" 1 10 9 1 11 10] @["a" 1 8 7 "b" 1 10 9 1 11 10] 5 @[0 1 2 3 4 5 6 7 8 9] @"_" @"<ccccaacbcc>24")
+("ccccaacbcc" :buffer nil @["a"] 5 @[4 5] @"cccc_cbcc" @"cccc<aa>1cbcc")
+("ccccaacbcc" :buffer @[7] @[7] 5 @[0 1 2 3 4 5 6 7 8 9] @"_bcc" @"<ccccaac>1<>1b<cc>1")
+("ccccaacbcc" :buffer @[] @[] 5 @[0 1 2 3 4 5 6 7] @"_bcc" @"<ccccaac>0<>0bcc")
+("ccccaacbcc" :buffer nil nil nil @[] @"ccccaacbcc" @"ccccaacbcc")
+("ccccaacbcc" :buffer @["c"] @[] 5 @[0 1 2 3 4 5 6 7 8 9] @"_cccaacbcc" @"<c>1<c>1<c>1<c>1<a>0<a>0<c>1<b>0<c>1<c>1")
+("ccccaacbcc" :buffer nil @["a"] 5 @[4 5 7] @"cccc_cbcc" @"cccc<aa>1c<b>1cc")
+("ccccaacbcc" :buffer @["ccccXXcbcc"] @["Xcbcc"] 5 @[0 1 2 3 4 5 6 7 8 9] @"_" @"<ccccaacbcc>1")
+("ccccaacbcc" :buffer @[@["c" 1 2 "c" 1 3 "c" 1 4 "c" 1 5 "a" 1 6 "a" 1 7 "c" 1 8 "b" 1 9 "c" 1 10 "c" 1 11]] @[@["a" 1 7 "c" 1 8 "b" 1 9 "c" 1 10 "c" 1 11]] 5 @[0 1 2 3 4 5 6 7 8 9] @"_" @"<ccccaacbcc>1")
+("ccccaacbcc" :buffer nil @[] 5 @[4 5 7] @"cccc_cbcc" @"cccc<aa>0c<b>0cc")
+("ccccaacbcc" :buffer nil nil nil @[] @"ccccaacbcc" @"ccccaacbcc")
+("ccccaacbcc" :buffer nil nil nil @[] @"ccccaacbcc" @"ccccaacbcc")
+("ccccaacbcc" :buffer @[] @["a"] 5 @[0 1 2 3 4 5 6 7 8 9] @"_ccccaacbcc" @"<>0c<>0c<>0c<>0c<aa>2<>0c<b>0<>0c<>0c")
+("ccccaacbcc" :buffer @["ccccaac" "cc"] @["ac" "cc"] 5 @[0 1 2 3 4 5 6 7 8 9] @"_" @"<ccccaacbcc>2")
+("ccccaacbcc" :buffer "E:match error at line 1, column 3" "E:match error at line 1, column 8" "E:match error at line 1, column 8" "E:match error at line 1, column 3" "E:match error at line 1, column 3" "E:match error at line 1, column 3")
+("ccccaacbcc" :buffer nil nil 6 @[6] @"ccccaa_bcc" @"ccccaa<c>1bcc")
+("ccccaacbcc" :buffer @[] nil 6 @[0 1 2 3 6 7 8 9] @"_ccccaacbcc" @"<>0c<>0c<>0c<>0caa<>0c<>0b<>0c<>0c")
+("ccccaacbcc" :buffer @[] @["a"] 5 @[0 1 2 3 4 5 6 7 8 9] @"_ccccaacbcc" @"<>0c<>0c<>0c<>0c<aa>2<>0c<b>1<>0c<>0c")
+("ccccaacbcc" :buffer @["c"] @["c"] 5 @[0 1 2 3 4 5 6 7 8] @"_ccaacbcc" @"<cc>1<cc>1<aa>1<cb>1<cc>1")
+("ccccaacbcc" :buffer @[""] @["a"] 5 @[0 1 2 3 4 5 6 7 8 9] @"_cccaacbcc" @"<c>1<c>1<c>1<c>1<aac>1<bc>1<c>1")
+("ccccaacbcc" :buffer nil nil 8 @[8 9] @"ccccaacb_cc" @"ccccaacb<>1c<>1c")
+("ccccaacbcc" :buffer @["c" "c"] @["a" "c"] 5 @[0 1 2 3 4 5 6 7 8 9] @"_ccaacbcc" @"<cc>2<cc>2<aa>2<cb>2<cc>2")
+("ccccaacbcc" :buffer @["c" "c"] @["a" "c"] 5 @[0 1 2 3 4 5 6 7 8] @"_ccaacbcc" @"<cc>2<cc>2<aa>2<cb>2<cc>2")
+("ccccaacbcc" :buffer nil @[true] 5 @[4 5] @"cccc_acbcc" @"cccc<a>1<a>1cbcc")
+("ccccaacbcc" :buffer @[] @[] 5 @[0 1 2 3 4 5 6 7 8 9] @"_cccaacbcc" @"<c>0<c>0<c>0<c>0<a>0<a>0<c>0<b>0<c>0<c>0")
+("ccccaacbcc" :buffer @[7 "c" "c"] @[7 "c" "b"] 5 @[0 1 2 3 4 5 6 7] @"_caacbcc" @"<ccc>3<caa>3<cbc>3c")
+("aa\nacccac" :keyword @["a" "a" "a" 2 3 5 2 4 6 2 5 7 "a" 2 7 9] @["a" 2 3 5 2 4 6 2 5 7 "a" 2 7 9] 2 @[0 1 2 3 4 5 6 7 8] @"_" @"<aa\nacccac>16")
+("aa\nacccac" :keyword @["aa"] nil 3 @[0 1 3 7] @"_\nacccac" @"<aa>1\n<a>1ccc<a>1c")
+("aa\nacccac" :keyword @[9] @[9] 2 @[0 1 2 3 4 5 6 7 8] @"_" @"<aa\nacccac>1")
+("aa\nacccac" :keyword nil nil nil @[] @"aa\nacccac" @"aa\nacccac")
+("aa\nacccac" :keyword nil nil nil @[] @"aa\nacccac" @"aa\nacccac")
+("aa\nacccac" :keyword @[] nil 3 @[0 1 3 4 5 6 7 8] @"_a\nacccac" @"<a>0<a>0\n<a>0<c>1<c>1<c>1<a>0<c>1")
+("aa\nacccac" :keyword @["aa"] nil 3 @[0 1 3 7] @"_\nacccac" @"<aa>1\n<a>1ccc<a>1c")
+("aa\nacccac" :keyword @["XX\nXcccXc"] @["\nXcccXc"] 2 @[0 1 2 3 4 5 6 7 8] @"_" @"<aa\nacccac>1")
+("aa\nacccac" :keyword @[@["a" 1 2 "a" 1 3 "\n" 2 1 "a" 2 2 "c" 2 3 "c" 2 4 "c" 2 5 "a" 2 6 "c" 2 7]] @[@["\n" 2 1 "a" 2 2 "c" 2 3 "c" 2 4 "c" 2 5 "a" 2 6 "c" 2 7]] 2 @[0 1 2 3 4 5 6 7 8] @"_" @"<aa\nacccac>1")
+("aa\nacccac" :keyword @[] nil 3 @[0 1 3 7] @"_\nacccac" @"<aa>0\n<a>0ccc<a>0c")
+("aa\nacccac" :keyword nil nil nil @[] @"aa\nacccac" @"aa\nacccac")
+("aa\nacccac" :keyword nil nil nil @[] @"aa\nacccac" @"aa\nacccac")
+("aa\nacccac" :keyword @["a" "a"] @[] 2 @[0 1 2 3 4 5 6 7 8] @"_cccac" @"<aa\na>2<>0c<>0c<>0c<a>1<>0c")
+("aa\nacccac" :keyword @["aa\nacccac"] @["\nacccac"] 2 @[0 1 2 3 4 5 6 7 8] @"_" @"<aa\nacccac>1")
+("aa\nacccac" :keyword "E:match error at line 1, column 3" "E:match error at line 2, column 2" "E:match error at line 2, column 2" "E:match error at line 1, column 3" "E:match error at line 1, column 3" "E:match error at line 1, column 3")
+("aa\nacccac" :keyword nil nil nil @[] @"aa\nacccac" @"aa\nacccac")
+("aa\nacccac" :keyword nil @[] 2 @[2 4 5 6 8] @"aa_\nacccac" @"aa<>0\na<>0c<>0c<>0ca<>0c")
+("aa\nacccac" :keyword @["a" "a" "\n" "a"] @["\n" "a"] 2 @[0 1 2 3 4 5 6 7 8] @"_cccac" @"<aa\na>4<>0c<>0c<>0c<a>1<>0c")
+("aa\nacccac" :keyword @["a"] @["a"] 2 @[0 1 2 3 4 5 6 7] @"_\nacccac" @"<aa>1<\na>1<cc>1<ca>1c")
+("aa\nacccac" :keyword @["aa\na"] @["\na"] 2 @[0 1 2 3 4 5 6 7 8] @"_ccac" @"<aa\nac>1<c>1<c>1<ac>1")
+("aa\nacccac" :keyword nil nil 7 @[7 8] @"aa\naccc_ac" @"aa\naccc<>1a<>1c")
+("aa\nacccac" :keyword @["a" "a"] @[] 2 @[0 1 2 3 4 5 6 7 8] @"_\nacccac" @"<aa>2<>0\n<ac>2<cc>2<ac>2")
+("aa\nacccac" :keyword @["a" "a"] nil 3 @[0 3 4 5 6 7] @"_\nacccac" @"<aa>2\n<ac>2<cc>2<ac>2")
+("aa\nacccac" :keyword @[true] nil 3 @[0 1 3 7] @"_a\nacccac" @"<a>1<a>1\n<a>1ccc<a>1c")
+("aa\nacccac" :keyword @[] @[] 2 @[0 1 2 3 4 5 6 7 8] @"_a\nacccac" @"<a>0<a>0<\n>0<a>0<c>0<c>0<c>0<a>0<c>0")
+("aa\nacccac" :keyword @[7 "a" "\n"] @[7 "a" "c"] 2 @[0 1 2 3 4 5 6] @"_acccac" @"<aa\n>3<acc>3<cac>3")
+("a" :buffer @["a"] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_" @"<a>1")
+("a" :buffer @["a"] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_" @"<a>1")
+("a" :buffer @[1] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_" @"<a>1")
+("a" :buffer nil "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[] @"a" @"a")
+("a" :buffer nil "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[] @"a" @"a")
+("a" :buffer @[] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_" @"<a>0")
+("a" :buffer @["a"] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_" @"<a>1")
+("a" :buffer @["X"] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_" @"<a>1")
+("a" :buffer @[@["a" 1 2]] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_" @"<a>1")
+("a" :buffer @[] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_" @"<a>0")
+("a" :buffer nil "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[] @"a" @"a")
+("a" :buffer nil "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[] @"a" @"a")
+("a" :buffer nil "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[] @"a" @"a")
+("a" :buffer @["a"] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_" @"<a>1")
+("a" :buffer nil "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[] @"a" @"a")
+("a" :buffer nil "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[] @"a" @"a")
+("a" :buffer nil "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[] @"a" @"a")
+("a" :buffer @["a"] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_" @"<a>1")
+("a" :buffer nil "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[] @"a" @"a")
+("a" :buffer nil "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[] @"a" @"a")
+("a" :buffer @[0] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_a" @"<>1a")
+("a" :buffer @["a"] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_" @"<a>1")
+("a" :buffer nil "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[] @"a" @"a")
+("a" :buffer @[true] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_" @"<a>1")
+("a" :buffer @[] "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[0] @"_" @"<a>0")
+("a" :buffer nil "E:offset index 4 out of range [-2,1]" "E:offset index 4 out of range [-2,1]" @[] @"a" @"a")
+("babb\na" :symbol @["b" "a" "b" "b" "a"] @["a"] 5 @[0 1 2 3 4 5] @"_" @"<babb\na>5")
+("babb\na" :symbol nil @["a"] 5 @[1 5] @"b_bb\na" @"b<a>1bb\n<a>1")
+("babb\na" :symbol @[0] @[6] 5 @[0 1 2 3 4 5] @"_babb\na" @"<>1b<a>1<>1b<>1b<\na>1")
+("babb\na" :symbol @[] nil nil @[0 1 2 3] @"_babb\na" @"<>0b<a>0<>0b<>0b\na")
+("babb\na" :symbol nil nil nil @[] @"babb\na" @"babb\na")
+("babb\na" :symbol @[] @[] 5 @[0 1 2 3 5] @"_abb\na" @"<b>0<a>0<b>0<b>0\n<a>0")
+("babb\na" :symbol @["bab"] @["a"] 5 @[0 1 2 3 5] @"_b\na" @"<bab>1<b>1\n<a>1")
+("babb\na" :symbol @["bXbb\nX"] @["X"] 5 @[0 1 2 3 4 5] @"_" @"<babb\na>1")
+("babb\na" :symbol @[@["b" 1 2 "a" 1 3 "b" 1 4 "b" 1 5 "\n" 2 1 "a" 2 2]] @[@["a" 2 2]] 5 @[0 1 2 3 4 5] @"_" @"<babb\na>1")
+("babb\na" :symbol @[] @[] 5 @[0 1 2 3 5] @"_\na" @"<babb>0\n<a>0")
+("babb\na" :symbol nil nil nil @[] @"babb\na" @"babb\na")
+("babb\na" :symbol nil nil nil @[] @"babb\na" @"babb\na")
+("babb\na" :symbol nil nil nil @[] @"babb\na" @"babb\na")
+("babb\na" :symbol @["" "a" "" "\na"] @["a"] 5 @[0 1 2 3 4 5] @"_" @"<babb\na>4")
+("babb\na" :symbol "E:match error at line 1, column 3" nil nil "E:match error at line 1, column 3" "E:match error at line 1, column 3" "E:match error at line 1, column 3")
+("babb\na" :symbol nil nil nil @[1 2] @"b_bb\na" @"b<a>1<b>1b\na")
+("babb\na" :symbol @[] nil nil @[0 2 3 4] @"_babb\na" @"<>0ba<>0b<>0b<>0\na")
+("babb\na" :symbol @["b" "a" "b" "b" "\n" "a"] @["a"] 5 @[0 1 2 3 4 5] @"_" @"<babb\na>6")
+("babb\na" :symbol @["a"] nil nil @[0 1 2 3 4] @"_bb\na" @"<ba>1<bb>1<\na>1")
+("babb\na" :symbol nil nil nil @[] @"babb\na" @"babb\na")
+("babb\na" :symbol nil @[5] 5 @[4 5] @"babb_\na" @"babb<>1\n<>1a")
+("babb\na" :symbol @["b" "a"] @["a"] 5 @[0 1 2 3 4 5] @"_bb\na" @"<ba>2<bb>2<>0\n<a>1")
+("babb\na" :symbol @["b" "a"] nil nil @[0 1 2] @"_bb\na" @"<ba>2<bb>2\na")
+("babb\na" :symbol nil @[true] 5 @[1 5] @"b_bb\na" @"b<a>1bb\n<a>1")
+("babb\na" :symbol @[] @[] 5 @[0 1 2 3 4 5] @"_abb\na" @"<b>0<a>0<b>0<b>0<\n>0<a>0")
+("babb\na" :symbol @[7 "a" "b"] nil nil @[0 1 2 3] @"_b\na" @"<bab>3<b\na>3")
+("aabababbaa" :buffer @["a" "a" "b" "a" "b" "a" "b" "b" "a" "a"] @["b" "a" "b" "a" "b" "b" "a" "a"] 2 @[0 1 2 3 4 5 6 7 8 9] @"_" @"<aabababbaa>10")
+("aabababbaa" :buffer @["aa"] nil 3 @[0 1 3 5 8 9] @"_bababbaa" @"<aa>1b<a>1b<a>1bb<aa>1")
+("aabababbaa" :buffer @[2] @[2] 2 @[0 1 2 3 4 5 6 7 8 9] @"_bababbaa" @"<aa>1<>1b<a>1<>1b<a>1<>1b<>1b<aa>1")
+("aabababbaa" :buffer @[] @[] 2 @[0 1 2 3 4 5 6 7] @"_bababbaa" @"<aa>0<>0b<a>0<>0b<a>0<>0b<>0baa")
+("aabababbaa" :buffer nil nil nil @[] @"aabababbaa" @"aabababbaa")
+("aabababbaa" :buffer @[] @[] 2 @[0 1 2 3 4 5 6 7 8 9] @"_abababbaa" @"<a>0<a>0<b>0<a>0<b>0<a>0<b>0<b>0<a>0<a>0")
+("aabababbaa" :buffer @["aab"] @["bab"] 2 @[0 1 2 3 4 5 6 7 8 9] @"_ababbaa" @"<aab>1<aba>1<bba>1<a>1")
+("aabababbaa" :buffer @["XXbXbXbbXX"] @["bXbXbbXX"] 2 @[0 1 2 3 4 5 6 7 8 9] @"_" @"<aabababbaa>1")
+("aabababbaa" :buffer @[@["a" 1 2 "a" 1 3 "b" 1 4 "a" 1 5 "b" 1 6 "a" 1 7 "b" 1 8 "b" 1 9 "a" 1 10 "a" 1 11]] @[@["b" 1 4 "a" 1 5 "b" 1 6 "a" 1 7 "b" 1 8 "b" 1 9 "a" 1 10 "a" 1 11]] 2 @[0 1 2 3 4 5 6 7 8 9] @"_" @"<aabababbaa>1")
+("aabababbaa" :buffer @[] @[] 2 @[0 1 2 3 4 5 6 7 8 9] @"_" @"<aabababbaa>0")
+("aabababbaa" :buffer nil nil nil @[] @"aabababbaa" @"aabababbaa")
+("aabababbaa" :buffer nil nil nil @[] @"aabababbaa" @"aabababbaa")
+("aabababbaa" :buffer nil nil nil @[] @"aabababbaa" @"aabababbaa")
+("aabababbaa" :buffer @["aa" "a" "a" "" "aa"] @["" "a" "a" "" "aa"] 2 @[0 1 2 3 4 5 6 7 8 9] @"_" @"<aabababbaa>5")
+("aabababbaa" :buffer "E:match error at line 1, column 3" "E:match error at line 1, column 5" "E:match error at line 1, column 5" "E:match error at line 1, column 3" "E:match error at line 1, column 3" "E:match error at line 1, column 3")
+("aabababbaa" :buffer nil nil 3 @[1 3 5 6] @"a_bababbaa" @"a<a>1b<a>1b<a>1<b>1baa")
+("aabababbaa" :buffer nil @[] 2 @[2 4 6 7] @"aa_bababbaa" @"aa<>0ba<>0ba<>0b<>0baa")
+("aabababbaa" :buffer @["a" "a" "b" "a" "b" "a" "b" "b" "a" "a"] @["b" "a" "b" "a" "b" "b" "a" "a"] 2 @[0 1 2 3 4 5 6 7 8 9] @"_" @"<aabababbaa>10")
+("aabababbaa" :buffer @["a"] @["a"] 2 @[0 1 2 3 4 5 6 7 8] @"_bababbaa" @"<aa>1<ba>1<ba>1<bb>1<aa>1")
+("aabababbaa" :buffer nil nil nil @[] @"aabababbaa" @"aabababbaa")
+("aabababbaa" :buffer nil nil 8 @[8 9] @"aabababb_aa" @"aabababb<>1a<>1a")
+("aabababbaa" :buffer @["a" "a"] @["b" "a"] 2 @[0 1 2 3 4 5 6 7 8 9] @"_bababbaa" @"<aa>2<ba>2<ba>2<bb>2<aa>2")
+("aabababbaa" :buffer @["a" "a"] @["b" "a"] 2 @[0 1 2 3 4 5 6 7 8] @"_bababbaa" @"<aa>2<ba>2<ba>2<bb>2<aa>2")
+("aabababbaa" :buffer @[true] nil 3 @[0 1 3 5 8 9] @"_abababbaa" @"<a>1<a>1b<a>1b<a>1bb<a>1<a>1")
+("aabababbaa" :buffer @[] @[] 2 @[0 1 2 3 4 5 6 7 8 9] @"_abababbaa" @"<a>0<a>0<b>0<a>0<b>0<a>0<b>0<b>0<a>0<a>0")
+("aabababbaa" :buffer @[7 "a" "b"] @[7 "a" "b"] 2 @[0 1 2 3 4 5 6 7] @"_ababbaa" @"<aab>3<aba>3<bba>3a")
+("acc\n" :symbol @["a" 1 3 2 1 4 3] @[] 3 @[0 1 2 3] @"_" @"<acc\n>7")
+("acc\n" :symbol @["a"] nil nil @[0] @"_cc\n" @"<a>1cc\n")
+("acc\n" :symbol @[4] @[4] 3 @[0 1 2 3] @"_" @"<acc\n>1")
+("acc\n" :symbol nil nil nil @[] @"acc\n" @"acc\n")
+("acc\n" :symbol nil nil nil @[] @"acc\n" @"acc\n")
+("acc\n" :symbol @[] nil nil @[0 1 2] @"_cc\n" @"<a>0<c>1<c>1\n")
+("acc\n" :symbol @["a"] nil nil @[0] @"_cc\n" @"<a>1cc\n")
+("acc\n" :symbol @["Xcc\n"] @["\n"] 3 @[0 1 2 3] @"_" @"<acc\n>1")
+("acc\n" :symbol @[@["a" 1 2 "c" 1 3 "c" 1 4 "\n" 2 1]] @[@["\n" 2 1]] 3 @[0 1 2 3] @"_" @"<acc\n>1")
+("acc\n" :symbol @[] nil nil @[0] @"_cc\n" @"<a>0cc\n")
+("acc\n" :symbol nil nil nil @[] @"acc\n" @"acc\n")
+("acc\n" :symbol nil nil nil @[] @"acc\n" @"acc\n")
+("acc\n" :symbol @["a"] nil nil @[0 1 2] @"_cc\n" @"<a>1<>0c<>0c\n")
+("acc\n" :symbol @["acc\n"] @["\n"] 3 @[0 1 2 3] @"_" @"<acc\n>1")
+("acc\n" :symbol "E:match error at line 1, column 3" nil nil "E:match error at line 1, column 3" "E:match error at line 1, column 3" "E:match error at line 1, column 3")
+("acc\n" :symbol nil nil nil @[] @"acc\n" @"acc\n")
+("acc\n" :symbol nil @[] 3 @[1 2 3] @"a_cc\n" @"a<>0c<>0c<>0\n")
+("acc\n" :symbol @["a"] @["\n"] 3 @[0 1 2 3] @"_cc\n" @"<a>1<>0c<>0c<\n>1")
+("acc\n" :symbol @["c"] nil nil @[0 1 2] @"_c\n" @"<ac>1<c\n>1")
+("acc\n" :symbol @["a"] nil nil @[0 1 2] @"_c\n" @"<ac>1<c>1\n")
+("acc\n" :symbol nil @[3] 3 @[2 3] @"ac_c\n" @"ac<>1c<>1\n")
+("acc\n" :symbol @["a" "c"] @[] 3 @[0 1 2 3] @"_c\n" @"<ac>2<c>1<>0\n")
+("acc\n" :symbol @["a" "c"] nil nil @[0 1] @"_c\n" @"<ac>2c\n")
+("acc\n" :symbol @[true] nil nil @[0] @"_cc\n" @"<a>1cc\n")
+("acc\n" :symbol @[] @[] 3 @[0 1 2 3] @"_cc\n" @"<a>0<c>0<c>0<\n>0")
+("acc\n" :symbol @[7 "c" "c"] nil nil @[0 1] @"_\n" @"<acc>3\n")
+("a" :keyword @["a"] @[] nil @[0] @"_" @"<a>1")
+("a" :keyword @["a"] nil nil @[0] @"_" @"<a>1")
+("a" :keyword @[1] @[1] nil @[0] @"_" @"<a>1")
+("a" :keyword nil nil nil @[] @"a" @"a")
+("a" :keyword nil nil nil @[] @"a" @"a")
+("a" :keyword @[] nil nil @[0] @"_" @"<a>0")
+("a" :keyword @["a"] nil nil @[0] @"_" @"<a>1")
+("a" :keyword @["X"] @[""] nil @[0] @"_" @"<a>1")
+("a" :keyword @[@["a" 1 2]] @[@[]] nil @[0] @"_" @"<a>1")
+("a" :keyword @[] nil nil @[0] @"_" @"<a>0")
+("a" :keyword nil nil nil @[] @"a" @"a")
+("a" :keyword nil nil nil @[] @"a" @"a")
+("a" :keyword nil nil nil @[] @"a" @"a")
+("a" :keyword @["a"] @[""] nil @[0] @"_" @"<a>1")
+("a" :keyword nil nil nil @[] @"a" @"a")
+("a" :keyword nil nil nil @[] @"a" @"a")
+("a" :keyword nil @[] nil @[] @"a" @"a")
+("a" :keyword @["a"] @[] nil @[0] @"_" @"<a>1")
+("a" :keyword nil nil nil @[] @"a" @"a")
+("a" :keyword nil nil nil @[] @"a" @"a")
+("a" :keyword @[0] @[1] nil @[0] @"_a" @"<>1a")
+("a" :keyword @["a"] @[] nil @[0] @"_" @"<a>1")
+("a" :keyword nil nil nil @[] @"a" @"a")
+("a" :keyword @[true] nil nil @[0] @"_" @"<a>1")
+("a" :keyword @[] nil nil @[0] @"_" @"<a>0")
+("a" :keyword nil nil nil @[] @"a" @"a")
+("a\nbbbb" :string @["a" "b" "b" "b" "b"] @[] nil @[0 1 2 3 4 5] @"_" @"<a\nbbbb>5")
+("a\nbbbb" :string @["a"] nil nil @[0] @"_\nbbbb" @"<a>1\nbbbb")
+("a\nbbbb" :string @[2] @[6] nil @[0 1 2 3 4 5] @"_bbbb" @"<a\n>1<>1b<>1b<>1b<>1b")
+("a\nbbbb" :string @[] nil nil @[0 1 2 3 4 5] @"_bbbb" @"<a\n>0<>0b<>0b<>0b<>0b")
+("a\nbbbb" :string nil nil nil @[] @"a\nbbbb" @"a\nbbbb")
+("a\nbbbb" :string @[] nil nil @[0 2 3 4 5] @"_\nbbbb" @"<a>0\n<b>0<b>0<b>0<b>0")
+("a\nbbbb" :string @["a"] nil nil @[0 2 3 4 5] @"_\nbbbb" @"<a>1\n<bbb>1<b>1")
+("a\nbbbb" :string @["X\nbbbb"] @[""] nil @[0 1 2 3 4 5] @"_" @"<a\nbbbb>1")
+("a\nbbbb" :string @[@["a" 1 2 "\n" 2 1 "b" 2 2 "b" 2 3 "b" 2 4 "b" 2 5]] @[@[]] nil @[0 1 2 3 4 5] @"_" @"<a\nbbbb>1")
+("a\nbbbb" :string @[] nil nil @[0 2 3 4 5] @"_\nbbbb" @"<a>0\n<bbbb>0")
+("a\nbbbb" :string nil nil nil @[] @"a\nbbbb" @"a\nbbbb")
+("a\nbbbb" :string nil nil nil @[] @"a\nbbbb" @"a\nbbbb")
+("a\nbbbb" :string nil nil nil @[] @"a\nbbbb" @"a\nbbbb")
+("a\nbbbb" :string @["a\n" "" "" "" ""] @[""] nil @[0 1 2 3 4 5] @"_" @"<a\nbbbb>5")
+("a\nbbbb" :string "E:match error at line 2, column 1" nil nil "E:match error at line 2, column 1" "E:match error at line 2, column 1" "E:match error at line 2, column 1")
+("a\nbbbb" :string nil nil nil @[1 2 3 4] @"a_bbbb" @"a<\n>1<b>1<b>1<b>1b")
+("a\nbbbb" :string nil @[] nil @[1 2 3 4 5] @"a_\nbbbb" @"a<>0\n<>0b<>0b<>0b<>0b")
+("a\nbbbb" :string @["a" "\n" "b" "b" "b" "b"] @[] nil @[0 1 2 3 4 5] @"_" @"<a\nbbbb>6")
+("a\nbbbb" :string @["\n"] nil nil @[0 1 2 3 4] @"_bbbb" @"<a\n>1<bb>1<bb>1")
+("a\nbbbb" :string nil nil nil @[] @"a\nbbbb" @"a\nbbbb")
+("a\nbbbb" :string nil @[6] nil @[4 5] @"a\nbb_bb" @"a\nbb<>1b<>1b")
+("a\nbbbb" :string @["a"] @[] nil @[0 1 2 3 4 5] @"_\nbbbb" @"<a>1<>0\n<bb>2<bb>2")
+("a\nbbbb" :string nil nil nil @[2 3 4] @"a\n_bb" @"a\n<bb>2<bb>2")
+("a\nbbbb" :string @[true] nil nil @[0] @"_\nbbbb" @"<a>1\nbbbb")
+("a\nbbbb" :string @[] nil nil @[0 1 2 3 4 5] @"_\nbbbb" @"<a>0<\n>0<b>0<b>0<b>0<b>0")
+("a\nbbbb" :string @[7 "\n" "b"] nil nil @[0 1 2 3] @"_bbb" @"<a\nb>3<bbb>3")
+("bcabab" :buffer @["b" 1 3 2 "a" "b" "a" "b"] @[] nil @[0 1 2 3 4 5] @"_" @"<bcabab>8")
+("bcabab" :buffer nil nil nil @[2 4] @"bc_bab" @"bc<a>1b<a>1b")
+("bcabab" :buffer @[0] @[6] nil @[0 1 2 3 4 5] @"_bcabab" @"<>1b<ca>1<>1b<a>1<>1b")
+("bcabab" :buffer @[] nil nil @[0 1 2 3 4 5] @"_bcabab" @"<>0b<ca>0<>0b<a>0<>0b")
+("bcabab" :buffer nil nil nil @[] @"bcabab" @"bcabab")
+("bcabab" :buffer @[] nil nil @[0 1 2 3 4 5] @"_cabab" @"<b>0<c>1<a>0<b>0<a>0<b>0")
+("bcabab" :buffer @["b"] nil nil @[0 2 3 4 5] @"_cabab" @"<b>1c<aba>1<b>1")
+("bcabab" :buffer @["bcXbXb"] @[""] nil @[0 1 2 3 4 5] @"_" @"<bcabab>1")
+("bcabab" :buffer @[@["b" 1 2 "c" 1 3 "a" 1 4 "b" 1 5 "a" 1 6 "b" 1 7]] @[@[]] nil @[0 1 2 3 4 5] @"_" @"<bcabab>1")
+("bcabab" :buffer @[] nil nil @[0 2 3 4 5] @"_cabab" @"<b>0c<abab>0")
+("bcabab" :buffer nil nil nil @[] @"bcabab" @"bcabab")
+("bcabab" :buffer nil nil nil @[] @"bcabab" @"bcabab")
+("bcabab" :buffer @[] nil nil @[0 1] @"_cabab" @"<b>0<>0cabab")
+("bcabab" :buffer @["" "ca" "a" ""] @[""] nil @[0 1 2 3 4 5] @"_" @"<bcabab>4")
+("bcabab" :buffer "E:match error at line 1, column 3" nil nil "E:match error at line 1, column 3" "E:match error at line 1, column 3" "E:match error at line 1, column 3")
+("bcabab" :buffer nil nil nil @[2 4] @"bc_bab" @"bc<a>1b<a>1b")
+("bcabab" :buffer @[] @[] nil @[0 1 3 5] @"_bcabab" @"<>0b<>0ca<>0ba<>0b")
+("bcabab" :buffer @["b"] @[] nil @[0 1 2 3 4 5] @"_cabab" @"<b>1<>0c<abab>4")
+("bcabab" :buffer @["c"] nil nil @[0 1 2 3 4] @"_abab" @"<bc>1<ab>1<ab>1")
+("bcabab" :buffer @["b"] nil nil @[0 1] @"_abab" @"<bc>1abab")
+("bcabab" :buffer nil @[6] nil @[4 5] @"bcab_ab" @"bcab<>1a<>1b")
+("bcabab" :buffer @["b" "c"] @[] nil @[0 1 2 3 4 5] @"_abab" @"<bc>2<ab>2<ab>2")
+("bcabab" :buffer @["b" "c"] nil nil @[0 1 2 3 4] @"_abab" @"<bc>2<ab>2<ab>2")
+("bcabab" :buffer nil nil nil @[2 4] @"bc_bab" @"bc<a>1b<a>1b")
+("bcabab" :buffer @[] nil nil @[0 1 2 3 4 5] @"_cabab" @"<b>0<c>0<a>0<b>0<a>0<b>0")
+("bcabab" :buffer @[7 "c" "a"] nil nil @[0 1 2 3] @"_bab" @"<bca>3<bab>3")
+("\nacbacb" :string @["a" 2 3 3 "b" "a" 2 6 6 "b"] @["a" 2 3 3 "b" "a" 2 6 6 "b"] 0 @[0 1 2 3 4 5 6] @"_" @"<\nacbacb>10")
+("\nacbacb" :string nil nil 1 @[1 4] @"\n_cbacb" @"\n<a>1cb<a>1cb")
+("\nacbacb" :string @[3] @[3] 0 @[0 1 2 3 4 5 6] @"_bacb" @"<\nac>1<>1b<ac>1<>1b")
+("\nacbacb" :string @[] @[] 0 @[0 1 2 3 4 5 6] @"_bacb" @"<\nac>0<>0b<ac>0<>0b")
+("\nacbacb" :string nil nil nil @[] @"\nacbacb" @"\nacbacb")
+("\nacbacb" :string nil nil 1 @[1 2 3 4 5 6] @"\n_cbacb" @"\n<a>0<c>1<b>0<a>0<c>1<b>0")
+("\nacbacb" :string nil nil 1 @[1 3 4 6] @"\n_cbacb" @"\n<a>1c<ba>1c<b>1")
+("\nacbacb" :string @["\nXcbXcb"] @["\nXcbXcb"] 0 @[0 1 2 3 4 5 6] @"_" @"<\nacbacb>1")
+("\nacbacb" :string @[@["\n" 2 1 "a" 2 2 "c" 2 3 "b" 2 4 "a" 2 5 "c" 2 6 "b" 2 7]] @[@["\n" 2 1 "a" 2 2 "c" 2 3 "b" 2 4 "a" 2 5 "c" 2 6 "b" 2 7]] 0 @[0 1 2 3 4 5 6] @"_" @"<\nacbacb>1")
+("\nacbacb" :string nil nil 1 @[1 3 4 6] @"\n_cbacb" @"\n<a>0c<ba>0c<b>0")
+("\nacbacb" :string nil nil nil @[] @"\nacbacb" @"\nacbacb")
+("\nacbacb" :string nil nil nil @[] @"\nacbacb" @"\nacbacb")
+("\nacbacb" :string @[] @[] 0 @[0 1 2 3 4 5] @"_cbacb" @"<\na>0<>0c<ba>0<>0cb")
+("\nacbacb" :string @["\nac" "ac" ""] @["\nac" "ac" ""] 0 @[0 1 2 3 4 5 6] @"_" @"<\nacbacb>3")
+("\nacbacb" :string "E:match error at line 2, column 2" "E:match error at line 2, column 2" "E:match error at line 2, column 2" "E:match error at line 2, column 2" "E:match error at line 2, column 2" "E:match error at line 2, column 2")
+("\nacbacb" :string nil nil 2 @[2 5] @"\na_bacb" @"\na<c>1ba<c>1b")
+("\nacbacb" :string @[] @[] 0 @[0 2 3 5 6] @"_\nacbacb" @"<>0\na<>0c<>0ba<>0c<>0b")
+("\nacbacb" :string @["\n" "a"] @["\n" "a"] 0 @[0 1 2 3 4 5 6] @"_cbacb" @"<\na>2<>0c<ba>2<>0c<b>1")
+("\nacbacb" :string @["a"] @["a"] 0 @[0 1 2 3 4 5] @"_cbacb" @"<\na>1<cb>1<ac>1b")
+("\nacbacb" :string @["\na"] @["\na"] 0 @[0 1 2 3 4 5] @"_bacb" @"<\nac>1<bac>1b")
+("\nacbacb" :string nil nil 5 @[5 6] @"\nacba_cb" @"\nacba<>1c<>1b")
+("\nacbacb" :string @[] @[] 0 @[0 1 2 3 4 5 6] @"_\nacbacb" @"<>0\n<ac>2<ba>2<cb>2")
+("\nacbacb" :string nil nil 1 @[1 2 3 4 5] @"\n_bacb" @"\n<ac>2<ba>2<cb>2")
+("\nacbacb" :string nil nil 1 @[1 4] @"\n_cbacb" @"\n<a>1cb<a>1cb")
+("\nacbacb" :string @[] @[] 0 @[0 1 2 3 4 5 6] @"_acbacb" @"<\n>0<a>0<c>0<b>0<a>0<c>0<b>0")
+("\nacbacb" :string @[7 "a" "c"] @[7 "a" "c"] 0 @[0 1 2 3 4] @"_bacb" @"<\nac>3<bac>3b")
+("acacbcacc" :buffer @["a" 1 3 2 "a" 1 5 4 "b" 1 7 6 "a" 1 9 8 1 10 9] @[1 3 2 "a" 1 5 4 "b" 1 7 6 "a" 1 9 8 1 10 9] 1 @[0 1 2 3 4 5 6 7 8] @"_" @"<acacbcacc>19")
+("acacbcacc" :buffer @["a"] nil 2 @[0 2 6] @"_cacbcacc" @"<a>1c<a>1cbc<a>1cc")
+("acacbcacc" :buffer @[4] @[4] 1 @[0 1 2 3 4 5 6 7 8] @"_bcacc" @"<acac>1<>1b<cacc>1")
+("acacbcacc" :buffer @[] @[] 1 @[0 1 2 3 4] @"_bcacc" @"<acac>0<>0bcacc")
+("acacbcacc" :buffer nil nil nil @[] @"acacbcacc" @"acacbcacc")
+("acacbcacc" :buffer @[] @["c"] 1 @[0 1 2 3 4 5 6 7 8] @"_cacbcacc" @"<a>0<c>1<a>0<c>1<b>0<c>1<a>0<c>1<c>1")
+("acacbcacc" :buffer @["a"] nil 2 @[0 2 4 6] @"_cacbcacc" @"<a>1c<a>1c<b>1c<a>1cc")
+("acacbcacc" :buffer @["XcXcbcXcc"] @["cXcbcXcc"] 1 @[0 1 2 3 4 5 6 7 8] @"_" @"<acacbcacc>1")
+("acacbcacc" :buffer @[@["a" 1 2 "c" 1 3 "a" 1 4 "c" 1 5 "b" 1 6 "c" 1 7 "a" 1 8 "c" 1 9 "c" 1 10]] @[@["c" 1 3 "a" 1 4 "c" 1 5 "b" 1 6 "c" 1 7 "a" 1 8 "c" 1 9 "c" 1 10]] 1 @[0 1 2 3 4 5 6 7 8] @"_" @"<acacbcacc>1")
+("acacbcacc" :buffer @[] nil 2 @[0 2 4 6] @"_cacbcacc" @"<a>0c<a>0c<b>0c<a>0cc")
+("acacbcacc" :buffer nil nil nil @[] @"acacbcacc" @"acacbcacc")
+("acacbcacc" :buffer nil nil nil @[] @"acacbcacc" @"acacbcacc")
+("acacbcacc" :buffer @["a"] @[] 1 @[0 1 2 3 4 5 6 7 8] @"_cacbcacc" @"<a>1<>0c<a>1<>0c<b>0<>0c<a>1<>0c<>0c")
+("acacbcacc" :buffer @["acac" "cacc"] @["cac" "cacc"] 1 @[0 1 2 3 4 5 6 7 8] @"_" @"<acacbcacc>2")
+("acacbcacc" :buffer "E:match error at line 1, column 3" "E:match error at line 1, column 4" "E:match error at line 1, column 4" "E:match error at line 1, column 3" "E:match error at line 1, column 3" "E:match error at line 1, column 3")
+("acacbcacc" :buffer nil nil 3 @[3] @"aca_bcacc" @"aca<c>1bcacc")
+("acacbcacc" :buffer nil @[] 1 @[1 3 4 5 7 8] @"a_cacbcacc" @"a<>0ca<>0c<>0b<>0ca<>0c<>0c")
+("acacbcacc" :buffer @["a"] @[] 1 @[0 1 2 3 4 5 6 7 8] @"_cacbcacc" @"<a>1<>0c<a>1<>0c<b>1<>0c<a>1<>0c<>0c")
+("acacbcacc" :buffer @["c"] @["a"] 1 @[0 1 2 3 4 5 6 7] @"_acbcacc" @"<ac>1<ac>1<bc>1<ac>1c")
+("acacbcacc" :buffer @["a"] @[""] 1 @[0 1 2 3 4 5 6 7 8] @"_acbcacc" @"<ac>1<ac>1<bc>1<ac>1<c>1")
+("acacbcacc" :buffer nil nil 7 @[7 8] @"acacbca_cc" @"acacbca<>1c<>1c")
+("acacbcacc" :buffer @["a" "c"] @["c" "a"] 1 @[0 1 2 3 4 5 6 7 8] @"_acbcacc" @"<ac>2<ac>2<bc>2<ac>2<c>1")
+("acacbcacc" :buffer @["a" "c"] @["c" "a"] 1 @[0 1 2 3 4 5 6 7] @"_acbcacc" @"<ac>2<ac>2<bc>2<ac>2c")
+("acacbcacc" :buffer @[true] nil 2 @[0 2 6] @"_cacbcacc" @"<a>1c<a>1cbc<a>1cc")
+("acacbcacc" :buffer @[] @[] 1 @[0 1 2 3 4 5 6 7 8] @"_cacbcacc" @"<a>0<c>0<a>0<c>0<b>0<c>0<a>0<c>0<c>0")
+("acacbcacc" :buffer @[7 "c" "a"] @[7 "a" "c"] 1 @[0 1 2 3 4 5 6] @"_cbcacc" @"<aca>3<cbc>3<acc>3")
+("caa\naac" :keyword @[1 2 1 "a" "a" "a" "a" 2 4 7] @["a" "a" 2 4 7] 4 @[0 1 2 3 4 5 6] @"_" @"<caa\naac>10")
+("caa\naac" :keyword nil @["aa"] 4 @[1 2 4 5] @"c_\naac" @"c<aa>1\n<aa>1c")
+("caa\naac" :keyword @[7] @[7] 4 @[0 1 2 3 4 5 6] @"_" @"<caa\naac>1")
+("caa\naac" :keyword nil nil nil @[] @"caa\naac" @"caa\naac")
+("caa\naac" :keyword nil nil nil @[] @"caa\naac" @"caa\naac")
+("caa\naac" :keyword @["c"] @[] 4 @[0 1 2 4 5 6] @"_aa\naac" @"<c>1<a>0<a>0\n<a>0<a>0<c>1")
+("caa\naac" :keyword nil @["aa"] 4 @[1 2 4 5] @"c_\naac" @"c<aa>1\n<aa>1c")
+("caa\naac" :keyword @["cXX\nXXc"] @["XXc"] 4 @[0 1 2 3 4 5 6] @"_" @"<caa\naac>1")
+("caa\naac" :keyword @[@["c" 1 2 "a" 1 3 "a" 1 4 "\n" 2 1 "a" 2 2 "a" 2 3 "c" 2 4]] @[@["a" 2 2 "a" 2 3 "c" 2 4]] 4 @[0 1 2 3 4 5 6] @"_" @"<caa\naac>1")
+("caa\naac" :keyword nil @[] 4 @[1 2 4 5] @"c_\naac" @"c<aa>0\n<aa>0c")
+("caa\naac" :keyword nil nil nil @[] @"caa\naac" @"caa\naac")
+("caa\naac" :keyword nil nil nil @[] @"caa\naac" @"caa\naac")
+("caa\naac" :keyword @[] @["a" "a"] 4 @[0 1 2 3 4 5 6] @"_caa\naac" @"<>0c<aa\naa>2<>0c")
+("caa\naac" :keyword @["caa\naac"] @["aac"] 4 @[0 1 2 3 4 5 6] @"_" @"<caa\naac>1")
+("caa\naac" :keyword "E:match error at line 1, column 3" "E:match error at line 2, column 3" "E:match error at line 2, column 3" "E:match error at line 1, column 3" "E:match error at line 1, column 3" "E:match error at line 1, column 3")
+("caa\naac" :keyword nil nil nil @[] @"caa\naac" @"caa\naac")
+("caa\naac" :keyword @[] nil 6 @[0 3 6] @"_caa\naac" @"<>0caa<>0\naa<>0c")
+("caa\naac" :keyword @[] @["a" "a"] 4 @[0 1 2 3 4 5 6] @"_caa\naac" @"<>0c<aa\naa>5<>0c")
+("caa\naac" :keyword @["a"] @["a"] 4 @[0 1 2 3 4 5] @"_a\naac" @"<ca>1<a\n>1<aa>1c")
+("caa\naac" :keyword @[""] @["aa"] 4 @[0 1 2 3 4 5 6] @"_aa\naac" @"<c>1<aa\naac>1")
+("caa\naac" :keyword nil nil 5 @[5 6] @"caa\na_ac" @"caa\na<>1a<>1c")
+("caa\naac" :keyword @["c" "a"] @["a" "a"] 4 @[0 1 2 3 4 5 6] @"_a\naac" @"<ca>2<a>1<>0\n<aa>2<c>1")
+("caa\naac" :keyword @["c" "a"] @["a" "a"] 4 @[0 1 4 5] @"_a\naac" @"<ca>2a\n<aa>2c")
+("caa\naac" :keyword nil @[true] 4 @[1 2 4 5] @"c_a\naac" @"c<a>1<a>1\n<a>1<a>1c")
+("caa\naac" :keyword @[] @[] 4 @[0 1 2 3 4 5 6] @"_aa\naac" @"<c>0<a>0<a>0<\n>0<a>0<a>0<c>0")
+("caa\naac" :keyword @[7 "a" "a"] @[7 "a" "c"] 4 @[0 1 2 3 4] @"_\naac" @"<caa>3<\naa>3c")
+("bccbacba" :keyword @["b" 1 3 2 1 4 3 "b" "a" 1 7 6 "b" "a"] @["b" 1 3 2 1 4 3 "b" "a" 1 7 6 "b" "a"] 0 @[0 1 2 3 4 5 6 7] @"_" @"<bccbacba>14")
+("bccbacba" :keyword nil nil 4 @[4 7] @"bccb_cba" @"bccb<a>1cb<a>1")
+("bccbacba" :keyword @[0] @[0] 0 @[0 1 2 3 4 5 6 7] @"_bccbacba" @"<>1b<cc>1<>1b<ac>1<>1b<a>1")
+("bccbacba" :keyword @[] @[] 0 @[0 1 2 3 4 5 6] @"_bccbacba" @"<>0b<cc>0<>0b<ac>0<>0ba")
+("bccbacba" :keyword nil nil nil @[] @"bccbacba" @"bccbacba")
+("bccbacba" :keyword @[] @[] 0 @[0 1 2 3 4 5 6 7] @"_ccbacba" @"<b>0<c>1<c>1<b>0<a>0<c>1<b>0<a>0")
+("bccbacba" :keyword @["b"] @["b"] 0 @[0 3 4 6 7] @"_ccbacba" @"<b>1cc<ba>1c<ba>1")
+("bccbacba" :keyword @["bccbXcbX"] @["bccbXcbX"] 0 @[0 1 2 3 4 5 6 7] @"_" @"<bccbacba>1")
+("bccbacba" :keyword @[@["b" 1 2 "c" 1 3 "c" 1 4 "b" 1 5 "a" 1 6 "c" 1 7 "b" 1 8 "a" 1 9]] @[@["b" 1 2 "c" 1 3 "c" 1 4 "b" 1 5 "a" 1 6 "c" 1 7 "b" 1 8 "a" 1 9]] 0 @[0 1 2 3 4 5 6 7] @"_" @"<bccbacba>1")
+("bccbacba" :keyword @[] @[] 0 @[0 3 4 6 7] @"_ccbacba" @"<b>0cc<ba>0c<ba>0")
+("bccbacba" :keyword nil nil nil @[] @"bccbacba" @"bccbacba")
+("bccbacba" :keyword nil nil nil @[] @"bccbacba" @"bccbacba")
+("bccbacba" :keyword @[] @[] 0 @[0 1 2 3 4 5] @"_ccbacba" @"<b>0<>0c<>0c<ba>0<>0cba")
+("bccbacba" :keyword @["" "cc" "ac" "a"] @["" "cc" "ac" "a"] 0 @[0 1 2 3 4 5 6 7] @"_" @"<bccbacba>4")
+("bccbacba" :keyword "E:match error at line 1, column 3" "E:match error at line 1, column 3" "E:match error at line 1, column 3" "E:match error at line 1, column 3" "E:match error at line 1, column 3" "E:match error at line 1, column 3")
+("bccbacba" :keyword nil nil 2 @[2 5] @"bc_bacba" @"bc<c>1ba<c>1ba")
+("bccbacba" :keyword @[] @[] 0 @[0 1 2 3 5 6] @"_bccbacba" @"<>0b<>0c<>0c<>0ba<>0c<>0ba")
+("bccbacba" :keyword @["b"] @["b"] 0 @[0 1 2 3 4 5 6 7] @"_ccbacba" @"<b>1<>0c<>0c<ba>2<>0c<ba>2")
+("bccbacba" :keyword @["c"] @["c"] 0 @[0 1 2 3 4 5 6] @"_cbacba" @"<bc>1<cb>1<ac>1<ba>1")
+("bccbacba" :keyword @["b"] @["b"] 0 @[0 1 2 3 4 5] @"_cbacba" @"<bc>1<c>1<bac>1ba")
+("bccbacba" :keyword nil nil 6 @[6 7] @"bccbac_ba" @"bccbac<>1b<>1a")
+("bccbacba" :keyword @["b" "c"] @["b" "c"] 0 @[0 1 2 3 4 5 6 7] @"_cbacba" @"<bc>2<cb>2<ac>2<ba>2")
+("bccbacba" :keyword @["b" "c"] @["b" "c"] 0 @[0 1 2 3 4 5 6] @"_cbacba" @"<bc>2<cb>2<ac>2<ba>2")
+("bccbacba" :keyword nil nil 4 @[4 7] @"bccb_cba" @"bccb<a>1cb<a>1")
+("bccbacba" :keyword @[] @[] 0 @[0 1 2 3 4 5 6 7] @"_ccbacba" @"<b>0<c>0<c>0<b>0<a>0<c>0<b>0<a>0")
+("bccbacba" :keyword @[7 "c" "c"] @[7 "c" "c"] 0 @[0 1 2 3 4 5] @"_bacba" @"<bcc>3<bac>3ba")
+@[12 -3.5 7 1234567890123456 1e+20 255 0 1 229]
+@["a" 1 "a" 2 "a" 3 "b" 4]
+@"zzcb"
+(false "buffer cannot reallocate pinned memory")
+6.28162874279912e-11 0.000000|0.00000|6.281629e-11|6.28163e-11|6.28163e-11|6.2816e-11|6.28e-11|     0.000|6.282e-11   |+762|00253|16d|6.28162874279912e-11
+1.00000000006282 0.999999999937184 3.945885966236e-21 2.09387624759971e-11 111436066768.899 42.5 -7 6.28162874279912e-11 0 0 6.28162874279912e-11 0 truetruetruetrue
+-3.25 -3.250000|-3.25000000000|-3.250000e+00|-3.25000000000e+00|-3.25|-3.25|-3.25|    -3.250|-3.25       |+325|00058|23d|-3.25
+-2.25 4.25 10.5625 -1.08333333333333 -2.15384615384615 13 -inf -3.25 0 -4 3.25 -3 truefalsefalsetrue
+0.000337687375553211 0.000338|0.00|3.376874e-04|3.38e-04|0.000337687|0.00034|0.000338|     0.000|0.0003377   |+874|00925|14b|0.000337687375553211
+1.00033768737555 0.999662312624447 1.14032763608015e-07 0.000112562458517737 20729.2321441759 12 4 0.000337687375553211 0 0 0.000337687375553211 0 truetruetruetrue
+0.891891891891892 0.891892|0.891891891892|8.918919e-01|8.918918918919e-01|0.891892|0.891891891892|0.892|     0.892|0.8919      |+370|00939|3c1|0.891891891891892
+1.89189189189189 0.108108108108108 0.795471146822498 0.297297297297297 7.84848484848485 34 1.5 0.891891891891892 0 0 0.891891891891892 1 truetruetruetrue
+0.193963453195081 0.193963|0.193963|1.939635e-01|1.939635e-01|0.193963|0.193963|0.194|     0.194|0.194       |+387|00002|186|0.193963453195081
+1.19396345319508 0.806036546804919 0.0376218211753604 0.0646544843983604 36.0892729258623 1.83333333333333 -1 0.193963453195081 0 0 0.193963453195081 0 truetruetruetrue
+0.210413394528939 0.210413|0.210413|2.104134e-01|2.104134e-01|0.210413|0.210413|0.210|     0.210|0.2104      |+48|00070|286|0.210413394528939
+1.21041339452894 0.789586605471061 0.0442737965971911 0.0701377981763131 33.2678440727178 10.1428571428571 2.66666666666667 0.210413394528939 0 0 0.210413394528939 0 truetruetruetrue
+-2.875 -2.875000|-2.88|-2.875000e+00|-2.88e+00|-2.875|-2.9|-2.88|    -2.875|-2.875      |+897|00174|1f4|-2.875
+-1.875 3.875 8.265625 -0.958333333333333 -2.43478260869565 2.57142857142857 3 -2.875 0 -3 2.875 -3 truefalsefalsetrue
+326.56652431281 326.566524|327|3.265665e+02|3e+02|326.567|3e+02|327.|   326.567|326.6       |+349|00955|351|326.56652431281
+327.56652431281 -325.56652431281 106645.694801749 108.85550810427 0.021435142547847 15 -inf 326.56652431281 0 326 326.56652431281 327 falsetruetruetrue
+-8 -8.000000|-8.000000000000000000|-8.000000e+00|-8.000000000000000000e+00|-8|-8|-8.00|    -8.000|-8          |+496|00936|122|-8
+-7 9 64 -2.66666666666667 -0.875 10 1.5 -8 0 -8 8 -8 truefalsefalsetrue
+-8 -8.000000|-8.0000000000000|-8.000000e+00|-8.0000000000000e+00|-8|-8|-8.00|    -8.000|-8          |+341|00125|222|-8
+-7 9 64 -2.66666666666667 -0.875 7.55555555555556 6 -8 0 -8 8 -8 truefalsefalsetrue
+-0.01 -0.010000|-0.010000000000000|-1.000000e-02|-1.000000000000000e-02|-0.01|-0.01|-0.0100|    -0.010|-0.01       |+229|00352|27b|-0.01
+0.99 1.01 0.0001 -0.00333333333333333 -700 1.5 -1.5 -0.01 0 -1 0.01 0 truefalsefalsetrue
+27.6923076923077 27.692308|27.69231|2.769231e+01|2.76923e+01|27.6923|27.692|27.7|    27.692|27.69       |+760|00409|2d6|27.6923076923077
+28.6923076923077 -26.6923076923077 766.863905325444 9.23076923076923 0.252777777777778 13.4 0.5 27.6923076923077 0 27 27.6923076923077 28 falsetruetruetrue
+0.220605109073046 0.220605|0.22061|2.206051e-01|2.20605e-01|0.220605|0.22061|0.221|     0.221|0.2206      |+177|00399|2b1|0.220605109073046
+1.22060510907305 0.779394890926954 0.0486666141491305 0.073535036357682 31.7309060946643 22.6666666666667 -inf 0.220605109073046 0 0 0.220605109073046 0 truetruetruetrue
+3.65584147550766e-09 0.000000|0.00000000365584|3.655841e-09|3.65584147550766e-09|3.65584e-09|3.6558414755077e-09|3.66e-09|     0.000|3.656e-09   |+174|00505|5c|3.65584147550766e-09
+1.00000000365584 0.999999996344158 1.3365176894042e-17 1.21861382516922e-09 1914743854.97746 16 -inf 3.65584147550766e-09 0 0 3.65584147550766e-09 0 truetruetruetrue
+8.72507519404953e-12 0.000000|0.000000|8.725075e-12|8.725075e-12|8.72508e-12|8.72508e-12|8.73e-12|     0.000|8.725e-12   |+203|00310|210|8.72507519404953e-12
+1.00000000000873 0.999999999991275 7.61269371418184e-23 2.90835839801651e-12 802285349331.313 8.2 1 8.72507519404953e-12 0 0 8.72507519404953e-12 0 truetruetruetrue
+713.067081968125 713.067082|713.06708197|7.130671e+02|7.13067082e+02|713.067|713.06708|713.|   713.067|713.1       |+753|00971|28d|713.067081968125
+714.067081968125 -712.067081968125 508464.663386537 237.689027322708 0.00981674820927003 54 -1 713.067081968125 0 713 713.067081968125 713 falsetruetruetrue
+18.0789473684211 18.078947|18.0789473684210513227|1.807895e+01|1.8078947368421051323e+01|18.0789|18.07894736842105132|18.1|    18.079|18.08       |+16|00227|c|18.0789473684211
+19.0789473684211 -17.0789473684211 326.848337950138 6.02631578947368 0.387190684133916 14.75 1 18.0789473684211 0 18 18.0789473684211 18 falsetruetruetrue
+-1e-18 -0.000000|-0.000|-1.000000e-18|-1.000e-18|-1e-18|-1e-18|-1.00e-18|    -0.000|-1e-18      |+726|00536|10f|-1e-18
+1 1 1e-36 -3.33333333333333e-19 -7e+18 5.85714285714286 -inf -1e-18 0 -1 1e-18 0 truefalsefalsetrue
+279 279.000000|279|2.790000e+02|3e+02|279|3e+02|279.|   279.000|279         |+334|00221|d4|279
+280 -278 77841 93 0.025089605734767 16.4 -0.75 279 0 279 279 279 falsetruetruetrue
+-0.0001 -0.000100|-0.0|-1.000000e-04|-1.0e-04|-0.0001|-0.0001|-0.000100|    -0.000|-0.0001     |+17|00116|1b1|-0.0001
+0.9999 1.0001 1e-08 -3.33333333333333e-05 -70000 0.166666666666667 -1.66666666666667 -0.0001 0 -1 0.0001 0 truefalsefalsetrue
+6.875 6.875000|6.875|6.875000e+00|6.875e+00|6.875|6.88|6.88|     6.875|6.875       |+99|00086|1d5|6.875
+7.875 -5.875 47.265625 2.29166666666667 1.01818181818182 3.71428571428571 -0.5 6.875 0 6 6.875 7 falsetruetruetrue
+-2.5 -2.500000|-2.500000000000000000|-2.500000e+00|-2.500000000000000000e+00|-2.5|-2.5|-2.50|    -2.500|-2.5        |+618|00812|2b|-2.5
+-1.5 3.5 6.25 -0.833333333333333 -2.8 38.5 3 -2.5 0 -3 2.5 -3 truefalsefalsetrue
+1.08903676362756e-06 0.000001|0.000001089|1.089037e-06|1.089036764e-06|1.08904e-06|1.08903676e-06|1.09e-06|     0.000|1.089e-06   |+940|00096|34f|1.08903676362756e-06
+1.00000108903676 0.999998910963236 1.18600107253239e-12 3.63012254542521e-07 6427698.52569818 12.5714285714286 3.5 1.08903676362756e-06 0 0 1.08903676362756e-06 0 truetruetruetrue
+-1 -1.000000|-1|-1.000000e+00|-1e+00|-1|-1|-1.00|    -1.000|-1          |+479|00163|16d|-1
+0 2 1 -0.333333333333333 -7 37 -1.66666666666667 -1 0 -1 1 -1 truefalsefalsetrue
+65.8888888888889 65.888889|65.88888888888889|6.588889e+01|6.58888888888889e+01|65.8889|65.888888888889|65.9|    65.889|65.89       |+980|00065|d8|65.8888888888889
+66.8888888888889 -64.8888888888889 4341.34567901235 21.962962962963 0.106239460370995 16 5 65.8888888888889 0 65 65.8888888888889 66 falsetruetruetrue
+3134236.5049316 3134236.504932|3134236.5049316007643938|3.134237e+06|3.1342365049316008e+06|3.13424e+06|3134236.504931601|3.13e+06|3134236.505|3.134e+06   |+445|00425|161|3134236.5049316
+3134237.5049316 -3134235.5049316 9823438468845.86 1044745.50164387 2.2333987843565e-06 11.6666666666667 3.5 3134236.5049316 0 3134236 3134236.5049316 3134237 falsetruetruetrue
+0.000228805599365414 0.000229|0.0002|2.288056e-04|2.2881e-04|0.000228806|0.0002288|0.000229|     0.000|0.0002288   |+831|00351|33d|0.000228805599365414
+1.00022880559937 0.999771194400635 5.23520023009664e-08 7.62685331218047e-05 30593.6568834605 3.66666666666667 1 0.000228805599365414 0 0 0.000228805599365414 0 truetruetruetrue
+4.62063831735074e-17 0.000000|0.000|4.620638e-17|4.621e-17|4.62064e-17|4.62e-17|4.62e-17|     0.000|4.621e-17   |+705|00938|2d0|4.62063831735074e-17
+1 1 2.13502984597699e-33 1.54021277245025e-17 1.5149422047847e+17 90 0 4.62063831735074e-17 0 0 4.62063831735074e-17 0 truetruetruetrue
+-1000000000 -1000000000.000000|-1000000000.0000000000|-1.000000e+09|-1.0000000000e+09|-1e+09|-1000000000|-1.00e+09|-1000000000.000|-1e+09      |+37|00107|20f|-1000000000
+-999999999 1000000001 1e+18 -333333333.333333 -7e-09 52 4 -1000000000 0 -1000000000 1000000000 -1000000000 truefalsefalsetrue
+1270858.58876298 1270858.588763|1270858.588762984145432711|1.270859e+06|1.270858588762984145e+06|1.27086e+06|1270858.58876298415|1.27e+06|1270858.589|1.271e+06   |+690|00373|12a|1270858.58876298
+1270859.58876298 -1270857.58876298 1615081552632.64 423619.529587661 5.50808725840504e-06 10.5 -1.66666666666667 1270858.58876298 0 1270858 1270858.58876298 1270859 falsetruetruetrue
+186.375319186467 186.375319|186.375319186|1.863753e+02|1.863753192e+02|186.375|186.375319|186.|   186.375|186.4       |+201|00744|34|186.375319186467
+187.375319186467 -185.375319186467 34735.7596018576 62.1251063954891 0.0375586211229854 18 -4 186.375319186467 0 186 186.375319186467 186 falsetruetruetrue
+0.0139457159119121 0.013946|0.0139457159119|1.394572e-02|1.3945715911912e-02|0.0139457|0.01394571591191|0.0139|     0.014|0.01395     |+76|00276|2a6|0.0139457159119121
+1.01394571591191 0.986054284088088 0.000194482992295758 0.00464857197063736 501.946263943379 0.285714285714286 -2.5 0.0139457159119121 0 0 0.0139457159119121 0 truetruetruetrue
+28.2631578947368 28.263158|28.263158|2.826316e+01|2.826316e+01|28.2632|28.2632|28.3|    28.263|28.26       |+880|00267|3c|28.2631578947368
+29.2631578947368 -27.2631578947368 798.806094182826 9.42105263157895 0.247672253258845 7.85714285714286 2 28.2631578947368 0 28 28.2631578947368 28 falsetruetruetrue
+1.03934062344386e-11 0.000000|0.0000000000103934062|1.039341e-11|1.0393406234438622008e-11|1.03934e-11|1.039340623443862201e-11|1.04e-11|     0.000|1.039e-11   |+107|00242|33e|1.03934062344386e-11
+1.00000000001039 0.999999999989607 1.08022893154068e-22 3.46446874481287e-12 673503935293.653 1.75 -2 1.03934062344386e-11 0 0 1.03934062344386e-11 0 truetruetruetrue
+27.64 27.640000|27.640000000000|2.764000e+01|2.764000000000e+01|27.64|27.64|27.6|    27.640|27.64       |+313|00893|34c|27.64
+28.64 -26.64 763.9696 9.21333333333333 0.253256150506512 67 -0.333333333333333 27.64 0 27 27.64 28 falsetruetruetrue
+-1000000000 -1000000000.000000|-1000000000.0000000000000|-1.000000e+09|-1.0000000000000e+09|-1e+09|-1000000000|-1.00e+09|-1000000000.000|-1e+09      |+144|00361|382|-1000000000
+-999999999 1000000001 1e+18 -333333333.333333 -7e-09 7.5 -7 -1000000000 0 -1000000000 1000000000 -1000000000 truefalsefalsetrue
+-0.1 -0.100000|-0.1000000000000000|-1.000000e-01|-1.0000000000000001e-01|-0.1|-0.1|-0.100|    -0.100|-0.1        |+447|00501|2c6|-0.1
+0.9 1.1 0.01 -0.0333333333333333 -70 48 1 -0.1 0 -1 0.1 0 truefalsefalsetrue
+3.33788741665232e-12 0.000000|0.00000000000333789|3.337887e-12|3.33788741665231960e-12|3.33789e-12|3.3378874166523196e-12|3.34e-12|     0.000|3.338e-12   |+965|00442|329|3.33788741665232e-12
+1.00000000000334 0.999999999996662 1.11414924062459e-23 1.11262913888411e-12 2097134841959.57 11.75 0 3.33788741665232e-12 0 0 3.33788741665232e-12 0 truetruetruetrue
+381737.86660197 381737.866602|381737.9|3.817379e+05|3.8e+05|381738|4e+05|3.82e+05|381737.867|3.817e+05   |+824|00010|180|381737.86660197
+381738.86660197 -381736.86660197 145723798797.823 127245.95553399 1.83371905499193e-05 1.4 -1.75 381737.86660197 0 381737 381737.86660197 381738 falsetruetruetrue
+43.8 43.800000|43.79999999999999716|4.380000e+01|4.37999999999999972e+01|43.8|43.799999999999997|43.8|    43.800|43.8        |+40|00823|3a8|43.8
+44.8 -42.8 1918.44 14.6 0.159817351598174 17 1 43.8 0 43 43.8 44 falsetruetruetrue
+4.8230635288562 4.823064|4.8230635288561956031|4.823064e+00|4.8230635288561956031e+00|4.82306|4.823063528856195603|4.82|     4.823|4.823       |+282|00357|ed|4.8230635288562
+5.8230635288562 -3.8230635288562 23.2619418033828 1.60768784295207 1.45135969246917 10.125 2.33333333333333 4.8230635288562 0 4 4.8230635288562 5 falsetruetruetrue
+25.4333333333333 25.433333|25|2.543333e+01|3e+01|25.4333|3e+01|25.4|    25.433|25.43       |+330|00086|2ad|25.4333333333333
+26.4333333333333 -24.4333333333333 646.854444444444 8.47777777777778 0.275229357798165 3.125 -4 25.4333333333333 0 25 25.4333333333333 25 falsetruetruetrue
+0.94055367391756 0.940554|0.940553673917560173|9.405537e-01|9.405536739175601735e-01|0.940554|0.940553673917560173|0.941|     0.941|0.9406      |+28|00068|2f7|0.94055367391756
+1.94055367391756 0.0594463260824398 0.88464121351982 0.313517891305853 7.44242481223198 7.25 -6 0.94055367391756 0 0 0.94055367391756 1 truetruetruetrue
+2.71095382007883 2.710954|2.71095382|2.710954e+00|2.71095382e+00|2.71095|2.7109538|2.71|     2.711|2.711       |+44|00851|2e6|2.71095382007883
+3.71095382007883 -1.71095382007883 7.34927061459999 0.903651273359609 2.58211702027313 31 -inf 2.71095382007883 0 2 2.71095382007883 3 falsetruetruetrue
+1571.46463180825 1571.464632|1571.46|1.571465e+03|1.57e+03|1571.46|1.6e+03|1.57e+03|  1571.465|1571        |+472|00271|219|1571.46463180825
+1572.46463180825 -1570.46463180825 2469501.08902425 523.821543936085 0.0044544432361454 8.625 -1 1571.46463180825 0 1571 1571.46463180825 1571 falsetruetruetrue
+22127.1153013632 22127.115301|22127.11530136317|2.212712e+04|2.21271153014e+04|22127.1|22127.115301|2.21e+04| 22127.115|2.213e+04   |+230|00200|188|22127.1153013632
+22128.1153013632 -22126.1153013632 489609231.55982 7375.70510045439 0.000316353935190493 1.57142857142857 0 22127.1153013632 0 22127 22127.1153013632 22127 falsetruetruetrue
+3.72727272727273 3.727273|3.73|3.727273e+00|3.73e+00|3.72727|3.7|3.73|     3.727|3.727       |+71|00071|d8|3.72727272727273
+4.72727272727273 -2.72727272727273 13.8925619834711 1.24242424242424 1.8780487804878 32 -0.333333333333333 3.72727272727273 0 3 3.72727272727273 4 falsetruetruetrue
+0.572190657063325 0.572191|1|5.721907e-01|6e-01|0.572191|0.6|0.572|     0.572|0.5722      |+277|00636|363|0.572190657063325
+1.57219065706332 0.427809342936675 0.327402148030559 0.190730219021108 12.2336845483049 0.75 -inf 0.572190657063325 0 0 0.572190657063325 1 truetruetruetrue
+2.75 2.750000|2.750000000000000|2.750000e+00|2.750000000000000e+00|2.75|2.75|2.75|     2.750|2.75        |+28|00185|99|2.75
+3.75 -1.75 7.5625 0.916666666666667 2.54545454545455 2.71428571428571 -4 2.75 0 2 2.75 3 falsetruetruetrue
+0.516976200268969 0.516976|0.5169762002689686|5.169762e-01|5.1697620026896862e-01|0.516976|0.5169762002689686|0.517|     0.517|0.517       |+707|00407|227|0.516976200268969
+1.51697620026897 0.483023799731031 0.267264391644541 0.172325400089656 13.5402751545585 9.28571428571429 -0.333333333333333 0.516976200268969 0 0 0.516976200268969 1 truetruetruetrue
+0.48984387517817 0.489844|0.489843875178170|4.898439e-01|4.898438751781702e-01|0.489844|0.48984387517817|0.490|     0.490|0.4898      |+636|00586|3ae|0.48984387517817
+1.48984387517817 0.51015612482183 0.239947022049567 0.163281291726057 14.2902674805394 10.2857142857143 0.5 0.48984387517817 0 0 0.48984387517817 0 truetruetruetrue
+11799.6144875612 11799.614488|11799.614487561|1.179961e+04|1.179961449e+04|11799.6|11799.6145|1.18e+04| 11799.614|1.18e+04    |+317|00252|cb|11799.6144875612
+11800.6144875612 -11798.6144875612 139230902.055064 3933.20482918706 0.000593239720448427 10.6666666666667 -inf 11799.6144875612 0 11799 11799.6144875612 11800 falsetruetruetrue
+3.32126599464359e-10 0.000000|0.00000000033213|3.321266e-10|3.32126599464359e-10|3.32127e-10|3.3212659946436e-10|3.32e-10|     0.000|3.321e-10   |+868|00835|e3|3.32126599464359e-10
+1.00000000033213 0.999999999667873 1.10308078071759e-19 1.1070886648812e-10 21076300456.7817 1.42857142857143 -0.25 3.32126599464359e-10 0 0 3.32126599464359e-10 0 truetruetruetrue
+3.05722681919349e-20 0.000000|0.000000000|3.057227e-20|3.057226819e-20|3.05723e-20|3.05722682e-20|3.06e-20|     0.000|3.057e-20   |+183|00814|350|3.05722681919349e-20
+1 1 9.34663582399593e-40 1.01907560639783e-20 2.28965674252676e+20 6.625 -1.66666666666667 3.05722681919349e-20 0 0 3.05722681919349e-20 0 truetruetruetrue
+-2.5 -2.500000|-2.50000000|-2.500000e+00|-2.50000000e+00|-2.5|-2.5|-2.50|    -2.500|-2.5        |+150|00509|377|-2.5
+-1.5 3.5 6.25 -0.833333333333333 -2.8 5.25 4 -2.5 0 -3 2.5 -3 truefalsefalsetrue
+4.625 4.625000|4.625000000000000000|4.625000e+00|4.625000000000000000e+00|4.625|4.625|4.62|     4.625|4.625       |+134|00162|252|4.625
+5.625 -3.625 21.390625 1.54166666666667 1.51351351351351 0.75 -2 4.625 0 4 4.625 5 falsetruetruetrue
+31.3333333333333 31.333333|31.333333333333332|3.133333e+01|3.133333333333333e+01|31.3333|31.3333333333333|31.3|    31.333|31.33       |+529|00542|ea|31.3333333333333
+32.3333333333333 -30.3333333333333 981.777777777778 10.4444444444444 0.223404255319149 7.88888888888889 -0.25 31.3333333333333 0 31 31.3333333333333 31 falsetruetruetrue
+1 1.000000|1.000|1.000000e+00|1.000e+00|1|1|1.00|     1.000|1           |+236|00911|3e5|1
+2 0 1 0.333333333333333 7 21.25 0.25 1 0 1 1 1 falsetruetruetrue
+7.12321544316864e-11 0.000000|0.000000000|7.123215e-11|7.123215443e-11|7.12322e-11|7.12321544e-11|7.12e-11|     0.000|7.123e-11   |+604|00820|81|7.12321544316864e-11
+1.00000000007123 0.999999999928768 5.07401982497963e-21 2.37440514772288e-11 98270227200.7396 5.33333333333333 -2.5 7.12321544316864e-11 0 0 7.12321544316864e-11 0 truetruetruetrue
+11.5 11.500000|11.5000000000000000|1.150000e+01|1.1500000000000000e+01|11.5|11.5|11.5|    11.500|11.5        |+247|00496|1c7|11.5
+12.5 -10.5 132.25 3.83333333333333 0.608695652173913 10.4285714285714 -inf 11.5 0 11 11.5 12 falsetruetruetrue
+inf inf inf inf inf inf inf inf inf inf inf
+-inf -inf -inf -inf -inf -inf -inf -inf -inf -inf -inf
+0 0 0e+00 0.0e+00 0 0.0 0 0 0.000000e+00 0.000 0
+0 0 0e+00 0.0e+00 0 0.0 0 0 0.000000e+00 0.000 0
+9.5 10 1e+01 9.5e+00 10 9.5 9.5 9.5 9.500000e+00 9.500 9.5
+9.94 10 1e+01 9.9e+00 10 9.9 9.9 9.94 9.940000e+00 9.940 9.94
+9.96 10 1e+01 1.0e+01 10 10.0 10 9.96 9.960000e+00 9.960 9.96
+9.995 10 1e+01 1.0e+01 10 10.0 10 9.995 9.995000e+00 9.995 9.995
+99.95 100 1e+02 1.0e+02 100 100.0 1e+02 99.95 9.995000e+01 99.950 99.95
+0.5 1 5e-01 5.0e-01 0 0.5 0.5 0.5 5.000000e-01 0.500 0.5
+1.5 2 2e+00 1.5e+00 2 1.5 1.5 1.5 1.500000e+00 1.500 1.5
+2.5 3 2e+00 2.5e+00 2 2.5 2.5 2.5 2.500000e+00 2.500 2.5
+1000000000000000 1000000000000000 1e+15 1.0e+15 1000000000000000 1000000000000000.0 1e+15 1e+15 1.000000e+15 1000000000000000.000 1e+15
+1e+16 1e+16 1e+16 1.0e+16 10000000000000000 10000000000000000.0 1e+16 1e+16 1.000000e+16 10000000000000000.000 1e+16
+1.23456789012346e+17 1.23456789012346e+17 1e+17 1.2e+17 123456789012345680 123456789012345680.0 1.2e+17 1.23457e+17 1.234568e+17 123456789012345680.000 1.23456789012346e+17
+1e+22 1e+22 1e+22 1.0e+22 10000000000000000000000 10000000000000000000000.0 1e+22 1e+22 1.000000e+22 10000000000000000000000.000 1e+22
+1e+23 1e+23 1e+23 1.0e+23 100000000000000008388608 100000000000000008388608.0 1e+23 1e+23 1.000000e+23 100000000000000008388608.000 1e+23
+0.5 0 5e-01 5.0e-01 0 0.5 0.5 0.5 5.000000e-01 0.500 0.5
+-0.5 -1 -5e-01 -5.0e-01 -0 -0.5 -0.5 -0.5 -5.000000e-01 -0.500 -0.5
+-0.3 0 -3e-01 -3.0e-01 -0 -0.3 -0.3 -0.3 -3.000000e-01 -0.300 -0.3
+-2.5 -3 -2e+00 -2.5e+00 -2 -2.5 -2.5 -2.5 -2.500000e+00 -2.500 -2.5
+4503599627370498 4503599627370498 5e+15 4.5e+15 4503599627370498 4503599627370498.0 4.5e+15 4.5036e+15 4.503600e+15 4503599627370498.000 4.5035996273705e+15
+4.94065645841247e-324 5e-324 4.9e-324 4.9e-324 4.94066e-324 4.940656e-324 4.94065645841247e-324
+1.79769313486232e+308 2e+308 1.8e+308 1.8e+308 1.79769e+308 1.797693e+308 1.79769313486232e+308
+1e+300 1e+300 1.0e+300 1e+300 1e+300 1.000000e+300 1e+300
+2.50000000000002e-310 3e-310 2.5e-310 2.5e-310 2.5e-310 2.500000e-310 2.50000000000002e-310
+@[0 0 0 0 0 :nan :nan 0 :nan 0 0 0 false true false true true 0 0 0]
+@[0 0 0 0 0 :nan :nan 0 :nan 0 0 0 false true false true true 0 0 0]
+@[0 1 1 -1 0 0 0 0 0 1 0 -2 true true false false false 1 0 -1]
+@[0 -1 -1 1 0 0 0 0 0 -1 0 2 false false true true false 0 -1 1]
+@[0 1.5 1.5 -1.5 0 0 0 0 0 1.5 0 -3 true true false false false 1.5 0 -1]
+@[0 inf inf -inf :nan 0 0 :nan 0 inf :nan -inf true true false false false inf 0 -1]
+@[0 9007199254740992 9007199254740992 -9007199254740992 0 0 0 0 0 9007199254740992 0 -1.8014398509482e+16 true true false false false 9007199254740992 0 -1]
+@[0 -3 -3 3 0 0 0 0 0 -3 0 6 false false true true false 0 -3 1]
+@[0 0 0 0 0 :nan :nan 0 :nan 0 0 0 false true false true true 0 0 0]
+@[0 0 0 0 0 :nan :nan 0 :nan 0 0 0 false true false true true 0 0 0]
+@[0 1 1 -1 0 0 0 0 0 1 0 -2 true true false false false 1 0 -1]
+@[0 -1 -1 1 0 0 0 0 0 -1 0 2 false false true true false 0 -1 1]
+@[0 1.5 1.5 -1.5 0 0 0 0 0 1.5 0 -3 true true false false false 1.5 0 -1]
+@[0 inf inf -inf :nan 0 0 :nan 0 inf :nan -inf true true false false false inf 0 -1]
+@[0 9007199254740992 9007199254740992 -9007199254740992 0 0 0 0 0 9007199254740992 0 -1.8014398509482e+16 true true false false false 9007199254740992 0 -1]
+@[0 -3 -3 3 0 0 0 0 0 -3 0 6 false false true true false 0 -3 1]
+@[1 0 1 1 0 inf :nan 1 inf 2 0 1 false false true true false 1 0 1]
+@[1 0 1 1 0 -inf :nan 1 -inf 2 0 1 false false true true false 1 0 1]
+@[1 1 2 0 1 1 0 0 1 3 1 -1 false true false true true 1 1 0]
+@[1 -1 0 2 -1 -1 0 0 -1 1 1 3 false false true true false 1 -1 1]
+@[1 1.5 2.5 -0.5 1.5 0.666666666666667 1 1 0 3.5 2.25 -2 true true false false false 1.5 1 -1]
+@[1 inf inf -inf inf 0 1 :nan 0 inf inf -inf true true false false false inf 1 -1]
+@[1 9007199254740992 9007199254740992 -9007199254740991 9007199254740992 1.11022302462516e-16 1 1 0 9007199254740992 8.11296384146067e+31 -1.8014398509482e+16 true true false false false 9007199254740992 1 -1]
+@[1 -3 -2 4 -3 -0.333333333333333 1 -2 -1 -1 9 7 false false true true false 1 -3 1]
+@[-1 0 -1 -1 0 -inf :nan -1 -inf -2 0 -1 true true false false false 0 -1 -1]
+@[-1 0 -1 -1 0 inf :nan -1 inf -2 0 -1 true true false false false 0 -1 -1]
+@[-1 1 0 -2 -1 -1 0 0 -1 -1 -1 -3 true true false false false 1 -1 -1]
+@[-1 -1 -2 0 1 1 0 0 1 -3 -1 1 false true false true true -1 -1 0]
+@[-1 1.5 0.5 -2.5 -1.5 -0.666666666666667 -1 0.5 -1 -0.5 -2.25 -4 true true false false false 1.5 -1 -1]
+@[-1 inf inf -inf -inf 0 -1 :nan 0 inf -inf -inf true true false false false inf -1 -1]
+@[-1 9007199254740992 9007199254740991 -9007199254740992 -9007199254740992 -1.11022302462516e-16 -1 9007199254740991 -1 9007199254740990 -8.11296384146067e+31 -1.8014398509482e+16 true true false false false 9007199254740992 -1 -1]
+@[-1 -3 -4 2 3 0.333333333333333 -1 -1 0 -5 -9 5 false false true true false -1 -3 1]
+@[1.5 0 1.5 1.5 0 inf :nan 1.5 inf 3 0 1.5 false false true true false 1.5 0 1]
+@[1.5 0 1.5 1.5 0 -inf :nan 1.5 -inf 3 0 1.5 false false true true false 1.5 0 1]
+@[1.5 1 2.5 0.5 1.5 1.5 0.5 0.5 1 4 1.5 -0.5 false false true true false 1.5 1 1]
+@[1.5 -1 0.5 2.5 -1.5 -1.5 0.5 -0.5 -2 2 1.5 3.5 false false true true false 1.5 -1 1]
+@[1.5 1.5 3 0 2.25 1 0 0 1 4.5 3.375 -1.5 false true false true true 1.5 1.5 0]
+@[1.5 inf inf -inf inf 0 1.5 :nan 0 inf inf -inf true true false false false inf 1.5 -1]
+@[1.5 9007199254740992 9.00719925474099e+15 -9007199254740990 1.35107988821115e+16 1.66533453693773e-16 1.5 1.5 0 9.007199254741e+15 1.2169445762191e+32 -1.8014398509482e+16 true true false false false 9007199254740992 1.5 -1]
+@[1.5 -3 -1.5 4.5 -4.5 -0.5 1.5 -1.5 -1 0 13.5 7.5 false false true true false 1.5 -3 1]
+@[inf 0 inf inf :nan inf :nan inf inf inf :nan inf false false true true false inf 0 1]
+@[inf 0 inf inf :nan -inf :nan inf -inf inf :nan inf false false true true false inf 0 1]
+@[inf 1 inf inf inf inf :nan :nan inf inf inf inf false false true true false inf 1 1]
+@[inf -1 inf inf -inf -inf :nan :nan -inf inf inf inf false false true true false inf -1 1]
+@[inf 1.5 inf inf inf inf :nan :nan inf inf inf inf false false true true false inf 1.5 1]
+@[inf inf inf :nan inf :nan :nan :nan :nan inf inf :nan false true false true true inf inf 0]
+@[inf 9007199254740992 inf inf inf inf :nan :nan inf inf inf inf false false true true false inf 9007199254740992 1]
+@[inf -3 inf inf -inf -inf :nan :nan -inf inf inf inf false false true true false inf -3 1]
+@[9007199254740992 0 9007199254740992 9007199254740992 0 inf :nan 9007199254740992 inf 1.8014398509482e+16 0 9007199254740992 false false true true false 9007199254740992 0 1]
+@[9007199254740992 0 9007199254740992 9007199254740992 0 -inf :nan 9007199254740992 -inf 1.8014398509482e+16 0 9007199254740992 false false true true false 9007199254740992 0 1]
+@[9007199254740992 1 9007199254740992 9007199254740991 9007199254740992 9007199254740992 0 0 9007199254740992 1.8014398509482e+16 9007199254740992 9007199254740990 false false true true false 9007199254740992 1 1]
+@[9007199254740992 -1 9007199254740991 9007199254740992 -9007199254740992 -9007199254740992 0 0 -9007199254740992 1.8014398509482e+16 9007199254740992 9007199254740992 false false true true false 9007199254740992 -1 1]
+@[9007199254740992 1.5 9.00719925474099e+15 9007199254740990 1.35107988821115e+16 6004799503160661 0.5 0 6004799503160661 1.8014398509482e+16 2.02661983231672e+16 9007199254740988 false false true true false 9007199254740992 1.5 1]
+@[9007199254740992 inf inf -inf inf 0 9007199254740992 :nan 0 inf inf -inf true true false false false inf 9007199254740992 -1]
+@[9007199254740992 9007199254740992 1.8014398509482e+16 0 8.11296384146067e+31 1 0 0 1 2.7021597764223e+16 7.30750818665451e+47 -9007199254740992 false true false true true 9007199254740992 9007199254740992 0]
+@[9007199254740992 -3 9007199254740989 9.007199254741e+15 -2.7021597764223e+16 -3.00239975158033e+15 2 0 -3002399751580331 1.8014398509482e+16 8.10647932926689e+16 9.007199254741e+15 false false true true false 9007199254740992 -3 1]
+@[4503599627370497 0 4503599627370497 4503599627370497 0 inf :nan 4503599627370497 inf 9.00719925474099e+15 0 4503599627370497 false false true true false 4503599627370497 0 1]
+@[4503599627370497 0 4503599627370497 4503599627370497 0 -inf :nan 4503599627370497 -inf 9.00719925474099e+15 0 4503599627370497 false false true true false 4503599627370497 0 1]
+@[4503599627370497 1 4503599627370498 4503599627370496 4503599627370497 4503599627370497 0 0 4503599627370497 9.007199254741e+15 4503599627370497 4503599627370495 false false true true false 4503599627370497 1 1]
+@[4503599627370497 -1 4503599627370496 4503599627370498 -4503599627370497 -4503599627370497 0 0 -4503599627370497 9007199254740992 4503599627370497 4503599627370499 false false true true false 4503599627370497 -1 1]
+@[4503599627370497 1.5 4503599627370498 4.5035996273705e+15 6755399441055746 3.00239975158033e+15 0.5 1 3002399751580331 9.007199254741e+15 1.01330991615836e+16 4503599627370494 false false true true false 4503599627370497 1.5 1]
+@[4503599627370497 inf inf -inf inf 0 4503599627370497 :nan 0 inf inf -inf true true false false false inf 4503599627370497 -1]
+@[4503599627370497 9007199254740992 1.35107988821115e+16 -4503599627370495 4.05648192073033e+31 0.5 4503599627370497 4503599627370497 0 1.8014398509482e+16 3.65375409332726e+47 -1.35107988821115e+16 true true false false false 9007199254740992 4503599627370497 -1]
+@[4503599627370497 -3 4503599627370494 4503599627370500 -1.35107988821115e+16 -1.50119987579017e+15 2 -1 -1501199875790166 9007199254740991 4.05323966463345e+16 4503599627370503 false false true true false 4503599627370497 -3 1]
+@["0" "-1" "10" "-10" "999" "1000" "123456789012" "-9007199254740992" "9.00719925474099e+15"]
+(false false false true true true nil)
+(false false false true true true nil)
+(1 :tuple :float :three :three :string nil 7 5 (5 nil) (5 1) 6 5 1 nil nil 98 99)
+@"E:expected integer key for tuple in range [0, 2), got 2"
+@"E:expected integer key for array in range [0, 1), got -1"
+@"E:unknown method :none invoked on <table ADDR>"
+@"E:unknown method :none invoked on 5"
+@"E:expected string, symbol, keyword, array, tuple, table, struct or buffer, got 1"
+@"E:expected integer key for string in range [0, 3), got 9"
+@"E:expected integer key for tuple in range [0, 2), got :a"
+@"E:<table ADDR> called with 2 arguments, possibly expected 1"
+@"E:unknown method :get invoked on nil"
+@"E:expected string, symbol, keyword, array, tuple, table, struct or buffer, got 1"
+@[("(0 (\"0\"))" 383) ("(0 (\"1\"))" 396) ("(0 (\"2\"))" 387) ("(0 0)" 353) ("(0 1)" 371) ("(0 10)" 189) ("(0 2)" 342) ("(0 3)" 325) ("(0 4)" 281) ("(0 5)" 373) ("(0 6)" 294) ("(0 9)" 336) ("(1 (\"0\"))" 398) ("(1 (\"1\"))" 384) ("(1 (\"2\"))" 395) ("(1 0)" 223) ("(1 10)" 389) ("(1 11)" 359) ("(1 4)" 167) ("(1 5)" 341) ("(1 6)" 355) ("(1 7)" 206) ("(1 8)" 396) ("(1 9)" 348) ("(10 0)" 144) ("(10 1)" 315) ("(10 10)" 293) ("(10 11)" 252) ("(10 2)" 54) ("(10 3)" 347) ("(10 8)" 7) ("(11 0)" 343) ("(11 1)" 382) ("(11 2)" 220) ("(11 5)" 192) ("(11 8)" 287) ("(11 9)" 297) ("(2 (\"0\"))" 392) ("(2 (\"1\"))" 354) ("(2 (\"2\"))" 399) ("(2 0)" 283) ("(2 1)" 399) ("(2 11)" 390) ("(2 2)" 385) ("(2 3)" 339) ("(2 4)" 398) ("(2 5)" 381) ("(2 6)" 226) ("(2 7)" 268) ("(2 9)" 260) ("(3 0)" 384) ("(3 1)" 270) ("(3 10)" 376) ("(3 3)" 271) ("(3 4)" 372) ("(3 5)" 383) ("(3 6)" 266) ("(3 7)" 386) ("(3 8)" 330) ("(4 1)" 274) ("(4 11)" 224) ("(4 3)" 302) ("(4 6)" 328) ("(5 0)" 197) ("(5 1)" 301) ("(5 10)" 397) ("(5 11)" 305) ("(5 2)" 75) ("(5 4)" 393) ("(5 7)" 346) ("(5 9)" 356) ("(6 0)" 369) ("(6 1)" 352) ("(6 10)" 367) ("(6 11)" 324) ("(6 2)" 337) ("(6 3)" 368) ("(6 4)" 329) ("(6 5)" 361) ("(6 6)" 370) ("(6 7)" 366) ("(6 8)" 391) ("(7 0)" 316) ("(7 1)" 363) ("(7 10)" 358) ("(7 2)" 278) ("(7 3)" 306) ("(7 4)" 227) ("(7 5)" 290) ("(7 7)" 248) ("(7 8)" 335) ("(7 9)" 395) ("(8 1)" 394) ("(8 10)" 232) ("(8 11)" 318) ("(8 2)" 131) ("(8 4)" 374) ("(8 5)" 380) ("(8 6)" 392) ("(8 7)" 332) ("(8 8)" 338) ("(8 9)" 267) ("(9 0)" 387) ("(9 1)" 255) ("(9 10)" 379) ("(9 11)" 378) ("(9 2)" 246) ("(9 3)" 166) ("(9 4)" 340) ("(9 6)" 327) ("0" 387) ("0.25" 392) ("0.5" 393) ("0.75" 391) ("1" 397) ("1.25" 399) ("1.5" 389) ("1.75" 380) ("2" 396)]
+119
+@[({0.5 1 "s" 0 :k (0) (0 1) 2} true @[:k (0 1) 0.5 "s"] 1) ({0.5 1 21 0 "s" 1 :k (1) (1 1) 2} true @[:k (1 1) 21 0.5 "s"] 1) ({0.5 1 8 0 15 1 "s" 2 :k (2) (2 1) 2} true @[:k 8 0.5 15 "s" (2 1)] 1) ({0.5 1 5 2 24 0 37 1 "s" 3 :k (3) (3 1) 2} true @[:k 24 37 0.5 (3 1) 5 "s"] 1) ({0.5 1 5 0 7 1 8 2 19 3 "s" 4 :k (4) (4 1) 2} true @[7 (4 1) 19 0.5 "s" :k 8 5] 1) ({0.5 1 1 4 2 2 10 1 13 0 15 3 "s" 5 :k (5) (5 1) 2} true @[1 2 0.5 15 10 "s" :k (5 1) 13] 1) ({0.5 1 4 2 13 1 21 0 25 3 34 4 35 5 "s" 6 :k (6) (6 1) 2} true @[0.5 "s" :k 35 34 13 (6 1) 21 4 25] 1) ({0.5 1 1 6 4 5 9 2 15 1 22 3 24 4 "s" 7 :k (7) (7 1) 2} true @[9 1 24 0.5 15 "s" :k 22 (7 1) 4] 1) ({0.5 1 4 7 9 2 18 0 30 1 32 6 33 4 35 3 39 5 "s" 8 :k (8) (8 1) 2} true @[9 33 30 0.5 "s" :k 39 35 32 18 4 (8 1)] 1) ({0.5 1 6 6 7 2 9 0 12 1 17 7 23 5 33 4 36 8 "s" 9 :k (9) (9 1) 2} true @[7 9 33 6 0.5 "s" :k (9 1) 17 36 12 23] 1) ({0.5 1 8 5 11 8 16 4 18 1 19 9 22 0 23 2 27 6 34 7 39 3 "s" 10 :k (10) (10 1) 2} true @[19 (10 1) 0.5 "s" :k 39 34 22 8 18 16 11 23 27] 1) ({0.5 1 1 10 4 7 7 6 8 1 10 9 15 8 33 3 34 2 36 5 37 0 "s" 11 :k (11) (11 1) 2} true @[7 1 33 (11 1) 0.5 15 10 "s" :k 34 37 36 8 4] 1)]
+@[1 3 3 5 5 6 "0" "2" "4" "4" "5" "7" "8" "8" :k2 :k3 :k4 (1 1) (2 2) (2 2)]
+@[1 2 3]
+((2 3 4) (2 3) @[1 2 3 4] @[1 2 3 4] @[4 3 2 1] (2 3 4) @[(1 2) (3 4)] (1 2) (2 3 4) :parens)
+@[1 1 2 3 2 3]
+@[1 1 2 3 2 3 1 1 2 3 2 3 1 1 2 3 2 3 1 1 2 3 2 3]
+@[]
+@[1]
+@[nil nil nil 1]
+7939603 2059997
+in time
