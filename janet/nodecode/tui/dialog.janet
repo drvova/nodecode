@@ -53,6 +53,7 @@
   (+ 6 (theme/text-display-width dialog-row-overflow-mark)))
 (def docked-panel-lane-gap "Columns between a row's left flow and its right lane." 2)
 (def dialog-input-field-gap "Columns between an input field's label and its value." 2)
+(def dialog-input-field-min "The columns an input field's value keeps on a narrow panel, its label cut for them." 8)
 (def picture-beside-gap "Columns between a picture standing beside the list and the list." 4)
 (def picture-beside-list-room "The fewest columns a list keeps beside a picture." 36)
 (def checklist-marks "The mark a checklist row's label leads with, chosen and not." ["[x] " "[ ] "])
@@ -1360,14 +1361,16 @@
   "[shown before-caret] of VALUE, its caret at byte CARET, in ROOM columns:
   the value whole while it fits with the caret's column, else from where
   the caret stays in view, a leading `…' marking what went before and a
-  trailing one what goes on past the room."
+  trailing one what goes on past the room.  Under four columns there is no
+  room for a `…': what stands before the caret shows, as much as fits."
   [value caret room]
   (def before (string/slice value 0 caret))
-  # The first byte the view starts at for the caret's column to stay under BOUND.
-  (defn start-for [bound]
+  # The first byte the view starts at for the caret's column to stay under
+  # BOUND, LEAD columns drawn ahead of a view that does not start at 0.
+  (defn start-for [bound lead]
     (var start 0)
     (when (>= (theme/text-display-width before) bound)
-      (while (>= (+ 1 (theme/text-display-width (string/slice value start caret))) bound)
+      (while (and (< start caret) (>= (+ lead (theme/text-display-width (string/slice value start caret))) bound))
         (++ start)
         (while (and (< start caret) (= 0x80 (band (in value start) 0xC0))) (++ start))))
     start)
@@ -1376,11 +1379,13 @@
   # Text going on past the room is cut there to a trailing `…', the
   # character under the caret kept left of it (a wide one needs its two
   # columns): the caret's bound narrows until it is.
-  (if (< room 4) [value before]
+  (if (< room 4)
+    (let [start (start-for room 0)]
+      [(text/take-prefix (string/slice value start) (max 0 room)) (string/slice value start caret)])
     (do (var bound room)
       (var out nil)
       (while (nil? out)
-        (def [shown at] (view (start-for bound)))
+        (def [shown at] (view (start-for bound 1)))
         (def kept (text/take-prefix shown (dec room)))
         (cond (<= (theme/text-display-width shown) room) (set out [shown at])
               (or (> (theme/text-display-width kept) (theme/text-display-width at)) (<= bound 2))
@@ -1389,12 +1394,16 @@
       out)))
 
 (defn dialog-input-window
-  "[shown before-caret] of DIALOG's field value in a WIDTH-column panel
-  (`caret-window')."
+  "[label shown before-caret room] of DIALOG's field in a WIDTH-column panel:
+  its value in the ROOM columns after its label (`caret-window').  A label
+  too long to leave the value dialog-input-field-min columns is cut: what
+  is typed is what the row is for."
   [dialog width]
   (def [field-label value] (dialog-input-field dialog))
-  (caret-window value (min (length value) (dialog-input-caret dialog))
-                (- (docked-panel-room width) (theme/text-display-width field-label) dialog-input-field-gap 1)))
+  (def across (- (docked-panel-room width) dialog-input-field-gap 1))
+  (def label (text/clip-at-word field-label (max 1 (- across dialog-input-field-min))))
+  (def room (- across (theme/text-display-width label)))
+  [label ;(caret-window value (min (length value) (dialog-input-caret dialog)) room) room])
 
 (defn- search-window
   "[shown before-caret] of DIALOG's search in ROOM columns (`caret-window'):
@@ -1409,15 +1418,12 @@
   field ends, else (empty)."
   [dialog width surface]
   (when (dialog :input-label)
-    (let [[field-label _] (dialog-input-field dialog)
-          [value] (dialog-input-window dialog width)]
+    (let [[field-label value _ room] (dialog-input-window dialog width)]
       (array/concat
         @[(docked-panel-row [(seg :text field-label :tone :system) (seg :text (lay/spaces dialog-input-field-gap) :tone :system)
                              (if (pos? (length value)) (seg :text value :tone :composer)
                                # A long placeholder (a session's first prompt) is cut where the field ends.
-                               (seg :text (text/clip-at-word (or (dialog :input-placeholder) "(empty)")
-                                                             (- (docked-panel-room width) (theme/text-display-width field-label) dialog-input-field-gap 1))
-                                    :tone :muted))]
+                               (seg :text (text/clip-at-word (or (dialog :input-placeholder) "(empty)") room) :tone :muted))]
                             width surface)
           (docked-panel-row [] width surface)]
         # The context wraps rather than cut mid-word: its end is often the
@@ -2770,8 +2776,7 @@
         [(min (dec (model :term-width)) (+ col0 ;(map theme/text-display-width texts))) y]))
     (cond
       (dialog :input-label)
-      (let [[field-label] (dialog-input-field dialog)
-            [_ before] (dialog-input-window dialog (model :term-width))]
+      (let [[field-label _ before] (dialog-input-window dialog (model :term-width))]
         (past :body field-label (lay/spaces dialog-input-field-gap) before))
       (layout/find el :search) (past :search ((search-window dialog (docked-panel-room (max 8 (model :term-width)))) 1))
       # The compact panel's search follows its title.

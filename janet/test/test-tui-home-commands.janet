@@ -6250,4 +6250,27 @@ print(json.dumps(res))
     (check (= :new (dialog/picker-highlighted-value (dialog/current model))) "→ on New profile changes nothing")
     (press model :escape))))
 
+(deftest "/profile: a new profile's field on a narrow panel shows the last letters typed, its label cut for them"
+  (with-home (fn []
+    (each [w h] [[28 12] [30 10]]
+      (def model (frame-model w h))
+      (run-line model "/profile")
+      (dialog/picker-reseat-selection (dialog/current model) :new-blank)
+      (press model :enter)
+      (check (find |(string/find "(empty)" $) (map mouse/plain-frame-row (frame/compose-frame model)))
+             (string w "x" h ": the empty field says so whole"))
+      (var typed "")
+      (each c "abcdefghi"
+        (press model (string/from-bytes c))
+        (set typed (string typed (string/from-bytes c)))
+        (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+        (def tail (string/slice typed (- (max 0 (- (length typed) 5)) 0)))
+        (def [x y] (dialog/dialog-cursor model))
+        (def row (rows y))
+        (check (string/find (string tail " ") (string row " ")) (string/format "%dx%d: %j typed shows %j" w h typed row))
+        # The caret stands right after the last letter.
+        (check (= x (text/display-width (string/slice row 0 (+ (string/find tail row) (length tail)))))
+               (string/format "%dx%d: the caret at %d in %j" w h x row)))
+      (dialog/set-dialog model nil)))))
+
 (finish)
