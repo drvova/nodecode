@@ -690,21 +690,22 @@
   "/backup: start a backup of this home on the organism (POST
   /api/gateway/backups) and say where it went once its job is done."
   [model]
-  (show model "backup: copying this home…")
+  (show model "Backing up this home…")
+  (defn failed [model why] (show model (string "Could not back up this home: " why) :error-p true))
   (defn watch [model]
     (api-call model "GET" "/api/gateway/backups" nil
               (fn [model v]
                 (def job (and (dictionary? v) (v "job")))
                 (cond
-                  (v :error) (show model (string "backup: " (v :error)) :error-p true)
+                  (v :error) (failed model (v :error))
                   (= "running" (and job (job "state")))
                   (dialog/off-loop model (fn [] (ev/sleep backup-poll-seconds)) (fn [model _] (watch model)))
-                  (= "failed" (and job (job "state"))) (show model (string "backup: " (job "error")) :error-p true)
+                  (= "failed" (and job (job "state"))) (failed model (job "error"))
                   job (show model (backup-done-text v))
-                  (show model "backup: the organism answered no job" :error-p true)))))
+                  (failed model "the organism answered no job")))))
   (api-call model "POST" "/api/gateway/backups" {}
             (fn [model v]
-              (if (v :error) (show model (string "backup: " (v :error)) :error-p true)
+              (if (v :error) (failed model (v :error))
                 (watch model)))))
 
 # --------------------------------------------------------------- /profile

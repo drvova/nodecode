@@ -620,7 +620,7 @@
   (def rows (get-in bare ["dialog" "rows"]))
   (check (= "/index" (get-in rows [(- (length rows) 2) "ask" "line"])))
   (check (= "/index reload" (get-in (last rows) ["run" "enter"])))
-  (check (= "index: pinned again at this conversation's next request" ((slash "/index reload") "text")))
+  (check (= "The index is pinned again at this conversation's next request" ((slash "/index reload") "text")))
   (check (string/has-prefix? "Nothing kept mentions “zzqx-nothing”" ((slash "/index zzqx-nothing") "text"))))
 
 (deftest "a cell's command: the draft it reads, its effects, the effects the caller performs"

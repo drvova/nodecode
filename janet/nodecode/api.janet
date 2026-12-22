@@ -2662,7 +2662,7 @@
                                :placeholder "Words to look for" :verb "search")
                 (cells/run-row "Pin the index again" "/index reload"
                                :detail "this conversation reads it fresh at its next request")])])
-    (= "reload" (string/ascii-lower args)) "index: pinned again at this conversation's next request"
+    (= "reload" (string/ascii-lower args)) "The index is pinned again at this conversation's next request"
     (let [needle (string/ascii-lower args)
           text-of |(string/ascii-lower (or (try (slurp ($ :path)) ([_] nil)) ""))
           hits (filter |(or (string/find needle ($ :name)) (string/find needle (string/ascii-lower (or ($ :summary) "")))
