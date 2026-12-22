@@ -6107,4 +6107,15 @@ print(json.dumps(res))
   (check (= "Fork of a repo: how" (named)) (named))
   (set commands/api-call was))
 
+(deftest "`This list takes no typing' goes with the list it speaks of"
+  (each last-key ["c" :enter]
+    (def model (frame-model 120 36))
+    (dialog/open-picker-dialog model "Changes" [(dialog/picker-row :label "One" :value 1)] (fn [m v] nil))
+    (each k ["a" "b" last-key] (press model k))
+    (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (string/find "This list takes no typing: esc closes it" (screen)) (screen))
+    (press model :escape)
+    (check (nil? (dialog/current model)) "Esc closed the list")
+    (check (not (string/find "takes no typing" (screen))) (screen))))
+
 (finish)
