@@ -1607,9 +1607,9 @@
   `(M of N)' while a search keeps M of them.  A row marked :uncounted (an
   action beside the list, as /snapshots' Fresh from files) is in neither:
   a search that keeps only such rows drops the count, never `(0 of N)'
-  over a row it lists."
+  over a row it lists.  A tab that says its own :title shows that one."
   [dialog]
-  (def title (dialog :title))
+  (def title (or (get (get (dialog :tabs) (dialog :tab)) :title) (dialog :title)))
   (def total (length (filter |(not ($ :uncounted)) (or (dialog :rows) []))))
   (def suffix (string "(" total ")"))
   (if (and (dialog :searchable) (pos? (length (or (dialog :search) "")))

@@ -570,11 +570,13 @@
   "/models' strip: Main, the model this session runs on and new sessions
   start on; Auxiliary, the model side work runs on -- the two share the
   model rows; Decider, no chat model, its own rows alone; Backup, the
-  failover chain every session shares."
+  failover chain every session shares.  A list opened on one provider's
+  models is titled with it on Main and Auxiliary: the others show no model
+  rows, so theirs stays Models."
   [{:label "Main" :value "main" :match (fn [r _] (index-of (r :tab) [nil "main"]))}
    {:label "Auxiliary" :value "aux" :match (fn [r _] (index-of (r :tab) [nil "aux"]))}
-   {:label "Decider" :value "decider" :match (fn [r _] (= "decider" (r :tab)))}
-   {:label "Backup" :value "backup" :match (fn [r _] (= "backup" (r :tab))) :search-placeholder "Type to search backups…"
+   {:label "Decider" :value "decider" :title "Models" :match (fn [r _] (= "decider" (r :tab)))}
+   {:label "Backup" :value "backup" :title "Models" :match (fn [r _] (= "backup" (r :tab))) :search-placeholder "Type to search backups…"
     # Add a backup… and the triggers stay under a search that finds no
     # backup: the words say it was the backups that were searched.
     :search-noun "backup"}])
@@ -751,6 +753,9 @@
     (var aux nil)
     (var decider nil)
     (var model-rows @[])
+    # Every provider's, for a backup's or the auxiliary's name: either may
+    # be another provider's than the one the list is opened on.
+    (var all-rows @[])
     # Why the list could not be read, said over its rows (the Connect row
     # stays, so the list is never empty and the empty label never shows).
     (var load-error (when (model :disconnected) "the organism is not connected"))
@@ -792,7 +797,7 @@
                    # asks; taken out, the tab is back on Add a backup…, off
                    # the chain, so a second Enter takes out nothing more.
                    :remove (let [chain (chain-pairs state)
-                                 name (backup-name (chain (tokens 2)) model-rows)
+                                 name (backup-name (chain (tokens 2)) all-rows)
                                  left [;(array/slice chain 0 (tokens 2)) ;(array/slice chain (inc (tokens 2)))]]
                              (dialog/come-back-to model d)
                              (dialog/open-picker-dialog
@@ -835,7 +840,7 @@
                                                       (if picked
                                                         (let [b {"provider" (picked 0) "model" (picked 1)}]
                                                           (write-backups model {"chain" [;chain b]}
-                                                                         (string (backup-name b model-rows) " is backup " (inc (length chain)))))
+                                                                         (string (backup-name b all-rows) " is backup " (inc (length chain)))))
                                                         (open-models-picker model :tab "backup"))))))
                  # The auxiliary model or the decider in use: nothing to
                  # change.  The list stays on it, saying so, to pick another.
@@ -929,14 +934,14 @@
                        # over the Connect row: not a list that looks broken.
                        ;(if (and provider listed (not load-error) (not (find |(not ($ :heading)) model-rows)))
                           [(row :label (if (local-provider? (get (provider/providers) provider {}))
-                                         (string "No models from " provider ": start it on this machine, then open /models again")
+                                         (string "No models from " provider ": start it on this machine, then connect it again")
                                          (string "No models listed under " provider))
                                 # Main's: Auxiliary's rows start at its own heading.
                                 :heading true :tone :muted :tab "main")]
                           [])
-                       ;(auxiliary-rows aux model-rows) ;(decider-rows decider)
+                       ;(auxiliary-rows aux all-rows) ;(decider-rows decider)
                        (row :label "Connect a provider…" :value :connect :detail "save a provider's key")
-                       ;model-rows ;(backup-rows state model-rows)]))
+                       ;model-rows ;(backup-rows state all-rows)]))
       (dialog/forget-visible-memo d)
       # Seated afresh, on the row SELECT names (the row an action left)
       # while it is there, else the first.
@@ -986,8 +991,8 @@
       (when (= d (dialog/current model))
         (set load-error (v :error))
         (set listed true)
-        (def rows (if (v :error) @[] (models-rows v)))
-        (set model-rows (if provider (filter |(or (= provider ($ :key)) (and ($ :heading) (= provider ($ :label)))) rows) rows))
+        (set all-rows (if (v :error) @[] (models-rows v)))
+        (set model-rows (if provider (filter |(or (= provider ($ :key)) (and ($ :heading) (= provider ($ :label)))) all-rows) all-rows))
         (mark-rows)
         # A second reading (the refreshed listings) keeps the reader's row.
         (restock (not seated))

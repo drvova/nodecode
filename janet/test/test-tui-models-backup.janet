@@ -270,7 +270,7 @@
   (config/invalidate)
   (models/open-models-picker model :provider "loc")
   (def first-row (first (dialog/picker-visible-rows (dialog/current model))))
-  (check (= "No models from loc: start it on this machine, then open /models again" (first-row :label)) (first-row :label))
+  (check (= "No models from loc: start it on this machine, then connect it again" (first-row :label)) (first-row :label))
   (dialog/set-dialog model nil)
   (spit (paths/config-path) saved)
   (config/invalidate)
@@ -1478,5 +1478,31 @@
   (dialog/set-dialog model nil)
   (spit (paths/config-path) saved)
   (config/invalidate))
+
+(deftest "/models of one provider: only Main and Auxiliary are titled with it, and another provider's backup keeps its name"
+  (def real models/api-call)
+  (set models/api-call
+       (fn [model method path body then]
+         (then model (case path
+                       "/api/gateway/models" @{"models" @[@{"provider" "acme" "model" "m1" "name" "Model One"}
+                                                          @{"provider" "other" "model" "o1" "name" "Other One"}]}
+                       "/api/gateway/failover" @{"chain" @[@{"provider" "other" "model" "o1"}] "triggers" @[]}
+                       "/api/gateway/auxiliary-model" @{"provider" "other" "model" "o1"}
+                       @{}))))
+  (defer (set models/api-call real)
+    (def model (m/make-model :session-id "s-mb-titles"))
+    (frame/update model (msg/window-size 100 30))
+    (models/open-models-picker model :provider "acme")
+    (defn strip [] (find |(string/find "Auxiliary" $) (map lay/plain-frame-row (frame/compose-frame model))))
+    (check (string/find "Models · acme" (strip)) (string "Main: " (strip)))
+    (press model :tab)
+    (check (string/find "Models · acme" (strip)) (string "Auxiliary lists the same models: " (strip)))
+    (check (index-of "Other One" (visible model)) (string/format "the auxiliary model by its name: %j" (visible model)))
+    (press model :tab)
+    (check (and (string/find "Models" (strip)) (not (string/find "acme" (strip)))) (string "Decider: " (strip)))
+    (press model :tab)
+    (check (and (string/find "Models" (strip)) (not (string/find "acme" (strip)))) (string "Backup: " (strip)))
+    (check (index-of "1. Other One" (visible model)) (string/format "the backup by its name: %j" (visible model)))
+    (dialog/set-dialog model nil)))
 
 (finish)
