@@ -14,7 +14,7 @@
 (import ../util)
 (import ../json)
 (import ../verbs)
-(import ../ui/text)
+(import ../term/width)
 
 (defn text?
   "S when it is a non-blank string, else nil (upstream's json-value :text)."
@@ -225,7 +225,7 @@
   (def shown (util/plain-spaced (plain-error-text (unpictured name))))
   # A soft hyphen, the braille blank and the Hangul fillers take a column and draw nothing in it.
   (def drawn (peg/replace-all '(+ "\u00ad" "\u2800" "\u115f" "\u3164" "\uffa0") "" shown))
-  (when (and (not (util/blank? name)) (zero? (text/display-width (string/trim drawn))))
+  (when (and (not (util/blank? name)) (all |(zero? (first (width/glyph-at $ 0))) (width/glyphs (string/trim drawn))))
     "that name has nothing to show: type one"))
 
 (defn- stack-context?

@@ -239,7 +239,10 @@
     # answers) and what stands in for a config that no longer reads took it
     # to 6,090,153 on Windows, the eager part to 2,232,232 and 1,996 tables:
     # no module landed eager.  6,150,000 and 2,260,000 now.
-    (check (< (x :image) 6150000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
+    # Questions read whole, a width change laid out in slices and a fork that
+    # outlives a restart took it to 6,144,177 on Linux, the eager part to
+    # 2,240,530: no module landed eager.  6,210,000 now.
+    (check (< (x :image) 6210000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
     (check (< (x :eager) 2260000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2880) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
