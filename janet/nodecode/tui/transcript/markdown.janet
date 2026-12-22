@@ -442,19 +442,25 @@
                 :blank-before (+ (! (> -1 1)) (> -1 :s) (> -3 "\u3000") (> -2 "\u00A0"))
                 :wide-before (* (> -1 (range "\x80\xFF")) (! (+ :letter-before :blank-before)))
                 :edge-before (+ :blank-before :wide-before (> -1 (set "([{\"'-+*_~")) (> -3 "br>") (> -2 "/>"))
-                :edge (+ :blank :wide (set ")]}\"'-+*_~") "<br" "\\\n" (* (set ".,;:!?") (! :letter)))
+                :edge (+ :blank :wide (set ")]}\"'-+*_~") "<br" "\\\n" "¹" "²" "³" (* (set ".,;:!?") (! :letter)))
                 # A quote inside has words on its other side: "*" is a star.
                 :quote (* (set "\"'") (! (+ :blank (set "\"',;:)]}"))) 1)
                 :quote-before (> -2 (* (! (+ :blank (set "\"',([{"))) 1 (set "\"'")))
                 # A star beside a _ is a file pattern's: *_test.go, AWS_*.
                 :one (+ (* (! (> -1 "_")) "*" (! "_"))
                         (* (! (* (> -1 "*") (! (> -2 "**")))) "_" (! (* "*" (! "*")))))
-                :one-opens (* :edge-before :one (+ :letter :wide :quote (set "([`") (* (set "{<$") :letter) "**" "~~") (constant :edge))
+                # What follows the first of *he*/*she*.
+                :beside (* (set "/|") "*" (+ :letter :wide) (any (if-not (set "*\n") 1)) (! :blank-before) "*" (+ :edge :beside))
+                # The f of f(x), alone between its stars.
+                :symbol-before (+ (> -2 (* :edge-before "*" :a)) (> -3 (* :edge-before "*" :accented)))
+                :one-opens (+ (* :edge-before :one (+ :letter :wide :quote (set "([`") (* (+ (set "{<$~") (* (some "-") " ")) :letter) "**" "~~") (constant :edge))
+                              # The second of *he*/*she*, where the first closed.
+                              (* (> -2 (* "*" (set "/|"))) "*" (+ :letter :wide) (constant :beside)))
                 :one-closes (* (+ :letter-before :wide-before :quote-before (> -1 (set ")]}>.,:;!?%`")) (> -2 (+ "**" "~~")))
-                               :one :edge (constant :edge))
+                               (+ (* :one (+ :edge :beside)) (* :symbol-before :one "(")) (constant :edge))
                 :two (+ (between 2 3 "*") "~~")
                 :under (between 2 3 "_")
-                :lead (+ :quote (* (set ".!:") :letter) (if-not (+ :blank (set "\"').!:/*]},;?")) 1))
+                :lead (+ :quote (* (set ".!:") :letter) (* (between 1 3 "*") :lead) (if-not (+ :blank (set "\"').!:/*]},;?")) 1))
                 # /help and /usr/bin, but no **/dist/** or **/a.js of file patterns.
                 :rooted (* "/" (> 0 :letter) (to "**") (! (> -1 (+ :s (set "/,=!|")))))
                 :two-opens (+ (* :edge-before (+ :two :under) (+ :lead :rooted) (constant :edge))
@@ -547,6 +553,7 @@
   # closer so far takes, and the [ and colour regions still open.
   (def runs @[])
   (var paired 0)
+  (def closed "Where a paired closing run ends." @{})
   (def opened @[])
   (var pos start)
   # Where the last backslash's word ends, and the word when its backslashes
@@ -563,7 +570,8 @@
     (while (< k (length runs))
       (def run (runs k))
       (defn matches? [o]
-        (and (o :opens) (= (o :char) (run :char)) (or (= (o :len) (run :len)) (= 3 (o :size)) (= 3 (run :size)))))
+        (and (o :opens) (or (not= :beside (o :opens)) (closed (dec (o :at))))
+             (= (o :char) (run :char)) (or (= (o :len) (run :len)) (= 3 (o :size)) (= 3 (run :size)))))
       (var go (run :closes))
       (while (and go (pos? (run :len)))
         (var i k)
@@ -582,6 +590,7 @@
             (mark (run :at) (+ (run :at) n) nil)
             (+= (run :at) n)
             (-= (run :len) n)
+            (put closed (run :at) true)
             (def left (if (zero? (o :len)) i (inc i)))
             (array/remove runs left (- k left))
             (set k left))))

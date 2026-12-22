@@ -4670,7 +4670,7 @@ print(json.dumps({"seen": seen}))
     (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
     [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |($ :italic) spans))])
   (each [src want] [["foo*bar*baz" ["foo*bar*baz"]] ["*3 items* left" ["3 items left" "3 items"]] ["\"*em*\"" ["\"em\"" "em"]]
-                    ["and/*or* (*x*)" ["and/*or* (x)" "x"]] ["*f*(x), *v2*" ["*f*(x), v2" "v2"]]
+                    ["and/*or* (*x*)" ["and/*or* (x)" "x"]] ["*f*(x), *v2*" ["f(x), v2" "f" "v2"]]
                     ["*_test_* _*x*_" ["*_test_* _*x*_"]] ["**_both_** _**two**_" ["both two" "both" "two"]]]
     (check (deep= want (styled src)) (string/format "%s: %q" src (styled src)))))
 
@@ -4961,6 +4961,22 @@ print(json.dumps({"seen": seen}))
      ["**Exclude src/** and test/** from it** x" "Exclude src/** and test/** from it x" "Exclude src/** and test/** from it"]]
     (check (deep= (tuple ;want) (drawn src)) (string/format "%s: %q" src (drawn src))))
   (each src ["f(*a) and g(b*)" "free(*a); see b* too" "src/** or test/**" "src/**、test/**" "**/dist/**"]
+    (check (deep= [src] (drawn src)) (string/format "%q" (drawn src)))))
+
+(deftest "markdown: a struck bold price, italics beside a / or a (, and an italic credit lose no style"
+  (defn drawn [src]
+    (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
+    [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |(or ($ :bold) ($ :italic) ($ :strike)) spans))])
+  (each [src & want]
+    [["~~**Old: $20**~~ **$10** ~~*x*~~" "Old: $20 $10 x" "Old: $20" "$10" "x"]
+     ["*in*/*out*, *a b*/*c d*/*e* and *x*|*y*" "in/out, a b/c d/e and x|y" "in" "out" "a b" "c d" "e" "x" "y"]
+     ["*f*(*x*) = *x*² is 2*x*" "f(x) = x² is 2*x*" "f" "x" "x"]
+     ["\"To be.\" *- William Shakespeare*" "\"To be.\" - William Shakespeare" "- William Shakespeare"]
+     ["*~5 min* and *-- Ann*" "~5 min and -- Ann" "~5 min" "-- Ann"]]
+    (check (deep= (tuple ;want) (drawn src)) (string/format "%s: %q" src (drawn src))))
+  (check (get-in (filter |($ :strike) (md/inline-spans "~~**$20**~~" 0)) [0 :bold]) "both bold and struck")
+  (each src ["~~/x and **/*.js" "* - x and a *-b* c" "/etc/*/*.conf, src/*/x and count(*)" "/etc/*foo*/*bar* and *foo*/*bar*.js"
+             "lib*/*foo and bin*/*bar"]
     (check (deep= [src] (drawn src)) (string/format "%q" (drawn src)))))
 
 (deftest "markdown: a code block's colours keep to its language, and a comment or a docstring its own over its lines"
