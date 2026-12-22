@@ -341,10 +341,11 @@
               (hold-follow model)
               (if word
                 (do (put model :mark @{:anchor [(pos 0) (theme/text-display-width (string/slice text 0 (word 0)))]
-                                       :point [(pos 0) (dec (theme/text-display-width (string/slice text 0 (word 1))))]})
+                                       :point [(pos 0) (dec (theme/text-display-width (string/slice text 0 (word 1))))]
+                                       :apart (select/apart? model (pos 0))})
                   (put model :mark-dragging true)
                   (put model :pressed-row nil) (put model :pressed-link nil))
-                (do (put model :mark @{:anchor pos :point pos :pending true})
+                (do (put model :mark @{:anchor pos :point pos :pending true :apart (select/apart? model (pos 0))})
                   (put model :mark-dragging false))))
             (do (put model :mark nil)
               (put model :selection @[[(dec x) (dec y)] [(dec x) (dec y)]])))

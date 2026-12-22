@@ -418,6 +418,73 @@
   (put model :mark-dragging false)
   (check (not (select/drag-scroll-step model)) "no drag, no scroll"))
 
+(deftest "select: a drag up to the count of the lines above, the pinned prompt or past the band copies only the rows it crossed"
+  (def reply (string "Lines:\n```\n" (string/join (seq [i :range [1 400]] (string "line " i)) "\n") "\n```"))
+  (each [w h] [[100 30] [60 24] [40 40]]
+    (defn shell []
+      (def model (m/make-model :session-id "s-far"))
+      (array/push (get-in model [:state :tail-rows]) (ig/make-row {:kind :text :role "user" :text "show code99\nand say no more" :at-ms 1700000000000}))
+      (array/push (get-in model [:state :tail-rows]) (ig/make-row {:kind :text :role "assistant" :text reply :hydrated true}))
+      (frame/update model (msg/window-size w h))
+      (frame/render-state model)
+      model)
+    (defn shown [model]
+      (map |(string/trim ($ 1) " ▌") (m/band-window-visible (model :band))))
+    (defn at [model text] (+ 1 (m/band-top model) (find-index |(string/find text $) (shown model))))
+    (defn move [model kind y] (frame/update model (msg/mouse kind (if (= kind :click) (- w 3) 3) y :button :left)))
+    (defn copied [model] (string/split "\n" (model :selection-text)))
+    (defn code-row? [l] (string/has-prefix? "line " l))
+    (def model (shell))
+    (def count-row (at model "lines above"))
+    (def pin-row (at model "show code99"))
+    (def top (+ 1 (m/band-top model)))
+    (check (< top (inc pin-row) count-row) (string/format "the prompt is pinned over the count: %q" (array/slice (shown model) 0 6)))
+    (each to [count-row (dec count-row) pin-row top 1]
+      (def model (shell))
+      (def from (+ count-row 5))
+      (def pressed ((shown model) (- from top)))
+      (move model :click from)
+      (move model :motion (- from 2))
+      (move model :motion to)
+      (def first-shown (find code-row? (shown model)))
+      (move model :release to)
+      (def got (copied model))
+      (check (and (= first-shown (first got)) (= pressed (last got)) (all code-row? got) (< (length got) 14))
+             (string/format "%dx%d, from row %d (%s) to %d (%s): %q" w h from pressed to first-shown (model :selection-text))))
+    # Held above the band, it takes what scrolls by, and no more.
+    (each to [count-row 1]
+      (def model (shell))
+      (def from (+ count-row 5))
+      (def pressed ((shown model) (- from top)))
+      (move model :click from)
+      (move model :motion to)
+      (for i 0 60 (put-in model [:drag-edge 2] 0) (select/drag-scroll-step model))
+      (def first-shown (find code-row? (shown model)))
+      (move model :release to)
+      (def got (copied model))
+      (check (and (= first-shown (first got)) (= pressed (last got)) (< 60 (length got) 220))
+             (string/format "%dx%d, held at %d till %s: %d lines from %s" w h to first-shown (length got) (first got)))
+      (check (deep= got (array/slice (string/split "\n" (string/slice reply 11 -5)) (dec (scan-number (string/slice (first got) 5))) (scan-number (string/slice (last got) 5)))) "every line between"))
+    # On to the very top, the prompt is no longer apart from its answer.
+    (def model (shell))
+    (move model :click (+ count-row 5))
+    (move model :motion 1)
+    (for i 0 300 (when (model :drag-edge) (put-in model [:drag-edge 2] 0)) (select/drag-scroll-step model))
+    (move model :release 1)
+    (check (and (string/has-prefix? "show code99\nand say no more\n" (model :selection-text)) (string/find "\nline 1\nline 2\n" (model :selection-text)))
+           (string/format "%dx%d, held to the top: %q" w h (string/slice (model :selection-text) 0 60)))
+    # Begun on the pinned prompt, it stays in it.
+    (each to [(+ count-row 5) (inc h)]
+      (def model (shell))
+      (def offset (m/band-window-offset (model :band)))
+      (frame/update model (msg/mouse :click 3 pin-row :button :left))
+      (frame/update model (msg/mouse :motion (- w 3) to :button :left))
+      (for i 0 5 (select/drag-scroll-step model))
+      (frame/update model (msg/mouse :release (- w 3) to :button :left))
+      (check (string/has-prefix? "show code99" (model :selection-text)) (string/format "%q" (model :selection-text)))
+      (check (not (string/find "ine" (model :selection-text))) (string/format "%dx%d, from the prompt to %d: %q" w h to (model :selection-text)))
+      (check (= offset (m/band-window-offset (model :band))) "nothing scrolled"))))
+
 (deftest "select: the keyboard selection moves, marks and copies"
   (def w (band-of 6 ["alpha beta" "gamma delta" "epsilon"]))
   (def model (model-of w))

@@ -101,21 +101,55 @@
     (when (= line (m/band-window-row-index w row)) (set r row)))
   r)
 
+(defn- shown-runs
+  "What band W shows as runs [TOP BOTTOM FIRST LAST], band rows and the
+  content lines on them, no line between two of a run's left out: a pinned
+  prompt over rows it hides is a run apart from the one that scrolls, the
+  last."
+  [w]
+  (def runs @[])
+  (var r 0)
+  (each piece (m/band-window-pieces w)
+    (def [start n] (if (and (indexed? piece) (number? (first piece))) piece [nil 1]))
+    (when start
+      (def above (last runs))
+      (def end [(+ r n -1) (+ start n -1)])
+      (if (and above (m/band-rows-all? w m/blank-band-row? (inc (above 3)) start))
+        (do (put above 1 (end 0)) (put above 3 (end 1)))
+        (array/push runs @[r (end 0) start (end 1)])))
+    (+= r n))
+  runs)
+
+(defn apart?
+  "Whether LINE is one of a pinned prompt's shown over rows it hides.  A mark
+  begun there (its :apart) stays in it, and one begun under it stays under
+  it: neither takes the rows between, which are not on the screen."
+  [model line]
+  (when-let [run (last (shown-runs (model :band)))] (< line (run 2))))
+
+(defn- drag-run "The run of `shown-runs' MODEL's drag reaches, or nil." [model]
+  (def runs (shown-runs (model :band)))
+  (def mark (model :mark))
+  (if (get mark :apart)
+    (find |(<= ($ 2) ((mark :anchor) 0) ($ 3)) runs)
+    (last runs)))
+
 (defn transcript-position
   "The transcript point [LINE COLUMN] under frame cell X, Y (1-based), COLUMN
-  the first of the glyph there, or nil outside the lane; with CLAMP a cell past the lane's edge lands on its
-  nearest row and column."
+  the first of the glyph there, or nil outside the lane; with CLAMP a cell past the rows the drag reaches
+  (`drag-run') or the lane's edge lands on the nearest row and column."
   [model x y &opt clamp]
   (def [top bottom left right] (transcript-lane model))
   (def row (dec y)) (def col (dec x))
   (def inside (and (<= top row bottom) (<= left col right)))
-  (when (or inside clamp)
-    (def w (model :band))
-    (def r (- (max top (min bottom row)) top))
+  (def w (model :band))
+  (def reach (if clamp (drag-run model) [0 (dec (w :height))]))
+  (when (and reach (or inside clamp))
+    (def r (max (reach 0) (min (reach 1) (- row top))))
     (var line (m/band-window-row-index w r))
     (when (and (nil? line) clamp)
       (var k r)
-      (while (and (nil? line) (>= k 0)) (set line (m/band-window-row-index w k)) (-- k)))
+      (while (and (nil? line) (>= k (reach 0))) (set line (m/band-window-row-index w k)) (-- k)))
     (when line
       [line (glyph-column (line-text-with-clock model line) (- (max left (min right col)) left))])))
 
@@ -224,13 +258,23 @@
 
 # ------------------------------------------------------------- the drag edge
 
-(defn note-drag-edge
-  "Hold the drag's edge scroll while the pointer at X, Y stands above the
-  band's first row or below its last; drop it otherwise."
-  [model x y]
+(defn- past-edge
+  "How many rows frame row Y (1-based) stands past the rows MODEL's drag
+  scrolls: negative above them (the pinned prompt and the count under it
+  are), 0 on them, and for a mark that stays in the pinned prompt."
+  [model y]
   (def [top bottom] (transcript-lane model))
   (def row (dec y))
-  (if (or (< row top) (> row bottom))
+  (def first-row (+ top (get (drag-run model) 0 0)))
+  (cond (get-in model [:mark :apart]) 0
+        (< row first-row) (- row first-row)
+        (max 0 (- row bottom))))
+
+(defn note-drag-edge
+  "Hold the drag's edge scroll while the pointer at X, Y stands past the
+  rows it scrolls (`past-edge'); drop it otherwise."
+  [model x y]
+  (if (not= 0 (past-edge model y))
     (put model :drag-edge @[x y (get (model :drag-edge) 2)])
     (put model :drag-edge nil)))
 
@@ -255,9 +299,7 @@
     (not (and (model :mark) (model :mark-dragging))) (do (put model :drag-edge nil) false)
     (let [[x y last] held]
       (when (or (nil? last) (>= (- (now-ms) last) drag-scroll-period-ms))
-        (def [top bottom] (transcript-lane model))
-        (def row (dec y))
-        (def past (cond (< row top) (- row top) (> row bottom) (- row bottom) 0))
+        (def past (past-edge model y))
         (def w (model :band))
         (def before (m/band-window-offset w))
         (put held 2 (now-ms))

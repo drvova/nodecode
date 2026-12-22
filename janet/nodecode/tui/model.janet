@@ -139,7 +139,7 @@
 (defn band-window-range "Content rows [START, END) as [painted plain ref] each." [w start end]
   (seq [i :range [(max 0 start) (min end (w :count))]] (band-window-row w i)))
 
-(defn- band-rows-all?
+(defn band-rows-all?
   "Whether every content row [START, END) of W is one PRED holds of, read
   no further than the first that is not."
   [w pred start end]
