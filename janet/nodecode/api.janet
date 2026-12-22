@@ -1531,12 +1531,11 @@
   (fn [id key]
     (def spec (get (provider/providers) id))
     (if (nil? spec) [:unchecked (string id " is no provider this home knows; the key was not tried")]
-      (let [req (provider/key-check-request id spec key)
-            [ok r] (try [true (http/request (merge req {:timeout 15}))] ([e] [false (string e)]))]
-        (cond (not ok) [:unreachable r]
-              (= 200 (r :status)) [:works nil]
-              (index-of (r :status) [401 403]) [:refused (string id " refused the key (HTTP " (r :status) ")")]
-              [:unreachable (string id " answered HTTP " (r :status))])))))
+      (let [[verdict r] (provider/check-key id spec key 15)]
+        [verdict (case verdict
+                   :unchecked (string id " " provider/public-listing-words)
+                   :refused (string id " refused the key (HTTP " (r :status) ")")
+                   :unreachable (if (dictionary? r) (string id " answered HTTP " (r :status)) r))]))))
 
 (defn- save-key [id key]
   (try (account/save-provider-api-key id key)

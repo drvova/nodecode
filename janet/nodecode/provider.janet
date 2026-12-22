@@ -203,14 +203,41 @@
 
 (defn key-check-request
   "The request that asks provider NAME whether it takes KEY: its model
-  listing, the key where its dialect sends it."
+  listing, the key where its dialect sends it.  OpenRouter lists its models
+  to anyone: there it is what the key is good for."
   [name spec key]
   (def d (dialect-of name spec))
   (def base (string/trimr (or (get spec "base_url") (default-endpoints d) "") "/"))
   (case d
     "anthropic" {:url (string base "/models") :headers {"x-api-key" key "anthropic-version" "2023-06-01"}}
     "google" {:url (string base "/models?key=" key)}
-    {:url (string base "/models") :headers {"authorization" (string "Bearer " key)}}))
+    {:url (string base (if (string/has-prefix? "https://openrouter.ai/" base) "/key" "/models"))
+     :headers {"authorization" (string "Bearer " key)}}))
+
+(def public-listing-words "Why a key was saved and not checked, after its provider's name."
+  "lists its models whatever the key, so the key was not checked")
+
+(defn check-key
+  "Ask provider NAME whether it takes KEY, waiting up to SECONDS in all:
+  [:works], [:refused RESPONSE], [:unreachable RESPONSE-OR-WORDS],
+  or [:unchecked] where it answers a key nobody was given just the same."
+  [name spec key seconds]
+  (def deadline (+ (os/clock :monotonic) seconds))
+  # No answer hands the key on: an address may carry it, a refusal say it.
+  (defn unsaid [text] (string/replace-all key "[set]" (string text)))
+  (defn ask [key]
+    (try (http/request (merge (key-check-request name spec key) {:timeout (max 1 (- deadline (os/clock :monotonic)))}))
+      ([e] (unsaid e))))
+  (def r (ask key))
+  (def status (when (dictionary? r) (r :status)))
+  (cond
+    # Google answers a bad key 400; the others 401 or 403.
+    (index-of status [400 401 403]) [:refused (merge r {:body (unsaid (or (r :body) ""))})]
+    (not= 200 status) [:unreachable r]
+    # Only a listing at an address of its own may be open to anyone.
+    (or (not (get spec "base_url")) (string/has-prefix? "https://openrouter.ai/" (spec "base_url"))) [:works]
+    (= 200 (get (let [r (ask "not-a-key")] (if (dictionary? r) r {})) :status)) [:unchecked]
+    [:works]))
 
 (var credential-command-seconds "How long a !command key may run." 10)
 

@@ -20,7 +20,6 @@
 # serves); a provider on this machine (Ollama) is offered without a key.
 
 (import ../json)
-(import ../http)
 (import ../provider)
 (import ../account)
 (import ../secrets)
@@ -106,18 +105,16 @@
               (string ": " (if stop (string/slice line 0 stop) (string/trimr line ".")))) "")))
 
 (defn check-key
-  "Ask provider NAME whether it takes KEY: [:ok], [:refused words] or
-  [:unreachable words]."
+  "Ask provider NAME whether it takes KEY: [:ok], [:unchecked] where it
+  answers any key, [:refused words] or [:unreachable words]."
   [name spec key]
-  (def req (merge (key-check-request name spec key) {:timeout key-check-seconds}))
-  (def [ok r] (try [true (http/request req)] ([e] [false (string e)])))
-  (cond (not ok) [:unreachable r]
-        (= 200 (r :status)) [:ok]
-        # Google answers a bad key 400; the others 401 or 403.
-        (index-of (r :status) [400 401 403])
-        # The provider's own words when its answer carries them, never its raw body.
-        [:refused (refusal-words (r :status) (r :body))]
-        [:unreachable (string "HTTP " (r :status))]))
+  (def [verdict r] (provider/check-key name spec key key-check-seconds))
+  (case verdict
+    :works [:ok]
+    :unchecked [:unchecked]
+    # The provider's own words when its answer carries them, never its raw body.
+    :refused [:refused (refusal-words (r :status) (r :body))]
+    [:unreachable (if (dictionary? r) (string "HTTP " (r :status)) r)]))
 
 (var key-check
   "(fn [name spec key] -> verdict): how the wizard asks a provider about a
@@ -214,13 +211,13 @@
       (open-connect-dialog model on-success :on-cancel on-cancel :context context :hint hint)))
   # The key saved, or why not, with the way to save it again: no provider
   # is asked twice, and nothing is typed twice, for a disk that was full.
-  (defn keep [model name key]
+  (defn keep [model name key checked]
     (if-let [why (save-key name key)]
-      (result-dialog model (string name " took the key, but it could not be saved")
-                     (fn [model] (keep model name key)) back
+      (result-dialog model (if checked (string name " took the key, but it could not be saved") "The key could not be saved")
+                     (fn [model] (keep model name key checked)) back
                      :again "Try again" :context "Key not saved" :remedy (util/capitalized why))
       (do (dialog/set-dialog model nil)
-        (show model (string name ": key saved"))
+        (show model (string name ": key saved" (if checked "" (string "; " name " " provider/public-listing-words))) :wrap true)
         (when on-success (on-success model name)))))
   (defn ask-key [model name spec]
     # Whose key is in the title's row, so a short panel's rows are left to
@@ -245,7 +242,8 @@
                                   (when (= checking (dialog/current model))
                                     (def v (if (dialog/off-loop-failure verdict) [:unreachable (dialog/off-loop-failure verdict)] verdict))
                                     (case (v 0)
-                                      :ok (keep model name (string/trim key))
+                                      :ok (keep model name (string/trim key) true)
+                                      :unchecked (keep model name (string/trim key) false)
                                       :refused (result-dialog model (string name " refused the key " (v 1))
                                                               (fn [model] (ask-key model name spec)) back
                                                               :context "Key refused"

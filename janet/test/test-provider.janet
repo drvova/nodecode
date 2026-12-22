@@ -8,6 +8,7 @@
 (import /nodecode/config)
 (import /nodecode/provider)
 (import /nodecode/json)
+(import /test/channel-mock)
 
 (def home (scratch-home "provider"))
 (each v ["NODECODE_PROVIDER" "NODECODE_MODEL" "NODECODE_API_KEY" "NODECODE_ENDPOINT" "NODECODE_REASONING_EFFORT"
@@ -145,5 +146,25 @@
   (check (= "high" (same "effort")) "a pin naming the default's model keeps its rung")
   (check (= "low" ((provider/target {"provider" "anthropic" "model" "m2" "effort" "low"}) "effort"))
          "the pin's own rung answers for it"))
+
+(deftest "a key check asks what only a key opens, and says when nothing there does"
+  (check (= "https://openrouter.ai/api/v1/key"
+            ((provider/key-check-request "openrouter" (get (provider/providers) "openrouter") "made-up") :url))
+         "OpenRouter lists its models to anyone: its key is asked about")
+  (var open true)
+  (var status 200)
+  (def srv (channel-mock/start (fn [req] [(if (or open (= "Bearer made-up-good" (get-in req [:headers "authorization"]))) status 401) @{"error" @{"message" (get-in req [:headers "authorization"])}}])))
+  (def spec {"sdk" "openai-completions" "base_url" (string (srv :url) "/v1")})
+  (defn verdict [key] ((provider/check-key "hub" spec key 5) 0))
+  (check (= :unchecked (verdict "made-up")) "a listing open to anyone checks no key")
+  (set open false)
+  (check (= :works (verdict "made-up-good")))
+  (check (= :refused (verdict "made-up")))
+  (check (nil? (string/find "made-up" (((provider/check-key "hub" spec "made-up" 5) 1) :body))) "a refusal that says the key back is not handed on")
+  (check (nil? (string/find "made-up" ((provider/check-key "g" {"sdk" "google" "base_url" "nowhere"} "made-up" 5) 1))) "nor an address that carries it")
+  (set status 500)
+  (check (= :unreachable (verdict "made-up-good")))
+  ((srv :close))
+  (check (= :unreachable (verdict "made-up")) "nothing listening there"))
 
 (finish)
