@@ -41,6 +41,12 @@
         l :in (text/wrap (text/expand-tabs line text/code-tab-stop) (max 1 room) :soft true)]
     [(seg :text l :tone tone :bold bold)]))
 
+(defn- letters
+  "The bytes ROW shows but blanks and `·', which a wrap may drop at a break:
+  the same words count the same at any width."
+  [row]
+  (sum (seq [s :in row] (length (string/replace-all "·" "" (string/replace-all " " "" (s :text)))))))
+
 (defn question-summary-rows
   "[TITLE DETAIL]: Q's title (and its session, when not OWN-SID) and its
   detail, every line of both, as rows wrapped to ROOM columns."
@@ -150,6 +156,15 @@
                          (put d :summary-room room)
                          (def [title detail] (question-summary-rows q (model :session-id) room))
                          (def rows [;title ;detail])
+                         # The first row that shows holds the same words still:
+                         # none is passed over unread.
+                         (when-let [was (and (pos? (or (d :summary-offset) 0)) (d :summary-rows))]
+                           (var above (sum (map letters (take (d :summary-offset) was))))
+                           (var at 0)
+                           (while (and (< (inc at) (length rows)) (>= above (letters (rows at))))
+                             (-= above (letters (rows at)))
+                             (++ at))
+                           (put d :summary-offset at))
                          (put d :summary-rows rows)
                          (put d :needs-room (min (length rows) (inc (min 3 (length title)))))))
            :on-tick (fn [model dialog]

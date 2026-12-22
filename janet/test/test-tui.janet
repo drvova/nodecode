@@ -5724,6 +5724,22 @@ print(json.dumps({"seen": seen}))
   (press model :enter)
   (check (empty? sent) "the draft's own Enter answers nothing"))
 
+(deftest "a new width keeps a paged question on the words it showed"
+  (def detail (string/join (seq [i :range-to [1 30]] (string "step " i ": run a fairly long command with several words in it, number " i)) "\n"))
+  (def model (question-model 41 20 "Run them?" detail ["Allow" "Deny"]))
+  (defn steps []
+    (seq [r :in (map uitext/strip-escapes (frame/compose-frame model)) :let [m (peg/match ~(* (thru "step ") (number :d+) ":") r)] :when m] (m 0)))
+  (steps)
+  (repeat 2 (frame/update model (msg/key :page-down)) (steps))
+  (def before (steps))
+  (frame/update model (msg/window-size 100 20))
+  (def after (steps))
+  (check (<= (first after) (first before)) (string/format "%j then %j: no step is passed over" before after))
+  (check (>= (first after) (dec (first before))) (string/format "%j then %j: nor does it start over" before after))
+  # And back: never past what was shown.
+  (frame/update model (msg/window-size 41 20))
+  (check (<= (first (steps)) (first before))))
+
 (deftest "the line-mode shell prints the whole of what a question asks about"
   (def detail (string/join (seq [i :range [0 40]] (string "line " i)) "\n"))
   (check (string/find detail (shell/question-text @{"title" "Go on?" "session_id" "s-1" "detail" detail "choices" ["Allow" "Deny"]} "s-1"))))
