@@ -923,7 +923,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           (def h (get hotkeys i))
           (def lane (if (pos? key-width) (+ 2 key-width) 0))
           (layout/row {}
-            (bar/node {:left [(seg :text (string (lay/spaces (max 0 (- indent 2))) (if selected "› " "  ")) :tone (if selected :dialog-accent :user-block) :target target)
+            (bar/node {:left [(seg :text (string (lay/spaces (max 0 (- indent 2))) (if selected (string list/selected-mark " ") "  ")) :tone (if selected :dialog-accent :user-block) :target target)
                               (seg :text (row-label r (- text-width (max 0 (- indent 2)) 2)) :tone :syntax-command :target target)
                               ;(if-let [a (alias-shown r aliases)] [(seg :text (string " (" a ")") :tone :muted :target target)] [])
                               (seg :text (lay/spaces gap) :tone :user-block :target target)

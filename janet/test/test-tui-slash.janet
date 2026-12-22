@@ -317,7 +317,7 @@
   (def model (frame-model 100 30))
   (dialog/open-picker-dialog model "Things" (seq [i :range [0 4]] (dialog/picker-row :label (string "item" i) :value i)) (fn [&] nil))
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
-  (check (some |(string/find "> item0" $) rows) "the picker's row")
+  (check (some |(string/find "› item0" $) rows) "the picker's row")
   (press model :escape)
   (sheet/open-list-sheet model "Sheet" @[@{:label "alpha"} @{:label "beta"}] (fn [item] @[]) [])
   (check (some |(string/find "›alpha" (text/strip-escapes $)) (sheet-rows model)) "the sheet's row")
@@ -1356,7 +1356,7 @@
     (frame/render-state model)
     (frame/compose-frame model)
     (def rows (map lay/plain-frame-row (frame/compose-frame model)))
-    [(length (filter |(peg/match '(* "    " (+ "> " "  ") "/") $) rows))
+    [(length (filter |(peg/match '(* "    " (+ "› " "  ") "/") $) rows))
      (truthy? (find |(string/find "Tip " $) rows))])
   (def counts (seq [h :range [16 22]] ((shown h) 0)))
   (check (deep= counts (sorted counts)) (string/format "a taller window never lists fewer: %j" counts))
@@ -3482,7 +3482,7 @@
     (frame/run-slash model "/help")
     (frame/compose-frame model)
     (def rows (map lay/plain-frame-row (frame/compose-frame model)))
-    (length (filter |(peg/match '(* "    " (+ "> " "  ") "/") $) rows)))
+    (length (filter |(peg/match '(* "    " (+ "› " "  ") "/") $) rows)))
   (each [w lines] [[40 1] [80 1] [80 30]]
     (def counts (seq [h :range [15 23]] (shown w h lines)))
     (check (deep= counts (sorted counts)) (string/format "%d columns, %d lines: a taller window never lists fewer: %j" w lines counts))
@@ -3499,7 +3499,7 @@
   (def tip (find-index |(string/find "Tip " $) rows))
   (check (and tip (< tip title)) (string/join rows "\n")))
 
-(deftest "dialog: under NO_COLOR a wrapped row's `>' marks its first line only"
+(deftest "dialog: under NO_COLOR a wrapped row's `›' marks its first line only"
   (theme/set-color-profile! :none)
   (def model (frame-model 34 16))
   (dialog/open-picker-dialog model "Usage"
@@ -3507,7 +3507,7 @@
                                (dialog/picker-row :label "68 model calls." :value "b")]
                              (fn [&] nil))
   (def rows (map text/strip-escapes (frame/compose-frame model)))
-  (def marked (filter |(string/find "> " $) rows))
+  (def marked (filter |(string/find "› " $) rows))
   (check (= 1 (length marked)) (string/format "one row marked: %j" marked))
   (check (and (first marked) (string/find "These 7" (first marked))) (string/format "the first line: %j" marked))
   (check (find |(string/find "across" $) rows) (string/format "the sentence wraps: %j" rows)))
@@ -3627,13 +3627,13 @@
   (frame/update model (msg/window-size 100 30))
   (def wide (map text/strip-escapes (frame/compose-frame model)))
   (check (= "b" (dialog/picker-highlighted-value (dialog/current model))) "still 68 model calls at 100")
-  (check (find |(and (string/find "> " $) (string/find "68 model calls" $)) wide) (string/join wide "\n"))
+  (check (find |(and (string/find "› " $) (string/find "68 model calls" $)) wide) (string/join wide "\n"))
   (press model :down)
   (frame/compose-frame model)
   (frame/update model (msg/window-size 34 16))
   (def narrow (map text/strip-escapes (frame/compose-frame model)))
   (check (= "c" (dialog/picker-highlighted-value (dialog/current model))) "the side-work fact kept at 34")
-  (check (find |(and (string/find "> " $) (string/find "12 calls" $)) narrow) (string/join narrow "\n")))
+  (check (find |(and (string/find "› " $) (string/find "12 calls" $)) narrow) (string/join narrow "\n")))
 
 (deftest "/help: Enter on /btw puts it in the composer for the question, with no refusal"
   (each more [false true]
@@ -3815,7 +3815,7 @@
     (def shown (map text/strip-escapes (frame/compose-frame model)))
     (check (= [:week 3] (dialog/picker-highlighted-value d))
            (string/format "%dx%d: still the cache fact: %q" w h (dialog/picker-highlighted-value d)))
-    (check (find |(and (string/find "> " $) (string/find "Reusing" $)) shown)
+    (check (find |(and (string/find "› " $) (string/find "Reusing" $)) shown)
            (string/format "%dx%d: its row is marked:\n%s" w h (string/join shown "\n")))))
 
 (deftest "/effort and /settings mark Default current while no rung is pinned, as /models does"
@@ -3994,8 +3994,10 @@
     (commands/open-help-dialog model)
     (type-string model query)
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
-    # Where each row's description starts: past its label and the gap.
-    (defn detail-col [row] (first (peg/match ~(* (any (set " >")) (some (if-not "  " 1)) (some " ") ($)) row)))
+    # Where each row's description starts, in columns: past its label and the gap.
+    (defn detail-col [row]
+      (when-let [m (peg/match ~(* (any (+ " " "›")) (some (if-not "  " 1)) (some " ") ($)) row)]
+        (text/display-width (string/slice row 0 (m 0)))))
     (def found (find |(string/find aliased $) rows))
     (check found (string aliased " is listed"))
     (def cols (distinct (seq [r :in rows
@@ -4582,16 +4584,16 @@
 
 (deftest "dialog: every row of a list starts its detail in one column, a long detail cut there rather than moved up beside a short label"
   (defn detail-starts [rows]
-    # A list row: the `> ' or two-space marker, a label, two spaces or more, the detail.
+    # A list row: the `› ' or two-space marker, a label, two spaces or more, the detail.
     (seq [r :in rows
-          :let [m (peg/match ~(* "    " (+ "> " "  ") (some (if-not "  " 1)) (some " ") (column) (if-not -1 1)) r)]
+          :let [m (peg/match ~(* "    " (+ "> " "  ") (some (if-not "  " 1)) (some " ") (column) (if-not -1 1)) (string/replace "›" ">" r))]
           :when m]
       (last m)))
   (each [w h cmd least] [[80 24 "/help" 10] [56 18 "/gateway" 3] [56 18 "/help" 8]]
     (def model (frame-model w h))
     (frame/run-slash model cmd)
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
-    (def list (filter |(peg/match ~(* "    " (+ "> " "  ") (+ "/" "Set up" "The ")) $) rows))
+    (def list (filter |(peg/match ~(* "    " (+ "› " "  ") (+ "/" "Set up" "The ")) $) rows))
     (def starts (detail-starts list))
     (check (and (>= (length starts) least) (= 1 (length (distinct starts))))
            (string/format "%dx%d %s: %j\n%s" w h cmd starts (string/join rows "\n")))
@@ -5107,7 +5109,7 @@
     (check (string/find "say hi" (first rows)) (string "the header heads the window at " said))
     (check (string/find "mock m1" (rows (- h 2))) (string "the footer stays at the bottom at " said))))
 
-(deftest "usage under NO_COLOR: a wrapped sentence reads whole behind the > column, no word cut to a …"
+(deftest "usage under NO_COLOR: a wrapped sentence reads whole behind the › column, no word cut to a …"
   (theme/set-color-profile! :none)
   (stub-account @{"/api/gateway/usage?range=7d"
                   (let [u (usage-answer "7d")] (put u "side_calls" @{"calls" 13 "cost_usd" 0.01}) u)})

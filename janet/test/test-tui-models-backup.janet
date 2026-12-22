@@ -1374,7 +1374,7 @@
      (dialog/picker-row :label "Claude Sonnet 5.5" :badge ["main" :accent] :detail "on" :value 4)
      (dialog/picker-row :label "✓ rate limit" :detail "on · enter turns it off" :value 3)] nil)
   (def rows (map lay/plain-frame-row (frame/compose-frame model)))
-  (def at (seq [r :in rows :when (string/find ". Claude" r)] (string/find "anthropic" r)))
+  (def at (seq [r :in rows :when (string/find ". Claude" r)] (text/display-width (string/slice r 0 (string/find "anthropic" r)))))
   (check (= 2 (length at)) (string/join rows "\n"))
   (check (and (= 2 (length at)) (= (at 0) (at 1))) (string/format "one column: %j\n%s" at (string/join rows "\n")))
   (dialog/set-dialog model nil))

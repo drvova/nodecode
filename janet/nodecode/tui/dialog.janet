@@ -555,7 +555,7 @@
   (unless (= (theme/effective-color-profile) :none) ((theme/style-for-tone :composer) :bg)))
 
 (defn- option-marker?
-  "Whether DIALOG's rows lead with the `> ' column (two columns) over SURFACE,
+  "Whether DIALOG's rows lead with the `› ' column (two columns) over SURFACE,
   the panel's fill: with no fill, or 16 colours, a lifted row alone does not
   say which one is selected."
   [dialog surface]
@@ -985,9 +985,9 @@
   (def mark-width (if columns (columns 2) (theme/text-display-width (row :mark))))
   (defn pad [gap want have] (lay/spaces (+ gap (max 0 (- want have)))))
   (def segs @[])
-  # A wrapped row's continuation is lifted with its lead, but the `>' marks
+  # A wrapped row's continuation is lifted with its lead, but the `›' marks
   # the lead alone: on every piece, two rows read as selected.
-  (when marker (array/push segs (seg :text (if (and selected (not (row :continuation))) "> " "  ") :tone primary)))
+  (when marker (array/push segs (seg :text (if (and selected (not (row :continuation))) (string list/selected-mark " ") "  ") :tone primary)))
   (when (pos? mark-width)
     (array/push segs (seg :text (row :mark) :tone (row :mark-tone))
                 (seg :text (pad 1 mark-width (theme/text-display-width (row :mark))) :tone primary)))
@@ -1401,14 +1401,14 @@
   [dialog width]
   # A :wrap row's room is the room the painter gives its row: past the
   # scrollbar, the cell kept clear beside it once the rows scroll at this
-  # width (:wrap-scrolls, `docked-dialog-list-rows'), and the `> ' column
+  # width (:wrap-scrolls, `docked-dialog-list-rows'), and the `› ' column
   # when it shows -- wrapped wider, a piece would be cut with a `…'.
   (def room (- (docked-panel-room width true) (if (= width (dialog :wrap-scrolls)) 1 0)
                (if (option-marker? dialog (docked-panel-surface-bg)) 2 0)))
   (def was (dialog :wrap-room))
   # The selection counts wrapped rows: re-wrapped at a new width, it is
   # moved to the same fact's first row, not left on the row now at its
-  # number (another fact, or a continuation no `>' marks).
+  # number (another fact, or a continuation no `›' marks).
   (if (and was (not= was room) (find |($ :wrap) (dialog :rows)))
     (let [leads |(seq [[i r] :pairs $ :unless (r :continuation)] i)
           before (leads (picker-visible-rows dialog))

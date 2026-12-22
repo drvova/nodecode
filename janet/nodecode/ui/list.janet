@@ -9,6 +9,7 @@
 # :heading is a heading the selection steps past.  The state a list keeps
 # is two numbers: the selection and the offset (the first item in view).
 #
+#   selected-mark                      what leads the selected row
 #   (wrap-selection sel count delta)   SEL moved DELTA, wrapping
 #   (selected-of items sel)            the item SEL points at, clamped
 #   (past-headings items at delta)     AT, or the first item from it that
@@ -31,6 +32,11 @@
 (import ./hit)
 
 # ------------------------------------------------------------ the selection
+
+(def selected-mark
+  "What leads a list's selected row where its fill may not show it: never
+  the composer's `>', which leads a prompt being typed."
+  "›")
 
 (defn wrap-selection "SELECTION moved by DELTA over COUNT rows, wrapping." [selection count delta]
   (if (pos? count) (% (+ (% (+ (min selection (dec count)) delta) count) count) count) 0))

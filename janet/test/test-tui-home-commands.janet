@@ -2964,7 +2964,7 @@ print(json.dumps(res))
     (repeat 8
       (def page (seq [r :in (frame/compose-frame model)
                       :let [w (first (string/split " " (string/trim (string/trimr (mouse/plain-frame-row r) " █")) ))
-                            w (if (= w ">") (get (string/split " " (string/triml (string/slice (string/trim (mouse/plain-frame-row r)) 1))) 0) w)]
+                            w (if (= w "›") (get (string/split " " (string/triml (string/trim (mouse/plain-frame-row r)) "› ")) 0) w)]
                       :when (index-of w names)] w))
       # Every page goes on from the row after the last one seen: none skipped.
       (when-let [top (first page) at (index-of top names) prev (last seen)]
@@ -3398,7 +3398,8 @@ print(json.dumps(res))
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
     (def line (find |(string/find "* home" $) rows))
     (def other (find |(string/find "  default  boots" $) rows))
-    (check (and line other (string/find want line) (= (string/find "running" line) (string/find "boots" other)))
+    (check (and line other (string/find want line) (= (text/display-width (string/slice line 0 (string/find "running" line)))
+                              (text/display-width (string/slice other 0 (string/find "boots" other)))))
            (string/format "%dx%d: %j\n%s" w h line (string/join rows "\n")))
     (press model :escape)))))
 
@@ -4421,7 +4422,7 @@ print(json.dumps(res))
     (def screen (string/join rows "\n"))
     (def title (find |(string/find "Context / history" $) rows))
     (check (and title (string/find "1.9k" title)) (string/format "%d: the title keeps the total: %q" w title))
-    (def picked (find |(string/find "> t1" $) rows))
+    (def picked (find |(string/find "› t1" $) rows))
     (check (and picked (string/find "447  −447" picked)) (string/format "%d: the picked turn says what it frees: %q" w picked))
     (check (string/find "evict" (or (find |(string/find "esc" $) rows) "")) (string/format "%d: Enter's key is named:\n%s" w screen))
     (when (= w 60)
