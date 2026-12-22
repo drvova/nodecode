@@ -1272,6 +1272,27 @@ offer the nodecode-security-audit cell.``)
         (nil? (advisory (tail 0)))
         (error (verbs/no-such-text "advisory" (tail 0) "/security lists them" :command "security" :near (verbs/choice-near (tail 0) ids)))))
 
+(defn- check-targets
+  "The words TAIL after /security check as {:dir :host}: a folder there is,
+  read against SESSION-ID's folder, is the site's, and any other name with a
+  dot its host.  Raised, never passed over: a word that is neither, a path
+  with no folder at it, and a second folder or host."
+  [tail session-id]
+  (def usage "/security check [FOLDER] [HOST] takes one folder and one host name")
+  (def base (get (and session-id (session-info session-id)) "cwd"))
+  (def out @{})
+  (each word tail
+    (def typed (util/unquoted word))
+    (def dir (util/resolve-path typed base))
+    (def [kind value]
+      (cond (util/dir? dir) [:dir (or (try (os/realpath dir) ([_] nil)) dir)]
+            (and (string/find "." typed) (peg/match ~(* (some (+ :w "-" ".")) -1) typed)) [:host typed]
+            [nil]))
+    (cond (nil? kind) (error (string "No folder at " (verbs/curly typed) ": " usage))
+          (out kind) (error (verbs/extra-words-text "check" [typed] usage)))
+    (put out kind value))
+  out)
+
 (defn run-slash
   "One /security invocation => its text: typed alone, the advisories.  A
   word it does not take, and an advisory the feed does not have, are raised
@@ -1279,11 +1300,11 @@ offer the nodecode-security-audit cell.``)
   [args session-id]
   (def [head tail] (verbs/read-choice "security" args choices))
   (when (= head "show") (check-advisory tail))
+  (def targets (when (= head "check") (check-targets tail session-id)))
   (try
     (case head
       nil (list-text)
-      "check" (report :dir (find |(string/find "/" $) tail)
-                      :host (find |(and (string/find "." $) (not (string/find "/" $))) tail))
+      "check" (report :dir (targets :dir) :host (targets :host))
       "show" (show (tail 0))
       "refresh" (do (refresh) (feed-status)))
     ([e fib] (if (= e registry/cancel-signal) (propagate e fib) (string "security: " e)))))

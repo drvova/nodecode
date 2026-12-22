@@ -21,6 +21,7 @@
 (import /nodecode/boot)
 (import /nodecode/config)
 (import /nodecode/evolve)
+(import /nodecode/turn)
 
 (def home (scratch-home "cell-cyber-security"))
 (write-config home {"general" {"default_model" {"provider" "none" "model" "none"}}})
@@ -153,7 +154,29 @@
   (check (has? (slash "" "s") "php2shell") "bare /security lists them")
   (check (= "/security has no choice named “nope”: it takes show ID, check [FOLDER] [HOST] or refresh." (refusal "nope")) (refusal "nope"))
   (outputs! ["php" "8.2.10" 0])
-  (check (has? (slash "check /var/www/site example.com" "s") "checked: this machine, site folder /var/www/site, host example.com")))
+  # A folder is read against the session's own, and what is neither a folder
+  # there nor a host's name is refused, never left out of the check.
+  (def work (util/path-join (os/realpath home) "work"))
+  (def site (util/path-join work "mysite"))
+  (util/mkdirp site)
+  (def sid (turn/new-session :cwd work))
+  (defn checked [args] (string (get (peg/match ~(* (thru "checked: ") (<- (to "\n"))) (slash (string "check " args) sid)) 0)))
+  (defn refused [args] (string (get (protect (slash (string "check " args) sid)) 1)))
+  (each [typed said] [["" "this machine"]
+                      ["mysite example.com" (string "this machine, site folder " site ", host example.com")]
+                      ["./mysite" (string "this machine, site folder " site)]
+                      ["\"mysite\"" (string "this machine, site folder " site)]
+                      ["." (string "this machine, site folder " work)]
+                      [site (string "this machine, site folder " site)]
+                      ["example.com" "this machine, host example.com"]]
+    (check (= said (checked typed)) (string "check " typed ": " (checked typed))))
+  (def usage "/security check [FOLDER] [HOST] takes one folder and one host name")
+  (each [typed why] [["/no/such/site" (string "No folder at “/no/such/site”: " usage)]
+                     ["zz" (string "No folder at “zz”: " usage)]
+                     ["mysite zz" (string "No folder at “zz”: " usage)]
+                     ["mysite ." (string "check does not take “.”: " usage)]
+                     ["a.com b.com" (string "check does not take “b.com”: " usage)]]
+    (check (= why (refused typed)) (string "check " typed ": " (refused typed)))))
 
 # ------------------------------------------------------------- the feed
 
