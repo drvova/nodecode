@@ -1543,6 +1543,29 @@
     (answer "image-rename" "ok")
     (check (= "snap-b23" (dialog/picker-highlighted-value (dialog/current model))) "the renamed row")))
 
+(deftest "late: /resume NAME while disconnected says so and keeps the line; only the gateway's word is that no session has the name"
+  (def [model held answer settle lane] (late-shell {}))
+  (each line ["/resume Held" "/resume Held one"]
+    (put lane :closed true)
+    (enter-line model line)
+    (settle)
+    (check (= "Not connected: try again once reconnected" (status-said model)) (string line ": " (status-said model)))
+    (check (= line (string/trim (composer-value model))) (composer-value model))
+    (editor/reset (model :editor)))
+  (put lane :closed false)
+  # The list that cannot be read is no list without it.
+  (enter-line model "/resume Held one")
+  (settle)
+  (answer "/api/gateway/sessions?limit=300" "no answer from the store" true)
+  (check (= "No answer from the store" (status-said model)) (status-said model))
+  (editor/reset (model :editor))
+  (enter-line model "/resume Held")
+  (settle)
+  (repeat 2 (when-let [cmd (first held)] (answer (get-in cmd ["args" 1]) "session does not exist" true)))
+  (answer "/api/gateway/sessions?limit=300" [{"id" "s-HELD0000" "title" "Held" "turns" 1 "prompt" "hi"}])
+  (answer "/api/gateway/sessions/s-HELD0000" {"session_id" "s-HELD0000" "title" "Held" "cwd" "/tmp"})
+  (check (= "s-HELD0000" (model :session-id)) (status-said model)))
+
 (deftest "late: /snapshots opened while disconnected says it could not read which one is running, and marks it once the gateway is back"
   (def was commands/snapshot-names)
   (set commands/snapshot-names (fn [] @["snap-b" "snap-a"]))

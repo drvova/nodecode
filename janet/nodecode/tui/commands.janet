@@ -1179,23 +1179,25 @@
   # What is typed while the gateway looks goes to the session it finds.
   (def move (prompt-stash/begin-move model "Opening the session…"))
   (defn stay [f] (when (prompt-stash/arrive model move) (prompt-stash/end-move model) (f)))
+  # The verb typed alone lists them (`/sessions zzzq' is not told to type /sessions):
+  # read now, for the refusals come from a later callback.
+  (def said (said-name "sessions"))
+  (def lists (string "/" said " alone lists them"))
+  (defn refuse [&opt why] (stay |(composer/refuse-line model line (or why (verbs/no-such-text "session" typed lists)))))
+  # A session is said not to be there only on the gateway's word.
   (defn open-id [sid then-not-found]
     (if (= sid (m/session-id model))
       (stay |(show model "Already in this session"))
       (api-call model "GET" (string "/api/gateway/sessions/" sid) nil
                 (fn [model v]
                   (cond
+                    (gw/unheard? (v :error)) (refuse (v :error))
                     (v :error) (then-not-found)
                     (not (prompt-stash/arrive model move)) nil
                     (do (switch-to model sid
                                    |(say-opened $ (let [t (v "title")] (when (and (string? t) (pos? (length (string/trim t)))) t))
                                                 sid (v "cwd")))
                       (frame/note-session-cwd model (v "cwd"))))))))
-  # The verb typed alone lists them (`/sessions zzzq' is not told to type /sessions):
-  # read now, for the refusals come from a later callback.
-  (def said (said-name "sessions"))
-  (def lists (string "/" said " alone lists them"))
-  (defn refuse [&opt why] (stay |(composer/refuse-line model line (or why (verbs/no-such-text "session" typed lists)))))
   (var by-id @{})
   # The name its row in the list shows, and the same in lower case.
   (defn shown-name [e]
@@ -1247,10 +1249,11 @@
               (fn [model v]
                 (def entries (if (indexed? v) (filter |(string? (get $ "id")) v) @[]))
                 (def ids (if short @[] (seq [e :in entries :let [id (e "id")] :when (string/has-prefix? usual id)] id)))
-                (case (length ids)
+                (cond
+                  (and (dictionary? v) (v :error)) (refuse (v :error))
                   # Only the sessions the list shows go by a name.
-                  0 (by-name (listable-sessions (with-standby-fork model entries) (m/session-id model) (model :prompt-stashes)))
-                  1 (open-id (first ids) refuse)
+                  (empty? ids) (by-name (listable-sessions (with-standby-fork model entries) (m/session-id model) (model :prompt-stashes)))
+                  (one? (length ids)) (open-id (first ids) refuse)
                   (refuse (string (length ids) " session ids start with " typed ": type more of the id"))))))
   # A name with a space or a mark no id has is not asked for as an id.
   (if (peg/match ~(* (some (+ :w (set "-_"))) -1) typed)

@@ -2855,8 +2855,9 @@
   (def model (frame-model 100 30))
   (def was commands/api-call)
   (set commands/api-call (fn [model method path body then & _]
-                           (then model (if (= path "/api/gateway/sessions/s-other")
-                                         @{"session_id" "s-other" "cwd" "/tmp" "title" "Calc session"}
+                           (then model (case path
+                                         "/api/gateway/sessions/s-other" @{"session_id" "s-other" "cwd" "/tmp" "title" "Calc session"}
+                                         "/api/gateway/sessions?limit=300" @[]
                                          @{:error "session does not exist"}))))
   (commands/execute-slash-command model "/resume s-other")
   (check (= "s-other" (model :session-id)) "switched")
@@ -4380,7 +4381,7 @@
                          (then model @{"models" @[@{"provider" "acme" "model" "rocket-5-5" "name" "Rocket 5.5"}
                                                   @{"provider" "acme" "model" "rocket-4" "name" "Rocket 4"}]})))
   (set commands/api-call (fn [model method path body then & _]
-                           (then model (if (string/has-prefix? path "/api/gateway/sessions?") @[] @{:error "not found"}))))
+                           (then model (if (string/has-prefix? "/api/gateway/sessions?" path) @[] @{:error "not found"}))))
   (each [line said] [["/models acme rocket-5-5 extra" "/models acme rocket-5-5 takes nothing after it (not “extra”)"]
                      ["/models Rocket-5-5 more words" "/models rocket-5-5 takes nothing after it (not “more” “words”)"]
                      ["/models nosuchprov model" "No provider named “nosuchprov”: /models alone lists them"]
@@ -5474,7 +5475,7 @@
   # The gateway answers after the command has returned, as it does off the loop.
   (def later @[])
   (set commands/api-call (fn [model method path body then & _]
-                           (array/push later |(then model (if (string/has-prefix? path "/api/gateway/sessions?") @[] @{:error "not found"})))))
+                           (array/push later |(then model (if (string/has-prefix? "/api/gateway/sessions?" path) @[] @{:error "not found"})))))
   (def sid (m/session-id model))
   (each [line said] [[(string "/resume " sid " extra")
                       (string "/resume " sid " takes nothing after it (not “extra”)")]

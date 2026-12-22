@@ -933,7 +933,9 @@
   (def asked @[])
   (set commands/api-call (fn [model method path body then & _]
                            (array/push asked path)
-                           (then model (if (= path "/api/gateway/sessions/s-MDW6M2YQ") @{"id" "s-MDW6M2YQ" "title" "say kiwi"}
+                           (then model (case path
+                                         "/api/gateway/sessions/s-MDW6M2YQ" @{"id" "s-MDW6M2YQ" "title" "say kiwi"}
+                                         "/api/gateway/sessions?limit=300" @[]
                                          @{:error "not found"}))))
   (defn said [model] (get-in model [:composer-status :text] ""))
   (each typed ["MDW6M2YQ" "mdw6m2yq" "S-mdw6m2yq"]
@@ -1054,7 +1056,7 @@
 
 (deftest "sessions: /resume s-N9Q says the 4 characters it wants come after s-"
   (def was commands/api-call)
-  (set commands/api-call (fn [model method path body then & _] (then model @{:error "not found"})))
+  (set commands/api-call (fn [model method path body then & _] (then model (if (= path "/api/gateway/sessions?limit=300") @[] @{:error "not found"}))))
   (def model (m/make-model :session-id "s-b"))
   (frame/update model (msg/window-size 100 30))
   ((commands/handlers "sessions") model "s-N9Q")
