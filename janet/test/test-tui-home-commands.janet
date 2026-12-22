@@ -5915,6 +5915,37 @@ print(json.dumps(res))
   (each c held (try (ev/close c) ([_] nil)))
   (ev/close server))
 
+(deftest "with a turn running too, Esc stops the turn and the clone's line says it is next"
+  (def server (net/listen "127.0.0.1" 0))
+  (def [_ port] (net/localname server))
+  (def held @[])
+  (ev/go (fn [] (try (forever (array/push held (net/accept server))) ([_] nil))))
+  (def url (string "http://127.0.0.1:" port "/x/y.git"))
+  (def box (mailbox/new))
+  (each stop [(fn [model] (press model :escape)) (fn [model] (frame/update model (msg/key "c" :mod msg/mod-ctrl)))]
+    (def model (frame-model 100 30))
+    (put model :program @{:running true :mailbox box})
+    (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (run-line model (string "/profile install " url))
+    (check (string/find (string "Cloning " url " · Esc stops it") (screen)) (screen))
+    (put model :turn-in-flight "t-run")
+    (check (string/find (string "Cloning " url " · Esc stops it after the turn") (screen)) (screen))
+    (stop model)
+    (check (model :under-way) "the clone goes on")
+    (check (model :stopping) "the turn is what stops")
+    (put model :turn-in-flight nil) (put model :stopping nil)
+    # Ctrl+C's own hint gives the row back.
+    (composer/show-status model nil)
+    (check (string/find "Esc stops it" (screen)) (screen))
+    (check (not (string/find "after the turn" (screen))) "the turn gone, Esc is the clone's")
+    (press model :escape)
+    (check (nil? (model :under-way)) "and stops it")
+    (for _ 0 50
+      (while (pos? (mailbox/depth box)) (frame/update model (mailbox/take! box)))
+      (ev/sleep 0.01)))
+  (each c held (try (ev/close c) ([_] nil)))
+  (ev/close server))
+
 (deftest "/import's preview never opens over a line being typed: it waits, and /import opens it"
   (def was home/admin-call)
   (def asked @[])

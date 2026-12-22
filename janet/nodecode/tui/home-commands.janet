@@ -831,15 +831,20 @@
   (composer/show-status model text :error-p error-p :wrap true
                         :held (not (editor/empty-editor? (model :editor)))))
 
+(defn- esc-stops
+  "What Esc does to the work under way: a turn running is Esc's first."
+  [model]
+  (if (model :turn-in-flight) "Esc stops it after the turn" "Esc stops it"))
+
 (defn- run-remote
   "Run WORDS, an install or an update, off the loop, for its git waits on a
   remote: `DOING WHAT · Esc stops it' stands as work under way, Esc (or
-  Ctrl+C on an empty composer) ends git, and THEN gets (MODEL OK VALUE),
+  Ctrl+C on an empty composer) ends git once no turn runs, and THEN gets (MODEL OK VALUE),
   VALUE the answer or the refusal raised.  One runs at a time: another is
   given back to THEN refused."
   [model words command doing what then]
   (if-let [work (model :under-way)]
-    (then model false (string "still " (work :doing) ": Esc stops it, or run this once it is done"))
+    (then model false (string "still " (work :doing) ": " (esc-stops model) ", or run this once it is done"))
     (do
       (def work @{:doing (string (string/ascii-lower doing) " " what)})
       # Asked to end, not killed: git takes its half-made clone and locks with it.
@@ -851,7 +856,7 @@
                         (end-git)
                         (say-late model (fn [m] (composer/titled-status m (string "Stopped " (string/ascii-lower doing) " ") what "")))))
       (put model :under-way work)
-      (composer/show-work model :under-way (fn [m] (composer/titled-status m (string doing " ") what " · Esc stops it")))
+      (composer/show-work model :under-way (fn [m] (composer/titled-status m (string doing " ") what (string " · " (esc-stops m)))))
       (dialog/off-loop
         model
         (fn [] (try [true (profiles/profile-command words :command command :runs shell-runs
