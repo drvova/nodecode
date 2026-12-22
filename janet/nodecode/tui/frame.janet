@@ -1128,22 +1128,25 @@
   The queued prompts a stop has just put back are named in the same
   sentence, not replaced, and the lines go ahead of them: they were typed
   for the stopped turn, before the prompts queued behind it, and read as
-  part of it."
+  part of it.  Under a command being typed they go to the history."
   [model texts]
   (def ed (model :editor))
   (def s (or (composer/active-status model) {}))
   (def queued (s :queued))
+  (def one (= 1 (length texts)))
+  (def lines (slash/escaped-text (string/join texts "\n")))
+  (def lead (string (if one "What you added as it ran was" "The lines you added as it ran were") " not sent"))
+  (when (and ed (not queued) (prompt-stash/typing-command? model))
+    (prompt-stash/say-given-back model lead (prompt-stash/give-back model [@{:text lines :pastes []}]))
+    (break))
   (def [draft not-run] (if ed (draft-beside-returned model) [[] ""]))
   (when ed
-    (def lines (slash/escaped-text (string/join texts "\n")))
     (history/replace-composer-text
       model (string/join (if queued [lines ;draft] [;draft lines]) "\n\n")))
-  (def one (= 1 (length texts)))
   (composer/show-status model (if queued
                                 (string (util/plural queued "queued prompt")
                                         " and what you added as it ran are back in the composer: Enter sends" (or (s :not-run) ""))
-                                (string (if one "What you added as it ran was" "The lines you added as it ran were")
-                                        " not sent: " (if one "it is back in the composer" "they are back in the composer") not-run))
+                                (string lead ": " (if one "it is back in the composer" "they are back in the composer") not-run))
                         :held true :wrap true))
 
 (defn- refresh-open-panel
@@ -1167,13 +1170,14 @@
 
 (defn- take-back-prompt
   "The prompt sent as the command ID was not taken: its row goes, and what
-  the composer held goes back there, ahead of a draft."
+  the composer held goes back there, ahead of a draft.  The caller says why, and then,
+  where it could not go there, where it is (prompt-stash/say-not-run)."
   [model id]
   (def draft (get (ig/find-transcript-row |(= id ($ :prompt-id)) (model :state)) :draft))
   (when (= id (model :pending-command-id)) (put model :pending-command-id nil))
   (ig/drop-submitted-prompt (model :state) id)
   (ig/clear-pending-input (model :state) id nil)
-  (when draft (prompt-stash/give-back model [draft])))
+  (when draft (prompt-stash/give-back-to-name model [draft])))
 
 (defn fold-event
   "Fold one stored EVENT into the model: the transcript reducers, then the
@@ -1194,7 +1198,8 @@
   (if (and (= "turn.failed" kind) id (not (model :replaying))
            (find |(= id ($ :prompt-id)) (ig/unconfirmed-prompts (model :state))))
     (do (take-back-prompt model id)
-      (composer/show-status model (string "Not sent: " (get-in event ["payload" "error"])) :error-p true))
+      (composer/show-status model (string "Not sent: " (get-in event ["payload" "error"])) :error-p true)
+      (prompt-stash/say-not-run model))
     (ig/apply-event (model :state) event))
   (case kind
     "turn.started"
@@ -1479,7 +1484,8 @@
                                                       "cancel_turn" "Could not stop"
                                                       "Not done")
                                                     (if-let [why (r "message")] (string ": " why) ""))
-                                      :error-p true))
+                                      :error-p true)
+                (when turn-command (prompt-stash/say-not-run model)))
               (when (and turn-command (= "no_session" (r "code"))) (set cmd (leave-lost-session model))))
             (= "cancel_turn" (r "command")) (when (model :stopping) (put model :stopping :answered))
             (and (= "start_turn" (r "command")) (= "queued" (r "status")))

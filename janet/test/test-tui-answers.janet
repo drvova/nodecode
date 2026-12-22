@@ -36,6 +36,7 @@
 (import /nodecode/tui/models)
 (import /nodecode/tui/settings-sheet)
 (import /nodecode/ui/text)
+(import /nodecode/tui/transcript/ingest :as ig)
 
 (def home (scratch-home "tui-answers"))
 (os/setenv "HOME" home)
@@ -1761,5 +1762,64 @@
     (settle)
     (check (= "the" (dialog/picker-highlighted-value (dialog/current model))) "back on the list as it is now")
     (check (string/find "Renamed snap-b to the" (painted-rows model)) (painted-rows model))))
+
+(deftest "a command being typed stays under the hands when lines come back from a move, a refusal or a turn's end"
+  (defn refused [held draft]
+    (def [model sent answer drain] (waiting-shell))
+    (enter-line model "/fork")
+    (enter-line model held)
+    (type-string model draft)
+    (drain)
+    (answer (last sent) @{"status" "rejected" "message" "no room"})
+    model)
+  (each [held draft more said]
+    [["fix the tests" "/sta" "tus" "Could not fork: no room · “fix the tests” was not sent (↑ once the composer is empty)"]
+     ["/rename Q2" "/th" "ink" "Could not fork: no room · /rename Q2 was not run (↑ once the composer is empty)"]
+     ["fix the tests" "!gi" "t status" "Could not fork: no room · “fix the tests” was not sent (↑ once the composer is empty)"]]
+    (def model (refused held draft))
+    (check (= draft (composer-value model)) (string "untouched: " (composer-value model)))
+    (check (= said (status-said model)) (status-said model))
+    (type-string model more)
+    (check (= (string draft more) (composer-value model)) (string "typed on: " (composer-value model)))
+    (frame/update model @{:type :tick})
+    (check (= said (get (composer/active-status model) :text)) "and still said")
+    (check (= held (first (model :prompt-history))) (string/format "%j" (model :prompt-history))))
+  # Plain words go on as they are, the prompt ahead of them; the caret is theirs.
+  (def model (refused "fix the tests" "hello wor"))
+  (type-string model "ld")
+  (check (= "fix the tests\n\nhello world" (composer-value model)) (composer-value model))
+  # A command line of this machine's is never joined to a prompt.
+  (def model (refused "!git status" "hello wor"))
+  (check (= "hello wor" (composer-value model)) (composer-value model))
+  (check (= "!git status" (first (model :prompt-history))) "it is in the history")
+  # A paste goes to the history whole, not as a marker nothing stands behind.
+  (def [model sent answer drain] (waiting-shell))
+  (enter-line model "/fork")
+  (composer/attach-composer-paste model (string/join (seq [i :range [0 12]] (string "line " i)) "\n"))
+  (press model :enter)
+  (type-string model "/sta")
+  (drain)
+  (answer (last sent) @{"status" "rejected" "message" "no room"})
+  (check (string/find "line 11" (first (model :prompt-history))) (first (model :prompt-history)))
+  # A prompt the gateway refuses.
+  (def [model sent answer drain] (waiting-shell))
+  ((enter-line model "tell me more"))
+  (def asked (find |(= "start_turn" ($ "type")) sent))
+  (type-string model "/sta")
+  (frame/update model @{:type :gateway-frame
+                        :frame @{"payload" @{"type" "gateway_turn_command_result"
+                                             "result" @{"command" "start_turn" "status" "rejected" "command_id" (asked "command_id")
+                                                        "session_id" "s-ans" "code" "bad_request" "message" "no room"}}}})
+  (check (= "/sta" (composer-value model)) (composer-value model))
+  (check (= "Not sent: no room · “tell me more” was not sent (↑ once the composer is empty)" (status-said model)) (status-said model))
+  # A line typed into a turn that failed before it took it.
+  (def [model] (waiting-shell))
+  (put model :turn-in-flight "t-2")
+  (ig/ingest-pending-input-fact (model :state) "and kiwi" :prompt-id "c-t" :steer true)
+  (type-string model "/sta")
+  (frame/fold-event model @{"type" "turn.failed" "payload" @{} "metadata" @{"turn_id" "t-2" "occurred_at" "2026-12-11T00:00:00Z"}})
+  (type-string model "tus")
+  (check (= "/status" (composer-value model)) (composer-value model))
+  (check (= "What you added as it ran was not sent: “and kiwi” is kept in history (↑ once the composer is empty)" (status-said model)) (status-said model)))
 
 (finish)

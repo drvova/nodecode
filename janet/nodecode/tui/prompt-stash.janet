@@ -25,6 +25,7 @@
 (import ../util)
 (import ../json)
 (import ../paths)
+(import ../verbs)
 (import ./editor)
 (import ./history)
 (import ./composer)
@@ -89,26 +90,52 @@
             :pastes (array/concat @[] (older :pastes) (newer :pastes))
             :images (array/concat @[] (older :images) (newer :images))})))
 
+(defn- runs?
+  "Whether TEXT is a command line, `/' or `!': no words for the model."
+  [text]
+  (or (string/has-prefix? "!" text) (truthy? (slash/parse-slash-input text))))
+
+(defn typing-command?
+  "Whether the composer holds a command its user is at: nothing is put
+  before it or in its place.  One kept there because it did not run
+  (:kept-line) is only waiting."
+  [model]
+  (def draft (editor/value (model :editor)))
+  (and (runs? draft) (not= draft (model :kept-line))))
+
 (defn give-back
   "Put DRAFTS, lines sent or held that no session took, back in the
   composer, oldest first, ahead of the draft there.  A command line among
   several pieces is no words for the model: it goes to the history (Up),
-  as a cleared draft does.  => [N KEPT], how many of DRAFTS are in the
-  composer and the drafts that went to the history."
-  [model drafts]
-  (def draft (take-draft model))
+  as a cleared draft does.  Where a command is being typed DRAFTS go there
+  instead, all of them, and the composer stays as it is; ASKED for with a
+  key (Esc), they come back even so.  => [N KEPT], how many of DRAFTS are
+  in the composer and the drafts that went to the history."
+  [model drafts &opt asked]
+  (def typing (and (not asked) (typing-command? model)))
+  (def draft (unless typing (take-draft model)))
   (def all [;drafts ;(if draft [draft] [])])
-  (def words (filter |(or (= 1 (length all)) (nil? (slash/parse-slash-input ($ :text)))) all))
+  (def words (if typing [] (filter |(or (= 1 (length all)) (not (runs? ($ :text)))) all)))
   (def kept (filter |(not (index-of $ words)) all))
-  (each d kept (history/note-cleared-draft model (d :text)))
+  (each d kept (history/note-cleared-draft model (composer/expand-composer-pastes d (d :text))))
   (when-let [back (reduce joined nil words)]
     (put-draft model back)
     # A line held that is a command, back alone: kept as a refused one is.
-    (when (and (nil? draft) (slash/parse-slash-input (back :text))) (composer/note-kept-line model)))
+    (when (and (nil? draft) (runs? (back :text))) (composer/note-kept-line model)))
   [(count |(index-of $ words) drafts) kept])
 
-(defn- lines-named "The command lines of DRAFTS as a status names them, the third and on counted past three." [drafts]
-  (def [a b & more] (map |(util/clip-ellipsis (util/first-line (string/trim ($ :text))) 40) drafts))
+(defn give-back-to-name
+  "give-back's DRAFTS, those that went to the history waiting in :not-run
+  to be named (say-not-run)."
+  [model drafts]
+  (def [_ kept] (give-back model drafts))
+  # Not the composer's own draft: it may be the very line the move answers.
+  (put model :not-run [;(or (model :not-run) []) ;(filter |(index-of $ drafts) kept)]))
+
+(defn- lines-named "The lines of DRAFTS as a status names them, a prompt in quotes, the third and on counted past three." [drafts]
+  (def [a b & more] (map |(let [t (util/clip-ellipsis (util/first-line (string/trim ($ :text))) 40)]
+                            (if (runs? t) t (verbs/curly t)))
+                         drafts))
   (util/and-list (if (> (length more) 1) [a b (string (length more) " more")] (filter truthy? [a b ;more]))))
 
 (defn say-given-back
@@ -122,7 +149,9 @@
             (cond (nil? history) (if (= 1 back) "it is back in the composer" "they are back in the composer")
                   (zero? back) history
                   (string (if (= 1 back) "your prompt is" "your prompts are") " back in the composer; " history)))
-    :held true :wrap true))
+    :held true :wrap true
+    # Under a command being typed it stays as the typing goes on.
+    :stays (typing-command? model)))
 
 (defn stash-draft
   "Keep the composer's draft, with its pastes and pictures, under
@@ -193,33 +222,35 @@
 (defn end-move
   "MODEL's move is over with no session reached, or not the one the held
   lines were for: they go back to the composer, a draft put aside for the
-  session meanwhile (leaving?) too, when it holds none.  Commands among
-  them that went to the history wait in :not-run to be named (say-not-run)."
+  session meanwhile (leaving?) too, when it holds none.  Those that went
+  to the history wait in :not-run to be named (say-not-run)."
   [model]
   (def staying (leaving? model))
   (when-let [held (take-held model)]
-    (def [_ kept] (give-back model held))
-    # Not the composer's own draft: it may be the very line the move answers.
-    (put model :not-run [;(or (model :not-run) []) ;(filter |(index-of $ held) kept)]))
+    (give-back-to-name model held))
   (when (model :move)
     (put model :move nil)
     (composer/show-work model :move))
   (when staying (restore-draft model (m/session-id model))))
 
 (defn say-not-run
-  "Name the commands a move that ended took to the history (end-move),
+  "Name the lines that went to the history, not the composer (end-move),
   after what MODEL's status says of the move, or alone where it says nothing."
   [model]
   (def lines (or (model :not-run) []))
   (put model :not-run nil)
   (unless (empty? lines)
-    (def said (string (lines-named lines) (if (= 1 (length lines)) " was" " were") " not run"))
+    (def said (string (lines-named lines) (if (= 1 (length lines)) " was" " were")
+                      (if (all |(runs? ($ :text)) lines) " not run" " not sent")))
     (def s (composer/active-status model))
     (if (and s (not (s :work)))
       (let [tail (string " · " said " " (history/up-hint model)) fit (s :fit)]
-        (merge-into s {:text (string (s :text) tail) :fit (when fit |(string (fit $) tail)) :wrap true}))
+        (merge-into s {:text (string (s :text) tail) :fit (when fit |(string (fit $) tail)) :wrap true
+                       # Under a draft it stays as the typing goes on.
+                       :stays (or (s :stays) (not (composer/unoccupied? model)))}))
       # Ambient: a list the move opened instead keeps its keys.
-      (composer/show-status model (string said ": kept in history " (history/up-hint model)) :held true :wrap true :ambient true))))
+      (composer/show-status model (string said ": kept in history " (history/up-hint model)) :held true :wrap true :ambient true
+                            :stays (not (composer/unoccupied? model))))))
 
 (defn begin-move
   "A command asked the gateway for the session the shell goes to next:
@@ -292,7 +323,7 @@
   True when there were any."
   [model]
   (when-let [held (take-held model)]
-    (def given (give-back model held))
+    (def given (give-back model held true))
     (if ((model :move) :landed) (composer/show-work model :move) (say-move model))
     (say-given-back model "Not sent" given)
     true))
