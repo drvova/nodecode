@@ -383,7 +383,8 @@
            (if-let [sb (standby sid)]
              (let [t (first (util/clip-words title 64))]
                (put sb :title (if (empty? (string/trim t)) nil t))
-               @{"session_id" sid "title" t "pending" true})
+               # The name now in effect, as set-title! answers: cleared, a fork's `Fork of ...'.
+               @{"session_id" sid "title" (gateway/shown-name sid) "pending" true})
              (let [t (set-title! sid title)
                    # A session with no prompt yet is listed once it has one.
                    # A fork /context or /btw made durable is listed by its

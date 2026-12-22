@@ -5787,4 +5787,33 @@ print(json.dumps(res))
   (check (not (string/find "“a very" shown)) shown)
   (press model :escape) (press model :escape))
 
+(deftest "an unsent fork's name cleared: it is Fork of its parent again, and leaving it names nothing"
+  (stub)
+  (def was commands/api-call)
+  (set commands/api-call home/api-call)
+  # The gateway answers a cleared name with the one the fork goes by.
+  (set answers @{["POST" "/api/gateway/sessions/s-home/title"]
+                 (fn [body] @{"title" (if (= "" (body "title")) "Fork of say one" (body "title")) "pending" true})})
+  (def model (frame-model 100 30))
+  (put model :standby-fork {"id" "s-home" "parent_id" "s-up" "title" nil "message_count" 0 "unsent" true})
+  (put model :session-label "Fork of say one")
+  (put model :fork-label true)
+  (run-line model "/rename foo")
+  (run-line model "/rename \"\"")
+  (check (= "Name cleared: now “Fork of say one” · kept once you send a prompt" (status-said model)) (status-said model))
+  (check (= "Fork of say one" (paint/session-display-title model nil)) (paint/session-display-title model nil))
+  (commands/switch-to model "s-up")
+  (check (= "Left the unsent fork: nothing was kept" (status-said model)) (status-said model))
+  # Sent a prompt instead, the header takes that prompt's line, not the cleared name.
+  (def model (frame-model 100 30))
+  (put model :standby-fork {"id" "s-home" "parent_id" "s-up" "title" nil "message_count" 0 "unsent" true})
+  (put model :session-label "Fork of say one")
+  (put model :fork-label true)
+  (run-line model "/rename foo")
+  (run-line model "/rename \"\"")
+  (type-string model "say two")
+  (press model :enter)
+  (check (= "say two" (paint/session-display-title model nil)) (paint/session-display-title model nil))
+  (set commands/api-call was))
+
 (finish)

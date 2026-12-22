@@ -1164,6 +1164,15 @@
   (def v (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" ""}))
   (check (= (string "Fork of " parent-name) (v "title")) (string/format "the cleared name is said whole: %j" v)))
 
+(deftest "a name cleared on a fork standing by is answered with the one it goes by, Fork of its parent"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "say one")
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" "foo"})
+  (def v (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" ""}))
+  (check (and (= "Fork of say one" (v "title")) (v "pending")) (string/format "%j" v)))
+
 ((m :close))
 (deftest "the store's sessions: a rename is no activity, and a prompted session says so"
   (def st (store/open (util/path-join (scratch-home "store-activity") "history.jsonl")))

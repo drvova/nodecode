@@ -400,6 +400,15 @@
     whole
     (composer/titled-status model lead title tail)))
 
+(defn- label-unnamed
+  "MODEL's open session has no name of its own: its header says TITLE, what
+  the gateway names it by (its first prompt, or `Fork of' its parent, which
+  its next prompt replaces)."
+  [model title]
+  (def label (util/first-line (string/trim title)))
+  (put model :session-label label)
+  (put model :fork-label (when (string/has-prefix? "Fork of " label) true)))
+
 (defn- name-session
   "Name SID TEXT, cut at a word to 64 characters, and say the name now in
   effect, the cut and a fork's wait included.  REFUSE takes the gateway's
@@ -419,13 +428,15 @@
     (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
               (fn [model v]
                 (if (v :error) (if refuse (refuse (v :error)) (show model (v :error) :error-p true))
-                  (do (when (= sid (m/session-id model))
-                        (put model :session-title (v "title"))
+                  (do (def cleared (util/blank? title))
+                      (when (= sid (m/session-id model))
+                        (put model :session-title (unless cleared (v "title")))
+                        (when-let [t (and cleared (format/text? (v "title")))] (label-unnamed model t))
                         # Kept once a prompt is sent: leaving before that says it was not.
                         (put model :name-pending (when (v "pending") sid)))
                     # A fork not yet sent is listed from the shell's own row: it takes the name too.
                     (when (= sid (get (model :standby-fork) "id"))
-                      (put model :standby-fork (merge (model :standby-fork) {"title" (v "title")}))
+                      (put model :standby-fork (put (merge (model :standby-fork)) "title" (unless cleared (v "title"))))
                       # Stored already (a /context or /btw asked in it), the name lists it: kept.
                       (unless (v "pending") (m/keep-unsent-fork model :named-only)))
                     # The parent of the fork in view, kept or standing by: the
@@ -441,7 +452,7 @@
                                             [;(if cut [cut-note] [])
                                              ;(if (v "same_name") [" · another session has this name"] [])]
                                             (if (v "pending") " · kept once you send a prompt")
-                                            (util/blank? title))
+                                            cleared)
                           :wrap true)
                     (when after (after model (v "title")))))))))
 
@@ -1262,9 +1273,7 @@
                                (api-call model "GET" (string "/api/gateway/sessions/" sid) nil
                                          (fn [model v]
                                            (when-let [t (and (not (v :error)) (= sid (m/session-id model)) (format/text? (v "title")))]
-                                             (def label (util/first-line (string/trim t)))
-                                             (put model :session-label label)
-                                             (put model :fork-label (when (string/has-prefix? "Fork of " label) true))))))
+                                             (label-unnamed model t)))))
                              (frame/note-rewound-start model)
                              # The head moved: the window holds another chain now.
                              (home/refresh-context-estimate model))
