@@ -405,6 +405,19 @@
                                              :on-cancel (fn [model] (connect-then-models model opts :back back :search search :select p))))
                        :on-cancel back :search search :select select))
 
+(defn- model-named
+  "The one of MODELS a line's WORDS name, TYPED as said: its id, with or
+  without the provider, or the name the list shows; nil for none or several."
+  [models words typed]
+  (defn lower [x] (string/ascii-lower (if (string? x) x "")))
+  (def [p mdl] (if (= 2 (length words)) words [nil nil]))
+  (or (and p (find |(and (= (lower p) (lower ($ "provider"))) (= (lower mdl) (lower ($ "model")))) models))
+      (let [named (filter |(or (= typed (lower ($ "model")))
+                               (= typed (string (lower ($ "provider")) "/" (lower ($ "model"))))
+                               (= typed (lower ($ "name"))))
+                          models)]
+        (when (= 1 (length named)) (first named)))))
+
 (defn land-model-named
   "/model ARGS: `PROVIDER MODEL', `provider/model', a model's id or name,
   or words of it (`sonnet 5.5'), set as this session's model and the default once the
@@ -430,24 +443,29 @@
   (defn tokens [x] (util/words (loose x)))
   (def wanted (tokens args))
   (def typed (string/ascii-lower args))
-  (if (empty? words)
+  # A tab's name (`auxiliary', or `aux'), or `connect': no model's, as the
+  # listing this shell reads has it, so its list opens with nothing to wait for.
+  (def tab (tab-named typed))
+  (def own-word (and (or tab (= "connect" typed))
+                     (not (model-named (try (first (provider/model-choices)) ([_] [])) words typed))))
+  (cond
+    (empty? words)
     (refuse (string "/" said " takes PROVIDER MODEL, or words of its name; /" said " alone opens the list"))
+    (and own-word tab) (open-models-picker model :tab tab)
+    own-word (connect-then-models model [])
+    (do
+    (composer/show-work model :models "Reading the model list…")
     (api-call model "GET" "/api/gateway/models" nil
               (fn [model v]
+                (composer/show-work model :models)
+                # Over another dialog, or a draft typed since, no list opens.
+                (defn opening [f]
+                  (if (composer/unoccupied? model) (f)
+                    (composer/say-late model (string "The model list is read: " line " opens it"))))
                 (def all (if (v :error) [] (or (get v "models") [])))
                 (def [p mdl] (if (= 2 (length words)) words [nil nil]))
                 (defn lower [x] (string/ascii-lower (if (string? x) x "")))
-                # The one model WS name, TYPED as said: its id, with or without
-                # the provider, or the name the list shows.
-                (defn exact-for [ws typed]
-                  (def [p mdl] (if (= 2 (length ws)) ws [nil nil]))
-                  (or (and p (find |(and (= (lower p) (lower ($ "provider"))) (= (lower mdl) (lower ($ "model")))) all))
-                      (let [named (filter |(or (= typed (lower ($ "model")))
-                                               (= typed (string (lower ($ "provider")) "/" (lower ($ "model"))))
-                                               (= typed (lower ($ "name"))))
-                                          all)]
-                        (when (= 1 (length named)) (first named)))))
-                (def exact (exact-for words typed))
+                (def exact (model-named all words typed))
                 # The models loose WANTED words name.
                 (defn named-by [wanted]
                   (def found (seq [m :in all
@@ -504,17 +522,14 @@
                                       [nil nil]))
                 (def unconnected (unless (or (nil? known) (find |(= (lower known) (lower $)) providers) (provider-ready? known spec))
                                    known))
-                (def choice (verbs/leading-choice words |(exact-for (string/split " " $) (string/ascii-lower $))))
+                (def choice (verbs/leading-choice words |(model-named all (string/split " " $) (string/ascii-lower $))))
                 # A provider named alone (`/models anthropic') opens its list.
                 (def provider-named (when (and (= 1 (length words)) (not exact))
                                       (find |(= typed (lower ($ "provider"))) all)))
-                # No model's name: the tab it is (`auxiliary', or `aux').
-                (def tab (unless exact (tab-named typed)))
-                (cond tab (open-models-picker model :tab tab)
-                      (and connecting (or (= 1 (length words)) unconnected))
-                      (connect-then-models model [] :search unconnected)
+                (cond (and connecting (or (= 1 (length words)) unconnected))
+                      (opening |(connect-then-models model [] :search unconnected))
                       # Connected already: its models, as Enter on it in Connect opens.
-                      (and connecting known) (open-models-picker model :provider known)
+                      (and connecting known) (opening |(open-models-picker model :provider known))
                       (and connecting p)
                       (refuse (verbs/no-such-text "provider" mdl (string "/" said " connect lists them")
                                                   :near (verbs/choice-near mdl (keys (provider/providers)))))
@@ -522,7 +537,7 @@
                       (refuse (verbs/extra-words-text (string "connect " (words 1)) (array/slice words 2)
                                                       (string "/" said " connect " (words 1) " takes nothing after it") :command said))
                       (v :error) (refuse (string "Couldn't check the model list: " (v :error)))
-                      provider-named (open-models-picker model :provider (provider-named "provider"))
+                      provider-named (opening |(open-models-picker model :provider (provider-named "provider")))
                       (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil :name ((hits 0) "name"))
                       (and (empty? hits) p-named)
                       (refuse (verbs/no-such-text "model" mdl (string "/" said " alone lists them") :under p-named
@@ -552,7 +567,7 @@
                         (refuse (string "“" args "” matches " (length hits) " models; name one: "
                                         (string/join (map |(if one ($ "model") (string ($ "provider") "/" ($ "model")))
                                                           (array/slice hits 0 (min 3 (length hits)))) ", ")
-                                        (if (> (length hits) 3) ", …" "")))))))))
+                                        (if (> (length hits) 3) ", …" ""))))))))))
 
 (defn- iso-seconds
   "ISO, a fact's UTC time, as epoch seconds, or nil."

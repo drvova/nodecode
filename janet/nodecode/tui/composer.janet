@@ -149,6 +149,12 @@
            :ambient (truthy? ambient) :about about :while-turn (truthy? while-turn)}))
   nil)
 
+(defn unoccupied?
+  "Whether the shell is free for a dialog nobody asked for just now: none
+  open, and no draft the keys are going into."
+  [model]
+  (and (nil? (model :dialog)) (editor/empty-editor? (model :editor))))
+
 (defn say-late
   "TEXT as the answer to something asked a while ago: it shows under what
   has been typed since, and stays there as the typing goes on (or once a
@@ -156,7 +162,7 @@
   show-status's."
   [model text &named error-p title]
   (show-status model text :error-p error-p :title title :wrap true
-               :stays (or (truthy? (model :dialog)) (not (editor/empty-editor? (model :editor))))))
+               :stays (not (unoccupied? model))))
 
 (defn refuse-line
   "Say REFUSAL as a status sentence, its first letter up and no closing

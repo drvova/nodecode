@@ -444,101 +444,129 @@
         (string head (string/repeat "▇" n) (string/repeat "·" (- w n)) (tail-of b)))
       l)))
 
+(defn- fill-late
+  "Bring D, a dialog opened before its read was answered, up to ROWS --
+  none, and EMPTY said in their place, when it failed or there is nothing."
+  [d rows empty]
+  (put d :rows rows)
+  (put d :empty-label empty)
+  (dialog/forget-visible-memo d))
+
 (defn- open-context-time
   "/context's over time, a step of its own: each round's line, Esc back to
-  /context on its row (rather than a line left in the composer)."
+  /context on its row (rather than a line left in the composer).  V is its
+  answer; with none it opens at once and reads its own."
   [model v &opt back]
-  (if (v :error) (show model (v :error) :error-p true)
-    (do (put model :context-part :time)
-      (def lines (string/split "\n" (string/trimr (string (or (v "text") "")))))
-      (dialog/open-picker-dialog
-        model "Context / over time"
-        (seq [l :in lines] (row :label l))
-        nil
-        :kind :context :empty-label "No rounds yet"
-        # Each bar as wide as the panel leaves it: a resize draws it again.
-        :on-width (fn [d panel]
-                    (def room (- (dialog/docked-panel-room panel true) 2))
-                    (unless (= room (d :bar-room))
-                      (put d :bar-room room)
-                      (put d :rows (seq [l :in (context-time-lines lines room)] (row :label l)))
-                      (dialog/forget-visible-memo d)))
-        :hint "esc/← back  ↑↓ scroll"
-        :on-arrow context-left-back
-        :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model "")))))))
+  (put model :context-part :time)
+  (var lines [])
+  (def d (dialog/open-picker-dialog
+    model "Context / over time" [] nil
+    :kind :context :empty-label "Reading…"
+    # Each bar as wide as the panel leaves it: a resize draws it again.
+    :on-width (fn [d panel]
+                (def room (- (dialog/docked-panel-room panel true) 2))
+                (unless (= room (d :bar-room))
+                  (put d :bar-room room)
+                  (put d :rows (seq [l :in (context-time-lines lines room)] (row :label l)))
+                  (dialog/forget-visible-memo d)))
+    :hint "esc/← back  ↑↓ scroll"
+    :on-arrow context-left-back
+    :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model "")))))
+  (defn take [v]
+    (def text (string/trimr (string (or (v "text") ""))))
+    (set lines (if (or (v :error) (empty? text)) [] (string/split "\n" text)))
+    (put d :bar-room nil)
+    (fill-late d (seq [l :in lines] (row :label l)) (or (v :error) "No rounds yet")))
+  (if v (take v) (context-call model "time" (fn [model v] (take v)))))
+
+(defn- open-context-list
+  "/context's list, open at once and filled when its read is answered:
+  closed before that, it stays closed."
+  [model]
+  (def left (model :context-part))
+  (put model :context-part nil)
+  (var cur nil)
+  (var ctx nil)
+  (defn nothing-there? [value] (or (nil? cur) (opens-nothing? cur value)))
+  (set ctx (dialog/open-picker-dialog
+    model "Context" []
+    (fn [model key]
+      (cond (= key :time) (do (open-context-time model nil ctx) nil)
+            (= key :free) nil
+            # History with no turns: nothing to open, said in place.
+            (opens-nothing? cur key) "No turns yet"
+            (do (open-context-part model cur key ctx) nil)))
+    :kind :context :empty-label "Reading…"
+    # A window too short for the figures pages them with PgUp/PgDn;
+    # the arrows walk the parts.
+    :summary-scrolls true
+    # The gauge as wide as the panel gives it: a resize builds it again.
+    :on-width (fn [d panel]
+                (def room (dialog/docked-panel-room panel))
+                (unless (= room (d :gauge-room))
+                  (put d :gauge-room room)
+                  (when cur (put d :summary-rows (context-summary-rows model cur room)))))
+    # The free row, and history with no turns, open nothing: Enter keeps
+    # the list there, and is offered only on a row it opens.
+    :enter-keeps true
+    :hint "enter open  esc close  ↑↓ navigate"
+    :hint-for (fn [d] (if (nothing-there? (get (dialog/picker-highlighted-row d) :value))
+                        "esc close  ↑↓ navigate" "enter open  esc close  ↑↓ navigate"))))
+  (defn take [model v]
+    (def data (and (dictionary? v) (v "context")))
+    # What it counts, the header and footer read too.
+    (when data (note-context-estimate model data))
+    (def open (= ctx (dialog/current model)))
+    (cond
+      data (let [keep (if cur (get (dialog/picker-highlighted-row ctx) :value) left)
+                 rows (context-rows data)]
+             (set cur data)
+             (put ctx :summary (data "summary"))
+             (put ctx :summary-tone (keyword (data "summary_tone")))
+             (put ctx :summary-rows (context-summary-rows model data (ctx :gauge-room)))
+             (put ctx :selection (or (find-index |(= keep ($ :value)) rows) (ctx :selection)))
+             (fill-late ctx rows "Reading…"))
+      # Figures read before stay as they were.
+      cur nil
+      (v :error) (fill-late ctx [] (v :error))
+      open (do (dialog/set-dialog model nil)
+             (show model (v "text") :title "/context"))))
+  (defn ask [model] (context-call model "" take))
+  # A turn that ends while it is open reads the figures again, in place:
+  # the header and the footer move on, and so does it.
+  (put ctx :refresh ask)
+  (ask model))
 
 (set open-context
      # BACK, the dialog it was opened from (/evict's), is where a part's Esc goes;
      # TYPED, the /context line as typed, is put back when no part has its name.
      (fn [model args &opt back typed]
-       (context-call
-         model args
-         (fn [model v]
-           (def data (and (dictionary? v) (v "context")))
-           # What it counts, the header and footer read too.
-           (when (and data (empty? args)) (note-context-estimate model data))
-           (cond
-             (v :error) (show model (v :error) :error-p true)
-             (and data (v "part")) (open-context-part model data (v "part") back)
-             # `time' (or `over time') opens the step its row opens.
-             (v "over_time") (open-context-time model v back)
-             (and data (empty? args))
-             (let [rows (context-rows data)
-                   back (model :context-part)]
-               (put model :context-part nil)
-             (var ctx nil)
-             (var cur data)
-             (set ctx (dialog/open-picker-dialog
-               model "Context" rows
-               (fn [model key]
-                 (cond (= key :time) (do (context-call model "time" (fn [model v] (open-context-time model v ctx))) nil)
-                       (= key :free) nil
-                       # History with no turns: nothing to open, said in place.
-                       (opens-nothing? cur key) "No turns yet"
-                       (do (open-context-part model data key ctx) nil)))
-               :kind :context
-               :summary (data "summary") :summary-tone (keyword (data "summary_tone"))
-               :summary-rows (context-summary-rows model data)
-               # A window too short for the figures pages them with PgUp/PgDn;
-               # the arrows walk the parts.
-               :summary-scrolls true
-               # The gauge as wide as the panel gives it: a resize builds it again.
-               :on-width (fn [d panel]
-                           (def room (dialog/docked-panel-room panel))
-                           (unless (= room (d :gauge-room))
-                             (put d :gauge-room room)
-                             (put d :summary-rows (context-summary-rows model cur room))))
-               :selection (or (and back (find-index |(= back ($ :value)) rows)) 0)
-               # The free row, and history with no turns, open nothing:
-               # Enter keeps the list there, and is offered only on a row
-               # it opens.
-               :enter-keeps true
-               :hint "enter open  esc close  ↑↓ navigate"
-               :hint-for (fn [d] (if (opens-nothing? cur (get (dialog/picker-highlighted-row d) :value))
-                                   "esc close  ↑↓ navigate" "enter open  esc close  ↑↓ navigate"))))
-             # A turn that ends while it is open reads the figures again, in
-             # place: the header and the footer move on, and so does it.
-             (put ctx :refresh
-                  (fn [model]
-                    (context-call model ""
-                                  (fn [model v]
-                                    (when-let [fresh (and (= ctx (dialog/current model)) (dictionary? v) (v "context"))]
-                                      (set cur fresh)
-                                      (def keep (get (dialog/picker-highlighted-row ctx) :value))
-                                      (def rows (context-rows fresh))
-                                      (put ctx :rows rows)
-                                      (put ctx :summary (fresh "summary"))
-                                      (put ctx :summary-tone (keyword (fresh "summary_tone")))
-                                      (put ctx :summary-rows (context-summary-rows model fresh (ctx :gauge-room)))
-                                      (put ctx :selection (or (find-index |(= keep ($ :value)) rows) (ctx :selection)))
-                                      (dialog/forget-visible-memo ctx)))))))
-             # A part by no name: said as a refusal, the line back to fix.
-             (and (not (empty? args)) (string/has-prefix? "context: no part" (or (v "text") "")))
-             (composer/refuse-line model (or typed (string "/context " args))
-                                  (verbs/no-such-text "part" args "/context takes prompt, tools, history or time" :near (v "near")))
-             # A part named, then words it does not take: said as the answer words it.
-             (v "refused") (composer/refuse-line model (or typed (string "/context " args)) (v "text"))
-             (show model (v "text") :title (string "/context" (if (empty? args) "" (string " " args)))))))))
+       (if (empty? args) (open-context-list model)
+         # Only the answer says which part, if any, ARGS names.
+         (do
+           (composer/show-work model :context "Reading the context…")
+           (context-call
+             model args
+             (fn [model v]
+               (composer/show-work model :context)
+               (def data (and (dictionary? v) (v "context")))
+               (def line (or typed (string "/context " args)))
+               # Over another dialog, or a draft typed since, no step opens.
+               (defn opening [f]
+                 (if (composer/unoccupied? model) (f)
+                   (composer/say-late model (string "The context is read: " line " opens it"))))
+               (cond
+                 (v :error) (show model (v :error) :error-p true)
+                 (and data (v "part")) (opening |(open-context-part model data (v "part") back))
+                 # `time' (or `over time') opens the step its row opens.
+                 (v "over_time") (opening |(open-context-time model v back))
+                 # A part by no name: said as a refusal, the line back to fix.
+                 (string/has-prefix? "context: no part" (or (v "text") ""))
+                 (composer/refuse-line model line
+                                      (verbs/no-such-text "part" args "/context takes prompt, tools, history or time" :near (v "near")))
+                 # A part named, then words it does not take: said as the answer words it.
+                 (v "refused") (composer/refuse-line model line (v "text"))
+                 (show model (v "text") :title (string "/context " args)))))))))
 
 # ------------------------------------------------------------------- /btw
 # A side question in a docked pane over the composer: the organism answers
@@ -844,12 +872,6 @@
       (when-let [prog (model :program)] (program/send prog @{:type :quit-request}))
       (show model (string "Switching to " name ": this shell comes back in that home")))))
 
-(defn- unoccupied?
-  "Whether the shell is free for a dialog nobody asked for just now: none
-  open, and no draft the keys are going into."
-  [model]
-  (and (nil? (dialog/current model)) (editor/empty-editor? (model :editor))))
-
 (defn- esc-stops
   "What Esc does to the work under way: a turn running is Esc's first."
   [model]
@@ -1059,7 +1081,7 @@
             :update (run-remote model ["update" name] "/profile" "Pulling" (string name "'s distribution")
                                 (fn [model ok v]
                                   (def said (if ok v (refusal-text v)))
-                                  (if (unoccupied? model) (done model said (not ok))
+                                  (if (composer/unoccupied? model) (done model said (not ok))
                                     (composer/say-late model said :error-p (not ok)))))
             :delete (profile-delete model name search))
           nil)
@@ -1082,7 +1104,7 @@
   (run-remote model ["install" url] "/profile" "Cloning" url
               (fn [model ok v]
                 (def said (if ok v (profile-line-refusal v)))
-                (cond (not (unoccupied? model)) (composer/say-late model said :error-p (not ok))
+                (cond (not (composer/unoccupied? model)) (composer/say-late model said :error-p (not ok))
                       ok (open-profiles model :notice said)
                       (do (dialog/dialog-input-refuse field said)
                         (dialog/set-dialog model field)))))
@@ -1460,7 +1482,7 @@
                                     (show model why :error-p true)))
                       # A draft being typed, or another dialog, is not covered:
                       # its next Enter would answer the preview.
-                      (if (unoccupied? model)
+                      (if (composer/unoccupied? model)
                         (open-import-preview model text named request)
                         (do
                           (put model :import-ready (fn [model] (open-import-preview model text named request)))
