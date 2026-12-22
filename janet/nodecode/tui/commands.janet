@@ -1550,14 +1550,17 @@
 
 (defn- land-theme
   "Engage and save theme NAME => the line that says so; WAS, the theme in
-  use before it, the same one is said as already the theme.  One that
-  could not be saved is said to last only as long as this shell."
+  use before it, the same one is said as already the theme, or as saved
+  where the next launch would not have come back to it.  One that could not
+  be saved is said to last only as long as this shell."
   [model name was]
+  (def kept (themes/launch-theme-name))
   (themes/engage-theme :name name)
   (def unsaved (themes/save-theme-selection name))
   (put model :transcript-dirty true)
   (cond unsaved (string "Theme: " name " for now · could not save it in " unsaved)
-        (= name was) (string name " is already the theme")
+        (= name was kept) (string name " is already the theme")
+        (= name was) (string "Theme: " name ", saved")
         (string "Theme: " name)))
 
 (defn- current-row-keys
@@ -1581,9 +1584,9 @@
              model (string "Themes (" (length names) ")")
              (seq [n :in names] (row :label n :value n :badge (when (= n current) ["current" :success])))
              (fn [model name]
-               (if (= name current)
+               (if (= name current (themes/launch-theme-name))
                  (do (dialog/back-to model d) (string current " is already the theme"))
-                 (try (land-theme model name current)
+                 (try (show model (land-theme model name current) :wrap true)
                    ([e] (string "themes: " e)))))
              :footer-hints current-row-keys
              # Opened on the current theme: the preview of row 0 at open
@@ -2582,7 +2585,7 @@
                                         # No name begun: a word inside one, as the picker's search finds it.
                                         found (theme-names-holding args)
                                         name (if (and (= name args) (one? (length found))) (first found) name)]
-                                    (show model (land-theme model name (or themes/engaged-name (themes/configured-theme-name)))))
+                                    (show model (land-theme model name (or themes/engaged-name (themes/configured-theme-name))) :wrap true))
                                ([e] (def begun (themes/theme-names-begun args))
                                     # A theme named right, then words it does not take.
                                     (def catalog (themes/theme-catalog))

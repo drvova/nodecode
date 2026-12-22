@@ -138,7 +138,7 @@
   "The sheet's rows over MODEL: headings, then each setting with its value
   as the badge and :act naming the action ACTIONS keeps for it."
   [model]
-  (def theme (or (themes/saved-theme-selection) (themes/configured-theme-name)))
+  (def theme (themes/launch-theme-name))
   (def view (if (= :developer (model :tool-detail)) "Developer" "Standard"))
   (def providers (connected-providers))
   @[@{:label "General" :heading true}

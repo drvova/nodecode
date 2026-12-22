@@ -7238,4 +7238,26 @@
   (check (deep= @["👩\u200d💻 desk"] posted) (string/format "%j" posted))
   (set commands/api-call was))
 
+(deftest "/themes: a theme that could not be saved is saved when it is picked again, and its failure is read whole"
+  (def was themes/theme-selection-path)
+  (def before themes/engaged-name)
+  (def file (string home "/unsaved-again/theme-selection"))
+  # A folder stands where the file goes, so no write can land there.
+  (util/mkdirp file)
+  (set themes/theme-selection-path (fn [] file))
+  (defer (do (set themes/theme-selection-path was) (themes/engage-theme :name before))
+    (def model (frame-model 60 24))
+    (defn pick [query] (type-string model "/themes") (press model :enter) (type-string model query) (press model :enter))
+    (pick "komorebi")
+    (check (string/has-prefix? "Theme: Komorebi for now" (status-said model)) (status-said model))
+    (check (string/find "theme-selection" (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n")) "where it could not go shows")
+    (util/rm-rf file)
+    (pick "komorebi")
+    (check (= "Theme: Komorebi, saved" (status-said model)) (status-said model))
+    (check (= "Komorebi" (string/trim (util/slurp-or file ""))) "the next launch paints in it")
+    (composer/show-status model nil)
+    (pick "komorebi")
+    (check (= "Komorebi is already the theme" (status-said model)) (status-said model))
+    (dialog/set-dialog model nil)))
+
 (finish)

@@ -551,6 +551,9 @@
     (def t (string/trim (or (try (util/slurp-or (theme-selection-path)) ([_] nil)) "")))
     (when (pos? (length t)) t)))
 
+(defn launch-theme-name "The theme the next launch paints in: the saved selection, else the configured one." []
+  (or (saved-theme-selection) (configured-theme-name)))
+
 (defn save-theme-selection
   "Persist NAME as the /themes selection -- nil forgets it.  Where it could
   not be, and why, or nil."
@@ -569,7 +572,7 @@
   An empty NAME keeps the compiled defaults; a NAME no document carries
   raises.  USER-DOCUMENT (false for none) stands in for themes.json."
   [&named name user-document]
-  (def name (or name (saved-theme-selection) (configured-theme-name)))
+  (def name (or name (launch-theme-name)))
   (if (zero? (length name))
     theme/palette
     (do
