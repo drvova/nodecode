@@ -850,6 +850,25 @@
   (check (> fork-shown fork-own) "the fork's replay carries its parent's rounds")
   (check (= fork-own (fork-spent "input_tokens")) (string/format "its spend is its own: %j" fork-spent)))
 
+(deftest "/context counts each eviction the head's chain holds, two before one round as two, and none it left"
+  (def sid (turn/new-session :cwd (workspace)))
+  (def turns (seq [n :in ["one" "two" "three" "four"]] (ask sid (string "say " n))))
+  (defn evictions [] [(((slash "/context" sid) "context") "evictions") ((slash "/context time" sid) "text")])
+  (defn evict [n] (cells/api "POST" (string "/api/gateway/sessions/" sid "/evict") {"through" (string "t" n)}))
+  (evict 1) (evict 2)
+  (def [n text] (evictions))
+  (check (= 2 n) (string "two evictions: " n))
+  (check (string/find " · 2 evictions" text) text)
+  (ask sid "say five")
+  (def [n text] (evictions))
+  (check (= 2 n) (string "a round after them, still two: " n))
+  (check (string/find "◆ after 2 evictions" text) text)
+  # The head goes back to a turn before any eviction kept.
+  (checkpoint/move-head (st) sid (turns 0))
+  (def [n text] (evictions))
+  (check (= 0 n) (string "off the line they were made on: " n))
+  (check (and (string/find " · 0 evictions" text) (not (string/find "◆" text))) text))
+
 # ------------------------------------------------------------- notify
 
 (deftest "a shell attaching mid-fork is sent each running call's last progress frame"

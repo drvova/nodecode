@@ -57,21 +57,23 @@
   (+ (or (p "input-tokens") 0) (or (p "cached-input-tokens") 0) (or (p "cache-write-tokens") 0)))
 
 (defn context-rounds
-  "SID's provider rounds, oldest first, each [tokens evicted-before]: the
-  prompt the round placed in the window and whether an eviction moved the
-  floor since the round before.  The second value: an eviction no round
-  has followed yet."
+  "SID's provider rounds, oldest first, each [tokens evictions-before]: the
+  prompt the round placed in the window and how many evictions moved the
+  floor since the round before.  The second value: the evictions no round
+  has followed yet.  Only those that stand on the head's chain count, the
+  ones the transcript shows (context/eviction-stands?)."
   [st sid]
+  (def [visible _] (checkpoint/visible-turn-set st sid))
   (def rounds @[])
-  (var pending false)
+  (var pending 0)
   (each e (store/session-events st sid)
-    (case (e "type")
-      "session.context.evicted" (set pending true)
-      "context.evicted" (set pending true)
-      "turn.usage" (let [p (e "payload")]
-                     (unless (p "voided")
-                       (def tokens (usage-occupancy p))
-                       (when (pos? tokens) (array/push rounds [tokens pending]) (set pending false))))))
+    (cond
+      (context/eviction-stands? e visible) (++ pending)
+      (= "turn.usage" (e "type"))
+      (let [p (e "payload")]
+        (unless (p "voided")
+          (def tokens (usage-occupancy p))
+          (when (pos? tokens) (array/push rounds [tokens pending]) (set pending 0))))))
   [rounds pending])
 
 (defn- shares
@@ -198,7 +200,7 @@
   (def [window grade] (context-window-view st target))
   (def b (context-breakdown st sid system tools running sections))
   (def [rounds trailing] (context-rounds st sid))
-  (def evictions (+ (count |($ 1) rounds) (if trailing 1 0)))
+  (def evictions (+ (sum (map |($ 1) rounds)) trailing))
   (cond
     extra
     (let [[choice tail] extra]
@@ -229,7 +231,7 @@
                        (string (string/format (string "%" wide "d") (+ first-n i 1)) "  "
                                (string/format "%7s" (format/format-token-count tokens)) "  "
                                (string/repeat "▇" cells) (string/repeat "·" (- bar-width cells))
-                               (if evicted "  ◆ after an eviction" "")))]
+                               (case evicted 0 "" 1 "  ◆ after an eviction" (string "  ◆ after " evicted " evictions"))))]
                    "\n")))}
     (nil? b) @{"text" "nothing in the window yet"}
     (let [parts-json (seq [p :in (b :parts)]
