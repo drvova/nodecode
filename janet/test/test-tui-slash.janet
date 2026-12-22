@@ -6698,6 +6698,24 @@
     (def help ((slash/find-builtin "think") :help-detail))
     (check (string/find "in new sessions too while this one runs the default model" help) help)))
 
+(deftest "slash: a quote never closed is refused by every command that takes a word, the line kept; a question keeps its quotes"
+  (each [line what] [["/help \"undo" "word"] ["/themes \"Blueprint Day" "word"] ["/sessions \"fin" "name"]
+                     ["/usage \"7" "word"] ["/context \"zz" "word"] ["/details \"dev" "word"] ["/think \"low" "word"]
+                     ["/effort \"low" "word"] ["/evict \"half" "word"] ["/gateway \"x" "word"] ["/gc \"sh" "word"]
+                     ["/export \"a b" "path"] ["/rename “my name" "name"]]
+    (def model (frame-model 100 30))
+    (commands/execute-slash-command model line)
+    (def [name quoted] (string/split " " line 0 2))
+    (def word (string/slice quoted (if (string/has-prefix? "“" quoted) 3 1)))
+    (check (= (string name ": the quote before “" word "” is never closed: close it after the " what) (get-in model [:composer-status :text]))
+           (string/format "%s: %q" line (get-in model [:composer-status :text])))
+    (check (= line (editor/value (model :editor))) (string line " stays on the line"))
+    (check (nil? (dialog/current model)) (string line " opens nothing")))
+  (check (nil? (slash/unclosed-quote-refusal (slash/find-builtin "btw") "btw" "\"why\" is it")) "a closed one is fine")
+  (check (nil? (slash/unclosed-quote-refusal (slash/find-builtin "btw") "btw" "\"why is it")) "a question is any text")
+  (check (nil? (slash/unclosed-quote-refusal (slash/find-builtin "cells") "cells" "new say \"hi")) "so is what a new cell does")
+  (check (nil? (slash/unclosed-quote-refusal (slash/find-builtin "help") "help" "it's")) "a quote inside a word is part of it"))
+
 (deftest "slash: /models reads a quoted name as the name, and refuses a quote never closed"
   (def model (frame-model 100 30))
   (def mwas models/api-call)

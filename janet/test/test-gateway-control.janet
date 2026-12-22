@@ -1264,6 +1264,10 @@
   (spit path text)
   (config/invalidate))
 
+(deftest "/index refuses a quote never closed, as every command does"
+  (def said (refused |(slash "/index \"zz")))
+  (check (= "the quote before “zz” is never closed: close it after the word" said) (string/format "%q" said)))
+
 (deftest "/index searches for the words in quotes, not the quotes"
   (check (string/has-prefix? "Nothing kept mentions “zzqx yy”:" ((slash "/index \"zzqx yy\"") "text")) ((slash "/index \"zzqx yy\"") "text")))
 

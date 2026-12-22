@@ -2038,7 +2038,10 @@
     (let [e (slash/find-builtin name)] (and e (handlers (e :name))))
     (do (set typed-name typed)
       (defer (set typed-name nil)
-        ((handlers ((slash/find-builtin name) :name)) model args)))
+        (def e (slash/find-builtin name))
+        (if-let [why (slash/unclosed-quote-refusal e typed args)]
+          (do (refuse-args model (e :name) args why) [model nil])
+          ((handlers (e :name)) model args))))
     (slash/find-builtin name) (fallback model line)
     # A cell command typed alone whose cell the TUI draws a panel for.
     (and (empty? args) (slash/find-gateway-command name)
@@ -2355,12 +2358,8 @@
                              # A refusal keeps the line to fix, as the usage's does.
                              # A name quoted as a shell quotes it loses the quotes:
                              # `/rename ""' clears it, as the dialog's empty field does.
-                             # A quote opened and never closed is refused, as /import and
-                             # /export refuse it: no stray quote opens the name.
                              (let [line (typed-line "rename" args)]
-                               (if-let [why (verbs/unclosed-quote-text args "name" (said-name "rename"))]
-                                 (composer/refuse-line model line why)
-                                 (name-session model sid (util/unquoted args) :refuse |(composer/refuse-line model line $)))))
+                               (name-session model sid (util/unquoted args) :refuse |(composer/refuse-line model line $))))
                            [model nil])
                 "export" (fn [model args]
                            (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))

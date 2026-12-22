@@ -2625,7 +2625,9 @@
   this conversation's next request (this port composes it fresh at every
   one); other text searches what is kept (upstream turn.lisp's INDEX-SLASH)."
   [args sid]
-  # Words in quotes are the words, as every other list's search reads them.
+  # Words in quotes are the words, as every other list's search reads them,
+  # and a quote never closed is refused: the shell keeps the line to fix.
+  (when-let [why (verbs/unclosed-quote-text (or args "") "word")] (error why))
   (def args (util/unquoted (or args "")))
   (def {:stale-days stale} (knowledge/index-settings))
   (def stats (knowledge/knowledge-stats stale))
