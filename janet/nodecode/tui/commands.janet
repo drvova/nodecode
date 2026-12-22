@@ -2307,6 +2307,7 @@
   already exists is kept unless ARGS end in `!' (WHY names it by its
   file's name, the path being on the line given back); a name the export chose
   (a folder, or no ARGS) steps to `NAME-2.md', `-3' ... past files there.
+  What is there and is no file (a named pipe, a device) is never written.
   => [path nil] or [nil refusal].  HERE: the folder a relative path is from."
   [args name &opt here]
   (def [t force refusal] (export-path-words args here))
@@ -2316,8 +2317,7 @@
   (cond
     refusal [nil refusal]
     (not (os/stat path)) [path nil]
-    force [path nil]
-    chosen
+    (and chosen (not force))
     (let [base (util/basename path)
           dot (last (or (string/find-all "." base) []))
           stem (if (and dot (pos? dot)) (string/slice path 0 (- (length path) (- (length base) dot))) path)
@@ -2325,6 +2325,10 @@
       (var n 2)
       (while (os/stat (string stem "-" n ext)) (++ n))
       [(string stem "-" n ext) nil])
+    # A write to a pipe waits for its reader, and holds the screen with it.
+    (not (index-of (os/stat path :mode) [:file :directory]))
+    [nil (string (util/basename path) " is not a regular file: name another")]
+    force [path nil]
     # The typed line, given back, shows the path: the refusal names the
     # file and leads with the fix, so a narrow row still shows it.
     [nil (string (util/basename path) " is already there; end the path with ! to replace it")]))

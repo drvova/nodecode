@@ -6736,4 +6736,22 @@ print(json.dumps(res))
     (check (= "fix it" (editor/value (model :editor))) (editor/value (model :editor)))
     (check (= "The context is read: /context history opens it" (status-said model)) (status-said model))))
 
+(deftest "/export never writes on a named pipe, which would hold the whole screen until it is read"
+  (unless (not-on-windows "/export onto a named pipe" "there is no mkfifo")
+    (def dir (util/path-join home-dir (string "export-pipe-" (os/getpid))))
+    (util/mkdirp dir)
+    (def pipe (util/path-join dir "pipe.md"))
+    (os/execute ["mkfifo" pipe] :p)
+    (each typed ["pipe.md!" "pipe.md"]
+      (check (deep= [nil "pipe.md is not a regular file: name another"] (commands/export-target typed "s.md" dir))
+             (string/format "%s: %j" typed (commands/export-target typed "s.md" dir))))
+    # A name the export chose steps past it, as past any file there.
+    (check (deep= [(util/path-join dir "pipe-2.md") nil] (commands/export-target "" "pipe.md" dir))
+           (string/format "%j" (commands/export-target "" "pipe.md" dir)))
+    (def plain (util/path-join dir "plain.md"))
+    (spit plain "x")
+    (check (deep= [plain nil] (commands/export-target "plain.md!" "s.md" dir)) "a file is replaced with !")
+    (check (get (commands/export-target "plain.md" "s.md" dir) 1) "and kept without")
+    (os/rm pipe) (os/rm plain) (os/rmdir dir)))
+
 (finish)
