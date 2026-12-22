@@ -5458,4 +5458,22 @@ print(json.dumps({"seen": seen}))
   (put lay/scope :detail (was 0))
   (put lay/scope :expanded (was 1)))
 
+(deftest "a failure said while a turn ran is not replaced by its Completed"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 100 30))
+  (defn turn [f]
+    (each [kind payload] [["turn.started" @{}]
+                          ["turn.assistant_message_completed" @{"role" "assistant" "message" @{"role" "assistant" "content" "ok"}
+                                                                "blocks" @[@{"type" "text" "text" "ok"}] "stop_reason" "end_turn"}]
+                          ["turn.completed" @{"rounds" 1}]]
+      (frame/fold-event model @{"type" kind "payload" payload "metadata" @{"turn_id" "t1" "occurred_at" "2026-12-11T00:00:00Z"}})
+      (when (= kind "turn.started") (f))))
+  (def why "config.jsonc: malformed JSON at byte 71: expected , or } · using the settings from before")
+  (turn |(frame/update model @{:type :gateway-frame
+                               :frame @{"payload" @{"type" "organism.notice" "text" why "level" "error" "key" "shared config" "answer" true}}}))
+  (check (= why (get-in model [:composer-status :text])) (get-in model [:composer-status :text]))
+  (composer/show-status model nil)
+  (turn (fn []))
+  (check (= "Completed" (get-in model [:composer-status :text])) "with none said, the turn's end is"))
+
 (finish)

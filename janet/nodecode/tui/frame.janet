@@ -1110,11 +1110,13 @@
           # in the background: say so.
           (def ended (or (get-in model [:state :reply-short]) "Completed"))
           (def running (count |(= :running ($ :status)) (or (get-in model [:state :background-rows]) [])))
-          (composer/show-status model (if (pos? running)
-                                        (string ended " · " (util/plural running "exec")
-                                                " still running in the background")
-                                        ended)
-                                :ambient true :wrap true)
+          # A bare "Completed" is no news over a failure said as the turn ran.
+          (unless (and (= "Completed" ended) (zero? running) (get (composer/active-status model) :error-p))
+            (composer/show-status model (if (pos? running)
+                                          (string ended " · " (util/plural running "exec")
+                                                  " still running in the background")
+                                          ended)
+                                  :ambient true :wrap true))
           (when (model :unfocused) (put model :attention "finished"))
           # A turn may have spent the account's requests or credit.
           (account-meter/refresh model)

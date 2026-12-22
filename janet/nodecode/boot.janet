@@ -73,6 +73,14 @@
   (put organism/state :image nil)
   (load-evolved))
 
+(defn- note-config
+  "Tell the operator what the shared config has to say, and in every shell
+  WHY it no longer reads, when it stopped while this organism runs; nil
+  once it reads again."
+  [&opt why]
+  (organism/notice (if why (string why " · using the settings from before") (config/start-notice))
+                   :level (if why :error :warning) :key "shared config" :answer (truthy? why)))
+
 (defn start
   "Open the store at PATH (already owned) and bring the organism up."
   [path]
@@ -105,6 +113,9 @@
   (def report (or (unless (pristine?) (when-let [f (hooks :restore)] (f)))
                   (unless (pristine?) (when-let [f (hooks :warm)] (f)))
                   (load-evolved)))
+  # Whichever way it came up: an image runs none of the folder's loading.
+  (note-config)
+  (set config/on-problem note-config)
   (def gen (unless (pristine?) (generations/seal! "boot")))
   (organism-event "organism.loaded"
                   @{"version" organism/version "pristine" (pristine?)

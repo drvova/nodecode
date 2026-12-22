@@ -720,21 +720,11 @@
     :info)
   out)
 
-(defn- note-config
-  "Tell the operator what the shared config has to say, and in every shell
-  WHY it no longer reads, when it stopped while this organism runs; nil
-  once it reads again."
-  [&opt why]
-  (organism/notice (if why (string why " · using the settings from before") (config/start-notice))
-                   :level (if why :error :warning) :key "shared config" :answer (truthy? why)))
-
 (defn load-all
   "Load every enabled cell in dependency order (layers and knowledge are data
   here; the layer loads after, from evolve/boot-layer). Copies of shipped
   cells another binary made are refreshed first."
   []
-  (note-config)
-  (set config/on-problem note-config)
   (try (refresh-installed-cells) ([_] nil))
   (def found (discover))
   (each c found
