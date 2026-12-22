@@ -1,0 +1,16 @@
+loading
+loading
+("g" :function 1 3 3 2)
+error: in part
+  in part [failing.janet] on line 4, column 3
+  in thunk [failing.janet] (tail call) on line 5, column 9
+error: in part
+  in part [failing.janet] on line 4, column 3
+  in thunk [failing.janet] (tail call) on line 5, column 9
+error: unknown symbol macroexpand-fails
+  in try [runtime.janet] on line 5, column 15
+error: (macro) macro
+error: end
+  in thunk [eval] (tail call) on line 14, column 31
+  in thunk [runtime.janet] (tail call) on line 14, column 9
+exit 1

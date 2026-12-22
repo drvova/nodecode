@@ -2,9 +2,9 @@ true
 true true
 @["-e" "(print \"hello\")"] -> 0 "hello\n"
 @["-e" "(os/exit 24)"] -> 24 ""
-@["-e" "(error \"boom\")"] -> 1 "error: boom\n"
+@["-e" "(error \"boom\")"] -> 1 "error: boom\n  in thunk [eval] (tail call) on line 1, column 1\n"
 @["-e" "(def x 4)" "-e" "(print (* x x))"] -> 0 "16\n"
-@["-p" "-e" "(error \"first\")" "-e" "(print \"second\")"] -> 1 "error: first\n"
+@["-p" "-e" "(error \"first\")" "-e" "(print \"second\")"] -> 1 "error: first\n  in thunk [eval] (tail call) on line 1, column 1\n"
 @["-e" "(print (file/read stdin :line))"] -> 0 "line one\n\n"
 @["-E" "(print (+ ;(map scan-number $&)))" "1" "2" "3"] -> 0 "6\n"
 @["-e" "(pp (seq [i :range (1 4)] i))"] -> 0 "@[1 2 3]\n"

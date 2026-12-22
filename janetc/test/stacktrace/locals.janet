@@ -1,0 +1,51 @@
+# :locals and :function of debug/stack: the function's variables in scope at the call, used
+# after it or not. (Those nothing reads, and names macros generate, are not compared.)
+(defn show [title frames]
+  (eprint title)
+  (each f frames
+    (unless (or (f :c) (nil? (f :source)) (= (f :source) "boot.janet") (= (f :name) "thunk") (= (f :name) "show"))
+      (eprint "- " (or (f :name) "<anonymous>") " " (type (f :function)))
+      (def names (filter (fn [k] (not (string/has-prefix? "_" k))) (sort (keys (f :locals)))))
+      (each k names
+        (def v (get-in f [:locals k]))
+        (eprintf "    %s = %s" k (if (function? v) "function" (string/format "%q" v)))))))
+(defn here [title] (show title (debug/stack (fiber/current))) nil)
+(defn plain [x y]
+  (def before (+ x 1))
+  (def lit 5)
+  (var n 0)
+  (string before lit)
+  (set n 7)
+  (here "plain")
+  (def after (+ x 10))
+  (here "after")
+  (string after n))
+(plain 1 2)
+((fn [p & rest] (def {:k k} p) (string k) (here "rest") 1) {:k 7} 8 9)
+(def holder (fn [m]
+  (defn inner [q] (here "captured") (string m q))
+  (inner 2)
+  (string m)))
+(holder 4)
+(defn rec [n]
+  (if (> n 0)
+    (do (def z n) (rec (- n 1)) nil)
+    (do (here "recursion") nil)))
+(rec 2)
+(defn scopes [a]
+  (let [b (* a 2)] (string b) (here "in scope") 1)
+  (here "out of scope")
+  1)
+(scopes 3)
+(defn gen [s]
+  (var state 1)
+  (yield state)
+  (set state 2)
+  (yield state)
+  (string s state))
+(def co (coro (gen "x")))
+(resume co)
+(show "suspended" (debug/stack co))
+(resume co)
+(show "again" (debug/stack co))
+(string (error "end"))

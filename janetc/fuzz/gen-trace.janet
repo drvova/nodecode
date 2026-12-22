@@ -110,6 +110,21 @@
     :destr [(sq (num vars) (num vars))]
     :rec ["2"]
     [(num vars)]))
+(defn quoted [form] ["quote" form])
+(defn scan-source [form] (def b @"") (put-form b form 0) (string b))
+(defn source [form] (string/format "%q" (scan-source form)))
+(var sets? false)    # a top-level set gives a function
+(var evals? false)   # the program may evaluate code
+# Code that raises, evaluated at run time, which sees the program's globals only.
+(defn eval-fail [d]
+  (def f (fn [] (in-dropped false (fn [] (raise d [])))))
+  (case (rint 7)
+    0 ["eval-string" (source (f))]
+    1 ["eval-string" (string/format "%q" (string "(def ev 1)\n(defn ef [a]\n  " (scan-source (f)) ")\n(ef ev)"))]
+    2 [["compile" (quoted (f)) ["curenv"] (pick [`"some.janet"` ":kw" ":eval"])]]
+    3 ["do" ["def" "cf" ["compile" (quoted (f)) ["curenv"] `"c.janet"`]] ["string" ["cf"]]]
+    4 ["eval" ["tuple" "error" (msg)]]
+    ["eval" (quoted (f))]))
 (defn call-fail [vars]
   (def [name kind] (pick fails))
   (def as (named-args kind vars))
@@ -149,6 +164,7 @@
 (set raise (fn raise [d vars]
   (def e (- d 1))
   (def x (fresh "x"))
+  (if (and evals? (chance 0.2)) (break (eval-fail (max e 0))))
   (if (<= d 0) (if (and (not (empty? fails)) (chance 0.4)) (call-fail vars) (leaf vars))
     (case (rint 100)
       0 ["do" ;(body e vars)]
@@ -279,6 +295,7 @@
       :rec [["defn" name (sq "n") ["if" ["=" "n" "0"] ["do" ;(b ["n"])]
                                    (if (chance 0.5) [name ["-" "n" "1"]] ["+" "1" [name ["-" "n" "1"]]])]]]
       :mut (let [other (fresh "f")]
+             (set sets? true)
              [["var" other "nil"]
               ["defn" name (sq "n") ["if" ["=" "n" "0"] ["do" ;(b ["n"])]
                                      (if (chance 0.5) [other ["-" "n" "1"]] ["string" [other ["-" "n" "1"]]])]]
@@ -303,6 +320,50 @@
     (array/push helpers h))
   out)
 
+# A fiber waiting for a child, whose frame is where it last called something.
+(def wait-src ``
+(var wf nil)
+(defn peek []
+  (show-top (debug/stack wf))
+  (debug/stacktrace wf "waits" "")
+  1)
+``)
+(defn wait-kid [] ["resume" ["fiber/new" ["fn" (fresh "kid") (sq) ;(if (chance 0.3) [(stmt [])] []) (if (chance 0.3) [(pick helpers) ["peek"]] ["peek"])]]])
+(defn wait-val [d vars]
+  (if (= d 0) (wait-kid)
+    (do
+      (def w (wait-val (- d 1) vars))
+      (case (rint 13)
+        0 ["+" (num vars) w]
+        1 ["string" (val vars) w]
+        2 [(pick helpers) w]
+        3 ["do" (stmt vars) w]
+        4 ["do" ["def" "wd" [(pick helpers) "2"]] ["+" "wd" w]]
+        5 ["if" ["<" [(pick helpers) (num vars)] "100"] w "0"]
+        6 ["try" ["do" (stmt vars) w] [(sq "e") "0"]]
+        7 ["try" w [(sq "e" "f") "0"]]
+        8 ["do" ["for" "wi" "0" "2" [(pick helpers) "wi"] ["string" w]] "0"]
+        9 ["do" ["each" "wq" (sq "1" "2") ["string" w] [(pick helpers) "wq"]] "0"]
+        10 ["resume" ["fiber/new" ["fn" (fresh "mid") (sq) [(pick helpers) "1"] w]]]
+        11 ["let" (sq "wx" [(pick helpers) (num vars)]) ["put" ["table"] ":a" w] "wx"]
+        ["defer" (stmt vars) w]))))
+(defn wait-forms []
+  (def name (fresh "w"))
+  (def w (wait-val (+ 1 (rint 2)) ["a"]))
+  [["defn" name (sq "a") ;(if (chance 0.7) [(stmt ["a"])] []) ;(if (chance 0.5) [["string" w] (stmt ["a"])] [w])]
+   ["set" "wf" ["fiber/new" ["fn" "waits" (sq) [(pick helpers) "0"] [name (string (rint 9))] "0"]]]
+   ["resume" "wf"]])
+
+# A macro that fails as it expands, and forms that use it.
+(defn macro-forms [d]
+  (def name (fresh "mac"))
+  [["defmacro" name (sq "x" "&" "more") ;(fn-body d [])]
+   (case (rint 4)
+     0 [name "1"]
+     1 ["defn" (fresh "u") (sq "a") ["string" "a" [name "a" "2"]]]
+     2 ["print" ["let" (sq "v" "1") [name "v"]]]
+     ["each" "q" (sq "1") ["map" ["fn" (sq "z") [name "z"]] (sq "1")]])])
+
 (def macro-src ``
 (defmacro wrap [x] ~(do ,x))
 (defmacro twice [x]
@@ -313,19 +374,18 @@
     ~(let [,g 2] (apply ,f [,g]))))
 ``)
 
-# Janet marks a while frame as a tail call from the second iteration on, janetc never.
 (def top-src ``
 (defn show-top [frames]
   (each fr frames
     (unless (or (fr :c) (= (fr :source) "boot.janet") (nil? (fr :source)))
-      (print "T " (or (fr :name) "?") " " (fr :source-line) ":" (fr :source-column) " " (if (and (fr :tail) (not= (fr :name) "while")) "tail" "-")))))
+      (print "T " (or (fr :name) "?") " " (fr :source-line) ":" (fr :source-column) " " (if (fr :tail) "tail" "-")))))
 ``)
 (def show-src ``
 (defn show-frames [frames]
   (each fr frames
     (unless (or (fr :c) (= (fr :source) "boot.janet") (nil? (fr :source)) (= (fr :name) "thunk") (= (fr :name) "show-frames"))
       (print "F " (or (fr :name) "?") " " (fr :source) " " (fr :source-line) ":" (fr :source-column) " "
-             (if (and (fr :tail) (not= (fr :name) "while")) "tail" "-")))))
+             (if (fr :tail) "tail" "-")))))
 ``)
 
 (defn program [i]
@@ -337,6 +397,8 @@
   (set helpers @["inc"])
   (set macros? false)
   (set stacks? (chance 0.15))
+  (set evals? (chance 0.25))
+  (set sets? false)
   (def buf @"")
   (def file (string "t-" seed "-" i))
   (def mod? (chance 0.12))
@@ -377,10 +439,26 @@
     (def [forms name kind] (defn-fail (rint 4)))
     (write-forms buf forms)
     (array/push fails [name kind]))
+  (when (chance 0.15)
+    (buffer/push buf wait-src "\n")
+    (set sets? true)
+    (write-forms buf (wait-forms)))
   (def d (+ 1 (rint 3)))
   (def top (if (and hof (chance 0.5)) [(in hof 0) (fval d []) "3"] (raise d [])))
   (write-forms buf
-    (case (rint 17)
+    (case (rint 20)
+      # A macro sees no top-level set and cannot evaluate code (README.md).
+      17 (if (or evals? sets?) [top] (macro-forms (rint 4)))
+      18 (if mod? [(eval-fail d)]
+           (let [m (string "m-" seed "-" i)]
+             (def mb @"")
+             (write-forms mb (if (and (not evals?) (not sets?) (chance 0.4)) (macro-forms d) [["def" "loaded" "1"] (raise d [])]))
+             (spit (string dir "/" m ".janet") mb)
+             [(case (rint 4)
+                0 ["dofile" (string/format "%q" (string m ".janet"))]
+                1 ["string" ["dofile" (string/format "%q" (string m ".janet"))]]
+                2 ["require" (string/format "%q" (string "./" m))]
+                ["import" (string "./" m)])]))
       0 [["ev/go" ["fn" (sq) ;(fn-body d [])]] ["ev/sleep" "0"] ["print" "\"end\""]]
       1 [["ev/spawn" top] ["ev/sleep" "0"] top]
       2 [["def" "fib" ["fiber/new" ["fn" (sq) ;(fn-body d [])] ":e"]]

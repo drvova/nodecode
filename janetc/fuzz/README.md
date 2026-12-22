@@ -58,14 +58,17 @@ recursion, tail and other calls, closures, functions passed as values, `&`, `&op
 `&keys` parameters, destructuring, errors in the callbacks of map, filter, sort-by and the like
 and in every loop form, fibers and coroutines, re-raised and propagated errors, `try`, `protect`,
 `defer`, `with` and their relatives, tasks, user macros, threading macros, `short-fn`, imported
-modules (some fail while loading), and errors of builtins as well as `error`. Line breaks and
+modules (some fail while loading), macros that fail, code run by `eval`, `eval-string`, `compile`,
+`dofile` and `require`, fibers that wait for a child, and errors of builtins as well as `error`. Line breaks and
 columns are random. Some programs print `debug/stack` or `debug/stacktrace` on the way.
 
 `run.sh` ends with `$FUZZ_TRACES` of them (default 100, 0 for none), seeded with FIRST_SEED, and
-compares stdout, exit status and stderr without the frames of boot.janet and C functions; with
+compares stdout, exit status and stderr without the frames of boot.janet and C functions (for a
+program that evaluates code, those of its executable too, which interprets that code); with
 BATCHES 0 it runs only these. A program takes a fraction of a second, since each is small. One
 that differs is kept as `t-S-I.janet` (with the module `m-S-I.janet` it imports, if any).
 
 The generator avoids what is known to differ (README.md, "Limited VM introspection"): where a
-value is dropped only calls raise, and a tail call never has a wrong argument count. The
-"(tail call)" of a `while` frame is not compared.
+value is dropped only calls raise, and a tail call never has a wrong argument count. A
+macro does not fail in a program that evaluates code or assigns a top-level function, since a
+macro sees neither while the program is built, nor after forms that print, since it prints first.

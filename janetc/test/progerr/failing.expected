@@ -1,0 +1,5 @@
+loading
+error: in part
+  in part [failing.janet] on line 4, column 3
+  in thunk [failing.janet] (tail call) on line 5, column 9
+exit 1

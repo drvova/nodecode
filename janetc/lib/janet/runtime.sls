@@ -34,7 +34,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $arith-imm $splice-list $janetc/dict-into $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! $method-of $debug-frames $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jvar-ref jlate-ref jlate-set! jmodule-env! jimport! $arity-fail $setdyn $fiber/getenv $fiber/setenv
+    $arith-imm $splice-list $janetc/dict-into $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of $debug-frames $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jvar-ref jlate-ref jlate-set! jmodule-env! jimport! $arity-fail $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/builtin-names $os/open $method
@@ -980,6 +980,45 @@
   ;; the loop's body removes.
   (define (each-key t f)
     (vector-for-each (lambda (k) (when (hashtable-contains? t (jkey k)) (f k))) (dict-keys t)))
+  ;; $each, $eachk and $eachp for a loop Janet compiles as a function named while: every call of
+  ;; it but the first is a tail call there, so the first is made through jwhile-first, whose
+  ;; frame tells a stack trace so (tf-frames).
+  (define (while-over n x f)   ; n and x give the count and the ith element
+    (when (fx< 0 (n))
+      (jwhile-first f (x 0))
+      (let loop ([i 1]) (when (fx< i (n)) (f (x i)) (loop (fx+ i 1))))))
+  (define (while-over-list ls f)
+    (when (pair? ls) (jwhile-first f (car ls)) (for-each f (cdr ls))))
+  (define (while-over-keys t f)
+    (let loop ([ks (vector->list (dict-keys t))])
+      (cond [(null? ks) (void)]
+            [(hashtable-contains? t (jkey (car ks)))
+             (jwhile-first f (car ks))
+             (for-each (lambda (k) (when (hashtable-contains? t (jkey k)) (f k))) (cdr ks))]
+            [else (loop (cdr ks))])))
+  (define (jwhile-each ds f)
+    (cond [(jarray? ds) (while-over (lambda () (jarray-count ds)) (lambda (i) (vector-ref (jarray-data ds) i)) f)]
+          [(vector? ds) (while-over (lambda () (vector-length ds)) (lambda (i) (vector-ref ds i)) f)]
+          [(jfiber? ds)
+           (when (fiber-step! ds)
+             (jwhile-first f (jfiber-last ds))
+             (let loop () (when (fiber-step! ds) (f (jfiber-last ds)) (loop))))]
+          [(jbuffer? ds) (while-over (lambda () (jbuffer-len ds)) (lambda (i) (bytevector-u8-ref (jbuffer-bytes ds) i)) f)]
+          [(table? ds) (while-over-keys ds (lambda (k) (f (hashtable-ref ds (jkey k) jnil))))]
+          [else (while-over-list ($->list ds) f)])
+    jnil)
+  (define (jwhile-eachk ds f)
+    (cond [(jarray? ds) (while-over (lambda () (jarray-count ds)) (lambda (i) i) f)]
+          [(jbuffer? ds) (while-over (lambda () (jbuffer-len ds)) (lambda (i) i) f)]
+          [(table? ds) (while-over-keys ds f)]
+          [else (while-over-list (keys-of ds) f)])
+    jnil)
+  (define (jwhile-eachp ds f)
+    (cond [(or (jarray? ds) (jbuffer? ds)) (jwhile-eachk ds (lambda (i) (f (vector i ($getindex ds i)))))]
+          [(table? ds) (while-over-keys ds (lambda (k) (f (vector k (hashtable-ref ds (jkey k) jnil)))))]
+          [(jfiber? ds) (while-over-list (map (lambda (v) (vector 0 v)) ($->list ds)) f)]
+          [else (while-over-list (keys-of ds) (lambda (k) (f (vector k ($get ds k)))))])
+    jnil)
   (define ($slice-from ds i)
     ($getindex ds i)   ; fails for what has no elements
     (let ([l ($->list ds)]) (list->vector (if (> (length l) i) (list-tail l i) '()))))
@@ -2150,96 +2189,174 @@
   (define (jframe-pos! line col)
     (let ([fs (jframes-get)])
       (when (pair? fs) (let ([fr (car fs)]) (vector-set! fr 3 line) (vector-set! fr 4 col)))))
-  ;; Uncaught-error frames, for every program that does not use debug/stack (lower-program).
+  ;; Stack frames, for uncaught errors, debug/stack and debug/stacktrace.
   ;; Nothing is recorded on the call path: when an error leaves a fiber, fiber-failed! keeps
   ;; the continuation at the error (a tfk), and the frames are read from it only to print
-  ;; them. The program's calls carry source annotations whose position indexes its site table
-  ;; (jtf-sites!), so the inspector gives each return point's entry: #(kind fn line column),
-  ;; fn being #(name source tail? id ...) (lower-program, new-fn). Kinds: 0 a call in fn's body, 1 fn's own lambda (its
-  ;; code), 2 the tail-call marker, 3 a tail call of a top-level form (the thunk frame, which
-  ;; the callee replaces when it is a Janet function), 4 a top-level tail call of a boot.janet
-  ;; function, 5 a call standing for the resume of a fiber (jtry). A Janet function entered by
+  ;; them. Calls carry source annotations whose position indexes a table of sites, so the
+  ;; inspector gives each return point's entry: #(kind fn line column [waiting]), fn being
+  ;; #(name source tail? id ...) (lower.sls, mark-frames). Kinds: 0 a call in fn's body, 1 fn's
+  ;; own lambda (its code), 2 the tail-call marker, 3 a tail call of a top-level form (the thunk
+  ;; frame, which the callee replaces when it is a Janet function), 4 a top-level tail call of a
+  ;; boot.janet function, 5 a call standing for the resume of a fiber (jtry), 6 the first
+  ;; iteration of a loop that is a function in Janet. A Janet function entered by
   ;; a tail call from a function not so entered runs below a marker frame (%jtf-mark, the
   ;; program's), the "(tail call)" of Janet's trace; deeper tail calls of that chain reuse it
   ;; (jtf-ta / jtf-tb, %tf-fn in lower.sls).
-  ;; Prelude (boot.janet) functions have no source and are not printed.
+  ;; Prelude (boot.janet) functions have no source (#f) and are not printed; one compiled at run
+  ;; time without a source name has 'none.
+  ;; The program has one table (jtf-sites!), named janetc-sites. Code compiled while the program
+  ;; runs, and macros while one is built, have a table each, found through the source file
+  ;; descriptor of their annotations (jtf-eval-sites!). Chez's interpreter, which runs evaluated
+  ;; code in an executable, keeps no annotations: there a call that is not a tail call is made
+  ;; through japp, whose frame holds the call's entry (a jtf-mark).
   (define tf-sites #f)
   (define (jtf-sites! v) (set! tf-sites v))
-  (define-record-type tfk (fields k) (sealed #t))
+  (define tf-eval-sites (make-weak-eq-hashtable))
+  (define (jtf-eval-sites! sfd v)
+    (unless tf-sites (set! tf-sites '#()))
+    (with-mutex tf-eval-lock (hashtable-set! tf-eval-sites sfd v)))
+  (define tf-eval-lock (make-mutex))
+  ;; own?: whether the call is in the function's own lambda (see tf-items).
+  (define-record-type (jtf-mark make-jtf-mark jtf-mark?) (fields entry own?) (sealed #t))
+  ;; (f arg ...), below a frame that holds the mark m until f returns.
+  (define mark-dropped (list #f))
+  (define japp
+    (let-syntax ([call (syntax-rules () [(_ m e) (let ([r e]) (if (eq? m mark-dropped) jnil r))])])
+      (case-lambda
+        [(m f) (call m (f))]
+        [(m f a) (call m (f a))]
+        [(m f a b) (call m (f a b))]
+        [(m f a b c) (call m (f a b c))]
+        [(m f . args) (call m (apply f args))])))
+  ;; What %jtf-mark is in the program, for code compiled while it runs.
+  ;; In a box, so that Chez does not inline the call, which would leave no such frame.
+  (define marked (box japp))
+  (define tail-mark (make-jtf-mark '#(2 #f 0 0) #f))
+  (define (jtf-tail-mark s t th) (set! jtf-tb s) (let ([r ((unbox marked) tail-mark th t)]) (set! jtf-tb #f) r))
+  (define first-mark (make-jtf-mark '#(6 #f 0 0) #f))
+  (define jwhile-first
+    (case-lambda [(f) ((unbox marked) first-mark f)] [(f x) ((unbox marked) first-mark f x)]))
+  ;; A continuation whose frames can be read. The outermost base frames are not the fiber's
+  ;; (a macro's caller). use: current for the running fiber's, waiting for those of a fiber that
+  ;; waits for a child it resumed, or #f.
+  (define-record-type tfk (fields k base use) (sealed #t))
+  (define (tfk-waiting? tk) (eq? (tfk-use tk) 'waiting))
   (define (tf-entry so)
     (and so
-         (let ([sfd (source-object-sfd so)] [i (source-object-bfp so)])
-           (and (equal? (source-file-descriptor-path sfd) "janetc-sites")
-                tf-sites (fixnum? i) (fx< -1 i (vector-length tf-sites))
-                (vector-ref tf-sites i)))))
+         (let* ([sfd (source-object-sfd so)] [i (source-object-bfp so)]
+                [sites (and tf-sites (equal? (source-file-descriptor-path sfd) "janetc-sites")
+                            (or (with-mutex tf-eval-lock (hashtable-ref tf-eval-sites sfd #f)) tf-sites))])
+           (and sites (fixnum? i) (fx< -1 i (vector-length sites)) (vector-ref sites i)))))
   ;; Annotated return points of k, innermost first: a marker's index, or #(entry own? insp index),
-  ;; index counting all of k's frames, own? when the
+  ;; index counting k's frames, own? when the
   ;; frame is the function's own lambda (not a lambda of janetc's or Chez's inside it), insp
-  ;; the frame's inspector object (debug/stack reads its variables).
-  (define (tf-items k)
-    (let loop ([i (inspect/object k)] [n 0] [acc '()])
-      (if (and (fx< n 1000000) (eq? (i 'type) 'continuation))
-          (let ([e (tf-entry (i 'source-object))]
-                [c (tf-entry (let ([ci (i 'code)]) (and ci (ci 'source-object))))])
-            (loop (i 'link) (fx+ n 1)
-                  (cond [(and e (fx= (vector-ref e 0) 2)) (cons n acc)]
-                        [e (cons (vector e (and c (fx= (vector-ref c 0) 1)
-                                                (eq? (vector-ref (vector-ref c 1) 3) (vector-ref (vector-ref e 1) 3)))
-                                         i n)
-                                 acc)]
-                        ;; A call of a construct's own (guard, parameterize) in a function: the
-                        ;; function's frame, at no position.
-                        [(and c (fx= (vector-ref c 0) 1)) (cons (vector (vector 0 (vector-ref c 1) 0 0) #t i n) acc)]
-                        [else acc])))
-          (reverse acc))))
-  ;; The frames of k, innermost first, as display-frames takes them. One Janet call is the
+  ;; the frame's inspector object (debug/stack reads its variables). Between a call made through
+  ;; japp and the next marked call the frames of Chez's interpreter running the function, which
+  ;; have no name or are named t, are not counted.
+  (define (tf-items tk)
+    (define (frame-mark i ci)   ; the mark a frame of japp holds
+      (and ci (equal? (ci 'name) "japp")
+           (let loop ([j 0])
+             (and (fx< j (i 'length))
+                  (let ([x (((i 'ref j) 'ref) 'value)]) (if (jtf-mark? x) x (loop (fx+ j 1))))))))
+    (let ([k (inspect/object (tfk-k tk))])
+      (let loop ([i k] [left (if (eq? (k 'type) 'continuation) (fx- (fxmin 1000000 (k 'depth)) (tfk-base tk)) 0)]
+                 [n 0] [in-japp? #f] [acc '()])
+        (if (and (fx> left 0) (eq? (i 'type) 'continuation))
+            (let* ([ci (i 'code)] [m (frame-mark i ci)]
+                   [e (if m (jtf-mark-entry m) (tf-entry (i 'source-object)))]
+                   [c (and ci (not m) (tf-entry (ci 'source-object)))])
+              (define (next in-japp? item) (loop (i 'link) (fx- left 1) (fx+ n 1) in-japp? (cons item acc)))
+              (cond [(and e (fx= (vector-ref e 0) 2)) (next #f n)]
+                    [m (next #t (vector e (jtf-mark-own? m) i n))]
+                    [e (next #f (vector e (and c (fx= (vector-ref c 0) 1)
+                                               (eqv? (vector-ref (vector-ref c 1) 3) (vector-ref (vector-ref e 1) 3)))
+                                        i n))]
+                    ;; A call of a construct's own (guard, parameterize) in a function: the
+                    ;; function's frame, at no position.
+                    [(and c (fx= (vector-ref c 0) 1)) (next #f (vector (vector 0 (vector-ref c 1) 0 0) #t i n))]
+                    [else (loop (i 'link) (fx- left 1) (if (and in-japp? ci (member (ci 'name) '(#f "t"))) n (fx+ n 1)) in-japp? acc)]))
+            (reverse acc)))))
+  ;; The frames of tk, innermost first, as display-frames takes them. One Janet call is the
   ;; frames of its function's inner lambdas, then its own frame. With make, each frame is
   ;; (make entry tail? insps) instead, insps the inspector objects of the call's frames,
   ;; innermost first.
   (define tf-frames
     (case-lambda
-      [(k) (tf-frames k #f)]
-      [(k make)
+      [(tk) (tf-frames tk #f)]
+      [(tk make)
        (define (frame e tail? insps)
          (if make
              (make e tail? insps)
              (let ([d (vector-ref e 1)])
                (vector #f (vector-ref d 0) #f (vector-ref e 2) (vector-ref e 3) (vector-ref d 1) (or tail? (vector-ref d 2))))))
-       ;; Below a module's thunk are the thunks of the forms that imported it (lower-program,
+       ;; Below a module's thunk are the thunks of the forms that imported it (lower.sls,
        ;; module-thunk), which its code, spliced into the program, does not run in.
        (define (importers e out)
          (let ([d (vector-ref e 1)])
            (if (and (not make) (vector-ref d 6))
                (let ([i (vector-ref d 6)]) (importers i (cons (frame i (vector-ref (vector-ref i 1) 2) '()) out)))
                out)))
-       ;; The frame of e, and below the frame of a loop function (lower-program, while-desc)
-       ;; those of the function it is in.
-       (define (frames e tail? insps out)
-         (let ([up (vector-ref (vector-ref e 1) 7)])
+       ;; The frame of e, and below the frame of a loop function (lower.sls, while-desc)
+       ;; those of the function it is in. firsts: the loops in their first iteration; the
+       ;; function tail calls itself for the others.
+       (define (frames e tail? firsts insps out)
+         (let* ([d (vector-ref e 1)] [up (vector-ref d 7)])
            (if up
-               (frames up tail? insps (cons (frame e #f insps) out))
+               (frames up tail? firsts insps (cons (frame e (not (memq d firsts)) insps) out))
                (importers e (cons (frame e tail? insps) out)))))
+       ;; The call a waiting fiber made last, where Janet's frame still is (lower.sls, note-waits).
+       (define (waiting e)
+         (if (fx> (vector-length e) 4)
+             (vector (vector-ref e 0) (vector-ref e 1) (car (vector-ref e 4)) (cdr (vector-ref e 4)))
+             e))
        (define (entry it) (vector-ref it 0))
+       (define (kind it) (vector-ref (entry it) 0))
        (define (own? it) (vector-ref it 1))
        (define (fn-id e) (vector-ref (vector-ref e 1) 3))
-       (let loop ([items (tf-items k)] [after-mark? #f] [out '()])
+       (define current? (eq? (tfk-use tk) 'current))
+       ;; What a try runs is a fiber of its own in Janet: the running fiber is that of the
+       ;; innermost try, and debug/stack of another fiber starts below its last one.
+       (define (below-tries items)
+         (let loop ([is items] [out items])
+           (cond [(null? is) out]
+                 [(and (vector? (car is)) (fx= (kind (car is)) 5)) (loop (cdr is) is)]
+                 [else (loop (cdr is) out)])))
+       (let loop ([items (let ([items (tf-items tk)]) (if (and make (not current?)) (below-tries items) items))] [after-mark? #f] [out '()])
          (cond [(null? items) (reverse out)]
                [(fixnum? (car items)) (loop (cdr items) #t out)]
-               ;; debug/stack stops where Janet's fiber does.
-               [(and make (fx= (vector-ref (entry (car items)) 0) 5)) (reverse out)]
+               [(and current? (fx= (kind (car items)) 5)) (reverse out)]
                [else
-                (let ([e (entry (car items))])
+                (let ([e (let ([e (entry (car items))]) (if (and (tfk-waiting? tk) (null? out)) (waiting e) e))])
                   (case (vector-ref e 0)
                     [(3) (loop (cdr items) #f (importers e (if after-mark? out (cons (frame e #t (list (vector-ref (car items) 2))) out))))]
                     [(4) (loop (cdr items) #f (importers e out))]
+                    [(6) (loop (cdr items) after-mark? out)]
                     [else
                      ;; A marker right below the call's frame is the call's; one farther is that of
                      ;; a boot.janet function (map, update...) tail-called there, which called it.
-                     (let absorb ([rest (cdr items)] [own (own? (car items))] [insps (list (vector-ref (car items) 2))] [at (vector-ref (car items) 3)])
-                       (if (and (not own) (pair? rest) (vector? (car rest)) (memv (vector-ref (entry (car rest)) 0) (if make '(0) '(0 5)))
-                                (eqv? (fn-id (entry (car rest))) (fn-id e)))
-                           (absorb (cdr rest) (own? (car rest)) (cons (vector-ref (car rest) 2) insps) (vector-ref (car rest) 3))
-                           (loop rest #f (frames e (and (pair? rest) (eqv? (car rest) (fx+ at 1))) (reverse insps) out))))]))]))]))
+                     ;; d: the function, or the loop function, of the call absorbed last.
+                     (let absorb ([rest (cdr items)] [own (own? (car items))] [insps (list (vector-ref (car items) 2))] [at (vector-ref (car items) 3)]
+                                  [d (vector-ref e 1)] [firsts '()])
+                       (cond [(and (not own) (pair? rest) (vector? (car rest)) (fx= (kind (car rest)) 6))
+                              ;; The next call is the loop's.
+                              (absorb (cdr rest) #f insps (vector-ref (car rest) 3) d (cons (vector-ref (entry (cadr rest)) 1) firsts))]
+                             [(and (not own) (pair? rest) (vector? (car rest)) (memv (kind (car rest)) (if current? '(0) '(0 5)))
+                                   (eqv? (fn-id (entry (car rest))) (fn-id e)))
+                              (absorb (cdr rest) (own? (car rest)) (cons (vector-ref (car rest) 2) insps) (vector-ref (car rest) 3)
+                                      (vector-ref (entry (car rest)) 1) firsts)]
+                             [else
+                              (loop rest #f (frames e (and (pair? rest) (eqv? (car rest) (fx+ at 1))) firsts (reverse insps) out))]))]))]))]))
+  ;; In a program that uses debug/stack: jlive's arguments stay in the frame until the call, and
+  ;; jself's result, the running function, is a value Chez does not know (lower.sls, mark-frames).
+  (define jlive
+    (case-lambda [(a) (void)] [(a b) (void)] [(a b c) (void)] [(a b c d) (void)] [(a b c d e) (void)] [(a . more) (void)]))
+  (define (jself f) f)
+  ;; Whether the program, or code it evaluated, refers to debug/stack, so that code evaluated from
+  ;; now on needs those calls too.
+  (define keep-locals? #f)
+  (define (jkeep-locals!) (set! keep-locals? #t))
+  (define (jkeep-locals?) keep-locals?)
   ;; The method a method call in tail position calls ($method without the call).
   (define ($method-of name x)
     (let ([m ($get x name)])
@@ -2260,16 +2377,17 @@
                  (unless (or (not (vector? fr)) (and (fx= (vector-length fr) 7) (not (vector-ref fr 5))))
                   (display "  in " o)
                   (display (or (vector-ref fr 1) "<anonymous>") o)
-                  (when (vector-ref fr 5) (display " [" o) (display (vector-ref fr 5) o) (display "]" o))
+                  (when (string? (vector-ref fr 5)) (display " [" o) (display (vector-ref fr 5) o) (display "]" o))
                   (when (and (fx= (vector-length fr) 7) (vector-ref fr 6)) (display " (tail call)" o))
-                  (when (fx> (vector-ref fr 3) 0)
+                  ;; A function without a source name has no source map either.
+                  (unless (or (fx= (vector-ref fr 3) 0) (eq? (vector-ref fr 5) 'none))
                     (display " on line " o) (display (vector-ref fr 3) o)
                     (display ", column " o) (display (vector-ref fr 4) o))
                   (newline o)))
                    (if (tfk? fr)
                        (begin (when (trace-env-on? "JANETC_TRACE_FORCE_FAIL")
                                 (error 'tf-frames "forced failure (JANETC_TRACE_FORCE_FAIL)"))
-                              (tf-frames (tfk-k fr)))
+                              (tf-frames fr))
                        (list fr))))
                 frames)
       (get)))
@@ -2289,9 +2407,8 @@
   ;; has :name, :source, :source-line and :source-column (the position of the call the frame
   ;; is making, from the program's site table; prelude functions have no source), :tail when
   ;; Janet would have made the frame by a tail call, :locals (the frame's Janet variables, its
-  ;; parameters, locals and the captured ones, that Chez keeps live at that call: a variable
-  ;; the function does not use after the call may be missing), and :function when the closure
-  ;; can be found (the frame's own closure, a live variable holding it, or a binding of the
+  ;; parameters, locals and the captured ones, which jlive keeps live), and :function when the
+  ;; closure can be found (the frame's own closure, a live variable holding it, or a binding of the
   ;; environment for a function with no captures). The cost is paid only by a debug/stack
   ;; call: one continuation capture and an inspector walk of its frames.
   (define dbg-code-closures (make-weak-eq-hashtable))
@@ -2325,56 +2442,67 @@
     (let* ([d (vector-ref e 1)] [t (new-table)] [loc (new-table)]
            [own (car (last-pair insps))]
            [code (guard (c [#t #f]) (let ([ci (own 'code)]) (and ci (ci 'value))))]
+           ;; debug/stack is a C function in Janet.
+           [c? (and (equal? (vector-ref d 0) "debug/stack") (not (string? (vector-ref d 1))))]
            [fn #f])
+      (define (absent? n) (eq? (hashtable-ref loc n missing) missing))
       (define (cand! f) (when (and (not fn) (procedure? f) code (eq? (dbg-code-of f) code)) (set! fn f)))
+      ;; The locals the function has (lower.sls, read-locals), as far as they are bound here.
+      (define (local! v)
+        (let* ([v (v)] [x ((v 'ref) 'value)] [n (dbg-name->symbol (v 'name))])
+          (cand! x)
+          (when (and n (memq n (vector-ref d 4))) ($put loc n (if (jcell? x) (jcell-ref x) x)))))
+      (define (locals-of! i)
+        (guard (c [#t (void)])
+          (let loop ([j (fx- (i 'length) 1)])
+            (when (fx>= j 0) (local! (lambda () (i 'ref j))) (loop (fx- j 1))))))
       (guard (c [#t (void)]) (let ([ci (own 'closure)]) (when ci (cand! (ci 'value)))))
       ;; Outer frames first, so an inner lambda's binding of a name wins.
-      (for-each
-        (lambda (i)
-          (guard (c [#t (void)])
-            (let loop ([j (fx- (i 'length) 1)])
-              (when (fx>= j 0)
-                (let* ([v (i 'ref j)] [x ((v 'ref) 'value)] [n (dbg-name->symbol (v 'name))])
-                  (cand! x)
-                  (when n ($put loc n (if (jcell? x) (jcell-ref x) x))))
-                (loop (fx- j 1))))))
-        (reverse insps))
-      ;; Locals bound to literal constants, which Chez folds away (lower-program, fn-consts).
-      (for-each (lambda (c) (when (eq? (hashtable-ref loc (car c) missing) missing) ($put loc (car c) (cdr c))))
-                (vector-ref d 4))
+      (for-each locals-of! (reverse insps))
       (when (and (not fn) code)
         (set! fn (hashtable-ref dbg-code-closures code #f))
         (unless fn (dbg-scan-env!) (set! fn (hashtable-ref dbg-code-closures code #f))))
-      (when fn ($put t ($kw "function") fn))
+      (when (and fn (not c?))
+        ($put t ($kw "function") fn)
+        ;; Its own name, and what it captured.
+        (when (vector-ref d 0)
+          (let ([n (string->symbol (vector-ref d 0))])
+            (when (and (memq n (vector-ref d 4)) (absent? n)) ($put loc n fn))))
+        (let ([before (hashtable-copy loc #f)])
+          (locals-of! (inspect/object fn))
+          (vector-for-each (lambda (k) ($put loc k (hashtable-ref before k jnil))) (hashtable-keys before))))
       (when (vector-ref d 0) ($put t ($kw "name") (vector-ref d 0)))
-      (when (vector-ref d 1) ($put t ($kw "source") (vector-ref d 1)))
-      (cond [(fx> (vector-ref e 2) 0)
+      (when (string? (vector-ref d 1)) ($put t ($kw "source") (vector-ref d 1)))
+      (cond [(eq? (vector-ref d 1) 'none) (void)]
+            [(not (fx= (vector-ref e 2) 0))
              ($put t ($kw "source-line") (vector-ref e 2))
              ($put t ($kw "source-column") (vector-ref e 3))]
-            ;; Before its first call a frame is at its function form (lower-program, fn-form-pos).
+            ;; Before its first call a frame is at its function form (mark-frames, fn-form-pos).
             [(pair? (vector-ref d 5))
              ($put t ($kw "source-line") (car (vector-ref d 5)))
              ($put t ($kw "source-column") (cdr (vector-ref d 5)))])
       (when (or tail? (vector-ref d 2)) ($put t ($kw "tail") #t))
-      ($put t ($kw "locals") loc)
+      (if c? ($put t ($kw "c") #t) ($put t ($kw "locals") loc))
       t))
-  ;; The continuation holding fb's frames, or #f. k is that of the caller, the running fiber's.
+  ;; The tfk of the continuation holding fb's frames, or #f. k is that of the caller, the
+  ;; running fiber's.
   (define (fiber-frames-k fb k)
     (cond [(not tf-sites) #f]
-          [(or (eq? fb current-fiber) (and (eq? fb jnil) (not current-fiber))) k]
+          [(or (eq? fb current-fiber) (and (eq? fb jnil) (not current-fiber))) (make-tfk k (if (jfiber? fb) (fiber-base fb) 0) 'current)]
           [(jfiber? fb)
            (let ([fs (jfiber-frames fb)] [k (jfiber-k fb)])
-             (cond [(eq? (jfiber-status fb) 'error) (and (pair? fs) (tfk? (car fs)) (tfk-k (car fs)))]
+             (cond [(eq? (jfiber-status fb) 'error) (and (pair? fs) (tfk? (car fs)) (car fs))]
                    [(and k (memq (jfiber-status fb) '(debug pending user0 user1 user2 user3 user4 user5 user6 user7 user8 user9))
                          (guard (c [#t #f]) (eq? ((inspect/object k) 'type) 'continuation)))
-                    k]
+                    (make-tfk k (fiber-base fb) #f)]
                    ;; A fiber waiting for a child it resumed: its frames are in the
                    ;; continuation the child returns to.
-                   [(and (eq? (jfiber-status fb) 'alive) (resumed-child fb)) => jfiber-caller]
+                   [(and (eq? (jfiber-status fb) 'alive) (resumed-child fb))
+                    => (lambda (child) (make-tfk (jfiber-caller child) (fiber-base fb) 'waiting))]
                    [else #f]))]
           [else #f]))
   (define ($debug-frames fb)
-    (define (frames k)
+    (define (frames tk)
       (guard (c [#t (when (trace-env-on? "JANETC_TRACE_DEBUG")
                       (guard (c2 [#t #f])
                         (let ([e (current-error-port)])
@@ -2384,8 +2512,8 @@
                     '#()])
         (list->vector
           (map (lambda (fr) (dbg-frame-table (vector-ref fr 0) (vector-ref fr 1) (vector-ref fr 2)))
-               (tf-frames k vector)))))
-    (let ([k (fiber-frames-k fb (call/cc (lambda (k) k)))]) (if k (frames k) '#())))
+               (tf-frames tk vector)))))
+    (let ([tk (fiber-frames-k fb (call/cc (lambda (k) k)))]) (if tk (frames tk) '#())))
   ;; debug/stacktrace: debug.c janet_stacktrace_ext, to (dyn :err). A failed fiber's trace
   ;; starts with those of the child fibers the error came through. The error line, printed when
   ;; a prefix is given, goes before the first frame, so a finished fiber has none.
@@ -2395,8 +2523,12 @@
       [(fb err) ($debug/stacktrace fb err jnil)]
       [(fb err prefix)
        (unless (jfiber? fb) (jfail "bad slot #0, expected fiber, got ~a" ($describe fb)))
-       (let* ([k (fiber-frames-k fb (call/cc (lambda (k) k)))]
-              [frames (cond [(not k) '()] [(eq? (jfiber-status fb) 'error) (chain-frames fb)] [else (signal-frames fb k)])]
+       (let* ([k (call/cc (lambda (k) k))]
+              [tk (fiber-frames-k fb k)]
+              [frames (cond [(not tk) '()]
+                            [(eq? (jfiber-status fb) 'error) (chain-frames fb)]
+                            [(tfk-waiting? tk) (waiting-frames fb k)]
+                            [else (signal-frames fb tk)])]
               [color? (jtruthy ($dyn ($kw "err-color")))]
               [lines (let-values ([(o get) (open-string-output-port)]) (display-frames frames o) (get))])
          ($eprin (if color? "\x1b;[31m" "")
@@ -2631,12 +2763,31 @@
     (let ([fs (jfiber-frames fb)]) (if (pair? fs) (append (cdr fs) (list (car fs))) '())))
   ;; The same for a fiber that a signal suspended: the children the signal passed through, then
   ;; its own, from the continuation k.
-  (define (signal-frames fb k)
+  (define (signal-frames fb tk)
     (let ([fs (jfiber-frames fb)])
-      (append (if (pair? fs) (cdr fs) '()) (if k (list (make-tfk k)) '()))))
+      (append (if (pair? fs) (cdr fs) '()) (if tk (list tk) '()))))
+  ;; The same for a fiber waiting for the child it resumed, whose own children come first, down
+  ;; to the running fiber; k is its continuation.
+  (define (waiting-frames fb k)
+    (let loop ([fb fb] [out '()])
+      (let ([tk (fiber-frames-k fb k)])
+        (cond [(not tk) out]
+              [(tfk-waiting? tk) (loop (resumed-child fb) (cons tk out))]
+              [else (cons (make-tfk (tfk-k tk) (tfk-base tk) #f) out)]))))
+  ;; The stack trace of a failed fiber, as text.
+  (define (jfiber-trace fb)
+    (call-with-string-output-port (lambda (o) (display-frames (chain-frames fb) o))))
+  ;; The fiber of a macro that raised c, as compile gives it (compile.c, macrofiber): failed, its
+  ;; frames read from k down to the caller of the macro, whose continuation is below.
+  (define (macro-fiber c k below)
+    (let ([fb (make-jfiber void 0 #f #f 'error c jnil sig-error jnil #f #f)])
+      (jfiber-frames-set! fb
+        (cons (make-tfk k (frame-depth below) #f)
+              (if (and failed-frames (eq? (car failed-frames) c)) (cdr failed-frames) '())))
+      fb))
   (define (fiber-failed! fb c)
     (when tf-sites
-      (jfiber-frames-set! fb (cons (make-tfk (call/cc (lambda (k) k)))
+      (jfiber-frames-set! fb (cons (make-tfk (call/cc (lambda (k) k)) (fiber-base fb) #f)
                                    (if (and failed-frames (eq? (car failed-frames) c)) (cdr failed-frames) '())))
       (set! failed-frames (cons c (chain-frames fb))))
     (jfiber-error-set! fb c) (jfiber-sig-set! fb sig-error) (jfiber-status-set! fb 'error)
@@ -2656,8 +2807,19 @@
   (define (fiber-start fb val)
     (if base-launch
         (base-launch (cons fb val))
-        ;; Outside jmain (macros at compile time): a handler per fiber.
-        ((jfiber-caller fb) (guard (c [#t (fiber-failed! fb c)]) (fiber-body fb val)))))
+        ;; Outside jmain (macros at compile time): a handler per fiber, whose frames end where it
+        ;; starts.
+        ((jfiber-caller fb)
+         ((call/cc
+            (lambda (below)
+              (hashtable-set! fiber-bases fb (frame-depth below))
+              (with-exception-handler
+                (lambda (c) (let ([v (fiber-failed! fb c)]) (below (lambda () v))))
+                (lambda () (let ([v (fiber-body fb val)]) (lambda () v))))))))))
+  (define (frame-depth k) ((inspect/object k) 'depth))
+  ;; The base (tfk) of the frames of a fiber started so; a fiber of a program has only its own.
+  (define fiber-bases (make-weak-eq-hashtable))
+  (define (fiber-base fb) (hashtable-ref fiber-bases fb 0))
   (define (fiber-error-handler c)
     (let ([fb current-fiber])
       (if fb

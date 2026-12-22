@@ -1,0 +1,47 @@
+none before
+- first-thing 18:13
+alive: none before
+  in look [waiting.janet] (tail call) on line 12, column 3
+  in first-thing [waiting.janet] on line 18, column 13
+a call before
+- after-call 24:7
+alive: a call before
+  in look [waiting.janet] (tail call) on line 12, column 3
+  in after-call [waiting.janet] on line 24, column 7
+in a loop
+- looping 29:16
+alive: in a loop
+  in look [waiting.janet] on line 12, column 3
+  in coro [waiting.janet] on line 29, column 31
+  in looping [waiting.janet] on line 29, column 16
+in a loop
+- looping 29:16
+alive: in a loop
+  in look [waiting.janet] on line 12, column 3
+  in coro [waiting.janet] on line 29, column 31
+  in looping [waiting.janet] on line 29, column 16
+in a function
+- below 36:7
+- above 39:13
+alive: in a function
+  in look [waiting.janet] (tail call) on line 12, column 3
+  in below [waiting.janet] on line 36, column 7
+  in above [waiting.janet] on line 39, column 13
+outerouter
+error: 0
+  in while [waiting.janet] on line 49, column 17
+  in closing [waiting.janet] (tail call) on line 47, column 3
+error: 1
+  in while [waiting.janet] (tail call) on line 49, column 17
+  in closing [waiting.janet] (tail call) on line 47, column 3
+error: 0
+  in while [waiting.janet] on line 57, column 17
+  in counting [waiting.janet] (tail call) on line 54, column 3
+error: 3
+  in while [waiting.janet] (tail call) on line 57, column 17
+  in counting [waiting.janet] (tail call) on line 54, column 3
+error: twice
+  in while [waiting.janet] (tail call) on line 66, column 29
+  in while [waiting.janet] (tail call) on line 64, column 5
+  in twice [waiting.janet] on line 62, column 3
+  in thunk [waiting.janet] (tail call) on line 67, column 9

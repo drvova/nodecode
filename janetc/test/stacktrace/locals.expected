@@ -1,0 +1,70 @@
+plain
+- here function
+    title = "plain"
+- plain function
+    before = 2
+    lit = 5
+    n = 7
+    x = 1
+    y = 2
+after
+- here function
+    title = "after"
+- plain function
+    after = 11
+    before = 2
+    lit = 5
+    n = 7
+    x = 1
+    y = 2
+rest
+- here function
+    title = "rest"
+- <anonymous> function
+    k = 7
+    p = {:k 7}
+    rest = (8 9)
+captured
+- here function
+    title = "captured"
+- inner function
+    m = 4
+    q = 2
+- <anonymous> function
+    inner = function
+    m = 4
+recursion
+- here function
+    title = "recursion"
+- rec function
+    n = 0
+    rec = function
+- rec function
+    n = 1
+    rec = function
+    z = 1
+- rec function
+    n = 2
+    rec = function
+    z = 2
+in scope
+- here function
+    title = "in scope"
+- scopes function
+    a = 3
+    b = 6
+out of scope
+- here function
+    title = "out of scope"
+- scopes function
+    a = 3
+suspended
+- gen function
+    s = "x"
+    state = 1
+again
+- gen function
+    s = "x"
+    state = 2
+error: end
+  in thunk [locals.janet] (tail call) on line 51, column 9

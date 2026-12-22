@@ -52,8 +52,7 @@ if [ "$traces" -gt 0 ]; then
   finish() {
     echo "exit status $1" >>"$2"
     sed -E -e '/^  in .* \[(boot\.janet|src\/core\/[a-z0-9_]+\.[ch])\]( |$)/d' "$3" >>"$2"
-    # Janet marks a while frame as a tail call from the second iteration on, janetc never.
-    sed -i -E -e 's/0x[0-9A-Fa-f]+/0xADDR/g' -e 's/^(  in while \[[^]]*\]) \(tail call\)/\1/' "$2"
+    sed -i -E -e 's/0x[0-9A-Fa-f]+/0xADDR/g' "$2"
     rm -f "$3"
   }
   bad=0
@@ -63,6 +62,13 @@ if [ "$traces" -gt 0 ]; then
     finish $? "$out/$t.janet.out" "$out/$t.err"
     (cd "$out" && $limit ${SCHEME:-scheme} --script "$root/janetc.ss" run "$t.janet") >"$out/$t.janetc.out" 2>"$out/$t.err"
     finish $? "$out/$t.janetc.out" "$out/$t.err"
+    # Evaluated code runs on Chez's compiler there, and on its interpreter in an executable.
+    if grep -q -e eval -e compile -e dofile -e require "$out/$t.janet" && [ "$(tail -n +2 "$out/$t.janetc.out" | grep -c 'compile error')" = 0 ]; then
+      (cd "$out" && jc build "$t.janet" -o "$t.build" --exe >/dev/null && $limit "./$t.build/$t") >"$out/$t.exe.out" 2>"$out/$t.err"
+      finish $? "$out/$t.exe.out" "$out/$t.err"
+      cmp -s "$out/$t.janet.out" "$out/$t.exe.out" || cp "$out/$t.exe.out" "$out/$t.janetc.out"
+      rm -f "$out/$t.exe.out"
+    fi
     rm -rf "$out/$t.build"
     if cmp -s "$out/$t.janet.out" "$out/$t.janetc.out"; then
       rm -f "$out/$t.janet" "$out/$t.janet.out" "$out/$t.janetc.out" "$out/m-$first-$i.janet" "$out/n-$first-$i.janet"

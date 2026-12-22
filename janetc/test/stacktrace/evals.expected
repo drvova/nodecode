@@ -1,0 +1,28 @@
+error: bad
+  in bad [eval] on line 3, column 42
+  in try [evals.janet] on line 4, column 15
+error: could not find method :+ for 1 or :r+ for nil
+  in inner [eval] on line 5, column 34
+  in thunk [eval] (tail call) on line 5, column 53
+error: two
+  in two [eval] on line 3, column 3
+  in thunk [eval] (tail call) on line 4, column 9
+error: zero
+  in t [eval] (tail call) on line 1, column 25
+  in thunk [eval] (tail call) on line 2, column 1
+error: compiled
+  in thunk [named] (tail call) on line 8, column 33
+error: out
+  in out [evals.janet] (tail call) on line 10, column 22
+  in try [evals.janet] on line 12, column 15
+error: kid
+  in kid [eval] on line 14, column 60
+  in thunk [eval] (tail call) on line 14, column 22
+  in try [evals.janet] on line 14, column 15
+error: 2
+  in while [eval] (tail call) on line 15, column 76
+  in loops [eval] (tail call) on line 15, column 32
+error: end
+  in g [eval] on line 17, column 36
+  in thunk [eval] (tail call) on line 17, column 60
+  in thunk [evals.janet] (tail call) on line 17, column 9

@@ -351,22 +351,6 @@
         (for-each (lambda (f) (pretty-print f p)) stripped)))
     'replace))
 
-;; Call sites and lambdas the lowering marks (%ann i e) for uncaught-error stack traces
-;; (lower-program) become Chez annotations whose source position is i, an index into the
-;; program's site table; with inspector information, each return point keeps its call's.
-;; Returns the annotated forms and the plain ones.
-(define sites-sfd (make-source-file-descriptor "janetc-sites" (open-bytevector-input-port (bytevector))))
-(define (annotate-sites x)
-  (cond [(and (pair? x) (eq? (car x) '%ann) (pair? (cdr x)) (fixnum? (cadr x)) (pair? (cddr x)) (null? (cdddr x)))
-         (let-values ([(a s) (annotate-sites (caddr x))])
-           (values (make-annotation a (make-source-object sites-sfd (cadr x) (+ (cadr x) 1)) s) s))]
-        [(and (pair? x) (eq? (car x) 'quote)) (values x x)]
-        [(pair? x)
-         (let-values ([(a1 s1) (annotate-sites (car x))] [(a2 s2) (annotate-sites (cdr x))])
-           (values (if (and (eq? a1 (car x)) (eq? a2 (cdr x))) x (cons a1 a2))
-                   (if (and (eq? s1 (car x)) (eq? s2 (cdr x))) x (cons s1 s2))))]
-        [else (values x x)]))
-
 (define (run-cmd fmt . args)
   (let ([cmd (apply format fmt args)])
     (unless (zero? (system cmd)) (error 'janetc "command failed" cmd))))

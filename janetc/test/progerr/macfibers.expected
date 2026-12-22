@@ -1,0 +1,20 @@
+suspended
+- kid 9:25
+running
+- kid 10:41
+failed
+- kid 11:33
+waiting
+- above 22:35
+in with
+- with 26:44
+pending: why
+  in kid [macfibers.janet] on line 9, column 25
+error: why
+  in kid [macfibers.janet] on line 11, column 33
+alive: why
+  in coro [macfibers.janet] on line 23, column 41
+  in above [macfibers.janet] on line 22, column 35
+error: end
+  in thunk [macfibers.janet] (tail call) on line 29, column 1
+exit 1

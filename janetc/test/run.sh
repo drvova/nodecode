@@ -151,9 +151,11 @@ for src in "$root"/test/progerr/*.janet; do
     echo "FAIL progerr $name"; diff "$work/pe.all" "$exp" || true; status=1
   fi
   if grep -q '^[^ ]*: \(compile\|parse\) error: ' "$exp"; then
+    # Its reports: the errors and warnings, with the frames of a macro that failed.
+    awk '/^  in / { if (on) print; next } { on = /^[^ ]*: (compile|parse) (error|warning)/ } on' "$exp" >"$work/pe.exp"
     rc=0
     (cd "$root/test/progerr" && ${SCHEME:-scheme} --script "$root/janetc.ss" build "$name.janet" -o "$work/pb-$name" >/dev/null 2>"$work/pe.err") || rc=$?
-    if [ "$rc" != 1 ] || ! diff "$work/pe.err" <(grep '^[^ ]*: \(compile\|parse\) \(error\|warning\)' "$exp") >/dev/null; then
+    if [ "$rc" != 1 ] || ! diff "$work/pe.err" "$work/pe.exp" >/dev/null; then
       echo "FAIL progerr $name (build)"; cat "$work/pe.err"; status=1
     fi
   fi

@@ -1,0 +1,8 @@
+start
+macframes.janet:13:10: compile error: error: (macro) bad form 2
+  in helper [macframes.janet] on line 5, column 3
+  in while [macframes.janet] on line 6, column 60
+  in deeper [macframes.janet] on line 6, column 21
+  in in-fiber [macframes.janet] on line 8, column 47
+  in checked [macframes.janet] on line 9, column 3
+exit 1

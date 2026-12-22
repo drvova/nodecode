@@ -141,7 +141,7 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   Janet does (`file:line:col: compile error: ...`), and `build` stops with status 1. Janet runs each
   top-level form before it compiles the next, so `run` then runs the forms before the error (an
   imported module's too), prints the error and exits with 1. An error in a macro is reported
-  without the macro's own stack frames. Warnings of the `:normal` level and below (a binding that
+  with the stack frames of the macro and of what it called. Warnings of the `:normal` level and below (a binding that
   shadows a macro, a deprecated binding, wrong `&named` arguments, `maclintf`) are printed on
   stderr when the program is built, before anything runs.
 - **Macros.** `defmacro` bodies are lowered and `eval`ed at compile time, in an environment holding the
@@ -196,19 +196,26 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   Each call carries a source annotation that indexes a site table (its function, line and
   column), kept as inspector information for the program's code only, so a call costs nothing
   for it; a function entered by a tail call runs below a marker frame, its "(tail call)".
-  `debug/stack` gives the frames innermost first, with `:name`, `:function` when it can be
-  found, `:locals` (the Janet variables still live at the call), `:source`, `:source-line`,
-  `:source-column` and `:tail`; there are no `:pc` or `:slots`.
+  `debug/stack` gives the frames innermost first, with `:name`, `:function`, `:locals` (the
+  Janet variables in scope at the call), `:source`, `:source-line`, `:source-column` and
+  `:tail`; there are no `:pc` or `:slots`. In a program that refers to `debug/stack`, each path
+  of a function ends with a call that takes its variables and itself, so that Chez keeps them;
+  other programs have no such calls.
   Names, files, positions and tail calls are Janet's, checked by `fuzz/gen-trace.janet`,
   including the frames of constructs that run in place here but in a fiber or a function there
   (`try` without a fiber binding, and `while` for a loop that creates a closure). Different from
   Janet:
-  - boot.janet and C functions get no frames.
-  - The `while` frame is never marked "(tail call)"; Janet marks it from the second iteration.
+  - boot.janet and C functions get no frames, but `debug/stack` its own (`:c` and `:name` only).
   - A tail call with a wrong number of arguments fails after its caller's frame is gone.
-  - Janet does not record the position of a `resume`, so `debug/stack` of a fiber waiting for
-    a child it resumed shows the call it made before; here it is the `resume`.
-  - Code run by `eval` or by a module loaded at run time has no frames.
+  - Janet does not record the position of a `resume`, so a fiber waiting for a child it resumed
+    is shown at the call it made before, as here; when a branch decides which call that was,
+    the position is that of the last one in the source.
+  - `:function` is missing for the thunk of the program's own top-level forms, which is no
+    function here. `:locals` has none of the names a macro generated, and no value for a
+    variable Janet's optimizer has reused the slot of; it has a variable that only its own
+    updates read, and lacks a function's own name where the function does not use it. In an
+    executable, code run by `eval` has frames but no `:locals`: Chez's interpreter runs it.
+  - Janet shows `pc=N` instead of a position for code that `compile` was given no source for.
   - Janet drops an instruction whose result is unused together with its error, as in
     `(do (+ 1 nil) 2)`; here that raises. Only the lookups of a binding pattern whose
     names no code mentions are dropped here too.

@@ -1,4 +1,4 @@
-# janetc-specific in part: uncaught errors print no boot.janet stack trace and -v shows the
+# janetc-specific in part: uncaught errors print no boot.janet frames and -v shows the
 # janetc build tag, where janet prints its frames and git hash.
 # The janet-compatible CLI janetc builds (cli/janet.janet) is (dyn :executable); its flags
 # follow cli-main in boot.janet. Also :err :out in os/spawn (os.c) and (dyn :args).
