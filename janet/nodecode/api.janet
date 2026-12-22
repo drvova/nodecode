@@ -6,7 +6,9 @@
 #
 # Upstream's gateway.lisp, files.lisp and control.lisp route families,
 # ported where this port has the subsystem behind them:
-#   /api/gateway/sessions        GET the directory in fork-tree order; POST
+#   /api/gateway/sessions        GET the directory in fork-tree order (?limit=N
+#                                its newest; &total=1 and how many there
+#                                are; &search=TEXT those it finds); POST
 #                                mints a session standing by (its first
 #                                prompt makes it durable)
 #   .../sessions/ID              GET its detail; DELETE it and every session
@@ -105,8 +107,9 @@
 
 (defn- events-of [sid] (store/session-events (st) sid))
 
-(defn- message-count [events]
-  (count |(or (store/prompt-input? $) (= "turn.assistant_message_completed" ($ "type"))) events))
+(defn- message-count [sid]
+  (+ (count store/prompt-input? (store/session-events-of-type (st) sid "turn.input_committed"))
+     (length (get-in (store/session (st) sid) [:types "turn.assistant_message_completed"] []))))
 
 (defn- turn-count
   "The turns SID's conversation holds now, as /export and /context count
@@ -126,11 +129,6 @@
         :unless (empty? m)]
     (if (> (length m) 300) (string/slice m 0 300) m)))
 
-(defn- newest-ending [events]
-  (var out nil)
-  (each e events (when (index-of (e "type") store/terminal-kinds) (set out (e "type"))))
-  out)
-
 (defn- relation
   "How a directory row hangs under its parent: inherited (a fork, which
   composes the parent's history), detached (a node spawned from another
@@ -141,7 +139,6 @@
         "detached"))
 
 (defn- entry-json [s depth lanes fork]
-  (def events (events-of (s :id)))
   (def naming (gateway/naming-events (s :id)))
   (def title (s "title"))
   @{"id" (s :id)
@@ -155,33 +152,67 @@
     "updated_at" (or (s :updated-at) "")
     "working_directory" (or (s "cwd") "")
     "parent_id" (or (s "parent") :null)
-    "message_count" (message-count events)
+    "message_count" (message-count (s :id))
     "turn_count" (turn-count (s :id))
     # Its turns are all off the chain, a /redo away: a count of 0 is not all.
     "rewound_to_start" (checkpoint/rewound-to-start? (st) (s :id))
     "depth" depth
     "lanes" lanes
     "fork" fork
-    "waits" (if (= "turn.failed" (newest-ending events)) @{"why" "failed"} :null)})
+    "waits" (if (= "turn.failed" (get (store/session-newest-of-type (st) (s :id) store/terminal-kinds) "type")) @{"why" "failed"} :null)})
 
-(defn session-tree-order
-  "SESSIONS (newest activity first) in fork-tree order: a child session
-  follows its parent one lane deeper. Returns [[session depth lanes fork]...]."
-  [sessions]
-  (def ids (tabseq [s :in sessions] (s :id) true))
-  (def children @{})
-  (each s sessions
-    (when-let [p (s "parent")]
-      (when (ids p) (array/push (or (children p) (do (put children p @[]) (children p))) s))))
+(defn- search-rank
+  "How well session S answers TEXT, in lower case: 0 named or with the id it
+  gives, 1 begun by it, 2 holding it in its name, its folder or what was
+  asked in it, 3 with each of its WORDS in the name; nil not at all.  What
+  is looked through is kept on S until it has another event."
+  [s text words]
+  (def at (last (s :seqs)))
+  (unless (= at (get-in s [:search 0]))
+    (def naming (gateway/naming-events (s :id)))
+    (def name (or (s "title") (store/first-prompt-line naming)))
+    (put s :search [at (when name (string/ascii-lower (string/trim name)))
+                    (string/ascii-lower (string/join [(or name "") (or (s "cwd") "") ;(prompt-texts naming)] "\n"))]))
+  (def [_ own whole] (s :search))
+  # A fork with no name of its own goes by its parent's, which may change.
+  (def name (or own (string/ascii-lower (gateway/shown-name (s :id)))))
+  (def id (string/ascii-lower (s :id)))
+  (cond (or (= text name) (= text id) (= (string "s-" text) id)) 0
+        (or (string/has-prefix? text name) (string/has-prefix? text id) (string/has-prefix? (string "s-" text) id)) 1
+        (or (string/find text whole) (string/find text name)) 2
+        (all |(string/find $ name) words) 3))
+
+(defn- found-sessions
+  "[SESSIONS TOTAL]: of ALL, newest first, the LIMIT that answer TEXT best,
+  with those they hang from, and how many answer it."
+  [all text limit]
+  (def text (string/ascii-lower (util/trim text)))
+  (def words (util/words text))
+  (def found @[])
+  (eachp [i s] all
+    # The first search of a big home reads every prompt: others get their turns.
+    (when (= 99 (% i 100)) (ev/sleep 0))
+    (when-let [rank (search-rank s text words)] (array/push found [rank i s])))
+  (def kept @{})
+  (each [_ _ s] (take limit (sort found))
+    (var up s)
+    (while (and up (not (kept (up :id))))
+      (put kept (up :id) true)
+      (set up (when (up "parent") (store/session (st) (up "parent"))))))
+  [(filter |(kept ($ :id)) all) (length found)])
+
+(defn- newest-sessions
+  "[SESSIONS TOTAL]: of ALL, newest first, the first LIMIT something was said
+  in (or that have a fork or are a named one: tui/commands'
+  listable-sessions), the empty ones between them too, and how many there are."
+  [all limit]
+  (def parents (tabseq [s :in all :when (s "parent")] (s "parent") true))
+  (var total 0)
   (def out @[])
-  (defn emit [s depth lanes fork]
-    (array/push out [s depth lanes fork])
-    (def kids (or (children (s :id)) []))
-    (eachp [i k] kids
-      (emit k (inc depth) [;lanes (< (inc i) (length kids))] true)))
-  (each s sessions
-    (unless (and (s "parent") (ids (s "parent"))) (emit s 0 [] false)))
-  out)
+  (each s all
+    (when (< total limit) (array/push out s))
+    (when (or (s :prompted) (parents (s :id)) (and (s "parent") (s "title"))) (++ total)))
+  [out total])
 
 (defn- session-json [s]
   (def out @{"session_id" (s :id) "cwd" (s "cwd") "parent" (or (s "parent") :null)
@@ -354,8 +385,13 @@
          (case (method req)
            "GET" (let [limit (query-integer req "limit")
                        all (store/sessions (st))
-                       cut (if (and limit (> (length all) limit)) (array/slice all 0 limit) all)]
-                   (seq [[s depth lanes fork] :in (session-tree-order cut)] (entry-json s depth lanes fork)))
+                       text (get-in req [:query "search"])
+                       counted (or text (flag? req "total"))
+                       [cut total] (cond text (found-sessions all text (or limit math/inf))
+                                         counted (newest-sessions all (or limit math/inf))
+                                         [(if limit (take limit all) all)])
+                       rows (seq [[s depth lanes fork] :in (util/tree-order cut |($ :id) |($ "parent"))] (entry-json s depth lanes fork))]
+                   (if counted @{"sessions" rows "total" total} rows))
            "POST" (mint req)
            (error-response 405 "method_not_allowed" "unsupported session control operation"))))
 
@@ -1351,7 +1387,7 @@
                           :when (and (nil? (s "parent"))
                                      (< (or (s :updated-at) "") cutoff)
                                      (or (nil? source) (= source ""))
-                                     (or (not (body "empty")) (zero? (message-count (events-of (s :id))))))]
+                                     (or (not (body "empty")) (zero? (message-count (s :id)))))]
                       (s :id)))
          (def gone @[]) (def titles @[]) (def kept @[])
          (var n 0) (var turns 0)

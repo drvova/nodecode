@@ -2856,9 +2856,9 @@
   (def model (frame-model 100 30))
   (def was commands/api-call)
   (set commands/api-call (fn [model method path body then & _]
-                           (then model (case path
+                           (then model (case (first (string/split "?" path))
                                          "/api/gateway/sessions/s-other" @{"session_id" "s-other" "cwd" "/tmp" "title" "Calc session"}
-                                         "/api/gateway/sessions?limit=300" @[]
+                                         "/api/gateway/sessions" @[]
                                          @{:error "session does not exist"}))))
   (commands/execute-slash-command model "/resume s-other")
   (check (= "s-other" (model :session-id)) "switched")

@@ -343,6 +343,26 @@
     (string/from-bytes (bor 0xF0 (brshift cp 18)) (bor 0x80 (band (brshift cp 12) 0x3F))
                        (bor 0x80 (band (brshift cp 6) 0x3F)) (bor 0x80 (band cp 0x3F)))))
 
+(defn tree-order
+  "ITEMS, each with the id (ID item) and that of the one it hangs from,
+  (PARENT item), in tree order: a child follows its parent, one lane deeper,
+  and stands on its own where its parent is not among them.  Returns
+  [[item depth lanes child?]...]."
+  [items id parent]
+  (def ids (tabseq [x :in items] (id x) true))
+  (def children @{})
+  (def out @[])
+  (each x items
+    (def p (parent x))
+    (when (ids p) (put children p (array/push (get children p @[]) x))))
+  (defn emit [x depth lanes child]
+    (array/push out [x depth lanes child])
+    (def kids (get children (id x) []))
+    (eachp [i k] kids
+      (emit k (inc depth) [;lanes (< (inc i) (length kids))] true)))
+  (each x items (unless (ids (parent x)) (emit x 0 [] false)))
+  out)
+
 (defn percent-encode
   "TEXT percent-encoded as a URI spells it: the unreserved bytes (letters,
   digits, - . _ ~) and those of KEPT as themselves, every other as %XX."

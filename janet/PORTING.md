@@ -1468,7 +1468,9 @@ How it differs:
     `GET /api/gateway/sessions`, under upstream's tabs: This folder (the
     trees begun in this shell's folder, a day heading kept over its own
     rows) and All, each counted; Tab moves between them, as does an arrow
-    with nothing to fold. It has no running clock on a row.
+    with nothing to fold. It has no running clock on a row. It reads the
+    newest 300 and says so where there are more (`&total=1`); its search
+    and `/resume NAME` have the gateway look through all (`&search=TEXT`).
   - `/status` shows what the Janet organism reports (version, cells,
     tasks, the target, today's usage): there is no attention ranking.
   - `/usage` and `/account` are upstream's (`tui/usage-dialog.janet`):

@@ -176,14 +176,14 @@
               (checkpoint/composed-events st sid)))))
 
 (defn naming-events
-  "SID's own facts its name and the sessions list's search are read from: a
+  "SID's own prompts, which its name and the sessions list's search are read from: a
   fork's only those its head's chain holds, so a fork whose own prompts were
   all undone goes back to `Fork of' its parent and is not found by them.  A
   session begun on its own keeps the name its first prompt gave it, as its
   header does after a rewind to the start."
   [sid]
   (def st (organism/store))
-  (def events (store/session-events st sid))
+  (def events (store/session-events-of-type st sid "turn.input_committed"))
   (if (get (store/session st sid) "anchor-turn-id")
     (let [[visible _] (checkpoint/visible-turn-set st sid)]
       (filter |(checkpoint/turn-visible? ($ "turn_id") visible) events))

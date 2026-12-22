@@ -65,6 +65,13 @@
 
 # -------------------------------------------------------------------- log
 
+(defn- index-type!
+  "Fold EV's position into IN's :types, its positions by type."
+  [in ev]
+  (when-let [t (ev "type")]
+    (unless (get-in in [:types t]) (put (in :types) t @[]))
+    (array/push (get-in in [:types t]) (ev "seq"))))
+
 (defn- index-session!
   "Fold EV into the session index: its session's positions and the facts the
   directory reads -- the created fact's fields, the newest name, the newest
@@ -78,9 +85,10 @@
     (each gone (payload "sessions") (put (store :sessions) gone nil)))
   (when sid
     (unless (get-in store [:sessions sid])
-      (put (store :sessions) sid @{:id sid :seqs @[]}))
+      (put (store :sessions) sid @{:id sid :seqs @[] :types @{}}))
     (def s (get-in store [:sessions sid]))
     (array/push (s :seqs) (ev "seq"))
+    (index-type! s ev)
     # A name or a model picked is no activity: the session keeps its place
     # and its age in the list (a rename never moves it to the top).  Nor is
     # a head move (/tree, /undo, /redo) or the workspace capture it writes:
@@ -123,9 +131,7 @@
 (defn- index-event!
   "Fold EV into the indexes by type and by session."
   [store ev]
-  (when-let [t (ev "type")]
-    (unless (get-in store [:types t]) (put (store :types) t @[]))
-    (array/push (get-in store [:types t]) (ev "seq")))
+  (index-type! store ev)
   (index-session! store ev))
 
 (defn- scan
@@ -322,15 +328,28 @@
   for that turn."
   ["turn.completed" "turn.failed" "turn.cancelled"])
 
+(defn- of-type [in types after]
+  (sort (seq [t :in (if (indexed? types) types [types]) q :in (get-in in [:types t] []) :when (> q after)] q)))
+
+(defn session-events-of-type
+  "SESSION-ID's events of TYPES (a type or a list of them), in log order: no
+  other event of it is read, its tools' output above all."
+  [store session-id types]
+  (seq [q :in (of-type (get-in store [:sessions session-id] {}) types 0)] (read-at store q)))
+
+(defn session-newest-of-type
+  "SESSION-ID's newest event of TYPES (a type or a list of them), or nil."
+  [store session-id types]
+  (def at (max 0 ;(map |(or (last (get-in store [:sessions session-id :types $] [])) 0) (if (indexed? types) types [types]))))
+  (when (pos? at) (read-at store at)))
+
 (defn events-of-type
   "Every event of TYPES (a type or a list of them), in any session, past
   AFTER (a log position), in log order: the cross-session read upstream's
   event table answers by kind."
   [store types &opt after]
   (default after 0)
-  (def ts (if (indexed? types) types [types]))
-  (def qs (sort (seq [t :in ts q :in (get-in store [:types t] []) :when (> q after)] q)))
-  (seq [q :in qs] (read-at store q)))
+  (seq [q :in (of-type store types after)] (read-at store q)))
 
 (defn session [store id] (get-in store [:sessions id]))
 

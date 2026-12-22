@@ -1163,7 +1163,7 @@
     [["/usage" "/api/gateway/usage?range=all" {"range" "all" "totals" {"calls" 7}} "requests to a model"]
      ["/doctor" "/api/gateway/doctor" {"facts" [{"label" "git" "detail" "present" "tone" "ok"}]} "present"]
      ["/think" "/api/gateway/target?session_id=s-ans" {"provider" "acme" "model" "m1" "effort" "low" "efforts" ["low" "high"]} "high"]
-     ["/sessions" "/api/gateway/sessions?limit=300" [{"id" "s-ans" "title" "Mine" "turns" 1 "prompt" "hi"}] "Mine"]]
+     ["/sessions" "/api/gateway/sessions?limit=300&total=1" [{"id" "s-ans" "title" "Mine" "turns" 1 "prompt" "hi"}] "Mine"]]
     (def [model held answer settle] (late-shell {}))
     (enter-line model line)
     (settle)
@@ -1557,13 +1557,13 @@
   # The list that cannot be read is no list without it.
   (enter-line model "/resume Held one")
   (settle)
-  (answer "/api/gateway/sessions?limit=300" "no answer from the store" true)
+  (answer "/api/gateway/sessions?limit=300&total=1&search=Held%20one" "no answer from the store" true)
   (check (= "No answer from the store" (status-said model)) (status-said model))
   (editor/reset (model :editor))
   (enter-line model "/resume Held")
   (settle)
   (repeat 2 (when-let [cmd (first held)] (answer (get-in cmd ["args" 1]) "session does not exist" true)))
-  (answer "/api/gateway/sessions?limit=300" [{"id" "s-HELD0000" "title" "Held" "turns" 1 "prompt" "hi"}])
+  (answer "/api/gateway/sessions?limit=300&total=1&search=Held" [{"id" "s-HELD0000" "title" "Held" "turns" 1 "prompt" "hi"}])
   (answer "/api/gateway/sessions/s-HELD0000" {"session_id" "s-HELD0000" "title" "Held" "cwd" "/tmp"})
   (check (= "s-HELD0000" (model :session-id)) (status-said model)))
 

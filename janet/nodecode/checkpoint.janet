@@ -62,22 +62,6 @@
 
 (defn- own-events [st sid] (store/session-events st sid))
 
-(defn- newest
-  "The newest of SID's own events PRED accepts, or nil."
-  [st sid pred]
-  (def s (store/session st sid))
-  (var out nil)
-  (when s
-    (def seqs (s :seqs))
-    (var i (dec (length seqs)))
-    (while (and (nil? out) (>= i 0))
-      (def e (store/event st (seqs i)))
-      (when (pred e) (set out e))
-      (-- i)))
-  out)
-
-(defn- of-type [t] (fn [e] (= t (e "type"))))
-
 (defn- durable-id [prefix]
   (def alphabet "0123456789abcdefghijklmnopqrstuvwxyz")
   (defn b36 [n]
@@ -130,12 +114,11 @@
   [st sid]
   (def parents @{})
   (var previous nil)
-  (each e (own-events st sid)
-    (when (= "turn.started" (e "type"))
-      (def id (e "turn_id"))
-      (put parents id (or (get-in e ["payload" "parent-turn-id"])
-                          (when (< (or (e "schema_version") 1) 2) previous)))
-      (set previous id)))
+  (each e (store/session-events-of-type st sid "turn.started")
+    (def id (e "turn_id"))
+    (put parents id (or (get-in e ["payload" "parent-turn-id"])
+                        (when (< (or (e "schema_version") 1) 2) previous)))
+    (set previous id))
   parents)
 
 (defn composed-parents
@@ -159,7 +142,7 @@
   "SID's current head turn id, or nil at the root: the newest turn.started or
   session.head_moved wins; a fork with neither starts at its anchor."
   [st sid]
-  (def e (newest st sid |(index-of ($ "type") ["turn.started" kind-head-moved])))
+  (def e (store/session-newest-of-type st sid ["turn.started" kind-head-moved]))
   (cond
     (nil? e) (get (fork-edge st sid) 1)
     (= "turn.started" (e "type")) (e "turn_id")
@@ -168,7 +151,7 @@
 (defn head-stamp
   "The log position of SID's newest session.head_moved, or 0."
   [st sid]
-  (if-let [e (newest st sid (of-type kind-head-moved))] (e "seq") 0))
+  (if-let [e (store/session-newest-of-type st sid kind-head-moved)] (e "seq") 0))
 
 (defn visible-turn-set
   "[chain-set head-turn-id] for SID's current head: the set holds exactly the
@@ -186,7 +169,7 @@
 (defn known-turn?
   "Whether TURN-ID has a turn.started in SID's composed tree."
   [st sid turn-id]
-  (some (fn [id] (find |(and (= turn-id ($ "turn_id")) (= "turn.started" ($ "type"))) (own-events st id)))
+  (some (fn [id] (find |(= turn-id ($ "turn_id")) (store/session-events-of-type st id "turn.started")))
         (standing-chain st sid)))
 
 (defn turn-end-log-position
@@ -250,7 +233,7 @@
   "previous-turn-id of the newest session.head_moved, or nil: where the
   operator most recently navigated away from. A retraction offers none."
   [st sid]
-  (when-let [e (newest st sid (of-type kind-head-moved))]
+  (when-let [e (store/session-newest-of-type st sid kind-head-moved)]
     (unless (= head-move-reason-retract (get-in e ["payload" "reason"]))
       (get-in e ["payload" "previous-turn-id"]))))
 
@@ -259,23 +242,15 @@
   moves back, each redo passes over one rewind before it, so redo after
   redo climbs back through as many rewinds.  A retraction ends the walk."
   [st sid]
-  (def s (store/session st sid))
   (var owed 0)
   (var out nil)
-  (var done false)
-  (when s
-    (def seqs (s :seqs))
-    (var i (dec (length seqs)))
-    (while (and (not done) (>= i 0))
-      (def e (store/event st (seqs i)))
-      (when (= kind-head-moved (e "type"))
-        (def reason (get-in e ["payload" "reason"]))
-        (cond
-          (= head-move-reason-retract reason) (set done true)
-          (= "redo" reason) (++ owed)
-          (pos? owed) (-- owed)
-          (do (set out (get-in e ["payload" "previous-turn-id"])) (set done true))))
-      (-- i)))
+  (each e (reverse (store/session-events-of-type st sid kind-head-moved))
+    (def reason (get-in e ["payload" "reason"]))
+    (cond
+      (= head-move-reason-retract reason) (break)
+      (= "redo" reason) (++ owed)
+      (pos? owed) (-- owed)
+      (do (set out (get-in e ["payload" "previous-turn-id"])) (break))))
   out)
 
 (defn redo-origin
@@ -856,7 +831,7 @@
   the turn it moved off, its user_message capture.  Nil when the head
   reached the root otherwise, or never moved."
   [st sid captures parents]
-  (when-let [e (newest st sid (of-type kind-head-moved))]
+  (when-let [e (store/session-newest-of-type st sid kind-head-moved)]
     (def p (e "payload"))
     (def from (p "previous-turn-id"))
     # A rewind to before the first turn from a later one restored the FIRST

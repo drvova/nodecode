@@ -876,6 +876,31 @@
     (array/concat out (array/slice tree 1)))
   out)
 
+(def- sessions-listed "The most sessions the list reads at once, the newest." 300)
+
+(defn- read-sessions
+  "Ask for the newest sessions, or, given SEARCH, for those of all there are
+  that answer it best: THEN takes (model entries total), TOTAL how many
+  there are to list, or how many answer (nil from a gateway that does not
+  say); a refusal goes to FAILED (fn [why])."
+  [model search then failed]
+  (api-call model "GET" (string "/api/gateway/sessions?limit=" sessions-listed "&total=1"
+                                (if search (string "&search=" (util/percent-encode search)) ""))
+            nil
+            (fn [model v]
+              (cond (indexed? v) (then model v nil)
+                    (and (dictionary? v) (v :error)) (failed (v :error))
+                    (then model (or (get v "sessions") @[]) (get v "total"))))))
+
+(defn- joined-sessions
+  "The sessions of READ and those of FOUND it lacks, in fork-tree order."
+  [read found]
+  (def known (tabseq [e :in read] (e "id") true))
+  (def more (filter |(not (known ($ "id"))) found))
+  (if (empty? more) read
+    (seq [[e depth] :in (util/tree-order [;read ;more] |($ "id") |($ "parent_id"))]
+      (merge e {"depth" depth}))))
+
 (defn open-ancestors
   "Put in OPEN every session above SID (BY-ID the entries by id): a fork
   shown where it hangs."
@@ -932,6 +957,14 @@
   (def open @{})
   (var entries @[])
   (var by-id @{})
+  # The newest sessions as last read, and how many there are where that is
+  # more; what a search found among all of them, the search it answers and
+  # how many it found (or why it could not), and the one being asked.
+  (var newest @[])
+  (var total nil)
+  (var found @[])
+  (var answered nil)
+  (var asking nil)
   (def here (string/trimr (m/session-directory model) "/\\"))
   (def d (dialog/open-picker-dialog model "Sessions" @[]
                                     (fn [model sid]
@@ -976,6 +1009,17 @@
                                                                      ;(let [p (e "prompts")] (if (indexed? p) p []))]) "\n"))))
     (truthy? (string/find (string/ascii-lower q) (texts id))))
   (put d :search-match (fn [r q] (and (not (r :heading)) (answers? (r :value) q))))
+  # What the list does not hold under the search Q, in words, or nil: the
+  # sessions older than those it read are asked for (look-further), and one
+  # it has not heard of is never said not to be there.
+  (defn unlisted [q]
+    (def [text n why] (or answered []))
+    (cond (nil? total) nil
+          (and (= q text) why) (string "The older sessions could not be searched: " why)
+          (and (= q text) (> n sessions-listed)) (string "More than " sessions-listed " sessions match: type more to find the others")
+          # All that answered `fix' were listed: so are those that answer `fix t'.
+          (and text (not why) (<= n sessions-listed) (string/has-prefix? text q)) nil
+          "Looking through the older sessions…"))
   # A fork that matches brings the sessions it hangs from, so it never
   # stands alone under a search.
   (put d :search-filter (fn [shown q]
@@ -1007,7 +1051,12 @@
                                 (put r :badge (when (and folded (holds-here (r :value))) ["current inside" :success])))))
                           # A session shown only for the fork under it reads muted.
                           (each r out (put r :tone (when (context r) :muted)))
-                          out))
+                          # What was not looked through, or not listed, is said.
+                          (def left (unlisted q))
+                          (put d :no-match-label left)
+                          (if (and left (not asking) (not (empty? out)))
+                            [;out (row :label left :heading true :tone :muted)]
+                            out)))
   # While a search is typed every fork is drawn, so a fork is found by its
   # title, and the match keeps tree order: a fork stays under its session.
   (defn searching? [] (not (empty? (dialog/picker-query d))))
@@ -1019,6 +1068,9 @@
     (put d :rows (sessions-fold-rows entries by-id fold (m/session-id model) nil (d :detail-width)
                                      (get-in d [:tabs (d :tab) :value])
                                      (tabseq [r :in (or (model :running-sessions) [])] (r "id") true)))
+    (when total
+      (array/push (d :rows) (row :label (string "Older sessions are not listed: type to search all " (util/grouped total))
+                                 :heading true :tone :muted :every-tab true)))
     (dialog/forget-visible-memo d))
   # Each tab's rows carry their own details: in one folder a row names its
   # length, not the folder every row shares.
@@ -1057,7 +1109,8 @@
                         # unless that name is only its first prompt's line.
                         (rename-session model sid (or (r :title) (r :shown))
                                         (fn [model title]
-                                          (when-let [e (by-id sid)] (when (and title (table? e)) (put e "title" title)))
+                                          (each e [(by-id sid) ;newest ;found]
+                                            (when (and title (table? e) (= sid (e "id"))) (put e "title" title)))
                                           # Renamed, the row may no longer answer the search:
                                           # the list comes back whole, on it.
                                           (when title
@@ -1071,12 +1124,42 @@
   # The rows change only as the search starts or ends.
   # While a search is typed each tab counts the sessions it finds, so a
   # tab that finds none says where the others are.
+  (defn tabs-of [shown]
+    (def q (dialog/picker-query d))
+    (def tabs (sessions-folder-tabs shown by-id here))
+    # A list cut short says so: `300 of 2,030', and `12+' where more may be.
+    (when (if (empty? q) total (unlisted q))
+      (each t tabs (put t :count (string (t :count) "+")))
+      (when (empty? q) (put (last tabs) :count (string (util/grouped (length shown)) " of " (util/grouped total)))))
+    tabs)
   (defn count-tabs []
     (def q (dialog/picker-query d))
     (def shown (if (searching?) (filter |(answers? ($ "id") q) entries) entries))
-    (eachp [i t] (sessions-folder-tabs shown by-id here) (put (get (d :tabs) i) :count (t :count))))
+    (eachp [i t] (tabs-of shown) (put (get (d :tabs) i) :count (t :count))))
+  (defn take-sessions [model]
+    (table/clear texts)
+    (set entries (newest-trees-first (listable-sessions (with-standby-fork model (joined-sessions newest found)) (m/session-id model) (model :prompt-stashes))))
+    (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e)))
+  # A search asks the gateway for the sessions older than the list's: one
+  # call at a time, the next for what the search says by then.
+  (defn look-further [model]
+    (def q (dialog/picker-query d))
+    (when (and (searching?) (not asking) (unlisted q) (not= q (get answered 0)))
+      (set asking q)
+      (defn done [model n why]
+        (set asking nil)
+        (when (= d (dialog/current model))
+          (set answered [q n why])
+          (take-sessions model)
+          (count-tabs)
+          (lay-out model (dialog/picker-highlighted-value d))
+          (look-further model)))
+      (read-sessions model q
+                     (fn [model es n] (set found es) (done model (or n 0) nil))
+                     (fn [why] (done model 0 why)))))
   (put d :on-search (fn [dialog text]
                       (unless (empty? entries)
+                        (look-further model)
                         (count-tabs)
                         (unless (= drawn-searching (searching?)) (rebuild model)))))
   (put d :on-arrow (fn [model dialog code]
@@ -1099,15 +1182,14 @@
   # The sessions as the organism lists them now, then THEN; with none read,
   # FAILED gets its words.
   (defn read-entries [model then failed]
-    (api-call model "GET" "/api/gateway/sessions?limit=300" nil
-              (fn [model v]
-                (when (= d (dialog/current model))
-                  (if (and (dictionary? v) (v :error))
-                    (failed (v :error))
-                    (do (table/clear texts)
-                      (set entries (newest-trees-first (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (m/session-id model) (model :prompt-stashes))))
-                      (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
-                      (then model)))))))
+    (read-sessions model nil
+                   (fn [model es n]
+                     (when (= d (dialog/current model))
+                       (set newest es)
+                       (set total (when (and n (> n sessions-listed)) n))
+                       (take-sessions model)
+                       (then model)))
+                   (fn [why] (when (= d (dialog/current model)) (failed why)))))
   # A turn that starts or ends while the list is open: its row says so at
   # once, then the list is read again for the time and the turns it left.
   (var running (model :running-sessions))
@@ -1142,9 +1224,9 @@
                           (or (begun-elsewhere (m/session-id model))
                               (and (not unsent) previous (not= previous (m/session-id model))
                                    (begun-elsewhere previous)))))
-      (dialog/register-picker-tabs d (sessions-folder-tabs entries by-id here) (if elsewhere 1 (d :tab)))
+      (dialog/register-picker-tabs d (tabs-of entries) (if elsewhere 1 (d :tab)))
       # A search typed while the read was out counts what it finds.
-      (when (searching?) (count-tabs))
+      (when (searching?) (look-further model) (count-tabs))
       (put d :empty-label "No sessions yet")
       (lay-out model nil)
       # Searched for a name: on its best match, as typing it would seat.
@@ -1223,7 +1305,9 @@
       # A slip of a listed name (`say hii') names the session it likely meant.
       (refuse (verbs/no-such-text "session" typed lists
                                   :near (get (verbs/resolve-choice typed (filter identity (map shown-name (or entries [])))) 1)))))
-  (defn by-name [entries]
+  # ENTRIES: what the gateway found for the name among every session, then,
+  # where none goes by it, AGAIN reads the list, for a name it may be a slip of.
+  (defn by-name [entries &opt again]
     (set by-id (tabseq [e :in entries] (e "id") e))
     (def want (string/ascii-lower typed))
     (def named (seq [e :in entries :when (= want (listed-name e))] e))
@@ -1247,24 +1331,27 @@
     (def id (when (> (length words) 1)
               (find |(index-of $ [(first words) (usual-of (first words))]) [(m/session-id model) ;(map |($ "id") entries)])))
     (case (length hits)
-      0 (if id
+      0 (cond again (again)
+          id
           (refuse (verbs/extra-words-text id (array/slice words 1) (string "/" said " " id " takes nothing after it")
                                           :command said :as-written true))
           (refuse-unknown entries))
       1 (if picked (open-id ((first hits) "id") refuse) (stay |(open-sessions-dialog model typed)))
       # Several go by the words: the list shows them, searched for them, to pick one.
       (stay |(open-sessions-dialog model typed))))
+  # Only the sessions the list shows go by a name.
+  (defn listed [model entries]
+    (listable-sessions (with-standby-fork model (filter |(string? (get $ "id")) entries)) (m/session-id model) (model :prompt-stashes)))
   (defn by-prefix []
-    (api-call model "GET" "/api/gateway/sessions?limit=300" nil
-              (fn [model v]
-                (def entries (if (indexed? v) (filter |(string? (get $ "id")) v) @[]))
-                (def ids (if short @[] (seq [e :in entries :let [id (e "id")] :when (string/has-prefix? usual id)] id)))
-                (cond
-                  (and (dictionary? v) (v :error)) (refuse (v :error))
-                  # Only the sessions the list shows go by a name.
-                  (empty? ids) (by-name (listable-sessions (with-standby-fork model entries) (m/session-id model) (model :prompt-stashes)))
-                  (one? (length ids)) (open-id (first ids) refuse)
-                  (refuse (string (length ids) " session ids start with " typed ": type more of the id"))))))
+    (read-sessions model typed
+                   (fn [model entries n]
+                     (def ids (if short @[] (seq [e :in entries :let [id (e "id")] :when (and (string? id) (string/has-prefix? usual id))] id)))
+                     (cond
+                       (empty? ids) (by-name (listed model entries)
+                                             |(read-sessions model nil (fn [model entries n] (by-name (listed model entries))) refuse))
+                       (one? (length ids)) (open-id (first ids) refuse)
+                       (refuse (string (length ids) " session ids start with " typed ": type more of the id"))))
+                   refuse))
   # A name with a space or a mark no id has is not asked for as an id.
   (if (peg/match ~(* (some (+ :w (set "-_"))) -1) typed)
     (open-id typed (if (= usual typed) by-prefix |(open-id usual by-prefix)))

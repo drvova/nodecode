@@ -933,9 +933,9 @@
   (def asked @[])
   (set commands/api-call (fn [model method path body then & _]
                            (array/push asked path)
-                           (then model (case path
+                           (then model (case (first (string/split "?" path))
                                          "/api/gateway/sessions/s-MDW6M2YQ" @{"id" "s-MDW6M2YQ" "title" "say kiwi"}
-                                         "/api/gateway/sessions?limit=300" @[]
+                                         "/api/gateway/sessions" @[]
                                          @{:error "not found"}))))
   (defn said [model] (get-in model [:composer-status :text] ""))
   (each typed ["MDW6M2YQ" "mdw6m2yq" "S-mdw6m2yq"]
@@ -953,8 +953,8 @@
 (deftest "sessions: /resume finds a session by the start of its id, when only one id starts so"
   (def was commands/api-call)
   (set commands/api-call (fn [model method path body then & _]
-                           (then model (case path
-                                         "/api/gateway/sessions?limit=300"
+                           (then model (case (first (string/split "?" path))
+                                         "/api/gateway/sessions"
                                          @[@{"id" "s-WCP9PN8G"} @{"id" "s-AB12CD34"} @{"id" "s-AB12XY00"}]
                                          "/api/gateway/sessions/s-WCP9PN8G" @{"id" "s-WCP9PN8G" "title" "say grape"}
                                          @{:error "not found"}))))
@@ -993,8 +993,8 @@
   (def asked @[])
   (set commands/api-call (fn [model method path body then & _]
                            (array/push asked path)
-                           (then model (case path
-                                         "/api/gateway/sessions?limit=300" @[@{"id" "s-ZZQ4PN8G"} @{"id" "s-AB12CD34"}]
+                           (then model (case (first (string/split "?" path))
+                                         "/api/gateway/sessions" @[@{"id" "s-ZZQ4PN8G"} @{"id" "s-AB12CD34"}]
                                          "/api/gateway/sessions/s-ZZQ4PN8G" @{"id" "s-ZZQ4PN8G" "title" :null "cwd" "/elsewhere/other"}
                                          @{:error "not found"}))))
   (defn said [model] (get-in model [:composer-status :text] ""))
@@ -1003,7 +1003,7 @@
   ((commands/handlers "sessions") model "zz")
   (check (= "s-b" (model :session-id)) "two letters move nothing")
   (check (= "No session named “zz”: type at least 4 characters of an id, or part of a name; /sessions alone lists them" (said model)) (said model))
-  (check (index-of "/api/gateway/sessions?limit=300" asked) "the list is read for a session named so")
+  (check (find |(string/has-prefix? "/api/gateway/sessions?" $) asked) "the list is read for a session named so")
   ((commands/handlers "sessions") model "zzq4")
   (check (= "s-ZZQ4PN8G" (model :session-id)) "four characters find it")
   (check (= "Opened s-ZZQ4PN8G (untitled, in /elsewhere/other)" (said model)) (said model))
@@ -1056,7 +1056,7 @@
 
 (deftest "sessions: /resume s-N9Q says the 4 characters it wants come after s-"
   (def was commands/api-call)
-  (set commands/api-call (fn [model method path body then & _] (then model (if (= path "/api/gateway/sessions?limit=300") @[] @{:error "not found"}))))
+  (set commands/api-call (fn [model method path body then & _] (then model (if (string/has-prefix? "/api/gateway/sessions?" path) @[] @{:error "not found"}))))
   (def model (m/make-model :session-id "s-b"))
   (frame/update model (msg/window-size 100 30))
   ((commands/handlers "sessions") model "s-N9Q")
@@ -1092,7 +1092,7 @@
            @{"id" "s-RUNSLEEP" "title" :null "prompt" "Run sleep 8 then say done\nand more"}
            @{"id" "s-HI000000" "title" "Hi"}])
   (set commands/api-call (fn [model method path body then & _]
-                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                           (then model (if (string/has-prefix? "/api/gateway/sessions?" path) (map |(table/clone $) es)
                                          (if-let [e (find |(= path (string "/api/gateway/sessions/" ($ "id"))) es)] (table/clone e)
                                            @{:error "not found"})))))
   (defn said [model] (get-in model [:composer-status :text] ""))
@@ -1189,7 +1189,7 @@
 (deftest "sessions: an unknown name is told the verb alone lists them, never to type the command just typed"
   (def was commands/api-call)
   (set commands/api-call (fn [model method path body then & _]
-                           (then model (if (= path "/api/gateway/sessions?limit=300") @[] @{:error "not found"}))))
+                           (then model (if (string/has-prefix? "/api/gateway/sessions?" path) @[] @{:error "not found"}))))
   (def model (m/make-model :session-id "s-b"))
   (frame/update model (msg/window-size 100 30))
   (each verb ["sessions" "resume"]
@@ -1205,7 +1205,7 @@
            @{"id" "s-SLEEP4AA" "title" "Run sleep 4 then count files" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
            @{"id" "s-SLEEP8BB" "title" "Run sleep 8 then say ok" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}])
   (set commands/api-call (fn [model method path body then & _]
-                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                           (then model (if (string/has-prefix? "/api/gateway/sessions?" path) (map |(table/clone $) es)
                                          (or (when-let [e (find |(= path (string "/api/gateway/sessions/" ($ "id"))) es)] (table/clone e))
                                              @{:error "not found"})))))
   (defn said [model] (get-in model [:composer-status :text] ""))
@@ -1634,7 +1634,7 @@
   (def was commands/api-call)
   (def es @[@{"id" "s-SAYHI000" "title" "say hi"} @{"id" "s-OTHER000" "title" "Flows main"}])
   (set commands/api-call (fn [model method path body then & _]
-                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                           (then model (if (string/has-prefix? "/api/gateway/sessions?" path) (map |(table/clone $) es)
                                          @{:error "not found"}))))
   (def model (m/make-model :session-id "s-b"))
   (frame/update model (msg/window-size 100 30))
@@ -1711,7 +1711,7 @@
   (def es [@{"id" "s-PARENT00" "title" long}
            @{"id" "s-62KNHC97" "parent_id" "s-PARENT00" "depth" 1}])
   (set commands/api-call (fn [model method path body then & _]
-                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                           (then model (if (string/has-prefix? "/api/gateway/sessions?" path) (map |(table/clone $) es)
                                          (if-let [e (find |(= path (string "/api/gateway/sessions/" ($ "id"))) es)]
                                            (merge e {"title" (or (e "title") (string "Fork of " long))})
                                            @{:error "not found"})))))
@@ -1750,7 +1750,7 @@
            # Left unsent: nothing was said in it, so the list never shows it.
            @{"id" "s-DROPPED0" "parent_id" "s-PARENT00" "depth" 1 "message_count" 0 "updated_at" today "working_directory" "/w"}])
   (set commands/api-call (fn [model method path body then & _]
-                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                           (then model (if (string/has-prefix? "/api/gateway/sessions?" path) (map |(table/clone $) es)
                                          (if-let [e (find |(= path (string "/api/gateway/sessions/" ($ "id"))) es)]
                                            (merge e {"title" (or (e "title") (string "Fork of " long))})
                                            @{:error "not found"})))))
@@ -1766,7 +1766,7 @@
   (def es [@{"id" "s-EXPLAIN1" "title" "Write a markdown explainer of Python generators" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
            @{"id" "s-OTHER222" "title" "say hi" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}])
   (set commands/api-call (fn [model method path body then & _]
-                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                           (then model (if (string/has-prefix? "/api/gateway/sessions?" path) (map |(table/clone $) es)
                                          (or (when-let [e (find |(= path (string "/api/gateway/sessions/" ($ "id"))) es)] (table/clone e))
                                              @{:error "not found"})))))
   (each typed ["x" "plain" "a"]
@@ -1904,7 +1904,7 @@
   (def es [@{"id" "s-ASKCOLR1" "title" "Ask color preference: red or blue" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
            @{"id" "s-OTHER333" "title" "say hi" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}])
   (set commands/api-call (fn [model method path body then & _]
-                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                           (then model (if (string/has-prefix? "/api/gateway/sessions?" path) (map |(table/clone $) es)
                                          (or (when-let [e (find |(= path (string "/api/gateway/sessions/" ($ "id"))) es)] (table/clone e))
                                              @{:error "not found"})))))
   (each typed ["a" "as"]
@@ -1956,7 +1956,7 @@
   (def was commands/api-call)
   (def es @[@{"id" "s-FINCASE0" "title" "Fin"} @{"id" "s-OTHER000" "title" "Flows main"}])
   (set commands/api-call (fn [model method path body then & _]
-                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                           (then model (if (string/has-prefix? "/api/gateway/sessions?" path) (map |(table/clone $) es)
                                          @{:error "not found"}))))
   (def model (m/make-model :session-id "s-b"))
   (frame/update model (msg/window-size 100 30))
