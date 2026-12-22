@@ -6118,6 +6118,22 @@ print(json.dumps(res))
     (check (nil? (dialog/current model)) "Esc closed the list")
     (check (not (string/find "takes no typing" (screen))) (screen))))
 
+(deftest "/profile's New step at 30 columns leads with the name rule, and PgDn shows the rest"
+  (with-home (fn []
+    (each h [10 12]
+      (def model (frame-model 30 h))
+      (run-line model "/profile")
+      (dialog/picker-reseat-selection (dialog/current model) :new) (press model :enter)
+      (defn rows [] (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+      (def first-rows (string/join (rows) "\n"))
+      (check (string/find "a-z, 0-9, _ and -" first-rows) (string "the name rule shows:\n" first-rows))
+      (var seen first-rows)
+      (for _ 0 5 (press model :page-down) (set seen (string seen "\n" (string/join (rows) "\n"))))
+      (check (string/find "copied" seen) (string "PgDn reads what it carries to its end:\n" seen))
+      (type-string model "ab")
+      (check (= "ab" ((dialog/current model) :input)) "the field still types")
+      (press model :escape) (press model :escape)))))
+
 (deftest "a line under a field breaks a path wider than its row between its folders"
   (def model (frame-model 30 24))
   (def d (dialog/picker-dialog :title "T" :input-label "Name" :input "" :input-context "enter makes ~/.nodecode/profiles/<name>/"))
@@ -6126,5 +6142,30 @@ print(json.dumps(res))
   (check (index-of "~/.nodecode/profiles/" shown) (string/join shown "\n"))
   (check (index-of "<name>/" shown) (string/join shown "\n"))
   (dialog/set-dialog model nil))
+
+(deftest "/context history on a short, narrow window says its line whole, where PgUp and PgDn page the turns"
+  (stub)
+  (def data (merge context-data
+                   {"units" (seq [i :range [1 9]] @{"turn_id" (string "t-" i) "number" i "tokens" 447 "prompt" "Say the word blue"})}))
+  (set answers @{["POST" "/api/gateway/slash"] (fn [body] @{"text" "history" "context" data "part" "history"})})
+  (each [w h running] [[30 9 false] [30 10 false] [40 9 false] [60 8 false] [30 11 true]]
+    (def model (frame-model w h))
+    (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+    (run-line model "/context history")
+    (put model :turn-in-flight running)
+    (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (string/find "oldest turns go first" screen) (string/format "%dx%d: the short line:\n%s" w h screen))
+    (check (not (peg/find '(* "… " :d+ " more") screen)) (string/format "%dx%d: nothing cut:\n%s" w h screen))
+    (def was ((dialog/current model) :selection))
+    (press model :page-down)
+    (check (> ((dialog/current model) :selection) was) "PgDn pages the turns")
+    (press model :escape) (press model :escape))
+  # A window with the rows for it says it all.
+  (def model (frame-model 30 14))
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (run-line model "/context history")
+  (def text (string/join (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)) " "))
+  (check (string/find "eviction line" (string/replace-all "  " " " text)) text)
+  (press model :escape) (press model :escape))
 
 (finish)

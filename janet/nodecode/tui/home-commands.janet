@@ -342,6 +342,23 @@
    "tools" "each tool's schema, sent with every request; /cells unloads a cell's tools"
    "history" "the conversation; the oldest turns leave first at the eviction line"})
 
+(def- part-about-short
+  "part-about in the one row a short, narrow window has for it."
+  {"prompt" "no eviction reaches it"
+   "tools" "/cells unloads them"
+   "history" "oldest turns go first"})
+
+(defn- part-about-rows
+  "Part KEY's line in ROOM columns: whole, or its short form where it wraps
+  past the rows MODEL's window spares over the list: cut there, no key
+  would show the rest (PgUp and PgDn page the list)."
+  [model key room]
+  (def whole (text/wrap (part-about key) room))
+  # The rows but the title, two of the list, the keys and the frame's own.
+  (def spared (max 1 (- (model :term-height) 7 (if (model :turn-in-flight) 1 0))))
+  (map |[(seg :text $ :tone :muted)]
+       (if (> (length whole) spared) (text/wrap (part-about-short key) room) whole)))
+
 (defn- context-left-back
   "A /context page's Left: back as its Esc goes."
   [model d code]
@@ -382,9 +399,8 @@
     # Wrapped at the panel's room, not cut: its end says how to shrink the part.
     :on-width (fn [d panel]
                 (def room (dialog/docked-panel-room panel))
-                (unless (= room (d :about-room))
-                  (put d :about-room room)
-                  (put d :summary-rows (map |[(seg :text $ :tone :muted)] (text/wrap (part-about key) room)))))
+                (put d :about-room room)
+                (put d :summary-rows (part-about-rows model key room)))
     # Enter only on a turn it evicts through: the newest and a running
     # turn stay.  Narrow, Enter's words are cut short rather than left out:
     # Enter is what evicts.  (Its keys and Esc's as drawn: a chip pads each key.)
@@ -868,12 +884,11 @@
           # Stopped, its failure is no news; done before the stop reached it, its answer is.
           (when (or ok (not (work :stopped))) (then model ok v)))))))
 
-(def- create-subtitles
-  # What it carries first, the roster's words, so a narrow window cuts the
-  # name rule (the field's refusal says it again), not what is shared.
-  {:settings "Memory, skills and credentials shared; settings copied — a name of a-z, 0-9, _ and -"
-   :blank "An empty home: the setup walk runs at its first launch — a name of a-z, 0-9, _ and -"
-   :all "A fork: your own cells and the layer, with its history, copied too — a name of a-z, 0-9, _ and -"})
+(def- create-carries
+  "What each kind of new home starts with, in the roster's words."
+  {:settings "Memory, skills and credentials shared; settings copied"
+   :blank "An empty home: the setup walk runs at its first launch"
+   :all "A fork: your own cells and the layer, with its history, copied too"})
 
 (def- create-labels
   "The field's label for each kind of new home: the roster row it was opened from."
@@ -889,10 +904,12 @@
   to reopen the page the field was opened from.  An empty field is refused with EMPTY, the words that
   ask for what goes in it, before ACT sees it.  INPUT-CONTEXT, the line
   under the field, may be a function of its text, said again as it is
-  typed."
-  [model context field-label subtitle act &named empty input-context hint back search]
+  typed.  NARROW, SUBTITLE's words in the order a narrow panel wants them."
+  [model context field-label subtitle act &named narrow empty input-context hint back search]
   (def context-for (when (function? input-context) input-context))
   (def d (dialog/picker-dialog :title "Profiles" :kind :profiles :context context :subtitle subtitle
+                               # A window too short for the subtitle pages it with PgUp/PgDn.
+                               :subtitle-narrow narrow :summary-scrolls true
                                :input-label field-label :input ""
                                :input-context (if context-for (context-for "") (or input-context ""))
                                :input-context-for context-for
@@ -917,12 +934,15 @@
   (def clone (or clone :settings))
   # The rule alone: the name it is broken by stands in the field above it.
   (defn check [name] (when-let [rule (profiles/name-rule name)] (error rule)) (profiles/check-new-name name))
-  (open-field model (if from (string " New from " from) " New") (create-labels clone) (create-subtitles clone)
+  (open-field model (if from (string " New from " from) " New") (create-labels clone)
+              (string (create-carries clone) " — a name of a-z, 0-9, _ and -")
               (fn [model name]
                 (check name)
                 [name (string "Created " name " at "
                               (string/trimr (profiles/create-profile name :clone clone :from from) "/")
                               " — enter takes this shell there")])
+              # Where few rows show, the name rule is what the typing needs.
+              :narrow (string "a-z, 0-9, _ and - · " (create-carries clone))
               # What it carries is the subtitle's, said once; the keys are the footer's.
               :empty "Type a name first"
               # The folder the name typed makes, <name> while none is; a name

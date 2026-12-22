@@ -1454,16 +1454,18 @@
     (put dialog :wrap-room room))
   # A list with no search says what it is for in its subtitle (/import's
   # `preview first, then apply'): wider than the panel, it is wrapped into
-  # the summary's rows, the rows the panel has to spare showing it whole.
+  # the summary's rows, the rows the panel has to spare showing it whole --
+  # past three rows as :subtitle-narrow, where given, says it: what is
+  # needed first, first.
   (def sub (or (dialog :subtitle) ""))
   (def sub-room (docked-panel-room width))
   (def memo (dialog :subtitle-wrap))
   (when (and (not (dialog :searchable))
              (or (empty? (or (dialog :summary-rows) [])) (and memo (= (dialog :summary-rows) (memo 3))))
              (not (and memo (= sub (memo 0)) (= sub-room (memo 1)) (= (dialog :summary-tone) (memo 2)))))
-    (def rows (if (> (theme/text-display-width sub) sub-room)
-                (map |[(seg :text $ :tone (dialog :summary-tone))] (text/wrap sub sub-room :soft true))
-                @[]))
+    (def whole (if (> (theme/text-display-width sub) sub-room) (text/wrap sub sub-room :soft true) @[]))
+    (def rows (map |[(seg :text $ :tone (dialog :summary-tone))]
+                   (if (and (dialog :subtitle-narrow) (> (length whole) 3)) (text/wrap (dialog :subtitle-narrow) sub-room :soft true) whole)))
     (put dialog :summary-rows rows)
     (put dialog :subtitle-wrap [sub sub-room (dialog :summary-tone) rows]))
   (when-let [f (dialog :on-width)] (f dialog width)))
