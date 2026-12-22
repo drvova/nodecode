@@ -542,6 +542,32 @@
     head
     end))
 
+(defn- counted-steer
+  "RUNS, band-window-runs' own, headed at the bottom by the count of the
+  lines above where they open on a prompt added while its turn ran: that
+  turn's own prompt and calls are hidden above it, and what follows would
+  read as the answer to the added one alone.  The count takes a blank
+  row's place (the band's last, or the one under the prompt); a band with
+  neither to spare, or one too short for a count, stays as it is."
+  [w runs]
+  (def start (when (indexed? (get runs 0)) (get-in runs [0 0])))
+  (def owner (when (number? start) (get (band-window-row w start) 2)))
+  (if (not (and (transcript-user-prompt-row? owner) (owner :steer-p)
+                (>= (w :height) counted-band-rows) (band-window-at-bottom? w)
+                (not (find |(and (indexed? $) (= :hidden (first $))) runs))))
+    runs
+    (let [[from n] (last runs)
+          end (+ from n -1)
+          [_ under] (find |(and (<= ($ 0) start) (< start ($ 1))) (w :prompt-spans))
+          drawn (sum (map |(if (and (indexed? $) (number? (first $))) ($ 1) 1) runs))
+          spared (cond (< drawn (w :height)) runs
+                       (and (> n 1) (blank-band-row? (band-window-row w end)) (not (picture-band-row? w end)))
+                       [;(array/slice runs 0 -2) [from (dec n)]]
+                       (index-of :spacer runs) (filter |(not= :spacer $) runs)
+                       (and (= start from) (< under end) (blank-band-row? (band-window-row w under)))
+                       [[start (- under start)] [(inc under) (- end under)]])]
+      (if spared [[:hidden (band-rows-lines w 0 start)] ;spared] runs))))
+
 (defn- band-window-runs
   "band-window-pieces' runs of a band that is no fragment at its bottom."
   [w]
@@ -683,9 +709,9 @@
             (-- room)
             (do (++ top) (-- room)))
         (array/push prefix [:hidden (band-rows-lines w 0 top)]))))
-  (if (and (pos? room) (< top (w :count)))
-    [;prefix [top (min room (- (w :count) top))]]
-    prefix))
+  (counted-steer w (if (and (pos? room) (< top (w :count)))
+                     [;prefix [top (min room (- (w :count) top))]]
+                     prefix)))
 
 (defn band-window-pieces
   "The window's runs: [start count] of content rows ([start count :pin]
