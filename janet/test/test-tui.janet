@@ -4900,6 +4900,13 @@ print(json.dumps({"seen": seen}))
                     ["a *x y* b {c} *d e* {f}" ["a x y b {c} d e {f}" "x y" "d e"]]]
     (check (deep= want (drawn src)) (string/format "%s: %q" src (drawn src)))))
 
+(deftest "markdown: a path of a Windows share with a $, or after a variable, keeps its backslashes"
+  (defn shown [src] (map lay/shown-text (md/markdown-llines src :width 200)))
+  (each src [`Open \\wsl$\Ubuntu\home or %APPDATA%\.npmrc now.` `\\?\C:\x and \\.\pipe\x` `$env:APPDATA\.npm, ${env:TEMP}\_x and %ProgramFiles(x86)%\.a`]
+    (check (deep= @[src] (shown src)) (string/format "%q" (shown src))))
+  (each [src want] [[`\*no\* and 5\%, 100%\_x\_` `*no* and 5%, 100%_x_`] [`~\$5 or \\$5, $x\_y and "%APPDATA%\\npm"` `~$5 or \$5, $x_y and "%APPDATA%\npm"`]]
+    (check (deep= @[want] (shown src)) (string/format "%s: %q" src (shown src)))))
+
 (deftest "transcript: an arriving reply is drawn at every delta as a redraw of the whole of it"
   # A delta reads the reply again from its last settled place only; what
   # it draws must be what the whole text draws, wherever the text is cut.

@@ -313,13 +313,18 @@
 
 (defn- windows-path-end
   "The end of the word at POS, a backslash, when a Windows path starts there
-  (\\\\server\\share) or on the drive before it (C:\\Users): its
-  backslashes are the path's own.  Nil at any other."
+  (\\\\server\\share, \\\\wsl$\\Ubuntu, \\\\?\\C:) or on the drive or the variable
+  before it (C:\\Users, %APPDATA%\\npm, $env:TEMP\\x): its backslashes are
+  the path's own.  Nil at any other."
   [text pos]
   (defn word-start? [at] (def b (get text (dec at))) (not (or (word-byte? b) (= b 92))))
-  (when (or (and (>= pos 2) (= 58 (in text (dec pos))) (alpha? (in text (- pos 2))) (word-start? (- pos 2))
-                 (not= 92 (get text (inc pos))))
-            (and (word-start? pos) (peg/match ~(* `\\` (some (+ :w (set "._-"))) `\` (+ :w (set "._$"))) text pos)))
+  (defn variable? []
+    (peg/match ~(thru (* (+ (* "%" :a (any (+ :w "_")) (? "(x86)") "%") (* "$" (? "{") (+ "env" "Env" "ENV") ":" (some (+ :w (set "_()"))) (? "}"))) -1))
+               (string/slice text (max 0 (- pos 64)) pos)))
+  (when (or (and (not= 92 (get text (inc pos)))
+                 (or (and (>= pos 2) (= 58 (in text (dec pos))) (alpha? (in text (- pos 2))) (word-start? (- pos 2)))
+                     (variable?)))
+            (and (word-start? pos) (peg/match ~(* `\\` (+ "?" (* (some (+ :w (set "._-"))) (? "$"))) `\` (+ :w (set "._$"))) text pos)))
     ((peg/match ~(* (any :S) ($)) text pos) 0)))
 
 (def- formula
