@@ -4706,7 +4706,7 @@ print(json.dumps({"seen": seen}))
   (check (deep= @[[:prose "▌ • a"] [:prose "▌   ◦ b"] [:prose ""] [:code "▌ js"] [:code "▌ let x"] [:code "▌"] [:prose ""] [:prose "▌ • c"]] (drawn nested))
          (string/format "a fence under a quoted item: %q" (drawn nested)))
   (def around "- a\n  > - q\n  b\n> r\n  c")
-  (check (deep= @[["• a" 2] ["▌ • q" 4] ["  b" 2] ["▌ r" 2] ["  c" 0]] (map |[($ :text) ($ :hang)] (md/markdown-llines around :width 60)))
+  (check (deep= @[["• a" 2] ["  ▌ • q" 6] ["  b" 2] ["▌ r" 2] ["  c" 0]] (map |[($ :text) ($ :hang)] (md/markdown-llines around :width 60)))
          (string/format "an item goes on after a quote in it, not after one at the margin: %q" (map |[($ :text) ($ :hang)] (md/markdown-llines around :width 60)))))
 
 (deftest "markdown: a table in a quote is a table behind the quote's bar, as a grid and as records"
@@ -4813,10 +4813,31 @@ print(json.dumps({"seen": seen}))
      ["a\n    *b*" @[[:prose "a"] [:prose "    b"]]]
      ["- a\n  - b\n    - c\n\n      *of c*\n\n    *of b*\n\n  *of a*"
       @[[:prose "• a"] [:prose "  ◦ b"] [:prose "    ◦ c"] [:prose ""] [:prose "      of c"] [:prose ""] [:prose "    of b"] [:prose ""] [:prose "  of a"]]]
+     ["- [x] a\n\n    *in a*" @[[:prose "▣ a"] [:prose ""] [:prose "    in a"]]]
+     ["100. a\n\n    *in a*\n\n    *too*" @[[:ordinal "100. a"] [:prose ""] [:prose "    in a"] [:prose ""] [:prose "    too"]]]
      ["10. a\n   - b\n\n    *of a*" @[[:ordinal "10. a"] [:prose "   ◦ b"] [:prose ""] [:prose "    of a"]]]]
     (check (deep= want (drawn src)) (string/format "%q: %q" src (drawn src))))
   (def ls (md/markdown-llines "a\n\n    x" :width 60))
   (check (= :slab (get-in ls [3 :ground 0])) "it stands on a slab"))
+
+(deftest "markdown: a list item's table, heading and quote stand at its column, without their raw marks"
+  (defn rows [src w] (map string/trimr ((lay/llines-rows (md/markdown-llines src :width w) w) 1)))
+  (def table "1. Pick a flag:\n   - Common ones\n\n     | Flag | Meaning |\n     |---|---|\n     | `-a` | all of them |\n\n   - As the guide says:\n\n     > Never run this **twice**.\n     > | a | b |\n     > |---|---|\n     > | 1 | 2 |")
+  (check (deep= @["  1. Pick a flag:" "      ◦ Common ones" "" "        Flag │ Meaning" "        -a   │ all of them" "" "      ◦ As the guide says:" ""
+                  "        ▌ Never run this twice." "        ▌ a │ b" "        ▌ 1 │ 2"]
+                (rows table 80))
+         (string/format "%q" (rows table 80)))
+  (def head (find |(string/find "Flag" ($ :text)) (md/markdown-llines table :width 80)))
+  (check (= [:heading-band 8] (tuple/slice (head :ground) 0 2)) (string/format "the header's band starts there too: %q" (head :ground)))
+  (def narrow (rows "1. x\n\n   | Option | What it does | Default |\n   |---|---|---|\n   | colour-scheme | picks the colours of the window | automatic |\n   | b | c | d |" 30))
+  (check (all |(and (string/has-prefix? "      " (string $ "      ")) (<= (uitext/display-width $) 30)) (array/slice narrow 2)) (string/format "as records too: %q" narrow))
+  (check (some |(string/find "───" $) narrow) "told apart by a rule")
+  (defn heads [src] (seq [l :in (md/markdown-llines src :width 60) :when (and (l :bold) (= :subheading (l :tone)))] (lay/shown-text l)))
+  (each [src want] [["2. ### Build `now` ##\n   text" @["2. Build now"]] ["- a\n  ## In *it*\n  text" @["  In it"]] ["- ## a\n  > # b\n\n   ## c" @["• a" "  ▌ b" "  c"]]
+                    ["> ## q\n> text" @["▌ q"]] ["- #1 is\n- # one" @["• one"]]]
+    (check (deep= want (heads src)) (string/format "%q: %q" src (heads src))))
+  (check (deep= @["   • a" "" "     A │ B" "     1 │ 2"] (rows "- a\n\n\t| A | B |\n\t|---|---|\n\t| 1 | 2 |" 60)) (string/format "a table indented by tabs: %q" (rows "- a\n\n\t| A | B |\n\t|---|---|\n\t| 1 | 2 |" 60)))
+  (check (deep= @["x" "Title"] (map |($ :text) (md/markdown-llines "x\n  ## Title" :width 60))) "a heading may stand a few blanks in"))
 
 (deftest "transcript: an arriving reply is drawn at every delta as a redraw of the whole of it"
   # A delta reads the reply again from its last settled place only; what
@@ -4827,7 +4848,8 @@ print(json.dumps({"seen": seen}))
                 "   - inner **bold" "     over a line**" "" "10. tenth" "" "- one" "- two | piped" "* three" "  1. deep" "+ four" "" "    indented" ""
                 "| a | b |" "|---|---|" "| `x` | a long cell that wraps in a narrow window |" "- not a | row" "- last" "" "| only |" "|:--|" "| one |" "- item" ""
                 "> quoted" "> - in a quote" ">" "> ```" "> code" "" "after" "```diff" "-old" "" "- not a list" "+new" "```" "- a list" "```" "" "broken<br>here" "and **on<br>" "it** goes" "" "after it" "" "    x = w*h" "" "      print(__name__)" "" "- x" "" "      in it" "" "  of x" "" "- x<br>y" "- z<br>" "" "9. nine<br>more" "10. ten" ""
-                 "1. ```sh" "   ls" "   ```" "2. next" "" "- a" "  > - q" "  > | t | u |" "  > |---|---|" "  > | 1 | 2 | 3 |" "" "  b &mdash; c" ""
+                 "1. ```sh" "   ls" "   ```" "2. next" "" "3. ### in *an" "   item*" "   ## and under" "   - of it" "" "     | f | g |" "     |---|---|" "     | -a | 2**10 |" ""
+                 "     > never **run" "     > this** f.__init__()" "     > ```" "     > C:\\a\\.b" "" "- [x] # done" "" "    in it" "" "> ## q" ">" ">     w*h" "" "- a" "  > - q" "  > | t | u |" "  > |---|---|" "  > | 1 | 2 | 3 |" "" "  b &mdash; c" ""
                  "> | v | w |" "> |---|---|" "> | 3*4*5 | y |" "- after a quote" "    - deep" "        - deeper" "            - deepest" "" "```npm i``` and *" "" "```" "never closed" "" "text"]
                "\n"))
   (def old-profile (theme/effective-color-profile))

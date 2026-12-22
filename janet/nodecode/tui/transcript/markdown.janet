@@ -231,13 +231,17 @@
       [(m 1) (if (= (m 0) " ") :open :done)]
       [(m 0) nil])))
 
-(defn blockquote-prefix-end "End of a blockquote prefix, else nil." [line]
-  (when-let [m (peg/match ~(* (between 0 3 " ") (some (* ">" (? " "))) ($)) line)] (m 0)))
+(defn blockquote-prefix-end
+  "End of a blockquote prefix, else nil.  Its first mark stands at most MOST
+  columns in, 3 by default."
+  [line &opt most]
+  (default most 3)
+  (when-let [m (peg/match ~(* (between 0 ,most " ") (some (* ">" (? " "))) ($)) line)] (m 0)))
 
-(defn- quote-depth "How many `>' marks LINE opens on." [line]
-  (if-let [end (blockquote-prefix-end line)] (count |(= $ 62) (string/slice line 0 end)) 0))
+(defn- quote-depth "How many `>' marks LINE opens on." [line &opt most]
+  (if-let [end (blockquote-prefix-end line most)] (count |(= $ 62) (string/slice line 0 end)) 0))
 
-(defn- unquoted "LINE after its quote marks." [line] (string/slice line (or (blockquote-prefix-end line) 0)))
+(defn- unquoted "LINE after its quote marks." [line &opt most] (string/slice line (or (blockquote-prefix-end line most) 0)))
 
 (defn- strip-closing-hashes
   "A heading's text without its closing #s (and the spaces before them)."
@@ -977,18 +981,18 @@
   (all |(let [t (string/trim $ " ")] (and (> (length t) 2) (string/has-prefix? "|" t) (string/has-suffix? "|" t)))
        [line separator]))
 
-(defn- quoted-table-lline
-  "L, a line of a table laid out in ROOM columns, behind the bars of a quote
-  DEPTH deep, its text as quiet as the quote's."
-  [l depth room]
-  (def bars (string/repeat "▌ " depth))
-  (def wide (* 2 depth))
-  # A rule's line is drawn from the margin: in a quote it is a row of text.
+(defn- led-table-lline
+  "L, a line of a table laid out in ROOM columns, after LEAD: the bars of
+  the quote and the indent of the list item it stands in.  QUOTED, its text
+  is as quiet as the quote's."
+  [l lead quoted room]
+  (def wide (theme/text-display-width lead))
+  # A rule's line is drawn from the margin: past a lead it is a row of text.
   (def words (if (l :rule) (string/repeat "─" (or room min-table-key-value-width)) (l :text)))
-  (merge-into l {:text (string bars words) :rule false
-                 :tone (if (= :foreground (l :tone)) :muted (l :tone))
-                 :spans @[(mspan 0 (length bars) :tone :markdown-bar) ;(map |(shifted-span $ (length bars)) (l :spans))]
-                 :hang (+ wide (l :hang)) :hang-mark (seg :text bars :tone :markdown-bar)
+  (merge-into l {:text (string lead words) :rule false
+                 :tone (if (and quoted (= :foreground (l :tone))) :muted (l :tone))
+                 :spans @[(mspan 0 (length lead) :tone :markdown-bar) ;(map |(shifted-span $ (length lead)) (l :spans))]
+                 :hang (+ wide (l :hang)) :hang-mark (seg :text lead :tone :markdown-bar)
                  :ground (when-let [[tone from to edge] (l :ground)] [tone (+ from wide) (+ to wide) edge])}))
 
 (defn markdown-llines
@@ -1017,11 +1021,16 @@
   (def result @[])
   (def content-width (and width (max 1 (- width ((theme/body-gutter :prose) 2) theme/transcript-right-padding))))
   (defn emit [& args] (array/push result (lline ;args)))
+  # An item's column as blanks, never over half the row.
+  (defn indent-to [col] (string/repeat " " (min (or col 0) (math/floor (/ (or content-width math/int32-max) 2)))))
+  # The bars of a quote DEPTH deep, at the column of the item it stands in.
+  (defn bars-of [depth] (if (zero? depth) "" (string (indent-to (last outer-cols)) (string/repeat "▌ " depth))))
   (defn slab [& args]
     # In a quote the gutter's bar is the outer quote's: any inner ones and
     # the slab's own bar lead the text, and the slab's ground starts there.
     (def l (lline :role :code :gutter-tone :markdown-bar ;args))
-    (def bars (string/repeat "▌ " fence-depth))
+    (def bars (bars-of fence-depth))
+    (def wide (theme/text-display-width bars))
     # A wrapped code line goes on under its own first word, so its nesting
     # still reads (unless the indent would take over half the row), and
     # never breaks in or right after its indent: a row of blanks alone.
@@ -1030,7 +1039,7 @@
     (when (pos? fence-depth)
       (put l :spans @[(mspan 0 (length bars) :tone :markdown-bar) ;(map |(shifted-span $ (length bars)) (l :spans))])
       (put l :text (string bars (l :text))))
-    (array/push result (merge-into l {:ground [:slab (+ 3 (* 2 fence-depth)) :edge nil] :hang (+ 2 (* 2 fence-depth) own)
+    (array/push result (merge-into l {:ground [:slab (+ 3 wide) :edge nil] :hang (+ 2 wide own)
                                       :glued (when (pos? (+ lead fence-depth))
                                                (tabseq [i :range [0 (+ (length bars) lead)] :when (= 32 (in (l :text) i))] i true))
                                       :hang-mark @[(seg :text (string bars "▌") :tone :markdown-bar) (seg :text "↦" :tone :muted)]})))
@@ -1040,7 +1049,7 @@
       (array/push result (lline :text ""))))
   # The open paragraph's lines, whose inline marks pair across them: each
   # {:line its lline, :head :marks what stands before its SOURCE and that
-  # one's spans, :depth its quote's, :index the line after it, :plain}.
+  # one's spans, :bars its quote's, :index the line after it, :plain}.
   (def paragraph @[])
   (defn blank-line? [i] (or (>= i line-count) (all theme/blank-byte? (lines i))))
   (defn settle []
@@ -1067,10 +1076,9 @@
       (when rest
         (array/insert result (inc (index-of l result)) rest)
         (draw rest ;broken plain broken)))
-    (each {:line l :source source :head head :marks marks :depth depth :plain plain} paragraph
+    (each {:line l :source source :head head :marks marks :bars bars :plain plain} paragraph
       # What a <br> breaks off stands under the line's words, past its bars.
-      (def bars (string/repeat "▌ " depth))
-      (def under (+ (theme/text-display-width head) (- (* 2 depth)) (- (length source) (length (string/triml source " ")))))
+      (def under (+ (theme/text-display-width head) (- (theme/text-display-width bars)) (- (length source) (length (string/triml source " ")))))
       (draw l head marks plain
             [(string bars (string/repeat " " under)) (filter |(<= ($ :end) (length bars)) marks)]))
     (array/clear paragraph))
@@ -1078,16 +1086,16 @@
     # The open paragraph is drawn first: a <br> in it adds llines.
     (settle)
     (when settled (put settled :lines at) (put settled :llines (length result))))
-  (defn prose [source &named head marks depth starts plain fields]
+  (defn prose [source &named head marks bars starts plain fields]
     # Emit a line of prose: SOURCE after HEAD, in the open paragraph unless
     # it STARTS one.
     (default head "")
-    (default depth 0)
+    (default bars "")
     (def before (last paragraph))
-    (unless (and before (not starts) (= depth (before :depth)) (= index (inc (before :index)))) (settle))
+    (unless (and before (not starts) (= bars (before :bars)) (= index (inc (before :index)))) (settle))
     (def l (lline :text (string head source) ;(kvs (or fields {}))))
     (array/push result l)
-    (array/push paragraph {:line l :source source :head head :marks (or marks []) :depth depth :index index :plain plain}))
+    (array/push paragraph {:line l :source source :head head :marks (or marks []) :bars bars :index index :plain plain}))
   (defn heading [source level]
     (def banded (and (< level 3) (not shadow)))
     (each [text spans] (broken-lines ;(inline source))
@@ -1116,21 +1124,26 @@
         [source (string indented bullet (string/slice line (inc indent) end))
          [(mspan indent (+ indent (length bullet)) :tone :list-mark)]
          {:hang (min end theme/max-markdown-hang)}])))
-  (defn table-below? [i depth]
-    # Whether the Ith line goes on with a table's rows at the quote DEPTH.
-    (and (< i line-count) (string/find "|" (lines i)) (= depth (quote-depth (lines i)))))
   (while (< index line-count)
     # Tabs are widened to 4-column stops before a line's shape is read, as
     # its indent is counted in blanks (a quoted fence's, past its marks).
     (def whole (if (pos? fence-depth) (lines index) (text/expand-tabs (lines index) 4)))
     (++ index)
+    # In an open item a quote may stand up to 3 columns past its words.
+    (def quote-most (+ 3 (or (last (if (zero? item-depth) item-cols outer-cols)) 0)))
     # A quoted line's BODY stands after the quote's marks, and its lists
     # and fences are read there.  An open fence has the marks of its own
     # quote only: any other `>' is its code.
-    (def depth (quote-depth whole))
+    (def depth (quote-depth whole quote-most))
     (def body (if (and (pos? depth) (or (not fence) (= depth fence-depth)))
-                (unquoted whole)
+                (unquoted whole quote-most)
                 whole))
+    (defn row-at [i]
+      # The Ith line past its quote marks, nil for one of another quote.
+      (when (< i line-count)
+        (def line (text/expand-tabs (lines i) 4))
+        (when (= depth (quote-depth line quote-most)) (unquoted line quote-most))))
+    (defn table-row-at [i] (when-let [row (row-at i)] (when (string/find "|" row) row)))
     (when (and slab-ended (not (all theme/blank-byte? body))) (gap))
     (set slab-ended false)
     (defn lead-of [line] (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i))
@@ -1143,14 +1156,18 @@
     # however deep they are.
     (def item (unless fence (list-marker-end body (max 8 (+ 3 (or (last item-cols) 0))))))
     (unless (or fence (all theme/blank-byte? body))
-      (set item-cols (cond (not item) (filter |(<= $ line-lead) item-cols)
-                           (zero? line-lead) [(item 0)]
-                           [;(filter |(< $ (item 0)) item-cols) (item 0)])))
+      (set item-cols
+           (if-let [[end task] item]
+             # A line may also stand under a task's box, or four blanks in
+             # under a long number (`100. x'): it is the item's there too.
+             (distinct [;(if (zero? line-lead) [] (filter |(< $ end) item-cols))
+                        (min (if task (- end 4) end) (+ line-lead 4)) end])
+             (filter |(<= $ line-lead) item-cols))))
     (def item-col (last item-cols))
     # Four columns past where the words stand, after a blank line, is code.
     (def code-col (+ 4 (or item-col 0)))
     (def code (and (not fence) (not item) (>= line-lead code-col) (not (all theme/blank-byte? body))
-                   (or (= index 1) (all theme/blank-byte? (unquoted (lines (- index 2)))))
+                   (or (= index 1) (all theme/blank-byte? (unquoted (lines (- index 2)) quote-most)))
                    (not (list-marker-end body line-lead))))
     # A fence after an item's mark (`1. ```bash') or indented to the open
     # item's column (`1. x' then `    ```bash') opens there: its marks may
@@ -1158,30 +1175,47 @@
     (defn item-fence []
       (when-let [f (and item-col (or item (>= line-lead item-col)) (fence-open-info (string/slice body item-col)))]
         [;f item-col]))
+    # [marker-end level start] of a heading: the line's own, or after an
+    # item's mark, or at the item's column, its # up to 3 blanks in.
+    (def heading-mark
+      (when (and (not fence) (string/find "#" body))
+        (def from (if item (item 0) (or item-col 0)))
+        (when-let [[start] (and (< from (length body)) (peg/match ~(* (between 0 3 " ") (> 0 "#") ($)) body from))
+                   [end level] (heading-marker-end (string/slice body start))]
+          [(+ start end) level from])))
     (defn marked-line [body]
       # A list item's line, a quote's, or an item's in a quote: its marks
-      # and hang, a quote's bars before them.
-      (def bars (string/repeat "▌ " depth))
-      (def [source head marks fields] (if item (list-item body item) [body "" [] {}]))
-      (prose source :head (string bars head) :depth depth
-             :starts (or item (all theme/blank-byte? body))
+      # and hang, a quote's bars before them.  A heading there has no band,
+      # which would start at the margin, left of the marks.
+      (def bars (bars-of depth))
+      (def wide (theme/text-display-width bars))
+      (def [end _ from] (or heading-mark []))
+      (def [source head marks fields] (if item (list-item body item) [body (if end (string/slice body 0 from) "") [] {}]))
+      (def fields (if end (merge {:hang (min from theme/max-markdown-hang)} fields {:tone :subheading :bold true}) fields))
+      (prose (if end (strip-closing-hashes (string/slice body end)) source) :head (string bars head) :bars bars
+             :starts (or item end (all theme/blank-byte? body))
              :marks [;(if (pos? depth) [(mspan 0 (length bars) :tone :markdown-bar)] []) ;(map |(shifted-span $ (length bars)) marks)]
              :fields (if (zero? depth) fields
-                       {:tone :muted :dim (fields :dim) :hang (min (+ (* 2 depth) (get fields :hang 0)) theme/max-markdown-hang)
-                        :hang-mark (seg :text bars :tone :markdown-bar)})))
+                       (merge {:tone :muted} fields
+                              {:role :prose :hang (max wide (min (+ wide (get fields :hang 0)) theme/max-markdown-hang))
+                               :hang-mark (seg :text bars :tone :markdown-bar)})))
+      # The line under a heading is no part of its text.
+      (when end (settle)))
     (defn closes? []
       (def col (get fence 4 0))
       (or (fence-close? body fence)
           (and (pos? col) (>= line-lead col) (fence-close? (string/slice body col) fence))))
-    (def separator (when (and (not fence) (string/find "|" body) (table-below? index depth)) (unquoted (lines index))))
+    (def separator (when (and (not fence) (string/find "|" body)) (table-row-at index)))
     (if (and separator (table-separator? separator)
              (or (>= (length (table-row-cells body)) 2) (one-column-table? body separator)))
       (let [rows (do (def r @[]) (var i (inc index))
-                   (while (table-below? i depth) (array/push r (unquoted (lines i))) (++ i)) r)
-            room (and content-width (max 1 (- content-width (* 2 depth))))
+                   (while (when-let [row (table-row-at i)] (array/push r row)) (++ i)) r)
+            # Under an item it stands at the item's column, as its words do.
+            lead (string (bars-of depth) (if (and item-col (>= line-lead item-col)) (indent-to item-col) ""))
+            room (and content-width (max 1 (- content-width (theme/text-display-width lead))))
             table (markdown-table-llines body separator rows :content-width room)]
         (+= index (inc (length rows)))
-        (array/concat result (if (zero? depth) table (map |(quoted-table-lline $ depth room) table)))
+        (array/concat result (if (empty? lead) table (map |(led-table-lline $ lead (pos? depth) room) table)))
         # Like a fence, a table ends its block: what follows it, a list or
         # a quote, stands a row apart rather than reading as its last row.
         (set slab-ended true))
@@ -1225,18 +1259,17 @@
                 (slab :text (string/slice line code-col) :spans (token-spans (syntax/tokenize-line (string/slice line code-col) "")))
                 (set blanks 0)
                 (set index i)))
-            (set line (when (and (< i line-count) (= depth (quote-depth (lines i))))
-                        (unquoted (text/expand-tabs (lines i) 4))))
+            (set line (row-at i))
             (unless (or (nil? line) (all theme/blank-byte? line) (>= (lead-of line) code-col)) (set line nil))
             (++ i))
           (slab :text "")
           (set fence-depth 0)
           (set slab-ended true))
         (thematic-break? whole) (emit :text whole :tone :markdown-line :rule true)
-        (heading-marker-end whole)
-        (let [[marker-end level] (heading-marker-end whole)]
+        (and heading-mark (zero? depth) (nil? item-col))
+        (let [[marker-end level] heading-mark]
           (heading (strip-closing-hashes (string/slice whole marker-end)) level))
-        (or item (pos? depth))
+        (or item (pos? depth) heading-mark)
         (do
           # A bullet at the margin, its line whole (a | still to come could
           # make it a row of the table above).
