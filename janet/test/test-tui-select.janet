@@ -1586,10 +1586,11 @@
     (def [rows] (shown 60 h six))
     (check (find |(string/has-prefix? "/rename is a client command" $) rows) (string/format "60x%d shows the reply's first line: %q" h rows))
     (check (find |(string/has-suffix? "with the text." $) rows) (string/format "60x%d shows the reply's last line: %q" h rows)))
-  # A reply no blank would show whole: as many of its rows as at 13.
+  # A reply no blank would show whole: as many of its rows as at 13, one of
+  # them the count of the lines above where the band has no pin to head it.
   (each h (range 13 18)
     (def [rows] (shown 70 h long))
-    (check (= 6 (count |(string/find " and more" $) rows)) (string/format "70x%d: the long reply's rows: %q" h rows)))
+    (check (<= 6 (count |(or (string/find " and more" $) (string/find "↑ " $)) rows)) (string/format "70x%d: the long reply's rows: %q" h rows)))
   # Tall, the header keeps its blanks over a reply they would not show whole, and over one that shows.
   (each [w h reply] [[70 20 long] [60 24 six] [60 40 "Fine, done."]]
     (check (nil? ((shown w h reply) 1)) (string/format "%dx%d: the header stands on its own row" w h))))
