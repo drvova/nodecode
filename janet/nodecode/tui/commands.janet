@@ -2154,12 +2154,16 @@
   (list/rank (themes/theme-catalog) words (fn [name] [name])))
 
 (defn- theme-names-holding
-  "Of theme-names-matching WORDS, those whose names hold each of the words
-  as written, in any case (`kitty'): the search's looser hits (`kmorebi')
-  are a spelling to name back, never a theme to engage."
+  "Of theme-names-matching WORDS, those with a word of their name begun by
+  each of the words, in any case (`kitty', `day' of Daylight): the search's
+  looser hits (`kmorebi', the `a' inside Daylight) are a spelling to name
+  back, never a theme to engage."
   [words]
-  (def want (filter |(not (empty? $)) (string/split " " (string/ascii-lower (string/trim words)))))
-  (filter (fn [name] (all |(string/find $ (string/ascii-lower name)) want))
+  (defn words-of [text] (filter |(not (empty? $)) (string/split " " (string/replace-all "-" " " (string/ascii-lower text)))))
+  (def want (words-of words))
+  (filter (fn [name]
+            (def has (words-of name))
+            (all (fn [w] (some |(string/has-prefix? w $) has)) want))
           (theme-names-matching words)))
 
 (defn run-export

@@ -4535,8 +4535,8 @@
   (check (= "Theme: Blueprint Daylight" (status-said model)) (status-said model))
   (type-string model "/themes o")
   (press model :enter)
-  (check (string/has-prefix? "“o” matches " (status-said model)) (status-said model))
-  (check (= "/themes o" (string/trim (composer-value model))) "several found: the line is kept")
+  (check (string/has-prefix? "No theme named “o”: did you mean " (status-said model)) (status-said model))
+  (check (= "/themes o" (string/trim (composer-value model))) "a letter inside names is no word of one: the line is kept")
   (history/replace-composer-text model "")
   (themes/save-theme-selection was)
   (themes/engage-theme))
@@ -6576,5 +6576,22 @@
     (check (= search ((dialog/current model) :search)) (string/format "%s searches %j" line search))
     (check (not (empty? (dialog/picker-visible-rows (dialog/current model)))) (string line " finds"))
     (dialog/set-dialog model nil)))
+
+(deftest "/themes takes a word a theme's name holds, never letters inside one"
+  (def was themes/engaged-name)
+  (def model (frame-model 100 24))
+  (defn said [line]
+    (editor/reset (model :editor))
+    (commands/execute-slash-command model line)
+    ((composer/active-status model) :text))
+  (check (string/has-prefix? "Theme: Komorebi" (said "/themes komorebi")))
+  (each word ["a" "i a" "aylight"]
+    (def answer (said (string "/themes " word)))
+    (check (string/has-prefix? (string "No theme named “" word "”") answer) answer)
+    (check (= (string "/themes " word) (composer-value model)) "the line stays to fix")
+    (check (= "Komorebi" themes/engaged-name) "the theme stays"))
+  (check (string/find "Blueprint Daylight" (said "/themes daylight")) "a whole word of one")
+  (check (string/find "Blueprint Daylight" (said "/themes blue day")) "the starts of its words")
+  (themes/engage-theme :name was :user-document false))
 
 (finish)
