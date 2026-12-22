@@ -6206,4 +6206,10 @@ sys.stdout.buffer.write(out)
   (gccollect)
   (check (empty? rows) (string (length rows) " rows of the session left are still held")))
 
+(deftest "the window title holds no mark that would turn its text round, and keeps what is drawn"
+  (check (= "abc gnp.exe · nodecode" (view/compose-window-title "abc \u202Egnp.exe" :idle)) "a right-to-left override")
+  (check (= "ab · nodecode" (view/compose-window-title "a\u2066\u200Fb\u2069\uFEFF" :idle)) "isolates, a direction mark, a byte order mark")
+  (each kept ["\u05E9\u05DC\u05D5\u05DD" "e\u0301te\u0301" "\U01F468\u200D\U01F469\u200D\U01F467 x" "日本語"]
+    (check (= (string kept " · nodecode") (view/compose-window-title kept :idle)) kept)))
+
 (finish)

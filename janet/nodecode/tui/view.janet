@@ -16,6 +16,7 @@
 
 (import ../term/message :as msg)
 (import ../term/screen)
+(import ../term/width)
 (import ./theme)
 (import ./frame)
 (import ./mouse)
@@ -38,10 +39,12 @@
   (peg/compile ~(+ (range "\0\x1f") "\x7f" (* "\xc2" (range "\x80\x9f")))))
 
 (defn sanitize-title
-  "TEXT with its control characters dropped, so a session title can never
-  carry an escape sequence of its own."
+  "TEXT as a row paints it, for the terminal to draw: its control characters
+  dropped, so a session title can never carry an escape sequence of its own,
+  and what takes no column (a right-to-left mark would show it reversed)."
   [text]
-  (string (peg/replace-all title-controls "" (or text ""))))
+  (string/join (filter |(pos? (first (width/glyph-at $ 0)))
+                       (width/glyphs (peg/replace-all title-controls "" (or text ""))))))
 
 (defn title-state
   "What the title says of MODEL: :waiting while an organism question is
