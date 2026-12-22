@@ -416,18 +416,20 @@
   session stands by under it."
   [sid]
   (when-let [sb (get-in state [:standby sid])]
-    (put-in state [:standby sid] nil)
     (def st (organism/store))
     (turn/new-session :id sid :cwd (sb :cwd) :parent (sb :parent) :kind (or (sb :kind) "client")
                       :anchor-turn-id (sb :anchor)
                       :fork-cursor (when (and (sb :parent) (sb :anchor))
                                      (checkpoint/turn-end-log-position st (sb :parent) (sb :anchor))))
+    # Made only now that the log holds it: refused, it stands by for the next
+    # prompt.  What follows is its own whether or not the log takes it yet.
+    (put-in state [:standby sid] nil)
     # The evictions its parent's head saw when it was forked stay made.
     (context/carry-evictions st sid (sb :seen))
     (when-let [pin (sb :pin)]
-      (store/append st sid "session.model_selected" pin))
+      (store/append st sid "session.model_selected" pin :regardless true))
     (when-let [title (sb :title)]
-      (store/append st sid store/title-kind @{"title" title}))
+      (store/append st sid store/title-kind @{"title" title} :regardless true))
     (keep-standby!)
     sid))
 
@@ -617,6 +619,16 @@
       (when-let [f (state :stop)] (ev/go (fn [] (ev/sleep 0.05) (f)))))
     (send! client @{"type" "sync_protocol_error" "message" (string "unknown command type " kind)})))
 
+(defn- answer-command
+  "Do CMD for CLIENT.  One that raises (the session log cannot be written)
+  is answered with why, and the connection stands."
+  [client cmd]
+  (try (handle-command client cmd)
+    ([e]
+      (def why (refusal-text e))
+      (tasks/log "gateway: " (cmd "type") ": " why)
+      (result! client cmd "rejected" :code "failed" :message why))))
+
 (defn- handle-message [client text]
   (def [ok msg] (try [true (json/decode text)] ([e] [false (string "invalid JSON: " e)])))
   (cond
@@ -645,9 +657,9 @@
       (do (send-raw! client {"type" "gateway_connect_rejected" "reason" "expected gateway_connect with the challenge nonce"})
         (put client :closing true)))
     (= "client_command" (msg "type"))
-    (if (dictionary? (msg "command")) (handle-command client (msg "command"))
+    (if (dictionary? (msg "command")) (answer-command client (msg "command"))
       (send! client @{"type" "sync_protocol_error" "message" "command must be an object"}))
-    (handle-command client msg)))
+    (answer-command client msg)))
 
 # ------------------------------------------------------------------ http
 

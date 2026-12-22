@@ -1143,7 +1143,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   [st sid seen]
   (def [parent anchor cursor] (checkpoint/fork-edge st sid))
   (each e (carried-evictions st parent anchor cursor seen)
-    (store/append st sid (e "type") (merge (e "payload") {"carried" true}) :turn-id (e "turn_id"))))
+    (store/append st sid (e "type") (merge (e "payload") {"carried" true}) :turn-id (e "turn_id") :regardless true)))
 
 # --- the live turn's relief
 #
