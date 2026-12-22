@@ -1844,7 +1844,7 @@
                (admin-call model "image-switch" [name]
                            (fn [model text error-p]
                              (when error-p (dialog/back-to model d))
-                             (composer/show-status model (util/capitalized (string/trim text)) :error-p error-p :wrap error-p
+                             (composer/show-status model (util/capitalized (string/trim text)) :error-p error-p :wrap true
                                                    :about (when error-p d)))))
              nil)
            :searchable true :search-placeholder "Type to search snapshots…" :empty-label "No snapshots yet: /snapshot takes one"
@@ -1978,7 +1978,7 @@
   "/snapshots fresh (or switch fresh) typed: as the picker's Fresh from files
   row, the organism asked to run the folder; its answer, or why not, shown."
   [model]
-  (admin-call model "image-switch" [] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p))))
+  (admin-call model "image-switch" [] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p :wrap true))))
 
 (defn- snapshot-verb-typed
   "/snapshots switch|restore|delete|rename typed with WORDS: the names
@@ -2020,7 +2020,7 @@
                       (if error-p (refuse model out)
                         (show model (if (= name new) (string name " keeps its name") (string "Renamed " name " to " new))))))))
     (admin-call model (string "image-" verb) [name]
-                (fn [model text error-p] (if error-p (refuse model text) (show model (util/capitalized (string/trim text))))))))
+                (fn [model text error-p] (if error-p (refuse model text) (show model (util/capitalized (string/trim text)) :wrap true))))))
 
 (defn- step-checkpoint
   "/undo or /redo (DIRECTION): a refusal keeps the line typed, to send again."

@@ -6503,4 +6503,17 @@ print(json.dumps(res))
                    (string/format "%s: the words after it search: %j" name (map |($ :label) (shown))))
             (check (not (find |(= "7" ($ :label)) (shown))) "and leave out what they miss")))))))
 
+(deftest "/snapshots switch NAME and fresh while a turn runs: the whole answer is read, to the switch it replaces"
+  (def was-names commands/snapshot-names)
+  (def was-admin commands/admin-call)
+  (def said "switching to snapshot before-the-long-refactor once no turn is running, instead of snapshot after-the-morning-tests")
+  (set commands/snapshot-names (fn [&] ["before-the-long-refactor"]))
+  (set commands/admin-call (fn [model op args then] (then model said false)))
+  (defer (do (set commands/snapshot-names was-names) (set commands/admin-call was-admin))
+    (each line ["/snapshots switch before-the-long-refactor" "/snapshots fresh"]
+      (def model (frame-model 60 24))
+      (run-line model line)
+      (def shown (string/join (filter |(not (empty? $)) (string/split " " (string/join (map mouse/plain-frame-row (frame/compose-frame model)) " "))) " "))
+      (check (string/find "instead of snapshot after-the-morning-tests" shown) (string line ": " shown)))))
+
 (finish)
