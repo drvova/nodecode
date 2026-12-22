@@ -64,7 +64,6 @@
 (import ./external-editor)
 (import ./prompt-stash)
 (import ./exit-guard)
-(import ../questions :as qs)
 
 (def seg lay/seg)
 
@@ -836,13 +835,13 @@
     (do (composer/show-status model "Nothing after //: type the text to send after it" :error-p true)
       [model nil])
     # A line naming a choice of the oldest open question answers it.
-    (when-let [q (first (or (model :questions) []))] (shell/question-choice q text))
-    (let [q (first (model :questions))
-          choice (shell/question-choice q text)
-          lane (model :client)]
-      (editor/reset ed)
-      (questions/say-answered model q choice)
-      [model (fn [] (when lane (gw/send-command lane (qs/answer-command q choice))) nil)])
+    (when-let [q (questions/oldest model)] (shell/question-choice q text))
+    (let [q (questions/oldest model)]
+      # Said first where it cannot be sent, the line kept.
+      (when (questions/connected? model)
+        (editor/reset ed)
+        (questions/send-answer model q (shell/question-choice q text)))
+      [model nil])
     # A session is on its way: the line is meant for it, not for the one
     # still in view.  /exit alone needs none.
     (and (model :move) (not (model :disconnected))
@@ -1435,9 +1434,10 @@
             (do
               (when turn-command (take-back-prompt model (r "command_id")))
               (when (= (r "command") "cancel_turn") (put model :stopping nil))
-              # An admin call's caller says its own refusal, in its own
-              # place (a sheet's flash): the internal word would only echo it.
-              (unless (= "admin" (r "command"))
+              # An admin call's caller, or a question's answer's, says its
+              # own refusal, in its own place (a sheet's flash): the internal
+              # word would only echo it.
+              (unless (index-of (r "command") ["admin" "answer_question"])
                 # What did not happen, in words, never the command's name.
                 (composer/show-status model (string (case (r "command")
                                                       "start_turn" "Not sent"
@@ -1457,8 +1457,7 @@
     # while one this shell left mid-turn is among them.
     "organism.activity" (put model :running-sessions (or (p "sessions") @[]))
     "organism.questions"
-    (do (put model :questions (or (p "questions") @[]))
-      (questions/show-questions model true))
+    (questions/show-questions model (or (p "questions") @[]))
     # A model or an effort landed, from this shell, another, or the model's
     # own eval: the footer follows.  The sign-in moved: the meter goes, or is
     # read again.
@@ -1631,6 +1630,9 @@
   # The space an @ row taken by the key before left (composer), for this key alone.
   (def auto-space (model :auto-space))
   (put model :auto-space nil)
+  # A question that ended just before this key (tui/questions).
+  (def question-closed (model :question-closed))
+  (put model :question-closed nil)
   # The draft as the key found it: a key that replaces it outside the
   # editor (Ctrl+C, Ctrl+P, history) seats the menu on its top row.
   (def draft-before (editor/value (model :editor)))
@@ -1650,6 +1652,7 @@
     nil
     (and (matches :select-transcript) (not dlg))
     (select/begin-transcript-select model (fn [model text] (composer/show-status model text)))
+    (and (matches :submit) (not dlg) (not nothing-kept) (questions/enter-too-late? model question-closed)) nil
     # Ctrl+D in a dialog is Esc, as Ctrl+C is; over a draft it deletes
     # forward (the editor's, below).
     (and (matches :quit) dlg ctrl (= code "d"))

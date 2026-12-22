@@ -46,7 +46,6 @@
 (import ./channel-setup :as setup-panel)
 (import ./home-commands)
 (import ../client)
-(import ../questions :as qs)
 
 (def line-shell
   "The line-mode shell's entry (shell.janet's main): it rides this pack, so
@@ -128,14 +127,6 @@
                :port (and lane (lane :port))
                :tree-rows (or (model :tree-rows) (let [v @[]] (put model :tree-rows v) v))})
            (put ctx :gateway-setup (fn [channel] (gateway-setup prog ctx channel)))
-           (put ctx :questions (fn [] (or ((prog :model) :questions) [])))
-           (put ctx :answer-question
-                (fn [text]
-                  (when-let [q (first (or ((prog :model) :questions) []))
-                             choice (shell/question-choice q text)]
-                    (when lane (gw/send-command lane (qs/answer-command q choice)))
-                    (buffer/push buf (string "answered: " choice))
-                    true)))
            (var failed false)
            (def r (try (do (set shell/plain-output true) (shell/slash-command ctx line))
                     # A refusal reads as a sentence, and the line goes back

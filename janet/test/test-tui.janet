@@ -33,6 +33,8 @@
 (import /nodecode/tui/prompt-stash)
 (import /nodecode/tui/exit-guard)
 (import /nodecode/tui/questions)
+(import /nodecode/tui/gateway :as gw)
+(import /nodecode/mailbox)
 (import /nodecode/tui/dialog)
 (import /nodecode/config)
 (import /nodecode/tui/transcript/markdown :as md)
@@ -1608,9 +1610,20 @@
   (check (= "pong x" ((composer/active-status model) :text)) "a registered slash command takes its line")
   (put m/slash-commands "ping" nil))
 
+(defn answering-lane
+  "A lane that keeps what is sent on it in SENT and answers each command at
+  once with RESULT (accepted unless given)."
+  [sent & result]
+  (def lane @{:session-id "s-1" :awaiting @{}})
+  (def result (if (empty? result) {"status" "accepted"} (first result)))
+  (put lane :conn @{:send (fn [m]
+                            (array/push sent m)
+                            (when-let [ch (and result (get-in lane [:awaiting (get-in m ["command" "command_id"])]))]
+                              (ev/give ch result)))}))
+
 (deftest "frame: the organism's questions show on the board, and a choice answers"
   (def sent @[])
-  (def lane @{:session-id "s-1" :conn @{:send (fn [m] (array/push sent m))}})
+  (def lane (answering-lane sent))
   (def model (m/make-model :session-id "s-1" :client lane))
   (frame/update model (msg/window-size 80 24))
   (def q @{"question_id" "q1" "session_id" "s-2" "title" "Run rm -rf build?" "choices" @["Allow" "Deny"]
@@ -1637,9 +1650,8 @@
   (frame/update model (msg/key :escape))
   (check (nil? (model :dialog)) "esc puts the board away")
   (editor/insert (model :editor) "1")
-  (def [_ cmd] (frame/update model (msg/key :enter)))
-  (check (function? cmd) "a typed choice goes out as a command")
-  (cmd)
+  (put model :asked @{"q1" true})
+  (frame/update model (msg/key :enter))
   (check (= "Allow" (get-in (last sent) ["command" "answer"])) "choice 1 by its number"))
 
 (deftest "frame: a setup reading lines takes the typed line as its reply"
@@ -5530,7 +5542,7 @@ print(json.dumps({"seen": seen}))
   (defn enter [model] (frame/update model (msg/key :enter)) (frame/compose-frame model))
   (defn read-it [model] (put (dialog/current model) :read-since (- (os/clock :monotonic) questions/read-seconds)))
   (defn ask [&opt draft]
-    (def model (m/make-model :session-id "s-1"))
+    (def model (m/make-model :session-id "s-1" :client (answering-lane @[])))
     (frame/update model (msg/window-size 100 30))
     (when draft (editor/insert (model :editor) draft))
     (frame/update model @{:type :gateway-frame
@@ -5575,9 +5587,142 @@ print(json.dumps({"seen": seen}))
   (enter model)
   (check (up? model) "just back on the screen, it is not answered"))
 
+(deftest "a question is said to be answered only when the gateway takes the answer"
+  (defn ask [result]
+    (def model (question-model 100 30 "Push now?" "git push" ["Allow" "Deny"]))
+    (put model :client (answering-lane @[] result))
+    (frame/compose-frame model)
+    (put (dialog/current model) :read-since 0)
+    model)
+  (defn said [model] (string (get (composer/active-status model) :text)))
+  (each [result words]
+    [[{"status" "accepted"} "Answered “Allow” to “Push now?”"]
+     [{"status" "rejected" "code" "unknown_question" "message" "no open question with that id"} "Not answered: “Push now?” had already ended"]
+     [{"status" "rejected" "code" "scope" "message" "this connection may read, not write"} "Not answered: this connection may read, not write"]
+     [{"status" "rejected" "code" "connection_lost"} "The connection was lost: “Allow” may not have reached “Push now?”"]]
+    (def model (ask result))
+    (frame/update model (msg/key :enter))
+    (check (= words (said model)) (said model)))
+  # Sent and not answered for: nothing is claimed until the word comes.
+  (def model (ask nil))
+  (def box (mailbox/new))
+  (put model :program @{:running true :mailbox box})
+  (defn settled? [m] (when (= :off-loop (m :type)) (frame/update model m) (string/find "“Push now?”" (said model))))
+  (def patience gw/answer-seconds)
+  (set gw/answer-seconds 0.4)
+  (frame/update model (msg/key :enter))
+  (check (not (string/find "Answered" (said model))) (said model))
+  (ev/with-deadline 5 (while (not= "Sending your answer…" (said model)) (settled? (mailbox/take! box))))
+  (ev/with-deadline 5 (while (not (settled? (mailbox/take! box)))))
+  (set gw/answer-seconds patience)
+  (check (= "No answer from the gateway yet: “Allow” to “Push now?” may still count" (said model)) (said model))
+  (frame/update model @{:type :gateway-frame :frame {"payload" {"type" "organism.questions" "questions" (model :questions)}}})
+  (check (nil? (dialog/current model)) "one whose answer is on its way does not come up again")
+  # The word that comes late is said too.
+  (ev/give (first (values (get-in model [:client :awaiting]))) {"status" "rejected" "code" "unknown_question"})
+  (ev/with-deadline 5 (while (not (string/find "already ended" (said model))) (settled? (mailbox/take! box)))))
+
+(deftest "with no connection a question is not answered, and stays up"
+  (each cut [(fn [model] (put model :disconnected true)) (fn [model] (put (model :client) :closed true))]
+    (def sent @[])
+    (def model (question-model 100 30 "Killed?" "kill it" ["Allow" "Deny"]))
+    (put model :client (answering-lane sent))
+    (cut model)
+    (frame/compose-frame model)
+    (put (dialog/current model) :read-since 0)
+    (frame/update model (msg/key :enter))
+    (check (= :question (get (dialog/current model) :kind)) "the question stands")
+    (check (string/find "Not answered: not connected" (string/join (map uitext/strip-escapes (frame/compose-frame model)))) "and it is said")
+    # A choice typed in the composer is no answer either, and is kept.
+    (frame/update model (msg/key :escape))
+    (editor/insert (model :editor) "deny")
+    (frame/update model (msg/key :enter))
+    (check (= "deny" (editor/value (model :editor))) "the typed choice is kept")
+    (check (string/has-prefix? "Not answered: not connected" (get (composer/active-status model) :text)))
+    (check (empty? sent) "nothing went out")))
+
+(deftest "a question that ends unanswered says so, and an Enter meant for it does not send the draft"
+  (defn ask []
+    (def model (m/make-model :session-id "s-1"))
+    (frame/update model (msg/window-size 100 30))
+    (editor/insert (model :editor) "half a thought, not")
+    model)
+  (defn board [model & qs]
+    (frame/update model @{:type :gateway-frame :frame {"payload" {"type" "organism.questions" "questions" @[;qs]}}}))
+  (defn q [left] @{"question_id" "q1" "session_id" "s-1" "title" "Push now?" "choices" @["Allow" "Deny"] "expires_at" (+ (os/time) left)})
+  (defn said [model] (string (get (composer/active-status model) :text)))
+  (each [left words] [[0 "Time ran out: “Push now?” was not answered"]
+                      [60 "“Push now?” closed: it was answered elsewhere, or its turn stopped"]]
+    (def model (ask))
+    (board model (q left))
+    (check (= :question (get (dialog/current model) :kind)))
+    (board model)
+    (check (nil? (dialog/current model)) "the question closes")
+    (check (= words (said model)) (said model))
+    (def [_ cmd] (frame/update model (msg/key :enter)))
+    (check (nil? cmd) "the Enter sends nothing")
+    (check (= "half a thought, not" (editor/value (model :editor))) "the draft is kept")
+    (check (string/find "your draft is not sent" (said model)) (said model))
+    (def [_ cmd] (frame/update model (msg/key :enter)))
+    (check (= "" (editor/value (model :editor))) "the next Enter sends it"))
+  # A key typed since, or a second gone by, and Enter is the draft's.
+  (each since [(fn [model] (frame/update model (msg/key "!" :text "!")))
+               (fn [model] (put model :question-closed [0 (q 0)]))]
+    (def model (ask))
+    (board model (q 0))
+    (board model)
+    (since model)
+    (frame/update model (msg/key :enter))
+    (check (= "" (editor/value (model :editor))) "sent"))
+  # Put away, and left till its time ran out.
+  (def model (ask))
+  (board model (q 0))
+  (frame/update model (msg/key :escape))
+  (board model)
+  (check (= "Time ran out: “Push now?” was not answered" (said model)) (said model)))
+
 (deftest "the line-mode shell prints the whole of what a question asks about"
   (def detail (string/join (seq [i :range [0 40]] (string "line " i)) "\n"))
   (check (string/find detail (shell/question-text @{"title" "Go on?" "session_id" "s-1" "detail" detail "choices" ["Allow" "Deny"]} "s-1"))))
+
+(deftest "the line-mode shell says answered for the answer the gateway took, and no other"
+  (unless (or (not-on-windows "the line shell on a pseudo-terminal" "python3's pty module drives a POSIX pseudo-terminal")
+              (not (util/which "python3")))
+    (def rhome (util/path-join home "line-question"))
+    (util/mkdirp rhome)
+    (def mk (mock/start @[{:tools [{:name "eval" :input {"form" "(ask-operator \"Ship it?\" :seconds 30)"}}]} {:text "all done"}]))
+    (mock-config rhome (mk :url))
+    (def env (merge (os/environ) {"NODECODE_HOME" rhome "NODECODE_MODELS_CATALOG_URL" "" "NODECODE_LINE_SHELL" "1"
+                                  "NO_COLOR" "1" "TERM" "xterm-256color" "XDG_CACHE_HOME" (util/path-join rhome "cache")}))
+    (def script (util/path-join rhome "drive.py"))
+    # Two answers typed at once: the second comes too late.
+    (spit script ``import fcntl, os, pty, select, struct, sys, termios, time
+pid, fd = pty.fork()
+if pid == 0:
+    time.sleep(0.2)
+    os.execvp(sys.argv[1], sys.argv[1:])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
+out = b''
+def until(want, seconds):
+    global out
+    end = time.time() + seconds
+    while want not in out and time.time() < end:
+        if select.select([fd], [], [], 0.05)[0]:
+            try: out += os.read(fd, 65536)
+            except OSError: return
+until(b'answer with its number', 60)
+os.write(fd, b'1\r2\r')
+until(b'all done', 30)
+os.write(fd, b'/exit\r')
+until(b'never said', 1)
+sys.stdout.buffer.write(out)
+``)
+    (def said (uitext/strip-escapes (string ((util/run ["python3" script ;(bin) "--" "go"] :env env) :out))))
+    (check (string/find "answered: Allow" said) said)
+    (check (string/find "all done" said) said)
+    (check (not (peg/match '(thru "\nanswered: Deny") said)) said)
+    (try (os/execute [;(bin) "gateway" "stop"] :pe env) ([_] nil))
+    ((mk :close))))
 
 (deftest "a question that comes while a dialog is open is said there, and comes up when that dialog closes"
   (def model (m/make-model :session-id "s-1"))
@@ -5586,7 +5731,7 @@ print(json.dumps({"seen": seen}))
   (defn board [& qs]
     (frame/update model @{:type :gateway-frame :frame {"payload" {"type" "organism.questions" "questions" @[;qs]}}})
     (frame/compose-frame model))
-  (defn up [] (when-let [d (dialog/current model)] (or (d :question-id) (d :title))))
+  (defn up [] (when-let [d (dialog/current model)] (or (get-in d [:question "question_id"]) (d :title))))
   (dialog/open-picker-dialog model "Rename" [(dialog/picker-row :label "a" :value 1)] (fn [_ _] nil))
   (def shown (string/join (map uitext/strip-escapes (board (q "one") (q "two")))))
   (check (= "Rename" (up)) "the dialog keeps its place")

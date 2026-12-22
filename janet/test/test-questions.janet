@@ -145,4 +145,20 @@
   (check (and (= "rejected" (r2 "status")) (= "scope" (r2 "code"))) "a read-only connection may not answer")
   ((ro :close)))
 
+(deftest "an answer accepted is the one the asker gets, and one after its time is refused"
+  (def sid (turn/new-session :cwd home))
+  (def page (attach sid true))
+  (check (wait-until |(not (empty? (boards page)))))
+  # The process stands still past the end (a stopped machine): os/sleep blocks the loop.
+  (each [first-answered said] [[true [:ok ["Allow" :answered]]] [false [:unknown-question [nil :timeout]]]]
+    (def ch (asking "Push now?" :session-id sid :seconds 0.5))
+    (check (wait-until |(not (empty? (questions/state :open)))))
+    (def qid (get-in questions/state [:open 0 :id]))
+    (unless first-answered (os/sleep 0.8))
+    (def outcome (questions/answer sid qid "Allow"))
+    (when first-answered (os/sleep 0.8))
+    (def got [outcome (ev/take ch)])
+    (check (deep= said got) (string/format "%q" got)))
+  ((page :close)))
+
 (finish)

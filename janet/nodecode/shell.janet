@@ -359,15 +359,16 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   (var gateway-setup-fn nil) # /gateway setup, once the line reader runs
   (var questions @[])      # the open questions the organism asks, oldest first
   (def asked @{})          # question ids already shown
+  (def answering @{})      # the command ids of answers sent -> the choice
   (def notes-shown @[])    # organism.note texts already shown
   (defn answer-question
     "TEXT answers the oldest open question when it is one of its choices, by
-    number or by its words. => whether it did."
+    number or by its words: answered once the gateway says so.
+    => whether it did."
     [text]
     (when-let [q (first questions)]
       (when-let [choice (question-choice q text)]
-        ((conn :send) {"type" "client_command" "command" (questions/answer-command q choice)})
-        (out (dim (string "answered: " choice "\n")))
+        (put answering (send (questions/answer-command q choice)) choice)
         true)))
   (defn render-event [frame]
     (def ev (frame "event"))
@@ -417,6 +418,10 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       "gateway_turn_command_result"
       (let [r (p "result")]
         (cond
+          (= "answer_question" (r "command"))
+          (when-let [choice (answering (r "command_id"))]
+            (put answering (r "command_id") nil)
+            (out (if (= "accepted" (r "status")) (dim (string "answered: " choice)) (red (string "not answered: " (r "message")))) "\n"))
           (= "rejected" (r "status")) (out (red (string (r "command") ": " (r "message"))) "\n")
           (= "navigate_checkpoint" (r "command"))
           (let [resp (or (r "response") {})]

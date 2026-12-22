@@ -76,14 +76,16 @@
       (def q @{:id (string "q-" (string/ascii-lower (util/token 5)))
                :session-id sid :title title :detail detail :choices (tuple ;choices)
                :expires-at (+ (unix-now) (math/ceil seconds))
+               :deadline (+ (os/clock :monotonic) seconds)
                :answer nil :answered (ev/chan 1)})
       (array/push (state :open) q)
       (defer (do (put state :open (filter |(not= $ q) (state :open)))
                (try (publish-questions) ([_] nil)))
         (publish-questions)
-        (def got (try (ev/with-deadline seconds (ev/take (q :answered)) true)
-                   ([e] (if (= e "deadline expired") false (error e)))))
-        (if got [(q :answer) :answered] [nil :timeout])))))
+        (try (ev/with-deadline seconds (ev/take (q :answered)))
+          ([e] (unless (= e "deadline expired") (error e))))
+        # An answer accepted is the one given, though the deadline woke first.
+        (if-let [choice (q :answer)] [choice :answered] [nil :timeout])))))
 
 (defn answer-command
   "The client command that answers question Q with CHOICE."
@@ -95,9 +97,10 @@
 (defn answer
   "Settle QUESTION-ID of SESSION-ID with ANSWER.  => :ok, or the code the
   refusal goes out as: :unknown-question, :question-session-mismatch,
-  :unknown-choice, :already-answered."
+  :unknown-choice, :already-answered.  One whose time has passed is open no
+  more, though its asker has not woken yet (a machine that stood still)."
   [session-id question-id answer]
-  (def q (find |(= question-id ($ :id)) (state :open)))
+  (def q (find |(and (= question-id ($ :id)) (< (os/clock :monotonic) ($ :deadline))) (state :open)))
   (cond
     (nil? q) :unknown-question
     (not= session-id (q :session-id)) :question-session-mismatch

@@ -17,13 +17,15 @@
 # puts the board away; the question stays open (a typed line naming a
 # choice, or /answer putting it back up, still answers it) and the next change to the board
 # puts it up again.  One that comes while another dialog stands comes up
-# when that closes.
+# when that closes.  It is said to be answered once the gateway says so
+# (`send-answer'); one that ends unanswered is said to have (`say-ended').
 
 (import ../util)
 (import ../ui/text)
 (import ./dialog)
 (import ./composer)
 (import ./gateway :as gw)
+(import ./waiting)
 (import ./transcript/layout :as lay)
 (import ../questions :as qs)
 
@@ -69,34 +71,75 @@
       (composer/show-status model "Not answered yet: read it first" :about d)
       false)))
 
-(defn say-answered
-  "Say that question Q was answered with CHOICE, over a draft too."
-  [model q choice]
+(defn connected?
+  "Whether an answer can be sent now; where not it is said (over D, the
+  question up), and the question stays as it is."
+  [model &opt d]
+  (def lane (model :client))
+  (if (and lane (not (lane :closed)) (not (model :disconnected)))
+    true
+    (do (composer/show-status model (string "Not answered: " gw/away) :error-p true :wrap true :about d)
+      false)))
+
+(defn oldest
+  "The oldest open question with no answer of this shell on its way."
+  [model]
+  (find |(not= :sent (get-in model [:asked ($ "question_id")])) (or (model :questions) [])))
+
+(defn- titled
+  "LEAD, question Q's title in quotes and TAIL, as a status (titled-status)."
+  [q lead tail]
+  (fn [model] (composer/titled-status model (string lead "“") (util/one-line (or (q "title") "")) (string "”" tail))))
+
+(var- show-again nil)
+
+(defn- settle
+  "Say what came of answering Q with CHOICE: R, the gateway's result, is the
+  only word that it was answered."
+  [model q choice r]
+  (def code (r "code"))
+  (def accepted (= "accepted" (r "status")))
+  (def ended (index-of code ["unknown_question" "already_answered"]))
+  # Not taken, and maybe still open: it may come up again.
+  (unless (or accepted ended (r :late))
+    (put-in model [:asked (q "question_id")] nil)
+    (unless (= code "connection_lost") (show-again model)))
+  (when-let [late (r :late)]
+    (dialog/off-loop model (fn [] (ev/take late)) (fn [model r] (settle model q choice r) nil)))
   (composer/say-late
     model
-    (fn [model]
-      (composer/titled-status model (string "Answered “" choice "” to “") (util/one-line (or (q "title") "")) "”"))))
+    (cond accepted (titled q (string "Answered “" choice "” to ") "")
+          ended (titled q "Not answered: " " had already ended")
+          (r :late) (titled q (string "No answer from the gateway yet: “" choice "” to ") " may still count")
+          (= code "connection_lost") (titled q (string "The connection was lost: “" choice "” may not have reached ") "")
+          (string "Not answered: " (or (r "message") "the gateway refused it")))
+    :error-p (not accepted)))
+
+(defn send-answer
+  "Answer question Q with CHOICE, and say so once the gateway has taken it."
+  [model q choice]
+  (def lane (model :client))
+  # Answered, it does not come back by itself (show-questions).
+  (put-in model [:asked (q "question_id")] :sent)
+  (waiting/saving model "Sending your answer…"
+                  (fn [then] (dialog/off-loop model (fn [] (gw/await-command lane (qs/answer-command q choice))) then))
+                  (fn [model r] (settle model q choice r) nil)))
 
 (defn open-question
   "Put question Q up: its choices the rows, Enter answering."
   [model q]
-  (def lane (model :client))
-  # Answered or put away, it does not come back by itself (show-questions).
-  (defn leave [model] (put-in model [:asked (q "question_id")] true) nil)
   (def d (dialog/open-picker-dialog
            model "Question"
            (seq [[i c] :pairs (or (q "choices") [])]
              (dialog/picker-row :label (string (inc i) ". " c) :value c :wrap true))
-           (fn [model choice]
-             (when lane (ev/go (fn [] (gw/send-command lane (qs/answer-command q choice)))))
-             (leave model)
-             (say-answered model q choice))
+           (fn [model choice] (send-answer model q choice) nil)
            :on-cancel (fn [model]
-                        (leave model)
+                        # Put away, it does not come back by itself (show-questions).
+                        (put-in model [:asked (q "question_id")] true)
                         (composer/show-status model "Question put away: /answer brings it back"))
            :kind :question :hint "enter answer  esc later  ↑↓ choose"
            :summary-scrolls true
-           :enter-ready read-yet?
+           :enter-ready (fn [model d] (and (read-yet? model d) (connected? model d)))
            # The question itself shows, three rows of it at least, and the
            # line that counts the rest: a window with less room says so.
            :needs-room 1
@@ -115,27 +158,59 @@
                         (unless (dialog :read-since) (put dialog :read-since (os/clock :monotonic))))
                       (def left (string (seconds-left q) "s left"))
                       (unless (= left (dialog :context)) (put dialog :context left) true))))
-  (put d :question-id (q "question_id"))
+  (put d :question q)
   (put d :context (string (seconds-left q) "s left"))
   d)
 
+(defn- say-ended
+  "Say that question Q, never answered here, is asked no more."
+  [model q]
+  (def expired (zero? (seconds-left q)))
+  # Ambient: the next question's keys stay.
+  (composer/show-status model
+                        (if expired (titled q "Time ran out: " " was not answered")
+                          (titled q "" " closed: it was answered elsewhere, or its turn stopped"))
+                        :error-p expired :stays true :wrap true :ambient true))
+
+(defn enter-too-late?
+  "Whether an Enter now, the first key since CLOSED (:question-closed), was
+  meant for the question that ended just before it: said, the draft kept."
+  [model closed]
+  (when (and closed (< (- (os/clock :monotonic) (closed 0)) read-seconds))
+    (composer/show-status model (titled (closed 1) "" " closed before your Enter: your draft is not sent, Enter sends it")
+                          :held true :wrap true)
+    true))
+
 (defn show-questions
   "Put the oldest question up that was neither answered nor put away, when
-  no other dialog stands: with BOARD, the board changed, so a put-up
-  question no longer open closes first, one put away comes back when there
-  is no other, and a dialog that keeps a new one waiting says so."
+  no other dialog stands: with BOARD, the open questions now, a put-up
+  question no longer open closes first and is said to have ended, one put
+  away comes back when there is no other, and a dialog that keeps a new one
+  waiting says so."
   [model &opt board]
+  (def was (or (model :questions) @[]))
+  (when board (put model :questions board))
   (def open (or (model :questions) @[]))
   (def left (or (model :asked) @{}))
   (def next (find |(not (left ($ "question_id"))) open))
   (def d (model :dialog))
-  (when (and board d (= :question (d :kind)) (not (find |(= ($ "question_id") (d :question-id)) open)))
-    (dialog/set-dialog model nil))
+  (defn ended? [q] (not (find |(= (q "question_id") ($ "question_id")) open)))
+  (def up (and d (= :question (d :kind)) (d :question)))
+  (def closed (and up (ended? up) up))
+  (when closed
+    (dialog/set-dialog model nil)
+    (put model :question-closed [(os/clock :monotonic) closed]))
+  (when-let [q (or closed
+                   # One put away and left till its time ran out.
+                   (find |(and (= true (left ($ "question_id"))) (ended? $) (zero? (seconds-left $))) was))]
+    (say-ended model q))
   (cond
     (nil? (model :dialog))
-    (when-let [q (or next (and board (first open)))]
+    (when-let [q (or next (and board (oldest model)))]
       (def d (open-question model q))
       (put d :draft-held (not (util/blank? (d :over-draft)))))
     (and next (not= :question ((model :dialog) :kind)) (or board (not (dialog/press-status model))))
     (composer/show-status model "A question is waiting: esc shows it" :about (model :dialog)))
   model)
+
+(set show-again show-questions)

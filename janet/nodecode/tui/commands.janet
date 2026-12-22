@@ -2736,7 +2736,7 @@
                           [model nil])
                 "execs" (bare "execs" home/run-execs)
                 "answer" (bare "answer" (fn [model]
-                                          (if-let [q (first (or (model :questions) []))]
+                                          (if-let [q (questions/oldest model)]
                                             (questions/open-question model q)
                                             (show model "No question is waiting for an answer"))))
                 "fork" (bare "fork" |(home/fork-session $ (typed-line "fork" "")))

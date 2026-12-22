@@ -37,7 +37,7 @@
       ([_] (put lane :closed true))))
   id)
 
-(def- away "The refusal of what is asked with no connection." "not connected: try again once reconnected")
+(def away "The refusal of what is asked with no connection." "not connected: try again once reconnected")
 (def- unheard
   "The words of what got no answer: nothing was looked at, or nobody can say."
   [away "the connection was lost before it answered" "no answer from the gateway yet: it may still happen"])
