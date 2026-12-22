@@ -222,6 +222,10 @@
 (def tty-echo "POSIX: PATH's echo ON or off; whether it took." n/tty-echo)
 (def tty-sane "POSIX: `stty sane`'s attributes on PATH; whether it took." n/tty-sane)
 (def tty-size "POSIX: [columns rows] of the terminal at PATH, nil when none." n/tty-size)
+(def tty-resizes
+  "POSIX: how many times the terminal was given a size (SIGWINCH, which
+  Janet's os/sigaction does not know) since the first call."
+  n/tty-resizes)
 (def tty-poll-open
   "POSIX: a descriptor of its own on the terminal at PATH, read with
   tty-poll-read: macOS's and the BSDs' kqueue reports no terminal readable,

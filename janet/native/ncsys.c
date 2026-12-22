@@ -3595,6 +3595,27 @@ static Janet cfun_tty_size(int32_t argc, Janet *argv) {
     return janet_wrap_tuple(janet_tuple_n(pair, 2));
 }
 
+/* (tty-resizes) -> how many times this process's terminal was given a size
+ * (SIGWINCH) since the first call, which starts the count: a window made
+ * smaller and back between two looks at its size shows in no size read. */
+static volatile sig_atomic_t tty_resizes;
+static void count_tty_resize(int sig) { (void) sig; tty_resizes++; }
+
+static Janet cfun_tty_resizes(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    static int counting;
+    if (!counting) {
+        struct sigaction action;
+        memset(&action, 0, sizeof action);
+        action.sa_handler = count_tty_resize;
+        action.sa_flags = SA_RESTART;
+        sigemptyset(&action.sa_mask);
+        counting = sigaction(SIGWINCH, &action, NULL) == 0;
+    }
+    return janet_wrap_integer((int32_t) tty_resizes);
+}
+
 /* The terminal read by select(2), for macOS and the BSDs: their kqueue
  * reports no terminal device readable, so the event loop never wakes for
  * one (libuv waits on a terminal there with select for the same reason).
@@ -3686,6 +3707,7 @@ POSIX_TTY_ONLY(cfun_tty_raw)
 POSIX_TTY_ONLY(cfun_tty_echo)
 POSIX_TTY_ONLY(cfun_tty_sane)
 POSIX_TTY_ONLY(cfun_tty_size)
+POSIX_TTY_ONLY(cfun_tty_resizes)
 POSIX_TTY_ONLY(cfun_tty_poll_open)
 POSIX_TTY_ONLY(cfun_tty_poll_read)
 POSIX_TTY_ONLY(cfun_tty_poll_close)
@@ -3868,6 +3890,7 @@ static const JanetReg cfuns[] = {
     {"tty-echo", cfun_tty_echo, "(tty-echo path on)\n\nPOSIX: echo on or off; whether it took."},
     {"tty-sane", cfun_tty_sane, "(tty-sane path)\n\nPOSIX: stty sane's attributes on PATH; whether it took."},
     {"tty-size", cfun_tty_size, "(tty-size path)\n\nPOSIX: [columns rows] of the terminal at PATH (TIOCGWINSZ), nil when none."},
+    {"tty-resizes", cfun_tty_resizes, "(tty-resizes)\n\nPOSIX: how many times this process's terminal was given a size (SIGWINCH) since the first call, which starts the count."},
     {"memory-cap", cfun_memory_cap, "(memory-cap mb)\n\nmacOS: end this process once its footprint passes MB megabytes (a watcher thread); true once set, false for no MB or a second cap, nil elsewhere."},
     {"tty-poll-open", cfun_tty_poll_open, "(tty-poll-open path)\n\nPOSIX: a descriptor of its own on the terminal at PATH, for tty-poll-read and tty-poll-write: macOS's and the BSDs' kqueue reports no terminal readable."},
     {"tty-poll-read", cfun_tty_poll_read, "(tty-poll-read fd n ms)\n\nPOSIX: up to N bytes from FD once some wait (select), waiting at most MS milliseconds: a string, :timeout, or nil at the end. Blocks the thread up to MS."},

@@ -646,4 +646,30 @@
       (check (string/find "done" text) text)
       (check (not (string/find "stopped" text)) text))))
 
+(deftest "a window made smaller and back between two looks at its size is painted whole again"
+  # Both sizes folded in one batch, the loop having been busy.
+  (def p (program/make-program @{} :update (fn [model m] [model nil]) :view (fn [_] {:rows ["hi"]})))
+  (def out @"")
+  (render/render (p :renderer) {:rows ["hi"]} out)
+  (render/render (p :renderer) {:rows ["hi"]} (buffer/clear out))
+  (check (not (string/find "\e[2J" out)) "a frame like the last clears nothing")
+  (program/handle-messages p [(msg/window-size 60 16) (msg/window-size 80 24)])
+  (render/render (p :renderer) {:rows ["hi"]} (buffer/clear out))
+  (check (and (string/find "\e[2J" out) (string/find "hi" out)) (string/format "cleared and painted whole: %j" out))
+  # The same size twice as the poll sees it: only SIGWINCH tells.
+  (if util/windows?
+    (check (= 0 (terminal/terminal-resizes)) "a console tells of none")
+    (do
+      (def size (terminal/terminal-size))
+      (render/resize (p :renderer) ;size)
+      (put p :running true)
+      (def looking (ev/go (fn [] (program/size-loop p))))
+      (defn repaints [] (length (filter |(msg/is? $ :repaint) ((p :mailbox) :items))))
+      (ev/sleep (* 1.5 program/size-poll-seconds))
+      (check (= 0 (repaints)) "nothing happened: nothing painted")
+      (sys/pid-signal (os/getpid) 28)
+      (check (wait-until (fn [] (= 1 (repaints))) 2) "a size given again: painted whole")
+      (put p :running false)
+      (wait-until (fn [] (= :dead (fiber/status looking))) 2))))
+
 (finish)

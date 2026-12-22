@@ -107,6 +107,15 @@
                                           :crop-height (p :crop-height))))
   (not (empty? placed)))
 
+(defn resize
+  "The terminal is WIDTH by HEIGHT now.  Another size than before: what it
+  shows was cut or moved, and the next frame paints whole over a cleared
+  screen, whatever size it has by then."
+  [renderer width height]
+  (unless (and (= width (renderer :width)) (= height (renderer :height)))
+    (merge-into renderer {:width width :height height :clear-next true})
+    (put renderer :last-buffer nil)))
+
 (defn render
   "Paint VIEW, a view-state, through RENDERER: the escape bytes appended to
   OUT, which the caller writes to the terminal."
@@ -115,14 +124,10 @@
   (def height (renderer :height))
   (terminal/apply-terminal-transitions (renderer :last-view) view out)
   (put renderer :last-view view)
-  # A new size clears the screen inside the synchronized update, so a
-  # terminal that holds the frame shows no blank between.
-  (var cleared (truthy? (renderer :clear-next)))
+  # The screen is cleared inside the synchronized update, so a terminal
+  # that holds the frame shows no blank between.
+  (def cleared (renderer :clear-next))
   (put renderer :clear-next nil)
-  (when-let [old (renderer :last-buffer)]
-    (when (or (not= width (old :width)) (not= height (old :height)))
-      (set cleared true)
-      (put renderer :last-buffer nil)))
   (def new (screen/parse-styled-string (view :rows) width height :buffer (renderer :scratch)))
   (def images (or (view :images) @[]))
   (paint-block-images new images)

@@ -10,9 +10,10 @@
 # fiber decodes the tty into messages; the worker fiber runs commands in
 # order (the single-writer discipline); anything may `send`.
 #
-# Janet has no SIGWINCH binding, so a size fiber measures the terminal
-# every `size-poll-seconds` instead, as upstream's Windows path measures its
-# console (every tenth of a second there, as upstream's).  On Windows the
+# A size fiber measures the terminal every `size-poll-seconds`, as
+# upstream's Windows path measures its console (every tenth of a second
+# there, as upstream's); SIGWINCH, where there is one, only tells it that a
+# size it has already seen was given again.  On Windows the
 # tty is the console (terminal.janet): read and written through
 # `terminal/tty-read` and `terminal/tty-write`, and there is no suspend.  SIGTSTP asks the loop to suspend and SIGHUP hangs up, both by a
 # message: a handler never touches the terminal.
@@ -192,8 +193,7 @@
   "Measure the terminal, size the renderer to it, and tell the model."
   [program]
   (def [w h] (terminal/terminal-size))
-  (put (program :renderer) :width w)
-  (put (program :renderer) :height h)
+  (render/resize (program :renderer) w h)
   (send program (msg/window-size w h))
   [w h])
 
@@ -277,8 +277,7 @@
         (flush-out program out))
       (do
         (when (msg/is? m :window-size)
-          (put (program :renderer) :width (m :width))
-          (put (program :renderer) :height (m :height)))
+          (render/resize (program :renderer) (m :width) (m :height)))
         (def f (fiber/new (fn [] ((program :update) (program :model) m)) :ei))
         (def r (resume f))
         (if (= :error (fiber/status f))
@@ -378,15 +377,22 @@
         (put program :input-serial (program :input-taken)))))
   (when (program :running) (hang-up program hang-up-grace-seconds)))
 
-(defn- size-loop [program]
+(defn size-loop
+  "Tell PROGRAM each new size of the terminal until it stops.  A window made
+  smaller and back between two looks has the size it had, but the terminal
+  cut what it showed: the frame is painted again whole."
+  [program]
+  (var resizes (terminal/terminal-resizes))
   (var size [(get-in program [:renderer :width]) (get-in program [:renderer :height])])
   (while (program :running)
     (ev/sleep size-poll-seconds)
     (when (program :running)
       (def now (try (terminal/terminal-size) ([_] size)))
-      (unless (deep= now size)
-        (set size now)
-        (send program (msg/window-size ;now))))))
+      (def given (terminal/terminal-resizes))
+      (cond (not (deep= now size)) (send program (msg/window-size ;now))
+            (not= given resizes) (send program (msg/repaint)))
+      (set size now)
+      (set resizes given))))
 
 (defn run
   "Run PROGRAM on the terminal until it quits: open /dev/tty, raw mode, the

@@ -132,6 +132,12 @@
     (let [size (try (sys/tty-size terminal-device) ([_] nil))]
       (if size [(size 0) (size 1)] [80 24]))))
 
+(defn terminal-resizes
+  "A count that grows each time the terminal is given a size, the same one
+  again included; always 0 on Windows, whose console tells of none."
+  []
+  (if util/windows? 0 (sys/tty-resizes)))
+
 # --- the console's keys (Windows) ------------------------------------------
 
 (def console-record-bytes
