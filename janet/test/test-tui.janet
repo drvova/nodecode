@@ -4611,4 +4611,10 @@ print(json.dumps({"seen": seen}))
   (check (deep= @["Setext heading one" "text"] (map |($ :text) ls)) (string/format "%q" (map |($ :text) ls)))
   (check (= :title-band (get-in ls [0 :ground 0])) "a title's band"))
 
+(deftest "markdown: a list nested with tabs draws as one nested with spaces, a fence in it too"
+  (defn drawn [src] (map |[($ :text) ($ :hang) ($ :role)] (md/markdown-llines src :width 60)))
+  (check (deep= (drawn "- a\n    - b\n        - c") (drawn "- a\n\t- b\n\t\t- c")) (string/format "%q" (drawn "- a\n\t- b\n\t\t- c")))
+  (check (deep= (drawn "1. x\n    ```bash\n    echo\n    ```\nafter") (drawn "1. x\n\t```bash\n\techo\n\t```\nafter"))
+         (string/format "%q" (drawn "1. x\n\t```bash\n\techo\n\t```\nafter"))))
+
 (finish)

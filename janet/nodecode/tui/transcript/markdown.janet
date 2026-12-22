@@ -964,7 +964,9 @@
          {:hang (min end theme/max-markdown-hang)}])))
   (defn quote-depth [line] (if-let [end (blockquote-prefix-end line)] (count |(= $ 62) (string/slice line 0 end)) 0))
   (while (< index line-count)
-    (def whole (lines index))
+    # Tabs are widened to 4-column stops before a line's shape is read, as
+    # its indent is counted in blanks (a quoted fence's, past its marks).
+    (def whole (if (pos? fence-depth) (lines index) (text/expand-tabs (lines index) 4)))
     (when (and slab-ended (not (all theme/blank-byte? whole))) (gap))
     (set slab-ended false)
     (++ index)
