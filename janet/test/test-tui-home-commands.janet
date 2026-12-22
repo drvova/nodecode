@@ -1073,9 +1073,9 @@ print(json.dumps(res))
             (string/join (map |($ :text) (last (home/context-summary-rows model data)))))
          "the evictions so far")
   (put data "rounds" 0)
-  (check (= "2 evictions · /context time traces them"
+  (check (= "2 evictions"
             (string/join (map |($ :text) (last (home/context-summary-rows model data)))))
-         "a fork not yet sent: no 'over 0 rounds'")
+         "a fork not yet sent: no 'over 0 rounds', and no pointer to a page with no round on it")
   (put data "rounds" 14)
   (put model :target @{"provider" "anthropic" "model" "opus" "effort" "high"})
   (put data "window" 200000)
