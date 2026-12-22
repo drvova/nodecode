@@ -427,8 +427,9 @@
 (defn- name-session
   "Name SID TEXT, cut at a word to 64 characters, and say the name now in
   effect, the cut and a fork's wait included.  REFUSE takes the gateway's
-  refusal (else said as one); AFTER runs with the name once named."
-  [model sid text &named refuse after]
+  refusal (else said as one); LANDS runs (fn [model]) as the name lands,
+  before it is said; AFTER runs with the name once named."
+  [model sid text &named refuse lands after]
   (def [title cut] (util/clip-words text 64))
   (def cut-note (case cut
                   :word " · cut at a word (64-character limit)"
@@ -438,12 +439,14 @@
   # A longer name whose cut is that name says the cut, or the typed name
   # would seem ignored.
   (if (and (= sid (m/session-id model)) (not (util/blank? title)) (= title (model :session-title)))
-    (do (show model (string "Already named “" title "”" cut-note (if (m/unsent-fork? model) " · kept once you send a prompt" "")) :wrap true)
+    (do (when lands (lands model))
+      (show model (string "Already named “" title "”" cut-note (if (m/unsent-fork? model) " · kept once you send a prompt" "")) :wrap true)
       (when after (after model title)))
     (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
               (fn [model v]
                 (if (v :error) (if refuse (refuse (v :error)) (show model (v :error) :error-p true))
                   (do (def cleared (util/blank? title))
+                      (when lands (lands model))
                       (when (= sid (m/session-id model))
                         (put model :session-title (unless cleared (v "title")))
                         (when-let [t (and cleared (format/text? (v "title")))] (label-session model t))
@@ -463,13 +466,12 @@
                                (index-of sid [(get (model :standby-fork) "parent_id") (get (model :replay-fork) :parent)]))
                       (label-session model (home/fork-label parent)))
                     (ig/retitle-fork-point (model :state) sid parent)
-                    (show model |(named-text $ (v "title")
+                    (composer/say-late model |(named-text $ (v "title")
                                             # Least needed first: the cut gives way before the shared name.
                                             [;(if cut [cut-note] [])
                                              ;(if (v "same_name") [" · another session has this name"] [])]
                                             (if (v "pending") " · kept once you send a prompt")
-                                            cleared)
-                          :wrap true)
+                                            cleared))
                     (when after (after model (v "title")))))))))
 
 (defn rename-session
@@ -486,7 +488,10 @@
   name it leaves (the prompt's line, or DERIVED): which session is being
   renamed shows when the field opens empty.  A line typed as the command
   itself, `/rename NAME' out of habit, names it NAME, as /rename would;
-  `/rename' alone opens the field again, as it would in the composer."
+  `/rename' alone opens the field again, as it would in the composer.
+  The field stays open, saying that it saves, until the gateway answers: a
+  refusal is read there with the name still in it.  Left meanwhile, only
+  the status says what came of it, and AFTER does not run."
   [model sid current &opt after &named prompt derived]
   (def current (when (and (string? current)
                           (not (and (string? prompt) (= (util/one-line prompt) (util/one-line current)))))
@@ -498,23 +503,45 @@
                                                       (if derived "it is named after its parent"
                                                         "the first prompt's line names it"))
                                :hint (if after "enter save  esc back" "enter save  esc cancel")))
+  (def [about about-tone] [(d :input-context) (d :input-context-tone)])
+  (defn says [context]
+    (put d :input-context context)
+    (put d :input-context-tone about-tone)
+    (dialog/forget-visible-memo d))
+  (defn save [model name]
+    (put d :saving true)
+    (says "Saving…")
+    (var stayed false)
+    (name-session model sid name
+                  :refuse (fn [why]
+                            (put d :saving nil)
+                            (says about)
+                            (if (= d (dialog/current model))
+                              (dialog/dialog-input-refuse d (util/capitalized why))
+                              (composer/say-late model (string "Not named “" name "”: " why) :error-p true)))
+                  :lands (fn [model]
+                           (set stayed (= d (dialog/current model)))
+                           (when stayed (dialog/set-dialog model nil)))
+                  :after (fn [model title] (when (and after stayed) (after model title)))))
   (put d :on-input
        (fn [model text]
-         (dialog/set-dialog model nil)
+         # Enter again while it saves asks nothing more.
+         (when (and text (d :saving)) (break nil))
          # `/rename' alone, as typed in the composer, opens the field: it
          # opens again as it was, rather than read as an empty name.
          (def cmd (when-let [[name args] (and text (slash/parse-slash-input text))]
                     (when (= "rename" (get (slash/find-command name) :name)) args)))
          (def text (if cmd (util/unquoted cmd) text))
+         (def unchanged (and text derived (= (util/one-line text) (util/one-line derived))))
+         (def saves (and text (not= cmd "") (not (and unchanged (or (nil? current) (= current derived))))))
+         (unless saves (dialog/set-dialog model nil))
          (cond
            (nil? text) (when after (after model nil))
            (= cmd "") (rename-session model sid current after :prompt prompt :derived derived)
-           (and derived (= (util/one-line text) (util/one-line derived)) (or (nil? current) (= current derived)))
+           (not saves)
            (do (show model |(composer/titled-status $ "Name unchanged: it goes by “" derived "” until you name it" "Name unchanged"))
              (when after (after model nil)))
-           (and derived (= (util/one-line text) (util/one-line derived)))
-           (name-session model sid "" :after after)
-           (name-session model sid text :after after))))
+           (save model (if unchanged "" text)))))
   (dialog/set-dialog model d)
   nil)
 
