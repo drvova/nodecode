@@ -1,11 +1,13 @@
 #!chezscheme
-;; (janetc bytecode): Janet's bytecode compiler, for disasm of natively compiled functions.
+;; (janetc bytecode): Janet's bytecode compiler, for disasm and marshal of natively compiled
+;; functions, and for finding the operations Janet's optimizer drops.
 ;;
 ;; janetc compiles Janet to native code, so its functions carry no bytecode. A program that
-;; uses disasm records the source form of each of its top-level functions (see lower-fn and
+;; uses disasm or marshal records the source form of each of its top-level functions (see lower-fn and
 ;; jfn-source! in the runtime); the first disasm of such a function compiles that form here,
 ;; as Janet would have, into a funcdef the runtime's asm/disasm/interpreter already handle.
-;; Only such programs import this library, so it costs the others nothing.
+;; The compiler runs it over each top-level form too (dropped-operations). Of the programs, only
+;; those that disassemble, marshal or evaluate code import this library.
 ;;
 ;; This is a port of compile.c (scopes, slots, symbol resolution, calls, symbol and source
 ;; maps), specials.c (the special forms), cfuns.c (the inlined core functions), emit.c and
@@ -20,10 +22,12 @@
 ;; are native procedures, so only the core functions cfuns.c inlines (+, <, in, ...) get
 ;; specialised code and calls to other functions get no arity checks; lints are not kept.
 (library (janetc bytecode)
-  (export janetc-bytecode-install! janetc-compile-function)
-  (import (chezscheme) (janet runtime) (only (janetc lower) core-sym core-public core-macro-name special-macro? bt indexed->list idempotent? expand-match janetc-global jgensym $curenv))
+  (export janetc-bytecode-install! janetc-compile-function janetc-dropped-install!)
+  (import (except (chezscheme) map) (janet runtime) (rename (only (janetc lower) map-in-order form-children core-sym core-public core-macro-name special-macro? set-find-dropped! core-name? bt indexed->list idempotent? expand-match janetc-global jgensym $curenv)
+                                                              (map-in-order map)))
 
   (define (janetc-bytecode-install!) (set-bc-native-compiler! janetc-compile-function))
+  (define (janetc-dropped-install!) (set-find-dropped! dropped-operations))
 
   ;; ---- opcodes (bytecode.c janet_instructions order) ----
   (define-syntax defops
@@ -134,6 +138,7 @@
   (define mapbuf (make-vector 64 #f))
   (define nbuf 0)
   (define cur-env jnil)
+  (define cur-globals #f)     ; the bindings recorded with a function's source (source-globals)
   (define cur-source jnil)
   (define cur-line -1)
   (define cur-col -1)
@@ -142,6 +147,10 @@
 
   (define (bc-error msg . args)
     (error 'janetc-bytecode (if (null? args) msg (apply format msg args))))
+  ;; What Janet refuses because its bytecode cannot hold it. Janet refuses it in the program too,
+  ;; so dropped-operations reports it.
+  (define (limit-error msg)
+    (if finding (raise (vector msg cur-line cur-col)) (bc-error msg)))
 
   (define (emit! w)
     (when (= nbuf (vector-length buf))
@@ -171,7 +180,7 @@
     (let* ([s (fn-scope)] [cs (scope-consts s)])
       (let loop ([l cs] [i 0])
         (cond [(null? l)
-               (when (>= i #xFFFF) (bc-error "too many constants"))
+               (when (>= i #xFFFF) (limit-error "too many constants"))
                (scope-consts-set! s (append cs (list x)))
                i]
               [(janet-equal? x (car l)) i]
@@ -326,7 +335,15 @@
 
   ;; Global names, as janet_resolve_ext sees them in janetc's environment.
   (define (global-binding sym)
-    (call-with-values (lambda () (janetc-global sym cur-env)) cons))
+    (cond [(and finding (assq sym (analysis-tops finding))) => cdr]
+          [finding (let-values ([(kind v) ((analysis-global finding) sym)])
+                      (if (eq? kind 'unknown) (cons 'def unknown-constant) (cons kind v)))]
+          [(and cur-globals (assq sym cur-globals))
+           => (lambda (p)
+                (cond [(pair? (cdr p)) (cdr p)]
+                      [(jarray? ($get (cdr p) ($kw "ref"))) (cons 'var ($get (cdr p) ($kw "ref")))]
+                      [else (cons (if (jtruthy ($get (cdr p) ($kw "macro"))) 'macro 'def) ($get (cdr p) ($kw "value")))]))]
+          [else (call-with-values (lambda () (janetc-global (if (and cur-globals (not (core-public sym)) (core-name? sym)) (core-sym sym) sym) cur-env)) cons)]))
   (define (resolve sym)
     (let loop ([scope cur-scope] [foundlocal #t] [unused #f])
       (if (not scope)
@@ -349,7 +366,7 @@
                     [(flag? (slot-flags ret) (fxior SLOT-CONSTANT SLOT-REF)) ret]
                     [foundlocal (slot-envindex-set! ret -1) ret]
                     [unused (slot-index-set! ret 0) (slot-envindex-set! ret -1) ret]
-                    [(> (slot-index ret) #xFF) (bc-error "too many closure upvalues: ~a" sym)]
+                    [(> (slot-index ret) #xFF) (limit-error (format "too many closure upvalues: ~a" sym))]
                     [else
                      (let ([original scope])
                        (sympair-keep-set! pair #t)
@@ -408,7 +425,12 @@
   (define (throwaway! opts x)
     (let ([start nbuf])
       (push-scope! SCOPE-UNUSED "unused")
-      (value opts x)
+      (if finding
+          (let ([ops (analysis-ops finding)])
+            (value opts x)
+            ;; Janet's test is right, but the constant may be one janetc has another value for.
+            (analysis-ops-set! finding (append (map (lambda (o) (cons (car o) #f)) (list-head (analysis-ops finding) (- (length (analysis-ops finding)) (length ops)))) ops)))
+          (value opts x))
       (pop-scope!)
       (set! nbuf start)))
   (define (fun-tag f)
@@ -419,7 +441,9 @@
                   (let ([tag (fun-tag (slot-constant fun))]) (and tag (vector-ref optimizers (- tag 1)))))])
       (let ([ret
              (if (and o (or (not (car o)) ((car o) slots)))
-                 ((cdr o) opts slots)
+                 (let* ([start nbuf] [r ((cdr o) opts slots)])
+                   (when finding (note-operation! form start))
+                   r)
                  (let ([min-arity (pushslots! slots)])
                    (when (flag? (slot-flags fun) SLOT-CONSTANT)
                      (let ([f (slot-constant fun)])
@@ -469,6 +493,11 @@
 
   ;; compile.c macroexpand1: (values expanded? form special)
   (define (macroexpand1 x)
+    (define (expand-special name x)
+      (let ([y (runtime-form (expand-janet-macro name (cdr x)))])
+        ;; (++ x) and the like: the operation is the macro form's.
+        (when (and finding (memq name '(++ -- += -= *= /=))) (hashtable-set! (analysis-origins finding) (caddr y) x))
+        y))
     (if (not (pair? x))
         (values #f x #f)
         (begin
@@ -478,10 +507,16 @@
               [(not (symbol? head)) (values #f x #f)]
               [(special-form head) => (lambda (s) (values #f x s))]
               [(eq? head '%%core) (values #t (cons (core-sym (cadr x)) (cddr x)) #f)]
+              [finding
+               (let-values ([(kind y) ((analysis-expand finding) x)])
+                 (case kind
+                   [(macro) (values #t y #f)]
+                   [(special) (values #t (expand-special y x) #f)]
+                   [else (values #f x #f)]))]
               [else
                (let ([m (macro-binding head)])
                  (cond [(not m) (values #f x #f)]
-                       [(eq? m 'special) (values #t (runtime-form (expand-janet-macro (or (core-public head) head) (cdr x))) #f)]
+                       [(eq? m 'special) (values #t (expand-special (or (core-public head) head) x) #f)]
                        [(procedure? m)
                         (values #t (runtime-form
                                      (guard (c [#t (bc-error "(macro) ~a" (if (condition? c) (condition-message* c) ($describe c)))])
@@ -753,11 +788,22 @@
   (define (local-def-flags attr)
     (fxior (if (attr-true? attr "unused") DEFFLAG-NO-UNUSED 0) (if (attr-true? attr "shadow") DEFFLAG-NO-SHADOWCHECK 0)))
   (define (varleaf sym s attr)
-    (when (flag? (scope-flags cur-scope) SCOPE-TOP) (bc-error "top-level var is not compiled"))
-    (namelocal! sym SLOT-MUTABLE s (local-def-flags attr)))
+    (if (flag? (scope-flags cur-scope) SCOPE-TOP)
+        (let ([ref (cslot (list->jarray '()))])
+          (unless finding (bc-error "top-level var is not compiled"))
+          (define-top! sym (cons 'var (slot-constant ref)))
+          (slot-flags-set! ref (fxand (fxior (slot-flags ref) SLOT-REF SLOT-NAMED SLOT-MUTABLE SLOTTYPE-ANY) (fxnot SLOT-CONSTANT)))
+          (copy! ref s)
+          #t)
+        (namelocal! sym SLOT-MUTABLE s (local-def-flags attr))))
   (define (defleaf sym s attr)
-    (when (flag? (scope-flags cur-scope) SCOPE-TOP) (bc-error "top-level def is not compiled"))
-    (namelocal! sym 0 s (local-def-flags attr)))
+    (if (flag? (scope-flags cur-scope) SCOPE-TOP)
+        (begin
+          (unless finding (bc-error "top-level def is not compiled"))
+          (define-top! sym (cons 'def unknown-constant))
+          (emit-sss! PUT (cslot ($make-table)) (cslot ($kw "value")) s #f)
+          #t)
+        (namelocal! sym 0 s (local-def-flags attr))))
   (define (sp-def opts argv)
     (let* ([attr (handleattr "def" argv)]
            [opts (fopts-with-flags opts (fxand (fopts-flags opts) (fxnot FOPTS-HINT)))]
@@ -790,6 +836,7 @@
                            (let-values ([(m x) (check-nil-form (car argv) TAG-NEQ)])
                              (if m (values x JMPNI) (values (car argv) JMPNO)))))])
         (let ([cnd (value (fopts-default) condform)])
+          (check-known! cnd)
           (if (flag? (slot-flags cnd) SLOT-CONSTANT)
               (let* ([c (slot-constant cnd)]
                      [swap (or (and (= ifnjmp JMPNO) (not (jtruthy c)))
@@ -861,7 +908,7 @@
                     [(is-notnil condform) (check-nil-form c1 TAG-NEQ)])
         (let* ([ifjmp (cond [is-notnil JMPNN] [is-nil JMPNI] [else JMPIF])]
                [ifnjmp (cond [is-notnil JMPNI] [is-nil JMPNN] [else JMPNO])]
-               [cnd (value (fopts-default) condform)]
+               [cnd (let ([c (value (fopts-default) condform)]) (check-known! c) c)]
                [const (flag? (slot-flags cnd) SLOT-CONSTANT)]
                [never (and const (let ([c (slot-constant cnd)])
                                    (cond [is-nil (not (eq? c jnil))] [is-notnil (eq? c jnil)] [else (not (jtruthy c))])))])
@@ -888,7 +935,7 @@
                             (ra-freetemp! (cur-ra) tempself 0)))
                         (let* ([def (pop-funcdef! 'while)]
                                [defindex (add-funcdef! def)])
-                          (when (> defindex 255) (bc-error "too many closures"))
+                          (when (> defindex 255) (limit-error "too many closures"))
                           (unless (flag? (scope-flags cur-scope) SCOPE-UNUSED) (optimize! def))
                           (let ([cloreg (ra-temp! (cur-ra) 0)])
                             (emit! (bitwise-ior CLO (sh cloreg 8) (sh defindex 16)))
@@ -1001,7 +1048,7 @@
               (fdef-structarg-set! def structarg)
               (fdef-namedargs-set! def (and namedargs (> (length named-keys) 0)))
               (let ([defindex (add-funcdef! def)])
-                (when (> defindex 255) (bc-error "too many closures"))
+                (when (> defindex 255) (limit-error "too many closures"))
                 (when (> (+ arity (if vararg 1 0)) (fdef-slotcount def))
                   (fdef-slotcount-set! def (+ arity (if vararg 1 0))))
                 (optimize! def)
@@ -1700,8 +1747,9 @@
       b))
   ;; Compiles the function form `form` (a (fn ...) form) as janet_compile would compile it at
   ;; the top level of `source`, and returns the funcdef of the function, or #f.
-  ;; A nested function's source is #(source-path path): path leads from `form` (the enclosing
-  ;; top-level function) to the nested (fn ...) form, whose funcdef sp-fn keeps in target-def.
+  ;; globals: the bindings it refers to (lower.sls, source-globals). For a nested function, path
+  ;; leads from `form` (the enclosing top-level function) to its (fn ...) form, whose funcdef
+  ;; sp-fn keeps in target-def.
   (define target-fn #f)
   (define target-def #f)
   (define (follow-path form path)
@@ -1710,16 +1758,18 @@
                        [(pair? i) (bc-error "nested function form not found")]
                        [(and (pair? x) (< i (length x))) (list-ref x i)]
                        [(and (vector? x) (< i (vector-length x))) (vector-ref x i)]
+                       [(or (jarray? x) (jstruct? x) (jtable? x)) (vector-ref (form-children x) i)]
                        [else (bc-error "nested function form not found")]))
                form path))
-  (define (janetc-compile-function form source)
+  (define (janetc-compile-function form source globals . path)
     (guard (c [#t (when (getenv "JANETC_BYTECODE_TRACE")
                     (display-condition c (current-error-port)) (newline (current-error-port)))
                   #f])
-      (let* ([nested (vector? source)] [path (and nested (vector-ref source 1))] [source (if nested (vector-ref source 0) source)])
+      (let* ([nested (pair? path)] [path (and nested (car path))])
         (fluid-let ([cur-scope #f] [buf (make-vector 64 0)] [mapbuf (make-vector 64 #f)] [nbuf 0]
                     [cur-env (cond [(jtable? source) source] ; recorded by runtime eval: its environment
                                    [else (let ([e ($curenv)]) (if (jtable? e) e $root-env))])]
+                    [cur-globals globals]
                     [cur-source (if (string? source) source jnil)] [cur-line -1] [cur-col -1]
                     [guard-depth 1024]
                     [target-fn (and nested (follow-path form path))] [target-def #f])
@@ -1732,4 +1782,54 @@
                      (if (pair? defs) (->bcdef/envsizes (car (last-pair defs)) target-def) (->bcdef target-def))))
               (let ([defs (scope-defs cur-scope)])
                 (and (pair? defs) (->bcdef (car (last-pair defs))))))))))
+
+  ;; ---- operations Janet drops ----
+  ;; Its optimizer (movopt-full!) removes an instruction whose result nothing reads, even one
+  ;; that would have raised an error or called an operator method; which registers are read
+  ;; again is known only from the bytecode. dropped-operations: the call forms in the top-level
+  ;; form whose instructions are all removed, for native code to leave out too.
+  ;; expand: a form -> (values kind y): macro, expanded to y; special, janetc's own macro named
+  ;; y; or #f. global: what janetc-global gives for a name, or kind unknown for a constant whose
+  ;; value is not known at compile time.
+  (define-record-type (analysis make-analysis analysis?)
+    (fields expand global origins      ; origins: an operation's form -> the macro form it is from
+            (mutable ops)              ; (form . the source map entry of its instruction, or #f)
+            (mutable tops))            ; the names the form has defined at top level
+    (nongenerative))
+  (define finding #f)
+  (define (define-top! sym b) (analysis-tops-set! finding (cons (cons sym b) (analysis-tops finding))))
+  (define (unknown-constant . args) (void))
+  (define (check-known! s)
+    (when (and finding (flag? (slot-flags s) SLOT-CONSTANT) (eq? (slot-constant s) unknown-constant))
+      (bc-error "a test of an unknown constant")))
+  ;; The instructions from start on are those of the operation form.
+  (define (note-operation! form start)
+    (let ([form (hashtable-ref (analysis-origins finding) form form)])
+      (do ([i start (+ i 1)]) ((>= i nbuf))
+        (when (memv (fxand (vector-ref buf i) #x7f) droppable)
+          (analysis-ops-set! finding (cons (cons form (vector-ref mapbuf i)) (analysis-ops finding)))))))
+  (define droppable
+    (list ADDIM ADD SUBIM SUB MULIM MUL DIVIM DIV DIVF MOD REM BAND BOR BXOR BNOT SL SLIM SR SRIM SRU SRUIM
+          GT GTIM LT LTIM EQ EQIM CMP GTE LTE NEQ NEQIM IN GET GETI LEN))
+  ;; The operations of form that are dropped, or #(message line column) for a form Janet's
+  ;; compiler refuses at a limit of its bytecode.
+  (define (dropped-operations form expand global)
+    (guard (c [(vector? c) c]
+              [#t (when (getenv "JANETC_BYTECODE_TRACE")
+                    (display-condition c (current-error-port)) (newline (current-error-port)))
+                  '()])
+      (fluid-let ([cur-scope #f] [buf (make-vector 64 0)] [mapbuf (make-vector 64 #f)] [nbuf 0]
+                  [cur-source ""] [cur-line -1] [cur-col -1] [guard-depth 1024] [target-fn #f]
+                  [finding (make-analysis expand global (make-eq-hashtable) '() '())])
+        (push-scope! (fxior SCOPE-FUNCTION SCOPE-TOP) "root")
+        (value (make-fopts (fxior FOPTS-TAIL SLOTTYPE-ANY) (nil-slot)) form)
+        (let ([ops (analysis-ops finding)] [kept (make-eq-hashtable)] [live (make-eq-hashtable)])
+          (unless (null? ops)
+            (let ([root (pop-funcdef! #f)])
+              (optimize! root)
+              (let scan ([d root])
+                (vector-for-each (lambda (m) (hashtable-set! kept m #t)) (fdef-sourcemap d))
+                (vector-for-each scan (fdef-defs d))))
+            (for-each (lambda (o) (when (or (not (cdr o)) (hashtable-ref kept (cdr o) #f)) (hashtable-set! live (car o) #t))) ops))
+          (filter (lambda (f) (not (hashtable-ref live f #f))) (map car ops))))))
 )

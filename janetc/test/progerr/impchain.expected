@@ -1,0 +1,9 @@
+before
+rt
+error: could not find method :+ for 1 or :r+ for nil
+  in inner [../modules/nested/rt.janet] on line 2, column 17
+  in outer [../modules/nested/rt.janet] on line 3, column 17
+  in thunk [../modules/nested/rt.janet] (tail call) on line 4, column 5
+  in f [impchain.janet] on line 1, column 12
+  in thunk [impchain.janet] (tail call) on line 3, column 1
+exit 1

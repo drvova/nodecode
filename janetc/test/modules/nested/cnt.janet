@@ -1,0 +1,8 @@
+(print "loading cnt")
+(var n 0)
+(defn bump [] (++ n))
+(defmacro twice [x] ~(,bump ,x))
+(defn helper [x] (* x 10))
+(defmacro h [x] ~(,helper ,x))
+(def- priv 3)
+(import ./m1 :export true)

@@ -1,0 +1,8 @@
+(print "e5m")
+(def c 5)
+(defn sq [x] (* x x))
+(defmacro while-loop [n] ~(for i 0 ,n (print "it " i " " (,sq i))))
+(def tab @{:a 1})
+(defmacro mk [x] ~(do (put ,tab :b ,x) ,tab))
+(defn counter [] (var i 0) (fn [] (++ i)))
+(defn- hid [] 1)

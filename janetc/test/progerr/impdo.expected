@@ -1,0 +1,3 @@
+start
+impdo.janet:2:42: compile error: unknown symbol m1/f
+exit 1

@@ -77,6 +77,7 @@
 # try is expanded as boot.janet's macro (see disasm-macros.janet for the other forms).
 (defn uses-try [x] (try (error x) ([e] e)))
 (pp (rt uses-try :x))
-# A function whose form is not reproduced (a closure from a native short-fn) keeps the arity-only view.
+# A closure from a short-fn; its symbols have generated names.
 (defn make-short [] |(+ $ 1))
-(pp (disasm (make-short)))
+(def short (disasm (make-short)))
+(pp (map short [:name :arity :max-arity :vararg :bytecode :slotcount :sourcemap]))

@@ -1,0 +1,16 @@
+# Operators without arguments, called and as values; propagate's type error.
+(defn t [f & a] (pp (protect (f ;a))))
+(pp (-)) (pp (/)) (pp (%)) (pp (mod)) (pp (div)) (pp (band)) (pp (+)) (pp (<)) (pp (= )) (pp (not=)) (pp (min))
+(t -) (t /) (t %) (t mod) (t div) (t (fn [] (-))) (t (fn [] (/))) (t (fn [x] (- ;x)) []) (t (fn [x] (/ ;x)) [])
+(t (fn [] (-) 5)) (t (fn [] (/) 5)) (t (fn [] (blshift) 5)) (t (fn [] (blshift 1) 5)) (t (fn [] (blshift 1 2) 5))
+(t (fn [] (propagate 1 2) 5)) (t propagate 1 2)
+(pp (*)) (t /) (t *) (pp (bor)) (pp (bxor)) (t band) (t bor) (t bxor) (t (fn [] (*) 5)) (t blshift) (t bnot) (t (fn [x] (blshift ;x)) []) (t (fn [x] (blshift ;x)) [1]) (t (fn [x] (band ;x)) [7])  (pp (compare< )) (pp (max)) (pp (>= )) (t /  2) (t - 2)  (t mod 5) (t % 5) (t div 4)
+# propagate takes a fiber that has run and stopped.
+(defn f [x fb] (try (propagate x fb) ([e] [:e e])))
+(def dead (coro 1)) (resume dead)
+(pp (f 1 dead)) (pp (f 1 (coro 1))) (pp (f 1 (fiber/current)))
+(def err (fiber/new (fn [] (error 2)) :e)) (resume err) (pp (f 3 err))
+(def yi (coro (yield 1))) (resume yi)
+(def out (fiber/new (fn [] [:back (propagate 4 yi)]) :y)) (pp (resume out)) (pp (fiber/status out))
+(pp (protect (prompt :t (propagate (protect (return :t 5)) (fiber/current)))))
+(def al (fiber/new (fn [] (def me (fiber/current)) (def in (coro (f 1 me))) (resume in)))) (pp (resume al))

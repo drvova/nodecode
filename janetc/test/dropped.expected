@@ -1,0 +1,106 @@
+after
+after 2
+after 3
+after 4
+after 5
+(f1 nil) true 3
+(f2 [1]) true 3
+(f3 [1]) false expected integer key for tuple in range [0, 1), got 5
+(f4 :a) true 3
+(f5 :a) false expected array, table or buffer, got :a
+(f6 :a :b) true 3
+say 5
+(f7 [1]) true 3
+say 1
+(f8 [1]) true 3
+(f9 :a) false expected array, table or buffer, got :a
+(f10 [1]) false expected integer key for tuple in range [0, 1), got 9
+(f11 [1]) false expected integer key for tuple in range [0, 1), got 9
+(f12 [1]) true 3
+(f13 [1 nil]) false could not find method :+ for 1 or :r+ for nil
+(f14 2) true 3
+(f15 nil) true 3
+(f16 nil) true 3
+(f17 nil) false could not find method :+ for nil
+(f18) true 0
+(+ obj 1) true 7
+(length log) true 1
+(f19 5) false expected iterable type, got 5
+(f20 [1]) false expected integer key for tuple in range [0, 1), got 5
+(f21 [1]) false 1
+(b1 [1]) true 3
+(b2 [1]) true 3
+(b3 [1]) false expected integer key for tuple in range [0, 1), got 5
+(b4 [1]) false expected integer key for tuple in range [0, 1), got 5
+(b5 [1]) true 3
+(b6 1) true 3
+(b7 1) false could not find method :+ for nil
+(b8 1) false could not find method :+ for nil
+(b9 [1]) true 1
+(b10 [1]) true 3
+(b10 nil) true 3
+(b11 nil) true 2
+(b12 [1]) false expected integer key for tuple in range [0, 1), got 5
+say 2
+(b13 [1]) true 3
+(b14 nil) true 3
+(c1 [1]) true 3
+(c2 [1]) true 3
+(c3 [[1]]) true 3
+1
+(c4 [[1]]) true 3
+(c5 [1]) false expected integer key for tuple in range [0, 1), got 9
+(c6 [1]) true 3
+(c7 nil) true 3
+(c8 nil) false could not find method :+ for nil or :r+ for 0
+say 0
+say 1
+(c9 nil) true 3
+(c10 nil) false could not find method :+ for nil or :r+ for 0
+(c11 1) true 3
+(c11 2) true 3
+caught
+(c12 [1]) true 3
+end
+(c13 [1]) false expected integer key for tuple in range [0, 1), got 6
+(c14 [1]) true 3
+(c14 1) true 3
+(c15 [1]) true 3
+(c16 [1]) true 3
+(c17 [1]) true 8
+12
+(r1 [1]) true 3
+1
+(r2 [1]) true 3
+1
+(r3 [1]) true 3
+123
+(r4 [1]) true 3
+(r5 [1]) true 3
+(r6 [1]) true 1
+(r7 [1]) true 1
+(m1 [1]) true 3
+(m2 [1]) true 3
+(how-many) true 2
+(m3 1 say print) false <function say> called with 2 arguments, expected 1
+1
+(m4 [1]) true 3
+(m5 nil) false could not find method :+ for nil or :r+ for 1
+(m6 nil) true 3
+(true 2)
+(true nil)
+1
+12
+(true 3)
+(false "could not find method :+ for nil")
+(true 2)
+(false "could not find method :+ for nil")
+(false "could not find method :+ for nil")
+(false "could not find method :+ for :a")
+(false "could not find method :- for :a or :r- for 1000")
+(false "could not find method :* for :a")
+(false "could not find method :<< for :a")
+(false "could not find method :>> for :a")
+(false "could not find method :>> for :a")
+(true (4))
+(false "could not find method :>> for :a")

@@ -1,0 +1,7 @@
+pending
+main ends
+cleanup
+error: x
+  in defer [yieldcancel.janet] on line 2, column 43
+  in spawn [yieldcancel.janet] on line 2, column 18
+exit 0

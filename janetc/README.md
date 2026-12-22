@@ -136,7 +136,13 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   `:export true` passes them on. Its forms run with a new environment as the current one, as under
   Janet's `require`: `(dyn :current-file)` is the module's path, its `setdyn`s stay there, and
   `eval`, `dyn` and `macex` called while it loads see its definitions.
-  A module loaded this way is loaded again by a run-time `require` or `import*` of the same path.
+  An import binds names when it runs, as in Janet: the forms after its top-level form see them,
+  the rest of the form it stands in (a function, `do`, `let`, `when`, ...) does not and reports
+  an unknown symbol. The names of an import that may not have run (in a function or a branch) are
+  looked up in the environment, and are unknown symbols until it has; a macro among them is taken
+  as defined. A module imported inside a form is compiled with the program and loaded when the
+  import first runs, and a compile error in it is reported then. A run-time `require` or
+  `import*` of a module loaded this way gives the same instance.
 - **Compile errors and warnings.** A program that does not parse or compile is reported on stderr as
   Janet does (`file:line:col: compile error: ...`), and `build` stops with status 1. Janet runs each
   top-level form before it compiles the next, so `run` then runs the forms before the error (an
@@ -209,9 +215,12 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   - Janet does not record the position of a `resume`, so `debug/stack` of a fiber waiting for
     a child it resumed shows the call it made before; here it is the `resume`.
   - Code run by `eval` or by a module loaded at run time has no frames.
-  - Janet drops an instruction whose result is unused together with its error, as in
-    `(do (+ 1 nil) 2)`; here that raises. Only the lookups of a binding pattern whose
-    names no code mentions are dropped here too.
+  - Janet's compiler removes an operation (arithmetic, comparison, `in`, `get`, `length`, ...)
+    whose result no later instruction reads, together with its error, so `(do (+ 1 nil) 2)` is 2.
+    Whether one is read depends on the registers Janet assigns, so an error can stay in unused
+    code. The compiler finds the same operations by running its port of Janet's bytecode compiler
+    over each top-level form. Where the port rejects a form, or one tests a constant whose value
+    is not known at compile time, the operations stay and raise.
   `debug/fbreak`/`debug/unfbreak` accept any pc and break on entry: the call raises a debug
   signal (the fiber is left `:debug` and resumable) before the body runs. They share `trace`'s
   entry hook: named functions compiled from Janet (`defn`, `(fn name ...)`) test it on entry,
@@ -251,9 +260,10 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   environment inherits from `root-env`); an environment that does not reach `root-env` sees no
   core names. `dofile` takes a path or a stream and returns the new environment; `import*` runs a
   module once (unless `:fresh`) and merges its public bindings with a prefix. Limits: compiled
-  code still binds names statically, so a top-level name a later `eval` redefines is not seen by
-  compiled code; functions from `eval` marshal only within the running
-  program (see `marshal` below).
+  code binds names statically, so what an `eval` of a computed form defines is not seen by the
+  compiled code after it: a new name is an unknown symbol there, and a name defined again keeps
+  its earlier meaning (`eval` and `dyn` see it). `(eval 'form)` with a quoted form at the top
+  level has no such limit.
   Code given to `eval` or `compile` may hold any value (functions, tables, fibers, channels,
   ...): it is a constant there, the same object; an unquoted table, array or buffer is, as in
   Janet, a constructor. A program that names one of these functions (or calls `dyn` on a quoted symbol) keeps each of
@@ -570,7 +580,9 @@ is available. The check has run on Linux x86-64 only.
   tasks), which receives `[status fiber task-id]` as in `ev.c`. `ev/gather` and `ev/go-gather`
   are boot.janet's: when one task fails, the others are cancelled ("sibling canceled") and the
   error propagates. As in `ev.c`, scheduling a task supersedes its earlier pending wakeups, and
-  a pending cancel wins over later ones. `ev/deadline` cancels with "deadline expired"; with
+  a pending cancel wins over later ones. A task that yields stays suspended (`:pending`) and, as
+  in Janet, keeps the program from ending; its supervisor gets `[:yield fiber task-id]`.
+  `ev/deadline` cancels with "deadline expired"; with
   its interrupt argument a busy task is stopped too: Chez's timer interrupt (armed only while
   such a deadline is pending) raises the error in the running fiber of the task to cancel.
   Expired deadlines whose fiber has finished do not keep the loop alive. Also `ev/rselect`; a
@@ -617,10 +629,11 @@ is available. The check has run on Linux x86-64 only.
   keywords, buffers, arrays, tuples, tables, structs, cycles and shared values) and channels
   (`core/channel`, threaded or not), weak arrays and tables (with their weak lead bytes) and `int/s64`/`int/u64` boxes pass between janetc and Janet in both directions. Table and
   struct entries are written in this runtime's hash order rather than Janet's, so the bytes can
-  differ while the value read back is the same. `make-image-dict` and `load-image-dict`
+  differ while the value read back is the same (so can some flags and positions of a closure's
+  funcdef). `make-image-dict` and `load-image-dict`
   are the core registry, as Janet builds them from its root environment: every function the
-  runtime provides and every public prelude (boot.janet) function the program uses, under its
-  Janet name, so `(marshal identity make-image-dict)` writes Janet's bytes (`LB_REGISTRY` and
+  runtime provides and every public prelude (boot.janet) function the program uses, and
+  `root-env`, under its Janet name, so `(marshal identity make-image-dict)` writes Janet's bytes (`LB_REGISTRY` and
   the name) and `make-image`/`load-image` carry core functions. Without a registry, a function
   in the core registry is written as a janetc record (the function lead byte, a 255 byte that
   Janet's reader rejects, then the name) that janetc's `unmarshal` resolves by name, so a peg
@@ -630,12 +643,14 @@ is available. The check has run on Linux x86-64 only.
   `LB_FUNCENV` with its values; `LB_FUNCDEF_REF`/`LB_FUNCENV_REF` for repeats), so they load in
   another janetc program or in Janet and run there. A program that calls `marshal` (or
   `make-image`) records each function's source form (as for `disasm`, and only in such
-  programs: others generate the same code as before); marshal compiles it with the port of
+  programs: others generate the same code as before), with its macros expanded, and the
+  definitions its global names had when it was compiled: as in Janet, a function keeps the
+  definitions it was compiled with when a later `def`, `defn` or `eval` defines a name again, and
+  a var is the array it was compiled with. marshal compiles the form with the port of
   Janet's compiler (`lib/janetc/bytecode.sls`). A nested closure also records the enclosing
   locals it refers to, with a token for the call of the function that owns them: its funcdef's
   upvalue symbol map names the slot of each environment to fill, and closures from one call
-  share one funcenv within a marshal, as Janet's env dedup does (two closures that need
-  different slots of one environment get separate copies). A bytecode function (from `asm` or
+  share one funcenv within a marshal, as Janet's env dedup does. A bytecode function (from `asm` or
   `unmarshal`) writes its own funcdef and environments. `unmarshal` reads `LB_FUNCTION`,
   `LB_FUNCDEF` and `LB_FUNCENV` as `marsh.c` does (env count check, references to an unfinished
   funcdef rejected, `janet_verify`'s checks) and returns a function run by the bytecode
@@ -703,8 +718,9 @@ is available. The check has run on Linux x86-64 only.
   supervisor must be a thread channel. Each thread has its own stdout and stderr ports, flushed
   before it gives to or takes from a thread channel and when it ends, so output follows the
   order the threads' messages impose. Locks (`ev/lock`, `ev/rwlock`) are shared between
-  threads: a task waiting for a lock held by another thread polls for it; acquiring a lock its
-  own thread holds is an error (Janet would block the thread forever).
+  threads: a task waiting for a lock held by another thread polls for it. A thread can take an
+  `ev/lock` it holds again; an `ev/rwlock` it holds for writing is an error (Janet would block
+  the thread forever).
 - Sockets, TCP and UDP, on Linux, macOS and Windows (Winsock), and Unix domain sockets
   (`:unix` as the host, stream or datagram) on Linux and macOS: `net/connect`, `net/listen`,
   `net/server` (with a handler, run per connection by `net/accept-loop`, started before

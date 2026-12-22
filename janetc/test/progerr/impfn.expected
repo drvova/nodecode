@@ -1,0 +1,3 @@
+start
+impfn.janet:3:42: compile error: unknown symbol m1/x
+exit 1

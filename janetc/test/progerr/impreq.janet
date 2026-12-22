@@ -1,0 +1,23 @@
+# require in a function, beside imports of the same modules.
+(import ../modules/nested/cnt)
+(defn r [] (require "../modules/nested/m1"))
+(pp (sort (filter symbol? (keys (r)))))
+(cnt/bump)
+(pp (= (require "../modules/nested/cnt") (require "../modules/nested/cnt")))
+(pp (get-in (require "../modules/nested/cnt") ['n :ref]))
+(def e2 (require "../modules/nested/cnt" :fresh true))
+(pp ((get-in e2 ['n :ref]) 0))
+# import*, with :only, no prefix and :export.
+(import* "../modules/nested/md" :prefix "" :only ['f])
+(pp [(type (dyn 'f)) (dyn 'h)])
+(import* "../modules/nested/md" :as "ex" :export true)
+(import* "../modules/nested/md" :as "np")
+(pp (map |(get (dyn $) :private) ['ex/f 'np/f]))
+# An image carries the environment, whose prototype is the core one, and nothing of the core.
+(def bindings (sort (filter symbol? (keys (curenv)))))
+(def image (load-image (make-image (curenv))))
+(pp (deep= bindings (filter |(not= $ 'image) (sort (filter symbol? (keys image))))))
+(pp bindings)
+(pp (= root-env (table/getproto image)))
+(pp (eval '(+ 1 (get (r) :x 2)) image))
+(pp (dyn :source))

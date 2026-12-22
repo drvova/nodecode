@@ -1,0 +1,4 @@
+a
+b
+impnever.janet:5:1: compile error: unknown symbol m1/x
+exit 1

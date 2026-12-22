@@ -1,0 +1,57 @@
+0
+1
+0
+0
+1
+-1
+0
+true
+true
+false
+nil
+(true 0)
+(true 1)
+(true 0)
+(true 0)
+(true 1)
+(true 0)
+(true 1)
+(true 0)
+(true 1)
+(true 5)
+(true 5)
+(true 5)
+(true 5)
+(true 5)
+(false "expected fiber, got 2")
+(false "expected fiber, got 2")
+1
+(true 1)
+(true 1)
+0
+0
+(true -1)
+(true 0)
+(true 0)
+(true 5)
+(true 1)
+(false "<function bnot> called with 0 arguments, expected 1")
+(true 1)
+(true 2)
+(true 7)
+true
+nil
+true
+(true 0.5)
+(true -2)
+(true 1)
+(true 1)
+(true 0)
+1
+(:e "cannot propagate from fiber with status :new")
+(:e "cannot propagate from fiber with status :alive")
+(:e 3)
+4
+:pending
+(true 5)
+(:e "cannot propagate from fiber with status :alive")

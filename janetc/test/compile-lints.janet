@@ -1,5 +1,4 @@
-# compile reports dead code behind a constant condition, and short-fn's eager
-# macro expansion turns a (-- x) set target into an invalid l-value.
+# compile reports dead code behind a constant condition; (-- (-- x)) sets x, which must be a var.
 (defn lints-of [form]
   (def lints @[])
   (def r (compile form (curenv) "t" lints))

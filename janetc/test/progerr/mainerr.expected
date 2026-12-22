@@ -1,0 +1,6 @@
+later
+error: boom
+  in main [mainerr.janet] (tail call) on line 5, column 3
+error: task
+  in spawn [mainerr.janet] on line 4, column 26
+exit 1
