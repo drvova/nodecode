@@ -391,5 +391,33 @@
   (check (string/find "line 11" (composer/expand-composer-pastes model (draft model))) "its paste whole")
   (check (= "Not sent before the connection was lost: it is back in the composer" (said model)) (said model)))
 
+(deftest "the gateway back, the conversation stays on the screen till its replay takes its place, and a prompt sent meanwhile too"
+  (def model (tm/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 100 30))
+  (defn event [n type payload] @{"event" @{"type" type "payload" payload "metadata" @{"turn_id" "t-1" "log_position" n "occurred_at" "2026-12-11T00:00:00Z"}}})
+  (def log @[(event 1 "turn.started" @{"input" "first words"})
+             (event 2 "turn.input_committed" @{"message" "first words" "kind" "prompt"})
+             (event 3 "turn.completed" @{})])
+  (defn replay []
+    (frame/update model @{:type :gateway-frame :frame @{"payload" @{"type" "session_stream_resumed" "session_id" "s-1" "title" "The name" "accumulated_frames" log
+                                                                    "replay_chunk_index" 0 "replay_chunk_final" true "pending_prompts" @[]}}}))
+  (replay)
+  (check (deep= @["first words"] (prompts model)) (string/format "%q" (prompts model)))
+  (frame/update model @{:type :gateway-lost})
+  (frame/update model @{:type :gateway-reattached})
+  (check (= "Reconnected" (said model)) (said model))
+  (check (deep= @["first words"] (prompts model)) (string/format "still there: %q" (prompts model)))
+  (check (not (paint/home-screen? model)) "no landing")
+  (check (= "The name" (model :session-title)) "its name too")
+  (editor/insert (model :editor) "sent since")
+  (frame/update model (msg/key :enter))
+  (def id (model :pending-command-id))
+  (replay)
+  (check (deep= @["first words" "sent since"] (prompts model)) (string/format "once each, in order: %q" (prompts model)))
+  # Refused after all, it comes back.
+  (frame/update model @{:type :gateway-frame :frame @{"payload" @{"type" "gateway_turn_command_result"
+                                                                  "result" @{"status" "rejected" "command" "start_turn" "command_id" id "message" "no room"}}}})
+  (check (= "sent since" (draft model)) (draft model)))
+
 (try (os/proc-kill proc false :kill) ([_] nil))
 (finish)

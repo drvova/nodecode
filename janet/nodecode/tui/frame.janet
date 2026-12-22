@@ -1056,6 +1056,16 @@
       (prompt-stash/say-given-back model "Not sent before the connection was lost"
                                    (prompt-stash/give-back model (map |($ :draft) lost))))))
 
+(defn- restore-sent
+  "The rows of the prompts sent while MODEL's replay was on its way
+  (:sent-since) stand under it, each until its own fact comes."
+  [model]
+  (each row (or (model :sent-since) [])
+    (if-let [replayed (ig/find-transcript-row |(= (row :prompt-id) ($ :prompt-id)) (model :state))]
+      (put replayed :draft (row :draft))
+      (array/push (get-in model [:state :tail-rows]) row)))
+  (put model :sent-since nil))
+
 (defn toggle-tool-detail "Developer or Standard: NEXT, by default the other." [model &opt next]
   (def was (or (model :tool-detail) :standard))
   (def next (or next (if (= :developer was) :standard :developer)))
@@ -1340,6 +1350,11 @@
           # The session's spend stays: the rounds the move left behind
           # were billed all the same (only another session starts it over).
           (def old (model :state))
+          # A prompt sent since the replay was asked for may be in no fact
+          # of it: its row goes on under the turns (restore-sent).  One sent
+          # before the connection went is settle-unconfirmed's.
+          (def kept (map |($ :id) (get-in model [:unconfirmed (m/session-id model) :prompts] [])))
+          (put model :sent-since (filter |(not (index-of ($ :prompt-id) kept)) (ig/unconfirmed-prompts old)))
           (put model :state (ig/make-state))
           (each k [:session-usage :session-usage-rounds]
             (put (model :state) k (get old k)))
@@ -1421,6 +1436,7 @@
       # In whole: what a lost connection left unsent, then what Enter held
       # till the session stood.
       (when whole
+        (restore-sent model)
         (settle-unconfirmed model (m/session-id model) (or (p "pending_prompts") []))
         (def held (send-held model))
         (unless (empty? held) (set cmd [;(if cmd [cmd] []) ;held]))))
@@ -1516,7 +1532,8 @@
   [model cmd])
 
 (defn switch-session
-  "Start over on SESSION-ID: a fresh fold, the lane re-subscribed; with
+  "Start over on SESSION-ID: a fresh fold (the one in view stays drawn till
+  its replay comes), the lane re-subscribed; with
   POSITION, the block at that log position pinned to the band's top once
   the replay lands.  [model cmd]."
   [model session-id &opt position]
@@ -1555,15 +1572,16 @@
   (put model :session-id session-id)
   # The footer names the model this session's next turn runs on.
   (paint/refresh-target model)
-  (put model :state (ig/make-state))
-  (put model :session-title nil)
-  # The same one again, reconnected: a fork not yet sent is still `Fork of ...'.
-  (unless (= left session-id) (put model :session-label nil))
-  (put model :rewound-to-start nil)
-  (put model :session-cwd nil)
+  # The same one again, reconnected: it stays on the screen as it was, name
+  # and folder too, till its replay takes its place (fold-frame).
+  (def again (= left session-id))
+  (put model :resync-pending again)
+  (put model :sent-since nil)
+  (unless again
+    (put model :state (ig/make-state))
+    (each k [:session-title :session-label :rewound-to-start :session-cwd] (put model k nil)))
   (put model :turn-in-flight nil)
   (put model :pending-command-id nil)
-  (put model :resync-pending nil)
   (put model :replaying nil)
   (put model :replay-fork nil)
   (put model :stopping nil)
