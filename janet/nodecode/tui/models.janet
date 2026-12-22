@@ -610,7 +610,8 @@
   route's answer) and the catalog's MODEL-ROWS: what the auxiliary model
   runs, the one in use with the rung side work runs it at, and Same as
   main, which takes it out. The one in use comes first, so the tab opens
-  on it."
+  on it, its name whole: a narrow panel lets its provider and rung go
+  first, as every model's size does."
   [aux model-rows]
   (defn own [& kv] (row :tab "aux" ;kv))
   (def p (and aux (not (aux :error)) (string? (aux "provider")) (aux "provider")))
@@ -619,7 +620,8 @@
   (def in-use ["in use" :success])
   [(own :label "Side calls, recaps, summaries" :heading true)
    ;(if p [(own :label (if named (named :label) m) :badge in-use :value [:aux p m]
-                 :detail (string p (if (has-rungs? aux) (string " · " (aux "effort")) "")))] [])
+                 :detail (string p (if (has-rungs? aux) (string " · " (aux "effort")) ""))
+                 :detail-yields true :cut-tight true)] [])
    (own :label "Same as main" :detail "each session's model" :badge (unless p in-use) :value [:aux :default])
    (own :heading true)])
 

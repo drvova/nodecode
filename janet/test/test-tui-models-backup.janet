@@ -1998,4 +1998,26 @@
     (check (= said (get-in model [:composer-status :text])) (string/format "%s: %q" line (get-in model [:composer-status :text]))))
   (set models/api-call was))
 
+(deftest "/models Auxiliary: the model in use keeps its name and version whole on a narrow window, its provider and effort giving way"
+  (def saved (config/get-in ["providers" "acme" "models"]))
+  (def named @{"id" "h55" "name" "Claude Haiku 5.5" "reasoning_options" [{"type" "effort" "values" ["low" "high"]}]})
+  (config/set-in! ["providers" "acme" "models"] @[@{"id" "m1"} named @{"id" "h45" "name" "Claude Haiku 4.5"} @{"id" "s55" "name" "Claude Sonnet 5.5"}])
+  (config/invalidate)
+  (defer (do (config/set-in! ["providers" "acme" "models"] saved)
+           (config/invalidate)
+           (cells/api "POST" "/api/gateway/auxiliary-model" {"model" :null}))
+    (cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "acme" "model" "h55" "effort" "low"})
+    (defn shown [w h]
+      (def model (m/make-model :session-id "s-mb-auxnarrow"))
+      (frame/update model (msg/window-size w h))
+      (models/open-models-picker model :tab "aux")
+      (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+      (dialog/set-dialog model nil)
+      (string/join rows "\n"))
+    (each w (range 36 81)
+      (def text (shown w 16))
+      (check (string/find "Claude Haiku 5.5 in use" text) (string w " columns:\n" text)))
+    (check (string/find "acme · low" (shown 80 24)) "wide, the provider and the effort stand beside it")
+    (check (string/find "Claude Hai… in use" (shown 30 10)) (string "too narrow for the name, it is cut at the row's end, not back at a word:\n" (shown 30 10)))))
+
 (finish)
