@@ -300,7 +300,9 @@
                  (string/split "\n" s))))
 
 (defn read-text-facts
-  "The instruction and memory facts a markdown FILE yields."
+  "The instruction and memory facts a markdown FILE yields.  One past
+  text-byte-cap is a fact with its :size and no :text, for the plan to name
+  as left out."
   [home file relative trail roots]
   (def base (markdown-base (util/basename file)))
   (def named (and base (or (index-of base instruction-names) (index-of base persona-names))
@@ -314,9 +316,14 @@
   (def wanted (or memory named))
   (def s (when wanted (read-capped file text-byte-cap)))
   (def world (home-world-name home))
+  (def size (when (and wanted (nil? s)) (or (os/stat file :size) 0)))
   (cond
     (not wanted) @[]
-    (nil? s) (do (array/push (home :unmapped) (string relative " — past the text cap")) @[])
+    (and size (> size text-byte-cap))
+    @[(if memory (shape/make-fact :memory relative world relative @{:size size})
+        (shape/make-fact :instructions base world relative
+                         @{:size size :hash file :persona (truthy? (index-of base persona-names))}))]
+    (nil? s) (do (array/push (home :unmapped) (string relative " — cannot be read")) @[])
     # a harness's own seed: nothing left once its comments and headings are out
     (not (has-content? (if (string/find "<!--" s) (strip-html-comments s) s))) @[]
     (and memory (= base "MEMORY") (not (empty? (hot-index-facts home relative s))))

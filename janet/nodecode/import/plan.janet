@@ -91,7 +91,7 @@
   (def all-facts (mapcat |($ :facts) (plan :homes)))
   (if kind (filter |(= kind ($ :kind)) all-facts) all-facts))
 
-(defn- v [fact key] (get-in fact [:value key]))
+(defn- v [fact key &opt none] (get-in fact [:value key] none))
 
 (defn merge-facts
   "The facts of one id as one: each FILL key from the first fact that
@@ -457,6 +457,27 @@
     (map |(if (= heading ($ 0)) [heading text] $) pieces)
     [;pieces [heading text]]))
 
+(defn- fact-file
+  "The file FACT was read from, as a reason names it."
+  [plan fact]
+  (def h (find |(= (fact :world) (home/home-world-name $)) (plan :homes)))
+  (util/home-abbreviated
+    (if h
+      (let [r (first (h :roots))] (string (if (string/has-suffix? "/" r) r (string (util/dirname r) "/")) (fact :source)))
+      (fact :source))))
+
+(defn- import-again [fact]
+  (if (worlds/find-world (fact :world))
+    (string "nodecode import " (fact :world))
+    (string "nodecode import --source " (util/home-abbreviated (fact :world)))))
+
+(defn- too-long-reason
+  "Why FACT's file, SIZE long, is left out: it is past LIMIT, what READER
+  reads of it, whatever else is there."
+  [plan fact size limit reader]
+  (string "left out: " (fact-file plan fact) " is " (util/size-text size) ", past the "
+          (util/size-text limit) " " reader " reads — trim it and run `" (import-again fact) "'"))
+
 (defn plan-instructions-file
   "One item per fact of FACTS, landing its text under its own heading in
   this home's file NAME: added after what the file holds, or in place of the
@@ -466,21 +487,11 @@
   [plan name facts what reader limit measure persona]
   (def destination (util/path-join ((plan :settings) :home) name))
   (defn pieces-now [] (rules-pieces (or (util/slurp-or destination) "")))
-  (defn read-from [fact]
-    (def h (find |(= (fact :world) (home/home-world-name $)) (plan :homes)))
-    (util/home-abbreviated
-      (if h
-        (let [r (first (h :roots))] (string (if (string/has-suffix? "/" r) r (string (util/dirname r) "/")) (fact :source)))
-        (fact :source))))
-  (defn again [fact]
-    (if (worlds/find-world (fact :world))
-      (string "nodecode import " (fact :world))
-      (string "nodecode import --source " (util/home-abbreviated (fact :world)))))
   (defn plain [s] (string/replace-all "\r" "" s))
   (var pieces (pieces-now))
   (each fact facts
     (def heading (rules-heading fact))
-    (def body (string/trim (v fact :text) "\n\r"))
+    (def body (string/trim (v fact :text "") "\n\r"))
     (def section-text (string heading "\n\n" body))
     (def old (get (find |(= heading ($ 0)) pieces) 1))
     (def mine (when (and persona (not old)) (get (find |(nil? ($ 0)) pieces) 1)))
@@ -489,6 +500,7 @@
     (def size (measure (rules-text (landed pieces))))
     (def [status reason]
       (cond
+        (v fact :size) ["skipped" (too-long-reason plan fact (v fact :size) limit reader)]
         (some |(string/find (plain body) (plain ($ 1))) pieces) ["skipped" (string "already in " name)]
         (and old (not (plan :overwrite)))
         ["conflict" (string name " already holds `" heading "', with other text (--overwrite replaces that section alone)")]
@@ -496,11 +508,10 @@
         ["conflict" (string name " holds a voice of your own, and your chat bots speak in one (--overwrite puts this one in its place)")]
         (> size limit)
         ["skipped" (if (> (measure body) limit)
-                     (string "left out: " (read-from fact) " is " (util/size-text (measure body)) ", past the "
-                             (util/size-text limit) " " reader " reads — trim it and run `" (again fact) "'")
+                     (too-long-reason plan fact (measure body) limit reader)
                      (string "left out: with it " (util/home-abbreviated destination) " would be " (util/size-text size)
-                             ", past the " (util/size-text limit) " " reader " reads — trim " (read-from fact)
-                             " or what is already there, and run `" (again fact) "'"))]
+                             ", past the " (util/size-text limit) " " reader " reads — trim " (fact-file plan fact)
+                             " or what is already there, and run `" (import-again fact) "'"))]
         (do (set pieces (landed pieces))
           ["imported" (string what "; " (cond old "replaced its own section" mine "in place of your own, under" "added under")
                               " `" heading "'" (if (or old mine) (string " (it was " (util/size-text (measure (or old mine))) ")") "")
@@ -585,6 +596,9 @@
   (each f (plan-facts plan :memory)
     (def name (string/ascii-lower (or (v f :name) (f :id))))
     (cond
+      (v f :size)
+      (add-item plan "memory" "skipped" :fact f
+                :reason (too-long-reason plan f (v f :size) home/text-byte-cap "an import"))
       (nil? (seen name))
       (do (put seen name (f :source))
         (def [keep reason] (memory-entry f name))

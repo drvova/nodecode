@@ -1224,4 +1224,24 @@ mcp_servers:
   (check (= fixture-key-2 (secrets/saved-key "openrouter")) "--overwrite replaces it, where it is kept")
   (check (nil? (auth-key "openrouter")) "and nowhere else"))
 
+(deftest "an instruction or memory file too long to read is named as left out, alone at a home's top or beside a skill"
+  (def [home box] (fresh))
+  (def long (string "# Rules\n\n" (string/repeat "Small diffs only.\n" 40000)))
+  (each [name kind reads] [["CLAUDE.md" "instructions" "past the 64 KB a session reads — trim it and run `nodecode import --source "]
+                           ["SOUL.md" "instructions" "past the 64 KB a chat bot reads — trim it and run `"]
+                           ["MEMORY.md" "memory" "past the 512 KB an import reads — trim it and run `"]
+                           ["memory/notes.md" "memory" "past the 512 KB an import reads — trim it and run `"]]
+    (each skill [false true]
+      (def folder (util/path-join box (string (string/replace "/" "-" name) skill)))
+      (write-file folder name long)
+      (when skill (write-file folder "skills/tidy/SKILL.md" "---\nname: tidy\ndescription: Tidy up.\n---\n\nTidy.\n"))
+      (def p (plan/make-plan (api/settings) :src folder))
+      (check (deep= @["skipped"] (statuses p kind)) (string/format "%s: %j" name (statuses p kind)))
+      (def said (reason p kind name))
+      (check (and (has? said (string name " is 703 KB, " reads))) said)
+      (check (has? (plan/report-text p) (string "[" kind "] skipped " name)) (plan/report-text p))
+      (check (string/has-prefix? (if skill "1 to import · 1 skipped" "0 to import · 1 skipped") (plan/summary-line p)) (plan/summary-line p))
+      (plan/apply-plan p)
+      (check (not (util/exists? (util/path-join home (if (= name "SOUL.md") "SOUL.md" "AGENTS.md")))) "nothing of it lands"))))
+
 (finish)
