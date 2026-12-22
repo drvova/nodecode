@@ -1453,6 +1453,16 @@
   (check (nil? ((cells/api "POST" (string "/api/gateway/sessions/" fork "/title") {"title" ""}) "same_name"))
          "a name cleared shares nothing"))
 
+(deftest "a name an empty session was left with is free: no list shows that session"
+  (def left (turn/new-session :cwd (workspace)))
+  (defn named [sid name] (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" name}))
+  (check ((named left "Ghost") "pending") "kept once a prompt is sent")
+  (def told (turn/new-session :cwd (workspace)))
+  (ask told "a first prompt")
+  (check (nil? ((named told "Ghost") "same_name")) "nobody the list shows has it")
+  (ask left "a prompt after all")
+  (check ((named told "ghost") "same_name") "listed now, it is said"))
+
 (deftest "evict then /undo of the turn it kept: the evicted turn is back in the context; /redo evicts it again"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid "say the word blue") (ask sid "say the word teal")

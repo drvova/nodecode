@@ -422,10 +422,14 @@
          (when-let [why (tfmt/unseen-name title)] (refuse 400 "invalid_request" why))
          # Another session named so, case aside, is said: the list would
          # show two rows alike, and /resume NAME could not tell them apart.
+         # Listed once it has a prompt; a fork /context or /btw made durable
+         # by its name already (tui/commands' listable-sessions).  One named
+         # and left before its first prompt is in no list: its name is free.
+         (defn listed? [s] (or (s :prompted) (and (s "parent") (s "title"))))
          (defn shared [out]
            (def t (string/ascii-lower (string/trim (out "title"))))
            (when (and (not (util/blank? title))
-                      (find |(and (not= sid ($ :id)) (string? ($ "title")) (= t (string/ascii-lower (string/trim ($ "title")))))
+                      (find |(and (not= sid ($ :id)) (listed? $) (string? ($ "title")) (= t (string/ascii-lower (string/trim ($ "title")))))
                             (store/sessions (st))))
              (put out "same_name" true))
            out)
@@ -439,11 +443,7 @@
                # The name now in effect, as set-title! answers: cleared, a fork's `Fork of ...'.
                @{"session_id" sid "title" (gateway/shown-name sid) "pending" true})
              (let [t (set-title! sid title)
-                   # A session with no prompt yet is listed once it has one.
-                   # A fork /context or /btw made durable is listed by its
-                   # name already (tui/commands' listable-sessions): it is kept.
-                   unsent (when-let [s (store/session (st) sid)]
-                            (not (or (s :prompted) (and (s "parent") (s "title")))))]
+                   unsent (when-let [s (store/session (st) sid)] (not (listed? s)))]
                (if unsent @{"session_id" sid "title" t "pending" true} @{"session_id" sid "title" t}))))))
 
 # ------------------------------------------------------------- the target
