@@ -1095,6 +1095,31 @@
   (check (string/find "**You** (added while it ran)\n\nalso tell me the date" md) md)
   (check (string/find "· 1 turn\n" md) md))
 
+(deftest "an export taken while a turn runs ends before it: neither its prompt nor its calls are in the copy"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "Say the word blue")
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "Blue parent"})
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (gateway/materialize-standby child)
+  # The session's second turn, and the fork's first of its own.
+  (each [id marked] [[sid false] [child true]]
+    (array/push (m :script) {:tools [{:name "eval" :input {"form" "(ev/sleep 1)\n1"}}]})
+    (array/push (m :script) {:text "done"})
+    (def r (turn/submit id (turn/content-of "Run sleep then say done")))
+    (wait-until |(find |(and (= "turn.tool_call_started" ($ "type")) (= (r :turn_id) ($ "turn_id"))) (store/session-events (st) id)))
+    (def md (api/session-markdown id))
+    (check (not (string/find "\n\nRun sleep then say done" md)) (string "the running prompt is left out: " md))
+    (check (not (string/find "ev/sleep" md)) (string "and its calls: " md))
+    (check (and (string/find " 1 turn\n" md) (not (string/find " 2 turns\n" md))) (string "nor is it counted: " md))
+    (check (string/find "_A turn is running: this copy ends before it._" md) md)
+    (when marked
+      (check (string/find "after turn 1: no turns of its own yet._" md) (string "a fork's running turn is not yet one of its own here: " md)))
+    (check (= "turn.completed" ((turn/await-turn id (r :turn_id) 20) "type")))
+    (def after (api/session-markdown id))
+    (check (string/find "\n\nRun sleep then say done" after) (string "ended, it is in the copy: " after))
+    (check (not (string/find "A turn is running" after)) after)))
+
 (deftest "btw: the context lists each call on a line of its own, as the export does"
   (array/push (m :script) {:tools [{:name "eval" :input {"form" "(+ 1 2)"}}]})
   (array/push (m :script) {:tools [{:name "eval" :input {"form" "(error \"boom\")"}}]})

@@ -1142,7 +1142,7 @@
   (def s (or (store/session (st) sid)
              (when-let [sb (standby sid)] @{"parent" (sb :parent) "cwd" (sb :cwd) "anchor-turn-id" (sb :anchor)})
              @{}))
-  (def running (turn/running-turn sid))
+  (def running (get (turn/running-turn sid) :id))
   (def events (gateway/visible-events sid))
   (def view (rows/fold-all sid events running))
   (def blocks @[])
@@ -1167,7 +1167,8 @@
   (def parent (s "parent"))
   (def forked (and parent (s "anchor-turn-id")))
   (def parent-title (when forked (util/one-line (or (get (store/session (st) parent) "title") ""))))
-  (def own (tabseq [e :in (events-of sid) :when (= "turn.started" (e "type"))] (e "turn_id") true))
+  # The running turn is none of them here: the copy ends before it.
+  (def own (tabseq [e :in (events-of sid) :when (and (= "turn.started" (e "type")) (not= running (e "turn_id")))] (e "turn_id") true))
   # The turn it was forked after by /tree's number for it, as the transcript
   # says it: a head moved above it carries fewer of the parent's turns, and
   # the mark says the branch goes on from before it.
