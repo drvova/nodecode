@@ -354,13 +354,19 @@
   "The HTML entities drawn as their characters."
   {"lt" "<" "gt" ">" "amp" "&" "quot" "\"" "apos" "'" "#39" "'" "#124" "|" "nbsp" " "})
 
+(def- glob-name
+  "A star beside a _ in a file pattern, `*_test.go' or `test_*.py' (from
+  the first of the two): a name with an extension, no mark after it."
+  (peg/compile ~(* (+ (* "*_" (some (+ :w (set "_-")))) "_*") (some (* "." (some :w))) (! (+ :w (set "*_"))))))
+
 (defn- flanks
   "[opens closes] for the emphasis run [POS END) of TEXT, by what stands on
   each side of it (START: the line's): an opener has no blank after it, a
   closer none before it, and where the inner side is punctuation the outer
   one is no ASCII letter or digit.  A mark of _ also never stands in a
-  word, `__init__.py' one.  A star of code or of a file pattern is no
-  mark: count(*), src/**/*.py, .*x, /* x */."
+  word, `__init__.py' one.  A star of code, of arithmetic or of a file
+  pattern is no mark: count(*), '*', 3*4*5, (a+b)*(c+d), src/**/*.py, .*x,
+  */*, *_test.go, /* x */."
   [text start pos end]
   (def before (when (> pos start) (in text (dec pos))))
   (def after (get text end))
@@ -374,11 +380,20 @@
   (def after-word (alnum? (get text (inc end))))
   (def left (and (not blank-after) (or (not (punct? after)) blank-before (punct? before) (>= before 0x80))))
   (def right (and (not blank-before) (or (not (punct? before)) blank-after (punct? after) (>= after 0x80))))
-  (def pattern (and (= before 47) (or (one-of? after "/_-{[?") (and (= after 46) after-word))))
+  (def star (and one (= 42 (in text pos))))
+  (defn digit? [b] (and b (<= 48 b 57)))
+  (def pattern (or (and (= before 47) (or (one-of? after "/_-{[?") (and (= after 46) after-word)))
+                   (and star (or (and (= before after) (one-of? before `"'`))
+                                 (and (digit? before) (digit? after))
+                                 (and (one-of? before ")]") (= after 40))))
+                   (and one (or (one-of? before "*_") (one-of? after "*_"))
+                        (peg/match glob-name text (if (one-of? before "*_") (dec pos) pos)))))
   (def opens (and left (not pattern)
                   (not (and (punct? before) (one-of? after ")]},;:")))
-                  (not (and one (or (= before 46) (and (= after 47) (blank? (get text (inc end)) (inc end))))))))
-  (def closes (and (not pattern) (not (one-of? before "([{"))
+                  # After a number or a bracket, or in a word before a number, a star multiplies.
+                  (not (and star (or (digit? before) (one-of? before ")]") (and (digit? after) (alnum? before)))))
+                  (not (and one (or (= before 46) (and (= after 47) (or (= 42 (get text (inc end))) (blank? (get text (inc end)) (inc end)))))))))
+  (def closes (and (not pattern) (not (one-of? before "([{")) (not (and star (= before 47)))
                    # `**Note:**text' is bold too, as its writer meant.
                    (or right (and (not one) (one-of? before ".:!?)") (alnum? after)))))
   (if (= 95 (in text pos))

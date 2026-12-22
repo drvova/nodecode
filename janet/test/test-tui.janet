@@ -4660,4 +4660,18 @@ print(json.dumps({"seen": seen}))
   (check (deep= @[[:prose "▌ npm i"] [:prose "▌ after"]] (drawn "> ```npm i```\n> after")) (string/format "%q" (drawn "> ```npm i```\n> after")))
   (check (deep= @[[:code "a`b"] [:code "x"] [:code ""]] (drawn "~~~ a`b\nx\n~~~")) (string/format "a ~ fence's label may hold one: %q" (drawn "~~~ a`b\nx\n~~~"))))
 
+(deftest "markdown: the stars of arithmetic, of a quoted star and of a file pattern stay on screen"
+  (defn shown [src] (map lay/shown-text (md/markdown-llines src :width 200)))
+  (each src ["The area is 3*4*5 = 60 and the header is Accept: */* by default. In Python, \"*\" * 40 + \"*\" * 2 draws a rule."
+             "(a+b)*(c+d)*(e+f)" "2*n*3, y*z and a[0]*b[0]*c" "'*' and '*'" "*_test.go and test_*.py" "test_*.py and *_test.py, lib/*_spec.d.ts"
+             "Rename *.js and src/* too" "*/5 * * * * or */10 * * * *" "Accept: text/*, */*;q=0.8"]
+    (check (deep= @[src] (shown src)) (string/format "%q" (shown src))))
+  (defn styled [src]
+    (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
+    [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |($ :italic) spans))])
+  (each [src want] [["foo*bar*baz" ["foobarbaz" "bar"]] ["*3 items* left" ["3 items left" "3 items"]] ["\"*em*\"" ["\"em\"" "em"]]
+                    ["and/*or* (*x*)" ["and/or (x)" "or" "x"]] ["*f*(x), *v2*" ["f(x), v2" "f" "v2"]]
+                    ["*_both_* _*two*_" ["both two" "both" "two"]] ["*_a.b_*" ["a.b" "a.b"]]]
+    (check (deep= want (styled src)) (string/format "%s: %q" src (styled src)))))
+
 (finish)
