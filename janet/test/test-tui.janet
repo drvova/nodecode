@@ -4950,6 +4950,19 @@ print(json.dumps({"seen": seen}))
   (each [src want] [[`\*no\* \_x\_ and/\*or\* V^\*` "*no* _x_ and/*or* V^*"] ["[text](#anchor) and [x](https://a.b)" "text and x"]]
     (check (deep= @[want] (shown src)) (string/format "%s: %q" src (shown src)))))
 
+(deftest "markdown: a bold answer letter and a bold route or folder with a blank in it are bold, a pattern and a call as written"
+  (defn drawn [src]
+    (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
+    [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |(or ($ :bold) ($ :italic) ($ :strike)) spans))])
+  (each [src & want]
+    [["**A)** London **b)** Paris, *a)* and **iv)** x" "A) London b) Paris, a) and iv) x" "A)" "b)" "a)" "iv)"]
+     ["**GET /users/** lists, **DELETE /users/{id}/**, **Note:** x" "GET /users/ lists, DELETE /users/{id}/, Note: x" "GET " "/users/" "DELETE /users/{id}/" "Note:"]
+     ["**src/ and tests/** hold it" "src/ and tests/ hold it" "src/ and tests/"]
+     ["**Exclude src/** and test/** from it** x" "Exclude src/** and test/** from it x" "Exclude src/** and test/** from it"]]
+    (check (deep= (tuple ;want) (drawn src)) (string/format "%s: %q" src (drawn src))))
+  (each src ["f(*a) and g(b*)" "free(*a); see b* too" "src/** or test/**" "src/**、test/**" "**/dist/**"]
+    (check (deep= [src] (drawn src)) (string/format "%q" (drawn src)))))
+
 (deftest "markdown: a code block's colours keep to its language, and a comment or a docstring its own over its lines"
   (defn runs [lang src tone]
     # The text drawn in TONE on each line of a LANG fence of SRC.

@@ -478,32 +478,41 @@
        (case (- end pos) 1 [:one-opens :one-closes] (if (< (- end pos) 4) [:two-opens :two-closes] []))))
 
 (defn- unclosed
-  "How many brackets of BODY stay open, -1 when one closes that opened before
-  it; the ) of a leading number is none: `1) First'."
-  [body]
+  "How many brackets of [FROM TO) of TEXT stay open, -1 when one closes that
+  opened before it; the ) of a leading number or letter is none: `1) First',
+  `B)', `iv)', but for a letter's in a call, free(*a)."
+  [text from to]
   (var depth 0)
-  (each b (string/slice body (first (or (peg/match ~(* (between 1 3 :d) ")" ($)) body) [0])))
+  (each b (string/slice text (first (or (peg/match ~(* (+ (between 1 3 :d) (* (! (+ (> -2 "(*") (> -3 "(**"))) (+ (between 1 4 (set "ivxIVX")) :a))) ")" ($)) text from) [from])) to)
     (cond (neg? depth) (break) (index-of b [40 91 123]) (++ depth) (index-of b [41 93 125]) (-- depth)))
   depth)
 
 (defn- pairing
   "Whether the marks O and RUN around [FROM TO) of TEXT style it: not where
-  one stands inside a word and the text has blanks, where a folder ends more
-  than a path (`src/** or test/**'), or where a bracket or a quote around one
-  ends before the other, as in f(*a) and g(b*).  :next when an opener before
-  O may still pair with RUN; O opens no more when what is wrong is its own."
+  one stands inside a word and the text has blanks, where a folder ends it and
+  a file pattern may (`src/** or test/**', but not `**GET /users/**'), or
+  where a bracket or a quote around one ends before the other, as in f(*a) and
+  g(b*).  :next when an opener before O may still pair with RUN; O opens no
+  more when what is wrong is its own."
   [text o run from to]
   (def body (string/slice text from to))
-  (def depth (unclosed body))
+  (def depth (unclosed text from to))
   (def blanks (some theme/blank-byte? body))
   (defn quoted? [at beside]
     (def b (get text at))
     (and (index-of b [34 39]) (not (word-byte? (get text beside))) (string/find (string/from-bytes b) body)))
   (def after (+ (run :at) (run :len)))
+  # Whether the next mark can only close: O is that one's then.
+  (defn closer-next? []
+    (when-let [at (string/find "**" text after)
+               [opens closes] (flanks text at (run-end text at))]
+      (and closes (not opens))))
   (cond (= :inside (o :opens) (run :closes)) :next
         (or (neg? depth) (and blanks (= :inside (o :opens))) (quoted? (dec (o :at)) (- (o :at) 2))) (do (put o :opens nil) :next)
         (not (or (pos? depth) (and blanks (= :inside (run :closes))) (quoted? after (inc after))
-                 (and (string/has-suffix? "/" body) (not (peg/match ~(* (! "/") (some (+ :w (set "/._:~-"))) -1) body)))))))
+                 (and (string/has-suffix? "/" body)
+                      (not (peg/match ~(* (! "/") (some (+ :w (set "/._:~-"))) -1) body))
+                      (or (= 47 (get text (dec (o :at)))) (string/find "**" body) (closer-next?)))))))
 
 (def- dunder
   "One name between two __, `__init__' or `__tests__': its own, not bold."
