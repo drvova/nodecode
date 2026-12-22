@@ -1456,7 +1456,9 @@
 
 (defn- navigate
   "Send the navigate_checkpoint CMD down MODEL's lane: a move made says what
-  moved; a refusal goes to REFUSE (fn [text]), the error status by default."
+  moved; a refusal goes to REFUSE (fn [text]), the error status by default.
+  One picked in /tree says it is under way until its answer, and no other
+  is made meanwhile: a typed /undo would go back from where it lands."
   [model cmd &opt refuse]
   (default refuse |(show model $ :error-p true))
   # An unnamed session goes by its first prompt, which a move to the start
@@ -1465,51 +1467,58 @@
   # by then.
   (def name (unless (format/text? (model :session-title)) (paint/session-display-title model nil)))
   (def here (m/session-id model))
-  (lane-call model cmd (fn [model r]
-                         (cond
-                           # Answered after the session was left, or on the
-                           # way out of it: the prompt it gives back waits
-                           # there, not in another's composer.
-                           (or (not= here (m/session-id model)) (prompt-stash/leaving? model))
-                           (if (= "accepted" (r "status"))
-                             (let [undone (undone-text (r "response"))]
-                               (unless (empty? undone) (prompt-stash/stash-text model here undone)))
-                             (show model (string "Not done in the session you left: " (or (r "message") (r "status"))) :error-p true))
-                           (= "accepted" (r "status"))
-                           # Held: the rewound prompt fills the composer,
-                           # and the word of what moved stands over it.  The
-                           # view goes to the end, where the turn went or came
-                           # back: scrolled up, it would look as if nothing moved.
-                           (do (frame/pin-transcript-bottom model)
-                             (show model (navigated-text model cmd r) :held true :wrap true)
-                             # Back at the start, the session is still this one.
-                             (put model :rewound-to-start (= "" (get-in r ["response" "turn_id"])))
-                             (when (and (model :rewound-to-start) name
-                                        (not (format/text? (model :session-title))) (not (format/text? (model :session-label))))
-                               (put model :session-label name))
-                             # A fork is named by its own first prompt its chain
-                             # holds: one the move took off goes back to `Fork
-                             # of' its parent, the name the gateway gives it,
-                             # until the next prompt sent names it again.
-                             (when (and (model :replay-fork) (not (format/text? (model :session-title))))
-                               (def sid (m/session-id model))
-                               (api-call model "GET" (string "/api/gateway/sessions/" sid) nil
-                                         (fn [model v]
-                                           (when-let [t (and (not (v :error)) (= sid (m/session-id model)) (format/text? (v "title")))]
-                                             (label-session model t)))))
-                             (frame/note-rewound-start model)
-                             # The head moved: the window holds another chain now.
-                             (home/refresh-context-estimate model))
-                           # A turn running is said in the TUI's words, as its
-                           # spinner's "esc stop"; else the gateway's, as a
-                           # sentence.  The end of the undo or redo line is
-                           # an everyday state, no failure: a note, the line gone.
-                           (cond
-                             (index-of (r "code") ["turn_active" "turn_in_progress"])
-                             (refuse (tree/turn-running-text (if-let [d (cmd "direction")] (string "/" d) "/tree")))
-                             (and (= "noop" (r "code")) (cmd "direction"))
-                             (show model (util/capitalized (r "message")))
-                             (refuse (util/capitalized (string (or (r "message") (r "status"))))))))))
+  (def typed (cmd "direction"))
+  (def moving "Moving to that turn…")
+  (def key [:move here])
+  (defn landed [model r]
+    (cond
+      # Answered after the session was left, or on the
+      # way out of it: the prompt it gives back waits
+      # there, not in another's composer.
+      (or (not= here (m/session-id model)) (prompt-stash/leaving? model))
+      (if (= "accepted" (r "status"))
+        (let [undone (undone-text (r "response"))]
+          (unless (empty? undone) (prompt-stash/stash-text model here undone)))
+        (show model (string "Not done in the session you left: " (or (r "message") (r "status"))) :error-p true))
+      (= "accepted" (r "status"))
+      # Held: the rewound prompt fills the composer,
+      # and the word of what moved stands over it.  The
+      # view goes to the end, where the turn went or came
+      # back: scrolled up, it would look as if nothing moved.
+      (do (frame/pin-transcript-bottom model)
+        (show model (navigated-text model cmd r) :held true :wrap true)
+        # Back at the start, the session is still this one.
+        (put model :rewound-to-start (= "" (get-in r ["response" "turn_id"])))
+        (when (and (model :rewound-to-start) name
+                   (not (format/text? (model :session-title))) (not (format/text? (model :session-label))))
+          (put model :session-label name))
+        # A fork is named by its own first prompt its chain
+        # holds: one the move took off goes back to `Fork
+        # of' its parent, the name the gateway gives it,
+        # until the next prompt sent names it again.
+        (when (and (model :replay-fork) (not (format/text? (model :session-title))))
+          (def sid (m/session-id model))
+          (api-call model "GET" (string "/api/gateway/sessions/" sid) nil
+                    (fn [model v]
+                      (when-let [t (and (not (v :error)) (= sid (m/session-id model)) (format/text? (v "title")))]
+                        (label-session model t)))))
+        (frame/note-rewound-start model)
+        # The head moved: the window holds another chain now.
+        (home/refresh-context-estimate model))
+      # A turn running is said in the TUI's words, as its
+      # spinner's "esc stop"; else the gateway's, as a
+      # sentence.  The end of the undo or redo line is
+      # an everyday state, no failure: a note, the line gone.
+      (cond
+        (index-of (r "code") ["turn_active" "turn_in_progress"])
+        (refuse (tree/turn-running-text (if-let [d (cmd "direction")] (string "/" d) "/tree")))
+        (and (= "noop" (r "code")) (cmd "direction"))
+        (show model (util/capitalized (r "message")))
+        (refuse (util/capitalized (let [why (string (or (r "message") (r "status")))]
+                                    (if typed why (waiting/not-done "Not moved" moving why))))))))
+  (cond (nil? typed) (waiting/saving model moving |(lane-call model cmd $) landed :key key)
+        (waiting/unanswered model key) (refuse (string "The move picked in /tree is still under way: send /" typed " again once it is done"))
+        (lane-call model cmd landed)))
 
 # --------------------------------------------------------------- /changes
 

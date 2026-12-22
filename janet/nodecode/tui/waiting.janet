@@ -41,7 +41,7 @@
   (def [name args] (or (slash/parse-slash-input line) [line ""]))
   [(m/session-id model) (get (slash/find-command name) :name name) args])
 
-(defn- unanswered [model key]
+(defn unanswered "The request of KEY that is out, or nil." [model key]
   (when key (find |(= key ($ :key)) (or (model :unanswered) []))))
 
 (defn- drop-request [model request]
