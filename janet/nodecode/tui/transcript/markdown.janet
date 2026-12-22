@@ -297,9 +297,30 @@
       (array/push spans (mspan (+ start i) (+ start i 1) :tone piece :link link))))
   spans)
 
-(defn- escape? [text at end]
+(defn- escape?
+  "Whether a backslash at AT marks what stands after it as text.  Before a
+  , ; or : it is a formula's space, and stays."
+  [text at end]
   (and (< (inc at) end) (= (in text at) 92)
-       (string/check-set "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~" (string/from-bytes (in text (inc at))))))
+       (string/check-set "!\"#$%&'()*+-./<=>?@[\\]^_`{|}~" (string/from-bytes (in text (inc at))))))
+
+(defn- windows-path-end
+  "The end of the word at POS, a backslash, when a Windows path starts there
+  (\\\\server\\share) or on the drive before it (C:\\Users): its
+  backslashes are the path's own.  Nil at any other."
+  [text pos]
+  (defn word-start? [at] (def b (get text (dec at))) (not (or (word-byte? b) (= b 92))))
+  (when (or (and (>= pos 2) (= 58 (in text (dec pos))) (alpha? (in text (- pos 2))) (word-start? (- pos 2))
+                 (not= 92 (get text (inc pos))))
+            (and (word-start? pos) (peg/match ~(* `\\` (some (+ :w (set "._-"))) `\` (+ :w (set "._$"))) text pos)))
+    ((peg/match ~(* (any :S) ($)) text pos) 0)))
+
+(def- formula
+  "A \\(formula\\) or \\[formula\\] that closes, and holds what only a formula
+  does: any other bracket after a backslash is an escaped one."
+  (peg/compile (let [body (fn [close] ~(* (> 0 (* (any (if-not (+ ,close (set "\\^_={}")) 1)) (not ,close) (set "\\^_={}")))
+                                          (thru ,close)))]
+                 ~(* (+ (* `\(` ,(body `\)`)) (* `\[` ,(body `\]`))) ($)))))
 
 (def- punctuation (string/bytes "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"))
 
@@ -471,6 +492,8 @@
   (var paired 0)
   (def opened @[])
   (var pos start)
+  # Where the Windows path POS stands in ends.
+  (var path-end 0)
   (defn piece [from to & style] (when (< from to) (array/push pieces (mspan from to ;style))))
   (defn mark [from to style] (piece from to :hidden true :style style :closes (nil? style)))
   (defn pair-runs
@@ -553,7 +576,10 @@
   (while (< (set pos (first (peg/match plain-run text pos))) len)
     (def ch (in text pos))
     (case ch
-      92 (cond (escape? text pos len) (do (piece pos (inc pos) :hidden true) (+= pos 2))
+      92 (cond (or (< pos path-end) (when-let [end (windows-path-end text pos)] (set path-end end)))
+               (+= pos (if (escape? text pos len) 2 1))
+               (when-let [[end] (peg/match formula text pos)] (set pos end)) nil
+               (escape? text pos len) (do (piece pos (inc pos) :hidden true) (+= pos 2))
                # A backslash ending a line that has one after it is a line break's.
                (= 10 (get text (inc pos))) (do (piece pos (inc pos) :hidden true) (++ pos))
                (++ pos))

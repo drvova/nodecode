@@ -4789,6 +4789,16 @@ print(json.dumps({"seen": seen}))
                     ["__Note__: x" ["Note: x" "Note"]] ["**call x.__init__() now**" ["call x.__init__() now" "call x.__init__() now"]]]
     (check (deep= want (bold src)) (string/format "%s: %q" src (bold src)))))
 
+(deftest "markdown: a Windows path and a formula keep their backslashes, an escaped mark drops its own"
+  (defn shown [src] (map lay/shown-text (md/markdown-llines src :width 200)))
+  (each src [`The key is in C:\Users\me\.ssh\config and the share is \\server\share.` `在C:\a\_b\*.log 和 C:\x\*.tmp`
+             `\( \|x\| \) and \[ \int_0^1 x^2 \, dx = \frac{1}{3} \]` `f(x)\, dx`]
+    (check (deep= @[src] (shown src)) (string/format "%q" (shown src))))
+  (each [src want] [[`\*no\* a\_b 1\. x \$5 \(optional\) \[WIP\] \# \&gt;` `*no* a_b 1. x $5 (optional) [WIP] # &gt;`]
+                    [`**C:\Users\me** and "C:\\Users\\me"` `C:\Users\me and "C:\Users\me"`]
+                    [`\(unclosed_ x` `(unclosed_ x`]]
+    (check (deep= @[want] (shown src)) (string/format "%s: %q" src (shown src)))))
+
 (deftest "transcript: an arriving reply is drawn at every delta as a redraw of the whole of it"
   # A delta reads the reply again from its last settled place only; what
   # it draws must be what the whole text draws, wherever the text is cut.
