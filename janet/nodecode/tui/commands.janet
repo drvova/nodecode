@@ -1713,6 +1713,7 @@
   [name]
   (def why (images/image-name-refusal name))
   (cond (nil? why) nil
+        (string/find "needs a NAME" why) "Type a name first"
         (string/find "letters, digits" why) "Letters, digits, . _ and - only"
         (string/find "starts with" why) "A name starts with a letter or a digit"
         (string/find "longer than" why) "At most 64 characters"
