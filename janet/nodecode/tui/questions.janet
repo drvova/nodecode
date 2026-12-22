@@ -11,7 +11,9 @@
 # page does: the question's title over its detail, each choice a row,
 # Enter answering with the choice, the time left on the subtitle.  What is
 # approved is read whole: the text is wrapped, and what the panel has no
-# room for is counted there and paged with PgUp and PgDn.  Esc
+# room for is counted there and paged with PgUp and PgDn.  And it is
+# approved by nobody who could not have read it: an Enter on its way to the
+# composer as the question comes up answers nothing (`read-yet?').  Esc
 # puts the board away; the question stays open (a typed line naming a
 # choice, or /answer putting it back up, still answers it) and the next change to the board
 # puts it up again.
@@ -44,6 +46,36 @@
     ;(if (= own-sid (q "session_id")) [] (wrapped (string "session " (q "session_id")) room :muted))]
    (wrapped (or (q "detail") "") room :muted)])
 
+(def read-seconds
+  "Seconds a question stands on the screen, and Enter rests, before Enter
+  answers it."
+  1)
+
+(defn- read-yet?
+  "Whether an Enter on D, a question, is an answer: one on a question drawn
+  `read-seconds' ago or more, with no Enter since -- and, where it came up
+  by itself over a draft, not the first on its first choice, which was
+  meant to send the draft.  One that is not is said."
+  [model d]
+  (def now (os/clock :monotonic))
+  (def since (d :read-since))
+  (def held (and (d :draft-held) (zero? (d :selection))))
+  (put d :read-since (when (d :drawn) now))
+  (put d :draft-held nil)
+  (if (and since (not held) (>= (- now since) read-seconds))
+    true
+    (when (d :drawn)
+      (composer/show-status model "Not answered yet: read it first" :about d)
+      false)))
+
+(defn say-answered
+  "Say that question Q was answered with CHOICE, over a draft too."
+  [model q choice]
+  (composer/say-late
+    model
+    (fn [model]
+      (composer/titled-status model (string "Answered “" choice "” to “") (util/one-line (or (q "title") "")) "”"))))
+
 (defn open-question
   "Put question Q up: its choices the rows, Enter answering."
   [model q]
@@ -54,9 +86,10 @@
              (dialog/picker-row :label (string (inc i) ". " c) :value c :wrap true))
            (fn [model choice]
              (when lane (ev/go (fn [] (gw/send-command lane (qs/answer-command q choice)))))
-             (string "answered: " choice))
+             (say-answered model q choice))
            :kind :question :hint "enter answer  esc later  ↑↓ choose"
            :summary-scrolls true
+           :enter-ready read-yet?
            # The question itself shows, three rows of it at least, and the
            # line that counts the rest: a window with less room says so.
            :needs-room 1
@@ -69,6 +102,10 @@
                          (put d :summary-rows rows)
                          (put d :needs-room (min (length rows) (inc (min 3 (length title)))))))
            :on-tick (fn [model dialog]
+                      # The first tick after it is drawn starts its reading;
+                      # a window that no longer shows it ends that.
+                      (if-not (dialog :drawn) (put dialog :read-since nil)
+                        (unless (dialog :read-since) (put dialog :read-since (os/clock :monotonic))))
                       (def left (string (seconds-left q) "s left"))
                       (unless (= left (dialog :context)) (put dialog :context left) true))))
   (put d :question-id (q "question_id"))
@@ -84,5 +121,7 @@
   (when (and d (= :question (d :kind)) (not (find |(= ($ "question_id") (d :question-id)) open)))
     (dialog/set-dialog model nil))
   (unless (model :dialog)
-    (when-let [q (first open)] (open-question model q)))
+    (when-let [q (first open)]
+      (def d (open-question model q))
+      (put d :draft-held (not (util/blank? (d :over-draft))))))
   model)

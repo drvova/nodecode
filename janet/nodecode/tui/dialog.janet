@@ -2501,8 +2501,8 @@
   (when (and dialog (not (sheet? dialog)))
     (def [docked reach] (docked-dialog-heights model dialog))
     (def panel (if (model :dialog-fullscreen) reach docked))
-    (def [header footer] (docked-panel-chrome model dialog))
-    (def least (if (dialog :needs-room) (+ footer (min 2 (length (picker-visible-rows dialog)))) 1))
+    (def [header] (docked-panel-chrome model dialog))
+    (def least (if (dialog :needs-room) (+ 1 (min 2 (length (picker-visible-rows dialog)))) 1))
     (when (or (and (>= panel 5) (>= (dec panel) (+ least (docked-panel-top-rows model) header)))
               (docked-panel-compact? model dialog (dec panel)))
       panel)))
@@ -2816,7 +2816,10 @@
   composer's place; nil with no docked dialog."
   [model width bg]
   (def dialog (current model))
-  (if-let [panel (docked-dialog-panel-height model)]
+  (def panel (docked-dialog-panel-height model))
+  # Whether what the panel says has been on the screen (:enter-ready).
+  (when dialog (put dialog :drawn (truthy? panel)))
+  (if panel
     (layout/strings (docked-panel model dialog width (dec panel)) width (dec panel) :pen (lay/pen (docked-panel-surface-bg)))
     (when (and dialog (not (sheet? dialog)))
       @[(docked-stub-row model dialog width)])))
@@ -3094,8 +3097,8 @@
         # lost the words typed, or a walk's step, with nothing said.
         (and (= code :enter) (not (dialog :on-toggle)) (empty? rows))
         nil
-        # A question whose words the window has no room for is not answered.
-        (and (= code :enter) (dialog :needs-room) (nil? (docked-dialog-panel-height model)))
+        # A question takes no Enter pressed before it could be read.
+        (and (= code :enter) (dialog :enter-ready) (not ((dialog :enter-ready) model dialog)))
         nil
         # Rows that only inform: Enter has nothing to take, and keeps them.
         (and (= code :enter) (not (dialog :on-toggle)) (nil? (dialog :on-select)))

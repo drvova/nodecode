@@ -781,7 +781,7 @@
           choice (shell/question-choice q text)
           lane (model :client)]
       (editor/reset ed)
-      (composer/show-status model (string "answered: " choice))
+      (questions/say-answered model q choice)
       [model (fn [] (when lane (gw/send-command lane (qs/answer-command q choice))) nil)])
     # A session is on its way: the line is meant for it, not for the one
     # still in view.  /exit alone needs none.
