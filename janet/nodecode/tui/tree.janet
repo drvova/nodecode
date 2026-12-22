@@ -765,6 +765,19 @@
         "this turn"))
 
 
+(defn- turns-join
+  "`; 3 turns join the head line'."
+  [n]
+  (string "; " (util/plural n "turn") " join" (if (= 1 n) "s" "") " the head line"))
+
+(defn- tree-move-turns
+  "[leaving joining]: the turns of STATE's graph a move of the head to the
+  turn ID (nil, before the first) takes off the head's line and puts on it."
+  [state id]
+  (def chain (metro-chain (state :by-id) id))
+  [(filter |(and ($ :on-chain) (not (chain ($ :id)))) (state :nodes))
+   (filter |(not (or ($ :on-chain) (not (chain ($ :id))))) (state :nodes))])
+
 (defn tree-move-sentence
   "OPTION's move on NODE, the turn of picked row VALUE, in a sentence: where
   the head goes, the turns it takes off the head's line (LEAVING) and puts
@@ -775,7 +788,6 @@
   [node option value leaving joining]
   (def name (tree-move-name node))
   (def count (length leaving))
-  (defn joined [n] (string "; " (util/plural n "turn") " join" (if (= 1 n) "s" "") " the head line"))
   (if (= :continue (option :move))
     (string "Continue from " name ": the head moves here"
             (if (empty? leaving) ""
@@ -788,7 +800,7 @@
                         (if (empty? what) "" (string " (" (string/join what ", ") ")"))
                         " stay" (if (= 1 count) "s" "") " as a branch")))
             # The turn continued from is named already: said when others come with it.
-            (if (> (length joining) 1) (joined (length joining)) "")
+            (if (> (length joining) 1) (turns-join (length joining)) "")
             ".")
     # What tells the two rewinds apart comes first: a narrow panel keeps it.
     (string "Rewind to before " name ", "
@@ -802,7 +814,7 @@
                   (string "; " (util/plural count "turn") " leave" (if (= 1 count) "s" "")
                           " the head line (/redo brings " (if (= 1 count) "it" "them") " back)")
                   (string "; " (util/plural count "turn") " stay" (if (= 1 count) "s" "") " as a branch in /tree"))
-            (if (empty? joining) "" (joined (length joining)))
+            (if (empty? joining) "" (turns-join (length joining)))
             ".")))
 
 (defn- tree-move-lines
@@ -811,9 +823,7 @@
   [state value option room]
   (def by-id (state :by-id))
   (when-let [node (by-id (value :turn-id))]
-    (def chain (metro-chain by-id (if (= :continue (option :move)) (node :id) (node :parent))))
-    (def leaving (filter |(and ($ :on-chain) (not (chain ($ :id)))) (state :nodes)))
-    (def joining (filter |(not (or ($ :on-chain) (not (chain ($ :id))))) (state :nodes)))
+    (def [leaving joining] (tree-move-turns state (if (= :continue (option :move)) (node :id) (node :parent))))
     (theme/wrapped-lines (tree-move-sentence node option value leaving joining) (max 20 (dec room)))))
 
 (defn tree-move-rows
@@ -1158,11 +1168,14 @@
          (dialog/picker-row :label "Go to this call" :detail "files left as they are" :value false)]
         (fn [model restore] (navigate-to model value "turn" restore) nil)
         # The head moves to the call's turn.  Back along the head's own
-        # line /redo returns; from another branch it has nowhere to go,
-        # and the line left is reached in /tree.
-        :subtitle (if (value :on-chain)
-                    "Move the session to this call's turn; /redo comes back"
-                    "Move the session to this call's turn; where you are now stays as a branch in /tree")
+        # line /redo returns; forward on it no turn is left behind; from
+        # another branch /redo has nowhere to go, and the line left is
+        # reached in /tree.
+        :subtitle (let [[leaving joining] (tree-move-turns state (value :turn-id))]
+                    (cond
+                      (value :on-chain) "Move the session to this call's turn; /redo comes back"
+                      (empty? leaving) (string "Move the session forward to this call's turn" (turns-join (length joining)))
+                      "Move the session to this call's turn; where you are now stays as a branch in /tree"))
         :option-marker true
         :footer-hints :checkpoint)
       nil)))

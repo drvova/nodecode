@@ -1607,4 +1607,22 @@
                             @{"response" @{"undone_prompt" "say red" "undone_turns" 2}}))
          "onto another branch: no /redo, so /tree is the way back"))
 
+(deftest "tree: a call further along the head's own line says the move goes forward, not that a branch is left"
+  (stub-gateway @{})
+  (def model (frame-model))
+  (defn turn [id parent on-chain head]
+    @{"kind" "user_message" "turn_id" id "parent_turn_id" (or parent :null) "on_head_chain" on-chain "is_head" head
+      "prompt" (string "say " id) "log_position" 1 "started_at" "2026-12-14T11:18:00.000Z" "ending" "completed"})
+  (defn said [listing id]
+    (tree/tree-select model (tree/tree-fold-index listing) @{:kind "tool_result" :turn-id id :on-chain false})
+    ((dialog/current model) :subtitle))
+  (def forward @[(turn "f1" nil true true) (turn "f2" "f1" false false) (turn "f3" "f2" false false)])
+  (check (= "Move the session forward to this call's turn; 2 turns join the head line" (said forward "f3")) (said forward "f3"))
+  # At the session's start no turn is left either.
+  (def start @[(turn "f1" nil false false) (turn "f2" "f1" false false)])
+  (check (= "Move the session forward to this call's turn; 1 turn joins the head line" (said start "f1")) (said start "f1"))
+  # A turn on another line still leaves one.
+  (def aside @[(turn "f1" nil true false) (turn "f2" "f1" true true) (turn "f3" "f1" false false)])
+  (check (string/find "stays as a branch" (said aside "f3")) (said aside "f3")))
+
 (finish)
