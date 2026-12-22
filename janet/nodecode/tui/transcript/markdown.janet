@@ -232,6 +232,11 @@
 (defn blockquote-prefix-end "End of a blockquote prefix, else nil." [line]
   (when-let [m (peg/match ~(* (between 0 3 " ") (some (* ">" (? " "))) ($)) line)] (m 0)))
 
+(defn- quote-depth "How many `>' marks LINE opens on." [line]
+  (if-let [end (blockquote-prefix-end line)] (count |(= $ 62) (string/slice line 0 end)) 0))
+
+(defn- unquoted "LINE after its quote marks." [line] (string/slice line (or (blockquote-prefix-end line) 0)))
+
 (defn- strip-closing-hashes
   "A heading's text without its closing #s (and the spaces before them)."
   [t]
@@ -709,10 +714,10 @@
   "How many of a still-arriving message's LINES are drawn yet."
   [lines]
   (def n (length lines))
-  (defn pipe? [l] (truthy? (peg/match ~(* (between 0 3 " ") "|") l)))
+  (defn pipe? [l] (truthy? (peg/match ~(* (between 0 3 " ") "|") (unquoted l))))
   (var run n)
   (while (and (pos? run) (pipe? (lines (dec run)))) (-- run))
-  (def separator (find-index table-separator? (array/slice lines (max 0 (dec run)))))
+  (def separator (find-index |(table-separator? (unquoted $)) (array/slice lines (max 0 (dec run)))))
   (def separator (and separator (+ separator (max 0 (dec run)))))
   (cond (= run n) n
         (nil? separator) run
@@ -884,6 +889,20 @@
   (all |(let [t (string/trim $ " ")] (and (> (length t) 2) (string/has-prefix? "|" t) (string/has-suffix? "|" t)))
        [line separator]))
 
+(defn- quoted-table-lline
+  "L, a line of a table laid out in ROOM columns, behind the bars of a quote
+  DEPTH deep, its text as quiet as the quote's."
+  [l depth room]
+  (def bars (string/repeat "▌ " depth))
+  (def wide (* 2 depth))
+  # A rule's line is drawn from the margin: in a quote it is a row of text.
+  (def words (if (l :rule) (string/repeat "─" (or room min-table-key-value-width)) (l :text)))
+  (merge-into l {:text (string bars words) :rule false
+                 :tone (if (= :foreground (l :tone)) :muted (l :tone))
+                 :spans @[(mspan 0 (length bars) :tone :markdown-bar) ;(map |(shifted-span $ (length bars)) (l :spans))]
+                 :hang (+ wide (l :hang)) :hang-mark (seg :text bars :tone :markdown-bar)
+                 :ground (when-let [[tone from to edge] (l :ground)] [tone (+ from wide) (+ to wide) edge])}))
+
 (defn markdown-llines
   "TEXT's logical lines as the transcript draws an assistant or reasoning
   body.  SHADOW draws it under a shadow (a thought); WIDTH lets a table fall
@@ -990,21 +1009,23 @@
         [source (string indented bullet (string/slice line (inc indent) end))
          [(mspan indent (+ indent (length bullet)) :tone :list-mark)]
          {:hang (min end theme/max-markdown-hang)}])))
-  (defn quote-depth [line] (if-let [end (blockquote-prefix-end line)] (count |(= $ 62) (string/slice line 0 end)) 0))
+  (defn table-below? [i depth]
+    # Whether the Ith line goes on with a table's rows at the quote DEPTH.
+    (and (< i line-count) (string/find "|" (lines i)) (= depth (quote-depth (lines i)))))
   (while (< index line-count)
     # Tabs are widened to 4-column stops before a line's shape is read, as
     # its indent is counted in blanks (a quoted fence's, past its marks).
     (def whole (if (pos? fence-depth) (lines index) (text/expand-tabs (lines index) 4)))
-    (when (and slab-ended (not (all theme/blank-byte? whole))) (gap))
-    (set slab-ended false)
     (++ index)
     # A quoted line's BODY stands after the quote's marks, and its lists
     # and fences are read there.  An open fence has the marks of its own
     # quote only: any other `>' is its code.
     (def depth (quote-depth whole))
     (def body (if (and (pos? depth) (or (not fence) (= depth fence-depth)))
-                (string/slice whole (blockquote-prefix-end whole))
+                (unquoted whole)
                 whole))
+    (when (and slab-ended (not (all theme/blank-byte? body))) (gap))
+    (set slab-ended false)
     (defn lead-of [line] (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i))
     (def line-lead (lead-of body))
     (unless (or fence (= depth item-depth))
@@ -1039,14 +1060,15 @@
       (def col (get fence 4 0))
       (or (fence-close? body fence)
           (and (pos? col) (>= line-lead col) (fence-close? (string/slice body col) fence))))
-    (if (and (not fence) (string/find "|" whole) (< index line-count)
-             (table-separator? (lines index))
-             (or (>= (length (table-row-cells whole)) 2) (one-column-table? whole (lines index))))
-      (let [separator (lines index)
-            rows (do (def r @[]) (var i (inc index))
-                   (while (and (< i line-count) (string/find "|" (lines i))) (array/push r (lines i)) (++ i)) r)]
+    (def separator (when (and (not fence) (string/find "|" body) (table-below? index depth)) (unquoted (lines index))))
+    (if (and separator (table-separator? separator)
+             (or (>= (length (table-row-cells body)) 2) (one-column-table? body separator)))
+      (let [rows (do (def r @[]) (var i (inc index))
+                   (while (table-below? i depth) (array/push r (unquoted (lines i))) (++ i)) r)
+            room (and content-width (max 1 (- content-width (* 2 depth))))
+            table (markdown-table-llines body separator rows :content-width room)]
         (+= index (inc (length rows)))
-        (array/concat result (markdown-table-llines whole separator rows :content-width content-width))
+        (array/concat result (if (zero? depth) table (map |(quoted-table-lline $ depth room) table)))
         # Like a fence, a table ends its block: what follows it, a list or
         # a quote, stands a row apart rather than reading as its last row.
         (set slab-ended true))

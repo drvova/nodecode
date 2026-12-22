@@ -4709,4 +4709,22 @@ print(json.dumps({"seen": seen}))
   (check (deep= @[["• a" 2] ["▌ • q" 4] ["  b" 2] ["▌ r" 2] ["  c" 0]] (map |[($ :text) ($ :hang)] (md/markdown-llines around :width 60)))
          (string/format "an item goes on after a quote in it, not after one at the margin: %q" (map |[($ :text) ($ :hang)] (md/markdown-llines around :width 60)))))
 
+(deftest "markdown: a table in a quote is a table behind the quote's bar, as a grid and as records"
+  (def src "> Options:\n>\n> | Flag | Meaning |\n> |---|---|\n> | `-a` | all of them |\n> | `-b` | *both* |\n>\n> after\nout")
+  (defn rows [src w &opt arriving] (map string/trimr ((lay/llines-rows (md/markdown-llines src :width w :arriving arriving) w) 1)))
+  (check (deep= @["   ▌ Options:" "   ▌" "   ▌ Flag │ Meaning" "   ▌ -a   │ all of them" "   ▌ -b   │ both" "   ▌" "   ▌ after" "   out"] (rows src 80))
+         (string/format "%q" (rows src 80)))
+  (def ls (md/markdown-llines src :width 80))
+  (check (= :heading-band (get-in ls [2 :ground 0])) "its header stands on a band")
+  (check (= 5 (get-in ls [2 :ground 1])) (string/format "which starts past the bar: %q" (get-in ls [2 :ground])))
+  (def long "> > | Option | What it does | Default |\n> > |---|---|---|\n> > | colour-scheme | picks the colours the whole window is drawn in | automatic |\n> > | b | c | d |")
+  (each w [30 60]
+    (def drawn (rows long w))
+    (check (all |(string/has-prefix? "   ▌ ▌ " (string $ " ")) drawn) (string/format "every row at %d has both bars: %q" w drawn))
+    (check (all |(<= (uitext/display-width $) w) drawn) (string/format "and fits: %q" drawn))
+    (check (not (some |(string/find "|" $) drawn)) "no raw pipe")
+    (check (some |(string/find "────" $) drawn) (string/format "rows are told apart: %q" drawn)))
+  (check (deep= @["   ▌ x"] (rows "> x\n> | a | b |" 60 true)) "an arriving header waits for its separator, as one out of a quote does")
+  (check (deep= @["   a │ b" "   1 │ 2" "" "   ▌ x | y"] (rows "| a | b |\n|---|---|\n| 1 | 2 |\n> x | y" 60)) "a quote under a table is no row of it"))
+
 (finish)
