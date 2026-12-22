@@ -212,10 +212,11 @@
     (if top (dialog/back-to model top)
       (open-connect-dialog model on-success :on-cancel on-cancel :context context :hint hint)))
   (defn ask-key [model name spec]
-    (def d (dialog/picker-dialog :title "Connect" :kind :connect :context "API key" :input-label "API key" :input-secret true
-                                 :subtitle (string "Paste your " name " API key.")
-                                 # Under the field, where it wraps: a narrow panel cuts the
-                                 # subtitle's one row, and where to get a key is what matters.
+    # Whose key is in the title's row, so a short panel's rows are left to
+    # the line under the field.
+    (def d (dialog/picker-dialog :title "Connect" :kind :connect :context (string name " API key")
+                                 :input-label "API key" :input-secret true
+                                 # Under the field, where it wraps: where to get a key is what matters.
                                  # How the key is kept is said there too, as channel setup
                                  # says it of a token: the key row names only keys.
                                  :input-context (string (if-let [p (key-pages name)] (string "Get a key at " p ". ") "")

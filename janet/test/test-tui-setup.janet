@@ -160,7 +160,8 @@
   (check (frame-carries? model "Paste the key first") "an empty key is refused, as an empty channel token is")
   (type-string model "s")
   (check (not (frame-carries? model "Paste the key first")) "an edit clears the refusal")
-  (check (frame-carries? model "Paste your keyed API key") "and the field's line is back")
+  (check (frame-carries? model "Connect keyed API key") "the title says whose key")
+  (check (frame-carries? model "Kept in a 0600 file, never shown.") "and the field's line is back")
   (press model :escape)
   (check (= providers (dialog/current model)) "Esc is back on the same list")
   (check (= "keyed" (dialog/picker-highlighted-value providers)) "on the provider it left")
@@ -983,14 +984,15 @@
              (string/format "%dx%d: %j\n%s" w h marker (string/join rows "\n")))
       (press model :escape))))
 
-(deftest "connect: a key step cut to one row shows the instruction's start, marked cut, not a bare count"
+(deftest "connect: the key step at 30x10 in a session says whose key and reads to its end, with no count of hidden rows"
   (configure {})
   (def model (session-model 30 10))
   (models/open-connect-dialog model (fn [model p] nil))
   (choose model "google")
   (def rows (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
   (def text (string/join rows "\n"))
-  (check (find |(and (string/has-prefix? "Paste your google" $) (string/has-suffix? "…" $)) rows) text)
+  (check (rows-carry? rows "Connect google API key") text)
+  (check (rows-carry? rows "never shown.") (string "how the key is kept is read to its end:\n" text))
   (check (not (rows-carry? rows "more line")) text)
   (check (rows-carry? rows "aistudio.google.com") (string "where to get a key still shows:\n" text))
   (press model :escape)
@@ -1582,5 +1584,17 @@
   (check (string/find "nothing to sign out of; /login signs in" (string/join (filter |(not (empty? $)) (string/split " " shown)) " "))
          (string "not cut:\n" shown))
   (check (not (string/find "sign…" shown)) (string "no cut word:\n" shown)))
+
+(deftest "connect: on a narrow panel the API key step reads to its end, how the key is kept included"
+  (configure {})
+  (each [w h] [[30 10] [30 12] [36 10]]
+    (each p ["google" "openai" "anthropic" "openrouter"]
+      (def model (frame-model w h))
+      (models/open-connect-dialog model (fn [model p] nil))
+      (choose model p)
+      (def shown (string/join (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)) " "))
+      (check (string/find ((dialog/current model) :input-context) shown) (string/format "%s %dx%d: %s" p w h shown))
+      (press model :escape)
+      (press model :escape))))
 
 (finish)

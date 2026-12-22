@@ -6445,8 +6445,8 @@
   (check (= "high" (slash/help-lead "high ?")) "a verb before the help word stays")
   (check (= "" (slash/help-lead "--help me")) "words after a leading help flag go"))
 
-(deftest "dialog: the Rename note cut on a short window ends its last row with an …"
-  (each [w h] [[40 8] [30 8] [30 7]]
+(deftest "dialog: the Rename note takes the blank row over it on a short window, and cut there ends its last row with an …"
+  (each [w h end] [[40 8 "first prompt's line names it"] [30 8 "…"] [30 7 "…"]]
     (def model (frame-model w h))
     (commands/rename-session model "s-slash" "old")
     (def rows (map |(string/trimr (text/strip-escapes (mouse/plain-frame-row $))) (frame/compose-frame model)))
@@ -6456,7 +6456,7 @@
     (when at
       (def note (take-while |(and (pos? (length (string/trim $))) (not (string/find "esc" $)) (not (string/find "enter" $)))
                             (drop at rows)))
-      (check (string/has-suffix? "…" (string/trimr (string/trimr (last note) " │▌█"))) (string w "x" h ": the cut is marked\n" shown)))
+      (check (string/has-suffix? end (string/trimr (string/trimr (last note) " │▌█"))) (string w "x" h ": whole, or the cut marked\n" shown)))
     (press model :escape)))
 
 (deftest "slash: a command's first letters with a slash and words after it (/se/import zzz) are refused, not sent"

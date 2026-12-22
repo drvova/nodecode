@@ -1418,23 +1418,25 @@
   field ends, else (empty)."
   [dialog width surface]
   (when (dialog :input-label)
-    (let [[field-label value _ room] (dialog-input-window dialog width)]
-      (array/concat
-        @[(docked-panel-row [(seg :text field-label :tone :system) (seg :text (lay/spaces dialog-input-field-gap) :tone :system)
-                             (if (pos? (length value)) (seg :text value :tone :composer)
-                               # A long placeholder (a session's first prompt) is cut where the field ends.
-                               (seg :text (text/clip-at-word (or (dialog :input-placeholder) "(empty)") room) :tone :muted))]
-                            width surface)
-          (docked-panel-row [] width surface)]
-        # The context wraps rather than cut mid-word: its end is often the
-        # part that explains the field.  It shows the rows the panel can
-        # spare (`docked-heights-at'), one at least: a note cut short ends
-        # its last row with an …, not mid-sentence where the panel ends.
-        (if (and (pos? (length (dialog :input-context))) (not (dialog :input-context-yields)))
-          (let [room (max 8 (- width docked-panel-pad-left docked-panel-pad-right docked-panel-content-col))]
-            (map |(docked-panel-row [(seg :text $ :tone (or (dialog :input-context-tone) :muted))] width surface)
-                 (text/cap-lines (text/wrap (dialog :input-context) room :soft true) (max 1 (or (dialog :input-context-rows) 3)) room)))
-          @[])))))
+    (def [field-label value _ room] (dialog-input-window dialog width))
+    # The context wraps rather than cut mid-word: its end is often the
+    # part that explains the field.  It shows the rows the panel can
+    # spare (`docked-heights-at'), one at least -- the blank row over it
+    # too, where it needs more: a note cut short ends its last row with
+    # an …, not mid-sentence where the panel ends.
+    (def across (max 8 (- width docked-panel-pad-left docked-panel-pad-right docked-panel-content-col)))
+    (def note (if (and (pos? (length (dialog :input-context))) (not (dialog :input-context-yields)))
+                (text/wrap (dialog :input-context) across :soft true) []))
+    (def spare (max 1 (or (dialog :input-context-rows) 3)))
+    (def over (> (length note) spare))
+    @[(docked-panel-row [(seg :text field-label :tone :system) (seg :text (lay/spaces dialog-input-field-gap) :tone :system)
+                         (if (pos? (length value)) (seg :text value :tone :composer)
+                           # A long placeholder (a session's first prompt) is cut where the field ends.
+                           (seg :text (text/clip-at-word (or (dialog :input-placeholder) "(empty)") room) :tone :muted))]
+                        width surface)
+      ;(if over [] [(docked-panel-row [] width surface)])
+      ;(map |(docked-panel-row [(seg :text $ :tone (or (dialog :input-context-tone) :muted))] width surface)
+            (text/cap-lines note (if over (inc spare) spare) across))]))
 
 (defn- fit-dialog-width
   "Hand WIDTH, the panel's, to DIALOG's :on-width before its rows are read:
