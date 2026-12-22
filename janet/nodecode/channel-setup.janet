@@ -161,10 +161,17 @@
 (defn- field-label [field] (string/replace-all "_" " " (field "name")))
 
 (defn- on-cells
-  "The cells on now, by name: a set (none known when the read fails)."
+  "The cells on now, by name: a set.  Raises when they cannot be read."
   [setup]
-  (def answer (try (call setup "GET" "/api/gateway/cells") ([_] nil)))
-  (tabseq [row :in (or (and (dictionary? answer) (answer "cells")) []) :when (row "on")] (row "name") true))
+  (tabseq [row :in (or (get (call setup "GET" "/api/gateway/cells") "cells") []) :when (row "on")] (row "name") true))
+
+(defn- brought-on
+  "The cells on now that were not BEFORE SETUP switched its channel's on:
+  that cell, then the ones that came on with it (the kit it requires)."
+  [setup before]
+  (def cell (string cell-prefix (setup :channel)))
+  (def new (filter |(not (before $)) (sort (keys (on-cells setup)))))
+  [;(filter |(= cell $) new) ;(filter |(not= cell $) new)])
 
 (var- read-section nil)
 (var- fields nil)
@@ -213,24 +220,40 @@
     (if (get row "on")
       (read-section setup)
       (do (put setup :step :loading)
-        # The cells on before, so the ones this switch brings on with it
-        # (the kit it requires) are known: leaving turns them off too.
-        (def before (on-cells setup))
-        (ask setup (fn [] (call setup "POST" "/api/gateway/cells" @{"name" cell "on" true}))
+        (ask setup (fn []
+                     # The cells on before, so the ones this switch brings on
+                     # with it are known: leaving turns them off too.  Kept
+                     # while the switch has no answer: it may still come.
+                     (put setup :asked-over (on-cells setup))
+                     (call setup "POST" "/api/gateway/cells" @{"name" cell "on" true}))
              (fn [answer]
                # On to read its settings, not yet to keep: leaving before
                # anything is saved turns it off again (abandon).
-               (def brought (filter |(and (not= $ cell) (not (before $))) (keys (on-cells setup))))
-               (put setup :turned-on @[cell ;(sort brought)])
+               (def brought (try (brought-on setup (setup :asked-over)) ([_] [])))
+               (put setup :turned-on [cell ;(filter |(not= cell $) brought)])
+               (put setup :asked-over nil)
                (fold setup (string cell " is on while you set it up; leaving before you save turns it off"))
                (read-section setup)))))))
+
+(defn may-be-on
+  "What is said of a cell SETUP switched on when nobody could turn it off."
+  [setup]
+  (string (channel-label setup) " may be on: /cells shows it, and turns it off"))
 
 (defn abandon
   "Leave SETUP: a channel cell it switched on, and the cells that came on
   with it (the kit), with the channel not yet complete, go off again -- the kit
   stays while another channel still needs it.  Returns the words to say,
-  or nil."
+  or nil; :still-on says a cell of its own could not be turned off."
   [setup]
+  (when-let [before (and (not (setup :kept)) (setup :asked-over))]
+    # The switch was never answered: whether it happened is asked now.
+    (put setup :asked-over nil)
+    (def [ok brought] (try [true (brought-on setup before)] ([_] [false])))
+    (unless ok
+      (put setup :still-on true)
+      (break (may-be-on setup)))
+    (unless (empty? brought) (put setup :turned-on brought)))
   # A cell on before the setup stays on; what was kept for an unfinished
   # channel is said, and where to finish it.
   (when (and (not (setup :kept)) (setup :wrote) (not (setup :turned-on)))
@@ -248,9 +271,10 @@
     (def stayed @[])
     (each cell cells
       (def needed (and (= cell kit-cell)
-                       (some |(and (string/has-prefix? cell-prefix $) (not= $ kit-cell)) (keys (on-cells setup)))))
+                       (some |(and (string/has-prefix? cell-prefix $) (not= $ kit-cell)) (keys (try (on-cells setup) ([_] {}))))))
       (def [ok _] (if needed [false nil]
                     (try [true (call setup "POST" "/api/gateway/cells" @{"name" cell "on" false})] ([e] [false e]))))
+      (unless (or ok needed) (put setup :still-on true))
       (array/push (if ok off stayed) cell))
     # Something written but the channel not complete: what was typed is
     # kept for the next setup, and the channel goes off till then.  What
@@ -260,7 +284,7 @@
     (defn named [cells] (string/join (map |(if (= $ (string cell-prefix (setup :channel))) (channel-label setup) $) cells) " and "))
     (break (cond
       (empty? stayed) (string (named off) " " (if (= 1 (length off)) "is" "are") " off again: " tail)
-      (empty? off) (string (named stayed) " stays on: /cells turns it off; " tail)
+      (empty? off) (string (named stayed) (if (= 1 (length stayed)) " stays on: /cells turns it off; " " stay on: /cells turns them off; ") tail)
       (string (named off) " off again, " (named stayed) " stays on for the channels that use it: " tail))))
   # Its cell on before, nothing kept: a token the check refused is all
   # there was, and leaving says so once.
@@ -681,7 +705,8 @@
 
 (defn run
   "Drive SETUP in line mode: OUT prints text; READ-LINE, (fn [&opt
-  timeout-seconds]) => a line, :eof, or nil once the timeout passed. ECHO,
+  timeout-seconds]) => a line, :eof, or nil once the timeout passed.  Left
+  unfinished, what it switched on goes off again, and OUT says so.  ECHO,
   (fn [on]) => whether the terminal took it, turns the terminal's echo off
   while the :token step reads, so a pasted token is never shown: the line
   then reads back as dots. Returns the last folded line, [text ok], or nil."
@@ -709,4 +734,5 @@
           (when (and secret (string? l)) (out (masked l)))
           (when (= l :eof) (return :end nil))
           (when (= :closed (reply setup l)) (return :end nil))))))
+  (when-let [left (abandon setup)] (out left))
   (last (setup :done)))

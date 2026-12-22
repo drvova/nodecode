@@ -1080,7 +1080,7 @@
   (def text (string/join said "\n"))
   (check (string/find "bot token: unauthorized (401)" text) text)
   (check (setup :check-failed) "the check reads as refused")
-  (check (= "bot token" (setup :refused)) "the bot token is the one refused")
+  (check (= "Discord: nothing saved (the bot token was refused)" (last said)) "the bot token is the one refused")
   (check (nil? (config/get-in ["channels" "discord" "bot_token_file"])) "the refused token is not kept"))
 
 ((discord :close))

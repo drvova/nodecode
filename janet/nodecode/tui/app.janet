@@ -43,6 +43,7 @@
 (import ./themes)
 (import ./dialog)
 (import ./gc-report)
+(import ./channel-setup :as setup-panel)
 (import ./home-commands)
 (import ../client)
 (import ../questions :as qs)
@@ -242,7 +243,9 @@
   # main.janet exits the process once this returns: the watchdog's quit
   # deadline covers the lane's close and the rest of the way out.
   (put prog :exits-after-run true)
-  (defer (do (each f fibers (try (ev/cancel f "stopped") ([_] nil)))
+  # An open channel setup is left as Esc leaves it, while the lane stands.
+  (defer (do (when-let [left (try (setup-panel/leave-at-quit (or (prog :model) model)) ([_] nil))] (print left))
+           (each f fibers (try (ev/cancel f "stopped") ([_] nil)))
            (try ((get-in lane [:conn :close])) ([_] nil)))
     (program/run prog))
   # The draft left now, for the shell that opens its session next.

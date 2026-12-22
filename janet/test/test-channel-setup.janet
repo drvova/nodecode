@@ -128,7 +128,7 @@
   (check (nil? (config/get-in ["channels" "telegram" "token_file"])) "the member went")
   (check (not (os/stat (util/path-join home "secrets" "channels.telegram.token_file"))) "the file went")
   (check (not (setup :wrote)) "nothing left written")
-  (check (= "Telegram: nothing saved (the token was refused)" (cs/abandon setup)) "leaving says nothing is kept")
+  (check (= "Telegram: nothing saved (the token was refused)" (last said)) "leaving says nothing is kept")
   (check (nil? (cs/abandon setup)) "said once")
   (check (dictionary? (config/get-in ["channels" "telegram"])) "a section there before the walk stays")
   (config/set-in! ["channels" "telegram"] before))
@@ -144,6 +144,12 @@
   (check (= "Slack is off again: nothing saved" (cs/abandon setup)))
   (check (not (on? "channel-slack")) "off again")
   (check (nil? (cs/abandon setup)) "and once only"))
+
+(deftest "the line shell's setup left before anything is saved turns its cell off again, and says so"
+  (def said @[])
+  (cs/run (cs/new-setup call "slack") (fn [text] (array/push said text)) (fn [&opt seconds] "q"))
+  (check (= "Slack is off again: nothing saved" (last said)) (string/format "%j" said))
+  (check (not (get (find |(= "channel-slack" ($ "name")) ((call "GET" "/api/gateway/cells" nil) "cells")) "on")) "off again"))
 
 (deftest "a setup left before anything is saved turns off the kit it brought on too"
   (defn on? [name] (get (find |(= name ($ "name")) ((call "GET" "/api/gateway/cells" nil) "cells")) "on"))

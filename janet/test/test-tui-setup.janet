@@ -630,6 +630,18 @@
     (check (< (at "2. on its Bot page") (at "Bot token")) "the steps sit over the field")
     (press model :escape)))
 
+(deftest "gateway setup: quitting in the middle of it turns its cell off again, as Esc does"
+  (def saved channel-setup/make-call)
+  (def organism (discord-organism))
+  (set channel-setup/make-call (fn [model] organism))
+  (defer (set channel-setup/make-call saved)
+    (def model (frame-model 100 30))
+    (check (nil? (channel-setup/leave-at-quit model)) "no setup open, nothing said")
+    (channel-setup/open-channel-setup model "discord")
+    (settle model |(and $ ($ :input-label)))
+    (check (= "Discord is off again: nothing saved" (channel-setup/leave-at-quit model)))
+    (check (not (get-in (organism "GET" "/api/gateway/cells" nil) ["cells" 0 "on"])) "the cell is off")))
+
 (deftest "gateway setup: at 30x10 the token field stays on screen under the walk's summary"
   (def saved channel-setup/make-call)
   (set channel-setup/make-call (fn [model] (discord-organism)))

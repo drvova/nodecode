@@ -79,9 +79,28 @@
 
 (var refresh nil)
 
+(defn- leave
+  "Out of SETUP, its dialog closed: a cell it switched on with nothing saved
+  goes off; what was kept of a channel not finished is said.  A step still
+  at work leaves once it is answered (act)."
+  [model setup]
+  (when (and (or (setup :turned-on) (setup :asked-over) (setup :wrote) (setup :refused))
+             (not (setup :kept)) (not (setup :busy)))
+    (dialog/off-loop model (fn [] (cs/abandon setup))
+                     (fn [model r] (when (string? r) (composer/say-late model r :error-p (setup :still-on)))))))
+
+(defn leave-at-quit
+  "The shell is quitting: what Esc would do to MODEL's open setup, waited
+  for a moment only.  The words to say, or nil."
+  [model]
+  (when-let [setup (get (dialog/current model) :setup)]
+    (try (ev/with-deadline 1 (cs/abandon setup)) ([_] (cs/may-be-on setup)))))
+
 (defn- act
-  "Run F (fn [setup]) on SETUP off the loop, then show where it stands."
-  [model setup f]
+  "Run F (fn [setup]) on SETUP off the loop, then show where it stands.
+  TYPED, the field's text F sends: with no answer to it, it is back in the
+  field."
+  [model setup f &opt typed]
   (put setup :busy true)
   (refresh model setup)
   (def busy (dialog/current model))
@@ -89,11 +108,13 @@
                    (fn [model r]
                      (put setup :busy nil)
                      (when-let [e (dialog/off-loop-failure r)] (put setup :said [e :danger]))
-                     # Closed while it worked (Esc, or another dialog over
-                     # it): the walk stays closed.
-                     (when (= busy (dialog/current model))
+                     (put setup :unsent (when (gw/unheard? (get (setup :said) 0)) typed))
+                     (if (not= busy (dialog/current model))
+                       # Closed while it worked (Esc, or another dialog over
+                       # it): the walk stays closed, and is left now.
+                       (leave model setup)
                        (cond
-                         (= r :closed) (dialog/set-dialog model nil)
+                         (= r :closed) (do (dialog/set-dialog model nil) (leave model setup))
                          # A channel typed on the line that is none on offer:
                          # refused there, the line kept to fix, not asked.
                          (and (setup :line) (setup :unknown))
@@ -104,14 +125,6 @@
                                                                      (string "/gateway setup takes " (verbs/joined (map first (setup :cells))))
                                                                      :near near)))
                          (refresh model setup))))))
-
-(defn- leave
-  "Esc out of SETUP: a cell it switched on with nothing saved goes off;
-  what was kept of a channel not finished is said."
-  [model setup]
-  (when (and (or (setup :turned-on) (setup :wrote) (setup :refused)) (not (setup :kept)))
-    (dialog/off-loop model (fn [] (cs/abandon setup))
-                     (fn [model r] (when (string? r) (composer/show-status model r :wrap true))))))
 
 (defn step-dialog
   "The open step of SETUP as a dialog."
@@ -124,8 +137,9 @@
   (var lines (fn [room] []))
   # A refusal leads the summary: on a short panel the steps done give way.
   (var lead false)
-  (def common [:kind :channel-setup :on-cancel (fn [model] (leave model setup))])
-  (wrapped-summary model setup (cond
+  (def common [:kind :channel-setup :setup setup :on-cancel (fn [model] (leave model setup))])
+  (defn close-row [& kv] (row :label "Close" :value :close ;kv))
+  (def d (wrapped-summary model setup (cond
     (setup :busy)
     (dialog/picker-dialog :title title :rows @[] :empty-label "…" :hint "esc close" ;common)
     (= :channel (setup :step))
@@ -143,7 +157,7 @@
           # numbers, wrapped under one another over the field; the heading
           # one part with the first step, never shown over none.
           steps (if secret (cs/guide-steps setup) [])
-          d (dialog/picker-dialog :title title :input ""
+          d (dialog/picker-dialog :title title :input (or (setup :unsent) "")
                                   :input-label (if secret (cs/display-label noun) (string/replace-all "_" " " (field "name")))
                                   :input-secret secret
                                   # A secret already kept says so on the field's own row,
@@ -176,9 +190,10 @@
                            # earlier token's refusal goes, as an answer's would.
                            (and secret (empty? text) (or (not set) (setup :check-failed)))
                            (do
+                             (put setup :unsent nil)
                              (when (setup :said) (put setup :said nil) (refresh model setup))
                              (dialog/dialog-input-refuse (dialog/current model) (string "Paste the " noun " first")))
-                           (act model setup |(cs/reply $ text)))))
+                           (act model setup |(cs/reply $ text) text))))
       d)
     (= :check (setup :step))
     (let [failed (setup :check-failed)
@@ -192,8 +207,8 @@
       (dialog/picker-dialog :title title :context (if failed "The check refused the token" "What the token sees")
                           :rows (if failed @[(row :label "Paste another token" :value "e")]
                                   @[(row :label "Go on" :value "") (row :label "Paste another token" :value "e")])
-                          :on-select (fn [model v] (act model setup |(cs/reply $ v)) nil) :kind :channel-setup
-                          :summary-scrolls true :on-cancel (fn [model] (leave model setup))))
+                          :on-select (fn [model v] (act model setup |(cs/reply $ v)) nil)
+                          :summary-scrolls true ;common))
     (= :wait (setup :step))
     (let [since (os/clock :monotonic)
           d (dialog/picker-dialog :title title :context "Waiting" :rows @[]
@@ -234,16 +249,30 @@
       (dialog/picker-dialog :title (string (cs/channel-label setup) " did not connect")
                             :hint "enter select  esc close  ↑↓ navigate"
                             :rows @[(row :label "Fix it" :value "f" :detail "the tokens and the fields again, each as it stands")
-                                    (row :label "Close" :value :close)]
+                                    (close-row)]
                             :on-select (fn [model v] (if (= v :close) nil (do (act model setup |(cs/reply $ v)) nil)))
-                            :kind :channel-setup
-                            :on-cancel (fn [model] (leave model setup))))
+                            ;common))
+    (= :loading (setup :step))
+    # Its first calls failed: nothing is set up, and Try again (or the
+    # gateway's return) starts over.
+    (let [d (dialog/picker-dialog :title (string title " · could not start") :hint "enter select  esc close  ↑↓ navigate"
+                                  :rows @[(row :label "Try again" :value :again) (close-row)]
+                                  :on-select (fn [model _] (leave model setup) nil) ;common)]
+      (put d :refresh (fn [model] (act model setup cs/start)))
+      d)
     (dialog/picker-dialog :title title :context "Done" :hint "enter close"
-                          :rows @[(row :label "Close" :value :close
-                                       :detail (if (setup :channel) (string "change it any time: /gateway setup " (setup :channel)) ""))]
-                          :on-select (fn [model _] nil) ;common))
+                          :rows @[(close-row :detail (if (setup :channel) (string "change it any time: /gateway setup " (setup :channel)) ""))]
+                          :on-select (fn [model _] (leave model setup) nil) ;common))
     # Read after the step has set its own.
     lines lead))
+  # What was refused for want of a connection reads as it is once that is
+  # back, the step and what is typed in it left alone.
+  (when-let [now (and (nil? (d :refresh)) (gw/back-now (get (setup :said) 0)))]
+    (put d :refresh (fn [model]
+                      (put setup :said [now :danger])
+                      (put d :summary-room nil)
+                      ((d :on-width) d (max 8 (model :term-width))))))
+  d)
 
 (set refresh
      (fn [model setup] (dialog/set-dialog model (step-dialog model setup))))

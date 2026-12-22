@@ -1184,6 +1184,102 @@
     (settle)
     (check (= footer (out)) (string line ": what was read is not read again"))))
 
+(defn setup-shell
+  "late-shell on /gateway setup discord, its cell off; GIVE answers the
+  switch and moves the cell as asked."
+  []
+  (def routes @{})
+  (defn cell [on] (put routes "/api/gateway/cells" {"cells" [{"name" "channel-discord" "on" on}]}))
+  (cell false)
+  (put routes "/api/gateway/config"
+       {"sections" [{"key" "channels.discord" "path" ["channels" "discord"] "enabled" true "guide" ""
+                     "secret" {"noun" "bot token" "env" "token_env" "file" "token_file"} "fields" []}]})
+  (def [model held answer settle lane] (late-shell routes))
+  (defn give [&opt refused]
+    (def cmd (find |(= "/api/gateway/cells" (get-in $ ["args" 1])) held))
+    (when cmd (cell (get-in cmd ["args" 2 "on"])))
+    (answer "/api/gateway/cells" (or refused {}) refused))
+  (defn on? [] (get-in routes ["/api/gateway/cells" "cells" 0 "on"]))
+  (enter-line model "/gateway setup discord")
+  (settle)
+  [model held answer settle lane give on?])
+
+(deftest "gateway setup: left before the switch is answered, or its answer lost, the cell goes off again and that is said"
+  (each lost [nil "the connection was lost before it answered"]
+    (def [model held answer settle lane give on?] (setup-shell))
+    (press model :escape)
+    (settle)
+    (check (= 1 (length held)) "nothing is asked while the switch is out")
+    (give lost)
+    (check (on?) "switched on after all")
+    (check (= 1 (length held)) (string/format "then off is asked: %q" held))
+    (give)
+    (check (not (on?)) "off again")
+    (check (= "Discord is off again: nothing saved" (status-said model)) (status-said model))
+    (check (nil? (dialog/current model)) "the walk stays closed")))
+
+(deftest "gateway setup: a cell nobody could turn off is said so past Reconnected"
+  (def [model held answer settle lane give on?] (setup-shell))
+  (give)
+  (check ((dialog/current model) :input-secret) "the token step")
+  (frame/update model @{:type :gateway-lost})
+  (put lane :closed true)
+  (press model :escape)
+  (settle)
+  (check (= "Discord stays on: /cells turns it off; nothing saved" (status-said model)) (status-said model))
+  (each [text failed] [["reconnecting to the organism (attempt 3)" false] ["the organism cannot be reached (31 s); still trying" true]]
+    (frame/update model @{:type :status :text text :error-p failed})
+    (check (= text (status-said model)) "how the reconnecting goes is said over it"))
+  (put lane :closed false)
+  (frame/update model @{:type :gateway-reattached})
+  (settle)
+  (check (= "Discord stays on: /cells turns it off; nothing saved" (status-said model)) (status-said model)))
+
+(deftest "gateway setup: a start the outage took says so, never Done, and Try again or the gateway's return starts over"
+  (def [model held answer settle lane] (late-shell {}))
+  (defn begun []
+    (put lane :closed true)
+    (enter-line model "/gateway setup discord")
+    (settle)
+    (def screen (painted-rows model))
+    (check (string/find "Set up Discord · could not start" screen) screen)
+    (check (not (string/find "Done" screen)) screen)
+    (check (string/find "not connected: try again once reconnected" screen) screen)
+    (put lane :closed false))
+  (each again [|(press model :enter) |(frame/update model @{:type :gateway-reattached})]
+    (begun)
+    (again)
+    (settle)
+    (answer "/api/gateway/cells" {"cells" [{"name" "channel-discord" "on" true}]})
+    (answer "/api/gateway/config"
+            {"sections" [{"key" "channels.discord" "path" ["channels" "discord"] "enabled" true "guide" ""
+                          "secret" {"noun" "bot token" "env" "token_env" "file" "token_file"} "fields" []}]})
+    (check (= "Bot token" (get (dialog/current model) :input-label)) (painted-rows model))
+    (press model :escape)))
+
+(deftest "gateway setup: a token sent while the gateway was away is still in its field, and one the gateway refused is not"
+  (def [model held answer settle lane give] (setup-shell))
+  (give)
+  (put lane :closed true)
+  (type-string model "made-up")
+  (press model :enter)
+  (settle)
+  (check (= "made-up" ((dialog/current model) :input)) "nobody looked at it: kept")
+  (check (not (string/find "made-up" (painted-rows model))) "masked")
+  (put lane :closed false)
+  (type-string model "-more")
+  (frame/update model @{:type :gateway-reattached})
+  (def screen (painted-rows model))
+  (check (string/find "the gateway was away, and is back: try again" screen) screen)
+  (check (not (string/find "not connected" screen)) screen)
+  (check (= "made-up-more" ((dialog/current model) :input)) "what is typed since stays")
+  (press model :enter)
+  (settle)
+  (check (= "made-up-more" (get-in (last held) ["args" 2 "secret"])) (string/format "Enter sends it: %q" held))
+  (answer "/api/gateway/config" "no room for it" true)
+  (check (= "" ((dialog/current model) :input)) "refused, it is asked afresh")
+  (check (string/find "no room for it" (painted-rows model)) (painted-rows model)))
+
 (deftest "late: a snapshot renamed or deleted says so as it goes, and its answer replaces nothing begun since"
   (def was commands/snapshot-names)
   (var names @["snap-b" "snap-a"])
