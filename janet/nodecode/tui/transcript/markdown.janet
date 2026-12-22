@@ -420,6 +420,11 @@
             (and (not (text/control-at ch 0)) (pos? ((text/char-width-at ch 0) 0))) ch))
     (entities name)))
 
+(def- name-letter
+  "A letter, a digit or a raised one of a name that a star may multiply:
+  Latin, Greek or Cyrillic, as no blank parts a CJK word from its marks."
+  ~(+ :w "_" (* (range "\xC3\xD4") (range "\x80\xBF")) "µ" "¹" "²" "³"))
+
 (def- glob-name
   "A star beside a _ in a file pattern, `*_test.go' or `test_*.py' (from
   the first of the two): a name with an extension, no mark after it."
@@ -580,12 +585,12 @@
         # So are those of two products or powers, `w*h and x*y' or `x**n +
         # y**n', and of one of single letters, `w*h*d': each stands between
         # two names (foo*bar*baz has one word in italics).
-        (def before (get text (dec (o :at))))
-        (def after (get text (+ (run :at) (run :len))))
+        (def before (o :at))
         (and (= 42 (run :char)) (= (o :len) (run :len))
-             (or (word-byte? before) (index-of before [41 93]))
-             (or (word-byte? after) (index-of after [40 91 45]))
-             (peg/match ~(+ (* 1 -1) (thru :s)) (string/slice text (+ (o :at) (o :len)) (run :at)))))
+             (or (index-of (get text (dec before)) [41 93 125])
+                 (some |(and (>= before $) (= before (get (peg/match ~(* ,name-letter ($)) text (- before $)) 0))) [1 2]))
+             (peg/match ~(+ ,name-letter (set "([{-")) text (+ (run :at) (run :len)))
+             (peg/match ~(+ (* ,name-letter -1) (thru :s)) (string/slice text (+ (o :at) (o :len)) (run :at)))))
       (defn folders? [o]
         # Nor do two of folders at any depth, `src/** or test/**', mark the
         # words between them; one path between two is bold.

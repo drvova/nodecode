@@ -4889,6 +4889,17 @@ print(json.dumps({"seen": seen}))
                     ["code [string]() and [this file](a.md)" ["code string and this file" "this file"]]]
     (check (deep= want (drawn src)) (string/format "%s: %q" src (drawn src)))))
 
+(deftest "markdown: products of names in other scripts, and of names in braces, keep their stars"
+  (defn drawn [src]
+    (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
+    [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |($ :italic) spans))])
+  (each src ["The area is π*r*r, and σ*x + μ*y is the sum." "α*β + γ*δ, r*π*h and и*я*ж" "{a}*{b} + {c}*{d}" "largeur*côté + hauteur*été" "x²*y + z²*w, µ*m + ρ**n + τ**k"]
+    (check (deep= [src] (drawn src)) (string/format "%q" (drawn src))))
+  (each [src want] [["日*本*語 と *二 語*" ["日本語 と 二 語" "本" "二 語"]] ["foo*bar*baz" ["foobarbaz" "bar"]]
+                    ["été *très bon* été, π *r s* q" ["été très bon été, π r s q" "très bon" "r s"]] ["«*un mot*» de l'*état major*" ["«un mot» de l'état major" "un mot" "état major"]]
+                    ["a *x y* b {c} *d e* {f}" ["a x y b {c} d e {f}" "x y" "d e"]]]
+    (check (deep= want (drawn src)) (string/format "%s: %q" src (drawn src)))))
+
 (deftest "transcript: an arriving reply is drawn at every delta as a redraw of the whole of it"
   # A delta reads the reply again from its last settled place only; what
   # it draws must be what the whole text draws, wherever the text is cut.
