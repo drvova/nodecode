@@ -3585,14 +3585,14 @@
   (frame/update model (msg/window-size 80 5))
   (ig/ingest-submitted-prompt (model :state) "say hi")
   (frame/run-slash model "/help")
-  (each c "exp" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (each c "eff" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
   (defn stub [] (find |(string/find "Shortcuts" $) (map lay/plain-frame-row (frame/compose-frame model))))
   (def target ((dialog/picker-highlighted-row (dialog/current model)) :label))
-  (check (string/find (string "exp → " target) (or (stub) "")) (string/format "the search, then the row Enter takes: %q" (stub)))
+  (check (string/find (string "eff → " target) (or (stub) "")) (string/format "the search, then the row Enter takes: %q" (stub)))
   (frame/update model (msg/key :down))
   (def next ((dialog/picker-highlighted-row (dialog/current model)) :label))
   (check (not= target next) "Down moved the highlight")
-  (check (string/find (string "exp → " next) (or (stub) "")) (string/format "the stub follows it: %q" (stub))))
+  (check (string/find (string "eff → " next) (or (stub) "")) (string/format "the stub follows it: %q" (stub))))
 
 (deftest "dialog: under NO_COLOR a wrapped fact with no mark of its own keeps every word"
   (theme/set-color-profile! :none)
@@ -6508,5 +6508,12 @@
   (type-string model " /status")
   (press model :enter)
   (check (string/has-prefix? "Status" (or (get (dialog/current model) :title) "")) "Enter runs it"))
+
+(deftest "/help names ctrl+f as a dialog's footer does: full screen, then restore"
+  (def model (m/make-model :session-id "s-help-full"))
+  (def r (find |(= "Ctrl+F" ($ :label)) (commands/help-dialog-rows model)))
+  (def said (string/ascii-lower (get r :detail "")))
+  (each word ["full screen" "restore"]
+    (check (string/find word said) (string word ": " said))))
 
 (finish)

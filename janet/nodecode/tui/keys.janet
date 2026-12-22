@@ -121,7 +121,7 @@
    [:sessions-dialog "Open or close the sessions picker" ["ctrl+s"]]
    [:rename "Rename the highlighted session in the sessions picker" ["f2"]]
    [:toggle-viewport "Switch Developer / Standard view" ["ctrl+o"]]
-   [:toggle-dialog-fullscreen "Expand dialog to full height" ["ctrl+f"]]
+   [:toggle-dialog-fullscreen "Full screen for the open dialog, again to restore" ["ctrl+f"]]
    [:page-up "Scroll transcript up" ["pgup"]]
    [:page-down "Scroll transcript down" ["pgdn"]]
    [:scroll-home "Jump to transcript top (empty prompt)" ["home"]]
