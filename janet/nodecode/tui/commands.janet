@@ -1806,6 +1806,8 @@
   (def details (snapshot-details))
   # The value of the row this organism runs from, once the gateway says.
   (var running nil)
+  # The value of the row a switch waits to go to, until the turn ends.
+  (var waiting nil)
   (var d nil)
   (set d (dialog/open-picker-dialog
            model (if (empty? names) "Snapshots" (string "Snapshots (" (length names) ")"))
@@ -1816,9 +1818,10 @@
             # When each was taken says which is newest; it gives way first.
             ;(seq [n :in names] (row :label n :value n :detail (snapshot-detail (get details n)) :detail-yields true))]
            (fn [model name]
-             (if (= name running)
+             (if (and (= name running) (nil? waiting))
                # The one already running: nothing to switch to.  The list
                # stays on it, as /profile's roster does, to pick another.
+               # With a switch waiting, it is asked for: that calls it off.
                (do (dialog/back-to model d)
                    (show model (if (= name "fresh") "Already running fresh from files" (string "Already running from snapshot " name))))
                (admin-call model "image-switch" [name]
@@ -1833,7 +1836,8 @@
            # no switch to offer.
            :footer-hints (fn [d]
                            (def r (dialog/picker-highlighted-row d))
-                           [;(if (or (get r :badge) (get-in details [(get r :value) :fault])) [] [["enter" "switch"]])
+                           [;(if (and waiting (= running (get r :value))) [["enter" "stay"]] [])
+                            ;(if (or (get r :badge) (get-in details [(get r :value) :fault])) [] [["enter" "switch"]])
                             ;(if (= "fresh" (get r :value)) [] [["f2" "rename"] ["del" "delete"]])
                             ["esc" "close"]])))
   # The snapshot this organism runs from (or Fresh from files) carries the
@@ -1841,10 +1845,12 @@
   (admin-call model "images" []
               (fn [model text error-p]
                 (unless error-p
-                  (set running (or (some |(when (string/find "<- running now" $) (first (string/split "  " $)))
-                                         (string/split "\n" text))
-                                   "fresh"))
+                  (defn marked [mark]
+                    (some |(when (string/find mark $) (first (string/split "  " $))) (string/split "\n" text)))
+                  (set running (or (marked "<- running now") "fresh"))
+                  (set waiting (when-let [to (marked "<- switching to it")] (if (= to "fresh from files") "fresh" to)))
                   (when-let [r (find |(= running ($ :value)) (d :rows))] (put r :badge ["current" :success]))
+                  (when-let [r (find |(= waiting ($ :value)) (d :rows))] (put r :badge ["waiting" :warning]))
                   # The list opens on the one running, as /themes and /think
                   # do, unless the highlight was moved or a search typed meanwhile.
                   (when (and (= 0 (d :selection)) (empty? (or (d :search) "")))

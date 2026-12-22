@@ -2060,4 +2060,28 @@
          (string/format "%j" (images/saved-image-refusal "2026-12-14-0251")))
   (each n ["2026-12-14-0251" "cut-short"] (images/delete-saved-image n)))
 
+(deftest "snapshots: while a switch waits its row says so, and Enter on the one running asks to stay"
+  (def was-call commands/admin-call)
+  (def was-names commands/snapshot-names)
+  (def calls @[])
+  (set commands/snapshot-names (fn [] @["snap-b" "snap-a"]))
+  (set commands/admin-call
+       (fn [model op args then]
+         (array/push calls [op ;args])
+         (case op
+           "images" (then model "snap-a  2026  1 MB  <- switching to it once no turn is running\nsnap-b  2026  1 MB\n" false)
+           "image-switch" (then model "staying on fresh from files: the switch to snapshot snap-a is called off" false))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-snapshots-dialog model)
+  (def d (dialog/current model))
+  (check (= "fresh" ((dialog/picker-highlighted-row d) :value)) "on the one running")
+  (check (deep= ["enter" "stay"] (first ((d :footer-hints) d))) (string/format "%j" ((d :footer-hints) d)))
+  (check (= "waiting" (get-in (find |(= "snap-a" ($ :value)) (d :rows)) [:badge 0])) "the row it goes to is marked")
+  (frame/update model (msg/key :enter))
+  (check (find |(deep= ["image-switch" "fresh"] $) calls) (string/format "%j" calls))
+  (check (= "Staying on fresh from files: the switch to snapshot snap-a is called off" (get-in model [:composer-status :text])) (string/format "%j" (model :composer-status)))
+  (set commands/admin-call was-call)
+  (set commands/snapshot-names was-names))
+
 (finish)

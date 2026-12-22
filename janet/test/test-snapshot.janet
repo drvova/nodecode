@@ -209,6 +209,37 @@
   (os/rm (images/image-directory "blocked"))
   (off))
 
+(deftest "asked for what already runs while a switch away from it waits, the organism stays and says the switch is called off"
+  (images/save-image "stay-a")
+  (images/switch-image nil)
+  (def said @[])
+  (def off (organism/on-live (fn [p _] (when (= "organism.notice" (p "type")) (array/push said (p "text"))))))
+  (put turn/runtime "s-stay" @{:turn @{:id "t-stay"}})
+  # Fresh from files, a switch to the snapshot waiting.
+  (check (= "switching to snapshot stay-a once no turn is running" (images/switch-image "stay-a")))
+  (check (string/find "<- switching to it" (find |(string/has-prefix? "stay-a  " $) (string/split "\n" (images/saved-images-text)))) "the list marks it")
+  (check (= "a switch to snapshot stay-a already waits for the turn in flight to end" (images/switch-refusal "stay-a")) "asked twice, it says which waits")
+  (check (nil? (images/switch-refusal nil)) "staying is no refusal")
+  (check (= "staying on fresh from files: the switch to snapshot stay-a is called off" (images/switch-image nil)))
+  (check (not (string/find "<- switching to it" (images/saved-images-text))) "nothing waits")
+  (check (= "already running fresh from files" (images/switch-refusal nil)) "and there is nothing more to call off")
+  (put turn/runtime "s-stay" nil)
+  (ev/sleep 1.2)
+  (check (nil? (organism/state :image)) "the turn's end switches nothing")
+  (check (empty? said) (string/format "%j" said))
+  # The other way: running from the snapshot, the switch to the folder waiting.
+  (images/switch-image "stay-a")
+  (put turn/runtime "s-stay" @{:turn @{:id "t-stay"}})
+  (check (= "switching to fresh from files once no turn is running" (images/switch-image nil)))
+  (check (string/find "fresh from files  <- switching to it" (images/saved-images-text)))
+  (check (= "staying on snapshot stay-a: the switch to fresh from files is called off" (images/switch-image "stay-a")))
+  # One not called off still happens.
+  (images/switch-image nil)
+  (put turn/runtime "s-stay" nil)
+  (check (wait-until |(not (empty? said)) 10) "said once the turn has ended")
+  (check (deep= @["Running fresh from files now"] said) (string/format "%j" said))
+  (off))
+
 # ------------------------------------------------ the built program, restarted
 
 (def home2 (util/path-join (os/getenv "NODECODE_TEST_ROOT" "/tmp/nodecode-tests") (string "snapshot-cli-" (os/getpid))))

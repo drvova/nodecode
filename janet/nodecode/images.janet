@@ -50,7 +50,15 @@
 
 (def format-version "The manifest format; a reader passes over another." 1)
 
-(def state @{:wait nil})
+(def state
+  "The one save, switch or restore waiting for the turn in flight to end:
+  :wait @{:task its task, :switch [NAME] the switch it is -- NAME nil for
+  fresh from files -- or nil for another}, or nil."
+  @{:wait nil})
+
+(defn- running-image "The snapshot this organism runs from, or nil: fresh from files." [] (get-in organism/state [:image :name]))
+(defn- waiting-switch "[NAME] of the switch waiting for the turn in flight to end, or nil." [] (get-in state [:wait :switch]))
+(defn- place-text "What NAME runs, in words: its snapshot, or nil: the folder." [name] (if name (string "snapshot " name) "fresh from files"))
 
 # -------------------------------------------------------- where they live
 
@@ -170,10 +178,13 @@
 (defn saved-images-text
   "The snapshots in words, one line each: name, when, size, build, the
   generation it stood at, which one the next launch boots, and what it could
-  not keep. RUNNING names the snapshot this organism runs from."
+  not keep. RUNNING names the snapshot this organism runs from. A switch
+  waiting for the turn in flight to end marks what it goes to."
   [&opt running]
   (def names (saved-image-names))
   (def pending (restore-pointer))
+  (def switch (waiting-switch))
+  (def going "  <- switching to it once no turn is running")
   (def out @"")
   (if (empty? names)
     (buffer/push out "no snapshot in this home yet: /snapshot takes one (nodecode snapshot, from a shell)\n")
@@ -185,10 +196,12 @@
                      (if (m "generation") (string "  generation " (m "generation")) "")
                      (if (= name pending) "  <- the next launch boots it" "")
                      (if (= name running) "  <- running now" "")
+                     (if (and switch (= name (switch 0))) going "")
                      (if (pos? (length (or (m "unsaved") []))) (string "  (" (length (m "unsaved")) " not kept)") "")
                      (if (and refusal (not= :other-build fault)) (string "  (" refusal ")") "")
                      "\n")
         (buffer/push out name "  (" refusal ")\n"))))
+  (when (and switch (nil? (switch 0))) (buffer/push out (place-text nil) going "\n"))
   (when (and pending (not (index-of pending names)))
     (buffer/push out "the restore pointer names " pending ", which is not kept here: the next launch runs fresh from files\n"))
   (buffer/push out (util/home-abbreviated (string (images-directory) "/")) " holds this organism's secrets: it stays on this machine\n")
@@ -285,21 +298,28 @@
   (or (new-image-name-refusal name)
       (unless (organism/state :store) "only a booted organism takes a snapshot; this process runs none")))
 
-(def- waiting-refusal "a save or a switch already waits for the turn in flight to end")
+(defn- waiting-refusal
+  "Why another save or switch cannot wait beside the one that does."
+  []
+  (if-let [[name] (waiting-switch)]
+    (string "a switch to " (place-text name) " already waits for the turn in flight to end")
+    "a save or a switch already waits for the turn in flight to end"))
 
 (defn- when-idle
   "Run F once no turn is in flight, in a task of its own; its words, or
-  UNDONE and why it failed, go to the log and to whoever asked."
-  [task-name undone f]
+  UNDONE and why it failed, go to the log and to whoever asked.  SWITCH
+  is [NAME] when F is a switch to NAME, which switch-image can call off."
+  [task-name undone f &opt switch]
   (put state :wait
-       (tasks/spawn task-name
-                    (fn []
-                      (ev/sleep 0.3)
-                      (while (turn-in-flight?) (ev/sleep 0.5))
-                      (put state :wait nil)
-                      (def [ok said] (try [true (f)] ([e] [false (string undone ": " e)])))
-                      (tasks/log said)
-                      (organism/notice (util/capitalized said) :answer true :level (if ok :info :error))))))
+       @{:switch switch
+         :task (tasks/spawn task-name
+                            (fn []
+                              (ev/sleep 0.3)
+                              (while (turn-in-flight?) (ev/sleep 0.5))
+                              (put state :wait nil)
+                              (def [ok said] (try [true (f)] ([e] [false (string undone ": " e)])))
+                              (tasks/log said)
+                              (organism/notice (util/capitalized said) :answer true :level (if ok :info :error))))}))
 
 (defn save-image
   "Freeze this organism -- every value, closure and definition it holds now --
@@ -311,7 +331,7 @@
   (if (turn-in-flight?)
     (do
       # One wait at a time: a name it would not take is never promised.
-      (when (state :wait) (error waiting-refusal))
+      (when (state :wait) (error (waiting-refusal)))
       (when-idle "image-save-idle" (string "snapshot " name " was not taken") (fn [] (take-image name)))
       (string "snapshot " name " will be taken once no turn is running"))
     (take-image name)))
@@ -344,27 +364,41 @@
         (boot/load-evolved)
         "running fresh from files now"))))
 
+(defn- stays?
+  "Whether a switch to NAME asks to stay where the organism is while a
+  switch away from it waits: that one is called off."
+  [name]
+  (when-let [[to] (waiting-switch)] (and (not= name to) (= name (running-image)))))
+
 (defn switch-refusal
   "Why this organism cannot run snapshot NAME -- nil: the folder -- in its
   own place, or nil when it can."
   [name]
-  (or (and name (saved-image-refusal name))
-      (unless (organism/state :store) "only a booted organism switches; this process runs none")
-      (and (nil? name) (nil? (organism/state :image)) "already running fresh from files")
-      (and (state :wait) waiting-refusal)))
+  (unless (stays? name)
+    (or (and name (saved-image-refusal name))
+        (unless (organism/state :store) "only a booted organism switches; this process runs none")
+        (and (nil? name) (nil? (organism/state :image)) "already running fresh from files")
+        (and (state :wait) (waiting-refusal)))))
 
 (defn switch-image
   "Run snapshot NAME -- nil: the folder -- in this organism's place once no
   turn is in flight: the same process, its store held throughout. A restore
-  pointer left for the next launch gives way to it. Returns words."
+  pointer left for the next launch gives way to it. Asked for what already
+  runs while a switch away from it waits, it calls that switch off. Returns
+  words."
   [name]
   (when-let [r (switch-refusal name)] (error r))
-  (when (util/file? (restore-pointer-path)) (os/rm (restore-pointer-path)))
-  (if (turn-in-flight?)
-    (do (when-idle "image-switch-idle" (string "not switched to " (if name (string "snapshot " name) "fresh from files")) (fn [] (become! name)))
-      (string "switching to " (if name (string "snapshot " name) "fresh from files")
-              " once no turn is in flight: the same organism, its store held throughout"))
-    (become! name)))
+  (if (stays? name)
+    (let [wait (state :wait)]
+      (put state :wait nil)
+      (tasks/cancel (wait :task))
+      (string "staying on " (place-text name) ": the switch to " (place-text (get-in wait [:switch 0])) " is called off"))
+    (do
+      (when (util/file? (restore-pointer-path)) (os/rm (restore-pointer-path)))
+      (if (turn-in-flight?)
+        (do (when-idle "image-switch-idle" (string "not switched to " (place-text name)) (fn [] (become! name)) [name])
+          (string "switching to " (place-text name) " once no turn is running"))
+        (become! name)))))
 
 # ------------------------------------------------------------- a restore
 
@@ -424,8 +458,8 @@
   (def words (filter |(not (empty? $)) (map string words)))
   (def [verb a b] words)
   (cond
-    (empty? words) (saved-images-text (get-in organism/state [:image :name]))
-    (and (= verb "list") (= 1 (length words))) (saved-images-text (get-in organism/state [:image :name]))
+    (empty? words) (saved-images-text (running-image))
+    (and (= verb "list") (= 1 (length words))) (saved-images-text (running-image))
     (and (= verb "switch") (= 2 (length words))) (switch-image (if (= a "fresh") nil a))
     (and (= verb "fresh") (= 1 (length words))) (switch-image nil)
     (and (= verb "restore") (= 2 (length words))) (restore-image a)
@@ -437,7 +471,7 @@
   "The gateway's snapshot operations, named as upstream's routes are."
   [op args]
   (case op
-    "images" (saved-images-text (get-in organism/state [:image :name]))
+    "images" (saved-images-text (running-image))
     "image-save" (save-image (get args 0))
     "image-restore" (restore-image (get args 0))
     "image-switch" (let [n (get args 0)] (switch-image (if (or (nil? n) (= n "fresh")) nil n)))
@@ -451,5 +485,5 @@
 (evolve/expose 'save-image save-image "Freeze this organism as snapshot NAME (a dated name when none).")
 (evolve/expose 'switch-image switch-image "Run snapshot NAME in this organism's place; nil: the folder.")
 (evolve/expose 'restore-image restore-image "Have the next launch boot snapshot NAME.")
-(evolve/expose 'snapshots (fn [] (saved-images-text (get-in organism/state [:image :name]))) "The snapshots this home keeps.")
+(evolve/expose 'snapshots (fn [] (saved-images-text (running-image))) "The snapshots this home keeps.")
 
