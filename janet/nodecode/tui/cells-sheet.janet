@@ -124,11 +124,11 @@
                 [(string "From " (hub-source r) " at " (short-pin (r "commit")) ".") :foreground]
                 ["It is code from outside this binary and runs with your authority." :foreground]
                 ["Space installs it; any other key leaves it." :muted]]
-               [["Space installs it at that commit: code from outside this binary, run with your authority." :muted]])]))
+               [["Enter installs it at that commit: code from outside this binary, run with your authority." :muted]])]))
   [[(or (r "description") "") :foreground] ["" nil]
    ;(if-let [f (r "failures")] [["Failed" :danger] ;(seq [x :in f] [(x "text") :danger]) ["" nil]] [])
    ;(if-let [why (r "refused")] [["Refused" :danger] [why :danger] ["" nil]] [])
-   [(cond (r "started") "On and running" (r "on") "On, not started yet" "Off: space turns it on") :muted]
+   [(cond (r "started") "On and running" (r "on") "On, not started yet" "Off: enter turns it on") :muted]
    [(string "Source: " (r "source")) :muted]
    ;(if-let [k (r "kind")] [[(string "Kind: " k) :muted]] [])
    ;(if-let [c (r "commands")] [[(string "Commands: " (string/join (map |(string "/" $) c) " ")) :muted]] [])
@@ -145,18 +145,22 @@
   # The Home tab's keys follow the chosen row: Enter and r only where they act.
   (put s :keys-for
        (fn [s]
-         (when (= :home (s :tab))
-           (def item (sheet/list-sheet-chosen s))
-           (def on (and item (truthy? (get-in item [:row "on"]))))
-           (cond (nil? item) nil
-                 (item :new) [["enter" "new cell"] ["tab" "hub"] ["esc" "close"]]
-                 (item :heading) nil
-                 # A cell others need stays on: no Space offered (the detail says why).
-                 # Short of room the keys shed from the end: Restart before
-                 # the Hub tab, as the detail pane offers it too.
-                 (and on (get-in item [:row "kept"])) [["tab" "hub"] ["ctrl+r" "restart"] ["esc" "close"]]
-                 on [["space" "off"] ["tab" "hub"] ["ctrl+r" "restart"] ["esc" "close"]]
-                 [["space" "on"] ["tab" "hub"] ["esc" "close"]]))))
+         # Enter does what Space does, and a search takes the space as text.
+         (def switch (if (sheet/space-acts? s) "space" "enter"))
+         (if (= :hub (s :tab))
+           [[switch "install"] ["tab" "home"] ["esc" "close"]]
+           (do
+             (def item (sheet/list-sheet-chosen s))
+             (def on (and item (truthy? (get-in item [:row "on"]))))
+             (cond (nil? item) nil
+                   (item :new) [["enter" "new cell"] ["tab" "hub"] ["esc" "close"]]
+                   (item :heading) nil
+                   # A cell others need stays on: no Space offered (the detail says why).
+                   # Short of room the keys shed from the end: Restart before
+                   # the Hub tab, as the detail pane offers it too.
+                   (and on (get-in item [:row "kept"])) [["tab" "hub"] ["ctrl+r" "restart"] ["esc" "close"]]
+                   on [[switch "off"] ["tab" "hub"] ["ctrl+r" "restart"] ["esc" "close"]]
+                   [[switch "on"] ["tab" "hub"] ["esc" "close"]])))))
   (put s :home-items @[(new-cell-item)])
   (put s :items (s :home-items))
   (put s :hub-items nil)
@@ -171,10 +175,8 @@
     (put s :offset (or (get-in s [:offset-by-tab tab]) 0))
     (put s :tab tab)
     (put s :asked nil)
+    (put s :picked-under nil)
     (put s :title (if (= tab :home) "Cells · Home" "Cells · Hub"))
-    (put s :keys (if (= tab :home)
-                   [["space" "on/off"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
-                   [["space" "install"] ["tab" "home"] ["esc" "close"]]))
     (put s :items (if (= tab :home) (s :home-items) (or (s :hub-items) @[])))
     (when (= tab :hub)
       (put s :empty-label (cond (s :hub-failed) (string "The hub could not be read: " (s :hub-failed))

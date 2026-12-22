@@ -143,6 +143,27 @@
   (check (deep= ["POST" "/api/cron/jobs?op=remove&id=flaky"] (last calls)) "the confirm removes it")
   (check (= s (dialog/current model)) "back on the sheet"))
 
+(deftest "/cron: a search of two words pauses no job, and names no key it would type"
+  (slash/set-gateway-commands [{"name" "cron" "description" "Scheduled jobs"}])
+  (def posts @[])
+  (set cell-panels/api-call
+       (fn [model method path body then]
+         (when (= "POST" method) (array/push posts path))
+         (then model cron-answer)))
+  (def model (frame-model))
+  (slash-line model "/cron")
+  (def s (dialog/current model))
+  (type-string model "every 30")
+  (check (= "every 30" (s :query)) (string/format "the search reads %j" (s :query)))
+  (check (empty? posts) (string/format "no job touched: %j" posts))
+  (check (= "flaky" ((sheet/list-sheet-chosen s) :label)) "the job its schedule names is found")
+  (check (deep= [["enter" "run now"] ["esc" "clear search"]] (tuple ;(sheet/sheet-keys s)))
+         (string/format "%q" (sheet/sheet-keys s)))
+  (press model :down)
+  (press model " ")
+  (check (deep= @["/api/cron/jobs?op=resume&id=flaky"] posts) "Space acts on the row picked with the arrows")
+  (press model :escape) (press model :escape))
+
 (deftest "/cron: a title longer than the rail is cut in it, never run into the pane"
   (slash/set-gateway-commands [{"name" "cron" "description" "Scheduled jobs"}])
   (set cell-panels/api-call (fn [model method path body then] (then model cron-answer)))

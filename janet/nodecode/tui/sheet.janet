@@ -181,6 +181,14 @@
     (put sheet :query-caret [(sheet :query) (f :caret)])
     true))
 
+(defn space-acts?
+  "Whether Space is SHEET's own key now rather than a space typed into its
+  search: with no search typed, or on a row picked (the arrows, a click,
+  Enter) since the search was last edited."
+  [sheet]
+  (def query (or (sheet :query) ""))
+  (or (empty? query) (= query (sheet :picked-under))))
+
 (defn sheet-keys
   "SHEET's keys: (:keys-for SHEET) where the sheet names its keys by what
   is chosen (nil falls back), else its :keys; ROOM, the columns its row
@@ -214,6 +222,11 @@
                          (and dialog/sheet-visible-hook (pos? (length (or (sheet :query) "")))
                               (empty? (dialog/sheet-visible-hook sheet)))))
               (filter |(not (and (indexed? $) (index-of ($ 0) ["space" "enter" "x" "r" "ctrl+r" "f2" "i" "↑↓" "→" "del"]))) keys)
+              keys))
+  # A key a search takes as text is no key of the sheet's while it is typed.
+  (def keys (if (and (indexed? keys) (pos? (length (or (sheet :query) ""))))
+              (filter |(not (and (indexed? $) (or (= 1 (length ($ 0)))
+                                                  (and (= "space" ($ 0)) (not (space-acts? sheet)))))) keys)
               keys))
   # A command typed into the search, where nothing answers it, is Enter's to run.
   (dialog/with-typed-command-key sheet keys room))
@@ -403,6 +416,13 @@
   (def v (list-sheet-visible sheet))
   (get v (min (sheet :sel) (dec (length v)))))
 
+(defn- list-sheet-pick
+  "The operator chose the row the selection rests on: a search that still
+  shows it keeps it, and Space acts on it until the search is edited."
+  [sheet]
+  (put sheet :picked (list-sheet-chosen sheet))
+  (put sheet :picked-under (sheet :query)))
+
 (defn list-sheet-move
   "Move the selection DELTA items, past headings, clamped; WRAP, a step of
   one past either end comes round to the other, as in the pickers."
@@ -558,7 +578,7 @@
                                       # stacked sheet lays the row open.
                                       (def again (and (= at (sheet :sel)) (not (sheet :open))))
                                       (put sheet :sel at) (put sheet :detail-offset 0)
-                                      (put sheet :picked (list-sheet-chosen sheet))
+                                      (list-sheet-pick sheet)
                                       (when again
                                         (if (find |(and (indexed? $) (= "enter" ($ 0))) (or (sheet-keys sheet) []))
                                           @{:type :key :code :enter :mod 0 :text ""}
@@ -629,8 +649,8 @@
 
 (defn list-sheet-key
   "The list sheet's keys: ON-KEY first (truthy when it took K), then the
-  selection, the detail's scroll, Right/Left, Enter, Space, the query,
-  Esc."
+  selection, the detail's scroll, Right/Left, Enter, Space (space-acts?),
+  the query, Esc."
   [model sheet k]
   (def code (k :code))
   (cond
@@ -648,12 +668,15 @@
                                  :home (- (length (list-sheet-visible sheet)))
                                  (length (list-sheet-visible sheet)))
                           (index-of code [:up :down]))
-      (put sheet :picked (list-sheet-chosen sheet)))
+      (list-sheet-pick sheet))
     # With nothing found there is no item to lay open: → is left to the search.
     (and (= code :right) (sheet :stacked) (not (sheet :open)) (list-sheet-chosen sheet)) (put sheet :open true)
     (and (= code :left) (sheet :open)) (put sheet :open nil)
-    (and (= code :enter) (sheet :on-enter)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-enter) model sheet i))
-    (and (= code " ") (sheet :on-space)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-space) model sheet i))
+    (and (= code :enter) (sheet :on-enter)) (when-let [i (list-sheet-chosen sheet)]
+                                                (list-sheet-pick sheet)
+                                                ((sheet :on-enter) model sheet i))
+    # In a search a space is one of its words, unless the row is picked.
+    (and (= code " ") (sheet :on-space) (space-acts? sheet)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-space) model sheet i))
     (sheet-type-query sheet k
                       (fn [q]
                         # The row it rested on stays while the new words still

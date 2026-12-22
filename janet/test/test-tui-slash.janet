@@ -797,8 +797,36 @@
   (def s (dialog/current model))
   (put s :query "web")
   (put s :flash ["websearch is on" :success])
-  (def keyrow (find |(string/find "space  off" $) (map text/strip-escapes (sheet-rows model))))
+  (def keyrow (find |(string/find "enter  off" $) (map text/strip-escapes (sheet-rows model))))
   (check (and keyrow (string/find "tab  hub" keyrow)) (string/format "Tab still offered: %j" keyrow))
+  (press model :escape) (press model :escape))
+
+(deftest "sheet: a space typed in /cells' search is a word of it; on a row picked with the arrows it is the switch"
+  (def posts @[])
+  (def answer @{"cells" @[@{"name" "cron" "description" "scheduled jobs" "source" "shipped" "on" true "started" true}
+                          @{"name" "cronies" "description" "friends" "source" "own" "on" true "started" true}]})
+  (set cells-sheet/api-call (fn [model method path body then]
+                              (when (= "POST" method) (array/push posts body))
+                              (then model answer)))
+  (def model (frame-model 120 34))
+  (press model "/") (type-string model "cells") (press model :enter)
+  (def s (dialog/current model))
+  (check (rows-carry? (sheet-rows model) "space  off") "with no search typed Space is the switch")
+  (type-string model "cron")
+  (check (rows-carry? (sheet-rows model) "enter  off") "a search names Enter for it")
+  (check (not (rows-carry? (sheet-rows model) "space  off")) "and not Space")
+  (type-string model " x")
+  (check (= "cron x" (s :query)) (string/format "the search reads %j" (s :query)))
+  (check (empty? posts) (string/format "nothing switched: %j" posts))
+  (press model :backspace) (press model :backspace)
+  (press model :down)
+  (check (rows-carry? (sheet-rows model) "space  off") "a row picked under the search offers it again")
+  (press model " ")
+  (check (= 1 (length posts)) "and Space switches it")
+  (check (= "cron" (s :query)) "the search as it was")
+  (type-string model "i ")
+  (check (= "croni " (s :query)) "typing on makes a space text again")
+  (check (= 1 (length posts)) "and switches nothing")
   (press model :escape) (press model :escape))
 
 (deftest "sheet: a cell others need offers no Space, and Space says why"
