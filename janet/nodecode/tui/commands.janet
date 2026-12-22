@@ -2243,10 +2243,11 @@
               @{"help" (fn [model args]
                          # /help WORDS: the list, searched for them; a help word (help,
                          # -h, --help) asks for the list itself.
-                         (if (or (empty? args) (slash/help-word? args))
-                           (open-help-dialog model)
-                           (do (open-help-dialog model)
-                             (when-let [d (dialog/current model)] (dialog/picker-search-mutate d args))))
+                         # Words in quotes are the words (`/help "undo"').
+                         (def words (if (slash/help-word? args) "" (util/unquoted args)))
+                         (open-help-dialog model)
+                         (unless (empty? words)
+                           (when-let [d (dialog/current model)] (dialog/picker-search-mutate d words)))
                          [model nil])
                 # /cancel stops the running turn as Esc does, queued prompts back in
                 # the composer; with none, it says so in a sentence.  Words after

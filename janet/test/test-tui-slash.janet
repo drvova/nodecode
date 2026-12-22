@@ -6569,4 +6569,12 @@
   (check (= "ID" (composer/composer-ghost-remainder model)) "/cron show ID")
   (slash/set-gateway-commands []))
 
+(deftest "/help with its words in quotes searches the words"
+  (def model (frame-model 100 36))
+  (each [line search] [["/help \"undo\"" "undo"] ["/help undo" "undo"] ["/help \"\"" ""] ["/help" ""] ["/help -h" ""]]
+    (commands/execute-slash-command model line)
+    (check (= search ((dialog/current model) :search)) (string/format "%s searches %j" line search))
+    (check (not (empty? (dialog/picker-visible-rows (dialog/current model)))) (string line " finds"))
+    (dialog/set-dialog model nil)))
+
 (finish)
