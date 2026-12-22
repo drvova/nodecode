@@ -12,9 +12,10 @@
 # Built from the UI library's components (docs/ui.md): a transcript line
 # is an element (`line-node`) whose rows are bars -- the gutter and words
 # in the left lane, a message's clock in the right -- on the ground of its
-# fill; a row's block is a panel of its lines, a run's card a panel headed
-# by its title; their rows and plain twins come out of layout/strings, and
-# where a picture's band or a call's rows stand is read off the arranged
+# fill; a row's block is its lines' own rows one under another, which each
+# line keeps, so an arriving reply lays out only its new lines; a run's card
+# is a panel headed by its title, its rows and plain twins out of
+# layout/strings, and where a call's rows stand is read off the arranged
 # lines.
 #
 # Render-scope state lives in the `scope` table, set by the model before a
@@ -494,8 +495,16 @@
                 (map shared-row (layout/strings el width h :pen layout/plain-pen))))
   [painted plains (seq [i :range [0 h] :let [slot (at i)]] (when slot (shift-facts (slot 1) (slot 0) (plains i))))])
 
-(defn llines-rows "[painted plain] for a list of llines at WIDTH." [llines width]
-  (element-rows (layout/column {} ;(map |(line-node $ width) llines)) width))
+(defn llines-rows
+  "[painted plains facts tops] for a column of LLINES at WIDTH, each line's
+  own rows (`lline-rows`) one under another, TOPS the row each opens on."
+  [llines width]
+  (def painted @[]) (def plains @[]) (def facts @[]) (def tops @[])
+  (each l llines
+    (def [p pl f] (lline-rows l width))
+    (array/push tops (length plains))
+    (array/concat painted p) (array/concat plains pl) (array/concat facts f))
+  [painted plains facts tops])
 
 (def- pads @{})
 (defn block-pad-lline
@@ -1168,15 +1177,32 @@
 
 (defn row-markdown-llines
   "MARKDOWN-LLINES over the trimmed RAW, memoized on the row's text
-  revision, the width and the shadow."
+  revision, the width and the shadow.  While RAW arrives only what stands
+  below its last settled place is read again, and a line that reads as it
+  did keeps its table, so its laid-out rows (`line-laid`) are found again."
   [row raw &named shadow width]
   (def key [(row :text-rev) (length raw) shadow width (row :hydrated)])
   (def hit (md-cache row))
-  (if (and hit (deep= (hit 0) key))
-    (hit 1)
-    (let [v (md/markdown-llines (string/trim (string raw)) :shadow shadow :width width :arriving (not (row :hydrated)))]
+  (if (and hit (deep= (hit :key) key))
+    (hit :llines)
+    (let [text (string/trim (string raw))
+          arriving (not (row :hydrated))
+          before (when (and hit (hit :text) (= shadow (hit :shadow)) (= width (hit :width)) (string/has-prefix? (hit :text) text)) hit)
+          above (if before (before :text) "")
+          v (if before (array/slice (before :llines) 0 (before :settled)) @[])
+          kept (length v)
+          below (string/slice text (length above))
+          settled @{:lines 0 :llines 0}]
+      (array/concat v (md/markdown-llines below :shadow shadow :width width :arriving arriving :settled settled))
       (unless shadow (fades/stamp-glints row v))
-      (put md-cache row [key v])
+      (when before
+        (for i kept (min (length v) (length (before :llines)))
+          (def was ((before :llines) i))
+          (when (deep= was (v i)) (put v i was))))
+      (def cut (if (zero? (settled :lines)) 0 (inc ((string/find-all "\n" below) (dec (settled :lines))))))
+      (put md-cache row
+           {:key key :llines v :shadow shadow :width width
+            :text (when arriving (string above (string/slice below 0 cut))) :settled (+ kept (settled :llines))})
       v)))
 
 (defn- blank? [s] (all theme/blank-byte? (string (or s ""))))
@@ -1430,12 +1456,12 @@
                        (some |(or ($ :rule) (not (blank? ($ :text)))) body)
                        [(block-pad-lline fill) ;body (block-pad-lline fill)]
                        @[])
-          nodes (map |(line-node $ width) (row-hover-llines row llines))
-          [lines plains facts] (element-rows (panel/panel {} ;nodes) width)
-          images (seq [n :in nodes :when ((n :line) :image)] [((n :rect) 1) ((n :line) :image)])
+          shown (row-hover-llines row llines)
+          [lines plains facts tops] (llines-rows shown width)
+          images (seq [[i l] :pairs shown :when (l :image)] [(tops i) (l :image)])
           # A line a stand-in owns (a call's error fold) answers for it.
-          refs (when (some |(($ :line) :owner) nodes)
-                 (mapcat |(array/new-filled (($ :rect) 3) (or (($ :line) :owner) row)) nodes))
+          refs (when (some |($ :owner) shown)
+                 (mapcat |(array/new-filled (length (line-rows $ width layout/plain-pen)) (or ($ :owner) row)) shown))
           b (display-block :retention (row :retention) :kind (row :kind) :row row :fill fill
                            :lines lines :plain-lines plains :facts facts :images images :refs refs)]
       (put block-cache row [key b])

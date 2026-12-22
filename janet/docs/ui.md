@@ -274,11 +274,13 @@ with the right padding past it.  The line stands on a ground of its own
 with; a heading's band, a code slab's ground and the table header's band
 are laid under the bar's segments (they fade into the canvas, and an
 inline chip keeps its own ground), not a panel's ground, which would
-force one colour under every segment.  A row's display block is a panel
-of its lines, a run's card a panel whose heading is its title line; their
-rows come out of `layout/strings` through the transcript's pen, their
-plain twin through `layout/plain-pen`, and where a picture's band or a
-listed call's rows stand is read off the arranged lines.  A Markdown
+force one colour under every segment.  A row's display block is its
+lines' own rows one under another: each line keeps its rows, painted and
+plain, so an arriving reply lays out only its new lines.  A run's card is a
+panel whose heading is its title line; its rows come out of
+`layout/strings` through the transcript's pen, their plain twin through
+`layout/plain-pen`, and where a listed call's rows stand is read off the
+arranged lines.  A Markdown
 table's rows are placed by `table/row-segs` in `table/widths` columns.
 A message clock's tooltip is a panel of bars.
 

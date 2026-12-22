@@ -4762,4 +4762,63 @@ print(json.dumps({"seen": seen}))
   (defn col [word] (some |(string/find word $) rows))
   (check (= (col "a") (col "b") (col "c")) (string/format "%q" rows)))
 
+(deftest "transcript: an arriving reply is drawn at every delta as a redraw of the whole of it"
+  # A delta reads the reply again from its last settled place only; what
+  # it draws must be what the whole text draws, wherever the text is cut.
+  (def reply (string/join
+               ["# Title" "" "A **lead** line, *soft" "wrapped* over [two](https://example.com/a)" "lines, 👩‍💻 and 日本." ""
+                "Setext" "======" "" "1. first" "2. second" "   more of it" "" "   ```janet" "   (def x 1)" "" "(at the margin)" "   ```" ""
+                "   - inner **bold" "     over a line**" "" "10. tenth" "" "- one" "- two | piped" "* three" "  1. deep" "+ four" "" "    indented" ""
+                "| a | b |" "|---|---|" "| `x` | a long cell that wraps in a narrow window |" "- not a | row" "- last" "" "| only |" "|:--|" "| one |" "- item" ""
+                "> quoted" "> - in a quote" ">" "> ```" "> code" "" "after" "```diff" "-old" "" "- not a list" "+new" "```" "- a list" "```" "" "broken<br>here" "and **on<br>" "it** goes" "" "after it" "- x<br>y" "- z<br>" "" "9. nine<br>more" "10. ten" ""
+                 "1. ```sh" "   ls" "   ```" "2. next" "" "- a" "  > - q" "  > | t | u |" "  > |---|---|" "  > | 1 | 2 | 3 |" "" "  b &mdash; c" ""
+                 "> | v | w |" "> |---|---|" "> | 3*4*5 | y |" "- after a quote" "    - deep" "        - deeper" "            - deepest" "" "```npm i``` and *" "" "```" "never closed" "" "text"]
+               "\n"))
+  (def old-profile (theme/effective-color-profile))
+  (defer (theme/set-color-profile! old-profile)
+    (theme/set-color-profile! :truecolor)
+    (each [kind width step] [[:text 100 5] [:text 44 13] [:reasoning 60 11]]
+      (defn row-of [text rev] @{:kind kind :role "assistant" :turn-id "t" :at-ms 0 :text text :text-rev rev})
+      (def detail (lay/scope :detail))
+      (put lay/scope :detail :developer)
+      (defer (put lay/scope :detail detail)
+        (def row (row-of @"" 0))
+        (defn drawn [r] (def b (lay/row-display-block r :width width)) [(b :lines) (b :plain-lines) (b :facts)])
+        (defn same? [note]
+          (def [_ got] (drawn row))
+          (def whole (row-of (string (row :text)) 0))
+          (put whole :hydrated (row :hydrated))
+          (check (deep= (drawn row) (drawn whole))
+                 (string/format "%s at %d of %d columns: %q" note (length (row :text)) width (take 3 (reverse got)))))
+        (var at 0)
+        (while (< at (length reply))
+          (def to (min (length reply) (+ at step)))
+          (buffer/push (row :text) (string/slice reply at to))
+          (put row :text-rev (inc (row :text-rev)))
+          (set at to)
+          (same? "arriving"))
+        (put row :hydrated true)
+        (put row :text (string reply))
+        (same? "done")
+        # A reset starts the text over.
+        (put row :hydrated nil)
+        (put row :text @"- other words")
+        (put row :text-rev (inc (row :text-rev)))
+        (same? "started over")))))
+
+(deftest "transcript: a delta of a long reply lays out its new lines only"
+  (def step "1. **Step** reads `a/b.py` with care.\n\n   ```python\n   def step(rows):\n       return rows\n   ```\n\n   - A bullet of it.\n\n")
+  (each [name reply] [["steps" (string/repeat step 160)]
+                      ["a tight list" (string/repeat "- The **first** bullet says `what` comes of it.\n" 400)]
+                      ["one code block" (string "```python\n" (string/repeat "def step(rows):\n    return rows\n\n" 500))]]
+    (def row @{:kind :text :role "assistant" :at-ms 0 :text (buffer reply) :text-rev 0})
+    (defn llines [] (lay/row-markdown-llines row (row :text) :width 100))
+    (def before (llines))
+    (buffer/push (row :text) "and more")
+    (put row :text-rev 1)
+    (def after (llines))
+    (def again (count (fn [[a b]] (not= a b)) (map tuple before after)))
+    (check (> (length before) 300) (string name ": a long reply"))
+    (check (<= again 2) (string/format "%s: %d of %d lines made again for one delta" name again (length before)))))
+
 (finish)

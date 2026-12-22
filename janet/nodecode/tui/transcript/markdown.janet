@@ -941,8 +941,11 @@
 (defn markdown-llines
   "TEXT's logical lines as the transcript draws an assistant or reasoning
   body.  SHADOW draws it under a shadow (a thought); WIDTH lets a table fall
-  back to records; ARRIVING holds back a table's unsettled rows."
-  [text &named shadow width arriving]
+  back to records; ARRIVING holds back a table's unsettled rows.  SETTLED, a
+  table, is given the last place no later text can change what stands above
+  and what follows reads the same on its own: :lines the lines of TEXT and
+  :llines the logical lines above it."
+  [text &named shadow width arriving settled]
   (var fence nil)
   # The quote depth the open fence stands in: its lines lose that many
   # `>' marks, and its slab stands after that many quote bars.
@@ -1018,6 +1021,10 @@
       (draw l head marks plain
             [(string bars (string/repeat " " under)) (filter |(<= ($ :end) (length bars)) marks)]))
     (array/clear paragraph))
+  (defn settles [at]
+    # The open paragraph is drawn first: a <br> in it adds llines.
+    (settle)
+    (when settled (put settled :lines at) (put settled :llines (length result))))
   (defn prose [source &named head marks depth starts plain fields]
     # Emit a line of prose: SOURCE after HEAD, in the open paragraph unless
     # it STARTS one.
@@ -1148,8 +1155,17 @@
         (heading-marker-end whole)
         (let [[marker-end level] (heading-marker-end whole)]
           (heading (strip-closing-hashes (string/slice whole marker-end)) level))
-        (or item (pos? depth)) (marked-line body)
-        (all theme/blank-byte? whole) (emit :text whole)
+        (or item (pos? depth))
+        (do
+          # A bullet at the margin, its line whole (a | still to come could
+          # make it a row of the table above).
+          (when (and item (zero? depth) (< index line-count) (index-of (in body 0) [42 43 45])) (settles (dec index)))
+          (marked-line body))
+        (all theme/blank-byte? whole)
+        (do (emit :text whole)
+          # What starts at the margin after a blank line is no part of what
+          # stands above it.
+          (when (and (< index line-count) (peg/match ~(if-not :s 1) (lines index))) (settles index)))
         # A line of its own over a row of = is a title.
         (and (nil? item-col) (< index line-count) (peg/match ~(* (between 0 3 " ") (some "=") (any " ") -1) (lines index))
              (not= index (inc (get (last paragraph) :index -1))))
