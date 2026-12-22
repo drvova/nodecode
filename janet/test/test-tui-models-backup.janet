@@ -1767,4 +1767,29 @@
   (def help ((slash/find-builtin "models") :help-detail))
   (check (string/find "sets this session's model, and the one new sessions start on, at once" help) help))
 
+(deftest "/models Backup at 30 columns: the question before a backup goes names it whole, on a second row"
+  (def saved (config/get-in ["providers" "acme" "models"]))
+  (config/set-in! ["providers" "acme" "models"] @[@{"id" "m1" "name" "Claude Sonnet 5.6"} @{"id" "m2" "name" "Claude Opus 5.5"}])
+  (config/invalidate)
+  (cells/api "POST" "/api/gateway/failover" {"chain" [{"provider" "acme" "model" "m1"} {"provider" "acme" "model" "m2"}]})
+  (def model (m/make-model :session-id "s-mb-30"))
+  (frame/update model (msg/window-size 30 10))
+  (each [label version] [["1. Claude Sonnet 5.6" "Sonnet 5.6"] ["2. Claude Opus 5.5" "Opus 5.5"]]
+    (dialog/set-dialog model nil)
+    (models/open-models-picker model :tab "backup")
+    (highlight model label)
+    (press model :enter)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (find |(string/find version $) rows) (string label ": the question says which\n" (string/join rows "\n")))
+    (check (= false (dialog/picker-highlighted-value (dialog/current model))) "on Keep it"))
+  # The rest of the name is no row of its own: one step down is the choice.
+  (press model :down)
+  (check (= true (dialog/picker-highlighted-value (dialog/current model))))
+  (press model :enter)
+  (check (deep= @["m1"] (map |($ "model") (config/get-in ["failover" "chain"]))) (string/format "%j" (config/get-in ["failover" "chain"])))
+  (dialog/set-dialog model nil)
+  (cells/api "POST" "/api/gateway/failover" {"chain" []})
+  (config/set-in! ["providers" "acme" "models"] saved)
+  (config/invalidate))
+
 (finish)

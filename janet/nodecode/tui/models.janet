@@ -934,7 +934,10 @@
                              (dialog/come-back-to model d)
                              (dialog/open-picker-dialog
                                model (string "Take out " name "?")
-                               [(row :label "Keep it" :value false) (row :label (string "Take out " name) :value true :tone :danger)]
+                               # The name read whole, over a second row on a narrow panel
+                               # that cuts the title before it: which one goes.
+                               [(row :label "Keep it" :value false)
+                                (row :label (string "Take out " name) :value true :tone :danger :wrap true)]
                                (fn [model yes]
                                  (dialog/back-to model d)
                                  (when yes
