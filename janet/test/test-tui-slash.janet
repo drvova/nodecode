@@ -3345,6 +3345,7 @@
   (check (and (> (length ls) 1) (all |(and (string/has-prefix? "    " $) (not= 32 ($ 4))) (array/slice ls 1)))
          (string "its rows start two past the option's name: " (string/format "%j" ls))))
 
+# Its own model: a window read is held for 5 s, the one a test before read too.
 (deftest "the footer's gauge, once it shows, stays at every wider width: a longer folder name joins only beside it"
   (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
   (def was-cwd (os/cwd))
@@ -3357,7 +3358,7 @@
     (def m (frame-model w 20))
     (put m :target @{"provider" "mock" "model" "mock-large" "effort" "medium"})
     (put (m :state) :session-usage @{:input 1 :output 1})
-    (put (m :state) :context-usage @{:input 5000 :cached 0 :cache-write 0 :provider "mock" :model "m"})
+    (put (m :state) :context-usage @{:input 5000 :cached 0 :cache-write 0 :provider "mock" :model "m-deep"})
     (def row (lay/plain-frame-row (footer-text m)))
     (set last-row row)
     (def gauge (string/find "━" row))
