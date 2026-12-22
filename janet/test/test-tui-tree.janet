@@ -242,6 +242,9 @@
   (check (= "Continue from turn 2: the head moves here; 1 turn stays as a branch."
             (tree/tree-move-sentence (by-id "t3") {:move :continue} @{:turn-id "t3"} [@{:calls @[] :span 0}] [(by-id "t3")]))
          "nothing to measure: no brackets")
+  # The picked turn's parent is where the head stands: no turn leaves, nothing for /redo.
+  (check (= "Rewind to before turn 2, files kept: its ask returns to the composer."
+            (tree/tree-move-sentence (by-id "t3") {:move :rewind} @{:turn-id "t3"} [] [])))
   (def rows (tree/tree-move-rows state @{:turn-id "t3"} {:move :continue} 200))
   (check (= 2 (length rows)) "two rows, so every option draws as many")
   (check (string/find "1 turn (10.0s) stays as a branch" (string/join (map |($ :text) (rows 0)))) "read off the graph")
@@ -1551,5 +1554,22 @@
   (frame/submit model)
   (check (= "say ok" (paint/session-display-title model nil))
          (string "the header names the fork by its new first prompt: " (paint/session-display-title model nil))))
+
+(deftest "tree: a rewind onto another branch promises no /redo, and names the turns that join the head's line"
+  (defn turn [id at parent on-chain & kvs]
+    (merge @{"kind" "user_message" "turn_id" id "log_position" at "turn_number" at "on_head_chain" on-chain
+             "prompt" (string "ask " id) "parent_turn_id" (or parent :null)} (table ;kvs)))
+  (def state (tree/tree-fold-index
+               @[(turn "t1" 1 nil true) (turn "a" 2 "t1" true) (turn "a2" 3 "a" true "is_head" true)
+                 (turn "b" 4 "t1" false) (turn "c" 5 "b" false) (turn "d" 6 "c" false)]))
+  (defn said [id]
+    (string/join (map |(string/join (map (fn [x] (x :text)) $)) (tree/tree-move-rows state @{:turn-id id} {:move :rewind} 400)) ""))
+  (check (= "Rewind to before turn 5, files kept: its ask returns to the composer; 2 turns stay as a branch in /tree; 1 turn joins the head line."
+            (said "c")) (said "c"))
+  (check (string/find "; 2 turns stay as a branch in /tree; 2 turns join the head line." (said "d")) (said "d"))
+  # Its parent on the head's own line: /redo returns from there.
+  (check (= "Rewind to before turn 4, files kept: its ask returns to the composer; 2 turns leave the head line (/redo brings them back)."
+            (said "b")) (said "b"))
+  (check (string/find "; 1 turn leaves the head line (/redo brings it back)." (said "a2")) (said "a2")))
 
 (finish)

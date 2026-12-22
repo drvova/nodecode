@@ -764,10 +764,14 @@
 (defn tree-move-sentence
   "OPTION's move on NODE, the turn of picked row VALUE, in a sentence: where
   the head goes, the turns it takes off the head's line (LEAVING) and puts
-  on it (JOINING), and the files."
+  on it (JOINING), and the files.  A rewind along the head's own line is
+  /redo's to take back; one that puts turns on it goes to another branch,
+  where /redo has nowhere to return to (checkpoint/redo-origin): the turns
+  left are reached in /tree."
   [node option value leaving joining]
   (def name (tree-move-name node))
   (def count (length leaving))
+  (defn joined [n] (string "; " (util/plural n "turn") " join" (if (= 1 n) "s" "") " the head line"))
   (if (= :continue (option :move))
     (string "Continue from " name ": the head moves here"
             (if (empty? leaving) ""
@@ -779,7 +783,8 @@
                 (string "; " (util/plural count "turn")
                         (if (empty? what) "" (string " (" (string/join what ", ") ")"))
                         " stay" (if (= 1 count) "s" "") " as a branch")))
-            (if (> (length joining) 1) (string "; " (length joining) " turns join the head line") "")
+            # The turn continued from is named already: said when others come with it.
+            (if (> (length joining) 1) (joined (length joining)) "")
             ".")
     # What tells the two rewinds apart comes first: a narrow panel keeps it.
     (string "Rewind to before " name ", "
@@ -787,8 +792,14 @@
               (cond (not (option :restore-files)) "files kept"
                     (int? files) (string (util/plural files "file") " restored")
                     "its files restored"))
-            ": its ask returns to the composer; "
-            (util/plural count "turn") " leave" (if (= 1 count) "s" "") " the head line (/redo brings " (if (= 1 count) "it" "them") " back).")))
+            ": its ask returns to the composer"
+            (cond (zero? count) ""
+                  (empty? joining)
+                  (string "; " (util/plural count "turn") " leave" (if (= 1 count) "s" "")
+                          " the head line (/redo brings " (if (= 1 count) "it" "them") " back)")
+                  (string "; " (util/plural count "turn") " stay" (if (= 1 count) "s" "") " as a branch in /tree"))
+            (if (empty? joining) "" (joined (length joining)))
+            ".")))
 
 (defn- tree-move-lines
   "OPTION's sentence on the turn whose row VALUE was picked in STATE's
