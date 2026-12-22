@@ -765,10 +765,16 @@
   the loosest of the lanes' own per-image ceilings."
   1600)
 
+(def- uncounted-fields
+  "What a block carries that is no text the model reads: the provider's
+  signatures, and the digest a signed block is bound to (anthropic-prefix)."
+  ["signature" "thought_signature" "reasoning_prefix"])
+
 (defn estimate-tokens
   "The request-shaped token estimate of SYSTEM, MESSAGES and TOOLS: a token
-  per four characters of their JSON, each image charged as an image
-  (image-estimated-tokens) rather than as the base64 it serializes to."
+  per four characters of their JSON, less a block's uncounted-fields, each
+  image charged as an image (image-estimated-tokens) rather than as the
+  base64 it serializes to."
   [system messages tools]
   (var chars (+ (length (json/encode (or system ""))) (length (json/encode (or messages @[])))
                 (length (json/encode (or tools @[])))))
@@ -777,7 +783,10 @@
     (each b (or (m "content") [])
       (when (= "image" (b "type"))
         (-= chars (length (or (b "data") "")))
-        (++ images))))
+        (++ images))
+      # The field as it stands in the block's JSON: {"k":v} is "k":v, and one more.
+      (each k uncounted-fields
+        (when-let [v (b k)] (-= chars (dec (length (json/encode {k v}))))))))
   (+ (math/ceil (/ (max 0 chars) 4)) (* images image-estimated-tokens)))
 
 # ------------------------------------------------------ the window belief

@@ -253,4 +253,16 @@
                                       "payload" @{"content" @[@{"type" "image" "mime" "image/png" "data" (string/repeat "A" 400000)}]}}))
   (check (< 1000 picture 3000) (string "an image's size: " picture)))
 
+(deftest "a reply's signature and prefix digest are no part of its size"
+  (defn sized [extra]
+    (context/fact-tokens
+      @{"type" "turn.assistant_message_completed" "seq" 1 "turn_id" "t"
+        "payload" @{"blocks" [(merge @{"type" "thinking" "text" "The user mistyped a command."} extra)
+                              @{"type" "text" "text" "Did you mean /fork?"}]}}))
+  (def bare (sized {}))
+  (check (< 20 bare 60) (string "a short reply: " bare))
+  (check (= bare (sized {"signature" (string/repeat "Eq+/" 250) "reasoning_prefix" (string/repeat "a" 64)}))
+         "a signed block sizes as the same block unsigned")
+  (check (= bare (sized {"thought_signature" (string/repeat "Eq+/" 250)})) "on the other wire too"))
+
 (finish)

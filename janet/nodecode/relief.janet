@@ -37,8 +37,8 @@
         turn-eviction-kind (set relief p)
         "turn.assistant_message_completed"
         (let [blocks (or (p "blocks") [])
-              whole (context/estimate-tokens blocks)
-              bare (context/estimate-tokens (filter |(not= "thinking" ($ "type")) blocks))]
+              whole (context/fact-tokens e)
+              bare (context/fact-tokens (merge e {"payload" (merge p {"blocks" (filter |(not= "thinking" ($ "type")) blocks)})}))]
           (array/push rounds @[(e "seq") whole bare bare 1]))
         "turn.tool_result"
         (when-let [r (last rounds)]
@@ -50,7 +50,7 @@
           (++ (r 4)))
         "turn.input_committed"
         (when-let [r (last rounds)]
-          (def whole (context/estimate-tokens (or (p "content") [])))
+          (def whole (context/fact-tokens e))
           (each i [1 2 3] (+= (r i) whole))
           (++ (r 4))))))
   (def watermark (or (get relief "watermark") 0))
