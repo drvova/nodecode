@@ -540,6 +540,15 @@
                                                    (number 2) ":" (number 2) ":" (number 2)) iso))]
     (os/mktime {:year y :month (dec mo) :month-day (dec d) :hours h :minutes mi :seconds sec})))
 
+(defn- backup-test-words
+  "How ENTRY's newest test (Test backups) went, `✓ 0.6 s' or `✗ ' and why
+  not, or nil when none is known."
+  [entry]
+  (def tested (get entry "tested"))
+  (when (dictionary? tested)
+    (if (tested "ok") (string "✓ " (string/format "%.1f" (or (tested "seconds") 0)) " s")
+      (string "✗ " (tested "reason")))))
+
 (defn backup-record-words
   "What history says of ENTRY, one backup of the route's chain: how its
   newest test (Test backups) went, how long ago a turn last used it, and how
@@ -548,12 +557,8 @@
   [entry]
   (def at (iso-seconds (entry "answered_at")))
   (def tried (or (entry "tried") 0))
-  (def tested (get entry "tested"))
-  (string (if (dictionary? tested)
-            (string "tested " (if (tested "ok") (string "✓ " (string/format "%.1f" (or (tested "seconds") 0)) " s")
-                                (string "✗ " (tested "reason")))
-                    " · ")
-            "")
+  (def tested (backup-test-words entry))
+  (string (if tested (string "tested " tested " · ") "")
           (if at (string "last used " (util/duration-text (- (os/time) at) :coarse true) " ago") "not used yet")
           (if (pos? tried) (string " · rescued " (or (entry "rescued") 0) "/" tried) "")))
 
@@ -581,6 +586,8 @@
           (own :label (string (inc i) ". " (named b))
                # The provider last: the label names the model already.
                :detail (string (backup-record-words b) " · " (b "provider"))
+               # Narrow, the answer still stands beside the name, its mark alone at the least.
+               :detail-narrow (when-let [t (backup-test-words b)] [t (string/slice t 0 (length "✓"))])
                # The backup itself, not only its place: the one that takes
                # its place is another row (a click that ran one is not
                # taken for a click on the next).

@@ -1416,7 +1416,7 @@
   (def good (find |(string/find "1. good-model-name" $) shown))
   (def bad (find |(string/find "2. bad-model-name" $) shown))
   (check (and good (string/find "tested ✓" good)) (string/join shown "\n"))
-  (check (and bad (string/find "tested ✗" bad)) (string/join shown "\n"))
+  (check (and bad (string/find "✗ HTTP 401" bad)) (string/join shown "\n"))
   (dialog/set-dialog model nil)
   (cells/api "POST" "/api/gateway/failover" {"chain" []})
   ((mk :close)))
@@ -2101,5 +2101,34 @@
         (when (>= w 42) (check (not (empty? at)) text))
         (when (= w 60) (check (= 6 (length at)) (string "with room every row has its size: " text)))
         (dialog/set-dialog model nil)))))
+
+(deftest "/models Backup: a tested backup's row says how it went on a narrow window too, ✓ or ✗ beside its whole name"
+  (def was models/api-call)
+  (set models/api-call (fn [model method path body then]
+                         (then model (case path
+                                       "/api/gateway/models" @{"models" @[@{"provider" "a" "model" "o" "name" "Claude Opus 5.5"}
+                                                                          @{"provider" "a" "model" "h" "name" "Claude Haiku 5.5"}]}
+                                       "/api/gateway/failover"
+                                       @{"chain" @[@{"provider" "a" "model" "o" "tested" @{"ok" true "seconds" 0.6}}
+                                                   @{"provider" "a" "model" "h" "tested" @{"ok" false "reason" "timed out after 20 s"}}]
+                                         "triggers" @[@{"id" "t" "label" "rate limit" "on" true}]}
+                                       @{}))))
+  (defer (set models/api-call was)
+    (defn row-of [w n]
+      (def model (m/make-model :session-id "s-mb-marks"))
+      (frame/update model (msg/window-size w 24))
+      (models/open-models-picker model :tab "backup")
+      (def shown (map mouse/plain-frame-row (frame/compose-frame model)))
+      (dialog/set-dialog model nil)
+      (or (find |(string/find (string n ". Claude") $) shown) (string/join shown "\n")))
+    (each w (range 34 81)
+      (check (peg/find '(* "1. Claude Opus 5.5" (some " ") (? "tested ") "✓") (row-of w 1)) (string w ": " (row-of w 1)))
+      (check (peg/find '(* "2. Claude Haiku 5.5" (some " ") (? "tested ") "✗") (row-of w 2)) (string w ": " (row-of w 2))))
+    (check (peg/find '(* (some " ") "✓ 0.6 s") (row-of 40 1)) (row-of 40 1))
+    (check (string/find "✗ time" (row-of 40 2)) (row-of 40 2))
+    (check (string/find "✗ timed out after 20 s" (row-of 56 2)) (string "the reason whole where it fits: " (row-of 56 2)))
+    (check (string/find "tested ✓ 0.6 s" (row-of 46 1)) (row-of 46 1))
+    # No room for a mark: the name whole, no more.
+    (check (string/find "1. Claude Opus 5.5" (row-of 30 1)) (row-of 30 1))))
 
 (finish)

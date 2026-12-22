@@ -68,7 +68,10 @@
   :mark-tone :tone :value :heading, :search (more words a query matches,
   not shown), :uncounted (left out of the title's count), and live-only
   :badge [TEXT TONE], :label-narrow (the label said shorter, shown whole
-  where the label and its badge do not fit the row), :cut-tight (a label cut
+  where the label and its badge do not fit the row), :detail-narrow
+  ([WORDS MARK], what stands for the detail where no part of it fits: its
+  first part said shorter, cut where it must be, and where even that has
+  no room its mark alone), :cut-tight (a label cut
   at its column's end, not back to a word's start),
   :prefix [FIELD OFFSET TEXT], :detail-yields (a detail that only
   qualifies the label, dropped before the label is cut), :no-size (a label
@@ -847,6 +850,13 @@
                             [;(string/find-all " · " detail) ;(if parts-only [] (string/find-all "  " detail))])))
   (reverse (distinct (map |(string/slice detail 0 $) ends))))
 
+(defn- row-detail-heads
+  "The forms ROW's DETAIL takes whole in less room than it asks, longest
+  first: its leading parts (`detail-heads'), then its shorter words
+  (:detail-narrow)."
+  [row detail]
+  [;(detail-heads detail) ;(if-let [[words] (row :detail-narrow)] [words] [])])
+
 (defn dialog-entry-segs
   "One list row: the primary column in the accent while selected, the
   system tone otherwise, trailing fields muted, two spaces between columns."
@@ -896,7 +906,7 @@
     (def most (cond (and header (> (theme/text-display-width header) left))
                     (when-let [h (find |(<= (theme/text-display-width $) left) (detail-heads header))] (parts h))
                     (and under (not (empty? under))) (min ;(map |(parts-in $ left) under))))
-    (def heads (filter |(or (nil? most) (<= (parts $) most)) [detail ;(detail-heads detail)]))
+    (def heads (filter |(or (nil? most) (<= (parts $) most)) [detail ;(row-detail-heads row detail)]))
     (def whole (find |(<= (theme/text-display-width $) left) heads))
     (cond (= most 0) ""
           whole whole
@@ -905,8 +915,8 @@
           # list writes one.
           (and (row :detail-path) (detail-fits left))
           (let [p (text/clip-path detail left)] (if (string/has-prefix? "/…/" p) (string/slice p 1) p))
-          (detail-fits left) (if most (last heads) detail)
-          ""))
+          (detail-fits left) (if most (last heads) (get-in row [:detail-narrow 0] detail))
+          (get-in row [:detail-narrow 1] "")))
 
   # The column a tucked detail's label ends at, or false.
   (var tucked false)
@@ -946,7 +956,7 @@
     # detail-fits below) is left out before the label is cut, so the label
     # has the row.
     (when (and room (not run-on) (pos? (length detail)) (not (row :detail-segs)))
-      (def whole [detail ;(detail-heads detail)])
+      (def whole [detail ;(row-detail-heads row detail)])
       (defn whole-in [left] (find |(<= (theme/text-display-width $) left) whole))
       (def aligned (detail-in (- (room-past-key) (columns 1) 2)))
       # A short label whose detail the column leaves no whole part of
@@ -966,7 +976,9 @@
       (def tuck (and (empty? aligned) (not header) (< label-width (columns 1))
                      (whole-in (- (room-past-key) tuck-at 2))))
       (set tucked (and tuck tuck-at))
-      (set detail (or tuck aligned)))
+      (set detail (or tuck aligned))
+      # Nor is a name cut for its detail's shorter words.
+      (when (and (> label-width (columns 1)) (index-of detail (or (row :detail-narrow) []))) (set detail "")))
     (def free (and room (zero? (length detail)) (not (row :detail-segs)) (room-past-key)))
     # Never past the row: a label column wider than what the row leaves
     # (no detail beside it at 40) is cut here, its badge kept, rather
@@ -1955,7 +1967,7 @@
               (def detail-left (- room key-room (columns 1) 2))
               (def fragments (and (not report)
                                   (all (fn [r] (def d (string (or (r :detail) "")))
-                                         (> (theme/text-display-width (or (last (detail-heads d)) d)) detail-left))
+                                         (> (theme/text-display-width (or (last (row-detail-heads r d)) d)) detail-left))
                                        (filter |(and (detailed? $) (not ($ :detail-segs))) (dialog :rows)))))
               # (Only the labels that size the column count: a yielding
               # row's long one -- the roster's `+ Install a distribution'
@@ -1965,6 +1977,12 @@
                               (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0)
                                  (if (report-rows? (dialog :rows)) (+ 2 dialog-detail-least) 8))))
               (when (< (columns 1) floor) (put columns 1 floor))
+              # Rows whose detail has shorter words (:detail-narrow) keep
+              # their names whole beside the shortest of them, where both fit.
+              (def short (seq [[w r] :in (map tuple widths (dialog :rows)) :when (r :detail-narrow)]
+                           [(w 1) (theme/text-display-width (last (r :detail-narrow)))]))
+              (def names (max 0 ;(map first short)))
+              (when (>= (- room key-room names 2) (max 0 ;(map last short))) (put columns 1 (max names (columns 1))))
               # :no-size names (cut at the column the others set) take
               # what their own details leave, their details in one column.
               (when-let [own (seq [[w r] :in (map tuple widths (dialog :rows)) :when (r :no-size)] [(w 1) r])
@@ -2041,7 +2059,7 @@
                                    :when (and (detailed? r) (not (r :detail-yields)) (not (r :no-size))
                                               (not (r :detail-segs)) (not (r :heading)) (< (w 1) (columns 1)))
                                    :let [d (string (or (r :detail) ""))]]
-                               [(w 1) [d ;(detail-heads d)]])))
+                               [(w 1) [d ;(row-detail-heads r d)]])))
             (if (zero? total)
               (let [field-label (empty-list-text dialog)]
                 # Wrapped over the body's rows, an … where they run out.
