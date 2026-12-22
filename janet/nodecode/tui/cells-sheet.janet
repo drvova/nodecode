@@ -136,8 +136,10 @@
    ;(if-let [d (r "folder")] [["Folder: " :muted (util/home-abbreviated d)]] [])])
 
 (defn open-cells-sheet
-  "/cells: every cell, the chosen one laid open; the hub's on its tab."
-  [model]
+  "/cells: every cell, the chosen one laid open; the hub's on its tab.
+  CHOOSE, asked once with the model and the cells' rows when they are read,
+  gives the name of the one the sheet opens on; it may close the sheet."
+  [model &named choose]
   (def s (sheet/open-list-sheet model "Cells · Home" @[] cell-detail
                                 [["space" "on/off"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
                                 :empty-label "Reading the cells…"))
@@ -187,11 +189,16 @@
     (sheet/list-sheet-move s 0)
     (when (and (= tab :hub) (s :hub-stale))
       (sheet/sheet-flash s (string "This is the copy last read: " (s :hub-stale)) :muted)))
+  (var wanted choose)
   (defn load [model answer]
+    (def named (when (and wanted (= s (dialog/current model)) (not (answer :error)))
+                 (def pick wanted)
+                 (set wanted nil)
+                 (pick model (or (answer "cells") []))))
     (when (= s (dialog/current model))
       (if (answer :error) (put s :empty-label (answer :error))
         (do (def chosen (sheet/list-sheet-chosen s))
-            (def was (when (and (= :home (s :tab)) chosen (chosen :row)) (chosen :value)))
+            (def was (or named (when (and (= :home (s :tab)) chosen (chosen :row)) (chosen :value))))
           (put s :home-items @[(new-cell-item) ;(cell-items answer)])
           (when (= :home (s :tab))
             (put s :items (s :home-items)) (put s :empty-label "No cells")

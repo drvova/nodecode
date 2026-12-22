@@ -2613,8 +2613,8 @@
   (check (dialog/current model) "the dialog stays: there was no row to take")
   (check (empty? picked) "nothing taken")
   (press model :escape)
-  (press model "/") (type-string model "cells foo") (press model :enter)
-  (check (string/find "/cells takes new NAME" (status-said model)) (status-said model)))
+  (press model "/") (type-string model "cells foo bar") (press model :enter)
+  (check (string/find "/cells takes a cell's NAME" (status-said model)) (status-said model)))
 
 (deftest "the session a folder's shell was left on is kept for -c, per folder"
   (gw/note-left-session! "/work/a" "s-one")
@@ -3231,7 +3231,7 @@
   (check (nil? (composer/composer-ghost-remainder model)) "a command that takes nothing ghosts nothing"))
 
 (deftest "slash: /cells and /gateway usage lines name what their refusals do"
-  (check (string/has-prefix? "Usage: /cells [new NAME|new WHAT IT DOES] · " (slash/usage-text "cells")) (slash/usage-text "cells"))
+  (check (string/has-prefix? "Usage: /cells [on NAME|off NAME|new NAME|new WHAT IT DOES] · " (slash/usage-text "cells")) (slash/usage-text "cells"))
   (check (string/has-prefix? "Usage: /gateway [setup [CHANNEL]] · " (slash/usage-text "gateway")) (slash/usage-text "gateway"))
   (def model (frame-model 100 30))
   (commands/execute-slash-command model "/gateway zz")
@@ -5488,8 +5488,8 @@
 
 (deftest "slash: /cells with a word that is no choice names that word, and a slip on new is told so"
   (def model (frame-model 100 30))
-  (each [line said] [["/cells nope" "No choice named “nope”: /cells takes new NAME, or new and what it should do; /cells alone opens the sheet"]
-                     ["/cells nwe foo" "No choice named “nwe”: did you mean “new”? /cells takes new NAME, or new and what it should do; /cells alone opens the sheet"]]
+  (each [line said] [["/cells nope x" "No choice named “nope”: /cells takes a cell's NAME, on NAME, off NAME, new NAME, or new and what it should do; /cells alone opens the sheet"]
+                     ["/cells nwe foo" "No choice named “nwe”: did you mean “new”? /cells takes a cell's NAME, on NAME, off NAME, new NAME, or new and what it should do; /cells alone opens the sheet"]]
     (editor/reset (model :editor))
     (put model :composer-status nil)
     (commands/execute-slash-command model line)
@@ -6958,5 +6958,49 @@
     (check (rows-carry? frame "enter  open") (string w "x" h ":\n" (string/join frame "\n")))
     (check (rows-carry? frame "esc  close") (string w "x" h ": and the way out"))
     (press model :escape)))
+
+(deftest "slash: /cells on NAME and off NAME turn a cell from the line, and /cells NAME opens the sheet on it"
+  (def was commands/api-call)
+  (def was-sheet cells-sheet/api-call)
+  (def posts @[])
+  (def rows @[@{"name" "board" "on" true "started" true "source" "shipped" "description" "Boards"}
+              @{"name" "cron" "on" false "source" "shipped" "description" "Jobs"}
+              @{"name" "kit" "on" true "started" true "kept" "cron needs it" "source" "shipped" "description" "Kit"}])
+  (defn answer [model method path body then]
+    (then model (cond (= path "/api/gateway/cells/hub") @{"cells" @[]}
+                      (= method "GET") @{"cells" rows}
+                      (= "kit" (body "name")) @{:error "kit stays on: cron needs it"}
+                      (do (array/push posts body) @{"cells" rows "text" (string (body "name") " is " (if (body "on") "on" "off"))}))))
+  (set commands/api-call answer)
+  (set cells-sheet/api-call answer)
+  (defer (do (set commands/api-call was) (set cells-sheet/api-call was-sheet))
+    (def model (frame-model 100 30))
+    (defn run [line]
+      (editor/reset (model :editor)) (dialog/set-dialog model nil) (put model :composer-status nil) (array/clear posts)
+      (commands/execute-slash-command model line))
+    (each [line body said] [["/cells on cron" {"name" "cron" "on" true} "cron is on"]
+                            ["/cells OFF Board" {"name" "board" "on" false} "board is off"]]
+      (run line)
+      (check (deep= @[body] posts) (string line ": " (string/format "%q" posts)))
+      (check (= said (status-said model)) (string line ": " (status-said model)))
+      (check (= "" (editor/value (model :editor))) (string line ": the line is done with")))
+    (run "/cells on board")
+    (check (empty? posts) "one already on is not turned again")
+    (check (= "board is already on" (status-said model)) (status-said model))
+    (each [line why] [["/cells on nope" "No cell named “nope”: /cells alone lists them, and /cells new NAME makes one"]
+                      ["/cells on" "/cells: on takes a cell's NAME: /cells on NAME"]
+                      ["/cells off cron board" "/cells: off does not take “board”: /cells off NAME takes one cell"]
+                      ["/cells off kit" "Kit stays on: cron needs it"]
+                      ["/cells nope" "No cell named “nope”: /cells alone lists them, and /cells new NAME makes one"]
+                      ["/cells nwe" "No cell named “nwe”: did you mean “new”? /cells alone lists them, and /cells new NAME makes one"]]
+      (run line)
+      (check (empty? posts) (string line ": nothing is turned"))
+      (check (= why (status-said model)) (string line ": " (status-said model)))
+      (check (nil? (dialog/current model)) (string line ": no sheet stays open"))
+      (check (= line (editor/value (model :editor))) (string line ": the line stays to fix")))
+    (each name ["cron" "kit"]
+      (run (string "/cells " name))
+      (check (dialog/current model) "the sheet opens")
+      (check (= name (get (sheet/list-sheet-chosen (dialog/current model)) :value)) (string "on " name)))))
 
 (finish)

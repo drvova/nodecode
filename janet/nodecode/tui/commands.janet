@@ -2027,6 +2027,54 @@
     (admin-call model (string "image-" verb) [name]
                 (fn [model text error-p] (if error-p (refuse model text) (show model (util/capitalized (string/trim text)) :wrap true))))))
 
+(defn- cell-named
+  "The row of ROWS, the cells there are, that TYPED names, or nil with
+  /cells' refusal said and its line, ARGS after it, put back.  VERBS: the
+  words /cells takes where TYPED stands, a slip on one told so."
+  [model rows typed args &opt verbs]
+  (def names (map |($ "name") rows))
+  (def [name near] (verbs/resolve-choice typed [;names ;(or verbs [])]))
+  (or (find |(= name ($ "name")) rows)
+      (do (refuse-args model "cells" args
+                       (verbs/no-such-text "cell" typed "/cells alone lists them, and /cells new NAME makes one" :near near))
+        nil)))
+
+(defn- open-cell-named
+  "/cells NAME: the sheet opened on that cell, or closed over the refusal."
+  [model args]
+  (cells-sheet/open-cells-sheet
+    model :choose (fn [model rows]
+                    (get (or (cell-named model rows (string/trim args) args ["new"])
+                             (dialog/dismiss-dialog model nil)) "name"))))
+
+(defn- switch-cell-typed
+  "/cells on NAME and /cells off NAME (VERB): the sheet's switch from the
+  line, its answer said; a cell the organism refuses to turn keeps the line."
+  [model verb args]
+  (def [words why] (verbs/typed-words args "cells"))
+  (def name (get words 1))
+  (def usage (string "/cells " verb " NAME"))
+  (defn refuse [text] (refuse-args model "cells" args text))
+  (cond why (refuse why)
+        (nil? name) (refuse (verbs/missing-word-text verb "a cell's NAME" usage :command "cells"))
+        (> (length words) 2) (refuse (verbs/extra-words-text verb (array/slice words 2) (string usage " takes one cell") :command "cells"))
+        (let [work @{}
+              turning (= verb "on")]
+          (composer/show-work model work (string "Turning " name " " verb "…"))
+          (defn done [] (composer/show-work model work))
+          (api-call
+            model "GET" "/api/gateway/cells" nil
+            (fn [model answer]
+              (def row (unless (answer :error) (cell-named model (or (answer "cells") []) name args)))
+              (cond (answer :error) (do (done) (refuse (answer :error)))
+                    (nil? row) (done)
+                    (and (= turning (truthy? (row "on"))) (not (row "failures")) (not (row "refused")))
+                    (do (done) (composer/say-late model (string (row "name") " is already " verb)))
+                    (api-call model "POST" "/api/gateway/cells" {"name" (row "name") "on" turning}
+                              (fn [model v]
+                                (done)
+                                (if (v :error) (refuse (v :error)) (composer/say-late model (v "text")))))))))))
+
 (defn- step-checkpoint
   "/undo or /redo (DIRECTION): a refusal keeps the line typed, to send again."
   [model direction]
@@ -2731,11 +2779,13 @@
                           (def words (string/trim (or args "")))
                           # Its one choice in any case, or begun (`ne'), as every command's is.
                           (def first-word (first (string/split " " words)))
-                          (def [verb near] (verbs/resolve-choice first-word ["new"]))
+                          (def [verb near] (verbs/resolve-choice first-word ["new" "on" "off"]))
                           (cond (empty? words) (do (cells-sheet/open-cells-sheet model) [model nil])
+                                (index-of verb ["on" "off"]) (do (switch-cell-typed model verb args) [model nil])
+                                (and (nil? verb) (= words first-word)) (do (open-cell-named model args) [model nil])
                                 verb
                                 (do (cells-sheet/cells-new model ;(format/new-cell-words (string/slice words (length first-word)))) [model nil])
-                                (do (refuse-args model "cells" args (verbs/no-such-text "choice" first-word "/cells takes new NAME, or new and what it should do; /cells alone opens the sheet" :near near))
+                                (do (refuse-args model "cells" args (verbs/no-such-text "choice" first-word "/cells takes a cell's NAME, on NAME, off NAME, new NAME, or new and what it should do; /cells alone opens the sheet" :near near))
                                   [model nil])))
                 "generations" (bare "generations" cells-sheet/open-generations-sheet)
                 "settings" (bare "settings" (fn [model] (open-settings model)))
