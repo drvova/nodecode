@@ -2719,6 +2719,11 @@
                               (refuse-args model "btw" (string/trim args)
                                            |(or (home/rewound-text $ "Nothing to ask about")
                                                 (string "Nothing to ask about yet: /" (said-name "btw") " answers over this session's turns, and it has none")))
+                              # The gateway's cap, said before the pane opens over the line.
+                              (> (util/char-count (string/trim args)) verbs/btw-question-cap)
+                              (refuse-args model "btw" (string/trim args)
+                                           (string "/" (said-name "btw") " takes at most " (util/grouped verbs/btw-question-cap)
+                                                   " characters: this is " (util/grouped (util/char-count (string/trim args)))))
                               (home/open-btw model (string/trim args)))
                         [model nil])
                 "doctor" (bare "doctor" home/run-doctor)
