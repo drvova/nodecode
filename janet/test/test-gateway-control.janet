@@ -2085,4 +2085,16 @@
     (check (= "current" (get-in (row-of d "s-AGED0003") [:badge 0])))
     (check (= "s-AGED0002" (dialog/picker-highlighted-value d)) "Enter goes back to the one left last")))
 
+(deftest "doctor counts the sessions the list counts: one opened and left with no prompt adds none"
+  (defn counted []
+    [(scan-number ((find |(= "sessions" ($ "key")) (cells/api "GET" "/api/gateway/health")) "detail"))
+     ((cells/api "GET" "/api/gateway/sessions?limit=300&total=1") "total")])
+  (def [before listed] (counted))
+  (check (= before listed) (string before " in /doctor, " listed " in the list"))
+  (def sid (turn/new-session :cwd (workspace)))
+  (check (store/session (st) sid) "the empty session is in the store")
+  (check (deep= [before before] (counted)) (string/format "from %d to %j" before (counted)))
+  (store/append (st) sid "turn.input_committed" {"message" "Say the word green" "disposition" "started"} :turn-id "t-green")
+  (check (deep= [(inc before) (inc before)] (counted)) (string/format "with a prompt it counts: %j" (counted))))
+
 (finish)

@@ -1720,8 +1720,9 @@
                   owner (fact "gateway" "gateway" (string "on — takes the organism over when pid " owner " closes"))
                   (fact "gateway" "gateway" "on, but nothing serves the store" :tone :warn
                         :remedy "`nodecode gateway' says where it stands, `nodecode gateway logs' why"))))
-  # What this store holds: orientation, not a problem.
-  (array/push out (fact "sessions" "sessions" (string (if (organism/state :store) (length (store/sessions (st))) 0))))
+  # The sessions this store holds, as the list counts them (none for one
+  # nothing was said in): orientation, not a problem.
+  (array/push out (fact "sessions" "sessions" (string (if (organism/state :store) (last (newest-sessions (store/sessions (st)) 0)) 0))))
   # What the exact request bodies take, beside what they were as sent and the cap.
   (def [bytes n size] (observe/request-bodies-size))
   (when (pos? n)
