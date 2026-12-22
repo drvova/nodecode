@@ -759,10 +759,19 @@
   "An aligned table behind │ separators, the header bold on a band, its
   cells wrapped in their columns when the widest do not fit CONTENT-WIDTH; a
   table whose columns cannot all keep their floors (table-column-floors)
-  becomes one key/value record per row."
+  becomes one key/value record per row.  A row of more cells than the header
+  has (a | its writer left bare) keeps them all, the last column holding
+  what is over with its | between."
   [header-line separator-line row-lines &named content-width]
   (def header (map table-cell (table-row-cells header-line)))
-  (def rows (map |(map table-cell (table-row-cells $)) row-lines))
+  (def most (length header))
+  (defn row-cells [line]
+    (def cells (table-row-cells line))
+    (while (and (> (length cells) most) (empty? (last cells))) (array/pop cells))
+    (if (> (length cells) most)
+      [;(array/slice cells 0 (dec most)) (string/join (array/slice cells (dec most)) " | ")]
+      cells))
+  (def rows (map |(map table-cell (row-cells $)) row-lines))
   (def labels (map |(string/replace-all "\n" " " (first $)) header))
   (def values (cell-line-rows rows))
   (def grid [;(cell-line-rows [header]) ;values])

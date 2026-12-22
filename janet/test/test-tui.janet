@@ -4727,4 +4727,15 @@ print(json.dumps({"seen": seen}))
   (check (deep= @["   ▌ x"] (rows "> x\n> | a | b |" 60 true)) "an arriving header waits for its separator, as one out of a quote does")
   (check (deep= @["   a │ b" "   1 │ 2" "" "   ▌ x | y"] (rows "| a | b |\n|---|---|\n| 1 | 2 |\n> x | y" 60)) "a quote under a table is no row of it"))
 
+(deftest "markdown: a table row of more cells than its header keeps every one of them, in its last column"
+  (def src "| Option | Type | Default |\n|---|---|---|\n| mode | \"fast\" | \"slow\" | \"quick\" |\n| size | number | 10 | |")
+  (defn texts [w] (map |(string/trimr ($ :text)) (filter |(not ($ :rule)) (md/markdown-llines src :width w))))
+  (check (deep= @["Option │ Type   │ Default" `mode   │ "fast" │ "slow" | "quick"` "size   │ number │ 10"] (texts 80)) (string/format "%q" (texts 80)))
+  (def records (string/join (texts 20) "\n"))
+  (check (not (string/find "│" records)) (string "20 columns: records\n" records))
+  (each word ["mode" `"fast"` `"slow"` `"quick"` "size" "number" "10"]
+    (check (string/find word records) (string word " is on screen:\n" records)))
+  (def one (map |(string/trimr ($ :text)) (md/markdown-llines "| Rule |\n|---|\n| a | b |" :width 60)))
+  (check (deep= @["Rule" "a | b"] one) (string/format "a table of one column too: %q" one)))
+
 (finish)
