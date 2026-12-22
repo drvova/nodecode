@@ -209,34 +209,28 @@
               (cells/run-row (string "Take back " (or (person "name") pid)) (string "/channels unpair " pid)
                              :detail (string id ", id " pid)))]))
 
+(def- channels-choices "The words /channels takes." ["status" "setup CHANNEL" "pair CODE" "unpair USER" "paired"])
+
 (defn channels-command
   "/channels ARGS in the room SESSION-ID is: typed alone or as status, the
   status report and its panel; else the setup card (setup-command), or the pairing verbs
   -- pair CODE, unpair USER, paired."
   [args &opt session-id]
-  (def [words unclosed] (verbs/typed-words args))
-  (when unclosed (error unclosed))
-  # Begun (`sta') as every command's choice is read.
-  (def verb (when-let [w (first words)]
-              (or (first (verbs/resolve-choice w ["status" "setup" "pair" "unpair" "paired"])) (string/ascii-lower w))))
+  (def [verb tail] (verbs/read-choice "channels" args channels-choices))
   (case verb
-    nil [(channels-report) (channels-panel session-id)]
-    "setup" (setup-command (array/slice words 1) session-id)
+    "setup" (setup-command tail session-id)
     # Refused, not answered: a room says `/channels: …' and a shell keeps the line.
-    "pair" (case (length words)
-             1 (error (verbs/missing-word-text "pair" "a code" "/channels pair CODE"))
-             2 (if-let [why (pair-refusal (words 1))] (error why) (pair (words 1)))
-             (error (verbs/extra-words-text (first words) (array/slice words 2) "/channels pair takes one code")))
-    "unpair" (case (length words)
-               1 (error (verbs/missing-word-text "unpair" "a user id" "/channels unpair USER"))
-               2 (if-let [why (unpair-refusal (words 1))] (error why) (unpair (words 1)))
-               (error (verbs/extra-words-text (first words) (array/slice words 2) "/channels unpair takes one user id")))
-    # status is the bare report by name, as the command's description offers it.
-    "status" (if (= 1 (length words)) [(channels-report) (channels-panel session-id)]
-               (error (verbs/extra-words-text (first words) (array/slice words 1) "/channels status takes nothing after it")))
-    "paired" (if (= 1 (length words)) (pairing-report)
-               (error (verbs/extra-words-text (first words) (array/slice words 1) "/channels paired takes nothing after it")))
-    (error (verbs/no-choice-text "channels" (first words) ["status" "setup" "pair CODE" "unpair USER" "paired"]))))
+    "pair" (case (length tail)
+             0 (error (verbs/missing-word-text "pair" "a code" "/channels pair CODE"))
+             1 (if-let [why (pair-refusal (tail 0))] (error why) (pair (tail 0)))
+             (error (verbs/extra-words-text verb (tuple/slice tail 1) "/channels pair takes one code")))
+    "unpair" (case (length tail)
+               0 (error (verbs/missing-word-text "unpair" "a user id" "/channels unpair USER"))
+               1 (if-let [why (unpair-refusal (tail 0))] (error why) (unpair (tail 0)))
+               (error (verbs/extra-words-text verb (tuple/slice tail 1) "/channels unpair takes one user id")))
+    "paired" (pairing-report)
+    # Typed alone, or status: the report by name, as the command's description offers it.
+    [(channels-report) (channels-panel session-id)]))
 
 (defn room-commands
   "What a room may run, [[name description] ...]: the kit's own commands,
@@ -412,7 +406,7 @@
   :section ["channels"]
   :command ["channels" (fn [args sid] (channels-command args sid))
             "The channel adapters: status, setup, pair CODE, unpair USER, paired"
-            :args "[status|setup CHANNEL|pair CODE|unpair USER|paired]"]
+            :args (verbs/choices-usage channels-choices)]
   :command ["sethome" (fn [args sid] (sethome-command args sid))
             "Make this channel the bot's home: restarts, pairing requests and refusals are said here"
             :args "[here|off]"]

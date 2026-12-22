@@ -387,6 +387,34 @@
 
 # ------------------------------------------------------- a cell's own words
 
+(defn choices-usage
+  "CHOICES as a command's :args write them: `[status|show ID]'."
+  [choices]
+  (string "[" (string/join choices "|") "]"))
+
+(defn read-choice
+  "ARGS (the line after COMMAND, or its words) read as one of CHOICES, the
+  words COMMAND takes, each with what follows it (\"show ID\"): => [HEAD
+  TAIL], HEAD the choice's first word as CHOICES write it, typed in any
+  case, in quotes or begun (resolve-choice), and TAIL the words after it;
+  [nil []] when nothing was typed.  A word that is no choice, words after
+  one that takes none, a quote never closed and quotes round nothing are
+  raised: the shell keeps the line to fix, a room says `/COMMAND: …'.
+  ALSO are choices answered and not listed.  A choice's second word is
+  read the same way, COMMAND naming both (\"chrome background\")."
+  [command args choices &named also]
+  (def [ws unclosed] (if (indexed? args) [args nil] (typed-words (or args ""))))
+  (when unclosed (error unclosed))
+  (if (empty? ws) [nil []]
+    (let [typed (first ws)
+          tail (tuple/slice ws 1)
+          all-choices [;choices ;(or also [])]
+          [head] (resolve-choice typed (distinct (map choice-head all-choices)))]
+      (unless head (error (no-choice-text command typed choices)))
+      (unless (or (empty? tail) (some |(string/has-prefix? (string head " ") $) all-choices))
+        (error (extra-words-text head tail (string "/" command " " head " takes nothing after it"))))
+      [head tail])))
+
 (defn read-own-word
   "The one of OWN, a command's own words, that ARGS is, where any other
   text is what the command works on (a goal, a task, a board's name): whole,

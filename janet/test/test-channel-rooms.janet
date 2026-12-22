@@ -405,7 +405,7 @@
 (deftest "/channels: a verb in any case runs; one it does not know is refused with its choices"
   (check-error "pair takes a code: /channels pair CODE" ((k 'channels-command) "PAIR" room))
   (def [ok why] (try [true ((k 'channels-command) "foo" room)] ([e] [false (string e)])))
-  (check (and (not ok) (= "/channels has no choice named “foo”: it takes status, setup, pair CODE, unpair USER or paired." why)) (string "refused, the choices named: " why))
+  (check (and (not ok) (= "/channels has no choice named “foo”: it takes status, setup CHANNEL, pair CODE, unpair USER or paired." why)) (string "refused, the choices named: " why))
   (check (= "[status|setup CHANNEL|pair CODE|unpair USER|paired]" (get-in cells/state [:commands "channels" :args])) "its usage words")
   (check (= "[on|tts|off|replies]" (get-in cells/state [:commands "voice" :args])) "/voice names its choices"))
 
@@ -475,7 +475,7 @@
   (def [_ why] (try [true ((k 'voice-command) "rep" "s-not-a-room")] ([e] [false (string e)])))
   (check (string/has-prefix? "voice messages are set in a chat room" why) why)
   (def [ok why] (try [true ((k 'channels-command) "pa" room)] ([e] [false (string e)])))
-  (check (and (not ok) (= "/channels has no choice named “pa”: did you mean “pair” or “paired”? It takes status, setup, pair CODE, unpair USER or paired." why)) why)
+  (check (and (not ok) (= "/channels has no choice named “pa”: did you mean “pair” or “paired”? It takes status, setup CHANNEL, pair CODE, unpair USER or paired." why)) why)
   (check (= (string/format "%q" ((k 'channels-command) "status" room)) (string/format "%q" ((k 'channels-command) "sta" room))) "`sta' is status"))
 
 (deftest "/voice's catalog line says what each choice its usage offers does, replies too"

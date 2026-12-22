@@ -633,14 +633,15 @@
                :rows [(run-row "Reflect on the last turn now" "/experience reflect"
                                :detail "a fork of this session looks back on its newest completed turn")]))
 
+(def- choices "The words /experience takes." ["reflect"])
+
 (defn run-slash
-  "The answer to one /experience: typed alone, its sightings and its panel."
+  "The answer to one /experience: typed alone, its sightings and its panel.
+  A word it does not take is raised (verbs/read-choice)."
   [args session-id]
-  (def word (or (first (filter |(not= "" $) (string/split " " (trimmed args)))) ""))
-  (case word
-    "" (let [line (summary-line)] [line (panel line)])
-    "reflect" (with-dyns [:nc/ctx @{:session-id session-id}] (reflect :session session-id))
-    [(verbs/no-choice-text "experience" word ["reflect"]) (panel (summary-line))]))
+  (case (first (verbs/read-choice "experience" args choices))
+    nil (let [line (summary-line)] [line (panel line)])
+    "reflect" (with-dyns [:nc/ctx @{:session-id session-id}] (reflect :session session-id))))
 
 # --- the manual -----------------------------------------------------------------------------------
 
@@ -680,7 +681,8 @@
   :verb ["experience/sightings" sightings "(experience/sightings :name n :limit n): the sightings, newest first."]
   :verb ["experience/attention" attention "(experience/attention): post this reflection's recap to the operator."]
   :verb ["experience/reflect" reflect "(experience/reflect :session s :turn t): reflect on a turn now."]
-  :command ["experience" run-slash "Experience across sessions: the sightings, and a reflection now"]
+  :command ["experience" run-slash "Experience across sessions: the sightings, and a reflection now"
+            :args (verbs/choices-usage choices)]
   :start (fn [cfg]
            (def s (read-settings cfg))
            (table/clear settings)

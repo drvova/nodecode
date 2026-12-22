@@ -1445,9 +1445,8 @@ Rules:
 (defn- do-status [session-id]
   (string (connection-line) "; background " (if (session-background session-id) "on" "off") " for this session"))
 
-(defn- do-background [session-id args]
-  (def word (string/ascii-lower (string/trim args)))
-  (if (index-of word ["on" "off"])
+(defn- do-background [session-id word]
+  (if word
     (do (set-session-background session-id (= word "on"))
       (string "Chrome background " word " for this session"))
     (string "Chrome background is " (if (session-background session-id) "on" "off") " for this session\n"
@@ -1506,20 +1505,21 @@ Rules:
   (string "Load unpacked at chrome://extensions, Developer mode on and left on: " folder
           " (remove any 'Pi Chrome Connector' first)"))
 
+(def- choices "The words /chrome takes." ["status" "background on" "background off" "doctor" "onboard"])
+
 (defn run-subcommand
-  "One /chrome invocation => its text."
+  "One /chrome invocation => its text.  A word it does not take is raised
+  (verbs/read-choice)."
   [args session-id]
-  (def tokens (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (or args "")))))
-  (def head (string/ascii-lower (or (first tokens) "")))
-  (def rest (if (empty? tokens) "" (string/join (slice tokens 1) " ")))
+  (def [head tail] (verbs/read-choice "chrome" args choices))
+  (def [switch] (if (= head "background") (verbs/read-choice "chrome background" tail ["on" "off"]) []))
   (try
     (case head
-      "" (string (connection-line) "\n" (panel session-id))
+      nil (string (connection-line) "\n" (panel session-id))
       "status" (do-status session-id)
-      "background" (if (string? session-id) (do-background session-id rest) "No session bound to this command")
+      "background" (if (string? session-id) (do-background session-id switch) "No session bound to this command")
       "doctor" (do-doctor)
-      "onboard" (do-onboard)
-      (string (verbs/no-choice-text "chrome" (first tokens) ["status" "background" "doctor" "onboard"]) "\n" (panel session-id)))
+      "onboard" (do-onboard))
     ([e fib]
       (reraise-unless-chrome e fib)
       ((chrome-error e) 1))))
@@ -1560,7 +1560,8 @@ Rules:
   :export ["chrome/tabs" tabs "Every open tab, one per line."]
   :export ["chrome/status" chrome-status "The bridge, the extension and this session's background default."]
   :help [:chrome "chrome: the operator's real, signed-in Chrome - snapshot, click, type, navigate" primer]
-  :command ["chrome" run-subcommand "Chrome control: the connection, the doctor, the extension, background tabs"]
+  :command ["chrome" run-subcommand "Chrome control: the connection, the doctor, the extension, background tabs"
+            :args (verbs/choices-usage choices)]
   :start (fn [cfg]
            (def settings (read-settings cfg))
            (when (settings :enabled)

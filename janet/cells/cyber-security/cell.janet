@@ -1261,20 +1261,31 @@ offer the nodecode-security-audit cell.``)
   (buffer/push out "\n/security show ID for its fix, /security check [FOLDER] [HOST] to check this machine, /security refresh to read the feed again.\n")
   (string out))
 
+(def- choices "The words /security takes." ["show ID" "check [FOLDER] [HOST]" "refresh"])
+
+(defn- check-advisory
+  "Raise why the words TAIL after /security show are not one advisory's ID."
+  [tail]
+  (def ids (map |(field $ "id") (or (advisories) [])))
+  (cond (empty? tail) (error (verbs/missing-word-text "show" "an advisory's ID" "/security show ID; /security lists them"))
+        (> (length tail) 1) (error (verbs/extra-words-text "show" (slice tail 1) "/security show takes one advisory's ID"))
+        (nil? (advisory (tail 0)))
+        (error (verbs/no-such-text "advisory" (tail 0) "/security lists them" :command "security" :near (verbs/choice-near (tail 0) ids)))))
+
 (defn run-slash
-  "One /security invocation => its text: typed alone, the advisories."
+  "One /security invocation => its text: typed alone, the advisories.  A
+  word it does not take, and an advisory the feed does not have, are raised
+  (verbs/read-choice)."
   [args session-id]
-  (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (or args "")))))
-  (def head (first words))
+  (def [head tail] (verbs/read-choice "security" args choices))
+  (when (= head "show") (check-advisory tail))
   (try
-    (cond
-      (nil? head) (list-text)
-      (= "check" (string/ascii-lower head))
-      (report :dir (find |(string/find "/" $) (slice words 1))
-              :host (find |(and (string/find "." $) (not (string/find "/" $))) (slice words 1)))
-      (= "show" (string/ascii-lower head)) (show (get words 1 ""))
-      (= "refresh" (string/ascii-lower head)) (do (refresh) (feed-status))
-      (verbs/no-choice-text "security" head ["show ID" "check" "refresh"]))
+    (case head
+      nil (list-text)
+      "check" (report :dir (find |(string/find "/" $) tail)
+                      :host (find |(and (string/find "." $) (not (string/find "/" $))) tail))
+      "show" (show (tail 0))
+      "refresh" (do (refresh) (feed-status)))
     ([e fib] (if (= e registry/cancel-signal) (propagate e fib) (string "security: " e)))))
 
 # ------------------------------------------------------------- the cell
@@ -1308,7 +1319,8 @@ offer the nodecode-security-audit cell.``)
   :export ["security/scan-report" scan-report "The scan as the text the agent reads."]
   :export ["security/decider" decider "The model that sorts scan items: nodecode's Decide v1."]
   :help [:security "cyber security, start here for breaches, CVEs, patches or 'check/secure my website or server': (security/report :dir \"/var/www/site\" :host \"example.com\"), then (help :security) for checking and patching a site" manual]
-  :command ["security" run-slash "Recent breaches and the patch for each; check this machine"]
+  :command ["security" run-slash "Recent breaches and the patch for each; check this machine"
+            :args (verbs/choices-usage choices)]
   :start (fn [cfg]
            (set settings (read-settings cfg))
            (set feed-url (settings :feed-url))

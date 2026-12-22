@@ -371,8 +371,9 @@
   (check (string/find "experience: " line))
   (check (peg/match ~(* (thru "recaps ") :d+ " landed, " :d+ " dropped") line) line)
   (check (deep= @["/experience reflect"] (map |($ :line) (panel :rows))))
-  (check (= "/experience has no choice named “maybe”: it takes reflect." (text-of ((cell-fn 'run-slash) "maybe" so))))
-  (def by-hand ((cell-fn 'run-slash) "reflect" so))
+  (check (= "/experience has no choice named “maybe”: it takes reflect." (get (protect ((cell-fn 'run-slash) "maybe" so)) 1)) "raised, so the line is kept")
+  (check (= "/experience reflect takes nothing after it (not “now”)" (get (protect ((cell-fn 'run-slash) "reflect now" so)) 1)))
+  (def by-hand ((cell-fn 'run-slash) "REFLECT" so))
   (check (string/find "reflecting on turn" by-hand) by-hand))
 
 (deftest "unload removes the hooks and stops the reflector"

@@ -6926,4 +6926,22 @@
              (string w "x" h ": the sentence is whole on one page")))
     (press model :escape)))
 
+(deftest "a cell reads its command's words by one rule: a choice in any case, in quotes or begun, and words after one that takes none refused"
+  (def choices ["status" "on" "show ID" "mode fast" "mode slow"])
+  (defn read [args &keys o] (get (protect (verbs/read-choice "x" args choices ;(kvs o))) 1))
+  (each [args want] [["" [nil []]] [nil [nil []]] ["ST" ["status" []]] ["“show” 7" ["show" ["7"]]] ["show" ["show" []]]
+                     ["mode fast" ["mode" ["fast"]]] [["show" "a b"] ["show" ["a b"]]]]
+    (check (deep= want (read args)) (string/format "%j: %j" args (read args))))
+  (check (deep= ["list" []] (read "list" :also ["list"])) "a choice answered and not listed")
+  (each [args why] [["zz" "/x has no choice named “zz”: it takes status, on, show ID, mode fast or mode slow."]
+                    ["s" "/x has no choice named “s”: did you mean “status” or “show”? It takes status, on, show ID, mode fast or mode slow."]
+                    ["on now" "/x on takes nothing after it (not “now”)"]
+                    ["\"on" "the quote before “on” is never closed: close it after the word"]
+                    ["\"\"" "the quotes hold no word: type the word between them"]]
+    (check (= why (read args)) (string/format "%j: %j" args (read args))))
+  (def e {:args (verbs/choices-usage choices)})
+  (check (= "[status|on|show ID|mode fast|mode slow]" (e :args)))
+  (check (deep= @["status" "on" "show" "mode fast" "mode slow"] (map first (slash/arg-choices e))) "and the menu reads its usage")
+  (check (deep= @["show" "check" "refresh"] (map first (slash/arg-choices {:args "[show ID|check [FOLDER] [HOST]|refresh]"})))))
+
 (finish)

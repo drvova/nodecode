@@ -241,4 +241,21 @@
   (cells/install "guard")
   (cells/unload-cell "guard"))
 
+(deftest "a cell command that reads its words by verbs/read-choice or read-own-word names them in its usage"
+  (def root (util/path-join (os/cwd) "cells"))
+  (def reads (peg/compile '(any (+ (* "(verbs/read-" (+ "choice" "own-word") " \"" (<- (some (+ (range "az") "-"))) "\"") 1))))
+  (var seen 0)
+  (each dir (sort (os/dir root))
+    (def files (filter |(string/has-suffix? ".janet" $) (os/dir (util/path-join root dir))))
+    (def sources (map |(string (slurp (util/path-join root dir $))) files))
+    (def commands @{})
+    (each form (mapcat parse-all sources)
+      (when (and (tuple? form) (= 'define-cell (first form)))
+        (loop [[i clause] :pairs form :when (= :command clause) :let [[name & more] (form (inc i))]]
+          (put commands name (truthy? (index-of :args more))))))
+    (each name (distinct (mapcat |(peg/match reads $) sources))
+      (++ seen)
+      (check (commands name) (string "/" name " of " dir " declares :args"))))
+  (check (>= seen 13) (string seen " commands read their words so")))
+
 (finish)

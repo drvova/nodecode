@@ -1206,44 +1206,31 @@
                            "\n")
               (if (> (length ordered) 3) (string "\n+" (- (length ordered) 3) " more in /cron jobs") "")))))
 
-(defn- refuse-tail
-  "Refuse the words TAIL after VERB, which takes none of them; USAGE says
-  what it takes."
-  [verb tail usage]
-  (error (verbs/extra-words-text verb tail usage)))
+(def- choices "The words /cron takes." ["jobs" "show ID" "run ID" "pause ID" "resume ID" "remove ID"])
 
 (defn slash
   "The answer to one /cron invocation.  A word it does not take, a verb
   without its job, or a verb the job refuses is raised: the shell keeps the
   line to fix, a room says `/cron: …'."
   [args session-id]
-  (def [ws unclosed] (verbs/typed-words args))
-  (when unclosed (error unclosed))
-  (def typed (first ws))
-  (def by-id ["show" "run" "pause" "resume" "remove"])
-  # Begun (`jo', `pa') as every command's choice is read.
-  (def head (when typed (or (first (verbs/resolve-choice typed ["jobs" "list" ;by-id])) (string/ascii-lower typed))))
-  (def id (get ws 1))
+  (def [head tail] (verbs/read-choice "cron" args choices :also ["list"]))
+  (def id (get tail 0))
   (try
     (cond
       (nil? head) (summary-text)
-      (and (index-of head ["jobs" "list"]) (> (length ws) 1))
-      (refuse-tail typed (array/slice ws 1) (string "/cron " head " takes nothing after it"))
       (index-of head ["jobs" "list"]) (if (empty? jobs) no-jobs-line (jobs-text))
-      (and (nil? id) (index-of head by-id))
+      (nil? id)
       (error (string head " takes a job's id: /cron " head " ID; " (ids-text)))
-      (and (index-of head by-id) (> (length ws) 2))
-      (refuse-tail typed (array/slice ws 2) (string "/cron " head " takes one job's id"))
-      (and (index-of head by-id) (not (job-named id)))
-      (let [[one some] (verbs/resolve-choice id (map |($ :id) jobs))
-            near (if one [one] some)]
+      (> (length tail) 1)
+      (error (verbs/extra-words-text head (tuple/slice tail 1) (string "/cron " head " takes one job's id")))
+      (not (job-named id))
+      (let [near (verbs/choice-near id (map |($ :id) jobs))]
         (error (verbs/no-such-text "job" id (if near (util/capitalized (ids-text)) (ids-text)) :command "cron" :near near)))
       (= head "show") (show id)
       (= head "run") (with-dyns [:nc/ctx @{:session-id session-id} :cron/wake-on "/wake on"] (run id))
       (= head "pause") (pause id)
       (= head "resume") (with-dyns [:nc/ctx @{:session-id session-id} :cron/wake-on "/wake on"] (resume id))
-      (= head "remove") (with-dyns [:nc/ctx @{:session-id session-id}] (remove id))
-      (error (verbs/no-choice-text "cron" typed ["jobs" "show ID" "run ID" "pause ID" "resume ID" "remove ID"])))
+      (= head "remove") (with-dyns [:nc/ctx @{:session-id session-id}] (remove id)))
     ([e] (let [t (string e)] (error (if (string/has-prefix? "CRON-ERROR: " t) (string/slice t 12) e))))))
 
 # ------------------------------------------------------------------ manual

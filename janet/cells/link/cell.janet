@@ -1177,22 +1177,32 @@
                                          (cond (and t b) "█" t "▀" b "▄" " ")))))))
   lines)
 
+(def- choices "The words /link takes." ["status" "on" "off" "retry" "allow CODE" "deny" "remove ID"])
+
+(defn- check-browser
+  "Raise why the words TAIL after /link remove are not one browser's ID."
+  [tail]
+  (def ids (map |($ "id") (browsers)))
+  (cond (empty? tail) (error (verbs/missing-word-text "remove" "a browser's ID" "/link remove ID; /link lists them"))
+        (> (length tail) 1) (error (verbs/extra-words-text "remove" (slice tail 1) "/link remove takes one browser's ID"))
+        (not (index-of (tail 0) ids))
+        (error (verbs/no-such-text "browser" (tail 0) "/link lists them" :command "link" :near (verbs/choice-near (tail 0) ids)))))
+
 (defn run-slash
-  "/link [status | on | off | retry | allow CODE | deny | remove ID]."
+  "/link and one of its choices; typed alone, the status.  A word it does
+  not take, and a browser it does not have, are raised (verbs/read-choice)."
   [args session-id]
-  (def words (filter |(not (empty? $)) (string/split " " (string/trim (or args "")))))
-  (def head (first words))
+  (def [head tail] (verbs/read-choice "link" args choices))
   (defn shown [text] (string/join [text ;(panel)] "\n"))
-  (cond
-    (or (nil? head) (= head "status")) (shown (status))
-    (= head "on") (shown (turn-on))
-    (= head "off") (shown (turn-off))
-    (= head "retry") (shown (retry))
+  (case head
+    "on" (shown (turn-on))
+    "off" (shown (turn-off))
+    "retry" (shown (retry))
     # The code as the screens group it, 482 913, is two words.
-    (= head "allow") (allow (string/join (slice words 1)))
-    (= head "deny") (deny)
-    (= head "remove") (remove-one (get words 1))
-    (shown (verbs/no-choice-text "link" head ["status" "on" "off" "retry" "allow CODE" "deny" "remove ID"]))))
+    "allow" (allow (string/join tail))
+    "deny" (deny)
+    "remove" (do (check-browser tail) (remove-one (tail 0)))
+    (shown (status))))
 
 (defn link-json
   "What /link shows, as the operator's page reads it; HERE the allowed
@@ -1251,4 +1261,5 @@
   :section ["link"]
   :start install
   :route ["/api/link" link-route]
-  :command ["link" run-slash "This machine's page from anywhere: where it stands, the browsers you allowed, on or off"])
+  :command ["link" run-slash "This machine's page from anywhere: where it stands, the browsers you allowed, on or off"
+            :args (verbs/choices-usage choices)])

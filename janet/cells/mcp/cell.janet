@@ -1790,35 +1790,37 @@ Catalog:``)
     (string "MCP: " name " failed: " (one-line (outcome :error) 600)
             (if (outcome :said) (string "\n" (outcome :said)) ""))))
 
+(def- choices "The words /mcp takes."
+  ["status" "on SERVER" "off SERVER" "restart SERVER" "tools SERVER" "login SERVER [ADDRESS]" "logout SERVER" "test SERVER"])
+
 (defn slash
   "The answer to one /mcp invocation.  A word it does not take, or a verb
   without a server it has, is raised: the shell keeps the line to fix."
   [args session-id]
   (def [tokens unclosed] (verbs/typed-words args))
   (when unclosed (error unclosed))
-  (def head (string/ascii-lower (or (first tokens) "")))
-  (def rest (string/join (if (empty? tokens) [] (slice tokens 1)) " "))
   (def servers (registry-server-names))
+  # A server's name alone answers its line, one named as a choice too.
+  (def named (when (one? (length tokens)) (find |(= $ (string/ascii-lower (tokens 0))) servers)))
+  (def [head tail] (if named [nil []] (verbs/read-choice "mcp" tokens choices)))
+  (def rest (string/join tail " "))
   # The server a verb names: login's address follows it.
-  (def server (if (= head "login") (get tokens 1 "") rest))
+  (def server (if (= head "login") (get tail 0 "") rest))
   (defn servers-text [] (string "the " (if (one? (length servers)) "only server is " "servers are ") (string/join (map verbs/curly servers) ", ")))
   (cond
-    (index-of head ["" "status"]) (do-status)
-    (index-of head (registry-server-names)) (server-line (find-server head))
-    (not (index-of head ["on" "off" "restart" "tools" "login" "logout" "test"]))
-    (error (verbs/no-choice-text "mcp" (first tokens) ["status" "on SERVER" "off SERVER" "restart SERVER" "tools SERVER"
-                                                       "login SERVER" "logout SERVER" "test SERVER"]))
+    named (server-line (find-server named))
+    (index-of head [nil "status"]) (do-status)
     # The cell runs with none too: it is the config that wants one.
     (empty? servers) (error no-servers-text)
     (empty? server) (error (verbs/missing-word-text head "a server's name" (string "/mcp " head " SERVER; " (servers-text))))
     (not (index-of server servers))
-    (let [[one some] (verbs/resolve-choice server servers) near (if one [one] some)]
+    (let [near (verbs/choice-near server servers)]
       (error (verbs/no-such-text "server" server (if near (util/capitalized (servers-text)) (servers-text)) :command "mcp" :near near)))
     (try
       (case head
         "restart" (do (restart rest) (string "MCP: restarting " rest "; /mcp follows it"))
-        "login" (string "MCP: " (login (get tokens 1) (get tokens 2)))
-        "logout" (string "MCP: " (logout (get tokens 1)))
+        "login" (string "MCP: " (login (tail 0) (get tail 1)))
+        "logout" (string "MCP: " (logout rest))
         "tools" (do-tools rest)
         "test" (test-text rest (test-server (find-server rest)))
         (string "MCP: " (switch-server rest (= head "on"))))
@@ -2059,7 +2061,8 @@ Catalog:``)
   :start start-cell
   :route ["/api/mcp" servers-route]
   :route ["GET" "/api/mcp/catalog" catalog-route]
-  :command ["mcp" slash "MCP servers: each one's state, turning it on or off, restarting it, its tools, its sign-in"]
+  :command ["mcp" slash "MCP servers: each one's state, turning it on or off, restarting it, its tools, its sign-in"
+            :args (verbs/choices-usage choices)]
   :expose ['mcp/call call "(mcp/call SERVER TOOL :key value ...): call one tool of an MCP server; the result as text."]
   :expose ['mcp/tools tools "(mcp/tools [SERVER]): every tool, its call form and arguments."]
   :expose ['mcp/schema schema "(mcp/schema SERVER TOOL): the tool's input schema."]

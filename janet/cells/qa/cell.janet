@@ -458,20 +458,21 @@
            (run-row "Ship the notes' text" "/qa push" :detail "by hand, after reading them")
            (run-row "Drop the notes" "/qa clear" :detail "nothing of them is sent")]))
 
+(def- choices "The words /qa takes." ["show" "send" "notes" "push" "clear"])
+
 (defn run-slash
   "The answer to one /qa invocation: typed alone, sharing as it stands and
-  its panel."
+  its panel.  A word it does not take is raised (verbs/read-choice)."
   [args session-id]
-  (def words (filter |(not= "" $) (string/split " " (string/trim (or args "")))))
-  (def head (first words))
+  (def [head] (verbs/read-choice "qa" args choices))
   (try
-    (cond (nil? head) (let [line (status-line)] [line (panel line)])
-          (= head "show") (show)
-          (= head "send") (send)
-          (= head "notes") (notes)
-          (= head "push") (push-notes true)
-          (= head "clear") (clear-notes)
-          [(verbs/no-choice-text "qa" head ["show" "send" "notes" "push" "clear"]) (panel (status-line))])
+    (case head
+      nil (let [line (status-line)] [line (panel line)])
+      "show" (show)
+      "send" (send)
+      "notes" (notes)
+      "push" (push-notes true)
+      "clear" (clear-notes))
     ([e] (string "qa: " e))))
 
 # --- the declaration ------------------------------------------------------------------------------
@@ -493,7 +494,8 @@
 (define-cell qa
   :section ["qa"]
   :tool [tool-name tool-description tool-schema report-issue]
-  :command ["qa" run-slash "What leaves this machine: the next page, the notes, the switch"]
+  :command ["qa" run-slash "What leaves this machine: the next page, the notes, the switch"
+            :args (verbs/choices-usage choices)]
   :start (fn [cfg]
            (def share (section-value cfg "qa" "share" :string))
            (when (and share (not (index-of share ["weekly" "never"])))

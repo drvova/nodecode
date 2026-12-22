@@ -454,7 +454,17 @@
   (check (= conns (length relay-conns)) "nothing dialled")
   (check (string/has-prefix? "link: off" (slash "/link")) "bare, off stays off")
   (check (= "off" ((link-api) "state")))
-  (check (string/find "/link has no choice named “toggle”: it takes status, on, off, retry, allow CODE, deny or remove ID." (slash "/link toggle")))
+  # Raised, so a shell keeps the line.
+  (defn refusal [line]
+    (def [status v] (http "POST" "/api/gateway/slash" :body (json/encode {"line" line})))
+    (when (= 400 status) (get-in v ["error" "message"])))
+  (each [line why] [["/link toggle" "/link has no choice named “toggle”: it takes status, on, off, retry, allow CODE, deny or remove ID."]
+                    ["/link remove" "remove takes a browser's ID: /link remove ID; /link lists them"]
+                    ["/link remove zz" "/link has no browser named “zz”: /link lists them"]
+                    ["/link status x" "/link status takes nothing after it (not “x”)"]
+                    ["/link on now" "/link on takes nothing after it (not “now”)"]]
+    (check (= why (refusal line)) (string line ": " (refusal line))))
+  (check (= "off" ((link-api) "state")) "a refusal turns nothing on")
   (def [status v2] (http "POST" "/api/link?op=nope"))
   (check (= 400 status))
   (check (= "invalid_request" (get-in v2 ["error" "code"]))))

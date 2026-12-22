@@ -1033,27 +1033,18 @@ spoke.``)
                       (run-row "Off" "/wake off" :detail "no wake until it is turned on again" :mark (if on "" "●"))
                       (run-row "Wake now" "/wake now" :detail "one wake turn at once")]))
 
+(def- wake-choices "The words /wake takes." ["on" "off" "now" "status"])
+
 (defn wake-slash
   "/wake: the wake as it stands, and its panel; on, off, now, status.  A
   word it does not take, or a verb the wake refuses, is raised: the shell
   keeps the line to fix, a room says `/wake: …'."
   [args session-id]
-  (def [ws unclosed] (verbs/typed-words args))
-  (when unclosed (error unclosed))
-  (def typed (first ws))
-  # Begun (`st') as every command's choice is read.
-  (def head (when typed (or (first (verbs/resolve-choice typed ["status" "on" "off" "now"])) (string/ascii-lower typed))))
+  (def [head] (verbs/read-choice "wake" args wake-choices))
   (with-dyns [:nc/ctx @{:session-id session-id} :cron/wake-on "/wake on"]
     (try
-      (cond
-        (nil? head) (let [status (wake :status)] [status (wake-panel status)])
-        (and (index-of head ["status" "on" "off" "now"]) (> (length ws) 1))
-        (refuse-tail typed (array/slice ws 1) (string "/wake " head " takes nothing after it"))
-        (= head "status") (wake :status)
-        (= head "on") (wake :on)
-        (= head "off") (wake :off)
-        (= head "now") (wake :now)
-        (error (verbs/no-choice-text "wake" typed ["on" "off" "now" "status"])))
+      (if head (wake (keyword head))
+        (let [status (wake :status)] [status (wake-panel status)]))
       ([e] (let [t (string e)] (error (if (string/has-prefix? "CRON-ERROR: " t) (string/slice t 12) e)))))))
 
 # ------------------------------------------------------------ the route
@@ -1105,8 +1096,8 @@ spoke.``)
   :help [:cron "cron/add schedules a prompt (\"every day at 9am\", \"in 45m\"); a fire's answer arrives as your next turn" primer]
   :route ["/api/cron/jobs" jobs-route]
   :command ["cron" slash "Scheduled jobs: the list, a job's record, running, pausing, resuming or removing it"
-            :args "[jobs|show ID|run ID|pause ID|resume ID|remove ID]"]
-  :command ["wake" wake-slash "Wake-ups of its own: on, off, or one now" :args "[on|off|now|status]"]
+            :args (verbs/choices-usage choices)]
+  :command ["wake" wake-slash "Wake-ups of its own: on, off, or one now" :args (verbs/choices-usage wake-choices)]
   :expose ['cron/add add "(cron/add SCHEDULE PROMPT :name :cwd :timeout-minutes :model :provider :check): schedule a prompt."]
   :expose ['cron/jobs list-jobs "(cron/jobs): every job, one line each."]
   :expose ['cron/list list-jobs "(cron/list): every job, one line each; the same answer as (cron/jobs)."]

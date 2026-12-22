@@ -217,7 +217,10 @@
   (check (string/find "sharing weekly with https://collector.test, next page in " line))
   (check (week-away? line) "the next page is a week away")
   (check (string/find "the next page" ((cell-fn 'run-slash) "show" sid)))
-  (check (= "/qa has no choice named “bogus”: it takes show, send, notes, push or clear." (((cell-fn 'run-slash) "bogus" sid) 0)))
+  (check (= "/qa has no choice named “bogus”: it takes show, send, notes, push or clear." (get (protect ((cell-fn 'run-slash) "bogus" sid)) 1)) "raised, so the line is kept")
+  (check (= "/qa show takes nothing after it (not “x”)" (get (protect ((cell-fn 'run-slash) "show x" sid)) 1)))
+  (check (= "/qa send takes nothing after it (not “later”)" (get (protect ((cell-fn 'run-slash) "send later" sid)) 1)) "nor is a page sent")
+  (check (string/find "the next page" ((cell-fn 'run-slash) "SHOW" sid)) "in any case")
   (check (deep= @["/qa show" "/qa send" "/qa notes" "/qa push" "/qa clear"] (map |($ :line) (dialog :rows))))
   (check (empty? posts) "show and status send nothing"))
 

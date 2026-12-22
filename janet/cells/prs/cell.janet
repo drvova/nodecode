@@ -728,17 +728,19 @@
                :summary (string (length repos) (if (= 1 (length repos)) " repository" " repositories") " watched")
                :rows [(run-row "Ask GitHub now" "/prs poll" :detail "the watch polls at once, not at its next beat")]))
 
+(def- choices "The words /prs takes." ["poll"])
+
 (defn run-slash
   "The answer to one /prs: typed alone, what the watch saw last and its
-  panel; `poll' wakes the watch now."
+  panel; `poll' wakes the watch now.  A word it does not take is raised
+  (verbs/read-choice)."
   [args session-id]
   (def repos (or (settings :repos) []))
-  (def word (trimmed args))
+  (def [word] (verbs/read-choice "prs" args choices))
   (cond
     (empty? repos) "prs: no repository is watched; name one in config.jsonc, \"prs\": {\"repos\": [...]}"
     (= word "poll") (do (poke) "prs: polling now")
-    (= word "") [(string/join (map watched-text repos) "\n") (panel repos)]
-    [(verbs/no-choice-text "prs" word ["poll"]) (panel repos)]))
+    [(string/join (map watched-text repos) "\n") (panel repos)]))
 
 # --- the manual -------------------------------------------------------------------------------
 
@@ -827,7 +829,8 @@ push, or a (prs/rank ...) from here. /prs lists what the watch saw last.``)
   :verb ["prs/rank" rank "(prs/rank N :p1 :review \"...\"): the one write: a label and one COMMENT review."]
   :verb ["prs/prep" prep "(prs/prep N): the PR rebased in a scratch clone, the checks run. Never pushes."]
   :verb ["prs/merge" merge-pr "(prs/merge N): merge the contributor's own PR."]
-  :command ["prs" run-slash "Pull requests the watch saw last, and a poll of GitHub now"]
+  :command ["prs" run-slash "Pull requests the watch saw last, and a poll of GitHub now"
+            :args (verbs/choices-usage choices)]
   :start (fn [cfg]
            (def s (read-settings cfg))
            (table/clear settings)
