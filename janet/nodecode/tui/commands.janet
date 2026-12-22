@@ -138,14 +138,11 @@
 (varfn api-call
   "METHOD PATH BODY on the organism's control surface off the loop; THEN
   gets (model value) with VALUE the decoded answer, or a table carrying
-  :error on a refusal.  :seconds is how long to wait (30); :detached runs
-  it on its own fiber organism-side, the lane's other commands not held
-  behind it."
-  [model method path body then &named seconds detached]
+  :error on a refusal.  :seconds is how long to wait (30)."
+  [model method path body then &named seconds]
   # The body also as JSON text: its null members (a setting cleared) live
   # through the lane only so.
-  (lane-call model {"type" "admin" "op" "api" "args" [method path body (if (nil? body) :null (json/encode body))]
-                    "detached" detached}
+  (lane-call model {"type" "admin" "op" "api" "args" [method path body (if (nil? body) :null (json/encode body))]}
              (fn [model r]
                (def [ok v] (try [true (api-value r)] ([e] [false e])))
                (then model (if ok (if (and (dictionary? v) (v "error"))

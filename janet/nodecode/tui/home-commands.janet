@@ -51,7 +51,7 @@
 (def row dialog/picker-row)
 (def- seg lay/seg)
 
-(var api-call "(fn [model method path body then &named seconds detached]): the control surface, set by commands.janet." nil)
+(var api-call "(fn [model method path body then &named seconds]): the control surface, set by commands.janet." nil)
 (var admin-call "(fn [model op args then]): an admin op, set by commands.janet." nil)
 (var switch-to "(fn [model sid]): switch the shell to a session, set by commands.janet." nil)
 
@@ -709,7 +709,7 @@
               (if (v :error) (put x :error (v :error)) (put x "answer" (or (v "text") "")))
               (when (= waits (get (model :composer-status) :text)) (composer/show-status model nil))
               (btw-show-newest d thread (d :btw-width)))
-            :seconds 300 :detached true)
+            :seconds 300)
   d)
 
 # ---------------------------------------------------------------- /doctor

@@ -432,8 +432,7 @@
     (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
   (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
   (run-line model "/btw what did we change?")
-  (check (and ((last opts) :detached) (> ((last opts) :seconds) 30))
-         "the call runs on its own fiber organism-side and waits past the lane's 30 seconds")
+  (check (> ((last opts) :seconds) 30) "the call waits past the lane's 30 seconds")
   (def d (dialog/current model))
   (check (= "/btw" (d :title)) "a docked pane titled /btw")
   (check (not (dialog/sheet? d)))
@@ -2695,7 +2694,7 @@ print(json.dumps(res))
 (deftest "/context or /btw in an unsent fork keeps it, as the gateway does: leaving it drops nothing, and the list shows it kept"
   (each line ["/context" "/btw what did we decide?"]
     (stub)
-    # /btw asks with :seconds and :detached.
+    # /btw asks with :seconds.
     (set home/api-call (fn [model method path body then & _]
                          (array/push calls [method path body])
                          (then model (let [a (answers [method path])] (if (function? a) (a body) (or a @{}))))))

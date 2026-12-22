@@ -597,15 +597,10 @@
         (result! client cmd "rejected" :message v)))
     (= kind "admin")
     (if-let [f (state :admin)]
-      (let [run (fn []
-                  (let [[ok v] (try [true (f (cmd "op") (or (cmd "args") []))] ([e] [false (refusal-text e)]))]
-                    (if ok (result! client cmd "accepted" :message (if (string? v) v (string/format "%m" v))
-                                    :response @{"value" (if (string? v) v (string/format "%m" v))})
-                      (result! client cmd "rejected" :code "admin" :message v))))]
-        # A "detached" op (a model round trip, as /btw's) runs on its own
-        # fiber: the client's later commands -- a cancel, an answer -- are
-        # not held behind it.  The rest run inline, in the order sent.
-        (if (cmd "detached") (ev/spawn (run)) (run)))
+      (let [[ok v] (try [true (f (cmd "op") (or (cmd "args") []))] ([e] [false (refusal-text e)]))]
+        (if ok (result! client cmd "accepted" :message (if (string? v) v (string/format "%m" v))
+                        :response @{"value" (if (string? v) v (string/format "%m" v))})
+          (result! client cmd "rejected" :code "admin" :message v)))
       (result! client cmd "rejected" :code "admin" :message "no admin handler"))
     (= kind "organism_report")
     (result! client cmd "accepted"
@@ -619,15 +614,44 @@
       (when-let [f (state :stop)] (ev/go (fn [] (ev/sleep 0.05) (f)))))
     (send! client @{"type" "sync_protocol_error" "message" (string "unknown command type " kind)})))
 
+(defn- changed-thing
+  "What the admin op CMD changes: a route's session, else its path; any
+  other op by its name.  Nil for a read, for a question to a model (/btw)
+  and for a slash command, which nothing waits behind."
+  [cmd]
+  (def [method path] (if (indexed? (cmd "args")) (cmd "args") []))
+  (cond
+    (not= "admin" (cmd "type")) nil
+    (not= "api" (cmd "op")) (cmd "op")
+    (or (not (string? path)) (= "GET" method)
+        (index-of path ["/api/gateway/slash" "/api/gateway/btw"])) nil
+    (string/has-prefix? "/api/gateway/sessions/" path) (get (string/split "/" path) 4)
+    path))
+
 (defn- answer-command
   "Do CMD for CLIENT.  One that raises (the session log cannot be written)
-  is answered with why, and the connection stands."
+  is answered with why, and the connection stands.
+
+  A client's commands are done in the order it sent them: its prompts,
+  steers, cancels and moves of the head here, one by one.  An op or a slash
+  command may wait on the network, a program or a lock, so it runs on a
+  fiber of its own, begun at once: one that waits for nothing (a rename, a
+  model picked) is done before the next command is read, and one that waits
+  holds no command behind it but a change of the same thing."
   [client cmd]
-  (try (handle-command client cmd)
-    ([e]
-      (def why (refusal-text e))
-      (tasks/log "gateway: " (cmd "type") ": " why)
-      (result! client cmd "rejected" :code "failed" :message why))))
+  (defn answer []
+    (try (handle-command client cmd)
+      ([e]
+        (def why (refusal-text e))
+        (tasks/log "gateway: " (cmd "type") ": " why)
+        (result! client cmd "rejected" :code "failed" :message why))))
+  (if (index-of (cmd "type") ["admin" "run_command"])
+    (let [thing (changed-thing cmd) changes (client :changes)]
+      (when (and thing (nil? (changes thing))) (put changes thing (util/write-lock)))
+      (ev/spawn (if thing ((changes thing) answer) (answer)))
+      # The fiber runs as far as its first wait before this one goes on.
+      (ev/sleep 0))
+    (answer)))
 
 (defn- handle-message [client text]
   (def [ok msg] (try [true (json/decode text)] ([e] [false (string "invalid JSON: " e)])))
@@ -887,7 +911,7 @@
   [stream buf ws &opt door]
   (def id (++ (state :next-client)))
   (def client @{:id id :stream stream :ws ws :nonce (util/token 12) :authed false :door door
-                :scopes [] :subs @{} :rows @{} :seqs @{} :outbox (mailbox/new)})
+                :scopes [] :subs @{} :rows @{} :seqs @{} :changes @{} :outbox (mailbox/new)})
   (put-in state [:clients id] client)
   # The writer and the WebSocket reader (its pongs, its close) take turns:
   # two fibers writing one stream at once lose a write.

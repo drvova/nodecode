@@ -92,7 +92,7 @@
 # The listing refresh an open asks for is recorded, not fetched: the
 # provider's base is no host.
 (def calls @[])
-(set models/api-call (fn [model method path body then]
+(set models/api-call (fn [model method path body then & _]
                        (array/push calls [method path body])
                        (then model (if (= path "/api/gateway/provider-models/refresh") @{"refreshed" (body "ids")}
                                      (try (cells/api method path body) ([e] @{:error (string e)}))))))
@@ -366,7 +366,7 @@
                             @{"provider" "anthropic" "model" "claude-haiku-5-5" "name" "Claude Haiku 5.5"}
                             @{"provider" "anthropic" "model" "claude-haiku-4-5-20251001" "name" "Claude Haiku 4.5 (2025-10-01)"}
                             @{"provider" "anthropic" "model" "claude-haiku-4-5" "name" "Claude Haiku 4.5"}]})
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (if (= method "GET") (then model listing)
                            (do (array/push posted (body "model")) (then model @{})))))
   (defer (set models/api-call real)
@@ -422,7 +422,7 @@
   (def was models/api-call)
   (var effort "high")
   (def posts @[])
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (cond (string/has-prefix? "/api/gateway/target" path)
                                (then model @{"provider" "acme" "model" "m1" "effort" effort "efforts" @["low" "medium" "high"]})
                                (string/has-suffix? "/effort" path)
@@ -627,7 +627,7 @@
 (deftest "/models: a Main pick opens its reasoning effort view, and says the pick once that closes"
   (def was models/api-call)
   (def posts @[])
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (cond (string/has-suffix? "/model" path)
                                (do (array/push posts [path (body "model")]) (then model @{}))
                                (string/has-prefix? "/api/gateway/target" path)
@@ -659,7 +659,7 @@
   (def was models/api-call)
   (var set? false)
   (def posts @[])
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (cond (string/has-prefix? "/api/gateway/target" path)
                                (then model @{"provider" "acme" "model" "m2" "effort" "medium" "effort_set" set?
                                              "efforts" @["low" "medium" "high"]})
@@ -851,7 +851,7 @@
 (deftest "/models Main: a backup says its place, and made the main model it leaves the backups"
   (cells/api "POST" "/api/gateway/failover" {"chain" [{"provider" "acme" "model" "m2"}]})
   (def was models/api-call)
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (cond (string/has-suffix? "/model" path) (then model @{})
                                (string/has-prefix? "/api/gateway/target" path)
                                (then model @{"provider" "acme" "model" "m2" "efforts" @["low" "high"]})
@@ -891,7 +891,7 @@
 
 (deftest "/models naming the model already on says it is already on, as /details does"
   (def real models/api-call)
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (cond (= path "/api/gateway/models")
                                (then model @{"models" @[@{"provider" "acme" "model" "m1" "name" "M1"}
                                                          @{"provider" "acme" "model" "m2" "name" "M2"}]})
@@ -963,7 +963,7 @@
   (def was models/api-call)
   (var set? false)
   (def picked @[])
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (cond (string/has-prefix? "/api/gateway/target" path)
                                (then model @{"provider" "acme" "model" "m2" "effort" (if set? "high" "medium") "effort_set" set?
                                              "efforts" @["low" "medium" "high"]})
@@ -1006,7 +1006,7 @@
 
 (deftest "the reasoning effort ladder's Default row names the rung it comes to, as /settings does"
   (def was models/api-call)
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (if (string/has-prefix? "/api/gateway/target" path)
                            (then model @{"provider" "acme" "model" "m2" "effort" "medium" "effort_set" false
                                          "efforts" @["low" "medium" "high"]})
@@ -1051,7 +1051,7 @@
   (config/invalidate)
   (cells/api "POST" "/api/gateway/auxiliary-model" {"model" :null})
   (def was models/api-call)
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (cond (string/has-prefix? "/api/gateway/sessions/" path) (then model @{})
                                (string/has-prefix? "/api/gateway/target" path)
                                (then model @{"provider" "acme" "model" "m2" "efforts" @["low" "high"]})
@@ -1104,7 +1104,7 @@
   (config/set-in! ["providers" "acme"] @{"sdk" "openai-completions" "base_url" "http://127.0.0.1:9"
                                          "models" @[@{"id" "m2" "name" "Acme Two"}]})
   (var answer-model "m2")
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (then model (if (string/has-prefix? "/api/gateway/auxiliary-model" path)
                                        @{"provider" "acme" "model" "m2" "effort" "low" "effort_set" false
                                          "efforts" @["low" "high"]}
@@ -1196,7 +1196,7 @@
 
 (deftest "/models: a pick whose model lacks the old reasoning rung says the effort went back to Default"
   (def was models/api-call)
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (if (string/has-suffix? "/model" path)
                            (then model @{"shared_config" "saved" "effort_dropped" "minimal"})
                            (was model method path body then))))
@@ -1209,7 +1209,7 @@
 
 (deftest "/settings: a Default model pick too long for the sheet's key row shows cut there and whole in the composer after Esc"
   (def was models/api-call)
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (if (string/has-suffix? "/model" path)
                            (then model @{"shared_config" "saved" "effort_dropped" "minimal"})
                            (was model method path body then))))
@@ -1576,7 +1576,7 @@
     (check (= "Default" ((find |($ :badge) (d :rows)) :label)) "m1's rung is not carried over")
     (check (nil? (config/get-in ["general" "auxiliary_model" "effort"])) "nor kept in the config")
     # The ladder moved under the open one: the gateway refuses the rung.
-    (set models/api-call (fn [model method path body then]
+    (set models/api-call (fn [model method path body then & _]
                            (if (and (= "POST" method) (get body "effort")) (then model @{:error "refused so"})
                              (was model method path body then))))
     (highlight model "high")
@@ -1641,7 +1641,7 @@
   (press model :tab)
   (def posts @[])
   (def was models/api-call)
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (when (= "POST" method) (array/push posts path))
                          (was model method path body then)))
   (highlight model "m2")
@@ -1665,7 +1665,7 @@
   # The answers come after the key, as the gateway's do.
   (def was models/api-call)
   (def late @[])
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (if (= "POST" method)
                            (array/push late |(was model method path body then))
                            (was model method path body then))))
@@ -1897,7 +1897,7 @@
 (deftest "/models with a tab's name opens on that tab, Tab completes the names, and a model of that very name still wins"
   (def was models/api-call)
   (var listed @[@{"provider" "acme" "model" "rocket-4" "name" "Rocket 4"}])
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (then model (if (= path "/api/gateway/models") @{"models" listed} @{}))))
   (defn opened [line]
     (def model (m/make-model :session-id "s-mb"))
@@ -1926,7 +1926,7 @@
 (deftest "/models' Test backups names a backup as its row does, with its time, on a narrow panel too"
   (def was models/api-call)
   (var chain @[])
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (then model (case path
                                        "/api/gateway/models" @{"models" @[@{"provider" "acme" "model" "rocket-4" "name" "Rocket 4"}
                                                                           @{"provider" "acme" "model" "rocket-5" "name" "Rocket 5"}]}
@@ -1965,7 +1965,7 @@
            (config/invalidate)
            (cells/api "POST" "/api/gateway/auxiliary-model" {"model" :null}))
     (cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "acme" "model" "m2" "effort" "medium"})
-    (set models/api-call (fn [model method path body then]
+    (set models/api-call (fn [model method path body then & _]
                            (when (and (= "POST" method) (= "/api/gateway/auxiliary-model" path)) (array/push posts body))
                            (was model method path body then)))
     (def model (m/make-model :session-id "s-mb-auxlook"))
@@ -1988,7 +1988,7 @@
 
 (deftest "/models offers the tab a slip on its name meant, and refuses the words after a tab's name"
   (def was models/api-call)
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (then model (if (= path "/api/gateway/models") @{"models" @[@{"provider" "acme" "model" "rocket-4" "name" "Rocket 4"}]} @{}))))
   (each [line said] [["/models auxilary" "No model named “auxilary”: did you mean “auxiliary”? /models alone lists them"]
                      ["/models bakup" "No model named “bakup”: did you mean “backup”? /models alone lists them"]
@@ -2109,7 +2109,7 @@
 
 (deftest "/models Backup: a tested backup's row says how it went on a narrow window too, ✓ or ✗ beside its whole name"
   (def was models/api-call)
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (then model (case path
                                        "/api/gateway/models" @{"models" @[@{"provider" "a" "model" "o" "name" "Claude Opus 5.5"}
                                                                           @{"provider" "a" "model" "h" "name" "Claude Haiku 5.5"}]}
@@ -2141,7 +2141,7 @@
   (def key-was (os/getenv "OPENAI_API_KEY"))
   (os/setenv "OPENAI_API_KEY" nil)
   (var listed @[@{"provider" "acme" "model" "rocket-sonnet-9" "name" "Rocket Sonnet 9"}])
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (then model (if (= path "/api/gateway/models") @{"models" listed} @{}))))
   (defn typed [line]
     (def model (m/make-model :session-id "s-mb-connect"))
@@ -2181,7 +2181,7 @@
 (deftest "/models with a tab's name opens at once; a list its answer opens never lands on a draft or a dialog opened since"
   (def was models/api-call)
   (def late @[])
-  (set models/api-call (fn [model method path body then] (array/push late [path then])))
+  (set models/api-call (fn [model method path body then & _] (array/push late [path then])))
   (defn answer [model]
     (def asked (array/slice late))
     (array/clear late)
@@ -2310,7 +2310,7 @@
   (check (deep= @["acme" "m0" "m2" "m4" "zed" "m1" "m3" "m5"] (map |($ :label) rows)) (string/format "%j" (map |($ :label) rows)))
   (check (deep= @["acme" "zed"] (map |($ :label) (filter |($ :heading) rows))) "two headings")
   (def was models/api-call)
-  (set models/api-call (fn [model method path body then]
+  (set models/api-call (fn [model method path body then & _]
                          (then model (if (= path "/api/gateway/models")
                                        {"models" (seq [i :range [0 6]] {"provider" (if (even? i) "acme" "zed") "model" (string "m" i)})} @{}))))
   (def model (m/make-model :session-id "s-group"))

@@ -1211,7 +1211,9 @@
                                      (fn [model v]
                                        (if (v :error) (show model (string "Couldn't test backups: " (v :error)) :error-p true :about (here))
                                          (do (read-into "/api/gateway/failover" nil take-backups)
-                                           (show model (test-summary v all-rows) :wrap true :about (here)))))))
+                                           (show model (test-summary v all-rows) :wrap true :about (here)))))
+                                     # A backup is given a minute to answer.
+                                     :seconds 90))
                    # The words typed over Add a backup… search its list where
                    # they name a model there: typed to find the model to add.
                    # Before the models are read nothing says they name none.

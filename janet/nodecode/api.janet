@@ -227,12 +227,15 @@
 
 (defn- offered-model-ids
   "The ids PROVIDER's own model listing offers: the cached one while it is
-  fresh, else asked now within the listing deadline -- or nil when no
-  listing answers. An answer asked here is not written to the cache."
-  [p]
+  fresh, or whatever its age when it lists MODEL -- a pick off the list the
+  shell shows lands at once, ahead of the prompt sent after it -- else asked
+  now within the listing deadline; nil when no listing answers. An answer
+  asked here is not written to the cache."
+  [p model]
   (def e (provider/provider-models-entry p))
   (def rows
-    (if (and e (e :fresh) (nil? (e :error)))
+    (if (and e (or (and (e :fresh) (nil? (e :error)))
+                   (find |(= model (get $ "id")) (e :models))))
       (e :models)
       (when (and (provider/provider-models-path) (index-of p (provider/listable-provider-ids)))
         (try (first (ev/with-deadline provider/provider-models-fetch-seconds
@@ -259,7 +262,7 @@
   (unless (or (nil? p) (nil? m)
               (find |(and (dictionary? $) (= m ($ "id"))) (or (config/get-in ["providers" p "models"]) []))
               (find |(= p ($ 0)) (or (catalog/rows m) [])))
-    (when-let [ids (offered-model-ids p)]
+    (when-let [ids (offered-model-ids p m)]
       (unless (index-of m ids)
         (def shown (sort (array ;ids)))
         (string p " lists no model " (describe m) "; pick one it lists: "
@@ -1804,8 +1807,12 @@
        (fn [req]
          (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "failover test is a POST"))
          (def chain (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) []))
-         @{"results" (seq [b :in chain :when (dictionary? b)
-                           :let [[ok reason seconds] (provider/probe-model (b "provider") (b "model"))]]
+         # Asked all at once: the test takes as long as its slowest backup.
+         (def probes (seq [b :in chain :when (dictionary? b)]
+                       (def ch (ev/chan 1))
+                       (ev/spawn (ev/give ch (provider/probe-model (b "provider") (b "model"))))
+                       [b ch]))
+         @{"results" (seq [[b ch] :in probes :let [[ok reason seconds] (ev/take ch)]]
                        (put failover-tests (string (b "provider") "/" (b "model"))
                             @{"ok" ok "reason" (or reason :null) "seconds" seconds "at" (os/time)})
                        @{"provider" (b "provider") "model" (b "model") "ok" ok
