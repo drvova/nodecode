@@ -3043,6 +3043,13 @@
              "No typing here: esc"])
   (or (find |(<= (theme/text-display-width $) room) says) (last says)))
 
+(defn- refuse-typing
+  "Text meant for the composer came to DIALOG, a list with no search: say
+  so, rather than drop it unseen, and keep it from the Enter that ends it."
+  [model dialog]
+  (put dialog :typed-aside true)
+  (composer/show-status model (no-search-typing-text model dialog) :about dialog))
+
 (var connect-key-hook
   "(fn [model dialog k] -> truthy when the /models wizard took the key)."
   nil)
@@ -3157,10 +3164,8 @@
           (when (< -1 (+ (dialog :tab) d) (length (dialog :tabs))) (picker-tab-mutate dialog d)))
         (and (dialog :searchable) (or (= code :backspace) (and ctrl (index-of code ["u" "w"])) (field/printable? code :ctrl ctrl :alt alt)))
         (picker-search-key model dialog code :ctrl ctrl :alt alt)
-        # No search to take them: say so, rather than drop them unseen.
         (or editing-aside (and (not (dialog :searchable)) (field/printable? code :ctrl ctrl :alt alt)))
-        (do (put dialog :typed-aside true)
-          (composer/show-status model (no-search-typing-text model dialog) :about dialog)))
+        (refuse-typing model dialog))
       (when (= dialog (current model)) (picker-notify-highlight model dialog))
       true)))
 
@@ -3188,7 +3193,8 @@
 
 (defn picker-dialog-paste
   "Route pasted TEXT to the open dialog as one typed line, at its field's or
-  its search's caret.  True when it landed."
+  its search's caret; a dialog with neither refuses it as it does typing.
+  True when it landed."
   [model text]
   (def dialog (current model))
   (def line (pasted-line text (and dialog (dialog :input-path))))
@@ -3197,8 +3203,7 @@
       (sheet? dialog) (do ((dialog :paste) model dialog line) true)
       (dialog :input-label)
       (do (when (dialog-input-insert dialog line) (say-field-full model dialog (dialog :input-max) true)) true)
-      (and (dialog :step) (not= :provider (dialog :step)) (not (dialog :searchable))) nil
-      (dialog :searchable)
+      (not (dialog :searchable)) (do (refuse-typing model dialog) nil)
       (let [f @{:text (or (dialog :search) "") :caret (picker-search-caret dialog)}]
         (paste-search model dialog f line (dialog :search-max))
         (picker-search-mutate dialog (f :text))

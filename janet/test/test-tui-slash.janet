@@ -7260,4 +7260,19 @@
     (check (= "Komorebi is already the theme" (status-said model)) (status-said model))
     (dialog/set-dialog model nil)))
 
+(deftest "dialogs: text pasted into a panel with no field or search is refused in words, as typed text is"
+  (each line ["/details" "/privacy"]
+    (def model (frame-model 100 30))
+    (commands/execute-slash-command model line)
+    (def d (dialog/current model))
+    (def on (d :selection))
+    (frame/update model (msg/paste "hello world"))
+    (check (string/has-suffix? "takes no typing: esc closes it, then type in the composer" (status-said model)) (string line ": " (status-said model)))
+    (check (rows-carry? (frame/compose-frame model) "takes no typing") (string line ": it shows"))
+    # The Enter that ends the paste picks nothing.
+    (press model :enter)
+    (check (and (= d (dialog/current model)) (= on (d :selection))) (string line " stands"))
+    (press model :escape)
+    (check (= "" (editor/value (model :editor))) "the composer is as it was")))
+
 (finish)
