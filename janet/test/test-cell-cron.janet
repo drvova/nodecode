@@ -698,7 +698,7 @@
   (add "30m" "Ping" :name "fix exits")
   (check (string/has-prefix? "job daily-report" ((m "slash") "show \"daily report\"" "s1")) "its name shows it, letter case aside")
   (check (= "job fix-exits paused" ((m "slash") "PAUSE Fix-Exits" "s1")) "the answer names the id, not the letters typed")
-  (check (= "job fix-exits paused" (verb "pause" "Fix Exits")) "the agent's call takes the name too")
+  (check (= "job fix-exits is already paused" (verb "pause" "Fix Exits")) "the agent's call takes the name too")
   (def e (caught |((m "slash") "run daly-report" "s1")))
   (check (= "/cron has no job named “daly-report”: did you mean “daily-report”? The jobs are “fix-exits”, “daily-report”" e) e)
   # A name two jobs share names neither.
@@ -755,5 +755,19 @@
   (check (= "/cron has no job named “a b”: the only job is “health”" e) e)
   (def e (caught |((m "slash") "show \"a" "s1")))
   (check (= "the quote before “a” is never closed: close it after the word" e) e))
+
+(deftest "/cron pause and resume of a job already so say it is, and move no fire"
+  (runtime)
+  (def job (add "every 2h" "x" :name "twice"))
+  (defn later [seconds] (put (m "settings") :clock (fn [] (+ NOW seconds))))
+  (later 600)
+  (check (= "job twice paused" ((m "slash") "pause twice" "s1")))
+  (check (= "job twice is already paused" ((m "slash") "pause twice" "s1")))
+  (check (string/has-prefix? "job twice resumed; next fire " ((m "slash") "resume twice" "s1")))
+  (def next (job :next-at))
+  (later 1200)
+  (def said ((m "slash") "resume twice" "s1"))
+  (check (string/has-prefix? "job twice is already active; next fire " said) said)
+  (check (= next (job :next-at)) "its next fire stays"))
 
 (finish)

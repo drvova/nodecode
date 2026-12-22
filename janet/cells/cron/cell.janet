@@ -1127,9 +1127,11 @@
 
 (defn pause "(cron/pause ID): hold job ID; it fires nothing until resumed." [id]
   (def job (require-job id))
-  (put job :state :paused)
-  (after-mutation)
-  (string "job " (job :id) " paused"))
+  (if (= :paused (job :state))
+    (string "job " (job :id) " is already paused")
+    (do (put job :state :paused)
+      (after-mutation)
+      (string "job " (job :id) " paused"))))
 
 (defn resume "(cron/resume ID): let job ID fire again, from the next due instant after now." [id]
   (refuse-from-job-session)
@@ -1138,11 +1140,13 @@
   (def next (next-fire (job :schedule) (now)))
   (unless next
     (refuse "job " (job :id) " has no fire left (" ((job :schedule) :display) "); (cron/edit " (lisp-quote (job :id)) " :schedule ...) gives it one"))
+  # One that never stopped keeps its next fire, only its failures forgotten.
+  (def already (= :active (job :state)))
   (put job :state :active)
-  (put job :next-at next)
+  (unless already (put job :next-at next))
   (put job :failures 0)
   (after-mutation)
-  (string "job " (job :id) " resumed; next fire " (at-text next)))
+  (string "job " (job :id) (if already " is already active" " resumed") "; next fire " (next-text job)))
 
 (defn remove "(cron/remove ID): forget job ID. Its session and transcript stay." [id]
   (refuse-from-job-session)
