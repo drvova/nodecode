@@ -2214,12 +2214,13 @@
 (defn- nothing-to-export
   "Why MODEL's session has nothing to export, or nil: no prompt yet, a
   fork not yet sent, which is not stored until a prompt keeps it, as /fork,
-  /undo and /evict say, or a stored session that holds no turn (a fork
-  rewound to its start)."
+  /undo and /evict say, or a stored session that holds no turn (one rewound
+  to its start says how its turns come back)."
   [model]
   (cond (paint/home-screen? model) "Nothing to export yet: the session has no prompt"
         (m/unsent-fork? model) (home/unsent-fork-text "export" model)
-        (paint/holds-no-turn? model) "Nothing to export yet: the session has no turn"))
+        (paint/holds-no-turn? model) (or (home/rewound-text model "Nothing to export")
+                                         "Nothing to export yet: the session has no turn")))
 
 (defn- theme-names-matching
   "The catalog's themes the words WORDS find, best first, as the /themes
@@ -2502,9 +2503,11 @@
                             # One turn held is the newest, which is never evicted:
                             # whatever was typed, nothing can go, so no example
                             # names it and no menu opens.
-                            # A stored session holding no turn (a fork rewound to its
+                            # A stored session holding no turn (one rewound to its
                             # start): no menu opens only to say so after a pick.
-                            (paint/holds-no-turn? model) (nothing (string "Nothing to " (said-name "evict") " yet: the session has no turn"))
+                            (paint/holds-no-turn? model)
+                            (nothing (let [none (string "Nothing to " (said-name "evict"))]
+                                       (or (home/rewound-text model none) (string none " yet: the session has no turn"))))
                             (one? (length held))
                             (nothing (string "Only " (tn (first held)) " is in the context, and the newest turn is never evicted"))
                             choice

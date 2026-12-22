@@ -6284,4 +6284,18 @@ print(json.dumps(res))
                (string/format "%dx%d: the caret at %d in %j" w h x row)))
       (dialog/set-dialog model nil)))))
 
+(deftest "/export, /evict and /compact in a session rewound to its start say how its turns come back, as /fork does"
+  (stub)
+  (def back ": the session is rewound to its start · /redo goes forward, /tree lists every turn")
+  (each [line verb] [["/export" "export"] ["/evict" "evict"] ["/compact" "compact"] ["/evict half" "evict"] ["/export notes.md" "export"]]
+    (def model (frame-model 100 30))
+    (put model :rewound-to-start true)
+    (frame/note-rewound-start model)
+    (run-line model line)
+    (check (nil? (dialog/current model)) (string line " opens no menu"))
+    (check (= (string "Nothing to " verb back) (status-said model)) (string line ": " (status-said model)))
+    (when (string/find " " line)
+      (check (= line (string/trim (editor/value (model :editor)))) "a typed word keeps its line")))
+  (check (empty? calls) (string/format "the gateway is not asked: %j" calls)))
+
 (finish)
