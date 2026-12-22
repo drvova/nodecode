@@ -799,22 +799,24 @@
 
 (route "/api/gateway/cells"
        (fn [req]
-         (case (method req)
-           "GET" (cells-json)
-           "POST" (let [body (request-json req)
-                        name (body "name")
-                        on (body "on")]
-                    (unless (and (string? name) (not (empty? name)))
-                      (refuse 400 "invalid_request" "name must be a non-empty string"))
-                    (def [ok v]
-                      (try [true (cond (nil? on) (do (cells/restart-cells name) (string name " restarted"))
-                                       on (switch-cell-on name (body "commit"))
-                                       (switch-cell-off name))]
-                        ([e] (if (and (dictionary? e) (e :refusal)) (error e) [false (string e)]))))
-                    (unless ok (refuse 400 "refused" v))
-                    (organism/publish @{"type" "organism.cells" "names" @[name]} nil)
-                    (cells-json v))
-           (error-response 405 "method_not_allowed" "cells is a GET or a POST"))))
+         # Who asks, for a cell that answers cell-off-refusal by it.
+         (with-dyns [:gateway-request req]
+           (case (method req)
+             "GET" (cells-json)
+             "POST" (let [body (request-json req)
+                          name (body "name")
+                          on (body "on")]
+                      (unless (and (string? name) (not (empty? name)))
+                        (refuse 400 "invalid_request" "name must be a non-empty string"))
+                      (def [ok v]
+                        (try [true (cond (nil? on) (do (cells/restart-cells name) (string name " restarted"))
+                                         on (switch-cell-on name (body "commit"))
+                                         (switch-cell-off name))]
+                          ([e] (if (and (dictionary? e) (e :refusal)) (error e) [false (string e)]))))
+                      (unless ok (refuse 400 "refused" v))
+                      (organism/publish @{"type" "organism.cells" "names" @[name]} nil)
+                      (cells-json v))
+             (error-response 405 "method_not_allowed" "cells is a GET or a POST")))))
 
 # ------------------------------------------------------------- the folder
 

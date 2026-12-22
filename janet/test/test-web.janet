@@ -399,6 +399,19 @@
       (check (zero? (r :code)) (string (r :out) (r :err)))
       (check (string/find "The browser got its answer." (r :out)) (r :out)))))
 
+(deftest "a shell can turn the page off, and on again"
+  (def c (client/connect port :token token))
+  (defn asked [method path &opt body]
+    (client/admin-value (client/command c {"type" "admin" "op" "api" "args" [method path body]})))
+  (defn row [v] (find |(= "web" ($ "name")) (v "cells")))
+  (check (nil? ((row (asked "GET" "/api/gateway/cells")) "kept")) "nothing keeps it on there")
+  (def off (asked "POST" "/api/gateway/cells" {"name" "web" "on" false}))
+  (check (= "web is off" (off "text")) (string (off "text")))
+  (check (= 404 ((http "GET" "/web/" :bare true) :status)) "the page is gone")
+  (asked "POST" "/api/gateway/cells" {"name" "web" "on" true})
+  (check (= 200 ((http "GET" "/web/" :bare true) :status)) "and back")
+  ((c :close)))
+
 (try (client/command (client/connect port :token token) {"type" "shutdown"}) ([_] nil))
 (os/proc-wait serve-proc)
 ((m :close))

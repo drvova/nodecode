@@ -13,7 +13,7 @@
 # another site cannot read it, and cannot open the socket either (the
 # gateway refuses a foreign Origin and any Host that is not loopback).  The
 # page's own Cells switch cannot take the page away: this cell hooks the
-# question the switch asks first (cell-off-refusal).
+# question the switch asks first (cell-off-refusal); /cells in a shell can.
 #
 # The Board's To do list is one JSON file in the home, web/tasks.json, so
 # every window and tab shows the same board and a restart keeps it.
@@ -73,9 +73,11 @@
 
 (defn keep-the-page
   "Why the cell NAME stays on (cell-off-refusal): the page the switch is on
-  is served from here, so the page cannot turn it off."
+  is served from here, so the page cannot turn it off.  The page asks over
+  HTTP, here or through the link, its request naming a Host; a shell's
+  request comes through its own connection and names none: it can."
   [next name]
-  (if (= name "web")
+  (if (and (= name "web") (get-in (dyn :gateway-request) [:headers "host"]))
     "it serves this page, which would go with it; take it out of the cell folder by hand"
     (next name)))
 
