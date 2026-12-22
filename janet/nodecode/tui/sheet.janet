@@ -587,10 +587,13 @@
 
 (defn- rail-width
   "The rail's columns at a sheet WIDTH wide: a third (36 at most), or as
-  much as its widest row asks -- a label and its value whole -- up to half."
+  much as its title or its widest row asks -- a label and its value whole --
+  up to half."
   [sheet width]
   (def base (min 36 (math/floor (/ width 3))))
-  (def asks (max 0 ;(seq [item :in (or (sheet :items) [])]
+  # The title stands a column in from the rows' marks, and as far from the edge.
+  (def asks (max (+ 2 (theme/text-display-width (sheet :title)))
+                 ;(seq [item :in (or (sheet :items) [])]
                       (+ (theme/text-display-width (or (item :label) ""))
                          (if (item :heading) 1 4)
                          (if-let [b (item :badge)] (+ 1 (theme/text-display-width (b 0))) 0)))))
@@ -607,7 +610,7 @@
     (sheet-lane rail edges {:width (rail-width sheet width) :pad [1 1 2 1]}
         (sheet-leaf {:pad [0 1]}
                     (fn [c x y w _]
-                      (canvas/write c x y (text/clip (sheet :title) w) (sheet-ink :title :ground rail :bold true))))
+                      (canvas/write c x y (text/clip-at-word (sheet :title) w) (sheet-ink :title :ground rail :bold true))))
         (layout/space :height 1)
         (search-field sheet (let [p (sheet :search-placeholder)] (if (pos? (length p)) p "Type to search…"))
                       (sheet-ground :composer))

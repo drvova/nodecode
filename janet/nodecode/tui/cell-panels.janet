@@ -194,7 +194,7 @@
                            :when (pos? n)]
                        (string n " " state))]
           (put s :items items)
-          (put s :title (string "Cron (" (length items) ")" (if (empty? counts) "" (string " · " (string/join counts " · ")))))
+          (put s :title (string/join ["Cron" ;counts] " · "))
           (put s :empty-label "No jobs yet")
           (put s :empty-detail ["No jobs yet"
                                 ["Ask the agent for one in words, as in “every weekday at 9am, sum up my inbox”." :foreground]

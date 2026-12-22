@@ -118,7 +118,7 @@
   (def s (dialog/current model))
   (check (dialog/sheet? s) "bare /cron opens a sheet")
   (def rows (sheet-rows model))
-  (check (rows-carry? rows "Cron (2) · 1 active · 1 paused"))
+  (check (rows-carry? rows "Cron · 1 active · 1 paused"))
   (check (rows-carry? rows "weekdays at 9am") "the active job leads, its record laid open")
   (check (rows-carry? rows "Sum up my inbox") "its prompt")
   (check (rows-carry? rows "fired 3 times"))
@@ -164,16 +164,20 @@
   (check (deep= @["/api/cron/jobs?op=resume&id=flaky"] posts) "Space acts on the row picked with the arrows")
   (press model :escape) (press model :escape))
 
-(deftest "/cron: a title longer than the rail is cut in it, never run into the pane"
+(deftest "/cron: the title counts whole at 100 columns, and one longer than the rail is cut at a word, never run into the pane"
   (slash/set-gateway-commands [{"name" "cron" "description" "Scheduled jobs"}])
   (set cell-panels/api-call (fn [model method path body then] (then model cron-answer)))
-  # 100 columns: a sheet near the frame's width, a rail too narrow for the whole title.
+  # 100 columns: a rail a third of the sheet is widened for the title.
   (def model (frame-model 100 30))
   (slash-line model "/cron")
-  (def row (find |(string/find "Cron (2)" $) (sheet-rows model)))
-  (check (peg/find '(* "  Cron (2) · 1 active · 1 " (any (range "az")) "…") row) (string "cut with an … inside the rail: " row))
-  (check (not (string/find "paused" row)) "nothing of it past the rail")
-  (check (string/find "…     inbox" row) "the pane's own title stands clear of it")
+  (def s (dialog/current model))
+  (defn title-row [] (find |(string/find "Cron ·" $) (sheet-rows model)))
+  (check (string/find "  Cron · 1 active · 1 paused " (title-row)) (title-row))
+  (put s :title "Cron · 12 active · 12 paused · 12 done · more")
+  (check (string/find "  Cron · 12 active · 12 paused" (title-row)) (title-row))
+  (put s :title (string "Cron · " (string/repeat "active " 12)))
+  (def row (title-row))
+  (check (peg/find '(* "Cron ·" (some " active") "…" (some " ") "inbox") row) (string "cut at a word, clear of the pane's own title: " row))
   (press model :escape))
 
 (deftest "/cron: an empty list names it in the list and explains in the pane"
