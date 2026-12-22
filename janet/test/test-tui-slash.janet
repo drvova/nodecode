@@ -16,6 +16,7 @@
 (import /nodecode/config)
 (import /nodecode/generations)
 (import /nodecode/term/message :as msg)
+(import /nodecode/term/program)
 (import /nodecode/tui/theme)
 (import /nodecode/tui/themes)
 (import /nodecode/tui/history)
@@ -7331,5 +7332,74 @@
          (string/format "%q" (posts)))
   (check (not (offered)) "the offer is taken")
   (press model :escape) (press model :escape))
+
+(deftest "characters typed faster than they are read fold as one key, and end as they do one at a time"
+  (set cells-sheet/api-call (fn [model method path body then]
+                              (then model (if (= path "/api/gateway/cells/hub") hub-answer cells-answer))))
+  (def [api-was trigger-was] [commands/api-call frame/trigger-hook])
+  (set commands/api-call (fn [model method path body then & _] (then model @{:error "not now"})))
+  (set frame/trigger-hook
+       (fn [model k] (when (and (= "$" (k :text)) (= "$" (composer-value model)))
+                       (dialog/open-picker-dialog model "Index" (seq [w :in ["alpha" "beta x" "gamma"]] (dialog/picker-row :label w :value w)) nil
+                                                  :searchable true))))
+  (def chars (peg/compile ~{:tail (range "\x80\xBF") :main (any (<- (+ (* (range "\xC0\xFF") (some :tail)) 1)))}))
+  (defn keys-of [text] (map |(msg/key (if (= "\r" $) :enter $) :text (if (= "\r" $) "" $)) (peg/match chars text)))
+  (defn picker [&keys opts]
+    (fn [model] (dialog/open-picker-dialog model "Pick" (seq [w :in ["aab" "ab c" "zed" "abba"]] (dialog/picker-row :label w :value w))
+                                           (fn [model v] (string "took " v)) ;(kvs opts))))
+  (defn state [model]
+    (def ed (model :editor))
+    (def d (dialog/current model))
+    [(editor/value ed) (ed :row) (ed :col) (status-said model) (model :history-index) (model :suggestion-selection)
+     (map |($ :text) (or (composer/composer-suggestions model) []))
+     (when d [(d :title) (d :search) (d :query) (d :selection) (d :sel) (d :marks) (d :by-number) (d :unpicked)])
+     (string/join (map text/strip-escapes (frame/compose-frame model)) "\n")])
+  (def long (string/repeat "words that go on, " 40))
+  (defer (do (set commands/api-call api-was) (set frame/trigger-hook trigger-was))
+    (each [name text setup]
+      [["a draft" long]
+       ["a draft in Japanese, with emoji" "日本語の文章 👩‍💻 と é を続けて打つ"]
+       ["a command and its menu" "/set"]
+       ["a command run by its Enter, then a draft" "/cells\rnotes x"]
+       ["a file after @" "read @nod and go"]
+       ["? on an empty composer, then more" "?key"]
+       ["? in a draft" "why? because"]
+       ["a trigger's character, then its dialog's search" "$be x"]
+       ["a trigger's character later in a draft" "a $be x"]
+       ["Enter within the run" "one two\rthree four"]
+       ["a search" "ab b" (picker :searchable true)]
+       ["a search past what it holds" (string/repeat "ab c" 60) (picker :searchable true)]
+       ["a search past what it holds, where a space acts" (string/repeat "ab c" 60)
+        (picker :searchable true :on-space (fn [model d] (put d :marks [(length (or (d :marks) []))]) true))]
+       ["a command typed in a search" (string "/cells " long) (picker :searchable true)]
+       ["a list with no search" "delete it" (picker)]
+       ["a question's number" "12" (picker :numbered true)]
+       ["a question's other typing" "no 2" (picker :numbered true)]
+       ["/cells' own search" "notes for x" (fn [model] (cells-sheet/open-cells-sheet model))]
+       ["a letter bound to a command" "a jab jo" (fn [model] (put (model :keymap) :toggle-dialog-fullscreen @[])
+                                                 (put (model :keymap) :open-command-palette @[(keys/parse-key-chord "j")]))]
+       ["/ over a rewound prompt" "/redo" (fn [model] (editor/insert (model :editor) "old one") (put model :rewound-draft "old one"))]
+       ["over a marked word" "new words" (fn [model] (editor/insert (model :editor) "old one") (put (model :editor) :mark [0 4]))]
+       ["inside a line" "new words " (fn [model] (editor/insert (model :editor) "old one") (put (model :editor) :col 4))]]
+      (defn run [join]
+        (def model (frame-model 90 30))
+        (when setup (setup model))
+        (frame/compose-frame model)
+        (var folds 0)
+        (def p (program/make-program model :update (fn [model m] (++ folds) (frame/update model m)) :view (fn [_] nil) :join join))
+        (put p :running true)
+        (program/handle-messages p (keys-of text))
+        [(state model) folds])
+      (def [one-by-one n] (run nil))
+      (def [joined folds] (run frame/join-typing))
+      (check (deep= one-by-one joined) (string/format "%s: %q\n%q" name (array/slice joined 0 8) (array/slice one-by-one 0 8)))
+      (check (= n (length (keys-of text))) name)
+      (when (= name "a draft") (check (= 2 folds) (string folds " folds for " n " keys")))
+      (when (= name "a search past what it holds") (check (< folds 140) (string folds " folds: a full search takes none in")))))
+  # The keys that are not typing fold each in its place.
+  (def model (frame-model))
+  (def p (program/make-program model :update frame/update :view (fn [_] nil) :join frame/join-typing))
+  (program/handle-messages p [;(keys-of "abcd") (msg/key :left) (msg/key :backspace) ;(keys-of "xyz") (msg/key "a" :mod msg/mod-ctrl) ;(keys-of "12")])
+  (check (= "12abxyzd" (composer-value model)) (composer-value model)))
 
 (finish)

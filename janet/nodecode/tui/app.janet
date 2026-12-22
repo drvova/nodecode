@@ -180,6 +180,7 @@
   (def prog (program/make-program model :init init
                                   :update (gc-report/timed (fn [_ m] (if (dictionary? m) (m :type) m)) frame/update)
                                   :view (gc-report/timed (fn [_] :paint) view/view)
+                                  :join frame/join-typing
                                   :log-path (paths/log-path)))
   (put model :program prog)
   (paint/play-mark-glow model :shine :launch true)

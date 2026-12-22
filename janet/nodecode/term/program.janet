@@ -35,7 +35,8 @@
 # The model protocol is three functions a program is made with: INIT
 # (model -> command or nil), UPDATE (model msg -> [model command quiet];
 # QUIET true says the fold changed nothing a frame would show) and VIEW
-# (model -> view-state).
+# (model -> view-state).  A fourth, JOIN, may fold keys typed faster than
+# they are read (a paste with no paste marks) as one.
 
 (import ../mailbox)
 (import ../util)
@@ -73,10 +74,12 @@
 
 (defn make-program
   "A program over MODEL with the protocol functions INIT, UPDATE and VIEW.
+  JOIN, when given, is (fn [model messages i]) -> [message n], the one
+  message UPDATE may take for the N at I, or nil to fold them each.
   ERRORS, when given, is (fn [where err fiber]) called with every error a
   fold, a paint or a command raises; by default they go to LOG-PATH."
-  [model &named init update view errors log-path]
-  @{:model model :init (or init (fn [_] nil)) :update update :view view
+  [model &named init update view join errors log-path]
+  @{:model model :init (or init (fn [_] nil)) :update update :view view :join join
     :renderer (render/make-renderer) :mailbox (mailbox/new) :commands (mailbox/new)
     :running false :hung-up false :tty nil :log-path log-path :errors errors
     :reported @{}})
@@ -256,7 +259,11 @@
   [program messages]
   (var updated false)
   (def commands @[])
-  (each m (coalesce-wheel messages)
+  (def messages (coalesce-wheel messages))
+  (var i 0)
+  (while (< i (length messages))
+    (def [m n] (or (when-let [join (program :join)] (join (program :model) messages i)) [(messages i) 1]))
+    (+= i n)
     (cond
       (program :hung-up) (break)
       (msg/is? m :quit) (do (arm-quit program) (put program :running false) (break))

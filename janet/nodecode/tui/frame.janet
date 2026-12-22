@@ -35,6 +35,7 @@
 (import ../ui/bar)
 (import ../ui/panel)
 (import ../ui/hit)
+(import ../ui/field)
 (import ../activity)
 (import ./editor)
 (import ./keys)
@@ -2091,6 +2092,33 @@
                 (and (= :mouse (m :type)) (= :click (m :kind))))
         (say-raise model err))
       (propagate err fib))))
+
+(defn join-typing
+  "The program's JOIN: [KEY N], one key press that types what the N from I in
+  MESSAGES do, for characters typed on in a draft, or in a dialog's search
+  that has no room for them; nil where each is folded by itself: the first
+  of them, and any with a meaning of its own there (a dialog's, a
+  selection's, a key binding's)."
+  [model messages i]
+  (defn types? [k] (and (msg/is? k :key) (= 0 (k :mod)) (field/printable? (k :code))))
+  (when (and (pos? i) (types? (messages (dec i))) (types? (messages i))
+             (if-let [d (model :dialog)]
+               (and (dialog/search-full? d) (not (d :step)) (not (d :type-through)))
+               (and (not (model :select)) (not (get (m/top-overlay model) :key))
+                    (not (editor/empty-editor? (model :editor))))))
+    (def keymap (model :keymap))
+    (def plain @{})
+    # A space may act on the dialog's row.
+    (when-let [d (model :dialog)] (when (or (d :on-space) (d :on-toggle)) (put plain " " false)))
+    (defn plain? [code]
+      (when (nil? (plain code))
+        (put plain code (not (some |(and (indexed? $) (find |(and (dictionary? $) (keys/key-chord-matches? $ code 0)) $)) keymap))))
+      (plain code))
+    (var end i)
+    (while (and (< end (length messages)) (types? (messages end)) (plain? ((messages end) :code))) (++ end))
+    (when (> (- end i) 1)
+      (def keys (array/slice messages i end))
+      [(merge (first keys) {:text (string/join (map |(if (empty? ($ :text)) ($ :code) ($ :text)) keys))}) (length keys)])))
 
 # The light's clock: a place whose old words have gone out, or a glowing
 # mark, is a render; a moving ember, fade or glint is the frame's paint.

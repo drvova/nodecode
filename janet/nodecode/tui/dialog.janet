@@ -646,6 +646,14 @@
   [text most]
   (if (command-line? text) math/inf most))
 
+(defn search-full?
+  "Whether DIALOG's search has room for no character more, so that one typed
+  there changes nothing."
+  [dialog]
+  (def search (or (dialog :search) ""))
+  (and (dialog :searchable) (not (sheet? dialog))
+       (>= (util/char-count search) (search-room search (dialog :search-max)))))
+
 (defn picker-search-key
   "One key against DIALOG's search at its caret (ui/field): Left/Right
   (only while there is a query: an empty one leaves them to the tabs),
