@@ -2282,6 +2282,29 @@
     (check (= 2 (count-of "/api/gateway/failover")) (string/format "%j" asked))
     (check (index-of "Could not read backups" (visible model)))))
 
+(deftest "/models: what could not be read is not said to be in use, and None and Same as main are still picked"
+  (defn in-use [rows] (map |($ :label) (filter |($ :badge) rows)))
+  (each state [nil @{:error "not connected: try again once reconnected"}]
+    (check (empty? (in-use (models/decider-rows state))) (string/format "%j" (in-use (models/decider-rows state))))
+    (check (empty? (in-use (models/auxiliary-rows state []))) (string/format "%j" (in-use (models/auxiliary-rows state [])))))
+  (check (deep= @["None"] (in-use (models/decider-rows {"provider" :null}))) "read, and none set")
+  (check (deep= @["Same as main"] (in-use (models/auxiliary-rows {"provider" :null} []))) "read, and none set")
+  (def was models/api-call)
+  (def asked @[])
+  (set models/api-call (fn [model method path body then &]
+                         (array/push asked [method path])
+                         (then model @{:error "not connected: try again once reconnected"})))
+  (defer (set models/api-call was)
+    (each [tab label path] [["decider" "None" "/api/gateway/decider-model"] ["aux" "Same as main" "/api/gateway/auxiliary-model"]]
+      (def model (m/make-model :session-id "s-unread"))
+      (frame/update model (msg/window-size 100 30))
+      (models/open-models-picker model :tab tab)
+      (highlight model label)
+      (press model :enter)
+      (check (find |(deep= ["POST" path] $) asked) (string label " is asked for"))
+      (def said (get (model :composer-status) :text ""))
+      (check (string/find "not connected" said) (string label ": " said)))))
+
 (deftest "/models: each provider has one heading, its models under it newest first, however the two providers' models alternate"
   (def rows (models/models-rows {"models" (seq [i :range [0 6]] {"provider" (if (even? i) "acme" "zed") "model" (string "m" i)})}))
   (check (deep= @["acme" "m0" "m2" "m4" "zed" "m1" "m3" "m5"] (map |($ :label) rows)) (string/format "%j" (map |($ :label) rows)))

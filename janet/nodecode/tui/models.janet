@@ -676,7 +676,9 @@
   first, as every model's size does."
   [aux model-rows]
   (defn own [& kv] (row :tab "aux" ;kv))
-  (def p (and aux (not (aux :error)) (string? (aux "provider")) (aux "provider")))
+  # Not read, nothing here is known to be in use.
+  (def unread (or (nil? aux) (aux :error)))
+  (def p (and (not unread) (string? (aux "provider")) (aux "provider")))
   (def m (and p (aux "model")))
   (def named (and p (find |(deep= ($ :value) [p m]) model-rows)))
   (def in-use ["in use" :success])
@@ -684,7 +686,7 @@
    ;(if p [(own :label (if named (named :label) m) :label-narrow (get named :label-narrow) :badge in-use :value [:aux p m]
                  :detail (string p (if (has-rungs? aux) (string " · " (aux "effort")) ""))
                  :detail-yields true :cut-tight true)] [])
-   (own :label "Same as main" :label-narrow "As main" :detail "each session's model" :badge (unless p in-use) :value [:aux :default])
+   (own :label "Same as main" :label-narrow "As main" :detail "each session's model" :badge (unless (or p unread) in-use) :value [:aux :default])
    (own :heading true)])
 
 (defn decider-address
@@ -699,16 +701,17 @@
   where it answers, and None -- the one in use first."
   [state]
   (defn own [& kv] (row :tab "decider" ;kv))
-  (def in-use (and state (not (state :error)) (string? (state "provider")) (state "provider")))
+  (def unread (or (nil? state) (state :error)))
+  (def in-use (and (not unread) (string? (state "provider")) (state "provider")))
   (def choices
     (array/concat
-      (seq [d :in (or (and state (not (state :error)) (state "deciders")) [])
+      (seq [d :in (or (and (not unread) (state "deciders")) [])
             :let [here (= in-use (d "id"))]]
         [here (own :label (d "name")
                    :detail (string (d "model") " · " (if (d "local") "local · " "") (decider-address (d "base_url")))
                    :badge (when here ["in use" :success])
                    :value [:decider (d "id")])])
-      @[[(not in-use) (own :label "None" :detail "nothing decides" :badge (unless in-use ["in use" :success]) :value [:decider nil])]]))
+      @[[(not in-use) (own :label "None" :detail "nothing decides" :badge (unless (or in-use unread) ["in use" :success]) :value [:decider nil])]]))
   [(own :label "Judgments as probabilities" :heading true)
    ;(if (and state (state :error)) [(own :label "Could not read deciders" :detail (state :error) :value :again)] [])
    ;(map |($ 1) (filter |($ 0) choices)) ;(map |($ 1) (filter |(not ($ 0)) choices))
