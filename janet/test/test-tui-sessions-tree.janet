@@ -1960,4 +1960,54 @@
   (check (= "No session named “Finn”: did you mean “Fin”? /sessions alone lists them" said) said)
   (set commands/api-call was))
 
+(deftest "sessions: a session with a turn running says so in the age's place, and a folded one for a fork it hides"
+  (defn detail [rows id] ((find |(= id ($ :value)) rows) :detail))
+  (def running @{"s-a1x" true})
+  (def folded (commands/session-tree-rows entries @{} "s-b" NOW-MS 60 running))
+  (check (string/has-prefix? "running   " (detail folded "s-a")) (detail folded "s-a"))
+  (check (not (string/find "running" (detail folded "s-b"))) (detail folded "s-b"))
+  # Opened, the row that runs says it, and the ones above it are aged again.
+  (def opened (commands/session-tree-rows entries @{"s-a" true "s-a1" true} "s-b" NOW-MS 60 running))
+  (check (string/has-prefix? "running   " (detail opened "s-a1x")) (detail opened "s-a1x"))
+  (each id ["s-a" "s-a1" "s-a2"]
+    (check (not (string/find "running" (detail opened id))) (string id ": " (detail opened id))))
+  # The columns after it stand where an idle row's do, and it is kept narrow.
+  (check (= (string/find "/w" (detail opened "s-a1x")) (string/find "/w" (detail opened "s-a2")))
+         (string/format "%q over %q" (detail opened "s-a1x") (detail opened "s-a2")))
+  (check (= "running" (detail (commands/session-tree-rows entries @{} "s-b" NOW-MS 8 running) "s-a"))))
+
+(deftest "sessions: the open list says when a turn starts or ends in another session, the highlight kept"
+  (def was commands/api-call)
+  (var turns 4)
+  (set commands/api-call
+       (fn [model method path body then & _]
+         (when (= method "GET")
+           (then model @[@{"id" "s-other" "title" "Run sleep" "parent_id" :null "depth" 0 "updated_at" (iso (* 1000 (os/time)))
+                           "working_directory" (os/cwd) "message_count" 2 "turn_count" turns}
+                         @{"id" "s-third" "title" "say one" "parent_id" :null "depth" 0 "updated_at" (iso (* 1000 (- (os/time) 60)))
+                           "working_directory" (os/cwd) "message_count" 2 "turn_count" 3}]))))
+  (def model (m/make-model :session-id "s-here"))
+  (frame/update model (msg/window-size 120 36))
+  (defn activity [& ids]
+    (frame/fold-frame model @{"payload" @{"type" "organism.activity" "sessions" (map |@{"id" $ "started_at" "x"} ids)}}))
+  (defn line [] (find |(string/find "Run sleep" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (activity "s-other")
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (check (string/find "running" (line)) (string "running as it opens: " (line)))
+  (check (string/find "4 turns" (line)) (line))
+  (dialog/picker-reseat-selection d "s-third")
+  # Its turn ends: the age and the turns it has now come back.
+  (set turns 5)
+  (activity)
+  (frame/update model (msg/tick))
+  (check (= d (dialog/current model)) "the same list")
+  (check (and (not (string/find "running" (line))) (string/find "just now" (line)) (string/find "5 turns" (line))) (line))
+  (check (= "s-third" (dialog/picker-highlighted-value d)) "the highlight stays on its session")
+  (activity "s-other")
+  (frame/update model (msg/tick))
+  (check (string/find "running" (line)) (string "and running again: " (line)))
+  (frame/update model (msg/key :escape))
+  (set commands/api-call was))
+
 (finish)

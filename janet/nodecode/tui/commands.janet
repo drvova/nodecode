@@ -576,8 +576,10 @@
   each day the top-level sessions moved on; HERE badged current, and a
   folded session holding it `current inside'.
   DETAIL-WIDTH, the columns the details get, fits every row's folder in
-  what the age leaves; a forks count goes first when short of room."
-  [entries open here &opt now-ms detail-width]
+  what the age leaves; a forks count goes first when short of room.
+  RUNNING, a table by id, holds the sessions with a turn running: their
+  rows say so in the age's place, a folded one for any fork it hides."
+  [entries open here &opt now-ms detail-width running]
   (def now-ms (or now-ms (* 1000 (os/time))))
   (def kids @{})
   (each e entries (when-let [p (e "parent_id")] (when (string? p) (put kids p (inc (or (kids p) 0))))))
@@ -675,14 +677,22 @@
               (def natural (map |(folder-text ($ 1) nil) listed))
               (cond (some |(string/has-suffix? "/…" $) natural) :short
                     (some |(string/find "/…/" $) natural) :elided)))
+  # Each running session, and those above it: a folded one says it for all.
+  (def holds-running @{})
+  (eachk id (or running {})
+    (var at id)
+    (while (and (string? at) (not (holds-running at)))
+      (put holds-running at true)
+      (set at (get-in by-id [at "parent_id"]))))
   (each [r e n] listed
     # The age first, at one width: two sessions with one title in one
     # folder differ by it, and every folder starts in one column after it.
     # The forks count follows the folder, where room is left for it.
     # A folded tree is aged by its newest member, as its day heading is:
     # a fork worked in today makes a 5-day-old root read today.
-    (put r :detail (let [age (string/format "%-8s" (format/age-ago (or (and n (not (open (e "id"))) (e "tree_updated_ms"))
-                                                                        (e "updated_at"))))
+    (def folded (and n (not (open (e "id")))))
+    (put r :detail (let [age (string/format "%-8s" (if (get (if folded holds-running (or running {})) (e "id")) "running"
+                                                     (format/age-ago (or (and folded (e "tree_updated_ms")) (e "updated_at")))))
                          forks (tail-text e n)
                          second (cond one-folder (string/format "%-8s" (msgs e))
                                       no-folder ""
@@ -726,10 +736,11 @@
   row's :key the folder its tree began in, the bucket the folder tab
   selects, and each day heading's :folders those of the rows under it.
   Given FOLDER (the This folder tab's), only the trees begun there: their
-  details are worked out over the rows that tab shows."
-  [entries by-id open here &opt now-ms detail-width folder]
+  details are worked out over the rows that tab shows.  RUNNING, as
+  session-tree-rows'."
+  [entries by-id open here &opt now-ms detail-width folder running]
   (def entries (if folder (filter |(= folder (session-folder by-id ($ "id"))) entries) entries))
-  (def rows (session-tree-rows entries open here now-ms detail-width))
+  (def rows (session-tree-rows entries open here now-ms detail-width running))
   (var heading nil)
   (each r rows
     (if (r :heading)
@@ -855,7 +866,8 @@
   (the sessions begun in the open session's folder, the one the footer
   names) and All: Enter switches to
   one, Right opens a session's forks and Left folds them, Tab moves
-  between the tabs, F2 renames.  SEARCH (a name two sessions go by) opens
+  between the tabs, F2 renames.  A session with a turn running says so,
+  live while the list is open.  SEARCH (a name two sessions go by) opens
   it on All, searched for that name."
   [model &opt search]
   (def open @{})
@@ -941,7 +953,8 @@
     (set drawn-searching (searching?))
     (def fold (if (searching?) (tabseq [e :in entries :when (string? (e "id"))] (e "id") true) open))
     (put d :rows (sessions-fold-rows entries by-id fold (m/session-id model) nil (d :detail-width)
-                                     (get-in d [:tabs (d :tab) :value])))
+                                     (get-in d [:tabs (d :tab) :value])
+                                     (tabseq [r :in (or (model :running-sessions) [])] (r "id") true)))
     (dialog/forget-visible-memo d))
   # Each tab's rows carry their own details: in one folder a row names its
   # length, not the folder every row shares.
@@ -1021,54 +1034,73 @@
                          (let [parent (get (find |(= id ($ "id")) entries) "parent_id")]
                            (when (string? parent) (put open parent nil) (lay-out model parent)))))
                      true))
-  (api-call model "GET" "/api/gateway/sessions?limit=300" nil
-            (fn [model v]
-              (when (= d (dialog/current model))
-                (if (and (dictionary? v) (v :error))
-                  (put d :empty-label (v :error))
-                  (do (set entries (newest-trees-first (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (m/session-id model) (model :prompt-stashes))))
-                    (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
-                    # A fork open now shows where it is: the sessions above it opened.
-                    (open-ancestors open by-id (m/session-id model))
-                    # And the one left last, for the seat below.
-                    (def previous (model :previous-session))
-                    (when (and previous (by-id previous)) (open-ancestors open by-id previous))
-                    # The counts arrive with the rows, on the tab the
-                    # operator may already have moved to.
-                    # The session open now begun in another folder: the
-                    # list opens on All, where it is, unless a tab was picked.
-                    # So does the session left last, begun in another
-                    # folder: the seat below is on it, and This folder
-                    # would not list it.
-                    (def unsent (m/unsent-fork? model))
-                    (defn begun-elsewhere [sid] (and (by-id sid) (not= here (session-folder by-id sid))))
-                    (def elsewhere (and (= 0 (d :tab))
-                                        (or (begun-elsewhere (m/session-id model))
-                                            (and (not unsent) previous (not= previous (m/session-id model))
-                                                 (begun-elsewhere previous)))))
-                    (dialog/register-picker-tabs d (sessions-folder-tabs entries by-id here) (if elsewhere 1 (d :tab)))
-                    # A search typed while the read was out counts what it finds.
-                    (when (searching?) (count-tabs))
-                    (put d :empty-label "No sessions yet")
-                    (lay-out model nil)
-                    # Searched for a name: on its best match, as typing it would seat.
-                    (when (and search (empty? (or (d :search) "")))
-                      (dialog/picker-search-mutate d search)
-                      (break))
-                    # On the session left last, else the newest other than
-                    # the one open now: Enter there switches (back), where
-                    # the open one would do nothing. Alone, the open one
-                    # keeps the seat -- and so does a fork not sent yet,
-                    # which leaving would drop.
-                    (def other (and (not unsent)
-                                (or (and previous (not= previous (m/session-id model))
-                                        (find |(= previous ($ :value)) (dialog/picker-visible-rows d)))
-                                   (find |(and (string? ($ :value)) (not= (m/session-id model) ($ :value)))
-                                         (dialog/picker-visible-rows d)))))
-                    (cond
-                      other (dialog/picker-reseat-selection d (other :value))
-                      (find |(= (m/session-id model) ($ :value)) (dialog/picker-visible-rows d))
-                      (dialog/picker-reseat-selection d (m/session-id model))))))))
+  # The sessions as the organism lists them now, then THEN; with none read,
+  # FAILED gets its words.
+  (defn read-entries [model then failed]
+    (api-call model "GET" "/api/gateway/sessions?limit=300" nil
+              (fn [model v]
+                (when (= d (dialog/current model))
+                  (if (and (dictionary? v) (v :error))
+                    (failed (v :error))
+                    (do (set entries (newest-trees-first (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (m/session-id model) (model :prompt-stashes))))
+                      (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
+                      (then model)))))))
+  # A turn that starts or ends while the list is open: its row says so at
+  # once, then the list is read again for the time and the turns it left.
+  (var running (model :running-sessions))
+  (put d :on-tick (fn [model _]
+                    (unless (or (empty? entries) (= running (model :running-sessions)))
+                      (set running (model :running-sessions))
+                      (defn again [model]
+                        (count-tabs)
+                        (lay-out model (dialog/picker-highlighted-value d)))
+                      (again model)
+                      (read-entries model again (fn [_] nil))
+                      true)))
+  (read-entries model
+    (fn [model]
+      # A fork open now shows where it is: the sessions above it opened.
+      (open-ancestors open by-id (m/session-id model))
+      # And the one left last, for the seat below.
+      (def previous (model :previous-session))
+      (when (and previous (by-id previous)) (open-ancestors open by-id previous))
+      # The counts arrive with the rows, on the tab the
+      # operator may already have moved to.
+      # The session open now begun in another folder: the
+      # list opens on All, where it is, unless a tab was picked.
+      # So does the session left last, begun in another
+      # folder: the seat below is on it, and This folder
+      # would not list it.
+      (def unsent (m/unsent-fork? model))
+      (defn begun-elsewhere [sid] (and (by-id sid) (not= here (session-folder by-id sid))))
+      (def elsewhere (and (= 0 (d :tab))
+                          (or (begun-elsewhere (m/session-id model))
+                              (and (not unsent) previous (not= previous (m/session-id model))
+                                   (begun-elsewhere previous)))))
+      (dialog/register-picker-tabs d (sessions-folder-tabs entries by-id here) (if elsewhere 1 (d :tab)))
+      # A search typed while the read was out counts what it finds.
+      (when (searching?) (count-tabs))
+      (put d :empty-label "No sessions yet")
+      (lay-out model nil)
+      # Searched for a name: on its best match, as typing it would seat.
+      (when (and search (empty? (or (d :search) "")))
+        (dialog/picker-search-mutate d search)
+        (break))
+      # On the session left last, else the newest other than
+      # the one open now: Enter there switches (back), where
+      # the open one would do nothing. Alone, the open one
+      # keeps the seat -- and so does a fork not sent yet,
+      # which leaving would drop.
+      (def other (and (not unsent)
+                  (or (and previous (not= previous (m/session-id model))
+                          (find |(= previous ($ :value)) (dialog/picker-visible-rows d)))
+                     (find |(and (string? ($ :value)) (not= (m/session-id model) ($ :value)))
+                           (dialog/picker-visible-rows d)))))
+      (cond
+        other (dialog/picker-reseat-selection d (other :value))
+        (find |(= (m/session-id model) ($ :value)) (dialog/picker-visible-rows d))
+        (dialog/picker-reseat-selection d (m/session-id model))))
+    (fn [why] (put d :empty-label why)))
   nil)
 
 (defn- resume-session
