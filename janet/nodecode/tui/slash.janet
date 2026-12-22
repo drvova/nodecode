@@ -408,6 +408,15 @@
   (truthy? (or (find-builtin name) (find-gateway-command name)
                (index-of (string/ascii-lower (or name "")) fallback-names))))
 
+(defn unrun-text
+  "What the command NAME, which nobody answers to, says when a cell of this
+  home, or shipped with this build, declares it (cells/command-cell): whose
+  it is, and where to turn that on or read why it does not run; else nil."
+  [name]
+  (when-let [[cell on] (cells/command-cell name)]
+    (string "/" name " belongs to the " cell " cell, which is "
+            (if on "not running: /cells says why" "off: turn it on in /cells"))))
+
 (defn unknown-text
   "The words for a command nobody answers to (none named: `/ words'): one
   that a cell which is off declares says so, and where to turn it on; the
@@ -429,10 +438,8 @@
   (defn listed [names]
     (def l (map |(string "/" $) names))
     (if (one? (length l)) (l 0) (string (string/join (slice l 0 -2) ", ") " or " (last l))))
-  (def [cell on] (or (when bare (cells/command-cell n)) []))
-  (if cell
-    (string "/" n " belongs to the " cell " cell, which is "
-            (if on "not running: /cells says why" "off: turn it on in /cells"))
+  (or
+    (when bare (unrun-text n))
     (string (cond (empty? (or name ""))
                   "No command after /: /help lists them"
                   (and bare (> (length begun) 4))

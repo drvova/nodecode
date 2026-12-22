@@ -6861,4 +6861,36 @@
   (themes/save-theme-selection saved)
   (themes/engage-theme))
 
+(deftest "/help NAME of a command whose cell is off says whose it is and where to turn it on"
+  (def was slash/gateway-commands)
+  (slash/set-gateway-commands [])
+  (each args ["goal" "/goal" "GOAL"]
+    (def model (frame-model 100 30))
+    (commands/execute-slash-command model (string "/help " args))
+    (def d (dialog/current model))
+    (def r (first (dialog/picker-visible-rows d)))
+    (check (= ["/goal" "belongs to the goal cell, which is off: turn it on in /cells"] [(get r :label) (get r :detail)]) (string/format "%s: %q" args r))
+    (defn rows [] (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (rows-carry? (rows) "belongs to the goal cell, which is off: turn it on in /cells") (string/join (rows) "\n"))
+    (check (not (rows-carry? (rows) "Nothing matches")) (string/join (rows) "\n"))
+    # Enter reads it whole, and Esc goes back to the list.
+    (press model :enter)
+    (check (rows-carry? (rows) "/goal belongs to the goal cell") (string/join (rows) "\n"))
+    (press model :escape)
+    (check (= d (dialog/current model)) "back on the list"))
+  # Rows the word finds beside it stay under it.
+  (def model (frame-model 100 30))
+  (commands/execute-slash-command model "/help cron")
+  (def shown (map |($ :label) (dialog/picker-visible-rows (dialog/current model))))
+  (check (and (= "/cron" (first shown)) (index-of "/import" shown)) (string/format "%q" shown))
+  # One that runs is a command of the list, once.
+  (slash/set-gateway-commands [@{"name" "goal" "description" "Keep working"}])
+  (def model (frame-model 100 30))
+  (commands/execute-slash-command model "/help goal")
+  (def shown (filter |(= "/goal" ($ :label)) (dialog/picker-visible-rows (dialog/current model))))
+  (check (deep= @["Keep working"] (map |($ :detail) shown)) (string/format "%q" shown))
+  (commands/execute-slash-command model "/help zzz")
+  (check (empty? (dialog/picker-visible-rows (dialog/current model))) "a word nobody has finds nothing")
+  (set slash/gateway-commands was))
+
 (finish)

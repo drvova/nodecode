@@ -266,7 +266,8 @@
 (defn- help-search
   "The /help ROWS SEARCH answers: the commands whose name or alias starts
   with it (a leading / or not) first, then the rest as any picker ranks them.  A row found by an
-  alias names it, as the slash menu does: `/clear (/new)'."
+  alias names it, as the slash menu does: `/clear (/new)'.  The name of a
+  command whose cell does not run heads them with a row saying so."
   [rows search]
   (def q (string/ascii-lower (string/triml (string/trim search) "/")))
   # Each alias a field of its own, so `/quit' typed finds /exit.
@@ -277,14 +278,20 @@
                [name (if (and name (not= name (first (r :names))))
                        (merge r {:label (string (r :label) " (/" name ")")})
                        r)]))
-  [;(seq [[name r] :in found :when name] r) ;(seq [[name r] :in found :unless name] r)])
+  (def unrun (when (and (pos? (length q)) (not (slash/find-command q))) (slash/unrun-text q)))
+  [;(if unrun
+      (let [name (string "/" q)]
+        [(row :label name :detail (string/slice unrun (inc (length name))) :uncounted true
+              :value {:key-help unrun} :help unrun)])
+      [])
+   ;(seq [[name r] :in found :when name] r) ;(seq [[name r] :in found :unless name] r)])
 
 (defn open-help-dialog "The keyboard help dialog: `?` and /help." [model]
   (def rows (help-dialog-rows model))
   (var d nil)
   # Right on a row reads its longer help, a sentence a row, wrapped.
   (defn more [model v]
-    (if-let [r (find |(and (= v ($ :value)) ($ :help)) (d :rows))]
+    (if-let [r (find |(and (= v ($ :value)) ($ :help)) (dialog/picker-visible-rows d))]
       (open-command-help model d r)
       # A key, or a command with nothing more to say: the list stays.
       (dialog/set-dialog model d))
