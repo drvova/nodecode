@@ -1397,7 +1397,7 @@
         (unless (paint/home-screen? model)
           # A notice row, ruled and filled as one: bare it passed for the
           # model's answer to something nobody asked.
-          (ig/ingest-system-notice (model :state) t :metadata {"organism" true}))))
+          (ig/ingest-organism-note (model :state) t))))
     "session_resync_required" (let [lane (model :client)]
                                 (put model :resync-pending true)
                                 (set cmd (fn [] (when lane (gw/subscribe lane)) nil)))

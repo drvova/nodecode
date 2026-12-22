@@ -91,9 +91,12 @@
   (append-tail-row state (make-row fields)))
 
 (defn last-tail-row
-  "The newest tail row that is not a queued prompt's :pending-input row."
+  "The newest tail row of the conversation: not a queued prompt's
+  :pending-input row, nor a notice of no turn's (the organism's note, an
+  answer shown under the reply), which parts nothing that is being written."
   [state]
-  (find-last |(not= :pending-input ($ :kind)) (state :tail-rows)))
+  (find-last |(not (or (= :pending-input ($ :kind)) (and (= "system" ($ :role)) (nil? ($ :turn-id)))))
+             (state :tail-rows)))
 
 (defn assistant-text? "Whether ROW is an answer." [row]
   (and (dictionary? row) (= :text (row :kind)) (= "assistant" (row :role))))
@@ -437,6 +440,19 @@
   (tail-row state {:kind :system-notice :role "system" :turn-id turn-id :hydrated true
                    :error-p (and error-p true) :outcome outcome :text text :metadata metadata
                    :retention (or retention :persisted-history)})
+  state)
+
+(defn ingest-organism-note
+  "Show TEXT, the organism's note, as a notice above what the running round
+  is writing, so the reply reads on under it in one piece; at the end when
+  nothing is being written."
+  [state text]
+  (def open (find |(and (not ($ :hydrated)) (= "assistant" ($ :role))) (state :tail-rows)))
+  (ingest-system-notice state text :metadata {"organism" true})
+  (def tail (state :tail-rows))
+  (when-let [i (and open (index-of open tail))]
+    (def note (array/pop tail))
+    (array/insert tail i note))
   state)
 
 (defn turn-rest-text
