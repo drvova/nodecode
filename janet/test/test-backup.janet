@@ -294,4 +294,11 @@
                   (install typed))
            (string/format "%j" (install typed)))))
 
+(deftest "an ssh address where no ssh is installed is said so, not that the repository is missing"
+  (each err ["ssh -oBatchMode=yes: 1: ssh: not found\nfatal: Could not read from remote repository."
+             "bash: line 1: ssh: command not found\nfatal: Could not read from remote repository."
+             "error: cannot run ssh: No such file or directory\nfatal: unable to fork"]
+    (check (= "ssh is not installed here: use the repository's https:// address" (git/unread-reason "git@example.org:foo/bar.git" err))
+           (string/format "%j" (git/unread-reason "git@example.org:foo/bar.git" err)))))
+
 (finish)

@@ -143,8 +143,8 @@
 
 (defn unread-reason
   "Why the remote URL could not be read, from git's stderr ERR, in words for
-  its reader: not there or not theirs to read, or its host not reached; nil
-  when ERR says something else."
+  its reader: not there or not theirs to read, its host not reached, or no
+  ssh here to read it with; nil when ERR says something else."
   [url err]
   (def e (string/ascii-lower err))
   (def host (or (first (peg/match '{:user (? (* (some (if-not (set "@/") 1)) "@"))
@@ -155,6 +155,9 @@
   (cond
     (says "host key verification failed")
     (string "ssh does not know " host " yet: connect to it once with ssh in a terminal and accept its key")
+    # Before the `not found' a shell also says of a missing program.
+    (says "cannot run ssh" "ssh: not found" "ssh: command not found")
+    "ssh is not installed here: use the repository's https:// address"
     (says "could not read username" "could not read password" "repository not found" "not found" "error: 404"
           "error: 401" "error: 403" "authentication failed" "permission denied (")
     "no such repository, or it is private"
