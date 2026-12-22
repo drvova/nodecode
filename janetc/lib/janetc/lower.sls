@@ -145,7 +145,7 @@
       (for-each (lambda (s) (let ([str (symbol->string s)])
                               (when (and (> (string-length str) 1) (char=? (string-ref str 0) #\$)
                                          ;; the runtime's own helpers, which are no Janet names
-                                         (not (memq s '($->list $import-module $apply-ds $arity-fail $arith-imm $call $getindex $getkey $kw $make-array $make-buffer
+                                         (not (memq s '($->list $import-module $apply-ds $apply-ds1 $arity-fail $arith-imm $call $getindex $getkey $kw $make-array $make-buffer
                                                         $make-struct $make-table $method $method-of $slice-from $splice-list))))
                                 (hashtable-set! h (string->symbol (substring str 1 (string-length str))) #t))))
                 (environment-symbols (runtime-env)))
@@ -3380,7 +3380,8 @@
                         ;; Assigned, so that Chez does not see which function a special form gives, and
                         ;; reports a wrong count of arguments in its own way.
                         ,@(if (and (pair? head) (special-of (car head) env) (not (fn-form-arity head env))) `((set! ,f ,f)) '())
-                        (if (procedure? ,f) (,f ,@ts) ($apply-ds ,f (list ,@ts))))))))))])))
+                        (if (procedure? ,f) (,f ,@ts)
+                            ,(if (and (pair? ts) (null? (cdr ts))) `($apply-ds1 ,f ,(car ts)) `($apply-ds ,f (list ,@ts)))))))))))])))
 
   ;; ---- special forms -----------------------------------------------------------------------
   ;; Under compile with a lints array, an if whose condition is a constant reports the branch it

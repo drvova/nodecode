@@ -387,7 +387,7 @@ writable cache, or when the CLI fails to build, nothing is baked.
 
 ## Performance
 
-`bench/` holds five small programs that print a checksum. Wall time of the standalone
+`bench/` holds seven small programs that print a checksum. Wall time of the standalone
 executable on the development machine (Linux x86-64, Chez 9.5.8), against the Janet 1.43.1
 binary on the same machine; both print the same checksums:
 
@@ -395,9 +395,11 @@ binary on the same machine; both print the same checksums:
 |---------------|--------|--------|------|
 | `fib`         | 0.06 s | 0.07 s | recursive calls, integer arithmetic |
 | `collections` | 0.11 s | 0.09 s | array/table puts and gets |
-| `strings`     | 0.10 s | 0.05 s | buffer building, slicing, split |
+| `strings`     | 0.09 s | 0.05 s | buffer building, slicing, split |
 | `peg`         | 0.05 s | 0.01 s | one grammar matched 300 times |
 | `chan`        | 0.04 s | 0.01 s | 50,000 values through a channel |
+| `particles`   | 0.16 s | 0.12 s | table and struct simulation, keyword calls |
+| `stream`      | 0.13 s | 0.06 s | requests parsed out of a buffer that grows by chunks |
 
 About 28 ms of every janetc run is startup: the executable embeds Chez's `petite.boot` (the
 runtime without the compiler) and builds its heap from it. Loading `petite.boot` alone takes
@@ -420,6 +422,17 @@ switch is a pair of one-shot continuation jumps. Fibers carry no exception handl
 (a handler in a fiber's extent would be unwound and rewound on every switch); they start on a
 continuation captured inside one global handler instead. 500,000 values take 0.11 s, of which
 28 ms is startup, so the `chan` gap is now mostly startup.
+
+The string, buffer and PEG functions read a string or buffer where it is, so a call costs what it
+looks at, not the size of the buffer: a parser may search a growing buffer from a position as it
+does in Janet (`test/inplace.janet` compares them with Janet's on random inputs). Tables and structs
+are Chez hashtables whose buckets the runtime reads itself (`table access` in
+`lib/janet/runtime.sls`); that layout is checked when the library loads, and the public hashtable
+procedures are used if it differs. Of sixteen programs of 0.2 to 0.5 s written to compare with
+Janet, start-up excluded, the furthest behind it are the ones that use a dictionary keyed by tuples
+(1.7 to 1.9 times Janet's time: iterating one computes Janet's order, for which every key is hashed
+as Janet hashes it), format and rebuild many short strings (1.7 to 1.8), look keys up through
+prototypes (1.5), and sort by a field of a struct (1.4). Eight run at Janet's speed or faster on Chez 10.3.
 
 `bench/check.sh [N]` is an opt-in regression check, not run by `test/run.sh` or CI: it builds
 each benchmark, takes the best of N (default 5) runs of user+sys CPU time, and fails when one is
