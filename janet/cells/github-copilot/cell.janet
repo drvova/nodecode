@@ -579,7 +579,7 @@
   "/github-copilot typed alone answers its panel; login [DOMAIN], logout, status."
   [args session-id]
   (signin/command id args
-                  [["login" (fn [rest] (login (first (filter |(not (empty? $)) (string/split " " rest)))))]
+                  [["login" (fn [rest] (login (first (util/words rest))))]
                    ["logout" (fn [_] (logout))]]
                   status-text panel))
 

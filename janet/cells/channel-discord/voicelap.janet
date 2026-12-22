@@ -1360,7 +1360,7 @@
   (if (nil? section)
     "voice: the Discord lane is not running"
     (let [argument (string/trim (or argument ""))
-          object (first (filter |(not (empty? $)) (string/split " " argument)))
+          object (first (util/words argument))
           source (dyn :nck/command-source)
           by (and (dictionary? source) (let [v (source "user_id")] (when (and (string? v) (not (empty? v))) v)))
           typed (and (dictionary? source) (let [v (source "channel_id")] (when (and (string? v) (not (empty? v))) v)))

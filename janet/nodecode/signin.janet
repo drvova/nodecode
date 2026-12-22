@@ -248,7 +248,7 @@
   (def browser (string/trim (or (os/getenv "BROWSER") "")))
   (cond
     (not (empty? browser))
-    (let [ws (filter |(not (empty? $)) (string/split " " (first (string/split ":" browser))))]
+    (let [ws (util/words (first (string/split ":" browser)))]
       (unless (empty? ws)
         (if (index-of "%s" ws) (map |(if (= $ "%s") url $) ws) [;ws url])))
     (= :macos (os/which)) ["open" url]
@@ -785,7 +785,7 @@
   change of the account in use ends that sign-in too."
   [id args command &named login-id]
   (def [verb rest] (verb-and-rest args))
-  (def words (filter |(not (empty? $)) (string/split " " rest)))
+  (def words (util/words rest))
   (defn one [] (if (= 1 (length words)) (words 0)
                  (fail "/" command " accounts " verb " takes one account name")))
   (defn shown [text] [text (accounts-panel id command)])

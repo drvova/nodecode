@@ -633,7 +633,7 @@
   (each l (string/split "\n" text)
     (when (and (nil? res) (string/has-prefix? prefix l))
       (def v (string/triml (string/slice l (length prefix)) " \t"))
-      (set res (if word (first (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " v)))) (string/trimr v "\r")))))
+      (set res (if word (first (util/words (string/replace-all "\t" " " v))) (string/trimr v "\r")))))
   res)
 
 (defn exa-block-results

@@ -1444,7 +1444,7 @@
   "The name an ask's thread opens with: the ask's first five words, our
   mention stripped, cut to thread-title-length."
   [host candidate]
-  (def words (filter |(not (empty? $)) (string/split " " (room-line (candidate-said host candidate)))))
+  (def words (util/words (room-line (candidate-said host candidate))))
   (def name (string/join (slice words 0 (min 5 (length words))) " "))
   (if (empty? name) "a question"
     (string/trimr (if (> (length name) thread-title-length)

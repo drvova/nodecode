@@ -34,7 +34,7 @@
   words and PATH as they are."
   [command path]
   (if (and util/windows? (nil? (util/windows-shell)))
-    [;(filter |(not (empty? $)) (string/split " " command)) path]
+    [;(util/words command) path]
     [;(util/shell-argv (string command " \"$@\"")) command path]))
 
 (var- drafts "The drafts this process opened, numbering each one's file." 0)

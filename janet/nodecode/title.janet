@@ -10,7 +10,7 @@
 (import ./util)
 
 (defn- split-words [text]
-  (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (string (or text ""))))))))
+  (util/words (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (string (or text "")))))))
 
 (def title-instruction
   "The side call's whole instruction for a session's title (name-session)."

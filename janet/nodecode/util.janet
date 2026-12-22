@@ -221,6 +221,9 @@
     (buffer/push-byte out ch))
   (string (if neg "-" "") out))
 
+(defn words "The words of TEXT: what single spaces part, the empty left out." [text]
+  (filter |(not (empty? $)) (string/split " " text)))
+
 (defn capitalized
   "S (any value, nil as empty) with its first letter up and the rest as it
   is: how a refusal or a summary opens a sentence."

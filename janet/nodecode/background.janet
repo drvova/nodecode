@@ -762,7 +762,7 @@
   (def parents (if util/windows? (table ;(kvs (or (try (sys/process-parents) ([_] nil)) {}))) @{}))
   (when (and r (zero? (r :code)))
     (each line (util/lines (r :out))
-      (def [a b] (map scan-number (filter |(not (empty? $)) (string/split " " (util/trim line)))))
+      (def [a b] (map scan-number (util/words (util/trim line))))
       (when (and a b) (put parents a b))))
   (def out @[])
   (var p pid)

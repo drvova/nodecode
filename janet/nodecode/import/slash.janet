@@ -92,7 +92,7 @@
   ST is the store the sessions land in."
   [args st]
   (def settings (api/settings st))
-  (def words (filter |(not (empty? $)) (string/split " " (string/trim (or args "")))))
+  (def words (util/words (string/trim (or args ""))))
   (var head (first words))
   (var rest (array/slice words 1))
   (cond

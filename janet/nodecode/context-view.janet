@@ -191,7 +191,7 @@
   [st sid args &named system sections tools running about target]
   # A part by its key or by the label /context's list shows it under
   # (`standing prompt', `standing'); `over time' as that row reads.
-  (def words (filter |(not (empty? $)) (string/split " " (string/ascii-lower (string/trim (or args ""))))))
+  (def words (util/words (string/ascii-lower (string/trim (or args "")))))
   # Each typed short too (`too', `h'), as every choice is (verbs/resolve-choice).
   (def part-words ["prompt" "standing prompt" "tools" "history" "time" "over time"])
   (defn whole [typed] (or (first (verbs/resolve-choice typed part-words)) typed))

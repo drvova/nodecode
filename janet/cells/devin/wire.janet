@@ -108,7 +108,7 @@
                         (let [e (parsed "error")] (when (string? e) e))
                         (let [m (parsed "message")] (when (string? m) m))))
                   trimmed))
-    (def normalized (string/trim (string/join (filter |(not (empty? $)) (string/split " " (peg/replace-all '(some :s) " " said))) " ")))
+    (def normalized (string/trim (string/join (util/words (peg/replace-all '(some :s) " " said)) " ")))
     (def lower (string/ascii-lower normalized))
     (when (and (not (empty? normalized))
                (not (peg/match '(* (any :s) (+ (* "<!doctype" (some :s) "html" (+ -1 (not (range "az" "09" "__")))) (* "<html" (+ -1 (not (range "az" "09" "__")))))) lower))

@@ -157,7 +157,7 @@
   (LIST, Help), as a slash command's name does.  USAGE-FAIL below words the
   refusals the same way."
   [words verbs &keys {:usage usage :noun noun :default dflt :command command}]
-  (def words (if (string? words) (filter |(not (empty? $)) (string/split " " words)) (array ;words)))
+  (def words (if (string? words) (util/words words) (array ;words)))
   (defn named [word] (when word (find-verb (string/ascii-lower word) verbs)))
   # A help flag is never the verb: `-h create' asks for create's help.
   (def asked (filter |(not (help-flag? $)) words))

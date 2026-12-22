@@ -304,7 +304,7 @@
   @{:kind :interval :seconds seconds :display (string "every " (duration-text seconds))})
 
 (defn cron-schedule [expr display]
-  (def parts (filter |(not (empty? $)) (string/split " " (string/trim expr))))
+  (def parts (util/words (string/trim expr)))
   (unless (= 5 (length parts))
     (refuse "a cron expression has five fields (minute hour day month weekday), "
             (lisp-quote expr) " has " (length parts)))
@@ -339,7 +339,7 @@
             (refuse "cannot read " (lisp-quote original) "; " grammar-help)))
     (parse-duration lower) (interval-schedule (parse-duration lower))
     (natural-cron-expr lower) (cron-schedule (natural-cron-expr lower) original)
-    (= 5 (length (filter |(not (empty? $)) (string/split " " lower)))) (cron-schedule lower original)
+    (= 5 (length (util/words lower))) (cron-schedule lower original)
     (parse-iso original)
     (let [instant (parse-iso original)]
       (unless (> instant at) (refuse (lisp-quote original) " is in the past (local now is " (local-text at) ")"))

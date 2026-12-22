@@ -57,7 +57,7 @@
           (if (and (e :origin) (not (and stat (stat 2)))) (string " from " (e :origin)) "")))
 
 (defn- flat-line [s]
-  (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (or s "")))))) " "))
+  (string/join (util/words (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (or s ""))))) " "))
 
 (defn entry-gist
   "ENTRY's description as one index line carries it: its first sentence on

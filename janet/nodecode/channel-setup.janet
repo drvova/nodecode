@@ -81,7 +81,7 @@
       (each entry (string/split "," reply)
         (if-let [id (named entry choices)]
           (add id)
-          (each word (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " entry)))
+          (each word (util/words (string/replace-all "\t" " " entry))
             (def dash (when (> (length word) 1) (string/find "-" word 1)))
             (def from (and dash (number-in (string/slice word 0 dash))))
             (def to (and dash (number-in (string/slice word (inc dash)))))

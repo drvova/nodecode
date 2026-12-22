@@ -32,6 +32,10 @@
   (check (deep= @{"a" "1" "b" ""} (util/query-table "a=1&a=2&b")) "the first of a repeated name wins")
   (check (deep= @[] (util/query-pairs nil)) "no query, no pairs"))
 
+(deftest "words parted at spaces"
+  (check (deep= @["a" "b" "c\td"] (util/words "  a  b c\td ")) "the empty left out, a tab kept")
+  (check (deep= @[] (util/words "   ")) "spaces alone are no word"))
+
 (deftest "times in words"
   (check (deep= ["0.0s" "59.9s" "1m 00s" "59m 59s" "1h 00m" "26h 03m"]
                 (tuple ;(map util/elapsed-text [0 59999 60000 3599999 3600000 93780000]))) "an elapse")

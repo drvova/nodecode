@@ -678,7 +678,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
             (if (and (= "profile" (e :name)) (= "VERB" hole) (empty? words))
               (seq [v :in profiles/profile-verbs :when (not (v :internal))
                     :let [taken (v :arguments)
-                          arg (first (filter |(not (empty? $)) (string/split " " (or taken ""))))]]
+                          arg (first (util/words (or taken "")))]]
                 [(v :name) (truthy? arg) (when arg (string/trim arg "[]")) (when arg taken)])
               [[words more hole rest]]))
           (slash/arg-choices e)))

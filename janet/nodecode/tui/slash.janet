@@ -318,7 +318,7 @@
   (when-let [a (and e (e :args) (string/trim (e :args)))]
     # The one pair of brackets round it all says it may be left out.
     (each choice (string/split "|" (if (and (string/has-prefix? "[" a) (string/has-suffix? "]" a)) (string/slice a 1 -2) a))
-      (def words (filter |(not (empty? $)) (string/split " " choice)))
+      (def words (util/words choice))
       (def n (or (find-index |(not (peg/match ~(* (some (+ (range "az" "09") "-")) -1) $)) words) (length words)))
       (def said (string/join (array/slice words 0 n) " "))
       (def hole (when-let [w (get words n)] (string/trim w "[]")))
@@ -334,7 +334,7 @@
 (defn- arg-words
   "The words of ARGS, split at blanks and tabs."
   [args]
-  (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (or args "")))))
+  (util/words (string/replace-all "\t" " " (or args ""))))
 
 (defn help-word?
   "Whether ARGS asks for the usage of command E (its catalog entry, when

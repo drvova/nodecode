@@ -431,11 +431,11 @@
   (def [typed-words unclosed] (verbs/typed-words args said))
   (when unclosed (break (refuse unclosed)))
   (def args (string/join typed-words " "))
-  (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "/" " " args))))
+  (def words (util/words (string/replace-all "/" " " args)))
   # Loose words (`sonnet 5.5'): tokens of one listed model's provider and
   # name, punctuation aside.
   (defn loose [x] (string/ascii-lower (string/join (peg/match ~(any (+ (/ (set "-._/") " ") (<- 1))) x))))
-  (defn tokens [x] (filter |(not (empty? $)) (string/split " " (loose x))))
+  (defn tokens [x] (util/words (loose x)))
   (def wanted (tokens args))
   (def typed (string/ascii-lower args))
   (if (empty? words)

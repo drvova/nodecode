@@ -149,7 +149,7 @@
 (defn with-query "URL with PARAMS added to its query." [url params]
   (string url (if (string/find "?" url) "&" "?") (encode-params params)))
 
-(defn- split-words [text] (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (or text "")))))
+(defn- split-words [text] (util/words (string/replace-all "\t" " " (or text ""))))
 
 (defn merge-scopes
   "The words of SCOPES, each once, in order, as one scope; nil for none."

@@ -1068,5 +1068,5 @@
   else NAME."
   [name arguments]
   (or (when-let [a (try (tool-arguments-activity name arguments) ([_] nil))]
-        (util/clip-ellipsis (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\n" " " (title a)))) " ") 120))
+        (util/clip-ellipsis (string/join (util/words (string/replace-all "\n" " " (title a))) " ") 120))
       name))

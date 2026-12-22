@@ -133,7 +133,7 @@
   changes it; on, tts or off sets it; replies is the dialog. A voice lane's
   verbs (voice-verbs) run as it says."
   [args room]
-  (def words (filter |(not (empty? $)) (string/split " " (string/trim (or args "")))))
+  (def words (util/words (string/trim (or args ""))))
   # Begun (`of', `rep') as every command's choice is read.
   (def verb (or (first (verbs/resolve-choice (first words) [;(map first voice-replies) "replies" ;(keys voice-verbs)]))
                 (string/ascii-lower (or (first words) ""))))

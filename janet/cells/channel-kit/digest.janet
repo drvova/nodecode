@@ -65,7 +65,7 @@
   (def t (string text))
   (if (<= (length t) cap) t (string (string/slice t 0 (max 0 (- cap 3))) "…")))
 
-(defn- one-line [text] (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\n" " " (string text)))) " "))
+(defn- one-line [text] (string/join (util/words (string/replace-all "\n" " " (string text))) " "))
 
 (defn elapsed-label
   "MS as a card says a time: \"12s\", \"2m05s\"."

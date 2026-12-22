@@ -469,7 +469,7 @@
   editForumTopic: that topic renamed NAME. A create is not retried: a retry
   after an answer lost in transit would open a second topic."
   [target name]
-  (def flat (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\n" " " name))) " "))
+  (def flat (string/join (util/words (string/replace-all "\n" " " name)) " "))
   (def body @{"chat_id" (target :channel-id) "name" (code-point-clip flat 127)})
   (if-let [thread (target :thread-id)]
     (do (put body "message_thread_id" (int-or thread))

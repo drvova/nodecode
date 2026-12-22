@@ -129,7 +129,7 @@
   "DOC's first sentence on one line, white space collapsed: a period ends
   it when it closes a word."
   [text]
-  (def flat (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\n" " " (string text)))) " "))
+  (def flat (string/join (util/words (string/replace-all "\n" " " (string text))) " "))
   (def m (peg/match ~(* (<- (to (* (if-not " " 1) "." (+ " " -1)))) 2) flat))
   (if m (string (m 0) (string/slice flat (length (m 0)) (+ 2 (length (m 0))))) flat))
 

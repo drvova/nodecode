@@ -1984,7 +1984,7 @@
                          (clip-front (string ;thread) btw-thread-cap) "Side question: " question)
                  :session-id sid :purpose "btw" :max-tokens btw-max-tokens))
 
-(defn- words-of [args] (filter |(not (empty? $)) (string/split " " (util/trim (or args "")))))
+(defn- words-of [args] (util/words (util/trim (or args ""))))
 
 (defn- unoffered [name] (string "/" name " offers no such choice; /" name " alone shows what it does"))
 

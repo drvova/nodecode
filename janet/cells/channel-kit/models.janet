@@ -295,7 +295,7 @@
 
 # ------------------------------------------------------------ /models and /think
 
-(defn- words-of [args] (filter |(not (empty? $)) (string/split " " (string/trim (or args "")))))
+(defn- words-of [args] (util/words (string/trim (or args ""))))
 
 (defn room-models-command
   "/models ARGS in ROOM of HOST at TARGET, run as AGENT: the model ROOM

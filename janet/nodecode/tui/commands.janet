@@ -1174,7 +1174,7 @@
     (def named (seq [e :in entries :when (= want (listed-name e))] e))
     (def begun (if (empty? named) (seq [e :in entries :let [n (listed-name e)] :when (and n (string/has-prefix? want n))] e) named))
     # Else each word found inside the name, as the list's search finds it.
-    (def wanted (filter |(not (empty? $)) (string/split " " want)))
+    (def wanted (util/words want))
     (def found (if (empty? begun) (seq [e :in entries :let [n (listed-name e)] :when (and n (all |(string/find $ n) wanted))] e) begun))
     # A name typed whole opens it.  The start of a name, or words found
     # inside one, open it only from three characters (and those words
@@ -1188,7 +1188,7 @@
     (def others (filter |(not= (m/session-id model) ($ "id")) found))
     (def hits (if (= 1 (length others)) others found))
     # An id named right, then words: no session goes by the whole.
-    (def words (filter |(not (empty? $)) (string/split " " typed)))
+    (def words (util/words typed))
     (def id (when (> (length words) 1)
               (find |(index-of $ [(first words) (usual-of (first words))]) [(m/session-id model) ;(map |($ "id") entries)])))
     (case (length hits)
@@ -1585,7 +1585,7 @@
               (defn rung? [w] (first (verbs/resolve-choice w ["default" ;efforts])))
               (def [word near] (verbs/resolve-choice said ["default" ;efforts]))
               # A rung named right, then words it does not take.
-              (def [choice tail] (or (verbs/leading-choice (filter |(not (empty? $)) (string/split " " said)) rung?) []))
+              (def [choice tail] (or (verbs/leading-choice (util/words said) rung?) []))
               (def takes (string typed " takes " (string/join (array/slice ["default" ;efforts] 0 -2) ", ")
                                  " or " (last efforts) "; " typed " alone opens the list"))
               (cond help-asked
@@ -1674,7 +1674,7 @@
   (seq [l :in (string/split "\n" (string (or text "")))
         :let [[head err] (let [at (string/find ": " l)]
                            (if at [(string/slice l 0 at) (string/trim (string/slice l (+ 2 at)))] [l nil]))
-              words (filter |(not (empty? $)) (string/split " " (string/trim head)))]
+              words (util/words (string/trim head))]
         :when (not (empty? words))]
     @{:name (words 0) :version (get words 1) :kind (get words 2)
       :state (when (>= (length words) 4) (string/ascii-lower (string/join (array/slice words 3) " ")))
@@ -2306,7 +2306,7 @@
   looser hits (`kmorebi', the `a' inside Daylight) are a spelling to name
   back, never a theme to engage."
   [words]
-  (defn words-of [text] (filter |(not (empty? $)) (string/split " " (string/replace-all "-" " " (string/ascii-lower text)))))
+  (defn words-of [text] (util/words (string/replace-all "-" " " (string/ascii-lower text))))
   (def want (words-of words))
   (filter (fn [name]
             (def has (words-of name))
@@ -2480,7 +2480,7 @@
                                ([e] (def begun (themes/theme-names-begun args))
                                     # A theme named right, then words it does not take.
                                     (def catalog (themes/theme-catalog))
-                                    (def choice (verbs/leading-choice (filter |(not (empty? $)) (string/split " " (string/trim args)))
+                                    (def choice (verbs/leading-choice (util/words (string/trim args))
                                                                       |(index-of (themes/canonical-theme-name $) catalog)))
                                     (refuse-args model "themes" typed
                                                 (if (string/find "not found" (string e))
@@ -2504,7 +2504,7 @@
                                                   (string "/themes: " e))))))
                            [model nil])
                 "details" (fn [model args]
-                            (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
+                            (def words (util/words (string/trim args)))
                             # A view's name typed short too: dev, s.
                             (def [view near] (verbs/resolve-choice (get words 0 "") ["developer" "standard"]))
                             (def view (or view (if (empty? words) "" (get words 0))))
@@ -2556,11 +2556,11 @@
                           # the newest (the newest is never evicted), t1 with none.
                           (def example (tn (if (> (length held) 1) (get held (- (length held) 2)) (or (first held) 1))))
                           # An amount named right, or through a turn, then words it does not take.
-                          (def through-words (when through (filter |(not (empty? $)) (string/split " " through))))
+                          (def through-words (when through (util/words through)))
                           (def [choice tail] (or (when (> (length (or through-words [])) 1)
                                                    [(string "through " (first through-words)) (array/slice through-words 1)])
                                                  (unless (or through valid)
-                                                   (verbs/leading-choice (filter |(not (empty? $)) (string/split " " t)) amount?))
+                                                   (verbs/leading-choice (util/words t) amount?))
                                                  []))
                           (cond
                             # A session with no prompt has nothing to drop: said
@@ -2645,7 +2645,7 @@
                 "web" (bare "web" home/run-web)
                 "import" (fn [model args]
                            (def said (string/trim args))
-                           (def words (filter |(not (empty? $)) (string/split " " said)))
+                           (def words (util/words said))
                            # A path read as a shell reads one word: quotes round it,
                            # or backslashed spaces, as a dropped folder pastes.
                            (def [path why] (verbs/typed-path said "import"))
@@ -2706,7 +2706,7 @@
                                                                       :command (said-name "import")))
                                  (home/import-preview model path path (typed-line "import" said)))
                            [model nil])
-                "gc" (fn [model args] (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
+                "gc" (fn [model args] (def words (util/words (string/trim args)))
                                       # A choice typed short too: sh, r.
                                       (def [choice near] (verbs/resolve-choice (get words 0 "") ["show" "reset"]))
                                       (cond (empty? words) (home/open-gc model)
@@ -2723,7 +2723,7 @@
                 "privacy" (bare "privacy" open-privacy-dialog)
                 "status" (bare "status" open-status-dialog)
                 "usage" (fn [model args]
-                          (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
+                          (def words (util/words (string/trim args)))
                           # A range named right, then words it does not take.
                           (def [choice tail] (or (verbs/leading-choice words usage/range-lead) []))
                           (cond
@@ -2799,7 +2799,7 @@
                 "generations" (bare "generations" cells-sheet/open-generations-sheet)
                 "settings" (bare "settings" (fn [model] (open-settings model)))
                 "gateway" (fn [model args]
-                            (def words (filter |(not (empty? $)) (string/split " " args)))
+                            (def words (util/words args))
                             # The part's word in any case, as command names are, and
                             # begun (`se', `tel') as every command's choice is.
                             (def said (string/ascii-lower (get words 0 "")))

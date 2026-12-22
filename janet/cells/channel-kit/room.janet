@@ -68,7 +68,7 @@
   (var t (string value))
   (each b line-breaks (set t (string/replace-all b " " t)))
   (set t (string/replace-all "\t" " " t))
-  (set t (string/join (filter |(not (empty? $)) (string/split " " t)) " "))
+  (set t (string/join (util/words t) " "))
   (if (and cap (> (length t) cap)) (string (string/slice t 0 (- cap 3)) "…") t))
 
 (defn room-text
