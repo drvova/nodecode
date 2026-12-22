@@ -2020,4 +2020,18 @@
     (check (string/find "acme · low" (shown 80 24)) "wide, the provider and the effort stand beside it")
     (check (string/find "Claude Hai… in use" (shown 30 10)) (string "too narrow for the name, it is cut at the row's end, not back at a word:\n" (shown 30 10)))))
 
+(deftest "/models Add a backup: with a search typed the key row still says what Enter does, on a narrow window too"
+  (cells/api "POST" "/api/gateway/failover" {"chain" []})
+  (each [w h] [[80 24] [56 18] [50 18] [40 16]]
+    (def model (m/make-model :session-id "s-mb-addhint"))
+    (frame/update model (msg/window-size w h))
+    (put model :target @{"provider" "acme" "model" "m1"})
+    (models/open-models-picker model :tab "backup")
+    (highlight model "Add a backup…")
+    (press model :enter)
+    (each c "m2" (press model (string/from-bytes c)))
+    (def text (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (peg/find '(* "enter" (some " ") "add" (some " ") "esc" (some " ") "clear search") text) (string w "x" h ":\n" text))
+    (dialog/set-dialog model nil)))
+
 (finish)

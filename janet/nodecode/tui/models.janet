@@ -1099,7 +1099,7 @@
              :hint (string/replace "esc close" (if on-cancel "esc back" "esc close")
                                    (case lands
                                      :session "enter select  esc close  ↑↓ navigate  tab next tab"
-                                     :backup "enter add as the last backup  esc back  ↑↓ navigate"
+                                     :backup "enter add  esc back  ↑↓ navigate"
                                      # Main, Auxiliary, Decider, Backup: Tab walks them (setup
                                      # has the main one alone).
                                      (if setup "enter select  esc close  ↑↓ navigate" "enter select  esc close  ↑↓ navigate  tab next tab")))
