@@ -151,9 +151,11 @@
 
 (defn unoccupied?
   "Whether the shell is free for a dialog nobody asked for just now: none
-  open, and no draft the keys are going into."
-  [model]
-  (and (nil? (model :dialog)) (editor/empty-editor? (model :editor))))
+  open, and no draft the keys are going into.  FROM, the closed dialog its
+  answer is for: the draft that one stood over is nothing typed since."
+  [model &opt from]
+  (and (nil? (model :dialog))
+       (or (editor/empty-editor? (model :editor)) (= (composer-draft model) (get from :over-draft)))))
 
 (defn fold-composer-pastes
   "TEXT, a command's line with its pastes in or what a refusal says of it,

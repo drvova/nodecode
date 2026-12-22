@@ -32,6 +32,9 @@
 (import /nodecode/tui/gateway :as gw)
 (import /nodecode/mailbox)
 (import /nodecode/tui/mouse)
+(import /nodecode/json)
+(import /nodecode/tui/models)
+(import /nodecode/tui/settings-sheet)
 
 (def home (scratch-home "tui-answers"))
 (os/setenv "HOME" home)
@@ -926,5 +929,160 @@
   (press model :escape)
   (answer (last sent) @{"status" "rejected" "message" "no room for it"})
   (check (string/find "Not named “lost name”: no room for it" (status-said model)) (status-said model)))
+
+(defn late-shell
+  "waiting-shell with ROUTES (path or op -> decoded answer) read as they are
+  asked, and every other call, a POST included, held: [MODEL HELD ANSWER DRAIN LANE], HELD
+  the commands out, ANSWER (path-or-op result &opt refused) answering the
+  oldest that asks for it."
+  [routes]
+  (def [model sent answer drain lane] (waiting-shell))
+  (def held @[])
+  (defn named [cmd] (cond (= "api" (cmd "op")) (get-in cmd ["args" 1]) (cmd "op") (cmd "op") (cmd "type")))
+  (defn give [cmd v refused]
+    (answer cmd (cond refused @{"status" "rejected" "message" v}
+                      (= "organism_report" (cmd "type")) @{"response" v}
+                      @{"response" @{"value" (if (= "api" (cmd "op")) (string (json/encode v)) v)}})))
+  (defn settle [&opt seconds]
+    (drain seconds)
+    (while (not (empty? sent))
+      (def cmd (first sent))
+      (array/remove sent 0)
+      (def v (unless (= "POST" (get-in cmd ["args" 0])) (get routes (named cmd))))
+      (if (nil? v) (array/push held cmd) (give cmd v false))))
+  [model held
+   (fn [name v &opt refused]
+     (def i (find-index |(string/has-suffix? name (named $)) held))
+     (def cmd (when i (held i)))
+     (check cmd (string name " was asked: " (string/format "%q" (map named held))))
+     (when cmd (array/remove held i) (give cmd v refused) (settle)))
+   settle lane])
+
+(def late-routes
+  "Two models and what /models asks beside them."
+  {"/api/gateway/models" {"models" [{"provider" "acme" "model" "m1" "name" "M One"} {"provider" "acme" "model" "m2" "name" "M Two"}]}
+   "/api/gateway/failover" {"chain" [] "triggers" [{"id" "rate_limit" "label" "rate limit" "on" true} {"id" "outage" "label" "outage" "on" true}]}
+   "/api/gateway/auxiliary-model" {"provider" :null}
+   "/api/gateway/decider-model" {"provider" :null "deciders" [{"id" "dj" "name" "DJev" "model" "j1" "base_url" "http://127.0.0.1:1" "local" true}]}
+   "/api/gateway/target?session_id=s-ans" {"provider" "acme" "model" "m1" "effort" "low" "efforts" ["low" "high"]}
+   "/api/gateway/target" {"provider" "acme" "model" "m1" "effort" "low" "efforts" ["low" "high"]}})
+
+(defn pick-row [model value]
+  (dialog/picker-reseat-selection (dialog/current model) value)
+  (press model :enter))
+
+(defn open-name-field [model text]
+  (def f (dialog/picker-dialog :title "New" :input-label "Name" :on-input (fn [&] nil)))
+  (dialog/set-dialog model f)
+  (type-string model text)
+  f)
+
+(deftest "late: a model picked in /models opens its effort view only over a free shell, and what was begun since keeps its text"
+  (defn picked []
+    (def shell (late-shell late-routes))
+    (def [model _ _ settle] shell)
+    (enter-line model "/models")
+    (settle)
+    (pick-row model ["acme" "m2"])
+    (settle)
+    shell)
+  (def [model held answer settle] (picked))
+  (check (= "" (status-said model)) "a quick gateway says nothing first")
+  (settle 0.3)
+  (check (string/find "Saving…" (painted-rows model)) (painted-rows model))
+  (def field (open-name-field model "mywork"))
+  (answer "/model" {"default_moved" true})
+  (check (= field (dialog/current model)) "the field stays")
+  (check (= "mywork" (field :input)) (field :input))
+  (press model :escape)
+  (dialog/set-dialog model nil)
+  (check (string/find "Model: M Two, for new sessions too · /think sets its effort" (painted-rows model)) (painted-rows model))
+  (def [model held answer settle] (picked))
+  (type-string model "a draft")
+  (answer "/model" {})
+  (check (nil? (dialog/current model)) "nothing opens over a draft")
+  (type-string model "zz")
+  (check (= "a draftzz" (composer-value model)) (composer-value model))
+  (check (string/find "Model: M Two" (painted-rows model)) (painted-rows model))
+  (def [model held answer settle] (picked))
+  (answer "/model" {})
+  (check (= "Reasoning effort" (get (dialog/current model) :title)) "over a free shell it opens")
+  # A draft /models stood over (a key opens it) is nothing begun since.
+  (def [model held answer settle] (late-shell late-routes))
+  (type-string model "kept words")
+  (models/open-models-picker model)
+  (settle)
+  (pick-row model ["acme" "m2"])
+  (settle)
+  (answer "/model" {})
+  (check (= "Reasoning effort" (get (dialog/current model) :title)) "over the draft it stood over too")
+  (check (= "kept words" (composer-value model))))
+
+(deftest "late: a pick the gateway refuses puts its list back on the row, the reason on it, and Reconnected does not wipe it"
+  (def [model held answer settle lane] (late-shell late-routes))
+  (enter-line model "/models")
+  (settle)
+  (def d (dialog/current model))
+  (frame/update model @{:type :gateway-lost})
+  (put lane :closed true)
+  (pick-row model ["acme" "m2"])
+  (settle)
+  (check (= d (dialog/current model)) "the list is back")
+  (check (deep= ["acme" "m2"] (dialog/picker-highlighted-value d)) "on the row picked")
+  (check (string/find "not connected: try again once reconnected" (painted-rows model)) (painted-rows model))
+  (put lane :closed false)
+  (frame/update model @{:type :gateway-reattached})
+  (check (string/find "not connected: try again once reconnected" (painted-rows model)) (painted-rows model))
+  # What was said of the outage itself goes.
+  (press model :escape)
+  (frame/update model @{:type :gateway-lost})
+  (frame/update model @{:type :status :error-p true :text "the organism cannot be reached (31 s); still trying"})
+  (frame/update model @{:type :gateway-reattached})
+  (check (= "Reconnected" (status-said model)) (status-said model))
+  # Refused with a draft begun: only said.
+  (def [model held answer settle] (late-shell late-routes))
+  (enter-line model "/think")
+  (settle)
+  (pick-row model "high")
+  (type-string model "words")
+  (settle)
+  (answer "/effort" "no such rung" true)
+  (check (nil? (dialog/current model)) "no ladder over the draft")
+  (check (string/find "no such rung" (painted-rows model)) (painted-rows model)))
+
+(deftest "late: every pick says it is being saved, and a backup switch pressed again meanwhile flips once"
+  (each [line value tabs] [["/models" ["acme" "m2"] 0] ["/models" [:decider "dj"] 2] ["/think" "high" 0]]
+    (def [model held answer settle] (late-shell late-routes))
+    (enter-line model line)
+    (settle)
+    (repeat tabs (press model :tab))
+    (pick-row model value)
+    (settle 0.3)
+    (check (= "Saving…" (status-said model)) (string/format "%s %q: %s" line value (status-said model))))
+  (each [opens value] [[|(models/open-models-picker $ :lands :default) ["acme" "m2"]] [|(commands/open-effort-dialog $ :default true) "high"]]
+    (def [model held answer settle] (late-shell late-routes))
+    (settings-sheet/open-settings-sheet model @{:theme opens})
+    (press model :enter)
+    (settle)
+    (pick-row model value)
+    (settle 0.3)
+    (check (dialog/sheet? (dialog/current model)) "Settings is back")
+    (check (string/find "Saving…" (painted-rows model)) (painted-rows model)))
+  (def [model held answer settle] (late-shell late-routes))
+  (enter-line model "/models backup")
+  (settle)
+  (repeat 3 (pick-row model [:backup :toggle "rate_limit"]))
+  (settle 0.3)
+  (check (string/find "Saving…" (painted-rows model)) (painted-rows model))
+  (pick-row model [:backup :toggle "outage"])
+  (settle)
+  (check (= 1 (length held)) "one is out")
+  (check (deep= @["outage"] (array ;(get-in held [0 "args" 2 "on"]))) (string/format "%q" (held 0)))
+  (answer "/failover" {"chain" [] "triggers" [{"id" "rate_limit" "label" "rate limit" "on" false} {"id" "outage" "label" "outage" "on" true}]})
+  (check (= 1 (length held)) "then the other switch, and no third")
+  (check (empty? (get-in held [0 "args" 2 "on"])) (string/format "%q" (held 0)))
+  (answer "/failover" {"chain" [] "triggers" [{"id" "rate_limit" "label" "rate limit" "on" false} {"id" "outage" "label" "outage" "on" false}]})
+  (check (empty? held) "the presses again asked nothing")
+  (check (string/find "Outage no longer switches to a backup" (painted-rows model)) (painted-rows model)))
 
 (finish)

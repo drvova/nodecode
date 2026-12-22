@@ -160,6 +160,7 @@
   (when (and dialog (nil? (model :dialog)) (not (model :in-dialog-key)))
     (put model :return-to nil))
   (put model :dialog dialog)
+  (when dialog (put dialog :over-draft (composer/composer-draft model)))
   # Full screen was the closed dialog's: the next one opens docked.  A
   # dialog's own key that closes it to open a step, or to come back from
   # one, leaves it to picker-dialog-key, which ends it when none is open.
@@ -530,6 +531,16 @@
   (def way-back (parent :way-back))
   (set-dialog model parent)
   (when way-back (put model :return-to (way-back 0))))
+
+(defn back-refused
+  "What was picked in D, a dialog closed since (nil: none), was refused:
+  D is back on the row picked, WHY on its key row, to pick again; where a
+  draft or another dialog has the keys by now, WHY is only said."
+  [model d why]
+  (if (and d (or (= d (current model)) (composer/unoccupied? model d)))
+    (do (back-to model d)
+      (composer/show-status model why :error-p true :wrap true :about d))
+    (composer/say-late model why :error-p true)))
 
 (defn leave-chain
   "The last dialog of a chain has closed: forget its way back (:return-to),
@@ -2184,12 +2195,12 @@
 
 (defn press-status
   "The composer status said under this press (the one that opened the
-  dialog, or one since) in the last five seconds, an answer to it: it takes
-  the open dialog's key row a while.  The next press gives the keys back,
+  dialog, or one since) in the last five seconds, or work still under way,
+  an answer to it: it takes the open dialog's key row a while.  The next press gives the keys back,
   and one said under an earlier press belongs to whatever was there."
   [model]
   (let [s (composer/active-status model)]
-    (and s (not (s :ambient)) (< (- (os/clock :monotonic) (s :born)) 5)
+    (and s (not (s :ambient)) (or (s :work) (< (- (os/clock :monotonic) (s :born)) 5))
          (>= (or (s :epoch) 0) (or (model :key-epoch) 0)) s)))
 
 (defn- press-status-lines

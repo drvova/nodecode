@@ -34,6 +34,7 @@
 (import ./model :as m)
 (import ./transcript/layout :as lay)
 (import ./paint)
+(import ./waiting)
 
 (def seg lay/seg)
 (def row dialog/picker-row)
@@ -329,31 +330,35 @@
   would lose its hints under a status, so it says it after.  The model the
   session already runs on is said as already on it.  Every line names the
   model by NAME, its name in the list, as the list and its already-default
-  line do; `provider/model' where no name is given."
-  [model tokens lands then &named quiet name]
+  line do; `provider/model' where no name is given.  BACK, the list it was
+  picked on, is where a refusal is read (dialog/back-refused)."
+  [model tokens lands then &named quiet name back]
   (def [p mdl] tokens)
   (def shown (or name (string p "/" mdl)))
   (def [now-p now-mdl] (paint/footer-identity model))
   (def already (and (= lands :session) (= p now-p) (= mdl now-mdl)))
   (def path (if (= lands :session) (string "/api/gateway/sessions/" (m/session-id model) "/model") "/api/gateway/model"))
-  (api-call model "POST" path {"provider" p "model" mdl}
-            (fn [model v]
-              (if (v :error)
-                (do (show model (v :error) :error-p true) (when then (then model nil nil)))
-                (leave-backups
-                  model tokens
-                  (fn [model left]
-                    (let [moved (v "default_moved")
-                          said (string (cond (= lands :default) (string "Default model: " shown)
-                                             already (string "Already on " shown (if moved ": new sessions start on it now too" ""))
-                                             (string "Model: " shown (if moved ", for new sessions too" "")))
-                                       (if left " (taken out of the backups: a backup must be another model)" "")
-                                       (effort-dropped-text v))
-                          held (and quiet (not= "failed" (v "shared_config")))]
-                      (paint/refresh-target model)
-                      (unless held
-                        (show-pick model (string said (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") ""))))
-                      (when then (then model tokens (when held said))))))))))
+  (waiting/saving
+    model "Saving…"
+    (fn [done]
+      (api-call model "POST" path {"provider" p "model" mdl}
+                (fn [model v]
+                  (if (v :error) (done model v)
+                    (leave-backups model tokens (fn [model left] (done model v left)))))))
+    (fn [model v &opt left]
+      (if (v :error)
+        (do (dialog/back-refused model back (v :error)) (when then (then model nil nil)))
+        (let [moved (v "default_moved")
+              said (string (cond (= lands :default) (string "Default model: " shown)
+                                 already (string "Already on " shown (if moved ": new sessions start on it now too" ""))
+                                 (string "Model: " shown (if moved ", for new sessions too" "")))
+                           (if left " (taken out of the backups: a backup must be another model)" "")
+                           (effort-dropped-text v))
+              held (and quiet (not= "failed" (v "shared_config")))]
+          (paint/refresh-target model)
+          (unless held
+            (show-pick model (string said (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") ""))))
+          (when then (then model tokens (when held said))))))))
 
 (defn- in-order?
   "Whether every token of WANTED stands in HAY's tokens in order, each
@@ -740,32 +745,38 @@
     (try (ev/with-deadline 2 (:close (net/connect host port)) true) ([_] false))))
 
 (defn- land-decider
-  "Pin decider ID (nil: None); a decider nothing answers for is said so."
-  [model id]
-  (api-call model "POST" "/api/gateway/decider-model" {"provider" (or id :null)}
-            (fn [model v]
-              (cond
-                (v :error) (show model (v :error) :error-p true)
-                (nil? id) (show model "Decider: none; nothing decides")
-                (do (def said (string "Decider: " (v "provider") "/" (v "model") " at " (v "base_url")))
-                    (show model said)
-                    (dialog/off-loop model (fn [] (decider-answers? (v "base_url")))
-                                     (fn [model up]
-                                       (unless (= true up)
-                                         (show model (string said ": nothing answers there yet, so judgments go without it")
-                                               :error-p true)))))))))
+  "Pin decider ID (nil: None), picked on LIST; a decider nothing answers
+  for is said so."
+  [model list id]
+  (waiting/saving
+    model "Saving…"
+    |(api-call model "POST" "/api/gateway/decider-model" {"provider" (or id :null)} $)
+    (fn [model v]
+      (cond
+        (v :error) (dialog/back-refused model list (v :error))
+        (nil? id) (show model "Decider: none; nothing decides")
+        (do (def said (string "Decider: " (v "provider") "/" (v "model") " at " (v "base_url")))
+            (show model said)
+            (dialog/off-loop model (fn [] (decider-answers? (v "base_url")))
+                             (fn [model up]
+                               (unless (= true up)
+                                 (show model (string said ": nothing answers there yet, so judgments go without it")
+                                       :error-p true)))))))))
 
 (defn apply-effort
   "Land EFFORT (nil: the model's own) on this session from its next turn,
   and as the default when the session runs on the default's model; with
   DEFAULT, on the default model alone (/settings).  THEN gets the model and
-  the route's answer, or false when it refused."
-  [model effort then &named default]
-  (api-call model "POST" (if default "/api/gateway/model" (string "/api/gateway/sessions/" (m/session-id model) "/effort"))
-            {"effort" (or effort :null)}
-            (fn [model v]
-              (if (v :error) (do (show model (v :error) :error-p true) (then model false))
-                (do (paint/refresh-target model) (then model v))))))
+  the route's answer, or false when it refused.  BACK, the ladder it was
+  picked on, is where a refusal is read (dialog/back-refused)."
+  [model effort then &named default back]
+  (waiting/saving
+    model "Saving…"
+    |(api-call model "POST" (if default "/api/gateway/model" (string "/api/gateway/sessions/" (m/session-id model) "/effort"))
+               {"effort" (or effort :null)} $)
+    (fn [model v]
+      (if (v :error) (do (dialog/back-refused model back (v :error)) (then model false))
+        (do (paint/refresh-target model) (then model v))))))
 
 (defn effort-landed-text
   "What a landed EFFORT is said as: the rung, or for Default (nil) Default,
@@ -859,8 +870,10 @@
          # The ladder stays until the rung has landed: a refusal is said on it.
          (fn [model effort]
            (dialog/set-dialog model ladder)
-           (api-call model "POST" "/api/gateway/auxiliary-model"
-                     {"provider" p "model" mdl "effort" (or effort :null)}
+           (waiting/saving
+                     model "Saving…"
+                     |(api-call model "POST" "/api/gateway/auxiliary-model"
+                                {"provider" p "model" mdl "effort" (or effort :null)} $)
                      (fn [model r]
                        (if (r :error) (show model (r :error) :error-p true :about (when (open? ladder) ladder))
                          (do (when (open? ladder) (dialog/set-dialog model nil) (dialog/leave-chain model))
@@ -881,8 +894,10 @@
   [model list take tokens &opt name]
   (defn close [] (dialog/set-dialog model nil) (dialog/leave-chain model))
   (defn open? [] (= list (dialog/current model)))
-  (api-call model "POST" "/api/gateway/auxiliary-model"
-            (if (= tokens :default) {"model" :null} {"provider" (tokens 0) "model" (tokens 1)})
+  (waiting/saving
+            model "Saving…"
+            |(api-call model "POST" "/api/gateway/auxiliary-model"
+                       (if (= tokens :default) {"model" :null} {"provider" (tokens 0) "model" (tokens 1)}) $)
             (fn [model v]
               (unless (v :error) (take v))
               (cond (v :error) (show model (v :error) :error-p true :about (when (open?) list))
@@ -894,6 +909,24 @@
                         (not (open?)) (show-pick model landed)
                         (empty? (or (v "efforts") [])) (do (close) (show-pick model landed))
                         (open-auxiliary-ladder model list tokens name landed)))))))
+
+(defn- open-pick-ladder
+  "The reasoning ladder of the main model just picked, SAID, the pick's
+  line, said once it closes.  Over a draft or another dialog begun since
+  LIST, where it was picked, closed nothing opens: the line says what sets
+  the effort."
+  [model list said]
+  (var ladder nil)
+  (if (composer/unoccupied? model list)
+    (set ladder (open-effort-view
+                  model
+                  (fn [model effort]
+                    (apply-effort model effort
+                                  (fn [model ok]
+                                    (when ok (show-pick model (string said " · reasoning effort: " (or effort "Default")))))
+                                  :back ladder))
+                  :on-cancel (fn [model] (show-pick model said))))
+    (composer/say-late model (string said " · /think sets its effort"))))
 
 (set open-models-picker
   (fn open-models-picker
@@ -991,6 +1024,8 @@
     (defn here [] (when (= d (dialog/current model)) d))
     # The reads that failed, to ask again: path -> [own-tab setter].
     (def unread @{})
+    # Setup's pick is being saved.
+    (var landing false)
     # A step opened over the list (Add a backup) comes back to it: it is
     # read all the same while one stands there.
     (defn read-into [path own-tab setter]
@@ -1017,25 +1052,29 @@
         (read-side-again)))
     # The chain and the triggers as the route answers them, on the rows.
     (defn take-backups [v] (set state v) (mark-rows))
-    # The writes waiting for the one on its way, nil when none is.
-    (var waiting nil)
+    # The writes not yet answered, each [KEY CHANGE]: the first is on its way.
+    (def writes @[])
+    (defn write-next []
+      (when-let [[_ change] (first writes)
+                 [body said] (change)]
+        (waiting/saving model "Saving…" |(api-call model "POST" "/api/gateway/failover" body $)
+                        (fn [model v]
+                          (array/remove writes 0)
+                          (if (v :error) (show model (v :error) :error-p true :about (here))
+                            (do (take-backups v) (restock)
+                              (show model said :about (here))))
+                          (write-next)))))
     (defn write-backups
       "Change the failover route and say what changed, the list staying on
       its Backup tab, its rows brought up to the answer.  CHANGE () answers
       [BODY SAID], read off the chain and triggers when its turn comes: a
-      second change made before the first is answered undoes none of it."
-      [change]
-      (if waiting (array/push waiting change)
-        (let [[body said] (change)]
-          (set waiting @[])
-          (api-call model "POST" "/api/gateway/failover" body
-                    (fn [model v]
-                      (def next waiting)
-                      (set waiting nil)
-                      (if (v :error) (show model (v :error) :error-p true :about (here))
-                        (do (take-backups v) (restock)
-                          (show model said :about (here))))
-                      (each change next (write-backups change)))))))
+      second change made before the first is answered undoes none of it.
+      KEY names what it changes: asked again before its answer, it is still
+      being saved, no second change."
+      [key change]
+      (if (find |(deep= key ($ 0)) writes) (show model "Saving…" :about (here))
+        (do (array/push writes [key change])
+          (when (one? (length writes)) (write-next)))))
     (defn land-aux [tokens &opt name]
       (dialog/set-dialog model d)
       (land-auxiliary model d
@@ -1079,12 +1118,13 @@
                                  (dialog/back-to model d)
                                  (when yes
                                    (dialog/picker-reseat-selection d [:backup :add])
-                                   (write-backups (fn [] [{"chain" (without-model (chain-pairs state) (tokens 3) (tokens 4))}
+                                   (write-backups tokens (fn [] [{"chain" (without-model (chain-pairs state) (tokens 3) (tokens 4))}
                                                           (string "Took out " name)])))
                                  nil)
                                :hint "enter select  esc back  ↑↓ navigate"))
                    :toggle (do (dialog/set-dialog model d)
                              (write-backups
+                               tokens
                                (fn []
                                  (def triggers (or (state "triggers") []))
                                  (def t (find |(= (tokens 2) ($ "id")) triggers))
@@ -1115,6 +1155,7 @@
                                                       # first row is a backup, and Enter takes that out.
                                                       (dialog/picker-reseat-selection d [:backup :add])
                                                       (write-backups
+                                                        picked
                                                         (fn []
                                                           (def b {"provider" (picked 0) "model" (picked 1)})
                                                           (def chain [;(without-model (chain-pairs state) ;picked) b])
@@ -1129,7 +1170,7 @@
                    (do (dialog/set-dialog model d)
                      (open-auxiliary-ladder model d (array/slice tokens 1) ((find |(deep= tokens ($ :value)) (d :rows)) :label))))
                  (and (indexed? tokens) (= :decider (first tokens)))
-                 (do (dialog/set-dialog model nil) (land-decider model (tokens 1)))
+                 (do (dialog/set-dialog model nil) (land-decider model d (tokens 1)))
                  # The main model, the default, or one in the chain already,
                  # is no backup: it fails as that one does.  The list stays,
                  # and says why.
@@ -1151,17 +1192,21 @@
                  # the pick's line said once that closes.
                  (and (= lands :session) (not then))
                  (land-model model tokens lands
-                             (fn [model picked said]
-                               (when said
-                                 (open-effort-view
-                                   model
-                                   (fn [model effort]
-                                     (apply-effort model effort
-                                                   (fn [model ok]
-                                                     (when ok (show-pick model (string said " · reasoning effort: " (or effort "Default")))))))
-                                   :on-cancel (fn [model] (show-pick model said)))))
-                             :quiet true :name (get (find |(deep= tokens ($ :value)) model-rows) :label))
-                 (land-model model tokens lands then :quiet setup
+                             (fn [model picked said] (when said (open-pick-ladder model d said)))
+                             :quiet true :back d :name (get (find |(deep= tokens ($ :value)) model-rows) :label))
+                 # A walk's step stays until its pick is saved, and only then goes on.
+                 setup
+                 (do (dialog/set-dialog model d)
+                   (unless landing
+                     (set landing true)
+                     (land-model model tokens lands
+                                 (fn [model picked &opt said]
+                                   (set landing false)
+                                   (cond (nil? picked) nil
+                                         (here) (then model picked)
+                                         said (composer/say-late model said)))
+                                 :quiet true :back d)))
+                 (land-model model tokens lands then :back d
                              :name (get (find |(deep= tokens ($ :value)) model-rows) :label)))
                nil)
              :kind :models :searchable true :search (or search "") :search-placeholder "Type to search models…"

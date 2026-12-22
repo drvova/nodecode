@@ -362,17 +362,24 @@
 (set stage-effort
      (fn [model run]
        (defn finish [model] (stage-finish model run))
-       (models/open-effort-view
+       (var step nil)
+       (var landing false)
+       (set step (models/open-effort-view
          model
+         # The step stays until its pick is saved: left meanwhile, the walk
+         # is where its own keys took it.
          (fn [model effort]
-           (models/apply-effort model effort
-                                (fn [model ok]
-                                  (if ok (note run (string "reasoning effort: " (or effort "provider default")))
-                                    (caveat run "reasoning effort was not saved"))
-                                  (finish model))))
+           (dialog/set-dialog model step)
+           (unless landing
+             (set landing true)
+             (models/apply-effort model effort
+                                  (fn [model ok]
+                                    (if ok (note run (string "reasoning effort: " (or effort "provider default")))
+                                      (caveat run "reasoning effort was not saved"))
+                                    (when (= step (dialog/current model)) (finish model))))))
          :context (setup-context run :effort "Choose reasoning effort")
          :hint "enter select  esc keep current  ← back  ↑↓ navigate"
-         :on-cancel finish :step true)
+         :on-cancel finish :step true))
        (when-let [d (dialog/current model)]
          (put d :on-arrow (arrows run :effort :before (fn [model] (stage-model model run (run :provider))))))))
 

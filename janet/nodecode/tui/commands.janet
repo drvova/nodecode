@@ -1625,7 +1625,7 @@
                    (def was (d :effort-now))
                    (models/apply-effort model effort
                                         (fn [model answer] (when answer (show model (models/effort-landed-text model effort answer was) :wrap true)))
-                                        :default default))
+                                        :default default :back d))
            :default default))
   nil)
 
@@ -1687,7 +1687,8 @@
     (fn [model percent]
       # Esc in the turns list comes back here, on this row.
       (when (= percent :through) (home/open-context model "history" self) (break nil))
-      (api-call model "POST" (string "/api/gateway/sessions/" sid "/evict") {"percent" percent}
+      (waiting/saving model "Evicting…"
+                |(api-call model "POST" (string "/api/gateway/sessions/" sid "/evict") {"percent" percent} $)
                 (fn [model v] (if (v :error)
                                 (let [e (string (v :error))]
                                   (show model (util/capitalized e) :error-p true))

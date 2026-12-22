@@ -1854,7 +1854,8 @@
     (do (put model :disconnected true)
       (put model :turn-in-flight nil)
       (waiting/prompt-answered model)
-      (composer/show-status model "Lost the connection to the gateway" :error-p true))
+      (composer/show-status model "Lost the connection to the gateway" :error-p true)
+      (put (model :composer-status) :outage true))
     # The reconnect ladder (tui/gateway.janet): the stream ended and is
     # walked back; once on again the session folds afresh from its replay.
     :gateway-lost
@@ -1867,11 +1868,15 @@
       (composer/show-status model "Lost the connection to the gateway · reconnecting…"))
     :gateway-reattached
     (do (put model :disconnected nil)
+      # A refusal nobody has read yet stands; what was said of the outage goes.
+      (def said (composer/active-status model))
+      (def refusal (and said (said :error-p) (not (said :outage))))
       (set cmd ((switch-session model (model :session-id)) 1))
       (account-meter/refresh model)
       (refresh-open-panel model)
-      (composer/show-status model "Reconnected"))
-    :status (composer/show-status model (m :text) :error-p (m :error-p))
+      (unless (and refusal (= said (model :composer-status))) (composer/show-status model "Reconnected")))
+    :status (do (composer/show-status model (m :text) :error-p (m :error-p))
+              (when-let [said (and (model :disconnected) (model :composer-status))] (put said :outage true)))
     :slash-output (do (when (and (m :line) (empty? (editor/value (model :editor))))
                        (history/replace-composer-text model (composer/fold-composer-pastes model (m :line))))
                      (show-answer model (m :text) (m :error-p) (m :title)) (render-state model))

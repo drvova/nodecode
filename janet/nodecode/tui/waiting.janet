@@ -9,6 +9,8 @@
 # meanwhile is refused, for a second /undo rewinds a second turn.  With no
 # answer in the time it is given, or no connection to ask on, the line goes
 # back to the composer; an answer that comes after all is still taken.
+# So is a pick made in a dialog (saving): its dialog closes, `Saving…' is
+# said, and what its answer opens it opens only over a free shell.
 
 (import ../util)
 (import ./model :as m)
@@ -19,6 +21,7 @@
 (import ./prompt-stash)
 
 (def running-shown-after "Seconds a command runs before the composer says it does." 0.5)
+(def saving-shown-after "Seconds a pick is being saved before it says so." 0.25)
 (def prompt-shown-after "Seconds a prompt sent waits for the gateway's word before the composer says it does." 1)
 
 (defn- after-delay
@@ -144,6 +147,25 @@
                            (def standing (composer/active-status model))
                            (composer/show-work model request (fn [m] (composer/titled-status m "Running " (util/first-line (composer/fold-composer-pastes m line)) "…")))
                            (when (and standing (not (standing :work))) (put model :composer-status standing))))))))))
+
+(defn saving
+  "Ask the gateway through ASK (fn [then]) for what was picked in a dialog;
+  THEN gets what ASK's does.  Past a moment with no answer WORDS
+  (`Saving…') say so: on the key row of the dialog or sheet that stands by
+  then, else in the composer."
+  [model words ask then]
+  (def work @{})
+  (var answered false)
+  (ask (fn [model & answer]
+         (set answered true)
+         (composer/show-work model work)
+         (then model ;answer)))
+  (unless answered
+    (after-delay model saving-shown-after
+                 (fn [model]
+                   (unless answered
+                     (composer/show-work model work words)
+                     (when (dialog/current model) (put (model :composer-status) :ambient false)))))))
 
 (defn prompt-answered
   "The gateway has answered for the prompt under way (ID, or whichever it
