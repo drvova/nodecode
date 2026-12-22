@@ -132,7 +132,7 @@
   (def elapsed (if started (math/floor (* 1000 (- (os/clock :monotonic) started))) 0))
   [(model :turn-in-flight) (model :stopping) (model :turn-activity)
    (math/floor (/ elapsed theme/status-running-frame-ms))
-   ((model :state) :retry-status) ((model :state) :turn-resting-status)
+   ((model :state) :retry-status) ((model :state) :turn-resting-status) (truthy? (paint/turn-asks? model))
    (model :term-width) (model :tool-detail) (m/band-tail-room model)
    # The prompts waiting under the bar: one taken or sent changes the block.
    (string/join (seq [r :in (or ((model :state) :tail-rows) []) :when (= :pending-input (r :kind))]
@@ -1372,8 +1372,7 @@
     "organism.activity" (put model :running-sessions (or (p "sessions") @[]))
     "organism.questions"
     (do (put model :questions (or (p "questions") @[]))
-      (unless (model :asked) (put model :asked @{}))
-      (questions/show-questions model))
+      (questions/show-questions model true))
     # A model or an effort landed, from this shell, another, or the model's
     # own eval: the footer follows.  The sign-in moved: the meter goes, or is
     # read again.
@@ -1797,6 +1796,7 @@
   (var cmd nil)
   (var quiet false)
   (def overlay (m/top-overlay model))
+  (def over (model :dialog))
   # Which press this is, a key's or a mouse button's: a status said under an
   # earlier one is not a dialog's this press opens (dialog.janet's footer),
   # so a click on another tab or row gives the keys back as a key does.
@@ -1908,6 +1908,9 @@
   (when (and (model :attention) (nil? cmd))
     (set cmd (attention-command model (model :attention)))
     (put model :attention nil))
+  # A question that came while a dialog stood comes up when that closes,
+  # and each key there says again that it waits.
+  (when (and over (or (nil? (model :dialog)) (= :key (m :type)))) (questions/show-questions model))
   (unless (index-of (m :type) [:tick :gateway-frame :focus])
     (composer/note-status-rows model)
     (m/sync-viewport-geometry model))

@@ -499,6 +499,11 @@
           [(seg :text " · ") (seg :text (string "ctx " percent "%") :tone (if danger :danger :muted) :dim (not danger))])
         [])]))
 
+(defn turn-asks?
+  "Whether MODEL's running turn waits on an open question of its session's."
+  [model]
+  (find |(= ($ "session_id") (m/session-id model)) (or (model :questions) [])))
+
 (defn live-turn-clock
   "Where the running turn stands now: :elapsed-ms since it started, the
   :activity stamp and its :activity-ms, and whether that activity is
@@ -549,7 +554,8 @@
                                :tone :muted)])))
     (let [{:elapsed-ms elapsed-ms :activity activity :activity-ms activity-ms :fresh fresh} (live-turn-clock model)
           mark (live-mark model)
-          verb (cond (model :stopping) "stopping…" fresh (activity 0) "waiting on the model")
+          asks (turn-asks? model)
+          verb (cond (model :stopping) "stopping…" asks "waiting for your answer" fresh (activity 0) "waiting on the model")
           quiet (and (not fresh) activity (- elapsed-ms activity-ms))
           retry (unless (model :stopping) (state :retry-status))
           elapsed [(seg :text (string " · " (format/format-turn-elapsed elapsed-ms)) :tone :muted)]]
@@ -563,7 +569,7 @@
           (bar-segs mark :foreground
                     [(seg :text verb :tone :foreground)]
                     elapsed
-                    (if (and quiet (not (model :stopping)))
+                    (if (and quiet (not asks) (not (model :stopping)))
                       [(seg :text (string " · quiet " (format/format-turn-elapsed quiet)) :tone :muted)] [])
                     (or (live-usage-meter-segs model) [])))))))
 

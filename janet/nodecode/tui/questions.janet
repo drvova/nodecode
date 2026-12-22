@@ -16,7 +16,8 @@
 # composer as the question comes up answers nothing (`read-yet?').  Esc
 # puts the board away; the question stays open (a typed line naming a
 # choice, or /answer putting it back up, still answers it) and the next change to the board
-# puts it up again.
+# puts it up again.  One that comes while another dialog stands comes up
+# when that closes.
 
 (import ../util)
 (import ../ui/text)
@@ -80,13 +81,19 @@
   "Put question Q up: its choices the rows, Enter answering."
   [model q]
   (def lane (model :client))
+  # Answered or put away, it does not come back by itself (show-questions).
+  (defn leave [model] (put-in model [:asked (q "question_id")] true) nil)
   (def d (dialog/open-picker-dialog
            model "Question"
            (seq [[i c] :pairs (or (q "choices") [])]
              (dialog/picker-row :label (string (inc i) ". " c) :value c :wrap true))
            (fn [model choice]
              (when lane (ev/go (fn [] (gw/send-command lane (qs/answer-command q choice)))))
+             (leave model)
              (say-answered model q choice))
+           :on-cancel (fn [model]
+                        (leave model)
+                        (composer/show-status model "Question put away: /answer brings it back"))
            :kind :question :hint "enter answer  esc later  ↑↓ choose"
            :summary-scrolls true
            :enter-ready read-yet?
@@ -113,15 +120,22 @@
   d)
 
 (defn show-questions
-  "The board changed: close a put-up question no longer open, then put the
-  oldest open one up when no other dialog stands."
-  [model]
+  "Put the oldest question up that was neither answered nor put away, when
+  no other dialog stands: with BOARD, the board changed, so a put-up
+  question no longer open closes first, one put away comes back when there
+  is no other, and a dialog that keeps a new one waiting says so."
+  [model &opt board]
   (def open (or (model :questions) @[]))
+  (def left (or (model :asked) @{}))
+  (def next (find |(not (left ($ "question_id"))) open))
   (def d (model :dialog))
-  (when (and d (= :question (d :kind)) (not (find |(= ($ "question_id") (d :question-id)) open)))
+  (when (and board d (= :question (d :kind)) (not (find |(= ($ "question_id") (d :question-id)) open)))
     (dialog/set-dialog model nil))
-  (unless (model :dialog)
-    (when-let [q (first open)]
+  (cond
+    (nil? (model :dialog))
+    (when-let [q (or next (and board (first open)))]
       (def d (open-question model q))
-      (put d :draft-held (not (util/blank? (d :over-draft))))))
+      (put d :draft-held (not (util/blank? (d :over-draft)))))
+    (and next (not= :question ((model :dialog) :kind)) (or board (not (dialog/press-status model))))
+    (composer/show-status model "A question is waiting: esc shows it" :about (model :dialog)))
   model)
