@@ -610,20 +610,36 @@
   (filter |(and (= :pending-input ($ :kind)) (not ($ :steer-p)) ($ :prompt-id))
           (or (get-in model [:state :tail-rows]) [])))
 
+(defn- draft-beside-returned
+  "[TEXTS SAID]: the composer's draft as the texts joined to the prompts a
+  stop gives back (one, or none), and what the status adds.  A command line
+  there (a refused `/undo' kept to send again) is no words for the model:
+  joined to a prompt it would be sent as part of it.  It goes, kept for Up
+  as a cleared draft is, and SAID (` · /undo was not run') names it."
+  [model]
+  (def draft (editor/value (model :editor)))
+  (def [name _ typed] (or (slash/parse-slash-input draft) [nil]))
+  (cond (empty? draft) [[] ""]
+        name
+        (do (history/note-cleared-draft model draft)
+          [[] (string " · /" typed " was not run")])
+        [[draft] ""]))
+
 (defn- take-back-queued
   "Withdraw ROWS (queued prompts) from the gateway's queue and put their
-  text back into the composer, ahead of any draft there.  The withdraw
-  commands, as a function the cmd runs."
+  text back into the composer, ahead of any draft there
+  (draft-beside-returned).  The withdraw commands, as a function the cmd
+  runs."
   [model rows]
-  (def draft (editor/value (model :editor)))
+  (def [draft not-run] (draft-beside-returned model))
   (each r rows (ig/clear-pending-input (model :state) (r :prompt-id) nil))
   (history/replace-composer-text
-    model (string/join [;(map |(slash/escaped-text (string ($ :text))) rows) ;(if (empty? draft) [] [draft])] "\n\n"))
+    model (string/join [;(map |(slash/escaped-text (string ($ :text))) rows) ;draft] "\n\n"))
   (def n (length rows))
-  (composer/show-status model (string n " queued prompt" (if (= 1 n) "" "s") " back in the composer: Enter sends")
+  (composer/show-status model (string n " queued prompt" (if (= 1 n) "" "s") " back in the composer: Enter sends" not-run)
                         :held true)
   # The steers the stop leaves untaken join this sentence (give-back-steers).
-  (put (model :composer-status) :queued n)
+  (merge-into (model :composer-status) {:queued n :not-run not-run})
   (def lane (model :client))
   (def ids (map |($ :prompt-id) rows))
   (fn [] (when lane (each id ids (gw/send-command lane {"type" "withdraw_prompt" "prompt_id" id}))) nil))
@@ -900,24 +916,26 @@
   "A turn ended before it took the lines typed into it as it ran (TEXTS):
   they go back into the composer, as /undo gives them back, after any
   draft there (a blank line between, as queued prompts taken back are
-  joined), and the status says they were not sent.  The queued prompts a
-  stop has just put back are named in the same sentence, not replaced,
-  and the lines go ahead of them: they were typed for the stopped turn,
-  before the prompts queued behind it, and read as part of it."
+  joined; draft-beside-returned), and the status says they were not sent.
+  The queued prompts a stop has just put back are named in the same
+  sentence, not replaced, and the lines go ahead of them: they were typed
+  for the stopped turn, before the prompts queued behind it, and read as
+  part of it."
   [model texts]
   (def ed (model :editor))
-  (def queued (when-let [s (composer/active-status model)] (s :queued)))
+  (def s (or (composer/active-status model) {}))
+  (def queued (s :queued))
+  (def [draft not-run] (if ed (draft-beside-returned model) [[] ""]))
   (when ed
-    (def draft (if (empty? (editor/value ed)) [] [(editor/value ed)]))
     (def lines (slash/escaped-text (string/join texts "\n")))
     (history/replace-composer-text
       model (string/join (if queued [lines ;draft] [;draft lines]) "\n\n")))
   (def one (= 1 (length texts)))
   (composer/show-status model (if queued
                                 (string queued " queued prompt" (if (= 1 queued) "" "s")
-                                        " and what you added as it ran are back in the composer: Enter sends")
+                                        " and what you added as it ran are back in the composer: Enter sends" (or (s :not-run) ""))
                                 (string (if one "What you added as it ran was" "The lines you added as it ran were")
-                                        " not sent: " (if one "it is back in the composer" "they are back in the composer")))
+                                        " not sent: " (if one "it is back in the composer" "they are back in the composer") not-run))
                         :held true :wrap true))
 
 (defn- refresh-open-panel
