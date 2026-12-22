@@ -803,6 +803,49 @@
       (when-let [prog (model :program)] (program/send prog @{:type :quit-request}))
       (show model (string "Switching to " name ": this shell comes back in that home")))))
 
+(defn- unoccupied?
+  "Whether the shell is free for a dialog nobody asked for just now: none
+  open, and no draft the keys are going into."
+  [model]
+  (and (nil? (dialog/current model)) (editor/empty-editor? (model :editor))))
+
+(defn- say-late
+  "TEXT as the answer to something asked a while ago: held, so it shows,
+  under whatever has been typed since."
+  [model text &named error-p]
+  (composer/show-status model text :error-p error-p :wrap true
+                        :held (not (editor/empty-editor? (model :editor)))))
+
+(defn- run-remote
+  "Run WORDS, an install or an update, off the loop, for its git waits on a
+  remote: `DOING WHAT · Esc stops it' stands as the status, Esc (or Ctrl+C on
+  an empty composer) ends git, and THEN gets (MODEL OK VALUE), VALUE the
+  answer or the refusal raised.  One runs at a time: another is given back
+  to THEN refused."
+  [model words command doing what then]
+  (if-let [work (model :under-way)]
+    (then model false (string "still " (work :doing) ": Esc stops it, or run this once it is done"))
+    (do
+      (def work @{:doing (string (string/ascii-lower doing) " " what)})
+      # Asked to end, not killed: git takes its half-made clone and locks with it.
+      (defn end-git [] (when-let [proc (work :proc)] (ev/go (fn [] (util/kill-tree proc true)))))
+      (put work :stop (fn [model]
+                        (put work :stopped true)
+                        (put model :under-way nil)
+                        (end-git)
+                        (say-late model (fn [m] (composer/titled-status m (string "Stopped " (string/ascii-lower doing) " ") what "")))))
+      (put model :under-way work)
+      (composer/show-status model (fn [m] (composer/titled-status m (string doing " ") what " · Esc stops it")) :held true)
+      (dialog/off-loop
+        model
+        (fn [] (try [true (profiles/profile-command words :command command :runs shell-runs
+                                                    :started (fn [proc] (put work :proc proc) (when (work :stopped) (end-git))))]
+                 ([e] [false e])))
+        (fn [model [ok v]]
+          (unless (work :stopped) (put model :under-way nil))
+          # Stopped, its failure is no news; done before the stop reached it, its answer is.
+          (when (or ok (not (work :stopped))) (then model ok v)))))))
+
 (def- create-subtitles
   # What it carries first, the roster's words, so a narrow window cuts the
   # name rule (the field's refusal says it again), not what is shared.
@@ -832,14 +875,15 @@
                                :input-context (if context-for (context-for "") (or input-context ""))
                                :input-context-for context-for
                                :hint (or hint "enter go  esc back")))
+  # An ACT that answers later (a clone) returns nil, and says so itself.
   (put d :on-input
        (fn [model text]
          (cond
            (nil? text) (if (function? back) (back model) (open-profiles model :seat back :search search))
            (empty? (string/trim text)) (do (dialog/dialog-input-refuse d empty) (dialog/set-dialog model d))
            (let [[ok v] (try [true (act model (string/trim text))] ([e] [false (profile-line-refusal e)]))]
-             (if ok (open-profiles model :notice (v 1) :seat (v 0))
-               (do (dialog/dialog-input-refuse d v) (dialog/set-dialog model d)))))))
+             (cond (not ok) (do (dialog/dialog-input-refuse d v) (dialog/set-dialog model d))
+                   v (open-profiles model :notice (v 1) :seat (v 0)))))))
   (dialog/set-dialog model d)
   nil)
 
@@ -947,7 +991,11 @@
                                     (fn [model path] [name (profiles/profile-command ["export" name path "--whole"] :command "/profile")])
                                     :empty "Type where the archive goes first" :back (back-to :export-whole))
           :from (open-profile-create model :from name :back (back-to :from))
-          :update (done model (with-refusal |(profiles/profile-command ["update" name] :command "/profile")))
+          :update (run-remote model ["update" name] "/profile" "Pulling" (string name "'s distribution")
+                              (fn [model ok v]
+                                (def said (if ok v (refusal-text v)))
+                                (if (unoccupied? model) (open-profiles model :seat name :notice said :error-p (not ok))
+                                  (say-late model said :error-p (not ok)))))
           :delete (profile-delete model name))
         nil)
       :kind :profiles :context (string " " name)
@@ -955,6 +1003,25 @@
       :on-arrow (fn [model dialog code] (when (= code :left) (open-profiles model :seat name) true))
       :on-cancel (fn [model] (open-profiles model :seat name))))
     (when seat (dialog/picker-reseat-selection d seat)))
+  nil)
+
+(defn- install-typed
+  "The Repository field's Enter on URL: the field closes while the clone
+  runs.  Its answer brings the roster back, its refusal the field with the
+  URL still in it; a shell busy with something else by then hears either as
+  a status."
+  [model url]
+  (def field (dialog/current model))
+  (dialog/set-dialog model nil)
+  (run-remote model ["install" url] "/profile" "Cloning" url
+              (fn [model ok v]
+                (def said (if ok v (profile-line-refusal v)))
+                (cond (not (unoccupied? model)) (say-late model said :error-p (not ok))
+                      ok (open-profiles model :notice said)
+                      # Another clone's status, when that is why, stays.
+                      (do (unless (model :under-way) (composer/show-status model nil))
+                        (dialog/dialog-input-refuse field said)
+                        (dialog/set-dialog model field)))))
   nil)
 
 (defn- roster-act
@@ -969,7 +1036,7 @@
                         (fn [model path] [nil (profiles/profile-command ["import" path] :command "/profile" :runs shell-runs)])
                         :empty "Paste the archive's path first" :back value :search search)
     :install (open-field model " Install" "Repository" "A git repository laid out as a home, with a profile.jsonc naming it"
-                         (fn [model url] [nil (profiles/profile-command ["install" url] :command "/profile" :runs shell-runs)])
+                         install-typed
                          :empty "Paste the repository's URL first" :back value :search search)))
 
 (set open-profiles
@@ -1107,11 +1174,16 @@
                                                   (string command " " (words 0) " takes nothing after it")
                                                   :command (string/slice command 1) :as-written true))
     (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1) (or line (string "/profile " args)) command)
-    (let [[ok v] (try [true (profiles/profile-command words :command command :runs shell-runs)] ([e] [false e]))]
-      # Wrapped as /export's answer is: an archive's path is read whole.
-      (cond ok (show model v :wrap true)
-            (profiles/needs-yes? v) (profile-delete model (v :name))
-            (composer/refuse-line model (or line (string "/profile " args)) (profile-line-refusal v command (get words 0)))))))
+    (let [answer (fn [model ok v]
+                   # Wrapped as /export's answer is: an archive's path is read whole.
+                   (cond ok (say-late model v)
+                         (profiles/needs-yes? v) (profile-delete model (v :name))
+                         (composer/refuse-line model (or line (string "/profile " args)) (profile-line-refusal v command (get words 0)))))
+          named (get words (if (= "--name" (get words 1)) 3 1))]
+      (case (and named (lower 0))
+        "install" (run-remote model words command "Cloning" named answer)
+        "update" (run-remote model words command "Pulling" (string named "'s distribution") answer)
+        (answer model ;(try [true (profiles/profile-command words :command command :runs shell-runs)] ([e] [false e])))))))
 
 # ------------------------------------------------------------------- /web
 

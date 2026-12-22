@@ -712,13 +712,15 @@
 
 (defn run
   "Run ARGV to completion. Returns {:code :out :err}. Never raises on a
-  nonzero exit."
-  [argv &named cwd env input]
+  nonzero exit.  STARTED is called with the process once it runs, so another
+  fiber can end it (kill-tree)."
+  [argv &named cwd env input started]
   (def opts @{:out :pipe :err :pipe})
   (when input (put opts :in :pipe))
   (when cwd (put opts :cd cwd))
   (when env (merge-into opts (windows-floor env)))
   (def proc (os/spawn argv (if env :pe :p) opts))
+  (when started (started proc))
   (when input
     (ev/write (proc :in) input)
     (ev/close (proc :in)))
@@ -767,8 +769,10 @@
   children outlive a kill of the shell alone.  On Windows the job object
   `enroll` put it in is ended, else the process table is walked from it
   (sys/pid-kill-tree: a Toolhelp snapshot, TerminateProcess); on POSIX its
-  descendants, as pgrep -P finds them, each take SIGKILL (kill(2))."
-  [proc]
+  descendants, as pgrep -P finds them, each take SIGKILL (kill(2)), or with
+  GENTLE SIGTERM, on which a program that cleans up behind itself does (git
+  takes its lock files and a half-made clone with it)."
+  [proc &opt gentle]
   (def pid (get proc :pid))
   (if windows?
     (when pid
@@ -779,8 +783,8 @@
       (def all @[])
       (defn walk [p] (each c (children-of p) (array/push all c) (walk c)))
       (walk pid)
-      (each c (reverse all) (try (sys/pid-signal c 9) ([_] nil)))))
-  (try (os/proc-kill proc) ([_] nil)))
+      (each c (reverse all) (try (sys/pid-signal c (if gentle 15 9)) ([_] nil)))))
+  (try (if (and gentle (not windows?)) (os/proc-kill proc false :term) (os/proc-kill proc)) ([_] nil)))
 
 (defn run-in-place
   "Run ARGV -- a program found on PATH, or a path -- in this process's place:

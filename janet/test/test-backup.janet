@@ -8,6 +8,7 @@
 
 (use /test/harness)
 (import /nodecode/util)
+(import /nodecode/git)
 (import /nodecode/json)
 (import /nodecode/paths)
 (import /nodecode/store)
@@ -217,5 +218,43 @@
   (check (string/find "install URL" (profiles/profile-command ["help"])) "help names it")
   (check (string/find "Run \"nodecode profile help install\""
                       (get (try (profiles/profile-command ["install"]) ([e] e)) :usage "")) "install needs a URL"))
+
+(deftest "a repository asked for in a shell never has git ask on its terminal, and one not readable is refused in words"
+  # A `git' that writes down what it was told about asking, and fails as
+  # git does on a private repository when it may not ask.
+  (def bin (util/path-join root "fake-bin"))
+  (def seen (util/path-join root "git-asked"))
+  (util/mkdirp bin)
+  (spit (util/path-join bin "git")
+        (string "#!/bin/sh\ncase \"$*\" in *config*) exit 1;; esac\n"
+                "echo \"$GIT_TERMINAL_PROMPT|$GIT_SSH_COMMAND\" > " seen "\n"
+                "echo \"fatal: could not read Username for 'http://h.test:81': terminal prompts disabled\" >&2\nexit 128\n"))
+  (os/chmod (util/path-join bin "git") 8r755)
+  (def was (tabseq [k :in ["PATH" "GIT_TERMINAL_PROMPT" "GIT_SSH_COMMAND" "GIT_SSH"]] k (os/getenv k)))
+  (defn asked [url & named] (util/rm-rf seen)
+    (def e (try (do (profiles/profile-command ["install" url] ;named) "installed") ([e] (string e))))
+    [e (string/trim (or (util/slurp-or seen) "never run"))])
+  (defer (eachp [k v] was (os/setenv k v))
+    (os/setenv "PATH" (string bin ":" (was "PATH")))
+    (each k ["GIT_TERMINAL_PROMPT" "GIT_SSH_COMMAND" "GIT_SSH"] (os/setenv k nil))
+    (def [e told] (asked "http://h.test:81/x/y.git" :command "/profile"))
+    (check (= "0|ssh -oBatchMode=yes" told) told)
+    (check (= "could not read http://h.test:81/x/y.git: no such repository, or it is private" e) e)
+    # The operator's own ssh command is kept, its asking alone taken away.
+    (os/setenv "GIT_SSH_COMMAND" "ssh -i /k/id")
+    (check (= "0|ssh -i /k/id -oBatchMode=yes" (get (asked "git@h.test:x/y.git" :command "/profile") 1)))
+    # The command line has the terminal to itself: git may ask there.
+    (os/setenv "GIT_SSH_COMMAND" nil)
+    (check (= "|" (get (asked "http://h.test:81/x/y.git") 1)) "the command line's git asks as git does")))
+
+(deftest "why a remote could not be read is said for its reader"
+  (each [url err want]
+    [["http://127.0.0.1:81/x" "fatal: unable to access 'http://127.0.0.1:81/x/': Failed to connect" "127.0.0.1:81 could not be reached"]
+     ["git@h.test:x/y.git" "ssh: Could not resolve hostname h.test: Name or service not known" "h.test could not be reached"]
+     ["ssh://git@h.test/x" "git@h.test: Permission denied (publickey)." "no such repository, or it is private"]
+     ["git@h.test:x/y.git" "Host key verification failed.\nfatal: Could not read from remote repository."
+      "ssh does not know h.test yet: connect to it once with ssh in a terminal and accept its key"]
+     ["/no/such" "fatal: repository '/no/such' does not exist" nil]]
+    (check (= want (git/unread-reason url err)) (string/format "%s: %j" url (git/unread-reason url err)))))
 
 (finish)

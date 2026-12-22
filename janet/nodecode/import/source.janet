@@ -13,6 +13,7 @@
 # plans skills and MCP servers alone.
 
 (import ../util)
+(import ../git)
 (import ./text)
 
 (def source-kinds "The kinds a repository source carries." ["skills" "mcp"])
@@ -127,16 +128,10 @@
   own first complaint.  A bare OWNER/REPO was a folder not there first:
   said so, and where it was looked for."
   [src err]
-  (def e (string/ascii-lower err))
-  (def host (get (segments (string/slice (src :url) (length "https://")) "/") 0 ""))
   (string
     (if-let [typed (src :bare)] (string "no folder at “" typed "” in " (util/home-abbreviated (src :base)) ", and ") "")
-    (cond
-      (some |(string/find $ e) ["could not read username" "repository not found" "not found" "error: 404"
-                                 "error: 401" "error: 403" "authentication failed"])
-      (string (src :url) " could not be read: no such repository, or it is private")
-      (some |(string/find $ e) ["unable to access" "could not resolve host" "failed to connect" "connect tunnel failed"])
-      (string (src :url) " could not be read: " host " could not be reached")
+    (if-let [why (git/unread-reason (src :url) err)]
+      (string (src :url) " could not be read: " why)
       (let [lines (filter |(not (empty? $)) (map string/trim (string/split "\n" err)))]
         (string (src :url) " could not be cloned: "
                 (string/replace "fatal: " "" (or (find |(string/has-prefix? "fatal: " $) lines) (last lines) "git gave no reason")))))))

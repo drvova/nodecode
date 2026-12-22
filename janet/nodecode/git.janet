@@ -36,6 +36,52 @@
                          "SYSTEMROOT" (os/getenv "SYSTEMROOT")}
                         (windows-environment))))
 
+(defn- ssh-unasked
+  "The GIT_SSH_COMMAND that keeps the ssh git runs from asking on the
+  terminal: the operator's own (the variable, or core.sshCommand as DIR
+  reads it) with BatchMode on, or plain ssh's; nil for a program that is
+  not ssh, which is left as it is set."
+  [dir]
+  (def said (or (os/getenv "GIT_SSH_COMMAND")
+                (let [r (util/run ["git" ;(if dir ["-C" dir] []) "config" "core.sshCommand"])]
+                  (when (zero? (r :code)) (util/trim (r :out))))
+                (unless (os/getenv "GIT_SSH") "ssh")))
+  (when (and said (index-of (util/basename (first (string/split " " said))) ["ssh" "ssh.exe"]))
+    (string said " -oBatchMode=yes")))
+
+(defn remote
+  "Run git with ARGS, a command that reads a remote (clone, pull), in DIR
+  (nil: the working folder), in the operator's own environment, whose keys,
+  helpers and proxy it needs: {:code :out :err}.  It never asks for a name,
+  a password or a host key on the terminal, which a full-screen shell is
+  drawing on, unless ASKS: a command line may.  STARTED as util/run's."
+  [dir args &named asks started]
+  (def env (os/environ))
+  (unless asks
+    (put env "GIT_TERMINAL_PROMPT" "0")
+    (when-let [ssh (ssh-unasked dir)] (put env "GIT_SSH_COMMAND" ssh)))
+  (util/run ["git" ;(if dir ["-C" dir] []) ;args] :env env :started started))
+
+(defn unread-reason
+  "Why the remote URL could not be read, from git's stderr ERR, in words for
+  its reader: not there or not theirs to read, or its host not reached; nil
+  when ERR says something else."
+  [url err]
+  (def e (string/ascii-lower err))
+  (def host (or (first (peg/match '{:user (? (* (some (if-not (set "@/") 1)) "@"))
+                                       :main (+ (* (some (if-not (set ":/") 1)) "://" :user (<- (some (if-not "/" 1))))
+                                                (* :user (<- (some (if-not (set ":/") 1)))))}
+                                     url)) url))
+  (defn says [& words] (some |(string/find $ e) words))
+  (cond
+    (says "host key verification failed")
+    (string "ssh does not know " host " yet: connect to it once with ssh in a terminal and accept its key")
+    (says "could not read username" "could not read password" "repository not found" "not found" "error: 404"
+          "error: 401" "error: 403" "authentication failed" "permission denied (")
+    "no such repository, or it is private"
+    (says "unable to access" "could not resolve host" "failed to connect" "connect tunnel failed" "connect to host")
+    (string host " could not be reached")))
+
 (defn ok! [r what]
   (unless (zero? (r :code))
     (error (string "git " what ": " (util/trim (string (r :err) (r :out))))))

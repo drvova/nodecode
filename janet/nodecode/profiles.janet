@@ -29,6 +29,7 @@
 (import ./config)
 (import ./store)
 (import ./verbs)
+(import ./git)
 
 (def home-entries
   "Every entry a home holds: [ENTRY CARRIED SHARED SHIPPED WHOSE WHAT]. A
@@ -545,14 +546,18 @@
   NAME (default: the manifest's name, else the repository's). A repository
   carrying a symbolic link is refused. The remote and the install time are
   stamped in distribution.json, never in the manifest; what the organism
-  keeps for itself is excluded from git. => the name."
-  [url &named name]
+  keeps for itself is excluded from git.  ASKS and STARTED are git/remote's.
+  => the name."
+  [url &named name asks started]
   (def staging (util/path-join (paths/cache-dir) (string "profile-install-" (util/token 4))))
   (util/mkdirp staging)
   (defer (util/rm-rf staging)
     (def repository (util/path-join staging "repository"))
-    (def r (util/run ["git" "clone" "--quiet" "--depth" "1" url repository]))
-    (unless (zero? (r :code)) (fail "git clone of " url " failed: " (util/trim (r :err))))
+    (def r (git/remote nil ["clone" "--quiet" "--depth" "1" url repository] :asks asks :started started))
+    (unless (zero? (r :code))
+      (if-let [why (git/unread-reason url (r :err))]
+        (fail "could not read " url ": " why)
+        (fail "git clone of " url " failed: " (util/trim (r :err)))))
     (def links (repository-links repository))
     (unless (empty? links)
       (fail url " carries symbolic link" (if (= 1 (length links)) "" "s") " ("
@@ -583,15 +588,19 @@
 
 (defn update-distribution
   "Pull NAME's distribution: git pull --ff-only --autostash in its home, so
-  its owned paths move and the operator's edits ride over the top. => git's
-  last line, or `up to date'."
-  [name]
+  its owned paths move and the operator's edits ride over the top.  ASKS
+  and STARTED are git/remote's. => git's last line, or `up to date'."
+  [name &named asks started]
   (def home ((require-profile name) :home))
-  (unless (and (json-object-file (util/path-join home "distribution.json"))
-               (util/dir? (util/path-join home ".git")))
+  (def stamp (json-object-file (util/path-join home "distribution.json")))
+  (unless (and stamp (util/dir? (util/path-join home ".git")))
     (fail "the profile " name " was not installed from a distribution; nothing to pull"))
-  (def r (util/run ["git" "-C" home "pull" "--ff-only" "--autostash" "--quiet"]))
-  (unless (zero? (r :code)) (fail "git pull in " name " failed: " (util/trim (r :err))))
+  (def r (git/remote home ["pull" "--ff-only" "--autostash" "--quiet"] :asks asks :started started))
+  (unless (zero? (r :code))
+    (def url (string (get stamp "source")))
+    (if-let [why (git/unread-reason url (r :err))]
+      (fail "could not read " url ": " why)
+      (fail "git pull in " name " failed: " (util/trim (r :err)))))
   (or (last (filter |(not (empty? $)) (util/lines (r :out)))) "up to date"))
 
 # -------------------------------------------------------------------- JSON
@@ -720,13 +729,15 @@
   :question Q :name NAME} (needs-yes?).  A slash COMMAND (a shell's or a
   room's) is answered in sentences, each opening with a capital; RUNS, a
   function of a profile's name, words how it is run there (default the
-  command line's `nodecode -p NAME')."
-  [words &named command runs]
+  command line's `nodecode -p NAME').  Only the command line lets the git of
+  an install or update ask on its terminal; STARTED gets that git's process."
+  [words &named command runs started]
   (def command (or command "nodecode profile"))
   (def runs (or runs cli-runs))
+  (def slash (string/has-prefix? "/" command))
   (defn answer [& parts]
     (def s (string ;parts))
-    (if (string/has-prefix? "/" command) (util/capitalized s) s))
+    (if slash (util/capitalized s) s))
   (def read (verbs/read-verbs words profile-verbs :usage profile-usage :noun "profile verb"
                               :default "list" :command command))
   (case (read 0)
@@ -798,11 +809,11 @@
                    imported (import-archive path :name name)]
                (answer "imported " imported " from " path "; " (runs imported)))
     "install" (let [name (option "--name") url (last-positional "URL")
-                    installed (install-distribution url :name name)]
+                    installed (install-distribution url :name name :asks (not slash) :started started)]
                 (answer "installed " installed " from " url "; " (runs installed) ", "
-                        (if (string/has-prefix? "/" command)
+                        (if slash
                           (string command " update " installed " pulls it")
                           (string "`profile update " installed "' pulls it"))))
     "update" (let [name (last-home)]
-               (string name ": " (update-distribution name)))
+               (string name ": " (update-distribution name :asks (not slash) :started started)))
     "help" (error "help is answered above")))

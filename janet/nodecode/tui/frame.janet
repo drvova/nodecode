@@ -1336,6 +1336,7 @@
     (cond (not empty) (do (history/note-cleared-draft model (composer/expand-composer-pastes model (editor/value ed)))
                         (editor/reset ed) (exit-guard/disarm! model))
           (exit-guard/armed? model) (set cmd (msg/quit-cmd))
+          (model :under-way) ((get-in model [:under-way :stop]) model)
           (do (set cmd (interrupt-turn model))
             # The press that stops a turn says so: pressed twice "to make
             # sure", the second must not quit as a surprise.
@@ -1421,6 +1422,9 @@
     # turns the next command into `//name'.
     (cond (and (composer/composer-suggestions model) (= "/" (editor/value ed))) (editor/reset ed)
           (composer/composer-suggestions model) (put model :suggestion-dismissed (editor/value ed))
+          # Work this shell runs under a status that says Esc stops it
+          # (/profile install's clone): it goes before the turn.
+          (model :under-way) ((get-in model [:under-way :stop]) model)
           (model :turn-in-flight) (set cmd (interrupt-turn model))
           (composer/active-status model) (composer/show-status model nil))
     (matches :copy-selection) (when-let [t (or (select/mark-text model) (model :selection-text))] (set cmd (copy-command t)))
