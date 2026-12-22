@@ -180,9 +180,12 @@
   (check (= 2 (select/plain-column-index "ab" 9)) "past the end lands on the end")
   (check (select/word-byte? ("é" 0)) "non-ASCII bytes belong to a word"))
 
-(deftest "select: the copy's text trims the shared indent and rejoins a wrap"
-  (check (= "alpha\n  beta" (select/selection-rows-text [["  alpha" true nil] ["    beta" true nil]])) "the shared indent goes")
-  (check (= "one two three" (select/selection-rows-text [["one two" true nil] ["three" true " "]])) "a wrapped line comes back whole")
+(deftest "select: rows read off the screen lose the margin they share"
+  (def model (model-of (band-of 4 ["  alpha" "" "    beta"])))
+  (put model :mark @{:anchor [0 0] :point [2 9]})
+  (check (= "alpha\n\n  beta" (select/mark-text model)) "marked from the edge")
+  (put model :mark @{:anchor [0 2] :point [2 9]})
+  (check (= "alpha\n\n  beta" (select/mark-text model)) "and from the first letter")
   (check (= "x" (select/cut-marked-row "  x  y" 2 3)) "a cut keeps its columns, right-trimmed"))
 
 (deftest "select: a mark on transcript points copies across rows"
@@ -197,14 +200,98 @@
   (check (= "first" (select/mark-text model)))
   (check (deep= [3 2 6] (first (select/mark-cells model))) "the marked run: its frame row and columns"))
 
-(deftest "select: a wrapped row's continuation joins in the copy"
-  (def a "alpha beta") (def b "gamma")
-  (def w (band-of 4 [a b]))
-  (put w :facts @[nil {:continues " "}])
+(deftest "select: what is copied is the source's own characters, at any width, by mouse and by keys"
+  (def prose "To undo the deploy, run git revert --no-edit HEAD and then push it with git push origin main --force-with-lease so nobody else's work is lost.")
+  (def blocks
+    [[prose prose]
+     ["Run `git push origin main` and **do not** stop before `kubectl rollout undo deploy/payments-api -n prod` ends."
+      "Run git push origin main and do not stop before kubectl rollout undo deploy/payments-api -n prod ends."]
+     ["- a first item long enough to be wrapped at most of the widths this test lays it out in\n  * a nested one, long enough to be wrapped at some of them as well\n- [x] a task done\n12. a numbered one" nil]
+     ["> quoted words that go on for a while, and wrap at the narrow widths\n> a second line" "quoted words that go on for a while, and wrap at the narrow widths\na second line"]
+     ["```\ndef total(items):\n    for item in items:  # a comment that goes on, so that the line wraps   with   blanks in it\n        yield item\n\n    return 1\n```" :code]
+     ["```\n    steps:\n      - run\n```" :code]
+     ["```make\nbuild:\n\tgo build ./... && go test ./... && go vet ./...\t&& echo\t\t'done with all of it, and more'\n\ntest: build\n\tgo test ./...\n```" :code]
+     ["```diff\n@@ -1,2 +1,2 @@\n-\told := 1\n+\tnew := 1\n \tsame := 2\n```" :code]
+     ["> ```\n> all:\n> \tcc -o all all.c\n> ```" "all:\n\tcc -o all all.c"]
+     ["words, then a tab:\tcolumns\tof it" nil]
+     ["日本語の長い文章はここで折り返されますので、コピーしても元の文字のままでなければなりません。 And 🎉 emoji 👩‍👩‍👧 family, cafe\u0301." nil]
+     ["| Name | Says |\n|---|---|\n| `a` | one two |\n| b日本 | x |" "Name  │ Says\na     │ one two\nb日本 │ x"]])
+  (each w [100 60 40 30]
+    (each [src want] blocks
+      (def code (= want :code))
+      (def want (cond code (string/slice src (inc (string/find "\n" src)) -5) (or want src)))
+      (def model (m/make-model :session-id "s-copy"))
+      (array/push (get-in model [:state :tail-rows]) (ig/make-row {:kind :text :role "assistant" :text src :hydrated true}))
+      (frame/update model (msg/window-size w 40))
+      (frame/render-state model)
+      (def band (model :band))
+      (defn words [l] (string/trim (select/line-text model l)))
+      (def lines (filter |(and (not (empty? (words $))) (not (index-of (words $) ["make" "diff"]))) (range (band :count))))
+      (def top (m/band-top model))
+      (defn copy [x1 l1 x2 l2]
+        (frame/update model (msg/mouse :click x1 (+ 1 top l1) :button :left))
+        (frame/update model (msg/mouse :motion x2 (+ 1 top l2) :button :left))
+        (frame/update model (msg/mouse :release x2 (+ 1 top l2) :button :left))
+        (model :selection-text))
+      (def l1 (first lines))
+      (def l2 (last lines))
+      (check (= want (copy 3 l1 (- w 2) l2)) (string/format "%d columns, by mouse: %q" w (model :selection-text)))
+      (put model :selection-text nil)
+      (put model :mark nil)
+      (frame/update model (msg/key "y" :mod msg/mod-ctrl))
+      (put-in model [:select :cursor] [l1 0])
+      (each k ["V" "G" "y"] (frame/update model (msg/key k :text k)))
+      (check (= want (model :selection-text)) (string/format "%d columns, by keys: %q" w (model :selection-text)))
+      # Cut in two at any cell, the halves hold every character once.
+      (def bare |(peg/replace-all '(set " \t\n") "" $))
+      (loop [l :in lines x :range [3 (- w 3) 7]]
+        (def halves (string (copy 3 l1 x l) (copy (inc x) l (- w 2) l2)))
+        (check (= (string (bare want)) (string (bare halves)))
+               (string/format "%d columns, cut at %d %d: %q" w x l halves)))))
+  (def model (m/make-model :session-id "s-copy"))
+  (array/push (get-in model [:state :tail-rows]) (ig/make-row {:kind :text :role "assistant" :text prose :hydrated true}))
+  (frame/update model (msg/window-size 60 40))
+  (frame/render-state model)
+  (def l (find-index |(string/find "To undo" (select/line-text model $)) (range ((model :band) :count))))
+  (def [from to] (select/select-logical-line model (inc l)))
+  (check (and (= l from) (string/find "lost." (select/line-text model to))) "the wrap is one logical line"))
+
+(deftest "select: code marked from its first letter keeps the indentation of the lines under it"
+  (defn copy [src from to]
+    (def model (m/make-model :session-id "s-code"))
+    (array/push (get-in model [:state :tail-rows]) (ig/make-row {:kind :text :role "assistant" :text (string "```\n" src "\n```") :hydrated true}))
+    (frame/update model (msg/window-size 60 30))
+    (frame/render-state model)
+    (defn at [word past]
+      (def l (find-index |(string/find word (select/line-text model $)) (range ((model :band) :count))))
+      [(+ 3 (string/find word (select/line-text model l)) (if past (dec (length word)) 0)) (+ 1 (m/band-top model) l)])
+    (frame/update model (msg/mouse :click ;(at from false) :button :left))
+    (frame/update model (msg/mouse :motion ;(at to true) :button :left))
+    (frame/update model (msg/mouse :release ;(at to true) :button :left))
+    (model :selection-text))
+  (def py "def f(xs):\n    for x in xs:\n        if x:\n            print(x)\n    return 1")
+  (check (= py (copy py "def" "return 1")) "the whole of it")
+  (check (= "for x in xs:\n    if x:\n        print(x)" (copy py "for" "print(x)")) "an inner block loses the indent its first line was marked past")
+  (check (= "x in xs:\n        if x:" (copy py "x in" "if x:")) "a mark begun inside a line takes the next ones as they stand")
+  (check (= "if x:\n        print(x)\nreturn 1" (copy py "if x" "return 1")) "no more than a line under it has")
+  (def make "all:\n\tcc a.c\n\t\t-o a")
+  (check (= make (copy make "all:" "-o a")) "tabs stay tabs")
+  (check (= "cc a.c\n\t-o a" (copy make "cc" "-o a")) "and are taken off as the tabs they are"))
+
+(deftest "a prompt's and a call's output's tabs are copied as tabs"
+  (def model (m/make-model :session-id "s-tabs"))
+  (array/push (get-in model [:state :tail-rows]) (ig/make-row {:kind :text :role "user" :text "all:\n\tcc a.c" :at-ms 1700000000000}))
+  (frame/update model (msg/window-size 60 30))
+  (frame/render-state model)
+  (put model :mark @{:anchor [0 0] :point [(dec ((model :band) :count)) 99]})
+  (check (= "all:\n\tcc a.c" (select/mark-text model)) (string/format "the prompt: %q" (select/mark-text model)))
+  (def text "name\tsize\nalpha\t12")
+  (def [lines plains facts] (lay/llines-rows (lay/tool-output-llines @{:kind :tool-call :text text} 60) 60))
+  (def w (m/make-band-window :height 6))
+  (m/band-window-set-lines w lines plains (map (fn [_] @{:kind :tool-call}) lines) [] [] [] facts [])
   (def model (model-of w))
-  (put model :mark @{:anchor [0 0] :point [1 4]})
-  (check (= "alpha beta gamma" (select/mark-text model)))
-  (check (deep= [0 1] (select/select-logical-line model 1)) "the wrap is one logical line"))
+  (put model :mark @{:anchor [0 0] :point [1 99]})
+  (check (= text (select/mark-text model)) (string/format "the output: %q" (select/mark-text model))))
 
 (deftest "select: a drag past the band's edge scrolls and carries the point"
   (def w (band-of 4 (seq [i :range [0 20]] (string "row " i))))

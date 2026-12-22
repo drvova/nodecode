@@ -12,9 +12,9 @@
 # band's content index and the display column in the lane, so it stays on
 # the words it marked while the window scrolls under it.  The lane is the
 # band's rows between the inset and the scroll gutter; the header, composer
-# and panels keep the frame-cell mark mouse.janet lays.  The copy reads the
-# plain rows with the gutter's marks and a message's clock left behind, a
-# wrapped line put back together as the one line it was cut from.  Content
+# and panels keep the frame-cell mark mouse.janet lays.  The copy reads
+# each row's words from the line it was cut from (its facts' :source): no
+# gutter, no clock, a wrapped line whole, a tab a tab.  Content
 # indices are the projection's: a projection that inserts rows above a
 # standing mark moves what it covers, where upstream's points carry their
 # owner rows.
@@ -130,32 +130,57 @@
   (def e (plain-column-index text (inc to)))
   (string/trimr (string/slice text s (max s e)) " "))
 
-(defn selection-rows-text
-  "ROWS, [TEXT EDGE JOINT] per marked row, as the copy's text: the gutter's
-  indent the edge rows share taken off, each wrapped line put back together
-  (JOINT the blanks its wrap took out), lines joined with newlines."
-  [rows]
-  (def indents (seq [[text edge joint] :in rows :when (and edge (not joint) (pos? (length text)))]
-                 (or (find-index |(not= $ 32) text) 0)))
-  (def indent (if (empty? indents) 0 (min ;indents)))
-  (def out @"")
-  (eachp [i [text edge joint]] rows
-    (cond (and joint (pos? i)) (buffer/push out joint)
-          (pos? i) (buffer/push out "\n"))
-    (buffer/push out (if (and edge (not joint)) (string/slice text (min indent (length text))) (string/triml text " "))))
-  (string/trim (string out) "\n"))
+(defn- row-facts [model line] (or (get (m/band-window-row (model :band) line) 3) {}))
 
-(defn mark-text "The text MODEL's transcript mark covers, or nil." [model]
-  (when-let [[[l1 c1] [l2 c2]] (mark-span model)]
-    (def w (model :band))
-    (def rows (seq [l :range [l1 (inc l2)]
-                    :let [text (line-text model l)
-                          from (if (= l l1) c1 0)
-                          to (if (= l l2) c2 10000)
-                          facts (get (m/band-window-row w l) 3)]]
-                [(cut-marked-row text from to) (zero? from)
-                 (and (> l l1) (get facts :continues))]))
-    (selection-rows-text rows)))
+(defn- marked-lines
+  "The logical lines [FROM TO], points in reading order, covers: [TEXT PAST]
+  each, TEXT what a copy takes of it and PAST what it stands past there.  A
+  row that names no source (the home screen's, a rule) is read off the row,
+  right-trimmed."
+  [model [l1 c1] [l2 c2]]
+  (def out @[])
+  (var l l1)
+  (while (<= l l2)
+    (def first-row l)
+    (def facts (row-facts model l))
+    (while (and (< l l2) ((row-facts model (inc l)) :continues)) (++ l))
+    (def end-facts (row-facts model l))
+    (def from (if (= first-row l1) c1 0))
+    (def to (if (= l l2) c2 math/int32-max))
+    (array/push out
+                (if (and (facts :source) (end-facts :source))
+                  (let [s (lay/source-index facts from) e (lay/source-index end-facts (inc to))]
+                    [(lay/source-slice facts s (max s e)) (lay/source-slice facts 0 s)])
+                  (let [text (line-text model first-row)]
+                    [(cut-marked-row text from to) (string/slice text 0 (plain-column-index text from)) true])))
+    (++ l))
+  out)
+
+(defn- shared-indent "The bytes of the blanks and tabs the non-blank LINES all open on." [lines]
+  (def lines (filter |(not (empty? (string/trim $ " \t"))) lines))
+  (def most (min ;(map |(- (length $) (length (string/triml $ " \t"))) lines) math/int32-max))
+  (var n 0)
+  (while (and (< n most) (not (empty? lines)) (all |(= ($ n) ((lines 0) n)) lines)) (++ n))
+  n)
+
+(defn mark-text
+  "The text MODEL's transcript mark covers, or nil: its source's own
+  characters, a wrapped line whole, no gutter.  A mark begun at the first
+  letter of an indented line takes the indent it stands past off the lines
+  under it too; rows read off the screen lose the margin they share."
+  [model]
+  (when-let [[from to] (mark-span model)]
+    (def lines (marked-lines model from to))
+    (def past (get-in lines [0 1]))
+    (def indent (if (empty? (string/trim past " \t"))
+                  (shared-indent [(string past "x") ;(map first (drop 1 lines))])
+                  0))
+    (def margin (shared-indent (seq [[text past bare] :in lines :when bare] (string past text))))
+    (def out (string/join (seq [[i [text past bare]] :pairs lines
+                                :let [cut (cond bare (max 0 (- margin (length past))) (pos? i) indent 0)]]
+                            (string/slice text (min cut (length text))))
+                          "\n"))
+    (string/triml (string/trimr out " \n") "\n")))
 
 (defn mark-cells
   "The frame cells MODEL's transcript mark covers on screen: [ROW FIRST
@@ -317,7 +342,7 @@
       (if (= :line (state :unit))
         (let [[f] (select-logical-line model (min (anchor 0) (cursor 0)))
               [_ l] (select-logical-line model (max (anchor 0) (cursor 0)))]
-          (put model :mark @{:anchor [f (text-column model f false)] :point [l (text-column model l true)]}))
+          (put model :mark @{:anchor [f (get-in (row-facts model f) [:source 4] (text-column model f false))] :point [l (text-column model l true)]}))
         (put model :mark @{:anchor anchor :point cursor})))
     (put model :mark nil)))
 

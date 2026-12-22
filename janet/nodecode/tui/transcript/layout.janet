@@ -57,6 +57,9 @@
 (def mspan md/mspan)
 (def seg md/seg)
 
+(defn- tabbed-lines "TEXT's lines, each as md/tabbed-line gives it." [text stop]
+  (map |(md/tabbed-line $ stop) (string/split "\n" text)))
+
 (defn copy-lline "A copy of LINE with KVS replaced." [line & kvs]
   (def c (table/clone line))
   (each [k v] (partition 2 kvs) (put c k v))
@@ -152,8 +155,44 @@
   [prefix-segs body-segs fill-bg width &named shadow]
   (bar/render (bar/fit [;prefix-segs ;body-segs] nil width) width (pen fill-bg :lines true :shadow shadow)))
 
-(defn- spans-in-order "LINE's spans by their start." [line]
-  (sort-by |($ :start) (array/slice (line :spans))))
+(defn- spans-in-order "LINE's painted spans by their start." [line]
+  (sort-by |($ :start) (filter |(nil? ($ :source)) (line :spans))))
+
+(defn- line-source
+  "What a copy takes for LINE's bytes where it is not what they hold: [start
+  end source hidden] by their start, SOURCE \"\" for what it leaves behind,
+  HIDDEN what is not painted either (Markdown's markers)."
+  [line]
+  (sort-by first (seq [s :in (line :spans) :when (or (s :hidden) (s :source))]
+                   [(s :start) (s :end) (or (s :source) "") (s :hidden)])))
+
+(defn source-index
+  "The byte of a row's line its display COLUMN shows, FACTS the row's
+  (`plain-facts`): the row's first left of its words, its end past them."
+  [{:source [text subs from to left]} column]
+  (def hidden (filter |($ 3) subs))
+  (var acc left) (var i from) (var k 0)
+  (while (and (< i to) (< acc column))
+    (while (and (< k (length hidden)) (<= ((hidden k) 1) i)) (++ k))
+    (if (and (< k (length hidden)) (<= ((hidden k) 0) i))
+      (set i ((hidden k) 1))
+      (let [[w n] (theme/char-width-at text i)] (+= acc w) (+= i n))))
+  (min i to))
+
+(defn source-slice
+  "What a copy takes for bytes [FROM TO) of the line of the row FACTS are of:
+  its source's characters.  A tab cut through is the blanks taken of it."
+  [{:source [text subs]} from to]
+  (def out @"")
+  (var at from)
+  (each [s e source] subs
+    (def a (max at s))
+    (def b (min to e))
+    (when (< a b)
+      (buffer/push out (string/slice text at a)
+                   (if (or (empty? source) (and (= a s) (= b e))) source (string/slice text a b)))
+      (set at b)))
+  (string (buffer/push out (string/slice text at to))))
 
 (defn fragment-segs
   "Paint segments for the fragment [S E) of LINE: spans styled, hidden marker
@@ -262,7 +301,9 @@
   "A plain row's facts, or nil when it has none: :links [[start end
   target] ...] the byte ranges of its links (how a click finds the link
   under it), :continues the blanks its wrap took out between it and the
-  row above (how a copy puts a wrapped line back together), :aside the
+  row above, :source [text subs from to left] what a copy reads its words
+  from: its line's text, what stands for its source there (`line-source`),
+  the bytes the row shows and the column they start at, :aside the
   aside (a message's clock) at its right end, which a copy leaves behind,
   :follows true where the row reads only with the one above (the lline's
   :follows: a table row's wrapped tail, a rule between rows), which a
@@ -270,9 +311,9 @@
   reads under a header further up (the lline's :headed: a table's body
   row), which a window cut at its top opens on under a count of the rows
   above."
-  [links continues aside follows headed]
-  (unless (and (empty? links) (nil? continues) (nil? aside) (not follows) (not headed))
-    {:links links :continues continues :aside aside :follows follows :headed headed}))
+  [links continues aside follows headed &opt source]
+  (unless (and (empty? links) (nil? continues) (nil? aside) (not follows) (not headed) (nil? source))
+    {:links links :continues continues :aside aside :follows follows :headed headed :source source}))
 
 (def ember-line
   "Painted transcript row -> the running call its words list: how the
@@ -381,7 +422,7 @@
   in the right lane, flush, the right padding past it.  Each row is
   [bar plain-bar facts]: BAR with the line's ground laid under its
   segments, PLAIN-BAR the words alone, FACTS [ember glints links
-  continues aside follows headed] the side tables want."
+  continues aside follows headed source] the side tables want."
   [line width]
   (def [lead mark first-indent cont-indent] (theme/body-gutter (line :role)))
   (def ground (and (line :ground) (not (line :shadow)) (not (line :dim)) (grounds-shown?) (line :ground)))
@@ -393,7 +434,8 @@
       [[b b [nil [] [] nil nil (line :follows) nil]]])
     (let [aside (lline-aside-shown line width)
           frags (lline-fragments line width)
-          spans (spans-in-order line)]
+          spans (spans-in-order line)
+          subs (line-source line)]
       # Rows run down the line as its spans do: one long line's rows share
       # one pass over them.
       (var reached 0)
@@ -413,7 +455,8 @@
         [grounded (if (> text-end width) (merge b {:segs [;prefix ;words]}) b)
          [(line :ember) (if (some |($ :glint) words) (bar/spans b :glint) []) (seg-links (b :segs) 0)
           (unless firstp (string/slice (line :text) ((frags (dec row)) 1) s))
-          (and (b :right) (aside :text)) (and firstp (line :follows)) (and firstp (line :headed))]]))))
+          (and (b :right) (aside :text)) (and firstp (line :follows)) (and firstp (line :headed))
+          [(line :text) subs s e (segs-display-width prefix)]]]))))
 
 (def- render-cache (table/weak-keys 256))
 
@@ -431,7 +474,7 @@
     hit
     (let [bars (line-bars line width)
           v @{:key key :bars bars :count (length bars) :rows @{}
-              :facts (map (fn [[_ _ [_ _ links continues aside follows headed]]] (plain-facts links continues aside follows headed)) bars)}]
+              :facts (map (fn [[_ _ [_ _ & facts]]] (plain-facts ;facts)) bars)}]
       (put render-cache line v)
       v)))
 
@@ -485,12 +528,13 @@
 
 (defn- shift-facts
   "FACTS of a line laid COLUMN columns into PLAIN, its links moved by the
-  bytes the row holds left of that column."
+  bytes the row holds left of that column, its words by the columns."
   [facts column plain]
   (def by (length (theme/take-display-prefix plain column)))
-  (if (or (zero? by) (empty? (facts :links)))
+  (if (zero? by)
     facts
-    (merge facts {:links (map (fn [[s e t]] [(+ s by) (+ e by) t]) (facts :links))})))
+    (merge facts {:links (map (fn [[s e t]] [(+ s by) (+ e by) t]) (facts :links))
+                  :source (when-let [[text subs from to left] (facts :source)] [text subs from to (+ left column)])})))
 
 (defn element-rows
   "[painted plains facts]: EL, a column of line elements, laid WIDTH wide
@@ -1058,9 +1102,10 @@
     (let [owner (when folds @{:fold-of row})]
       (map |(put $ :owner owner)
            [l ;(if open
-                 (map |(lline :text $ :tone :danger :dim true :gutter-tone :danger
-                              :role (if (indexed? role) [:tool-cont (role 1)] :tool-cont))
-                      (string/split "\n" (text/expand-tabs (string/trim text) 8)))
+                 (map (fn [[t tabs]]
+                        (lline :text t :spans tabs :tone :danger :dim true :gutter-tone :danger
+                               :role (if (indexed? role) [:tool-cont (role 1)] :tool-cont)))
+                      (tabbed-lines (string/trim text) 8))
                  [])]))
     []))
 
@@ -1105,11 +1150,10 @@
   (def raw (string/trim (string (or (row :text) ""))))
   # An empty string a call returned prints as "": nothing to show.
   # A tab stands at the terminal's 8-column stops, so columns line up.
-  (def body (if (= raw "\"\"") "" (text/expand-tabs raw 8)))
-  (def lines (if (empty? body) @[] (string/split "\n" body)))
+  (def lines (if (index-of raw ["" "\"\""]) @[] (tabbed-lines raw 8)))
   (def error-p (row :error-p))
-  (def llines (seq [[i l] :pairs lines]
-                (lline :text l :tone (if error-p :danger :foreground) :dim true
+  (def llines (seq [[i [l tabs]] :pairs lines]
+                (lline :text l :spans tabs :tone (if error-p :danger :foreground) :dim true
                        :role (if (zero? i) :tool :tool-cont) :gutter-tone (if error-p :danger :muted))))
   (def rows (map |(length (lline-fragments $ width)) llines))
   (def total (sum rows))
@@ -1270,10 +1314,10 @@
               # Under :none the card has no ground to tell it from the
               # answer: its words are bold instead.
               (pictures/prompt-llines row
-                                      (seq [[i t] :pairs (let [t (text/expand-tabs (string/trim text) text/code-tab-stop)] (if (empty? t) @[""] (string/split "\n" t)))]
+                                      (seq [[i [t tabs]] :pairs (tabbed-lines (string/trim text) text/code-tab-stop)]
                                         (lline :text t :tone :user-block :fill :user-block
                                                :bold (= :none (theme/effective-color-profile))
-                                               :spans (prompt-token-spans t (zero? i))))
+                                               :spans [;(prompt-token-spans t (zero? i)) ;tabs]))
                                       width (scope :image-protocol))
               (system-notice-llines (string/trim text) nil))
         :reasoning

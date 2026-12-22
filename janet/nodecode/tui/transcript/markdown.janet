@@ -18,7 +18,8 @@
 (import ../../ui/text)
 
 (defn mspan
-  "A styled span over [START END) of a logical line."
+  "A styled span over [START END) of a logical line.  One with a :source is
+  not painted: it holds the text a copy takes for what is drawn there."
   [start end & kvs]
   (def t @{:start start :end end})
   (each [k v] (partition 2 kvs) (when (not (nil? v)) (put t k v)))
@@ -35,6 +36,28 @@
   (def t @{:text "" :tone :foreground :spans @[] :role :prose :hang 0})
   (each [k v] (partition 2 kvs) (unless (nil? v) (put t k v)))
   t)
+
+(defn tabbed-line
+  "[TEXT SPANS]: LINE with its tabs widened to STOP-column stops, each a
+  span whose :source is the tab."
+  [line stop]
+  (def tabs @[])
+  (def wide (text/expand-tabs line stop tabs))
+  [wide (map (fn [[s e]] (mspan s e :source "\t")) tabs)])
+
+(defn- source-tabs
+  "The tab spans of LINE, the end of the source line RAW with its tabs
+  widened; none where it is no end of it (a heading's, its last # gone)."
+  [raw line]
+  (def [wide tabs] (if (string/find "\t" raw) (tabbed-line raw 4) ["" []]))
+  (if (string/has-suffix? line wide)
+    (filter |(>= ($ :start) 0) (map |(shifted-span $ (- (length line) (length wide))) tabs))
+    []))
+
+(defn- bar-spans
+  "The spans of BARS, a quote's: drawn as its bars, left behind by a copy."
+  [bars]
+  [(mspan 0 (length bars) :tone :markdown-bar) (mspan 0 (length bars) :source "")])
 
 (defn seg "One paint run: text plus tone and attribute overrides." [& kvs]
   (def t @{:text ""})
@@ -998,7 +1021,8 @@
         # value keeps its cell's links, bold and code as the grid does.
         (lline :text (string/trimr (string lead (if (empty? value) "" (string (string/repeat " " pad) value))) " ")
                :hang value-indent :grid true :follows follows
-               :spans (array/concat (if (pos? (length lead)) @[(mspan 1 (length lead) :bold true)] @[])
+               :spans (array/concat @[(mspan 0 1 :source "")]
+                                    (if (pos? (length lead)) [(mspan 1 (length lead) :bold true)] [])
                                     (map |(shifted-span $ at) (or value-spans [])))))
       (defn record-llines [cells]
         (def out @[])
@@ -1036,6 +1060,8 @@
           (when (s :tone) (array/push spans (mspan (length out) (+ (length out) (length (s :text))) :tone (s :tone))))
           (each sp (or (s :spans) []) (array/push spans (shifted-span sp (length out))))
           (buffer/push out (s :text)))
+        # The last column's padding is no text of the table's.
+        (array/push spans (mspan (length (string/trimr out " ")) (length out) :source ""))
         (lline :text (string out) :spans spans :grid true ;style))
       # A table row as its llines: each cell wrapped in its column, the row
       # as tall as its tallest cell.  A body row's first is HEADED: it
@@ -1093,7 +1119,7 @@
   (def words (if (l :rule) (string/repeat "─" (or room min-table-key-value-width)) (l :text)))
   (merge-into l {:text (string lead words) :rule false
                  :tone (if (and quoted (= :foreground (l :tone))) :muted (l :tone))
-                 :spans @[(mspan 0 (length lead) :tone :markdown-bar) ;(map |(shifted-span $ (length lead)) (l :spans))]
+                 :spans @[;(bar-spans lead) ;(map |(shifted-span $ (length lead)) (l :spans))]
                  :hang (+ wide (l :hang)) :hang-mark (seg :text lead :tone :markdown-bar)
                  :ground (when-let [[tone from to edge] (l :ground)] [tone (+ from wide) (+ to wide) edge])}))
 
@@ -1141,7 +1167,7 @@
     (def lead (do (var i 0) (while (and (< i (length (l :text))) (= 32 (in (l :text) i))) (++ i)) i))
     (def own (if (<= lead (math/floor (/ (or content-width (* 2 theme/max-markdown-hang)) 2))) lead 0))
     (when (pos? fence-depth)
-      (put l :spans @[(mspan 0 (length bars) :tone :markdown-bar) ;(map |(shifted-span $ (length bars)) (l :spans))])
+      (put l :spans @[;(bar-spans bars) ;(map |(shifted-span $ (length bars)) (l :spans))])
       (put l :text (string bars (l :text))))
     (array/push result (merge-into l {:ground [:slab (+ 3 wide) :edge nil] :hang (+ 2 wide own)
                                       :glued (when (pos? (+ lead fence-depth))
@@ -1153,7 +1179,7 @@
       (array/push result (lline :text ""))))
   # The open paragraph's lines, whose inline marks pair across them: each
   # {:line its lline, :head :marks what stands before its SOURCE and that
-  # one's spans, :bars its quote's, :index the line after it, :plain}.
+  # one's spans, :tabs the source's, :bars its quote's, :index the line after it, :plain}.
   (def paragraph @[])
   (defn blank-line? [i] (or (>= i line-count) (all theme/blank-byte? (lines i))))
   (defn settle []
@@ -1162,7 +1188,7 @@
     (var from 0)
     # The first of SPANS that ends in the line or after it.
     (var at 0)
-    (defn draw [l head marks plain broken]
+    (defn draw [l head marks plain broken &opt tabs]
       # The next line of TEXT as L, HEAD and MARKS before it; where a <br>
       # broke it the rest goes on in an lline of its own, BROKEN's fields.
       (def to (or (string/find "\n" text from) (length text)))
@@ -1173,18 +1199,20 @@
       (def below (do (var i at) (while (and (< i (length spans)) (< ((spans i) :start) to)) (++ i)) i))
       (def rest (when (and (= to (get-in spans [below :start])) (get-in spans [below :broken])) (merge l {:broken true})))
       (put l :text (string head shown))
-      (put l :spans (array/concat @[;marks] (map |(shifted-span $ (+ (length head) (- words from))) (spans-within (array/slice spans at below) words to))))
+      (put l :spans (array/concat @[;marks] (map |(shifted-span $ (+ (length head) (- words from))) (spans-within (array/slice spans at below) words to))
+                                 (filter |(<= ($ :end) (length (l :text))) (or tabs []))))
       (when-let [_ (and plain (not shadow)) lead ((lead-spans (l :text) (l :spans)) 1)]
         (merge-into l {:role :heading :hang 2 :gutter-tone :subheading :ground [:heading-band 1 (+ 3 lead) 36]}))
       (set from (inc to))
       (when rest
         (array/insert result (inc (index-of l result)) rest)
         (draw rest ;broken plain broken)))
-    (each {:line l :source source :head head :marks marks :bars bars :plain plain} paragraph
+    (each {:line l :source source :head head :marks marks :tabs tabs :bars bars :plain plain} paragraph
       # What a <br> breaks off stands under the line's words, past its bars.
       (def under (+ (theme/text-display-width head) (- (theme/text-display-width bars)) (- (length source) (length (string/triml source " ")))))
       (draw l head marks plain
-            [(string bars (string/repeat " " under)) (filter |(<= ($ :end) (length bars)) marks)]))
+            [(string bars (string/repeat " " under)) (filter |(<= ($ :end) (length bars)) marks)]
+            tabs))
     (array/clear paragraph))
   (defn settles [at]
     # The open paragraph is drawn first: a <br> in it adds llines.
@@ -1199,7 +1227,8 @@
     (unless (and before (not starts) (= bars (before :bars)) (= index (inc (before :index)))) (settle))
     (def l (lline :text (string head source) ;(kvs (or fields {}))))
     (array/push result l)
-    (array/push paragraph {:line l :source source :head head :marks (or marks []) :bars bars :index index :plain plain}))
+    (array/push paragraph {:line l :source source :head head :marks (or marks []) :bars bars
+                           :tabs (map |(shifted-span $ (length head)) (source-tabs (get lines (dec index) "") source)) :index index :plain plain}))
   (defn heading [source level]
     (def banded (and (< level 3) (not shadow)))
     (each [text spans] (broken-lines ;(inline source))
@@ -1218,7 +1247,8 @@
       task
       (let [done (= task :done)
             head (string indented (if done "▣" "□") " ")]
-        [source head [(mspan indent (+ indent (length "▣")) :tone (if done :markdown-line :list-mark) :bold (not done))]
+        [source head [(mspan indent (+ indent (length "▣")) :tone (if done :markdown-line :list-mark) :bold (not done))
+                      (mspan indent (+ indent (length "▣")) :source (string/trim (string/slice line indent end)))]
          {:dim done :hang (min (theme/text-display-width head) theme/max-markdown-hang)}])
       (<= 48 (in line indent) 57)
       [source (string/slice line 0 end)
@@ -1226,7 +1256,8 @@
        {:role [:ordinal 0] :hang (min end theme/max-markdown-hang)}]
       (let [bullet (if (< indent 2) "•" "◦")]
         [source (string indented bullet (string/slice line (inc indent) end))
-         [(mspan indent (+ indent (length bullet)) :tone :list-mark)]
+         [(mspan indent (+ indent (length bullet)) :tone :list-mark)
+          (mspan indent (+ indent (length bullet)) :source (string/slice line indent (inc indent)))]
          {:hang (min end theme/max-markdown-hang)}])))
   (while (< index line-count)
     (util/pause)
@@ -1299,7 +1330,7 @@
       (def fields (if end (merge {:hang (min from theme/max-markdown-hang)} fields {:tone :subheading :bold true}) fields))
       (prose (if end (strip-closing-hashes (string/slice body end)) source) :head (string bars head) :bars bars
              :starts (or item end (all theme/blank-byte? body))
-             :marks [;(if (pos? depth) [(mspan 0 (length bars) :tone :markdown-bar)] []) ;(map |(shifted-span $ (length bars)) marks)]
+             :marks [;(if (pos? depth) (bar-spans bars) []) ;(map |(shifted-span $ (length bars)) marks)]
              :fields (if (zero? depth) fields
                        (merge {:tone :muted} fields
                               {:role :prose :hang (max wide (min (+ wide (get fields :hang 0)) theme/max-markdown-hang))
@@ -1334,15 +1365,18 @@
               # A list item's code stands at the item's column, as its words do.
               line (if (and col (>= line-lead col)) (string/slice body col) body)
               # Code is tab-indented as an editor shows it: 4-column stops.
+              raw (if (pos? fence-depth) line (lines (dec index)))
               line (text/expand-tabs line 4)
+              tabs (source-tabs raw line)
               lead (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i)
               mark (string/slice line (min indent lead))]
           (if (index-of (string/ascii-lower language) ["diff" "patch"])
             (slab :text line :tone (cond (some |(string/has-prefix? $ mark) ["@@" "+++" "---"]) :muted
                                          (string/has-prefix? "+" mark) :diff-added
                                          (string/has-prefix? "-" mark) :diff-removed
-                                         :foreground))
-            (slab :text line :spans (token-spans (syntax/tokenize-line line language fence-open)))))
+                                         :foreground)
+                  :spans tabs)
+            (slab :text line :spans [;(token-spans (syntax/tokenize-line line language fence-open)) ;tabs])))
         fence (do (slab :text "") (set fence nil) (set fence-depth 0) (set slab-ended true))
         (set fence (or (fence-open-info body) (item-fence)))
         (let [[_ _ language indent] fence]
@@ -1362,7 +1396,8 @@
           (while line
             (if (all theme/blank-byte? line) (++ blanks)
               (do (repeat blanks (slab :text ""))
-                (slab :text (string/slice line code-col) :spans (token-spans (syntax/tokenize-line (string/slice line code-col) "")))
+                (let [code (string/slice line code-col)]
+                  (slab :text code :spans [;(token-spans (syntax/tokenize-line code "")) ;(source-tabs (lines (dec i)) code)]))
                 (set blanks 0)
                 (set index i)))
             (set line (row-at i))
