@@ -389,6 +389,15 @@
   (def want (string/ascii-lower id))
   (find |(= want (string/ascii-lower ($ :id))) jobs))
 
+(defn job-named
+  "The job NAMED names: the one of that id (find-job), else the one job of
+  that name, letter case aside; a name two jobs share names neither."
+  [named]
+  (def want (string/ascii-lower named))
+  (or (find-job named)
+      (let [found (filter |(= want (string/ascii-lower ($ :name))) jobs)]
+        (when (one? (length found)) (first found)))))
+
 (def wake-seam
   "What wake.janet hands this file: :due (job at &named forced), :settled
   (job status answer at), :read-news (at &named any), :safety-next (job at)."
@@ -437,10 +446,10 @@
     (string "the jobs are " (string/join ids ", "))))
 
 (defn require-job
-  "The job named ID, or a refusal listing the ids there are."
+  "The job ID names (job-named), or a refusal listing the ids there are."
   [id]
   (unless (string? id) (refuse "a job is named by its id string; " (ids-text)))
-  (or (find-job id) (refuse "no job " (lisp-quote id) "; " (ids-text))))
+  (or (job-named id) (refuse "no job " (lisp-quote id) "; " (ids-text))))
 
 (defn job-json [job]
   (def s (job :schedule))
@@ -1114,7 +1123,7 @@
   (def job (require-job id))
   (put job :state :paused)
   (after-mutation)
-  (string "job " id " paused"))
+  (string "job " (job :id) " paused"))
 
 (defn resume "(cron/resume ID): let job ID fire again, from the next due instant after now." [id]
   (refuse-from-job-session)
@@ -1122,19 +1131,19 @@
   (refuse-wake-job job "resume")
   (def next (next-fire (job :schedule) (now)))
   (unless next
-    (refuse "job " id " has no fire left (" ((job :schedule) :display) "); (cron/edit " (lisp-quote id) " :schedule ...) gives it one"))
+    (refuse "job " (job :id) " has no fire left (" ((job :schedule) :display) "); (cron/edit " (lisp-quote (job :id)) " :schedule ...) gives it one"))
   (put job :state :active)
   (put job :next-at next)
   (put job :failures 0)
   (after-mutation)
-  (string "job " id " resumed; next fire " (at-text next)))
+  (string "job " (job :id) " resumed; next fire " (at-text next)))
 
 (defn remove "(cron/remove ID): forget job ID. Its session and transcript stay." [id]
   (refuse-from-job-session)
   (def job (require-job id))
   (set jobs (filter |(not= $ job) jobs))
   (after-mutation)
-  (string "job " id " removed; its session " (job :session) " keeps its history"))
+  (string "job " (job :id) " removed; its session " (job :session) " keeps its history"))
 
 (defn run "(cron/run ID [EXTRA]): fire job ID now, beside its schedule; EXTRA rides as run context." [id &opt extra]
   (refuse-from-job-session)
@@ -1143,8 +1152,8 @@
   (def fire (fire-job job (now) :extra extra :manual true))
   (after-mutation true)
   (if fire
-    (string "job " id " fired into session " (job :session) (if (fire :turn-id) (string " (turn " (fire :turn-id) ")") ""))
-    (string "job " id " not fired: " (last-text job))))
+    (string "job " (job :id) " fired into session " (job :session) (if (fire :turn-id) (string " (turn " (fire :turn-id) ")") ""))
+    (string "job " (job :id) " not fired: " (last-text job))))
 
 (defn runs "(cron/runs ID [LIMIT]): the last LIMIT outcomes of job ID, newest first." [id &opt limit]
   (def job (require-job id))
@@ -1153,7 +1162,7 @@
                               (store/session-events (organism/store) (job :session)))))
   (def shown (array/slice ended 0 (min (length ended) (or limit 10))))
   (if (empty? shown)
-    (string "job " id " has not run yet")
+    (string "job " (job :id) " has not run yet")
     (string/join (seq [e :in shown
                        :let [p (or (e "payload") {})
                              detail (case (e "type") "turn.failed" (p "error") "turn.cancelled" (p "reason"))]]
@@ -1215,8 +1224,10 @@
       (error (string head " takes a job's id: /cron " head " ID; " (ids-text)))
       (and (index-of head by-id) (> (length ws) 2))
       (refuse-tail typed (array/slice ws 2) (string "/cron " head " takes one job's id"))
-      (and (index-of head by-id) (not (find-job id)))
-      (error (verbs/no-such-text "job" id (ids-text) :command "cron"))
+      (and (index-of head by-id) (not (job-named id)))
+      (let [[one some] (verbs/resolve-choice id (map |($ :id) jobs))
+            near (if one [one] some)]
+        (error (verbs/no-such-text "job" id (if near (util/capitalized (ids-text)) (ids-text)) :command "cron" :near near)))
       (= head "show") (show id)
       (= head "run") (with-dyns [:nc/ctx @{:session-id session-id}] (run id))
       (= head "pause") (pause id)

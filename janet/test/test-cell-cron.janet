@@ -692,6 +692,21 @@
   (check (= "/cron has no job named “nope”: the only job is “health”" (caught |((m "slash") "run nope" "s1")))
          "an unknown id is refused before the verb runs, in curly quotes"))
 
+(deftest "/cron takes a job by the name it shows, answers with its id, and offers the nearest id for a slip"
+  (runtime)
+  (add "every day at 9am" "Sum up the day" :name "Daily report")
+  (add "30m" "Ping" :name "fix exits")
+  (check (string/has-prefix? "job daily-report" ((m "slash") "show \"daily report\"" "s1")) "its name shows it, letter case aside")
+  (check (= "job fix-exits paused" ((m "slash") "PAUSE Fix-Exits" "s1")) "the answer names the id, not the letters typed")
+  (check (= "job fix-exits paused" (verb "pause" "Fix Exits")) "the agent's call takes the name too")
+  (def e (caught |((m "slash") "run daly-report" "s1")))
+  (check (= "/cron has no job named “daly-report”: did you mean “daily-report”? The jobs are “fix-exits”, “daily-report”" e) e)
+  # A name two jobs share names neither.
+  (verb "edit" "fix-exits" :name "Daily report")
+  (def e (caught |((m "slash") "pause \"daily report\"" "s1")))
+  (check (string/has-prefix? "/cron has no job named “daily report”: " e) e)
+  (check (= :active (((m "find-job") "daily-report") :state)) "and touches no job"))
+
 (deftest "/cron show: a hard-wrapped prompt reads as its paragraphs, each one line under the label"
   (runtime)
   (add "30m" "What did you\npromise and not yet do?\n\nThis wake may only read." :name "paras")
