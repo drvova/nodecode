@@ -107,8 +107,10 @@
 (defn web-url? "Whether TEXT is an http(s) address." [text]
   (and (bytes? text) (truthy? (peg/match ~(* (+ "http" "HTTP" "Http") (? (+ "s" "S")) "://") text))))
 
-(defn openable-target? "Whether a click on URI opens a page or a file." [uri]
-  (or (web-url? uri) (and (bytes? uri) (string/has-prefix? "file://" uri))))
+(defn openable-target? "Whether a click on URI opens a page, a file or a new mail." [uri]
+  (or (web-url? uri)
+      (and (bytes? uri) (or (string/has-prefix? "file://" uri)
+                            (string/has-prefix? "mailto:" (string/ascii-lower uri))))))
 
 (defn- alpha? [b] (and b (or (<= 65 b 90) (<= 97 b 122))))
 (defn- alnum? [b] (and b (or (<= 48 b 57) (<= 65 b 90) (<= 97 b 122) (>= b 0x80))))
@@ -141,6 +143,7 @@
   (var target (string/trim (or destination "") " \t\n\r﻿"))
   (when (and (> (length target) 1) (string/has-prefix? "<" target) (string/has-suffix? ">" target))
     (set target (string/trim (string/slice target 1 -2) " \t\n\r")))
+  (set target (string (peg/replace-all ~(+ (* "\\" (<- (set "()<>"))) (* (<- "&") "amp;")) (fn [_ c] c) target)))
   (cond (openable-target? target) target
         (or (empty? target) (string/has-prefix? "#" target)
             (and (peg/match ~(* :a (any (+ :w (set "+.-"))) ":") target) (not (absolute-path? target))))
@@ -174,9 +177,10 @@
 
 (defn- autolink
   "[end destination] of the autolink at POS, `<https://...>' or a mail
-  address in its brackets (END past the >); nil at any other <."
+  address in its brackets, its destination a mailto: (END past the >); nil
+  at any other <."
   [text pos]
-  (when-let [m (peg/match ~{:main (* "<" (<- (+ :url (* :mailto :mail) :mail)) ">" ($))
+  (when-let [m (peg/match ~{:main (* "<" (+ (<- (+ :url (* :mailto :mail))) (/ (<- :mail) ,|(string "mailto:" $))) ">" ($))
                             :url (* (+ "http" "HTTP") (? (+ "s" "S")) "://" (some (if-not (+ :s (set "<>")) 1)))
                             :mailto (+ "mailto:" "MAILTO:")
                             :mail (* (some (+ :w (set ".!#$%&'*+/=?^_`{|}~-"))) "@" (some (+ :w (set ".-"))))}
@@ -287,27 +291,28 @@
   (and (< (inc at) end) (= (in text at) 92)
        (string/check-set "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~" (string/from-bytes (in text (inc at))))))
 
-(defn- code-span-close
-  "Where the backtick closing a code span opened at POS sits, or nil when
-  no span opens there."
-  [text pos]
-  (when (= (in text pos) 96)
-    (when-let [close (string/find "`" text (inc pos))]
-      (when (> close (inc pos)) close))))
+(def- punctuation (string/bytes "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"))
 
-(defn- marker-close
-  "Where MARKER next stands in TEXT from FROM, outside code spans and
-  backslash escapes, or nil: a code span binds tighter than emphasis."
-  [marker text from]
-  (def len (length text))
-  (var i from) (var found nil)
-  (while (and (< i len) (nil? found))
-    (if-let [close (code-span-close text i)]
-      (set i (inc close))
-      (cond (escape? text i len) (+= i 2)
-            (prefix-at? text i marker) (set found i)
-            (++ i))))
-  found)
+(defn- run-end "The end of the run of the byte at POS in TEXT." [text pos]
+  (var i pos)
+  (while (= (get text i) (in text pos)) (++ i))
+  i)
+
+(defn- code-span
+  "[start end after] of the code span opened by the backticks at POS: its
+  text's bounds and the end of its closing run, one as long as the opening
+  one.  One blank at each end of the text is its marks', so a backtick can
+  stand there.  Nil when none closes it: the whole run is then text."
+  [text pos]
+  (def start (run-end text pos))
+  (def n (- start pos))
+  (var close (string/find "`" text start))
+  (while (and close (not= n (- (run-end text close) close)))
+    (set close (string/find "`" text (run-end text close))))
+  (when close
+    (def pad (if (and (theme/blank-byte? (in text start)) (theme/blank-byte? (in text (dec close)))
+                      (not (all theme/blank-byte? (string/slice text start close)))) 1 0))
+    [(+ start pad) (- close pad) (+ close n)]))
 
 (defn- color-open
   "[end rgb] of a strict <span style=\"color:#rrggbb\"> opener at POS."
@@ -315,119 +320,276 @@
   (when-let [m (peg/match ~(* "<span style=\"color:" (any " ") "#" (<- (6 :h)) "\">" ($)) text pos)]
     [(m 1) (tuple ;(map |(scan-number (string/slice (m 0) $ (+ $ 2)) 16) [0 2 4]))]))
 
-(defn- color-run
-  "[body-start body-end end rgb] of a complete single-line color region."
+(defn- link-tail
+  "[destination end] of the `(destination \"title\")' at POS, or nil.  The
+  destination is <...>, or a run without blanks whose parentheses pair up
+  (32 deep at most, as CommonMark has it);
+  one with blanks in it (a file's name) stands where no title follows."
   [text pos]
-  (when-let [[body-start rgb] (color-open text pos)]
-    (var depth 1) (var i body-start) (var result nil) (var dead false)
-    (while (and (< i (length text)) (nil? result) (not dead))
-      (cond (= (in text i) 92) (+= i 2)
-            (code-span-close text i) (set i (inc (code-span-close text i)))
-            (prefix-at? text i "</span>")
-            (do (-- depth) (if (zero? depth) (set result [body-start i (+ i 7) rgb]) (+= i 7)))
-            (color-open text i)
-            (do (++ depth) (if (> depth 16) (set dead true) (set i ((color-open text i) 0))))
-            (++ i)))
-    result))
+  (defn destination-end [from blanks]
+    (var depth 0) (var i from) (var end nil)
+    (while (and (nil? end) (<= depth 32) (< i (length text)))
+      (def c (in text i))
+      (cond (= c 92) (++ i)
+            (= c 40) (++ depth)
+            (= c 41) (if (zero? depth) (set end i) (-- depth))
+            (or (= c 10) (and (not blanks) (theme/blank-byte? c))) (set end i))
+      (++ i))
+    (when (and end (zero? depth)) end))
+  (defn closed [end]
+    (when end
+      (when-let [m (peg/match ~(* (? (* :s+ (+ (* `"` (any (+ (* "\\" 1) (if-not `"` 1))) `"`)
+                                               (* "'" (any (+ (* "\\" 1) (if-not "'" 1))) "'")
+                                               (* "(" (any (+ (* "\\" 1) (if-not (set "()") 1))) ")"))))
+                                  :s* ")" ($)) text end)]
+        (m 0))))
+  (when (= 40 (get text pos))
+    (def from ((peg/match ~(* :s* ($)) text (inc pos)) 0))
+    (def angled (first (or (peg/match ~(* "<" (any (+ (* "\\" 1) (if-not (set "<>\n") 1))) ">" ($)) text from) [])))
+    (some (fn [end] (when-let [after (closed end)] [(string/slice text from end) after]))
+          [angled (destination-end from false) (destination-end from true)])))
+
+(def- entities
+  "The HTML entities drawn as their characters."
+  {"lt" "<" "gt" ">" "amp" "&" "quot" "\"" "apos" "'" "#39" "'" "#124" "|" "nbsp" " "})
+
+(defn- flanks
+  "[opens closes] for the emphasis run [POS END) of TEXT, by what stands on
+  each side of it (START: the line's): an opener has no blank after it, a
+  closer none before it, and where the inner side is punctuation the outer
+  one is no ASCII letter or digit.  A mark of _ also never stands in a
+  word, `__init__.py' one.  A star of code or of a file pattern is no
+  mark: count(*), src/**/*.py, .*x, /* x */."
+  [text start pos end]
+  (def before (when (> pos start) (in text (dec pos))))
+  (def after (get text end))
+  (def one (= 1 (- end pos)))
+  (defn blank? [b at]
+    (or (nil? b) (theme/blank-byte? b) (peg/match ~(+ "\u3000" "\u00A0") text (max 0 at))))
+  (defn punct? [b] (index-of b punctuation))
+  (defn one-of? [b chars] (and b (index-of b (string/bytes chars))))
+  (def blank-before (blank? before (- pos (if (= before 0x80) 3 2))))
+  (def blank-after (blank? after end))
+  (def after-word (alnum? (get text (inc end))))
+  (def left (and (not blank-after) (or (not (punct? after)) blank-before (punct? before) (>= before 0x80))))
+  (def right (and (not blank-before) (or (not (punct? before)) blank-after (punct? after) (>= after 0x80))))
+  (def pattern (and (= before 47) (or (one-of? after "/_-{[?") (and (= after 46) after-word))))
+  (def opens (and left (not pattern)
+                  (not (and (punct? before) (one-of? after ")]},;:")))
+                  (not (and one (or (= before 46) (and (= after 47) (blank? (get text (inc end)) (inc end))))))))
+  (def closes (and (not pattern) (not (one-of? before "([{"))
+                   # `**Note:**text' is bold too, as its writer meant.
+                   (or right (and (not one) (one-of? before ".:!?)") (alnum? after)))))
+  (if (= 95 (in text pos))
+    [(and opens (or (not right) (punct? before)))
+     (and closes (or (not left) (punct? after)) (not (and (= after 46) after-word)))]
+    [opens closes]))
+
+(defn- under
+  "STYLE, an inner run's, with what OUTER, the style around it, adds: an
+  outer link is where it goes, and an outer colour colours it unless it has
+  one of its own."
+  [style outer]
+  (eachp [k v] outer
+    (when (or (nil? (style k)) (= k :link) (and (= k :tone) (dictionary? v) (not (dictionary? (style k)))))
+      (put style k v)))
+  style)
+
+(def- plain-run
+  "The bytes up to the next one that may start a mark, a link or a path."
+  (peg/compile ~(* (any (if-not (set "\\`<&![]*_~/.hH") 1)) ($))))
 
 (defn inline-spans
-  "Inline markdown spans from START: `code`, **strong**, *em*, _em_,
-  ***both***, ~~strike~~, escapes, [text](url) and <url> links, bare URLs,
-  paths, and strict <span style=\"color:#RRGGBB\"> regions."
-  [text start &opt color-depth]
-  (default color-depth 0)
-  (def spans @[])
-  (var pos start)
+  "Inline markdown spans from START: `code`, **strong**, __strong__, *em*,
+  _em_, ***both***, ~~strike~~, escapes, [text](url) and <url> links, bare
+  URLs, paths, and strict <span style=\"color:#RRGGBB\"> regions, over the
+  lines TEXT holds.  A span's :shown is the text drawn in its place: an
+  entity's character, and in a table's CELL a <br>'s line break."
+  [text start &opt cell]
   (def len (length text))
-  (defn apply-style [s style]
-    (each [k v] (partition 2 style) (when (and (not (nil? v)) (or (= k :link) (nil? (s k)))) (put s k v))) s)
-  (defn lay [inner base end style adopt]
-    (var at 0)
-    (each span inner
-      (when (< at (span :start)) (array/push spans (mspan (+ base at) (+ base (span :start)) ;style)))
-      (def moved (shifted-span span base))
-      (unless (moved :hidden) (adopt moved))
-      (array/push spans moved)
-      (set at (span :end)))
-    (when (< (+ base at) end) (array/push spans (mspan (+ base at) end ;style))))
-  (defn paired [open-len close-pos close-len & style]
-    (array/push spans (mspan pos (+ pos open-len) :hidden true))
-    (var piece (+ pos open-len))
-    (if (< color-depth 16)
-      (lay (inline-spans (string/slice text piece close-pos) 0 (inc color-depth)) piece close-pos style
-           |(apply-style $ style))
-      (do
-        (var at piece)
-        (while (< at close-pos)
-          (if (escape? text at close-pos)
-            (do (when (< piece at) (array/push spans (mspan piece at ;style)))
-              (array/push spans (mspan at (inc at) :hidden true))
-              (set piece (+ at 2))
-              (+= at 2))
-            (++ at)))
-        (when (< piece close-pos) (array/push spans (mspan piece close-pos ;style)))))
-    (array/push spans (mspan close-pos (+ close-pos close-len) :hidden true))
-    (set pos (+ close-pos close-len)))
-  (defn fenced [marker & style]
-    (def at (marker-close marker text (+ pos (length marker))))
-    (if (and at (> at (+ pos (length marker))))
-      (paired (length marker) at (length marker) ;style)
-      (++ pos)))
-  (while (< pos len)
+  # What is drawn or hidden as it stands, and the marks around styled runs:
+  # an opening one has the :style it starts, a closing one :closes it.
+  (def pieces @[])
+  # The emphasis runs not paired yet, the first PAIRED of them openers no
+  # closer so far takes, and the [ and colour regions still open.
+  (def runs @[])
+  (var paired 0)
+  (def opened @[])
+  (var pos start)
+  (defn piece [from to & style] (when (< from to) (array/push pieces (mspan from to ;style))))
+  (defn mark [from to style] (piece from to :hidden true :style style :closes (nil? style)))
+  (defn pair-runs
+    # Pair the emphasis runs met since the FROMth, as CommonMark does: each
+    # closer with the nearest opener of its kind.  The openers left stay.
+    [from]
+    (var k (max from paired))
+    (while (< k (length runs))
+      (def run (runs k))
+      (defn matches? [o]
+        (and (= (o :char) (run :char))
+             (or (not (or (and (o :opens) (o :closes)) (and (run :opens) (run :closes))))
+                 (pos? (% (+ (o :size) (run :size)) 3))
+                 (and (zero? (% (o :size) 3)) (zero? (% (run :size) 3))))))
+      (defn pattern? [o]
+        # `*.*' and `*.test.*' are file patterns: their stars are text.
+        (and (= 1 (o :len) (run :len)) (= 46 (in text (dec (run :at))))
+             (peg/match ~(* "." (! ".") (any :S) -1) (string/slice text (inc (o :at)) (run :at)))))
+      (var go (run :closes))
+      (while (and go (pos? (run :len)))
+        (var i (dec k))
+        (while (and (>= i from) (not (matches? (runs i)))) (-- i))
+        (if (< i from) (set go false)
+          (let [o (runs i)
+                n (min 2 (o :len) (run :len))
+                text-only (pattern? o)]
+            (-= (o :len) n)
+            (def at (+ (o :at) (o :len)))
+            (unless text-only
+              (mark at (+ at n) (cond (= 126 (run :char)) {:strike true}
+                                      (= n 2) {:tone :inline-strong :bold true :ground :chip}
+                                      {:italic true}))
+              (mark (run :at) (+ (run :at) n) nil))
+            (+= (run :at) n)
+            (-= (run :len) n)
+            (def left (if (zero? (o :len)) i (inc i)))
+            (array/remove runs left (- k left))
+            (set k left))))
+      (if (and (run :opens) (pos? (run :len))) (++ k) (array/remove runs k))))
+  (defn open [kind end & more]
+    (array/push opened (struct :kind kind :from pos :to end :runs (length runs) ;more))
+    (set pos end))
+  (defn close
+    # End the Ith open region with the mark up to END, STYLE over its text.
+    [i end style]
+    (def o (opened i))
+    (pair-runs (o :runs))
+    (array/remove runs (o :runs) (length runs))
+    (set paired (min paired (length runs)))
+    (mark (o :from) (o :to) style)
+    (mark pos end nil)
+    (array/remove opened i (length opened))
+    (set pos end))
+  (defn innermost [kind] (last (seq [[i o] :pairs opened :when (= kind (o :kind))] i)))
+  (defn bare
+    # FIND's end of the bare URL or path at POS, which ends before the mark
+    # that closes the emphasis or the label it stands in.
+    [find-end]
+    (var stop nil)
+    (unless (and (empty? runs) (empty? opened))
+      (var i pos)
+      (while (and (nil? stop) (< i len) (not (theme/blank-byte? (in text i))))
+        (def c (in text i))
+        (def end (if (index-of c [42 95 126]) (run-end text i) (inc i)))
+        (when (or (and (= c 93) (innermost :label) (= 40 (get text end)))
+                  (and (some |(and (= c ($ :char)) ($ :opens)) runs) ((flanks text start i end) 1)))
+          (set stop i))
+        (set i end)))
+    (find-end (if stop (string/slice text 0 stop) text) pos start))
+  (while (< (set pos (first (peg/match plain-run text pos))) len)
     (def ch (in text pos))
-    (def crun (and (< color-depth 16) (= ch 60) (color-run text pos)))
-    (cond
-      (escape? text pos len) (do (array/push spans (mspan pos (inc pos) :hidden true)) (+= pos 2))
-      crun
-      (let [[bs be end rgb] crun
-            tone (theme/vstyle :fg rgb)]
-        (array/push spans (mspan pos bs :hidden true :tone tone))
-        (lay (inline-spans (string/slice text bs be) 0 (inc color-depth)) bs be [:tone tone]
-             |(unless (dictionary? ($ :tone)) (put $ :tone tone)))
-        (array/push spans (mspan be end :hidden true))
-        (set pos end))
-      (and (= ch 60) (autolink text pos))
-      (let [[end destination] (autolink text pos)]
-        (array/push spans (mspan pos (inc pos) :hidden true))
-        (array/push spans (mspan (inc pos) (dec end) :tone :link :underline true :link (markdown-target-uri destination)))
-        (array/push spans (mspan (dec end) end :hidden true))
-        (set pos end))
-      (= ch 96)
-      (let [close (code-span-close text pos)]
-        (if close
-          (do (array/push spans (mspan pos (inc pos) :hidden true))
-            (array/concat spans (code-spans text (inc pos) close))
-            (array/push spans (mspan close (inc close) :hidden true))
-            (set pos (inc close)))
-          (++ pos)))
-      (and (prefix-at? text pos "***") (marker-close "***" text (+ pos 3)))
-      (fenced "***" :tone :inline-strong :bold true :italic true :ground :chip)
-      (prefix-at? text pos "**") (fenced "**" :tone :inline-strong :bold true :ground :chip)
-      (= ch 42) (fenced "*" :italic true)
-      (prefix-at? text pos "~~") (fenced "~~" :strike true)
-      (and (= ch 95) (or (= pos start) (not (alnum? (in text (dec pos))))))
-      (let [close (marker-close "_" text (inc pos))]
-        (if (and close (> close (inc pos)) (or (= (inc close) len) (not (alnum? (in text (inc close))))))
-          (paired 1 close 1 :italic true)
-          (++ pos)))
-      (= ch 91)
-      (if-let [m (peg/match ~(* "[" (some (if-not "]" 1)) "]" "(" ($) (any (if-not ")" 1)) ")" ($)) text pos)]
-        (let [[url-start end] m
-              close (- url-start 2)]
-          (when (and (> pos start) (= 33 (in text (dec pos))))
-            (array/push spans (mspan (dec pos) pos :hidden true)))
-          (paired 1 close (- end close) :tone :link :underline true
-                  :link (markdown-target-uri (string/slice text url-start (dec end)))))
-        (++ pos))
-      (let [end (and (or (= ch 104) (= ch 72)) (bare-url-end text pos start))
-            path-end (and (not end) (string/check-set "/~." (string/from-bytes ch)) (bare-path-end text pos start))]
-        (cond end (do (array/push spans (mspan pos end :tone :link :underline true :link (string/slice text pos end)))
-                    (set pos end))
-              path-end (do (when-let [uri (path-target-uri (string/slice text pos path-end))]
-                             (array/push spans (mspan pos path-end :link uri)))
-                         (set pos path-end))
+    (case ch
+      92 (cond (escape? text pos len) (do (piece pos (inc pos) :hidden true) (+= pos 2))
+               # A backslash ending a line that has one after it is a line break's.
+               (= 10 (get text (inc pos))) (do (piece pos (inc pos) :hidden true) (++ pos))
+               (++ pos))
+      96 (if-let [[from to end] (code-span text pos)]
+           (do (piece pos from :hidden true)
+             (array/concat pieces (code-spans text from to))
+             (piece to end :hidden true)
+             (set pos end))
+           (set pos (run-end text pos)))
+      60 (let [[color-end rgb] (or (color-open text pos) [])
+               region (and (prefix-at? text pos "</span>") (innermost :color))
+               [link-end destination] (or (autolink text pos) [])
+               br-end (and cell (first (or (peg/match ~(* "<" (set "bB") (set "rR") (any " ") (? "/") ">" ($)) text pos) [])))]
+           (cond color-end (open :color color-end :style {:tone (theme/vstyle :fg rgb)})
+                 region (close region (+ pos 7) ((opened region) :style))
+                 link-end (do (piece pos (inc pos) :hidden true)
+                            (piece (inc pos) (dec link-end) :tone :link :underline true :link (markdown-target-uri destination))
+                            (piece (dec link-end) link-end :hidden true)
+                            (set pos link-end))
+                 br-end (do (piece pos br-end :shown "\n") (set pos br-end))
+                 (++ pos)))
+      38 (if-let [[name end] (peg/match ~(* "&" (<- (some (+ :w "#"))) ";" ($)) text pos)
+                  shown (entities name)]
+           (do (piece pos end :shown shown) (set pos end))
+           (++ pos))
+      33 (if (= 91 (get text (inc pos))) (open :label (+ pos 2) :image true) (++ pos))
+      91 (open :label (inc pos))
+      93 (let [i (innermost :label)
+               bracket (and i (opened i))
+               [destination end] (or (and bracket (not (bracket :dead)) (> pos (bracket :to)) (link-tail text (inc pos))) [])]
+           (cond end (let [uri (markdown-target-uri destination)]
+                       (close i end (if uri {:tone :link :underline true :link uri} {}))
+                       # No link stands in another one's label; an image may.
+                       (unless (bracket :image)
+                         (eachp [k o] opened
+                           (when (and (= :label (o :kind)) (not (o :image))) (put opened k (merge o {:dead true}))))))
+                 (do (when i (array/remove opened i)) (++ pos))))
+      (let [end (run-end text pos)
+            emphasis (or (= ch 42) (= ch 95) (and (= ch 126) (= 2 (- end pos))))
+            url (and (peg/match ~(+ "http" "HTTP") text pos)
+                     (bare bare-url-end))
+            path (and (not emphasis) (peg/match ~(* (? (+ "~" ".." ".")) "/") text pos) (bare bare-path-end))]
+        (cond emphasis (let [[opens closes] (flanks text start pos end)]
+                         (when (or opens closes)
+                           (array/push runs @{:at pos :len (- end pos) :size (- end pos) :char ch :opens opens :closes closes})
+                           # In a label they wait: a link's marks pair within it.
+                           (when (empty? opened) (pair-runs 0) (set paired (length runs))))
+                         (set pos end))
+              url (let [link (string/replace-all "&amp;" "&" (string/slice text pos url))]
+                    (each at [;(filter |(< $ url) (string/find-all "&amp;" text pos)) url]
+                      (piece pos at :tone :link :underline true :link link)
+                      (when (< at url) (piece at (+ at 5) :tone :link :underline true :link link :shown "&"))
+                      (set pos (if (< at url) (+ at 5) url))))
+              path (do (when-let [uri (path-target-uri (string/slice text pos path))] (piece pos path :link uri))
+                     (set pos path))
               (++ pos)))))
+  (pair-runs 0)
+  # Each piece in the style of the marks around it, and the text between.
+  (def spans @[])
+  (def styles @[@{}])
+  (var at start)
+  (defn between [to]
+    (when (and (< at to) (not (empty? (last styles))))
+      (array/push spans (merge (last styles) {:start at :end to}))))
+  (each p (sort-by |($ :start) pieces)
+    (between (p :start))
+    (set at (p :end))
+    (def style (p :style))
+    (cond (not (p :hidden)) (array/push spans (under p (last styles)))
+          # A colour's mark names it, so its line is known for one.
+          (let [tone (get style :tone)]
+            (array/push spans (mspan (p :start) (p :end) :hidden true :tone (when (dictionary? tone) tone)))))
+    (cond style (array/push styles (under (merge style) (last styles)))
+          (p :closes) (array/pop styles)))
+  (between len)
   spans)
+
+(defn- inline
+  "[text spans] of SOURCE's inline markdown, each :shown text in its place."
+  [source &opt cell]
+  (def spans (inline-spans source 0 cell))
+  (if (some |($ :shown) spans)
+    (let [out @""]
+      (var from 0) (var moved 0)
+      (each s spans
+        (+= (s :start) moved)
+        (when-let [shown (s :shown)]
+          (buffer/push out (string/slice source from (- (s :start) moved)) shown)
+          (set from (s :end))
+          (+= moved (- (+ (s :start) (length shown)) (+ (s :end) moved)))
+          (put s :shown nil))
+        (+= (s :end) moved))
+      (buffer/push out (string/slice source from))
+      [(string out) spans])
+    [source spans]))
+
+(defn- spans-within
+  "The parts of SPANS in [FROM TO), as spans of that slice."
+  [spans from to]
+  (seq [s :in spans :when (and (< (s :start) to) (> (s :end) from))]
+    (merge s {:start (- (max from (s :start)) from) :end (- (min to (s :end)) from)})))
 
 (defn token-spans "Styled spans for syntax TOKENS." [tokens]
   (seq [[s e kind] :in tokens :let [tone (syntax/token-tone kind)] :when tone] (mspan s e :tone tone)))
@@ -453,18 +615,24 @@
   spans stay in their cell."
   [line]
   (def text (string/trim line " "))
-  (def tokens (peg/match ~(any (+ (<- (* "\\" 1)) (<- (* "`" (any (if-not "`" 1)) "`")) (<- (some (if-not (set "\\`|") 1))) (<- 1))) text))
   (def cells @[@[]])
   (var closed false)
-  (each tok tokens
-    (if (set closed (= tok "|")) (array/push cells @[]) (array/push (last cells) tok)))
+  (var at 0)
+  (while (< at (length text))
+    (def c (in text at))
+    (def end (cond (= c 92) (min (length text) (+ at 2))
+                   (= c 96) (get (code-span text at) 2 (run-end text at))
+                   (= c 124) (inc at)
+                   ((peg/match ~(* (some (if-not (set "\\`|") 1)) ($)) text at) 0)))
+    (if (set closed (= c 124)) (array/push cells @[]) (array/push (last cells) (string/slice text at end)))
+    (set at end))
   (when closed (array/pop cells))
   (when (and (pos? (length text)) (= (in text 0) 124)) (array/remove cells 0))
   (if (empty? cells) @[""]
     (map |(string/trim (string/replace-all "\\|" "|" (string/join $ "")) " ") cells)))
 
-(defn table-cell "CELL as [text spans], hidden markers removed." [cell]
-  (compact-inline-text cell (inline-spans cell 0)))
+(defn table-cell "CELL as [text spans], hidden markers removed, a line break for each <br>." [cell]
+  (compact-inline-text ;(inline cell true)))
 
 (def min-table-key-value-width 8)
 
@@ -540,15 +708,29 @@
        (table-row-cells separator-line)))
 
 (defn- table-cell-rows
-  "CELL ([text spans]) wrapped at WIDTH: one [text spans] per row, trimmed
-  at both ends, a word wider than the column broken inside it."
+  "CELL ([text spans]), each of its lines wrapped at WIDTH: one [text
+  spans] per row, trimmed at both ends, a word wider than the column broken
+  inside it."
   [[text spans] width]
-  (seq [[a0 b] :in (text/break-fragments text width width :soft true)
-        :let [raw (string/slice text a0 b)
-              a (+ a0 (- (length raw) (length (string/triml raw " "))))
-              t (string/trim raw " ") e (+ a (length t))]]
-    [t (seq [sp :in spans :when (and (< (sp :start) e) (> (sp :end) a))]
-         (merge sp {:start (- (max a (sp :start)) a) :end (- (min e (sp :end)) a)}))]))
+  (var from 0)
+  (def rows @[])
+  (each line (string/split "\n" text)
+    (each [a0 b] (text/break-fragments line width width :soft true)
+      (def raw (string/slice line a0 b))
+      (def a (+ from a0 (- (length raw) (length (string/triml raw " ")))))
+      (def t (string/trim raw " "))
+      (array/push rows [t (spans-within spans a (+ a (length t)))]))
+    (+= from (inc (length line))))
+  rows)
+
+(defn- cell-line-rows
+  "ROWS of cells ([text spans]) as rows of plain text, a row for each line
+  of a cell a <br> breaks: what a column's width is measured over."
+  [rows]
+  (mapcat (fn [cells]
+            (def lines (map |(string/split "\n" (first $)) cells))
+            (seq [k :range [0 (max 1 ;(map length lines))]] (map |(get $ k "") lines)))
+          rows))
 
 (defn markdown-table-llines
   "An aligned table behind │ separators, the header bold on a band, its
@@ -558,7 +740,9 @@
   [header-line separator-line row-lines &named content-width]
   (def header (map table-cell (table-row-cells header-line)))
   (def rows (map |(map table-cell (table-row-cells $)) row-lines))
-  (def grid (map |(map first $) [header ;rows]))
+  (def labels (map |(string/replace-all "\n" " " (first $)) header))
+  (def values (cell-line-rows rows))
+  (def grid [;(cell-line-rows [header]) ;values])
   (def natural (table-column-widths grid (length header)))
   # The room the cells have: the width less a ` │ ' between each two
   # columns, as the row draws them -- the rule between rows spans it all.
@@ -579,9 +763,9 @@
     # and under the longest value (a narrow window), each label stands on a row of its own and its
     # value under it, two columns in: neither a label nor a value's words
     # are split into a column too narrow for them.
-    (let [longest-word (max 0 ;(map text/longest-word-width (grid 0)))
-          longest-label (max 0 ;(map theme/text-display-width (grid 0)))
-          longest-value (max 0 ;(map theme/text-display-width (mapcat identity (array/slice grid 1))))
+    (let [longest-word (max 0 ;(map text/longest-word-width labels))
+          longest-label (max 0 ;(map theme/text-display-width labels))
+          longest-value (max 0 ;(map theme/text-display-width (mapcat identity values)))
           label-width (if (<= (+ longest-label 3 longest-value) content-width)
                         longest-label
                         (min longest-label
@@ -609,8 +793,8 @@
       (eachp [ri cells] rows
         (unless (zero? ri) (array/push out (lline :tone :markdown-line :rule true :follows true)))
         (set record-opened false)
-        (eachp [i lbl] (grid 0)
-          (def labels (map |(string " " $) (text/wrap lbl (max 1 (if stacked (dec content-width) (- value-indent 3))))))
+        (eachp [i lbl] labels
+          (def label-rows (map |(string " " $) (text/wrap lbl (max 1 (if stacked (dec content-width) (- value-indent 3))))))
           # A word wider than the value column (a URL) breaks inside it,
           # after its last / . - or _ where it can.  A blank between two
           # words that each fill the column is a fragment of its own: it
@@ -618,13 +802,13 @@
           (def values (filter |(not (empty? (first $)))
                               (table-cell-rows (get cells i ["" @[]]) value-width)))
           (if stacked
-            (do (each l labels (array/push out (record-lline l ["" @[]])))
+            (do (each l label-rows (array/push out (record-lline l ["" @[]])))
               (each v values (array/push out (record-lline "" v))))
-            (for k 0 (max (length labels) (length values))
-              (array/push out (record-lline (get labels k "") (get values k ["" @[]])))))))
+            (for k 0 (max (length label-rows) (length values))
+              (array/push out (record-lline (get label-rows k "") (get values k ["" @[]])))))))
       out)
     (let [alignments (table-alignments separator-line)
-          wraps (not (deep= widths natural))
+          wraps (or (not (deep= widths natural)) (> (length values) (length rows)))
           out @[]]
       (def columns (map |{:align $} alignments))
       (defn grid-lline [cells & style]
@@ -661,9 +845,10 @@
 
 (defn lead-spans
   "SPANS with the strong run paragraph LINE opens on made its lead, and the
-  lead's width (nil when none)."
+  lead's width (nil when none, or when the run goes on past LINE)."
   [line spans]
-  (if (and (prefix-at? line 0 "**") (not (prefix-at? line 0 "***")))
+  (if (and (prefix-at? line 0 "**") (not (prefix-at? line 0 "***"))
+           (some |(and ($ :hidden) (pos? ($ :start)) (prefix-at? line ($ :start) "**")) spans))
     (do (var width 0) (var at 0)
       (each s spans
         (when (and (= (s :start) at) (or (s :hidden) (= (s :tone) :inline-strong)) (>= width 0))
@@ -715,35 +900,68 @@
     (def l (last result))
     (when (and l (or (l :rule) (not= :prose (l :role)) (not (all theme/blank-byte? (l :text)))))
       (array/push result (lline :text ""))))
-  (defn prose [t start]
-    (def spans (inline-spans t start))
-    (def at (dec (length t)))
-    (if (and (>= at start) (< index line-count)
-             (not (all theme/blank-byte? (lines index)))
-             (do (var bs 0) (var i at) (while (and (>= i 0) (= 92 (in t i))) (++ bs) (-- i)) (odd? bs))
-             (not (some |(> ($ :end) at) spans)))
-      (array/push spans (mspan at (inc at) :hidden true))
-      spans))
+  # The open paragraph's lines, whose inline marks pair across them: each
+  # {:line its lline, :head :marks what stands before its SOURCE and that
+  # one's spans, :depth its quote's, :index the line after it, :plain}.
+  (def paragraph @[])
+  (defn blank-line? [i] (or (>= i line-count) (all theme/blank-byte? (lines i))))
+  (defn settle []
+    (def [text spans] (inline (string (string/join (map |($ :source) paragraph) "\n")
+                                      (if (or (empty? paragraph) (blank-line? ((last paragraph) :index))) "" "\n"))))
+    (var from 0)
+    # The first of SPANS that ends in the line or after it.
+    (var at 0)
+    (each {:line l :head head :marks marks :plain plain} paragraph
+      (def to (or (string/find "\n" text from) (length text)))
+      # A line's indent takes no style: a bold run's ground starts at its words.
+      (def shown (string/slice text from to))
+      (def words (- to (length (string/triml shown " "))))
+      (while (and (< at (length spans)) (<= ((spans at) :end) from)) (++ at))
+      (def below (do (var i at) (while (and (< i (length spans)) (< ((spans i) :start) to)) (++ i)) i))
+      (put l :text (string head shown))
+      (put l :spans (array/concat @[;marks] (map |(shifted-span $ (+ (length head) (- words from))) (spans-within (array/slice spans at below) words to))))
+      (when-let [_ (and plain (not shadow)) lead ((lead-spans (l :text) (l :spans)) 1)]
+        (merge-into l {:role :heading :hang 2 :gutter-tone :subheading :ground [:heading-band 1 (+ 3 lead 2) 36]}))
+      (set from (inc to)))
+    (array/clear paragraph))
+  (defn prose [source &named head marks depth starts plain fields]
+    # Emit a line of prose: SOURCE after HEAD, in the open paragraph unless
+    # it STARTS one.
+    (default head "")
+    (default depth 0)
+    (def before (last paragraph))
+    (unless (and before (not starts) (= depth (before :depth)) (= index (inc (before :index)))) (settle))
+    (def l (lline :text (string head source) ;(kvs (or fields {}))))
+    (array/push result l)
+    (array/push paragraph {:line l :source source :head head :marks (or marks []) :depth depth :index index :plain plain}))
+  (defn heading [source level]
+    (def [text spans] (inline source))
+    (def banded (and (< level 3) (not shadow)))
+    (emit :text text :tone (if banded :heading :subheading) :bold (< level 4) :underline (= level 1)
+          :role (if banded :heading :prose) :gutter-tone :subheading
+          :hang (if banded 2 0) :hang-mark (when banded (seg :text "▌" :tone :subheading))
+          :ground (and banded [(if (= level 1) :title-band :heading-band) 1 :text 36])
+          :spans spans))
   (defn list-item [line]
-    # LINE's list item as lline fields: its mark drawn, its hang, its spans.
+    # [source head marks fields] of LINE's list item: its mark drawn, its hang.
     (def [end task] (list-marker-end line))
     (def indent (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i))
+    (def source (string/slice line end))
+    (def indented (string/slice line 0 indent))
     (cond
       task
       (let [done (= task :done)
-            head (string (string/repeat " " indent) (if done "▣" "□") " ")
-            t (string head (string/slice line end))]
-        @{:text t :dim done :hang (min (theme/text-display-width head) theme/max-markdown-hang)
-          :spans @[(mspan indent (+ indent (length "▣")) :tone (if done :markdown-line :list-mark) :bold (not done))
-                   ;(prose t (length head))]})
+            head (string indented (if done "▣" "□") " ")]
+        [source head [(mspan indent (+ indent (length "▣")) :tone (if done :markdown-line :list-mark) :bold (not done))]
+         {:dim done :hang (min (theme/text-display-width head) theme/max-markdown-hang)}])
       (<= 48 (in line indent) 57)
-      @{:text line :role [:ordinal 0] :hang (min end theme/max-markdown-hang)
-        :spans @[(mspan indent (or (string/find " " line indent) (length line)) :tone :list-mark) ;(prose line end)]}
-      (let [bullet (if (< indent 2) "•" "◦")
-            t (string (string/slice line 0 indent) bullet (string/slice line (inc indent)))
-            shift (- (length bullet) 1)]
-        @{:text t :hang (min end theme/max-markdown-hang)
-          :spans @[(mspan indent (+ indent (length bullet)) :tone :list-mark) ;(prose t (+ end shift))]})))
+      [source (string/slice line 0 end)
+       [(mspan indent (or (string/find " " line indent) (length line)) :tone :list-mark)]
+       {:role [:ordinal 0] :hang (min end theme/max-markdown-hang)}]
+      (let [bullet (if (< indent 2) "•" "◦")]
+        [source (string indented bullet (string/slice line (inc indent) end))
+         [(mspan indent (+ indent (length bullet)) :tone :list-mark)]
+         {:hang (min end theme/max-markdown-hang)}])))
   (defn quote-depth [line] (if-let [end (blockquote-prefix-end line)] (count |(= $ 62) (string/slice line 0 end)) 0))
   (while (< index line-count)
     (def whole (lines index))
@@ -807,37 +1025,34 @@
           (slab :text (if (pos? (length language)) (string (string/repeat " " indent) language) "") :tone :muted))
         (thematic-break? line) (emit :text line :tone :markdown-line :rule true)
         (heading-marker-end line)
-        (let [[marker-end level] (heading-marker-end line)
-              text (strip-closing-hashes (string/slice line marker-end))
-              banded (and (< level 3) (not shadow))]
-          (emit :text text :tone (if banded :heading :subheading) :bold (< level 4) :underline (= level 1)
-                :role (if banded :heading :prose) :gutter-tone :subheading
-                :hang (if banded 2 0) :hang-mark (when banded (seg :text "▌" :tone :subheading))
-                :ground (and banded [(if (= level 1) :title-band :heading-band) 1 :text 36])
-                :spans (inline-spans text 0)))
-        (list-marker-end line) (emit ;(kvs (list-item line)))
+        (let [[marker-end level] (heading-marker-end line)]
+          (heading (strip-closing-hashes (string/slice line marker-end)) level))
+        (list-marker-end line)
+        (let [[source head marks fields] (list-item line)]
+          (prose source :head head :marks marks :starts true :fields fields))
         (blockquote-prefix-end line)
         (let [end (blockquote-prefix-end line)
-              n (count |(= $ 62) (string/slice line 0 end))
+              n (quote-depth line)
               bars (string/repeat "▌ " n)
               rest (string/slice line end)
               # A list in a quote is a list: its mark and hang, the bars
               # before them.
-              item (if (list-marker-end rest) (list-item rest) @{:text rest :hang 0 :spans (prose rest 0)})]
-          (put item :role nil)
-          (emit ;(kvs item) :text (string bars (item :text)) :tone :muted
-                :hang (min (+ (* 2 n) (item :hang)) theme/max-markdown-hang)
-                :hang-mark (seg :text bars :tone :markdown-bar)
-                :spans @[(mspan 0 (length bars) :tone :markdown-bar)
-                         ;(map |(shifted-span $ (length bars)) (item :spans))]))
-        (let [[spans lead] (if shadow [(prose line 0) nil] (lead-spans line (prose line 0)))]
-          (cond
-            lead (emit :text line :role :heading :hang 2 :gutter-tone :subheading
-                       :ground [:heading-band 1 (+ 3 lead 2) 36] :spans spans)
-            # A paragraph of an open list item wraps under its own start.
-            (and item-col (>= line-lead item-col))
-            (emit :text line :spans spans :hang (min line-lead theme/max-markdown-hang))
-            (emit :text line :spans spans))))))
+              item (list-marker-end rest)
+              [source head marks fields] (if item (list-item rest) [rest "" [] {}])]
+          (prose source :head (string bars head) :depth n
+                 :starts (or item (all theme/blank-byte? rest))
+                 :marks [(mspan 0 (length bars) :tone :markdown-bar) ;(map |(shifted-span $ (length bars)) marks)]
+                 :fields {:tone :muted :dim (fields :dim) :hang (min (+ (* 2 n) (get fields :hang 0)) theme/max-markdown-hang)
+                          :hang-mark (seg :text bars :tone :markdown-bar)}))
+        (all theme/blank-byte? line) (emit :text line)
+        # A line of its own over a row of = is a title.
+        (and (nil? item-col) (< index line-count) (peg/match ~(* (between 0 3 " ") (some "=") (any " ") -1) (lines index))
+             (not= index (inc (get (last paragraph) :index -1))))
+        (do (heading (string/trim line " ") 1) (++ index))
+        # A paragraph of an open list item wraps under its own start.
+        (prose line :plain true
+               :fields {:hang (if (and item-col (>= line-lead item-col)) (min line-lead theme/max-markdown-hang) 0)}))))
+  (settle)
   (each l result
     (when (some |(dictionary? ($ :tone)) (l :spans))
       (def [t s] (compact-inline-text (l :text) (l :spans)))

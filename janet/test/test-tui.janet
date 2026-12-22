@@ -4537,4 +4537,78 @@ print(json.dumps({"seen": seen}))
   (check (and (at "◆ Context evicted") (< (at "◆ Forked from") (at "say three") (at "◆ Context evicted")))
          (string/format "the fork's own eviction stays below its line: %q" (rows))))
 
+(deftest "markdown: a star, a tilde or an underscore that marks nothing is drawn as written"
+  (defn shown [src] (map lay/shown-text (md/markdown-llines src :width 100)))
+  (each src ["Area is 2 * 3 * 4 = 24" "SELECT * FROM a; SELECT * FROM b;" "a ~~ b ~~ c, 5 ** 2 ** 3"
+             "Rename *.js and *.ts files, keep src/**/*.py and test/**/*.py too." "src/*_test.go and lib/*_test.go"
+             "__init__.py or __main__.py stay as named, snake_case_name too" "count(*) and sum(*)" "copy *.* and *.test.* over"
+             "f(*a, **k), g(*b,*c), h(_), i(_)" "/* a */ and /* b */" "a regex .*foo.* here"]
+    (check (deep= @[src] (shown src)) (string/format "%q" (shown src))))
+  (defn styled [src key]
+    (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
+    (map |(string/slice text ($ :start) ($ :end)) (filter |($ key) spans)))
+  (each [src key want] [["a **bold** b" :bold "bold"] ["a *em* b" :italic "em"] ["foo*bar*baz" :italic "bar"] ["a _private_ b" :italic "private"]
+                        ["a __strong__ b" :bold "strong"] ["***both***" :italic "both"] ["(**x**)," :bold "x"] ["and/**or**" :bold "or"]
+                        ["**/usr/bin/**, y" :bold "/usr/bin/"] ["**Note:**text" :bold "Note:"] ["**加粗。**后面" :bold "加粗。"]
+                        ["**https://x.y/z** a" :bold "https://x.y/z"]]
+    (check (deep= @[want] (styled src key)) (string/format "%s: %q" src (styled src key))))
+  (check (deep= @["a " "b" " c"] (styled "*a **b** c*" :italic)) "bold inside italic closes neither early"))
+
+(deftest "markdown: a named link opens its whole address, whatever parentheses, title or brackets it is written with"
+  (defn links [src]
+    (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
+    [text ;(map |[(string/slice text ($ :start) ($ :end)) ($ :link)] (filter |($ :link) spans))])
+  (def src "Read [Foo (bar)](https://en.wikipedia.org/wiki/Foo_(bar)) and [titled](https://example.com/t \"A title\") and [arr[0] docs](https://example.com/arr) now.")
+  (check (deep= ["Read Foo (bar) and titled and arr[0] docs now."
+                 ["Foo (bar)" "https://en.wikipedia.org/wiki/Foo_(bar)"] ["titled" "https://example.com/t"] ["arr[0] docs" "https://example.com/arr"]]
+                (links src))
+         (string/format "%q" (links src)))
+  (check (deep= ["x" ["x" "https://a.b/?c=1&d=2"]] (links "[x](<https://a.b/?c=1&amp;d=2> 'T')")) (string/format "%q" (links "[x](<https://a.b/?c=1&amp;d=2> 'T')")))
+  (check (string/has-suffix? "/my%20file.md" (get-in (links "[f](my file.md)") [1 1] "")) "a file's name may have blanks")
+  (check (deep= ["[a](https://x.y/((("] [(first (links "[a](https://x.y/((("))]) "an unclosed one stays as written"))
+
+(deftest "markdown: a code span closes on as many backticks as open it"
+  (defn code [src]
+    (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
+    [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |(= :inline-code ($ :tone)) spans))])
+  (def src "Use ``a `b` c`` and `` `x` `` for backticks, **bold with *inner* and `code`** then done.")
+  (check (deep= ["Use a `b` c and `x` for backticks, bold with inner and code then done." "a `b` c" "`x`" "code"] (code src))
+         (string/format "%q" (code src)))
+  (check (deep= ["a `` b ` c"] (code "a `` b ` c")) "runs that match none are text")
+  (check (deep= @["``a`|b``" "c"] (md/table-row-cells "| ``a`|b`` | c |")) "a pipe in one stays in its table cell"))
+
+(deftest "markdown: bold, code and a link's label go on across a paragraph's line break, not past the paragraph"
+  (defn drawn [src]
+    (seq [l :in (md/markdown-llines src :width 60)]
+      (def [text spans] (md/compact-inline-text (l :text) (l :spans)))
+      [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |(or ($ :bold) ($ :link) (= :inline-code ($ :tone))) spans))]))
+  (each [src want] [["a **two\nlines** b" @[["a two" "two"] ["lines b" "lines"]]]
+                    ["a `b c\nd e` f" @[["a b c" "b c"] ["d e f" "d e"]]]
+                    ["- a **two\n  lines** b" @[["• a two" "two"] ["  lines b" "lines"]]]
+                    ["> a **two\n> lines** b" @[["▌ a two" "two"] ["▌ lines b" "lines"]]]
+                    ["see [the\ndocs](https://a.b/c)" @[["see the" "the"] ["docs" "docs"]]]
+                    ["a **two\n\nlines** b" @[["a **two"] [""] ["lines** b"]]]
+                    ["- a **two\n- lines** b" @[["• a **two"] ["• lines** b"]]]]
+    (check (deep= want (drawn src)) (string/format "%q: %q" src (drawn src))))
+  # A line whose bold goes on below is no heading of its own.
+  (check (= :prose ((first (md/markdown-llines "**two\nlines** b" :width 60)) :role)) "no lead over half a phrase"))
+
+(deftest "markdown: a mail address opens a mail, and a link with nothing to open is drawn as text"
+  (defn links [src] (map |[($ :tone) ($ :link)] (filter |(or ($ :link) (= :link ($ :tone))) (md/inline-spans src 0))))
+  (each [src want] [["<mailto:sam@example.com>" "mailto:sam@example.com"] ["<sam@example.com>" "mailto:sam@example.com"]
+                    ["[Sam](mailto:sam@example.com)" "mailto:sam@example.com"]]
+    (check (deep= @[[:link want]] (links src)) (string/format "%s: %q" src (links src))))
+  (each src ["[top](#anchor)" "[x](javascript:y)"]
+    (check (deep= @[] (links src)) (string/format "%s: %q" src (links src)))))
+
+(deftest "markdown: entities, a <br> in a table's cell and a title over ==== are drawn as what they say"
+  (defn shown [src] (map lay/shown-text (filter |(not ($ :rule)) (md/markdown-llines src :width 100))))
+  (check (deep= @["1 < 2 && 3 > 2 ok. &lt; &lt;"] (shown "1 &lt; 2 &amp;&amp; 3 &gt; 2&nbsp;ok. `&lt;` \\&lt;")) (string/format "%q" (shown "1 &lt; 2 &amp;&amp; 3 &gt; 2&nbsp;ok. `&lt;` \\&lt;")))
+  (check (deep= @["&gt; no quote, *no* mark" ] (shown "\\&gt; no quote, \\*no\\* mark")) "an escaped one stays")
+  (check (= "> a" (string/trim (first (shown "&gt; a")))) "one never starts a quote")
+  (check (deep= @["A     │ B" "line  │ x" "break │  "] (shown "| A | B |\n|---|---|\n| line<br>break | x |")) (string/format "%q" (shown "| A | B |\n|---|---|\n| line<br>break | x |")))
+  (def ls (md/markdown-llines "Setext heading one\n==================\ntext" :width 60))
+  (check (deep= @["Setext heading one" "text"] (map |($ :text) ls)) (string/format "%q" (map |($ :text) ls)))
+  (check (= :title-band (get-in ls [0 :ground 0])) "a title's band"))
+
 (finish)
