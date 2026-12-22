@@ -460,9 +460,12 @@
         (unless out
           (defn fetch [] (try (listing-get url headers proxy) ([e] {:error (string e)})))
           (var r (fetch))
-          # a transient failure earns one immediate second attempt
-          (when (r :error) (set r (fetch)))
+          # a transient failure earns one immediate second attempt; one that
+          # took the whole deadline, this GET's or a caller's, ends the asking
+          (defn late? [] (= "deadline expired" (r :error)))
+          (when (and (r :error) (not (late?))) (set r (fetch)))
           (cond
+            (late?) (set out [nil (r :error)])
             (r :error) (set last-error (util/truncate (r :error) 80))
             (>= (r :status) 400)
             (set last-error (string "HTTP " (r :status)

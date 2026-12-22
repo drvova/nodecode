@@ -400,6 +400,11 @@
   (check (= "HTTP 401 invalid_api_key" (e :error)))
   (check (= 2 (length (e :models))) "the rows the last answer carried are kept")
   (check (deep= ["http://x/models" "http://x/v1/models"] (provider/listing-urls "http://x")) "an unversioned base tries /v1 too")
+  # One that answers nothing in its time is not asked again, there or at /v1.
+  (var tries 0)
+  (set provider/listing-get (fn [&] (++ tries) (ev/with-deadline 0.05 (ev/sleep 5))))
+  (check (= "deadline expired" (get (provider/list-provider-models "mock") 1)))
+  (check (= 1 tries) (string tries " tries"))
   (check (deep= ["http://x/v1/models"] (provider/listing-urls "http://x/v1/")))
   (check (deep= [@[@{"id" "gemini-x" "display" "G"}] nil]
                 (provider/parse-listing (json/encode {"models" [{"name" "models/gemini-x" "displayName" "G"}]}))))

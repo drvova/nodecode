@@ -421,7 +421,14 @@
     (check (= "accepted" (soon "h-2")) "a prompt")
     (each id ["h-test" "h-refresh" "h-model" "h-slash"]
       (check (nil? (result id)) (string id " waits still")))
-    (turn/await-turn sid (get-in (result "h-2") ["response" "turn_id"]) 20)))
+    (turn/await-turn sid (get-in (result "h-2") ["response" "turn_id"]) 20)
+    # Its provider removed while the pick waits: refused, the default as it was.
+    (def default-was (config/get-in ["general" "default_model"]))
+    (config/set-in! ["providers" "silent"] nil)
+    (each s held (try (net/close s) ([_] nil)))
+    (check (= "rejected" (get (wait-until |(result "h-model") 10) "status")) (string/format "%j" (result "h-model")))
+    (check (deep= default-was (config/get-in ["general" "default_model"]))
+           (string/format "%j" (config/get-in ["general" "default_model"])))))
 
 (deftest "one client's prompts, steers, stops and changes of the session are done in the order it sent them"
   (def admin (gateway/state :admin))

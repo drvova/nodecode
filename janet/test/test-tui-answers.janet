@@ -1830,7 +1830,8 @@
   (defn asked []
     (put lane :port port)
     (enter-line model "/web")
-    (wait-until (fn [] (drain) (not= "" (status-said model))) 5)
+    # Windows takes two seconds to refuse a port: it is said to run till then.
+    (wait-until (fn [] (drain) (not (index-of (status-said model) ["" "Running /web…"]))) 15)
     (check (= "Not connected: try again once reconnected" (status-said model)) (status-said model))
     (check (= "/web" (composer-value model)) "the line is there to send again")
     (frame/update model (msg/key "u" :mod msg/mod-ctrl))

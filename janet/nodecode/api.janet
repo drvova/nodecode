@@ -544,11 +544,12 @@
          (def p (body "provider"))
          (def m (body "model"))
          (check-target p m)
-         (when-let [why (target-refusal p)] (refuse 400 "unknown_provider" why))
          (def old (pin-of sid))
          (when m
            (when-let [why (model-unoffered (or p (old "provider") ((provider/target) "provider")) m)]
              (refuse 400 "unknown_provider" why)))
+         # After the listing's wait: the provider may have been removed meanwhile.
+         (when-let [why (target-refusal p)] (refuse 400 "unknown_provider" why))
          # The session's rung goes with it only where the new model offers it.
          (def pin-dropped (rung-dropped (old "effort") p m))
          (pin! sid @{"provider" p "model" m "effort" (unless pin-dropped (old "effort"))})
