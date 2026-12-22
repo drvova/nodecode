@@ -1385,6 +1385,11 @@
     (and dlg (or (and (= :prompt-history (dlg :kind)) (matches :history-dialog))
                  (and (= :sessions (dlg :kind)) (matches :sessions-dialog))))
     (dialog/dismiss-dialog model (dlg :on-cancel))
+    # The footer under a docked dialog offers the sessions chord: it does
+    # there what a click on it does.  (A sheet dims the footer, and takes the
+    # click and the key.)
+    (and dlg (not (dialog/sheet? dlg)) (matches :sessions-dialog) (chord-handlers :sessions-dialog))
+    (do (dialog/dismiss-chain model) ((chord-handlers :sessions-dialog) model))
     # A picker nobody opened lets typing through to the composer.
     (and dlg (dlg :type-through) (string? code) (not ctrl) (not alt))
     (do (dialog/dismiss-dialog model (dlg :on-cancel))
@@ -1400,9 +1405,7 @@
     # line runs as if typed there.
     (and dlg (= code :enter) (dialog/picker-typed-command dlg))
     (let [line (dialog/picker-typed-command dlg)]
-      (put model :return-to nil) (put model :return-on-pick nil)
-      (dialog/dismiss-dialog model (dlg :on-cancel))
-      (when (model :dialog) (dialog/set-dialog model nil))
+      (dialog/dismiss-chain model)
       (history/note-submitted-prompt model line)
       (set cmd ((run-slash model line) 1)))
     # An open dialog owns every remaining key.

@@ -291,13 +291,7 @@
         (footer-link-at model x y)
         (let [link (footer-link-at model x y)]
           (if (and (indexed? link) (= :command (first link)))
-            (let [_ (when-let [open (model :dialog)]
-                      # The command starts afresh: the open panel goes as
-                      # Esc takes it (its on-cancel: a setup's cell off
-                      # again), and so does a parent that seats again.
-                      (dialog/dismiss-dialog model (open :on-cancel))
-                      (dialog/set-dialog model nil)
-                      (put model :return-to nil))
+            (let [_ (dialog/dismiss-chain model)
                   [_ cmd] (frame/run-slash model (string "/" (link 1)))]
               (frame/render-state model)
               [model cmd false])

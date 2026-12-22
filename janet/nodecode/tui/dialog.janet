@@ -510,6 +510,17 @@
   (set-dialog model nil)
   (when handler (handler model)))
 
+(defn dismiss-chain
+  "Close the open dialog as Esc does (its on-cancel: a setup's cell off
+  again, a previewed theme put back), and every parent it would come back
+  to: what is asked for next starts afresh."
+  [model]
+  (when-let [open (current model)]
+    (dismiss-dialog model (open :on-cancel))
+    (set-dialog model nil)
+    (put model :return-to nil)
+    (put model :return-on-pick nil)))
+
 (defn picker-invoke-row
   "Hand the highlighted row's value to HANDLER, closing first with CLOSE;
   the notice it answers lands in the composer status."

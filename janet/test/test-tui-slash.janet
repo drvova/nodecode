@@ -6726,4 +6726,41 @@
   (press model :escape)
   (check (nil? (dialog/current model)) "one Esc closes"))
 
+(deftest "ctrl+s over an open dialog does what a click on the footer's ctrl+s sessions does: the dialog goes as Esc takes it, and the sessions picker opens"
+  (def was commands/api-call)
+  (def was-handler (frame/chord-handlers :sessions-dialog))
+  (put frame/chord-handlers :sessions-dialog commands/open-sessions-dialog)
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (string/has-prefix? "/api/gateway/sessions" path)
+                                         @[@{"id" "s-1" "title" "one" "message_count" 2}] @{}))))
+  (defer (do (set commands/api-call was) (put frame/chord-handlers :sessions-dialog was-handler))
+    (each line ["/status" "/models" "/help" "/themes"]
+      (defn leave-by [act]
+        (def model (frame-model 120 36))
+        (frame/run-slash model line)
+        (def open (dialog/current model))
+        (check open (string line " opens"))
+        (var left 0)
+        (def on-cancel (open :on-cancel))
+        (put open :on-cancel (fn [model] (++ left) (when on-cancel (on-cancel model))))
+        # A step's parent would seat again on Esc: neither way goes there.
+        (dialog/come-back-to model (dialog/picker-dialog :title "Parent"))
+        (footer-text model)
+        (check (rows-carry? (frame/compose-frame model) "ctrl+s sessions") (string line ": the footer offers it"))
+        (act model)
+        (check (= 1 left) (string line ": left as Esc leaves it, once: " left))
+        (check (nil? (model :return-to)) (string line ": nothing to come back to"))
+        (check (= :sessions (get (dialog/current model) :kind)) (string/format "%s: %q" line (get (dialog/current model) :title)))
+        (map mouse/plain-frame-row (frame/compose-frame model)))
+      (def keyed (leave-by (fn [model] (frame/update model (msg/key "s" :mod msg/mod-ctrl)))))
+      (def clicked (leave-by (fn [model]
+                               (def [from] (find |(deep= [:command "sessions"] ($ 2)) (model :footer-links)))
+                               (frame/update model (msg/mouse :click (+ 2 from) (+ 1 (model :footer-y)) :button :left)))))
+      (check (deep= keyed clicked) (string line ": the same screen\n" (string/join keyed "\n") "\n" (string/join clicked "\n"))))
+    # The chord that opened the picker still takes it away.
+    (def model (frame-model 120 36))
+    (frame/update model (msg/key "s" :mod msg/mod-ctrl))
+    (frame/update model (msg/key "s" :mod msg/mod-ctrl))
+    (check (nil? (dialog/current model)) "a second ctrl+s closes the picker")))
+
 (finish)
