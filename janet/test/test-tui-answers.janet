@@ -1265,6 +1265,7 @@
             {"sections" [{"key" "channels.discord" "path" ["channels" "discord"] "enabled" true "guide" ""
                           "secret" {"noun" "bot token" "env" "token_env" "file" "token_file"} "fields" []}]})
     (check (= "Bot token" (get (dialog/current model) :input-label)) (painted-rows model))
+    (check (not (string/find "not connected" (painted-rows model))) (string "nor the outage over it: " (painted-rows model)))
     (press model :escape)))
 
 (deftest "gateway setup: a token sent while the gateway was away is still in its field, and one the gateway refused is not"

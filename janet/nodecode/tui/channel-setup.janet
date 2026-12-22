@@ -258,7 +258,8 @@
     (let [d (dialog/picker-dialog :title (string title " · could not start") :hint "enter select  esc close  ↑↓ navigate"
                                   :rows @[(row :label "Try again" :value :again) (close-row)]
                                   :on-select (fn [model _] (leave model setup) nil) ;common)]
-      (put d :refresh (fn [model] (act model setup cs/start)))
+      # Why it could not start has been read: it is not the next step's.
+      (put d :refresh (fn [model] (put setup :said nil) (act model setup cs/start)))
       d)
     (dialog/picker-dialog :title title :context "Done" :hint "enter close"
                           :rows @[(close-row :detail (if (setup :channel) (string "change it any time: /gateway setup " (setup :channel)) ""))]
