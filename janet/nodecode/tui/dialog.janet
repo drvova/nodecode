@@ -605,15 +605,41 @@
     (do (forget-visible-memo dialog) (picker-reseat-selection dialog (kept 0)))
     (picker-seat-top dialog)))
 
+(defn say-field-full
+  "Say in DIALOG that its field, holding MOST characters, had no room for a
+  key typed, or for the whole of a paste (PASTED)."
+  [model dialog most &opt pasted]
+  (composer/show-status model (string (if pasted "Pasted text cut: this" "This") " field holds at most " (util/grouped most) " characters")
+                        :about dialog))
+
+(defn type-into
+  "One key against F, a field of DIALOG's held to MOST characters
+  (ui/field/key); a character there is no room for is said."
+  [model dialog f code most &named ctrl alt]
+  (def before (f :text))
+  (when (field/key f code :ctrl ctrl :alt alt :max most)
+    (when (and (= before (f :text)) (field/printable? code :ctrl ctrl :alt alt)) (say-field-full model dialog most))
+    true))
+
+(defn- command-line? [line]
+  (when-let [[name] (slash/parse-slash-input line)]
+    (or (m/slash-commands name) (slash/known-name? name))))
+
+(defn search-room
+  "The most characters a search of MOST holds while TEXT is in it: any
+  number for a command's line, which Enter runs whole (picker-typed-command)."
+  [text most]
+  (if (command-line? text) math/inf most))
+
 (defn picker-search-key
   "One key against DIALOG's search at its caret (ui/field): Left/Right
   (only while there is a query: an empty one leaves them to the tabs),
   Ctrl+A/E/B/K, Alt+B/F/D, Backspace, Ctrl+U/W and typing.  True when
   the search took the key."
-  [dialog code &named ctrl alt]
+  [model dialog code &named ctrl alt]
   (def search (or (dialog :search) ""))
   (def f @{:text search :caret (picker-search-caret dialog)})
-  (when (field/key f code :ctrl ctrl :alt alt :max (dialog :search-max))
+  (when (type-into model dialog f code (search-room search (dialog :search-max)) :ctrl ctrl :alt alt)
     (unless (= (f :text) search) (picker-search-mutate dialog (f :text)))
     (put dialog :search-caret [(dialog :search) (f :caret)])
     true))
@@ -1402,11 +1428,11 @@
   "Key CODE against DIALOG's field at its caret, held to :input-max
   characters (not bytes: a name in Japanese gets the 64 the hint promises).
   True when the field took it."
-  [dialog code &named ctrl alt]
+  [model dialog code &named ctrl alt]
   # A masked field keeps its caret at the end, where the mask cannot hide
   # it: ctrl+u then clears the whole secret, as its hint says.
   (def f @{:text (dialog :input) :caret (if (dialog :input-secret) (length (dialog :input)) (dialog-input-caret dialog))})
-  (when (field/key f code :ctrl ctrl :alt alt :max (dialog :input-max))
+  (when (type-into model dialog f code (dialog :input-max) :ctrl ctrl :alt alt)
     (when (dialog :input-secret) (put f :caret (length (f :text))))
     (input-take dialog f)
     true))
@@ -1418,6 +1444,13 @@
   (def fits (util/clip-chars text (max 0 (- most (util/char-count (f :text))))))
   (field/insert f fits)
   (< (length fits) (length text)))
+
+(defn paste-search
+  "TEXT pasted in F, DIALOG's search, held to MOST characters unless it
+  makes a command's line there (search-room); a cut is said."
+  [model dialog f text most]
+  (def whole (field/insert (merge f) text))
+  (when (insert-held f text (search-room (whole :text) most)) (say-field-full model dialog most true)))
 
 (defn pasted-line
   "Pasted TEXT as the one line a field takes: its lines joined with a space,
@@ -2560,14 +2593,12 @@
   (def sheet (sheet? dialog))
   (def line (string/trim (or (dialog (if sheet :query :search)) "")))
   (when (and (if sheet (and sheet-visible-hook (indexed? (dialog :items))) (dialog :searchable))
-             (not (dialog :input-label))
-             (string/has-prefix? "/" line))
-    (when-let [[name args] (slash/parse-slash-input line)]
-      (when (and (or (m/slash-commands name) (slash/known-name? name))
-                 (or (not (empty? args))
-                     (not (find |(not (or ($ :heading) ($ :search-stays)))
-                                (if sheet (sheet-visible-hook dialog) (picker-visible-rows dialog))))))
-        line))))
+             (not (dialog :input-label)))
+    (when (and (command-line? line)
+               (or (not (empty? ((slash/parse-slash-input line) 1)))
+                   (not (find |(not (or ($ :heading) ($ :search-stays)))
+                              (if sheet (sheet-visible-hook dialog) (picker-visible-rows dialog))))))
+      line)))
 
 (defn with-typed-command-key
   "Key row UNITS with Enter as DIALOG's search makes it: while a command
@@ -3028,7 +3059,7 @@
         (let [on-input (dialog :on-input)]
           (cond (= code :enter) (when on-input (on-input model (dialog :input)))
                 (= code :escape) (if on-input (on-input model nil) (put dialog :input-label nil))
-                (dialog-input-key dialog code :ctrl ctrl :alt alt)))
+                (dialog-input-key model dialog code :ctrl ctrl :alt alt)))
         delta (when (pos? count)
                 (if (and (dialog :view-height) (report-rows? rows))
                   (report-scroll dialog rows (dialog :view-height) delta)
@@ -3044,7 +3075,7 @@
                        (>= (picker-search-caret dialog) (length (dialog :search)))))
              (or (search-caret-key? dialog code ctrl alt)
                  (and (dialog :searchable) (not ctrl) (not alt) (index-of code [:home :end :delete]))))
-        (picker-search-key dialog code :ctrl ctrl :alt alt)
+        (picker-search-key model dialog code :ctrl ctrl :alt alt)
         (when-let [edge (find |(key-matches model $ k) [:page-up :page-down :scroll-home :scroll-end])]
           (or (summary-page-move dialog edge) (picker-page-move model dialog edge)) true) nil
         (and (dialog :on-arrow) (index-of code [:left :right]) ((dialog :on-arrow) model dialog code)) nil
@@ -3085,12 +3116,12 @@
         (and (= code :tab) (dialog :tabs)) (picker-tab-mutate dialog (if shift -1 1))
         # The query is edited where the caret stands, as every other field is.
         (search-caret-key? dialog code ctrl alt)
-        (picker-search-key dialog code :ctrl ctrl :alt alt)
+        (picker-search-key model dialog code :ctrl ctrl :alt alt)
         (and (index-of code [:left :right]) (not ctrl) (not alt) (dialog :tabs))
         (let [d (if (= code :left) -1 1)]
           (when (< -1 (+ (dialog :tab) d) (length (dialog :tabs))) (picker-tab-mutate dialog d)))
         (and (dialog :searchable) (or (= code :backspace) (and ctrl (index-of code ["u" "w"])) (field/printable? code :ctrl ctrl :alt alt)))
-        (picker-search-key dialog code :ctrl ctrl :alt alt)
+        (picker-search-key model dialog code :ctrl ctrl :alt alt)
         # No search to take them: say so, rather than drop them unseen.
         (or editing-aside (and (not (dialog :searchable)) (field/printable? code :ctrl ctrl :alt alt)))
         (do (put dialog :typed-aside true)
@@ -3120,11 +3151,6 @@
   (unless (current model) (put model :dialog-fullscreen nil))
   r)
 
-(defn say-paste-cut
-  "Say in DIALOG that a paste did not fit, its field holding MOST characters."
-  [model dialog most]
-  (composer/show-status model (string "Pasted text cut: this field holds at most " (util/grouped most) " characters") :about dialog))
-
 (defn picker-dialog-paste
   "Route pasted TEXT to the open dialog as one typed line, at its field's or
   its search's caret.  True when it landed."
@@ -3135,11 +3161,11 @@
     (cond
       (sheet? dialog) (do ((dialog :paste) model dialog line) true)
       (dialog :input-label)
-      (do (when (dialog-input-insert dialog line) (say-paste-cut model dialog (dialog :input-max))) true)
+      (do (when (dialog-input-insert dialog line) (say-field-full model dialog (dialog :input-max) true)) true)
       (and (dialog :step) (not= :provider (dialog :step)) (not (dialog :searchable))) nil
       (dialog :searchable)
       (let [f @{:text (or (dialog :search) "") :caret (picker-search-caret dialog)}]
-        (when (insert-held f line (dialog :search-max)) (say-paste-cut model dialog (dialog :search-max)))
+        (paste-search model dialog f line (dialog :search-max))
         (picker-search-mutate dialog (f :text))
         (put dialog :search-caret [(dialog :search) (f :caret)])
         (picker-notify-highlight model dialog)

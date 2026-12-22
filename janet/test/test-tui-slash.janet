@@ -7129,4 +7129,28 @@
   (def seconds (- (os/clock :monotonic) took))
   (check (< seconds 2) (string "940 characters, each command: " seconds " s")))
 
+(deftest "a command's line typed or pasted into a list's or a sheet's search is held whole, and a search with no room says so"
+  (def ran @[])
+  (def was (m/slash-commands "zz-long"))
+  (put m/slash-commands "zz-long" (fn [model args] (array/push ran args) nil))
+  (def question (string/trim (string/repeat "what is the last word " 12)))
+  (each make [(fn [model] (dialog/open-picker-dialog model "Models" [(dialog/picker-row :label "One" :value 1)] (fn [&] nil) :searchable true))
+              (fn [model] (sheet/open-list-sheet model "Things" @[@{:label "One" :value 1}] (fn [i] [["x"]]) [["esc" "close"]]))]
+    (each put-in [type-string (fn [model text] (frame/update model (msg/paste text)))]
+      (def model (frame-model 100 30))
+      (make model)
+      (put-in model (string "/zz-long " question))
+      (check (not (string/find "holds at most" (status-said model))) (status-said model))
+      (press model :enter)
+      (check (= question (last ran)) (string/format "ran with %j" (last ran)))
+      (def model (frame-model 100 30))
+      (make model)
+      (type-string model (string/repeat "q" 128))
+      (check (= "" (status-said model)) (status-said model))
+      (type-string model "q")
+      (check (= "This field holds at most 128 characters" (status-said model)) (status-said model))
+      (check (rows-carry? (frame/compose-frame model) "This field holds at most 128 characters") "on screen")))
+  (check (= 4 (length ran)))
+  (put m/slash-commands "zz-long" was))
+
 (finish)

@@ -165,7 +165,7 @@
   Backspace, Delete, Ctrl+U/W/K, Ctrl+A/E/B/F, Alt+B/F/D and, but on a
   stacked sheet (where they open and close the item), Left and Right.
   SEARCH gets the edited query."
-  [sheet k search]
+  [model sheet k search]
   (def code (k :code))
   (def ctrl (msg/mod-contains (k :mod) msg/mod-ctrl))
   (def alt (msg/mod-contains (k :mod) msg/mod-alt))
@@ -177,7 +177,7 @@
                      (and alt (index-of code ["b" "f" "d"]))
                      (and (not (sheet :stacked)) (index-of code [:left :right])))))
     (def f @{:text query :caret (query-caret sheet)})
-    (field/key f code :ctrl ctrl :alt alt :max keys/max-dialog-search-chars)
+    (dialog/type-into model sheet f code (dialog/search-room query keys/max-dialog-search-chars) :ctrl ctrl :alt alt)
     (unless (= (f :text) query) (search (f :text)))
     (put sheet :query-caret [(sheet :query) (f :caret)])
     true))
@@ -712,7 +712,7 @@
                                                 ((sheet :on-enter) model sheet i))
     # In a search a space is one of its words, unless the row is picked.
     (and (= code " ") (sheet :on-space) (space-acts? sheet)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-space) model sheet i))
-    (sheet-type-query sheet k |(list-sheet-search sheet $)) nil
+    (sheet-type-query model sheet k |(list-sheet-search sheet $)) nil
     (= code :escape)
     # Stacked, the detail stands where the list was: Esc goes back to the
     # list first.  The search cleared, the selection stays on its item.
@@ -744,8 +744,7 @@
   (put sheet :key list-sheet-key)
   (put sheet :paste (fn [model sheet line]
                       (def f @{:text (sheet :query) :caret (query-caret sheet)})
-                      (when (dialog/insert-held f line keys/max-dialog-search-chars)
-                        (dialog/say-paste-cut model sheet keys/max-dialog-search-chars))
+                      (dialog/paste-search model sheet f line keys/max-dialog-search-chars)
                       (list-sheet-search sheet (f :text))
                       (put sheet :query-caret [(sheet :query) (f :caret)])))
   (put sheet :wheel (fn [model sheet delta x y]
