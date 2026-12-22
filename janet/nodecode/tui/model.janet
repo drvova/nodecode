@@ -664,14 +664,20 @@
   # room: rather than blank rows under the summary (more than the one the
   # band ends on), its first row counts the rows above it, and the rows
   # under the count still short of its end show the rows it stepped past
-  # (the count says the line goes on above them).
+  # (the count says the line goes on above them).  With only blank rows
+  # above (the first prompt's pad) there is nothing to count: the row is
+  # the content's.
   (when (and (empty? prefix) (pos? top) (> room 1) (band-window-at-bottom? w))
     (def pad (- (+ top room) (w :count)))
     (cond
       (and (pos? pad) (> (+ pad (band-trailing-blanks w)) 1))
-      (do (-- room)
-        (set top (min top (- ((band-window-ending w) :count) room)))
-        (array/push prefix [:hidden (band-rows-lines w 0 top)]))
+      (let [end ((band-window-ending w) :count)
+            counted-top (min top (- end (dec room)))]
+        (if (all blank-band-row? (band-window-range w 0 counted-top))
+          (set top (max 0 (min top (- end room))))
+          (do (-- room)
+            (set top counted-top)
+            (array/push prefix [:hidden (band-rows-lines w 0 top)]))))
       # Nor does it open on a row that shows nothing of a reply (a blank,
       # an earlier turn's summary) with text above it: the rows over it
       # would be hidden unsaid.  The row counts them instead, as a window

@@ -1724,4 +1724,30 @@
   (def rows (screen 80 24 [long]))
   (check (index-of "in it" rows) (string/format "80x24 wraps it: %q" rows)))
 
+(deftest "band: a first prompt and its reply whole on screen have no count of the lines above, blank rows alone hidden"
+  (def words "Please write a short greeting for the people who will come to the meeting next week and keep it to one friendly line")
+  (defn screen [w h prompt]
+    (def model (m/make-model :session-id "s-whole"))
+    (frame/update model (msg/window-size w h))
+    (def meta {"turn_id" "t1" "occurred_at" "2026-12-20T04:38:00Z"})
+    (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" prompt}] "disposition" "started" "role" "user"} "metadata" meta})
+    (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" "Hi there."}} "metadata" meta})
+    (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" meta})
+    (put model :session-title "Zed")
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  (each [w h prompt opens] [[30 22 words "Please write a short"] [30 23 words "Please write a short"]
+                            [30 24 words "Please write a short"] [30 25 words "Please write a short"]
+                            [30 28 (string/repeat "some words here " 14) "some words here some"]
+                            [30 33 (string/repeat "some words here " 14) "some words here some"]]
+    (def rows (screen w h prompt))
+    (check (index-of opens rows) (string/format "%dx%d shows the prompt's first line: %q" w h rows))
+    (check (index-of "Hi there." rows) (string/format "%dx%d shows the reply: %q" w h rows))
+    (check (not (find |(string/find "↑ " $) rows)) (string/format "%dx%d counts no lines above: %q" w h rows)))
+  # The prompt out of sight is still counted.
+  (def rows (screen 30 14 words))
+  (check (find |(string/has-suffix? "lines above" $) rows) (string/format "30x14 counts the prompt above: %q" rows)))
+
 (finish)
