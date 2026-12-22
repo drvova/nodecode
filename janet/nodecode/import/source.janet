@@ -16,6 +16,10 @@
 (import ./text)
 
 (def source-kinds "The kinds a repository source carries." ["skills" "mcp"])
+(def- git-hosts
+  "The hosts whose repositories are named without https:// too, as an
+  address copied from a page or a remote reads."
+  ["github.com" "gitlab.com" "bitbucket.org" "codeberg.org"])
 (def source-marker "The file a fetched source keeps its URL and commit in." ".source")
 
 (defn- name-segment? [s]
@@ -34,6 +38,8 @@
   "TEXT as a repository: {:url :name :ref :path}, NAME the host/owner/repo it
   is kept under, REF what #REF names, PATH the folder of it named after the
   repository; nil when TEXT names none -- a world, or a path that is there.
+  A known git host's address with no https:// (`github.com/owner/repo/')
+  is read as the URL it is short for, unless its first part is a folder here.
   An https URL that is no repository's is an error, never a path.  OWNER/REPO
   -- two parts, no more: a third is a folder, `github:' or a URL names a
   repository's folder -- is GitHub's only where it can be no path: neither
@@ -47,6 +53,10 @@
     (def hash (string/find "#" s))
     (var ref (when hash (string/slice s (inc hash))))
     (def s (if hash (string/slice s 0 hash) s))
+    (def head (first (segments s "/")))
+    (defn here? [p] (util/exists? (util/resolve-path p base)))
+    (def s (if (and head (string/has-prefix? head s) (index-of (string/ascii-lower head) git-hosts) (not (here? head)))
+             (string "https://" s) s))
     (defn bare [repo] (if (and (> (length repo) 4) (= ".git" (string/ascii-lower (string/slice repo -5)))) (string/slice repo 0 -5) repo))
     (defn named [url host owner repo path]
       (def repo (bare repo))
@@ -72,8 +82,8 @@
       (string/has-prefix? "github:" s)
       (or (github (segments (string/slice s 7) "/")) (text/fail s " names no repository: github:OWNER/REPO"))
       (and (not (index-of (s 0) [46 47 126])) (= 2 (length (segments s "/")))
-           (not (util/exists? (util/resolve-path s base)))
-           (not (util/dir? (util/resolve-path (first (segments s "/")) base))))
+           (not (here? s))
+           (not (util/dir? (util/resolve-path head base))))
       (when-let [src (github (segments s "/"))]
         (merge src @{:bare s :base (or base (os/cwd))})))))
 

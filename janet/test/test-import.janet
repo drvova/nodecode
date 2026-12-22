@@ -1171,4 +1171,19 @@ mcp_servers:
                       ", and https://github.com/nope/deeper could not be read: no such repository, or it is private")
               e) e)))
 
+(deftest "a git host's address with no https:// is the repository it names, unless a folder of that name is here"
+  (def [home box] (fresh))
+  (each [typed url ref path] [["github.com/foo/bar/" "https://github.com/foo/bar" nil nil]
+                              ["gitlab.com/a/b" "https://gitlab.com/a/b" nil nil]
+                              ["GitHub.com/foo/bar.git#v1" "https://GitHub.com/foo/bar" "v1" nil]
+                              ["github.com/foo/bar/tree/main/skills" "https://github.com/foo/bar" "main" "skills"]]
+    (def src (source/parse-source typed box))
+    (check (= [url ref path] [(get src :url) (get src :ref) (get src :path)]) (string/format "%s: %j" typed src)))
+  (each typed ["github.com/foo" "codeberg.org"]
+    (def e (string (try (do (source/parse-source typed box) "read") ([e] e))))
+    (check (string/has-prefix? (string "https://" typed " names no repository: https://HOST/OWNER/REPO") e) e))
+  (check (nil? (source/parse-source "example.com/a/b" box)) "another first part is a folder's name")
+  (util/mkdirp (util/path-join box "github.com"))
+  (check (nil? (source/parse-source "github.com/foo/bar" box)) "a folder that is here is the folder"))
+
 (finish)
