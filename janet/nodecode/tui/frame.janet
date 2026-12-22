@@ -1151,8 +1151,10 @@
       # its last chunk says so, with the name it goes by when it has no title.
       (when-let [start (p "rewound_to_start")]
         (put model :rewound-to-start true)
-        (unless (or (p "title") (paint/session-display-title model nil))
-          (put model :session-label (format/text? (start "name")))))
+        # The name the gateway lists it by: one a model wrote from the turns
+        # taken back is gone with them.
+        (when-let [name (and (nil? (format/text? (p "title"))) (format/text? (start "name")))]
+          (put model :session-label name)))
       (note-rewound-start model)
       # A session opened after an eviction its newest round came before:
       # that round's occupancy counted the evicted turns, so the header

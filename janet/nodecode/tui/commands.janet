@@ -1306,7 +1306,9 @@
   (default refuse |(show model $ :error-p true))
   # An unnamed session goes by its first prompt, which a move to the start
   # takes off the screen: the header keeps the name it went by.
-  (def name (paint/session-display-title model nil))
+  # One a model wrote may go with the turns: the replay says what it goes
+  # by then.
+  (def name (unless (format/text? (model :session-title)) (paint/session-display-title model nil)))
   (lane-call model cmd (fn [model r]
                          (if (= "accepted" (r "status"))
                            # Held: the rewound prompt fills the composer,
