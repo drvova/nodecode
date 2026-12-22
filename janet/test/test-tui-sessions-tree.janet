@@ -1947,4 +1947,17 @@
   (check (= "s-f2" (m/session-id model)) (string "/resume with its name opens it, not its parent: " (m/session-id model)))
   (set commands/api-call was))
 
+(deftest "sessions: a slip of a session's name says the name in the case the list shows it"
+  (def was commands/api-call)
+  (def es @[@{"id" "s-FINCASE0" "title" "Fin"} @{"id" "s-OTHER000" "title" "Flows main"}])
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (= path "/api/gateway/sessions?limit=300") (map |(table/clone $) es)
+                                         @{:error "not found"}))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  ((commands/handlers "sessions") model "Finn")
+  (def said (get-in model [:composer-status :text] ""))
+  (check (= "No session named “Finn”: did you mean “Fin”? /sessions alone lists them" said) said)
+  (set commands/api-call was))
+
 (finish)

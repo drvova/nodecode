@@ -1105,10 +1105,11 @@
   (def lists (string "/" said " alone lists them"))
   (defn refuse [&opt why] (composer/refuse-line model line (or why (verbs/no-such-text "session" typed lists))))
   (var by-id @{})
-  # The name its row in the list shows.
-  (defn listed-name [e]
+  # The name its row in the list shows, and the same in lower case.
+  (defn shown-name [e]
     (when-let [t (session-row-name by-id e)]
-      (string/ascii-lower (util/first-line (string/trim t)))))
+      (util/first-line (string/trim t))))
+  (defn listed-name [e] (when-let [t (shown-name e)] (string/ascii-lower t)))
   (defn refuse-unknown [&opt entries]
     (if short
       # The s- every id starts with is not counted: say so when it was typed.
@@ -1117,8 +1118,7 @@
                                           (if (string/has-prefix? "s-" (string/ascii-lower typed)) " after s-" ", or part of a name") "; " lists)))
       # A slip of a listed name (`say hii') names the session it likely meant.
       (refuse (verbs/no-such-text "session" typed lists
-                                  :near (verbs/nearest-words (string/ascii-lower typed)
-                                                             (filter identity (map listed-name (or entries []))))))))
+                                  :near (get (verbs/resolve-choice typed (filter identity (map shown-name (or entries [])))) 1)))))
   (defn by-name [entries]
     (set by-id (tabseq [e :in entries] (e "id") e))
     (def want (string/ascii-lower typed))
