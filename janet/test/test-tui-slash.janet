@@ -7275,4 +7275,22 @@
     (press model :escape)
     (check (= "" (editor/value (model :editor))) "the composer is as it was")))
 
+(deftest "after a model switch the header and footer measure by the new model's window, as /context does"
+  (def was (config/get-in ["providers" "mock" "models"]))
+  (config/set-in! ["providers" "mock" "models"] [{"id" "w-wide" "context_window" 1000000} {"id" "w-short" "context_window" 200000}])
+  (defer (config/set-in! ["providers" "mock" "models"] was)
+    (def model (frame-model 100 30))
+    (def state (model :state))
+    (put state :session-usage @{:input 1 :output 1})
+    (each [ran next share] [["w-wide" "w-wide" "0.5%/1M"] ["w-wide" "w-short" "2.6%/200k"] ["w-short" "w-wide" "0.5%/1M"]]
+      (put state :context-usage @{:input 5200 :cached 0 :cache-write 0 :provider "mock" :model ran})
+      (put model :target {"provider" "mock" "model" next})
+      (def parts (map first (paint/header-status-parts model)))
+      (check (= share (first parts)) (string/format "%s then %s: %j" ran next parts))
+      (def meter (string/join (map |($ :text) (paint/context-gauge-segs model 24))))
+      (check (string/find (first (string/split "/" share)) meter) meter))
+    # A model whose window nobody knows has the count alone, no other's window.
+    (put model :target {"provider" "mock" "model" "w-unlisted"})
+    (check (= "ctx 5.2k" (first (first (paint/header-status-parts model)))) (string/format "%j" (paint/header-status-parts model)))))
+
 (finish)

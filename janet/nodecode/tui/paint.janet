@@ -43,13 +43,11 @@
 
 (def- window-memo @{})
 (defn context-window
-  "The window of the model the newest round ran on (CONTEXT-USAGE's
-  :provider and :model), as its sources declare it (upstream's
-  model-context-tokens: the variable, the operator's row, the listing, the
-  catalog), nil when none knows it; read at most every 5 seconds a model."
-  [context-usage]
-  (def p (get context-usage :provider))
-  (def mid (get context-usage :model))
+  "The window of provider P's model MID, as its sources declare it
+  (upstream's model-context-tokens: the variable, the operator's row, the
+  listing, the catalog), nil when none knows it; read at most every 5
+  seconds a model."
+  [p mid]
   (when (and p mid)
     (def key [p mid])
     (def now (os/clock :monotonic))
@@ -95,13 +93,18 @@
   "[used window estimated]: the tokens the window holds -- /context's count
   while one is held (after an /evict or a head move, :estimate), else what
   the newest round placed and the reply it wrote, which the next request
-  carries too (as context-view counts them) -- and that model's window (else, held with
+  carries too (as context-view counts them) -- and the window of the model
+  the next request goes to, the one the footer names and /context measures
+  by; no target read yet, the newest round's model's (else, held with
   /context's count, the window it named)."
-  [state]
-  (def usage (state :context-usage))
+  [model]
+  (def usage (get-in model [:state :context-usage]))
+  (def target (or (model :target) {}))
   (def estimate (get usage :estimate))
   [(or estimate (+ (ig/context-occupancy-tokens usage) (or (get usage :output) 0)))
-   (or (context-window usage) (when estimate (get usage :estimate-window)))
+   (or (if (target "model") (context-window (target "provider") (target "model"))
+         (context-window (get usage :provider) (get usage :model)))
+       (when estimate (get usage :estimate-window)))
    (truthy? estimate)])
 
 (defn header-status-parts
@@ -116,7 +119,7 @@
   (def state (model :state))
   (def session (state :session-usage))
   (when session
-    (def [used window estimated] (context-occupancy state))
+    (def [used window estimated] (context-occupancy model))
     (def share (and window (pos? window) (/ used window)))
     (def past (and share (>= share context-eviction-trigger-ratio)))
     (def near (and share (>= share 0.75)))
@@ -372,7 +375,7 @@
   # Away from the organism the session's figures stand still: no meter
   # beside the word that says so.
   (when (and (state :session-usage) (not (model :disconnected)))
-    (def [used window estimated] (context-occupancy state))
+    (def [used window estimated] (context-occupancy model))
     (def pct (and window (pos? window) (pos? used)
                   (string " " (if estimated "~" "") (format-occupancy-percent used window))))
     # Six cells of meter at least, and its percent beside it.
@@ -491,7 +494,7 @@
   (def usage (state :usage))
   (when usage
     (def text (and (= :developer (model :tool-detail)) (ig/usage-meter-text usage)))
-    (def [used window estimated] (context-occupancy state))
+    (def [used window estimated] (context-occupancy model))
     (def percent (and window (pos? used) (min 999 (math/floor (/ (* used 100) window)))))
     [;(if text [(seg :text text :tone :muted :dim true)] [])
      ;(if (and percent (>= percent 75))
