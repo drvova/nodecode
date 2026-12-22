@@ -171,9 +171,12 @@
                          (cond
                            (nil? text) (do (dialog/set-dialog model nil) (leave model setup))
                            # Nothing pasted and nothing to keep: said under the
-                           # title, where the next keystroke takes it back.
+                           # field, where the next keystroke takes it back.  An
+                           # earlier token's refusal goes, as an answer's would.
                            (and secret (empty? text) (or (not set) (setup :check-failed)))
-                           (dialog/dialog-input-refuse d (string "Paste the " noun " first"))
+                           (do
+                             (when (setup :said) (put setup :said nil) (refresh model setup))
+                             (dialog/dialog-input-refuse (dialog/current model) (string "Paste the " noun " first")))
                            (act model setup |(cs/reply $ text)))))
       d)
     (= :check (setup :step))

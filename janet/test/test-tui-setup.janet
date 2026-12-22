@@ -1597,4 +1597,26 @@
       (press model :escape)
       (press model :escape))))
 
+(deftest "gateway setup: Enter on the empty field after a refused token says that alone, the older refusal gone"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (slack-organism)))
+  (defer (set channel-setup/make-call saved)
+    (each [w h] [[80 24] [30 10]]
+      (def model (frame-model w h))
+      (channel-setup/open-channel-setup model "slack")
+      (settle model |(and $ ($ :input-label)))
+      (type-string model "abc")
+      (press model :enter)
+      (settle model |(and $ ($ :input-label) (frame-carries? model "That is not a bot")))
+      (check (frame-carries? model "That is not a bot") (string w "x" h ": the token is refused"))
+      (press model :enter)
+      (check (frame-carries? model "Paste the bot token") (string w "x" h ": the empty Enter is refused"))
+      (check (not (frame-carries? model "That is not a bot"))
+             (string w "x" h ": one refusal at a time\n" (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n")))
+      # The next keystroke takes it back.
+      (type-string model "x")
+      (check (not (frame-carries? model "Paste the bot token")) (string w "x" h ": an edit clears it"))
+      (check (frame-carries? model "Bot token  *") "the field takes the typing")
+      (press model :escape))))
+
 (finish)
