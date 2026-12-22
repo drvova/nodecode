@@ -73,6 +73,16 @@
     (string/format "%j: a NAME is letters, digits, `.', `_' and `-'" (string name))
     (= "restore" (string/ascii-lower name)) "`restore' names the pointer, not a snapshot"))
 
+(defn new-image-name-refusal
+  "Why a snapshot cannot be given NAME now, or nil: image-name-refusal's
+  reasons, and the words /snapshots reads as something else (`switch fresh'
+  runs the folder, `switch help' asks for the usage).  One that has such a
+  name already keeps it, to be listed, renamed or deleted."
+  [name]
+  (or (image-name-refusal name)
+      (when (index-of (string/ascii-lower name) ["fresh" "help"])
+        (string "`" (string/ascii-lower name) "' is a word the snapshots keep for themselves"))))
+
 (defn image-directory [name] (util/path-join (images-directory) name))
 (defn image-path "The frozen organism NAME boots from." [name] (util/path-join (image-directory name) "organism.jimage"))
 (defn manifest-path [name] (util/path-join (image-directory name) "manifest.json"))
@@ -208,7 +218,7 @@
   "Keep snapshot NAME under NEW instead: its directory moved, its manifest and
   a restore pointer naming it following. Returns words."
   [name new]
-  (when-let [r (or (image-name-refusal name) (image-name-refusal new))] (error r))
+  (when-let [r (or (image-name-refusal name) (unless (= name new) (new-image-name-refusal new)))] (error r))
   (unless (util/dir? (image-directory name)) (error (string "no snapshot named " name " is kept here")))
   (if (= name new)
     (string "snapshot " name " keeps its name")
@@ -270,7 +280,7 @@
 (defn image-save-refusal
   "Why this organism cannot freeze itself as snapshot NAME, or nil."
   [name]
-  (or (image-name-refusal name)
+  (or (new-image-name-refusal name)
       (unless (organism/state :store) "only a booted organism takes a snapshot; this process runs none")))
 
 (defn- when-idle

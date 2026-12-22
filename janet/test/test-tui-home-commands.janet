@@ -4629,6 +4629,24 @@ print(json.dumps(res))
   (press model :escape)
   (each name ["help" "list"] (util/rm-rf (paths/profile-home name))))
 
+(deftest "/snapshots rename refuses fresh and help, words its verbs read as something else"
+  (def model (frame-model 100 30))
+  (def was commands/snapshot-names)
+  (def was-admin commands/admin-call)
+  (def asked @[])
+  (set commands/snapshot-names (fn [] @["before-tests"]))
+  (set commands/admin-call (fn [model op args then] (array/push asked op)))
+  (each [new word] [["fresh" "fresh"] ["Fresh" "fresh"] ["HELP" "help"] ["restore" "restore"]]
+    (def line (string "/snapshots rename before-tests " new))
+    (run-line model line)
+    (check (string/find (string word " is a word the snapshots keep for themselves") (string/ascii-lower (status-said model)))
+           (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line " stays on the line"))
+    (history/replace-composer-text model ""))
+  (check (empty? asked) "nothing sent")
+  (set commands/admin-call was-admin)
+  (set commands/snapshot-names was))
+
 (deftest "/profile with a home's name misspelt names the home it nearly spells, as a profile or verb"
   (def model (frame-model 100 30))
   (each [line said] [["/profile defualt" "No profile or verb named “defualt”: did you mean “default”? /profile lists the homes, /profile help the verbs"]

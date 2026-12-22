@@ -137,6 +137,18 @@
   (cells/remove-cell "ticker")
   (images/switch-image nil))
 
+(deftest "a snapshot cannot be given a word /snapshots reads as something else; one that has it already can be renamed"
+  (each word ["fresh" "Help"]
+    (check (string/find "is a word the snapshots keep" (try (images/save-image word) ([e] (string e)))) word))
+  (images/save-image "plain")
+  (check (string/find "is a word the snapshots keep" (try (images/rename-saved-image "plain" "fresh") ([e] (string e)))))
+  # Named before the word was kept.
+  (os/rename (images/image-directory "plain") (images/image-directory "fresh"))
+  (check (index-of "fresh" (images/saved-image-names)) "still listed")
+  (check (string/find "renamed plain" (images/rename-saved-image "fresh" "plain")) "and renamed away")
+  (images/delete-saved-image "plain")
+  (images/switch-image nil))
+
 (deftest "names, builds and broken images are refused"
   (check (string/find "letters, digits" (try (images/save-image "no/slash") ([e] e))))
   (check (string/find "names the pointer" (try (images/save-image "restore") ([e] e))))

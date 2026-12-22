@@ -1754,16 +1754,17 @@
 # -------------------------------------------------------------- snapshots
 
 (defn- snapshot-name-refusal
-  "Why NAME cannot name a snapshot, in the field's words: the store's
+  "Why a snapshot cannot be given NAME, in the field's words: the store's
   reasons, its CLI manual's quoting left out."
   [name]
-  (def why (images/image-name-refusal name))
+  (def why (images/new-image-name-refusal name))
   (cond (nil? why) nil
         (string/find "needs a NAME" why) "Type a name first"
         (string/find "letters, digits" why) "Letters, digits, . _ and - only"
         (string/find "starts with" why) "A name starts with a letter or a digit"
         (string/find "longer than" why) "At most 64 characters"
-        (string/find "pointer" why) "restore is a word the snapshots keep for themselves"
+        (or (string/find "pointer" why) (string/find "a word" why))
+        (string (string/ascii-lower name) " is a word the snapshots keep for themselves")
         (util/capitalized (string/trim why))))
 
 (varfn snapshot-details "Each snapshot's {:saved MS :bytes N :fault KIND}, by name (images/saved-image-details)." []
@@ -1889,7 +1890,7 @@
                                   # Its own name: nothing to rename, said in place.
                                   (= text (r :value)) (refuse "That is its name already: type a new one")
                                   # A name the store refuses stays in the field to fix.
-                                  (images/image-name-refusal text) (refuse (snapshot-name-refusal text))
+                                  (snapshot-name-refusal text) (refuse (snapshot-name-refusal text))
                                   (do (dialog/set-dialog model nil)
                                       (admin-call model "image-rename" [(r :value) text]
                                                   (fn [model out error-p]
@@ -1981,8 +1982,8 @@
     (= verb "delete") (delete-snapshot-asked model name args)
     (= verb "rename")
     (let [new (words 2)]
-      (if-let [why (images/image-name-refusal new)]
-        (refuse-args model "snapshots" args (snapshot-name-refusal new))
+      (if-let [why (snapshot-name-refusal new)]
+        (refuse-args model "snapshots" args why)
         (admin-call model "image-rename" [name new]
                     (fn [model out error-p]
                       (if error-p (show model (util/capitalized (string/trim out)) :error-p true)

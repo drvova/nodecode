@@ -698,7 +698,7 @@
 (defn cmd-snapshot [o]
   (when (> (length (o :rest)) 1) (refuse 2 "snapshot takes one NAME at most: nodecode snapshot [NAME]"))
   (def name (or (get (o :rest) 0) (images/dated-image-name)))
-  (when-let [r (images/image-name-refusal name)] (refuse 2 r))
+  (when-let [r (images/new-image-name-refusal name)] (refuse 2 r))
   (with-organism (paths/store-path)
     (fn [conn]
       (if conn (admin-call conn "image-save" [name])

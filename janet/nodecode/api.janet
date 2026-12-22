@@ -3031,16 +3031,16 @@
            (when (img :saved) (put out "running_saved" (img :saved))))
          out))
 
-(defn- image-name [req what]
+(defn- image-name [req what &opt refusal]
   (def name ((request-json req) "name"))
-  (def why (images/image-name-refusal name))
+  (def why ((or refusal images/image-name-refusal) name))
   (when why (refuse 400 "invalid_request" (if (string? name) why (string what " takes {\"name\": NAME}"))))
   name)
 
 (route "/api/gateway/images/save"
        (fn [req]
          (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "save is a POST"))
-         @{"text" (images/save-image (image-name req "save"))}))
+         @{"text" (images/save-image (image-name req "save" images/new-image-name-refusal))}))
 
 (route "/api/gateway/images/restore"
        (fn [req]
