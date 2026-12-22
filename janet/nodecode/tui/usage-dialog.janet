@@ -109,7 +109,7 @@
                      (and (dictionary? usage) (usage :error)) (usage :error)))
   (cond
     (nil? usage) @[(put (r "Adding it up…" "") :pending true)]
-    failure @[(r "Could not read usage" (string failure) :mark "×" :tone :danger)]
+    failure @[(dialog/unread-row "Could not read usage" failure :key (if report "" range) :value (unless report :again))]
     # A range nothing ran in says so in its headline alone: no table of
     # zeros under it.
     (and (not report) (usage/nothing-ran? usage))
@@ -266,11 +266,21 @@
       (dialog/register-picker-tabs d (seq [[id word] :in usage-tabs] {:label word :value id})
                                    (find-index |(= range ($ 0)) usage-tabs))
       (dialog/picker-seat-top d)
-      (each id [range ;(filter |(not= $ range) (map first usage-tabs))]
-        (dialog-read model d (string "/api/gateway/usage?range=" id)
-                     (fn [model value]
-                       (replace-rows d [;(filter |(not= id ($ :key)) (d :rows))
-                                        ;(usage-dialog-rows model id value)]))))
+      (defn show [model id value]
+        (replace-rows d [;(filter |(not= id ($ :key)) (d :rows)) ;(usage-dialog-rows model id value)]))
+      # The ranges whose read failed are read again.
+      (defn read [model ids]
+        (put d :refresh nil)
+        (def failed @[])
+        (each id ids
+          (show model id nil)
+          (dialog-read model d (string "/api/gateway/usage?range=" id)
+                       (fn [model value]
+                         (when (get value :error)
+                           (array/push failed id)
+                           (put d :refresh (fn [model] (read model failed))))
+                         (show model id value)))))
+      (read model [range ;(filter |(not= $ range) (map first usage-tabs))])
       (dialog-account-read model d |(usage-account-rows model $))
       d)))
 

@@ -89,7 +89,7 @@
   (commands/open-sessions-dialog model)
   (def d (dialog/current model))
   (check (= "Sessions" (d :title)))
-  (check (= "not connected" (d :empty-label)))
+  (check (= "Could not read the sessions: not connected" (get-in (dialog/picker-visible-rows d) [0 :label])))
   (check (deep= @["This folder" "All"] (map |($ :label) (d :tabs))) "opens on This folder, Tab reaching All"))
 
 

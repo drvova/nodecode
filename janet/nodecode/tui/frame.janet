@@ -1070,6 +1070,15 @@
   [model]
   (when-let [d (dialog/current model)] (when (d :refresh) ((d :refresh) model))))
 
+(defn- say-back
+  "The gateway is back: what was refused while it was away, said in the
+  composer, on the open dialog or under its field, no longer waits for that."
+  [model]
+  (def d (or (dialog/current model) @{}))
+  (each [at key] [[(or (composer/active-status model) @{}) :text] [d :subtitle] [d :input-context]]
+    (when-let [text (gw/back-now (at key))] (put at key text)))
+  (when-let [[text & more] (d :flash) now (gw/back-now text)] (put d :flash [now ;more])))
+
 (defn- drop-rewound-note "Take note-rewound-start's line off MODEL's transcript." [model]
   (ig/remove-transcript-rows (model :state) |(get-in $ [:metadata "rewound"])))
 
@@ -1915,6 +1924,9 @@
       (composer/show-status model "Lost the connection to the gateway · reconnecting…"))
     :gateway-reattached
     (do (put model :disconnected nil)
+      # A word of the outage said over a refusal gives it back.
+      (when-let [over (get (composer/active-status model) :over)] (put model :composer-status over))
+      (say-back model)
       # A refusal nobody has read yet stands; what was said of the outage goes.
       (def said (composer/active-status model))
       (def refusal (and said (said :error-p) (not (said :outage))))
@@ -1922,8 +1934,12 @@
       (account-meter/refresh model)
       (refresh-open-panel model)
       (unless (or (waiting/say-lost model) (and refusal (= said (model :composer-status)))) (composer/show-status model "Reconnected")))
-    :status (do (composer/show-status model (m :text) :error-p (m :error-p))
-              (when-let [said (and (model :disconnected) (model :composer-status))] (put said :outage true)))
+    :status (let [was (or (composer/active-status model) {})
+                  refusal (if (was :outage) (was :over) (when (was :error-p) was))]
+              (composer/show-status model (m :text) :error-p (m :error-p))
+              (when-let [said (and (model :disconnected) (model :composer-status))]
+                (put said :outage true)
+                (put said :over refusal)))
     :slash-output (do (when (and (m :line) (empty? (editor/value (model :editor))))
                        (history/replace-composer-text model (composer/fold-composer-pastes model (m :line))))
                      (show-answer model (m :text) (m :error-p) (m :title)) (render-state model))

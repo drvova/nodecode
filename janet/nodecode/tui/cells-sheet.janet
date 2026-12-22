@@ -190,13 +190,14 @@
     (when (and (= tab :hub) (s :hub-stale))
       (sheet/sheet-flash s (string "This is the copy last read: " (s :hub-stale)) :muted)))
   (var wanted choose)
+  (var read nil)
   (defn load [model answer]
     (def named (when (and wanted (= s (dialog/current model)) (not (answer :error)))
                  (def pick wanted)
                  (set wanted nil)
                  (pick model (or (answer "cells") []))))
     (when (= s (dialog/current model))
-      (if (answer :error) (put s :empty-label (answer :error))
+      (if (answer :error) (do (put s :empty-label (answer :error)) (put s :refresh read))
         (do (def chosen (sheet/list-sheet-chosen s))
             (def was (or named (when (and (= :home (s :tab)) chosen (chosen :row)) (chosen :value))))
           (put s :home-items @[(new-cell-item) ;(cell-items answer)])
@@ -215,6 +216,7 @@
   (defn load-hub [model answer]
     (when (= s (dialog/current model))
       (put s :hub-failed (or (answer :error) (answer "error")))
+      (when (s :hub-failed) (put s :refresh read))
       (put s :hub-stale (answer "stale"))
       (put s :hub-items (if (s :hub-failed) @[] (hub-items answer)))
       (when (= :hub (s :tab)) (show :hub))))
@@ -268,8 +270,11 @@
          (switch model s {"name" (item :value) "on" true "commit" (get-in item [:row "commit"])}
                  (string "Installing " (item :value) " from the hub…"))
          (api-call model "GET" "/api/gateway/cells/hub" nil load-hub)))
-  (api-call model "GET" "/api/gateway/cells" nil load)
-  (api-call model "GET" "/api/gateway/cells/hub" nil load-hub)
+  (set read (fn [model]
+              (put s :refresh nil)
+              (api-call model "GET" "/api/gateway/cells" nil load)
+              (api-call model "GET" "/api/gateway/cells/hub" nil load-hub)))
+  (read model)
   nil)
 
 # ------------------------------------------------------------ /generations

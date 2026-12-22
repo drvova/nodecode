@@ -478,12 +478,16 @@
     :hint "esc/← back  ↑↓ scroll"
     :on-arrow context-left-back
     :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model "")))))
-  (defn take [v]
+  (defn take [v read]
     (def text (string/trimr (string (or (v "text") ""))))
     (set lines (if (or (v :error) (empty? text)) [] (string/split "\n" text)))
     (put d :bar-room nil)
-    (fill-late d (seq [l :in lines] (row :label l)) (or (v :error) "No rounds yet")))
-  (if v (take v) (context-call model "time" (fn [model v] (take v)))))
+    (if (v :error) (dialog/read-failed d "Could not read the rounds" (v :error) read)
+      (fill-late d (seq [l :in lines] (row :label l)) "No rounds yet")))
+  (defn read [model]
+    (put d :refresh nil)
+    (context-call model "time" (fn [model v] (take v read))))
+  (if v (take v read) (read model)))
 
 (defn- open-context-list
   "/context's list, open at once and filled when its read is answered:
@@ -534,7 +538,7 @@
              (fill-late ctx rows "Reading…"))
       # Figures read before stay as they were.
       cur nil
-      (v :error) (fill-late ctx [] (v :error))
+      (v :error) (dialog/read-failed ctx "Could not read the context" (v :error) (ctx :refresh))
       open (do (dialog/set-dialog model nil)
              (show model (v "text") :title "/context"))))
   (defn ask [model] (context-call model "" take))
@@ -736,9 +740,8 @@
     (put d :refresh nil)
     (api-call model "POST" "/api/gateway/doctor" {}
               (fn [model v]
-                (when (v :error) (put d :refresh look))
-                (fill-late d (doctor-rows (or (v "facts") []))
-                           (if (v :error) (string "Could not look: " (v :error)) "Nothing to report")))))
+                (if (v :error) (dialog/read-failed d "Could not look" (v :error) look)
+                  (fill-late d (doctor-rows (or (v "facts") [])) "Nothing to report")))))
   (look model))
 
 # ---------------------------------------------------------------- /backup

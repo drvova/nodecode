@@ -37,6 +37,26 @@
       ([_] (put lane :closed true))))
   id)
 
+(def- away "The refusal of what is asked with no connection." "not connected: try again once reconnected")
+(def- unheard
+  "The words of what got no answer: nothing was looked at, or nobody can say."
+  [away "the connection was lost before it answered" "no answer from the gateway yet: it may still happen"])
+
+(defn unheard?
+  "Whether WHY, a refusal's words, is that the gateway did not answer rather
+  than its no."
+  [why]
+  (truthy? (index-of why unheard)))
+
+(defn back-now
+  "TEXT, refused while there was no connection, as it reads once there is one
+  again: `once reconnected' has come.  Nil for any other text."
+  [text]
+  (when-let [at (and (bytes? text) (string/find (string/slice away 1) text))
+             start (dec at)]
+    (string (string/slice text 0 start) (if (= (chr "N") (text start)) "The" "the")
+            " gateway was away, and is back: try again" (string/slice text (+ start (length away))))))
+
 (var answer-seconds "How long a command waits for its answer unless its caller says." 30)
 
 (defn await-command
@@ -52,10 +72,9 @@
   (send-command lane (merge cmd {"command_id" id}))
   (if (lane :closed)
     (do (put (lane :awaiting) id nil)
-      @{"status" "rejected" "code" "not_connected" "message" "not connected: try again once reconnected"})
+      @{"status" "rejected" "code" "not_connected" "message" away})
     (try (ev/with-deadline (or seconds answer-seconds) (ev/take ch))
-      ([_] @{"status" "rejected" "code" "unanswered" :late ch
-             "message" "no answer from the gateway yet: it may still happen"}))))
+      ([_] @{"status" "rejected" "code" "unanswered" :late ch "message" (unheard 2)}))))
 
 (defn api
   "METHOD PATH BODY on LANE's control surface, waited for at most SECONDS
@@ -126,7 +145,7 @@
       # the wait a slow command is given.
       (each id (keys (lane :awaiting))
         (ev/give (get-in lane [:awaiting id])
-                 @{"status" "rejected" "code" "connection_lost" "message" "the connection was lost before it answered"})
+                 @{"status" "rejected" "code" "connection_lost" "message" (unheard 1)})
         (put (lane :awaiting) id nil))
       (unless (lane :store-path)
         (post @{:type :gateway-closed})

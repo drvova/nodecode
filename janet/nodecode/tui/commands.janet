@@ -1032,7 +1032,8 @@
                        (unless (empty? entries)
                          (lay-out model (dialog/picker-highlighted-value d))))))
   (put d :on-rename (fn [model dialog]
-                      (when-let [r (dialog/picker-highlighted-row dialog)]
+                      (when-let [r (dialog/picker-highlighted-row dialog)
+                                 _ (by-id (r :value))]
                         (def sid (r :value))
                         # Back to this list as it stood: its tab, its search, the row renamed.
                         # Pre-filled with the name the row shows, a fork's `Fork of …' included,
@@ -1105,7 +1106,9 @@
                       (again model)
                       (read-entries model again (fn [_] nil))
                       true)))
-  (read-entries model
+  (defn fill [model]
+   (put d :refresh nil)
+   (read-entries model
     (fn [model]
       # A fork open now shows where it is: the sessions above it opened.
       (open-ancestors open by-id (m/session-id model))
@@ -1148,7 +1151,8 @@
         other (dialog/picker-reseat-selection d (other :value))
         (find |(= (m/session-id model) ($ :value)) (dialog/picker-visible-rows d))
         (dialog/picker-reseat-selection d (m/session-id model))))
-    (fn [why] (put d :empty-label why)))
+    (fn [why] (dialog/read-failed d "Could not read the sessions" why fill))))
+  (fill model)
   nil)
 
 (defn- resume-session
@@ -1780,11 +1784,13 @@
   (var refresh nil)
   (defn failed [model why]
     (put d :refresh refresh)
-    (def said (string "Could not read the status: " why))
-    (if (find |($ :fact) (d :rows))
-      (when (= d (dialog/current model)) (show model said :error-p true))
-      (do (put d :rows @[(row :label said :tone :danger :wrap true) (row :label "Enter tries again" :tone :muted)])
-        (dialog/forget-visible-memo d))))
+    # A report: its rows take no value, and scroll.  The facts read before
+    # stay under it.
+    (put d :rows @[(dialog/unread-row "Could not read the status" why :value nil :unread true)
+                   (row :label "Enter tries again" :tone :muted :unread true)
+                   ;(if (find |($ :fact) (d :rows)) (filter |(not ($ :unread)) (d :rows)) [])])
+    (dialog/forget-visible-memo d)
+    (dialog/picker-seat-top d))
   (set refresh (fn [model]
     (put d :refresh nil)
     (lane-call model {"type" "organism_report"}

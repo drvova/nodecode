@@ -1032,7 +1032,8 @@
   (check (string/find "not connected: try again once reconnected" (painted-rows model)) (painted-rows model))
   (put lane :closed false)
   (frame/update model @{:type :gateway-reattached})
-  (check (string/find "not connected: try again once reconnected" (painted-rows model)) (painted-rows model))
+  (check (string/find "the gateway was away, and is back: try again" (painted-rows model)) (painted-rows model))
+  (check (not (string/find "not connected" (painted-rows model))) "it waits for nothing that has happened")
   # What was said of the outage itself goes.
   (press model :escape)
   (frame/update model @{:type :gateway-lost})
@@ -1135,8 +1136,53 @@
   (check (string/find "9.9" screen) screen)
   (check (string/find "cron" screen) "the cells read before stay")
   (check (string/find "Could not read the status: not connected" screen) screen)
+  (check (= 1 (length (string/find-all "Could not read the status" screen))) screen)
   (settle)
-  (check (not (find |(= "organism_report" ($ "type")) held)) "asked once a time, not without end"))
+  (check (not (find |(= "organism_report" ($ "type")) held)) "asked once a time, not without end")
+  (frame/update model @{:type :gateway-reattached})
+  (settle)
+  (answer "organism_report" (merge report {"version" "10.0"}))
+  (def screen (painted-rows model))
+  (check (string/find "10.0" screen) screen)
+  (check (not (string/find "Could not read" screen)) screen)
+  (check (string/find "enter  refresh" screen) "its keys show again"))
+
+(deftest "late: every dialog whose read the outage took says so the same way, tries again on Enter, and fills once the gateway is back"
+  (each [line path good shows]
+    [["/usage" "/api/gateway/usage?range=all" {"range" "all" "totals" {"calls" 7}} "requests to a model"]
+     ["/doctor" "/api/gateway/doctor" {"facts" [{"label" "git" "detail" "present" "tone" "ok"}]} "present"]
+     ["/think" "/api/gateway/target?session_id=s-ans" {"provider" "acme" "model" "m1" "effort" "low" "efforts" ["low" "high"]} "high"]
+     ["/sessions" "/api/gateway/sessions?limit=300" [{"id" "s-ans" "title" "Mine" "turns" 1 "prompt" "hi"}] "Mine"]]
+    (def [model held answer settle] (late-shell {}))
+    (enter-line model line)
+    (settle)
+    (defn out [] (length (filter |(= path (get-in $ ["args" 1])) held)))
+    (check (= 1 (out)) (string line " asked"))
+    # /usage opens on its own range: the one that failed is looked at.
+    (answer path "not connected: try again once reconnected" true)
+    (when (= line "/usage")
+      (while (not (= "all" (get-in (dialog/current model) [:tabs ((dialog/current model) :tab) :value]))) (press model :tab)))
+    (def screen (painted-rows model))
+    (check (string/find "Could not " screen) (string line " " screen))
+    (check (string/find ": not connected: try again once reconnected" screen) (string line " " screen))
+    (check (string/find "enter  try again" screen) (string line " " screen))
+    (press model :enter)
+    (settle)
+    (check (= 1 (out)) (string line ": Enter asks again"))
+    (check (dialog/current model) "the dialog stays")
+    (answer path "not connected: try again once reconnected" true)
+    (frame/update model @{:type :gateway-reattached})
+    (settle)
+    # (The footer reads the target then too.)
+    (def footer (if (= line "/think") 1 0))
+    (check (= (inc footer) (out)) (string line ": so does the gateway's return"))
+    (repeat (out) (answer path good))
+    (def screen (painted-rows model))
+    (check (string/find shows screen) (string line " " screen))
+    (check (not (string/find "not connected" screen)) (string line " " screen))
+    (frame/update model @{:type :gateway-reattached})
+    (settle)
+    (check (= footer (out)) (string line ": what was read is not read again"))))
 
 (deftest "late: a snapshot renamed or deleted says so as it goes, and its answer replaces nothing begun since"
   (def was commands/snapshot-names)

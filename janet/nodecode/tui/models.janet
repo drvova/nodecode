@@ -826,12 +826,14 @@
            :kind :think :empty-label (if aux "Reading the auxiliary model…" "Reading the target…") :context (or context "")
            :hint (or hint "enter select  esc close  ↑↓ navigate") :on-cancel on-cancel
            :hint-for (fn [d] (if (on-current?) (hint-without-enter (d :hint)) (d :hint)))))
-  (api-call model "GET" (cond aux "/api/gateway/auxiliary-model"
+  (defn read [model]
+   (put d :refresh nil)
+   (api-call model "GET" (cond aux "/api/gateway/auxiliary-model"
                               default "/api/gateway/target"
                               (string "/api/gateway/target?session_id=" (m/session-id model))) nil
             (fn [model v]
               (when (= d (dialog/current model))
-                (if (v :error) (put d :empty-label (v :error))
+                (if (v :error) (dialog/read-failed d "Could not read the reasoning effort" (v :error) read)
                   # No rung chosen is Default, current, and names the rung it
                   # comes to, as /settings and the footer do; not the rung it
                   # resolves to, which is no choice made.
@@ -853,7 +855,8 @@
                                       (row :label e :value e :badge (when (= e now) ["current" :success])
                                            :detail (when (= e "auto") "the decider picks the rung per turn")))])
                     (put d :selection (max 0 (or (find-index |(= ($ :value) now) (d :rows)) 0)))))
-                (dialog/forget-visible-memo d))))
+                (dialog/forget-visible-memo d)))))
+  (read model)
   d)
 
 (defn- open-auxiliary-ladder
@@ -1086,7 +1089,6 @@
              model "Models" @[]
              (fn [model tokens]
                (cond
-                 (= tokens :again) (do (dialog/set-dialog model d) (read-again))
                  (= tokens :connect)
                  (let [opts [:lands lands :then then :tab (on-tab)]]
                    (connect-then-models model opts
@@ -1226,8 +1228,7 @@
                          (def v (get r :value))
                          (def hint (d :hint))
                          (def verb
-                           (cond (= v :again) "try again"
-                                 (default-already? r) ""
+                           (cond (default-already? r) ""
                                  (not (indexed? v)) nil
                                  (settled? r) ""
                                  # Add a backup: the main model, or one in the chain already.

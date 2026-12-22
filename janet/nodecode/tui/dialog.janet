@@ -336,7 +336,7 @@
       (if (and memo (= (memo 0) rows) (= (memo 1) search) (= (memo 2) tab) (= (memo 3) (length rows)) (= (memo 5) room))
         (memo 4)
         (let [tab-match (get (get (dialog :tabs) (dialog :tab)) :match)
-              shown (if tab (filter |(if tab-match (tab-match $ tab) (= ($ :key) tab)) rows) rows)
+              shown (if tab (filter |(or ($ :every-tab) (if tab-match (tab-match $ tab) (= ($ :key) tab))) rows) rows)
               found (cond (empty? search) shown
                           # A dialog that matches its own way keeps its order.
                           (dialog :search-filter) ((dialog :search-filter) shown search)
@@ -374,6 +374,21 @@
   the arrows scroll rather than walk."
   [rows]
   (and (pos? (length rows)) (not (find |($ :value) rows))))
+
+(defn unread-row
+  "The row that says a read failed: SAID (`Could not read usage') and WHY.
+  Enter on it, its value :again, runs its dialog's :refresh, as the gateway's
+  return does."
+  [said why & kvs]
+  (picker-row :label (string said ": " why) :tone :danger :wrap true :value :again ;kvs))
+
+(defn read-failed
+  "D was opened for a read that failed: its unread-row stands for what it
+  would show, on every tab, and READ (fn [model]) asks again."
+  [d said why read]
+  (put d :rows @[(unread-row said why :every-tab true)])
+  (put d :refresh read)
+  (forget-visible-memo d))
 
 (defn picker-highlighted-value "The value of the visible row the selection points at." [dialog]
   (when-let [row (selected-of (picker-visible-rows dialog) (dialog :selection))] (row :value)))
@@ -2566,10 +2581,15 @@
         (model :return-to) "back"
         verb))
 
+(defn- read-again?
+  "Whether Enter in DIALOG reads again what failed: on its unread-row."
+  [dialog]
+  (and (dialog :refresh) (= :again (picker-highlighted-value dialog))))
+
 (defn- footer-key-units
   "DIALOG's footer keys as units, [KEY WORDS] each or a plain run: its
   :footer-hints (a set's name, a list, or a function of the dialog), else
-  its hint split at its two-space runs."
+  its hint split at its two-space runs; on an unread-row Enter tries again."
   [dialog]
   # Hints may be a function of the dialog, for keys that depend on the row.
   (def given (let [h (dialog :footer-hints)] (if (function? h) (h dialog) h)))
@@ -2578,7 +2598,10 @@
                 (cond (dialog :on-detail) "enter select  i details  esc close"
                       (string (if (dialog :on-select) "enter select  " "") "esc close  ↑↓ "
                               (if (report-rows? (picker-visible-rows dialog)) "scroll" "navigate")))))
-  (or hints (hint-key-units hint)))
+  (def units (or hints (hint-key-units hint)))
+  (if (read-again? dialog)
+    [["enter" "try again"] ;(filter |(not (and (indexed? $) (= "enter" ($ 0)))) units)]
+    units))
 
 (var sheet-visible-hook
   "(fn [sheet] -> the items a list sheet's query keeps): tui/sheet's
@@ -3100,6 +3123,7 @@
         # A question takes no Enter pressed before it could be read.
         (and (= code :enter) (dialog :enter-ready) (not ((dialog :enter-ready) model dialog)))
         nil
+        (and (= code :enter) (read-again? dialog)) ((dialog :refresh) model)
         # Rows that only inform: Enter has nothing to take, and keeps them.
         (and (= code :enter) (not (dialog :on-toggle)) (nil? (dialog :on-select)))
         nil

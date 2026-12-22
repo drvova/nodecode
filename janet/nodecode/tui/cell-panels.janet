@@ -111,7 +111,8 @@
                        "l" (act model s {"op" "login" "name" name} (string "Signing " name " in…") said)
                        "o" (act model s {"op" "logout" "name" name} (string "Signing " name " out…") said))
                      true)))
-  (api-call model "GET" "/api/mcp" nil load)
+  (put s :refresh (fn [model] (api-call model "GET" "/api/mcp" nil load)))
+  ((s :refresh) model)
   nil)
 
 # ------------------------------------------------------------------- /cron
@@ -240,7 +241,8 @@
                               # The wake, off, wakes for no one until it is on again.
                               ;(if (or active (nil? (get-in item [:row "wake"]))) [["enter" "run now"]] [])
                               ["esc" "close"]])))
-  (api-call model "GET" "/api/cron/jobs" nil load)
+  (put s :refresh (fn [model] (api-call model "GET" "/api/cron/jobs" nil load)))
+  ((s :refresh) model)
   nil)
 
 (def panels
