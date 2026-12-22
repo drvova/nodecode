@@ -675,7 +675,7 @@
   (check (nil? (m "registry")))
   (check (nil? ((m "primer-text"))))
   (check (nil? (organism/help-topic :mcp)))
-  (check (= "MCP: no servers configured (mcp.servers in ~/.nodecode/config.jsonc)" (slash "")))
+  (check (= "No MCP servers are configured: add one under mcp.servers in config.jsonc" (slash "") (slash "status")) "no home named, whichever runs")
   # The cell runs: a word it does not take is refused for that, a verb for want of a server.
   (each word ["list" "add" "zz"]
     (check (string/has-prefix? (string "/mcp has no choice named “" word "”: ") (or (caught |(slash word)) "")) (string word ": " (caught |(slash word)))))

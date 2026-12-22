@@ -1425,13 +1425,15 @@
                 (error (string "MCP-UNKNOWN-TOOL: " server-name " has no catalog yet (" (server :state) ")"))))
   (json/encode (tool :schema) 2))
 
+(def- no-servers-text "What /mcp and (mcp/status) say with no server set." "no MCP servers are configured: add one under mcp.servers in config.jsonc")
+
 (defn status
   "One line per configured server: state, tools, transport, last error, the
   sign-in it waits on and a process's stderr log."
   []
   (def servers ((running-registry) :servers))
   (if (empty? servers)
-    "no MCP servers configured (mcp.servers in ~/.nodecode/config.jsonc)"
+    no-servers-text
     (string/join
       (seq [server :in servers :let [s (server-snapshot server)]]
         (string (state-line s)
@@ -1755,7 +1757,7 @@ Catalog:``)
 (defn do-status []
   (def servers (if registry (registry :servers) []))
   (if (empty? servers)
-    "MCP: no servers configured (mcp.servers in ~/.nodecode/config.jsonc)"
+    (util/capitalized no-servers-text)
     (string "MCP: " (string/join (map server-line servers) "; "))))
 
 (defn do-tools [name]
@@ -1807,7 +1809,7 @@ Catalog:``)
     (error (verbs/no-choice-text "mcp" (first tokens) ["status" "on SERVER" "off SERVER" "restart SERVER" "tools SERVER"
                                                        "login SERVER" "logout SERVER" "test SERVER"]))
     # The cell runs with none too: it is the config that wants one.
-    (empty? servers) (error "no MCP servers are configured: add one under mcp.servers in config.jsonc")
+    (empty? servers) (error no-servers-text)
     (empty? server) (error (verbs/missing-word-text head "a server's name" (string "/mcp " head " SERVER; " (servers-text))))
     (not (index-of server servers))
     (let [[one some] (verbs/resolve-choice server servers) near (if one [one] some)]
