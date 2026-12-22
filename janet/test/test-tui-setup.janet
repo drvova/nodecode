@@ -1664,4 +1664,17 @@
     (release)
     (check (= there (context model)) (string there " -> " (context model)))))
 
+(deftest "channel setup: a token of blanks is refused as an empty one is"
+  (def model (frame-model 100 30))
+  (def setup @{:step :token :channel "telegram" :cells @[] :done @[] :check @[]})
+  (def replies @[])
+  (def was channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (fn [& args] (array/push replies args) @{})))
+  (dialog/set-dialog model (channel-setup/step-dialog model setup))
+  (type-string model "   ")
+  (press model :enter)
+  (check (frame-carries? model "Paste the token first") (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (empty? replies) "nothing is sent")
+  (set channel-setup/make-call was))
+
 (finish)

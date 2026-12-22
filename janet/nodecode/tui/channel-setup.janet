@@ -167,7 +167,8 @@
                    (when (pos? (length parts))
                      (array/insert (parts 0) 0 ;(hung (string "On " (cs/channel-label setup) "'s side first:") room "" :muted)))
                    parts))
-      (put d :on-input (fn [model text]
+      (put d :on-input (fn [model typed]
+                         (def text (when typed (string/trim typed)))
                          (cond
                            (nil? text) (do (dialog/set-dialog model nil) (leave model setup))
                            # Nothing pasted and nothing to keep: said under the
