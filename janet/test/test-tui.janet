@@ -4935,6 +4935,45 @@ print(json.dumps({"seen": seen}))
   (def two (md/markdown-llines "```js\n/* a\n```\n\n```js\nlet x\n```" :width 60))
   (check (deep= @[:syntax-keyword] (map |($ :tone) ((find |(= "let x" ($ :text)) two) :spans))) "the next one starts afresh"))
 
+(deftest "markdown: a code block reads its language's own comments, urls, templates, here-documents and capitals"
+  (defn runs [lang src tone]
+    # The text drawn in TONE on each line of a LANG fence of SRC.
+    (seq [l :in (array/slice (md/markdown-llines (string "```" lang "\n" src "\n```") :width 120) 1 -2)]
+      (seq [s :in (l :spans) :when (= tone (s :tone))] (string/slice (l :text) (s :start) (s :end)))))
+  (defn check-runs [lang src tone want] (check (deep= want (runs lang src tone)) (string/format "%s %q: %q" lang tone (runs lang src tone))))
+  (each lang ["clojure" "lisp" "scheme" "elisp"]
+    (check-runs lang "(defn f [x] ; add one for the class\n  `(let ,x) \"a;b\")" :syntax-comment @[@["; add one for the class"] @[]])
+    (check-runs lang "(defn f [x] ; add one for the class\n  `(let ,x) \"a;b\")" :syntax-keyword @[@[] @["let"]]))
+  (check-runs "clojure" `(split s \;) (http//x)` :syntax-comment @[@[]])
+  (def css "a { background: url(http://x.y/z.png) no-repeat; color: #fff; } /* b */")
+  (each lang ["css" "scss"]
+    (check-runs lang css :syntax-comment @[@["/* b */"]])
+    (check-runs lang css :syntax-string @[@["http://x.y/z.png"]]))
+  (check-runs "css" "a { b: url('//c') }" :syntax-string @[@["'//c'"]])
+  (check-runs "scss" "$a: 1; // for all" :syntax-comment @[@["// for all"]])
+  (def js "let a = `one \\` for\ntwo class ${b}`; const c = 1;\nlet d = `x`; // new")
+  (each lang ["js" "ts" "tsx"]
+    (check-runs lang js :syntax-string @[@["`one \\` for"] @["two class ${b}`"] @["`x`"]])
+    (check-runs lang js :syntax-keyword @[@["let"] @["const"] @["let"]]))
+  (check-runs "go" "x := `C:\\`\ny := `if\nfor` + 1" :syntax-string @[@["`C:\\`"] @["`if"] @["for`"]])
+  (def php "$a = 1; # for each class\n#[Route('/x')]\n$b = 2; // new\n$c = 3; /* if */")
+  (check-runs "php" php :syntax-comment @[@["# for each class"] @[] @["// new"] @["/* if */"]])
+  (def here "cat <<'EOF' > a.txt\nit's for you\n  EOF\n\nEOF\ncat <<-END | sort\n\tdone $x\n\tEND\ncat <<A <<\"B C\"\nif\nA\nfi\nB C\nls")
+  (check-runs "bash" here :syntax-command @[@["cat"] @[] @[] @[] @[] @["cat" "sort"] @[] @[] @["cat"] @[] @[] @[] @[] @["ls"]])
+  (check-runs "bash" here :syntax-string @[@["'EOF'"] @[] @[] @[] @[] @[] @[] @[] @["\"B C\""] @[] @[] @[] @[] @[]])
+  (check-runs "bash" here :syntax-keyword (array/new-filled 14 @[]))
+  # A here-string, a shift and a line gone on with a \ take no lines after them.
+  (check-runs "bash" "grep x <<<word\nls\necho $((a << b))\nls\ncat <<E \\\n  -n\nif\nE\nls" :syntax-command
+              @[@["grep"] @["ls"] @["echo" "a"] @["ls"] @["cat"] @[] @[] @[] @["ls"]])
+  # A command drawn whole, its lines in one text, reads the same.
+  (check (deep= @["cat" "ls"] (seq [s :in (md/command-token-spans "cat <<EOF\nit's for\nEOF\nls") :when (= :syntax-command (s :tone))]
+                                (string/slice "cat <<EOF\nit's for\nEOF\nls" (s :start) (s :end))))
+         "a shell call's here-document")
+  (def sql "SELECT id FROM users WHERE a IS NULL -- for all\nselect id from users where a is null")
+  (check-runs "sql" sql :syntax-keyword @[@["SELECT" "FROM" "WHERE" "IS"] @["select" "from" "where" "is"]])
+  (check-runs "sql" sql :syntax-constant @[@["NULL"] @["null"]])
+  (check-runs "c" "Class SELECT" :syntax-keyword @[@[]]))
+
 (deftest "transcript: an arriving reply is drawn at every delta as a redraw of the whole of it"
   # A delta reads the reply again from its last settled place only; what
   # it draws must be what the whole text draws, wherever the text is cut.
