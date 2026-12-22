@@ -1,0 +1,15 @@
+start
+error ../modules/nested/macfail.janet:7:10: compile error: (macro) bad form 2
+user0 ../modules/nested/macsig.janet:2:1: compile error: (macro) sig
+error: ../modules/nested/macfail.janet:7:10: compile error: (macro) bad form 2
+  in helper [../modules/nested/macfail.janet] on line 3, column 3
+  in checked [../modules/nested/macfail.janet] on line 5, column 11
+  in <anonymous> [impmacro.janet] on line 9, column 17
+user0: ../modules/nested/macsig.janet:2:1: compile error: (macro) sig
+  in s [../modules/nested/macsig.janet] on line 1, column 17
+  in <anonymous> [impmacro.janet] on line 10, column 17
+error: ../modules/nested/macfail.janet:7:10: compile error: (macro) bad form 2
+  in helper [../modules/nested/macfail.janet] on line 3, column 3
+  in checked [../modules/nested/macfail.janet] on line 5, column 11
+  in thunk [impmacro.janet] (tail call) on line 11, column 5
+exit 1

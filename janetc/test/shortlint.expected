@@ -1,0 +1,63 @@
+(do (lm 1) (lm 2) 3)
+expand 1
+expand 2
+  (:normal 1 5 "lint of 1")
+  (:normal 1 12 "lint of 2")
+  true 3
+(do (lm 1) (length nil) (lm 2) (in [1] 9) 3)
+expand 1
+expand 2
+  (:normal 1 5 "lint of 1")
+  (:normal 1 25 "lint of 2")
+  true 3
+(def h1 |(lm $))
+expand $
+  (:normal 1 10 "lint of $")
+  true :function
+(tuple ;(map |(lm $) [1 2]))
+expand $
+  (:normal 1 15 "lint of $")
+  true (2 3)
+(do (def h |(lm $0)) (h 1 2))
+expand $0
+  (:normal 1 13 "lint of $0")
+  false "<function short-fn> called with 2 arguments, expected 1"
+(do (def [a b] [1 (lm 2)]) a)
+expand 2
+  (:normal 1 19 "lint of 2")
+  (:strict 1 1 "binding b is unused")
+  true 1
+(|(+ $0 $1) 1)
+  false "<function short-fn> called with 1 argument, expected 2"
+(do (|(+ $0 $1) 1))
+  false "<function short-fn> called with 1 argument, expected 2"
+(do (lm 9) (bad 1))
+expand 9
+  (:normal 1 5 "lint of 9")
+  (:strict 1 12 "before 1")
+  "(macro) boom"
+|(bad $)
+  (:strict 1 2 "before $")
+  "(macro) boom"
+|(lp $)
+  "recursed too deeply in macro expansion"
+(do (lp 1) 2)
+  "recursed too deeply in macro expansion"
+|(+ $-1)
+  "(macro) expected indexed parameter, got $-1"
+|(+ $10000)
+  "(macro) too many short-fn parameters ($10000)"
+(def m1 (mk 1))
+mk 1
+mk 0
+  true :function
+(m1 1)
+  "<function q> expects at least 2 arguments, got 1"
+((mk 1) 1)
+mk 1
+mk 0
+  false "<function q> called with 1 argument, expected 2"
+(do (def m (mk 0)) (m 1 2))
+mk 0
+  true (1 2)
+134
