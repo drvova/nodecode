@@ -1774,16 +1774,29 @@
   "The serving organism right now: what needs a look (cells that failed,
   and the health facts /doctor marks ✗), version, profile, uptime, active
   turns, the default model (and this session's, when it runs on another),
-  running tasks, today's usage.  Enter refreshes."
+  running tasks, today's usage.  Enter refreshes.  A report that did not
+  come leaves the facts read before as they stand, or says so where there
+  are none, and is asked for again once the gateway is back."
   [model]
   (def d (dialog/open-picker-dialog model "Status" @[] nil :kind :status :empty-label "Reading…"
                                     :hint "enter refresh  esc close  ↑↓ scroll"))
-  (defn refresh [model]
+  (var refresh nil)
+  (defn failed [model why]
+    (put d :refresh refresh)
+    (def said (string "Could not read the status: " why))
+    (if (find |($ :fact) (d :rows))
+      (when (= d (dialog/current model)) (show model said :error-p true))
+      (do (put d :rows @[(row :label said :tone :danger :wrap true) (row :label "Enter tries again" :tone :muted)])
+        (dialog/forget-visible-memo d))))
+  (set refresh (fn [model]
+    (put d :refresh nil)
     (lane-call model {"type" "organism_report"}
                (fn [model r]
+                (def rep (r "response"))
+                (if-not (dictionary? rep) (failed model (or (dialog/off-loop-failure r) (r "message") "no answer"))
                 (api-call model "GET" "/api/gateway/health" nil
                  (fn [model health]
-                 (def rep (or (r "response") {}))
+                 (when (get health :error) (put d :refresh refresh))
                  (def target (or (model :target) {}))
                  (def default (or (try (provider/target) ([_] nil)) {}))
                  (defn target-text [t] (string (get t "model") " · " (or (get t "provider") "?")))
@@ -1801,7 +1814,7 @@
                  # earlier Enter, still out, finds them replaced and adds nothing.
                  (def rows @[;(if (empty? attention) [] [(row :label "Needs a look" :heading true :tone :danger) ;attention])
                                 (row :label "Runtime" :heading true)
-                                (row :label "Version" :detail (string (or (rep "version") "?")))
+                                (row :label "Version" :fact true :detail (string (or (rep "version") "?")))
                                 (row :label "Profile" :detail (string (or (rep "profile") "?")))
                                 # The pid after the uptime, so a narrow panel cuts it, not the version.
                                 (row :label "Uptime" :detail (string (if (number? (rep "started_at"))
@@ -1831,10 +1844,11 @@
                  # figures in columns.
                  (api-call model "GET" "/api/gateway/usage?range=today" nil
                            (fn [model v]
+                             (when (get v :error) (put d :refresh refresh))
                              (when (= rows (d :rows))
                                (array/concat rows [(row :label "Today" :heading true)
                                                    ;(usage-dialog/usage-dialog-rows model "today" v :report true)])
-                               (dialog/forget-visible-memo d)))))))))
+                               (dialog/forget-visible-memo d)))))))))))
   (put d :on-select (fn [model _] (dialog/set-dialog model d) (refresh model) nil))
   (refresh model)
   nil)
