@@ -133,6 +133,14 @@
 (defn running-rows "The execs running on the band, oldest first." [state]
   (filter |(= :running ($ :status)) (band-rows state)))
 
+(defn background-count
+  "How many execs run on in the background: not one whose call has its
+  answer, its last frame still on the way."
+  [state]
+  (count |(let [card (tool-row-of state ($ :tool-call-id))]
+            (or (nil? card) (= "background" (card :tool-status))))
+         (running-rows state)))
+
 # ------------------------------------------------------------- the view
 
 (defn- command-preview

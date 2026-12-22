@@ -5688,4 +5688,20 @@ print(json.dumps({"seen": seen}))
                                            ["turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "5"}]])))
          "nor is a round that did its work in a call"))
 
+(deftest "a turn's end counts no exec whose call has answered, its last frame still on the way"
+  (defn status-of [result metadata]
+    (def model (m/make-model :session-id "s-execs"))
+    (frame/update model (msg/window-size 90 30))
+    (frame/fold-event model (ev "turn.started" {}))
+    (frame/fold-event model (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{}"}))
+    (frame/fold-frame model {"payload" {"type" "session_background_process_updated" "session_id" "s-execs"
+                                        "process" {"shell_session_id" 1 "tool_call_id" "c1" "status" "running" "command" "(ev/sleep 3)"}}})
+    (frame/fold-event model (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" result "metadata" metadata}))
+    (frame/fold-event model (ev "turn.assistant_message_completed" {"message" {"content" "Done."} "blocks" [{"type" "text" "text" "Done."}]}))
+    (frame/fold-event model (ev "turn.completed" {}))
+    (get-in model [:composer-status :text]))
+  (check (= "Completed" (status-of "5" nil)) (string (status-of "5" nil)))
+  (def left (status-of "" {"background_shell" {"status" "running" "eval_id" 1}}))
+  (check (= "Completed · 1 exec still running in the background" left) (string left)))
+
 (finish)

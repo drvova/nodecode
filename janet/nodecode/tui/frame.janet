@@ -1109,7 +1109,7 @@
           # Done, but its reply cut short or empty, or not with what it put
           # in the background: say so.
           (def ended (or (get-in model [:state :reply-short]) "Completed"))
-          (def running (count |(= :running ($ :status)) (or (get-in model [:state :background-rows]) [])))
+          (def running (tui-execs/background-count (model :state)))
           # A bare "Completed" is no news over a failure said as the turn ran.
           (unless (and (= "Completed" ended) (zero? running) (get (composer/active-status model) :error-p))
             (composer/show-status model (if (pos? running)
