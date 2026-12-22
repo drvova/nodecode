@@ -1427,7 +1427,7 @@
         (if (and (pos? (length (dialog :input-context))) (not (dialog :input-context-yields)))
           (let [room (max 8 (- width docked-panel-pad-left docked-panel-pad-right docked-panel-content-col))]
             (map |(docked-panel-row [(seg :text $ :tone (or (dialog :input-context-tone) :muted))] width surface)
-                 (text/cap-lines (text/wrap (dialog :input-context) room) (max 1 (or (dialog :input-context-rows) 3)) room)))
+                 (text/cap-lines (text/wrap (dialog :input-context) room :soft true) (max 1 (or (dialog :input-context-rows) 3)) room)))
           @[])))))
 
 (defn- fit-dialog-width

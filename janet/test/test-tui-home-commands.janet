@@ -6118,4 +6118,13 @@ print(json.dumps(res))
     (check (nil? (dialog/current model)) "Esc closed the list")
     (check (not (string/find "takes no typing" (screen))) (screen))))
 
+(deftest "a line under a field breaks a path wider than its row between its folders"
+  (def model (frame-model 30 24))
+  (def d (dialog/picker-dialog :title "T" :input-label "Name" :input "" :input-context "enter makes ~/.nodecode/profiles/<name>/"))
+  (dialog/set-dialog model d)
+  (def shown (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+  (check (index-of "~/.nodecode/profiles/" shown) (string/join shown "\n"))
+  (check (index-of "<name>/" shown) (string/join shown "\n"))
+  (dialog/set-dialog model nil))
+
 (finish)
