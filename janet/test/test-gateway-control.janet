@@ -27,6 +27,7 @@
 (import /nodecode/client)
 (import /nodecode/notify)
 (import /nodecode/api)
+(import /nodecode/verbs)
 (import /nodecode/settings)
 (import /nodecode/fork)
 (import /nodecode/checkpoint)
@@ -347,7 +348,7 @@
   (check (<= (length c) (+ 3 api/btw-context-cap)) "the context holds its cap")
   (check (string/has-prefix? "…é" c) "cut on a character's start, no orphan byte")
   (check (string/find "at most" (or (refused |(cells/api "POST" "/api/gateway/btw"
-                                                         {"session_id" sid "question" (string/repeat "x" (inc api/btw-question-cap))}))
+                                                         {"session_id" sid "question" (string/repeat "x" (inc verbs/btw-question-cap))}))
                                     ""))
          "a question over its cap is refused")
   (array/push (m :script) {:text "ok"})

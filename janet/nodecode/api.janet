@@ -1902,8 +1902,6 @@
 
 (def btw-context-cap "The most bytes of a session's recent turns a /btw question reads." 12000)
 
-(def btw-question-cap "The most bytes a /btw question may hold." 4000)
-
 (def btw-thread-cap "The most bytes of a side thread's earlier exchanges a /btw question carries." 8000)
 
 (def btw-max-tokens "A /btw answer's completion ceiling: the instruction asks for a brief one." 2048)
@@ -1961,8 +1959,8 @@
   of them), as the one message."
   [sid question &opt history]
   (when (util/blank? question) (error "/btw needs a question: /btw QUESTION"))
-  (when (> (length question) btw-question-cap)
-    (error (string "a /btw question holds at most " btw-question-cap " bytes")))
+  (when (> (util/char-count question) verbs/btw-question-cap)
+    (error (string "a /btw question holds at most " verbs/btw-question-cap " characters")))
   (def thread (seq [h :in (or history []) :when (dictionary? h)]
                 (string "Side question: " (h "question") "\nYour answer: " (h "answer") "\n\n")))
   (def context (btw-context sid))
@@ -2922,8 +2920,8 @@
            (refuse 400 "invalid_request" "btw needs a session: session_id names one"))
          (unless (and (string? (body "question")) (not (util/blank? (body "question"))))
            (refuse 400 "invalid_request" "question must be a non-empty string"))
-         (when (> (length (body "question")) btw-question-cap)
-           (refuse 400 "invalid_request" (string "question holds at most " btw-question-cap " bytes")))
+         (when (> (util/char-count (body "question")) verbs/btw-question-cap)
+           (refuse 400 "invalid_request" (string "question holds at most " verbs/btw-question-cap " characters")))
          (def history (if (indexed? (body "history")) (body "history") []))
          (when (and (empty? history) (util/blank? (btw-context sid)))
            (refuse 409 "nothing_to_ask" btw-nothing-text))

@@ -37,6 +37,11 @@
   [word]
   (truthy? (index-of word ["--help" "-h" "-help"])))
 
+(def btw-question-cap
+  "The most characters a /btw question may hold: what its field takes and
+  what the gateway answers."
+  4000)
+
 # ------------------------------------------------------- the nearest spelling
 
 (defn edit-distance

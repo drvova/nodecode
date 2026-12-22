@@ -621,6 +621,7 @@
                (open-btw model text (filter |(not ($ :error)) thread)))
              nil)
            :kind :btw :searchable true :search-placeholder "Ask a follow-up…"
+           :search-max verbs/btw-question-cap
            :footer-hints [["enter" "follow up"] ["esc" "close"]]
            :on-search (fn [d text] (dialog/picker-rows-filtered-for d text))
            # The thread wraps at the width the pane paints at: a resize re-wraps it.

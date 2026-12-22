@@ -184,7 +184,7 @@
   (def d @{:title "" :context "" :subtitle "" :summary-rows @[] :rows @[] :selection 0
            :view-offset 0 :on-select nil :on-highlight nil :pending-highlight nil
            :pending-highlight-since 0 :last-highlight-at 0 :on-cancel nil :on-detail nil
-           :hint nil :footer-hints nil :searchable false :search "" :search-placeholder ""
+           :hint nil :footer-hints nil :searchable false :search "" :search-max keys/max-dialog-search-chars :search-placeholder ""
            :empty-label "No items" :no-match-label nil :option-marker false :header-rows nil
            :title-tone :dialog-accent :summary-tone :muted :kind nil :on-tick nil :on-delete nil
            :on-toggle nil :marks @[] :input-label nil :input "" :input-max keys/max-dialog-field-chars :input-secret false :input-placeholder nil
@@ -201,6 +201,12 @@
   [dialog]
   (def p (or (get (get (dialog :tabs) (dialog :tab)) :search-placeholder) (dialog :search-placeholder)))
   (if (pos? (length p)) p "Type to search…"))
+
+(defn- asks-search?
+  "Whether what is typed into DIALOG's search field is a search: /btw's is
+  a question, asked with Enter."
+  [dialog]
+  (string/has-prefix? "Type to search" (search-ghost dialog)))
 
 (defn- no-match-label
   "What DIALOG's list says where its search finds no row: its own
@@ -593,7 +599,7 @@
   [dialog code &named ctrl alt]
   (def search (or (dialog :search) ""))
   (def f @{:text search :caret (picker-search-caret dialog)})
-  (when (field/key f code :ctrl ctrl :alt alt :max keys/max-dialog-search-chars)
+  (when (field/key f code :ctrl ctrl :alt alt :max (dialog :search-max))
     (unless (= (f :text) search) (picker-search-mutate dialog (f :text)))
     (put dialog :search-caret [(dialog :search) (f :caret)])
     true))
@@ -2487,9 +2493,10 @@
 
 (defn- esc-verb
   "What Esc does in MODEL's DIALOG now, VERB (its own word) unless a typed
-  search makes it \"clear search\" or a step with a way back \"back\"."
+  search makes it \"clear search\" (a question typed there, \"clear\") or a
+  step with a way back \"back\"."
   [model dialog verb]
-  (cond (and (dialog :searchable) (pos? (length (or (dialog :search) "")))) "clear search"
+  (cond (and (dialog :searchable) (pos? (length (or (dialog :search) "")))) (if (asks-search? dialog) "clear search" "clear")
         (model :return-to) "back"
         verb))
 
@@ -2570,18 +2577,18 @@
                 units))
   (def us (if (and (dialog :input-label) (not (at us "ctrl+u"))) (put-after us "esc" ["ctrl+u" "clear"]) us))
   (if (and (dialog :searchable) (empty? (or (dialog :search) "")) (not (at us "type"))
-           (string/has-prefix? "Type to search" (search-ghost dialog)))
+           (asks-search? dialog))
     (put-after us (if (at us "↑↓") "↑↓" "esc") ["type" "search"])
     us))
 
 (defn- esc-back
   "UNIT, a footer key, with what Esc does now when it is Esc's: a typed
-  search makes it \"clear search\", a step with a way back \"back\"."
+  search makes it \"clear search\" (esc-verb), a step with a way back \"back\"."
   [model dialog unit]
   # "esc/ctrl+r close" too: Esc is what clears a search.
   (if (not (and (indexed? unit) (string/has-prefix? "esc" (unit 0)) (index-of (unit 1) ["close" "back" "skip"]))) unit
     (let [verb (esc-verb model dialog (unit 1))]
-      (cond (= verb "clear search") ["esc" verb]
+      (cond (string/has-prefix? "clear" verb) ["esc" verb]
             (= verb (unit 1)) unit
             [(unit 0) verb]))))
 
@@ -3102,7 +3109,7 @@
       (and (dialog :step) (not= :provider (dialog :step)) (not (dialog :searchable))) nil
       (dialog :searchable)
       (let [f @{:text (or (dialog :search) "") :caret (picker-search-caret dialog)}]
-        (when (insert-held f line keys/max-dialog-search-chars) (say-paste-cut model dialog keys/max-dialog-search-chars))
+        (when (insert-held f line (dialog :search-max)) (say-paste-cut model dialog (dialog :search-max)))
         (picker-search-mutate dialog (f :text))
         (put dialog :search-caret [(dialog :search) (f :caret)])
         (picker-notify-highlight model dialog)
