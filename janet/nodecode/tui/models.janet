@@ -981,6 +981,9 @@
                                                     (dialog/set-dialog model d)
                                                     (when picked
                                                       (put d :search "")
+                                                      # Off the chain, as :remove: with the search gone the
+                                                      # first row is a backup, and Enter takes that out.
+                                                      (dialog/picker-reseat-selection d [:backup :add])
                                                       (write-backups
                                                         (fn []
                                                           (def b {"provider" (picked 0) "model" (picked 1)})
