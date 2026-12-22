@@ -3377,9 +3377,10 @@ print(json.dumps({"seen": seen}))
   (put model :turn-in-flight "t-1")
   (def patience frame/stop-patience)
   (defer (set frame/stop-patience patience)
-    (set frame/stop-patience [0.05 0.05])
+    (set frame/stop-patience [0.05 0.05 0.05])
     (spit (string (lane :store-path) ".owner") `{"pid": 4242, "port": 1}`)
-    (def said ((frame/interrupt-turn model)))
+    ((frame/interrupt-turn model))
+    (def said (model :composer-status))
     (check (= "cancel_turn" (get (first sent) "type")) (string/format "%j" sent))
     (check (= "The running call does not answer the stop: end process 4242 to stop it, and nodecode starts again by itself"
               (get said :text)) (string/format "%j" said))
@@ -3397,7 +3398,9 @@ print(json.dumps({"seen": seen}))
     (def stop (frame/interrupt-turn model))
     (frame/fold-frame model @{"payload" @{"type" "gateway_turn_command_result"
                                           "result" @{"command" "cancel_turn" "status" "accepted" "command_id" "c-9"}}})
-    (check (nil? (stop)) "answered: no word of it")
+    (composer/show-status model nil)
+    (stop)
+    (check (nil? (model :composer-status)) "answered: no word of it")
     (check (model :stopping) "and still stopping")))
 
 (deftest "a stop gives back the steer ahead of the queued prompt and the draft, in the order they were typed"

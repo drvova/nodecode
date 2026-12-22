@@ -36,7 +36,9 @@
       (text (first (string/split "\n" (or (util/slurp-or (paths/token-path)) ""))))
       (text (try (config/get-in ["gateway" "operator_token"]) ([_] nil)))))
 
-(defn- owner-port [store-path]
+(defn owner-port
+  "The port of the organism that serves STORE-PATH, or nil when none does."
+  [store-path]
   (when (store/owned-elsewhere? store-path)
     (get (store/read-owner store-path) "port")))
 

@@ -2560,7 +2560,10 @@
                              (do (refuse-args model "cancel" args refusal) [model nil])
                              (if-let [cmd (frame/interrupt-turn model)]
                                [model cmd]
-                               (do (show model (if (model :turn-in-flight) "Stopping the turn…" "No turn is running")) [model nil]))))
+                               (do (cond (model :turn-in-flight) (show model "Stopping the turn…")
+                                       # Said by interrupt-turn: it stops as it begins.
+                                       (nil? (model :pending-command-id)) (show model "No turn is running"))
+                                 [model nil]))))
                 "history" (bare "history" open-prompt-history-dialog)
                 # A session with no prompt has changed nothing: said in a line,
                 # as /tree says it, with no empty dialog to close.

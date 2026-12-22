@@ -709,33 +709,43 @@
 
 (var stop-patience
   "How long a stop waits for the gateway's word: the seconds before the
-  call that may be holding it is stopped by a signal, then those before the
-  status says that nothing answers."
-  [3 2])
+  call that may be holding it is stopped by a signal, those before the
+  status says that nothing answers, and those the gateway is given to say
+  it serves."
+  [2 1 1])
 
 (defn- see-stop-answered
   "Wait for the gateway of LANE to answer the stop asked of TURN.  One that
+  serves others meanwhile will come to it, and is waited for.  One that
   reads nothing runs a call that never yields: that call is stopped
-  (client/free-loop), and where even that brings no answer, => the status
-  that says how to get out."
+  (client/free-loop), and where even that brings no answer, => how to get
+  out, in words."
   [model lane turn]
-  (defn unanswered [] (and (= :asked (model :stopping)) (= turn (model :turn-in-flight)) (= lane (model :client))))
-  (def [first-wait then-wait] stop-patience)
+  (def [first-wait then-wait probe-wait] stop-patience)
+  (defn waiting? []
+    (and (= :asked (model :stopping)) (= turn (model :turn-in-flight)) (= lane (model :client)) (not (lane :closed))))
+  (defn serving? []
+    (truthy? (try (ev/with-deadline probe-wait (client/http-get (client/owner-port (lane :store-path)) "/healthz"))
+               ([_] nil))))
   (ev/sleep first-wait)
-  (when (unanswered)
+  (while (and (waiting?) (serving?)) (ev/sleep first-wait))
+  (when (waiting?)
     (def pid (client/free-loop (lane :store-path)))
     (ev/sleep then-wait)
-    (when (unanswered)
-      @{:type :status :error-p true
-        :text (string "The running call does not answer the stop"
-                      (if pid (string ": end process " pid " to stop it, and nodecode starts again by itself") ""))})))
+    (when (and (waiting?) (not (serving?)) (waiting?))
+      (string "The running call does not answer the stop"
+              (if pid (string ": end process " pid " to stop it, and nodecode starts again by itself") "")))))
 
 (defn interrupt-turn
   "Ask the gateway to stop the running turn; nil when none runs.  The
   prompts queued behind it come back to the composer, withdrawn first, so
   a stop stops them too.  :stopping is :asked until the gateway answers,
-  then :answered until the turn ends."
+  then :answered until the turn ends.  A prompt sent whose turn has not
+  begun is stopped as it begins (:stop-as-begun, in fold-frame)."
   [model]
+  (when (and (nil? (model :turn-in-flight)) (model :pending-command-id))
+    (put model :stop-as-begun (model :pending-command-id))
+    (composer/show-status model "Stops as soon as the gateway takes the prompt"))
   (when-let [turn (model :turn-in-flight)]
     (unless (model :stopping)
       (put model :stopping :asked)
@@ -747,7 +757,11 @@
         (when withdraw (withdraw))
         (when lane
           (gw/cancel-turn lane turn sid)
-          (when (lane :store-path) (see-stop-answered model lane turn)))))))
+          # Watched off the worker: what is sent next is not held behind it.
+          (when (lane :store-path)
+            (dialog/off-loop model (fn [] (see-stop-answered model lane turn))
+                             (fn [model said] (when (string? said) (composer/show-status model said :error-p true)) nil))))
+        nil))))
 
 (var slash-dispatch
   "(fn [model line] -> [model cmd]): the catalog's dispatch, set by
@@ -1172,6 +1186,7 @@
   (case kind
     "turn.started"
     (do (put model :turn-in-flight (or turn-id true))
+      (put model :begun-by id)
       (put model :stopping nil)
       (put model :pending-command-id nil)
       (put model :turn-started-at (event-start-monotonic (get-in event ["metadata" "occurred_at"])))
@@ -1492,6 +1507,11 @@
       (do (prompt-stash/end-move model)
         (composer/show-status model (string "protocol: " (p "message")) :error-p true)
         (prompt-stash/say-not-run model))))
+  # The turn a stop was asked for before it began runs (interrupt-turn).
+  (when (and (model :turn-in-flight) (model :stop-as-begun) (= (model :stop-as-begun) (model :begun-by)))
+    (put model :stop-as-begun nil)
+    (composer/show-status model nil)
+    (when-let [stop (interrupt-turn model)] (set cmd [;(if cmd [cmd] []) stop])))
   (put model :transcript-dirty true)
   [model cmd])
 
@@ -1782,7 +1802,7 @@
     # turns the next command into `//name'.
     (cond (and (composer/composer-suggestions model) (= "/" (editor/value ed))) (editor/reset ed)
           (composer/composer-suggestions model) (put model :suggestion-dismissed (editor/value ed))
-          (model :turn-in-flight) (set cmd (interrupt-turn model))
+          (or (model :turn-in-flight) (model :pending-command-id)) (set cmd (interrupt-turn model))
           # Work this shell runs under a status that says Esc stops it
           # (/profile install's clone): it says so of a turn running first.
           (model :under-way) ((get-in model [:under-way :stop]) model)

@@ -10,6 +10,7 @@
 (import /nodecode/util)
 (import /nodecode/json)
 (import /nodecode/client)
+(import /nodecode/store)
 (import /nodecode/mailbox)
 (import /nodecode/term/message :as msg)
 (import /nodecode/tui/theme)
@@ -257,6 +258,92 @@
   (frame/switch-session model "s-b")
   (frame/switch-session model "s-a")
   (check (= "waiting here\n\ntyped on the way" (draft model)) (draft model)))
+
+(defn running
+  "A shell whose session runs a long turn on PROMPT, its lane knowing its
+  store as the TUI's does: [MODEL POST]."
+  [prompt]
+  (def [model post] (told (string "before " prompt)))
+  (put (model :client) :store-path store-path)
+  (array/push (m :script) {:text (string/repeat "slow " 200) :chunk-delay 0.1})
+  (typed post (string prompt "\r"))
+  (check (wait-until |(and (model :turn-in-flight) (not (empty? (started prompt)))) 20) (string prompt " runs"))
+  [model post])
+
+(deftest "a stop holds back nothing sent after it: the next prompt goes at once, and /undo after it takes back that prompt"
+  (def [model post] (running "stopped one"))
+  (post (msg/key :escape))
+  (check (wait-until |(idle? model) 10) "stopped")
+  (array/push (m :script) {:text "quick"})
+  (typed post "after esc\r")
+  (check (wait-until |(not (empty? (started "after esc"))) 1.5) "begun while the stop's watch still waits")
+  (check (wait-until |(and (idle? model) (some |(= "quick" ($ :text)) (ig/transcript-rows (model :state)))) 20) "answered")
+  (typed post "/undo\r")
+  (check (wait-until |(= "after esc" (draft model)) 10) (string "that prompt is back: " (draft model)))
+  (check (wait-until |(not (index-of "after esc" (prompts model))) 1.5)
+         (string/format "and its turn off the screen with it: %q" (prompts model)))
+  (check (index-of "stopped one" (prompts model)) "the stopped turn stays"))
+
+(deftest "Esc on a prompt whose turn has not begun stops it as it begins"
+  (def [model post] (told "early one"))
+  (set delay 0.7)
+  (array/push (m :script) {:text (string/repeat "slow " 200) :chunk-delay 0.1})
+  (typed post "too soon\r")
+  (post (msg/key :escape))
+  (check (wait-until |(= "Stops as soon as the gateway takes the prompt" (said model)) 0.6) (said model))
+  (check (wait-until |(find (fn [e] (= (get e "turn_id") (get (first (started "too soon")) "turn_id"))) (facts "turn.cancelled")) 10)
+         "its turn is cancelled")
+  (check (wait-until |(idle? model) 10))
+  (set delay 0))
+
+(deftest "a stop asked before the turn began: only that prompt's turn is stopped, its start read in a replay too"
+  (def sent @[])
+  (def lane @{:session-id "s-1" :awaiting @{} :conn {:send (fn [f] (array/push sent (f "command")))}})
+  (def model (tm/make-model :session-id "s-1" :client lane))
+  (frame/update model (msg/window-size 100 30))
+  (defn enter [text]
+    (editor/insert (model :editor) text)
+    (frame/update model (msg/key :enter)))
+  (defn begun [turn id] @{"event" @{"type" "turn.started" "payload" @{} "metadata" @{"turn_id" turn "command_id" id "occurred_at" "2026-12-11T00:00:00Z"}}})
+  (defn stops [payload]
+    (def [_ cmd] (frame/update model @{:type :gateway-frame :frame @{"payload" payload}}))
+    (array/clear sent)
+    (each c (if (indexed? cmd) cmd [cmd]) (when c (c)))
+    (map |($ "turn_id") (filter |(= "cancel_turn" ($ "type")) sent)))
+  (enter "one")
+  (frame/update model (msg/key :escape))
+  (def id (model :pending-command-id))
+  (check (deep= @[] (stops @{"type" "session_stream_event" "frame" (begun "t-other" "c-other")})) "another shell's turn runs on")
+  (put model :turn-in-flight nil)
+  (check (deep= @["t-mine"] (stops @{"type" "session_stream_resumed" "session_id" "s-1" "accumulated_frames" @[(begun "t-mine" id)]
+                                     "replay_chunk_index" 0 "replay_chunk_final" true})) "this prompt's is stopped")
+  (check (model :stopping))
+  (put model :turn-in-flight nil)
+  (put model :stopping nil)
+  (enter "two")
+  (check (deep= @[] (stops @{"type" "session_stream_event" "frame" (begun "t-two" (model :pending-command-id))})) "the next one is not"))
+
+(deftest "a stop still on its way to a gateway that serves others names no process to end, one that serves nobody does"
+  (def patience frame/stop-patience)
+  (def [model post] (running "held stop"))
+  (def lane (model :client))
+  (def send (get-in lane [:conn :send]))
+  (put-in lane [:conn :send] (fn [f] (unless (= "cancel_turn" (get-in f ["command" "type"])) (send f))))
+  (defer (set frame/stop-patience patience)
+    (set frame/stop-patience [0.2 0.2 1])
+    (post (msg/key :escape))
+    (ev/sleep 2)
+    (check (= :asked (model :stopping)) "asked, not answered")
+    (check (not (string/find "end process" (said model))) (said model))
+    (check (model :turn-in-flight) "and the turn is let be")
+    (unless (not-on-windows "a gateway held still" "no signals")
+      (def pid (string (get (store/read-owner store-path) "pid")))
+      (os/execute ["kill" "-STOP" pid] :p)
+      (check (wait-until |(string/find (string "end process " pid) (said model)) 10) (said model))
+      (os/execute ["kill" "-CONT" pid] :p))
+    (put-in lane [:conn :send] send)
+    (gw/cancel-turn lane (model :turn-in-flight))
+    (check (wait-until |(idle? model) 20) "stopped in the end")))
 
 (deftest "the organism killed with a steer waiting and a prompt sent: both come back to the composer, said"
   (def [model post] (told "lost one"))
