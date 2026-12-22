@@ -1024,7 +1024,9 @@
 
 (defn lead-spans
   "SPANS with the strong run paragraph LINE opens on made its lead, and the
-  lead's width (nil when none, or when the run goes on past LINE)."
+  width of the lead's band (nil when none, or when the run goes on past
+  LINE): two columns past its words, as a heading's, but never onto what
+  follows them on the line."
   [line spans]
   (if (and (prefix-at? line 0 "**") (not (prefix-at? line 0 "***"))
            (some |(and ($ :hidden) (pos? ($ :start)) (prefix-at? line ($ :start) "**")) spans))
@@ -1035,7 +1037,7 @@
             (put s :tone :heading) (put s :ground nil)
             (+= width (theme/text-display-width (string/slice line (s :start) (s :end)))))
           (set at (s :end))))
-      [spans (and (pos? width) width)])
+      [spans (and (pos? width) (+ width (cond (>= at (length line)) 2 (= 32 (in line at)) 1 0)))])
     [spans nil]))
 
 (defn- one-column-table?
@@ -1137,7 +1139,7 @@
       (put l :text (string head shown))
       (put l :spans (array/concat @[;marks] (map |(shifted-span $ (+ (length head) (- words from))) (spans-within (array/slice spans at below) words to))))
       (when-let [_ (and plain (not shadow)) lead ((lead-spans (l :text) (l :spans)) 1)]
-        (merge-into l {:role :heading :hang 2 :gutter-tone :subheading :ground [:heading-band 1 (+ 3 lead 2) 36]}))
+        (merge-into l {:role :heading :hang 2 :gutter-tone :subheading :ground [:heading-band 1 (+ 3 lead) 36]}))
       (set from (inc to))
       (when rest
         (array/insert result (inc (index-of l result)) rest)

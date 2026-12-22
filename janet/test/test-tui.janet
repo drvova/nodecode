@@ -5707,4 +5707,11 @@ print(json.dumps({"seen": seen}))
   (def left (status-of "" {"background_shell" {"status" "running" "eval_id" 1}}))
   (check (= "Completed · 1 exec still running in the background" left) (string left)))
 
+(deftest "a bold lead's band stops short of the words after it"
+  (defn band [src] (get-in (md/markdown-llines src :width 90) [0 :ground 2]))
+  (def lead (+ 3 (length "Summary:")))
+  (check (= (inc lead) (band "**Summary:** all tests pass.")) "it covers the blank after the lead, not the next word's first letter")
+  (check (= (+ lead 2) (band "**Summary:**")) "a lead that is the whole line keeps a heading's two columns")
+  (check (= (dec lead) (band "**Summary**: all pass.")) "a colon right after the lead stands off it"))
+
 (finish)
