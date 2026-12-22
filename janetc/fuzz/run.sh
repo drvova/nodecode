@@ -17,7 +17,10 @@ out=${FUZZ_OUT:-$PWD/fuzz-out}
 mkdir -p "$out"
 jc() { ${SCHEME:-scheme} --script "$root/janetc.ss" "$@"; }
 # Build the generator once.
-jc build "$root/fuzz/gen.janet" -o "$out/gen" >/dev/null || exit 2
+jc build "$root/fuzz/gen.janet" -o "$out/gen" >/dev/null 2>"$out/gen.err" || { cat "$out/gen.err"; exit 2; }
+# janetc warns about a missing requirement on every build, which would make each trace differ.
+if [ -s "$out/gen.err" ]; then cat "$out/gen.err"; echo "janetc is not fully installed (see README.md)"; exit 2; fi
+rm -f "$out/gen.err"
 gen() { ${SCHEME:-scheme} --program "$out/gen/gen.so" "$@"; }
 status=0; total=0
 for ((s = first; s < first + batches; s++)); do

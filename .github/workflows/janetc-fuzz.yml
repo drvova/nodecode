@@ -36,7 +36,7 @@ jobs:
       - name: Install Chez Scheme
         run: |
           sudo apt-get update
-          sudo apt-get install -y chezscheme
+          sudo apt-get install -y chezscheme chezscheme-dev liblz4-dev uuid-dev
           scheme --version
       - name: Build Janet ${{ env.JANET_TAG }}
         run: |

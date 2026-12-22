@@ -16,6 +16,13 @@
 ;;   <stem>           with --exe: standalone executable embedding that boot file
 (import (chezscheme))
 
+;; Errors and warnings get a port of their own on stderr. On Windows, Chez takes stdout and stderr
+;; redirected to two different files for the same file (s_same_devicep in its c/prim5.c queries
+;; one handle twice) and makes its console error port write to stdout.
+(let ([p (standard-error-port (buffer-mode line) (current-transcoder))])
+  (console-error-port p)
+  (current-error-port p))
+
 (define here
   (let ([script (car (command-line))])
     (let loop ([i (- (string-length script) 1)])

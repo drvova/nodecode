@@ -1,0 +1,8 @@
+a
+error: could not find module ./nosuch:
+    nosuch.jimage
+    nosuch.janet
+    nosuch/init.janet
+    nosuch.dll
+  in thunk [impmissing.janet] (tail call) on line 3, column 1
+exit 1

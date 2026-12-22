@@ -142,15 +142,18 @@ for src in "$root"/test/progerr/*.janet; do
   rc=0
   (cd "$root/test/progerr" && ${SCHEME:-scheme} --script "$root/janetc.ss" run -o "$work/pe-$name" "$name.janet" a b >"$work/pe.out" 2>"$work/pe.err") || rc=$?
   { cat "$work/pe.out" "$work/pe.err"; echo "exit $rc"; } >"$work/pe.all"
-  if diff "$work/pe.all" "$root/test/progerr/$name.expected" >/dev/null; then
+  # A NAME.expected.windows holds Windows's output where module paths differ (.dll for .so).
+  exp="$root/test/progerr/$name.expected"
+  if [ "${OS:-}" = Windows_NT ] && [ -f "$exp.windows" ]; then exp="$exp.windows"; fi
+  if diff "$work/pe.all" "$exp" >/dev/null; then
     echo "ok   progerr $name"
   else
-    echo "FAIL progerr $name"; diff "$work/pe.all" "$root/test/progerr/$name.expected" || true; status=1
+    echo "FAIL progerr $name"; diff "$work/pe.all" "$exp" || true; status=1
   fi
-  if grep -q '^[^ ]*: \(compile\|parse\) error: ' "$root/test/progerr/$name.expected"; then
+  if grep -q '^[^ ]*: \(compile\|parse\) error: ' "$exp"; then
     rc=0
     (cd "$root/test/progerr" && ${SCHEME:-scheme} --script "$root/janetc.ss" build "$name.janet" -o "$work/pb-$name" >/dev/null 2>"$work/pe.err") || rc=$?
-    if [ "$rc" != 1 ] || ! diff "$work/pe.err" <(grep '^[^ ]*: \(compile\|parse\) \(error\|warning\)' "$root/test/progerr/$name.expected") >/dev/null; then
+    if [ "$rc" != 1 ] || ! diff "$work/pe.err" <(grep '^[^ ]*: \(compile\|parse\) \(error\|warning\)' "$exp") >/dev/null; then
       echo "FAIL progerr $name (build)"; cat "$work/pe.err"; status=1
     fi
   fi
