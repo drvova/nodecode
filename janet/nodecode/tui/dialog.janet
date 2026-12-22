@@ -1064,9 +1064,14 @@
   # room, the folder goes too, and a short one goes rather than be cut
   # (`~/.no…ode' names nothing).
   (def path (and (pos? (length (row :path))) (= detail asked) (util/home-abbreviated (row :path))))
-  (def left (and room path (- room (lay/segs-display-width segs) 2)))
-  (if (and left (>= left 8) (or (<= (theme/text-display-width path) left) (>= (theme/text-display-width path) 12)))
-    (array/push segs (seg :text (string "  " (paint/clipped-path path left)) :tone :muted))
+  # With no detail before it, it starts at the details' column where that
+  # leaves it room, so such rows' folders line up.
+  (defn said-past [gap least]
+    (def left (and room path (- room (lay/segs-display-width segs) (length gap))))
+    (when (and left (>= left least) (or (<= (theme/text-display-width path) left) (>= (theme/text-display-width path) 12)))
+      (string gap (paint/clipped-path path left))))
+  (if-let [text (or (when (empty? asked) (said-past gap 12)) (said-past "  " 8))]
+    (array/push segs (seg :text text :tone :muted))
     segs))
 
 (defn- summary-marker
@@ -1930,6 +1935,12 @@
                          (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) yields-width)
                              (max yields-need (min detail-need 14))))
                 (put columns 1 yields-width))
+              # A folder with no detail before it stands in the details'
+              # column: the column widens to its names where every other
+              # row's detail stays whole past them.
+              (def beside (max 12 ;(seq [r :in (dialog :rows) :when (and (detailed? r) (not (r :detail-yields)))] (detail-width r))))
+              (each w (sort (seq [[w r] :in (map tuple widths (dialog :rows)) :when (and (not (empty? (r :path))) (not (detailed? r)))] (w 1)))
+                (when (>= (- room key-room w 2) beside) (put columns 1 (max w (columns 1)))))
               # A narrow panel keeps a name its first 12 columns (and a
               # badge's beside it): the details give way, cut with their mark.
               # Where no detail keeps even a whole part beside the names

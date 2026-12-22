@@ -6409,4 +6409,20 @@ print(json.dumps(res))
   (def known (rows {"window" 200000 "window_line" "learned window · evicts at 80% (160k), down to 50%"}))
   (check (string/has-suffix? "learned window" (last known)) (string/format "a known one keeps its grade: %q" known)))
 
+(deftest "/profile: homes with nothing said of them have their folders start at one column, the details' own"
+  (each n ["client-research" "qa-two" "ops"] (profiles/create-profile n :clone :blank))
+  (defer (each n ["client-research" "qa-two" "ops"] (profiles/delete-profile n))
+    (each [w h] [[120 36] [100 30] [80 24] [64 24]]
+      (def model (m/make-model :session-id "s-prof-col"))
+      (frame/update model (msg/window-size w h))
+      (home/open-profiles model)
+      (def shown (map mouse/plain-frame-row (frame/compose-frame model)))
+      (defn column-of [name what]
+        (when-let [r (find |(string/has-prefix? (string name " ") (string/triml $)) shown) i (string/find what r)]
+          (text/display-width (string/slice r 0 i))))
+      (def at (map |(column-of $ "~/") ["client-research" "qa-two" "ops"]))
+      (check (and (at 0) (= ;at)) (string/format "%d columns: %j\n%s" w at (string/join shown "\n")))
+      (when (>= w 100) (check (= (at 0) (column-of "+ New fork" "your own cells")) (string/format "%d columns: the gestures' details stand there too\n%s" w (string/join shown "\n"))))
+      (dialog/set-dialog model nil))))
+
 (finish)
