@@ -698,18 +698,22 @@
          :mark (if tone "✗" "✓") :mark-tone (or tone :success))))
 
 (defn run-doctor
-  "/doctor: the gateway's look, asked for off the loop; `doctor: looking…'
-  meanwhile, then its report: what needs doing first, marked."
+  "/doctor: its report opens at once and fills when the gateway has looked:
+  what needs doing first, marked.  A look that failed is asked again once
+  the gateway is back."
   [model]
-  (show model "doctor: looking…")
-  (api-call model "POST" "/api/gateway/doctor" {}
-            (fn [model v]
-              (if (v :error) (show model (string "doctor: " (v :error)) :error-p true)
-                (do (composer/show-status model nil)
-                  (dialog/open-picker-dialog model "Doctor" (doctor-rows (or (v "facts") [])) nil
-                                             :kind :doctor :searchable true :hint "esc close"
-                                             :search-placeholder "Type to search checks…"
-                                             :empty-label "Nothing to report"))))))
+  (def d (dialog/open-picker-dialog model "Doctor" [] nil
+                                    :kind :doctor :searchable true :hint "esc close"
+                                    :search-placeholder "Type to search checks…"
+                                    :empty-label "Looking…"))
+  (defn look [model]
+    (put d :refresh nil)
+    (api-call model "POST" "/api/gateway/doctor" {}
+              (fn [model v]
+                (when (v :error) (put d :refresh look))
+                (fill-late d (doctor-rows (or (v "facts") []))
+                           (if (v :error) (string "Could not look: " (v :error)) "Nothing to report")))))
+  (look model))
 
 # ---------------------------------------------------------------- /backup
 
