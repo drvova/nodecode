@@ -2361,4 +2361,18 @@
     (check (not= "high" (runs)) "Shift+Tab stepped")
     (check (= broken (string (slurp path))) "the file is left as it is")))
 
+(deftest "Test backups asked for again while a test is out, by another shell say, asks each backup once and answers both"
+  (def mk (mock/start))
+  (repeat 2 (array/push (mk :script) {:text "OK"}))
+  (config/set-in! ["providers" "mk"] {"sdk" "openai-completions" "base_url" (string (mk :url) "/v1") "api_key" "k"})
+  (cells/api "POST" "/api/gateway/failover" {"chain" [{"provider" "mk" "model" "twice-a"} {"provider" "mk" "model" "twice-b"}]})
+  (def answers (ev/chan 3))
+  (repeat 3 (ev/spawn (ev/give answers (cells/api "POST" "/api/gateway/failover/test" {}))))
+  (repeat 3
+    (def r (ev/take answers))
+    (check (deep= @[true true] (map |($ "ok") (r "results"))) (string/format "%j" r)))
+  (check (= 2 (length (mk :requests))) (string/format "%d requests" (length (mk :requests))))
+  (cells/api "POST" "/api/gateway/failover/test" {})
+  (check (= 4 (length (mk :requests))) "answered, a new test asks again"))
+
 (finish)

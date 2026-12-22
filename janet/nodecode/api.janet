@@ -1810,6 +1810,25 @@
   its newest test (/failover/test), in this run."
   @{})
 
+(def- probes-out "\"PROVIDER/MODEL\" -> the channels its probe now out answers on." @{})
+
+(defn- test-backup
+  "Ask backup B once, and keep how it answered; one already being asked, by
+  this shell or another, is not asked again.  => the channel its [ok reason
+  seconds] comes on."
+  [b]
+  (def name (string (b "provider") "/" (b "model")))
+  (def ch (ev/chan 1))
+  (if-let [out (probes-out name)] (array/push out ch)
+    (let [out @[ch]]
+      (put probes-out name out)
+      (ev/spawn
+        (def r (provider/probe-model (b "provider") (b "model")))
+        (put probes-out name nil)
+        (put failover-tests name @{"ok" (r 0) "reason" (or (r 1) :null) "seconds" (r 2) "at" (os/time)})
+        (each c out (ev/give c r)))))
+  ch)
+
 (defn failover-json
   "The backup chain in the order a failing turn tries it, each backup with
   what history says of it and how its newest test went, and every trigger
@@ -1856,13 +1875,8 @@
        (fn [req]
          (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "failover test is a POST"))
          # Asked all at once: the test takes as long as its slowest backup.
-         (def probes (seq [b :in (provider/backup-chain)]
-                       (def ch (ev/chan 1))
-                       (ev/spawn (ev/give ch (provider/probe-model (b "provider") (b "model"))))
-                       [b ch]))
+         (def probes (seq [b :in (provider/backup-chain)] [b (test-backup b)]))
          @{"results" (seq [[b ch] :in probes :let [[ok reason seconds] (ev/take ch)]]
-                       (put failover-tests (string (b "provider") "/" (b "model"))
-                            @{"ok" ok "reason" (or reason :null) "seconds" seconds "at" (os/time)})
                        @{"provider" (b "provider") "model" (b "model") "ok" ok
                          "reason" (or reason :null) "seconds" seconds})}))
 

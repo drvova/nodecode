@@ -431,8 +431,9 @@
   session already runs on is said as already on it.  Every line names the
   model by NAME, its name in the list, as the list and its already-default
   line do; `provider/model' where no name is given.  BACK, the list it was
-  picked on, is where a refusal is read (dialog/back-refused)."
-  [model tokens lands then &named quiet name back]
+  picked on, is where a refusal is read (dialog/back-refused); KEY, as
+  waiting/saving's."
+  [model tokens lands then &named quiet name back key]
   (def [p mdl] tokens)
   (def shown (or name (string p "/" mdl)))
   (def [now-p now-mdl] (paint/footer-identity model))
@@ -459,7 +460,8 @@
           (paint/refresh-target model)
           (unless held
             (show-pick model (string said (if unsaved (string " (not saved: " unsaved ")") ""))))
-          (when then (then model tokens (when held said))))))))
+          (when then (then model tokens (when held said))))))
+    :key key))
 
 (defn- in-order?
   "Whether every token of WANTED stands in HAY's tokens in order, each
@@ -879,8 +881,9 @@
   DEFAULT, on the default model alone (/settings), where a default that
   could not be saved is a refusal: nothing changed.  THEN gets the model and
   the route's answer, or false when it refused.  BACK, the ladder it was
-  picked on, is where a refusal is read (dialog/back-refused)."
-  [model effort then &named default back]
+  picked on, is where a refusal is read (dialog/back-refused); KEY, as
+  waiting/saving's."
+  [model effort then &named default back key]
   (waiting/saving
     model "Saving…"
     |(api-call model "POST" (if default "/api/gateway/model" (string "/api/gateway/sessions/" (m/session-id model) "/effort"))
@@ -889,7 +892,8 @@
       (def why (or (v :error)
                    (when-let [unsaved (and default (unsaved-default v))] (string "Reasoning effort not saved: " unsaved))))
       (if why (do (dialog/back-refused model back why) (then model false))
-        (do (paint/refresh-target model) (then model v))))))
+        (do (paint/refresh-target model) (then model v))))
+    :key key))
 
 (defn effort-landed-text
   "What a landed EFFORT is said as: the rung, or for Default (nil) Default,
@@ -996,7 +1000,8 @@
                        (if (r :error) (show model (r :error) :error-p true :about (when (open? ladder) ladder))
                          (do (when (open? ladder) (dialog/set-dialog model nil) (dialog/leave-chain model))
                            (show-pick model (string "Auxiliary model: " (or named (string p "/" mdl)) " at "
-                                                    (if (r "effort_set") (r "effort") (string (r "effort") ", its lightest rung")))))))))
+                                                    (if (r "effort_set") (r "effort") (string (r "effort") ", its lightest rung")))))))
+                     :key ladder))
          :aux (or named mdl) :hint "enter select  esc back  ↑↓ navigate"
          :on-cancel (fn [model]
                       (dialog/set-dialog model list)
@@ -1026,7 +1031,8 @@
                         # Left while the pick was on its way: only said.
                         (not (open?)) (show-pick model landed)
                         (empty? (or (v "efforts") [])) (do (close) (show-pick model landed))
-                        (open-auxiliary-ladder model list tokens name landed)))))))
+                        (open-auxiliary-ladder model list tokens name landed)))))
+            :key [:aux tokens]))
 
 (defn- open-pick-ladder
   "The reasoning ladder of the main model just picked, SAID, the pick's
@@ -1142,8 +1148,6 @@
     (defn here [] (when (= d (dialog/current model)) d))
     # The reads that failed, to ask again: path -> [own-tab setter].
     (def unread @{})
-    # Setup's pick is being saved.
-    (var landing false)
     # A step opened over the list (Add a backup) comes back to it: it is
     # read all the same while one stands there.
     (defn read-into [path own-tab setter]
@@ -1170,18 +1174,16 @@
         (read-side-again)))
     # The chain and the triggers as the route answers them, on the rows.
     (defn take-backups [v] (set state v) (mark-rows))
-    # The writes not yet answered, each [KEY CHANGE]: the first is on its way.
+    # The writes not yet answered, each [CHANGE DONE]: the first is on its way.
     (def writes @[])
     (defn write-next []
-      (when-let [[_ change] (first writes)
+      (when-let [[change done] (first writes)
                  [body said] (change)]
-        (waiting/saving model "Saving…" |(api-call model "POST" "/api/gateway/failover" body $)
-                        (fn [model v]
-                          (array/remove writes 0)
-                          (if (v :error) (show model (v :error) :error-p true :about (here))
-                            (do (take-backups v) (restock)
-                              (show model said :about (here))))
-                          (write-next)))))
+        (api-call model "POST" "/api/gateway/failover" body
+                  (fn [model v]
+                    (array/remove writes 0)
+                    (done model v said)
+                    (write-next)))))
     (defn write-backups
       "Change the failover route and say what changed, the list staying on
       its Backup tab, its rows brought up to the answer.  CHANGE () answers
@@ -1190,9 +1192,15 @@
       KEY names what it changes: asked again before its answer, it is still
       being saved, no second change."
       [key change]
-      (if (find |(deep= key ($ 0)) writes) (show model "Saving…" :about (here))
-        (do (array/push writes [key change])
-          (when (one? (length writes)) (write-next)))))
+      (waiting/saving model "Saving…"
+                      (fn [done]
+                        (array/push writes [change done])
+                        (when (one? (length writes)) (write-next)))
+                      (fn [model v said]
+                        (if (v :error) (show model (v :error) :error-p true :about (here))
+                          (do (take-backups v) (restock)
+                            (show model said :about (here)))))
+                      :key [:backup ;key]))
     (defn land-aux [tokens &opt name]
       (dialog/set-dialog model d)
       (land-auxiliary model d
@@ -1248,17 +1256,18 @@
                                  [{"on" (seq [x :in triggers :when (if (= x t) (not (x "on")) (x "on"))] (x "id"))}
                                   (string (util/capitalized (t "label"))
                                           (if (t "on") " no longer switches to a backup" " switches to a backup again"))])))
-                   # The tab stays while the backups are asked, then each
+                   # The tab stays while the backups are asked, once however
+                   # often Enter is pressed (each asks a model), then each
                    # one's answer is read onto its row.
                    :test (do (dialog/set-dialog model d)
-                           (show model "Testing backups…" :about d)
-                           (api-call model "POST" "/api/gateway/failover/test" {}
-                                     (fn [model v]
-                                       (if (v :error) (show model (string "Couldn't test backups: " (v :error)) :error-p true :about (here))
-                                         (do (read-into "/api/gateway/failover" nil take-backups)
-                                           (show model (test-summary v all-rows) :wrap true :about (here)))))
-                                     # A backup is given a minute to answer.
-                                     :seconds 90))
+                           (waiting/saving model "Testing backups…"
+                                           # A backup is given a minute to answer.
+                                           |(api-call model "POST" "/api/gateway/failover/test" {} $ :seconds 90)
+                                           (fn [model v]
+                                             (if (v :error) (show model (string "Couldn't test backups: " (v :error)) :error-p true :about (here))
+                                               (do (read-into "/api/gateway/failover" nil take-backups)
+                                                 (show model (test-summary v all-rows) :wrap true :about (here)))))
+                                           :key :test-backups))
                    # The words typed over Add a backup… search its list where
                    # they name a model there: typed to find the model to add.
                    # Before the models are read nothing says they name none.
@@ -1316,15 +1325,12 @@
                  # A walk's step stays until its pick is saved, and only then goes on.
                  setup
                  (do (dialog/set-dialog model d)
-                   (unless landing
-                     (set landing true)
-                     (land-model model tokens lands
-                                 (fn [model picked &opt said]
-                                   (set landing false)
-                                   (cond (nil? picked) nil
-                                         (here) (then model picked)
-                                         said (composer/say-late model said)))
-                                 :quiet true :back d)))
+                   (land-model model tokens lands
+                               (fn [model picked &opt said]
+                                 (cond (nil? picked) nil
+                                       (here) (then model picked)
+                                       said (composer/say-late model said)))
+                               :quiet true :back d :key d))
                  (land-model model tokens lands then :back d
                              :name (get (find |(deep= tokens ($ :value)) model-rows) :label)))
                nil)
