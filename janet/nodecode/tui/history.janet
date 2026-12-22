@@ -78,6 +78,19 @@
   (editor/reset ta)
   (editor/insert ta text))
 
+(defn- walk-prefix
+  "What the entries a walk from DRAFT stops at begin with: DRAFT, or nothing
+  when it is a command that did not run (:kept-line), which nobody typed to
+  search by."
+  [model draft]
+  (if (= draft (model :kept-line)) "" draft))
+
+(defn up-hint
+  "The key that brings back what was just kept in the history, as a status
+  names it: Up over a draft searches by it (walk-prefix)."
+  [model]
+  (if (empty? (walk-prefix model (editor/value (model :editor)))) "(↑)" "(↑ once the composer is empty)"))
+
 (defn composer-history-previous
   "Walk one entry older; true when the key was consumed.  Declines -- so the
   caret moves instead -- mid-text, with nothing matching, or no history."
@@ -86,14 +99,15 @@
   (def ta (model :editor))
   (when (and (not (empty? (model :prompt-history))) (composer-cursor-at-end? ta))
     (def index (model :history-index))
-    (def prefix (if index (model :history-stash) (editor/value ta)))
+    (def draft (if index (model :history-stash) (editor/value ta)))
+    (def prefix (walk-prefix model draft))
     (def entries (model :prompt-history))
     (var done false)
     (loop [candidate :range [(if index (inc index) 0) (length entries)] :until done]
       (def entry (entries candidate))
       (when (and (string/has-prefix? prefix entry)
-                 (not (and (nil? index) (pos? (length prefix)) (= entry prefix))))
-        (when (nil? index) (put model :history-stash prefix))
+                 (not (and (nil? index) (pos? (length draft)) (= entry draft))))
+        (when (nil? index) (put model :history-stash draft))
         (replace-composer-text model entry)
         (put model :history-index candidate)
         (set done true)))
@@ -104,7 +118,8 @@
   true when the key was consumed.  Declines while not navigating."
   [model]
   (when-let [index (model :history-index)]
-    (def prefix (model :history-stash))
+    (def draft (model :history-stash))
+    (def prefix (walk-prefix model draft))
     (def entries (model :prompt-history))
     (var done false)
     (loop [candidate :down-to [(dec index) 0] :until done]
@@ -114,6 +129,6 @@
         (put model :history-index candidate)
         (set done true)))
     (unless done
-      (replace-composer-text model prefix)
+      (replace-composer-text model draft)
       (reset-history-navigation model))
     true))

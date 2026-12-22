@@ -101,7 +101,10 @@
   (def words (filter |(or (= 1 (length all)) (nil? (slash/parse-slash-input ($ :text)))) all))
   (def kept (filter |(not (index-of $ words)) all))
   (each d kept (history/note-cleared-draft model (d :text)))
-  (when-let [back (reduce joined nil words)] (put-draft model back))
+  (when-let [back (reduce joined nil words)]
+    (put-draft model back)
+    # A line held that is a command, back alone: kept as a refused one is.
+    (when (and (nil? draft) (slash/parse-slash-input (back :text))) (composer/note-kept-line model)))
   [(count |(index-of $ words) drafts) kept])
 
 (defn- lines-named "The command lines of DRAFTS as a status names them, the third and on counted past three." [drafts]
@@ -112,7 +115,7 @@
   "LEAD (`Not sent') and where the lines GIVEN, give-back's answer, are now."
   [model lead [back kept]]
   (def history (unless (empty? kept)
-                 (string (lines-named kept) (if (= 1 (length kept)) " is" " are") " kept in history (↑)")))
+                 (string (lines-named kept) (if (= 1 (length kept)) " is" " are") " kept in history " (history/up-hint model))))
   (composer/show-status
     model
     (string lead ": "
@@ -213,10 +216,10 @@
     (def said (string (lines-named lines) (if (= 1 (length lines)) " was" " were") " not run"))
     (def s (composer/active-status model))
     (if (and s (not (s :work)))
-      (let [tail (string " · " said " (↑)") fit (s :fit)]
+      (let [tail (string " · " said " " (history/up-hint model)) fit (s :fit)]
         (merge-into s {:text (string (s :text) tail) :fit (when fit |(string (fit $) tail)) :wrap true}))
       # Ambient: a list the move opened instead keeps its keys.
-      (composer/show-status model (string said ": kept in history (↑)") :held true :wrap true :ambient true))))
+      (composer/show-status model (string said ": kept in history " (history/up-hint model)) :held true :wrap true :ambient true))))
 
 (defn begin-move
   "A command asked the gateway for the session the shell goes to next:

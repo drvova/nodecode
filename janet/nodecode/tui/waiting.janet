@@ -15,6 +15,7 @@
 (import ../util)
 (import ./model :as m)
 (import ./editor)
+(import ./history)
 (import ./slash)
 (import ./composer)
 (import ./dialog)
@@ -192,9 +193,9 @@
     (put model :lost-lines nil)
     (composer/show-status model
                           (string "No answer to " (string/join (map util/first-line lines) ", ") " before the connection was lost: "
-                                  (cond (> (length lines) 1) "they are kept in history (↑)"
+                                  (cond (> (length lines) 1) (string "they are kept in history " (history/up-hint model))
                                         (= (lines 0) (string/trim (editor/value (model :editor)))) "it is back in the composer"
-                                        "it is kept in history (↑)"))
+                                        (string "it is kept in history " (history/up-hint model))))
                           :error-p true :wrap true)
     (prompt-stash/say-not-run model)
     true))

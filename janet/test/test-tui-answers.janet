@@ -1375,7 +1375,7 @@
   (each [line after draft words]
     [["/clear" nil "/clear" "No answer to /clear before the connection was lost: it is back in the composer"]
      ["/undo" nil "/undo" "No answer to /undo before the connection was lost: it is back in the composer"]
-     ["/clear" "held words" "held words" "No answer to /clear before the connection was lost: it is kept in history (↑)"]]
+     ["/clear" "held words" "held words" "No answer to /clear before the connection was lost: it is kept in history (↑ once the composer is empty)"]]
     (def [model sent answer drain lane] (waiting-shell))
     (enter-line model line)
     (when after (enter-line model after))
@@ -1471,8 +1471,8 @@
   # Esc: the words come back, the commands go to the history, and the status says which.
   (each [held draft words]
     [[["/undo" "/details dev" "/foo"] "" "Not sent: /undo, /details dev and /foo are kept in history (↑)"]
-     [["/undo" "hello" "/status"] "hello" "Not sent: your prompt is back in the composer; /undo and /status are kept in history (↑)"]
-     [["one" "/undo" "two"] "one\n\ntwo" "Not sent: your prompts are back in the composer; /undo is kept in history (↑)"]
+     [["/undo" "hello" "/status"] "hello" "Not sent: your prompt is back in the composer; /undo and /status are kept in history (↑ once the composer is empty)"]
+     [["one" "/undo" "two"] "one\n\ntwo" "Not sent: your prompts are back in the composer; /undo is kept in history (↑ once the composer is empty)"]
      [["one" "two"] "one\n\ntwo" "Not sent: they are back in the composer"]
      [["/undo"] "/undo" "Not sent: it is back in the composer"]]
     (def [model sent answer drain] (waiting-shell))
@@ -1663,5 +1663,48 @@
     (answer "/api/gateway/cells" (merge (rows) {"text" (string "board is " (if want "on" "off"))})))
   (check on "on, as asked last")
   (check (= "board is on" (status-said model)) (status-said model)))
+
+(import /nodecode/tui/prompt-stash)
+
+(deftest "waiting: the next command typed onto a held command given back runs alone"
+  (def [model sent answer drain] (waiting-shell))
+  (enter-line model "/fork")
+  (enter-line model "/rename Q")
+  (frame/update model (msg/key :escape))
+  (check (= "/rename Q" (composer-value model)) (composer-value model))
+  (enter-line model "/think")
+  (check (deep= @["/think"] (map |($ :text) (get-in model [:move :held]))) "the held line is /think alone")
+  # Given back where the move ends too.
+  (def [model] (waiting-shell))
+  (enter-line model "/fork")
+  (enter-line model "/btw why is it")
+  (prompt-stash/end-move model)
+  (enter-line model "/tree")
+  (check (= "/tree" (model :submitted)) (string (model :submitted)))
+  # A prompt given back is words: what is typed onto it goes with it.
+  (def [model] (waiting-shell))
+  (enter-line model "/fork")
+  (enter-line model "why is it")
+  (frame/update model (msg/key :escape))
+  (check (nil? (model :kept-line)) "a prompt is no kept command"))
+
+(deftest "Up over a refused command walks the whole history: the commands its status names come back"
+  (def [model sent answer drain] (waiting-shell))
+  (put model :prompt-history @["an older prompt"])
+  (enter-line model "/fork")
+  (enter-line model "/rename Q")
+  (enter-line model "/think")
+  (drain)
+  (answer (last sent) @{"status" "rejected" "message" "no room"})
+  (def kept (composer-value model))
+  (check (= "/fork" (string/trim kept)) kept)
+  (def seen (seq [_ :range [0 2]] (press model :up) (composer-value model)))
+  (check (deep= @["/think" "/rename Q"] seen) (string/format "%j" seen))
+  (press model :down) (press model :down)
+  (check (= kept (composer-value model)) "Down past the newest: the refused line again")
+  # Changed, it is a draft like any other: Up looks for what begins with it.
+  (type-string model " x")
+  (press model :up)
+  (check (string/has-prefix? "No earlier prompt starts with" (status-said model)) (status-said model)))
 
 (finish)

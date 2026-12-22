@@ -176,6 +176,14 @@
   (show-status model text :error-p error-p :title title :wrap true
                :stays (not (unoccupied? model))))
 
+(defn note-kept-line
+  "The composer holds a command that did not run: the menu stays shut under
+  it, and a command typed onto it runs alone (frame's submit)."
+  [model]
+  (def line (editor/value (model :editor)))
+  (put model :suggestion-dismissed line)
+  (put model :kept-line line))
+
 (defn keep-line
   "Put LINE, a command as typed, back in an empty composer: a line that did
   not run is never lost.  A paste it carried is its marker again
@@ -183,9 +191,7 @@
   [model line]
   (when (empty? (editor/value (model :editor)))
     (history/replace-composer-text model (fold-composer-pastes model line))
-    (put model :suggestion-dismissed (editor/value (model :editor)))
-    # Remembered so a command typed onto it runs alone (frame's submit).
-    (put model :kept-line (editor/value (model :editor)))))
+    (note-kept-line model)))
 
 (defn refuse-line
   "Say REFUSAL as a status sentence, its first letter up and no closing
