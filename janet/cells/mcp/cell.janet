@@ -1789,20 +1789,29 @@ Catalog:``)
             (if (outcome :said) (string "\n" (outcome :said)) ""))))
 
 (defn slash
-  "The answer to one /mcp invocation."
+  "The answer to one /mcp invocation.  A word it does not take, or a verb
+  without a server it has, is raised: the shell keeps the line to fix."
   [args session-id]
-  (def tokens (words args))
+  (def [tokens unclosed] (verbs/typed-words args))
+  (when unclosed (error unclosed))
   (def head (string/ascii-lower (or (first tokens) "")))
   (def rest (string/join (if (empty? tokens) [] (slice tokens 1)) " "))
+  (def servers (registry-server-names))
+  # The server a verb names: login's address follows it.
+  (def server (if (= head "login") (get tokens 1 "") rest))
+  (defn servers-text [] (string "the " (if (one? (length servers)) "only server is " "servers are ") (string/join (map verbs/curly servers) ", ")))
   (cond
-    (nil? registry) (if (empty? head) (do-status) "MCP: cell is not running")
-    (empty? head) (do-status)
-    (= head "status") (do-status)
+    (index-of head ["" "status"]) (do-status)
     (index-of head (registry-server-names)) (server-line (find-server head))
     (not (index-of head ["on" "off" "restart" "tools" "login" "logout" "test"]))
-    (verbs/no-choice-text "mcp" (first tokens) ["status" "on SERVER" "off SERVER" "restart SERVER" "tools SERVER"
-                                      "login SERVER" "logout SERVER" "test SERVER"])
-    (empty? rest) (string "MCP: " head " needs a server; name one: " (string/join (registry-server-names) ", "))
+    (error (verbs/no-choice-text "mcp" (first tokens) ["status" "on SERVER" "off SERVER" "restart SERVER" "tools SERVER"
+                                                       "login SERVER" "logout SERVER" "test SERVER"]))
+    # The cell runs with none too: it is the config that wants one.
+    (empty? servers) (error "no MCP servers are configured: add one under mcp.servers in config.jsonc")
+    (empty? server) (error (verbs/missing-word-text head "a server's name" (string "/mcp " head " SERVER; " (servers-text))))
+    (not (index-of server servers))
+    (let [[one some] (verbs/resolve-choice server servers) near (if one [one] some)]
+      (error (verbs/no-such-text "server" server (if near (util/capitalized (servers-text)) (servers-text)) :command "mcp" :near near)))
     (try
       (case head
         "restart" (do (restart rest) (string "MCP: restarting " rest "; /mcp follows it"))
@@ -1813,9 +1822,7 @@ Catalog:``)
         (string "MCP: " (switch-server rest (= head "on"))))
       ([e]
         (def text (string e))
-        (if (string/has-prefix? "MCP-UNKNOWN-SERVER" text)
-          (string "MCP: no server named " rest "; configured: " (string/join (let [n (registry-server-names)] (if (empty? n) ["none"] n)) ", "))
-          (string "MCP: " (if-let [i (string/find ": " text)] (if (string/has-prefix? "MCP-" text) (string/slice text (+ i 2)) text) text)))))))
+        (string "MCP: " (if-let [i (string/find ": " text)] (if (string/has-prefix? "MCP-" text) (string/slice text (+ i 2)) text) text))))))
 
 # --------------------------------------------------------------- the page
 #

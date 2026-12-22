@@ -330,4 +330,13 @@
   (check (deep= @["pause" "remove" "run now" "close"] (map |($ 1) (sheet/sheet-keys s))) (string/format "%q" (sheet/sheet-keys s)))
   (press model :escape))
 
+(deftest "/mcp with no servers offers no key that acts on one"
+  (slash/set-gateway-commands [{"name" "mcp" "description" "MCP servers"}])
+  (set cell-panels/api-call (fn [model method path body then] (then model @{"enabled" true "servers" @[]})))
+  (def model (frame-model))
+  (slash-line model "/mcp")
+  (def rows (sheet-rows model))
+  (check (rows-carry? rows "No servers configured") (string/join rows "\n"))
+  (check (deep= @["esc"] (map first (sheet/sheet-keys (dialog/current model)))) (string/format "%q" (sheet/sheet-keys (dialog/current model)))))
+
 (finish)

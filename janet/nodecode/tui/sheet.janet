@@ -221,7 +221,7 @@
                      (or (empty? (sheet :items))
                          (and dialog/sheet-visible-hook (pos? (length (or (sheet :query) "")))
                               (empty? (dialog/sheet-visible-hook sheet)))))
-              (filter |(not (and (indexed? $) (index-of ($ 0) ["space" "enter" "x" "r" "ctrl+r" "f2" "i" "↑↓" "→" "del"]))) keys)
+              (filter |(not (and (indexed? $) (index-of ($ 0) ["space" "enter" "x" "r" "t" "l" "o" "ctrl+r" "f2" "i" "↑↓" "→" "del"]))) keys)
               keys))
   # A key a search takes as text is no key of the sheet's while it is typed.
   (def keys (if (and (indexed? keys) (pos? (length (or (sheet :query) ""))))

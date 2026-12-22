@@ -617,11 +617,11 @@
   (check (string/has-prefix? "MCP: probe (10 tools): echo, fail, late" (slash "tools probe")))
   (check (string/has-prefix? "MCP: dead is error (" (slash "tools dead")))
   (check (= "MCP: off is off -- /mcp turns off on" (slash "tools off")))
-  (check (= "MCP: no server named nope; configured: bad, dead, off, probe" (slash "tools nope")))
-  (check (= "MCP: restart needs a server; name one: bad, dead, off, probe" (slash "restart")))
+  (check (= "/mcp has no server named “nope”: the servers are “bad”, “dead”, “off”, “probe”" (caught |(slash "tools nope"))))
+  (check (= "restart takes a server's name: /mcp restart SERVER; the servers are “bad”, “dead”, “off”, “probe”" (caught |(slash "restart"))))
   (check (string/find "disabled in config" (slash "restart off")))
-  (check (= "/mcp has no choice named “frobnicate”: it takes status, on SERVER, off SERVER, restart SERVER, tools SERVER, login SERVER, logout SERVER or test SERVER." (slash "frobnicate")))
-  (check (string/has-prefix? "/mcp has no choice named “Frob”: " (slash "Frob")) "the word quoted as typed")
+  (check (= "/mcp has no choice named “frobnicate”: it takes status, on SERVER, off SERVER, restart SERVER, tools SERVER, login SERVER, logout SERVER or test SERVER." (caught |(slash "frobnicate"))))
+  (check (string/has-prefix? "/mcp has no choice named “Frob”: " (caught |(slash "Frob"))) "the word quoted as typed")
   (def status ((m "status")))
   (check (string/find "probe: ready, 10 tools, stdio janet" status))
   (check (string/find "server fixture 0.0.0" status))
@@ -632,7 +632,7 @@
   (check (string/find `"required": [` ((m "schema") "probe" "echo")))
   (check (string/has-prefix? "MCP-UNKNOWN-TOOL" (caught |((m "schema") "probe" "ghost"))))
   (stop)
-  (check (= "MCP: cell is not running" (slash "tools probe"))))
+  (check (= "no MCP servers are configured: add one under mcp.servers in config.jsonc" (caught |(slash "tools probe")))))
 
 (deftest "cell: headers never show"
   (fresh-logs)
@@ -675,7 +675,12 @@
   (check (nil? (m "registry")))
   (check (nil? ((m "primer-text"))))
   (check (nil? (organism/help-topic :mcp)))
-  (check (= "MCP: no servers configured (mcp.servers in ~/.nodecode/config.jsonc)" (slash ""))))
+  (check (= "MCP: no servers configured (mcp.servers in ~/.nodecode/config.jsonc)" (slash "")))
+  # The cell runs: a word it does not take is refused for that, a verb for want of a server.
+  (each word ["list" "add" "zz"]
+    (check (string/has-prefix? (string "/mcp has no choice named “" word "”: ") (or (caught |(slash word)) "")) (string word ": " (caught |(slash word)))))
+  (each line ["test" "restart docs"]
+    (check (= "no MCP servers are configured: add one under mcp.servers in config.jsonc" (caught |(slash line))) (string line ": " (caught |(slash line))))))
 
 # --------------------------------------------------------------- primer
 
