@@ -6957,4 +6957,28 @@ print(json.dumps(res))
   (check (= "/btw and plus one" (first (model :prompt-history))) (string/format "%q" (model :prompt-history)))
   (check (= 1 (count |(= "/btw and plus one" $) (model :prompt-history)))))
 
+(import /nodecode/tui/gateway :as gw)
+
+(deftest "/export and /web with the gateway away say so, and that it is back, never the system's words"
+  # A port nobody listens on, and gateways that die before or part way into their answer.
+  (def server (net/listen "127.0.0.1" "0"))
+  (def dead (in (net/localname server) 1))
+  (net/close server)
+  (defn dying [said]
+    (net/server "127.0.0.1" "0" (fn [conn] (defer (net/close conn) (net/read conn 4096) (net/write conn said)))))
+  (def mute (dying ""))
+  (def torn (dying "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n# half of"))
+  (def out (util/path-join home-dir "away.md"))
+  (each port [dead (in (net/localname mute) 1) (in (net/localname torn) 1)]
+    (def model (frame-model))
+    (put (model :client) :port port)
+    (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+    (run-line model (string "/export " out))
+    (check (= (string "Could not export: " gw/away) (status-said model)) (status-said model))
+    (check (= (string "/export " out) (editor/value (model :editor))) "the line goes back")
+    (check (not (os/stat out)) "nothing half written")
+    (check (= "Could not export: the gateway was away, and is back: try again" (gw/back-now (status-said model))) "once back")
+    (check (deep= [gw/away true] (home/web-text port)) (string/format "%j" (home/web-text port))))
+  (net/close mute) (net/close torn))
+
 (finish)

@@ -86,6 +86,14 @@
            @{"status" "rejected" "message" "not connected"}))
   (client/admin-value r))
 
+(defn fetch
+  "GET PATH from the gateway on PORT, as client/http-raw answers: raises
+  `away' when it is refused, or cut before its whole answer came."
+  [port path]
+  (def [status headers body] (try (client/http-raw port "GET" path) ([_] [0 {} ""])))
+  (when (or (= 0 status) (< (length body) (scan-number (get headers "content-length" "0")))) (error away))
+  [status headers body])
+
 (defn subscribe "Subscribe the connection to the lane's session." [lane]
   (unless (lane :closed)
     (try ((get-in lane [:conn :send])

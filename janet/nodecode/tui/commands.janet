@@ -2607,7 +2607,7 @@
         model
         (fn []
           (def [status headers body]
-            (client/http-raw (lane :port) "GET" (string "/api/gateway/sessions/" (m/session-id model) "/export?format=markdown")))
+            (gw/fetch (lane :port) (string "/api/gateway/sessions/" (m/session-id model) "/export?format=markdown")))
           (unless (= 200 status)
             (error (or (get-in (try (json/decode body) ([_] nil)) ["error" "message"]) (string "the gateway answered " status))))
           (def name (or (when-let [[n] (peg/match ~(* (thru "filename=\"") (<- (some (if-not (set "\"/\\") 1))) "\"")

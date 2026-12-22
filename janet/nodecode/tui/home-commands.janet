@@ -1342,11 +1342,9 @@
   that does not answer is away."
   [port &opt open]
   (def token (client/operator-token))
-  (def [status] (if port (try (client/http-raw port "GET" "/web/") ([_] [nil])) [nil]))
+  (def [status why] (if port (try (gw/fetch port "/web/") ([e] [nil e])) [nil "nodecode is not running for this home"]))
   (cond
-    (nil? port) ["nodecode is not running for this home" true]
-    # Refused, or closed with no answer.
-    (index-of status [nil 0]) [gw/away true]
+    (nil? status) [why true]
     (= 404 status)
     [(if (util/dir? (util/path-join (paths/cells-dir) "web"))
        "the web cell is installed, and the nodecode running for this home has not loaded it: restart it (`nodecode gateway stop', then `nodecode'), then run this again"
