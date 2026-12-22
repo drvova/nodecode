@@ -494,12 +494,15 @@
   itself, `/rename NAME' out of habit, names it NAME, as /rename would;
   `/rename' alone opens the field again, as it would in the composer.
   The field stays open, saying that it saves, until the gateway answers: a
-  refusal is read there with the name still in it.  Left meanwhile, only
-  the status says what came of it, and AFTER does not run."
+  refusal is read there with the name still in it, and another name
+  entered there meanwhile is saved next.  Left meanwhile, only the status
+  says what came of it, and AFTER does not run."
   [model sid current &opt after &named prompt derived]
-  (def current (when (and (string? current)
+  (var current (when (and (string? current)
                           (not (and (string? prompt) (= (util/one-line prompt) (util/one-line current)))))
                  current))
+  # The name saved while the field stayed open for another.
+  (var named nil)
   (def derived (format/text? derived))
   (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input (or current "")
                                :input-placeholder (or derived (format/text? (util/one-line prompt)))
@@ -507,38 +510,45 @@
                                                       (if derived "it is named after its parent"
                                                         "the first prompt's line names it"))
                                :hint (if after "enter save  esc back" "enter save  esc cancel")))
-  (defn save [model name]
-    (dialog/dialog-input-saving d "Saving…")
+  (defn save [model name typed]
+    (dialog/dialog-input-saving d "Saving…" typed)
     (var stayed false)
+    (var more nil)
     (name-session model sid name
                   :refuse (fn [why]
-                            (dialog/dialog-input-saving d nil)
-                            (if (= d (dialog/current model))
-                              (dialog/dialog-input-refuse d (util/capitalized why))
-                              (composer/say-late model (string "Not named “" name "”: " why) :error-p true)))
+                            (def more (dialog/dialog-input-saving d nil))
+                            (cond (string? more) ((d :on-input) model more)
+                                  (= d (dialog/current model)) (dialog/dialog-input-refuse d (util/capitalized why))
+                                  (composer/say-late model (string "Not named “" name "”: " why) :error-p true)))
                   :lands (fn [model]
+                           (set more (dialog/dialog-input-saving d nil))
                            (set stayed (= d (dialog/current model)))
-                           (when stayed (dialog/set-dialog model nil)))
-                  :after (fn [model title] (when (and after stayed) (after model title)))))
+                           (when (and stayed (not more)) (dialog/set-dialog model nil)))
+                  :after (fn [model title]
+                           (set current title)
+                           (set named title)
+                           (cond (string? more) ((d :on-input) model more)
+                                 more nil
+                                 (and after stayed) (after model title)))))
   (put d :on-input
        (fn [model text]
-         # Enter again while it saves asks nothing more.
-         (when (and text (d :saving)) (break nil))
+         (when (and text (dialog/dialog-input-later d text)) (break nil))
          # `/rename' alone, as typed in the composer, opens the field: it
          # opens again as it was, rather than read as an empty name.
+         (def typed text)
          (def cmd (when-let [[name args] (and text (slash/parse-slash-input text))]
                     (when (= "rename" (get (slash/find-command name) :name)) args)))
          (def text (if cmd (util/unquoted cmd) text))
          (def unchanged (and text derived (= (util/one-line text) (util/one-line derived))))
          (def saves (and text (not= cmd "") (not (and unchanged (or (nil? current) (= current derived))))))
-         (unless saves (dialog/set-dialog model nil))
+         (unless (or saves (not= d (dialog/current model))) (dialog/set-dialog model nil))
          (cond
-           (nil? text) (when after (after model nil))
+           (nil? text) (when after (after model named))
            (= cmd "") (rename-session model sid current after :prompt prompt :derived derived)
            (not saves)
            (do (show model |(composer/titled-status $ "Name unchanged: it goes by “" derived "” until you name it" "Name unchanged"))
              (when after (after model nil)))
-           (save model (if unchanged "" text)))))
+           (save model (if unchanged "" text) typed))))
   (dialog/set-dialog model d)
   nil)
 
@@ -2034,30 +2044,41 @@
        (fn [model dialog]
          (when-let [r (dialog/picker-highlighted-row dialog)]
            (when (index-of (r :value) names)
-             (def f (dialog/picker-dialog :title (string "Rename " (r :value)) :input-label "New name" :input (r :value)
+             # Its name now: another once one was saved and the field stayed.
+             (var from (r :value))
+             (def f (dialog/picker-dialog :title (string "Rename " from) :input-label "New name" :input from
                                           :input-context "Letters, digits, . _ and -, at most 64 characters"
                                           :hint "enter rename  esc back"))
-             (defn refuse [why] (dialog/dialog-input-refuse f (util/capitalized (string/trim why))))
+             (defn refuse [model text why]
+               (def why (string/trim why))
+               (if (= f (dialog/current model)) (dialog/dialog-input-refuse f (util/capitalized why))
+                 (composer/say-late model (string "Not renamed to “" text "”: " why) :error-p true)))
              (put f :on-input (fn [model text]
                                 (def text (and text (string/trim text)))
                                 (cond
-                                  # Enter again while it is renamed asks nothing more.
-                                  (and text (f :saving)) nil
+                                  (and text (dialog/dialog-input-later f text)) nil
                                   # Esc: back on the list, on the row.
-                                  (nil? text) (dialog/back-to model dialog)
+                                  (nil? text) (if (= from (r :value)) (dialog/back-to model dialog)
+                                                (do (dialog/set-dialog model nil)
+                                                  (done model (string "Renamed " (r :value) " to " from) from)))
                                   # Its own name: nothing to rename, said in place.
-                                  (= text (r :value)) (refuse "That is its name already: type a new one")
+                                  (= text from) (refuse model text "That is its name already: type a new one")
                                   # A name the store refuses stays in the field to fix.
-                                  (snapshot-name-refusal text) (refuse (snapshot-name-refusal text))
-                                  (do (dialog/dialog-input-saving f "Renaming…")
-                                      (admin-call model "image-rename" [(r :value) text]
+                                  (snapshot-name-refusal text) (refuse model text (snapshot-name-refusal text))
+                                  (do (dialog/dialog-input-saving f "Renaming…" text)
+                                      (admin-call model "image-rename" [from text]
                                                   (fn [model out error-p]
                                                     (def stayed (= f (dialog/current model)))
-                                                    (dialog/dialog-input-saving f nil)
-                                                    (when (and stayed (not error-p)) (dialog/set-dialog model nil))
-                                                    (cond (not error-p) (done model (string "Renamed " (r :value) " to " text) text)
-                                                          stayed (refuse out)
-                                                          (composer/say-late model (string "Not renamed to “" text "”: " (string/trim out)) :error-p true))))))))
+                                                    (def more (dialog/dialog-input-saving f nil))
+                                                    (def said (string "Renamed " from " to " text))
+                                                    (unless error-p
+                                                      (set from text)
+                                                      (put f :title (string "Rename " text))
+                                                      (when (and stayed (not more)) (dialog/set-dialog model nil)))
+                                                    (cond (string? more) ((f :on-input) model more)
+                                                          (and more stayed (not error-p)) (show model said)
+                                                          (not error-p) (done model said text)
+                                                          (refuse model text out))))))))
              (dialog/set-dialog model f)))))
   nil)
 

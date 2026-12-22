@@ -1425,20 +1425,33 @@
     (forget-visible-memo dialog)))
 
 (defn dialog-input-saving
-  "DIALOG's field stays open while what it holds is saved: WORDS
+  "DIALOG's field stays open while SENT, the text entered, is saved: WORDS
   (`Saving…') stand under it, and :saving says so.  Nil WORDS: answered,
-  its own line is back."
-  [dialog words]
+  its own line is back.  => then, the text entered there meanwhile
+  (dialog-input-later), to be asked for now, else whether other text than
+  was sent stands in the field, which then stays open."
+  [dialog words &opt sent]
+  (forget-visible-memo dialog)
   (if words
     (do (input-edited dialog)
-      (put dialog :saving [(dialog :input-context) (dialog :input-context-tone)])
+      (put dialog :saving [(dialog :input-context) (dialog :input-context-tone) (string/trim sent)])
+      (put dialog :input-later nil)
       (put dialog :input-context words)
       (put dialog :input-context-tone nil))
-    (when-let [[line tone] (dialog :saving)]
+    (when-let [[line tone sent] (dialog :saving)]
       (put dialog :saving nil)
       (put dialog :input-context line)
-      (put dialog :input-context-tone tone)))
-  (forget-visible-memo dialog))
+      (put dialog :input-context-tone tone)
+      (or (dialog :input-later) (not= sent (string/trim (dialog :input)))))))
+
+(defn dialog-input-later
+  "Enter on DIALOG's field with TEXT while what it held is saved: kept to
+  be asked for next (dialog-input-saving), the same text again for nothing.
+  Whether it is being saved."
+  [dialog text]
+  (when-let [[_ _ sent] (dialog :saving)]
+    (put dialog :input-later (when (not= (string/trim text) sent) text))
+    true))
 
 (defn- input-take
   "F, DIALOG's field as an edit left it, taken: its text and its caret."
