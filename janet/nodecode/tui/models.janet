@@ -638,24 +638,31 @@
 (defn apply-effort
   "Land EFFORT (nil: the model's own) on this session from its next turn,
   and as the default when the session runs on the default's model; with
-  DEFAULT, on the default model alone (/settings).  THEN gets (model ok)."
+  DEFAULT, on the default model alone (/settings).  THEN gets the model and
+  the route's answer, or false when it refused."
   [model effort then &named default]
   (api-call model "POST" (if default "/api/gateway/model" (string "/api/gateway/sessions/" (m/session-id model) "/effort"))
             {"effort" (or effort :null)}
             (fn [model v]
               (if (v :error) (do (show model (v :error) :error-p true) (then model false))
-                (do (paint/refresh-target model) (then model true))))))
+                (do (paint/refresh-target model) (then model v))))))
 
 (defn effort-landed-text
   "What a landed EFFORT is said as: the rung, or for Default (nil) Default,
   as the ladder's row and /settings' name it; the rung the model's own
   comes to is on that row and in the footer, and a line long enough to
   name it too would push the keys off /settings' key row at 80 columns.
+  ANSWER, the session's target as the route then gave it: on a model other
+  than the default's the rung is this session's alone, and says so.
   WAS, the rung set before it (:default for none) when known: the same one
   is said as already set."
-  [model effort &opt was]
+  [model effort answer &opt was]
   (def already (and was (= was (or effort :default))))
-  (string (if already "Reasoning effort is already " "Reasoning effort: ") (or effort "Default")))
+  (def base (get answer "default"))
+  (def own (and (dictionary? base)
+                (not (and (= (base "provider") (answer "provider")) (= (base "model") (answer "model"))))))
+  (string (if already "Reasoning effort is already " "Reasoning effort: ") (or effort "Default")
+          (if own ", for this session" "")))
 
 (defn open-effort-view
   "The target's reasoning ladder: ON-EFFORT (model effort) takes the pick,
@@ -670,13 +677,15 @@
   (var d nil)
   # The rung the target runs at now, as the route says it (Default's too).
   (var runs nil)
+  # The whole answer it came in: the default's model beside this session's.
+  (var target nil)
   # The rung set already (its badge): Enter has nothing to change there, so
   # the key row offers none, and an Enter says so and keeps the ladder.
   (defn on-current? [] (and (not step) (get (dialog/picker-highlighted-row d) :badge)))
   (defn already [effort]
     (if aux
       (string aux " already runs at " runs (if (= effort :default) ", its lightest rung" ""))
-      (effort-landed-text model (if (= effort :default) nil effort) (d :effort-now))))
+      (effort-landed-text model (if (= effort :default) nil effort) target (d :effort-now))))
   (set d (dialog/open-picker-dialog
            model "Reasoning effort" @[]
            (fn [model effort]
@@ -699,6 +708,7 @@
                         # The auxiliary model's side calls have no decider to pick a rung.
                         efforts (filter |(not (and aux (= $ "auto"))) (or (v "efforts") []))]
                     (set runs (v "effort"))
+                    (set target v)
                     (put d :effort-now now)
                     (put d :subtitle (string (or (model-name (v "provider") (v "model"))
                                                 (string (or (v "provider") "") "/" (or (v "model") "")))
@@ -1094,7 +1104,7 @@
                 (let [at (find-index |(= $ (v "effort")) efforts)
                       next (efforts (if at (% (inc at) (length efforts)) 0))]
                   (apply-effort model next
-                                (fn [model ok]
-                                  (when ok (show model (string "Reasoning effort: " next " · shift+tab for the next")))))))))
+                                (fn [model answer]
+                                  (when answer (show model (string (effort-landed-text model next answer) " · shift+tab for the next")))))))))
   nil)
 

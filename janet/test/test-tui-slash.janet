@@ -6644,4 +6644,30 @@
          (string/format "%j" (map |($ :label) (sheet/list-sheet-visible s))))
   (dialog/set-dialog model nil))
 
+(deftest "an effort set while the session runs another model than the default's is said to be this session's alone"
+  (def commands-was commands/api-call)
+  (def models-was models/api-call)
+  (var runs "own")
+  (def fake (fn [model method path body then & _]
+              (then model @{"provider" "acme" "model" runs "default" @{"provider" "acme" "model" "shared"}
+                            "efforts" @["low" "medium" "high"] "effort" "low" "effort_set" true})))
+  (set commands/api-call fake)
+  (set models/api-call fake)
+  (defer (do (set commands/api-call commands-was) (set models/api-call models-was))
+    (def model (frame-model 100 30))
+    (defn said [] ((composer/active-status model) :text))
+    (each [m scope] [["own" ", for this session"] ["shared" ""]]
+      (set runs m)
+      (commands/execute-slash-command model "/think high")
+      (check (= (string "Reasoning effort: high" scope) (said)) (string "/think on " m ": " (said)))
+      (commands/open-effort-dialog model)
+      (def d (dialog/current model))
+      (put d :selection (find-index |(= "medium" ($ :value)) (dialog/picker-visible-rows d)))
+      (press model :enter)
+      (check (= (string "Reasoning effort: medium" scope) (said)) (string "the ladder on " m ": " (said)))
+      (models/cycle-effort model)
+      (check (= (string "Reasoning effort: medium" scope " · shift+tab for the next") (said)) (string "Shift+Tab on " m ": " (said))))
+    (def help ((slash/find-builtin "think") :help-detail))
+    (check (string/find "in new sessions too while this one runs the default model" help) help)))
+
 (finish)

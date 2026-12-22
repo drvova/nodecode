@@ -98,7 +98,7 @@
     (entry "think" "Set how hard the model reasons" :args "[EFFORT]" :aliases ["effort"] :own-help true
            :help-detail (string "The model's reasoning rungs, default and those of "
                                 (string/join (array/slice catalog/effort-ladder 0 -2) ", ") " and " (last catalog/effort-ladder)
-                                " it offers: the one picked applies from the next turn, here and in every new session; Default picks the model's own"))
+                                " it offers: the one picked applies from the next turn, and in new sessions too while this one runs the default model; Default picks the model's own"))
     (entry "gc" "Show collection cost and stall attribution" :args "[show|reset]"
            :help-detail "The collection counters and the UI spans a collection stalled, or a fresh window to count them in")
     (entry "exit" "Exit the organism" :aliases ["quit"] :guarded true)])
