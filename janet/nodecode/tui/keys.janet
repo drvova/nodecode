@@ -80,10 +80,11 @@
 (def hint-arrow-keys "The arrow glyphs a key hint names." {"←" :left "→" :right "↑" :up "↓" :down})
 
 (defn hint-key-press
-  "The key press the hint LABEL names, as a fresh message; nil for a label
-  naming no single key.  A capital names no key."
+  "The key press the hint LABEL names, as a fresh message, the first where it
+  names two (`esc/←'); nil for a label naming none.  A capital names no key."
   [text]
-  (def lbl (string/trim (or text "")))
+  (def whole (string/trim (or text "")))
+  (def lbl (or (find |(not (empty? $)) (string/split "/" whole)) whole))
   (def chord (if-let [a (hint-arrow-keys lbl)] (key-chord a)
                (and (= lbl (string/ascii-lower lbl)) (parse-key-chord lbl))))
   (when (and (dictionary? chord)

@@ -221,7 +221,7 @@
 (defn key-row
   "SHEET's key row on GROUND, PROPS its leaf's (:pad): its keys as caps and
   words, as many whole as fit, and its flash [text tone] flush right; a cap
-  naming one key is that key to click."
+  naming a key is that key to click, its first where it names two."
   [sheet ground &opt props]
   (def flash (sheet :flash))
   (sheet-leaf (or props {})
@@ -231,9 +231,7 @@
                 (hints/paint c y x (+ x w) (sheet-keys sheet (- w (if flash (+ 2 (text/display-width (flash 0))) 0)))
                              :flash flash :flash-ink (and flash (flash 0) (sheet-ink (flash 1) :ground ground))
                              :cap-ink (sheet-ink :key-chip) :word-ink (sheet-ink :muted :ground ground)
-                             # A cap naming two keys ("esc/←") clicks as its first.
                              :on-key (fn [key start end]
-                                       (def key (or (find |(not (empty? $)) (string/split "/" key)) key))
                                        (when (keys/hint-key-press key)
                                          (sheet-hit sheet y start end (fn [model sheet] (keys/hint-key-press key)))))))))
 

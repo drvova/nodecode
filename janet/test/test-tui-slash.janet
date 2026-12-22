@@ -6594,4 +6594,29 @@
   (check (string/find "Blueprint Daylight" (said "/themes blue day")) "the starts of its words")
   (themes/engage-theme :name was :user-document false))
 
+(deftest "dialog: a click on a docked footer's two-key hint, its cap or its word, is its first key"
+  (def model (frame-model 80 24))
+  (defn click [text]
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def y (last (seq [[i r] :pairs rows :when (string/find text r)] i)))
+    (check y (string/format "%s shows:\n%s" text (string/join rows "\n")))
+    (def x (text/display-width (string/slice (rows y) 0 (string/find text (rows y)))))
+    (each kind [:click :release] (frame/update model (msg/mouse kind (inc x) (inc y) :button :left))))
+  (each at ["esc/←" "back"]
+    (commands/open-help-dialog model)
+    (def help (dialog/current model))
+    (type-string model "/help")
+    (press model :right)
+    (check (not= help (dialog/current model)) "→ opens the command's page")
+    (click at)
+    (check (= help (dialog/current model)) (string "a click on " at " goes back to the list"))
+    (dialog/set-dialog model nil))
+  (each at ["enter/→" "read"]
+    (commands/open-help-dialog model)
+    (def help (dialog/current model))
+    (type-string model "ctrl+")
+    (click at)
+    (check (not= help (dialog/current model)) (string "a click on " at " opens the key's page"))
+    (dialog/set-dialog model nil)))
+
 (finish)
