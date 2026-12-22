@@ -6212,4 +6212,42 @@ print(json.dumps(res))
   (set commands/admin-call was-admin)
   (set commands/snapshot-names was))
 
+(deftest "/profile: → on a home found by a search opens its actions, and Esc comes back with the search typed"
+  (with-home (fn []
+    (def model (frame-model 80 24))
+    (run-line model "/profile")
+    (type-string model "def")
+    (check (string/find "→ more" (((dialog/current model) :hint-for) (dialog/current model))) "the key row offers it")
+    # Inside the query the arrow still moves its caret.
+    (press model :left) (press model :right)
+    (check (= "def" (get (dialog/current model) :search)) "→ short of the query's end edits it")
+    (press model :right)
+    (check (= " default" ((dialog/current model) :context)) (string/format "its actions: %j" (labels model)))
+    (check (index-of "Export its home…" (labels model)) (string/format "%j" (labels model)))
+    (defn back? [step]
+      (def d (dialog/current model))
+      (check (= "def" (d :search)) (string/format "%s keeps the search, not %j" step (d :search)))
+      (check (= "default" (dialog/picker-highlighted-value d)) (string step " is back on the home's row")))
+    # A field opened from the actions comes back through them.
+    (dialog/picker-reseat-selection (dialog/current model) :export)
+    (press model :enter)
+    (check ((dialog/current model) :input-label) "the export's field")
+    (press model :escape)
+    (check (= :export (dialog/picker-highlighted-value (dialog/current model))) "back on Export")
+    (press model :escape)
+    (back? "Esc")
+    (press model :right) (press model :left)
+    (back? "←")
+    # So does the switch it asks first.
+    (press model :enter)
+    (check (= "Switch profile" ((dialog/current model) :title)) "Enter asks")
+    (press model :escape)
+    (back? "Esc from the switch")
+    # A row that is no home has nothing more: the roster stays on it.
+    (press model :escape)
+    (dialog/picker-reseat-selection (dialog/current model) :new)
+    (press model :right)
+    (check (= :new (dialog/picker-highlighted-value (dialog/current model))) "→ on New profile changes nothing")
+    (press model :escape))))
+
 (finish)

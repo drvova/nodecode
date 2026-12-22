@@ -952,34 +952,34 @@
 
 (defn profile-delete
   "The roster's Delete: refused homes say why at once; any other is asked
-  first, then the roster comes back seated where it was."
-  [model name]
+  first, then the roster comes back seated where it was, SEARCH, its query,
+  still typed while the home it found is there."
+  [model name &opt search]
   (def [ok e] (try [true (profiles/profile-command ["delete" name] :command "/profile")] ([e] [false e])))
   (cond
     ok (open-profiles model :notice e)
-    (not (profiles/needs-yes? e)) (open-profiles model :seat name :notice (refusal-text e) :error-p true)
+    (not (profiles/needs-yes? e)) (open-profiles model :seat name :search search :notice (refusal-text e) :error-p true)
     (dialog/open-picker-dialog
       model "Delete profile"
       [(row :label "Cancel" :value :cancel) (row :label (string "Delete " name) :value :delete)]
       (fn [model answer]
         (if (= answer :delete)
           (let [[ok v] (try [true (do (profiles/delete-profile name) (string "Deleted " name))] ([e] [false (refusal-text e)]))]
-            (open-profiles model :seat name :notice v :error-p (not ok)))
-          (open-profiles model :seat name))
+            (open-profiles model :seat name :search (unless ok search) :notice v :error-p (not ok)))
+          (open-profiles model :seat name :search search))
         nil)
       :kind :profiles :context (string " " name)
       # Its folder: another home may go by the same name.
       :subtitle (string "Removes " (util/home-abbreviated (string/trimr ((profiles/resolve-profile name) :home) "/"))
                         " whole: store, layer and secrets.")
       :hint "enter select  esc cancel"
-      :on-cancel (fn [model] (open-profiles model :seat name)))))
+      :on-cancel (fn [model] (open-profiles model :seat name :search search)))))
 
 (defn- confirm-switch
   "A switch to the home NAME, asked first as its Delete is, for it closes
   this shell.  Cancel or Esc calls BACK with the model, where it was asked
-  from: the roster, seated on NAME, unless said."
-  [model name &opt back]
-  (def back (or back (fn [model] (open-profiles model :seat name))))
+  from."
+  [model name back]
   (dialog/open-picker-dialog
     model "Switch profile"
     [(row :label "Cancel" :value :cancel) (row :label (string "Run " name " here, now") :value :switch)]
@@ -1017,12 +1017,13 @@
 
 (defn open-profile-actions
   "Right on the home NAME: what can be done to it, seated on the action
-  SEAT when given; Esc goes back to the roster, seated on it.  A field it
-  opens comes back here on Esc, seated on the action that opened it."
-  [model name &named seat]
+  SEAT when given; Esc goes back to the roster, seated on it, SEARCH, the
+  roster's query, still typed.  A field it opens comes back here on Esc,
+  seated on the action that opened it."
+  [model name &named seat search]
   (when-let [r (profiles/resolve-profile name)]
-    (defn done [model notice] (open-profiles model :seat name :notice notice))
-    (defn back-to [action] (fn [model] (open-profile-actions model name :seat action)))
+    (defn done [model &opt notice error-p] (open-profiles model :seat name :search search :notice notice :error-p error-p))
+    (defn back-to [action] (fn [model] (open-profile-actions model name :seat action :search search)))
     (def d (dialog/open-picker-dialog
       model "Profiles"
       (seq [[words detail action] :in (profile-actions r)] (row :label words :detail detail :value action))
@@ -1042,14 +1043,14 @@
           :update (run-remote model ["update" name] "/profile" "Pulling" (string name "'s distribution")
                               (fn [model ok v]
                                 (def said (if ok v (refusal-text v)))
-                                (if (unoccupied? model) (open-profiles model :seat name :notice said :error-p (not ok))
+                                (if (unoccupied? model) (done model said (not ok))
                                   (composer/say-late model said :error-p (not ok)))))
-          :delete (profile-delete model name))
+          :delete (profile-delete model name search))
         nil)
       :kind :profiles :context (string " " name)
       :hint "enter select  esc/← back  ↑↓ navigate"
-      :on-arrow (fn [model dialog code] (when (= code :left) (open-profiles model :seat name) true))
-      :on-cancel (fn [model] (open-profiles model :seat name))))
+      :on-arrow (fn [model dialog code] (when (= code :left) (done model) true))
+      :on-cancel done))
     (when seat (dialog/picker-reseat-selection d seat)))
   nil)
 
@@ -1098,7 +1099,7 @@
                     (open-profiles model :seat value :search (d :search)
                                    :notice (string "Already running here: " (if (string? value) value (paths/profile-name))))
                     # A switch closes this shell: asked first.
-                    (string? value) (confirm-switch model value)
+                    (string? value) (confirm-switch model value (fn [model] (open-profiles model :seat value :search (d :search))))
                     (roster-act model value (d :search)))
                   nil)
                 :kind :profiles :searchable true :context " Homes" :search (or search "")
@@ -1115,12 +1116,13 @@
                                   (= "default" v) "enter switch  → more  esc close  ↑↓ navigate"
                                   (string? v) "enter switch  → more  del/ctrl+x delete  esc close  ↑↓ navigate"
                                   "enter select  esc close  ↑↓ navigate"))))
-       (put d :on-arrow (fn [model dialog code]
-                          (def v (dialog/picker-highlighted-value dialog))
-                          (when (= code :right)
-                            (cond (string? v) (do (open-profile-actions model v) true)
-                                  (= :here v) (do (open-profile-actions model (paths/profile-name)) true)))))
-       (put d :on-delete (fn [model v] (when (string? v) (profile-delete model v)) nil))
+       (put d :on-detail (fn [model v]
+                           (cond (string? v) (open-profile-actions model v :search (d :search))
+                                 (= :here v) (open-profile-actions model (paths/profile-name) :search (d :search))
+                                 # The rows that are no home have nothing more: the roster stays.
+                                 (dialog/back-to model d))
+                           nil))
+       (put d :on-delete (fn [model v] (when (string? v) (profile-delete model v (d :search))) nil))
        # The home running here from outside the roster is seated by its
        # name too, as its actions and fields come back to it.
        (when seat (dialog/picker-reseat-selection
