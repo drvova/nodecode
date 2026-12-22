@@ -665,7 +665,6 @@
                   # way before the title past them would be a bare "…".
                   :label-lead (+ (* 2 depth) (text/display-width arrow))
                   :value id :title (e "title") :depth depth :forks n :where (e "working_directory")
-                  :prompts (e "prompts")
                   # Cut where its column ends: the age column lines up, so
                   # a cut back to a word's start leaves blanks before it.
                   :cut-tight true
@@ -702,16 +701,18 @@
   # forks count dropped: a wider window never shows fewer folders.
   # Each folder's last folders that end another listed folder too: the
   # cut keeps the one before them, so two folders never read the same.
-  (def folders (distinct (map |(folder-parts (get-in $ [1 "working_directory"])) listed)))
-  (defn shared-end [parts]
-    (max 0 ;(seq [other :in folders :unless (deep= other parts)]
-              (var n 0)
-              (while (and (< n (length parts)) (< n (length other))
-                          (= (parts (- (length parts) n 1)) (other (- (length other) n 1))))
-                (++ n))
-              n)))
+  # Counted by each end the listed folders have, and each folder cut once
+  # for all its rows: a search lays hundreds of rows out at every key.
+  (def folders (tabseq [[_ e] :in listed :let [path (or (e "working_directory") "")]] path (folder-parts path)))
+  (defn ends [parts] (seq [n :range-to [1 (length parts)]] (string/join (array/slice parts (- (length parts) n)) "/")))
+  (def ending (frequencies (mapcat ends (distinct (map tuple/slice (values folders))))))
+  (def shared-ends (tabseq [[path parts] :pairs folders] path (length (take-while |(> (ending $) 1) (ends parts)))))
+  (def cuts @{})
   (defn folder-in [e room form]
-    (short-folder (e "working_directory") room (shared-end (folder-parts (e "working_directory"))) form))
+    (def path (or (e "working_directory") ""))
+    (def key [path room form])
+    (or (cuts key) (put cuts key (short-folder path room (shared-ends path) form)))
+    (cuts key))
   (defn room-beside [tail least]
     (def beside (- detail-width 8 2 (max 0 ;(map |(length (tail ($ 1) ($ 2))) listed))))
     (when (and (>= beside least) (all |(not= "" (folder-in ($ 1) beside nil)) listed)) beside))
@@ -963,14 +964,18 @@
                                                     [["enter" "open"] ["esc" "close"] ;(if fold [fold] []) ["tab" "folder/all"] ["f2" "rename"]])))
   # The picker opens on this folder's sessions, and Tab reaches every one.
   (dialog/register-picker-tabs d (sessions-folder-tabs nil by-id here) (if search 1 0))
-  (put d :search-match (fn [r q]
-                         (def q (string/ascii-lower (string/trim q)))
-                         (and (not (r :heading))
-                              # The title, the folder and what was asked in it (a
-                              # renamed session is found by its prompts): a `1 fork'
-                              # count is no match for "fork" (the fork itself is).
-                              (truthy? (find |(and (bytes? $) (string/find q (string/ascii-lower $)))
-                                             [(r :label) (r :title) (r :where) ;(or (r :prompts) [])])))))
+  # What a search looks through of each session, by id: its name, its
+  # folder and what was asked in it (a renamed session is found by its
+  # prompts), a line each -- a `1 fork' count is no match for "fork" (the
+  # fork itself is).  Made once for the rows as they stand, not at every key.
+  (def texts @{})
+  (defn answers? [id q]
+    (unless (texts id)
+      (def e (or (by-id id) {}))
+      (put texts id (string/ascii-lower (string/join (filter bytes? [(or (session-row-name by-id e) "(untitled)") (e "title") (e "working_directory")
+                                                                     ;(let [p (e "prompts")] (if (indexed? p) p []))]) "\n"))))
+    (truthy? (string/find (string/ascii-lower q) (texts id))))
+  (put d :search-match (fn [r q] (and (not (r :heading)) (answers? (r :value) q))))
   # A fork that matches brings the sessions it hangs from, so it never
   # stands alone under a search.
   (put d :search-filter (fn [shown q]
@@ -1009,6 +1014,7 @@
   (var drawn-searching false)
   (defn rebuild [model]
     (set drawn-searching (searching?))
+    (table/clear texts)
     (def fold (if (searching?) (tabseq [e :in entries :when (string? (e "id"))] (e "id") true) open))
     (put d :rows (sessions-fold-rows entries by-id fold (m/session-id model) nil (d :detail-width)
                                      (get-in d [:tabs (d :tab) :value])
@@ -1066,12 +1072,8 @@
   # While a search is typed each tab counts the sessions it finds, so a
   # tab that finds none says where the others are.
   (defn count-tabs []
-    (def shown (if (searching?)
-                 (let [all (sessions-fold-rows entries by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") true)
-                                               (m/session-id model) nil nil)
-                       found (tabseq [r :in all :when ((d :search-match) r (dialog/picker-query d))] (r :value) true)]
-                   (filter |(found ($ "id")) entries))
-                 entries))
+    (def q (dialog/picker-query d))
+    (def shown (if (searching?) (filter |(answers? ($ "id") q) entries) entries))
     (eachp [i t] (sessions-folder-tabs shown by-id here) (put (get (d :tabs) i) :count (t :count))))
   (put d :on-search (fn [dialog text]
                       (unless (empty? entries)
@@ -1102,7 +1104,8 @@
                 (when (= d (dialog/current model))
                   (if (and (dictionary? v) (v :error))
                     (failed (v :error))
-                    (do (set entries (newest-trees-first (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (m/session-id model) (model :prompt-stashes))))
+                    (do (table/clear texts)
+                      (set entries (newest-trees-first (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (m/session-id model) (model :prompt-stashes))))
                       (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
                       (then model)))))))
   # A turn that starts or ends while the list is open: its row says so at

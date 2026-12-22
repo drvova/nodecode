@@ -2116,4 +2116,39 @@
   (for w 10 80
     (each d (details w) (check (<= (text/display-width d) w) (string/format "%d columns: %q" w d)))))
 
+(deftest "sessions: a search over 300 sessions in as many folders keeps up with the typing, and finds and counts what it did"
+  (def was commands/api-call)
+  (def words ["fix" "login" "table" "parser" "build" "theme" "cache" "search" "tests" "docs"])
+  (def es (seq [i :range [0 300]]
+            @{"id" (string "s-" i) "title" (if (= 7 i) "Renamed" :null) "parent_id" (if (= 12 i) "s-11" :null) "depth" (if (= 12 i) 1 0)
+              "prompt" (string (words (% i 10)) " " (words (% (div i 10) 10)) " " i) "prompts" @[(string "asked once of " i) "Fix LOGIN table"]
+              "updated_at" today "working_directory" (string "/w/proj" i "/sub/x") "message_count" 2}))
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) es))))
+  (def model (m/make-model :session-id "s-0"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (check (= 1 (d :tab)) "on All: the open session began in another folder")
+  (defn typed [text] (each c text (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c)))))
+  (defn found [] (map |($ :value) (dialog/picker-visible-rows d)))
+  (defn counts [] (map |($ :count) (d :tabs)))
+  # The best of three: another program's load is not this list's.
+  (def took (min ;(seq [_ :range [0 3]]
+                    (def began (os/clock :monotonic))
+                    (typed "fix login table")
+                    (frame/compose-frame model)
+                    (def t (- (os/clock :monotonic) began))
+                    (check (= 300 (length (found))) "every session was asked so once")
+                    (frame/update model (msg/key :escape))
+                    t)))
+  (check (< took 0.5) (string "15 keys took " took " s"))
+  (each [text rows all] [["renamed" ["s-7"] 1] ["once of 7" ["s-7" "s-70" "s-71" "s-72" "s-73" "s-74" "s-75" "s-76" "s-77" "s-78" "s-79"] 11]
+                         ["PROJ299/" ["s-299"] 1] ["once of 12" ["s-11" "s-12" "s-120" "s-121" "s-122" "s-123" "s-124" "s-125" "s-126" "s-127" "s-128" "s-129"] 11]
+                         ["zzz" [] 0]]
+    (typed text)
+    (check (deep= rows (tuple ;(found))) (string/format "%s: %q" text (found)))
+    (check (= all (last (counts))) (string/format "%s counts %q" text (counts)))
+    (frame/update model (msg/key :escape)))
+  (set commands/api-call was))
+
 (finish)
