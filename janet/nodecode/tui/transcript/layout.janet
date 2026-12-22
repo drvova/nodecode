@@ -310,10 +310,12 @@
   window cut at its top does not open on, :headed true where the row
   reads under a header further up (the lline's :headed: a table's body
   row), which a window cut at its top opens on under a count of the rows
-  above."
-  [links continues aside follows headed &opt source]
+  above, :cells [tail pieces] on each line of a table row that wraps in
+  its cells, TAIL true under its first, and each cell's piece there
+  (markdown's cell-piece)."
+  [links continues aside follows headed &opt source cells]
   (unless (and (empty? links) (nil? continues) (nil? aside) (not follows) (not headed) (nil? source))
-    {:links links :continues continues :aside aside :follows follows :headed headed :source source}))
+    {:links links :continues continues :aside aside :follows follows :headed headed :source source :cells cells}))
 
 (def ember-line
   "Painted transcript row -> the running call its words list: how the
@@ -422,7 +424,7 @@
   in the right lane, flush, the right padding past it.  Each row is
   [bar plain-bar facts]: BAR with the line's ground laid under its
   segments, PLAIN-BAR the words alone, FACTS [ember glints links
-  continues aside follows headed source] the side tables want."
+  continues aside follows headed source cells] the side tables want."
   [line width]
   (def [lead mark first-indent cont-indent] (theme/body-gutter (line :role)))
   (def ground (and (line :ground) (not (line :shadow)) (not (line :dim)) (grounds-shown?) (line :ground)))
@@ -456,7 +458,7 @@
          [(line :ember) (if (some |($ :glint) words) (bar/spans b :glint) []) (seg-links (b :segs) 0)
           (unless firstp (string/slice (line :text) ((frags (dec row)) 1) s))
           (and (b :right) (aside :text)) (and firstp (line :follows)) (and firstp (line :headed))
-          [(line :text) subs s e (segs-display-width prefix)]]]))))
+          [(line :text) subs s e (segs-display-width prefix)] (and firstp (line :cells))]]))))
 
 (def- render-cache (table/weak-keys 256))
 

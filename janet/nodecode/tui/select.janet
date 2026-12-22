@@ -176,23 +176,75 @@
 
 (defn- row-facts [model line] (or (get (m/band-window-row (model :band) line) 3) {}))
 
+(defn- table-row "The [FIRST LAST] lines of the table row LINE is of, where that wraps in its cells; else nil." [model line]
+  (defn cells [l] ((row-facts model l) :cells))
+  (when (cells line)
+    (var f line) (var e line)
+    (while (and (get (cells f) 0) (cells (dec f))) (-- f))
+    (while (get (cells (inc e)) 0) (++ e))
+    [f e]))
+
+(defn- crossed-cells
+  "Where LINE is of a table row that wraps in its cells, what the mark
+  FROM..TO takes there: [FIRST LAST I J WITHIN], the row's lines and the
+  cells I..J the mark crosses, each whole.  A mark WITHIN one cell takes
+  what it covers of it.  Else nil."
+  [model [l1 c1] [l2 c2] line]
+  (when-let [[f e] (table-row model line)]
+    (def {:cells [_ pieces] :source [_ _ _ _ left]} (row-facts model f))
+    (def [from-here to-here] [(<= f l1 e) (<= f l2 e)])
+    (def end (dec (length pieces)))
+    (def i (if from-here (or (find-index |(> (+ left ($ 1)) c1) pieces) end) 0))
+    (def j (if to-here (max 0 (dec (count |(<= (+ left ($ 0)) c2) pieces))) end))
+    [f e (min i j) (max i j) (and from-here to-here (= i j))]))
+
+(defn- cells-text "The cells I..J of the table row that opens on line F, each whole, as one line." [model f i j]
+  (def facts (row-facts model f))
+  (def out @"")
+  (var past 0)
+  (var wrapped false)
+  (for k 0 (inc j)
+    (def [_ _ byte len text] (get-in facts [:cells 1 k]))
+    (when (>= k i)
+      (def gap (if (and (= k i) (pos? k)) "" (lay/source-slice facts past byte)))
+      # The blanks to the end of the column are for the words in it.
+      (buffer/push out (if wrapped (string " " (string/triml gap " ")) gap) (string/trim (string/replace-all "\n" " " text))))
+    (set past (+ byte len))
+    (set wrapped (and (>= k i) (< len (length text)))))
+  (string/trimr out " "))
+
+(defn- cell-text-between "What the mark FROM..TO, inside cell I of a table row, covers of the cell's own text." [model [l1 c1] [l2 c2] i]
+  (defn at [l c]
+    (def facts (row-facts model l))
+    (def [_ _ byte len _ start] (get-in facts [:cells 1 i]))
+    (+ start (max 0 (min len (- (lay/source-index facts c) byte)))))
+  (def s (at l1 c1))
+  (string/slice (get-in (row-facts model l1) [:cells 1 i 4]) s (max s (at l2 (inc c2)))))
+
 (defn- marked-lines
   "The logical lines [FROM TO], points in reading order, covers: [TEXT PAST]
   each, TEXT what a copy takes of it and PAST what it stands past there.  A
+  table row that wraps in its cells is one line, its cells whole.  A
   row that names no source (the home screen's, a rule) is read off the row,
   right-trimmed."
-  [model [l1 c1] [l2 c2]]
+  [model start end]
+  (def [[l1 c1] [l2 c2]] [start end])
   (def out @[])
   (var l l1)
   (while (<= l l2)
     (def first-row l)
     (def facts (row-facts model l))
-    (while (and (< l l2) ((row-facts model (inc l)) :continues)) (++ l))
+    (def crossed (crossed-cells model start end l))
+    (if crossed (set l (crossed 1))
+      (while (and (< l l2) ((row-facts model (inc l)) :continues)) (++ l)))
     (def end-facts (row-facts model l))
     (def from (if (= first-row l1) c1 0))
     (def to (if (= l l2) c2 math/int32-max))
     (array/push out
-                (if (and (facts :source) (end-facts :source))
+                (cond
+                  crossed (let [[f _ i j within] crossed]
+                            [(if within (cell-text-between model start end i) (cells-text model f i j)) ""])
+                  (and (facts :source) (end-facts :source))
                   (let [s (lay/source-index facts from) e (lay/source-index end-facts (inc to))]
                     [(lay/source-slice facts s (max s e)) (lay/source-slice facts 0 s)])
                   (let [text (line-text model first-row)]
@@ -234,9 +286,16 @@
     (def [top bottom left right] (transcript-lane model))
     (def w (model :band))
     (seq [r :range [0 (w :height)]
-          :let [l (m/band-window-row-index w r)]
-          :when (and l (<= l1 l l2))]
-      [(+ top r) (+ left (if (= l l1) c1 0)) (if (= l l2) (+ left c2) right)])))
+          :let [l (m/band-window-row-index w r)
+                [f e i j within] (or (and l (crossed-cells model [l1 c1] [l2 c2] l)) [l l])]
+          # The cells of a table row are washed whole, as they are copied.
+          :when (and l (if (and i (not within)) (and (<= f l2) (<= l1 e)) (<= l1 l l2)))]
+      (def facts (row-facts model l))
+      (defn column [cell end] (+ (get-in facts [:source 4]) (get-in facts [:cells 1 cell end])))
+      (def first-column (if (and (= l l1) (or within (nil? i))) c1 0))
+      (def last-column (if (and (= l l2) (or within (nil? i))) c2 (- right left)))
+      [(+ top r) (+ left (if i (max first-column (column i 0)) first-column))
+       (+ left (if i (min last-column (dec (column j 1))) last-column))])))
 
 (def sgr-rgb "The rgb an SGR colour text names (truecolor or 256), or nil (ui/style)." style/sgr-rgb)
 
@@ -320,8 +379,9 @@
 (defn- continues? [model line]
   (truthy? (get-in (m/band-window-row (model :band) line) [3 :continues])))
 
-(defn select-logical-line "[FIRST LAST] lines of LINE's wrapped logical line." [model line]
-  (var f line) (var l line)
+(defn select-logical-line "[FIRST LAST] lines of LINE's wrapped logical line, or of the table row it is of." [model line]
+  (def [first-line last-line] (or (table-row model line) [line line]))
+  (var f first-line) (var l last-line)
   (def n (line-count model))
   (while (and (< 0 f n) (continues? model f)) (-- f))
   (while (and (< (inc l) n) (continues? model (inc l))) (++ l))
@@ -388,7 +448,11 @@
 
 (defn- text-column [model line end]
   (def text (line-text model line))
-  (if-let [b (text-bounds text)] (column-of text (if end (b 1) (b 0))) 0))
+  (def {:cells cells :source source} (row-facts model line))
+  (if-let [b (text-bounds text)]
+    # The end of a table row that wraps is its last cell's, words there or none.
+    (if (and end cells) (+ (source 4) (dec ((last (cells 1)) 1))) (column-of text (if end (b 1) (b 0))))
+    0))
 
 (defn sync-select-mark
   "Lay STATE's mark as MODEL's: anchor to cursor, or whole logical lines;

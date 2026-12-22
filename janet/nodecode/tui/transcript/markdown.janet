@@ -31,7 +31,7 @@
 (defn lline
   "One logical line ready for layout: text, base style, spans, gutter role,
   hang (and its mark), ground, aside, fill, shadow, rule, grid, image,
-  follows, headed (layout's plain-facts)."
+  follows, headed, cells (layout's plain-facts)."
   [& kvs]
   (def t @{:text "" :tone :foreground :spans @[] :role :prose :hang 0})
   (each [k v] (partition 2 kvs) (unless (nil? v) (put t k v)))
@@ -922,17 +922,28 @@
 
 (defn- table-cell-rows
   "CELL ([text spans]), each of its lines wrapped at WIDTH: one [text
-  spans] per row, trimmed at both ends, a word wider than the column broken
-  inside it."
+  spans at] per row, trimmed at both ends, a word wider than the column
+  broken inside it, AT the byte of the cell's text it starts on."
   [[text spans] width]
   (def rows @[])
+  (var from 0)
   (each [line line-spans] (broken-lines text spans)
     (each [a0 b] (text/break-fragments line width width :soft true)
       (def raw (string/slice line a0 b))
       (def a (+ a0 (- (length raw) (length (string/triml raw " ")))))
       (def t (string/trim raw " "))
-      (array/push rows [t (spans-within line-spans a (+ a (length t)))])))
+      (array/push rows [t (spans-within line-spans a (+ a (length t))) (+ from a)]))
+    (+= from (length line) 1))
   rows)
+
+(defn- cell-piece
+  "What a copy reads of a table row's cell on one of the rows it wraps in
+  (layout's plain-facts :cells): [FROM TO BYTE LENGTH TEXT AT], the columns
+  FROM..TO its column of the table takes, the BYTE of the row its words
+  there start on and their LENGTH, the cell's whole TEXT and where in it
+  they are.  PIECE is `table-cell-rows'', or nil under its last."
+  [from width byte piece text]
+  [from (+ from width) byte (length (get piece 0 "")) text (get piece 2 (length text))])
 
 (defn- cell-line-rows
   "ROWS of cells ([text spans]) as rows of plain text, a row for each line
@@ -1011,7 +1022,7 @@
       # after it follows it, so a window cut at its top never opens
       # mid-record, on a field that reads as the record before's.
       (var record-opened false)
-      (defn record-lline [lead [value value-spans]]
+      (defn record-lline [lead [value value-spans] &opt cells]
         (def follows record-opened)
         (set record-opened true)
         (def pad (max 0 (- value-indent (theme/text-display-width lead))))
@@ -1020,7 +1031,7 @@
         # its own above, never cutting the first value row short.  The
         # value keeps its cell's links, bold and code as the grid does.
         (lline :text (string/trimr (string lead (if (empty? value) "" (string (string/repeat " " pad) value))) " ")
-               :hang value-indent :grid true :follows follows
+               :hang value-indent :grid true :follows follows :cells cells
                :spans (array/concat @[(mspan 0 1 :source "")]
                                     (if (pos? (length lead)) [(mspan 1 (length lead) :bold true)] [])
                                     (map |(shifted-span $ at) (or value-spans [])))))
@@ -1035,11 +1046,23 @@
           # is no row.
           (def values (filter |(not (empty? (first $)))
                               (table-cell-rows (get cells i ["" @[]]) value-width)))
+          (def cell-text (get-in cells [i 0] ""))
+          (defn value-piece [k byte] (cell-piece value-indent value-width byte (get values k) cell-text))
           (if stacked
             (do (each l label-rows (array/push out (record-lline l ["" @[]])))
-              (each v values (array/push out (record-lline "" v))))
-            (for k 0 (max (length label-rows) (length values))
-              (array/push out (record-lline (get label-rows k "") (get values k ["" @[]]))))))
+              (eachp [k v] values
+                (array/push out (record-lline "" v (when (next values 0) [(pos? k) [(value-piece k value-indent)]])))))
+            (let [tall (max (length label-rows) (length values))]
+              (var read 0)
+              (for k 0 tall
+                (def lead (get label-rows k ""))
+                (def word (string/triml lead))
+                (def at (or (and (not (empty? word)) (string/find word lbl read)) read))
+                (set read (+ at (length word)))
+                (array/push out (record-lline lead (get values k ["" @[]])
+                                              (when (> tall 1)
+                                                [(pos? k) [(cell-piece 0 (- value-indent 2) (min 1 (length lead)) [word nil at] lbl)
+                                                           (value-piece k (+ (length lead) (- value-indent (theme/text-display-width lead))))]])))))))
         out)
       (def out @[])
       (each lines (laid layout record-llines)
@@ -1050,26 +1073,35 @@
           wraps (or (not (deep= widths natural)) (> (length values) (length rows)))
           out @[]]
       (def columns (map |{:align $} alignments))
-      (defn grid-lline [cells & style]
+      # TEXTS, the cells' whole texts where the row wraps: TAIL under its
+      # first line (plain-facts :cells).
+      (defn grid-lline [cells texts tail & style]
         # The row as ui/table lays it, its segments back into the line's
         # text and spans.
         (def out @"")
         (def spans @[])
-        (each s (table/row-segs (map (fn [[t sp]] [@{:text t :spans sp}]) cells) widths columns
+        (def pieces @[])
+        (var column 0)
+        (each s (table/row-segs (map (fn [[t sp at]] [@{:text t :spans sp :piece [t sp at]}]) cells) widths columns
                                 :sep @{:text " │ " :tone :markdown-line})
+          (when-let [piece (and texts (s :piece)) i (length pieces)]
+            (array/push pieces (cell-piece column (widths i) (length out) piece (texts i)))
+            (+= column (widths i) 3))
           (when (s :tone) (array/push spans (mspan (length out) (+ (length out) (length (s :text))) :tone (s :tone))))
           (each sp (or (s :spans) []) (array/push spans (shifted-span sp (length out))))
           (buffer/push out (s :text)))
         # The last column's padding is no text of the table's.
         (array/push spans (mspan (length (string/trimr out " ")) (length out) :source ""))
-        (lline :text (string out) :spans spans :grid true ;style))
+        (lline :text (string out) :spans spans :grid true :cells (when texts [tail pieces]) ;style))
       # A table row as its llines: each cell wrapped in its column, the row
       # as tall as its tallest cell.  A body row's first is HEADED: it
       # reads under the header.
       (defn grid-llines [cells headed & style]
         (def wrapped (seq [[i w] :pairs widths] (table-cell-rows (get cells i ["" @[]]) w)))
-        (seq [k :range [0 (max 1 ;(map length wrapped))]]
-          (grid-lline (map |(get $ k ["" @[]]) wrapped) :follows (pos? k) :headed (and headed (zero? k)) ;style)))
+        (def tall (max 1 ;(map length wrapped)))
+        (def texts (when (> tall 1) (seq [i :range [0 (length widths)]] (get-in cells [i 0] ""))))
+        (seq [k :range [0 tall]]
+          (grid-lline (map |(get $ k ["" @[]]) wrapped) texts (pos? k) :follows (pos? k) :headed (and headed (zero? k)) ;style)))
       (each head (grid-llines header false :tone :heading :bold true)
         (put head :ground [:heading-band 3 (+ 3 (theme/text-display-width (head :text))) nil])
         (array/push out head))
@@ -1120,6 +1152,8 @@
   (merge-into l {:text (string lead words) :rule false
                  :tone (if (and quoted (= :foreground (l :tone))) :muted (l :tone))
                  :spans @[;(bar-spans lead) ;(map |(shifted-span $ (length lead)) (l :spans))]
+                 :cells (when-let [[tail pieces] (l :cells)]
+                          [tail (map (fn [[from to byte & more]] [(+ from wide) (+ to wide) (+ byte (length lead)) ;more]) pieces)])
                  :hang (+ wide (l :hang)) :hang-mark (seg :text lead :tone :markdown-bar)
                  :ground (when-let [[tone from to edge] (l :ground)] [tone (+ from wide) (+ to wide) edge])}))
 

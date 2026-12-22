@@ -485,6 +485,72 @@
       (check (not (string/find "ine" (model :selection-text))) (string/format "%dx%d, from the prompt to %d: %q" w h to (model :selection-text)))
       (check (= offset (m/band-window-offset (model :band))) "nothing scrolled"))))
 
+(deftest "select: a table's cell that wraps is copied whole, and a wrapped row as one line, at any width, by mouse and by keys"
+  (def cmd "kubectl rollout undo deployment/payments-api --namespace production --to-revision=42")
+  (def mail "someone.with.a.long.address@example-company.org")
+  (def url "https://github.com/example-company/payments/blob/main/docs/runbooks/rollback.md#steps")
+  (def cjk "日本語の長い文章はここで折り返されますので、コピーしても元の文字のままです 🎉 end")
+  (def rows [["payments" mail cmd] ["認証" cjk url] ["x" "" "y"]])
+  (def src (string "| Service | Contact | Fix |\n|---|---|---|\n"
+                   (string/join (map |(string "| " ($ 0) " | " ($ 1) " | `" ($ 2) "` |") rows) "\n")))
+  (defn bare [t] (peg/replace-all '(some (set " \n")) " " (string/trim t)))
+  (each [w lead] [[100 ""] [60 ""] [40 ""] [26 ""] [100 "> "] [44 "> "]]
+    (def model (m/make-model :session-id "s-cells"))
+    (array/push (get-in model [:state :tail-rows])
+                (ig/make-row {:kind :text :role "assistant" :hydrated true
+                              :text (string/join (map |(string lead $) (string/split "\n" src)) "\n")}))
+    (frame/update model (msg/window-size w 90))
+    (frame/render-state model)
+    (def lines (range ((model :band) :count)))
+    (def text (map |(string/slice (select/line-text model $)) lines))
+    (defn cell-at [line column] [(+ 3 column) (+ 1 (m/band-top model) line)])
+    (defn column [line word] (when-let [at (string/find word (text line))] (theme/text-display-width (string/slice (text line) 0 at))))
+    (defn copy [from to]
+      (frame/update model (msg/mouse :click ;from :button :left))
+      (frame/update model (msg/mouse :motion ;to :button :left))
+      (frame/update model (msg/mouse :release ;to :button :left))
+      (model :selection-text))
+    # Each value from its first letter to its last, both ways round.
+    (each [value first-word last-word] [[cmd "kubectl" "42"] [mail "someone" "org"] [url "https" "steps"] [cjk "日本" "end"]]
+      (def l1 (find-index |(string/find first-word $) text))
+      (def l2 (find |(and (>= $ l1) (string/find last-word (text $))) lines))
+      (def from (cell-at l1 (column l1 first-word)))
+      (def to (cell-at l2 (+ (column l2 last-word) (dec (length last-word)))))
+      (check (= value (copy from to)) (string/format "%d columns%s: %s" w lead (model :selection-text)))
+      (check (= value (copy to from)) (string/format "%d columns%s, upwards: %s" w lead (model :selection-text)))
+      (check (= (string/slice value 0 -2) (copy from [(dec (to 0)) (to 1)])) (string/format "%d columns%s, a letter short: %s" w lead (model :selection-text)))
+      # The wash is on that cell alone.
+      (def left (+ 2 (column l1 first-word)))
+      (check (all |(>= ($ 1) left) (select/mark-cells model)) (string/format "%d columns%s: %j" w lead (select/mark-cells model)))
+      # By keys: the cursor on the first letter, down to the last row, to its end.
+      (put model :mark nil)
+      (frame/update model (msg/key "y" :mod msg/mod-ctrl))
+      (put-in model [:select :cursor] [l1 (column l1 first-word)])
+      (frame/update model (msg/key "v" :text "v"))
+      (repeat (- l2 l1) (frame/update model (msg/key "j" :text "j")))
+      (def end (+ (column l2 last-word) (dec (length last-word))))
+      (while (< (get-in model [:select :cursor 1]) end) (frame/update model (msg/key "l" :text "l")))
+      (while (> (get-in model [:select :cursor 1]) end) (frame/update model (msg/key "h" :text "h")))
+      (frame/update model (msg/key "y" :text "y"))
+      (check (= value (model :selection-text)) (string/format "%d columns%s, by keys: %s" w lead (model :selection-text)))
+      # V on any row a value takes: that row of the table, its cells whole.
+      (each l [l1 l2]
+        (put model :mark nil)
+        (frame/update model (msg/key "y" :mod msg/mod-ctrl))
+        (put-in model [:select :cursor] [l 9])
+        (each k ["V" "y"] (frame/update model (msg/key k :text k)))
+        (check (and (string/find value (model :selection-text)) (not (string/find "\n" (model :selection-text))))
+               (string/format "%d columns%s, V: %s" w lead (model :selection-text)))))
+    # The whole of it: each value whole on its line, nothing twice.
+    (def whole (copy (cell-at (find-index |(string/find "Service" $) text) 0) (cell-at (last lines) (- w 6))))
+    (each value [cmd mail url cjk]
+      (check (= 1 (length (string/find-all value whole))) (string/format "%d columns%s: %s" w lead whole)))
+    (when (>= w 60)
+      (check (deep= (map |(string/join $ " │ ") [["Service" "Contact" "Fix"] ;(map |(filter (fn [c] c) $) rows)])
+                    (map |(string/join (map string/trim (string/split "│" $)) " │ ")
+                         (filter |(not (string/has-prefix? "─" $)) (string/split "\n" whole))))
+             (string/format "%d columns%s, a line for each row: %s" w lead whole)))))
+
 (deftest "select: the keyboard selection moves, marks and copies"
   (def w (band-of 6 ["alpha beta" "gamma delta" "epsilon"]))
   (def model (model-of w))
