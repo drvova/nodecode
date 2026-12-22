@@ -9,6 +9,7 @@
 (import ./util)
 (import ./json)
 (import ./client)
+(import ./tui/format)
 
 (def protocol-version "2024-11-05")
 
@@ -39,7 +40,9 @@
               (let [c (get-in ev ["payload" "message" "content"])
                     t (if (string? c) c "")]
                 (unless (util/blank? t) (set answer t)))
-              "turn.completed" (set done [answer false])
+              # a reply cut short says so to the model that asked for it
+              "turn.completed" (let [cut (format/reply-cut-text (get-in ev ["payload" "stop-reason"]))]
+                                 (set done [(if cut (string answer "\n\n[" cut "]") answer) false]))
               "turn.failed" (set done [(string "the turn failed: " (get-in ev ["payload" "error"])) true])
               "turn.cancelled" (set done ["the turn was cancelled" true])
               nil))))

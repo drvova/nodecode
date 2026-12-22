@@ -38,6 +38,7 @@
 (import ./stdin)
 (import ./store)
 (import ./organism)
+(import ./tui/format)
 
 (def protocol-version "The Agent Client Protocol version this agent speaks." 1)
 
@@ -413,7 +414,10 @@
   (when (and pending (= turn (pending :turn)))
     (put session :prompt nil)
     (cond (pending :cancelled) (respond agent (pending :id) @{"stopReason" "cancelled"})
-          (= kind "turn.completed") (respond agent (pending :id) @{"stopReason" "end_turn"})
+          (= kind "turn.completed")
+          (respond agent (pending :id)
+                   @{"stopReason" (case (format/reply-cut-kind (payload "stop-reason"))
+                                        nil "end_turn" :filter "refusal" :refusal "refusal" "max_tokens")})
           (= kind "turn.cancelled") (respond agent (pending :id) @{"stopReason" "cancelled"})
           (respond-error agent (pending :id) -32603
                          (or (text (payload "detail")) (text (payload "error")) "the turn failed")))))

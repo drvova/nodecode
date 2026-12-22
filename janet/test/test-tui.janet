@@ -2581,6 +2581,37 @@ print(json.dumps({"seen": seen}))
   (check (= "Completed · 1 exec still running in the background" (get-in model [:composer-status :text]))
          (get-in model [:composer-status :text])))
 
+(deftest "a reply cut short, or empty, says so under it and in the composer; a whole one is Completed"
+  (defn turn-of [w h blocks stop &opt tokens]
+    (def model (m/make-model :session-id "s-cut"))
+    (frame/update model (msg/window-size w h))
+    (def text (string/join (map |($ "text") blocks)))
+    (each [kind payload]
+      [["turn.started" @{}]
+       ["turn.input_committed" @{"role" "user" "message" "a story" "disposition" "started"}]
+       ["turn.assistant_message_completed"
+        @{"role" "assistant" "message" @{"role" "assistant" "content" text} "blocks" blocks "stop_reason" stop "output_tokens" tokens}]
+       ["turn.usage" @{"input-tokens" 5000 "output-tokens" (or tokens 9)}]
+       ["turn.completed" @{"rounds" 1}]]
+      (frame/fold-event model @{"type" kind "payload" payload
+                                "metadata" @{"turn_id" "t1" "occurred_at" "2026-12-11T00:00:00Z"}}))
+    [(get-in model [:composer-status :text])
+     (string/join (map |(string/trim $) (map mouse/plain-frame-row (frame/compose-frame model))) " ")])
+  (def half @[@{"type" "text" "text" "She climbed the sp"}])
+  (each [w h] [[90 36] [30 10]]
+    (def size (string w "x" h ": "))
+    (def [status screen] (turn-of w h half "max_tokens" 1080))
+    (check (= "Cut off at the output limit (1,080 tokens): ask it to continue" status) (string size status))
+    (when (= h 36) (check (string/find "She climbed the sp" screen) (string size screen)))
+    (check (string/find "■ Cut off at the" screen) (string size "the transcript says so too: " screen))
+    (def [status screen] (turn-of w h half "content_filter"))
+    (check (= "Stopped by the provider's content filter" status) (string size status))
+    (def [status screen] (turn-of w h half "end_turn" 80))
+    (check (= "Completed" status) (string size status))
+    (check (not (string/find "Cut off" screen)) (string size screen))
+    (def [status screen] (turn-of w h @[] "end_turn"))
+    (check (= "The model sent an empty reply" status) (string size status))))
+
 (deftest "frame: the landing screen shows on a narrow window, and the footer keeps the model's name"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "anthropic" "model" "claude-sonnet-5-5" "effort" "medium"})

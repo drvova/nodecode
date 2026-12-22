@@ -109,6 +109,12 @@
   (check (empty? (updates c sid "user_message_chunk")) "the client's own prompt is not sent back")
   (check ((c :until) |(= "say hello" (get-in $ ["params" "update" "title"]))) "the session's title"))
 
+(deftest "a reply cut at the output limit ends its prompt as max_tokens, not end_turn"
+  (def sid (get-in ((c :request) "session/new" {"cwd" cwd "mcpServers" []}) ["result" "sessionId"]))
+  (array/push (m :script) {:text "half of a st" :stop "max_tokens"})
+  (def r ((c :request) "session/prompt" {"sessionId" sid "prompt" [{"type" "text" "text" "a story"}]}))
+  (check (= "max_tokens" (get-in r ["result" "stopReason"])) (string/format "%j" r)))
+
 (deftest "an eval tool call is a tool_call and its tool_call_update"
   (array/push (m :script) {:tools [{:name "eval" :input {"form" "# add two numbers\n(+ 40 2)"}}]})
   (array/push (m :script) {:text "it is 42"})

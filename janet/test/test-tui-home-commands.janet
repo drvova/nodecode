@@ -539,6 +539,13 @@
 
 # ------------------------------------------------------------ /doctor, /backup
 
+(deftest "/btw: an answer that came back empty says so rather than nothing"
+  (def texts (fn [answer]
+               (string/join (seq [r :in (home/btw-rows @[@{"question" "is it blue" "answer" answer}] 60)]
+                              (string/join (map |($ :text) (((r :paint) false 60) 0)))) "\n")))
+  (check (string/find "The model sent an empty reply: ask again" (texts " \n")) (texts " \n"))
+  (check (not (string/find "empty reply" (texts "Yes."))) (texts "Yes.")))
+
 (deftest "/doctor shows the facts, remedies on the problems"
   (stub)
   (set answers @{["POST" "/api/gateway/doctor"]

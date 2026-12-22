@@ -32,6 +32,7 @@
 (import ./http)
 (import ./config)
 (import ./provider)
+(import ./tui/format)
 (import ./store)
 (import ./organism)
 (import ./catalog)
@@ -109,9 +110,10 @@
   The answer's text. :session-id ID runs it for session ID and charges its
   spend there; :purpose names what it was for (\"side\"). A configured
   auxiliary model that fails is retried once on the session's own target
-  unless :fallback false. :max-tokens is this call's completion ceiling,
+  unless :fallback false. With :say-cut, an answer the provider ended early
+  says so on a last line of its own. :max-tokens is this call's completion ceiling,
   else the ambient one (NODECODE_MAX_TOKENS, the model's own)."
-  [system user &named session-id purpose fallback max-tokens]
+  [system user &named session-id purpose fallback max-tokens say-cut]
   (def sid (or session-id (get (dyn :nc/ctx) :session-id)))
   (def [p m effort configured] (auxiliary-model sid))
   (defn ask [p m effort]
@@ -130,7 +132,10 @@
                                                     (max 1 (provider/request-estimate t (or system "") messages []))))
                (propagate e f))))
     (record-side-call sid (or purpose "side") r)
-    (util/text-of-blocks (r "content")))
+    (def text (util/text-of-blocks (r "content")))
+    (if-let [cut (when say-cut (format/reply-cut-text (r "stop_reason") (get-in r ["usage" "output_tokens"])))]
+      (string text (if (util/blank? text) "" "\n\n") "*" cut "*")
+      text))
   (if (and configured (not= false fallback))
     (try (ask p m effort)
       ([e] (let [own (session-pin sid)

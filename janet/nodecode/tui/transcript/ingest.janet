@@ -511,6 +511,22 @@
     (put row :voided (or (row :voided) true)))
   state)
 
+(defn- turn-empty?
+  "Whether turn TURN-ID, begun and ended in STATE, holds no word and no call
+  of the model's."
+  [state turn-id]
+  (not (find-last |(and (row-turn-matches? $ turn-id) (not ($ :voided))
+                        (or (= :tool-call ($ :kind))
+                            (and (= :text ($ :kind)) (= "assistant" ($ :role)) (format/text? (string/trim (string ($ :text)))))))
+                  (transcript-rows state))))
+
+(defn- say-reply-short
+  "Say under the reply of TURN-ID that it is not the whole answer it looks:
+  TEXT, which the composer says too when the turn ends (:reply-short)."
+  [state turn-id text]
+  (put state :reply-short text)
+  (ingest-system-notice state text :turn-id turn-id))
+
 (defn ingest-turn-terminal
   "Fold one terminal turn fact: the retry tally line, the resting row (the
   finish divider, or a failed turn's notice), then settle the tail.  A
@@ -530,6 +546,8 @@
       (tail-row state {:kind :finish-divider :role "system" :turn-id turn-id :hydrated true
                        :text (retry-tally-text tally)})))
   (def started (state :turn-started-at-ms))
+  (when (and started (= kind "completed") (not (state :turn-recorded)) (turn-empty? state turn-id))
+    (say-reply-short state turn-id format/empty-reply-text))
   (def elapsed (and started ended-at-ms (<= started ended-at-ms) (- ended-at-ms started)))
   (var worked nil)
   (def divider
@@ -793,6 +811,7 @@
       (put row :text (wake-notice-text (row :text)))
       (put row :text-rev (inc (or (row :text-rev) 0)))))
   (put state :turn-resting-status nil)
+  (put state :reply-short nil)
   (put state :usage nil)
   (put state :turn-started-at-ms (format/iso-8601-ms occurred-at))
   (when (and (indexed? wake) (pos? (length wake)))
@@ -859,6 +878,10 @@
     (when-let [row (find-last |(and (assistant-text? $) (row-turn-matches? $ (meta event "turn_id")))
                               (state :tail-rows))]
       (put row :voided (or (row :voided) true))))
+  # One the provider cut short says so under it: it reads as whole otherwise.
+  (put state :reply-short nil)
+  (when-let [cut (format/reply-cut-text (p "stop_reason") (p "output_tokens"))]
+    (say-reply-short state (meta event "turn_id") cut))
   state)
 
 (def event-folds

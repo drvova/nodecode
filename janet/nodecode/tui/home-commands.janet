@@ -596,6 +596,8 @@
     (cond
       (x :pending) (push [(seg :text "thinking…" :tone :muted)])
       (x :error) (each l (composer/status-text-lines (x :error) width) (push [(seg :text l :tone :danger)]))
+      (util/blank? (x "answer"))
+      (each l (text/wrap (string format/empty-reply-text ": ask again") width) (push [(seg :text l :tone :muted)]))
       (each line (md/markdown-llines (string/trim (string (x "answer"))) :width width)
         (def frags (lay/lline-fragments line width))
         (if (empty? frags) (push [])

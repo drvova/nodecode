@@ -1970,7 +1970,7 @@
   (side/complete btw-instruction
                  (string "<session>\n" context "\n</session>\n\n"
                          (clip-front (string ;thread) btw-thread-cap) "Side question: " question)
-                 :session-id sid :purpose "btw" :max-tokens btw-max-tokens))
+                 :session-id sid :purpose "btw" :max-tokens btw-max-tokens :say-cut true))
 
 (defn- words-of [args] (util/words (util/trim (or args ""))))
 

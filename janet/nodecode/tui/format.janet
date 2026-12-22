@@ -256,6 +256,38 @@
   (def t (if (bytes? m) m (and (dictionary? m) (content-text (m "content")))))
   (when (and (bytes? t) (pos? (length t))) t))
 
+(def- reply-cuts
+  "The stop reasons that say a reply was ended before the model was done
+  with it, on every wire, by what ended it."
+  {"max_tokens" :limit "length" :limit "MAX_TOKENS" :limit "max_output_tokens" :limit
+   "model_context_window_exceeded" :window
+   "content_filter" :filter "SAFETY" :filter "RECITATION" :filter "BLOCKLIST" :filter
+   "PROHIBITED_CONTENT" :filter "SPII" :filter "IMAGE_SAFETY" :filter
+   "refusal" :refusal
+   "incomplete" :early "error" :early "network_error" :early "insufficient_system_resource" :early
+   "MALFORMED_FUNCTION_CALL" :early "OTHER" :early})
+
+(defn reply-cut-kind
+  "What ended a reply that stopped on STOP-REASON early -- :limit, :window,
+  :filter, :refusal or :early -- or nil when it ended by itself."
+  [stop-reason]
+  (get reply-cuts stop-reason))
+
+(defn reply-cut-text
+  "What to tell the reader of a reply that ended on STOP-REASON after
+  TOKENS of output, when that cut it short; nil when it ended by itself."
+  [stop-reason &opt tokens]
+  (case (reply-cut-kind stop-reason)
+    :limit (string "Cut off at the output limit"
+                   (if (and (number? tokens) (pos? tokens)) (string " (" (util/grouped tokens) " " (util/plural-word tokens "token") ")") "")
+                   ": ask it to continue")
+    :window "Cut off because the context is full: /evict makes room, then ask it to continue"
+    :filter "Stopped by the provider's content filter"
+    :refusal "The model declined to answer"
+    :early (string "Cut off by the provider (" stop-reason "): ask it to continue")))
+
+(def empty-reply-text "What a turn that ended with nothing said and nothing done reads." "The model sent an empty reply")
+
 (defn wake-words
   "A wake input's bare head, `eval 2 exited: exited', as the transcript says
   it: `exec 2 finished' (its end said once, named as /execs names it); any

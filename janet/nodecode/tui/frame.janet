@@ -1072,13 +1072,15 @@
       (paint/note-turn-activity model verb family))
     "turn.completed"
     (do (when (and (model :turn-in-flight) (not (model :replaying)))
-          # Done, but not with what it put in the background: say so.
+          # Done, but its reply cut short or empty, or not with what it put
+          # in the background: say so.
+          (def ended (or (get-in model [:state :reply-short]) "Completed"))
           (def running (count |(= :running ($ :status)) (or (get-in model [:state :background-rows]) [])))
           (composer/show-status model (if (pos? running)
-                                        (string "Completed · " (util/plural running "exec")
+                                        (string ended " · " (util/plural running "exec")
                                                 " still running in the background")
-                                        "Completed")
-                                :ambient true)
+                                        ended)
+                                :ambient true :wrap true)
           (when (model :unfocused) (put model :attention "finished"))
           # A turn may have spent the account's requests or credit.
           (account-meter/refresh model)

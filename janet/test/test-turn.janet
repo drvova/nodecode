@@ -65,6 +65,20 @@
   (check (> (length deltas) 3) "several deltas")
   (check (= "a fairly long answer, streamed in pieces" (turn/final-text sid tid))))
 
+(deftest "a reply the provider cut short is recorded as cut, with its size; one that ended by itself is not"
+  (use-dialect "anthropic")
+  (array/push (m :script) {:text "She climbed the sp" :stop "max_tokens" :output-tokens 80})
+  (def [sid _ end] (run-prompt "a story"))
+  (check (= "turn.completed" (end "type")))
+  (check (= "max_tokens" (get-in end ["payload" "stop-reason"])) (string/format "%j" end))
+  (def said (get (last (events-of sid "turn.assistant_message_completed")) "payload"))
+  (check (deep= ["max_tokens" 80] [(said "stop_reason") (said "output_tokens")]))
+  (check (= "max_tokens" (get-in (last (events-of sid "turn.usage")) ["payload" "finish-reason"])) "its spend says so too")
+  (array/push (m :script) {:text "She climbed the spiral stair."})
+  (def [sid2 _ end2] (run-prompt "a story"))
+  (check (nil? (get-in end2 ["payload" "stop-reason"])))
+  (check (= "stop" (get-in (last (events-of sid2 "turn.usage")) ["payload" "finish-reason"]))))
+
 (deftest "retryable status climbs the ladder"
   (use-dialect "anthropic")
   (array/push (m :script) {:status 529 :retry-after 0})

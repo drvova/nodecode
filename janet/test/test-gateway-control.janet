@@ -341,6 +341,15 @@
   (check (= (part "tokens") (sum (map |($ "tokens") items))) "the pieces add up to the part")
   (check (>= ((first items) "tokens") ((last items) "tokens")) "the biggest first"))
 
+(deftest "btw: an answer cut at its ceiling says so at its end"
+  (array/push (m :script) {:text "first answer"})
+  (def sid (turn/new-session :cwd home))
+  (def r (turn/submit sid (turn/content-of "a prompt")))
+  (turn/await-turn sid (r :turn_id) 20)
+  (array/push (m :script) {:text "It is mostly bl" :stop "max_tokens" :output-tokens 2048})
+  (def a (cells/api "POST" "/api/gateway/btw" {"session_id" sid "question" "is it blue?"}))
+  (check (= "It is mostly bl\n\n*Cut off at the output limit (2,048 tokens): ask it to continue*" (a "text")) (string/format "%j" a)))
+
 (deftest "btw: bounded -- the context cut on a character, the question and the thread capped"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid (string/repeat "é" 7000))

@@ -575,6 +575,8 @@
   (def parallel (or (config/get-in ["turn" "parallel_tools"]) 4))
   (def totals @{})
   (var rounds (if resumed (resumed :rounds) 0))
+  # Why the newest reply ended early (tui/format's reply-cut-text), or nil.
+  (var cut nil)
   (var done false)
   (while (not done)
     (++ rounds)
@@ -723,11 +725,13 @@
     # The pictures the answer names, read once as it completes.
     (def images (facts/answer-images (util/text-of-blocks (result "content") "\n") (get (session sid) "cwd")))
     (put turn :partial nil)
+    (def u (or (result "usage") {}))
+    (set cut (when (format/reply-cut-kind (result "stop_reason")) (result "stop_reason")))
     (append sid "turn.assistant_message_completed"
             (merge @{"role" "assistant" "message" (assistant-wire (result "content")) "blocks" (result "content")
                      "stop_reason" (result "stop_reason") "provider" (result "provider") "model" (result "model")}
+                   (if cut {"output_tokens" (u "output_tokens")} {})
                    (if images {"metadata" @{"images" images}} {})) tid)
-    (def u (or (result "usage") {}))
     (def ms (fn [a b] (when (and a b) (math/round (* 1000 (- b a))))))
     (def body (get-in result [:request :body]))
     # A round of the harness's own asked no provider: no request, no spend.
@@ -747,7 +751,7 @@
               @{"input-tokens" (or (u "input_tokens") 0) "output-tokens" (or (u "output_tokens") 0)
                 "cached-input-tokens" (or (u "cache_read") 0) "cache-write-tokens" (or (u "cache_write") 0)
                 "total-tokens" (+ (or (u "input_tokens") 0) (or (u "output_tokens") 0))
-                "cost_known" (not (nil? cost)) "cost_usd" (or cost 0) "finish-reason" (if (empty? calls) "stop" "tool_calls")
+                "cost_known" (not (nil? cost)) "cost_usd" (or cost 0) "finish-reason" (cond (not (empty? calls)) "tool_calls" cut cut "stop")
                 "model" (result "model") "provider" (result "provider") "reasoning-effort" (t "effort")
                 "voided" false "estimated" false "usage" u} tid))
     # Billed whole: a cancel from here on adds nothing for this round.
@@ -835,9 +839,10 @@
             (append sid "turn.input_committed"
                     (committed turn note [@{"type" "text" "text" note}] "limit" {"kind" "limit"}) tid))
           (when (> rounds (inc max-rounds)) (set done true))))))
-  (append sid "turn.completed" @{"turn-number" (length (context/turn-order (store/session-events st sid)))
-                                 "message-count" (length (context/messages st sid))
-                                 "rounds" rounds "usage" totals} tid)
+  (append sid "turn.completed" (merge @{"turn-number" (length (context/turn-order (store/session-events st sid)))
+                                        "message-count" (length (context/messages st sid))
+                                        "rounds" rounds "usage" totals}
+                                      (if cut {"stop-reason" cut} {})) tid)
   totals)
 
 (var- pump nil)
