@@ -204,15 +204,16 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       (find |(= (string/ascii-lower $) (string/ascii-lower t)) (q "choices"))))
 
 (defn question-text
-  "Question Q as plain lines: its title (and session when not SID), its
-  detail, its numbered choices, how to answer and the time left."
+  "Question Q as the shell on session SID prints it: its title (and session
+  when not SID), its detail, every line of it, its numbered choices, how to
+  answer and the time left."
   [q sid]
-  (string "? " (q "title")
-          (if (= (q "session_id") sid) "" (string "  (session " (q "session_id") ")"))
-          (if-let [d (q "detail")] (string "\n" (clip-lines d 12)) "")
+  (string (bold (yellow (string "? " (q "title"))))
+          (if (= (q "session_id") sid) "" (dim (string "  (session " (q "session_id") ")")))
+          (if-let [d (q "detail")] (string "\n" (dim d)) "")
           "\n" (string/join (seq [[i ch] :pairs (q "choices")] (string "  " (inc i) ". " ch)) "\n")
-          "\nanswer with its number or its words, or /answer N; "
-          (max 0 (- (or (q "expires_at") 0) (os/time))) "s left"))
+          "\n" (dim (string "answer with its number or its words, or /answer N; "
+                            (max 0 (- (or (q "expires_at") 0) (os/time))) "s left\n"))))
 
 (defn result-text
   "What a command's RESULT says, as the shell prints an awaited answer."
@@ -359,14 +360,6 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   (var questions @[])      # the open questions the organism asks, oldest first
   (def asked @{})          # question ids already shown
   (def notes-shown @[])    # organism.note texts already shown
-  (defn show-question [q]
-    (out (bold (yellow (string "? " (q "title"))))
-         (if (= (q "session_id") sid) "" (dim (string "  (session " (q "session_id") ")")))
-         "\n")
-    (when-let [d (q "detail")] (out (dim (clip-lines d 12)) "\n"))
-    (out (string/join (seq [[i ch] :pairs (q "choices")] (string "  " (inc i) ". " ch)) "\n")
-         "\n" (dim (string "answer with its number or its words, or /answer N; "
-                            (max 0 (- (or (q "expires_at") 0) (os/time))) "s left\n"))))
   (defn answer-question
     "TEXT answers the oldest open question when it is one of its choices, by
     number or by its words. => whether it did."
@@ -443,7 +436,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
         (each q questions
           (unless (asked (q "question_id"))
             (put asked (q "question_id") true)
-            (show-question q))))
+            (out (question-text q sid)))))
       "organism.notice" (out (yellow (string "notice: " (p "text"))) "\n")
       # A note the organism says once, in the model's words (a boot that is
       # back), once per text: it comes again with every attach while fresh.

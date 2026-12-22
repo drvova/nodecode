@@ -2340,7 +2340,8 @@
     (let [body (let [rows (dialog-body-height dialog (max 8 (model :term-width)))]
                  # A list with no row keeps one for its empty label: wrapped
                  # longer, it takes only the rows the summary leaves.
-                 (cond (dialog :input-label) rows
+                 # A question's choices all show, its text giving way.
+                 (cond (or (dialog :input-label) (dialog :needs-room)) rows
                        (empty? (picker-visible-rows dialog)) 1
                        (min 2 rows)))
           summary (length (or (dialog :summary-rows) []))
@@ -2350,7 +2351,7 @@
           room (cond (or fullscreen lends) (max reach full) landing (- height 3 draft-rows) frame-cap)
           over-here (over room)]
       (when (and (> summary 1) (pos? over-here) (nil? (dialog :header-rows)))
-        (put dialog :summary-cap (max 1 (- summary over-here)))
+        (put dialog :summary-cap (max (min summary (or (dialog :needs-room) 1)) (- summary over-here)))
         # The way to the rest: a cut panel already lends the rows full
         # screen would (`docked-dialog-heights'), so only a taller window
         # shows more.
@@ -2474,10 +2475,10 @@
   dialog's field) and the keys (a list's tab strip and its summary left
   out: the row Enter takes says more).  A window that short shows that
   rather than the one-row stub.  A header of set rows (:header-rows) takes
-  it while it is a bare title over a blank (/privacy): one with rows of
-  its own under the title (a question's words) needs them."
+  it while it is a bare title over a blank (/privacy).  A question
+  (:needs-room) never is: its words must show."
   [model dialog rows]
-  (and (= rows 3) (zero? (docked-panel-top-rows model)) (docked-tight? model dialog)
+  (and (= rows 3) (not (dialog :needs-room)) (zero? (docked-panel-top-rows model)) (docked-tight? model dialog)
        (nil? (dialog :picture)) (or (nil? (dialog :header-rows)) (bare-header? dialog))
        (not= :none (dialog :footer-hints))))
 
@@ -2493,14 +2494,16 @@
 (defn docked-dialog-panel-height
   "The rows the open docked panel spans, or nil: no panel, or too short
   for its top row, its header and one row of its body (the compact
-  panel's header its title row alone)."
+  panel's header its title row alone).  A question's (:needs-room, the
+  summary rows it must show) wants its key row and two choices too."
   [model]
   (def dialog (current model))
   (when (and dialog (not (sheet? dialog)))
     (def [docked reach] (docked-dialog-heights model dialog))
     (def panel (if (model :dialog-fullscreen) reach docked))
-    (def [header] (docked-panel-chrome model dialog))
-    (when (or (and (>= panel 5) (>= (dec panel) (+ 1 (docked-panel-top-rows model) header)))
+    (def [header footer] (docked-panel-chrome model dialog))
+    (def least (if (dialog :needs-room) (+ footer (min 2 (length (picker-visible-rows dialog)))) 1))
+    (when (or (and (>= panel 5) (>= (dec panel) (+ least (docked-panel-top-rows model) header)))
               (docked-panel-compact? model dialog (dec panel)))
       panel)))
 
@@ -2737,7 +2740,8 @@
   "DIALOG in one WIDTH-column row, for a window too short for its panel:
   its title, what the keys typed there change (the field or the search,
   their ends in view) and the row Enter takes (after a search, past a →)
-  and what Esc does -- the keys still go to it, so the screen says where."
+  and what Esc does -- the keys still go to it, so the screen says where.
+  A question's words do not fit there, so it names no row: Enter takes none."
   [model dialog width]
   (def surface (docked-panel-surface-bg))
   # An empty list says so, as its panel would.  A row wrapped at the
@@ -2747,6 +2751,7 @@
     (cond (dialog :input-label) (let [[label shown] (dialog-input-field dialog)]
                                   [label (if (empty? shown) (or (dialog :input-placeholder) "(empty)") shown) text/clip-tail])
           (pos? (length (or (dialog :search) ""))) [nil (dialog :search) text/clip-tail]
+          (dialog :needs-room) [nil "needs a taller window" text/clip]
           [nil target text/clip]))
   (def value-width (theme/text-display-width (or value "")))
   (def full (docked-panel-room width))
@@ -3089,6 +3094,9 @@
         # lost the words typed, or a walk's step, with nothing said.
         (and (= code :enter) (not (dialog :on-toggle)) (empty? rows))
         nil
+        # A question whose words the window has no room for is not answered.
+        (and (= code :enter) (dialog :needs-room) (nil? (docked-dialog-panel-height model)))
+        nil
         # Rows that only inform: Enter has nothing to take, and keeps them.
         (and (= code :enter) (not (dialog :on-toggle)) (nil? (dialog :on-select)))
         nil
@@ -3224,8 +3232,9 @@
       (case (mm :kind)
         :wheel
         (do
-          (if-not (dialog-list-selectable? dialog)
-            # A panel with no list to move (a field under a guide): the
+          (if (or (not (dialog-list-selectable? dialog)) (dialog :needs-room))
+            # A panel with no list to move (a field under a guide), or a
+            # question over its choices: the
             # wheel moves its summary when that scrolls, a window a gesture
             # as PgUp/PgDn do: never one opening inside a step.
             (summary-page-move dialog (if (= (mm :direction) :up) :page-up :page-down))

@@ -9,12 +9,15 @@
 # whole each time it changes, the first answer winning).  The Janet TUI
 # subscribes as an answering surface, so it draws the board the way the
 # page does: the question's title over its detail, each choice a row,
-# Enter answering with the choice, the time left on the subtitle.  Esc
+# Enter answering with the choice, the time left on the subtitle.  What is
+# approved is read whole: the text is wrapped, and what the panel has no
+# room for is counted there and paged with PgUp and PgDn.  Esc
 # puts the board away; the question stays open (a typed line naming a
 # choice, or /answer putting it back up, still answers it) and the next change to the board
 # puts it up again.
 
 (import ../util)
+(import ../ui/text)
 (import ./dialog)
 (import ./composer)
 (import ./gateway :as gw)
@@ -26,13 +29,20 @@
 (defn seconds-left "Whole seconds until Q expires, never negative." [q]
   (max 0 (- (or (q "expires_at") 0) (os/time))))
 
+(defn- wrapped
+  "TEXT's lines wrapped to ROOM columns, a row of segments each, in TONE."
+  [text room tone &opt bold]
+  (seq [line :in (util/lines text)
+        l :in (text/wrap (text/expand-tabs line text/code-tab-stop) (max 1 room) :soft true)]
+    [(seg :text l :tone tone :bold bold)]))
+
 (defn question-summary-rows
-  "Q's title and detail as the dialog's summary rows (segment lists)."
-  [q own-sid]
-  @[[(seg :text (or (q "title") "") :tone :foreground :bold true)
-     ;(if (= own-sid (q "session_id")) [] [(seg :text (string "  session " (q "session_id")) :tone :muted)])]
-    ;(seq [l :in (if-let [d (q "detail")] (array/slice (string/split "\n" d) 0 (min 12 (length (string/split "\n" d)))) [])]
-       [(seg :text l :tone :muted)])])
+  "[TITLE DETAIL]: Q's title (and its session, when not OWN-SID) and its
+  detail, every line of both, as rows wrapped to ROOM columns."
+  [q own-sid room]
+  [[;(wrapped (or (q "title") "") room :foreground true)
+    ;(if (= own-sid (q "session_id")) [] (wrapped (string "session " (q "session_id")) room :muted))]
+   (wrapped (or (q "detail") "") room :muted)])
 
 (defn open-question
   "Put question Q up: its choices the rows, Enter answering."
@@ -40,13 +50,24 @@
   (def lane (model :client))
   (def d (dialog/open-picker-dialog
            model "Question"
-           (seq [[i c] :pairs (or (q "choices") [])] (dialog/picker-row :label (string (inc i) ". " c) :value c))
+           (seq [[i c] :pairs (or (q "choices") [])]
+             (dialog/picker-row :label (string (inc i) ". " c) :value c :wrap true))
            (fn [model choice]
              (when lane (ev/go (fn [] (gw/send-command lane (qs/answer-command q choice)))))
              (string "answered: " choice))
            :kind :question :hint "enter answer  esc later  ↑↓ choose"
-           :summary-rows (question-summary-rows q (model :session-id))
-           :header-rows (+ 3 (length (question-summary-rows q (model :session-id))))
+           :summary-scrolls true
+           # The question itself shows, three rows of it at least, and the
+           # line that counts the rest: a window with less room says so.
+           :needs-room 1
+           :on-width (fn [d panel]
+                       (def room (dialog/docked-panel-room panel))
+                       (unless (= room (d :summary-room))
+                         (put d :summary-room room)
+                         (def [title detail] (question-summary-rows q (model :session-id) room))
+                         (def rows [;title ;detail])
+                         (put d :summary-rows rows)
+                         (put d :needs-room (min (length rows) (inc (min 3 (length title)))))))
            :on-tick (fn [model dialog]
                       (def left (string (seconds-left q) "s left"))
                       (unless (= left (dialog :context)) (put dialog :context left) true))))
