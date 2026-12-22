@@ -296,7 +296,8 @@
               (frame/render-state model)
               [model cmd false])
             (open-link model link)))
-        # A cut composer status's count of more lines opens it whole.
+        # A cut composer status's last row (its count of more lines, or a
+        # note's …) opens it whole.
         (and (= (dec y) (model :composer-more-y)) (composer/read-status-whole model))
         (do (frame/render-state model) [model nil false])
         (rail-at? model x y)

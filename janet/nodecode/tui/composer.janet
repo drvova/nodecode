@@ -295,8 +295,10 @@
 
 (defn composer-status-lines
   "[lines under status cut] of the status at WIDTH, or nil: every status over
-  an empty composer, under a draft only a held one.  CUT: its last line says
-  how many more there are.  None while a panel docked over the draft
+  an empty composer, under a draft only a held one.  CUT: words of it are
+  left out -- its last line says how many more lines there are, or a
+  one-line note ends in an … -- and a click there reads it whole.  None
+  while a panel docked over the draft
   shows the status whole (`read-status-whole')."
   [model width]
   (def s (active-status model))
@@ -321,11 +323,13 @@
                      (map |(string status-lead $) (status-text-lines said room))
                      @[(string status-lead (text/clip-at-word said room))]))
     (def one (when (= 1 cap) (cut-row-text said (min room (status-width model)) (read-through? s said))))
-    (def cut (if one (one 1) (> (length lines) cap)))
+    (def over (> (length lines) cap))
+    # A note cut at a word to its one row is cut too.
+    (def clipped (and empty (not (read-through? s said)) (> (text/display-width said) room)))
     [(cond one @[(string lead (one 0))]
-           (not cut) lines
+           (not over) lines
            @[;(array/slice lines 0 (dec cap)) (string lead (more-lines-text (- (length lines) cap -1) (- width (length lead))))])
-     (not empty) s cut]))
+     (not empty) s (if one (one 1) (or over clipped))]))
 
 (defn note-status-rows
   "Record on MODEL the composer rows its status asks for this frame (read
@@ -1222,8 +1226,8 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                           (text-run i line))))
       (def last-text (dec (length rows)))
       (each l under-lines (array/push rows [(run l hint-tone)]))
-      # A status cut short ends on its count of more lines: a click there
-      # reads it whole (tui/mouse).
+      # A status cut short ends on its count of more lines, a one-line
+      # note on an …: a click there reads it whole (tui/mouse).
       (when (or under-cut (and status (not under) status-cut (= visible-count (length ta-lines))))
         (put model :composer-more-row (dec (length rows))))
       (unless bottom-slot (array/push rows (pad lines-below "below")))

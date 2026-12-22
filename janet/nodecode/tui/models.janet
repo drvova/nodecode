@@ -59,8 +59,15 @@
                               (first (try (provider/model-choices) ([_] [[]]))))))
   (get listed "name"))
 
-(defn- show [model text &named error-p about]
-  (composer/show-status model text :error-p error-p :about about))
+(defn- show [model text &named error-p about wrap]
+  (composer/show-status model text :error-p error-p :about about :wrap wrap))
+
+(defn- show-pick
+  "Say what a pick landed, SAID: its end is what the user would not
+  otherwise learn (the effort, a backup taken out), so it wraps rather
+  than be cut there."
+  [model said]
+  (show model said :wrap true))
 
 # ------------------------------------------------------------- the key check
 
@@ -339,7 +346,7 @@
                           held (and quiet (not= "failed" (v "shared_config")))]
                       (paint/refresh-target model)
                       (unless held
-                        (show model (string said (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") ""))))
+                        (show-pick model (string said (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") ""))))
                       (when then (then model tokens (when held said))))))))))
 
 (defn- in-order?
@@ -756,8 +763,8 @@
                           landed (string named (effort-dropped-text v))]
                       (cond
                         # Left while the pick was on its way: only said.
-                        (not (open? list)) (show model landed)
-                        (empty? (or (v "efforts") [])) (do (close) (show model landed))
+                        (not (open? list)) (show-pick model landed)
+                        (empty? (or (v "efforts") [])) (do (close) (show-pick model landed))
                         (do
                           (var ladder nil)
                           (set ladder
@@ -771,8 +778,8 @@
                                              (fn [model r]
                                                (if (r :error) (show model (r :error) :error-p true :about (when (open? ladder) ladder))
                                                  (do (when (open? ladder) (close))
-                                                   (show model (string named " at " (if (r "effort_set") (r "effort")
-                                                                                      (string (r "effort") ", its lightest rung")))))))))
+                                                   (show-pick model (string named " at " (if (r "effort_set") (r "effort")
+                                                                                           (string (r "effort") ", its lightest rung")))))))))
                                  :aux (or name mdl) :hint "enter select  esc back  ↑↓ navigate"
                                  :on-cancel (fn [model]
                                               (dialog/set-dialog model list)
@@ -1016,8 +1023,8 @@
                                    (fn [model effort]
                                      (apply-effort model effort
                                                    (fn [model ok]
-                                                     (when ok (show model (string said " · reasoning effort: " (or effort "Default")))))))
-                                   :on-cancel (fn [model] (show model said)))))
+                                                     (when ok (show-pick model (string said " · reasoning effort: " (or effort "Default")))))))
+                                   :on-cancel (fn [model] (show-pick model said)))))
                              :quiet true :name (get (find |(deep= tokens ($ :value)) model-rows) :label))
                  (land-model model tokens lands then :quiet setup
                              :name (get (find |(deep= tokens ($ :value)) model-rows) :label)))
