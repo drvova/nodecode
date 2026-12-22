@@ -336,7 +336,10 @@
   left while that turn ends its line, else starts a line of its own.  A
   line's :top is the row it leaves its parent on (its first row when it has
   none): its lane is drawn from there, so the turn it forked from shows, in
-  the first lane right of the head's whose line ended above that row."
+  the first lane right of the head's whose line ended above that row.  A
+  line that turns off no mark (it begins at the session's start) keeps a row
+  clear under the line its lane held, or it would read as that line's next
+  turn."
   [nodes main?]
   (def index @{})
   (def holder @{})
@@ -364,8 +367,9 @@
                        (if (and p (< p (line :start))) p (line :start))))))
   (def ends @[(main :end)])
   (each line (slice lines 1)
+    (def free-from (if (< (line :top) (line :start)) (line :top) (dec (line :top))))
     (var lane 1)
-    (while (and (< lane (length ends)) (>= (ends lane) (line :top))) (++ lane))
+    (while (and (< lane (length ends)) (>= (ends lane) free-from)) (++ lane))
     (put line :lane lane)
     (if (< lane (length ends)) (put ends lane (line :end)) (array/push ends (line :end))))
   @{:lines lines :holder holder :lanes (length ends)})

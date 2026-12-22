@@ -1572,4 +1572,22 @@
             (said "b")) (said "b"))
   (check (string/find "; 1 turn leaves the head line (/redo brings it back)." (said "a2")) (said "a2")))
 
+(deftest "tree: a turn begun from the session's start never stands right under another line's last turn"
+  (defn turn [id pos parent chain & more]
+    (merge @{"kind" "user_message" "turn_id" id "log_position" pos "on_head_chain" chain "is_head" false
+             "turn_number" pos "prompt" (string "ask " id) "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+             "started_at" (string/format "2026-08-03T12:%02d:00.000Z" pos) "ended_at" (string/format "2026-08-03T12:%02d:05.000Z" pos)
+             "ending" "completed"}
+           (table ;more)))
+  (defn drawn [entries]
+    (def state (tree/tree-fold-index entries))
+    (seq [[i n] :pairs (state :nodes)] (string/join (texts (tree/metro-cells (state :layout) i n :head "head")))))
+  # Two turns, then /undo to the start and a new prompt, twice, then the head.
+  (def cells (drawn @[(turn "a" 1 nil false) (turn "b" 2 "a" false) (turn "c" 3 nil false) (turn "d" 4 nil false)
+                      (turn "head" 5 nil true "is_head" true)]))
+  (check (deep= @["  ○   " "  ○   " "    ○ " "  ○   " "◉     "] cells) (string/format "%q" cells))
+  # A branch with a turn-off of its own still takes the lane just freed.
+  (def forked (drawn @[(turn "a" 1 nil false) (turn "b" 2 nil true) (turn "c" 3 "b" false) (turn "head" 4 "b" true "is_head" true)]))
+  (check (deep= @["  ○ " "●─╮ " "│ ○ " "◉   "] forked) (string/format "%q" forked)))
+
 (finish)
