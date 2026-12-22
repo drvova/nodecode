@@ -187,6 +187,22 @@
    ;(if (empty? off) [] [(row :label "Connect another" :heading true)
                          ;(seq [n :in off] (row :label n :value n :detail (or (key-pages n) "")))])])
 
+(defn- runs-on
+  "What runs on provider P's models: MODEL's session, new sessions, side work
+  and the backups, each with its model; nil when nothing does."
+  [model p]
+  (defn on [t] (when (= p (get t "provider")) (or (model-name p (t "model")) (t "model"))))
+  (def [now-p now-mdl _ state] (paint/footer-identity model))
+  (def here (when (= state :configured) (on {"provider" now-p "model" now-mdl})))
+  (def new (let [t (try (provider/target) ([_] {}))] (unless (t "unconfigured") (on t))))
+  (def side (on (config/get-in ["general" "auxiliary_model"])))
+  (def backups (keep on (provider/backup-chain)))
+  (def said [;(if (and here (= here new)) [(string "this session and new sessions run on " here)]
+                [;(if here [(string "this session runs on " here)] []) ;(if new [(string "new sessions start on " new)] [])])
+             ;(if side [(string "side work runs on " side)] [])
+             ;(if (empty? backups) [] [(string (util/and-list backups) (if (= 1 (length backups)) " is a backup" " are backups"))])])
+  (unless (empty? said) (string/join said "; ")))
+
 (defn- result-dialog
   "The connect step's :result: WORDS (and REMEDY, a muted row of its own),
   CONTEXT the step's name, Enter on a row, Esc back.  AGAIN names the row
@@ -286,6 +302,7 @@
       (do (back model) (show model (string why ": mend it first") :error-p true :wrap true))
       (dialog/set-dialog model d)))
   (defn remove-key [model name]
+    (def used (runs-on model name))
     (dialog/come-back-to model top)
     (dialog/open-picker-dialog
       model (string "Remove " name "'s key?")
@@ -299,11 +316,13 @@
               (dialog/forget-visible-memo top)
               (dialog/picker-reseat-selection top name)
               (show model (string name ": key removed"
-                                  (if-let [left (key-elsewhere name (spec-of name))] (string "; " left) ""))
+                                  (if-let [left (or (key-elsewhere name (spec-of name))
+                                                    (when used (string used ": pick another model in /models")))]
+                                    (string "; " left) ""))
                     :wrap true))))
         nil)
       :kind :connect
-      :subtitle (string "It is deleted from this machine; " (if-let [p (key-pages name)] (string "end it at " p) (string "end it at " name)) " too if it leaked.")
+      :subtitle (string (if used (string (util/capitalized used) ". ") "") "It is deleted from this machine; " (if-let [p (key-pages name)] (string "end it at " p) (string "end it at " name)) " too if it leaked.")
       :hint "enter select  esc back  ↑↓ navigate"))
   (set top (dialog/open-picker-dialog
     model "Connect" (provider-rows)

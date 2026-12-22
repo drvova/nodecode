@@ -2120,6 +2120,11 @@
       (put w :skip (or reason "skipped"))
       (w :next))))
 
+(defn backup-chain
+  "The backup models a failing turn climbs, {provider model} each, in order."
+  []
+  (filter dictionary? (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) [])))
+
 (registry/defl complete
   "Stream one assistant message for SYSTEM, MESSAGES and TOOLS on target T,
   climbing the retry ladder, then the backup models. ON-EVENT receives
@@ -2132,7 +2137,7 @@
   [t system messages tools on-delta &named on-event session recovers]
   (def on-event (or on-event (fn [_])))
   (def targets @[t])
-  (each b (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) [])
+  (each b (backup-chain)
     (def bt (target {"provider" (b "provider") "model" (b "model") "effort" (t "effort")}))
     (unless (bt "unconfigured") (array/push targets bt)))
   # Images a provider refused twice stay withheld, their note in place.

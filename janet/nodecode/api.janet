@@ -1776,9 +1776,8 @@
   what history says of it and how its newest test went, and every trigger
   with whether it is on."
   [&opt said]
-  (def chain (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) []))
   (def on (provider/failover-triggers))
-  (def out @{"chain" (seq [b :in chain :when (dictionary? b)
+  (def out @{"chain" (seq [b :in (provider/backup-chain)
                            :let [r (failover-record (b "provider") (b "model"))]]
                        @{"provider" (b "provider") "model" (b "model")
                          "answered_at" (or (r :answered-at) :null) "tried" (r :tried) "rescued" (r :rescued)
@@ -1817,9 +1816,8 @@
 (route "/api/gateway/failover/test"
        (fn [req]
          (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "failover test is a POST"))
-         (def chain (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) []))
          # Asked all at once: the test takes as long as its slowest backup.
-         (def probes (seq [b :in chain :when (dictionary? b)]
+         (def probes (seq [b :in (provider/backup-chain)]
                        (def ch (ev/chan 1))
                        (ev/spawn (ev/give ch (provider/probe-model (b "provider") (b "model"))))
                        [b ch]))

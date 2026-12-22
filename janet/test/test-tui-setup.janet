@@ -1880,4 +1880,45 @@
     (choose model "held")
     (check (= "API key" ((dialog/current model) :input-label)))))
 
+(deftest "connect: removing the key of a provider in use names what runs on it, in the question and once it is gone"
+  (def prov {"sdk" "openai" "base_url" "https://busy.invalid/v1" "models" [{"id" "b1" "name" "Busy One"} "b2" "b3" "b4"]})
+  (defn cfg [general & more] (merge {"providers" {"busy" prov "other" (merge prov {"api_key" "made-up-other"})} "general" general} (table ;more)))
+  (defn on [p mdl] {"provider" p "model" mdl})
+  (defer (try (account/save-provider-api-key "busy" nil) ([_] nil))
+    (each [session config used]
+      [[(on "busy" "b1") (cfg {"default_model" (on "busy" "b1")}) "this session and new sessions run on Busy One"]
+       [(on "busy" "b2") (cfg {"default_model" (on "other" "b1")}) "this session runs on b2"]
+       [(on "other" "b2") (cfg {"default_model" (on "busy" "b2") "auxiliary_model" (on "busy" "b3")})
+        "new sessions start on b2; side work runs on b3"]
+       [(on "other" "b2") (cfg {"default_model" (on "other" "b1")} "failover" {"chain" [(on "busy" "b3") (on "other" "b3")]})
+        "b3 is a backup"]
+       [(on "other" "b2") (cfg {"default_model" (on "other" "b1")} "backup" [(on "busy" "b3") (on "busy" "b4")])
+        "b3 and b4 are backups"]
+       [(on "other" "b2") (cfg {"default_model" (on "other" "b1")}) nil]]
+      (configure config)
+      (account/save-provider-api-key "busy" "made-up-key")
+      (def model (frame-model))
+      (put model :target session)
+      (models/open-connect-dialog model nil)
+      (highlight model "busy")
+      (press model :delete)
+      (check (panel-says? model (string (if used (string (util/capitalized used) ". ") "Remove busy's key? ") "It is deleted from this machine")) (panel-text model))
+      (choose model "Remove the key")
+      (check (= (string "busy: key removed" (if used (string "; " used ": pick another model in /models") ""))
+                (get-in model [:composer-status :text]))
+             (string/format "%j" (get-in model [:composer-status :text])))
+      (check (not (panel-says? model "made-up")) "no part of a key"))
+    # A key of the environment's takes over: nothing stops, so nothing to pick.
+    (configure (cfg {"default_model" (on "busy" "b1")}))
+    (account/save-provider-api-key "busy" "made-up-key")
+    (os/setenv "BUSY_API_KEY" "made-up-env")
+    (defer (os/setenv "BUSY_API_KEY" nil)
+      (def model (frame-model))
+      (models/open-connect-dialog model nil)
+      (highlight model "busy")
+      (press model :delete)
+      (choose model "Remove the key")
+      (check (= "busy: key removed; busy's key is in BUSY_API_KEY: change it where that is set" (get-in model [:composer-status :text]))
+             (string/format "%j" (get-in model [:composer-status :text]))))))
+
 (finish)
