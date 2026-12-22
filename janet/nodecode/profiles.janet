@@ -314,7 +314,7 @@
   [name home clone from &opt runs]
   (def shares (manifest-list home "shared"))
   (def dropped (manifest-list home "dropped"))
-  (string "created " name " at " home
+  (string "created " name " at " (util/home-abbreviated home)
           (if (= clone :blank) ""
             (string ", " (if (= clone :all) "a fork of " "the settings of ") (or from (paths/profile-name))
                     (if (empty? shares) "" (string ", sharing " (string/join shares ", ")))))

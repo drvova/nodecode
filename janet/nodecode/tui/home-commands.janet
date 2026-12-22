@@ -405,7 +405,8 @@
         nil))
     # The share goes before the count where the title row is narrow.
     :kind :context :context (string " " (format/format-token-count (part "tokens")) " · " (share (part "tokens") data))
-    :summary-rows @[[(seg :text (part-about key) :tone :muted)]] :empty-label "Nothing here"
+    :summary-rows @[[(seg :text (part-about key) :tone :muted)]]
+    :empty-label "Nothing here"
     # Wrapped at the panel's room, not cut: its end says how to shrink the part.
     :on-width (fn [d panel]
                 (def room (dialog/docked-panel-room panel))
@@ -943,7 +944,7 @@
               (fn [model name]
                 (check name)
                 [name (string "Created " name " at "
-                              (string/trimr (profiles/create-profile name :clone clone :from from) "/")
+                              (util/home-abbreviated (string/trimr (profiles/create-profile name :clone clone :from from) "/"))
                               " — enter takes this shell there")])
               # Where few rows show, the name rule is what the typing needs.
               :narrow (string "a-z, 0-9, _ and - · " (create-carries clone))
