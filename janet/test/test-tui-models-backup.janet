@@ -2131,4 +2131,41 @@
     # No room for a mark: the name whole, no more.
     (check (string/find "1. Claude Opus 5.5" (row-of 30 1)) (row-of 30 1))))
 
+(deftest "/models connect opens the Connect list, at the provider named after it; a slip on it asks after it, not after a model"
+  (def was models/api-call)
+  (def key-was (os/getenv "OPENAI_API_KEY"))
+  (os/setenv "OPENAI_API_KEY" nil)
+  (var listed @[@{"provider" "acme" "model" "rocket-sonnet-9" "name" "Rocket Sonnet 9"}])
+  (set models/api-call (fn [model method path body then]
+                         (then model (if (= path "/api/gateway/models") @{"models" listed} @{}))))
+  (defn typed [line]
+    (def model (m/make-model :session-id "s-mb-connect"))
+    (frame/update model (msg/window-size 80 24))
+    (commands/execute-slash-command model line)
+    model)
+  (defer (do (set models/api-call was) (os/setenv "OPENAI_API_KEY" key-was))
+    (each [line search] [["/models connect" ""] ["/model Connect" ""] ["/models connect openai" "openai"] ["/models connect OpenAI" "openai"]]
+      (def model (typed line))
+      (def d (dialog/current model))
+      (check (= "Connect" (get d :title)) (string/format "%s: %q" line (get-in model [:composer-status :text])))
+      (when d
+        (check (= search (d :search)) (string/format "%s: %q typed there" line (d :search)))
+        (when (= search "openai") (check (= "openai" (dialog/picker-highlighted-value d)) line)
+          (press model :escape))
+        (press model :escape)
+        (check (nil? (dialog/current model)) (string line ": Esc closes it"))))
+    # Connected already: its models, as Enter on it in Connect opens; Esc closes.
+    (def model (typed "/models connect acme"))
+    (check (= "Models · acme" (get (dialog/current model) :title)) (string/format "%q" (get (dialog/current model) :title)))
+    (each [line said] [["/models connect opnai" "No provider named “opnai”: did you mean “openai”? /models connect lists them"]
+                       ["/models connect zzz" "No provider named “zzz”: /models connect lists them"]
+                       ["/models connect openai now" "/models connect openai takes nothing after it (not “now”)"]
+                       ["/models conect" "No model named “conect”: did you mean “connect”? /models alone lists them"]
+                       ["/models sonet" "No model named “sonet”: did you mean “rocket-sonnet-9”? /models alone lists them"]]
+      (def model (typed line))
+      (check (= said (get-in model [:composer-status :text])) (string/format "%s: %q" line (get-in model [:composer-status :text]))))
+    (set listed @[@{"provider" "acme" "model" "connect" "name" "Connect One"}])
+    (check (nil? (dialog/current (typed "/models connect acme-x"))) "a provider unknown opens nothing")
+    (check (not= "Connect" (get (dialog/current (typed "/models connect")) :title)) "a model of that very name still wins")))
+
 (finish)

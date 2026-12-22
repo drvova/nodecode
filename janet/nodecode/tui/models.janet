@@ -401,11 +401,24 @@
 (defn- tab-named "The tab WORD names, by its label or its value, or nil." [word]
   (get (find |(or (= word (string/ascii-lower ($ :label))) (= word ($ :value))) models-tabs) :value))
 
+(defn- connect-then-models
+  "The Connect list, then the models of the provider connected there, in the
+  picker OPTS open; Esc in that is back in Connect on the provider.  BACK
+  (model) is Connect's own Esc, nil to close; SEARCH and SELECT as
+  open-connect-dialog takes them."
+  [model opts &named back search select]
+  (open-connect-dialog model
+                       (fn [model p]
+                         (open-models-picker model ;opts :provider p
+                                             :on-cancel (fn [model] (connect-then-models model opts :back back :search search :select p))))
+                       :on-cancel back :search search :select select))
+
 (defn land-model-named
   "/model ARGS: `PROVIDER MODEL', `provider/model', a model's id or name,
   or words of it (`sonnet 5.5'), set as this session's model and the default once the
   provider's listing names it; a provider alone opens the list of its models,
-  and a tab's name (`backup') the list on that tab; refused, said, the line put back to fix,
+  a tab's name (`backup') the list on that tab, and `connect' the Connect
+  list, at the provider named after it; refused, said, the line put back to fix,
   otherwise (a model nobody serves would only fail the next turn).  WORD
   is the command as typed (model, models), put back as it was."
   [model args &opt word]
@@ -480,18 +493,25 @@
                             one (= 1 (length (distinct (map |($ "provider") ms))))]
                         (map |(if one ($ "model") (string ($ "provider") "/" ($ "model")))
                              (array/slice ms 0 (min 3 (length ms))))))))
-                # None close: the tab a slip likely meant (`bakup', `auxil').
-                (def near (if (empty? (or near-models []))
-                            (let [[one some] (verbs/resolve-choice typed (map |(lower ($ :label)) models-tabs))] (if one [one] some))
+                # The tab, or `connect', a slip likely meant (`bakup', `auxil'):
+                # where no model is close, or it is the closer.
+                (def own-words [;(map |(lower ($ :label)) models-tabs) "connect"])
+                (def near (if (or (empty? (or near-models []))
+                                  (every? (map |(index-of $ own-words) (or (verbs/nearest-words typed [;all-tokens ;own-words]) [nil]))))
+                            (verbs/choice-near typed own-words)
                             near-models))
                 # The provider P names, in any case, as the listing spells it.
                 (def p-named (when p (get (find |(= (lower p) (lower ($ "provider"))) all) "provider")))
-                # The provider P (or the one word typed) names that is not
-                # connected: known to this build, listing no model.
-                (def unconnected (when-let [w (or p (when (= 1 (length words)) (words 0)))]
-                                   (when-let [[name spec] (find |(= (lower w) (lower ($ 0))) (pairs (provider/providers)))]
-                                     (unless (or (find |(= (lower name) (lower $)) providers) (provider-ready? name spec))
-                                       name))))
+                # `connect', and the provider named after it.
+                (def connecting (and (not exact) (= "connect" (lower (words 0)))))
+                # The provider this build knows that the words name: P, the
+                # one word typed, or the word after `connect'; and it again
+                # where it is not connected, listing no model.
+                (def [known spec] (or (when-let [w (cond connecting mdl p p (= 1 (length words)) (words 0))]
+                                        (find |(= (lower w) (lower ($ 0))) (pairs (provider/providers))))
+                                      [nil nil]))
+                (def unconnected (unless (or (nil? known) (find |(= (lower known) (lower $)) providers) (provider-ready? known spec))
+                                   known))
                 (def choice (verbs/leading-choice words |(exact-for (string/split " " $) (string/ascii-lower $))))
                 # A provider named alone (`/models anthropic') opens its list.
                 (def provider-named (when (and (= 1 (length words)) (not exact))
@@ -499,6 +519,16 @@
                 # No model's name: the tab it is (`auxiliary', or `aux').
                 (def tab (unless exact (tab-named typed)))
                 (cond tab (open-models-picker model :tab tab)
+                      (and connecting (or (= 1 (length words)) unconnected))
+                      (connect-then-models model [] :search unconnected)
+                      # Connected already: its models, as Enter on it in Connect opens.
+                      (and connecting known) (open-models-picker model :provider known)
+                      (and connecting p)
+                      (refuse (verbs/no-such-text "provider" mdl (string "/" said " connect lists them")
+                                                  :near (verbs/choice-near mdl (keys (provider/providers)))))
+                      connecting
+                      (refuse (verbs/extra-words-text (string "connect " (words 1)) (array/slice words 2)
+                                                      (string "/" said " connect " (words 1) " takes nothing after it") :command said))
                       (v :error) (refuse (string "Couldn't check the model list: " (v :error)))
                       provider-named (open-models-picker model :provider (provider-named "provider"))
                       (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil :name ((hits 0) "name"))
@@ -992,24 +1022,18 @@
              (fn [model tokens]
                (cond
                  (= tokens :connect)
-                 (let [here (on-tab)]
-                   # The provider's list Esc's back to Connect, on that
-                   # provider: the step it came from, a step from the whole list.
-                   (defn connect [model &opt select]
-                     (open-connect-dialog model (fn [model p] (open-models-picker model :lands lands :then then :provider p :tab here
-                                                                                  :on-cancel (fn [model] (connect model p))))
-                                          # Back as it was left (its tab, its search, the Connect row, its
-                                          # own way back), read afresh: a key may have been saved.
-                                          :on-cancel (fn [model] (open-models-picker model :lands lands :then then :tab here :select :connect
-                                                                                     :provider provider :on-cancel on-cancel
-                                                                                     :search (d :search)))
-                                          # A provider's name typed here is what to connect.
-                                          :search (let [q (string/ascii-lower (string/trim (d :search)))]
-                                                    (when (and (not (empty? q))
-                                                               (some |(string/find q (string/ascii-lower $)) (unconnected-providers)))
-                                                      (d :search)))
-                                          :select select))
-                   (connect model))
+                 (let [opts [:lands lands :then then :tab (on-tab)]]
+                   (connect-then-models model opts
+                                        # Back as it was left (its tab, its search, the Connect row, its
+                                        # own way back), read afresh: a key may have been saved.
+                                        :back (fn [model] (open-models-picker model ;opts :select :connect
+                                                                              :provider provider :on-cancel on-cancel
+                                                                              :search (d :search)))
+                                        # A provider's name typed here is what to connect.
+                                        :search (let [q (string/ascii-lower (string/trim (d :search)))]
+                                                  (when (and (not (empty? q))
+                                                             (some |(string/find q (string/ascii-lower $)) (unconnected-providers)))
+                                                    (d :search)))))
                  (and (indexed? tokens) (= :backup (first tokens)))
                  (case (tokens 1)
                    # Asked first, Keep it on top, as /snapshots' Delete
