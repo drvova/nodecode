@@ -1,0 +1,10 @@
+# A definition's name is linted after its value, and not when the value does not compile
+(defn l [form] (def a @[]) (def r (compile form (make-env) "t" a)) (each x a (pp x)) (pp (if (function? r) :ok (r :error))))
+(l '(defn use [y] (foo 1)))
+(l '(defn use [y] (def when 1) y))
+(l '(defn use [y] (def when 1) (foo)))
+(l '(def use (foo)))
+(l '(defmacro use [y] (def when 1) (foo)))
+(l '(do (defn use [y] (def when 1) (foo)) 1))
+(l '(do (defn use [y] (def when 1) y) use))
+(l '(defn use :shadow [y] (def when 1) y))

@@ -185,14 +185,21 @@
   (define extend
     (case-lambda [(env names) (extend env names 'var)]
                  [(env names kind)
-                  (when (and eval-lints (not shadow-ok?) (memq kind '(var fn))) (shadow-lints! env (reverse names)))
-                  (when (and prog-lints (not shadow-ok?) (memq kind '(var fn ref))) (macro-shadow-lints! env (reverse names)))
                   (let ([new (map (lambda (n) (cons n kind)) names)])
-                    (when (and eval-lints (memq kind '(var fn))) (may-be-unused! (reverse new)))
+                    (unless defer-binding-lints? (binding-lints! env (reverse new)))
                     (when (and top-form (= fn-depth 0) (not top-binding?) (memq kind '(var fn)))
                       (for-each (lambda (b) (hashtable-set! top-locals b top-token)) new))
                     (unless (fx= (hashtable-size destr-names) 0) (for-each note-destr! new))
                     (append new env))]))
+  ;; What a binding is linted for when it is made, new being its (name . kind) entries in order.
+  (define (binding-lints! env new)
+    (let ([names (map car new)] [kind (and (pair? new) (cdar new))])
+      (when (and eval-lints (not shadow-ok?) (memq kind '(var fn))) (shadow-lints! env names))
+      (when (and prog-lints (not shadow-ok?) (memq kind '(var fn ref))) (macro-shadow-lints! env names))
+      (when (and eval-lints (memq kind '(var fn))) (may-be-unused! new))))
+  ;; True while a defn's name is made visible to its own body: Janet binds the name after compiling
+  ;; the function, so its lints follow the body's, and a body that fails to compile leaves none.
+  (define defer-binding-lints? #f)
   ;; True while a definition with :shadow metadata is made, which is not linted as shadowing,
   ;; and one with :unused metadata, which is not as unused.
   (define shadow-ok? #f)
@@ -281,12 +288,12 @@
       code))
   ;; compile.c janetc_shadowcheck: a name that means no local or program binding, but a macro.
   (define (macro-shadow-lints! env names)
-    (for-each (lambda (n)
-                (when (and (or (hashtable-ref macros n #f)
-                               (and (hashtable-ref core-macro-arities n #f) (not (hashtable-contains? top-defs n))))
-                           (not (assq n env)) (not (char=? (string-ref (symbol->string n) 0) #\_)))
-                  (lint! "normal" (format "binding ~a is shadowing a macro" n))))
-              names))
+    (for-each (lambda (n) (when (shadows-macro? env n) (lint! "normal" (format "binding ~a is shadowing a macro" n)))) names))
+  (define (shadows-macro? env n)
+    (and (or (hashtable-ref macros n #f)
+             (and (hashtable-ref core-macro-arities n #f) (not (hashtable-contains? top-defs n))))
+         (not (assq n env))
+         (not (char=? (string-ref (symbol->string n) 0) #\_))))
   (define (shadow-lints! env names)
     (unless (null? names)
       (let* ([n (car names)] [e ($get eval-env n)] [entry? (jtable? e)])
@@ -2714,20 +2721,24 @@
                             [envs (fluid-let ([top-binding? (and top? (= fn-depth 0))])
                                     (let loop ([env env] [fs fs] [ps ps])
                                       (if (null? fs) '()
-                                          (let ([env (fluid-let ([cur-map (car ps)] [shadow-ok? (attr-set? "shadow" (defn-attrs (car fs)))]
-                                                               [unused-ok? (attr-set? "unused" (defn-attrs (car fs)))])
+                                          (let ([env (fluid-let ([cur-map (car ps)] [defer-binding-lints? #t])
                                                        (const! (extend env (list (cadar fs)) 'fn) 1))])
                                             (cons env (loop env (cdr fs) (cdr ps)))))))]
                             [env2 (car (last-pair envs))]
                             [_ (unless (and top? (= fn-depth 0) redef?)
                                  (for-each (lambda (d) ((if (and top? (= fn-depth 0)) note-const-def! note-local-fn!)
                                                         env2 (cadr d) (let ([fn (defn->fn d)]) `(fn ,(cadr d) ,@(cdr fn))))) fs))]
-                            [lams (map (lambda (d p env)
+                            [lams (map (lambda (d p outer env)
                                          (when (and top? (= fn-depth 0) (= upscope-depth 0)) (note-dropped! d env))
                                          (fluid-let ([defn-self (cadr d)] [cur-map p])
                                            (unless (eq? d f) (check-defn-attrs d) (unless (and top? (= fn-depth 0)) (inner-macro-lint! d)))
-                                           (lower-fn (defn->fn d) (if core-code? env2 env))))
-                                       fs ps envs)]
+                                           (let ([lam (lower-fn (defn->fn d) (if core-code? env2 env))])
+                                             (fluid-let ([top-binding? (and top? (= fn-depth 0))]
+                                                         [shadow-ok? (attr-set? "shadow" (defn-attrs d))]
+                                                         [unused-ok? (attr-set? "unused" (defn-attrs d))])
+                                               (binding-lints! outer (list (car env))))
+                                             lam)))
+                                       fs ps (cons env (list-head envs (- (length envs) 1))) envs)]
                             [_ (when (and top? (= fn-depth 0)) (mark-top-defs! names))]
                             [entries (if top? (apply append (map (lambda (d p)
                                                                    (fluid-let ([user-map (and user-map (or p user-map))] [eval-map (or p eval-map)])
@@ -2745,8 +2756,9 @@
             [(and (pair? f) (eq? (car f) 'defmacro) (not core-code?) (not (and top? (= fn-depth 0))))
              (lower-body/form (cons (keep-position f (cons 'defn (cdr f))) more) env top?)]
             [(and (pair? f) (eq? (car f) 'defmacro))
-             (when (and prog-lints (not (attr-set? "shadow" (defn-attrs f)))) (macro-shadow-lints! env (list (cadr f))))
-             (define-macro! (cadr f) `(fn ,(cadr f) ,@(cdr (defn->fn f))) env)
+             (let ([shadows? (and prog-lints (not (attr-set? "shadow" (defn-attrs f))) (shadows-macro? env (cadr f)))])
+               (define-macro! (cadr f) `(fn ,(cadr f) ,@(cdr (defn->fn f))) env)
+               (when shadows? (lint! "normal" (format "binding ~a is shadowing a macro" (cadr f)))))
              ;; With macex or runtime eval in the program, its macros also exist at run time, in
              ;; their environment entries; the core ones are boot.janet's (jboot-macros!).
              ;; A macro body that only works at compile time is left out. The function is named after

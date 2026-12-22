@@ -1,0 +1,19 @@
+"unknown symbol foo"
+(:normal 4 19 "binding when is shadowing a macro")
+(:strict 4 5 "binding when is unused")
+(:normal 4 5 "binding use is shadowing a macro")
+:ok
+(:normal 5 19 "binding when is shadowing a macro")
+"unknown symbol foo"
+"unknown symbol foo"
+(:normal 7 23 "binding when is shadowing a macro")
+"unknown symbol foo"
+(:normal 8 23 "binding when is shadowing a macro")
+"unknown symbol foo"
+(:normal 9 23 "binding when is shadowing a macro")
+(:strict 9 9 "binding when is unused")
+(:normal 9 9 "binding use is shadowing a macro")
+:ok
+(:normal 10 27 "binding when is shadowing a macro")
+(:strict 10 5 "binding when is unused")
+:ok

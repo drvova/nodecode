@@ -1,0 +1,11 @@
+4
+lintorder.janet:3:3: compile warning (normal): binding when is shadowing a macro
+lintorder.janet:2:1: compile warning (normal): binding use is shadowing a macro
+lintorder.janet:5:3: compile warning (normal): binding loop is shadowing a macro
+lintorder.janet:4:1: compile warning (normal): binding doc is shadowing a macro
+lintorder.janet:8:4: compile warning (normal): binding if-let is shadowing a macro
+lintorder.janet:7:3: compile warning (normal): binding each is shadowing a macro
+lintorder.janet:6:1: compile warning (normal): binding unless is shadowing a macro
+lintorder.janet:12:19: compile warning (normal): binding when is shadowing a macro
+lintorder.janet:12:32: compile error: unknown symbol foo
+exit 1
