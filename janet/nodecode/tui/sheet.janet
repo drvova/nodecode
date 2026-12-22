@@ -378,17 +378,24 @@
   "SHEET's items its query keeps, best match first (a name's before a
   description's scattered letters), the list's order among equals; no
   headings while a query is typed.  The value a row shows (its badge)
-  answers a search too, last."
+  answers a search too, last; so does the heading a row stands under
+  (`channel': Telegram, Slack, Discord), after every row found by its own
+  words."
   [sheet]
   (def q (sheet :query))
   (def items (sheet :items))
   (if (empty? q) items
-    (let [scored (seq [[i it] :pairs items
-                       :when (not (it :heading))
-                       :let [s (keys/search-score q [(it :label) (or (it :search) "") (get-in it [:badge 0] "")])]
-                       :when s]
-                   [s i it])]
-      (map |($ 2) (sort scored (fn [a b] (if (= (a 0) (b 0)) (< (a 1) (b 1)) (> (a 0) (b 0)))))))))
+    (do
+      (def own @[])
+      (def under @[])
+      (var section "")
+      (each it items
+        (if (it :heading) (set section (or (it :label) ""))
+          (let [fields [(it :label) (or (it :search) "") (get-in it [:badge 0] "")]]
+            (cond (keys/search-score q fields) (array/push own [it fields])
+                  (keys/search-score q [;fields section]) (array/push under [it [;fields section]])))))
+      (defn ranked [found] (map first (list/rank found q |($ 1))))
+      (array/concat (ranked own) (ranked under)))))
 
 (set dialog/sheet-visible-hook list-sheet-visible)
 

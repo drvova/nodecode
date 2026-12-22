@@ -149,10 +149,10 @@
     # The rail has room for the model; the pane names its provider too.
     @{:label "Default model" :badge [(model-text) :muted] :now (target-text) :act :models
       :doc "The model a new session starts on (general.default_model). Enter opens the models picker."}
-    @{:label "Reasoning effort" :badge [(effort-text) :muted] :act :effort
+    @{:label "Reasoning effort" :badge [(effort-text) :muted] :act :effort :search "thinking"
       :doc "How hard the default model thinks before it answers, on its own ladder. /effort sets this session's."}
     @{:label "Providers" :badge [(providers-text providers) :muted] :act :connect
-      :search (string/join providers " ")
+      :search (string/join [;providers "api key"] " ")
       :doc (string "Providers ready: " (if (empty? providers) "none yet" (string/join providers ", "))
                    ". Enter connects another, its key checked before it is saved.")}
     @{:label "Channels" :heading true}
@@ -160,7 +160,7 @@
            :let [section (get (model :channel-sections) ch)
                  badge (channel-badge ch section)]]
        @{:label (cs/display-label ch) :act [:channel ch]
-         :badge badge
+         :badge badge :search "bot token chat"
          # What it still needs, in the organism's words, as /status says it.
          :now (when (and section (= "Incomplete" (badge 0))) (string "Incomplete: " (section "needs")))
          :doc (string "Talk to this organism from " (cs/display-label ch) ". Enter walks its setup: the token, the check, who may write.")})
@@ -176,10 +176,10 @@
            known (and m (not (nil? (m :signed-in))))
            in (and known (m :signed-in))]
        [;(if (and known in) []
-           [@{:label "Sign in" :act :login :badge (when known ["Signed out" :muted])
+           [@{:label "Sign in" :act :login :search "login" :badge (when known ["Signed out" :muted])
               :doc "Sign in to your nodecode account in the browser."}])
         ;(if (and known (not in)) []
-           [@{:label "Sign out" :act :logout :badge (when known ["Signed in" :success])
+           [@{:label "Sign out" :act :logout :search "logout" :badge (when known ["Signed in" :success])
               :doc "Sign this organism out of your nodecode account."}])])])
 
 (defn- detail [item]

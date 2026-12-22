@@ -6619,4 +6619,29 @@
     (check (not= help (dialog/current model)) (string "a click on " at " opens the key's page"))
     (dialog/set-dialog model nil)))
 
+(deftest "/settings search finds a section's settings by its heading, after the rows its words name, and by the words people type"
+  (def model (frame-model 80 24))
+  (frame/run-slash model "/settings")
+  (def s (dialog/current model))
+  (defn found [q] (put s :query q) (map |($ :label) (sheet/list-sheet-visible s)))
+  (check (deep= @["Telegram" "Slack" "Discord"] (found "channel")) (string/format "%j" (found "channel")))
+  (check (deep= @["Theme" "Transcript view"] (found "general")) (string/format "%j" (found "general")))
+  (check (index-of "Sign in" (found "account")) (string/format "%j" (found "account")))
+  (check (deep= @["Default model" "Reasoning effort" "Providers"] (found "model")) (string/format "%j" (found "model")))
+  (check (deep= @["Slack"] (found "channels slack")) "a heading's word beside the row's own")
+  (each [q label] [["login" "Sign in"] ["think" "Reasoning effort"] ["api key" "Providers"] ["bot" "Telegram"]]
+    (check (= label (first (found q))) (string/format "%s: %j" q (found q))))
+  (check (empty? (found "zzz")) "what nothing names still finds nothing")
+  (dialog/set-dialog model nil))
+
+(deftest "sheet: a search ranks a row found by its own words over one found only by its heading"
+  (def model (frame-model 80 24))
+  (def s (sheet/open-list-sheet model "Things" @[@{:label "Tools" :heading true} @{:label "alpha"}
+                                                 @{:label "Other" :heading true} @{:label "beta" :search "sharp tools"}]
+                                (fn [_] @[]) [["esc" "close"]]))
+  (put s :query "tools")
+  (check (deep= @["beta" "alpha"] (map |($ :label) (sheet/list-sheet-visible s)))
+         (string/format "%j" (map |($ :label) (sheet/list-sheet-visible s))))
+  (dialog/set-dialog model nil))
+
 (finish)
