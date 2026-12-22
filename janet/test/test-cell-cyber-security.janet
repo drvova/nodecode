@@ -156,9 +156,10 @@
   (outputs! ["php" "8.2.10" 0])
   # A folder is read against the session's own, and what is neither a folder
   # there nor a host's name is refused, never left out of the check.
-  (def work (util/path-join (os/realpath home) "work"))
-  (def site (util/path-join work "mysite"))
-  (util/mkdirp site)
+  (util/mkdirp (util/path-join home "work" "mysite"))
+  # As the system spells them, \ on Windows, which is how the check names them.
+  (def work (os/realpath (util/path-join home "work")))
+  (def site (os/realpath (util/path-join work "mysite")))
   (def sid (turn/new-session :cwd work))
   (defn checked [args] (string (get (peg/match ~(* (thru "checked: ") (<- (to "\n"))) (slash (string "check " args) sid)) 0)))
   (defn refused [args] (string (get (protect (slash (string "check " args) sid)) 1)))
