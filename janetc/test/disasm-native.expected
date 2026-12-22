@@ -23,4 +23,4 @@
 @[]
 101
 :x
-@{:arity 1 :max-arity 1 :min-arity 1 :vararg false}
+@["short-fn" 1 1 false @[(addim 1 0 1) (ret 1)] 2 @[(81 22) (81 22)]]

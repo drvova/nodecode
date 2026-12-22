@@ -1,0 +1,7 @@
+(defn- helper [] 1)
+(defn f [] (helper))
+(defn- helper [] 2)
+(var state 0)
+(defn g [] (++ state) [state (helper)])
+(defmacro- wrap [x] ~[(helper) ,x])
+(defn h [x] (wrap (inc x)))

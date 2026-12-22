@@ -150,7 +150,13 @@ for src in "$root"/test/progerr/*.janet; do
   else
     echo "FAIL progerr $name"; diff "$work/pe.all" "$exp" || true; status=1
   fi
-  if grep -q '^[^ ]*: \(compile\|parse\) error: ' "$exp"; then
+  if [ "$name" = impnever ]; then
+    # Whether its last form compiles depends on an import that may run: the program reports it.
+    rc=0
+    (cd "$root/test/progerr" && ${SCHEME:-scheme} --script "$root/janetc.ss" build "$name.janet" -o "$work/pb-$name" --exe >/dev/null && "$work/pb-$name/$name" a b >"$work/pe.out" 2>"$work/pe.err") || rc=$?
+    { cat "$work/pe.out" "$work/pe.err"; echo "exit $rc"; } >"$work/pe.all"
+    if ! diff "$work/pe.all" "$exp"; then echo "FAIL progerr $name (build)"; status=1; fi
+  elif grep -q '^[^ ]*: \(compile\|parse\) error: ' "$exp"; then
     # Its reports: the errors and warnings, with the frames of a macro that failed.
     awk '/^  in / { if (on) print; next } { on = /^[^ ]*: (compile|parse) (error|warning)/ } on' "$exp" >"$work/pe.exp"
     rc=0

@@ -1,0 +1,14 @@
+loading cnt
+@[f mac x]
+true
+@[1]
+loading cnt
+0
+(:table nil)
+@[false true]
+true
+@[bindings cnt/bump cnt/h cnt/helper cnt/m1/f cnt/m1/mac cnt/m1/x cnt/n cnt/twice e2 ex/f ex/g ex/h ex/state f np/f np/g np/h np/state r]
+true
+3
+"impreq.janet"
+exit 0

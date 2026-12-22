@@ -1,0 +1,9 @@
+:ok
+@{:error "too many closures"}
+:ok
+@{:error "too many closures"}
+:ok
+:ok
+:ok
+@{:error "too many closure upvalues: a299"}
+end

@@ -62,15 +62,10 @@
     3 ["each" "q" (sq "1" "2") [(pick helpers) "q"]]
     (val vars)))
 
-# Janet drops an instruction whose result is never used, with its error (bytecode.c,
-# janet_bytecode_movopt), so where a value is dropped only calls raise.
-(var dropped? false)
-(defn in-dropped [x f] (def old dropped?) (set dropped? x) (def r (f)) (set dropped? old) r)
-
 # ---- an expression that raises, directly ----
 (defn leaf [vars]
   (def n (num vars))
-  (case (if dropped? (pick [2 5 6 8 9 10 11 12 14 15 16 19 20 21 25 26 27]) (rint 30))
+  (case (rint 30)
     0 ["+" n "nil"]
     1 ["in" (sq "1" n) "10"]
     2 ["string/slice" "nil"]
@@ -117,7 +112,7 @@
 (var evals? false)   # the program may evaluate code
 # Code that raises, evaluated at run time, which sees the program's globals only.
 (defn eval-fail [d]
-  (def f (fn [] (in-dropped false (fn [] (raise d [])))))
+  (def f (fn [] (raise d [])))
   (case (rint 7)
     0 ["eval-string" (source (f))]
     1 ["eval-string" (string/format "%q" (string "(def ev 1)\n(defn ef [a]\n  " (scan-source (f)) ")\n(ef ev)"))]
@@ -143,16 +138,14 @@
       (let [v (fresh "v")] (array/push out ["def" v (val vs)]) (set vs [;vs v]))
       (array/push out (stmt vs))))
   (def last? (chance 0.65))
-  (array/push out (if last? (raise d vs) (in-dropped true (fn [] (raise d vs)))))
+  (array/push out (raise d vs))
   (unless last? (array/push out (stmt vs)))
   out)
-(defn loop-body [d vars] (in-dropped true (fn [] (body d vars))))
-(defn fn-body [d vars] (in-dropped false (fn [] (body d vars))))
 
 (defn lam [d params vars]
   (if (chance 0.3)
-    ["fn" (fresh "lam") (sq ;params) ;(fn-body d [;vars ;params])]
-    ["fn" (sq ;params) ;(fn-body d [;vars ;params])]))
+    ["fn" (fresh "lam") (sq ;params) ;(body d [;vars ;params])]
+    ["fn" (sq ;params) ;(body d [;vars ;params])]))
 # A function value of one argument that raises when called.
 (defn fval [d vars]
   (def one (filter (fn [[_ k]] (index-of k [:one :opt :var :rec])) fails))
@@ -182,32 +175,32 @@
       12 ["map" (fval e vars) (sq "1" "2")]
       13 ["filter" (fval e vars) (sq "1" "2")]
       14 ["sort-by" (fval e vars) ["array" "3" "1" "2"]]
-      15 ["sort" ["array" "3" "1" "2"] ["fn" (sq x "yy") ;(fn-body e [;vars x])]]
-      16 ["each" x (sq "1" "2") ;(loop-body e [;vars x])]
-      17 ["loop" (sq x (pick [":range" ":in"]) (sq "0" "3")) ;(loop-body e [;vars x])]
-      18 ["for" x "0" "3" ;(loop-body e [;vars x])]
+      15 ["sort" ["array" "3" "1" "2"] ["fn" (sq x "yy") ;(body e [;vars x])]]
+      16 ["each" x (sq "1" "2") ;(body e [;vars x])]
+      17 ["loop" (sq x (pick [":range" ":in"]) (sq "0" "3")) ;(body e [;vars x])]
+      18 ["for" x "0" "3" ;(body e [;vars x])]
       19 ["seq" (sq x ":in" (sq "1" "2")) ;(body e [;vars x])]
-      20 ["reduce" ["fn" (sq "acc" x) ;(fn-body e [;vars x])] "0" (sq "1" "2")]
-      21 ["while" "true" ;(loop-body e vars) ["break"]]
+      20 ["reduce" ["fn" (sq "acc" x) ;(body e [;vars x])] "0" (sq "1" "2")]
+      21 ["while" "true" ;(body e vars) ["break"]]
       22 ["try" (raise e vars) [(sq "err") ["error" "err"]]]
       23 ["try" (raise e vars) [(sq "err" "fib") ["propagate" "err" "fib"]]]
       24 ["try" ["error" (msg)] [(sq "err") ;(body e vars)]]
       25 ["let" (sq (sq "ok" "res") ["protect" (raise e vars)]) ["error" "res"]]
       26 ["defer" (stmt vars) ;(body e vars)]
       27 ["edefer" (stmt vars) ;(body e vars)]
-      28 ["with" (sq x (val vars) ["fn" (sq "_") "nil"]) ;(fn-body e [;vars x])]
+      28 ["with" (sq x (val vars) ["fn" (sq "_") "nil"]) ;(body e [;vars x])]
       29 ["with-dyns" (sq ":fz" "1") ;(body e vars)]
-      30 ["resume" ["fiber/new" ["fn" (sq) ;(fn-body e vars)]]]
-      31 ["resume" ["coro" ;(fn-body e vars)]]
-      32 ["let" (sq "co" ["coro" ["yield" "1"] ;(fn-body e vars)]) ["resume" "co"] ["resume" "co"]]
-      33 ["let" (sq "fb" ["fiber/new" ["fn" (sq) ;(fn-body e vars)] ":e"] "rv" ["resume" "fb"])
+      30 ["resume" ["fiber/new" ["fn" (sq) ;(body e vars)]]]
+      31 ["resume" ["coro" ;(body e vars)]]
+      32 ["let" (sq "co" ["coro" ["yield" "1"] ;(body e vars)]) ["resume" "co"] ["resume" "co"]]
+      33 ["let" (sq "fb" ["fiber/new" ["fn" (sq) ;(body e vars)] ":e"] "rv" ["resume" "fb"])
           (if (chance 0.5) ["if" ["=" ":error" ["fiber/status" "fb"]] ["propagate" "rv" "fb"]] ["error" "rv"])]
       34 ["->" (num vars) (pick helpers) [(fval e vars)]]
-      35 ["do" ["defn" x (sq "p") ;(fn-body e [;vars "p"])] [x (num vars)]]
-      36 ["do" ["defn" x (sq "p") ;(fn-body e [;vars "p"])] [x (num vars)] (val vars)]
-      37 [":go" ["struct" ":go" ["fn" (sq "self" x) ;(fn-body e [;vars x])]] (num vars)]
+      35 ["do" ["defn" x (sq "p") ;(body e [;vars "p"])] [x (num vars)]]
+      36 ["do" ["defn" x (sq "p") ;(body e [;vars "p"])] [x (num vars)] (val vars)]
+      37 [":go" ["struct" ":go" ["fn" (sq "self" x) ;(body e [;vars x])]] (num vars)]
       38 ["update" ["table" ":a" "1"] ":a" (fval e vars)]
-      39 [["partial" ["fn" (sq "a" x) ;(fn-body e [;vars x])] "1"] (num vars)]
+      39 [["partial" ["fn" (sq "a" x) ;(body e [;vars x])] "1"] (num vars)]
       40 [["comp" (fval e vars) (pick helpers)] (num vars)]
       41 ["if-let" (sq x (val vars)) (raise e [;vars x]) "0"]
       42 ["match" (sq "1" (num vars)) (sq "1" x) (raise e [;vars x]) "_" "0"]
@@ -218,30 +211,28 @@
       47 ["prompt" ":tag" ;(body e vars)]
       48 ["label" "lb" ;(body e vars)]
       49 (if macros? ["wrap" (raise e vars)] ["do" (raise e vars)])
-      50 (if macros? ["twice" (in-dropped true (fn [] (raise e vars)))] ["do" (raise e vars)])
-      # Janet drops a destructuring or an operator no one reads (see dropped?), so not of a number,
-      # nor with a &named parameter left nil; and a tail call with too many arguments has no
-      # caller frame here (README.md).
-      51 (let [fs (filter (fn [[_ k]] (not (index-of k [:destr :zero :named]))) fails)]
+      50 (if macros? ["twice" (raise e vars)] ["do" (raise e vars)])
+      # A tail call with too many arguments has no caller frame here (README.md).
+      51 (let [fs (filter (fn [[_ k]] (not= k :zero)) fails)]
            (if (and macros? (not (empty? fs))) ["call-it" (in (pick fs) 0)] (leaf vars)))
       52 ["unless" "false" ;(body e vars)]
-      53 ["resume" ["generate" (sq x ":in" (sq "1")) (in-dropped false (fn [] (raise e vars)))]]
-      54 ["eachp" (sq "k" x) (sq "5" "6") ;(loop-body e [;vars x])]
-      55 ["def" x (in-dropped true (fn [] (raise e vars)))]
-      56 ["loop" (sq x ":range" (sq "0" "2") "y" ":range" (sq "0" "2")) ;(loop-body e [;vars x "y"])]
+      53 ["resume" ["generate" (sq x ":in" (sq "1")) (raise e vars)]]
+      54 ["eachp" (sq "k" x) (sq "5" "6") ;(body e [;vars x])]
+      55 ["def" x (raise e vars)]
+      56 ["loop" (sq x ":range" (sq "0" "2") "y" ":range" (sq "0" "2")) ;(body e [;vars x "y"])]
       57 ["when-let" (sq x (val vars)) ;(body e [;vars x])]
       58 ["some" (fval e vars) (sq "1" "2")]
-      60 ["repeat" "2" ;(loop-body e vars)]
-      61 ["forv" x "0" "2" ;(loop-body e [;vars x])]
-      62 ["forever" ;(loop-body e vars) ["break"]]
-      63 ["eachk" x (sq "5" "6") ;(loop-body e [;vars x])]
-      64 ["loop" (sq x ":in" (sq "1" "2") ":when" ["<" x "5"] ":let" (sq "lt" ["+" x "1"])) ;(loop-body e [;vars x "lt"])]
-      65 ["loop" (sq x ":iterate" (num vars) ":while" "true") ;(loop-body e [;vars x]) ["break"]]
-      66 ["loop" (sq x ":down" (sq "3" "0") ":repeat" "2") ;(loop-body e [;vars x])]
+      60 ["repeat" "2" ;(body e vars)]
+      61 ["forv" x "0" "2" ;(body e [;vars x])]
+      62 ["forever" ;(body e vars) ["break"]]
+      63 ["eachk" x (sq "5" "6") ;(body e [;vars x])]
+      64 ["loop" (sq x ":in" (sq "1" "2") ":when" ["<" x "5"] ":let" (sq "lt" ["+" x "1"])) ;(body e [;vars x "lt"])]
+      65 ["loop" (sq x ":iterate" (num vars) ":while" "true") ;(body e [;vars x]) ["break"]]
+      66 ["loop" (sq x ":down" (sq "3" "0") ":repeat" "2") ;(body e [;vars x])]
       67 ["tabseq" (sq x ":in" (sq "1" "2")) x (raise e [;vars x])]
       68 ["catseq" (sq x ":in" (sq "1" "2")) (sq x (raise e [;vars x]))]
       69 ["sorted-by" (fval e vars) (sq "3" "1" "2")]
-      70 ["sorted" (sq "3" "1" "2") ["fn" (sq x "yy") ;(fn-body e [;vars x])]]
+      70 ["sorted" (sq "3" "1" "2") ["fn" (sq x "yy") ;(body e [;vars x])]]
       71 ["count" (fval e vars) (sq "1" "2")]
       72 ["keep" (fval e vars) (sq "1" "2")]
       73 ["all" (fval e vars) (sq "1" "2")]
@@ -250,29 +241,29 @@
       76 ["mapcat" (fval e vars) (sq "1" "2")]
       77 ["group-by" (fval e vars) (sq "1" "2")]
       78 ["find-index" (fval e vars) (sq "1" "2")]
-      79 ["postwalk" ["fn" (sq x) ;(fn-body e vars)] (sq "1" "2")]
-      80 ["prewalk" ["fn" (sq x) ;(fn-body e vars)] (sq "1" "2")]
-      81 ["walk" ["fn" (sq x) ;(fn-body e vars)] (sq "1" "2")]
+      79 ["postwalk" ["fn" (sq x) ;(body e vars)] (sq "1" "2")]
+      80 ["prewalk" ["fn" (sq x) ;(body e vars)] (sq "1" "2")]
+      81 ["walk" ["fn" (sq x) ;(body e vars)] (sq "1" "2")]
       82 ["->>" (num vars) (pick helpers) [(fval e vars)]]
       83 ["as->" (num vars) x [(pick helpers) x] (raise e [;vars x])]
       84 ["-?>" (num vars) (pick helpers) [(fval e vars)]]
       85 ["when-with" (sq x (val vars) ["fn" (sq "_") "nil"]) ;(body e [;vars x])]
       86 ["if-with" (sq x (val vars) ["fn" (sq "_") "nil"]) (raise e [;vars x])]
       87 ["do" ["var" x "1"] ["with-vars" (sq x "2") ;(body e [;vars x])]]
-      88 ["resume" ["fiber-fn" ":yi" ;(fn-body e vars)]]
-      89 ["each" x ["coro" ["yield" "1"] ;(fn-body e vars)] x]
-      90 ["let" (sq (sq "p" "q") (sq (num vars) (in-dropped true (fn [] (raise e vars))))) "p"]
+      88 ["resume" ["fiber-fn" ":yi" ;(body e vars)]]
+      89 ["each" x ["coro" ["yield" "1"] ;(body e vars)] x]
+      90 ["let" (sq (sq "p" "q") (sq (num vars) (raise e vars))) "p"]
       91 ["put" ["table"] ":a" (raise e vars)]
       92 ["if-not" ["<" (num vars) "-5"] (raise e vars) "0"]
-      93 ["do" ["defn" x (sq "p" "&opt" "q") ;(fn-body e [;vars "p"])] [x (num vars)]]
-      94 [["fn" x (sq "p" "&" "r") ;(fn-body e [;vars "p"])] (num vars) "2" "3"]
+      93 ["do" ["defn" x (sq "p" "&opt" "q") ;(body e [;vars "p"])] [x (num vars)]]
+      94 [["fn" x (sq "p" "&" "r") ;(body e [;vars "p"])] (num vars) "2" "3"]
       95 ["get" (sq (raise e vars)) "0"]
       96 ["put" ["table"] (raise e vars) "1"]
       97 ["not" (raise e vars)]
-      98 ["let" (sq "sf" ["fiber/new" ["fn" (sq) ["yield" "1"] ;(fn-body e vars)]]) ["resume" "sf"]
+      98 ["let" (sq "sf" ["fiber/new" ["fn" (sq) ["yield" "1"] ;(body e vars)]]) ["resume" "sf"]
           ["debug/stacktrace" "sf" `"why"` `"st "`] ["resume" "sf"]]
       99 ["quasiquote" [["unquote" (raise e vars)]]]
-      59 ["reduce2" ["fn" (sq "acc" x) ;(fn-body e [;vars x])] (sq "1" "2")]
+      59 ["reduce2" ["fn" (sq "acc" x) ;(body e [;vars x])] (sq "1" "2")]
       (if (and (not (empty? fails)) (chance 0.75)) (call-fail vars) (raise e vars))))))
 
 # Where debug/stack or debug/stacktrace is asked for, instead of or before the error.
@@ -282,7 +273,7 @@
 (defn defn-fail [d]
   (def name (fresh "f"))
   (def kind (pick [:one :one :one :zero :var :opt :named :keys :destr :rec :mut]))
-  (def b (fn [vars] (if stacks? [(show-stack) ;(fn-body d vars)] (fn-body d vars))))
+  (def b (fn [vars] (if stacks? [(show-stack) ;(body d vars)] (body d vars))))
   (def forms
     (case kind
       :one [["defn" name (sq "a") ;(b ["a"])]]
@@ -357,7 +348,7 @@
 # A macro that fails as it expands, and forms that use it.
 (defn macro-forms [d]
   (def name (fresh "mac"))
-  [["defmacro" name (sq "x" "&" "more") ;(fn-body d [])]
+  [["defmacro" name (sq "x" "&" "more") ;(body d [])]
    (case (rint 4)
      0 [name "1"]
      1 ["defn" (fresh "u") (sq "a") ["string" "a" [name "a" "2"]]]
@@ -459,9 +450,9 @@
                 1 ["string" ["dofile" (string/format "%q" (string m ".janet"))]]
                 2 ["require" (string/format "%q" (string "./" m))]
                 ["import" (string "./" m)])]))
-      0 [["ev/go" ["fn" (sq) ;(fn-body d [])]] ["ev/sleep" "0"] ["print" "\"end\""]]
+      0 [["ev/go" ["fn" (sq) ;(body d [])]] ["ev/sleep" "0"] ["print" "\"end\""]]
       1 [["ev/spawn" top] ["ev/sleep" "0"] top]
-      2 [["def" "fib" ["fiber/new" ["fn" (sq) ;(fn-body d [])] ":e"]]
+      2 [["def" "fib" ["fiber/new" ["fn" (sq) ;(body d [])] ":e"]]
          ["def" "res" ["resume" "fib"]]
          ["debug/stacktrace" "fib" "res" (pick [`""` `"pre "` "nil"])]
          ["propagate" "res" "fib"]]
@@ -469,10 +460,10 @@
       4 [["ev/spawn" top] ["ev/spawn" "1" top] ["ev/sleep" "0"]]
       5 [["def" "ch" ["ev/chan" "1"]] ["ev/go" ["fn" (sq) ["ev/take" "ch"] top]] ["ev/give" "ch" "1"] ["ev/sleep" "0"]]
       6 [["try" top [(sq "err" "fib") ["debug/stacktrace" "fib" "err" `""`]]] ["error" (msg)]]
-      7 [["ev/call" ["fn" (sq) ;(fn-body d [])]] ["ev/sleep" "0"]]
+      7 [["ev/call" ["fn" (sq) ;(body d [])]] ["ev/sleep" "0"]]
       8 [top top]
       9 [["ev/gather" (val []) top]]
-      10 [["varfn" "vf" (sq "a") ;(fn-body d ["a"])] ["vf" "1"]]
+      10 [["varfn" "vf" (sq "a") ;(body d ["a"])] ["vf" "1"]]
       11 [["def" "sfib" ["coro" ["yield" "1"] top]] ["resume" "sfib"]
           ["show-top" ["debug/stack" "sfib"]] ["resume" "sfib"]]
       [top]))

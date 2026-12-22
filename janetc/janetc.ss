@@ -58,7 +58,7 @@
 (define runtime-src (string-append lib-dir "/janet/runtime.sls"))
 ;; The libraries every program links, in dependency order: the runtime, and janetc's own
 ;; reader and lowering for runtime eval, and Janet's bytecode compiler, which only programs
-;; that use disasm import, and the native-module bridge, which only programs that import a
+;; that use disasm, marshal or eval import, and the native-module bridge, which only programs that import a
 ;; native module do (see generate).
 (define linked-libs '("janet/runtime" "janetc/reader" "janetc/lower" "janetc/bytecode" "janet/cmod"))
 ;; How each library is compiled (compile-linked-libs!); change it when that code changes.
@@ -248,8 +248,9 @@
 ;; The compiler's own reader and lowering are the objects programs link, whatever the files'
 ;; modification times; without objects (--emit-ss and no cache) they load from source.
 (when libs-dir
-  (for-each (lambda (l) (load (string-append libs-dir "/" l ".so"))) '("janet/runtime" "janetc/reader" "janetc/lower")))
-(import (janetc reader) (janetc lower))
+  (for-each (lambda (l) (load (string-append libs-dir "/" l ".so"))) '("janet/runtime" "janetc/reader" "janetc/lower" "janetc/bytecode")))
+(import (janetc reader) (janetc lower) (only (janetc bytecode) janetc-dropped-install!))
+(janetc-dropped-install!)
 
 ;; Returns path, rebuilding it with (make! tmp) unless path.fp records the fingerprint key.
 ;; make! writes tmp, which is renamed to path, so no reader sees a partial file; path.fp is
@@ -318,27 +319,27 @@
                    (exit 1))
                  (flush-output-port (current-error-port))
                  body)]
+         [refers? (lambda (names)
+                    (let scan ([e body])
+                      (cond [(memq e names) #t]
+                            [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
+                            [else #f])))]
+         [evals (map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names)]
          ;; disasm of a native function compiles its recorded source form to bytecode, so a
          ;; program that keeps such records (jfn-source!) links Janet's compiler.
-         [bytecode? (let scan ([e body])
-                      (cond [(memq e '(jfn-source! $marshal)) #t]
-                            [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
-                            [else #f]))]
+         [bytecode? (refers? '(jfn-source! $marshal))]
+         ;; The code a program evaluates leaves out the operations that compiler removes.
+         [evals? (refers? evals)]
          ;; Only a program that imports a native (C) module links (janet cmod) and its C shim.
-         [cmod? (let scan ([e body])
-                  (cond [(eq? e 'jcmod-install!) #t]
-                        [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
-                        [else #f]))]
-         ;; Only a program that sets a var of a module required at run time imports the setter.
-         [mset? (let scan ([e body])
-                  (cond [(eq? e 'jmodule-set!) #t]
-                        [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
-                        [else #f]))])
-    `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! jmacro-value jmodule-ref ,@(if mset? '(jmodule-set!) '()) ,@(map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names))
-              ,@(if bytecode? '((only (janetc bytecode) janetc-bytecode-install!)) '())
+         [cmod? (refers? '(jcmod-install!))])
+    `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! jmacro-value ,@evals)
+              ,@(if (or bytecode? evals?)
+                    `((only (janetc bytecode) ,@(if bytecode? '(janetc-bytecode-install!) '()) ,@(if evals? '(janetc-dropped-install!) '())))
+                    '())
               ,@(if cmod? '((only (janet cmod) jcmod-install!)) '()))
       (begin (set-eval-prelude! ,(slurp-text prelude-file))
              ,@(if bytecode? '((janetc-bytecode-install!)) '())
+             ,@(if evals? '((janetc-dropped-install!)) '())
              ,@(if cmod? `((jcmod-install! ,(build-cmod-shim!))) '())
              ,@(if (and (pair? janet-exe) (car janet-exe)) `((set-janet-executable! ,(car janet-exe))) '())
              ,body))))
@@ -681,11 +682,11 @@ int main(int argc, char **argv) {
            (path-absolute exe)))))
 
 ;; Whether a program body can reach runtime eval, whose lowering expands code against
-;; (chezscheme) with Chez's expander: through an eval entry point, a macro or module binding
+;; (chezscheme) with Chez's expander: through an eval entry point, a macro
 ;; used as a value, or Janet's bytecode compiler (janetc-global).
 (define (reaches-eval? body)
   (let ([entry (append (map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names)
-                       '(jmacro-value jmodule-ref jmodule-set! janetc-bytecode-install!))])
+                       '(jmacro-value janetc-bytecode-install!))])
     (let scan ([e body])
       (cond [(symbol? e) (and (memq e entry) #t)]
             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]

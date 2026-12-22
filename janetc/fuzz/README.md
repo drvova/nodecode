@@ -68,7 +68,7 @@ program that evaluates code, those of its executable too, which interprets that 
 BATCHES 0 it runs only these. A program takes a fraction of a second, since each is small. One
 that differs is kept as `t-S-I.janet` (with the module `m-S-I.janet` it imports, if any).
 
-The generator avoids what is known to differ (README.md, "Limited VM introspection"): where a
-value is dropped only calls raise, and a tail call never has a wrong argument count. A
+The generator avoids what is known to differ (README.md, "Limited VM introspection"): a tail call
+never has a wrong argument count. A
 macro does not fail in a program that evaluates code or assigns a top-level function, since a
 macro sees neither while the program is built, nor after forms that print, since it prints first.

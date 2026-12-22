@@ -1,0 +1,166 @@
+sig yield
+pending
+sig 0
+user0
+sig 1
+user1
+sig 4
+user4
+sig 5
+user5
+sig 6
+user6
+sig 7
+user7
+sig 8
+after 8
+dead
+sig 9
+suspended
+sig debug
+debug
+sig error
+error
+pending
+yield a yield true 
+pending
+yield y yield true 
+pending
+pending
+yield yd yield true 
+pending
+user0
+0 a user0 true 
+user0
+user0
+0 t user0 true 
+user0
+user0
+user1
+1 a user1 true 
+user1
+user1
+1 t user1 true 
+user1
+user1
+user4
+4 a user4 true 
+user4
+user4
+4 t user4 true 
+user4
+user4
+user5
+5 a user5 true 
+user5
+user5
+user5
+user5
+user7
+7 a user7 true 
+user7
+user7
+user7
+user7
+after
+dead
+8 a interrupt true 
+8 a ok true 
+after
+dead
+8 y ok true 
+after
+dead
+8 t ok true 
+after
+dead
+8 yd ok true 
+after
+dead
+8  ok true 
+suspended
+9 a await true 
+suspended
+suspended
+suspended
+suspended
+debug
+debug a debug true 
+debug
+debug
+debug
+debug yd debug true 
+debug
+error
+error a error true 
+error
+error
+error t error true 
+error
+error
+:error
+user0: 1
+  in sigger [tasksig.janet] on line 4, column 48
+user1: 1
+  in sigger [tasksig.janet] on line 4, column 48
+user4: 1
+  in sigger [tasksig.janet] on line 4, column 48
+user5: 1
+  in sigger [tasksig.janet] on line 4, column 48
+user6: 1
+  in sigger [tasksig.janet] on line 4, column 48
+user7: 1
+  in sigger [tasksig.janet] on line 4, column 48
+debug: 1
+  in sigger [tasksig.janet] on line 4, column 48
+error: 1
+  in sigger [tasksig.janet] on line 4, column 48
+user0: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user0: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user0: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user1: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user1: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user1: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user4: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user4: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user4: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user5: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user5: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user5: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user5: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user7: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user7: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user7: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+user7: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+debug: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+debug: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+debug: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+error: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+error: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+error: 1
+  in sigger2 [tasksig.janet] on line 9, column 45
+error: deadline expired
+  in spawn [tasksig.janet] on line 13, column 18
+exit 0

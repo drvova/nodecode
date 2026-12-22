@@ -1,0 +1,5 @@
+start
+in do
+badm start
+error: ../modules/nested/badm.janet:2:8: compile error: unknown symbol undefined-thing
+exit 1

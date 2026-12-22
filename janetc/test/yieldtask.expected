@@ -1,0 +1,35 @@
+1
+:pending
+a
+:pending
+1
+@[:keyword :fiber :nil]
+:pending
+7
+(false "can only schedule new fibers where (= (fiber/status f) :new)")
+:pending
+:pending
+g1
+@[1 2]
+:pending
+(false "can only schedule new fibers where (= (fiber/status f) :new)")
+:pending
+(false "can only schedule new fibers where (= (fiber/status f) :new)")
+:pending
+g1
+(false "sibling canceled")
+@[:yield :fiber nil]
+cleanup
+@[:error :fiber nil]
+:error
+(false "cannot resume root fiber, use ev/go")
+t runs
+(false "cannot resume root fiber, use ev/go")
+(false "cannot cancel root fiber, use ev/cancel")
+(true nil)
+:pending
+(:pending :inner)
+(1 2 :end)
+(:pending :last)
+8
+bye

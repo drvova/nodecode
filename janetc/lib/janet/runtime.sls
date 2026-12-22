@@ -34,7 +34,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $arith-imm $splice-list $janetc/dict-into $janetc/map-n $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber call-as-macro jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of $debug-frames $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jfn-mask jfn-mask! jvar-ref jlate-ref jlate-set! jmodule-env! jimport! $arity-fail $setdyn $fiber/getenv $fiber/setenv
+    $arith-imm $splice-list $janetc/dict-into $janetc/map-n $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber call-as-macro jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of $debug-frames $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jfn-mask jfn-mask! jvar-ref jlate-ref jlate-set! jbound? jentry jentry-value jentry-var? jentry-set! jmodule-env! jmodule-loaded! jmodule-env jmodule-env-set! jmodule-loading? jmodule-loading! make-jmodule make-module-error macro-fiber-frames jmodule-missing $import-module jimport! $arity-fail $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/builtin-names $os/open $method
@@ -122,7 +122,8 @@
       (intr-deadlines '())
       (active-tasks #f)       ; eq-hashtable of this thread's tasks, made on first use
       (pollers '())           ; tasks waiting on the OS: (fiber . check)
-      (parked 0))             ; count of tasks waiting on anything
+      (parked 0)              ; count of tasks waiting on anything
+      (await-request #f))     ; what the running task's await signal waits on
     ;; Hot: a register each. Free: 8 and 10-15.
     (current-fiber 0 #f)
     (root-fiber 1 #f)
@@ -513,7 +514,8 @@
   (define $-
     (let ([sub (fold-num '- (lambda (a b) (if (or (flonum? a) (flonum? b)) (fl-op fl- a b) (jnorm (- a b)))) 0)])
       ;; MULTIPLY_IMMEDIATE goes to janet_mcall, which names only the operand's :* method.
-      (case-lambda [(a) (cond [(flonum? a) (fl* a -1.0)] [(eqv? a 0) -0.0] [(number? a) (- a)]
+      (case-lambda [() 0]
+                   [(a) (cond [(flonum? a) (fl* a -1.0)] [(eqv? a 0) -0.0] [(number? a) (- a)]
                               [(method-lookup a "*") => (lambda (m) ($call m a -1))]
                               [else (jfail "could not find method :* for ~a" ($describe a))])]
                    [(a . rest) (apply sub a rest)])))
@@ -1142,10 +1144,12 @@
     ($getindex ds i)   ; fails for what has no elements
     (let ([l ($->list ds)]) (list->vector (if (> (length l) i) (list-tail l i) '()))))
   ;; janet_next on a fiber: resume a new or suspended fiber; #t when it yielded (key 0, value
-  ;; in its last value), #f once it has finished or cannot be resumed.
+  ;; in its last value), #f once it has finished or cannot be resumed. A task cannot be; that
+  ;; error is taken for the fiber's own, which its mask may stop.
   (define (fiber-step! fb)
-    (and (memq (jfiber-status fb) '(new pending))
-         (begin ($resume fb) (eq? (jfiber-status fb) 'pending))))
+    (and ($fiber/can-resume? fb)
+         (not (and (task? fb) (logbit? sig-error (jfiber-mask fb))))
+         (begin ($resume fb) ($fiber/can-resume? fb))))
   ;; A Janet dictionary's keys in Janet's iteration order, which is bucket order. Chez does
   ;; not promise any iteration order for its hashtables, and Chez 9.5 and 10 differ, so the
   ;; order is rebuilt from the contents here. Chez keeps no insertion history.
@@ -2831,9 +2835,81 @@
   ;; As boot.janet's require, which runs a module's forms in a fiber whose environment is a new
   ;; one: that environment, now the running fiber's.
   (define (jmodule-env! file)
-    (let ([env ($table/setproto ($make-table ($kw "current-file") file) $root-env)])
+    (let ([env ($table/setproto ($make-table ($kw "current-file") file ($kw "source") file) $root-env)])
+      (jmodule-loading! file #t)
       (jfiber-env-set! current-fiber env)
       env))
+  ;; The end of that module's forms: env is file's module, and outer the environment again.
+  (define (jmodule-loaded! file env outer)
+    (jmodule-loading! file #f)
+    (jmodule-env-set! file env)
+    ($fiber/setenv current-fiber outer))
+  ;; boot.janet's module/cache and module/loading: the environments of the modules loaded, by
+  ;; file, and the files being loaded.
+  (define loaded-modules (make-hashtable string-hash string=?))
+  (define loading-modules (make-hashtable string-hash string=?))
+  (define (jmodule-env file) (hashtable-ref loaded-modules file #f))
+  (define (jmodule-env-set! file env) (hashtable-set! loaded-modules file env))
+  (define (jmodule-loading? file) (hashtable-contains? loading-modules file))
+  (define (jmodule-loading! file on?)
+    (if on? (hashtable-set! loading-modules file #t) (hashtable-delete! loading-modules file)))
+  ;; A module compiled into the program that an import loads when it runs (lower.sls,
+  ;; hoist-module!). thunk runs its forms; it gives a module-error when Janet would not have
+  ;; compiled one of them. sig and frames are those of the macro's fiber when a macro failed
+  ;; (macro-fiber-frames), or #f.
+  (define-record-type jmodule (fields file fresh? thunk) (sealed #t))
+  (define-record-type module-error (fields text sig frames) (sealed #t))
+  ;; As run-context, the forms run in a fiber.
+  (define (load-jmodule m)
+    (let* ([file (jmodule-file m)] [f ($fiber/new (jmodule-thunk m) ($kw "ydt"))] [_ (jmodule-loading! file #t)] [r ($resume f)])
+      (jmodule-loading! file #f)
+      (cond [(not (eq? (jfiber-status f) 'dead)) ($propagate r f)]
+            [(module-error? r) (raise-module-error (module-error-text r) (module-error-sig r) (module-error-frames r))]
+            [else (jmodule-env file)])))
+  ;; As dofile: a compile error with a macro's fiber is propagated from it.
+  (define (raise-module-error text sig frames)
+    (if sig
+        (let ([fb (make-jfiber void 0 #f #f (sig-status sig) jnil jnil sig jnil #f #f)])
+          (jfiber-frames-set! fb (cons #f frames))
+          ($propagate text fb))
+        ($error text)))
+  ;; module/find's error for path p, with the files the default module/paths name.
+  (define (jmodule-missing p)
+    (let* ([base (case (string-ref p 0) [(#\@) ":@all:"] [(#\.) ":cur:/:all:"] [(#\/) ".:all:"] [else ":sys:/:all:"])]
+           [templates (append (if (member (path-extension p) '("janet" "jimage" "so" "dll")) '(":all:") '())
+                              (map (lambda (x) (string-append base x)) '(".jimage" ".janet" "/init.janet" ":native:")))])
+      ($error ($string "could not find module " p ":"
+                       (apply string-append (map (lambda (t) (string-append "\n    " ($string ($module/expand-path p t)))) templates))))))
+  ;; A relative path is relative to (dyn :current-file) as the import runs, which is not the
+  ;; file the import is in when a function of a module is called later. from: (path . that
+  ;; file). The module that path then means, by its file; file when it is the same.
+  (define (module-file-now file from)
+    (define (dir f) (let ([d (path-parent f)]) (if (string=? d "") "." d)))
+    (define (cur) (let ([f ($dyn ($kw "current-file"))]) (if (string? f) f "")))
+    (if (string=? (dir (cur)) (dir (cdr from)))
+        file
+        (let ([files (map (lambda (t) ($string ($module/expand-path (car from) t))) '(":cur:/:all:.janet" ":cur:/:all:/init.janet"))])
+          (cond [(member file files) file]
+                [(find jmodule-env files)]
+                [(exists file-exists? files) file]
+                [else (jmodule-missing (car from))]))))
+  ;; boot.janet's import* of such a module, or of the file of one whose forms are among the
+  ;; program's own. macros: the names of its macros, as compiled code keeps no entries for them
+  ;; unless it may look one up. from: see module-file-now, #f for a path that is not relative.
+  (define ($import-module m prefix export? only macros from)
+    (let* ([file (if (string? m) m (jmodule-file m))] [target (ensure-env!)]
+           [now (if from (module-file-now file from) file)]
+           [m (if (string=? now file) m now)] [file now]
+           [env (or (and (or (string? m) (not (jmodule-fresh? m))) (jmodule-env file))
+                    (if (or (string? m) (jmodule-loading? file))
+                        ($error ($string "circular dependency " file " detected"))
+                        (load-jmodule m)))])
+      (for-each (lambda (n)
+                  (unless (hashtable-contains? env n)
+                    (hashtable-set! env n ($make-table ($kw "macro") #t))))
+                macros)
+      (jimport! env prefix export? only)
+      target))
   ;; boot.janet merge-module, into the running environment. only: a list of names, or #f.
   (define (jimport! module prefix export? only)
     (let-values ([(ks vs) (hashtable-entries module)])
@@ -2849,7 +2925,17 @@
   ;; The array holding a var that varfn made, for the forms after it (lower.sls, after-varfns).
   (define (jvar-ref env name)
     (let ([e (env-entry env name)]) (if (table? e) ($get e ($kw "ref")) jnil)))
-  ;; A name some varfn may have bound by the time it is used.
+  (define (jbound? env name) (table? (env-entry env name)))
+  ;; The entry of a name that an import may have bound again; core gives the core definition of
+  ;; one that has none.
+  (define (jentry env name core)
+    (let ([e (env-entry env name)]) (if (table? e) e ($make-table ($kw "value") (core)))))
+  (define (jentry-value e)
+    (let ([r ($get e ($kw "ref"))]) (if (jarray? r) ($get r 0) ($get e ($kw "value")))))
+  (define (jentry-var? e) (jarray? ($get e ($kw "ref"))))
+  (define (jentry-set! e v) ($put ($get e ($kw "ref")) 0 v))
+  ;; A name some varfn, or an import of a module that is not lowered here, may have bound by the
+  ;; time it is used.
   (define (jlate-ref env name)
     (let ([e (env-entry env name)])
       (cond [(not (table? e)) (jfail "unknown symbol ~a" name)]
@@ -2859,7 +2945,7 @@
     (let ([e (env-entry env name)])
       (if (and (table? e) (jarray? ($get e ($kw "ref"))))
           ($put ($get e ($kw "ref")) 0 v)
-          (jfail "unknown symbol ~a" name))))
+          (if (table? e) (jfail "cannot set constant") (jfail "unknown symbol ~a" name)))))
   (define-cfun ($fiber/getenv f) (1 1 fiber) (or (jfiber-env f) jnil))
   (define ($fiber/setenv f t)
     (jfiber-env-set! f (if (eq? t jnil) #f (begin (unless (table? t) (jfail "bad slot #1, expected table, got ~a" ($describe t))) t)))
@@ -2946,6 +3032,11 @@
         (cons (make-tfk k (frame-depth below) #f)
               (if (and failed-frames (eq? (car failed-frames) c)) (cdr failed-frames) '())))
       fb))
+  ;; The signal of such a fiber, and its frames as data (tf-frames), for a program to hold.
+  (define (macro-fiber-frames fb)
+    (values (jfiber-sig fb)
+            (guard (c [#t '()])
+              (apply append (map (lambda (tk) (if (tfk? tk) (tf-frames tk) (list tk))) (chain-frames fb))))))
   (define (fiber-failed! fb c)
     (when tf-sites
       (jfiber-frames-set! fb (cons (make-tfk (call/cc (lambda (k) k)) (fiber-base fb) #f)
@@ -2957,13 +3048,11 @@
   ;; (jtry f) is (f)'s value, or a jcaught for the error it raised.
   (define-record-type jcaught (fields c) (sealed #t))
   (define (jtry f)
-    ;; The error may come from a module being loaded in f, whose environment is then current.
-    (let* ([fb current-fiber] [env (and fb (jfiber-env fb))])
-      ((call/1cc
-         (lambda (esc)
-           (with-exception-handler
-             (lambda (c) (esc (lambda () (when fb (jfiber-env-set! fb env)) (make-jcaught c))))
-             (lambda () (let ([v (f)]) (lambda () v)))))))))
+    ((call/1cc
+       (lambda (esc)
+         (with-exception-handler
+           (lambda (c) (esc (lambda () (make-jcaught c))))
+           (lambda () (let ([v (f)]) (lambda () v))))))))
   (define (jcaught-value x) (jerror-value (jcaught-c x)))
   (define (fiber-start fb val)
     (if base-launch
@@ -2985,20 +3074,22 @@
     (let ([fb current-fiber])
       (if fb
           ((jfiber-caller fb) (fiber-failed! fb c))
-          (begin
-            (flush-output-port (current-output-port))
-            (let ([e (current-error-port)])
-              (display "error: " e) (display (error-text (jerror-value c)) e) (newline e)
-              (display-frames (cond [(pair? root-frames) root-frames]
-                                    [(and failed-frames (eq? (car failed-frames) c)) (cdr failed-frames)]
-                                    [else '()])
-                              e)
-              (flush-output-port e))
-            (exit 1)))))
+          (begin (report-root-error c) (exit 1)))))
+  (define (report-root-error c)
+    (flush-output-port (current-output-port))
+    (let ([e (current-error-port)])
+      (display "error: " e) (display (error-text (jerror-value c)) e) (newline e)
+      (display-frames (cond [(pair? root-frames) root-frames]
+                            [(and failed-frames (eq? (car failed-frames) c)) (cdr failed-frames)]
+                            [else '()])
+                      e)
+      (flush-output-port e)))
   ;; janet_call (vm.c): a function the runtime calls back (a *out* function) runs with
   ;; coerce_error set, so an await anywhere, or another signal from the calling fiber, is
   ;; raised as an error instead of suspending.
   (define coerce-fiber #f)
+  (define signal-names '#("ok" "error" "debug" "yield" "user0" "user1" "user2" "user3" "user4" "user5" "user6" "user7"
+                          "interrupt" "await"))
   (define (call-coerced f . args)
     (let ([old coerce-fiber])
       (dynamic-wind
@@ -3008,8 +3099,7 @@
   (define (coerce-check sig val)
     (when (and coerce-fiber (or (fx= sig (sig-user 9)) (eq? current-fiber coerce-fiber)))
       ($error (string-append ($describe (if (fx= sig (sig-user 9)) jnil val)) " coerced from "
-                             (vector-ref '#("ok" "error" "debug" "yield" "user0" "user1" "user2" "user3"
-                                            "user4" "user5" "user6" "user7" "interrupt" "await") sig)
+                             (vector-ref signal-names sig)
                              " to error"))))
   (define (coerce-fail who)
     (when coerce-fiber (jfail "cannot ~a inside janet_call" who)))
@@ -3070,21 +3160,20 @@
     (unless (jfiber? fb) (jfail "expected fiber, got ~a" ($describe fb)))
     ;; vm.c janet_check_can_resume: a task is the event loop's to run. The program's own code is
     ;; no task in Janet, but a fiber that run-context resumes in one.
-    (when (and current-fiber (fx> (jfiber-sched fb) 0)
+    (when (and current-fiber (task? fb)
                (not (and (eq? fb program-fiber) (eq? (jfiber-status fb) 'alive))))
       (jfail (if (cancel-token? val) "cannot cancel root fiber, use ev/cancel" "cannot resume root fiber, use ev/go")))
     (let loop ([val val])
       (let* ([r (resume-raw fb val)] [sig (jfiber-sig fb)])
         (cond [(or (fx= sig 0) (logbit? sig (jfiber-mask fb)))
-               ;; Of a task's fiber that waits, what it waits for is the event loop's to know.
-               (let ([r (if (and current-fiber (fx= sig sig-await) (eq? r await-request)) jnil r)])
-                 (jfiber-last-set! fb r)
-                 r)]
+               (jfiber-last-set! fb r)
+               r]
               [(fx= sig sig-error) (raise (jfiber-error fb))]
               ;; Not ours to catch: the resumer's fiber signals in turn, and the value it is
               ;; resumed with goes on to the child.
               [current-fiber (loop (signal-through fb sig r))]
               [else (jfiber-last-set! fb r) r]))))
+  (define (task? fb) (fx> (jfiber-sched fb) 0))
   (define $resume
     (case-lambda [(fb) (resume-with fb jnil)] [(fb val) (resume-with fb val)]))
   (define (cancel fb err)
@@ -3100,7 +3189,7 @@
            (sig-user what)]
           [(jkw? what)
            (let ([n (jkw-name what)])
-             (let loop ([names '("ok" "error" "debug" "yield" "user0" "user1" "user2" "user3" "user4" "user5" "user6" "user7" "interrupt" "await")] [i 0])
+             (let loop ([names (vector->list signal-names)] [i 0])
                (cond [(null? names) (jfail "unknown signal ~a" ($describe what))]
                      [(string=? n (car names)) i]
                      [else (loop (cdr names) (fx+ i 1))])))]
@@ -3741,6 +3830,7 @@
             (syntax-rules () [(_ v) (begin (vector-set! slots (bc-d w) v) (loop (fx+ pc 1) stk))]))
           (define-syntax consume!
             (syntax-rules () [(_ f) (begin (vector-set! slots (bc-d w) (apply f (reverse stk))) (loop (fx+ pc 1) '()))]))
+          (define (imm-op f name x i) (if (number? x) (f x i) ($arith-imm name x i)))
           (define (num-cmp f x y) (if (and (number? x) (number? y)) (f x y) (f (jcompare x y) 0)))
           (case op
             [(0) (loop (fx+ pc 1) stk)]
@@ -3751,13 +3841,13 @@
                    (loop (fx+ pc 1) stk))]
             [(3) (bc-stack-set! key saved) (S (bc-d w))]
             [(4) (bc-stack-set! key saved) jnil]
-            [(5) (set-a! ($+ (S (bc-b w)) (bc-cs w)))]
+            [(5) (set-a! (imm-op $+ "+" (S (bc-b w)) (bc-cs w)))]
             [(6) (set-a! ($+ (S (bc-b w)) (S (bc-c w))))]
-            [(7) (set-a! ($- (S (bc-b w)) (bc-cs w)))]
+            [(7) (set-a! (imm-op $- "-" (S (bc-b w)) (bc-cs w)))]
             [(8) (set-a! ($- (S (bc-b w)) (S (bc-c w))))]
-            [(9) (set-a! ($* (S (bc-b w)) (bc-cs w)))]
+            [(9) (set-a! (imm-op $* "*" (S (bc-b w)) (bc-cs w)))]
             [(10) (set-a! ($* (S (bc-b w)) (S (bc-c w))))]
-            [(11) (set-a! ($/ (S (bc-b w)) (bc-cs w)))]
+            [(11) (set-a! (imm-op $/ "/" (S (bc-b w)) (bc-cs w)))]
             [(12) (set-a! ($/ (S (bc-b w)) (S (bc-c w))))]
             [(13) (set-a! ($div (S (bc-b w)) (S (bc-c w))))]
             [(14) (set-a! ($mod (S (bc-b w)) (S (bc-c w))))]
@@ -3767,11 +3857,11 @@
             [(18) (set-a! ($bxor (S (bc-b w)) (S (bc-c w))))]
             [(19) (set-a! ($bnot (S (bc-e w))))]
             [(20) (set-a! ($blshift (S (bc-b w)) (S (bc-c w))))]
-            [(21) (set-a! ($blshift (S (bc-b w)) (bc-cs w)))]
+            [(21) (set-a! (imm-op $blshift "<<" (S (bc-b w)) (bc-cs w)))]
             [(22) (set-a! ($brshift (S (bc-b w)) (S (bc-c w))))]
-            [(23) (set-a! ($brshift (S (bc-b w)) (bc-cs w)))]
+            [(23) (set-a! (imm-op $brshift ">>" (S (bc-b w)) (bc-cs w)))]
             [(24) (set-a! ($brushift (S (bc-b w)) (S (bc-c w))))]
-            [(25) (set-a! ($brushift (S (bc-b w)) (bc-c w)))]
+            [(25) (set-a! (imm-op $brushift ">>" (S (bc-b w)) (bc-c w)))]
             [(26) (vector-set! slots (bc-e w) (S (bc-a w))) (loop (fx+ pc 1) stk)]
             [(27) (set-a! (S (bc-e w)))]
             [(28) (loop (fx+ pc (bc-ds w)) stk)]
@@ -3923,7 +4013,7 @@
   ;; A native closure whose source form the program recorded (janetc lowers `(jfn-source! f
   ;; thunk)` around top-level functions only when it uses disasm) is compiled to bytecode on
   ;; first disasm by Janet's compiler (janetc bytecode, installed in such programs); the thunk
-  ;; gives (form . source-path) and is replaced by the funcdef, or 'none if it did not compile.
+  ;; gives the compiler's arguments, or #f, and is replaced by the funcdef, or 'none if it did not compile.
   (define bc-native-sources (make-weak-eq-hashtable))
   (define bc-native-compiler #f)
   (define (set-bc-native-compiler! p) (set! bc-native-compiler p))
@@ -3948,7 +4038,7 @@
     (let ([e (with-mutex bc-functions-lock (hashtable-ref bc-native-sources f #f))])
       (cond [(bcdef? e) e]
             [(and (procedure? e) bc-native-compiler)
-             (let ([d (let ([src (e)]) (bc-native-compiler (car src) (cdr src)))])
+             (let ([d (let ([src (e)]) (and src (apply bc-native-compiler src)))])
                (with-mutex bc-functions-lock (hashtable-set! bc-native-sources f (or d 'none)))
                d)]
             [else #f])))
@@ -5859,8 +5949,7 @@
         (when (cancel-token? v) (jfiber-canceled?-set! fb #t))
         (if (null? ready) (begin (set! ready cell) (set! ready-tail cell))
             (begin (set-cdr! ready-tail cell) (set! ready-tail cell))))))
-  (define await-request #f)   ; the last one made
-  (define (await req) (set! await-request req) (emit-checked sig-await req))
+  (define (await req) (set! await-request req) (emit-checked sig-await jnil))
   ;; ev.c active_tasks: an eq-hashtable of this thread's tasks, made on first use.
   (define (active-task-add! fb)
     (unless active-tasks (set! active-tasks (make-eq-hashtable)))
@@ -5887,7 +5976,7 @@
                      [(procedure? f)
                       (let ([t (new-table)])
                         ($table/setproto t (or (current-env) top-env))
-                        (make-jfiber f (apply bits sig-error (map sig-user '(0 1 2 3 4))) #f #f 'new #f jnil #f t #f #f))]
+                        (make-jfiber f (apply bits sig-error sig-yield (map sig-user '(0 1 2 3 4))) #f #f 'new #f jnil #f t #f #f))]
                      [else (jfail "bad slot #0, expected fiber, got ~a" ($describe f))])]
            ;; A task without a supervisor of its own inherits the current task's.
            [sup (if (and (pair? opt) (pair? (cdr opt)) (not (eq? (cadr opt) jnil)))
@@ -5906,8 +5995,8 @@
       (if (q-empty? (jchan-takers c)) (q-push! (jchan-items c) v) (schedule! (q-pop! (jchan-takers c)) v)))))
   ;; make_supervisor_event: [signal-name fiber task-id].
   ;; A thread channel gets the fiber's last value, since the fiber cannot cross threads.
-  (define (supervisor-event fb sup . name)
-    (vector ($kw (cond [(pair? name) (car name)] [(eq? (jfiber-status fb) 'dead) "ok"] [else (symbol->string (jfiber-status fb))]))
+  (define (supervisor-event fb sup sig)
+    (vector ($kw (vector-ref signal-names sig))
             (if (jtchan? sup) ($fiber/last-value fb) fb)
             (let ([e (jfiber-env fb)]) (if e (table-lookup e ($kw "task-id") jnil) jnil))))
   ;; (ev/deadline sec &opt tocancel tocheck intr?): after sec seconds, cancel tocancel with
@@ -6184,9 +6273,10 @@
       [(select) (void)]   ; already queued on its channels
       [(poll) (set! pollers (cons (cons fb (cadr req)) pollers))]
       [(mselect) (set! pollers (cons (cons fb (caddr req)) pollers))]   ; also queued on its plain channels
-      [(now) (schedule! fb (cadr req))]))
-  ;; Runs a task until it waits or ends. Errors in the root task end the program; in other
-  ;; tasks they are reported on stderr and the loop goes on, as without a supervisor.
+      [(now) (schedule! fb (cadr req))]
+      [(nothing) (void)]))
+  ;; Runs a task until it waits or ends (ev.c janet_loop1). Errors in a top-level form end the
+  ;; program; those in main and in other tasks are reported on stderr and the loop goes on.
   (define report-task-error
     (case-lambda
       [(v) (report-task-error v '())]
@@ -6201,30 +6291,40 @@
         ;; fails without changing the fiber, and the error goes to its supervisor as usual.
         (let ([sup (jfiber-sup fb)] [msg (format "cannot resume fiber with status :~a" (jfiber-status fb))])
           (if (and sup (logbit? sig-error (jfiber-mask fb)))
-              (chan-push-nowait! sup (supervisor-event fb sup "error"))
+              (chan-push-nowait! sup (supervisor-event fb sup sig-error))
               (report-task-error msg)))
         (step-live! fb v root)))
   (define (step-live! fb v root)
-    (let ([r (if (eq? fb root)
-                 (resume-with fb v)
-                 (let* ([sup (jfiber-sup fb)]
-                        [r (if (logbit? sig-error (jfiber-mask fb))
-                              ;; The usual case: the task's mask stops its errors at resume-with,
-                              ;; so no handler (and no continuation capture) is needed per step.
-                              (resume-with fb v)
-                              (guard (c [#t (report-task-error (jerror-value c)) jnil])
-                                (resume-with fb v)))])
-                   (let ([sig (or (jfiber-sig fb) 0)])
-                     (unless (or (fx= sig sig-await) (fx= sig sig-yield) (fx= sig sig-interrupt))
-                       (cond [(and sup (or (fx= sig 0) (logbit? sig (jfiber-mask fb))))
-                              (chan-push-nowait! sup (supervisor-event fb sup))]
-                             [(eq? (jfiber-status fb) 'error) (report-task-error r (chain-frames fb))])))
-                   r))])
-      (when (eq? fb root)
-        (let ([sig (or (jfiber-sig fb) 0)])
-          (unless (or (fx= sig 0) (fx= sig sig-await) (fx= sig sig-interrupt) (fx= sig sig-error)) (root-signal! fb r))))
-      (cond [(fx= (or (jfiber-sig fb) 0) sig-await) (park! fb r)]
-            [(memq (jfiber-status fb) '(pending interrupted)) (schedule! fb jnil)])))
+    (define (run) (resume-with fb v))
+    (define (signal) (or (jfiber-sig fb) 0))
+    (set! await-request #f)
+    (if (eq? fb root)
+        ;; shell.c: an error in main leaves the other tasks running; one in a top-level form
+        ;; reaches the event loop's handler, which ends the program. resume-with would raise
+        ;; both, and a handler for each step costs too much.
+        (let ([r (resume-raw fb v)])
+          (cond [(not (fx= (signal) sig-error)) (jfiber-last-set! fb r)]
+                [main-call (report-root-error (jfiber-error fb)) (set! exit-status 1)]
+                [else (raise (jfiber-error fb))])
+          (unless (memv (signal) (list 0 sig-await sig-interrupt sig-error)) (root-signal! fb r))
+          (cond [(fx= (signal) sig-await) (suspend! fb)]
+                [(memq (jfiber-status fb) '(pending interrupted)) (schedule! fb jnil)]))
+        (let* ([masked? (lambda (sig) (logbit? sig (jfiber-mask fb)))] [sup (jfiber-sup fb)]
+               ;; The usual case: the task's mask stops its errors at resume-with, so no handler
+               ;; (and no continuation capture) is needed per step.
+               [r (if (masked? sig-error) (run) (guard (c [#t (jerror-value c)]) (run)))]
+               [sig (signal)]
+               ;; Such a task stays suspended until something schedules it (ev/cancel, a
+               ;; deadline, what an await waits on), and keeps the loop alive.
+               [suspended? (or (fx= sig sig-await) (fx= sig sig-yield) (fx= sig sig-interrupt))])
+          (cond [(and sup (or (fx= sig 0) (masked? sig))) (chan-push-nowait! sup (supervisor-event fb sup sig))]
+                [(or suspended? (fx= sig 0)) (void)]
+                [(fx= sig sig-error) (report-task-error r (chain-frames fb))]
+                [else (flush-output-port (current-output-port)) ($debug/stacktrace fb r "")])
+          (cond [(fx= sig sig-interrupt) (schedule! fb jnil)]   ; janet_loop
+                [suspended? (suspend! fb)]))))
+  (define (suspend! fb)
+    (let ([req (or await-request '(nothing))]) (set! await-request #f) (park! fb req)))
   ;; A yield or another signal that nothing in the program caught. From a top-level form it ends
   ;; the program, as run-context and dofile do; from main it is reported, and the signal is the
   ;; exit status unless it was a yield (main.c).
@@ -6456,7 +6556,9 @@
     (open-std-ports!)
     (fill-core-registry!)
     (put-syspath!)
-    (when (pair? file) (hashtable-set! top-env (jkey ($kw "current-file")) (car file)))
+    (when (pair? file)
+      (hashtable-set! top-env (jkey ($kw "current-file")) (car file))
+      (hashtable-set! top-env (jkey ($kw "source")) (car file)))
     (let ([cl (command-line)])
       (when (and (pair? cl) (string? (car cl)))
         ;; In the root environment, as cli-main puts them, so modules see them too.
@@ -7461,28 +7563,44 @@
   (define ($gcinterval) gc-interval)
   (define ($gcsetinterval n) (set! gc-interval n) jnil)
   ;; Locks are shared between threads. A task waiting for a lock another thread holds polls
-  ;; for it (see await-poll); one held by its own thread cannot be released while that thread
-  ;; waits (Janet blocks the whole thread), so acquiring it again is an error.
-  (define-record-type jlock (fields type m (mutable owner) (mutable readers)) (nongenerative janet-lock))
-  (define ($ev/lock) (make-jlock "core/lock" (make-mutex) #f 0))
-  (define ($ev/rwlock) (make-jlock "core/rwlock" (make-mutex) #f 0))
+  ;; for it (see await-poll). ev/lock is recursive (abstract.c: PTHREAD_MUTEX_RECURSIVE, or a
+  ;; critical section): its own thread, whichever task, takes it again, and depth counts how
+  ;; often. An rwlock is not: one held for writing by its own thread cannot be released while
+  ;; that thread waits (Janet blocks the whole thread), so acquiring it again is an error.
+  (define-record-type jlock (fields type m (mutable owner) (mutable depth) (mutable readers)) (nongenerative janet-lock-2))
+  (define ($ev/lock) (make-jlock "core/lock" (make-mutex) #f 0 0))
+  (define ($ev/rwlock) (make-jlock "core/rwlock" (make-mutex) #f 0 0))
   (define (lock-check type l)
     (unless (and (jlock? l) (string=? (jlock-type l) type)) (jfail "bad slot #0, expected ~a, got ~a" type ($describe l))))
-  (define (lock-write! l)
+  (define ($ev/acquire-lock l)
+    (lock-check "core/lock" l)
+    (let ([me (get-thread-id)])
+      (await-poll (lambda () (with-mutex (jlock-m l)
+                               (and (or (not (jlock-owner l)) (eqv? (jlock-owner l) me))
+                                    (begin (jlock-owner-set! l me) (jlock-depth-set! l (fx+ (jlock-depth l) 1)) #t)))))
+      l))
+  (define ($ev/release-lock l)
+    (lock-check "core/lock" l)
+    (unless (with-mutex (jlock-m l)
+              (and (eqv? (jlock-owner l) (get-thread-id))
+                   (begin
+                     (jlock-depth-set! l (fx- (jlock-depth l) 1))
+                     (when (fx= (jlock-depth l) 0) (jlock-owner-set! l #f))
+                     #t)))
+      (jfail "cannot release lock"))
+    l)
+  (define ($ev/acquire-wlock l)
+    (lock-check "core/rwlock" l)
     (let ([me (get-thread-id)])
       (when (with-mutex (jlock-m l) (eqv? (jlock-owner l) me))
-        (jfail "ev/acquire-lock: lock is held by this thread"))
+        (jfail "ev/acquire-wlock: lock is held by this thread"))
       (await-poll (lambda () (with-mutex (jlock-m l)
                                (and (not (jlock-owner l)) (fx= (jlock-readers l) 0) (begin (jlock-owner-set! l me) #t)))))
       l))
-  (define (unlock-write! l) (with-mutex (jlock-m l) (jlock-owner-set! l #f)) l)
-  (define ($ev/acquire-lock l) (lock-check "core/lock" l) (lock-write! l))
-  (define ($ev/release-lock l)
-    (lock-check "core/lock" l)
-    (unless (with-mutex (jlock-m l) (eqv? (jlock-owner l) (get-thread-id))) (jfail "cannot release lock"))
-    (unlock-write! l))
-  (define ($ev/acquire-wlock l) (lock-check "core/rwlock" l) (lock-write! l))
-  (define ($ev/release-wlock l) (lock-check "core/rwlock" l) (unlock-write! l))
+  (define ($ev/release-wlock l)
+    (lock-check "core/rwlock" l)
+    (with-mutex (jlock-m l) (jlock-owner-set! l #f))
+    l)
   (define ($ev/acquire-rlock l)
     (lock-check "core/rwlock" l)
     (let ([me (get-thread-id)])
@@ -9067,6 +9185,8 @@
   (define (fill-core-registry!)
     (unless core-filled?
       (set! core-filled? #t)
+      ;; Data, but registered as in Janet: an image refers to the environment that way.
+      (jregister-core! 'root-env $root-env)
       (let ([e (environment '(janet runtime))])
         (for-each
           (lambda (s)
@@ -9268,11 +9388,20 @@
            [opt (if (pair? opt) (cdr opt) '())]
            [buf (if (pair? opt) (car opt) (make-jbuffer (make-bytevector 10 0) 0))]
            [cycles? (not (and (pair? opt) (pair? (cdr opt)) (jtruthy (cadr opt))))])
-      (let-values ([(port extract) (open-bytevector-output-port)])
-        (marshal-into port x rreg cycles?)
-        (jbuffer-append! buf (extract))
-        buf)))
-  (define (marshal-into port x rreg cycles?)
+      ;; Closures of one activation share a funcenv, with every slot any of them can name. One
+      ;; that has a slot the funcenv written before it lacks makes marshal start again.
+      (let ([token-envs (make-eq-hashtable)])
+        (let again ()
+          (let-values ([(port extract) (open-bytevector-output-port)])
+            (if (marshal-into port x rreg cycles? token-envs)
+                (again)
+                (jbuffer-append! buf (extract))))))
+      buf))
+  (define unset-slot (list 'unset))
+  ;; token-envs: activation token -> the slots of its funcenv. Returns whether a funcenv got
+  ;; a slot after it was written.
+  (define (marshal-into port x rreg cycles? token-envs)
+    (define late? #f)
     (define seen-val (make-hashtable (lambda (v) (hash32 v)) jequal?))
     (define seen-ref (make-eq-hashtable))
     (define nextid 0)
@@ -9300,7 +9429,6 @@
     (define (cannot x) (jfail "no registry value and cannot marshal ~a" ($describe x)))
     (define seen-defs (make-eq-hashtable))
     (define seen-envs (make-eq-hashtable))
-    (define token-envs (make-eq-hashtable))
     (define (u32s! v)
       (vector-for-each
         (lambda (w) (byte! (fxand w #xff)) (byte! (fxand (fxsrl w 8) #xff))
@@ -9363,9 +9491,15 @@
                                      (let ([v (with-mutex bc-functions-lock (hashtable-ref interp-envs token #f))])
                                        (and v (hashtable-set! token-envs token v) v))))])
             (if (and old (fx= (vector-length old) size)
-                     (for-all (lambda (s) (eq? (vector-ref old (car s)) (cdr s))) slots))
-                old
-                (let ([v (make-vector size jnil)])
+                     (for-all (lambda (s) (memq (vector-ref old (car s)) (list unset-slot (cdr s)))) slots))
+                (begin
+                  (for-each (lambda (s)
+                              (when (eq? (vector-ref old (car s)) unset-slot)
+                                (vector-set! old (car s) (cdr s))
+                                (when (hashtable-contains? seen-envs old) (set! late? #t))))
+                            slots)
+                  old)
+                (let ([v (make-vector size unset-slot)])
                   (for-each (lambda (s) (vector-set! v (car s) (cdr s))) slots)
                   (when (and token (not old)) (hashtable-set! token-envs token v))
                   v)))))
@@ -9381,7 +9515,7 @@
               (if on-stack
                   (begin (int! (cdr on-stack)) (int! (vector-length v)) (one (car on-stack)))
                   (begin (int! 0) (int! (vector-length v))
-                         (vector-for-each (lambda (e) (one (if (jcell? e) (jcell-v e) e))) v)))))))
+                         (vector-for-each (lambda (e) (one (cond [(jcell? e) (jcell-v e)] [(eq? e unset-slot) jnil] [else e]))) v)))))))
     ;; marsh.c marshal_one_fiber. Frames are #(def envs self slots pc), innermost first.
     (define (fiber! x code flags frames)
       (let* ([env (jfiber-env x)]
@@ -9558,7 +9692,8 @@
            (vector-for-each (lambda (w) (int! (if (> w #x7fffffff) (- w #x100000000) w))) bc)
            (for-each one consts))]
         [else (cannot x)]))
-    (one x))
+    (one x)
+    late?)
   (define ($unmarshal b . opt) (sandbox-assert sb-unmarshal)
     (let ([bv (cond [(string? b) (s->bv b)] [(symbol? b) (s->bv (symbol->string b))] [(jkw? b) (s->bv (jkw-name b))]
                     [(jbuffer? b) (let ([o (make-bytevector (jbuffer-len b))]) (bytevector-copy! (jbuffer-bytes b) 0 o 0 (jbuffer-len b)) o)]
