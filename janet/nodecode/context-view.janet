@@ -8,7 +8,8 @@
 # scaled to the newest round's measured prompt when one stands (a round
 # measured before the newest eviction counted turns the window no longer
 # holds, so its calibration carries over to what remains and the total is
-# marked estimated until the next round reports).
+# marked estimated until the next round reports; so does that of a round on
+# a branch an undo left, and, in a session with none, the model's own).
 # Narrowed: this organism's prompt has no skills-and-memories index part
 # and no [[note]] part of its own (both are inside the standing prompt or
 # the history here).  A slot (slot.janet): context.janet resolves it the
@@ -97,12 +98,25 @@
   (if (empty? sized) @[["standing prompt" total]]
     (sort-by |(- ($ 1)) (shares sized total))))
 
+(defn- round-ratio
+  "What the round of turn.usage fact ROUND measured over the estimate of
+  what it sent: STANDING, the prompt's and the tools' tokens, and the facts
+  among EVENTS that stood in its window, less the reply it was still to
+  write (logged before its usage).  PARENTS is the turn tree."
+  [events parents round standing]
+  (def chain (checkpoint/chain-set-from parents (round "turn_id")))
+  (def before (filter |(and (< ($ "seq") (round "seq")) (checkpoint/turn-visible? ($ "turn_id") chain)) events))
+  (def evicted (context/evicted-turns before chain))
+  (def reply (last (filter |(and (= "turn.assistant_message_completed" ($ "type")) (= (round "turn_id") ($ "turn_id"))) before)))
+  (def sent (sum (seq [e :in before :let [t (e "turn_id")] :when (and t (not= e reply) (not (evicted t)))] (context/fact-tokens e))))
+  (/ (usage-occupancy (round "payload")) (max 1 (+ standing sent))))
+
 (defn context-breakdown
   "SID's window split into CONTEXT-PARTS: @{:total :estimated :parts
   :units}, SYSTEM the standing prompt and TOOLS the specs the next request
-  carries, RUNNING the turn in flight.  nil when there is nothing to
-  estimate."
-  [st sid system tools &opt running sections]
+  carries, RUNNING the turn in flight, TARGET what it goes to.  nil when
+  there is nothing to estimate."
+  [st sid system tools &opt running sections target]
   (def units (turn-units st sid running))
   (def standing (context/estimate-tokens (or system "")))
   (def tool-sizes (seq [t :in (or tools [])] [(or (t "name") "tool") (context/estimate-tokens t)]))
@@ -115,25 +129,20 @@
     # rewind left behind is not what the next request sends (the header
     # reads the head's newest round too).
     (def [visible _] (checkpoint/visible-turn-set st sid))
-    (def events (filter |(checkpoint/turn-visible? ($ "turn_id") visible) (checkpoint/composed-events st sid)))
-    (def newest (last (filter |(and (= "turn.usage" ($ "type")) (not (get-in $ ["payload" "voided"]))
-                                 (pos? (usage-occupancy ($ "payload")))) events)))
-    (def occupancy (and newest (usage-occupancy (newest "payload"))))
-    # Turns an eviction took since the newest round: that round measured
-    # them, so its calibration holds against the estimate as it stood then
-    # -- the estimate now plus their raw size -- and the total is that
-    # calibration applied to what the window still holds.
-    (def evicted-since @{})
-    (when newest
-      (each e events
-        (when (and (context/eviction-stands? e visible) (> (e "seq") (newest "seq")))
-          (each t (or (get-in e ["payload" "turns"]) []) (put evicted-since t true)))))
+    (def events (checkpoint/composed-events st sid))
+    (def rounds (filter |(and (= "turn.usage" ($ "type")) (not (get-in $ ["payload" "voided"]))
+                              (pos? (usage-occupancy ($ "payload")))) events))
+    (def newest (last (filter |(checkpoint/turn-visible? ($ "turn_id") visible) rounds)))
+    # An eviction since then took turns that round measured: it no longer
+    # is the total, but its ratio holds for what the window still has.
     (def evicted-after (and newest (find |(and (context/eviction-stands? $ visible) (> ($ "seq") (newest "seq"))) events)))
-    (def evicted-raw
-      (sum (seq [e :in events :let [t (e "turn_id")] :when (and t (evicted-since t) (visible t))]
-             (context/fact-tokens e))))
-    (def measured (and occupancy (not evicted-after) occupancy))
-    (def factor (if occupancy (/ occupancy (+ estimate evicted-raw)) 1))
+    (def measured (and newest (not evicted-after) (usage-occupancy (newest "payload"))))
+    # With no round on the head's chain, the newest one off it carried the
+    # same prompt and tools; with none at all, the model's ratio is known
+    # once this process has seen it answer.
+    (def factor (if-let [round (or newest (last rounds))]
+                  (round-ratio events (checkpoint/composed-parents st sid) round (+ standing tools-total))
+                  (context/estimate-ratio (get target "provider") (get target "model"))))
     (def total (if measured measured (math/round (* factor estimate))))
     (defn scaled [n] (math/round (* factor n)))
     (def prompt-s (scaled standing))
@@ -198,7 +207,7 @@
   (def extra (unless (names-part? typed) (verbs/leading-choice words names-part?)))
   (def asked (if part (string (part 0)) asked))
   (def [window grade] (context-window-view st target))
-  (def b (context-breakdown st sid system tools running sections))
+  (def b (context-breakdown st sid system tools running sections target))
   (def [rounds trailing] (context-rounds st sid))
   (def evictions (+ (sum (map |($ 1) rounds)) trailing))
   (cond
