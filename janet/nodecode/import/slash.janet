@@ -102,7 +102,7 @@
       (var src nil) (var overwrite false) (var takeover true) (var only nil) (var yes false)
       (when (= head "all") (set head nil))
       (if (and head (not (string/has-prefix? "--" head)))
-        (do (unless (or (worlds/find-world head) (try (source/parse-source head) ([_] nil)))
+        (do (unless (or (worlds/find-world head) (source/parse-source head))
               (text/fail head " is not a world this build knows (" (string/join (worlds/world-names) ", ")
                          ") nor a repository (OWNER/REPO, an https URL)"))
             (set src head))

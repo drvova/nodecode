@@ -62,6 +62,85 @@
     (when-let [ssh (ssh-unasked dir)] (put env "GIT_SSH_COMMAND" ssh)))
   (util/run ["git" ;(if dir ["-C" dir] []) ;args] :env env :started started))
 
+(def- git-hosts
+  "The hosts whose repositories are named without https:// too, as an
+  address copied from a page or a remote reads."
+  ["github.com" "gitlab.com" "bitbucket.org" "codeberg.org"])
+
+(defn- name-segment? [s]
+  (and (not (empty? s)) (not (index-of s ["." ".."]))
+       (peg/match ~(* (some (+ :w (set "._-"))) -1) s)))
+
+(defn repository-address
+  "TEXT, a repository's address as people paste one, read: {:text what was
+  typed less its #REF, :scheme (\"https\", \"ssh\", \"file\"..., \"github\" for
+  github:OWNER/REPO, nil for none), :url, :known whether its host is a
+  known git host, :owner :repo :ref :path}, REF what #REF or a tree URL
+  names, PATH the folder of it named after the repository; no :repo when it
+  names none.  Nil when TEXT is no address: a path.
+  A known host's repository is its https URL however it was pasted: with
+  no https:// (unless its first part is a folder here) or http://, with
+  www., as an SSH address (git@HOST:OWNER/REPO.git, ssh://git@HOST/...) or
+  as a page's, its ?query dropped.  OWNER/REPO -- two parts, no more -- is
+  GitHub's only where it can be no path: neither it nor its first folder is
+  there (`projects/agnt' in a folder holding projects/ is a folder not
+  there), read against BASE (default the working folder); it is :bare."
+  [text &opt base]
+  (def typed (string/trim (string text) " \t"))
+  (def hash (string/find "#" typed))
+  (def s (if hash (string/slice typed 0 hash) typed))
+  (def ref (when hash (string/slice typed (inc hash))))
+  (defn segments [s seps] (peg/match ~(any (+ (<- (some (if-not (set ,seps) 1))) 1)) s))
+  (defn here? [p] (util/exists? (util/resolve-path p base)))
+  # A known host as its URL names it, less a www.; nil for any other.
+  (defn known [host]
+    (def bare (if (string/has-prefix? "www." (string/ascii-lower host)) (string/slice host 4) host))
+    (when (index-of (string/ascii-lower bare) git-hosts) bare))
+  # The OWNER REPO of HOST, or the address as FALLBACK writes it, no :repo,
+  # where they are no names.
+  (defn address [scheme host fallback [owner repo] &opt ref-of path]
+    (def ref (or ref ref-of))
+    (def out @{:text s :scheme scheme :host host :known (truthy? (known host)) :url fallback})
+    (when (and owner repo (all name-segment? [host owner repo ;(or path [])]) (or (nil? ref) (not (empty? ref))))
+      (def repo (if (and (> (length repo) 4) (= ".git" (string/ascii-lower (string/slice repo -5)))) (string/slice repo 0 -5) repo))
+      (merge-into out {:owner owner :repo repo :ref ref
+                       :url (if (= "file" scheme) fallback (string "https://" host "/" owner "/" repo))
+                       :path (when (and path (not (empty? path))) (string/join path "/"))}))
+    out)
+  # HOST's REST as its https URL reads it: OWNER/REPO, then a tree page's
+  # REF and folder (GitLab's stands after a `-').
+  (defn on-host [scheme host rest]
+    (def rest (first (string/split "?" rest)))
+    (def host (or (known host) host))
+    (def [owner repo & more] (segments rest "/"))
+    (def [page ref-of & folder] (if (= "-" (first more)) (slice more 1) more))
+    (def tree (index-of page ["tree" "blob"]))
+    (address scheme host (string "https://" host "/" (string/trim rest "/"))
+             (if (or tree (nil? page)) [owner repo] []) (when tree ref-of) (when tree folder)))
+  (def [scheme authority rest]
+    (or (peg/match ~(* (<- (some (+ :w (set "+-.")))) "://" (<- (any (if-not "/" 1))) (<- (any 1))) s)
+        (unless (here? s)
+          (peg/match ~(* (/ (* (some (if-not (set "@:/") 1)) "@") "ssh") (<- (some (if-not (set ":/") 1))) ":" (<- (any 1))) s))
+        [nil nil nil]))
+  (def scheme (when scheme (string/ascii-lower scheme)))
+  # An SSH address's user is git's, not the repository's.
+  (def host (if (= "ssh" scheme) (last (string/split "@" authority)) authority))
+  (def head (or (first (string/split "/" s)) ""))
+  (cond
+    (string/has-prefix? "github:" (string/ascii-lower s))
+    (let [[owner repo & folder] (segments (string/slice s 7) "/")]
+      (address "github" "github.com" (string "https://github.com/" (or owner "")) [owner repo] nil folder))
+    (= "file" scheme)
+    (let [parts (segments (string/slice s 7) "/\\")]
+      (address scheme "local" s (if (>= (length parts) 2) (slice parts -3) [])))
+    (= "https" scheme) (on-host scheme host rest)
+    scheme (if (known host) (on-host scheme host rest) (address scheme host s []))
+    (known head) (unless (here? head) (on-host nil head (string/slice s (length head))))
+    (and (not (empty? s)) (not (index-of (s 0) [46 47 126])) (= 2 (length (segments s "/")))
+         (not (here? s))
+         (not (util/dir? (util/resolve-path head base))))
+    (let [out (on-host nil "github.com" s)] (when (out :repo) (put out :bare true)))))
+
 (defn unread-reason
   "Why the remote URL could not be read, from git's stderr ERR, in words for
   its reader: not there or not theirs to read, or its host not reached; nil

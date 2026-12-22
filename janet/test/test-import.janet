@@ -1186,4 +1186,26 @@ mcp_servers:
   (util/mkdirp (util/path-join box "github.com"))
   (check (nil? (source/parse-source "github.com/foo/bar" box)) "a folder that is here is the folder"))
 
+(deftest "a repository's address is read however it was pasted: http, HTTPS, www., SSH, a page's ?query and GitLab's tree page"
+  (def [home box] (fresh))
+  (each [typed url ref path]
+    [["http://github.com/a/b" "https://github.com/a/b" nil nil]
+     ["HTTPS://github.com/a/b" "https://github.com/a/b" nil nil]
+     ["www.github.com/foo/bar" "https://github.com/foo/bar" nil nil]
+     ["https://www.github.com/foo/bar" "https://github.com/foo/bar" nil nil]
+     ["git@github.com:a/b.git" "https://github.com/a/b" nil nil]
+     ["ssh://git@github.com/a/b" "https://github.com/a/b" nil nil]
+     ["https://github.com/a/b?tab=readme" "https://github.com/a/b" nil nil]
+     ["https://github.com/a/b/tree" "https://github.com/a/b" nil nil]
+     ["https://gitlab.com/a/b/-/tree/main" "https://gitlab.com/a/b" "main" nil]
+     ["https://gitlab.com/a/b/-/tree/main/skills/x" "https://gitlab.com/a/b" "main" "skills/x"]
+     ["github:a/b/c/d" "https://github.com/a/b" nil "c/d"]]
+    (def src (try (source/parse-source typed box) ([e] @{:url e})))
+    (check (= [url ref path] [(get src :url) (get src :ref) (get src :path)]) (string/format "%s: %j" typed src)))
+  # Another host's address with a scheme is no folder that is missing.
+  (each typed ["http://example.com/a/b" "git@example.org:a/b.git" "ssh://git@example.org/a/b" "ftp://github.example/a"]
+    (def e (string (try (do (source/parse-source typed box) "read as a path") ([e] e))))
+    (check (string/has-prefix? (string typed " names no repository: https://HOST/OWNER/REPO") e) e))
+  (check (nil? (source/parse-source "C:\\agent\\home" box)) "a drive's path is a path"))
+
 (finish)

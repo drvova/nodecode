@@ -548,15 +548,35 @@
   (walk (string/trimr directory "/"))
   out)
 
+(defn- clone-source
+  "What git clones for the distribution named ADDRESS: a known git host's
+  repository by its https URL, however it was pasted (git/repository-address,
+  as /import reads it); an SSH address, another server's URL and a folder's
+  path as they are.  Refused when it is none of them, or names a branch or
+  a folder of a repository, for a home is a whole one."
+  [address]
+  (def read (git/repository-address address))
+  (cond
+    (and read (read :known) (not= "ssh" (read :scheme)))
+    (if (or (read :ref) (read :path))
+      (fail "“" address "” names one branch or folder of a repository: install takes a whole one, " (read :url))
+      (read :url))
+    read address
+    (util/exists? (util/expand-home address)) (util/expand-home address)
+    # An ssh config's own name for a host (`work:dist.git').
+    (string/find ":" address) address
+    (fail "no repository at “" address "”: install takes https://HOST/OWNER/REPO, OWNER/REPO or a folder")))
+
 (defn install-distribution
-  "A profile from the git repository at URL -- a distribution: a home laid
-  out like any other, with a profile.jsonc naming it -- cloned shallow, as
-  NAME (default: the manifest's name, else the repository's). A repository
+  "A profile from the git repository at ADDRESS (clone-source) -- a
+  distribution: a home laid out like any other, with a profile.jsonc naming
+  it -- cloned shallow, as NAME (default: the manifest's name, else the repository's). A repository
   carrying a symbolic link is refused. The remote and the install time are
   stamped in distribution.json, never in the manifest; what the organism
   keeps for itself is excluded from git.  ASKS and STARTED are git/remote's.
   => the name."
-  [url &named name asks started]
+  [address &named name asks started]
+  (def url (clone-source address))
   (def staging (util/path-join (paths/cache-dir) (string "profile-install-" (util/token 4))))
   (util/mkdirp staging)
   (defer (util/rm-rf staging)
@@ -701,7 +721,7 @@
                     :detail "Named by the archive's profile.jsonc unless --name says otherwise; a name already taken is refused.")
    (verbs/make-verb "install" "a profile from a git repository: a distribution"
                     :label "install URL" :arguments "URL [--name NAME]"
-                    :detail "A home laid out like any other, with a profile.jsonc naming it, cloned shallow. A repository carrying a symbolic link is refused. What the organism keeps for itself, its memory and its store, stays out of the repository.")
+                    :detail "A home laid out like any other, with a profile.jsonc naming it, cloned shallow. URL is https://HOST/OWNER/REPO, OWNER/REPO on GitHub, an SSH address or a folder. A repository carrying a symbolic link is refused. What the organism keeps for itself, its memory and its store, stays out of the repository.")
    (verbs/make-verb "update" "pull NAME's distribution" :arguments "NAME"
                     :detail "git pull --ff-only --autostash in its home: the distribution's files move, your edits ride over the top, the cells and the store are never touched.")
    (verbs/make-verb "help" "this text, or one verb's" :arguments "[VERB]")])

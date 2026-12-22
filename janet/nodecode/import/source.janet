@@ -17,76 +17,31 @@
 (import ./text)
 
 (def source-kinds "The kinds a repository source carries." ["skills" "mcp"])
-(def- git-hosts
-  "The hosts whose repositories are named without https:// too, as an
-  address copied from a page or a remote reads."
-  ["github.com" "gitlab.com" "bitbucket.org" "codeberg.org"])
 (def source-marker "The file a fetched source keeps its URL and commit in." ".source")
-
-(defn- name-segment? [s]
-  (and (not (empty? s)) (not (index-of s ["." ".."]))
-       (all |(or (text/alnum? $) (index-of $ [46 95 45])) s)))
-
-(defn- segments [s seps]
-  (filter |(not (empty? $)) (peg/match ~(any (+ (<- (some (if-not (set ,seps) 1))) 1)) s)))
 
 (defn kind-list
   "A comma- or blank-separated list of kind names, empties dropped."
   [s]
-  (when s (segments s ", ")))
+  (when s (peg/match ~(any (+ (<- (some (if-not (set ", ") 1))) 1)) s)))
 
 (defn parse-source
-  "TEXT as a repository: {:url :name :ref :path}, NAME the host/owner/repo it
-  is kept under, REF what #REF names, PATH the folder of it named after the
-  repository; nil when TEXT names none -- a world, or a path that is there.
-  A known git host's address with no https:// (`github.com/owner/repo/')
-  is read as the URL it is short for, unless its first part is a folder here.
-  An https URL that is no repository's is an error, never a path.  OWNER/REPO
-  -- two parts, no more: a third is a folder, `github:' or a URL names a
-  repository's folder -- is GitHub's only where it can be no path: neither
-  it nor its first folder is there (`projects/agnt' in a folder holding
-  projects/ is a folder not there, never a clone), read against BASE
-  (default the working folder); such a source keeps what was typed and the
-  folder looked in as :bare and :base, which its clone's failure names."
+  "TEXT as a repository, read as git/repository-address reads one: {:url
+  :name :ref :path}, NAME the host/owner/repo it is kept under; nil when
+  TEXT names none -- a world, or a path that is there.  An address that is
+  no repository's is an error, never a path.  An OWNER/REPO keeps what was
+  typed and the folder looked in (BASE, default the working folder) as
+  :bare and :base, which its clone's failure names."
   [s &opt base]
-  (def s (if (string? s) (string/trim s " \t") ""))
-  (unless (empty? s)
-    (def hash (string/find "#" s))
-    (var ref (when hash (string/slice s (inc hash))))
-    (def s (if hash (string/slice s 0 hash) s))
-    (def head (first (segments s "/")))
-    (defn here? [p] (util/exists? (util/resolve-path p base)))
-    (def s (if (and head (string/has-prefix? head s) (index-of (string/ascii-lower head) git-hosts) (not (here? head)))
-             (string "https://" s) s))
-    (defn bare [repo] (if (and (> (length repo) 4) (= ".git" (string/ascii-lower (string/slice repo -5)))) (string/slice repo 0 -5) repo))
-    (defn named [url host owner repo path]
-      (def repo (bare repo))
-      (when (and (all name-segment? [host owner repo ;(or path [])])
-                 (or (nil? ref) (not (empty? ref))))
-        @{:url (or url (string "https://" host "/" owner "/" repo))
-          :name (string host "/" owner "/" repo)
-          :ref ref
-          :path (when (and path (not (empty? path))) (string/join path "/"))}))
-    (defn github [parts]
-      (when (>= (length parts) 2) (named nil "github.com" (parts 0) (parts 1) (slice parts 2))))
-    (cond
-      (string/has-prefix? "file://" s)
-      (let [parts (segments (string/slice s 7) "/\\")]
-        (or (and (>= (length parts) 2) (named s "local" (get parts (- (length parts) 2)) (last parts) nil))
-            (text/fail s " names no repository: file:///path/to/repo is one on this box")))
-      (string/has-prefix? "https://" s)
-      (let [[host owner repo & more] (segments (string/slice s 8) "/")
-            tree (when (index-of (first more) ["tree" "blob"]) (slice more 1))]
-        (when tree (set ref (or ref (first tree))))
-        (or (and host owner repo (or (empty? more) tree) (named nil host owner repo (if tree (slice tree 1) nil)))
-            (text/fail s " names no repository: https://HOST/OWNER/REPO, or a GitHub /tree/REF/FOLDER URL")))
-      (string/has-prefix? "github:" s)
-      (or (github (segments (string/slice s 7) "/")) (text/fail s " names no repository: github:OWNER/REPO"))
-      (and (not (index-of (s 0) [46 47 126])) (= 2 (length (segments s "/")))
-           (not (here? s))
-           (not (util/dir? (util/resolve-path head base))))
-      (when-let [src (github (segments s "/"))]
-        (merge src @{:bare s :base (or base (os/cwd))})))))
+  (when-let [read (and (string? s) (git/repository-address s base))]
+    (def {:text typed :scheme scheme :host host :owner owner :repo repo} read)
+    (unless (and repo (or (read :known) (index-of scheme ["file" "https"])))
+      (text/fail (if scheme "" "https://") typed " names no repository: "
+                 (case scheme
+                   "file" "file:///path/to/repo is one on this box"
+                   "github" "github:OWNER/REPO"
+                   "https://HOST/OWNER/REPO, or a GitHub /tree/REF/FOLDER URL")))
+    (merge @{:url (read :url) :name (string host "/" owner "/" repo) :ref (read :ref) :path (read :path)}
+           (if (read :bare) {:bare typed :base (or base (os/cwd))} {}))))
 
 (defn narrowed-kinds
   "ONLY, the kinds asked of a repository source, narrowed to the ones a

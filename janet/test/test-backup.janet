@@ -257,4 +257,41 @@
      ["/no/such" "fatal: repository '/no/such' does not exist" nil]]
     (check (= want (git/unread-reason url err)) (string/format "%s: %j" url (git/unread-reason url err)))))
 
+(deftest "a distribution's address is read as /import reads a repository's, and text that names none is refused in words"
+  # A `git' that writes down what it was asked to clone, and fails.
+  (def bin (util/path-join root "address-bin"))
+  (def seen (util/path-join root "git-cloned"))
+  (util/mkdirp bin)
+  (spit (util/path-join bin "git")
+        (string "#!/bin/sh\ncase \"$*\" in *config*) exit 1;; esac\n"
+                "echo \"$5\" > " seen "\necho 'fatal: stopped here' >&2\nexit 128\n"))
+  (os/chmod (util/path-join bin "git") 8r755)
+  (def path (os/getenv "PATH"))
+  (defn install [address]
+    (when (util/exists? seen) (os/rm seen))
+    (def e (try (do (profiles/profile-command ["install" address] :command "/profile") "installed") ([e] (string e))))
+    [(util/trim (or (util/slurp-or seen) "")) e])
+  (defer (os/setenv "PATH" path)
+    (os/setenv "PATH" (string bin ":" path))
+    (each [typed url] [["github.com/foo/bar" "https://github.com/foo/bar"]
+                       ["www.github.com/foo/bar" "https://github.com/foo/bar"]
+                       ["foo/bar" "https://github.com/foo/bar"]
+                       ["github:foo/bar" "https://github.com/foo/bar"]
+                       ["https://github.com/foo/bar?tab=readme" "https://github.com/foo/bar"]
+                       # Read as they are: a group's repository, another server's, an SSH key's, a folder's.
+                       ["https://gitlab.com/group/sub/repo" "https://gitlab.com/group/sub/repo"]
+                       ["https://h.test/x/y.git" "https://h.test/x/y.git"]
+                       ["git@github.com:foo/bar.git" "git@github.com:foo/bar.git"]
+                       ["work:foo/bar.git" "work:foo/bar.git"]
+                       [root root]]
+      (def [cloned e] (install typed))
+      (check (= url cloned) (string/format "%s: %j %s" typed cloned e)))
+    (each typed ["nope" "./nope" "a/b/c"]
+      (check (deep= ["" (string "no repository at “" typed "”: install takes https://HOST/OWNER/REPO, OWNER/REPO or a folder")] (install typed))
+             (string/format "%j" (install typed))))
+    (def typed "https://github.com/foo/bar/tree/main")
+    (check (deep= ["" (string "“" typed "” names one branch or folder of a repository: install takes a whole one, https://github.com/foo/bar")]
+                  (install typed))
+           (string/format "%j" (install typed)))))
+
 (finish)
