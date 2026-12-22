@@ -264,6 +264,9 @@
 
 (defn- prefix-at? [text i p] (and (<= (+ i (length p)) (length text)) (= p (string/slice text i (+ i (length p))))))
 
+(defn- source-file? "Whether TEXT ends as a source file's name does." [text]
+  (peg/match ~(thru (* "." (+ "lisp" "asd" "py" "jsonc" "json" "md" "js" "ts" "sh" "txt" "toml" "yaml" "yml" "rs" "go" "zig" "c" "h" "html" "css" "janet") -1)) text))
+
 (defn code-spans
   "The spans over the inline code run [START END): an id all quiet, a path's
   folders quiet under its last segment, a name bright but for its package and
@@ -279,7 +282,7 @@
           (do (for i 0 n (put quiet i true)) :inline-code)
           (and (not (some theme/blank-byte? body))
                (or (peg/match ~(+ (* (+ "~" ".." ".") "/") (* (any (if-not "/" 1)) (if-not "/" 1) "/")) body)
-                   (peg/match ~(* (thru (* "." (+ "lisp" "asd" "py" "jsonc" "json" "md" "js" "ts" "sh" "txt" "toml" "yaml" "yml" "rs" "go" "zig" "c" "h" "html" "css" "janet") -1))) body)))
+                   (source-file? body)))
           (let [last-i (if (string/has-suffix? "/" body) (dec n) n)
                 cut (find-index |(= $ 47) (reverse (string/slice body 0 last-i)))]
             (when cut (for i 0 (- last-i cut) (put quiet i true)))
@@ -383,6 +386,19 @@
     (def angled (first (or (peg/match ~(* "<" (any (+ (* "\\" 1) (if-not (set "<>\n") 1))) ">" ($)) text from) [])))
     (some (fn [end] (when-let [after (closed end)] [(string/slice text from end) after]))
           [angled (destination-end from false) (destination-end from true)])))
+
+(defn- code-call?
+  "Whether the [WORDS](DESTINATION) after the byte BEFORE is code -- an index
+  and a call, handlers[name](event), or a lambda, [this](int x) -- and no
+  link: beside a name or a closing bracket, after what a lambda captures or
+  with blanks in it, a destination is an address, a #place, a folder's or a
+  file's."
+  [before words destination]
+  (def beside (or (word-byte? before) (index-of before [41 93])))
+  (and (or beside (= words "this") (index-of (in words 0) [38 61]) (some theme/blank-byte? destination))
+       (not (or (peg/match ~(+ (set "#<") (thru "/") (* :a (any (+ :w (set "+.-"))) ":" (if-not (+ ":" :s) 1))) destination)
+                (if beside (source-file? destination)
+                  (peg/match ~(thru (* "." (between 1 5 :w) -1)) destination))))))
 
 (def- entities
   "The named HTML entities drawn as their characters."
@@ -667,8 +683,9 @@
       91 (open :label (inc pos))
       93 (let [i (innermost :label)
                bracket (and i (opened i))
-               [destination end] (or (and bracket (not (bracket :dead)) (> pos (bracket :to)) (link-tail text (inc pos))) [])]
-           (cond end (let [uri (markdown-target-uri destination)]
+               [destination end] (or (and bracket (not (bracket :dead)) (> pos (bracket :to)) (link-tail text (inc pos))) [])
+               code (and end (not (bracket :image)) (code-call? (get text (dec (bracket :from))) (string/slice text (bracket :to) pos) destination))]
+           (cond (and end (not code)) (let [uri (markdown-target-uri destination)]
                        (close i end (if uri {:tone :link :underline true :link uri} {}))
                        # No link stands in another one's label; an image may.
                        (unless (bracket :image)

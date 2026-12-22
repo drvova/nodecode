@@ -4874,6 +4874,21 @@ print(json.dumps({"seen": seen}))
                     ["**__init__** runs" ["__init__ runs" "__init__"]] ["__init the name__ x" ["init the name x" "init the name"]] ["\"__two words__\"" ["\"two words\"" "two words"]]]
     (check (deep= want (drawn src)) (string/format "%s: %q" src (drawn src)))))
 
+(deftest "markdown: an index and a call, or a lambda, is no link: its brackets and arguments stay on screen"
+  (defn drawn [src]
+    (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
+    [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |($ :link) spans))])
+  (each src ["Call handlers[name](event) and then rows[0](a). In C++: auto f = [this](int x) { return x; };"
+             "[&](auto x) { … } and [this]() { return 1; }" "func Map[T any](s []T, f func(T) T) []T"
+             "d[\"a\"](1), a[0][1](x), f()[0](x), g[T](std::move(x)) and on[key](e.target)"]
+    (check (deep= [src] (drawn src)) (string/format "%q" (drawn src))))
+  (each [src want] [["[docs](guide.md) and [TODO](my notes.md)" ["docs and TODO" "docs" "TODO"]]
+                    ["see[docs](https://e.org), (a)[b](c/d) and x[1](notes.md)" ["seedocs, (a)b and x1" "docs" "b" "1"]]
+                    ["[x](docs/my file) [y](file) [z](<my file>) [t](a \"T\")" ["x y z t" "x" "y" "z" "t"]]
+                    ["word[1](#fn), a[Sam](mailto:s@e.org), 见[文档](guide)" ["word1, aSam, 见文档" "Sam" "文档"]]
+                    ["code [string]() and [this file](a.md)" ["code string and this file" "this file"]]]
+    (check (deep= want (drawn src)) (string/format "%s: %q" src (drawn src)))))
+
 (deftest "transcript: an arriving reply is drawn at every delta as a redraw of the whole of it"
   # A delta reads the reply again from its last settled place only; what
   # it draws must be what the whole text draws, wherever the text is cut.
