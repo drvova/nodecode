@@ -142,17 +142,22 @@
           from-env (find |(and (string? $) (= k (os/getenv $))) vars)]
       [(if from-env "connected (env)" "connected") :success])))
 
+(defn- unconnected-providers
+  "The names of the providers this build and its config know that have no key yet."
+  []
+  (sort (seq [[n s] :pairs (try (provider/providers) ([_] {})) :when (not (provider-ready? n s))] n)))
+
 (defn provider-rows
   "The connect step's rows: every provider this build and its config know,
   the connected ones Suggested."
   []
   (def all (sort-by first (pairs (provider/providers))))
   (def on (filter (fn [[n s]] (provider-ready? n s)) all))
-  (def off (filter (fn [[n s]] (not (provider-ready? n s))) all))
+  (def off (unconnected-providers))
   [;(if (empty? on) [] [(row :label "Suggested" :heading true)
                         ;(seq [[n s] :in on] (row :label n :value n :badge (provider-badge n s)))])
    ;(if (empty? off) [] [(row :label "Connect another" :heading true)
-                         ;(seq [[n s] :in off] (row :label n :value n :detail (or (key-pages n) "")))])])
+                         ;(seq [n :in off] (row :label n :value n :detail (or (key-pages n) "")))])])
 
 (defn- result-dialog
   "The connect step's :result: WORDS (and REMEDY, a muted row of its own,
@@ -190,8 +195,8 @@
   answer.  ON-SUCCESS gets (model provider) once a key is saved (or a
   ready provider picked); nil, a ready provider has nothing to do (Enter
   is not offered there, and says so in place).  ON-CANCEL (model) on Esc.
-  CONTEXT labels the header (a walk's step)."
-  [model on-success &named on-cancel context hint select]
+  CONTEXT labels the header (a walk's step), SEARCH is typed there already."
+  [model on-success &named on-cancel context hint select search]
   (var top nil)
   # Back to the provider list as it was left: its row, its search, and
   # whatever the walk hung on it (setup's arrows).
@@ -242,7 +247,7 @@
         # Ready, and nothing to go on to: the list stays, saying so.
         (do (dialog/back-to model top)
           (string name (if (local-provider? spec) " runs on this machine: it needs no key" " is already connected")))))
-    :kind :connect :searchable true :search-placeholder "Type to search providers…"
+    :kind :connect :searchable true :search (or search "") :search-placeholder "Type to search providers…"
     :context (or context "") :subtitle "Choose a provider."
     :hint (or hint (string "enter select  esc " (if on-cancel "back" "close") "  ↑↓ navigate"))
     :hint-for (fn [d] (if (and (nil? on-success) (get (dialog/picker-highlighted-row d) :badge))
@@ -807,7 +812,10 @@
                                 :heading true :tone :muted :tab "main")]
                           [])
                        ;(auxiliary-rows aux all-rows) ;(decider-rows decider)
-                       (row :label "Connect a provider…" :value :connect :detail "save a provider's key")
+                       # A provider not connected lists no model: its name finds this
+                       # row, and a search that finds nothing leaves it.
+                       (row :label "Connect a provider…" :value :connect :detail "save a provider's key"
+                            :search (string/join (unconnected-providers) " ") :search-stays true)
                        ;model-rows ;(backup-rows state all-rows)]))
       (dialog/forget-visible-memo d)
       # Seated afresh, on the row SELECT names (the row an action left)
@@ -890,6 +898,11 @@
                                           :on-cancel (fn [model] (open-models-picker model :lands lands :then then :tab here :select :connect
                                                                                      :provider provider :on-cancel on-cancel
                                                                                      :search (d :search)))
+                                          # A provider's name typed here is what to connect.
+                                          :search (let [q (string/ascii-lower (string/trim (d :search)))]
+                                                    (when (and (not (empty? q))
+                                                               (some |(string/find q (string/ascii-lower $)) (unconnected-providers)))
+                                                      (d :search)))
                                           :select select))
                    (connect model))
                  (and (indexed? tokens) (= :backup (first tokens)))

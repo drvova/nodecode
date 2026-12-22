@@ -291,7 +291,9 @@
   "The rows DIALOG shows: the selected tab's, then those the query answers,
   best first (a stable sort, so rows of equal standing keep their order),
   and after them each :search-stays row (an action, as `Add a backup…'),
-  which no query hides; a :wrap row wrapped at the panel's width."
+  which no query hides but one led by `/': that is a command typed here
+  (picker-typed-command), and Enter takes no row for it; a :wrap row wrapped at the
+  panel's width."
   [dialog]
   (def rows (dialog :rows))
   (def search (dialog :search))
@@ -309,7 +311,8 @@
                           (dialog :search-filter) ((dialog :search-filter) shown search)
                           (dialog :search-match) (filter |((dialog :search-match) $ search) shown)
                       (list/rank shown search picker-search-fields))
-              stays (if (empty? search) [] (filter |(and ($ :search-stays) (not (index-of $ found))) shown))
+              stays (if (or (empty? search) (string/has-prefix? "/" (string/triml search))) []
+                      (filter |(and ($ :search-stays) (not (index-of $ found))) shown))
               # Rows that stay would hide that the search found nothing:
               # the no-match words head them, as an empty list says them.
               lead (if (and (empty? found) (not (empty? stays)))
