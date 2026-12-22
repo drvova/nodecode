@@ -196,9 +196,9 @@
                # so far is not yet what it says.
                (do (dialog/set-dialog model d) "Still running: Ctrl+X stops it")
                (do (composer/attach-composer-paste model (attachment bang))
-                 (string "Attached: $ " (bang :line)))))
+                 (string "Attached: $ " (util/first-line (bang :line))))))
            :kind :local-command
-           :subtitle (string "$ " line)
+           :subtitle (string "$ " (util/first-line line))
            :empty-label "No output yet"
            :on-cancel (fn [model] (stop-local-command bang))
            # No notice: the header says `stopped' once it has.

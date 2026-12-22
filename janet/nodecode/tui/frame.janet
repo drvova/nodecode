@@ -732,7 +732,9 @@
     (model :line-reader)
     (do (editor/reset ed)
       (composer/show-status model nil)
-      [model (let [ch (model :line-reader)] (fn [] (ev/give ch (string/trim text)) nil))])
+      [model (let [ch (model :line-reader)
+                   reply (string/trim (composer/expand-composer-pastes model text))]
+               (fn [] (ev/give ch reply) nil))])
     (util/blank? text) [model nil]
     # The `//' escape with nothing after it sends nothing: a slip, kept to fix.
     (= "//" (string/trim text))
@@ -755,7 +757,7 @@
     # `!' runs the rest here, on this shell's machine, and nothing goes to
     # the session (tui/local-command.janet).
     (local-command/draft-local-command text)
-    [model (local-command/run-local-command model text)]
+    [model (local-command/run-local-command model (composer/expand-composer-pastes model text))]
     # A slash line nobody answers to, and no dropdown row under it: said,
     # the line kept to fix.
     (let [[name] (or (slash/parse-slash-input text) [nil])
@@ -796,11 +798,14 @@
           begun (unless picked (begun-command name))
           text (cond picked (pick :text)
                      begun (string "/" (slash/begun-name begun name) (if (empty? args) "" (string " " args)))
-                     text)]
-      (history/note-submitted-prompt model text)
+                     text)
+          # What was pasted runs with the line; a refusal puts its marker
+          # back (composer/refuse-line), so its paste is kept.
+          line (composer/expand-composer-pastes model text)]
+      (history/note-submitted-prompt model line)
       (editor/reset ed)
       (composer/show-status model nil)
-      (run-slash model (string/trim text)))
+      (run-slash model (string/trim line)))
     # Nothing carries a prompt while the organism is away: kept, and said.
     (model :disconnected)
     (do (composer/show-status model "Not connected: your prompt is kept; send it once reconnected" :error-p true)
@@ -1809,7 +1814,7 @@
       (composer/show-status model "Reconnected"))
     :status (composer/show-status model (m :text) :error-p (m :error-p))
     :slash-output (do (when (and (m :line) (empty? (editor/value (model :editor))))
-                       (history/replace-composer-text model (m :line)))
+                       (history/replace-composer-text model (composer/fold-composer-pastes model (m :line))))
                      (show-answer model (m :text) (m :error-p) (m :title)) (render-state model))
     :off-loop (let [r ((m :then) model (m :value))]
                 (when (and (indexed? r) (function? (get r 1))) (set cmd (r 1))))

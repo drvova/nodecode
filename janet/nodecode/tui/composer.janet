@@ -155,6 +155,16 @@
   [model]
   (and (nil? (model :dialog)) (editor/empty-editor? (model :editor))))
 
+(defn fold-composer-pastes
+  "TEXT, a command's line with its pastes in or what a refusal says of it,
+  as typed: each stored paste's content its marker again
+  (expand-composer-pastes undone)."
+  [model text]
+  (reduce (fn [text [id content]]
+            # A command's words have their wide spaces plain (slash).
+            (reduce |(string/replace-all $1 (string "[Paste #" id "]") $0) text [content (util/plain-spaced content)]))
+          text (reverse (or (model :pastes) []))))
+
 (defn say-late
   "TEXT as the answer to something asked a while ago: it shows under what
   has been typed since, and stays there as the typing goes on (or once a
@@ -170,17 +180,18 @@
   to fix: a refused command line is never lost; a command typed onto it
   (`/status' after `/export -h') runs alone.  The slash menu stays shut
   under it until the line is edited, as after Esc: Enter on the menu's
-  row would only run it again.  WHILE-TURN, as show-status's.  INFO: the
+  row would only run it again.  A paste it carried is its marker again
+  (fold-composer-pastes).  WHILE-TURN, as show-status's.  INFO: the
   line answers a help request (`/think -h'), not a mistake: said in the
   plain status tone, held as a refusal is.  REFUSAL may be a function of
   the model, as show-status's text; STAYS, as show-status's."
   [model line refusal &named while-turn info stays]
   (when (empty? (editor/value (model :editor)))
-    (history/replace-composer-text model line)
+    (history/replace-composer-text model (fold-composer-pastes model line))
     (put model :suggestion-dismissed (editor/value (model :editor)))
     # Remembered so a command typed onto it runs alone (frame's submit).
     (put model :kept-line (editor/value (model :editor))))
-  (def said |(util/capitalized (util/unstopped (string/trim (string $)))))
+  (def said |(util/capitalized (util/unstopped (string/trim (fold-composer-pastes model (string $))))))
   (show-status model (if (function? refusal) |(said (refusal $)) (said refusal))
                :error-p (not info) :held true :while-turn while-turn :stays stays)
   nil)
@@ -360,14 +371,31 @@
 
 # --------------------------------------------------------------- pastes
 
+(defn- pasted-command
+  "[HEAD REST] of TEXT, pasted into an empty composer, when it is a line the
+  composer runs: the known command's word and a blank, or `!', and what
+  follows it; else nil."
+  [text]
+  (if (string/has-prefix? "!" text)
+    ["!" (string/slice text 1)]
+    (when-let [[name args typed] (slash/parse-slash-input text)]
+      (when (or (m/slash-commands name) (slash/known-name? name))
+        [(string "/" typed " ") args]))))
+
 (defn attach-composer-paste
   "Insert pasted TEXT: verbatim when small, else a `[Paste #N] ' marker
-  whose content is expanded at submit.  True when anything landed."
+  whose content is expanded at submit.  A command pasted whole keeps its
+  word as text, only what follows it a marker, so Enter runs it.  True when
+  anything landed."
   [model text]
   (def normalized (keys/normalize-pasted-text (or text "")))
+  (def tall (or (> (length normalized) keys/paste-collapse-max-chars)
+                (> (inc (length (string/find-all "\n" normalized))) keys/paste-collapse-max-lines)))
+  (def command (when (and tall (editor/empty-editor? (model :editor))) (pasted-command normalized)))
+  (when command (editor/insert (model :editor) (command 0)))
+  (def normalized (if command (keys/normalize-pasted-text (command 1)) normalized))
   (when (pos? (length normalized))
-    (if (or (> (length normalized) keys/paste-collapse-max-chars)
-            (> (inc (length (string/find-all "\n" normalized))) keys/paste-collapse-max-lines))
+    (if tall
       (let [id (inc (model :paste-counter))]
         (put model :paste-counter id)
         (editor/insert (model :editor) (string "[Paste #" id "] "))
