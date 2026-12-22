@@ -147,6 +147,22 @@
   binary was built: what an install's marker is checked against."
   @{})
 
+(defn- declared-commands
+  "The slash commands the Janet files among FILES (path -> text) declare:
+  the names their `:command [\"NAME\" ...]' clauses open on."
+  [files]
+  (def out @[])
+  (eachp [path text] files
+    (when (string/has-suffix? ".janet" path)
+      (each at (string/find-all ":command" text)
+        (when-let [[name] (peg/match '(* ":command" (any :s) "[" (any :s) `"` (<- (some (if-not (+ `"` :s) 1))) `"`) text at)]
+          (array/push out name)))))
+  out)
+
+(def- shipped-commands
+  "Shipped cell name -> the commands it declares, read with its files."
+  @{})
+
 # The cells this binary carries are read when it is built.  Their files --
 # megabytes of code, page assets and data -- are wanted only when one is
 # installed, so in the built executable each cell's files ride the image as
@@ -164,6 +180,7 @@
         (def files @{})
         (each f (sort (util/walk-files d)) (put files f (string (slurp (util/path-join d f)))))
         (put shipped-stamps name (files-stamp files))
+        (put shipped-commands name (declared-commands files))
         (put out name (if (util/building?)
                         (let [raw (marshal files)] [(length raw) (string (zlib/deflate-packed raw))])
                         files))))
@@ -205,6 +222,20 @@
 
 (defn enabled? [name]
   (not= false (config/get-in ["cells" name "enabled"])))
+
+(defn command-cell
+  "[NAME ON]: the cell of this home, or shipped with this binary, that
+  declares the slash command COMMAND, and whether it is installed and
+  enabled; nil when none does.  For a command no running cell answers."
+  [command]
+  (def installed (discover))
+  (or (some (fn [c]
+              (def files (tabseq [f :in (util/walk-files (c :dir)) :when (string/has-suffix? ".janet" f)]
+                           f (slurp (util/path-join (c :dir) f))))
+              (when (index-of command (declared-commands files)) [(c :name) (enabled? (c :name))]))
+            installed)
+      (some (fn [name] (when (index-of command (shipped-commands name)) [name false]))
+            (sort (filter (fn [name] (not (find |(= name ($ :name)) installed))) (keys shipped-commands))))))
 
 (defn load-order
   "CELLS sorted so a cell loads after every cell it requires. Cells with a

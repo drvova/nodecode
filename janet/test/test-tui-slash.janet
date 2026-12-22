@@ -6809,4 +6809,30 @@
     (frame/update model (msg/key "s" :mod msg/mod-ctrl))
     (check (nil? (dialog/current model)) "a second ctrl+s closes the picker")))
 
+(deftest "a command whose cell is off names the cell and where to turn it on, the line kept"
+  (def model (frame-model 100 30))
+  (slash/set-gateway-commands [])
+  (defn said [line]
+    (editor/reset (model :editor))
+    (type-string model line)
+    (press model :enter)
+    (check (= line (composer-value model)) (string line " stays on the line: " (composer-value model)))
+    (status-said model))
+  (each [line cell] [["/cron" "cron"] ["/wake on" "cron"] ["/goal finish it" "goal"] ["/mcp" "mcp"] ["/security" "cyber-security"]]
+    (def name (first (string/split " " line)))
+    (check (= (string name " belongs to the " cell " cell, which is off: turn it on in /cells") (said line)) (status-said model)))
+  (check (= "Unknown command /cronn: /help lists them; start with // to send it as text" (said "/cronn")) (status-said model))
+  # A cell of this home: one held off by the config, then one that is on
+  # and answers nothing (it failed to start).
+  (def dir (util/path-join (paths/cells-dir) "weather"))
+  (util/mkdirp dir)
+  (spit (util/path-join dir "cell.jdn") `{:name "weather"}`)
+  (spit (util/path-join dir "cell.janet") `(define-cell weather :command ["forecast" (fn [args sid] "sun") "Tomorrow"])`)
+  (config/set-in! ["cells" "weather" "enabled"] false)
+  (check (= "/forecast belongs to the weather cell, which is off: turn it on in /cells" (said "/forecast")) (status-said model))
+  (config/set-in! ["cells" "weather" "enabled"] true)
+  (check (= "/forecast belongs to the weather cell, which is not running: /cells says why" (said "/forecast")) (status-said model))
+  (util/rm-rf dir)
+  (editor/reset (model :editor)))
+
 (finish)

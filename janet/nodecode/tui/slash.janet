@@ -13,6 +13,7 @@
 
 (import ../registry)
 (import ../catalog)
+(import ../cells)
 (import ../verbs)
 
 (defn entry
@@ -401,7 +402,8 @@
                (index-of (string/ascii-lower (or name "")) fallback-names))))
 
 (defn unknown-text
-  "The words for a command nobody answers to (none named: `/ words'): the
+  "The words for a command nobody answers to (none named: `/ words'): one
+  that a cell which is off declares says so, and where to turn it on; the
   commands it begins, each by the name or alias it begins as the slash
   menu matched it (`/re': /rename, /redo, /resume or /rewind: type more
   of it), or how many when they are too many to name (`/s begins 7
@@ -420,12 +422,16 @@
   (defn listed [names]
     (def l (map |(string "/" $) names))
     (if (one? (length l)) (l 0) (string (string/join (slice l 0 -2) ", ") " or " (last l))))
-  (string (cond (empty? (or name ""))
-                "No command after /: /help lists them"
-                (and bare (> (length begun) 4))
-                (string "/" name " begins " (length begun) " commands: type more of it, or /help lists them")
-                (and bare (> (length begun) 1))
-                (string "/" name " could be " (listed begun) ": type more of it")
-                meant (string "Unknown command /" name ": did you mean " (listed meant) "? /help lists them")
-                (string "Unknown command /" name ": /help lists them"))
-          (if escape "; start with // to send it as text" "")))
+  (def [cell on] (or (when bare (cells/command-cell n)) []))
+  (if cell
+    (string "/" n " belongs to the " cell " cell, which is "
+            (if on "not running: /cells says why" "off: turn it on in /cells"))
+    (string (cond (empty? (or name ""))
+                  "No command after /: /help lists them"
+                  (and bare (> (length begun) 4))
+                  (string "/" name " begins " (length begun) " commands: type more of it, or /help lists them")
+                  (and bare (> (length begun) 1))
+                  (string "/" name " could be " (listed begun) ": type more of it")
+                  meant (string "Unknown command /" name ": did you mean " (listed meant) "? /help lists them")
+                  (string "Unknown command /" name ": /help lists them"))
+            (if escape "; start with // to send it as text" ""))))
