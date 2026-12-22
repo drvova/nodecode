@@ -1112,11 +1112,11 @@
             :use (done model (with-refusal |(profiles/profile-command ["use" name] :command "/profile")))
             :unuse (done model (with-refusal |(profiles/profile-command ["use" "default"] :command "/profile")))
             :export (open-field model (string " Export " name) "Archive path" "Where the tar.gz goes: a folder or a file"
-                                (path-act name |(profiles/profile-command ["export" name $] :command "/profile"))
+                                (path-act name |(profiles/profile-command ["export" name $] :command "/profile" :base (m/shell-folder)))
                                 :empty "Type where the archive goes first" :back (back-to :export) :path true)
             :export-whole (open-field model (string " Export " name " whole") "Archive path"
                                       "Its keys and store ride with it: keep it where you keep passwords"
-                                      (path-act name |(profiles/profile-command ["export" name $ "--whole"] :command "/profile"))
+                                      (path-act name |(profiles/profile-command ["export" name $ "--whole"] :command "/profile" :base (m/shell-folder)))
                                       :empty "Type where the archive goes first" :back (back-to :export-whole) :path true)
             :from (open-profile-create model :from name :back (back-to :from))
             :update (run-remote model ["update" name] "/profile" "Pulling" (string name "'s distribution")
@@ -1160,7 +1160,7 @@
     :new-blank (open-profile-create model :clone :blank :back value :search search)
     :new-all (open-profile-create model :clone :all :back value :search search)
     :import (open-field model " Bring in" "Archive" "The tar.gz an export wrote: the profile is named as it says"
-                        (path-act nil |(profiles/profile-command ["import" $] :command "/profile" :runs shell-runs))
+                        (path-act nil |(profiles/profile-command ["import" $] :command "/profile" :runs shell-runs :base (m/shell-folder)))
                         :empty "Paste the archive's path first" :back value :search search :path true)
     :install (open-field model " Install" "Repository" "A git repository laid out as a home, with a profile.jsonc naming it"
                          install-typed
@@ -1320,7 +1320,7 @@
       (case (and named (lower 0))
         "install" (run-remote model words command "Cloning" named answer)
         "update" (run-remote model words command "Pulling" (string named "'s distribution") answer)
-        (answer model ;(try [true (profiles/profile-command words :command command :runs shell-runs)] ([e] [false e])))))))
+        (answer model ;(try [true (profiles/profile-command words :command command :runs shell-runs :base (m/shell-folder))] ([e] [false e])))))))
 
 # ------------------------------------------------------------------- /web
 

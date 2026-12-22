@@ -473,16 +473,24 @@
     (written |(do (util/mkdirp (util/dirname path)) (util/rename-over made path))))
   [path (if (and whole (util/file? (or store (store-path-of home)))) (array/concat @["history.jsonl"] entries) entries)])
 
+(defn- resolved
+  "PATH, one a person typed, made absolute against BASE, the folder they
+  work in (default the working directory)."
+  [path base]
+  (when (and base (not (util/absolute? (util/expand-home path))) (not (util/dir? base)))
+    (fail "the folder " (util/home-abbreviated base) " is gone: give a full path, or start nodecode in another one"))
+  (util/resolve-path path base))
+
 (defn export-path
-  "Where an export of NAME to PATH goes: PATH from the working folder with
+  "Where an export of NAME to PATH goes: PATH from BASE (`resolved') with
   its `..' folded; in it, as nodecode-profile-NAME-DATE.tar.gz (`-2', `-3'
   ... past archives there), when it is a folder or ends in `/'; a file
   named with no .tar.gz or .tgz gets .tar.gz.  A file named outright that
   is already there is refused unless PATH ends in `!', as /export's is."
-  [name path]
+  [name path &opt base]
   (def force (string/has-suffix? "!" path))
   (def typed (if force (string/slice path 0 -2) path))
-  (def given (util/resolve-path typed))
+  (def given (resolved typed base))
   (def folded (util/folded-path given))
   (def folded (if (empty? folded) "/" folded))
   (cond
@@ -506,15 +514,15 @@
 (defn export
   "NAME's home as a gzipped tar where `export-path' puts PATH (`export-home`).
   => the path written."
-  [name path &named whole]
+  [name path &named whole base]
   (def home ((require-profile name) :home))
-  (first (export-home home (export-path name path) :whole whole)))
+  (first (export-home home (export-path name path base) :whole whole)))
 
 (defn import-archive
   "A profile from the archive at PATH, as NAME (default: its manifest's name,
   else its folder's). Refuses a reserved or taken name. => the name."
-  [path &named name]
-  (def path (util/resolve-path path))
+  [path &named name base]
+  (def path (resolved path base))
   (unless (util/file? path) (fail "no archive at " path))
   (def staging (util/path-join (paths/cache-dir) (string "profile-import-" (util/token 4))))
   (util/mkdirp staging)
@@ -756,8 +764,9 @@
   room's) is answered in sentences, each opening with a capital; RUNS, a
   function of a profile's name, words how it is run there (default the
   command line's `nodecode -p NAME').  Only the command line lets the git of
-  an install or update ask on its terminal; STARTED gets that git's process."
-  [words &named command runs started]
+  an install or update ask on its terminal; STARTED gets that git's process.
+  BASE is the folder a relative path is read from (default the working one)."
+  [words &named command runs started base]
   (def command (or command "nodecode profile"))
   (def runs (or runs cli-runs))
   (def slash (string/has-prefix? "/" command))
@@ -829,10 +838,10 @@
     "export" (let [whole (flag "--whole") name (home-named (positional "NAME")) path (last-positional "PATH")]
                # Said as typed, from the working folder when the path was
                # one: the archive's name, picked here, is read in full.
-               (answer "exported " name " to " (util/path-as-typed (export name path :whole whole) path)
+               (answer "exported " name " to " (util/path-as-typed (export name path :whole whole :base base) path base)
                        (if whole ", its store and keys with it: keep it where you keep passwords" "")))
     "import" (let [name (option "--name") path (last-positional "PATH")
-                   imported (import-archive path :name name)]
+                   imported (import-archive path :name name :base base)]
                (answer "imported " imported " from " path "; " (runs imported)))
     "install" (let [name (option "--name") url (last-positional "URL")
                     installed (install-distribution url :name name :asks (not slash) :started started)]
