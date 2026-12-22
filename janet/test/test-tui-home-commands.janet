@@ -6184,4 +6184,27 @@ print(json.dumps(res))
   (check (deep= [nil "nothing follows the quote: type the word after it and close it"] (verbs/typed-words "pair \"  "))
          "a blank after it is nothing too"))
 
+(deftest "/snapshots names the snapshots a slip nearly spells or begins, and the name a rename cannot take"
+  (def model (frame-model 120 30))
+  (def was commands/snapshot-names)
+  (def was-admin commands/admin-call)
+  (def asked @[])
+  (set commands/snapshot-names (fn [] @["2026-12-22-0553" "2026-12-22-0550" "2026-12-22-0548" "2026-12-22-0101" "before-tests"]))
+  (set commands/admin-call (fn [model op args then] (array/push asked op)))
+  (def rule " is not a snapshot name: names take letters, digits, . _ and -, start with a letter or a digit, 64 at most")
+  (each [line said] [["/snapshots delete 2026-12-22-0554" "No snapshot named “2026-12-22-0554”: did you mean “2026-12-22-0553” or “2026-12-22-0550”? /snapshots lists them"]
+                     ["/snapshots switch before" "No snapshot named “before”: did you mean “before-tests”? /snapshots lists them"]
+                     ["/snapshots delete 2026-12-22"
+                      "No snapshot named “2026-12-22”: did you mean “2026-12-22-0553”, “2026-12-22-0550” or “2026-12-22-0548”? /snapshots lists them"]
+                     ["/snapshots rename before-tests \"a b\"" (string "“a b”" rule)]
+                     ["/snapshots rename before-tests a/b" (string "“a/b”" rule)]
+                     ["/snapshots rename before-tests -a" (string "“-a”" rule)]]
+    (run-line model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line " stays on the line"))
+    (history/replace-composer-text model ""))
+  (check (empty? asked) "nothing sent")
+  (set commands/admin-call was-admin)
+  (set commands/snapshot-names was))
+
 (finish)

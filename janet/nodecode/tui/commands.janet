@@ -1762,6 +1762,14 @@
         (string (string/ascii-lower name) " is a word the snapshots keep for themselves")
         (util/capitalized (string/trim why))))
 
+(defn- typed-snapshot-name-refusal
+  "Why /snapshots rename cannot give a snapshot NAME, naming it: a typed
+  line has no field to stand under."
+  [name]
+  (when-let [why (snapshot-name-refusal name)]
+    (if (string/find "keep for themselves" why) why
+      (string (verbs/curly name) " is not a snapshot name: names take letters, digits, . _ and -, start with a letter or a digit, 64 at most"))))
+
 (varfn snapshot-details "Each snapshot's {:saved MS :bytes N :fault KIND}, by name (images/saved-image-details)." []
   (try (images/saved-image-details) ([_] @{})))
 
@@ -1930,17 +1938,15 @@
   @{})
 
 (defn- delete-snapshot-asked
-  "/snapshots delete NAME: Delete NAME? asked as the picker asks it; a name
-  no snapshot has is refused, the line kept to fix."
-  [model name args]
-  (if (not (index-of name (snapshot-names)))
-    (refuse-args model "snapshots" args (verbs/no-such-text "snapshot" name "/snapshots lists them"))
-    (dialog/open-picker-dialog
-      model (string "Delete " name "?")
-      [(row :label "Keep it" :value false) (row :label (string "Delete " name) :value true :tone :danger)]
-      (fn [model yes]
-        (when yes (admin-call model "image-delete" [name] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p))))
-        nil))))
+  "/snapshots delete NAME, a snapshot there is: Delete NAME? asked as the
+  picker asks it."
+  [model name]
+  (dialog/open-picker-dialog
+    model (string "Delete " name "?")
+    [(row :label "Keep it" :value false) (row :label (string "Delete " name) :value true :tone :danger)]
+    (fn [model yes]
+      (when yes (admin-call model "image-delete" [name] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p))))
+      nil)))
 
 (defn- fallback [model line]
   (if m/slash-fallback (m/slash-fallback model line) [model nil]))
@@ -1973,11 +1979,15 @@
                  (verbs/extra-words-text verb (array/slice words wants) (string "/snapshots " verb " takes " what) :command "snapshots"))
     (and (= verb "switch") (= name "fresh")) (switch-fresh model)
     (not (index-of name (snapshot-names)))
-    (refuse-args model "snapshots" args (verbs/no-such-text "snapshot" name "/snapshots lists them"))
-    (= verb "delete") (delete-snapshot-asked model name args)
+    (let [[one some] (verbs/resolve-choice name (snapshot-names))]
+      (refuse-args model "snapshots" args
+                   # A date begins every snapshot taken that day: the newest three.
+                   (verbs/no-such-text "snapshot" name "/snapshots lists them" :near (if one [one] (when some (take 3 some))))))
+    # A delete typed asks first, as the picker's Delete does.
+    (= verb "delete") (delete-snapshot-asked model name)
     (= verb "rename")
     (let [new (words 2)]
-      (if-let [why (snapshot-name-refusal new)]
+      (if-let [why (typed-snapshot-name-refusal new)]
         (refuse-args model "snapshots" args why)
         (admin-call model "image-rename" [name new]
                     (fn [model out error-p]
@@ -2645,9 +2655,6 @@
                               (def [verb near] (verbs/resolve-choice (get words 0 "") ["list" "switch" "restore" "delete" "rename" "fresh"]))
                               (when verb (put words 0 verb))
                               (cond (or (empty? words) (deep= words @["list"])) (do (open-snapshots-dialog model) [model nil])
-                                    # A delete typed asks first, as the picker's Delete does.
-                                    (and (= "delete" (words 0)) (= 2 (length words)))
-                                    (do (delete-snapshot-asked model (words 1) args) [model nil])
                                     (index-of (words 0) ["switch" "restore" "delete" "rename"])
                                     (do (snapshot-verb-typed model words args) [model nil])
                                     (deep= words @["fresh"])
