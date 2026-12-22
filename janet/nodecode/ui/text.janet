@@ -90,6 +90,11 @@
     (+= w c) (+= i len))
   w)
 
+(def code-tab-stop "The columns between the tab stops of code in a prompt." 4)
+
+(defn- tab-columns "Columns a tab takes at column COL, to the next multiple of STOP." [col stop]
+  (- stop (% col stop)))
+
 (defn expand-tabs
   "TEXT with each tab widened with spaces to the next multiple of STOP
   columns, counted from the start of its line, as a terminal shows it."
@@ -100,7 +105,7 @@
       (var col 0) (var i 0)
       (while (< i (length text))
         (def b (in text i))
-        (cond (= b 9) (let [n (- stop (% col stop))] (buffer/push out (string/repeat " " n)) (+= col n) (++ i))
+        (cond (= b 9) (let [n (tab-columns col stop)] (buffer/push out (string/repeat " " n)) (+= col n) (++ i))
               (= b 10) (do (buffer/push-byte out b) (set col 0) (++ i))
               (let [[c len] (char-width-at text i)]
                 (buffer/push out (string/slice text i (+ i len))) (+= col c) (+= i len))))
@@ -343,13 +348,16 @@
   greedy, each fragment starting where the last ended).  GLUED, a table of
   byte offsets, names spaces that hold their neighbours together (a paste
   marker's): never a break there.  The phrases `phrase-holds' finds stay
-  whole too, unless LITERAL (typed text, rewrapped as it is typed)."
-  [text first-width cont-width &named hidden soft from glued literal]
+  whole too, unless LITERAL (typed text, rewrapped as it is typed).  TABS,
+  the columns between tab stops counted from each row's start: a tab takes
+  the columns `expand-tabs' gives it there and a row may break after it."
+  [text first-width cont-width &named hidden soft from glued literal tabs]
   (def len (length text))
   (defn shown? [i] (not (and hidden (get hidden i))))
   (def [held breaks] (if literal [nil nil] (phrase-holds text (min 24 (math/floor (/ cont-width 2))))))
+  (defn tab? [at] (and tabs (= (in text at) 9)))
   (defn break-space? [at]
-    (and (= (in text at) 32) (shown? at) (not (and glued (get glued at))) (not (and held (get held at)))))
+    (and (or (= (in text at) 32) (tab? at)) (shown? at) (not (and glued (get glued at))) (not (and held (get held at)))))
   # Between a wide (CJK) character and its neighbour a row may break, as
   # at a blank (longest-word-width counts each a word of its own): never
   # before the closing punctuation that stays with what it closes, nor
@@ -375,7 +383,7 @@
         (var skip 0)
         (while (and (< index len) (not stop))
           (def [c n] (char-width-at text index))
-          (def delta (if (shown? index) c 0))
+          (def delta (cond (not (shown? index)) 0 (tab? index) (tab-columns fw tabs) c))
           (if (and (pos? fw) (> (+ fw delta) width))
             (do (set stop true)
               (when (and (not literal) (break-space? index))

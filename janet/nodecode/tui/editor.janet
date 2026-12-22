@@ -19,6 +19,7 @@
 (import ../util)
 (import ../term/width)
 (import ../term/message :as msg)
+(import ../ui/text)
 (import ./theme)
 
 (defn make-editor
@@ -278,6 +279,18 @@
   (while (and (< i n) (= (in a i) (in b i))) (++ i))
   i)
 
+(defn drawn-text
+  "LINE from byte START to END as its row draws it: a tab as the blanks to
+  the next stop, counted from the row's start."
+  [line start end]
+  (text/expand-tabs (string/slice line start end) text/code-tab-stop))
+
+(defn- drawn-width "Columns LINE takes from its row's START to END." [line start end]
+  (theme/text-display-width (drawn-text line start end)))
+
+(defn- wrap-line "LINE's fragments at W; FROM, the start of one to go on from." [line w &opt from]
+  (theme/break-fragments line w w :from from :glued (marker-glue line) :literal true :tabs text/code-tab-stop))
+
 (defn- line-fragments
   "LINE's wrap fragments at W, from E's per-row memo: the same line again
   is its fragments; an edited one keeps the fragments well before the edit
@@ -305,9 +318,9 @@
             kept (take-while |(<= ($ 1) safe) old)
             from (if (empty? kept) 0 ((last kept) 1))]
         (if (zero? from)
-          (theme/break-fragments line w w :glued (marker-glue line) :literal true)
-          @[;kept ;(theme/break-fragments line w w :from from :glued (marker-glue line) :literal true)]))
-      (theme/break-fragments line w w :glued (marker-glue line) :literal true)))
+          (wrap-line line w)
+          @[;kept ;(wrap-line line w from)]))
+      (wrap-line line w)))
   (put memo row [line frags])
   frags)
 
@@ -370,11 +383,14 @@
           line ((e :lines) r)
           w (max 1 (e :width))]
       (var from s)
-      (var used (theme/text-display-width (string/slice line s en)))
+      # A tab counts its whole stop here, the most it takes from any start.
+      (defn most-width [a b] (+ (theme/text-display-width (string/slice line a b))
+                                (* (dec text/code-tab-stop) (length (string/find-all "\t" (string/slice line a b))))))
+      (var used (most-width s en))
       (var going true)
       (while (and going (pos? from))
         (def k (width/prev-boundary line from))
-        (def cw (theme/text-display-width (string/slice line k from)))
+        (def cw (most-width k from))
         (if (<= (+ used cw) w) (do (+= used cw) (set from k)) (set going false)))
       # Nor does it open on the blank before a word: the … the row's mark
       # ends on stands right against the word.
@@ -383,12 +399,13 @@
     vs))
 
 (defn visible-lines
-  "The visible rows, exactly `height` strings, blank past the content."
+  "The visible rows as drawn, exactly `height` strings, blank past the
+  content."
   [e]
   (def vs (settle e))
   (seq [i :range [0 (height e)] :let [vi (+ (e :offset) i)]]
     (if (< vi (length vs))
-      (let [[r s en] (vs vi)] (string/slice ((e :lines) r) s en))
+      (let [[r s en] (vs vi)] (drawn-text ((e :lines) r) s en))
       "")))
 
 (defn visible-ranges
@@ -431,7 +448,7 @@
     (def start ((vs vi) 1))
     (def line (current-line e))
     (def col (max start (min (e :col) (length line))))
-    [(theme/text-display-width (string/slice line start col)) y]))
+    [(drawn-width line start col) y]))
 
 (defn visible-marks
   "[[y first last] ...]: each visible row the mark covers, FIRST and LAST the
@@ -446,8 +463,7 @@
       (def from (max start (if (= row r1) c1 0)))
       (def to (min end (if (= row r2) c2 (length line))))
       (when (and (<= r1 row r2) (< from to))
-        (def first (theme/text-display-width (string/slice line start from)))
-        (array/push out [y first (+ first -1 (theme/text-display-width (string/slice line from to)))])))
+        (array/push out [y (drawn-width line start from) (dec (drawn-width line start to))])))
     out))
 
 (defn position-at
@@ -458,11 +474,10 @@
   (def vi (max 0 (min (dec (length vs)) (+ (e :offset) (max 0 (min y (dec (height e))))))))
   (def [row start end] (vs vi))
   (def line ((e :lines) row))
-  (var covered 0) (var col start) (var found nil)
+  (var col start) (var found nil)
   (while (and (< col end) (nil? found))
-    (def [w n] (theme/char-width-at line col))
-    (+= covered w)
-    (if (> covered x) (set found col) (+= col n)))
+    (def next (+ col ((theme/char-width-at line col) 1)))
+    (if (> (drawn-width line start next) x) (set found col) (set col next)))
   [row (or found end)])
 
 (defn word-at

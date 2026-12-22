@@ -1256,7 +1256,7 @@
               # Under :none the card has no ground to tell it from the
               # answer: its words are bold instead.
               (pictures/prompt-llines row
-                                      (seq [[i t] :pairs (let [t (string/trim text)] (if (empty? t) @[""] (string/split "\n" t)))]
+                                      (seq [[i t] :pairs (let [t (text/expand-tabs (string/trim text) text/code-tab-stop)] (if (empty? t) @[""] (string/split "\n" t)))]
                                         (lline :text t :tone :user-block :fill :user-block
                                                :bold (= :none (theme/effective-color-profile))
                                                :spans (prompt-token-spans t (zero? i))))

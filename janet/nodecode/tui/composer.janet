@@ -1111,11 +1111,15 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 
 (defn draft-token-spans
   "Each visible row of ED's draft, its prompt tokens (prompt-highlight.janet)
-  as [START END TONE] on the row's bytes: found on the whole logical line
-  and cut to the row, so a token a wrap splits colours on both rows."
+  as [START END TONE] on the drawn row's bytes: found on the whole logical
+  line and cut to the row, so a token a wrap splits colours on both rows."
   [ed]
   (seq [r :in (editor/visible-ranges ed)]
-    (if-let [[line from to row] r] (hl/clip-spans (hl/prompt-spans line :command (zero? row)) from to) [])))
+    (if-let [[line from to row] r]
+      (seq [[s e tone] :in (hl/clip-spans (hl/prompt-spans line :command (zero? row)) from to)
+            :let [drawn (fn [n] (length (editor/drawn-text line from (+ from n))))]]
+        [(drawn s) (drawn e) tone])
+      [])))
 
 (defn- out-of-view-mark
   "The mark a draft's view puts at its first row's start (ARROW `↑') or
