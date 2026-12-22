@@ -5224,4 +5224,24 @@ print(json.dumps({"seen": seen}))
   (def card (map |(string ($ :text)) (lay/row-llines (ig/make-row {:kind :text :role "user" :text pasted}) 60)))
   (check (deep= drawn card) (string/format "the sent prompt: %q" card)))
 
+(deftest "markdown: in a jsx or tsx block the words between tags are the page's own, not the language's"
+  (defn words [lang src]
+    # Per line, the words drawn as a keyword, a type, a call or a string.
+    (seq [l :in (array/slice (md/markdown-llines (string "```" lang "\n" src "\n```") :width 120) 1 -2)]
+      (seq [s :in (l :spans) :when (index-of (s :tone) [:syntax-keyword :syntax-type :syntax-function :syntax-string :syntax-comment :syntax-constant])]
+        (string/slice (l :text) (s :start) (s :end)))))
+  (each lang ["jsx" "tsx"]
+    (each [src want]
+      [["return (\n  <p>Click here to return the item for this class if it is new.</p>\n);" @[@["return"] @[] @[]]]
+       ["if (a > b) return c;\nif (a <b && c) return d;\nfor (i = 0; i <n; i++) return this;" @[@["if" "return"] @["if" "return"] @["for" "return" "this"]]]
+       # Over lines, through braces, a tag's own lines and an element inside.
+       ["<div\n  title=\"for new\"\n  on={() => { return a }}\n>\n  for new, don't // if\n  {ok && <b>this</b>} for {new Map()} in\n  <br/><p>new -> if</p>\n</div>\nreturn null;"
+        @[@[] @["\"for new\""] @["return"] @[] @[] @["new" "Map"] @[] @[] @["return" "null"]]]
+       ["const a = <>for</>; return this;" @[@["const" "return" "this"]]]
+       ["const a: Array<string> = new Map<string, Foo>(); return a;" @[@["const" "Array" "string" "new" "Map" "string" "Foo" "return"]]]
+       ["const f = <T,>(x: T) => { return x };\nconst g = <T extends Foo>(x: T) => { return x };\ntype F = <T>(x: T) => Foo;\nreturn f;"
+        @[@["const" "T" "T" "return"] @["const" "T" "extends" "Foo" "T" "return"] @["type" "F" "T" "T" "Foo"] @["return"]]]]
+      (check (deep= want (words lang src)) (string/format "%s %q: %q" lang src (words lang src)))))
+  (check (deep= @[@["for" "new"]] (words "js" "a <b> for new")) "plain js has no elements"))
+
 (finish)

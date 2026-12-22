@@ -73,6 +73,7 @@
   character only, a lifetime or a quoted form otherwise; :triple-quotes has
   ''' strings; :backtick is what a ` opens where that is no string of one
   line: a :template or a :raw string, which run over lines, or :plain;
+  :elements has <p>text</p>, its text the page's own words;
   :bare-urls has url(...) with no quotes; :word-bytes go on a word,
   `font-family'.  A language no row names takes no tokens."
   [[["zig"] {:keywords zig-keyword-set :builtin-prefix (chr "@")}]
@@ -92,7 +93,8 @@
    [["scss"] {:bare-urls true :word-bytes "-"}]
    [["lisp" "cl" "common-lisp" "elisp" "emacs-lisp" "scheme" "clojure" "clj" "racket"]
     {:comments [";"] :char-quotes true :backtick :plain :word-bytes "-"}]
-   [["js" "javascript" "jsx" "mjs" "ts" "typescript" "tsx"] {:backtick :template}]
+   [["js" "javascript" "mjs" "ts" "typescript"] {:backtick :template}]
+   [["jsx" "tsx"] {:backtick :template :elements true}]
    [["php"] {:comments ["//" "/*" "#"] :attributes "#["}]
    [["c" "h" "cc" "cpp" "c++" "hpp" "cs" "csharp" "java" "scala"
      "json" "jsonc" "json5" "dart" "proto" "graphql"] {}]])
@@ -288,6 +290,35 @@
                 true))
         (or (profile :comments) ["//" "/*"])))
 
+(def- element-tag
+  "The start of an element's tag: a `<b', `<b x', `</b' or a bare `<>'; never
+  a comparison (`a <b && c') or a type parameter (`<T,>', `<T extends X>')."
+  (peg/compile ~(* "<" (+ (* "/" (constant :close)) (constant :tag))
+                   (+ (> 0 ">")
+                      (* :a (any (+ :w (set "-_.:"))) :s* (+ -1 (set ">/{") (* (not "extends") :a)))))))
+
+(def- element-text
+  "Where an element's text ends: at the next tag, brace or bare >."
+  (peg/compile ~(* (any (if-not (set "<{>") 1)) ($))))
+
+(defn- note-element-byte
+  "Bring INSIDE, what stands open around the code of a JSX block, past the
+  byte at I of LINE: :tag or :close until a tag's >, :text between an
+  element's tags, :braces in the code a { opens there."
+  [inside line i]
+  (def top (last inside))
+  (def before (when (pos? i) (in line (dec i))))
+  (case (in line i)
+    123 (unless (empty? inside) (array/push inside :braces))
+    125 (when (= top :braces) (array/pop inside))
+    # In code a tag never stands right after a name: that is `Array<b>'.
+    60 (when (or (= top :text) (nil? before) (in-set? " \t([{}=,;?:&|>!" before))
+         (when-let [[kind] (peg/match element-tag line i)] (array/push inside kind)))
+    62 (when (index-of top [:tag :close])
+         (array/pop inside)
+         (cond (= top :tag) (unless (= before 47) (array/push inside :text))
+               (= :text (last inside)) (array/pop inside)))))
+
 (defn- closer-end
   "Past the first CLOSER in LINE from FROM on, or nil; ESCAPES, a \\ passes
   over the byte after it."
@@ -298,8 +329,8 @@
   "Classified tokens over one code LINE under LANGUAGE; none when no profile
   knows LANGUAGE.  OPEN, one table for all the lines of a block in their
   order, carries what a line leaves open to the next: a comment, a string
-  in three quotes or backticks, a shell command its \\ goes on with, a
-  here-document."
+  in three quotes or backticks, an element, a shell command its \\ goes on
+  with, a here-document."
   [line language &opt open]
   (default open @{})
   (def known (profile-for language))
@@ -315,11 +346,19 @@
     (take (or end len) kind))
   (when (profile :shell) (break (tokenize-shell line open)))
   (when (open :until) (take-until 0 ;(open :until)))
+  (def inside (or (open :inside) @[]))
+  (put open :inside inside)
   (while (and known (< (st :index) len))
     (def i (st :index))
     (def b (in line i))
     (def mark (comment-at line i profile))
+    (var text-end (when (= :text (last inside)) (first (peg/match element-text line i))))
+    # The outermost element's text holds no bare >: `<T>(x: T) => x' opened none.
+    (when (and text-end (= 62 (get line text-end)) (= 1 (length inside)))
+      (array/pop inside)
+      (set text-end nil))
     (cond
+      (and text-end (> text-end i)) (take text-end :plain)
       (= mark "/*") (take-until (+ i 2) "*/" :comment)
       mark (take len :comment)
       (prefix-at? line i `"""`) (take-until (+ i 3) `"""` :string)
@@ -350,5 +389,7 @@
                     (or (builtin-set id) (= (in id 0) (profile :builtin-prefix))) :builtin
                     (and (< j len) (= (in line j) 40)) :function
                     :plain)))
-      (take (inc i) (char-kind b))))
+      (do
+        (when (profile :elements) (note-element-byte inside line i))
+        (take (inc i) (if (and text-end (= b 62)) :plain (char-kind b))))))
   tokens)
