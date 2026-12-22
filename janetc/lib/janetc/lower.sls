@@ -2514,7 +2514,7 @@
            (register! m)
            (bind-after! m)
            (list (run-import path opts)))]
-        [(or nested? (and (not (hashtable-ref imported file #f)) (or evals-seen? (member file evaling-modules) (may-end? (read-janet-program (jnative file))))))
+        [(or nested? (and (or fresh? (not (hashtable-ref imported file #f))) (or evals-seen? (member file evaling-modules) (may-end? (read-janet-program (jnative file))))))
          (let ([m (or (and (not fresh?) (hashtable-ref imported file #f)) (hoist-module! file fresh?))])
            ;; The import may be run from its source.
            (when ref-vars? (register! m))
@@ -3015,8 +3015,11 @@
         (lambda (env)
           (let*-values ([(code) (lower val env)] [(binds names) (fluid-let ([top-binding? #t]) (destructure/all pat code env))])
             (let ([refs (map (lambda (n)
-                               (let ([r ($array/new 1)] [e ($make-table)])
-                                 ($array/push r jnil)
+                               ;; Under :redef, that of the var it defines again (specials.c varleaf).
+                               (let* ([old (if (jtruthy ($get eval-env ($kw "redef"))) ($get eval-env n) jnil)]
+                                      [r (if (jtable? old) ($get old ($kw "ref")) jnil)]
+                                      [r (if (and (jarray? r) (not (jtruthy ($get old ($kw "redef"))))) r ($array/push ($array/new 1) jnil))]
+                                      [e ($make-table)])
                                  (for-each (lambda (a)
                                              (cond [(jkw? a) ($put e a #t)]
                                                    [(string? a) ($put e ($kw "doc") a)]
@@ -3119,7 +3122,7 @@
       [(and (= upscope-depth 0) (or (pair? varfns-top) (pair? varfns-seen))) (after-varfns forms env)]
       [(and (= upscope-depth 0) evals-pending? (pair? forms))
        ;; What a module's forms define when it is loaded is known then (minfo-ends?).
-       (when (and module-scope (not hoisting)) (raise (make-wanted (cons 'module fn-source-file))))
+       (when (and module-scope (not (member fn-source-file evaling-modules))) (raise (make-wanted (cons 'module fn-source-file))))
        (unless ref-vars? (raise (make-wanted '(vars))))
        (set! evals-pending? #f)
        (set! evals-yet? #t)

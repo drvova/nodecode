@@ -135,10 +135,14 @@
       (repeat n
         (if (= nil (set key (next ind key))) (break)))
       ind)))
+# The length is that before pred is called, which may change ind.
+(defn- until-index [pred ind]
+  (def len (length ind))
+  (find-index pred ind len))
 (defn take-until [pred ind]
   (cond
-    (indexed? ind) (tuple/slice ind 0 (or (find-index pred ind) (length ind)))
-    (bytes? ind) (string/slice ind 0 (or (find-index pred ind) (length ind)))
+    (indexed? ind) (tuple/slice ind 0 (until-index pred ind))
+    (bytes? ind) (string/slice ind 0 (until-index pred ind))
     (dictionary? ind) (do
                         (def res @{})
                         (loop [[i x] :pairs ind :until (pred x)] (put res i x))
@@ -154,8 +158,8 @@
   res)
 (defn drop-until [pred ind]
   (cond
-    (indexed? ind) (tuple/slice ind (or (find-index pred ind) (length ind)))
-    (bytes? ind) (string/slice ind (or (find-index pred ind) (length ind)))
+    (indexed? ind) (tuple/slice ind (until-index pred ind))
+    (bytes? ind) (string/slice ind (until-index pred ind))
     (struct? ind) (drop-until-dict struct/to-table pred ind)
     (table? ind) (drop-until-dict table/clone pred ind)
     (do
@@ -182,11 +186,16 @@
 # ---- building collections ------------------------------------------------------------
 (defn mapcat [f ind & inds]
   (def res @[])
-  (each x (map f ind ;inds) (array/concat res x))
+  (if (empty? inds)
+    (each x ind (array/concat res (f x)))
+    (janetc/map-n f ind inds (fn [x] (array/concat res x) nil)))
   res)
 (defn keep [pred ind & inds]
   (def res @[])
-  (each y (map pred ind ;inds) (if y (array/push res y)))
+  (defn add [y] (if y (array/push res y)) nil)
+  (if (empty? inds)
+    (each x ind (add (pred x)))
+    (janetc/map-n pred ind inds add))
   res)
 (defn interpose [sep ind]
   (def res @[])

@@ -86,9 +86,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   `div`, `mod` and `%` are variadic like Janet's (`(mod x 0)` is `x`, `(% x 0)` is NaN); `band`,
   `bor`, `bxor`, `bnot`, `blshift`, `brshift` and `brushift` work on 32-bit integers with the VM's
   range errors. `compare`, `<` and friends follow `janet_compare`'s total order: by type, then
-  by value, tuples element-wise (functions and C functions share one rank). `hash` hashes
-  numbers, strings, tuples (ignoring brackets) and structs by value, the rest by identity; the
-  numbers differ from Janet's. `math/rng`, `math/rng-int`, `math/rng-uniform`, `math/rng-buffer`,
+  by value, tuples element-wise (functions and C functions share one rank), and
+  structs by capacity, hash, entries and prototype. `hash` gives Janet's numbers for whatever it
+  hashes by value; the rest is hashed by address. `math/rng`, `math/rng-int`, `math/rng-uniform`, `math/rng-buffer`,
   `math/random` and `math/seedrandom` (integer or byte seed) use Janet's xorwow generator and
   seeding; `math/gamma` and `math/log-gamma` use a Lanczos approximation. Also `range` (as
   `janet_core_range`), `memcmp`, `abstract?`, and `int?`/`nat?` checking the 32-bit range.
@@ -687,7 +687,8 @@ is available. The check has run on Linux x86-64 only.
 - `array/weak`, `table/weak`, `table/weak-keys` and `table/weak-values` make weak containers.
   Weak keys are dropped by every Chez collection; weak values and weak array slots are weakened
   only by `gccollect`, which turns a dead array slot into nil and removes a table entry whose
-  value died, as Janet's sweep does. Numbers, nil, booleans and symbols are never collected.
+  value died, as Janet's sweep does. Strings, tuples, structs and boxed integers are found by
+  value in a table with weak keys too. Numbers, nil, booleans and symbols are never collected.
 - `parser/new` and the rest of `parser/*` (`consume`, `byte`, `eof`, `insert`, `produce` with
   its wrap flag, `has-more`, `status`, `error`, `flush`, `where`, `clone`, `state` with
   `:frames`/`:delimiters`) port `parse.c`'s byte-driven state machine, with its error messages,
@@ -716,8 +717,8 @@ is available. The check has run on Linux x86-64 only.
   bytes on every platform, tuple bracket flags, table and struct prototypes, and back-references
   numbered as Janet numbers them, so plain data (nil, booleans, numbers, strings, symbols,
   keywords, buffers, arrays, tuples, tables, structs, cycles and shared values) and channels
-  (`core/channel`, threaded or not), weak arrays and tables (with their weak lead bytes) and `int/s64`/`int/u64` boxes pass between janetc and Janet in both directions. Table and
-  struct entries are written in this runtime's hash order rather than Janet's, so the bytes can
+  (`core/channel`, threaded or not), weak arrays and tables (with their weak lead bytes) and `int/s64`/`int/u64` boxes pass between janetc and Janet in both directions. The
+  order of a table's entries also depends on its history in Janet, which is not kept here, so the bytes can
   differ while the value read back is the same (so can some flags and positions of a closure's
   funcdef). `make-image-dict` and `load-image-dict`
   are the core registry, as Janet builds them from its root environment: every function the

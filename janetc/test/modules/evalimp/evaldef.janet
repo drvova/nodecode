@@ -1,0 +1,5 @@
+(def a 1)
+(defn f [] a)
+(eval '(def a 77))
+(eval '(defn late [] a))
+(def b (+ a 1))

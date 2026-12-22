@@ -1,0 +1,329 @@
+map
+(true @[1 2])
+map grow
+(true @[1 2 3 40 9])
+map2
+(true @[7 8 9 10])
+map2 grow
+(true @[7 8 9 10])
+filter
+(true @[1 2])
+filter grow
+(true @[1 2 3 40 9])
+keep
+(true @[1 2])
+keep grow
+(true @[1 2 3 40 9])
+mapcat
+(true @[1 1 2 2])
+mapcat grow
+(true @[1 1 2 2 3 3 40 40 9 9 9 9])
+count
+(true 2)
+count grow
+(true 5)
+reduce
+(true 3)
+reduce grow
+(true 55)
+reduce2
+(true 3)
+reduce2 grow
+(true 55)
+accumulate
+(true @[1 3])
+accumulate grow
+(true @[1 3 6 46 55])
+accumulate2
+(true @[1 3])
+accumulate2 grow
+(true @[1 3 6 46 55])
+find
+(true nil)
+find grow
+(true 40)
+find-index
+(true nil)
+find-index grow
+(true 3)
+some
+(true nil)
+some grow
+(true true)
+all
+(true true)
+all grow
+(true true)
+each
+1 2 (true nil)
+each grow
+1 2 3 40 9 (true nil)
+eachk
+1 2 (true nil)
+eachk grow
+1 2 3 40 9 (true nil)
+eachp
+1 2 (true nil)
+eachp grow
+1 2 3 40 9 (true nil)
+group-by
+(true @["(1 @[1])" "(2 @[2])"])
+group-by grow
+(true @["(1 @[1])" "(2 @[2])" "(3 @[3])" "(9 @[9])" "(40 @[40])"])
+partition-by
+(true @[@[1] @[2]])
+partition-by grow
+(true @[@[1] @[2] @[3] @[40] @[9]])
+take-while
+(false "end index 4 out of range [-1,0]")
+take-while grow
+(true (1 2 3 40))
+drop-while
+(false "start index 4 out of range [-1,0]")
+drop-while grow
+(true (9))
+take-until
+(false "end index 4 out of range [-1,0]")
+take-until grow
+(true (1 2 3 40))
+sort-by
+(false "expected integer key for array in range [0, 0), got 1")
+sort-by grow
+(true @[1 2 3 40 9 9 9 9 9 9 9])
+sorted-by
+(true @[1 2 3 4])
+sorted-by grow
+(true @[1 2 3 4])
+loop
+(true nil)
+loop grow
+(true nil)
+seq
+(true @[1 2])
+seq grow
+(true @[1 2 3 40 9])
+seqk
+(true @[1 2])
+seqk grow
+(true @[1 2 3 40 9])
+walk
+(true @[1 2])
+walk grow
+(true @[1 2 3 40 9])
+postwalk
+(true @[1 2])
+postwalk grow
+(true @[1 2 3 40 9])
+prewalk
+(true @[1 2])
+prewalk grow
+(true @[1 2 3 40 9])
+every?
+(true 2)
+every? grow
+(true 9)
+tabseq
+(true 2)
+tabseq grow
+(true 5)
+catseq
+(true @[1 2])
+catseq grow
+(true @[1 2 3 40 9])
+generate
+(true @[1 2])
+generate grow
+(true @[1 2 3 40 9])
+extreme
+(true 3)
+extreme grow
+(true 9)
+sum
+(true 10)
+sum grow
+(true 10)
+interpose
+(true @[1 0 2 0 3 0 4])
+interpose grow
+(true @[1 0 2 0 3 0 4])
+frequencies
+(true 4)
+frequencies grow
+(true 4)
+distinct
+(true @[1 2 3 4])
+distinct grow
+(true @[1 2 3 4])
+for
+(true nil)
+for grow
+(true nil)
+buffer
+(true "1,2")
+buffer grow
+(true "1,2,3,40,9")
+update
+(true @[nil 2])
+update grow
+(true @[1 2 3 4 9])
+keep-syntax
+(true <function juxt>)
+keep-syntax grow
+(true <function juxt>)
+apply
+(true 4)
+apply grow
+(true 4)
+sort
+(false "expected integer key for array in range [0, 0), got 3")
+sort grow
+(true @[1 2 3 40 9 9 9 9])
+from-pairs
+(true @{1 2})
+from-pairs grow
+(true @{1 2})
+array/concat
+(true @[1 2])
+array/concat grow
+(true @[1 2 3 40 9 1 2 3 40 9])
+bufs
+@[97 98]
+@[97 98 99 100 101 102]
+495
+@[:v]
+@[2 7 7]
+1
+@[1 2 3]
+@[5 7]
+@[:b 2 :c 3 :a 1 :d 4]
+@{:same 1}
+@{}
+@[1 2]
+@[true]
+(false "expected iterable type, got 5")
+(false "expected iterable type, got nil")
+(true @[97 98 99])
+(false "expected iterable type, got nil")
+(false "expected iterable type, got 1.5")
+@[2 3]
+1
+"aXcaXcaXc"
+@"abcaAcabczzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+"abYaAcabczzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+@""
+(true @["a" 2 "b" 4 "c"])
+@""
+(false "buffer cannot reallocate pinned memory")
+@"aXbXc"
+(true @["a" 2 "b" 4 "c"])
+@"a"
+(true @["a" 2 "Z" "Z" "Z"])
+@"ZZZZZ"
+(true @"ZZZZZ0123456789012345678901234567890")
+@"ZZZZZ0123456789012345678901234567890"
+(true @"a-b-c")
+@""
+(true @[1 3])
+@"QQb,c"
+@"abcabcabcabc"
+@"aabcabcabcabc"
+@"abccabcabcabc"
+@"abccaabccabcabcabc"
+"abccaabccabcabcabcabccaabccabcabcabcabccaabccabcabcabc"
+@"abccaabccabcabcabcabccaabccabcabcabc|abccaabccabcabcabcabccaabccabcabcabc|"
+@"ababaabccabcabcabcabccaabccabcabcabc|abccaabccabcabcabcabccaabccabcabcabc|"
+@"abcabcab"
+@[1 2 3 1 2 3 1 2]
+1 3 5 
+@[4 5 6]
+@[1 2]
+@[]
+@[1 2]
+@[]
+10
+@[1 2 3 4 9]
+@[3 1 2 3 1 2 3 1 2 3 1 2]
+13
+true
+@[1 2 3 1 2 3]
+true
+(false "expected integer key for array in range [0, 4), got 4")
+4
+@[1 2 3 1 2 3 <cycle 0>]
+(2 3)
+(@[1 2 3] @[7 2 3])
+(1 2 3)
+(100 2 3)
+(1 2 3)
+(1 2 3)
+(2 3)
+(1 2 3)
+("hello" "hello" @"Aello")
+("hello" :hello hello)
+("Aello" "Aello" "Aello" "Aello" "Aello")
+(@"ABllo" @"0Bllo")
+2
+1
+(false "format buffer overflow")
+(true "99999999999999993635870693776759177364257073275700735648394407233581562780527075488933869945869475779810351826094056924551506641653143357437722624094200055601817197027212385681288624374039982763538319739206631507774359582937997162411679696940490282762240")
+(true "999999999999999988452569694641453289891412847766833896677368465428848130901034909295879619908945316559292587569958465674654992927728624557883489163749540246356891129106733591931304833693638565628182306078113383272782784390994049606075766012189756664840192")
+(false "format buffer overflow")
+(true "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+(true "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+(false "format buffer overflow")
+(true "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+(true "ab   |")
+(true "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+(false "format buffer overflow")
+(true @"ab\"cab\"c|ab\"cab\"c||")
+@"ab\"cab\"c|ab\"cab\"c||"
+(true @"ab\"cab\"c|ab\"cab\"c||")
+@"ab\"cab\"c|ab\"cab\"c||"
+(true @"ab\"cx     ab\"cx|ab\"cx     ab\"cx|    |")
+@"ab\"cx     ab\"cx|ab\"cx     ab\"cx|    |"
+(true @"ab\"c@\"ab\\\"c@\"|")
+@"ab\"c@\"ab\\\"c@\"|"
+(true @"ab\"cx@\"ab\\\"cx@\"|@\"ab\\\"cx@\\\"ab\\\\\\\"cx@\\\"|@\"")
+@"ab\"cx@\"ab\\\"cx@\"|@\"ab\\\"cx@\\\"ab\\\\\\\"cx@\\\"|@\""
+(true @"ab\"c@\"ab\\\"c\"|(@\"ab\\\"c\")")
+@"ab\"c@\"ab\\\"c\"|(@\"ab\\\"c\")"
+(true @"ab\"cx@\"ab\\\"cx@\"")
+@"ab\"cx@\"ab\\\"cx@\""
+(true @"ab\"c@\"ab\\\"c\" @{:a (@\"ab\\\"c\")}")
+@"ab\"c@\"ab\\\"c\" @{:a (@\"ab\\\"c\")}"
+(true @"ab\"@\"ab\\\"@\"")
+@"ab\"@\"ab\\\"@\""
+(true @"ab@\"ab\"|@\"ab@\\\"ab\\\"|@\"")
+@"ab@\"ab\"|@\"ab@\\\"ab\\\"|@\""
+(true nil)
+@"ab\"c@\"ab\\\"c\" @\"ab\\\"c@\\\"ab\\\\\\\"c\\\" @\" (@\"ab\\\"c\")\n"
+(false "can not convert string \"x\" to 64 bit signed integer")
+@"ab\"cone 1 two "
+(false "invalid conversion '%z' to 'format'")
+@"ab\"cone 1 "
+(false "not enough values for format")
+@"ab\"cone 1 "
+(true @"aa|aa||")
+@"aa|aa||"
+(false "can not convert keyword :x to 64 bit signed integer")
+@"1 "
+(true @"ab\"cbuffer A")
+@"ab\"cbuffer A"
+(true @"ab\"cab\"cab\"cab\"c")
+@"ab\"cab\"cab\"cab\"c"
+(true @"ab\"cab\"c")
+@"ab\"cab\"c"
+(true @"aa\"c")
+@"aa\"c"
+(true nil)
+@"ab\"cab\"c ab\"cab\"c \n"
+(true nil)
+@"ab\"cab\"c ab\"cab\"c \n"
+(true nil)
+@"ab\"cxab\"cx"
+(true nil)
+@"ab\"cab\"cab\"cab\"c\n"
+(true nil)
+@"ab\"c@\"ab\\\"c\"\n"
+(false "can not convert keyword :a to 64 bit signed integer")
+@"ab\"c1 "

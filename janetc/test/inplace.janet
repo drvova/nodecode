@@ -39,8 +39,10 @@
 (pp (peg/match ~(any (* (cmt (<- 1) ,(fn [c] (put b 3 98) c)) ($))) b))
 (pp (peg/replace-all "a" (fn [m] (put b 2 99) "z") b))
 (pp (protect (peg/match ~(any (/ 1 ,(fn [&] (buffer/push b "0123456789012345678901234567890123456789")))) b)))
+# Exact on every platform, unlike a pow with a negative exponent.
+(defn p10 [e] (if (< e 0) (/ 1 (math/pow 10 (- e))) (math/pow 10 e)))
 (for i 0 60
-  (def x (case (r 6) 0 (math/rng-uniform rng) 1 (* (math/rng-uniform rng) (math/pow 10 (- (r 30) 20))) 2 (/ (r 1000) (+ 1 (r 50))) 3 (- (math/pow 10 (- (r 30) 20))) 4 (* (- (r 200) 100) 0.125) (* (math/rng-uniform rng) (math/pow 2 (- (r 90) 60)))))
+  (def x (case (r 6) 0 (math/rng-uniform rng) 1 (* (math/rng-uniform rng) (p10 (- (r 30) 20))) 2 (/ (r 1000) (+ 1 (r 50))) 3 (- (p10 (- (r 30) 20))) 4 (* (- (r 200) 100) 0.125) (* (math/rng-uniform rng) (math/pow 2 (- (r 90) 60)))))
   (def q (r 20))
   (print x " " (string/format (string "%f|%." q "f|%e|%." q "e|%g|%." q "g|%#.3g|%10.3f|%-12.4g|%+d|%05d|%x|%s") x x x x x x x x x (r 1000) (r 1000) (r 1000) (string x)))
   (print (+ x 1) " " (- 1 x) " " (* x x) " " (/ x 3) " " (/ 7 x) " " (/ (r 100) (+ 1 (r 9))) " " (/ (- (r 9)) (- (r 9) 4)) " " (- x 0) " " (* 0 x) " " (math/floor x) " " (math/abs x) " " (math/round x) " " (< x 1) (> x (- x)) (<= 0 x) (>= x x)))

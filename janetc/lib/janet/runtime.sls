@@ -260,8 +260,9 @@
   (define (tref t k dflt)
     (if (plain? t)
         (let ([e (plain-entry t k)]) (if e (#3%cdr e) dflt))
-        (hashtable-ref t k dflt)))
-  (define (thas? t k) (if (plain? t) (and (plain-entry t k) #t) (hashtable-contains? t k)))
+        (hashtable-ref t (weak-key t k) dflt)))
+  (define (thas? t k) (if (plain? t) (and (plain-entry t k) #t) (hashtable-contains? t (weak-key t k))))
+  (define (tdelete! t k) (hashtable-delete! t (weak-key t k)))
   (define (tset! t k x)
     (if (and (plain? t) (ht-mutable? t))
         (let* ([v (ht-buckets t)] [i (bucket-index (key-hash k) v)] [b (#3%vector-ref v i)] [e (bucket-entry b k)] [n (#3%fx+ (ht-size t) 1)])
@@ -269,7 +270,37 @@
                 [(#3%fx> n (#3%vector-length v)) (hashtable-set! t k x)]   ; the table grows
                 [else (#3%vector-set! v i (cons (cons k x) b))
                       (#3%$object-set! 'scheme-object t 41 n)]))
-        (hashtable-set! t k x)))
+        (hashtable-set! t (weak-key! t k) x)))
+  ;; Tables with weak keys are Chez's weak eqv tables, and Janet finds a string, a tuple, a struct
+  ;; or an int64 in them by value too. weak-keys has for each such table the key objects of those
+  ;; types it holds, by hash: jhash -> list of weak pairs. weak-key gives the one equal to k, or k.
+  (define weak-keys (make-weak-eq-hashtable))
+  (define weak-keys-lock (make-mutex))
+  (define (by-value-key? k) (or (string? k) (vector? k) (pair? k) (null? k) (jint? k) (struct? k)))
+  (define (weak-key t k)
+    (if (and (by-value-key? k) (hashtable-weak? t))
+        (with-mutex weak-keys-lock (or (weak-key-of (weak-key-index t) k) k))
+        k))
+  (define (weak-key-of index k)
+    (exists (lambda (p) (let ([x (car p)]) (and (not (bwp-object? x)) (jkey=? x k) x))) (hashtable-ref index (jhash k) '())))
+  ;; Of the keys t has when it is first asked for, as a clone or a cleared table shares none.
+  (define (weak-key-index t)
+    (or (hashtable-ref weak-keys t #f)
+        (let ([index (make-eqv-hashtable)])
+          (vector-for-each (lambda (k) (unless (or (jkw? k) (symbol? k) (number? k)) (weak-key-add! index k))) (hashtable-keys t))
+          (hashtable-set! weak-keys t index)
+          index)))
+  (define (weak-key-add! index k)
+    (hashtable-update! index (jhash k) (lambda (l) (cons (weak-cons k '()) (remp (lambda (p) (bwp-object? (car p))) l))) '()))
+  ;; The same for a key about to be put in t.
+  (define (weak-key! t k)
+    (let ([key (weak-key t k)])
+      (when (and (eq? key k) (by-value-key? k) (hashtable-weak? t))
+        (with-mutex weak-keys-lock
+          ;; It is made again when most of what it has must be dead.
+          (when (fx> (hashtable-size (weak-key-index t)) (fx+ 64 (fx* 2 (hashtable-size t)))) (hashtable-delete! weak-keys t))
+          (let ([index (weak-key-index t)]) (unless (weak-key-of index k) (weak-key-add! index k)))))
+      key))
   (define kw-table (make-hashtable string-hash string=?))
   ;; Shared by all threads: inserts take the lock, and a miss is checked again under it.
   (define kw-lock (make-mutex))
@@ -301,13 +332,15 @@
   (define-record-type jbuffer (fields (mutable bytes) (mutable len)) (sealed #t) (nongenerative janet-buffer))
   ;; Buffers being matched by a PEG may not grow (Janet's JANET_BUFFER_FLAG_NO_REALLOC).
   (define pinned-buffers (make-weak-eq-hashtable))
+  (define (check-unpinned buf)
+    (when (hashtable-contains? pinned-buffers buf) (jfail "buffer cannot reallocate pinned memory")))
   (define (string->jbuffer s)
     (let ([b (s->bv s)]) (make-jbuffer b (bytevector-length b))))
   (define (jbuffer-append! buf bv)
     (let* ([n (jbuffer-len buf)] [m (bytevector-length bv)] [need (+ n m)])
       (when (> need (bytevector-length (jbuffer-bytes buf)))
-        (when (hashtable-contains? pinned-buffers buf) (jfail "buffer cannot reallocate pinned memory"))
-        (let ([nb (make-bytevector (max need (* 2 n) 8) 0)])
+        (check-unpinned buf)
+        (let ([nb (make-bytevector (max (* 2 need) 8) 0)])
           (bytevector-copy! (jbuffer-bytes buf) 0 nb 0 n)
           (jbuffer-bytes-set! buf nb)))
       (bytevector-copy! bv 0 (jbuffer-bytes buf) n m)
@@ -317,8 +350,8 @@
     (let* ([n (jbuffer-len buf)] [need (+ n m)] [bs (jbuffer-bytes buf)])
       (if (> need (bytevector-length bs))
           (begin
-            (when (hashtable-contains? pinned-buffers buf) (jfail "buffer cannot reallocate pinned memory"))
-            (let ([nb (make-bytevector (max need (* 2 n) 8) 0)])
+            (check-unpinned buf)
+            (let ([nb (make-bytevector (max (* 2 need) 8) 0)])
               (bytevector-copy! bs 0 nb 0 n)
               (jbuffer-bytes-set! buf nb)
               nb))
@@ -903,15 +936,20 @@
                            [(null? ys) 1]
                            [else (let ([c (jcompare (car xs) (car ys))]) (if (fx= c 0) (loop (cdr xs) (cdr ys)) c))]))]))]
             [(and (struct? a) (struct? b))
-             (let ([na (hashtable-size a)] [nb (hashtable-size b)] [ha ($hash a)] [hb ($hash b)])
-               (cond [(not (= na nb)) (if (< na nb) -1 1)]
-                     [(not (= ha hb)) (if (< ha hb) -1 1)]
-                     [else (let loop ([xs (struct-entries a)] [ys (struct-entries b)])
-                             (if (null? xs) 0
-                                 (let ([c (jcompare (caar xs) (caar ys))])
-                                   (if (fx= c 0)
-                                       (let ([c (jcompare (cdar xs) (cdar ys))]) (if (fx= c 0) (loop (cdr xs) (cdr ys)) c))
-                                       c))))]))]
+             ;; By capacity, hash, the slots in order, and prototype.
+             (let* ([na (struct-capacity a)] [nb (struct-capacity b)] [same? (fx= na nb)]
+                    [ha (if same? (known-struct-hash a) na)] [hb (if same? (known-struct-hash b) nb)])
+               (if (not (fx= ha hb))
+                   (if (fx< ha hb) -1 1)
+                   (let-values ([(ka sa) (struct-slots a)] [(kb sb) (struct-slots b)])
+                     (let loop ([i 0])
+                       (if (fx= i na)
+                           (let ([p (hashtable-ref protos a #f)] [q (hashtable-ref protos b #f)])
+                             (cond [(and p q) (jcompare p q)] [p 1] [q -1] [else 0]))
+                           (let* ([x (slot-key ka sa i)] [y (slot-key kb sb i)] [c (jcompare x y)])
+                             (if (fx= c 0)
+                                 (let ([c (jcompare (tref a x jnil) (tref b y jnil))]) (if (fx= c 0) (loop (fx+ i 1)) c))
+                                 c)))))))]
             [(eq? a b) 0]
             [(and (jint? a) (jint? b))
              (if (eq? (jint-kind a) (jint-kind b)) (sign3 (jint-v a) (jint-v b)) (if (eq? (jint-kind a) 's64) -1 1))]
@@ -930,9 +968,6 @@
               [(fx= i nb) 1]
               [else (let ([x (string-ref a i)] [y (string-ref b i)])
                       (cond [(char=? x y) (loop (fx+ i 1))] [(char<? x y) -1] [else 1]))]))))
-  (define (struct-entries s)
-    (let-values ([(ks vs) (hashtable-entries s)])
-      (list-sort (lambda (x y) (fx< (jcompare (car x) (car y)) 0)) (map cons (vector->list ks) (vector->list vs)))))
   (define-syntax chain
     (syntax-rules ()
       [(_ ok? fxop flop numop)
@@ -977,6 +1012,7 @@
           [(and (vector? a) (pair? b)) (and (not (bracket-tuple? a)) (jequal? (vector->list a) b))]
           [(and (struct? a) (struct? b))
            (and (fx= (hashtable-size a) (hashtable-size b))
+                (let ([p (hashtable-ref protos a #f)] [q (hashtable-ref protos b #f)]) (if (and p q) (jequal? p q) (eq? p q)))
                 (let-values ([(ks vs) (hashtable-entries a)])
                   (let loop ([i 0])
                     (or (fx= i (vector-length ks))
@@ -1013,11 +1049,12 @@
   (define-cfun ($table/getproto t) (1 1 table) (hashtable-ref protos t jnil))
   (define missing (list 'missing))
   (define (table-lookup t k dflt)
-    (let loop ([t t])
+    (let loop ([t t] [depth 1])
       (let ([v (tref t k missing)])
         (if (eq? v missing)
-            (let ([p (hashtable-ref protos t #f)]) (if p (loop p) dflt))
+            (let ([p (hashtable-ref protos t #f)]) (if (and p (fx< depth max-proto-depth)) (loop p (fx+ depth 1)) dflt))
             v))))
+  (define max-proto-depth 200)   ; janet.h JANET_MAX_PROTO_DEPTH: tables may be their own prototypes
   ;; -0.0 is the one integer-valued double kept as a flonum (see jmul); integer arguments
   ;; and indices read it as 0, as C's (int32_t) conversion does.
   (define-syntax z0 (syntax-rules () [(_ e) (let ([x e]) (if (eqv? x -0.0) 0 x))]))
@@ -1045,7 +1082,9 @@
         (hashtable-copy h #f)))
   (define ($make-struct . kvs) (freeze-new-table! (fill-table! (new-table) kvs)))
   (define ($make-array . xs) (list->jarray xs))
-  (define ($make-buffer s) (string->jbuffer s))
+  ;; vm.c JOP_MAKE_BUFFER: a buffer literal has room for 10 bytes.
+  (define ($make-buffer s)
+    (let ([buf (make-jbuffer (make-bytevector (fxmax 10 (string-length s)) 0) 0)]) (jbuffer-append-string! buf s) buf))
   (define $table $make-table)
   (define $struct $make-struct)
   (define $array $make-array)
@@ -1132,7 +1171,7 @@
            (vector-set! (jarray-data ds) k v)
            (when (fx>= k (jarray-count ds)) (jarray-count-set! ds (fx+ k 1)))]
           [(table? ds) (cond [(ignored-key? k) (void)]
-                             [(eq? v jnil) (hashtable-delete! ds (jkey k))]
+                             [(eq? v jnil) (tdelete! ds (jkey k))]
                              [else (tset! ds (jkey k) v)])]
           [(jbuffer? ds)
            (put-index ds k)
@@ -1262,9 +1301,8 @@
   ;;   (table ...), and its keys are linear-probed in janet_compare order. Janet's real
   ;;   layout also depends on insertion and deletion history.
   ;; Either way the order is a function of the contents, so marshal output is stable.
-;; janet_hash (value.c, default build without JANET_PRF) for dictionary ordering, as a
-  ;; signed 32-bit integer. Structs and reference types use janetc's own hash, since Janet
-  ;; hashes those by struct contents layout or by address.
+;; janet_hash (value.c, default build without JANET_PRF), as a signed 32-bit integer. Reference types,
+  ;; which Janet hashes by address, use object-address.
   ;; 64-bit words are two 32-bit halves, so the arithmetic stays in fixnums.
   (define (mul32 a b)   ; a * b mod 2^32
     (fxlogand (fx+ (fx* a (fxlogand b #xffff)) (fxsll (fxlogand (fx* a (fxsrl b 16)) #xffff) 16)) #xffffffff))
@@ -1318,48 +1356,83 @@
           [(symbol? x) (janet-string-hash (s->bv (symbol->string x)))]
           [(jkw? x) (or (jkw-order x) (let ([h (janet-string-hash (s->bv (jkw-name x)))]) (jkw-order-set! x h) h))]
           [(or (vector? x) (pair? x) (null? x))
-           (let* ([v (if (vector? x) x (list->vector x))] [len (vector-length v)]
-                  [r (with-mul64 (h l) (#xc2b2ae3d #x27d4eb4f 0 (fx+ len 1))
-                       (let loop ([i 0] [h h] [l l])
-                         (if (fx= i len)
-                             (janet-hash-u64 h l)
-                             (let ([w (fxlogand (janet-hash (vector-ref v i)) #xFFFFFFFF)])
-                               (with-hash-round (h l) (h l 0 w) (loop (fx+ i 1) h l))))))]
-                  [r (if (and (vector? x) (bracket-tuple? x)) (+ r 1) r)])
-             (if (> r #x7FFFFFFF) (- r #x100000000) r))]
-          [else ($hash x)]))
+           (let* ([v (if (vector? x) x (list->vector x))] [r (hash-elements (vector-length v) (lambda (i) (vector-ref v i)))])
+             (if (and (vector? x) (bracket-tuple? x)) (int32 (fx+ r 1)) r))]
+          [(struct? x) (let-values ([(ks slots) (struct-slots x)]) (struct-hash x ks slots))]
+          ;; inttypes.c janet_int64_hash: the 64 bits, so equal boxes hash alike.
+          [(jint? x) (let ([u (wrap-u64 (jint-v x))]) (janet-hash-u64 (bitwise-arithmetic-shift-right u 32) (bitwise-and u #xffffffff)))]
+          [else (let ([a (bitwise-and (object-address x) #xffffffffffff)]) (janet-hash-u64 (fxsrl a 32) (fxlogand a #xffffffff)))]))
+  (define (int32 n) (let ([n (fxlogand n #xffffffff)]) (if (fx> n #x7fffffff) (fx- n #x100000000) n)))
+  ;; util.c janet_array_calchash of n elements.
+  (define (hash-elements n element)
+    (with-mul64 (h l) (#xc2b2ae3d #x27d4eb4f 0 (fx+ n 1))
+      (let loop ([i 0] [h h] [l l])
+        (if (fx= i n)
+            (janet-hash-u64 h l)
+            (let ([w (fxlogand (janet-hash (element i)) #xffffffff)])
+              (with-hash-round (h l) (h l 0 w) (loop (fx+ i 1) h l)))))))
+  ;; struct.c janet_struct_end: the hash of a struct, whose keys and slots struct-slots gave.
+  (define (struct-hash s ks slots)
+    (let ([h (hash-elements (fx* 2 (vector-length slots))
+               (lambda (i) (let ([k (slot-key ks slots (fxsrl i 1))]) (if (or (fxeven? i) (eq? k jnil)) k (tref s k jnil)))))]
+          [p (hashtable-ref protos s #f)])
+      (if p (int32 (fx+ h (mul32 2654435761 (fxlogand (janet-hash p) #xffffffff)))) h)))
+  ;; The hash of a struct that is compared, computed once as in Janet: a sort compares each often.
+  (define struct-hashes (make-weak-eq-hashtable))
+  (define struct-hashes-lock (make-mutex))
+  (define (known-struct-hash s)
+    (or (with-mutex struct-hashes-lock (hashtable-ref struct-hashes s #f))
+        (let ([h (janet-hash s)]) (with-mutex struct-hashes-lock (hashtable-set! struct-hashes s h)) h)))
+  (define (struct-capacity s) (janet-tablen (fx* 2 (hashtable-size s))))
+  (define (slot-key ks slots i) (let ([j (vector-ref slots i)]) (if j (vector-ref ks j) jnil)))
   (define (janet-tablen n)
     (let loop ([p 1]) (if (fx> p n) p (loop (fx* p 2)))))
+  ;; The keys of a struct, and the slots Janet has them in: a vector of indices into them, or #f.
+  (define (struct-slots d)
+    (let* ([ks (hashtable-keys d)] [n (vector-length ks)] [cap (struct-capacity d)] [mask (fx- cap 1)]
+           [hs (vector-map janet-hash ks)] [slots (make-vector cap #f)])
+      (define (home i) (fxlogand (vector-ref hs i) mask))
+      (do ([k0 0 (fx+ k0 1)]) ((fx= k0 n) (values ks slots))
+        (let place ([k k0] [i (home k0)] [dist 0])
+          (let ([o (vector-ref slots i)])
+            (if (not o)
+                (vector-set! slots i k)
+                (let* ([h (vector-ref hs k)] [oh (vector-ref hs o)] [odist (fxlogand (fx+ (fx- i (home o)) cap) mask)])
+                  (if (cond [(not (fx= dist odist)) (fx> dist odist)] [(not (fx= h oh)) (fx> h oh)] [else (fx> (jcompare (vector-ref ks k) (vector-ref ks o)) 0)])
+                      (begin (vector-set! slots i k)
+                             (place o (fxlogand (fx+ i 1) mask) (fx+ odist 1)))
+                      (place k (fxlogand (fx+ i 1) mask) (fx+ dist 1))))))))))
+  ;; Those slots for the keys ks of a table, as if they were put into an empty one.
+  (define (table-slots ks)
+    (let* ([n (vector-length ks)]
+           [cap (let grow ([c 0] [cap (janet-tablen n)])
+                  (cond [(fx= c n) cap]
+                        [(fx> (fx* 2 (fx+ c 1)) cap) (grow (fx+ c 1) (janet-tablen (fx+ (fx* 2 c) 2)))]
+                        [else (grow (fx+ c 1) cap)]))]
+           [mask (fx- cap 1)] [hs (vector-map janet-hash ks)] [slots (make-vector cap #f)])
+      (place-probed! slots n (lambda (i) (fxlogand (vector-ref hs i) mask))
+        (lambda (i j) (let ([c (jcompare (vector-ref ks i) (vector-ref ks j))]) (or (fx< c 0) (and (fx= c 0) (fx< i j))))))
+      slots))
+  (define (dict-slots d) (if (struct? d) (struct-slots d) (let ([ks (hashtable-keys d)]) (values ks (table-slots ks)))))
+  ;; Where in ks, d's keys in order, the walk goes on after k: after the slot that has k, or, as
+  ;; janet_dict_find, after the empty one where a search for k ends.
+  (define (index-after d ks k)
+    (let-values ([(unordered slots) (dict-slots d)])
+      (let ([mask (fx- (vector-length slots) 1)])
+        (if (fx< mask 0) 0
+            (let ([end (let probe ([i (fxlogand (janet-hash k) mask)])
+                         (let ([o (vector-ref slots i)]) (if (and o (not (jkey=? (vector-ref unordered o) k))) (probe (fxlogand (fx+ i 1) mask)) i)))])
+              (let loop ([i 0] [before 0])
+                (if (fx> i end) before (loop (fx+ i 1) (if (vector-ref slots i) (fx+ before 1) before)))))))))
   (define (dict-keys d)
-    (let* ([ks (hashtable-keys d)] [n (vector-length ks)])
-      (if (fx< n 2)
-          ks
-          (let* ([cap (if (struct? d)
-                          (janet-tablen (fx* 2 n))
-                          (let grow ([c 0] [cap (janet-tablen n)])
-                            (cond [(fx= c n) cap]
-                                  [(fx> (fx* 2 (fx+ c 1)) cap) (grow (fx+ c 1) (janet-tablen (fx+ (fx* 2 c) 2)))]
-                                  [else (grow (fx+ c 1) cap)])))]
-                 [mask (fx- cap 1)] [hs (vector-map janet-hash ks)] [slots (make-vector cap #f)]   ; of indices into ks
-                 [out (make-vector n)])
-            (define (home i) (fxlogand (vector-ref hs i) mask))
-            (define (compare i j) (jcompare (vector-ref ks i) (vector-ref ks j)))
-            (if (struct? d)
-                (do ([k0 0 (fx+ k0 1)]) ((fx= k0 n))
-                  (let place ([k k0] [i (home k0)] [dist 0])
-                    (let ([o (vector-ref slots i)])
-                      (if (not o)
-                          (vector-set! slots i k)
-                          (let* ([h (vector-ref hs k)] [oh (vector-ref hs o)] [odist (fxlogand (fx+ (fx- i (home o)) cap) mask)])
-                            (if (cond [(not (fx= dist odist)) (fx> dist odist)] [(not (fx= h oh)) (fx> h oh)] [else (fx> (compare k o) 0)])
-                                (begin (vector-set! slots i k)
-                                       (place o (fxlogand (fx+ i 1) mask) (fx+ odist 1)))
-                                (place k (fxlogand (fx+ i 1) mask) (fx+ dist 1))))))))
-                (place-probed! slots n home (lambda (i j) (let ([c (compare i j)]) (or (fx< c 0) (and (fx= c 0) (fx< i j)))))))
-            (let loop ([i 0] [j 0])
-              (cond [(fx= j n) out]
-                    [(vector-ref slots i) => (lambda (k) (vector-set! out j (vector-ref ks k)) (loop (fx+ i 1) (fx+ j 1)))]
-                    [else (loop (fx+ i 1) j)]))))))
+    (if (fx< (hashtable-size d) 2)
+        (hashtable-keys d)
+        (let*-values ([(ks slots) (dict-slots d)]
+                      [(n) (vector-length ks)] [(out) (make-vector n)])
+          (let loop ([i 0] [j 0])
+            (cond [(fx= j n) out]
+                  [(vector-ref slots i) => (lambda (k) (vector-set! out j (vector-ref ks k)) (loop (fx+ i 1) (fx+ j 1)))]
+                  [else (loop (fx+ i 1) j)])))))
   ;; Puts 0..n-1 into slots (more than n of them, all #f) as linear probing from each one's home
   ;; slot does when they are inserted in the order before?. That order only matters among those
   ;; whose probes meet: the ones of a run of slots that ends up occupied without a gap. So the
@@ -1484,9 +1557,20 @@
   ;; What a boot.janet function calls as (f x ...): a keyword, table or other data there is a
   ;; lookup, as in any call.
   (define (callee f) (if (procedure? f) f (lambda args ($apply-ds f args))))
+  ;; f folded over the values of ds from init, each one read when its turn comes: f may change ds.
+  (define (fold-values f init ds)
+    (cond [(jarray? ds)
+           (let loop ([i 0] [acc init])
+             (if (fx< i (jarray-count ds)) (let ([x (vector-ref (jarray-data ds) i)]) (loop (fx+ i 1) (f acc x))) acc))]
+          [(vector? ds)
+           (let loop ([i 0] [acc init]) (if (fx< i (vector-length ds)) (loop (fx+ i 1) (f acc (vector-ref ds i))) acc))]
+          [else (let ([acc init]) ($each ds (lambda (x) (set! acc (f acc x)))) acc)]))
   (define $map
     (case-lambda
-      [(f ds) (list->jarray (map-in-order (callee f) ($->list ds)))]
+      [(f ds) (let ([f (callee f)])
+                (fold-values (lambda (out x) (jarray-push! out (f x)) out)
+                             (make-jarray (make-vector (cond [(jarray? ds) (jarray-count ds)] [(vector? ds) (vector-length ds)] [else 0]) jnil) 0)
+                             ds))]
       [(f ds . dss)
        (let ([acc '()])
          ($janetc/map-n f ds dss (lambda (v) (set! acc (cons v acc)) jnil))
@@ -1517,11 +1601,8 @@
     jnil)
   (define ($filter p0 ds)
     (define p (callee p0))
-    (list->jarray (let loop ([l ($->list ds)] [acc '()])
-                    (cond [(null? l) (reverse acc)]
-                          [(jtruthy (p (car l))) (loop (cdr l) (cons (car l) acc))]
-                          [else (loop (cdr l) acc)]))))
-  (define ($reduce f init ds) (fold-left (callee f) init ($->list ds)))
+    (fold-values (lambda (out x) (when (jtruthy (p x)) (jarray-push! out x)) out) (make-jarray (vector) 0) ds))
+  (define ($reduce f init ds) (fold-values (callee f) init ds))
   ;; janet_core_range: the element count is computed up front, so a zero step gives an empty
   ;; array and an oversized range errors before allocating.
   (define $range
@@ -1869,7 +1950,8 @@
   (define (pretty-color x)
     (cond [(number? x) "\x1B;[32m"] [(or (string? x) (jbuffer? x)) "\x1B;[35m"]
           [(symbol? x) "\x1B;[34m"] [(jkw? x) "\x1B;[33m"] [else "\x1B;[36m"]))
-  (define (pretty x trunc? oneline? width depth color?)
+  ;; self is the buffer the result goes to, if any, and (self-text) how it is shown.
+  (define (pretty x trunc? oneline? width depth color? self self-text)
     (let ([buf (make-bytevector 64)] [count 0] [align 0] [leaf-align 0] [depth depth]
           [seen (make-eq-hashtable)])
       (define (push-byte! b)
@@ -2004,7 +2086,7 @@
                   (set! depth (fx+ depth 1)))
                 (push-byte! 125)
                 (set! align (fx+ align 1))]
-               [else (colored! (pretty-color x) (lambda () (set! align (fx+ align (push-string! (leaf-description x))))))])
+               [else (colored! (pretty-color x) (lambda () (set! align (fx+ align (push-string! (if (and (jbuffer? x) (eq? x self)) (self-text) (leaf-description x)))))))])
              (when track? (hashtable-delete! seen x)))]))
       (one x)
       (backtrack!)
@@ -2082,11 +2164,11 @@
   ;; cfun_io_print_impl_x (io.c): the destination is a buffer (appended to one item at a
   ;; time, so printing a buffer into itself sees its growth), a function (called with a fresh
   ;; buffer), a core/file, or nil for the default port; other abstract values swallow output.
-  ;; items are thunks giving the strings to emit, forced only once the destination is known.
+  ;; items get where to write once the destination is known: a buffer or a procedure (emit!).
   (define (print-to dest dflt items newline?)
-    (let* ([items (if newline? (append items (list (lambda () "\n"))) items)]
-           [all (lambda () (apply string-append (map (lambda (t) (t)) items)))])
-      (cond [(jbuffer? dest) (for-each (lambda (t) ($buffer/push-string dest (t))) items)]
+    (let* ([items (if newline? (append items (list (lambda (to) (emit! to "\n")))) items)]
+           [all (lambda () (pieces->string (lambda (to) (for-each (lambda (w) (w to)) items))))])
+      (cond [(jbuffer? dest) (for-each (lambda (w) (w dest)) items)]
             [(and (procedure? dest) (not ($cfunction? dest))) (call-coerced dest (string->jbuffer (all)))]
             [(eq? dest jnil)
              (unless dflt (jfail "cannot print to nil"))
@@ -2097,7 +2179,11 @@
       jnil))
   (define (stdout-port s) (display s))
   (define (stderr-port s) (to-stderr s))
-  (define (lazy-strings xs) (map (lambda (x) (lambda () (to-string x))) xs))
+  (define (lazy-strings xs) (map (lambda (x) (lambda (to) (emit! to (to-string x)))) xs))
+  (define (emit! to s) (if (jbuffer? to) (jbuffer-append-string! to s) (to s)))
+  ;; The strings that write gives to its argument, as one.
+  (define (pieces->string write)
+    (let ([pieces '()]) (write (lambda (s) (set! pieces (cons s pieces)))) (apply string-append (reverse pieces))))
   (define ($prin . xs) (print-to ($dyn ($kw "out")) stdout-port (lazy-strings xs) #f))
   (define ($print . xs) (print-to ($dyn ($kw "out")) stdout-port (lazy-strings xs) #t))
   (define-cfun ($xprin to . xs) (1 #f) (print-to to #f (lazy-strings xs) #f))
@@ -2426,12 +2512,21 @@
   ;; and precision at most two digits. Upper-case pretty directives only add colour in Janet,
   ;; omitted here.
   (define-cfun ($string/format fmt . args) (1 #f string) (format-from 0 fmt args))
-  ;; fmt is argument number `slot` of the calling function; errors number args after it.
   (define (format-from slot fmt args)
+    (pieces->string (lambda (to) (format-to to slot fmt args))))
+  ;; Each piece is written to `to` before the next argument is read, which may be that buffer.
+  ;; fmt is argument number `slot` of the calling function; errors number args after it.
+  (define (format-to to slot fmt args)
     (let ()
+      (define (out! s) (emit! to s))
+      ;; A buffer described into itself. pretty shows what it had before the call, as pp.c;
+      ;; janet_escape_buffer_b shows what it has by then, with the @ just written.
+      (define start (and (jbuffer? to) (jbuffer-len to)))
+      (define (self-text) ($describe (string->jbuffer (string-append (jbuffer->string to) "@"))))
+      (define (start-text) ($describe (string->jbuffer (text-piece (jbuffer-bytes to) 0 start))))
       (define n (string-length fmt))
-      (define pieces '())   ; of the result, last first
-      (define (out! s) (set! pieces (cons s pieces)))
+      ;; What pp.c has snprintf write into its item of MAX_ITEM bytes.
+      (define (item! s) (when (fx>= (string-length s) 256) (jfail "format buffer overflow")) (out! s))
       (define (literal-end i) (if (and (fx< i n) (not (char=? (string-ref fmt i) #\%))) (literal-end (fx+ i 1)) i))
       (define nargs (fx+ slot (length args)))
       (define (digits-at j)
@@ -2439,7 +2534,7 @@
           (if (and (fx< k n) (fx< c 2) (char-numeric? (string-ref fmt k))) (loop (fx+ k 1) (fx+ c 1)) k)))
       (let loop ([i 0] [args args])
         (cond
-          [(fx>= i n) (apply string-append (reverse pieces))]
+          [(fx>= i n) (void)]
           [(not (char=? (string-ref fmt i) #\%)) (let ([e (literal-end i)]) (out! (substring fmt i e)) (loop e args))]
           [(and (fx< (fx+ i 1) n) (char=? (string-ref fmt (fx+ i 1)) #\%)) (out! "%") (loop (fx+ i 2) args)]
           [else
@@ -2458,19 +2553,19 @@
                   [x (car args)])
              (case c
                [(#\c) (int32-arg (fx- (fx+ nargs 1) (length args)) x)
-                      (out! (pad-field flags width "" "" (string (integer->char (fxand x 255))) #f))]
-               [(#\d #\i #\D #\I) (out! (format-integer #\d flags width prec x))]
-               [(#\x #\X #\o #\u) (out! (format-integer c flags width prec x))]
-               [(#\a #\A #\e #\E #\f #\g #\G) (out! (format-real c flags width prec x (fx- (fx+ nargs 1) (length args))))]
+                      (item! (pad-field flags width "" "" (string (integer->char (fxand x 255))) #f))]
+               [(#\d #\i #\D #\I) (item! (format-integer #\d flags width prec x))]
+               [(#\x #\X #\o #\u) (item! (format-integer c flags width prec x))]
+               [(#\a #\A #\e #\E #\f #\g #\G) (item! (format-real c flags width prec x (fx- (fx+ nargs 1) (length args))))]
                ;; janet_getcbytes: only byte sequences, and none holding a 0 byte.
                [(#\s) (let* ([s (if (or (string? x) (jbuffer? x) (symbol? x) (jkw? x)) (to-string x)
                                      (jfail "bad slot #~a, expected string, symbol, keyword or buffer, got ~a"
                                             (fx- (fx+ nargs 1) (length args)) ($describe x)))]
                              [_ (when (let find ([k 0]) (and (fx< k (string-length s)) (or (char=? (string-ref s k) #\nul) (find (fx+ k 1))))) (jfail "bytes contain embedded 0s"))]
                              [s (if (and prec (fx< prec (string-length s))) (substring s 0 prec) s)])
-                        (out! (pad-field flags width "" "" s #f)))]
+                        (if (fx= pe (fx+ i 1)) (out! s) (item! (pad-field flags width "" "" s #f))))]
                [(#\V) (out! (to-string x))]
-               [(#\v) (out! ($describe x))]
+               [(#\v) (out! (if (eq? x to) (self-text) ($describe x)))]
                [(#\t) (out! (jkw-name ($type x)))]
                ;; As pp.c: width = columns (default 80), precision = depth; q/n are one-line,
                ;; m/n lift truncation.
@@ -2478,14 +2573,14 @@
                 (let ([lc (char-downcase c)])
                   (out! (pretty x (memv lc '(#\q #\p)) (memv lc '(#\q #\n))
                                    (if (and width (fx> width 0)) width 80) (if (and prec (fx> prec 0)) prec 1024)
-                                   (memv c '(#\P #\Q #\M #\N)))
+                                   (memv c '(#\P #\Q #\M #\N)) to start-text)
                           ))]
                [(#\j) (let ([d (if (and prec (fx> prec 0)) prec 1024)])
                         (jdn-check x d)
-                        (out! (parameterize ([pretty-jdn? #t]) (pretty x #f #t 80 d #f))))]
+                        (out! (parameterize ([pretty-jdn? #t]) (pretty x #f #t 80 d #f to self-text))))]
                [else (jfail "invalid conversion '%~a' to 'format'" (substring fmt (fx+ i 1) (fxmin n (fx+ pe 1))))])
              (loop (fx+ pe 1) (cdr args)))]))))
-  (define (lazy-format slot fmt args) (list (lambda () (format-from slot fmt args))))
+  (define (lazy-format slot fmt args) (list (lambda (to) (format-to to slot fmt args))))
   (define-cfun ($printf fmt . args) (1 #f string) (print-to ($dyn ($kw "out")) stdout-port (lazy-format 0 fmt args) #t))
   (define-cfun ($prinf fmt . args) (1 #f string) (print-to ($dyn ($kw "out")) stdout-port (lazy-format 0 fmt args) #f))
   (define-cfun ($eprintf fmt . args) (1 #f string) (print-to ($dyn ($kw "err")) stderr-port (lazy-format 0 fmt args) #t))
@@ -3218,7 +3313,7 @@
   ;; program's own. macros: the names of its macros, as compiled code keeps no entries for them
   ;; unless it may look one up. from: see module-file-now, #f for a path that is not relative.
   (define ($import-module m prefix export? only macros from exit?)
-    (let* ([file (if (string? m) m (jmodule-file m))] [target (ensure-env!)]
+    (let* ([file (if (string? m) m (jmodule-file m))] [target (or (current-env) jnil)]
            [now (if from (module-file-now file from) file)]
            [m (if (string=? now file) m now)] [file now]
            [cached (if (or (string? m) (not (jmodule-fresh? m))) ($get $module/cache file) jnil)]
@@ -3227,7 +3322,7 @@
                        ($error ($string "circular dependency " file " detected"))]
                       [else (let ([env (load-jmodule m exit?)]) ($put $module/cache file env) env)])])
       (jmodule-macros! env macros)
-      (jimport! env prefix export? only)
+      (jmerge-module! target env prefix export? only)
       target))
   (define (jmodule-macros! env macros)
     (when (table? env)
@@ -3235,15 +3330,17 @@
                   (unless (hashtable-contains? env n)
                     (hashtable-set! env n ($make-table ($kw "macro") #t))))
                 macros)))
-  ;; boot.janet merge-module, into the running environment. only: a list of names, or #f.
-  (define (jimport! module prefix export? only)
+  (define (jimport! module prefix export? only) (jmerge-module! (or (current-env) jnil) module prefix export? only))
+  ;; boot.janet merge-module. only: a list of names, or #f. target is nil in a fiber without an
+  ;; environment, whose import then fails as in Janet.
+  (define (jmerge-module! target module prefix export? only)
     ;; Another value has no symbol for a key, if it has keys at all.
     (let-values ([(ks vs) (if (hashtable? module) (hashtable-entries module) (begin ($next module) (values '#() '#())))])
       (vector-for-each
         (lambda (k e)
           (when (and (symbol? k) (table? e) (not (jtruthy ($get e ($kw "private")))) (or (not only) (memq k only)))
-            ($setdyn (string->symbol (string-append prefix (symbol->string k)))
-                     ($table/setproto ($make-table ($kw "private") (not export?)) e))))
+            ($put target (string->symbol (string-append prefix (symbol->string k)))
+                  ($table/setproto ($make-table ($kw "private") (not export?)) e))))
         ks vs)))
   ;; The entry of a name in the environment of its module, or in the program's (env #f): compiled
   ;; code refers to its own scope's bindings wherever it runs.
@@ -7006,6 +7103,20 @@
   ;; ---- core library tail (C functions of Janet's corelib, math, array, buffer, table) -------
   (define ($cmp a b) (jcompare a b))
   (define ($compare a b) ($cmp a b))
+  ;; The walk by next last begun in each table or struct: its keys, the index of the one to give
+  ;; after the last given, and the size then. A walk goes on in its own order while keys are
+  ;; removed, and in constant time; keys that are added end it, as they do where Janet rehashes.
+  (define-record-type walk (fields keys at size) (sealed #t))
+  (define walks (make-ephemeron-eq-hashtable))
+  ;; The first of ks from i on that ds still has.
+  (define (walk-from ds ks i)
+    (let loop ([i i])
+      (cond [(fx= i (vector-length ks)) (with-mutex protos-lock (hashtable-delete! walks ds)) jnil]
+            [(thas? ds (vector-ref ks i))
+             (unless (hashtable-weak? ds)
+               (with-mutex protos-lock (hashtable-set! walks ds (make-walk ks (fx+ i 1) (hashtable-size ds)))))
+             (vector-ref ks i)]
+            [else (loop (fx+ i 1))])))
   ;; janet_next: keys in iteration order; nil starts and ends the walk.
   (define $next
     (case-lambda
@@ -7013,13 +7124,12 @@
       [(ds k)
        (cond [(jfiber? ds) (if (fiber-step! ds) 0 jnil)]
              [(hashtable? ds)
-              (let* ([ks (dict-keys ds)] [n (vector-length ks)])
-                (if (eq? k jnil)
-                    (if (fx= n 0) jnil (vector-ref ks 0))
-                    (let loop ([i 0])
-                      (cond [(fx= i n) jnil]
-                            [(jkey=? (vector-ref ks i) (jkey k)) (if (fx< (fx+ i 1) n) (vector-ref ks (fx+ i 1)) jnil)]
-                            [else (loop (fx+ i 1))]))))]
+              (if (eq? k jnil)
+                  (walk-from ds (dict-keys ds) 0)
+                  (let ([k (jkey k)] [w (with-mutex protos-lock (hashtable-ref walks ds #f))])
+                    (if (and w (jkey=? k (vector-ref (walk-keys w) (fx- (walk-at w) 1))) (fx<= (hashtable-size ds) (walk-size w)))
+                        (walk-from ds (walk-keys w) (walk-at w))
+                        (let ([ks (dict-keys ds)]) (walk-from ds ks (index-after ds ks k))))))]
              [(jext? ds) (let ([f (jext-op ds 6)]) (if f (f ds k) jnil))]
              ;; capi.c janet_nextmethod: the names of an abstract's methods.
              [(abstract? ds)
@@ -7347,7 +7457,7 @@
   ;; Buffers.
   ;; Slot 0 in every caller (janet_getbuffer(argv, 0)); who is unused.
   (define (buffer-check who b) (unless (jbuffer? b) (jfail "bad slot #0, expected buffer, got ~a" ($describe b))))
-  (define-cfun ($buffer/new n) (1 1 int) (make-jbuffer (make-bytevector (max (z0 n) 0) 0) 0))
+  (define-cfun ($buffer/new n) (1 1 int) (make-jbuffer (make-bytevector (max (z0 n) 4) 0) 0))
   (define-cfun ($buffer/new-filled n . b) (1 2 int int)
     (let ([n (max (z0 n) 0)])
       (make-jbuffer (make-bytevector n (if (pair? b) (bitwise-and (z0 (car b)) 255) 0)) n)))
@@ -7390,13 +7500,13 @@
           (bytevector-copy! (jbuffer-bytes b) from out 0 k)
           (make-jbuffer out k))
         (string->jbuffer (apply $string/slice b opt))))
-  (define ($buffer/trim b) (buffer-check 'buffer/trim b) b)
+  (define ($buffer/trim b) (buffer-check 'buffer/trim b) (check-unpinned b) (jbuffer-bytes-set! b (bv-sub (jbuffer-bytes b) 0 (jbuffer-len b))) b)
   (define-cfun ($buffer/fill b . opt) (1 2 buffer int)
     (let ([byte (if (pair? opt) (fxand (z0 (car opt)) 255) 0)])
       (let ([bv (jbuffer-bytes b)])
         (do ([i 0 (fx+ i 1)]) ((fx= i (jbuffer-len b))) (bytevector-u8-set! bv i byte)))
       b))
-  (define-cfun ($buffer/format b fmt . xs) (2 #f buffer string) ($buffer/push-string b (format-from 1 fmt xs)))
+  (define-cfun ($buffer/format b fmt . xs) (2 #f buffer string) (format-to b 1 fmt xs) b)
   ;; janet_getinteger(argv, i): the slot number counts from the first byte.
   (define ($buffer/from-bytes . xs)
     (let loop ([ys xs] [i 0])
@@ -7422,7 +7532,7 @@
       (unless (fx<= 0 at n) (jfail "expected index at to be in range [0, ~a), got ~a" n at))
       (when (null? fmt+xs) (cfun-arity-fail 3 #f 2))
       (arg:string 2 (car fmt+xs))
-      (write-at! b at (lambda () ($buffer/push-string b (format-from 2 (car fmt+xs) (cdr fmt+xs)))))))
+      (write-at! b at (lambda () (format-to b 2 (car fmt+xs) (cdr fmt+xs))))))
   ;; janet_gethalfrange: negative indices count from the end, -1 being the length.
   (define (half-range slot who i0 n)
     (let* ([i (int32-arg slot i0)] [j (if (and (fixnum? i) (fx< i 0)) (fx+ i n 1) i)])
@@ -7455,7 +7565,7 @@
       (unless (eq? p jnil) ($table/setproto c p))
       c))
   (define ($table/clear t) (table-arg t) (hashtable-clear! t) t)
-  (define ($table/rawget t k) (table-arg t) (hashtable-ref t (jkey k) jnil))
+  (define ($table/rawget t k) (table-arg t) (tref t (jkey k) jnil))
   ;; (table/to-struct tab &opt proto): the struct gets proto, a struct, as its prototype.
   (define-cfun ($table/to-struct t . opt) (1 2 table (? struct))
     (let ([proto (if (pair? opt) (car opt) jnil)] [s (hashtable-copy t #f)])
@@ -7495,44 +7605,7 @@
   (define ($struct/proto-flatten st)
     (struct-check 'struct/proto-flatten st)
     (hashtable-copy (proto-flatten st) #f))
-  ;; janet_hash: by value for numbers (1 and 1.0, 0 and -0 alike), strings, symbols,
-  ;; keywords, tuples (whatever their brackets) and structs (whatever their construction
-  ;; order); by identity for everything else. Every byte and the length take part, and the
-  ;; type is mixed in so empty values of different types differ. The result is a signed
-  ;; 32-bit integer like Janet's, though not the same numbers.
-  (define (hash-mix h x) (fxlogand (fx+ (fx* h 16777619) x 1) #xffffffff))
-  (define (hash-fin h)
-    (let* ([h (mul32 (fxlogxor h (fxsrl h 16)) #x85ebca6b)] [h (mul32 (fxlogxor h (fxsrl h 13)) #xc2b2ae35)])
-      (fxlogxor h (fxsrl h 16))))
-  (define (hash-str seed s)
-    (let ([n (string-length s)])
-      (let loop ([i 0] [h (hash-mix seed n)])
-        (if (fx= i n) (hash-fin h) (loop (fx+ i 1) (hash-mix h (char->integer (string-ref s i))))))))
-  (define (hash32 x)
-    (cond [(number? x)
-           (let ([bv (make-bytevector 8)])
-             (bytevector-ieee-double-set! bv 0 (fl+ (inexact x) 0.0) (endianness little))
-             (hash-fin (hash-mix (hash-mix 1 (bytevector-u32-ref bv 0 (endianness little))) (bytevector-u32-ref bv 4 (endianness little)))))]
-          [(eq? x jnil) 2]
-          [(eq? x #t) 3]
-          [(eq? x #f) 4]
-          [(string? x) (hash-str 5 x)]
-          [(symbol? x) (hash-str 6 (symbol->string x))]
-          [(jkw? x) (hash-str 7 (jkw-name x))]
-          [(or (vector? x) (pair? x) (null? x))
-           (hash-fin (fold-left (lambda (h e) (hash-mix h (hash32 e))) (hash-mix 8 0) ($->list x)))]
-          [(struct? x)
-           (let-values ([(ks vs) (hashtable-entries x)])
-             (let ([n (vector-length ks)])
-               (let loop ([i 0] [h (hash-mix 9 n)])   ; a sum, whatever the order of the entries
-                 (if (fx= i n)
-                     (hash-fin (fxlogand h #xffffffff))
-                     (loop (fx+ i 1) (fx+ h (hash-fin (hash-mix (hash32 (vector-ref ks i)) (hash32 (vector-ref vs i))))))))))]
-          ;; janet_int64_hash: the 64 bits, so equal boxes hash alike.
-          [(jint? x) (let ([u (wrap-u64 (jint-v x))])
-                       (hash-fin (hash-mix (hash-mix 11 (bitwise-and u #xffffffff)) (bitwise-arithmetic-shift-right u 32))))]
-          [else (hash-fin (hash-mix 10 (bitwise-and (object-address x) #xffffffffffff)))]))
-  (define ($hash x) (let ([h (hash32 x)]) (if (>= h #x80000000) (- h #x100000000) h)))
+  (define ($hash x) (janet-hash x))
   (define ($abstract? x) (fx= (type-rank x) 14))
   (define-cfun ($bytes? x) (1 1 any) (byte-seq? x))
   (define-cfun ($indexed? x) (1 1 any) (indexed-seq? x))
@@ -7607,13 +7680,11 @@
                    (when m (with-mutex protos-lock (hashtable-set! tuple-maps b m)))
                    b)
                  v))]
-          [(jarray? form) (list->jarray (map-in-order (lambda (e) ($call f e)) ($->list form)))]
+          [(jarray? form) ($map f form)]
           [(hashtable? form)
            (let ([t (new-table)])
-             (vector-for-each (lambda (k) (let* ([k2 ($call f k)] [v2 ($call f (hashtable-ref form k jnil))])
-                                            (unless (or (ignored-key? k2) (eq? v2 jnil)) (hashtable-set! t (jkey k2) v2))))
-                              (hashtable-keys form))
-             (if (table? form) t (hashtable-copy t #f)))]
+             (each-key form (lambda (k) (let* ([k2 ($call f k)] [v2 ($call f (tref form k jnil))]) ($put t k2 v2))))
+             (if (table? form) t (freeze-new-table! t)))]
           [else form]))
   (define-cfun ($string/check-set set s) (2 2 bytes bytes)
     (let ([allowed (string-of 0 set)])
@@ -7969,8 +8040,7 @@
 
   ;; ---- weak tables, GC, locks ---------------------------------------------------
   ;; Weak-key tables are Chez weak eqv tables (the collector drops entries whose key died);
-  ;; keys compare by eqv, which agrees with Janet for keywords, symbols, numbers and reference
-  ;; types. Weak values and weak arrays (array/weak) are weak only across gccollect: it
+  ;; keys compare by eqv, or by value through weak-key. Weak values and weak arrays (array/weak) are weak only across gccollect: it
   ;; swaps each such slot for a weak pair, collects, and puts back the survivors (a dead
   ;; array slot becomes nil, a dead table value drops its entry), as Janet's sweep does.
   ;; weak-kinds records each weak container's kind so marshal can write its weak tag.
@@ -9861,7 +9931,7 @@
   ;; a slot after it was written.
   (define (marshal-into port x rreg cycles? token-envs)
     (define late? #f)
-    (define seen-val (make-hashtable (lambda (v) (hash32 v)) jequal?))
+    (define seen-val (make-hashtable (lambda (v) (fxlogand (janet-hash v) #xffffffff)) jequal?))
     (define seen-ref (make-eq-hashtable))
     (define nextid 0)
     (define (byte! b) (put-u8 port b))
@@ -10188,7 +10258,7 @@
       (when (fx> n 0) (eos! (fx+ pos (fx- n 1))))
       (let ([o (make-bytevector n)]) (bytevector-copy! bv pos o 0 n) (set! pos (fx+ pos n)) o))
     (define (put-key! h k v)
-      (unless (or (eq? v jnil) (ignored-key? k)) (hashtable-set! h (jkey k) v)))
+      (unless (or (eq? v jnil) (ignored-key? k)) (tset! h (jkey k) v)))
     (define lookup-defs (make-eqv-hashtable))
     (define lookup-envs (make-eqv-hashtable))
     (define (read-u32s n)
