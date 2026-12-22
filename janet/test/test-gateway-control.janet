@@ -1173,6 +1173,31 @@
   (def v (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" ""}))
   (check (and (= "Fork of say one" (v "title")) (v "pending")) (string/format "%j" v)))
 
+(deftest "subscribe: the replay carries what was typed and still waits, steered or queued, and nothing a cell or an exit sent"
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(ev/sleep 30)" "yield_time_ms" 60000}}]})
+  (def sid (turn/new-session :cwd (workspace)))
+  (def r (turn/submit sid (turn/content-of "Run a long one")))
+  (wait-until |(find |(= "turn.tool_call_started" ($ "type")) (store/session-events (st) sid)))
+  (defn waiting []
+    (def c (attach sid))
+    (def f (wait-until |(find |(get-in $ ["payload" "replay_chunk_final"]) (c :frames))))
+    ((c :close))
+    (get-in f ["payload" "pending_prompts"]))
+  (check (deep= @[] (array ;(waiting))) "nothing waits yet")
+  (turn/submit sid (turn/content-of "say later") :command-id "c-q")
+  (turn/steer sid (r :turn_id) (turn/content-of "also say blue") :command-id "c-s")
+  (turn/steer sid (r :turn_id) (turn/content-of "a teammate's word") :command-id "team-1" :source {"kind" "team" "id" "t"})
+  (turn/submit sid (turn/content-of "a goal's turn") :command-id "goal-1" :source {"kind" "goal" "id" "g"})
+  (turn/wake sid "an eval ended")
+  (check (deep= @[@{"prompt_id" "c-s" "text" "also say blue" "steer" true} @{"prompt_id" "c-q" "text" "say later" "steer" false}]
+                (array ;(waiting)))
+         (string/format "%j" (waiting)))
+  (check (= "accepted" ((turn/withdraw sid "c-q") :status)) "the id named takes the prompt back")
+  (check (deep= ["also say blue"] (tuple ;(map |($ "text") (waiting)))) "and it waits no more")
+  (turn/withdraw sid "goal-1")
+  (turn/cancel sid (r :turn_id))
+  (turn/await-turn sid (r :turn_id) 10))
+
 ((m :close))
 (deftest "the store's sessions: a rename is no activity, and a prompted session says so"
   (def st (store/open (util/path-join (scratch-home "store-activity") "history.jsonl")))

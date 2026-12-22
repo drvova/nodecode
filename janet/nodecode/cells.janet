@@ -1121,7 +1121,7 @@
 (evolve/expose 'submit-turn
                (fn [sid text &named command-id source steer]
                  (if steer
-                   (let [r (turn/steer sid steer (turn/content-of text) :command-id command-id)]
+                   (let [r (turn/steer sid steer (turn/content-of text) :command-id command-id :source source)]
                      (if (= "accepted" (r :status)) r
                        (turn/submit sid (turn/content-of text) :command-id command-id :source source)))
                    (turn/submit sid (turn/content-of text) :command-id command-id :source source)))

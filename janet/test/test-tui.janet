@@ -4626,4 +4626,29 @@ print(json.dumps({"seen": seen}))
   (check (not (some |(string/find "|" ($ :text)) long)) "no raw pipe")
   (check (deep= @["either way |" "|---|"] (map |($ :text) (md/markdown-llines "either way |\n|---|" :width 60))) "prose stays prose"))
 
+(deftest "a session reopened mid-turn shows its queued and steered prompts, and a stop gives them back"
+  (def sent @[])
+  (def model (m/make-model :session-id "s-1" :client @{:session-id "s-1" :conn @{:send (fn [f] (array/push sent f))}}))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 120 36))
+  (defn payload [p] (frame/update model @{:type :gateway-frame :frame {"payload" p}}) (frame/update model (msg/tick)))
+  (defn shown? [s] (some |(string/find s $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (frame/switch-session model "s-2")
+  (frame/switch-session model "s-1")
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+            "pending_prompts" [{"prompt_id" "c-s" "text" "also say blue" "steer" true}
+                               {"prompt_id" "c-q" "text" "say later" "steer" false}]
+            "accumulated_frames" [{"event" (ev "turn.started" {"model" "m1" "provider" "mock"} "t1")}
+                                  {"event" (ev "turn.input_committed" {"content" "run it" "disposition" "started" "role" "user"} "t1")}]})
+  (check (shown? "joins the turn: also say blue") "the steer shows")
+  (check (shown? "queued: say later") "the queued prompt shows")
+  (check (shown? "1 queued prompt") "and is counted")
+  (def [_ cmd] (frame/update model (msg/key :escape)))
+  (cmd)
+  (check (= "say later" (editor/value (model :editor))) (editor/value (model :editor)))
+  (check (deep= @["withdraw_prompt" "cancel_turn"] (map |(get-in $ ["command" "type"]) sent)) (string/format "%q" sent))
+  (check (= "c-q" (get-in sent [0 "command" "prompt_id"])) "withdrawn under the id the replay gave")
+  (payload {"type" "session_stream_event" "frame" {"event" (ev "turn.cancelled" {} "t1")}})
+  (check (= "also say blue\n\nsay later" (editor/value (model :editor))) (string "the untaken steer comes back too: " (editor/value (model :editor)))))
+
 (finish)

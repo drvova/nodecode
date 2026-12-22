@@ -1117,6 +1117,10 @@
       (when (or (nil? (p "replay_chunk_index")) (p "replay_chunk_final")) (mark-fork))
       # The replay's last chunk says what the session spent: its own rounds.
       (when-let [spent (p "session_usage")] (when (dictionary? spent) (ig/adopt-session-spend (model :state) spent)))
+      # And what was typed and still waits, steered or queued: shown under the
+      # bar as before the session was left, for Esc and Up to give back.
+      (each q (or (p "pending_prompts") [])
+        (ig/ingest-pending-input-fact (model :state) (q "text") :prompt-id (q "prompt_id") :steer (q "steer")))
       (put model :replaying false)
       # A fork was forked after a turn: one opened with none on its chain
       # was rewound to its start, how many turns back is not said.

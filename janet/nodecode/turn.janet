@@ -1025,14 +1025,17 @@
 
 (set wake-hook wake)
 
-(defn steer [sid expected content &named command-id]
+(defn steer
+  "Add CONTENT to SID's running turn, EXPECTED by its id: taken at its next
+  round.  SOURCE is a cell's provenance, as submit's is."
+  [sid expected content &named command-id source]
   (def r (rt sid))
   (def turn (r :turn))
   (cond
     (nil? turn) {:status "rejected" :code "no_turn" :message "no turn is running"}
     (not= expected (turn :id)) {:status "rejected" :code "turn_mismatch"
                                 :message (string "the running turn is " (turn :id))}
-    (do (array/push (turn :steer) {:content content :command-id command-id :kind "steer"})
+    (do (array/push (turn :steer) {:content content :command-id command-id :kind "steer" :source source})
       {:status "accepted" :turn_id (turn :id)})))
 
 (defn cancel [sid turn-id &named retract]
@@ -1062,6 +1065,18 @@
     {:status "rejected" :code "no_prompt" :message (string "no queued prompt " prompt-id)}))
 
 (defn running-turn [sid] (get (rt sid) :turn))
+
+(defn pending-prompts
+  "What people typed that waits on SID: the lines its running turn has not
+  taken yet (steer true), then the prompts queued behind it, oldest first,
+  each under the id withdraw knows it by.  A wake and what a cell sent (a
+  :source, a kind of its own) are no one's words to give back."
+  [sid]
+  (def r (rt sid))
+  (defn typed [entries kind]
+    (seq [e :in entries :when (and (e :command-id) (= kind (e :kind)) (nil? (e :source)) (not (e :resumed)))]
+      @{"prompt_id" (e :command-id) "text" (util/text-of-blocks (e :content) "\n") "steer" (= kind "steer")}))
+  [;(typed (or (get (r :turn) :steer) []) "steer") ;(typed (r :queue) nil)])
 
 # ------------------------------------------------- turns a restart cut off
 # Upstream: session/lifecycle.lisp (RECOVER-INTERRUPTED-TURNS,

@@ -278,6 +278,8 @@
     # What the session spent is its own rounds', not the replay's: those
     # on turns off its chain count, a fork's parent's do not.
     (when final (put payload "session_usage" (store/session-spend st sid)))
+    # What was typed and still waits is in no fact a replay carries.
+    (when final (put payload "pending_prompts" (turn/pending-prompts sid)))
     (def frame @{"sequence" sequence "payload" payload "session_id" sid})
     (when final (put frame "cursor" head-cursor))
     (enqueue! client (json/encode frame))))
