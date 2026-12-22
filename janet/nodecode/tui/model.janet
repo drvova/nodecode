@@ -1071,7 +1071,7 @@
     :hover-row nil :hover-target nil :rail-hover false :tray-hover false
     :selection nil :selection-anchor nil :selection-dragged false
     :scrollbar-drag nil :pressed-row nil :pressed-link nil
-    :composer-status nil :toasts @[]
+    :composer-status nil :work-notes @[] :toasts @[]
     :overlays @[] :transcript-dirty false :projection nil
     :session-title nil :session-cwd nil :target nil :connection nil
     :home-tip nil :mark-glow nil

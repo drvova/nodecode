@@ -109,11 +109,13 @@
   height): it goes with that dialog, never left under the composer.
   WHILE-TURN: a word true only while a turn runs (a move refused until it
   stops): the turn's end takes it down.
+  STAYS: held whatever is typed, until another status takes its place or
+  Esc.
   TEXT may be a function of MODEL giving it (a title cut to the status
   row's room, titled-status): it is asked again at the width the status is
   painted at, so a status cut on a narrow window shows whole on a wider
   one."
-  [model text &named error-p title held ambient wrap about while-turn]
+  [model text &named error-p title held ambient wrap about while-turn stays]
   (def fit (when (function? text) text))
   (def text (if fit (fit model) text))
   (def text (and (bytes? text) (string/trimr text)))
@@ -142,7 +144,7 @@
          # until its answer replaces it, however long that takes: that is
          # the caller's text ending in an "…", never a cut made to fit.
          @{:text text :fit fit :error-p (truthy? error-p) :wrap (truthy? wrap)
-           :held (truthy? (or held error-p (string/find "\n" text) (string/has-suffix? "…" text)))
+           :stays (truthy? stays) :held (truthy? (or held stays error-p (string/find "\n" text) (string/has-suffix? "…" text)))
            :draft (composer-draft model) :born (os/clock :monotonic) :epoch (or (model :key-epoch) 0)
            :ambient (truthy? ambient) :about about :while-turn (truthy? while-turn)}))
   nil)
@@ -166,19 +168,38 @@
                :error-p (not info) :held true :while-turn while-turn)
   nil)
 
+(defn show-work
+  "Say TEXT, the work KEY this shell has under way (a clone, an import
+  read), until called again with no TEXT.  Another status or a dialog takes
+  its place a while; it is back once none stands, over an empty composer
+  and under a draft."
+  [model key &opt text]
+  (def notes (filter |(not= key ($ :work)) (model :work-notes)))
+  (when (= key (get (model :composer-status) :work)) (put model :composer-status nil))
+  (when text
+    # Ambient: no answer to a dialog opened over it, whose keys stay.
+    (show-status model text :held true :ambient true)
+    (array/push notes (put (model :composer-status) :work key)))
+  (put model :work-notes notes)
+  nil)
+
 (defn active-status
-  "The composer status while it stands, else nil: news stands its :for
-  seconds (5 unless said), a note about a dialog while that dialog is open."
+  "The composer status while it stands, else the work under way last said
+  (show-work), else nil: news stands its :for seconds (5 unless said), a
+  note about a dialog while that dialog is open."
   [model]
-  (when-let [s (model :composer-status)]
-    (if (cond (and (s :about) (not= (s :about) (model :dialog))) false
-              (s :held)
-              # Held under its draft; one with a window (the exit guard's) for that long only.
-              (and (= (s :draft) (composer-draft model))
-                   (or (nil? (s :for)) (< (- (os/clock :monotonic) (s :born)) (s :for))))
-              (< (- (os/clock :monotonic) (s :born)) (or (s :for) 5)))
-      s
-      (do (put model :composer-status nil) nil))))
+  (def s (model :composer-status))
+  (if (and s
+           (cond (s :work) true
+                 (and (s :about) (not= (s :about) (model :dialog))) false
+                 (s :stays) true
+                 (s :held)
+                 # Held under its draft; one with a window (the exit guard's) for that long only.
+                 (and (= (s :draft) (composer-draft model))
+                      (or (nil? (s :for)) (< (- (os/clock :monotonic) (s :born)) (s :for))))
+                 (< (- (os/clock :monotonic) (s :born)) (or (s :for) 5))))
+    s
+    (let [work (last (model :work-notes))] (put model :composer-status work) work)))
 
 (defn status-width
   "The columns a status over MODEL's empty composer has for one of its lines."

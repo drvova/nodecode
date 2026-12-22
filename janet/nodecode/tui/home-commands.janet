@@ -836,10 +836,10 @@
 
 (defn- run-remote
   "Run WORDS, an install or an update, off the loop, for its git waits on a
-  remote: `DOING WHAT · Esc stops it' stands as the status, Esc (or Ctrl+C on
-  an empty composer) ends git, and THEN gets (MODEL OK VALUE), VALUE the
-  answer or the refusal raised.  One runs at a time: another is given back
-  to THEN refused."
+  remote: `DOING WHAT · Esc stops it' stands as work under way, Esc (or
+  Ctrl+C on an empty composer) ends git, and THEN gets (MODEL OK VALUE),
+  VALUE the answer or the refusal raised.  One runs at a time: another is
+  given back to THEN refused."
   [model words command doing what then]
   (if-let [work (model :under-way)]
     (then model false (string "still " (work :doing) ": Esc stops it, or run this once it is done"))
@@ -850,17 +850,20 @@
       (put work :stop (fn [model]
                         (put work :stopped true)
                         (put model :under-way nil)
+                        (composer/show-work model :under-way)
                         (end-git)
                         (say-late model (fn [m] (composer/titled-status m (string "Stopped " (string/ascii-lower doing) " ") what "")))))
       (put model :under-way work)
-      (composer/show-status model (fn [m] (composer/titled-status m (string doing " ") what " · Esc stops it")) :held true)
+      (composer/show-work model :under-way (fn [m] (composer/titled-status m (string doing " ") what " · Esc stops it")))
       (dialog/off-loop
         model
         (fn [] (try [true (profiles/profile-command words :command command :runs shell-runs
                                                     :started (fn [proc] (put work :proc proc) (when (work :stopped) (end-git))))]
                  ([e] [false e])))
         (fn [model [ok v]]
-          (unless (work :stopped) (put model :under-way nil))
+          (unless (work :stopped)
+            (put model :under-way nil)
+            (composer/show-work model :under-way))
           # Stopped, its failure is no news; done before the stop reached it, its answer is.
           (when (or ok (not (work :stopped))) (then model ok v)))))))
 
@@ -1048,9 +1051,7 @@
                 (def said (if ok v (profile-line-refusal v)))
                 (cond (not (unoccupied? model)) (say-late model said :error-p (not ok))
                       ok (open-profiles model :notice said)
-                      # Another clone's status, when that is why, stays.
-                      (do (unless (model :under-way) (composer/show-status model nil))
-                        (dialog/dialog-input-refuse field said)
+                      (do (dialog/dialog-input-refuse field said)
                         (dialog/set-dialog model field)))))
   nil)
 
@@ -1286,6 +1287,45 @@
           (text/wrap l room :hang (min (first lead) (div room 2)) :soft true)))))
     (map |[(lay/seg :text $ :tone :muted)] rows)))
 
+(defn- open-import-preview
+  "The preview TEXT of the import REQUEST reads, NAMED as the operator
+  knows its source, landing on Import."
+  [model text named request]
+  # A plan that lands nothing (an empty folder) offers no Import: only the
+  # way out.
+  (def landing (pos? (first (setup/summary-counts text))))
+  (def d (dialog/open-picker-dialog
+    model "Import"
+    (if landing
+      [(row :label "Import" :value true :detail "land it as planned") (row :label "Not now" :value false)]
+      [(row :label "Close" :value false :detail "nothing here to bring over")])
+    (fn [model yes]
+      (when yes
+        (show model (string "Bringing " (text/clip-path named (- (composer/status-width model) 15)) " over…"))
+        (admin-call model "import" [request true]
+                    (fn [model text error-p] (show model text :error-p error-p :title "/import"))))
+      nil)
+    :kind :import :context (string " " named)
+    # A plan taller than the window scrolls: what Import would land is read
+    # before it lands.
+    :summary-scrolls true
+    # It lands keys, memory and skills: nothing until asked, so a stray
+    # Enter brings nothing over.
+    :selection (if landing 1 0)
+    # Each line whole, wrapped to the panel again after a resize: a path cut
+    # short says nothing of what would land.
+    :on-width (fn [d panel]
+                (def room (dialog/docked-panel-room panel))
+                (unless (= room (d :plan-room))
+                  (put d :plan-room room)
+                  # The folder beside the title, shortened from
+                  # its middle to the row: a narrow window keeps it.
+                  (put d :context (string " " (text/clip-path named (max 8 (- room (length " Import  "))))))
+                  (def parts (import-plan-parts text room))
+                  (put d :summary-breaks (reduce |(array/push $0 (+ (last $0) (length $1))) @[0] parts))
+                  (put d :summary-rows (array/concat @[] ;parts))))))
+  ((d :on-width) d (max 8 (model :term-width))))
+
 (defn import-preview
   "Read SOURCE's plan (NAMED as the operator knows it) off the loop, show it,
   and land it on Import; TYPED, the /import line as typed, a refusal puts
@@ -1322,10 +1362,13 @@
             (show model why :error-p true)))
     (do
       (put model :import-reading named)
-      (show model (string "Reading " (text/clip-path named (- (composer/status-width model) 9)) "…"))
+      (put model :import-ready nil)
+      (composer/show-work model :import (fn [m] (string "Reading " (text/clip-path named (- (composer/status-width m) 9)) "…")))
       (admin-call model "import" [request false]
                   (fn [model text error-p]
                     (put model :import-reading nil)
+                    # The answer takes the reading's status down.
+                    (composer/show-work model :import)
                     (if error-p (let [width (composer/status-width model)
                                       # SAID at the most room in which its paths stand whole
                                       # within the status's two rows; past that they give
@@ -1373,56 +1416,31 @@
                                             (string "Could not import " named ": " text))]
                                   (cond
                                     typed (composer/refuse-line model typed why)
-                                    # The reading's status goes: the field says why
-                                    # (unless another dialog opened meanwhile).
+                                    # The field says why (unless another dialog opened meanwhile).
                                     (and field (nil? (dialog/current model)))
-                                    (do (composer/show-status model nil)
-                                        (dialog/dialog-input-refuse field why)
+                                    (do (dialog/dialog-input-refuse field why)
                                         (dialog/set-dialog model field))
                                     (show model why :error-p true)))
-                      (do
-                      # The preview answers the reading: its status goes (show
-                      # skips an empty text, so it is cleared here).
-                      (composer/show-status model nil)
-                      # A plan that lands nothing (an empty folder) offers no
-                      # Import: only the way out.
-                      (def landing (pos? (first (setup/summary-counts text))))
-                      (def d (dialog/open-picker-dialog
-                        model "Import"
-                        (if landing
-                          [(row :label "Import" :value true :detail "land it as planned") (row :label "Not now" :value false)]
-                          [(row :label "Close" :value false :detail "nothing here to bring over")])
-                        (fn [model yes]
-                          (when yes
-                            (show model (string "Bringing " (text/clip-path named (- (composer/status-width model) 15)) " over…"))
-                            (admin-call model "import" [request true]
-                                        (fn [model text error-p] (show model text :error-p error-p :title "/import"))))
-                          nil)
-                        :kind :import :context (string " " named)
-                        # A plan taller than the window scrolls: what Import
-                        # would land is read before it lands.
-                        :summary-scrolls true
-                        # It lands keys, memory and skills: nothing until asked,
-                        # so a stray Enter brings nothing over.
-                        :selection (if landing 1 0)
-                        # Each line whole, wrapped to the panel again after a
-                        # resize: a path cut short says nothing of what would land.
-                        :on-width (fn [d panel]
-                                    (def room (dialog/docked-panel-room panel))
-                                    (unless (= room (d :plan-room))
-                                      (put d :plan-room room)
-                                      # The folder beside the title, shortened from
-                                      # its middle to the row: a narrow window keeps it.
-                                      (put d :context (string " " (text/clip-path named (max 8 (- room (length " Import  "))))))
-                                      (def parts (import-plan-parts text room))
-                                      (put d :summary-breaks (reduce |(array/push $0 (+ (last $0) (length $1))) @[0] parts))
-                                      (put d :summary-rows (array/concat @[] ;parts))))))
-                      ((d :on-width) d (max 8 (model :term-width))))))))))
+                      # A draft being typed, or another dialog, is not covered:
+                      # its next Enter would answer the preview.
+                      (if (unoccupied? model)
+                        (open-import-preview model text named request)
+                        (do
+                          (put model :import-ready (fn [model] (open-import-preview model text named request)))
+                          (composer/show-status
+                            model (fn [m] (def tail " is ready: /import opens it")
+                                    (string "Preview of " (text/clip-path named (max 8 (- (composer/status-width m) (length "Preview of ") (length tail)))) tail))
+                            :stays true)))))))))
 
 (defn open-import
-  "/import: where to read from -- each coding agent's home found here, or a
+  "/import: the preview that came while a draft was typed, when one waits;
+  else where to read from -- each coding agent's home found here, or a
   folder -- then the preview, then Import."
   [model]
+  (when-let [open-ready (model :import-ready)]
+    (put model :import-ready nil)
+    (composer/show-status model nil)
+    (break (open-ready model)))
   (def found (try (worlds/detect) ([_] @[])))
   (var agents nil)
   (set agents (dialog/open-picker-dialog
