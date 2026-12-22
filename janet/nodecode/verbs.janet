@@ -77,7 +77,10 @@
   (when (and (string? word) (pos? (length word)))
     (def candidates (distinct candidates))
     (def allowed (max 1 (math/floor (/ (length word) 3))))
+    # Lengths further apart than that rule a candidate out: a pasted text is
+    # never measured letter by letter against every name.
     (def scored (seq [c :in candidates
+                      :when (<= (math/abs (- (length word) (length c))) allowed)
                       :let [dist (edit-distance word c)]
                       :when (<= dist allowed)]
                   [dist c]))
@@ -370,6 +373,8 @@
     (string usage " (not " words ")")
     (said-by command (string (if as-written verb (string/ascii-lower verb)) " does not take " words ": " usage))))
 
+(def- most-choice-words "More words than any choice, a model's or a theme's name too, is spelled with." 12)
+
 (defn leading-choice
   "The choice WORDS open with when they run past it: the longest run of
   their first words, short of all of them, that NAMES? takes (`7 days' of
@@ -377,7 +382,7 @@
   after it -- what extra-words-text says -- or nil when no run is a choice."
   [words names?]
   (var found nil)
-  (loop [k :down-to [(dec (length words)) 1] :until found]
+  (loop [k :down-to [(min most-choice-words (dec (length words))) 1] :until found]
     (def lead (string/join (array/slice words 0 k) " "))
     (when (names? lead) (set found [(string/ascii-lower lead) (array/slice words k)])))
   found)

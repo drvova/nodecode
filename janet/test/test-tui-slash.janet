@@ -7113,4 +7113,20 @@
     (check (= "Theme: Komorebi" (status-said model)) (status-said model))
     (check (= "Komorebi" (string (slurp file))) "saved")))
 
+(deftest "slash: a sentence or a paste after a command's name is refused at once, a slip and a choice with words after it still named"
+  (def text (string/repeat "the older turns about the parser and the tests " 20))
+  (def took (os/clock :monotonic))
+  (check (deep= [nil nil] (verbs/resolve-choice text ["all" "half" "a quarter" "three quarters"])) "no choice is near it")
+  (check (nil? (verbs/leading-choice (util/words text) |(first (verbs/resolve-choice $ usage/range-words)))) "none opens it")
+  (check (= "status" (first (verbs/nearest-words "stauts" ["stats-of-the-week" "status"]))) "a slip is named")
+  (check (deep= ["7 days" (util/words text)]
+                (verbs/leading-choice ["7" "Days" ;(util/words text)] usage/range-lead)) "a range, then the words after it")
+  (def model (frame-model 100 30))
+  (each line ["/usage " "/themes "]
+    (editor/reset (model :editor))
+    (commands/execute-slash-command model (string line text))
+    (check (string/find "named “the older turns" (status-said model)) (status-said model)))
+  (def seconds (- (os/clock :monotonic) took))
+  (check (< seconds 2) (string "940 characters, each command: " seconds " s")))
+
 (finish)
