@@ -160,7 +160,7 @@
   (check (frame-carries? model "Paste the key first") "an empty key is refused, as an empty channel token is")
   (type-string model "s")
   (check (not (frame-carries? model "Paste the key first")) "an edit clears the refusal")
-  (check (frame-carries? model "Connect keyed API key") "the title says whose key")
+  (check (frame-carries? model "Connect keyed · API key") "the title says whose key")
   (check (frame-carries? model "Kept in a 0600 file, never shown.") "and the field's line is back")
   (press model :escape)
   (check (= providers (dialog/current model)) "Esc is back on the same list")
@@ -991,7 +991,7 @@
   (choose model "google")
   (def rows (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
   (def text (string/join rows "\n"))
-  (check (rows-carry? rows "Connect google API key") text)
+  (check (rows-carry? rows "Connect google") text)
   (check (rows-carry? rows "never shown.") (string "how the key is kept is read to its end:\n" text))
   (check (not (rows-carry? rows "more line")) text)
   (check (rows-carry? rows "aistudio.google.com") (string "where to get a key still shows:\n" text))
@@ -1617,6 +1617,19 @@
       (type-string model "x")
       (check (not (frame-carries? model "Paste the bot token")) (string w "x" h ": an edit clears it"))
       (check (frame-carries? model "Bot token  *") "the field takes the typing")
+      (press model :escape))))
+
+(deftest "connect: the key step's title names the provider on a narrow panel, a refusal under the field included"
+  (configure {})
+  (each [w h] [[28 10] [30 12] [32 12] [34 12]]
+    (each name ["openai" "openrouter"]
+      (def model (session-model w h))
+      (models/open-connect-dialog model (fn [model p] nil))
+      (choose model name)
+      (press model :enter)
+      (def rows (map |(string/trim (mouse/plain-frame-row $)) (frame/compose-frame model)))
+      (check (rows-carry? rows (string "Connect " name)) (string w "x" h ":\n" (string/join rows "\n")))
+      (press model :escape)
       (press model :escape))))
 
 (finish)

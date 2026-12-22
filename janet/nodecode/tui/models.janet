@@ -214,7 +214,7 @@
   (defn ask-key [model name spec]
     # Whose key is in the title's row, so a short panel's rows are left to
     # the line under the field.
-    (def d (dialog/picker-dialog :title "Connect" :kind :connect :context (string name " API key")
+    (def d (dialog/picker-dialog :title "Connect" :kind :connect :context (string name " · API key")
                                  :input-label "API key" :input-secret true
                                  # Under the field, where it wraps: where to get a key is what matters.
                                  # How the key is kept is said there too, as channel setup

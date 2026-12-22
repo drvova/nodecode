@@ -1778,11 +1778,15 @@
            ;(if (and (not tabs) (pos? (length (dialog :context))))
               # A context too long for the row loses whole " · " parts from
               # its end, not a cut that leaves half a clock or a lone arrow.
+              # The first part, what the panel is about (a home, a
+              # provider), is cut with its mark rather than left out, where
+              # that keeps enough of it to read.
               (let [left (- room (lay/segs-display-width title))
                     parts (string/split " · " (dialog :context))
                     fits (find |(<= (theme/text-display-width $) left)
-                               (seq [n :down-to [(length parts) 1]] (string/join (array/slice parts 0 n) " · ")))]
-                (if fits [(seg :text fits :tone :muted)] []))
+                               (seq [n :down-to [(length parts) 1]] (string/join (array/slice parts 0 n) " · ")))
+                    shown (or fits (when (>= left 6) (text/clip (first parts) left)))]
+                (if shown [(seg :text shown :tone :muted)] []))
               [])]
           # A title too long for the row says it was cut: `Shortcuts (7' would read as seven.
           surface :col 0 :mark dialog-row-overflow-mark

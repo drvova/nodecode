@@ -6340,4 +6340,17 @@ print(json.dumps(res))
   (frame/note-rewound-start model)
   (check (not (noted?)) "nor comes back"))
 
+(deftest "/profile's actions name the home on a narrow panel, cut with its mark rather than left out"
+  (profiles/create-profile "client-research")
+  (def model (frame-model 30 10))
+  (run-line model "/profile")
+  (dialog/picker-reseat-selection (dialog/current model) "client-research")
+  (press model :right)
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (peg/find '(* "Profiles" (some " ") "client-" (some (if-not (set " \n") 1))) (screen)) (screen))
+  (frame/update model (msg/window-size 34 12))
+  (check (peg/find '(* "Profiles" (some " ") "client-research") (screen)) (screen))
+  (dialog/set-dialog model nil)
+  (util/rm-rf (paths/profile-home "client-research")))
+
 (finish)
