@@ -11,6 +11,7 @@
 
 (import ../theme)
 (import ../syntax)
+(import ../../term/width)
 (import ../../util)
 (import ../../paths)
 (import ../../ui/table)
@@ -358,8 +359,24 @@
           [angled (destination-end from false) (destination-end from true)])))
 
 (def- entities
-  "The HTML entities drawn as their characters."
-  {"lt" "<" "gt" ">" "amp" "&" "quot" "\"" "apos" "'" "#39" "'" "#124" "|" "nbsp" " "})
+  "The named HTML entities drawn as their characters."
+  {"lt" "<" "gt" ">" "amp" "&" "quot" "\"" "apos" "'" "nbsp" " "
+   "lsquo" "‘" "rsquo" "’" "ldquo" "“" "rdquo" "”" "laquo" "«" "raquo" "»"
+   "mdash" "—" "ndash" "–" "hellip" "…" "middot" "·" "bull" "•"
+   "larr" "←" "rarr" "→" "uarr" "↑" "darr" "↓" "harr" "↔" "lArr" "⇐" "rArr" "⇒"
+   "times" "×" "divide" "÷" "plusmn" "±" "minus" "−" "le" "≤" "ge" "≥" "ne" "≠" "asymp" "≈" "infin" "∞"
+   "deg" "°" "copy" "©" "reg" "®" "trade" "™" "sect" "§" "para" "¶" "euro" "€" "pound" "£" "yen" "¥" "cent" "¢"})
+
+(defn- entity-text
+  "What the HTML entity NAME (`rarr', `#8594', `#x2192') is drawn as, nil
+  for one unknown or with nothing to see: a control or a zero-width one."
+  [name]
+  (if-let [[cp] (peg/match ~(* "#" (+ (* (set "xX") (number (between 1 6 :h) 16)) (number (between 1 7 :d) 10)) -1) name)]
+    (when (and (<= 32 cp 0x10FFFF) (not (<= 0xD800 cp 0xDFFF)))
+      (def ch (width/encode cp))
+      (cond (= cp 0xA0) " "
+            (and (not (text/control-at ch 0)) (pos? ((text/char-width-at ch 0) 0))) ch))
+    (entities name)))
 
 (def- glob-name
   "A star beside a _ in a file pattern, `*_test.go' or `test_*.py' (from
@@ -427,8 +444,8 @@
   _em_, ***both***, ~~strike~~, escapes, [text](url) and <url> links, bare
   URLs, paths, and strict <span style=\"color:#RRGGBB\"> regions, over the
   lines TEXT holds.  A span's :shown is the text drawn in its place: an
-  entity's character, and in a table's CELL a <br>'s line break."
-  [text start &opt cell]
+  entity's character, or the line break of a <br>, which is :broken there."
+  [text start]
   (def len (length text))
   # What is drawn or hidden as it stands, and the marks around styled runs:
   # an opening one has the :style it starts, a closing one :closes it.
@@ -524,17 +541,19 @@
       60 (let [[color-end rgb] (or (color-open text pos) [])
                region (and (prefix-at? text pos "</span>") (innermost :color))
                [link-end destination] (or (autolink text pos) [])
-               br-end (and cell (first (or (peg/match ~(* "<" (set "bB") (set "rR") (any " ") (? "/") ">" ($)) text pos) [])))]
+               br-end (first (or (peg/match ~(* "<" (set "bB") (set "rR") (any " ") (? "/") ">" (any " ") ($)) text pos) []))]
            (cond color-end (open :color color-end :style {:tone (theme/vstyle :fg rgb)})
                  region (close region (+ pos 7) ((opened region) :style))
                  link-end (do (piece pos (inc pos) :hidden true)
                             (piece (inc pos) (dec link-end) :tone :link :underline true :link (markdown-target-uri destination))
                             (piece (dec link-end) link-end :hidden true)
                             (set pos link-end))
-                 br-end (do (piece pos br-end :shown "\n") (set pos br-end))
+                 # One that ends its line adds no other break to that line's.
+                 br-end (do (if (index-of (get text br-end) [nil 10]) (piece pos br-end :hidden true) (piece pos br-end :shown "\n" :broken true))
+                          (set pos br-end))
                  (++ pos)))
       38 (if-let [[name end] (peg/match ~(* "&" (<- (some (+ :w "#"))) ";" ($)) text pos)
-                  shown (entities name)]
+                  shown (entity-text name)]
            (do (piece pos end :shown shown) (set pos end))
            (++ pos))
       33 (if (= 91 (get text (inc pos))) (open :label (+ pos 2) :image true) (++ pos))
@@ -591,8 +610,8 @@
 
 (defn- inline
   "[text spans] of SOURCE's inline markdown, each :shown text in its place."
-  [source &opt cell]
-  (def spans (inline-spans source 0 cell))
+  [source]
+  (def spans (inline-spans source 0))
   (if (some |($ :shown) spans)
     (let [out @""]
       (var from 0) (var moved 0)
@@ -613,6 +632,15 @@
   [spans from to]
   (seq [s :in spans :when (and (< (s :start) to) (> (s :end) from))]
     (merge s {:start (- (max from (s :start)) from) :end (- (min to (s :end)) from)})))
+
+(defn- broken-lines
+  "TEXT and its SPANS as [text spans] for each of its lines."
+  [text spans]
+  (var from 0)
+  (seq [line :in (string/split "\n" text)]
+    (def at from)
+    (set from (+ at (length line) 1))
+    [line (spans-within spans at (dec from))]))
 
 (defn token-spans "Styled spans for syntax TOKENS." [tokens]
   (seq [[s e kind] :in tokens :let [tone (syntax/token-tone kind)] :when tone] (mspan s e :tone tone)))
@@ -655,7 +683,7 @@
     (map |(string/trim (string/replace-all "\\|" "|" (string/join $ "")) " ") cells)))
 
 (defn table-cell "CELL as [text spans], hidden markers removed, a line break for each <br>." [cell]
-  (compact-inline-text ;(inline cell true)))
+  (compact-inline-text ;(inline cell)))
 
 (def min-table-key-value-width 8)
 
@@ -735,15 +763,13 @@
   spans] per row, trimmed at both ends, a word wider than the column broken
   inside it."
   [[text spans] width]
-  (var from 0)
   (def rows @[])
-  (each line (string/split "\n" text)
+  (each [line line-spans] (broken-lines text spans)
     (each [a0 b] (text/break-fragments line width width :soft true)
       (def raw (string/slice line a0 b))
-      (def a (+ from a0 (- (length raw) (length (string/triml raw " ")))))
+      (def a (+ a0 (- (length raw) (length (string/triml raw " ")))))
       (def t (string/trim raw " "))
-      (array/push rows [t (spans-within spans a (+ a (length t)))]))
-    (+= from (inc (length line))))
+      (array/push rows [t (spans-within line-spans a (+ a (length t)))])))
   rows)
 
 (defn- cell-line-rows
@@ -967,18 +993,30 @@
     (var from 0)
     # The first of SPANS that ends in the line or after it.
     (var at 0)
-    (each {:line l :head head :marks marks :plain plain} paragraph
+    (defn draw [l head marks plain broken]
+      # The next line of TEXT as L, HEAD and MARKS before it; where a <br>
+      # broke it the rest goes on in an lline of its own, BROKEN's fields.
       (def to (or (string/find "\n" text from) (length text)))
       # A line's indent takes no style: a bold run's ground starts at its words.
       (def shown (string/slice text from to))
       (def words (- to (length (string/triml shown " "))))
       (while (and (< at (length spans)) (<= ((spans at) :end) from)) (++ at))
       (def below (do (var i at) (while (and (< i (length spans)) (< ((spans i) :start) to)) (++ i)) i))
+      (def rest (when (and (= to (get-in spans [below :start])) (get-in spans [below :broken])) (merge l {:broken true})))
       (put l :text (string head shown))
       (put l :spans (array/concat @[;marks] (map |(shifted-span $ (+ (length head) (- words from))) (spans-within (array/slice spans at below) words to))))
       (when-let [_ (and plain (not shadow)) lead ((lead-spans (l :text) (l :spans)) 1)]
         (merge-into l {:role :heading :hang 2 :gutter-tone :subheading :ground [:heading-band 1 (+ 3 lead 2) 36]}))
-      (set from (inc to)))
+      (set from (inc to))
+      (when rest
+        (array/insert result (inc (index-of l result)) rest)
+        (draw rest ;broken plain broken)))
+    (each {:line l :source source :head head :marks marks :depth depth :plain plain} paragraph
+      # What a <br> breaks off stands under the line's words, past its bars.
+      (def bars (string/repeat "▌ " depth))
+      (def under (+ (theme/text-display-width head) (- (* 2 depth)) (- (length source) (length (string/triml source " ")))))
+      (draw l head marks plain
+            [(string bars (string/repeat " " under)) (filter |(<= ($ :end) (length bars)) marks)]))
     (array/clear paragraph))
   (defn prose [source &named head marks depth starts plain fields]
     # Emit a line of prose: SOURCE after HEAD, in the open paragraph unless
@@ -991,13 +1029,13 @@
     (array/push result l)
     (array/push paragraph {:line l :source source :head head :marks (or marks []) :depth depth :index index :plain plain}))
   (defn heading [source level]
-    (def [text spans] (inline source))
     (def banded (and (< level 3) (not shadow)))
-    (emit :text text :tone (if banded :heading :subheading) :bold (< level 4) :underline (= level 1)
-          :role (if banded :heading :prose) :gutter-tone :subheading
-          :hang (if banded 2 0) :hang-mark (when banded (seg :text "▌" :tone :subheading))
-          :ground (and banded [(if (= level 1) :title-band :heading-band) 1 :text 36])
-          :spans spans))
+    (each [text spans] (broken-lines ;(inline source))
+      (emit :text text :tone (if banded :heading :subheading) :bold (< level 4) :underline (= level 1)
+            :role (if banded :heading :prose) :gutter-tone :subheading
+            :hang (if banded 2 0) :hang-mark (when banded (seg :text "▌" :tone :subheading))
+            :ground (and banded [(if (= level 1) :title-band :heading-band) 1 :text 36])
+            :spans spans)))
   (defn list-item [line [end task]]
     # [source head marks fields] of LINE's list item, END and TASK its
     # list-marker-end: its mark drawn, its hang.
@@ -1135,7 +1173,9 @@
     (if (and l (indexed? (l :role)) (= :ordinal ((l :role) 0)))
       (let [t (l :text)
             indent (do (var i 0) (while (and (< i (length t)) (= 32 (in t i))) (++ i)) i)]
-        (array/push run [l indent (- (or (string/find " " t indent) (length t)) indent)]))
+        # What a <br> broke off a numbered line stands as that line does.
+        (array/push run (if (l :broken) [l ;(slice (last run) 1)]
+                          [l indent (- (or (string/find " " t indent) (length t)) indent)])))
       (do (each [numbered indent w] run
             (put numbered :role [:ordinal (- (max ;(map |(if (= ($ 1) indent) ($ 2) 0) run)) w)]))
         (set run @[]))))

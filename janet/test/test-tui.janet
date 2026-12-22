@@ -4738,4 +4738,28 @@ print(json.dumps({"seen": seen}))
   (def one (map |(string/trimr ($ :text)) (md/markdown-llines "| Rule |\n|---|\n| a | b |" :width 60)))
   (check (deep= @["Rule" "a | b"] one) (string/format "a table of one column too: %q" one)))
 
+(deftest "markdown: named and numbered entities are drawn as their characters, and a <br> breaks its line"
+  (defn shown [src] (map lay/shown-text (md/markdown-llines src :width 100)))
+  (def src "Entities: x &rarr; y &mdash; z &hellip; &times; &#8594; &#x2192; &#39;&#124;")
+  (check (deep= @["Entities: x → y — z … × → → '|"] (shown src)) (string/format "%q" (shown src)))
+  (each src ["&nosuch; &#0; &#10; &#27; &#x9b; &#55296; &#x110000; &#8203; & &;" "`&rarr; a<br>b`" "\\<br>"]
+    (def want (string (peg/replace-all ~(set "`\\") "" src)))
+    (check (deep= @[want] (shown src)) (string/format "stays as written: %q" (shown src))))
+  (each [src want] [["First line<br>second line<br/>third." @["First line" "second line" "third."]]
+                    ["a<BR />\nb<br>" @["a" "b"]]
+                    ["a<br><br>b" @["a" "" "b"]]
+                    ["- a<br>b\n- c" @["• a" "  b" "• c"]]
+                    ["> - a<br>b" @["▌ • a" "▌   b"]]
+                    ["- a\n  b<br>c" @["• a" "  b" "  c"]]
+                    ["see **two<br>lines** x" @["see two" "lines x"]]
+                    ["## a<br>b" @["a" "b"]]
+                    ["| A |\n|---|\n| x<br> |" @["A" "x"]]]
+    (check (deep= want (shown src)) (string/format "%q: %q" src (shown src))))
+  (def bold (map |(map (fn [s] (string/slice ($ :text) (s :start) (s :end))) (filter |($ :bold) ($ :spans))) (md/markdown-llines "see **two<br>lines** x" :width 60)))
+  (check (deep= @[@["two"] @["lines"]] bold) (string/format "bold goes on past it: %q" bold))
+  # A numbered item's second line stands under its first one's words.
+  (def rows (map string/trimr ((lay/llines-rows (md/markdown-llines "9. a<br>b\n10. c" :width 60) 60) 1)))
+  (defn col [word] (some |(string/find word $) rows))
+  (check (= (col "a") (col "b") (col "c")) (string/format "%q" rows)))
+
 (finish)
