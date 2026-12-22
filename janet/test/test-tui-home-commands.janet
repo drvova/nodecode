@@ -6385,4 +6385,13 @@ print(json.dumps(res))
     (check (find |(string/find "claude-sonnet-5-5" $) panel) (string w " columns:\n" (string/join panel "\n")))
     (press model :escape)))
 
+(deftest "/context's tools of one size stand by name, the same however the answer lists them"
+  (def tools [["channel_post_file" 139] ["eval" 2000] ["channel_board_promote" 139] ["channel_react" 139]])
+  (each order [tools (reverse tools) [(tools 2) (tools 3) (tools 0) (tools 1)]]
+    (def model (frame-model))
+    (def items (seq [[name n] :in order] @{"text" name "tokens" n}))
+    (home/open-context-part model (merge context-data {"parts" @[@{"key" "tools" "label" "tools" "tone" "context-tools" "tokens" 2417 "items" items}]}) "tools")
+    (check (deep= @["eval" "channel_board_promote" "channel_post_file" "channel_react"] (labels model)) (string/format "%j" (labels model)))
+    (dialog/set-dialog model nil)))
+
 (finish)

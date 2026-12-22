@@ -373,9 +373,10 @@
   (when (= code :left) (dialog/dismiss-dialog model (d :on-cancel)) true))
 
 (defn open-context-part
-  "/context KEY: the part's items, largest first -- history's turns oldest
-  first, where Enter evicts through one; Esc goes back (to BACK, the
-  /context list it was opened from, at once; else /context read again)."
+  "/context KEY: the part's items, largest first, two of one size by name
+  -- history's turns oldest first, where Enter evicts through one; Esc goes
+  back (to BACK, the /context list it was opened from, at once; else
+  /context read again)."
   [model data key &opt back]
   (def part (find |(= key ($ "key")) (data "parts")))
   (def sid (m/session-id model))
@@ -383,7 +384,7 @@
   # Esc comes back to /context on this part's row.
   (put model :context-part key)
   (def rows (if (= key "history") (history-rows data)
-              (seq [it :in (sort-by |(- ($ "tokens")) (array ;(part "items")))]
+              (seq [it :in (sort-by |[(- ($ "tokens")) (or ($ "text") "")] (array ;(part "items")))]
                 (row :label (or (util/first-line (string/trim (or (it "text") ""))) "(empty)")
                      :detail (context-amount (it "tokens") data)
                      :detail-cols (context-cols (it "tokens") data)))))
