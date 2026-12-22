@@ -6319,4 +6319,25 @@ print(json.dumps(res))
   # A new session's replay names no rewind: the landing shows.
   (check (paint/home-screen? (opened nil)) "a new session lands on the landing screen"))
 
+(deftest "a turn started from a session's start takes the rewound line away: /redo has nothing to go forward to"
+  (stub)
+  (defn ev [type payload turn] {"type" type "payload" payload "metadata" {"turn_id" turn "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (def model (frame-model 100 30))
+  (defn stream [event] (frame/fold-frame model @{"payload" @{"type" "session_stream_event" "frame" @{"event" event}}}))
+  (put model :rewound-to-start true)
+  (frame/note-rewound-start model)
+  (defn noted? []
+    (frame/render-state model)
+    (truthy? (find |(string/find "Rewound to the start" $) (map mouse/plain-frame-row (frame/compose-frame model)))))
+  (check (noted?) "the line stands at the start")
+  # Not yet started, the prompt may still be refused: the line stays true.
+  (ig/ingest-submitted-prompt (model :state) "say green" :prompt-id "c-1")
+  (check (noted?) "and until the turn starts")
+  (stream (ev "turn.started" {"input" "say green"} "t9"))
+  (check (not (noted?)) "the turn started: the line is gone")
+  (check (nil? (model :rewound-to-start)) "and nothing says the session is at its start")
+  (stream (ev "turn.completed" {} "t9"))
+  (frame/note-rewound-start model)
+  (check (not (noted?)) "nor comes back"))
+
 (finish)

@@ -944,6 +944,9 @@
   [model]
   (when-let [d (dialog/current model)] (when (d :refresh) ((d :refresh) model))))
 
+(defn- drop-rewound-note "Take note-rewound-start's line off MODEL's transcript." [model]
+  (ig/remove-transcript-rows (model :state) |(get-in $ [:metadata "rewound"])))
+
 (defn fold-event
   "Fold one stored EVENT into the model: the transcript reducers, then the
   turn's lifecycle and the bar's activity."
@@ -963,6 +966,10 @@
     (do (put model :turn-in-flight (or turn-id true))
       (put model :stopping nil)
       (put model :turn-started-at (event-start-monotonic (get-in event ["metadata" "occurred_at"])))
+      # Gone on from its start, the session has no rewind to go forward from.
+      (when (model :rewound-to-start)
+        (put model :rewound-to-start nil)
+        (drop-rewound-note model))
       (put model :turn-activity nil))
     "turn.tool_result" (when (model :turn-in-flight) (paint/note-turn-activity model "waiting" :wait))
     "turn.tool_call_started"
@@ -1042,11 +1049,11 @@
   says so in a line, so the screen is that session's, header and meter on
   it, not a new session's landing; in a fork it stands under the line that
   names what it was forked from.  Said again, it takes the old line's
-  place."
+  place; the next turn to start takes it away (fold-event)."
   [model]
   (def back (m/rewound-way-back model))
   (when (and back (paint/holds-no-turn? model))
-    (ig/remove-transcript-rows (model :state) |(get-in $ [:metadata "rewound"]))
+    (drop-rewound-note model)
     (ig/ingest-system-notice (model :state)
                              (string "Rewound to the start · " back)
                              :retention :live-only :metadata {"rewound" true})
