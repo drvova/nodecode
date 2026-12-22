@@ -37,6 +37,7 @@
 (import /nodecode/tui/settings-sheet)
 (import /nodecode/tui/cells-sheet)
 (import /nodecode/tui/cell-panels)
+(import /nodecode/tui/account-login)
 (import /nodecode/ui/text)
 (import /nodecode/tui/transcript/ingest :as ig)
 
@@ -2008,5 +2009,28 @@
   (check (string/find words (painted-rows model)) (painted-rows model))
   (press model :up)
   (check (not (string/find words (painted-rows model))) (painted-rows model)))
+
+(deftest "late: a generation restored and a sign-out say they are under way, and name what was not done when the answer is lost"
+  (def file (paths/home "generations.jsonl"))
+  (defer (os/rm file)
+    (spit file (string `{"n":57,"at":"2026-01-01T00:00:00Z","version":"0.9.0","reason":"cron added"}` "\n"
+                       `{"n":58,"at":"2026-01-02T00:00:00Z","version":"0.9.0","reason":"web added"}` "\n"))
+    (each [opens op words done lost]
+      [[|(do (cells-sheet/open-generations-sheet $) (press $ :down) (press $ :enter) (pick-row $ true))
+        "rollback" "Restoring generation 57…" "Rolled back to 57" "Generation 57 not restored: the connection was lost before it answered"]
+       [|(do (account-login/open-logout $) nil)
+        "account-logout" "Signing out…" "Signed out" "Not signed out: the connection was lost before it answered"]]
+      (each refused [false true]
+        (def [model held answer settle] (late-shell {"/api/gateway/account" {"signed_in" true}}))
+        (defn go [] (opens model) (settle) (when (= op "account-logout") (pick-row model true) (settle)))
+        (go)
+        (settle 0.35)
+        (check (nil? (dialog/current model)) "its dialogs are gone")
+        (check (= words (status-said model)) (status-said model))
+        (go)
+        (check (= 1 (length held)) (string/format "once: %q" held))
+        (check (= words (status-said model)) (status-said model))
+        (if refused (answer op "the connection was lost before it answered" true) (answer op done))
+        (check (= (if refused lost done) (status-said model)) (status-said model))))))
 
 (finish)

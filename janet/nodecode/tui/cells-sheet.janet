@@ -356,8 +356,12 @@
               (dialog/picker-row :label (string "Restore generation " (item :value)) :value true :tone :danger)]
              (fn [model yes]
                (if yes
-                 (admin-call model "rollback" [(string (item :value))]
-                             (fn [model text error-p] (composer/show-status model text :error-p error-p)))
+                 (let [n (item :value) saying (string "Restoring generation " n "…")]
+                   (waiting/saving model saying |(admin-call model "rollback" [(string n)] $)
+                                   (fn [model text error-p]
+                                     (def said (if error-p (waiting/not-done (string "Generation " n " not restored") saying text) text))
+                                     (composer/say-late model said :error-p error-p))
+                                   :key [:restore n]))
                  (dialog/back-to model s))
                nil)
              :subtitle "Every cell folder goes back to what it recorded; newer folders go to the trash."))))

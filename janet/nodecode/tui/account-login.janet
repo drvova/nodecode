@@ -19,6 +19,7 @@
 (import ./dialog)
 (import ./composer)
 (import ./account-meter)
+(import ./waiting)
 (import ../ui/text)
 (import ./transcript/layout :as lay)
 
@@ -119,9 +120,11 @@
      (row :label "Sign out of nodecode.ai on this machine" :value true :tone :danger)]
     (fn [model yes]
       (when yes
-        (admin-call model "account-logout" []
-                    (fn [model text error-p]
-                      (show model text :error-p error-p))))
+        (waiting/saving model "Signing out…" |(admin-call model "account-logout" [] $)
+                        (fn [model text error-p]
+                          (def said (if error-p (waiting/not-done "Not signed out" "Signing out…" text) text))
+                          (composer/say-late model said :error-p error-p))
+                        :key :sign-out))
       nil)
     :kind :sign-out
     :subtitle "Takes the account's key out of this home's auth.json and forgets the machine link.")
