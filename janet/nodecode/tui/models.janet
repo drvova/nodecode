@@ -618,7 +618,7 @@
   [(own :label (if none "No backups yet · a failing model ends the turn" "Tried in order · enter takes one out") :heading true)
    ;(cond
       (nil? state) [(own :label "Reading backups…" :detail "")]
-      (state :error) [(own :label "Could not read backups" :detail (state :error))]
+      (state :error) [(own :label "Could not read backups" :detail (state :error) :value :again)]
       [;(seq [[i b] :pairs (or (state "chain") [])]
           (own :label (string (inc i) ". " (named b))
                # The provider last: the label names the model already.
@@ -704,7 +704,7 @@
                    :value [:decider (d "id")])])
       @[[(not in-use) (own :label "None" :detail "nothing decides" :badge (unless in-use ["in use" :success]) :value [:decider nil])]]))
   [(own :label "Judgments as probabilities" :heading true)
-   ;(if (and state (state :error)) [(own :label "Could not read deciders" :detail (state :error))] [])
+   ;(if (and state (state :error)) [(own :label "Could not read deciders" :detail (state :error) :value :again)] [])
    ;(map |($ 1) (filter |($ 0) choices)) ;(map |($ 1) (filter |(not ($ 0)) choices))
    (own :heading true)])
 
@@ -988,14 +988,32 @@
         (when-let [r (find |(deep= ($ :value) [(b "provider") (b "model")]) model-rows)]
           (unless (r :badge) (put r :badge [(string "backup " (inc i)) :muted])))))
     (defn here [] (when (= d (dialog/current model)) d))
+    # The reads that failed, to ask again: path -> [own-tab setter].
+    (def unread @{})
     # A step opened over the list (Add a backup) comes back to it: it is
     # read all the same while one stands there.
     (defn read-into [path own-tab setter]
       (api-call model "GET" path nil
                 (fn [model v]
+                  (put unread path (when (v :error) [own-tab setter]))
                   (setter v)
                   # The tab that shows these rows opens on its first: the one in use.
                   (restock (= own-tab (on-tab))))))
+    (defn read-side-again []
+      (def failed (pairs unread))
+      (table/clear unread)
+      (unless (empty? failed)
+        (each [_ [_ setter]] failed (setter nil))
+        (restock)
+        (each [path [own-tab setter]] failed (read-into path own-tab setter))))
+    (var read-models nil)
+    (defn read-again
+      "Ask what could not be read again: its tab is entered, the gateway is
+      back, or Enter on the row that says so."
+      []
+      (unless (model :disconnected)
+        (when load-error (read-models))
+        (read-side-again)))
     # The chain and the triggers as the route answers them, on the rows.
     (defn take-backups [v] (set state v) (mark-rows))
     # The writes waiting for the one on its way, nil when none is.
@@ -1028,6 +1046,7 @@
              model "Models" @[]
              (fn [model tokens]
                (cond
+                 (= tokens :again) (do (dialog/set-dialog model d) (read-again))
                  (= tokens :connect)
                  (let [opts [:lands lands :then then :tab (on-tab)]]
                    (connect-then-models model opts
@@ -1161,7 +1180,8 @@
                          (def v (get r :value))
                          (def hint (d :hint))
                          (def verb
-                           (cond (default-already? r) ""
+                           (cond (= v :again) "try again"
+                                 (default-already? r) ""
                                  (not (indexed? v)) nil
                                  (settled? r) ""
                                  # Add a backup: the main model, or one in the chain already.
@@ -1181,6 +1201,8 @@
       (read-into "/api/gateway/failover" "backup" take-backups)
       (read-into "/api/gateway/auxiliary-model" "aux" (fn [v] (set aux v)))
       (read-into "/api/gateway/decider-model" "decider" (fn [v] (set decider v))))
+    (put d :on-tab (fn [_] (read-again)))
+    (put d :refresh (fn [_] (read-again)))
     (when (= lands :backup) (put d :title "Add a backup"))
     (var seated false)
     # Back on Main, the selection is on the model in use (the default's,
@@ -1207,13 +1229,23 @@
                               # Past the Connect row and the provider's heading,
                               # which setup's list has neither of.
                               (dialog/past-headings visible (if (and provider (not setup)) 2 0) 1))))
-      (set seated true)
-      (dialog/forget-visible-memo d))
+      (unless (v :error) (set seated true))
+      (dialog/forget-visible-memo d)
+      # It answers again: so will what failed beside it (the backups' marks here).
+      (unless (v :error) (read-side-again)))
+    # One at a time: Tab walked while it is out asks no more.
+    (var reading false)
+    (set read-models
+         (fn []
+           (unless reading
+             (set reading true)
+             (api-call model "GET" "/api/gateway/models" nil
+                       (fn [model v] (set reading false) (take-models model v))))))
     # Away from the organism nothing answers: said at once, not after the
     # read's long wait.
     (if load-error
       (take-models model {:error load-error})
-      (api-call model "GET" "/api/gateway/models" nil take-models))
+      (read-models))
     # The listings past their time (or never fetched) are fetched anew by
     # the gateway, whose cells' hooks on a listing run, then the list is
     # read again into the picker still open (upstream's

@@ -476,7 +476,7 @@
     (put dialog :tab (% (+ (% (+ (dialog :tab) delta) (length tabs)) (length tabs)) (length tabs)))
     (unless (= searched (search-ghost dialog)) (put dialog :search ""))
     (forget-visible-memo dialog)
-    # A dialog whose rows differ by tab lays them out again (:on-tab).
+    # A tab entered: rows laid out again for it, or a failed read asked again.
     (when-let [f (dialog :on-tab)] (f dialog))
     (picker-seat-start dialog)
     (dialog :tab)))
@@ -1555,14 +1555,14 @@
 (defn- tallest-tab-rows
   "Body rows the tallest of DIALOG's tabs fills at WIDTH, so a tabbed panel
   opens at the height every tab fits and no first visit moves the strip.  A
-  dialog that lays its rows out anew for each tab (:on-tab) holds only the
-  current tab's rows, so it is measured at that tab."
+  dialog that lays its rows out anew for each tab (:rows-by-tab) holds only
+  the current tab's rows, so it is measured at that tab."
   [dialog width]
   (def tabs (dialog :tabs))
   # Fitted on the tab shown first: a new width moves the selection by the
   # shown tab's facts, not by those of the first tab measured.
   (fit-dialog-width dialog width)
-  (if (or (nil? tabs) (dialog :on-tab)) (dialog-content-rows dialog width)
+  (if (or (nil? tabs) (dialog :rows-by-tab)) (dialog-content-rows dialog width)
     (let [key [(dialog :rows) (length (dialog :rows)) (dialog :search) width]
           memo (dialog :tallest-tab-memo)]
       (if (and memo (= (memo 0) key)) (memo 1)

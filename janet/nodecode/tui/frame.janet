@@ -939,8 +939,9 @@
                         :held true :wrap true))
 
 (defn- refresh-open-panel
-  "A turn has ended: the dialog open over it that reads what a turn changes
-  (/context's figures, /tree's turns) reads them again, in place."
+  "A turn has ended, or the gateway is back: the dialog open over it that
+  reads what a turn changes (/context's figures, /tree's turns), or a read
+  that failed (/models), reads them again, in place."
   [model]
   (when-let [d (dialog/current model)] (when (d :refresh) ((d :refresh) model))))
 
@@ -1680,6 +1681,7 @@
     (do (put model :disconnected nil)
       (set cmd ((switch-session model (model :session-id)) 1))
       (account-meter/refresh model)
+      (refresh-open-panel model)
       (composer/show-status model "Reconnected"))
     :status (composer/show-status model (m :text) :error-p (m :error-p))
     :slash-output (do (when (and (m :line) (empty? (editor/value (model :editor))))

@@ -977,6 +977,7 @@
   # length, not the folder every row shares.
   # Tab keeps the session highlighted when the other tab lists it, else
   # seats on the open one: the top row is no session Enter was aimed at.
+  (put d :rows-by-tab true)
   (put d :on-tab (fn [d] (unless (empty? entries) (rebuild model))))
   (put d :seat-value (fn [d]
                        (def shown (dialog/picker-visible-rows d))

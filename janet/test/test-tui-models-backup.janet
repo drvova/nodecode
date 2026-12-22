@@ -2219,4 +2219,66 @@
     (check (= field (dialog/current model)) "nothing opens over the field")
     (check (= "mywork" (field :input)))))
 
+(deftest "/models asks a read that failed again: Enter on its row, its tab entered, the list answered or the gateway back"
+  (def was models/api-call)
+  (var down true)
+  (var asked @[])
+  (var held nil)
+  (def chain @[@{"provider" "acme" "model" "m2"}])
+  (set models/api-call
+       (fn [model method path body then]
+         (array/push asked path)
+         (defn answer []
+           (then model
+                 (cond down @{:error "the gateway did not answer"}
+                       (= path "/api/gateway/models") @{"models" @[@{"provider" "acme" "model" "m1" "name" "M One"} @{"provider" "acme" "model" "m2" "name" "M Two"}]}
+                       (= path "/api/gateway/failover") @{"chain" chain "triggers" @[]}
+                       @{})))
+         (if held (array/push held answer) (answer))))
+  (defn count-of [path] (count |(= path $) asked))
+  (defn opened [tab]
+    (set down true)
+    (array/clear asked)
+    (def model (m/make-model :session-id "s-mb-again"))
+    (frame/update model (msg/window-size 80 24))
+    (models/open-models-picker model :tab tab)
+    model)
+  (defn badge [model label] (get-in (find |(= label ($ :label)) (dialog/picker-visible-rows (dialog/current model))) [:badge 0]))
+  (defer (set models/api-call was)
+    # Enter on the row that says so.
+    (def model (opened "backup"))
+    (def d (dialog/current model))
+    (highlight model "Could not read backups")
+    (check (string/has-prefix? "enter try again" ((d :hint-for) d)) ((d :hint-for) d))
+    (set held @[])
+    (press model :enter)
+    (check (= d (dialog/current model)) "the list stays")
+    (check (index-of "Reading backups…" (visible model)) (string/format "%j" (visible model)))
+    (def out (array/slice held))
+    (set held nil)
+    (set down false)
+    (each answer out (answer))
+    (check (index-of "1. M Two" (visible model)) (string/format "%j" (visible model)))
+    # Its tab entered: from Main, one tab back.
+    (def model (opened "main"))
+    (set down false)
+    (def before (count-of "/api/gateway/models"))
+    (press model :tab)
+    (check (= (inc before) (count-of "/api/gateway/models")) (string/format "%j" asked))
+    (press model :tab) (press model :tab)
+    (check (index-of "1. M Two" (visible model)) (string/format "%j" (visible model)))
+    (check (= 2 (count-of "/api/gateway/failover")) "what was read is not asked again")
+    # The gateway back: Main's list, with its marks, on the model in use.
+    (def model (opened "main"))
+    (check (nil? (badge model "M Two")))
+    (set down false)
+    (frame/update model @{:type :gateway-reattached})
+    (check (= "backup 1" (badge model "M Two")) (string/format "%j" (visible model)))
+    # A gateway that does not answer is asked once a time, not without end.
+    (def model (opened "backup"))
+    (highlight model "Could not read backups")
+    (press model :enter)
+    (check (= 2 (count-of "/api/gateway/failover")) (string/format "%j" asked))
+    (check (index-of "Could not read backups" (visible model)))))
+
 (finish)
