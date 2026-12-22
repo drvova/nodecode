@@ -847,12 +847,15 @@
   (def owner (when (store/owned-elsewhere? store-path) (store/read-owner store-path)))
   (def port (when owner (get owner "port")))
   (def token (client/operator-token))
+  (def status (when port (head-status port "/web/")))
   (cond
     (index-of "--help" words) [(verb-help "web") 0 :output]
     (some |(not= "--print" $) words) [(string "web takes --print alone, not " (find |(not= "--print" $) words)) 2 :error]
     (nil? port)
     ["nodecode is not running for this home: start it with `nodecode' (or `nodecode serve' to keep it running), then run this again" 1 :error]
-    (not= 200 (head-status port "/web/"))
+    (nil? status)
+    ["the nodecode running for this home does not answer yet: run this again in a moment" 1 :error]
+    (not= 200 status)
     [(if (util/dir? (util/path-join (paths/cells-dir) "web"))
        "the web cell is installed, and the nodecode running for this home has not loaded it: restart it (`nodecode gateway stop', then `nodecode'), then run this again"
        "the web cell is not installed: run `nodecode add web', then run this again")

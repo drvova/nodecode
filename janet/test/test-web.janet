@@ -412,6 +412,14 @@
   (check (= 200 ((http "GET" "/web/" :bare true) :status)) "and back")
   ((c :close)))
 
+(deftest "nodecode web while the gateway answers nothing: it says so, and never to restart it"
+  (unless (not-on-windows "a stopped process" "Windows has no SIGSTOP")
+    (os/proc-kill serve-proc false :stop)
+    (def r (defer (os/proc-kill serve-proc false :cont) (nc "web" "--print")))
+    (check (= 1 (r :code)))
+    (check (string/find "does not answer yet" (r :err)) (r :err))
+    (check (not (string/find "restart it" (r :err))) (r :err))))
+
 (try (client/command (client/connect port :token token) {"type" "shutdown"}) ([_] nil))
 (os/proc-wait serve-proc)
 ((m :close))

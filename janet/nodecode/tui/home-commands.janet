@@ -47,6 +47,8 @@
 (import ./theme)
 (import ./slash)
 (import ./tree)
+(import ./waiting)
+(import ./gateway :as gw)
 
 (def row dialog/picker-row)
 (def- seg lay/seg)
@@ -1329,17 +1331,21 @@
   "`nodecode web' for the organism on PORT: the page's link, opened where
   there is a display => [text error-p].  The link carries the operator
   token after its #, so it is shown here, live-only, never in the
-  transcript."
+  transcript.  Only its 404 says that the cell is not there: a gateway
+  that does not answer is away."
   [port &opt open]
   (def token (client/operator-token))
-  (def [status] (if port (try (client/http-get port "/web/") ([_] [nil])) [nil]))
+  (def [status] (if port (try (client/http-raw port "GET" "/web/") ([_] [nil])) [nil]))
   (cond
     (nil? port) ["nodecode is not running for this home" true]
-    (not= 200 status)
+    # Refused, or closed with no answer.
+    (index-of status [nil 0]) [gw/away true]
+    (= 404 status)
     [(if (util/dir? (util/path-join (paths/cells-dir) "web"))
        "the web cell is installed, and the nodecode running for this home has not loaded it: restart it (`nodecode gateway stop', then `nodecode'), then run this again"
        "the web cell is off: turn it on in /cells, then run this again")
      true]
+    (not= 200 status) [(string "the gateway answered " status " for the page: run this again") true]
     (nil? token) ["this home has no operator token" true]
     (let [link (string "http://127.0.0.1:" port "/web/#t=" token)
           opened ((or open account/open-target) link)]
@@ -1347,15 +1353,17 @@
                "; it carries the operator token, so keep it to yourself")
        false])))
 
-(defn run-web "/web: the page's link, off the loop." [model]
+(defn run-web "/web: the page's link, off the loop, said to run while the gateway is slow (tui/waiting)." [model]
   (def port (get-in model [:client :port]))
-  (dialog/off-loop model (fn [] (web-text port))
-                   (fn [model r]
-                     (if-let [f (dialog/off-loop-failure r)] (show model (string "Could not read /web: " f) :error-p true)
-                       # The answer's words are the CLI's: a sentence here.
-                       (let [t (string (r 0))
-                             t (if (r 1) (util/capitalized t) t)]
-                         (show model t :error-p (r 1) :title "/web"))))))
+  (def line (or (model :typed-line) "/web"))
+  (waiting/follow
+    model line
+    (fn [model r]
+      (def [said error-p] (if-let [f (dialog/off-loop-failure r)] [(string "Could not read /web: " f) true] r))
+      # The answer's words are the CLI's: a sentence here.
+      (if error-p (composer/refuse-line model line said)
+        (show model said :title "/web")))
+    (fn [then] (dialog/off-loop model (fn [] (web-text port)) then))))
 
 # ---------------------------------------------------------------- /import
 

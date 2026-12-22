@@ -1822,4 +1822,36 @@
   (check (= "/status" (composer-value model)) (composer-value model))
   (check (= "What you added as it ran was not sent: “and kiwi” is kept in history (↑ once the composer is empty)" (status-said model)) (status-said model)))
 
+(deftest "/web: a gateway that is away or slow is said to be, never a cell that is off or not loaded"
+  (def [model _ _ drain lane] (waiting-shell))
+  # A port nobody listens on, and one that closes with no answer.
+  (def server (net/server "127.0.0.1" "0" (fn [c] (try (net/close c) ([_] nil)))))
+  (def [_ port] (net/localname server))
+  (defn asked []
+    (put lane :port port)
+    (enter-line model "/web")
+    (wait-until (fn [] (drain) (not= "" (status-said model))) 5)
+    (check (= "Not connected: try again once reconnected" (status-said model)) (status-said model))
+    (check (= "/web" (composer-value model)) "the line is there to send again")
+    (frame/update model (msg/key "u" :mod msg/mod-ctrl))
+    (put model :composer-status nil))
+  (asked)
+  (net/close server)
+  (asked)
+  # One that answers late: it runs, and is not asked twice; a 404 alone is the cell's.
+  (def go (ev/chan 1))
+  (def slow (net/server "127.0.0.1" "0"
+                        (fn [c]
+                          (net/read c 4096)
+                          (ev/take go)
+                          (net/write c "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
+                          (net/close c))))
+  (put lane :port ((net/localname slow) 1))
+  (enter-line model "/web")
+  (check (wait-until (fn [] (drain) (= "Running /web…" (status-said model))) 5) (status-said model))
+  (ev/give go true)
+  (check (wait-until (fn [] (drain) (not= "Running /web…" (status-said model))) 5) "answered")
+  (check (string/has-prefix? "The web cell is " (status-said model)) (status-said model))
+  (net/close slow))
+
 (finish)
