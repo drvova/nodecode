@@ -4651,4 +4651,13 @@ print(json.dumps({"seen": seen}))
   (payload {"type" "session_stream_event" "frame" {"event" (ev "turn.cancelled" {} "t1")}})
   (check (= "also say blue\n\nsay later" (editor/value (model :editor))) (string "the untaken steer comes back too: " (editor/value (model :editor)))))
 
+(deftest "markdown: ```npm install``` on one line is inline code, and what follows it is prose"
+  (defn drawn [src] (map |[($ :role) (lay/shown-text $)] (md/markdown-llines src :width 60)))
+  (def src "```npm install --save x```\n\nThen **restart** it.\n\n```{\"a\": 1}``` is the body.")
+  (check (deep= @[[:prose "npm install --save x"] [:prose ""] [:prose "Then restart it."] [:prose ""] [:prose "{\"a\": 1} is the body."]] (drawn src))
+         (string/format "%q" (drawn src)))
+  (check (find |(= :inline-code ($ :tone)) ((first (md/markdown-llines src :width 60)) :spans)) "the words are inline code")
+  (check (deep= @[[:prose "▌ npm i"] [:prose "▌ after"]] (drawn "> ```npm i```\n> after")) (string/format "%q" (drawn "> ```npm i```\n> after")))
+  (check (deep= @[[:code "a`b"] [:code "x"] [:code ""]] (drawn "~~~ a`b\nx\n~~~")) (string/format "a ~ fence's label may hold one: %q" (drawn "~~~ a`b\nx\n~~~"))))
+
 (finish)

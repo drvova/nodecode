@@ -196,9 +196,10 @@
 # ------------------------------------------------------------------ block shapes
 
 (defn fence-open-info
-  "[marker-byte run-length language indent] when LINE opens a fence."
+  "[marker-byte run-length language indent] when LINE opens a fence.  Three
+  backticks with more of them further on are inline code: ```npm install```."
   [line]
-  (when-let [m (peg/match ~(* (<- (between 0 3 " ")) (<- (+ (between 3 1000 "`") (between 3 1000 "~"))) (<- (any 1))) line)]
+  (when-let [m (peg/match ~(* (<- (between 0 3 " ")) (<- (+ (* (between 3 1000 "`") (> 0 (* (any (if-not "`" 1)) -1))) (between 3 1000 "~"))) (<- (any 1))) line)]
     (def [spaces run info] m)
     (def info (string/trim info))
     (def info (if-let [x (peg/match ~(* (+ (* "{" (any (if-not "." 1)) ".") ".") (<- (any 1))) info)] (x 0) info))
