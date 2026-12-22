@@ -196,6 +196,11 @@
   its last text: its trailing blank rows would take rows the reply needs."
   10)
 
+(def- counted-band-rows
+  "The fewest rows of a band cut inside the newest reply that open on the
+  count of the lines above: in fewer, every row is the reply's."
+  5)
+
 (defn- band-trailing-blanks
   "The rows ending W's content, up to its count (its tail lanes, then its
   lines), that show nothing to read: blank, or only a code block's or
@@ -658,13 +663,18 @@
         (array/push prefix [:hidden (band-rows-lines w 0 top)]))
       # Nor on a row of an earlier turn's answer whose prompt is out of
       # sight above it, no pin over it: the reply reads as one with no
-      # prompt.  (The newest answer's prompt is the one the header and the
-      # short window's rules speak for.)  The count says the rows above,
-      # in a blank row past the one the band ends on where it has one,
-      # else in the row it opens on.
+      # prompt.  Nor part-way into the newest answer, in a band with a row
+      # to spare for the count (counted-band-rows): the header names the
+      # session or its first prompt, not always that one's.  The
+      # count says the rows above, in a blank row past the one the band
+      # ends on where it has one, else in the row it opens on.
       (let [spans (or (w :prompt-spans) [])
-            i (ig/find-last-index |(<= ($ 0) top) spans)]
-        (and i (< i (dec (length spans))) (<= ((spans i) 1) top)))
+            i (ig/find-last-index |(<= ($ 0) top) spans)
+            after (when i ((spans i) 1))]
+        (and i (<= after top)
+             (or (< i (dec (length spans)))
+                 (and (>= room counted-band-rows)
+                      (not (all blank-band-row? (band-window-range w after top)))))))
       (do (if (> (- (+ top room) (- (w :count) (band-trailing-blanks w))) 1)
             (-- room)
             (do (++ top) (-- room)))
@@ -1175,6 +1185,12 @@
                             (let [now (band-reading band base)]
                               (and (< 0 now 3) (>= (band-reading band (+ base 2)) now)))) :header-pads
                        (not (shell-footer? h)) nil
+                       # Footed, a band a tall draft or a note leaves under
+                       # five rows takes one blank or both where it would
+                       # cut the reply: the reply whole, or more of it, five
+                       # rows counting the lines above (counted-band-rows).
+                       (and (not docked) (< 1 base counted-band-rows) (< 0 (band-reading band base) 3))
+                       (if (= 1 (- counted-band-rows base)) :header-pad :header-pads)
                        (not docked) nil
                        (neg? base) nil
                        (if (model :turn-in-flight) (< base 3)

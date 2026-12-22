@@ -18,6 +18,7 @@
 (import /nodecode/tui/frame)
 (import /nodecode/term/message :as msg)
 (import /nodecode/tui/editor)
+(import /nodecode/tui/composer)
 (import /nodecode/tui/mouse)
 (import /nodecode/tui/history)
 (import /nodecode/term/screen)
@@ -1517,5 +1518,34 @@
     (def rows (screen w h))
     (check (find |(string/has-prefix? "/rename is a client command" $) rows) (string/format "%dx%d shows the reply's first line: %q" w h rows))
     (check (find |(string/has-suffix? "the text." $) rows) (string/format "%dx%d shows the reply's last line: %q" w h rows))))
+
+(deftest "band: a draft and a note that squeeze the band leave the newest reply its first line, or a count of the lines above it"
+  (defn screen [w h upto]
+    (def model (m/make-model :session-id "s-squeezed"))
+    (frame/update model (msg/window-size w h))
+    (def meta {"turn_id" "t1" "occurred_at" "2026-12-20T04:38:00Z"})
+    (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" "Count, comma separated, no other text"}] "disposition" "started" "role" "user"} "metadata" meta})
+    (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" (string/join (map string (range 1 (inc upto))) ",")}} "metadata" meta})
+    (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" meta})
+    (put model :session-title "A very long session name that keeps going well past the sixty")
+    # After /undo: the prompt back in the composer, the note under it.
+    (editor/insert (model :editor) "Run sleep 4 then say done\nalso say the word banana")
+    (composer/show-status model "Rewound · /redo brings the turn back" :held true :wrap true)
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  # A reply the header's blank rows make room for shows whole.
+  (each [w h] [[40 15] [40 16] [40 17] [60 14] [60 15] [60 16]]
+    (def rows (screen w h 40))
+    (check (find |(string/has-prefix? "1,2,3," $) rows) (string/format "%dx%d shows the reply's first line: %q" w h rows))
+    (check (find |(string/find "39,40" $) rows) (string/format "%dx%d shows the reply's last line: %q" w h rows))
+    (check (find |(string/has-prefix? "A very long session" $) rows) (string/format "%dx%d keeps the header: %q" w h rows)))
+  # A longer one says it goes on above, and a taller window shows no less of it.
+  (each [w h] [[40 16] [40 17] [40 18] [60 15] [60 16]]
+    (def rows (screen w h 140))
+    (def at (find-index |(string/find "lines above" $) rows))
+    (check at (string/format "%dx%d counts the lines above the reply's end: %q" w h rows))
+    (check (and at (string/has-suffix? "140" (rows (+ at 4)))) (string/format "%dx%d shows four rows of it under the count: %q" w h rows))))
 
 (finish)
