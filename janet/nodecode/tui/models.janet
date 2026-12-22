@@ -780,6 +780,32 @@
                 (dialog/forget-visible-memo d))))
   d)
 
+(defn- open-auxiliary-ladder
+  "The reasoning ladder of [P MDL], the auxiliary model in use, NAMED as the
+  list shows it, over LIST, the picker it was opened from: a rung picked
+  lands and closes both, Esc goes back to LIST, saying SAID when given (the
+  pick that led here), else nothing: nothing changed."
+  [model list [p mdl] named &opt said]
+  (defn open? [d] (= d (dialog/current model)))
+  (var ladder nil)
+  (set ladder
+       (open-effort-view
+         model
+         # The ladder stays until the rung has landed: a refusal is said on it.
+         (fn [model effort]
+           (dialog/set-dialog model ladder)
+           (api-call model "POST" "/api/gateway/auxiliary-model"
+                     {"provider" p "model" mdl "effort" (or effort :null)}
+                     (fn [model r]
+                       (if (r :error) (show model (r :error) :error-p true :about (when (open? ladder) ladder))
+                         (do (when (open? ladder) (dialog/set-dialog model nil) (dialog/leave-chain model))
+                           (show-pick model (string "Auxiliary model: " (or named (string p "/" mdl)) " at "
+                                                    (if (r "effort_set") (r "effort") (string (r "effort") ", its lightest rung")))))))))
+         :aux (or named mdl) :hint "enter select  esc back  ↑↓ navigate"
+         :on-cancel (fn [model]
+                      (dialog/set-dialog model list)
+                      (when said (show model said :about list))))))
+
 (defn- land-auxiliary
   "Land TOKENS -- [p m], or :default for Same as main -- as the auxiliary
   model, NAME the one the list shows.  LIST, the picker it was picked on,
@@ -789,40 +815,20 @@
   ladder's hints."
   [model list take tokens &opt name]
   (defn close [] (dialog/set-dialog model nil) (dialog/leave-chain model))
-  (defn open? [d] (= d (dialog/current model)))
+  (defn open? [] (= list (dialog/current model)))
   (api-call model "POST" "/api/gateway/auxiliary-model"
             (if (= tokens :default) {"model" :null} {"provider" (tokens 0) "model" (tokens 1)})
             (fn [model v]
               (unless (v :error) (take v))
-              (cond (v :error) (show model (v :error) :error-p true :about (when (open? list) list))
-                    (= tokens :default) (do (when (open? list) (close))
+              (cond (v :error) (show model (v :error) :error-p true :about (when (open?) list))
+                    (= tokens :default) (do (when (open?) (close))
                                           (show model "Auxiliary model: each session's own (Same as main)"))
-                    (let [[p mdl] tokens
-                          named (string "Auxiliary model: " (or name (string p "/" mdl)))
-                          landed (string named (effort-dropped-text v))]
+                    (let [landed (string "Auxiliary model: " (or name (string/join tokens "/")) (effort-dropped-text v))]
                       (cond
                         # Left while the pick was on its way: only said.
-                        (not (open? list)) (show-pick model landed)
+                        (not (open?)) (show-pick model landed)
                         (empty? (or (v "efforts") [])) (do (close) (show-pick model landed))
-                        (do
-                          (var ladder nil)
-                          (set ladder
-                               (open-effort-view
-                                 model
-                                 # The ladder stays until the rung has landed: a refusal is said on it.
-                                 (fn [model effort]
-                                   (dialog/set-dialog model ladder)
-                                   (api-call model "POST" "/api/gateway/auxiliary-model"
-                                             {"provider" p "model" mdl "effort" (or effort :null)}
-                                             (fn [model r]
-                                               (if (r :error) (show model (r :error) :error-p true :about (when (open? ladder) ladder))
-                                                 (do (when (open? ladder) (close))
-                                                   (show-pick model (string named " at " (if (r "effort_set") (r "effort")
-                                                                                           (string (r "effort") ", its lightest rung")))))))))
-                                 :aux (or name mdl) :hint "enter select  esc back  ↑↓ navigate"
-                                 :on-cancel (fn [model]
-                                              (dialog/set-dialog model list)
-                                              (show model landed :about list)))))))))))
+                        (open-auxiliary-ladder model list tokens name landed)))))))
 
 (set open-models-picker
   (fn open-models-picker
@@ -1041,7 +1047,9 @@
                  (do (dialog/set-dialog model d) (show model "Already in use"))
                  (and (indexed? tokens) (= :aux (first tokens)))
                  (if (= :default (tokens 1)) (land-aux :default)
-                   (land-aux [(tokens 1) (tokens 2)] ((find |(deep= tokens ($ :value)) (d :rows)) :label)))
+                   # The model in use, its rungs the only thing to change.
+                   (do (dialog/set-dialog model d)
+                     (open-auxiliary-ladder model d (array/slice tokens 1) ((find |(deep= tokens ($ :value)) (d :rows)) :label))))
                  (and (indexed? tokens) (= :decider (first tokens)))
                  (do (dialog/set-dialog model nil) (land-decider model (tokens 1)))
                  # The main model, the default, or one in the chain already,

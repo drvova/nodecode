@@ -1948,4 +1948,37 @@
         (check (string/find said shown) (string "whole at 40 columns:\n" shown)))
       (dialog/set-dialog model nil))))
 
+(deftest "/models Auxiliary: Esc from the effort of the model in use says nothing, for nothing changed, and writes nothing"
+  (def saved (config/get-in ["providers" "acme" "models"]))
+  (config/set-in! ["providers" "acme" "models"]
+                  @[@{"id" "m1"} @{"id" "m2" "reasoning_options" [{"type" "effort" "values" ["low" "medium" "high"]}]}])
+  (config/invalidate)
+  (def was models/api-call)
+  (def posts @[])
+  (defer (do (set models/api-call was)
+           (config/set-in! ["providers" "acme" "models"] saved)
+           (config/invalidate)
+           (cells/api "POST" "/api/gateway/auxiliary-model" {"model" :null}))
+    (cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "acme" "model" "m2" "effort" "medium"})
+    (set models/api-call (fn [model method path body then]
+                           (when (and (= "POST" method) (= "/api/gateway/auxiliary-model" path)) (array/push posts body))
+                           (was model method path body then)))
+    (def model (m/make-model :session-id "s-mb-auxlook"))
+    (frame/update model (msg/window-size 80 24))
+    (models/open-models-picker model :tab "aux")
+    (def list (dialog/current model))
+    (press model :enter)
+    (check (= :think ((dialog/current model) :kind)) "its reasoning ladder opens")
+    (press model :escape)
+    (check (= list (dialog/current model)) "Esc is back on the list")
+    (check (nil? (composer/active-status model)) (string/format "nothing said: %j" (composer/active-status model)))
+    (check (empty? posts) (string/format "nothing written: %j" posts))
+    # A rung picked there is still said with the model.
+    (press model :enter)
+    (highlight model "high")
+    (press model :enter)
+    (check (= "Auxiliary model: m2 at high" (get (composer/active-status model) :text)) (string/format "%j" (composer/active-status model)))
+    (check (= 1 (length posts)) "one write, the rung's")
+    (dialog/set-dialog model nil)))
+
 (finish)
