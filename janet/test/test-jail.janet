@@ -558,7 +558,7 @@
         (try (ev/with-deadline 10 (client/command conn {"type" "shutdown"})) ([_] nil))
         ((conn :close))
         (check (wait-until |(not (store/owned-elsewhere? wstore)) 30) "a shutdown lets the store go")
-        (check (= 0 (ev/with-deadline 30 (os/proc-wait p))) "and jail-run exits with the organism's 0")
+        (check (= 0 (ev/with-deadline 30 (client/wait-ended p))) "and jail-run exits with the organism's 0")
         (set proc nil)))))
 
 (windows-only "Windows' jail: a sandboxed line shell attaches to its jailed organism"

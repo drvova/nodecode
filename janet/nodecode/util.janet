@@ -783,6 +783,15 @@
     (os/rename from to))
   to)
 
+(defn child-log
+  "PATH open for a child's output to be added to.  At its end already: a
+  handle Windows passes on writes where it stands, not at the end as one
+  opened to append does, and each child would write over the last one's."
+  [path]
+  (def f (file/open path :ab))
+  (file/seek f :end 0)
+  f)
+
 (defn write-atomic
   "Write TEXT to P through a temporary file and a rename, so a reader never
   sees half a file; one that fails leaves none behind."

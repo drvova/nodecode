@@ -235,8 +235,12 @@
     # The rules that tell a folder's stars, a Python name and a call from
     # Markdown, and a code block's colours by language, took the image from
     # 6,020,968 bytes to 6,030,367, none of it eager: 6,090,000 now.
-    (check (< (x :image) 6090000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
-    (check (< (x :eager) 2230000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
+    # What waits for a slow, stopped or lost gateway (moves, held lines, late
+    # answers) and what stands in for a config that no longer reads took it
+    # to 6,090,153 on Windows, the eager part to 2,232,232 and 1,996 tables:
+    # no module landed eager.  6,150,000 and 2,260,000 now.
+    (check (< (x :image) 6150000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
+    (check (< (x :eager) 2260000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2880) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
     (check (>= (x :slots) 4) "the modules only a call reaches ride slots")

@@ -646,10 +646,7 @@
           (file/write f (string ";; mcp " (spec :name) ": launched " (util/iso-time) " "
                                 (string/join argv " ") "\n")))
         (def mark (file-size log-path))
-        (def err (file/open log-path :ab))
-        # The child writes through the handle itself, which Windows does not
-        # open for appending (the C runtime emulates it): it starts at the end.
-        (file/seek err :end 0)
+        (def err (util/child-log log-path))
         (def proc (defer (file/close err) (launch argv env err)))
         [true @{:proc proc :log-path log-path :log-mark mark :label (string "stdio " (spec :command))
                 :buf @"" :exit nil :asked nil :closed false}])

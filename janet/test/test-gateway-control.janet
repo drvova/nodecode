@@ -770,7 +770,7 @@
     (check (try ((slash "/context" sid) "context") ([_] nil)) "and so is a command")
     (defn seen [kind] (find |(= kind (get-in $ ["payload" "frame" "event" "type"])) (conn :frames)))
     (check (wait-until |(seen "turn.completed") 10) (string/format "the connection stands: %j" (kinds conn)))
-    (def note (get (find |(= "organism.notice" (get-in $ ["payload" "type"])) (conn :frames)) "payload"))
+    (def note (get (find |(and (= "organism.notice" (get-in $ ["payload" "type"])) (= "shared config" (get-in $ ["payload" "key"]))) (conn :frames)) "payload"))
     (check (and note (string/has-prefix? "config.jsonc: malformed JSON" (note "text"))
                 (string/has-suffix? " · using the settings from before" (note "text")) (note "answer") (= "error" (note "level")))
            (string/format "every shell is told: %j" note))
@@ -790,13 +790,15 @@
     (set client/self-argv (bin))
     (def why (try (do (client/find-or-start store-path :seconds 60) "it started") ([e] (string e))))
     (check (string/find "config.jsonc: malformed JSON at byte" why) why)
+    (def size (os/stat (paths/log-path) :size))
     # The TUI's own wait, its status as it would show.
     (def said @[])
     (def lane @{:store-path store-path :awaiting @{} :conn {:recv (fn [] nil)}})
     (def waiting (ev/spawn (try (gw/read-loop lane (fn [m] (array/push said (m :text)))) ([_] nil))))
     (def status (wait-until (fn [] (find |(and $ (string/find "config.jsonc: malformed JSON at byte" $)) said)) 60))
     (ev/cancel waiting "heard")
-    (check (and status (string/has-prefix? "the organism does not start: " status)) (string/format "%j" said))))
+    (check (and status (string/has-prefix? "the organism does not start: " status)) (string/format "%j" said))
+    (check (> (os/stat (paths/log-path) :size) size) "each launch adds to the log, none writes over it")))
 
 (deftest "a call that loops without yielding is stopped by the signal, its turn cancelled and the gateway answering again"
   (if (not-on-windows "the signal that frees the event loop" "Janet catches no signal there")

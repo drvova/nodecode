@@ -640,6 +640,7 @@
     (press model :escape)))
 
 (deftest "answers: with the shell's folder deleted, /clear and ! say so and keep the line; made again, both work"
+  (when (not-on-windows "a shell whose folder is deleted" "it lets nobody delete a folder a program stands in") (break))
   (def was (os/cwd))
   (def lane-was commands/lane-call)
   (def folder (util/path-join home "gone-work"))

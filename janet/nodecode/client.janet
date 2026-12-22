@@ -75,7 +75,7 @@
   [store-path &opt extra-env]
   (def log (paths/log-path))
   (util/mkdirp (util/dirname log))
-  (def out (file/open log :ab))
+  (def out (util/child-log log))
   (def env (merge (os/environ) {"NODECODE_HOME" (paths/home)} (or extra-env {})))
   (def argv [;(serve-program) "serve" "--store" store-path])
   # A jailed serve's stdout is the listener the jail is reached by, and its
@@ -112,9 +112,10 @@
   started)
 
 (defn wait-ended
-  "Wait till PROC, an organism find-or-start started, has ended."
+  "Wait till PROC, an organism find-or-start started, has ended; its exit code."
   [proc]
-  (while (nil? (get proc :return-code)) (ev/sleep 0.02)))
+  (while (nil? (get proc :return-code)) (ev/sleep 0.02))
+  (proc :return-code))
 
 (defn find-or-start
   "The port of the organism serving STORE-PATH, starting one when none runs
