@@ -88,15 +88,7 @@
 
 (defn- trimmed [s] (string/trim (string s) " \t\r\n"))
 
-(defn commas "N with thousands separators." [n]
-  (def digits (string (math/floor n)))
-  (def out @"")
-  (eachp [i c] digits
-    (when (and (pos? i) (zero? (% (- (length digits) i) 3))) (buffer/push out ","))
-    (buffer/push-byte out c))
-  (string out))
-
-(defn- plural [n word] (string n " " word (if (= n 1) "" "s")))
+(def commas "N with thousands separators." util/grouped)
 
 (defn clip
   "TEXT cut at LIMIT with the cut disclosed."
@@ -370,7 +362,7 @@
   (case (spec :transport)
     :stdio (string/join (filter identity ["stdio" (spec :command) ;(or (spec :args) [])]) " ")
     :http (let [n (length (or (spec :headers) []))]
-            (string "http " (or (spec :url) "") (if (pos? n) (string " (" (plural n "header") ")") "")))))
+            (string "http " (or (spec :url) "") (if (pos? n) (string " (" (util/plural n "header") ")") "")))))
 
 (defn- has-authorization? [spec] (truthy? (find |(= "authorization" (string/ascii-lower ($ 0))) (spec :headers))))
 
@@ -1356,7 +1348,7 @@
   [snapshot]
   (def {:name name :state state :error err :tool-count n :transport transport :server-info info} snapshot)
   (string name ": " state
-          (if (index-of state [:ready :idle]) (string ", " (plural n "tool")) "")
+          (if (index-of state [:ready :idle]) (string ", " (util/plural n "tool")) "")
           (if err (string " (" (one-line err 200) ")") "")
           ", " transport
           (if info (string ", server " (or (jstr info "name") "") (if-let [v (jstr info "version")] (string " " v) "")) "")))
@@ -1491,7 +1483,7 @@
                       (not (resume-sign-in server deadline (/ (spec :timeout-ms) 1000))))
                     (string name ": the address was handed to its command, which has not answered yet; (mcp/status) follows it")
                     (= held :call) (string name ": the address was handed to its command; the call it held goes through once it is signed in")
-                    (string name ": signed in; connected, " (plural (length (server :tools)) "tool"))))
+                    (string name ": signed in; connected, " (util/plural (length (server :tools)) "tool"))))
             (pending-sign-in? server) (sign-in-text server)
             (= :ready (server :state)) (string name " is connected; its command keeps its own sign-in")
             (index-of (server :state) [:disabled :refused :stopped]) (string name " is " (server :state) "; nothing to sign in")
@@ -1676,7 +1668,7 @@ Catalog:``)
       (= tier 2) (buffer/push out "\n  " name ": "
                               (string/join (map |(if-let [sym ($ :symbol)] (string/slice sym (inc (string/find "/" sym))) ($ :name)) ts) " ")
                               " - as (mcp/" (kebab name) "/NAME ...); (mcp/tools " (string/format "%j" name) ") lists the arguments")
-      (buffer/push out "\n  " name ": " (plural (length ts) "tool") " - (mcp/tools " (string/format "%j" name) ")")))
+      (buffer/push out "\n  " name ": " (util/plural (length ts) "tool") " - (mcp/tools " (string/format "%j" name) ")")))
   (string out))
 
 (defn- instructions-lines [out text]
@@ -1734,7 +1726,7 @@ Catalog:``)
   [server]
   (def {:name name :state state :tool-count n :error err} (server-snapshot server))
   (string name " " (if (= state :disabled) "off" state)
-          (if (index-of state [:ready :idle]) (string " " (plural n "tool")) "")
+          (if (index-of state [:ready :idle]) (string " " (util/plural n "tool")) "")
           (if (and (index-of state [:error :refused]) err) (string " (" (one-line err 160) ")") "")))
 
 (defn do-status []
@@ -1747,7 +1739,7 @@ Catalog:``)
   (def {:state state :tools ts :error err} (server-snapshot (find-server name)))
   (cond
     (index-of state [:ready :idle])
-    (one-line (string "MCP: " name " (" (plural (length ts) "tool") ")"
+    (one-line (string "MCP: " name " (" (util/plural (length ts) "tool") ")"
                       (if (empty? ts) "" (string ": " (string/join (map |($ :name) ts) ", "))))
               200)
     (= state :disabled) (string "MCP: " name " is off -- /mcp turns " name " on")
@@ -1768,7 +1760,7 @@ Catalog:``)
     (string "MCP: " name " works" (if (outcome :reused) " (its live connection)" "")
             (if (outcome :connect-ms) (string ", connected in " (outcome :connect-ms) " ms") "")
             (if (outcome :list-ms) (string ", listed in " (outcome :list-ms) " ms") "")
-            ": " (plural (length (outcome :tools)) "tool")
+            ": " (util/plural (length (outcome :tools)) "tool")
             (if (empty? (outcome :tools)) "" (string " (" (string/join (map |($ :name) (outcome :tools)) ", ") ")")))
     (string "MCP: " name " failed: " (one-line (outcome :error) 600)
             (if (outcome :said) (string "\n" (outcome :said)) ""))))

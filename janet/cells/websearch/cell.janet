@@ -95,14 +95,6 @@
   (def a (byte-at s start))
   (string/slice s a (if end (+ a (byte-at (string/slice s a) (- end start))) (length s))))
 
-(defn commas "N with its thousands grouped: 5,242,880." [n]
-  (def s (string (math/floor n)))
-  (def out @"")
-  (eachp [i c] s
-    (when (and (pos? i) (zero? (% (- (length s) i) 3))) (buffer/push out ","))
-    (buffer/push-byte out c))
-  (string out))
-
 (defn quoted "S as a string literal." [s]
   (string "\"" (string/replace-all "\"" "\\\"" (string/replace-all "\\" "\\\\" s)) "\""))
 
@@ -128,7 +120,7 @@
   (def n (ulen text))
   (if (and limit (> n limit))
     (if disclose
-      (string (uslice text 0 limit) "\n... [truncated " (commas (- n limit)) " chars"
+      (string (uslice text 0 limit) "\n... [truncated " (util/grouped (- n limit)) " chars"
               (if (string? disclose) (string "; " disclose) "") "]")
       (string (uslice text 0 limit) (or ellipsis "...")))
     text))
@@ -1032,7 +1024,7 @@
     (if (index-of status [401 403 406 429])
       (unreadable (string "HTTP " status))
       (fail "HTTP " status " fetching " url)))
-  (def cut (when truncated (string "[cut at " (commas (cap-for headers)) " bytes (fetch.max_bytes): the page is longer]")))
+  (def cut (when truncated (string "[cut at " (util/grouped (cap-for headers)) " bytes (fetch.max_bytes): the page is longer]")))
   (def ct (get headers "content-type"))
   (def type (string/ascii-lower (or ct "")))
   (def head (string/ascii-lower (string/slice octets 0 (min 1024 (length octets)))))
@@ -1047,7 +1039,7 @@
     (or (pdf-type? ct) (and (string/has-prefix? "%pdf-" head) (or (nil? ct) (string/find "octet-stream" type))))
     (let [[text why] (convert-pdf octets)]
       (if text (done "(pdf)" text)
-        (unreadable (string "a PDF, " why (if truncated (string ", and only its first " (commas (cap-for headers)) " bytes came") "")))))
+        (unreadable (string "a PDF, " why (if truncated (string ", and only its first " (util/grouped (cap-for headers)) " bytes came") "")))))
     (or (nil? ct) (string/has-prefix? "text/" type)
         (some |(string/find $ type) ["application/json" "application/xml" "application/javascript" "+json" "+xml"]))
     (done "(text)" (string/trim (decode-octets octets ct) "\n\r "))
@@ -1083,7 +1075,7 @@
   (def title (one-line (or (line-value body "Title:") "")))
   (def text (strip-controls (string/slice body (if marker (+ marker (length jina-marker)) 0))))
   [(if (empty? title) "(untitled)" title)
-   (if truncated (string text "\n\n[cut at " (commas (s :max-bytes)) " bytes (fetch.max_bytes): the page is longer]") text)])
+   (if truncated (string text "\n\n[cut at " (util/grouped (s :max-bytes)) " bytes (fetch.max_bytes): the page is longer]") text)])
 
 (defn- browser-hint []
   (when (= :loaded (get-in cells/state [:cells "chrome" :status]))
@@ -1167,7 +1159,7 @@
               (string/join (map |(string "\n[" $ "]") (page :notes)))
               "\n\n" (if (pos? total) (uslice text offset end) "(no text)")
               (if (< end total)
-                (string "\n\nShowing " offset "-" end " of " (commas total) " chars; (web/fetch "
+                (string "\n\nShowing " offset "-" end " of " (util/grouped total) " chars; (web/fetch "
                         (quoted (page :url)) " :offset " end ") for the next slice")
                 "")))))
 

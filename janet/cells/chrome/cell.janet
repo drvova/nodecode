@@ -99,14 +99,6 @@
   (def a (byte-at s start))
   (string/slice s a (if end (+ a (byte-at (string/slice s a) (- end start))) (length s))))
 
-(defn- commas [n]
-  (def s (string (math/floor n)))
-  (def out @"")
-  (eachp [i c] s
-    (when (and (pos? i) (zero? (% (- (length s) i) 3))) (buffer/push out ","))
-    (buffer/push-byte out c))
-  (string out))
-
 (defn one-line
   "V as one line: blank runs collapsed to one space, trimmed; longer than CAP,
   cut to CAP - 1 characters and \"...\"."
@@ -129,7 +121,7 @@
   (def limit (or limit default-limit))
   (def n (ulen text))
   (if (> n limit)
-    (string (uslice text 0 limit) "\n... [truncated " (commas (- n limit))
+    (string (uslice text 0 limit) "\n... [truncated " (util/grouped (- n limit))
             " chars; zoom with :mode/:query/:near-uid or raise :limit]")
     text))
 

@@ -991,15 +991,8 @@
   (when (and shrunk (< cap min-usable-output-tokens))
     (def est (request-estimate t system messages tools))
     (def window (try (effective-window t) ([_] ((capability (t "provider") (t "model")) :context))))
-    (defn commas [n]
-      (def s (string (math/floor n)))
-      (def out @"")
-      (eachp [i c] s
-        (when (and (pos? i) (zero? (% (- (length s) i) 3))) (buffer/push out ","))
-        (buffer/push-byte out c))
-      (string out))
     {:provider-error (string "this request leaves " cap " token" (if (= 1 cap) "" "s") " for output: "
-                             (commas est) " estimated prompt tokens against a " (commas (or window 0))
+                             (util/grouped est) " estimated prompt tokens against a " (util/grouped (or window 0))
                              "-token context window, and an answer needs " min-usable-output-tokens)
      :retryable false :no-output-room true}))
 

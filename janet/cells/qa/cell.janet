@@ -54,7 +54,6 @@
   @{:fiber nil :chan nil :last-error nil :post nil})
 
 (defn- fail [& parts] (error (string ;parts)))
-(defn- plural [n word] (string n " " word (if (= 1 n) "" "s")))
 
 (defn iso-now
   "Now as UTC ISO-8601 with milliseconds."
@@ -387,7 +386,7 @@
                 (= share "never") "not sharing (share: never)"
                 unanswered)
           (if since (string " · counting since " (string/slice since 0 (min 10 (length since)))) "")
-          " · " (plural (length notes) "note") " kept here"
+          " · " (util/plural (length notes) "note") " kept here"
           (if (pos? unpushed) (string ", " unpushed " unpushed") "")))
 
 (defn show
@@ -411,7 +410,7 @@
   []
   (def ns (read-notes))
   (if (empty? ns) "qa: no notes kept"
-    (string "qa: " (plural (length ns) "note") " kept on this machine, "
+    (string "qa: " (util/plural (length ns) "note") " kept on this machine, "
             (length (filter |(not (pushed? $)) ns)) " unpushed\n"
             (string/join (map note-line ns) "\n"))))
 
@@ -436,14 +435,14 @@
   (def [ok reason] (post url body))
   (unless ok (fail "the collector did not take the notes: " (or reason "refused")))
   (write-notes (seq [n :in (read-notes)] (put n "pushed" true)))
-  (string "pushed " (plural (length ns) "note") " to " url))
+  (string "pushed " (util/plural (length ns) "note") " to " url))
 
 (defn clear-notes
   "Drop every kept note."
   []
   (def n (length (read-notes)))
   (write-notes @[])
-  (string "cleared " (plural n "note")))
+  (string "cleared " (util/plural n "note")))
 
 # --- /qa ---------------------------------------------------------------------------------------
 

@@ -144,7 +144,6 @@ note says so. The operator sets, reads and ends one from /goal.``)
 (defn- clip [s n &opt ellipsis]
   (def s (string (or s "")))
   (if (> (length s) n) (string (string/slice s 0 n) (or ellipsis "…")) s))
-(defn- plural [n word] (string n " " word (if (= 1 n) "" "s")))
 (defn- cwd-of [sid] (get (session-info sid) "cwd"))
 (defn- exists? [sid] (not (nil? (session-info sid))))
 (defn- dir? [p] (= :directory (os/stat p :mode)))
@@ -254,7 +253,7 @@ note says so. The operator sets, reads and ends one from /goal.``)
   (cond
     (> (goal :k) 1)
     (string (case reason "met" "Goal met" "spent" "Goal not met" "Goal stopped") ": " detail)
-    (= reason "met") (string "Goal met after " (plural spent "turn") ". The check (" (check-label goal) "): " detail)
+    (= reason "met") (string "Goal met after " (util/plural spent "turn") ". The check (" (check-label goal) "): " detail)
     (= reason "spent") (string "Goal not met: all " (goal :turns) " turns spent. The last check (" (check-label goal) "): " detail)
     (string "Goal stopped after " spent " checked turn" (if (= 1 spent) "" "s") ": " detail)))
 
@@ -571,8 +570,8 @@ note says so. The operator sets, reads and ends one from /goal.``)
   (def end (when g (ended (g :id))))
   (string (attempt-label a) " "
           (cond (nil? g) "starting"
-                end (string (end "reason") " after " (plural spent "turn"))
-                (string "working, " (plural spent "turn") " checked"))))
+                end (string (end "reason") " after " (util/plural spent "turn"))
+                (string "working, " (util/plural spent "turn") " checked"))))
 
 (set attempts-standing
      (fn attempts-standing
@@ -1042,7 +1041,7 @@ note says so. The operator sets, reads and ends one from /goal.``)
     :title "Goal" :summary (or condition (string "`" check "` exits 0"))
     :rows [(run-row "Start it" (goal-line condition check turns k)
                     :detail (string "checked by " (if check (string "`" check "`") "a judge")
-                                    " · at most " (plural shown "turn")
+                                    " · at most " (util/plural shown "turn")
                                     (if (> k 1) (string " · tried " k " ways, the best kept") "")))
            ;(seq [ways :in [1 2 3 4]]
               (run-row (if (= ways 1) "Tried one way" (string "Tried " ways " ways, the best kept"))

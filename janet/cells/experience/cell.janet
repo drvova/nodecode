@@ -70,7 +70,6 @@
 (defn- one-line [s] (string/join (filter |(not= "" $) (string/split "\n" (string/replace-all "\r" "" (string s)))) " "))
 (defn- clip [s n] (def s (string s)) (if (> (length s) n) (string (string/slice s 0 (max 0 (- n 1))) "…") s))
 (defn- trimmed [s] (string/trim (string (or s ""))))
-(defn- plural [n word] (string n " " word (if (= 1 n) "" "s")))
 
 (defn ours?
   "True for a session this cell created: a reflection."
@@ -215,14 +214,14 @@
           (if (empty? (or kept [])) "" (string ": " (string/join kept ", ")))
           ", or one an earlier session kept - call (experience/sight \"kind\" \"name\" :quote \"...\") with :quote a verbatim line from the turn above, and :note when a word helps - no quote, no sighting. kind is helped (read or followed, and the quote is the moment it changed what happened for the better), harm (following it caused damage), call (a definition of yours ran and did its job; :quote the call or its result), confounded (it was in play, but the turn cannot tell its part from the rest: several things changed at once, or one good or bad outcome is all that speaks for it) or no-effect (you read or followed it expecting it to matter, and nothing in the turn changed because of it). A turn that went well is not a moment: a definition in it is helped only when a quote shows it paid, and confounded otherwise - an invented credit misleads every later session. name is the definition's name as (index) lists it. Nothing stood out: call nothing."
           "\n2. Verification. If the turn changed code, config, data, a live surface, or made a claim, reconstruct the intended user-visible invariant and check the narrowest evidence available in the turn, durable facts, or existing safe verbs. For each target, call (experience/sight \"verification\" \"target\" :status \"passed|failed|blocked|skipped\" :next \"...\" :quote \"...\" :note \"...\"). A passed check names the evidence. A failed, blocked or skipped check names its smallest next step. A write receipt is not proof: read the result back. If evidence fails and the requested change is clear, make at most "
-          (plural repairs "bounded repair attempt")
+          (util/plural repairs "bounded repair attempt")
           " per target through existing safe definitions, then verify again. If repair needs a new permission, a broad rewrite, or an unknown external effect, mark it blocked and name the next action. Never invent a command or claim a check ran."
           "\n3. Keeps. Keep what the next session would otherwise rediscover, as definitions, each one eval of the form itself: a standing preference or correction the operator stated in so many words - (define-memory name \"one declarative sentence\" :type :feedback), :type :user for who they are; "
           (if project (string "a fact about this project - (define-memory name \"in " project " ...\" :type :project); ") "")
           "a procedure this turn worked out that no definition of yours covers and a later session would repeat - (define-skill name \"one sentence\" \"when to use\\nthe steps, one per line\"); a procedure this image can run is a defn, not prose. A procedure or lesson rests on this turn's evidence, carried in its text: when (a skill's when-to-use line) - the shape of situation it applies to, the pattern and not this task's facts: too generic ('be thorough') changes nothing, too specific never fires again; evidence - the moment in the turn above that shows it, what went wrong before it and what worked after, quoted; confidence - high or medium, and why. When one good outcome or several changes at once are all that stand behind it, narrow it to what the turn does show, or keep nothing. A fact true only of this folder - a path, a mapping, a value - is written as a fact of it (in this project ...), never as a general rule; procedure is written for any later task it fits. A definition you read this turn"
           (if (empty? (or read [])) "" (string " (" (string/join read ", ") ")"))
           " that was wrong or incomplete: (edit its file old new) - (help 'name) names the file; one that misled you: (forget name). (index \"text\") first: extend what is there before adding a second. Never keep an environment failure, a claim that a tool does not work, an error that resolved, a one-off task, or a method that never worked. Every keep is one commit under this reflection's session, undone with git; nothing to keep is a fine answer."
-          "\n4. The recap. Answer with the recap alone: one line - at most " (plural recap-lines "line")
+          "\n4. The recap. Answer with the recap alone: one line - at most " (util/plural recap-lines "line")
           " - in your own voice, what you would tell yourself before the next request: what was asked, what was done, what is open, what to carry forward, compressed into that line. No preamble, no headings, no line breaks. It is silent - a note to yourself, never posted. If, and only if, it demands the operator's attention (something broke they would act on, a decision only they can make, a risk), call (experience/attention) before you answer and make that one line a straightforward call-to-action - what they should know or do - since it is then posted to them as one notice."))
 
 # --- the fork -------------------------------------------------------------------------------
@@ -372,7 +371,7 @@
   and how many turns came between."
   [n words since]
   (string "[experience] recap of turn " n ", " (string/format "%j" words)
-          ", by a reflection of this session; " (plural since "turn") " since, none the operator's"))
+          ", by a reflection of this session; " (util/plural since "turn") " since, none the operator's"))
 
 (defn turns-since
   "[[turn source recorded?] ...]: every turn ORIGIN admitted after TURN
@@ -622,7 +621,7 @@
   (def lines (experience-lines))
   (defn n [k] (length (filter |(= k ($ "kind")) lines)))
   (def [landed dropped reasons] (recap-outcomes))
-  (string "experience: " (plural (length lines) "sighting") " (helped " (n "helped") " · harm " (n "harm")
+  (string "experience: " (util/plural (length lines) "sighting") " (helped " (n "helped") " · harm " (n "harm")
           " · confounded " (n "confounded") " · no-effect " (n "no-effect") " · call " (n "call")
           " · checks " (n "verification") ") · reflect " (settings :reflect) " · recaps " landed " landed, "
           dropped " dropped" (if (empty? reasons) "" (string " (" (string/join (map |(string ($ 0) " " ($ 1)) reasons) ", ") ")"))

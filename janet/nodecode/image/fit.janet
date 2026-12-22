@@ -70,16 +70,7 @@
   [e]
   (if (and (table? e) (e :image-unfit)) (e :reason) (string e)))
 
-(defn commas
-  "N with its thousands separated by commas, as upstream's ~:d writes it."
-  [n]
-  (def s (string (math/floor n)))
-  (def out @"")
-  (def k (length s))
-  (for i 0 k
-    (when (and (pos? i) (zero? (% (- k i) 3))) (buffer/push out ","))
-    (buffer/push out (string/slice s i (+ i 1))))
-  (string out))
+(def commas "N with its thousands separated by commas, as upstream's ~:d writes it." util/grouped)
 
 (defn pixels
   "WIDTH x HEIGHT pixels of CHANNELS samples, DATA or all zero."

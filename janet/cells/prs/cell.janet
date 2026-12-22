@@ -54,7 +54,6 @@
     (string (string/slice s 0 n) "\n[… " (- (length s) n) " more characters" (if disclose (string "; " disclose) "") "]")
     s))
 (defn- lines-of [s] (filter |(not= "" $) (string/split "\n" (string (or s "")))))
-(defn- plural [n word] (string n " " word (if (= 1 n) "" "s")))
 
 (def seams
   "The cell's edges, each one function a test replaces: :http (method url
@@ -341,7 +340,7 @@
           "by @" (author-of p) " (" (string/ascii-lower (or (p "author_association") "")) "), opened "
           (age (p "created_at")) " ago, updated " (age (p "updated_at")) " ago\n"
           "head " (short head) " (" (get-in p ["head" "label"]) ") onto " (get-in p ["base" "ref"]) "; +"
-          (or (p "additions") 0) " -" (or (p "deletions") 0) " in " (plural (length files) "file")
+          (or (p "additions") 0) " -" (or (p "deletions") 0) " in " (util/plural (length files) "file")
           "; mergeable: " (or (p "mergeable_state") "unknown") (if (p "draft") "; draft" "") "\n"
           "labels: " (if (empty? labels) "none" (string/join labels ", ")) "\n"
           "checks at head: " (checks-line repo head) "\n"

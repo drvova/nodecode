@@ -151,7 +151,6 @@ nothing a node defines is kept in the organism's layer.``)
 
 (defn- fail [& parts] (error (string ;parts)))
 (defn- trimmed [s] (string/trim (string (or s "")) " \t\r\n"))
-(defn- plural [n word] (string n " " word (if (= 1 n) "" "s")))
 
 (defn node-prompt
   "The shared body of a node's first input: TASK, then PARAGRAPH over N, the
@@ -457,7 +456,7 @@ exec NODECODE lock best.lock "$1"
   (when (and score (not (exists? score)))
     (fail ":score names the scorer, an executable file: `./score CANDIDATE' prints one number and exits 0 only when the task is met; there is no " score))
   (def nodes (open-team dir origin task :score score :tag tag :command "0"))
-  (string "team " tag " opened in " dir ": " (plural (length nodes) "node") " (" (string/join nodes " ")
+  (string "team " tag " opened in " dir ": " (util/plural (length nodes) "node") " (" (string/join nodes " ")
           "), each under " (settings :budget-tokens) " tokens and " (settings :budget-seconds) " s from now"
           (if (scored? dir) "" ", unscored") ". (team/watch " (string/format "%j" dir) ") waits for the result."))
 
@@ -580,29 +579,21 @@ exec NODECODE lock best.lock "$1"
     (sum (map |(tree-bytes (join path $)) (os/dir path)))
     (or (os/stat path :size) 0)))
 
-(defn- grouped [n]
-  (def s (string n))
-  (def out @"")
-  (eachp [i c] s
-    (when (and (pos? i) (zero? (% (- (length s) i) 3))) (buffer/push out ","))
-    (buffer/push-byte out c))
-  (string out))
-
 (defn digest-inventory
   "What the team's directory holds, one line per file or directory, with sizes."
   [dir]
   [;(seq [name :in ["TASK.md" "LOG" "DISCONFIRMED" "ADOPTED"] :when (exists? (join dir name))]
-      (string "  " name "  " (grouped (tree-bytes (join dir name))) " chars"))
+      (string "  " name "  " (util/grouped (tree-bytes (join dir name))) " chars"))
    ;(seq [sub :in (sort (os/dir dir)) :when (dir? (join dir sub))]
       (def n (length (os/dir (join dir sub))))
-      (string "  " sub "  " (grouped n) " file" (if (= 1 n) "" "s") "  " (grouped (tree-bytes (join dir sub))) " bytes"))])
+      (string "  " sub "  " (util/grouped n) " file" (if (= 1 n) "" "s") "  " (util/grouped (tree-bytes (join dir sub))) " bytes"))])
 
 (defn digest-text
   "The bounded read of an unscored team: its last findings, then what its
   directory holds, with sizes."
   [dir]
   (def findings (log-findings dir))
-  (string "last " (plural (length findings) "finding") " of LOG" (if (empty? findings) " -- none yet" "") ":"
+  (string "last " (util/plural (length findings) "finding") " of LOG" (if (empty? findings) " -- none yet" "") ":"
           ;(seq [l :in findings] (string "\n  " (if (> (length l) digest-line-chars) (string (string/slice l 0 digest-line-chars) "…") l)))
           "\nthe directory:"
           ;(seq [l :in (digest-inventory dir)] (string "\n" l))))
@@ -620,9 +611,9 @@ exec NODECODE lock best.lock "$1"
                          (if (not= (best :score) (best :claimed)) (string " (SCORES claimed " (best :claimed) ")") ""))
             "best: none -- no SCORES line was confirmed by ./verify")
           ;(seq [row :in (r :nodes) :let [s (row :spend)]]
-             (string "\n" (row :id) "  " (if (row :active) "running" "idle") "  " (plural (row :turns) "turn")
-                     "  spent " (grouped (s :input)) " in " (grouped (s :output)) " out " (grouped (s :reasoning))
-                     " reasoning  left " (grouped (row :left-tokens)) " tokens " (grouped (row :left-seconds)) " s"))))
+             (string "\n" (row :id) "  " (if (row :active) "running" "idle") "  " (util/plural (row :turns) "turn")
+                     "  spent " (util/grouped (s :input)) " in " (util/grouped (s :output)) " out " (util/grouped (s :reasoning))
+                     " reasoning  left " (util/grouped (row :left-tokens)) " tokens " (util/grouped (row :left-seconds)) " s"))))
 
 (defn best
   "The team's best now: the SCORES maximum, confirmed by one ./verify run."
@@ -646,7 +637,7 @@ exec NODECODE lock best.lock "$1"
   [dir &opt reason]
   (def [d config] (team-directory dir))
   (def asked (stop-nodes config))
-  (string (plural asked "node") " asked to stop; " d " is kept\n" (result-text (result d config false))))
+  (string (util/plural asked "node") " asked to stop; " d " is kept\n" (result-text (result d config false))))
 
 # --- watch ---------------------------------------------------------------------------------
 
@@ -717,7 +708,7 @@ exec NODECODE lock best.lock "$1"
     word (fail "a team cannot be paused or resumed: /team stop ends its turns, and /team with a task, in words, puts it to the team")
     (let [nodes (try (seat session-id text (string "c-" (string/join (map |(string/format "%02x" $) (os/cryptorand 6)) "")))
                   ([e] (fail "the standing team was not seated: " e)))]
-      (string "team: " (plural (length nodes) "node") " took it (" (string/join nodes " ") "); /team says where they stand"))))
+      (string "team: " (util/plural (length nodes) "node") " took it (" (string/join nodes " ") "); /team says where they stand"))))
 
 # --- the declaration --------------------------------------------------------------------
 

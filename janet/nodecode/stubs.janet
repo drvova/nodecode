@@ -113,14 +113,6 @@
           (if-let [b (blocks-block (run :blocks))] (string "\n" b) "")
           (if-let [n (notes-block (run :notes))] (string "\n" n) "")))
 
-(defn- comma-number [n]
-  (def s (string n))
-  (def out @"")
-  (eachp [i c] s
-    (when (and (pos? i) (zero? (% (- (length s) i) 3))) (buffer/push out ","))
-    (buffer/push-byte out c))
-  (string out))
-
 (defn thinned-result-text
   "What a thinned round keeps of TEXT, the tool result fact at POSITION: its
   head -- cut at a line end inside thinned-result-chars when one falls past
@@ -130,7 +122,7 @@
   (def newline (last (string/find-all "\n" (string/slice text 0 (min limit (length text))))))
   (def end (if (and newline (> newline (div limit 2))) newline limit))
   (string (string/slice text 0 end) (if (= end newline) "" "…")
-          "\n[thinned from " (comma-number (length text)) " characters; (recall-entry " position ") reads it whole]"))
+          "\n[thinned from " (util/grouped (length text)) " characters; (recall-entry " position ") reads it whole]"))
 
 (defn turn-stub-text [relief]
   (def start (relief "evicted-start-sequence"))

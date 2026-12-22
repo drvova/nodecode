@@ -101,8 +101,6 @@
 
 (defn- now-ms [] (util/now-ms))
 
-(defn- plural [n word] (string n " " word (if (= 1 n) "" "s")))
-
 # ------------------------------------------------------------ configuration
 
 (defn voice-room-channel
@@ -860,7 +858,7 @@
                          (fn [] (when (= lane voice-lane)
                                   (voice-act section :leave nil
                                              (string "nobody has spoken to me for "
-                                                     (plural (config-integer section "voice_idle_minutes" 5) "minute")))))))))))
+                                                     (util/plural (config-integer section "voice_idle_minutes" 5) "minute")))))))))))
 
 # ------------------------------------------------------------ meeting notes
 # After OpenClaw's transcripts: what is said is kept with who said it, and
@@ -887,7 +885,7 @@
   (string "Write up the notes of the meeting just held in the voice channel <#" channel ">: "
           "a few lines on what it was about, then what was decided, who is doing "
           "what, and what is still open — only what the transcript says, naming "
-          "people as it does. " (plural minutes "minute") ", " people " " (if (= 1 people) "person" "people") "; "
+          "people as it does. " (util/plural minutes "minute") ", " people " " (if (= 1 people) "person" "people") "; "
           "the transcript, one line per thing said, from the start:\n\n" transcript))
 
 (defn voice-hand-notes
@@ -902,8 +900,8 @@
   (def r (execute-plan (host :executor)
                        (discord-file-message-plan
                          @{:channel-id room} @{:name "meeting-transcript.txt" :content transcript :type "text/plain"}
-                         :content (string "voice: notes from <#" channel "> — " (plural (length lines) "line") " from "
-                                          people " " (if (= 1 people) "person" "people") " over " (plural minutes "minute") "."))))
+                         :content (string "voice: notes from <#" channel "> — " (util/plural (length lines) "line") " from "
+                                          people " " (if (= 1 people) "person" "people") " over " (util/plural minutes "minute") "."))))
   (def message-id (and (r :ok) (json-string (r :body) "id")))
   (unless message-id (error (string "the room refused the transcript: " (r :error))))
   (array/insert voice-notes-asks 0 message-id)
@@ -1189,8 +1187,8 @@
                                (string "end-to-end, DAVE v" (or (lane :dave-version) dave-protocol-version))
                                "waiting for the group — nobody else is in the channel yet") "\n"
             "· speakers: " (string/join (if (empty? (lane :speakers)) ["nobody"] (lane :speakers)) ", ") "\n"
-            "· heard " (plural (lane :heard) "utterance") ", sent " (plural (lane :spoken) "frame")
-            (if (lane :notes-by) (string "\n· taking notes: " (plural (length (lane :notes)) "line") " so far") "")
+            "· heard " (util/plural (lane :heard) "utterance") ", sent " (util/plural (lane :spoken) "frame")
+            (if (lane :notes-by) (string "\n· taking notes: " (util/plural (length (lane :notes)) "line") " so far") "")
             (if (lane :last-error) (string "\n· last trouble: " (lane :last-error)) ""))))
 
 (defn voice-dialog
@@ -1204,8 +1202,8 @@
   (list-dialog
     :title "Voice"
     :summary (if lane
-               (string "In " (voice-channel-name (lane :channel-id)) ". Heard " (plural (lane :heard) "utterance")
-                       ", sent " (plural (lane :spoken) "frame")
+               (string "In " (voice-channel-name (lane :channel-id)) ". Heard " (util/plural (lane :heard) "utterance")
+                       ", sent " (util/plural (lane :spoken) "frame")
                        (if (lane :mls-joined) "." " — waiting for somebody else to sit down."))
                (voice-how-to-start section "Not in a voice channel. Join sits beside you, or in the channel you pick"))
     :rows [;(filter truthy?
@@ -1215,7 +1213,7 @@
                      (and lane (voice-row "Talking through" (voice-talk-through lane) "/voice room"))
                      (and lane (voice-row "Hearing" (voice-whom (lane :speakers)) "/voice hear"))
                      (and lane (cond (lane :notes-by)
-                                     (voice-row "Notes" (string (plural (length (lane :notes)) "line") " so far") "/voice notes stop")
+                                     (voice-row "Notes" (string (util/plural (length (lane :notes)) "line") " so far") "/voice notes stop")
                                      in-room (voice-row "Notes" "not taking" "/voice notes")))
                      (and in-room (voice-row "Voice messages" (voice-reply-labels (or (room-voice-replies room) "off")) "/voice replies"))
                      (and lane (ask-row "Say something now" "Words" "/voice say"

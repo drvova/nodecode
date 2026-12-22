@@ -61,8 +61,6 @@
   [text]
   (string "\"" (string/replace-all "\"" "\\\"" (string/replace-all "\\" "\\\\" text)) "\""))
 
-(defn- plural [n word] (string n " " word (if (= n 1) "" "s")))
-
 (defn- words [text]
   (peg/match ~(any (+ (<- (some (if-not (set " \t\r\n,") 1))) 1)) (string text)))
 
@@ -1199,7 +1197,7 @@
   (if (empty? jobs) no-jobs-line
     (let [ordered (summary-order jobs)
           shown (array/slice ordered 0 (min 3 (length ordered)))]
-      (string "cron: " (plural (length ordered) "job") "\n"
+      (string "cron: " (util/plural (length ordered) "job") "\n"
               (string/join (seq [job :in shown]
                              (string "- " (job :id) " — " (job :state) ", "
                                      (if (= :active (job :state)) (next-phrase job) (last-phrase job))))
