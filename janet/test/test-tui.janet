@@ -6091,7 +6091,8 @@ sys.stdout.buffer.write(out)
     (string/join (map uitext/strip-escapes (frame/compose-frame model)) "\n"))
   (defn answered [] (get-in (last sent) ["command" "answer"]))
   (each [n typed want] [[12 ["1" "2"] "c12"] [12 ["1"] "c1"] [12 ["1" "0"] "c10"] [12 ["1" "3" :backspace "1"] "c11"]
-                        [12 ["2" :down "1"] "c1"] [2 ["1" "2"] nil] [2 ["5"] nil] [2 ["4" "0" "2"] nil] [12 ["0" "1"] nil]
+                        [12 ["2" :down "1"] "c1"] [2 ["1" "2"] nil] [2 ["5"] nil] [2 ["5" "2"] "c2"] [2 ["1" "2" "1"] "c1"] [2 ["4" "0"] nil]
+                        [12 ["1" "3" "1" "1"] "c11"] [12 ["0" "1"] "c1"]
                         [2 ["5" :backspace "2"] "c2"] [2 ["5" :enter "2"] "c2"] [2 ["n" :enter "2"] nil] [12 ["n" "1" "2"] nil]]
     (def model (ask n))
     (each c typed (press model c))

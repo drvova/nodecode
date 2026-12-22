@@ -3136,10 +3136,11 @@
                                         (not (or (dialog :tabs) (dialog :on-arrow) (dialog :on-detail)))))))
           # A question's choice named by its number, whole: the digits typed
           # in a row (Backspace takes the last back), for Enter to take --
-          # never a digit in the middle of other typing.
+          # never a digit in the middle of other typing.  A digit after a
+          # number no choice has starts another.
           by-number (dialog :by-number)
           number (when (and (dialog :numbered) (or by-number (not (dialog :unpicked))) (not ctrl) (not alt))
-                   (cond (and (bytes? code) (= 1 (length code)) (<= (chr "0") (code 0) (chr "9"))) (string by-number code)
+                   (cond (and (bytes? code) (= 1 (length code)) (<= (chr "0") (code 0) (chr "9"))) (string (unless (dialog :unpicked) by-number) code)
                          (and (= code :backspace) by-number (not (empty? by-number))) (string/slice by-number 0 -2)))
           numbered (when number
                      (var n 0)
