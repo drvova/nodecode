@@ -1992,7 +1992,12 @@
                "restore" "/snapshots restore NAME"
                "delete" "/snapshots delete NAME"
                "rename" "/snapshots rename NAME NEW"))
-  (def name (get words 1))
+  (def typed (get words 1))
+  # As written, else the one it names in another case, never one begun.
+  (def names (snapshot-names))
+  (def name (if (index-of typed names) typed
+              (let [same (filter |(= (string/ascii-lower $) (string/ascii-lower (or typed ""))) names)]
+                (if (one? (length same)) (first same) typed))))
   (def what (if (= verb "rename") "a NAME and the NEW one" "one NAME"))
   # What the organism refuses (NEW taken, say) keeps the line to fix too.
   (def line (typed-line "snapshots" args))
@@ -2004,8 +2009,8 @@
     (refuse-args model "snapshots" args
                  (verbs/extra-words-text verb (array/slice words wants) (string "/snapshots " verb " takes " what) :command "snapshots"))
     (and (= verb "switch") (= name "fresh")) (switch-fresh model)
-    (not (index-of name (snapshot-names)))
-    (let [[one some] (verbs/resolve-choice name (snapshot-names))]
+    (not (index-of name names))
+    (let [[one some] (verbs/resolve-choice name names)]
       (refuse-args model "snapshots" args
                    # A date begins every snapshot taken that day: the newest three.
                    (verbs/no-such-text "snapshot" name "/snapshots lists them" :near (if one [one] (when some (take 3 some))))))

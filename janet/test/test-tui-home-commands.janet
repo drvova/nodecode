@@ -6516,4 +6516,35 @@ print(json.dumps(res))
       (def shown (string/join (filter |(not (empty? $)) (string/split " " (string/join (map mouse/plain-frame-row (frame/compose-frame model)) " "))) " "))
       (check (string/find "instead of snapshot after-the-morning-tests" shown) (string line ": " shown)))))
 
+(deftest "/snapshots switch, restore, delete and rename take a snapshot's name in any case"
+  (def was-names commands/snapshot-names)
+  (def was-admin commands/admin-call)
+  (var asked nil)
+  (var names ["Before-Tests" "after"])
+  (set commands/snapshot-names (fn [&] names))
+  (set commands/admin-call (fn [model op args then] (set asked [op ;args]) (then model "done" false)))
+  (defer (do (set commands/snapshot-names was-names) (set commands/admin-call was-admin))
+    (def model (frame-model 100 30))
+    (each [line ask] [["/snapshots switch before-tests" ["image-switch" "Before-Tests"]]
+                      ["/snapshots restore BEFORE-TESTS" ["image-restore" "Before-Tests"]]
+                      ["/snapshots rename before-tests kept" ["image-rename" "Before-Tests" "kept"]]]
+      (set asked nil)
+      (run-line model line)
+      (check (deep= ask asked) (string line ": " (string/format "%q" asked) " " (status-said model)))
+      (history/replace-composer-text model ""))
+    (run-line model "/snapshots delete before-tests")
+    (check (= "Delete Before-Tests?" (get (dialog/current model) :title)) "the question names it as it is")
+    (dialog/set-dialog model nil)
+    (set asked nil)
+    (run-line model "/snapshots switch befo")
+    (check (nil? asked) "one only begun is asked about, never taken")
+    (history/replace-composer-text model "")
+    # Two that differ by case alone: the one written, and neither for a third way.
+    (set names ["one" "ONE"])
+    (run-line model "/snapshots switch ONE")
+    (check (deep= ["image-switch" "ONE"] asked) (string/format "%q" asked))
+    (set asked nil)
+    (run-line model "/snapshots switch One")
+    (check (nil? asked) (string/format "%q" asked))))
+
 (finish)
