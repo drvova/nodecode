@@ -428,6 +428,18 @@
      (and closes (or (not left) (punct? after)) (not (and (= after 46) after-word)))]
     [opens closes]))
 
+(defn- dunder-end
+  "The end of the Python name at POS of TEXT, `__init__' and its like, where
+  code stands beside it: a name and a dot before it, or after it a call, an
+  index, a folder's /, a dot and a name, or an =.  Nil at any other mark."
+  [text pos]
+  (when-let [m (peg/match ~(* "__" (some (if-not "__" (+ :w "_"))) "__" ($) (! (+ :w "_"))
+                              (<- (? (+ (set "([/") (* (any " ") "=") (* "." (+ :w "_"))))))
+                          text pos)]
+    (when (or (not (empty? (m 1)))
+              (and (= 46 (get text (dec pos))) (word-byte? (get text (- pos 2)))))
+      (m 0))))
+
 (defn- under
   "STYLE, an inner run's, with what OUTER, the style around it, adds: an
   outer link is where it goes, and an outer colour colours it unless it has
@@ -585,8 +597,10 @@
             emphasis (or (= ch 42) (= ch 95) (and (= ch 126) (= 2 (- end pos))))
             url (and (peg/match ~(+ "http" "HTTP") text pos)
                      (bare bare-url-end))
+            dunder (and (= ch 95) (dunder-end text pos))
             path (and (not emphasis) (peg/match ~(* (? (+ "~" ".." ".")) "/") text pos) (bare bare-path-end))]
-        (cond emphasis (let [[opens closes] (flanks text start pos end)]
+        (cond dunder (set pos dunder)
+              emphasis (let [[opens closes] (flanks text start pos end)]
                          (when (or opens closes)
                            (array/push runs @{:at pos :len (- end pos) :size (- end pos) :char ch :opens opens :closes closes})
                            # In a label they wait: a link's marks pair within it.

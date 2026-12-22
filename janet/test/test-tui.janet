@@ -4777,6 +4777,18 @@ print(json.dumps({"seen": seen}))
                         ["foo*bar*baz" :italic @["bar"]] ["*Ctrl*+*C*" :italic @["Ctrl" "C"]] ["*two words*" :italic @["two words"]]]
     (check (deep= want (styled src key)) (string/format "%s: %q" src (styled src key)))))
 
+(deftest "markdown: a Python name keeps its underscores beside a dot, a call, a folder's slash or an ="
+  (defn shown [src] (map lay/shown-text (md/markdown-llines src :width 200)))
+  (each src ["Call obj.__init__() first; delete __pycache__/ after. Compare self.__class__.__name__ too."
+             "def __init__(self): and export __FOO__=1 and __all__ = [x]" "x.__dict__[k], __a_b__(1) and src/__tests__/a.js"]
+    (check (deep= @[src] (shown src)) (string/format "%q" (shown src))))
+  (defn bold [src]
+    (def [text spans] (md/compact-inline-text src (md/inline-spans src 0)))
+    [text ;(map |(string/slice text ($ :start) ($ :end)) (filter |($ :bold) spans))])
+  (each [src want] [["__bold words__ (x)" ["bold words (x)" "bold words"]] ["(__bold__)" ["(bold)" "bold"]] ["It is __bold__." ["It is bold." "bold"]]
+                    ["__Note__: x" ["Note: x" "Note"]] ["**call x.__init__() now**" ["call x.__init__() now" "call x.__init__() now"]]]
+    (check (deep= want (bold src)) (string/format "%s: %q" src (bold src)))))
+
 (deftest "transcript: an arriving reply is drawn at every delta as a redraw of the whole of it"
   # A delta reads the reply again from its last settled place only; what
   # it draws must be what the whole text draws, wherever the text is cut.
