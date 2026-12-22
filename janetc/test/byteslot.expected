@@ -1,0 +1,7 @@
+bad slot #0, expected string, symbol, keyword or buffer, got 7700331003
+bad slot #0, expected string, symbol, keyword or buffer, got 1.5
+bad slot #0, expected string, symbol, keyword or buffer, got nil
+bad slot #0, expected string, symbol, keyword or buffer, got 7700331003
+bad slot #0, expected string, symbol, keyword or buffer, got 1
+bad slot #1, expected string, symbol, keyword or buffer, got 1
+bad slot #1, expected string, symbol, keyword or buffer, got 5

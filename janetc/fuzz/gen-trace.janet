@@ -329,7 +329,9 @@
 ``)
 
 (defn program [i]
-  (set rng (math/rng (+ (* seed 100003) i)))
+  # As bytes when it is too large for an integer seed.
+  (def n (+ (* seed 100003) i))
+  (set rng (math/rng (if (< n 0x7fffffff) n (string n))))
   (set counter 0)
   (set fails @[])
   (set helpers @["inc"])

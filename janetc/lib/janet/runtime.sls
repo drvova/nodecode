@@ -4381,12 +4381,12 @@
                   (begin (jbuffer-append! buf b) (loop (fx+ got (bytevector-length b))))))))))
   (define ($ev/write s data . opt)
     (if (jsock? s)
-        (begin (sock-check 'ev/write s 'stream 'dgram) (sock-send s (bytes-of 'ev/write data)) jnil)
+        (begin (sock-check 'ev/write s 'stream 'dgram) (sock-send s (bytes-of 1 data)) jnil)
         (begin
           (stream-check 'ev/write s)
           (let ([out (jstream-out s)])
             (unless out (jfail "stream is not writable"))
-            (put-bytevector out (bytes-of 'ev/write data))
+            (put-bytevector out (bytes-of 1 data))
             (flush-output-port out)
             jnil))))
   ;; (ev/to-file stream): a core/file over the stream's own ports. Janet dups the descriptor;
@@ -4812,7 +4812,7 @@
   (define ($net/send-to s dest data . opt)
     (sock-check 'net/send-to s 'dgram)
     (unless (jaddr? dest) (jfail "net/send-to: expected core/socket-address, got ~a" ($describe dest)))
-    (let* ([b (bytes-of 'net/send-to data)] [a (jaddr-bytes dest)]
+    (let* ([b (bytes-of 2 data)] [a (jaddr-bytes dest)]
            [k ((foreign-procedure "sendto" (uptr u8* int int u8* int) int) (jsock-fd s) b (bytevector-length b) 0 a (bytevector-length a))])
       (when (fx< k 0) (jfail "~a" (sock-lasterr)))
       s))
@@ -6221,7 +6221,7 @@
     (cond [(int-in? seed -2147483648 2147483647)
            (jrng-a-set! r (u32 (exact seed))) (jrng-b-set! r #x97654321) (jrng-c-set! r 123871873) (jrng-d-set! r #xf23f56c8)]
           [else
-           (let ([bv (bytes-of 'math/rng seed)] [st (make-bytevector 16 0)])
+           (let ([bv (bytes-of 0 seed)] [st (make-bytevector 16 0)])
              (do ([i 0 (fx+ i 1)]) ((fx= i (bytevector-length bv)))
                (let ([j (fxand i 15)]) (bytevector-u8-set! st j (fxxor (bytevector-u8-ref st j) (bytevector-u8-ref bv i)))))
              (jrng-a-set! r (let ([a (bytevector-u32-ref st 0 (endianness little))]) (if (= a 0) 1 a)))
@@ -6603,12 +6603,12 @@
   (define ($abstract? x) (fx= (type-rank x) 14))
   (define $memcmp
     (case-lambda
-      [(a b) (let ([a (bytes-of 'memcmp a)] [b (bytes-of 'memcmp b)])
+      [(a b) (let ([a (bytes-of 0 a)] [b (bytes-of 1 b)])
                ($memcmp a b (min (bytevector-length a) (bytevector-length b)) 0 0))]
       [(a b n) ($memcmp a b n 0 0)]
       [(a b n oa) ($memcmp a b n oa 0)]
       [(a b n oa ob)
-       (let ([a (if (bytevector? a) a (bytes-of 'memcmp a))] [b (if (bytevector? b) b (bytes-of 'memcmp b))])
+       (let ([a (if (bytevector? a) a (bytes-of 0 a))] [b (if (bytevector? b) b (bytes-of 1 b))])
          (for-each (lambda (v) (unless (int-in? v 0 2147483647) (jfail "memcmp: expected non-negative 32-bit integer, got ~a" ($describe v))))
                    (list n oa ob))
          (when (> n (- (bytevector-length a) oa)) (jfail "invalid offset-a: ~a" oa))
