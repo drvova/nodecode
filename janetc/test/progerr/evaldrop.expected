@@ -1,0 +1,7 @@
+loading cnt
+3
+1
+error: expected integer key for tuple in range [0, 1), got 5
+  in thunk [eval] (tail call) on line 4, column 50
+  in thunk [evaldrop.janet] (tail call) on line 4, column 1
+exit 1

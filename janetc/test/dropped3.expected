@@ -1,5 +1,4 @@
 loading cnt
 3
 ok
-3
 (false "expected integer key for tuple in range [0, 1), got 5")
