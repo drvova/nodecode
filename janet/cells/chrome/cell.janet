@@ -82,23 +82,6 @@
 
 # ------------------------------------------------------------- text
 
-(defn- cont? [b] (= 0x80 (band b 0xC0)))
-
-(defn- ulen [s] (var n 0) (each b s (unless (cont? b) (++ n))) n)
-
-(defn- byte-at [s k]
-  (def len (length s))
-  (var i 0) (var n 0)
-  (while (and (< i len) (< n k))
-    (++ i)
-    (while (and (< i len) (cont? (s i))) (++ i))
-    (++ n))
-  i)
-
-(defn- uslice [s start &opt end]
-  (def a (byte-at s start))
-  (string/slice s a (if end (+ a (byte-at (string/slice s a) (- end start))) (length s))))
-
 (defn one-line
   "V as one line: blank runs collapsed to one space, trimmed; longer than CAP,
   cut to CAP - 1 characters and \"...\"."
@@ -113,15 +96,15 @@
         (buffer/push-byte out b))))
   (def s (string out))
   (def cap (or cap 120))
-  (if (> (ulen s) cap) (string (uslice s 0 (dec cap)) "...") s))
+  (if (> (util/char-count s) cap) (string (util/char-slice s 0 (dec cap)) "...") s))
 
 (defn clip
   "TEXT cut at LIMIT characters with the cut disclosed and the zoom knobs named."
   [text &opt limit]
   (def limit (or limit default-limit))
-  (def n (ulen text))
+  (def n (util/char-count text))
   (if (> n limit)
-    (string (uslice text 0 limit) "\n... [truncated " (util/grouped (- n limit))
+    (string (util/char-slice text 0 limit) "\n... [truncated " (util/grouped (- n limit))
             " chars; zoom with :mode/:query/:near-uid or raise :limit]")
     text))
 
@@ -1095,7 +1078,7 @@
   :enter true presses Enter afterwards."
   [text & params]
   (def pl (plist params))
-  (page-action "Typed" (string (ulen text) " chars into " (or (pget pl :uid) (pget pl :selector) "focus"))
+  (page-action "Typed" (string (util/char-count text) " chars into " (or (pget pl :uid) (pget pl :selector) "focus"))
                "page.type" [[:text text] [:press-enter (when (pget pl :enter) true)]] pl :enter))
 
 (defn fill-in

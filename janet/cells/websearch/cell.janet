@@ -77,23 +77,7 @@
 
 # ------------------------------------------------------------- text helpers
 
-(defn- cont? [b] (= 0x80 (band b 0xC0)))
-
-(defn ulen "Characters (UTF-8 code points) in S." [s]
-  (var n 0) (each b s (unless (cont? b) (++ n))) n)
-
-(defn- byte-at [s k]
-  (def len (length s))
-  (var i 0) (var n 0)
-  (while (and (< i len) (< n k))
-    (++ i)
-    (while (and (< i len) (cont? (s i))) (++ i))
-    (++ n))
-  i)
-
-(defn uslice "S from character START to END." [s start &opt end]
-  (def a (byte-at s start))
-  (string/slice s a (if end (+ a (byte-at (string/slice s a) (- end start))) (length s))))
+(def ulen "Characters (UTF-8 code points) in S." util/char-count)
 
 (defn quoted "S as a string literal." [s]
   (string "\"" (string/replace-all "\"" "\\\"" (string/replace-all "\\" "\\\\" s)) "\""))
@@ -111,7 +95,7 @@
       (do (when blank (buffer/push-byte out 32) (set blank false))
         (buffer/push-byte out b))))
   (def s (string out))
-  (if (and cap (> (ulen s) cap)) (string (uslice s 0 (dec cap)) (or ellipsis "...")) s))
+  (if (and cap (> (ulen s) cap)) (string (util/char-slice s 0 (dec cap)) (or ellipsis "...")) s))
 
 (defn clip
   "TEXT cut to LIMIT characters when longer, then ELLIPSIS -- or with
@@ -120,9 +104,9 @@
   (def n (ulen text))
   (if (and limit (> n limit))
     (if disclose
-      (string (uslice text 0 limit) "\n... [truncated " (util/grouped (- n limit)) " chars"
+      (string (util/char-slice text 0 limit) "\n... [truncated " (util/grouped (- n limit)) " chars"
               (if (string? disclose) (string "; " disclose) "") "]")
-      (string (uslice text 0 limit) (or ellipsis "...")))
+      (string (util/char-slice text 0 limit) (or ellipsis "...")))
     text))
 
 (defn- utf8 [cp]
@@ -1157,7 +1141,7 @@
         (fail "offset " offset " is past the end: the page has " total " chars"))
       (string (page :title) "\n" (page :url)
               (string/join (map |(string "\n[" $ "]") (page :notes)))
-              "\n\n" (if (pos? total) (uslice text offset end) "(no text)")
+              "\n\n" (if (pos? total) (util/char-slice text offset end) "(no text)")
               (if (< end total)
                 (string "\n\nShowing " offset "-" end " of " (util/grouped total) " chars; (web/fetch "
                         (quoted (page :url)) " :offset " end ") for the next slice")

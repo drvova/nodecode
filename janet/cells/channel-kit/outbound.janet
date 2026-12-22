@@ -133,14 +133,13 @@
   "The byte offset N code points past byte offset START of TEXT, or its
   length when TEXT ends first."
   [text start n]
-  (def size (length text))
-  (var i start)
-  (var left n)
-  (while (and (< i size) (pos? left))
-    (++ i)
-    (while (and (< i size) (= 0x80 (band (text i) 0xC0))) (++ i))
-    (-- left))
-  i)
+  (util/char-offset text n start))
+
+(defn code-point-clip
+  "TEXT cut at CAP code points, the cut's … counted."
+  [text cap]
+  (if (<= (code-point-count text) cap) text
+    (string (string/slice text 0 (code-point-offset text 0 (dec cap))) "…")))
 
 (defn- chunk-from
   "[PIECE CUT REOPEN] for the chunk of TEXT from START that fits LIMIT

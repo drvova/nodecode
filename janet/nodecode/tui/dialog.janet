@@ -1349,9 +1349,6 @@
     (put dialog :input-context (f (dialog :input)))
     (forget-visible-memo dialog)))
 
-(defn- chars-in "How many characters (codepoints) TEXT holds." [text]
-  (count |(not= 0x80 (band $ 0xC0)) text))
-
 (defn dialog-input-key
   "Key CODE against DIALOG's field at its caret, held to :input-max
   characters (not bytes: a name in Japanese gets the 64 the hint promises).
@@ -1364,7 +1361,7 @@
     (when (dialog :input-secret) (put f :caret (length (f :text))))
     # A character past the limit is not typed.
     (when-let [m (dialog :input-max)]
-      (when (and (> (chars-in (f :text)) m) (> (length (f :text)) (length (dialog :input))))
+      (when (and (> (util/char-count (f :text)) m) (> (length (f :text)) (length (dialog :input))))
         (put f :text (dialog :input))
         (put f :caret (dialog-input-caret dialog))))
     (def edited (not= (f :text) (dialog :input)))
@@ -1377,7 +1374,7 @@
   "TEXT put in DIALOG's field at its caret, held to :input-max characters."
   [dialog text]
   (def f @{:text (dialog :input) :caret (dialog-input-caret dialog)})
-  (def room (if-let [m (dialog :input-max)] (max 0 (- m (chars-in (f :text)))) (length text)))
+  (def room (if-let [m (dialog :input-max)] (max 0 (- m (util/char-count (f :text)))) (length text)))
   # The first ROOM characters of TEXT: cut on a character's start, never inside one.
   (var cut 0)
   (var seen 0)

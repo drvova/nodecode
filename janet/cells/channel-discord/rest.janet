@@ -73,12 +73,6 @@
   "The accent a card wears for each state."
   {:working 0x5865F2 :queued 0x80848E :done 0x23A55A :stopped 0x80848E :failed 0xDA373C :paused 0xF0B232})
 
-(defn- clip-cp
-  "TEXT cut at CAP code points, the cut's mark counted."
-  [text cap]
-  (if (<= (code-point-count text) cap) text
-    (string (string/slice text 0 (code-point-offset text 0 (dec cap))) "…")))
-
 (defn discord-escape
   "TEXT with Discord's markdown characters escaped."
   [text]
@@ -91,7 +85,7 @@
 (defn text-display
   "TEXT as one text display, cut at CAP characters."
   [text cap]
-  @{"type" 10 "content" (clip-cp text cap)})
+  @{"type" 10 "content" (code-point-clip text cap)})
 
 (defn control-style
   "A kit button's style as Discord's: danger red, primary blurple, else grey."
@@ -102,7 +96,7 @@
   "One kit button [LABEL DATA STYLE DISABLED] as a Discord button: its
   custom_id carries DATA back verbatim on a press."
   [[label data style disabled]]
-  (def b @{"type" 2 "style" (control-style style) "label" (clip-cp label 79) "custom_id" data})
+  (def b @{"type" 2 "style" (control-style style) "label" (code-point-clip label 79) "custom_id" data})
   (when disabled (put b "disabled" true))
   b)
 
@@ -112,12 +106,12 @@
   a menu with no option Discord would take."
   [menu index]
   (def options (seq [[label data description current] :in (menu 2) :when (<= 1 (length data) 100)]
-                 (def o @{"label" (clip-cp label 99) "value" data})
-                 (when description (put o "description" (clip-cp description 99)))
+                 (def o @{"label" (code-point-clip label 99) "value" data})
+                 (when description (put o "description" (code-point-clip description 99)))
                  (when current (put o "default" true))
                  o))
   (unless (empty? options)
-    @{"type" 3 "custom_id" (string "nck:menu:" index) "placeholder" (clip-cp (or (menu 1) "") 149)
+    @{"type" 3 "custom_id" (string "nck:menu:" index) "placeholder" (code-point-clip (or (menu 1) "") 149)
       "options" (array/slice options 0 (min 25 (length options)))}))
 
 (def picker-component-types "A kit picker's kind as Discord's own select." {:user 5 :role 6 :channel 8})
@@ -127,7 +121,7 @@
   own select of KIND, DATA its custom_id, a pick of none allowed."
   [[_ kind placeholder data current most]]
   (def most (max 1 (min 25 (or most 25))))
-  (def p @{"type" (picker-component-types kind) "custom_id" data "placeholder" (clip-cp (or placeholder "") 149)
+  (def p @{"type" (picker-component-types kind) "custom_id" data "placeholder" (code-point-clip (or placeholder "") 149)
            "min_values" 0 "max_values" most})
   (when (= kind :channel) (put p "channel_types" @[0 5]))
   (when current
@@ -187,7 +181,7 @@
       (array/push attachments @{"id" (or kept (length uploads)) "filename" name})
       (unless kept (array/push uploads @{:name name :content bytes :type (picture-type name)}))
       (def item @{"media" @{"url" (string "attachment://" name)}})
-      (when description (put item "description" (clip-cp description 1024)))
+      (when description (put item "description" (code-point-clip description 1024)))
       (array/push items item)))
   [items uploads attachments])
 
@@ -237,7 +231,7 @@
   (def description-cap (min 1100 (max 500 (code-point-count description))))
   (def parts @[(text-display (string "-# " state
                                      (if (or working (and task (not= state :queued))) (string " · " (card :elapsed)) "")
-                                     "\n### " (clip-cp (discord-escape (or task (card :headline))) 200))
+                                     "\n### " (code-point-clip (discord-escape (or task (card :headline))) 200))
                              300)])
   (unless (empty? description) (array/push parts (text-display description description-cap)))
   (when (card :said) (array/push parts (text-display (card :said) (- 1300 (- description-cap 500)))))
@@ -599,7 +593,7 @@
   (def limit (dec discord-message-content-limit))
   (def messages (cond (nil? text) @[]
                       whole (map |($ :text) (split-text-chunks text limit))
-                      @[(clip-cp text limit)]))
+                      @[(code-point-clip text limit)]))
   @[(interaction-callback-plan (press :id) (press :token)
                                (if (empty? messages) @{"type" 6} @{"type" 4 "data" (private-message (first messages))})
                                (if text "interaction_private_answer" "interaction_ack") timeout-seconds)

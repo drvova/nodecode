@@ -217,10 +217,6 @@
   [data]
   (and (string? data) (<= 1 (length data) 64)))
 
-(defn- clip-chars [text cap]
-  (if (<= (code-point-count text) cap) text
-    (string (string/slice text 0 (code-point-offset text 0 (dec cap))) "…")))
-
 (defn- buttons-of [controls]
   (if (= controls :clear) @[]
     (array/concat @[] ;(seq [c :in (or controls [])]
@@ -251,13 +247,13 @@
   (string
     "<tg-button-row align=\"left\"><tg-button type=\"disabled\"" (if pill (string " style=\"" pill "\"") "") ">"
     (telegram-escape (if working (string "Working · " (card :elapsed)) (card :headline))) "</tg-button></tg-button-row>"
-    (if (card :task) (string "<h3>" (esc (clip-chars (card :task) 200)) "</h3>") "")
+    (if (card :task) (string "<h3>" (esc (code-point-clip (card :task) 200)) "</h3>") "")
     (if (or now (card :thought))
       (string "<p>" (string/join (filter truthy? [(and now (string "<b>" (esc now) "</b>"))
                                                   (and (card :thought) (string "<i>" (esc (card :thought)) "</i>"))]) " · ") "</p>")
       "")
     (if (card :note) (string "<p><i>" (esc (card :note)) "</i></p>") "")
-    (if (card :said) (string "<p>" (esc (clip-chars (card :said) 1300)) "</p>") "")
+    (if (card :said) (string "<p>" (esc (code-point-clip (card :said) 1300)) "</p>") "")
     (if (empty? steps) ""
       (string "<ul>"
               (string/join (seq [[mark words time] :in steps]
@@ -318,7 +314,7 @@
   [press &named text alert timeout-seconds]
   (def body @{"callback_query_id" (press :id)})
   (when text
-    (put body "text" (clip-chars (plain-details text) 199))
+    (put body "text" (code-point-clip (plain-details text) 199))
     (put body "show_alert" true))
   [(bot-plan "/answerCallbackQuery" body (or timeout-seconds 60) false "answer_callback_query")])
 
@@ -474,7 +470,7 @@
   after an answer lost in transit would open a second topic."
   [target name]
   (def flat (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\n" " " name))) " "))
-  (def body @{"chat_id" (target :channel-id) "name" (clip-chars flat 127)})
+  (def body @{"chat_id" (target :channel-id) "name" (code-point-clip flat 127)})
   (if-let [thread (target :thread-id)]
     (do (put body "message_thread_id" (int-or thread))
       (bot-plan "/editForumTopic" body 30 true "rename_forum_topic"))

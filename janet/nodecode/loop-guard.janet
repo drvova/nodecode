@@ -37,6 +37,7 @@
 # beyond ASCII are told apart from symbols by code-point range, an
 # approximation of the Unicode letter class upstream's alpha-char-p reads.
 
+(import ./util)
 (import ./catalog)
 (import ./registry)
 
@@ -79,19 +80,6 @@
         (array/push out cp)
         (+= i len))))
   out)
-
-(defn- char-count [s] (count |(not= 0x80 (band $ 0xC0)) s))
-
-(defn- byte-offset
-  "The byte index of S's Nth character, or S's length."
-  [s n]
-  (var seen 0)
-  (var i 0)
-  (while (and (< i (length s)) (< seen n))
-    (++ i)
-    (while (and (< i (length s)) (= 0x80 (band (s i) 0xC0))) (++ i))
-    (++ seen))
-  i)
 
 (defn- pictographic? [c]
   (or (<= 0x1F000 c 0x1FAFF) (<= 0x1FC00 c 0x1FFFD) (<= 0x2600 c 0x27BF)
@@ -351,7 +339,7 @@
   (var hit nil)
   (var rest text)
   (while (and (nil? hit) (not (empty? rest)))
-    (def cut (byte-offset rest segment-cap))
+    (def cut (util/char-offset rest segment-cap))
     (set hit (judge-segment d (string/slice rest 0 cut)))
     (set rest (string/slice rest cut)))
   hit)
@@ -380,8 +368,8 @@
         (def paragraph
           (if-let [[start end] (paragraph-break pending)]
             (do (put d :pending (string/slice pending end)) (string/slice pending 0 start))
-            (when (> (char-count pending) segment-cap)
-              (def cut (byte-offset pending segment-cap))
+            (when (> (util/char-count pending) segment-cap)
+              (def cut (util/char-offset pending segment-cap))
               (put d :pending (string/slice pending cut))
               (string/slice pending 0 cut))))
         (if paragraph

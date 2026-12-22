@@ -430,8 +430,6 @@
 (def instructions-byte-limit "The bytes of UTF-8 a session reads of AGENTS.md." 65536)
 (def max-harness-bytes "The characters a chat bot reads of SOUL.md." 65536)
 
-(defn- utf8-chars [s] (length (filter |(not= 0x80 (band $ 0xC0)) s)))
-
 (defn rules-heading-world? [world]
   (or (index-of world (worlds/world-names)) (string/has-prefix? "~" world) (util/absolute? world)))
 
@@ -528,7 +526,7 @@
                           "rules every session reads" "a session" instructions-byte-limit length false)
   (plan-instructions-file plan "SOUL.md" (filter |(v $ :persona) facts)
                           "the voice your chat bots speak in; a terminal session does not read SOUL.md"
-                          "a chat bot" max-harness-bytes utf8-chars true))
+                          "a chat bot" max-harness-bytes util/char-count true))
 
 # --- memory and skills: knowledge files ------------------------------------------
 # A remembered entry becomes a memory and a skill a prose skill, kept as one

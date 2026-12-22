@@ -40,11 +40,6 @@
   [e]
   (when (dictionary? e) (get e :launch-usage)))
 
-(defn characters
-  "The characters (code points) of the UTF-8 text S."
-  [s]
-  (count |(not= 0x80 (band $ 0xC0)) s))
-
 (def- utf8-peg
   (peg/compile ~(* (any (+ (range "\x01\x7f") (* (range "\xc2\xdf") (range "\x80\xbf"))
                            (* (range "\xe0\xef") (2 (range "\x80\xbf")))
@@ -72,8 +67,8 @@
   "Refuse WHOLE, a first prompt, when it is more than a turn takes, naming
   PARTS, each [LABEL CHARACTERS]."
   [whole parts]
-  (when (and whole (> (characters whole) max-input-characters))
-    (usage "the first prompt comes to " (util/grouped (characters whole)) " characters ("
+  (when (and whole (> (util/char-count whole) max-input-characters))
+    (usage "the first prompt comes to " (util/grouped (util/char-count whole)) " characters ("
            (string/join (map (fn [[what size]] (string what " " (util/grouped size))) parts) ", ")
            "); a turn takes at most " (util/grouped max-input-characters))))
 
@@ -157,10 +152,10 @@
       (empty? octets) nil
       (let [text (trim-newlines (or (text-of octets)
                                     (usage "@" file " is neither UTF-8 text nor an image (png, jpeg, gif, webp)")))]
-        (array/push parts [(string "@" file) (characters text)])
+        (array/push parts [(string "@" file) (util/char-count text)])
         (array/push blocks (string "<file name=\"" name "\">\n" text "\n</file>")))))
   (def text (unless (empty? blocks) (string/join blocks "\n")))
-  (too-long (prompt-text text words) [;parts ;(if words [["the prompt" (characters words)]] [])])
+  (too-long (prompt-text text words) [;parts ;(if words [["the prompt" (util/char-count words)]] [])])
   [text images])
 
 (defn stdin-kind
@@ -212,8 +207,8 @@
   (if (util/blank? text)
     rest
     (let [whole (prompt-text text rest)]
-      (too-long whole [["stdin" (characters text)]
-                       ;(if rest [["the line's files and prompt" (characters rest)]] [])])
+      (too-long whole [["stdin" (util/char-count text)]
+                       ;(if rest [["the line's files and prompt" (util/char-count rest)]] [])])
       whole)))
 
 # ------------------------------------------------------------- the target

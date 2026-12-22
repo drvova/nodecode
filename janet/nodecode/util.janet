@@ -75,6 +75,31 @@
         (while (and (pos? end) (= 0x80 (band (text end) 0xC0))) (-- end))
         (string/slice text 0 end)))))
 
+(defn char-count
+  "How many characters (codepoints) TEXT holds: its UTF-8 sequences, not
+  its bytes."
+  [text]
+  (count |(not= 0x80 (band $ 0xC0)) text))
+
+(defn char-offset
+  "The byte offset N characters past byte offset START (0) of TEXT, or its
+  length when TEXT ends first."
+  [text n &opt start]
+  (def size (length text))
+  (var i (or start 0))
+  (var left n)
+  (while (and (< i size) (pos? left))
+    (++ i)
+    (while (and (< i size) (= 0x80 (band (text i) 0xC0))) (++ i))
+    (-- left))
+  i)
+
+(defn char-slice
+  "TEXT from character START to character END (its end)."
+  [text start &opt end]
+  (def from (char-offset text start))
+  (string/slice text from (if end (char-offset text (- end start) from) (length text))))
+
 (defn clip-chars
   "TEXT's first N characters (codepoints): never a character cut in two,
   whose stray byte would reach the store and every screen showing it."
@@ -92,11 +117,10 @@
   "TEXT whole when it has at most CAP characters (codepoints), else cut to
   fit CAP with its ELLIPSIS (…), never inside a character."
   [text cap &opt ellipsis]
-  (defn chars [s] (count |(not= 0x80 (band $ 0xC0)) s))
   (def mark (or ellipsis "…"))
-  (if (<= (chars text) cap)
+  (if (<= (char-count text) cap)
     text
-    (string (clip-chars text (max 0 (- cap (chars mark)))) mark)))
+    (string (clip-chars text (max 0 (- cap (char-count mark)))) mark)))
 
 (defn one-line
   "VALUE (nil as empty) on one line: every run of white space one space,

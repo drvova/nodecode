@@ -306,11 +306,6 @@
 
 # ------------------------------------------------------------- formatting
 
-(defn- characters
-  "How many characters TEXT holds: its UTF-8 sequences, not its bytes."
-  [text]
-  (count |(not= 0x80 (band $ 0xC0)) text))
-
 (defn text-block
   "TEXT, a string with a newline in it, as the model reads a file (upstream's
   TEXT-BLOCK): a header naming it as text with its size, then the text itself,
@@ -320,7 +315,7 @@
   (def n (count |(= 10 $) text))
   (def lines (+ n (if (= 10 (last text)) 0 1)))
   (string "[text: " (fit/commas lines) " line" (if (= 1 lines) "" "s") ", "
-          (fit/commas (characters text)) " characters]\n" text))
+          (fit/commas (util/char-count text)) " characters]\n" text))
 
 (defn- multi-line-text? [x] (and (bytes? x) (not (symbol? x)) (not (keyword? x)) (string/find "\n" x)))
 

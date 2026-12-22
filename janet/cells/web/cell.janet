@@ -98,11 +98,6 @@
   [(or (and (dictionary? kept) (indexed? (kept "tasks")) (kept "tasks")) @[])
    (or (and (dictionary? kept) (int? (kept "version")) (kept "version")) 0)])
 
-(defn utf8-length
-  "How many characters the UTF-8 text S holds."
-  [s]
-  (count |(not= 0x80 (band $ 0xC0)) s))
-
 (defn text-field
   "OBJECT's string KEY when it is one of at most LIMIT characters (UTF-8
   characters counted); :bad when it is not a string, or REQUIRED and absent
@@ -112,7 +107,7 @@
   (cond
     (nil? v) (if required :bad nil)
     (not (string? v)) :bad
-    (> (utf8-length v) limit) :bad
+    (> (util/char-count v) limit) :bad
     (and required (util/blank? v)) :bad
     v))
 

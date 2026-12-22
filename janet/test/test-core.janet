@@ -32,6 +32,15 @@
   (check (deep= @{"a" "1" "b" ""} (util/query-table "a=1&a=2&b")) "the first of a repeated name wins")
   (check (deep= @[] (util/query-pairs nil)) "no query, no pairs"))
 
+(deftest "characters counted and cut"
+  (check (= 3 (util/char-count "a漢🙂")) "characters, not bytes")
+  (check (= 4 (util/char-offset "a漢🙂" 2)) "the byte two characters in")
+  (check (= 8 (util/char-offset "a漢🙂" 9)) "past its end, the text's length")
+  (check (= 8 (util/char-offset "a漢🙂" 1 4)) "counted from a byte offset")
+  (check (= "漢" (util/char-slice "a漢🙂" 1 2)) "a slice by characters")
+  (check (= "漢🙂" (util/char-slice "a漢🙂" 1)) "to the end without one")
+  (check (= "" (util/char-slice "" 0 5))))
+
 (deftest "semver ranges"
   (check (semver/satisfies? "1.2.3" ">=1.0.0"))
   (check (not (semver/satisfies? "0.9.0" ">=1.0")))
