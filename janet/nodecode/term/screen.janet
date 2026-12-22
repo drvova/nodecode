@@ -264,18 +264,29 @@
 (defn unsure-width?
   "Whether terminals disagree on how wide codepoint CP draws: emoji, their
   modifiers, joiners and selectors, the symbols that may take an emoji's
-  face.  Box drawing, arrows, CJK and letters every terminal agrees on."
+  face, a mark with a column of its own (width/spacing-mark?).  Box drawing, arrows, CJK and letters every terminal agrees on."
   [cp]
   (or (>= cp 0x1F000) (<= 0x2600 cp 0x27BF) (<= 0xFE00 cp 0xFE0F)
-      (= cp 0x200D) (= cp 0x20E3) (<= 0x2B00 cp 0x2BFF)))
+      (= cp 0x200D) (= cp 0x20E3) (<= 0x2B00 cp 0x2BFF) (width/spacing-mark? cp)))
+
+(defn- spacing-marks-in
+  "The columns of BUF's row Y that a spacing mark has for its own."
+  [buf y]
+  (def w (buf :width))
+  (seq [x :range [0 w]
+        :let [ch (in (buf :ch) (+ (* y w) x))]
+        :when (and (> (length ch) 2) (width/spacing-mark? (first (width/decode ch 0))))]
+    x))
 
 (defn render-diff
   "Write to OUT the escape bytes that turn buffer OLD (nil for a full paint)
   into buffer NEW: only changed cells, with the shortest cursor motion
   between them, an SGR only when the style changes, OSC 8 opened and closed
-  around linked cells, and the style reset at the end.  The cursor starts at
-  CURSOR-X, CURSOR-Y (the home unless told; nil where its place is not
-  known).  Returns [x y], where the paint leaves the cursor, both nil unless
+  around linked cells, and the style reset at the end.  A changed row that
+  holds spacing marks, or did, is written whole, their columns blanked
+  first: a terminal that gives such a mark no column draws it on the letter
+  before and leaves its column as it was.  The cursor starts at CURSOR-X,
+  CURSOR-Y (the home unless told; nil where its place is not known).  Returns [x y], where the paint leaves the cursor, both nil unless
   that is certain."
   [old new out &named cursor-x cursor-y unknown-start]
   (def w (new :width))
@@ -285,40 +296,47 @@
   (var sure true)
   (var wrote false)
   (var fg nil) (var bg nil) (var attrs 0) (var link nil)
+  (defn paint-cell [x y ch]
+    (def i (+ (* y w) x))
+    (def cw (in (new :w) i))
+    (set sure (move-cursor out cur-x cur-y x y sure))
+    (set cur-x x) (set cur-y y)
+    (def cfg (in (new :fg) i))
+    (def cbg (in (new :bg) i))
+    (def cattrs (in (new :attrs) i))
+    (when (or (not= cfg fg) (not= cbg bg) (not= cattrs attrs))
+      (buffer/push out "\e[0")
+      (each [_ text bit] sgr-attributes
+        (when (not= 0 (band cattrs bit)) (buffer/push out ";" text)))
+      (when cfg (buffer/push out ";" cfg))
+      (when cbg (buffer/push out ";" cbg))
+      (buffer/push out "m")
+      (set fg cfg) (set bg cbg) (set attrs cattrs))
+    (def clink (in (new :link) i))
+    (unless (= clink link)
+      (buffer/push out "\e]8;;" (or clink "") "\e\\")
+      (set link clink))
+    (unless (zero? cw)
+      (buffer/push out ch)
+      (when (unsure-width? (first (width/decode ch 0))) (set sure false)))
+    (+= cur-x (max 1 cw))
+    (when (>= cur-x w) (set cur-x nil) (set cur-y nil))
+    (set wrote true))
+  (def [ow oh] (if old [(old :width) (old :height)] [0 0]))
   (for y 0 h
     (var x 0)
+    (var seen false)
+    (var whole false)
     (while (< x w)
       (def i (+ (* y w) x))
-      (def cw (in (new :w) i))
-      (def step (max 1 cw))
-      (def same (and old (< y (old :height)) (< x (old :width))
-                     (same-cell? old (+ (* y (old :width)) x) new i)))
-      (unless same
-        (set sure (move-cursor out cur-x cur-y x y sure))
-        (set cur-x x) (set cur-y y)
-        (def cfg (in (new :fg) i))
-        (def cbg (in (new :bg) i))
-        (def cattrs (in (new :attrs) i))
-        (when (or (not= cfg fg) (not= cbg bg) (not= cattrs attrs))
-          (buffer/push out "\e[0")
-          (each [_ text bit] sgr-attributes
-            (when (not= 0 (band cattrs bit)) (buffer/push out ";" text)))
-          (when cfg (buffer/push out ";" cfg))
-          (when cbg (buffer/push out ";" cbg))
-          (buffer/push out "m")
-          (set fg cfg) (set bg cbg) (set attrs cattrs))
-        (def clink (in (new :link) i))
-        (unless (= clink link)
-          (buffer/push out "\e]8;;" (or clink "") "\e\\")
-          (set link clink))
-        (unless (zero? cw)
-          (def ch (in (new :ch) i))
-          (buffer/push out ch)
-          (when (unsure-width? (first (width/decode ch 0))) (set sure false)))
-        (+= cur-x step)
-        (when (>= cur-x w) (set cur-x nil) (set cur-y nil))
-        (set wrote true))
-      (+= x step)))
+      (def changed (or whole (>= y oh) (>= x ow) (not (same-cell? old (+ (* y ow) x) new i))))
+      (def marks (when (and changed (not seen)) (set seen true) (spacing-marks-in new y)))
+      (if (and marks (not (and (empty? marks) (or (>= y oh) (empty? (spacing-marks-in old y))))))
+        (do (each m marks (paint-cell m y " "))
+          (set whole true)
+          (set x 0))
+        (do (when changed (paint-cell x y (in (new :ch) i)))
+          (+= x (max 1 (in (new :w) i)))))))
   (when (and wrote (or fg bg (not= attrs 0))) (buffer/push out "\e[0m"))
   (when (and wrote link) (buffer/push out "\e]8;;\e\\"))
   (if sure [cur-x cur-y] [nil nil]))

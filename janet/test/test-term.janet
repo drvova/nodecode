@@ -225,6 +225,38 @@
   (check (= "😀\e[1;4HX" (painted-diff ["abcd"] ["😀cX"] 4)) "along its own row too: a width that differs stays the emoji's")
   (check (= "\e[CX\e[2;2HY" (painted-diff ["ab" "ab"] ["aX" "aY"] 2)) "after a write into the last column"))
 
+(defn terminal-row
+  "What a terminal shows of the row BEFORE once WRITTEN reached it, one that
+  gives a mark of WIDTHLESS no column and draws it on the letter before."
+  [before written widthless]
+  (def cells (array ;(width/glyphs before)))
+  (var at 0)
+  (var i 0)
+  (while (< i (length written))
+    (if-let [[to past] (peg/match ~(* (+ (/ "\r" ,(fn [&] 0))
+                                         (* "\e[1;" (/ (number :d+) ,dec) "H")
+                                         (* "\e[" (/ (+ (number :d+) (constant 1)) ,|(+ at $)) "C"))
+                                      ($)) written i)]
+      (do (set at to) (set i past))
+      (let [[cp n] (width/decode written i)
+            ch (string/slice written i (+ i n))]
+        (cond (or (index-of cp widthless) (zero? (width/codepoint-width cp))) (put cells (dec at) (string (cells (dec at)) ch))
+              (do (put cells at ch) (++ at)))
+        (+= i n))))
+  (string/join cells))
+
+(deftest "painter leaves no old cell beside a Hindi vowel sign, whatever width the terminal gives it"
+  (def before "stop the activity")
+  (def after "दुनिया is here    ")
+  (def written (painted-diff [before] [after] 17))
+  (check (string/find "\e[1;4H" written) (string/format "past the sign, absolutely: %q" written))
+  (check (= after (terminal-row before written [])) "a terminal with the app's table")
+  # Each sign on its letter, the column it would have a blank.
+  (check (= "दुनि या  is here    " (terminal-row before written [0x93F 0x93E])) "a terminal that gives it none")
+  (check (= after (terminal-row "दुनिया was there  " (painted-diff ["दुनिया was there  "] [after] 17) []))
+         "a row that held one is written whole")
+  (check (= "\e[2Cc" (painted-diff ["ab "] ["abc"] 3)) "a row without one is not"))
+
 (deftest "program coalesces wheel turns"
   (def ms [(msg/mouse :wheel 1 1 :direction :up) (msg/mouse :wheel 1 1 :direction :up)
            (msg/mouse :wheel 1 1 :direction :down) (msg/key "a")])

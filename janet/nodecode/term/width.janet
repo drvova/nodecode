@@ -18,16 +18,12 @@
 (import ../util)
 (import ./width-table)
 
-(def- ranges width-table/ranges)
-
-(defn codepoint-width
-  "Columns codepoint CP paints: 0, 1, or 2.  A C0 control paints nothing
-  here (tab paints one space); the shell pictures controls before they reach
-  a row."
-  [cp]
+(defn- in-ranges
+  "What RANGES, sorted [first last value] triples, give codepoint CP, or nil."
+  [ranges cp]
   (var lo 0)
   (var hi (dec (length ranges)))
-  (var found 1)
+  (var found nil)
   (while (<= lo hi)
     (def mid (div (+ lo hi) 2))
     (def [a b w] (in ranges mid))
@@ -35,6 +31,19 @@
           (> cp b) (set lo (inc mid))
           (do (set found w) (break))))
   found)
+
+(defn codepoint-width
+  "Columns codepoint CP paints: 0, 1, or 2.  A C0 control paints nothing
+  here (tab paints one space); the shell pictures controls before they reach
+  a row."
+  [cp]
+  (or (in-ranges width-table/ranges cp) 1))
+
+(defn spacing-mark?
+  "Whether CP is a mark that stands in a column of its own (Hindi's long
+  aa, its short i), which some terminals draw in the column before it."
+  [cp]
+  (and (>= cp 0x900) (truthy? (in-ranges width-table/spacing-marks cp))))
 
 (defn decode
   "The codepoint at byte I of S and the bytes it takes: [cp len].  A byte
