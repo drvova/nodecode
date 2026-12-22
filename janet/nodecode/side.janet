@@ -112,8 +112,10 @@
   auxiliary model that fails is retried once on the session's own target
   unless :fallback false. With :say-cut, an answer the provider ended early
   says so on a last line of its own. :max-tokens is this call's completion ceiling,
-  else the ambient one (NODECODE_MAX_TOKENS, the model's own)."
-  [system user &named session-id purpose fallback max-tokens say-cut]
+  else the ambient one (NODECODE_MAX_TOKENS, the model's own). :on-event gets
+  each step provider/complete reports, and {:kind :fallback} as the session's
+  own target takes over."
+  [system user &named session-id purpose fallback max-tokens say-cut on-event]
   (def sid (or session-id (get (dyn :nc/ctx) :session-id)))
   (def [p m effort configured] (auxiliary-model sid))
   (defn ask [p m effort]
@@ -125,7 +127,7 @@
     # before the failover chain, as a turn's does: it bounds the window from
     # above, and with no history to evict it stands (upstream's overflow arm
     # under a side call).
-    (def r (try (provider/complete t (or system "") messages [] (fn [_]) :recovers true)
+    (def r (try (provider/complete t (or system "") messages [] (fn [_]) :recovers true :on-event on-event)
              ([e f]
                (when (provider/overflow-error? e)
                  (provider/observe-window-rejection (organism/store) t
@@ -140,6 +142,7 @@
     (try (ask p m effort)
       ([e] (let [own (session-pin sid)
                  t (provider/target {"provider" (and own (own "provider")) "model" (and own (own "model"))})]
+             (when on-event (on-event {:kind :fallback}))
              (ask (t "provider") (t "model") (get provider/efforts 1)))))
     (ask p m effort)))
 

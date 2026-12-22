@@ -1644,6 +1644,24 @@
   (check (deep= ["no_session" "s-nothere"] [(none "code") (none "session_id")]) (string/format "%j" none))
   ((conn :close)))
 
+(deftest "btw: the shell that asked hears each retry the side call waits for before the answer lands"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "rename the parser module")
+  (def heard @[])
+  (def deafen (organism/on-live (fn [p s] (when (= "side_retry" (p "type")) (array/push heard [s p])))))
+  (defn say [body]
+    (array/push (m :script) {:status 503 :body "{\"error\":{\"message\":\"overloaded now\"}}"} {:status 503 :body "{\"error\":{\"message\":\"overloaded now\"}}"} {:text "Here."})
+    (cells/api "POST" "/api/gateway/btw" (merge {"session_id" sid "question" "still there?"} body)))
+  (defer (deafen)
+    (check (= "Here." ((say {"ask" "ask-1"}) "text")))
+    (check (= 2 (length heard)) (string/format "%j" heard))
+    (def [to p] (last heard))
+    (check (deep= [sid "ask-1" 503 2] [to (p "ask") (get-in p ["retry" "status"]) (get-in p ["retry" "attempt"])]) (string/format "%j" p))
+    (check (string/find "overloaded now" (get-in p ["retry" "reason"])) (string/format "%j" p))
+    (array/clear heard)
+    (say {})
+    (check (empty? heard) "a caller that names no question is sent nothing")))
+
 ((m :close))
 (deftest "the store's sessions: a rename is no activity, and a prompted session says so"
   (def st (store/open (util/path-join (scratch-home "store-activity") "history.jsonl")))

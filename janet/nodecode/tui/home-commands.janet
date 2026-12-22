@@ -581,6 +581,15 @@
 # The pane's search row is the follow-up line, so its rows never filter;
 # Enter on a typed line asks again with the thread so far as context.
 
+(defn- btw-waiting-lines
+  "What pending exchange X waits for, in lines at WIDTH: how long it has
+  thought, or the retry its provider's failure led to and what it said."
+  [x width]
+  (def now (os/clock :monotonic))
+  (def [head source reason] (if (x :retry) (ig/retry-status-text (x :retry) now) ["thinking…"]))
+  [;(text/wrap (string/join (filter truthy? [head source (when (x :since) (util/duration-text (math/floor (- now (x :since)))))]) " · ") width)
+   ;(if reason (text/wrap (util/one-line reason) width) [])])
+
 (defn btw-rows
   "THREAD's exchanges ({\"question\" \"answer\" :pending :error} each) as the
   pane's body rows at WIDTH: the question wrapped, then its answer as the
@@ -595,7 +604,7 @@
     (eachp [j l] (text/wrap (util/one-line (x "question")) (max 1 (- width 2)))
       (push [(seg :text (if (zero? j) "› " "  ") :tone :muted) (seg :text l :tone :foreground :bold true)]))
     (cond
-      (x :pending) (push [(seg :text "thinking…" :tone :muted)])
+      (x :pending) (each l (btw-waiting-lines x width) (push [(seg :text l :tone :muted)]))
       (x :error) (each l (composer/status-text-lines (x :error) width) (push [(seg :text l :tone :danger)]))
       (util/blank? (x "answer"))
       (each l (text/wrap (string format/empty-reply-text ": ask again") width) (push [(seg :text l :tone :muted)]))
@@ -640,7 +649,8 @@
   own fiber organism-side, so the lane's cancel and answers are not held
   behind it, and waits as long as a slow model takes."
   [model question &opt thread]
-  (def thread (array ;(or thread []) @{"question" question :pending true}))
+  (def x @{"question" question :pending true :since (os/clock :monotonic)})
+  (def thread (array ;(or thread []) x))
   (def width (btw-wrap-width (or (model :term-width) 80)))
   (def waits "The answer is still coming: Enter sends this once it is here")
   (var d nil)
@@ -669,16 +679,27 @@
                        (def w (btw-wrap-width panel))
                        (unless (= w (d :btw-width)) (btw-show-newest d thread w)))))
   (btw-show-newest d thread width)
+  (def ask (util/random-id "ask-" 8))
+  (put d :ask ask)
+  (put d :on-retry (fn [retry] (put x :retry retry)))
+  # The wait counted in place, whatever row the pane was scrolled to.
+  (var shown nil)
+  (put d :on-tick (fn [_ d]
+                    (def lines (when (x :pending) (btw-waiting-lines x (d :btw-width))))
+                    (when (and lines (not (deep= lines shown)))
+                      (set shown lines)
+                      (put d :rows (btw-rows thread (d :btw-width)))
+                      (dialog/forget-visible-memo d)
+                      true)))
   (def earlier (array/slice thread 0 -2))
   # The gateway stores a fork not yet sent once /btw is asked in it (the
   # side call's spend is written there): a named one is kept.
   (m/keep-unsent-fork model :named-only)
   (api-call model "POST" "/api/gateway/btw"
-            {"session_id" (m/session-id model) "question" question
+            {"session_id" (m/session-id model) "question" question "ask" ask
              "history" (seq [x :in (array/slice earlier (max 0 (- (length earlier) btw-history-count)))]
                          {"question" (x "question") "answer" (x "answer")})}
             (fn [model v]
-              (def x (last thread))
               (put x :pending nil)
               (if (v :error) (put x :error (v :error)) (put x "answer" (or (v "text") "")))
               (when (= waits (get (model :composer-status) :text)) (composer/show-status model nil))

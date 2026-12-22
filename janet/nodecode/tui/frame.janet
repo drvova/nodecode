@@ -1334,6 +1334,8 @@
                        (put model :session-title (p "title")))
     # A running eval's output and end: the band's window and /execs.
     "session_background_process_updated" (tui-execs/fold-process (model :state) p)
+    "side_retry" (when-let [d (dialog/current model)]
+                   (when (and (p "ask") (= (p "ask") (d :ask))) ((d :on-retry) (ig/retry-status (p "retry")))))
     # A cell started or stopped: its lanes may have moved.
     "commands_changed" (do (lanes/refresh-gateway-lanes model)
                          # Its slash commands too: a cell switched on is /NAME at once.

@@ -2075,6 +2075,15 @@
   [session]
   (when-let [w (waiting-attempt session)] (unless (w :skip) (w :next))))
 
+(defn retry-said
+  "E, an event `complete' reports, as the retry a shell counts down, or nil
+  when it is no retry."
+  [e]
+  (when (= :retry (e :kind))
+    @{"attempt" (e :retry) "limit" (e :limit) "delay_seconds" (e :delay-seconds)
+      "status" (e :status) "provider" (e :provider) "reason" (e :detail)
+      "continuation" (e :continued)}))
+
 (defn skip-provider-attempt
   "Cut SESSION's provider attempt while it waits for its first token, so its
   round leaves for the failover candidate within a second; REASON (default

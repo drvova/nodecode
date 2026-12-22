@@ -709,10 +709,7 @@
                                            :fallback (append sid "turn.provider_fallback" @{"provider" (e :provider) "model" (e :model) "reason" (e :reason)} tid))
                                          # Behind its fact, which seals what the attempt streamed.
                                          (stream-afresh turn
-                                                        (when (= :retry (e :kind))
-                                                          @{"attempt" (e :retry) "limit" (e :limit) "delay_seconds" (e :delay-seconds)
-                                                            "status" (e :status) "provider" (e :provider) "reason" (e :detail)
-                                                            "continuation" (e :continued)})))))))
+                                                        (provider/retry-said e)))))))
     # The edit context.txt holds is taken at the request boundary, and its
     # receipt reaches the model with the request.
     (when-let [receipt (try (context/sync-workspace st sid tid)

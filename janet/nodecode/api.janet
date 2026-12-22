@@ -1958,8 +1958,8 @@
   "Answer QUESTION about session SID on the auxiliary model, the session
   untouched: its recent turns (btw-context) and HISTORY, this side thread's
   earlier exchanges ({question answer} each, the newest btw-thread-cap bytes
-  of them), as the one message."
-  [sid question &opt history]
+  of them), as the one message.  ON-EVENT as side/complete's."
+  [sid question &opt history on-event]
   (when (util/blank? question) (error "/btw needs a question: /btw QUESTION"))
   (when (> (util/char-count question) verbs/btw-question-cap)
     (error (string "a /btw question holds at most " verbs/btw-question-cap " characters")))
@@ -1972,7 +1972,7 @@
   (side/complete btw-instruction
                  (string "<session>\n" context "\n</session>\n\n"
                          (clip-front (string ;thread) btw-thread-cap) "Side question: " question)
-                 :session-id sid :purpose "btw" :max-tokens btw-max-tokens :say-cut true))
+                 :session-id sid :purpose "btw" :max-tokens btw-max-tokens :say-cut true :on-event on-event))
 
 (defn- words-of [args] (util/words (util/trim (or args ""))))
 
@@ -2927,7 +2927,13 @@
          (def history (if (indexed? (body "history")) (body "history") []))
          (when (and (empty? history) (util/blank? (btw-context sid)))
            (refuse 409 "nothing_to_ask" btw-nothing-text))
-         (def [ok v] (try [true (btw-answer sid (body "question") history)] ([e] [false e])))
+         # The shell that asked names its question ("ask"): what the call waits
+         # for goes to it live, a retry, or null once another model is asked.
+         (def ask (body "ask"))
+         (defn on-event [e]
+           (when (and ask (index-of (e :kind) [:retry :fallback]))
+             (organism/publish @{"type" "side_retry" "session_id" sid "ask" ask "retry" (provider/retry-said e)} sid)))
+         (def [ok v] (try [true (btw-answer sid (body "question") history on-event)] ([e] [false e])))
          (unless ok (refuse 502 "btw_failed" (account/error-text v)))
          @{"text" v}))
 
