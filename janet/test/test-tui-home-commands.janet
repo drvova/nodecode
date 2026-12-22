@@ -6916,4 +6916,10 @@ print(json.dumps(res))
   (run-line model "/execs")
   (check (= "Exec 31" (get (dialog/current model) :title)) (string/format "%j" (get (dialog/current model) :title))))
 
+(deftest "a path that holds a line break is refused, not made a file of"
+  (each line ["notes\nsummary.md" "'notes\nsummary.md'" "notes\r\nsummary.md!"]
+    (check (= [nil "/export: the path holds a line break: put it on one line"] (commands/export-target line "s.md" home-dir))
+           (string/format "%q" (commands/export-target line "s.md" home-dir))))
+  (check (= "notes.md" (first (verbs/typed-path "notes.md\n"))) "one at its end is no part of it"))
+
 (finish)
