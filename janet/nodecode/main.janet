@@ -539,7 +539,11 @@
   (unless (= port (store/state-get (organism/store) "gateway" "port"))
     (store/state-put (organism/store) "gateway" "port" port))
   (put gateway/state :admin admin)
-  (store/publish-endpoint store-path port)
+  # A call that never yields holds the event loop, the stop asked for it
+  # unread: a client left unanswered sends this signal (client/free-loop),
+  # which Janet takes between two instructions of whatever runs.
+  (unless util/windows? (os/sigaction :usr1 (fn [&] (exec/free-loop)) true))
+  (store/publish-endpoint store-path port :frees (not util/windows?))
   # Under its systemd unit: ready, and the watchdog fed while the loop runs.
   (background/serving-heartbeat)
   # The background gateway is on by default: a home nodecode names comes up

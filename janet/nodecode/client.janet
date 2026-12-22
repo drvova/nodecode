@@ -9,6 +9,7 @@
 (import ./paths)
 (import ./config)
 (import ./store)
+(import ./sys)
 
 (var self-argv
   "The argv that starts this program again: the binary, or janet and main.janet."
@@ -266,6 +267,19 @@
       [sid (refusal "message")])
     (error (string "the organism would not open a session: "
                    (or (and (dictionary? refusal) (refusal "message")) status)))))
+
+(defn free-loop
+  "Ask the organism serving STORE-PATH, which does not answer, to stop the
+  call that holds its event loop (exec/free-loop), by the one thing that
+  reaches it then, a signal: SIGUSR1, sent only where its .owner says it is
+  taken.  => the organism's pid, nil when none can be told."
+  [store-path]
+  (def owner (store/read-owner store-path))
+  # A jailed organism's pid is the jail's own, and names another here.
+  (when-let [pid (and (dictionary? owner) (nil? jail) (owner "pid"))]
+    (when (owner "frees")
+      (try (sys/pid-signal pid (if (= :linux (os/which)) 10 30)) ([_] nil)))
+    pid))
 
 # ------------------------------------------------------- the reconnect ladder
 # Upstream's client/client-update.lisp: when the stream to the organism dies

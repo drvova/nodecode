@@ -49,9 +49,12 @@
 
 (defn owned-elsewhere? [path] (sys/lock-held? (lock-path path)))
 
-(defn publish-endpoint [path port]
+(defn publish-endpoint
+  "Say in PATH's .owner that this process serves it on PORT, and with FREES
+  that it takes the signal that frees its event loop (client/free-loop)."
+  [path port &named frees]
   (util/write-atomic (owner-path path)
-                     (string (json/encode {"pid" (os/getpid) "port" port}) "\n")))
+                     (string (json/encode (merge {"pid" (os/getpid) "port" port} (if frees {"frees" true} {}))) "\n")))
 
 (defn read-owner [path]
   # On Windows the file refuses an open for the moment publish-endpoint

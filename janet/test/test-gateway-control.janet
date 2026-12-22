@@ -798,6 +798,42 @@
     (ev/cancel waiting "heard")
     (check (and status (string/has-prefix? "the organism does not start: " status)) (string/format "%j" said))))
 
+(deftest "a call that loops without yielding is stopped by the signal, its turn cancelled and the gateway answering again"
+  (if (not-on-windows "the signal that frees the event loop" "Janet catches no signal there")
+    nil
+    (let [stuck-home (util/path-join home "stuck")
+          stuck-store (util/path-join stuck-home "history.jsonl")
+          mk (mock/start @[{:tools [{:name "eval" :input {"form" "(let [i @[0]] (while true (++ (i 0))))"}}]} {:text "went on"}])
+          argv client/self-argv]
+      (util/mkdirp stuck-home)
+      (mock-config stuck-home (mk :url) "anthropic")
+      (var pid nil)
+      (defer (do (paths/set-home! home) (set client/self-argv argv)
+               (when pid (try (os/execute ["kill" "-9" (string pid)] :p) ([_] nil)))
+               ((mk :close)))
+        (paths/set-home! stuck-home)
+        (set client/self-argv (bin))
+        (def [port] (client/find-or-start stuck-store :seconds 60))
+        (set pid (get (store/read-owner stuck-store) "pid"))
+        (def conn (client/connect port))
+        (def frames @[])
+        (def sid (get-in (client/command conn {"type" "create_session" "request" {"cwd" stuck-home}}) ["response" "session_id"]))
+        ((conn :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" sid}]}})
+        (def turn-id (get-in (client/command conn {"type" "start_turn" "session_id" sid "request" {"prompt" "loop"}}
+                                             |(array/push frames $)) ["response" "turn_id"]))
+        (ev/go (fn [] (forever (def f (try ((conn :recv)) ([_] nil))) (unless f (break)) (array/push frames f))))
+        (defn seen [kind] (find |(= kind (get-in $ ["payload" "frame" "event" "type"])) frames))
+        (check (wait-until |(pos? (length (mk :requests))) 20) "the model is asked")
+        (ev/sleep 1)
+        ((conn :send) {"type" "client_command" "command" {"type" "cancel_turn" "session_id" sid "turn_id" turn-id
+                                                           "command_id" "c-stop" "correlation_id" "c-stop"}})
+        (check (nil? (wait-until |(seen "turn.cancelled") 1.5)) "the loop leaves the stop unread")
+        (check (= pid (client/free-loop stuck-store)) "its process is told")
+        (check (wait-until |(seen "turn.cancelled") 10) (string/format "the turn stops: %j" (map |(get-in $ ["payload" "frame" "event" "type"]) frames)))
+        (check (= 200 (try (ev/with-deadline 10 (first (client/http-get port "/api/gateway/health"))) ([_] nil)))
+               "and the gateway answers")
+        ((conn :close))))))
+
 (deftest "overview: each section of its own"
   (def o (cells/api "GET" "/api/gateway/overview"))
   (each k ["as_of" "identity" "mode" "health" "notices" "activity"] (check (has-key? o k) k))

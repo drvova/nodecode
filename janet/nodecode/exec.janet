@@ -650,6 +650,15 @@
     (ev/cancel (ev :fiber) registry/cancel-signal)
     true))
 
+(defn free-loop
+  "Stop the eval a signal caught running, if one was: it holds the event
+  loop without yielding, so nothing asked of this process, its own stop
+  included, is read.  An eval that waits, and any other code, runs on."
+  []
+  (when-let [ev (find |(and (= :running ($ :status)) ($ :fiber) (= :interrupted (fiber/status ($ :fiber))))
+                      (values (state :evals)))]
+    (interrupt (ev :id) :by :operator)))
+
 (defn run
   "The eval tool: {\"form\" \"yield_time_ms\" \"strings\"} -> [text is-error ev]."
   [args &named session-id cwd on-held-failure on-exit no-keep tool-call-id on-start]

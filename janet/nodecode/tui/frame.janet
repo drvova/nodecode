@@ -25,6 +25,7 @@
 # render-row/pad-frame-row to the width.
 
 (import ../term/message :as msg)
+(import ../client)
 (import ../config)
 (import ../term/terminal)
 (import ../util)
@@ -646,19 +647,47 @@
   (def ids (map |($ :prompt-id) rows))
   (fn [] (when lane (each id ids (gw/send-command lane {"type" "withdraw_prompt" "session_id" sid "prompt_id" id}))) nil))
 
+(var stop-patience
+  "How long a stop waits for the gateway's word: the seconds before the
+  call that may be holding it is stopped by a signal, then those before the
+  status says that nothing answers."
+  [3 2])
+
+(defn- see-stop-answered
+  "Wait for the gateway of LANE to answer the stop asked of TURN.  One that
+  reads nothing runs a call that never yields: that call is stopped
+  (client/free-loop), and where even that brings no answer, => the status
+  that says how to get out."
+  [model lane turn]
+  (defn unanswered [] (and (= :asked (model :stopping)) (= turn (model :turn-in-flight)) (= lane (model :client))))
+  (def [first-wait then-wait] stop-patience)
+  (ev/sleep first-wait)
+  (when (unanswered)
+    (def pid (client/free-loop (lane :store-path)))
+    (ev/sleep then-wait)
+    (when (unanswered)
+      @{:type :status :error-p true
+        :text (string "The running call does not answer the stop"
+                      (if pid (string ": end process " pid " to stop it, and nodecode starts again by itself") ""))})))
+
 (defn interrupt-turn
   "Ask the gateway to stop the running turn; nil when none runs.  The
   prompts queued behind it come back to the composer, withdrawn first, so
-  a stop stops them too."
+  a stop stops them too.  :stopping is :asked until the gateway answers,
+  then :answered until the turn ends."
   [model]
   (when-let [turn (model :turn-in-flight)]
     (unless (model :stopping)
-      (put model :stopping true)
+      (put model :stopping :asked)
       (def lane (model :client))
       (def sid (m/session-id model))
       (def queued (queued-prompt-rows model))
       (def withdraw (when (not (empty? queued)) (take-back-queued model queued)))
-      (fn [] (when withdraw (withdraw)) (when lane (gw/cancel-turn lane turn sid)) nil))))
+      (fn []
+        (when withdraw (withdraw))
+        (when lane
+          (gw/cancel-turn lane turn sid)
+          (when (lane :store-path) (see-stop-answered model lane turn)))))))
 
 (var slash-dispatch
   "(fn [model line] -> [model cmd]): the catalog's dispatch, set by
@@ -722,8 +751,9 @@
 
 (defn submit
   "Send the composer's text: a slash line to its command, a prompt to the
-  running turn as a steer (or queued with QUEUE), else as a new turn.  On
-  the way to another session (tui/prompt-stash) the line waits for it.
+  running turn as a steer (or queued with QUEUE, or behind a turn that is
+  being stopped, which would never answer it), else as a new turn.  On the
+  way to another session (tui/prompt-stash) the line waits for it.
   [model cmd]."
   [model &named queue]
   (def ed (model :editor))
@@ -831,7 +861,7 @@
       (put model :submitted (slash/escaped-text text-out))
       (composer/show-status model nil)
       (pin-transcript-bottom model)
-      (if (and running (not queue))
+      (if (and running (not queue) (not (model :stopping)))
         (do
           # Seen at once under the live bar until a round takes it.
           (ig/ingest-pending-input-fact (model :state) text-out :prompt-id id :steer true :draft draft)
@@ -1325,6 +1355,7 @@
                                                       "Not done")
                                                     (if-let [why (r "message")] (string ": " why) ""))
                                       :error-p true)))
+            (= "cancel_turn" (r "command")) (when (model :stopping) (put model :stopping :answered))
             (and (= "start_turn" (r "command")) (= "queued" (r "status")))
             (do (ig/queue-submitted-prompt (model :state) (r "command_id"))
               (composer/show-status model "Queued behind the running turn"))))

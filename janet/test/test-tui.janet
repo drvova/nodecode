@@ -3328,6 +3328,39 @@ print(json.dumps({"seen": seen}))
             (get-in model [:composer-status :text]))
          (get-in model [:composer-status :text])))
 
+(deftest "a stop nothing answers says how to get out, and a prompt sent while the turn stops waits as the next one"
+  (def model (m/make-model :session-id "s-1"))
+  (def sent @[])
+  (def lane @{:session-id "s-1" :store-path (util/path-join home "no-store.jsonl") :awaiting @{}
+              :conn {:send (fn [f] (array/push sent (f "command")))}})
+  (put model :client lane)
+  (frame/update model (msg/window-size 100 30))
+  (put model :turn-in-flight "t-1")
+  (def patience frame/stop-patience)
+  (defer (set frame/stop-patience patience)
+    (set frame/stop-patience [0.05 0.05])
+    (spit (string (lane :store-path) ".owner") `{"pid": 4242, "port": 1}`)
+    (def said ((frame/interrupt-turn model)))
+    (check (= "cancel_turn" (get (first sent) "type")) (string/format "%j" sent))
+    (check (= "The running call does not answer the stop: end process 4242 to stop it, and nodecode starts again by itself"
+              (get said :text)) (string/format "%j" said))
+    # Typed as the turn stops: the next prompt, no part of the stopped turn.
+    (history/replace-composer-text model "more words")
+    (def [_ send] (frame/submit model))
+    (send)
+    (check (= "start_turn" (get (last sent) "type")) (string/format "%j" (last sent)))
+    (def row (last (filter |(= :pending-input ($ :kind)) (get-in model [:state :tail-rows]))))
+    (check (and row (not (row :steer-p))) (string/format "it waits behind the turn: %j" row))
+    (frame/fold-event model @{"type" "turn.cancelled" "payload" @{} "metadata" @{"turn_id" "t-1" "occurred_at" "2026-12-11T00:00:00Z"}})
+    (check (= "" (editor/value (model :editor))) "it is not given back: it runs next")
+    # A gateway that answered is stopping the turn: nothing more is said.
+    (put model :turn-in-flight "t-2")
+    (def stop (frame/interrupt-turn model))
+    (frame/fold-frame model @{"payload" @{"type" "gateway_turn_command_result"
+                                          "result" @{"command" "cancel_turn" "status" "accepted" "command_id" "c-9"}}})
+    (check (nil? (stop)) "answered: no word of it")
+    (check (model :stopping) "and still stopping")))
+
 (deftest "a stop gives back the steer ahead of the queued prompt and the draft, in the order they were typed"
   (def model (m/make-model :session-id "s-1"))
   (frame/update model (msg/window-size 100 30))
