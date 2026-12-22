@@ -2955,6 +2955,7 @@
     (def i (do (var i i) (while (and (pos? i) (get (get rows i) :continuation)) (-- i)) i))
     (unless (get (get rows i) :heading)
       (put dialog :unpicked nil)
+      (put dialog :by-number nil)
       (unless (= i (dialog :selection))
         (put dialog :selection i)
         (picker-notify-highlight model dialog :instant true))
@@ -3063,7 +3064,8 @@
   "What DIALOG, a list with no search, says to keys typed into it, in the
   panel footer's room on MODEL's window: a narrower one says less, but
   always what to do.  A report (/status, /privacy: nothing to pick) is a
-  panel, not a list.  A question says how it is answered."
+  panel, not a list.  A question says how it is answered, and the number
+  typed that none of its choices has."
   [model dialog]
   (def room (docked-panel-room (or (model :term-width) 80)))
   (def noun (if (or (nil? (dialog :on-select)) (report-rows? (picker-visible-rows dialog))) "panel" "list"))
@@ -3071,7 +3073,8 @@
              "No typing here: esc, then type in the composer"
              "esc, then type in the composer"
              "No typing here: esc"])
-  (if (dialog :numbered) "Pick with ↑↓, then enter"
+  (def number (or (dialog :by-number) ""))
+  (if (dialog :numbered) (if (empty? number) "Pick with ↑↓, then enter" (string "No choice " number ". Pick with ↑↓, then enter"))
     (or (find |(<= (theme/text-display-width $) room) says) (last says))))
 
 (defn- refuse-typing
@@ -3119,12 +3122,19 @@
                                    (and (= code :delete) (not (dialog :on-delete)))
                                    (and (index-of code [:left :right]) typed-aside
                                         (not (or (dialog :tabs) (dialog :on-arrow) (dialog :on-detail)))))))
-          # A question's choice named by its number: picked, for Enter to
-          # take -- never a digit in the middle of other typing.
-          numbered (when (and (dialog :numbered) (not (dialog :unpicked)) (not ctrl) (not alt)
-                              (bytes? code) (= 1 (length code)) (<= (chr "1") (code 0) (chr "9")))
-                     (get (seq [[i r] :pairs rows :unless (r :continuation)] i) (- (code 0) (chr "1"))))]
+          # A question's choice named by its number, whole: the digits typed
+          # in a row (Backspace takes the last back), for Enter to take --
+          # never a digit in the middle of other typing.
+          by-number (dialog :by-number)
+          number (when (and (dialog :numbered) (or by-number (not (dialog :unpicked))) (not ctrl) (not alt))
+                   (cond (and (bytes? code) (= 1 (length code)) (<= (chr "0") (code 0) (chr "9"))) (string by-number code)
+                         (and (= code :backspace) by-number (not (empty? by-number))) (string/slice by-number 0 -2)))
+          numbered (when number
+                     (var n 0)
+                     (find |(and (not ((rows $) :continuation)) (= number (string (++ n)))) (range count)))]
       (put dialog :typed-aside nil)
+      # An Enter not taken ends the number: the next digit starts another.
+      (put dialog :by-number (or number (when (and by-number (= code :enter)) by-number)))
       (cond
         # A field keeps its keys, but PgUp/PgDn page a scrolling summary
         # over it (a channel's guide): the field has no use for them.
@@ -3139,9 +3149,9 @@
                 (dialog-input-key model dialog code :ctrl ctrl :alt alt)))
         # The highlight typing took away comes back where it was.
         (and delta (dialog :unpicked)) (put dialog :unpicked nil)
-        numbered (do (put dialog :selection numbered) (put dialog :by-number true))
+        numbered (do (put dialog :selection numbered) (put dialog :unpicked nil))
+        number (refuse-typing model dialog)
         delta (when (pos? count)
-                (put dialog :by-number nil)
                 (if (and (dialog :view-height) (report-rows? rows))
                   (report-scroll dialog rows (dialog :view-height) delta)
                   (list-step dialog rows delta)))
@@ -3211,6 +3221,7 @@
         (picker-search-key model dialog code :ctrl ctrl :alt alt)
         (or editing-aside (and (not (dialog :searchable)) (field/printable? code :ctrl ctrl :alt alt)))
         (refuse-typing model dialog))
+      (when (and by-number (= code :enter)) (put dialog :by-number ""))
       (when (= dialog (current model)) (picker-notify-highlight model dialog))
       true)))
 
@@ -3248,7 +3259,7 @@
       (sheet? dialog) (do ((dialog :paste) model dialog line) true)
       (dialog :input-label)
       (do (when (dialog-input-insert dialog line) (say-field-full model dialog (dialog :input-max) true)) true)
-      (not (dialog :searchable)) (do (refuse-typing model dialog) nil)
+      (not (dialog :searchable)) (do (put dialog :by-number nil) (refuse-typing model dialog) nil)
       (let [f @{:text (or (dialog :search) "") :caret (picker-search-caret dialog)}]
         (paste-search model dialog f line (dialog :search-max))
         (picker-search-mutate dialog (f :text))

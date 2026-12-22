@@ -6077,4 +6077,34 @@ sys.stdout.buffer.write(out)
   (check (empty? (editor/value (model :editor))))
   (check (find |(string/find "turn failed: the session log" (or ($ :text) "")) (ig/transcript-rows (model :state)))))
 
+(deftest "a question's number is read whole: 12 is the twelfth choice, or none where there are two"
+  (def sent @[])
+  (defn ask [n]
+    (array/clear sent)
+    (def model (question-model 90 30 "Pick one" "" (seq [i :range [1 (inc n)]] (string "c" i))))
+    (put model :client (answering-lane sent))
+    (frame/compose-frame model)
+    model)
+  (defn press [model code]
+    (when-let [d (dialog/current model)] (put d :read-since 0))
+    (frame/update model (msg/key code :text (if (bytes? code) code "")))
+    (string/join (map uitext/strip-escapes (frame/compose-frame model)) "\n"))
+  (defn answered [] (get-in (last sent) ["command" "answer"]))
+  (each [n typed want] [[12 ["1" "2"] "c12"] [12 ["1"] "c1"] [12 ["1" "0"] "c10"] [12 ["1" "3" :backspace "1"] "c11"]
+                        [12 ["2" :down "1"] "c1"] [2 ["1" "2"] nil] [2 ["5"] nil] [2 ["4" "0" "2"] nil] [12 ["0" "1"] nil]
+                        [2 ["5" :backspace "2"] "c2"] [2 ["5" :enter "2"] "c2"] [2 ["n" :enter "2"] nil] [12 ["n" "1" "2"] nil]]
+    (def model (ask n))
+    (each c typed (press model c))
+    (check (empty? sent) (string/format "%j answers nothing before Enter" typed))
+    (press model :enter)
+    (check (= want (answered)) (string/format "of %d, %j then Enter: %q" n typed (answered))))
+  (def model (ask 12))
+  (press model "1")
+  (def shown (press model "2"))
+  (check (string/find "12. c12" shown) (string "the choice picked is in view: " shown))
+  (def model (ask 2))
+  (press model "1")
+  (def shown (press model "2"))
+  (check (string/find "No choice 12. Pick with ↑↓, then enter" shown) shown))
+
 (finish)
