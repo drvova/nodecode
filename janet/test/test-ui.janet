@@ -933,4 +933,19 @@
   (check (found "udeop" "Claude" "claude-opus-4-8") "wherever in it the letters fall")
   (check (found "newse" "New session" "") "an item's name is searched as before"))
 
+(deftest "a word of 100000 characters wraps in a moment, and MOST stops at the rows asked for"
+  (def word (string/repeat "a1B2c3D4e5" 10000))
+  (def started (os/clock :cputime))
+  (def rows (text/break-fragments word 96 94 :soft true))
+  (def took (- (os/clock :cputime) started))
+  (check (< took 1.5) (string/format "wrapped in %.2fs of processor time" took))
+  (check (deep= [[0 96] [96 190]] (tuple ;(array/slice rows 0 2))) (string/format "%j" (array/slice rows 0 2)))
+  (check (= 100000 ((last rows) 1)) "to its end")
+  # The soft break reads the same from the row's end back as from each place on.
+  (each t ["vendor/model-name-5-5,and.more=things?x=1&y=2" "see https://example.com/a/b-c_d.e/f and/or some-long-name.txt"]
+    (each w [9 14 20 33]
+      (def whole (text/break-fragments t w w :soft true))
+      (check (deep= (array/slice whole 0 (min 2 (length whole))) (text/break-fragments t w w :soft true :most 2))
+             (string/format "%d: the first two rows are the whole wrap's" w)))))
+
 (finish)

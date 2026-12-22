@@ -76,9 +76,14 @@
   codepoint is 1 column, its picture; a flag or an emoji sequence one
   glyph (term/width glyph-at)."
   [text i]
-  (if-let [n (control-at text i)]
-    [1 n]
-    (width/glyph-at text i)))
+  # Plain ASCII, most of any text, is its own byte and column.
+  (if (<= 32 (in text i) 126)
+    [1 1]
+    (if-let [n (control-at text i)]
+      [1 n]
+      (width/glyph-at text i))))
+
+(def- ascii-end "Where the printable ASCII from here on ends." (peg/compile ~(* (any (range " ~")) ($))))
 
 (defn display-width
   "Columns TEXT occupies as painted."
@@ -86,8 +91,9 @@
   (var w 0) (var i 0)
   (def n (length text))
   (while (< i n)
-    (def [c len] (char-width-at text i))
-    (+= w c) (+= i len))
+    (if (<= 32 (in text i) 126)
+      (let [[end] (peg/match ascii-end text i)] (+= w (- end i)) (set i end))
+      (let [[c len] (char-width-at text i)] (+= w c) (+= i len))))
   w)
 
 (def code-tab-stop "The columns between the tab stops of code in a prompt." 4)
@@ -266,6 +272,11 @@
   on: it stays with the character after it."
   (tabseq [c :in ["（" "［" "｛" "「" "『" "【" "〔" "〈" "《" "〖" "‘" "“"]] c true))
 
+(def- phrase-start
+  "What every phrase `phrase-holds' keeps opens on or holds: a bracket, or
+  a placeholder's first two capitals."
+  (peg/compile ~(+ (set "[(") (* (range "AZ") (range "AZ" "09" "__")))))
+
 (defn- phrase-holds
   "TEXT's phrases a row keeps whole, as [glued breaks] for break-fragments:
   GLUED the spaces inside them, BREAKS the offsets just past a `|' a row
@@ -350,11 +361,13 @@
   marker's): never a break there.  The phrases `phrase-holds' finds stay
   whole too, unless LITERAL (typed text, rewrapped as it is typed).  TABS,
   the columns between tab stops counted from each row's start: a tab takes
-  the columns `expand-tabs' gives it there and a row may break after it."
-  [text first-width cont-width &named hidden soft from glued literal tabs]
+  the columns `expand-tabs' gives it there and a row may break after it.
+  MOST stops after that many fragments."
+  [text first-width cont-width &named hidden soft from glued literal tabs most]
   (def len (length text))
   (defn shown? [i] (not (and hidden (get hidden i))))
-  (def [held breaks] (if literal [nil nil] (phrase-holds text (min 24 (math/floor (/ cont-width 2))))))
+  (def [held breaks] (if (or literal (not (peg/find phrase-start text))) [nil nil]
+                         (phrase-holds text (min 24 (math/floor (/ cont-width 2))))))
   (defn tab? [at] (and tabs (= (in text at) 9)))
   (defn break-space? [at]
     (and (or (= (in text at) 32) (tab? at)) (shown? at) (not (and glued (get glued at))) (not (and held (get held at)))))
@@ -363,7 +376,7 @@
   # before the closing punctuation that stays with what it closes, nor
   # after an opening one.  PREV is the character before AT.
   (defn wide-break? [prev at]
-    (and (< at len) (shown? prev) (shown? at)
+    (and (< at len) (or (>= (in text prev) 0x80) (>= (in text at) 0x80)) (shown? prev) (shown? at)
          (not= 32 (in text prev)) (not= 32 (in text at))
          (let [[pc pn] (char-width-at text prev) [c n] (char-width-at text at)]
            (and (or (> pc 1) (> c 1))
@@ -374,7 +387,7 @@
     (let [out @[]]
       (var start (or from 0))
       (var width (max 1 (if (pos? start) cont-width first-width)))
-      (while (< start len)
+      (while (and (< start len) (not= most (length out)))
         (var fw 0) (var index start) (var break-end nil) (var break-fw 0) (var stop false)
         # A blank the row has no room for, right after a word that fills
         # it, is the break: the row ends on that word and the blank is
@@ -432,14 +445,19 @@
         # provider, a host's port) whose rest of the word fits the next row
         # comes first: `vendor/' `model-name-5-5', `http://127.0.0.1:'
         # `44485', not `vendor/model-' `name-5-5'.
-        # The columns of the word from AT on, counted to one past a row.
+        # The columns of the word from AT on, counted to one past a row;
+        # asked from the row's end back, each adds to the one before it.
+        (var rest-from nil)
+        (var rest-columns 0)
         (defn rest-width [at]
           (var w 0) (var i at)
-          (while (and (< i len) (not= 32 (in text i)) (<= w cont-width))
+          (while (and (< i len) (not= i rest-from) (not= 32 (in text i)) (<= w cont-width))
             (def [c n] (char-width-at text i))
             (when (shown? i) (+= w c))
             (+= i n))
-          w)
+          (when (= i rest-from) (+= w rest-columns))
+          (set rest-from at)
+          (set rest-columns (min w (inc cont-width))))
         # A break where the row runs out leaves at least four columns of
         # the word for the next row (on a row under twelve, a third of it):
         # `thin' `g' moves down as `th' `ing'; a soft break leaves less
@@ -464,15 +482,15 @@
           (var at index)
           (while (and (> at (if (= reach :row) floor-at (max floor-at (- index 32)))) (nil? strong))
             (def after (when (shown? (dec at)) (in text (dec at))))
-            (def rest (rest-width at))
-            (when (and (or (and after (string/check-set ",-/_.=" (string/from-bytes after)))
-                           (and (string/check-set "?&" (string/slice text at (inc at))) (shown? at)))
-                       (not (and (= 47 (in text (dec at))) (= 47 (in text at))))
+            (def next (in text at))
+            # The bytes of , - / _ . = and of ? &.
+            (when (and (or (and after (index-of after [44 45 47 95 46 61])) (and (or (= next 63) (= next 38)) (shown? at)))
+                       (not (and (= 47 (in text (dec at))) (= 47 next)))
                        (not (opening? at)))
-              (if (>= rest tail)
+              (if (>= (rest-width at) tail)
                 (unless found (set found at))
                 (unless short (set short at))))
-            (when (and (or (= after 47) (= after 58) (= after 61)) (not= 47 (in text at)) (<= rest cont-width))
+            (when (and (or (= after 47) (= after 58) (= after 61)) (not= 47 next) (<= (rest-width at) cont-width))
               (set strong at))
             (-- at))
           (or strong found short))
