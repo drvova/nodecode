@@ -94,7 +94,6 @@
   LINE, the command as typed, goes back to the composer when it is refused."
   [model &opt line]
   (def parent (m/session-id model))
-  (def title (paint/session-display-title model nil))
   # A session with no prompt has nothing to fork: /export says the same.
   (when (paint/home-screen? model)
     (show model "Nothing to fork yet: the session has no prompt")
@@ -120,9 +119,11 @@
                 (not (prompt-stash/arrive model move)) nil
                 (v :error) (do (prompt-stash/end-move model)
                              (composer/refuse-line model (or line "/fork") (string "Could not fork: " (v :error))))
-                # The parent's folder, and /context's count it holds (after
-                # an /evict), read before the switch forgets them.
-                (let [folder (string/trimr (m/session-directory model) "/\\")
+                # The parent's name (a /rename sent just before may have been
+                # answered since), its folder, and /context's count it holds
+                # (after an /evict), read before the switch forgets them.
+                (let [title (paint/session-display-title model nil)
+                      folder (string/trimr (m/session-directory model) "/\\")
                       estimate (get-in model [:state :context-usage :estimate])]
                   (switch-to model (v "session_id"))
                   # Named for what it came off until its first prompt names it.

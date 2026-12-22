@@ -1596,4 +1596,15 @@
     (settle)
     (check (not (find |(= "images" ($ "op")) held)) "what was read is not read again")))
 
+(deftest "late: /fork right behind /rename names the fork for the name just given"
+  (def [model held answer settle] (late-shell {}))
+  (enter-line model "/rename Alpha9")
+  (enter-line model "/fork")
+  (settle)
+  (answer "/api/gateway/sessions/s-ans/title" {"title" "Alpha9"})
+  (answer "/api/gateway/sessions" {"session_id" "s-forked"})
+  (check (= "s-forked" (model :session-id)) (status-said model))
+  (check (= "Fork of Alpha9" (model :session-label)) (string (model :session-label)))
+  (check (= "Forked from “Alpha9”: send a prompt to keep it" (status-said model)) (status-said model)))
+
 (finish)
