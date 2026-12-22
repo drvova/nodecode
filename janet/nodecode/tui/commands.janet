@@ -1954,24 +1954,41 @@
                            (def r (dialog/picker-highlighted-row d))
                            [;(if (and waiting (= running (get r :value))) [["enter" "stay"]] [])
                             ;(if (or (get r :badge) (get-in details [(get r :value) :fault])) [] [["enter" "switch"]])
-                            ;(if (= "fresh" (get r :value)) [] [["f2" "rename"] ["del" "delete"]])
+                            ;(if (index-of (get r :value) names) [["f2" "rename"] ["del" "delete"]] [])
                             ["esc" "close"]])))
+  (def rows (d :rows))
+  # Rows put over the list's, the highlight kept on its row unless it was
+  # never moved off the first.
+  (defn lay-out [shown]
+    (def on (when (pos? (d :selection)) (dialog/picker-highlighted-value d)))
+    (put d :rows shown)
+    (dialog/forget-visible-memo d)
+    (if (and on (find |(= on ($ :value)) (dialog/picker-visible-rows d))) (dialog/picker-reseat-selection d on)
+      (put d :selection 0)))
   # The snapshot this organism runs from (or Fresh from files) carries the
-  # current badge once the gateway says which.
-  (admin-call model "images" []
-              (fn [model text error-p]
-                (unless error-p
-                  (defn marked [mark]
-                    (some |(when (string/find mark $) (first (string/split "  " $))) (string/split "\n" text)))
-                  (set running (or (marked "<- running now") "fresh"))
-                  (set waiting (when-let [to (marked "<- switching to it")] (if (= to "fresh from files") "fresh" to)))
-                  (when-let [r (find |(= running ($ :value)) (d :rows))] (put r :badge ["current" :success]))
-                  (when-let [r (find |(= waiting ($ :value)) (d :rows))] (put r :badge ["waiting" :warning]))
-                  # The list opens on the one running, as /themes and /think
-                  # do, unless the highlight was moved or a search typed meanwhile.
-                  (when (and (= 0 (d :selection)) (empty? (or (d :search) "")))
-                    (when-let [i (find-index |(= running ($ :value)) (dialog/picker-visible-rows d))] (put d :selection i)))
-                  (dialog/forget-visible-memo d))))
+  # current badge once the gateway says which; not answered, the list says
+  # so and asks again as any read that failed.
+  (defn read-running [model]
+    (put d :refresh nil)
+    (lay-out rows)
+    (admin-call model "images" []
+                (fn [model text error-p]
+                  (if error-p
+                    (do (lay-out [(dialog/unread-row "Could not read which one is running" text :uncounted true) ;rows])
+                      (put d :refresh read-running))
+                    (do
+                      (defn marked [mark]
+                        (some |(when (string/find mark $) (first (string/split "  " $))) (string/split "\n" text)))
+                      (set running (or (marked "<- running now") "fresh"))
+                      (set waiting (when-let [to (marked "<- switching to it")] (if (= to "fresh from files") "fresh" to)))
+                      (when-let [r (find |(= running ($ :value)) rows)] (put r :badge ["current" :success]))
+                      (when-let [r (find |(= waiting ($ :value)) rows)] (put r :badge ["waiting" :warning]))
+                      # The list opens on the one running, as /themes and /think
+                      # do, unless the highlight was moved or a search typed meanwhile.
+                      (when (and (= 0 (d :selection)) (empty? (or (d :search) "")))
+                        (when-let [i (find-index |(= running ($ :value)) (dialog/picker-visible-rows d))] (put d :selection i)))
+                      (dialog/forget-visible-memo d))))))
+  (read-running model)
   (defn done
     "What a rename or a delete did, SAID: the list rebuilt, on the row
     SEAT, unless a draft or another dialog has the keys by now.  The list
@@ -1991,7 +2008,7 @@
       (composer/say-late model said)))
   (put d :on-delete
        (fn [model name]
-         (unless (= name "fresh")
+         (when (index-of name names)
            (dialog/come-back-to model d)
            (dialog/open-picker-dialog
              model (string "Delete " name "?")
@@ -2013,7 +2030,7 @@
   (put d :on-rename
        (fn [model dialog]
          (when-let [r (dialog/picker-highlighted-row dialog)]
-           (unless (= "fresh" (r :value))
+           (when (index-of (r :value) names)
              (def f (dialog/picker-dialog :title (string "Rename " (r :value)) :input-label "New name" :input (r :value)
                                           :input-context "Letters, digits, . _ and -, at most 64 characters"
                                           :hint "enter rename  esc back"))
