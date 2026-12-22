@@ -98,17 +98,18 @@
 
 (defn- act
   "Run F (fn [setup]) on SETUP off the loop, then show where it stands.
-  TYPED, the field's text F sends: with no answer to it, it is back in the
-  field."
+  TYPED, the field's text F sends: not saved, or with no answer to it, it is
+  back in the field."
   [model setup f &opt typed]
   (put setup :busy true)
+  (put setup :unsaved nil)
   (refresh model setup)
   (def busy (dialog/current model))
   (dialog/off-loop model (fn [] (f setup))
                    (fn [model r]
                      (put setup :busy nil)
                      (when-let [e (dialog/off-loop-failure r)] (put setup :said [e :danger]))
-                     (put setup :unsent (when (gw/unheard? (get (setup :said) 0)) typed))
+                     (put setup :unsent (when (or (setup :unsaved) (gw/unheard? (get (setup :said) 0))) typed))
                      (if (not= busy (dialog/current model))
                        # Closed while it worked (Esc, or another dialog over
                        # it): the walk stays closed, and is left now.

@@ -1274,7 +1274,7 @@
     (check (not (string/find "not connected" (painted-rows model))) (string "nor the outage over it: " (painted-rows model)))
     (press model :escape)))
 
-(deftest "gateway setup: a token sent while the gateway was away is still in its field, and one the gateway refused is not"
+(deftest "gateway setup: a token sent while the gateway was away is still in its field, and so is one that could not be saved"
   (def [model held answer settle lane give] (setup-shell))
   (give)
   (put lane :closed true)
@@ -1294,8 +1294,9 @@
   (settle)
   (check (= "made-up-more" (get-in (last held) ["args" 2 "secret"])) (string/format "Enter sends it: %q" held))
   (answer "/api/gateway/config" "no room for it" true)
-  (check (= "" ((dialog/current model) :input)) "refused, it is asked afresh")
-  (check (string/find "no room for it" (painted-rows model)) (painted-rows model)))
+  (check (= "made-up-more" ((dialog/current model) :input)) "the save failed, not the token: Enter tries again")
+  (check (string/find "no room for it" (painted-rows model)) (painted-rows model))
+  (check (not (string/find "made-up" (painted-rows model))) "masked"))
 
 (deftest "late: a snapshot renamed or deleted says so as it goes, and its answer replaces nothing begun since"
   (def was commands/snapshot-names)

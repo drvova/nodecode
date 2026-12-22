@@ -154,9 +154,17 @@
   (def [ok v] (try [true (thunk)] ([e] [false e])))
   (if ok (then v) (say setup (if (string? v) v (string v)))))
 
+(defn channel-label [setup] (if (setup :channel) (display-label (setup :channel)) "a channel"))
+
 (defn- call [setup method path &opt body] ((setup :call) method path body))
 
-(defn channel-label [setup] (if (setup :channel) (display-label (setup :channel)) "a channel"))
+(defn- save
+  "Write BODY to the config, then THEN; :unsaved says it was refused, and
+  what was typed is kept nowhere."
+  [setup body then]
+  (put setup :unsaved true)
+  (ask setup (fn [] (call setup "POST" "/api/gateway/config" body))
+       (fn [_] (put setup :unsaved nil) (then))))
 
 (defn- field-label [field] (string/replace-all "_" " " (field "name")))
 
@@ -213,27 +221,42 @@
   (fold setup (string "channel: " id))
   (install setup))
 
+(defn- read-config
+  "THEN with what the config reads as.  One that does not parse saves
+  nothing: said instead, before a cell is switched on or a token asked for."
+  [setup then]
+  (ask setup (fn [] (call setup "GET" "/api/gateway/config"))
+       (fn [answer]
+         (if-let [why (get answer "error")]
+           (say setup (string "Nothing can be saved until this is mended: " why))
+           (then answer)))))
+
+(var- switch-cell-on nil)
+
 (set install
   (fn [setup]
     (def row (get (find |(= (setup :channel) ($ 0)) (setup :cells)) 1))
+    (put setup :step :loading)
+    (if (get row "on") (read-section setup)
+      (read-config setup (fn [_] (switch-cell-on setup))))))
+
+(set switch-cell-on
+  (fn [setup]
     (def cell (string cell-prefix (setup :channel)))
-    (if (get row "on")
-      (read-section setup)
-      (do (put setup :step :loading)
-        (ask setup (fn []
-                     # The cells on before, so the ones this switch brings on
-                     # with it are known: leaving turns them off too.  Kept
-                     # while the switch has no answer: it may still come.
-                     (put setup :asked-over (on-cells setup))
-                     (call setup "POST" "/api/gateway/cells" @{"name" cell "on" true}))
-             (fn [answer]
-               # On to read its settings, not yet to keep: leaving before
-               # anything is saved turns it off again (abandon).
-               (def brought (try (brought-on setup (setup :asked-over)) ([_] [])))
-               (put setup :turned-on [cell ;(filter |(not= cell $) brought)])
-               (put setup :asked-over nil)
-               (fold setup (string cell " is on while you set it up; leaving before you save turns it off"))
-               (read-section setup)))))))
+    (ask setup (fn []
+                 # The cells on before, so the ones this switch brings on
+                 # with it are known: leaving turns them off too.  Kept
+                 # while the switch has no answer: it may still come.
+                 (put setup :asked-over (on-cells setup))
+                 (call setup "POST" "/api/gateway/cells" @{"name" cell "on" true}))
+         (fn [answer]
+           # On to read its settings, not yet to keep: leaving before
+           # anything is saved turns it off again (abandon).
+           (def brought (try (brought-on setup (setup :asked-over)) ([_] [])))
+           (put setup :turned-on [cell ;(filter |(not= cell $) brought)])
+           (put setup :asked-over nil)
+           (fold setup (string cell " is on while you set it up; leaving before you save turns it off"))
+           (read-section setup)))))
 
 (defn may-be-on
   "What is said of a cell SETUP switched on when nobody could turn it off."
@@ -321,18 +344,18 @@
 
 (set read-section
   (fn [setup &opt then]
-    (ask setup (fn [] (call setup "GET" "/api/gateway/config"))
-         (fn [answer]
-           (def key (string "channels." (setup :channel)))
-           (def section (find |(= key ($ "key")) (or (get answer "sections") [])))
-           (if (nil? section)
-             (do (put setup :step :done)
-               (say setup (string cell-prefix (setup :channel) " declares no " key " section to set up.")))
-             (do (put setup :section section)
-               (put setup :path (section "path"))
-               (cond then (then setup)
-                     (not (empty? (secrets section))) (do (put setup :secret-at 0) (put setup :step :token))
-                     (fields setup))))))))
+    (read-config setup
+                 (fn [answer]
+                   (def key (string "channels." (setup :channel)))
+                   (def section (find |(= key ($ "key")) (or (get answer "sections") [])))
+                   (if (nil? section)
+                     (do (put setup :step :done)
+                       (say setup (string cell-prefix (setup :channel) " declares no " key " section to set up.")))
+                     (do (put setup :section section)
+                       (put setup :path (section "path"))
+                       (cond then (then setup)
+                             (not (empty? (secrets section))) (do (put setup :secret-at 0) (put setup :step :token))
+                             (fields setup))))))))
 
 (var- after-secret nil)
 
@@ -360,8 +383,8 @@
                  (string "That is not a " noun ": a " noun " starts with " hint "."))
          :system)
     (not (empty? text))
-    (ask setup (fn [] (call setup "POST" "/api/gateway/config" body))
-         (fn [_]
+    (save setup body
+         (fn []
            # A paste into a section the config did not have makes it: a
            # refused token then takes the section back with it.
            (unless (get (setup :section) "present") (put setup :created true))
@@ -517,8 +540,8 @@
 
 (defn- write [setup value summary]
   (def name ((setup :field) "name"))
-  (ask setup (fn [] (call setup "POST" "/api/gateway/config" @{"path" [;(setup :path) name] "value" value}))
-       (fn [_] (put setup :wrote true) (put setup :wrote-field true) (fold setup summary) (next-field setup))))
+  (save setup @{"path" [;(setup :path) name] "value" value}
+       (fn [] (put setup :wrote true) (put setup :wrote-field true) (fold setup summary) (next-field setup))))
 
 (defn keep-field
   "Leave the open field as it stands, folded into what it says."
@@ -624,7 +647,7 @@
   (def out @[])
   (defn line [& parts] (array/push out (string ;parts)))
   (case (setup :step)
-    :loading (line "…")
+    :loading (line "(Enter tries again; q closes)")
     :channel (do (line "Which channel?")
                (eachp [i [id row]] (setup :cells)
                  (line "  " (inc i) ". " (display-label id) "  " (if (row "on") "on" "not installed")))
@@ -676,6 +699,7 @@
   (cond
     (= text "q") :closed
     (case (setup :step)
+      :loading (start setup)
       :channel (let [n (scan-number text)
                      row (cond (and n (int? n) (<= 1 n (length (setup :cells)))) ((setup :cells) (dec n))
                                (find |(= (channel-id text) ($ 0)) (setup :cells)))]
