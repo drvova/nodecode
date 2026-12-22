@@ -69,6 +69,14 @@
               (do (buffer/push out (width/encode (+ 0x2400 b))) (++ i))))
       (string out))))
 
+(defn clipboard-text
+  "TEXT as a copy holds it: tabs and newlines as they are (a CR, or CR LF, a
+  newline), every other control its picture, as on the screen -- pasted at a
+  shell, an ESC [201~ would end the paste and run the lines after it."
+  [text]
+  (def lines (string/split "\n" (string/replace-all "\r" "\n" (string/replace-all "\r\n" "\n" text))))
+  (string/join (map display-text lines) "\n"))
+
 # ------------------------------------------------------------ measure
 
 (defn char-width-at

@@ -36,6 +36,7 @@
 (import ../ui/panel)
 (import ../ui/hit)
 (import ../ui/field)
+(import ../ui/text)
 (import ../activity)
 (import ./editor)
 (import ./keys)
@@ -1639,8 +1640,10 @@
 (defn copy-command
   "A command copying TEXT to the clipboard: a clipboard helper when one
   takes it, and the terminal's OSC 52 write either way, serialized with the
-  frame."
+  frame.  Every copy goes through here, so none holds a control character
+  (text/clipboard-text)."
   [text]
+  (def text (text/clipboard-text text))
   # At once, not behind the worker's queue: a copy waited seconds there
   # for its OSC 52 write.  The terminal's write goes first; a helper
   # (xclip and the like) runs on its own fiber.

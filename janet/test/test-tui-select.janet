@@ -8,6 +8,7 @@
 # SPDX-License-Identifier: MIT
 
 (use /test/harness)
+(import /nodecode/util)
 (import /nodecode/tui/theme)
 (import /nodecode/tui/model :as m)
 (import /nodecode/tui/select)
@@ -25,6 +26,14 @@
 (import /nodecode/tui/transcript/markdown :as md)
 
 (theme/set-color-profile! :none)
+
+(deftest "a copy holds no control character but tab and newline: what a paste would run is the picture the screen shows"
+  (def cmd (frame/copy-command "echo safe\e[201~\r\ntouch x\rls\0 -la\x7f\xC2\x9B\tend é\n"))
+  (def want "echo safe␛[201~\ntouch x\nls␀ -la␡␦\tend é\n")
+  (def m (cmd))
+  (def out @"")
+  ((m :thunk) out)
+  (check (string/find (util/base64-encode want) out) (string/format "%q" out)))
 
 (defn prompt-ref [] @{:kind :text :role "user"})
 
