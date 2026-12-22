@@ -201,13 +201,15 @@
                              :summary-scrolls true :hint "enter select  esc back" :on-cancel back))
 
 (defn- checking-dialog
-  "The connect step's :checking: a clock counting up to the wait."
-  [model name]
+  "The connect step's :checking: a clock counting up to the wait; Esc goes
+  BACK, the answer still to come left unread."
+  [model name back]
   (def since (os/clock :monotonic))
   (dialog/open-picker-dialog model "Connect" @[] nil
                              :kind :connect :context "API key"
                              :subtitle (string "Asking " name " whether it takes this key, waiting up to " key-check-seconds " seconds.")
                              :empty-label "0.0s" :hint "esc back"
+                             :on-cancel (fn [model] (back model) (show model (string name ": key not saved")))
                              :on-tick (fn [model d]
                                         (def shown (string/format "%.1fs" (- (os/clock :monotonic) since)))
                                         (unless (= shown (d :empty-label)) (put d :empty-label shown) true))))
@@ -261,7 +263,7 @@
              (nil? key) (back model)
              (empty? (string/trim key)) (dialog/dialog-input-refuse d "Paste the key first")
              (do
-               (def checking (checking-dialog model name))
+               (def checking (checking-dialog model name back))
                (dialog/off-loop model (fn [] (key-check name spec (string/trim key)))
                                 (fn [model verdict]
                                   (when (= checking (dialog/current model))

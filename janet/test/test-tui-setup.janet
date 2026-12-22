@@ -11,6 +11,7 @@
 
 (use /test/harness)
 (import /nodecode/util)
+(import /nodecode/mailbox)
 (import /nodecode/account)
 (import /nodecode/secrets)
 (import /nodecode/json)
@@ -1802,5 +1803,31 @@
       (choose model "Try again")
       (check (= "full" connected) "saved without typing it again")
       (check (= "made-up-full" (secrets/saved-key "full"))))))
+
+(deftest "connect: Esc while a key is checked goes back to the providers, in /models and in /setup, and says the key was not saved"
+  (configure {"providers" {"slow" {"sdk" "openai" "base_url" "https://slow.invalid/v1"}}})
+  (account/save-provider-api-key "slow" "made-up-old")
+  (set models/key-check (fn [name spec key] [:ok]))
+  (defer (do (set models/key-check models/check-key) (account/save-provider-api-key "slow" nil))
+    (each walk [false true]
+      (def model (frame-model))
+      (if walk (setup/open-setup model) (models/open-connect-dialog model nil))
+      (when (and walk (not= :connect ((dialog/current model) :kind))) (press model :escape))
+      (def providers (dialog/current model))
+      (check (= :connect (providers :kind)) (string "the providers: " (context model)))
+      # The shell's loop: the provider's answer waits in it.
+      (def box (mailbox/new))
+      (put model :program @{:running true :mailbox box})
+      (highlight model "slow")
+      (press model :f2)
+      (type-string model "made-up-new")
+      (press model :enter)
+      (check (panel-says? model "Asking slow whether it takes this key") (panel-text model))
+      (press model :escape)
+      (check (= providers (dialog/current model)) "back on the providers")
+      (check (panel-says? model "slow: key not saved") (panel-text model))
+      (frame/update model (mailbox/take! box))
+      (check (= providers (dialog/current model)) "the answer that comes late moves nothing")
+      (check (= "made-up-old" (secrets/saved-key "slow")) "the key before stands"))))
 
 (finish)
