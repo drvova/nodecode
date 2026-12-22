@@ -235,8 +235,11 @@
   # pane; a narrower one sheds them from the end (Esc kept), so x, the only
   # way to remove a job, stands before Enter: run now goes first.
   (put s :keys-for (fn [s] (when-let [item (sheet/list-sheet-chosen s)]
-                             [["space" (if (= "active" (get-in item [:row "state"])) "pause" "resume")]
-                              ["x" "remove"] ["enter" "run now"] ["esc" "close"]])))
+                             (def active (= "active" (get-in item [:row "state"])))
+                             [["space" (if active "pause" "resume")] ["x" "remove"]
+                              # The wake, off, wakes for no one until it is on again.
+                              ;(if (or active (nil? (get-in item [:row "wake"]))) [["enter" "run now"]] [])
+                              ["esc" "close"]])))
   (api-call model "GET" "/api/cron/jobs" nil load)
   nil)
 

@@ -1012,9 +1012,12 @@
   (or (get (dyn :nc/ctx) :session-id) (dyn :cron/tool-session)))
 
 (defn- refuse-wake-job
-  "The wake job keeps its own verbs: its bounds and its stop are (cron/wake ...)."
+  "The wake job keeps its own verbs: its bounds and its stop are (cron/wake
+  ...), or /wake's where a person asks (:cron/wake-on is bound)."
   [job verb]
   (when (job :wake)
+    (when (dyn :cron/wake-on)
+      (refuse "the wake job is /wake's: /wake on turns it on, /wake now wakes it once, /wake off stops it"))
     (refuse "(cron/" verb ") leaves the wake job alone: (cron/wake :on ...) sets its bounds and turns it on, (cron/wake :off) stops it, (cron/wake :now) wakes it once")))
 
 (defn refuse-from-job-session []
@@ -1229,9 +1232,9 @@
             near (if one [one] some)]
         (error (verbs/no-such-text "job" id (if near (util/capitalized (ids-text)) (ids-text)) :command "cron" :near near)))
       (= head "show") (show id)
-      (= head "run") (with-dyns [:nc/ctx @{:session-id session-id}] (run id))
+      (= head "run") (with-dyns [:nc/ctx @{:session-id session-id} :cron/wake-on "/wake on"] (run id))
       (= head "pause") (pause id)
-      (= head "resume") (with-dyns [:nc/ctx @{:session-id session-id}] (resume id))
+      (= head "resume") (with-dyns [:nc/ctx @{:session-id session-id} :cron/wake-on "/wake on"] (resume id))
       (= head "remove") (with-dyns [:nc/ctx @{:session-id session-id}] (remove id))
       (error (verbs/no-choice-text "cron" typed ["jobs" "show ID" "run ID" "pause ID" "resume ID" "remove ID"])))
     ([e] (let [t (string e)] (error (if (string/has-prefix? "CRON-ERROR: " t) (string/slice t 12) e))))))

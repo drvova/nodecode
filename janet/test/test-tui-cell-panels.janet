@@ -313,4 +313,17 @@
   (check (rows-carry? (sheet-rows model) "Type to search…") (string/join (sheet-rows model) "\n"))
   (press model :escape))
 
+(deftest "/cron: the wake job, off, offers resume and no run now; on, both"
+  (def job @{"id" "wake" "name" "wake" "session" "cron-wake" "state" "paused" "fires" 0 "wake" @{"min" 900}
+             "schedule" @{"kind" "interval" "display" "wake, 15m-4h"} "prompt" "Look around."})
+  (slash/set-gateway-commands [{"name" "cron" "description" "Scheduled jobs"}])
+  (set cell-panels/api-call (fn [model method path body then] (then model @{"jobs" @[job]})))
+  (def model (frame-model 100 30))
+  (slash-line model "/cron")
+  (def s (dialog/current model))
+  (check (deep= @["resume" "remove" "close"] (map |($ 1) (sheet/sheet-keys s))) (string/format "%q" (sheet/sheet-keys s)))
+  (put job "state" "active")
+  (check (deep= @["pause" "remove" "run now" "close"] (map |($ 1) (sheet/sheet-keys s))) (string/format "%q" (sheet/sheet-keys s)))
+  (press model :escape))
+
 (finish)

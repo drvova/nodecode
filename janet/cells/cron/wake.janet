@@ -863,14 +863,15 @@ spoke.``)
 
 (defn- turn-on-call
   "How the reader turns wakes on: the call for the model, /wake on for a
-  person at /wake (wake-slash binds :cron/wake-on)."
+  person at /wake, /cron or the jobs panel (each binds :cron/wake-on)."
   []
   (or (dyn :cron/wake-on) "(cron/wake :on)"))
 
 (defn wake-status-text [at]
   (def job (wake-job))
   (if (nil? job)
-    (string "wakes are off and were never turned on; " (turn-on-call) " turns them on")
+    # Never on, or its job removed since: which, nothing here still knows.
+    (string "wakes are off; " (turn-on-call) " turns them on")
     (let [allowance (wake-get job :allowance)
           [spent] (wake-spend (job :session) at)
           out @""]
@@ -937,10 +938,10 @@ spoke.``)
 
 (defn wake-off [at]
   (def job (wake-job))
-  (unless job (refuse "wakes are not on; " (turn-on-call) " turns them on"))
-  # Off already: said so, and who turned them off and when stand as they were.
-  (when (and (not= :active (job :state)) (nil? (wake-firing job)))
-    (break (string "wakes are already off; only " (turn-on-call) " turns them on again")))
+  # Off already, or no wake job at all: said so, and who turned them off and
+  # when stand as they were.
+  (when (or (nil? job) (and (not= :active (job :state)) (nil? (wake-firing job))))
+    (break (string "wakes are already off; only " (turn-on-call) " turns them on")))
   (put job :state :paused)
   (wake-put job :off-by (or (calling-session) "the operator") :off-at at :asked nil)
   (def fire (wake-firing job))
@@ -1059,7 +1060,8 @@ spoke.``)
 #
 # The web page's Control pane and the TUI's cron panel read the registry as
 # its file holds it (job-json) and move a job through the verbs the model
-# calls, so a refusal is the verb's own words. The arguments ride the query.
+# calls, so a refusal is the verb's own words. The wake job's run and resume
+# are /wake's now and on. The arguments ride the query.
 
 (defn jobs-route
   "/api/cron/jobs: GET answers {jobs}, every job oldest first; POST ?op=OP
@@ -1071,17 +1073,22 @@ spoke.``)
   (defn param [k] (let [v (or (get query k) (get data k))] (when (and (string? v) (not (empty? v))) v)))
   (def op (when (= "POST" (req :method)) (param "op")))
   (def id (param "id"))
+  # The wake job's run and resume are its own verbs'.
+  (def wakes (get (find-job (or id "")) :wake))
   (def text
     (try
-      (cond
-        (nil? op) nil
-        (= op "add") (apply add (param "schedule") (param "prompt")
-                            [;(if (param "name") [:name (param "name")] []) ;(if (param "cwd") [:cwd (param "cwd")] [])])
-        (= op "run") (run id)
-        (= op "pause") (pause id)
-        (= op "resume") (resume id)
-        (= op "remove") (remove id)
-        (refuse "no op " (string/format "%j" op) "; add, run, pause, resume or remove"))
+      (with-dyns [:cron/wake-on "/wake on"]
+        (cond
+          (nil? op) nil
+          (= op "add") (apply add (param "schedule") (param "prompt")
+                              [;(if (param "name") [:name (param "name")] []) ;(if (param "cwd") [:cwd (param "cwd")] [])])
+          (and wakes (= op "run")) (wake :now)
+          (and wakes (= op "resume")) (first-line (wake :on) line-limit)
+          (= op "run") (run id)
+          (= op "pause") (pause id)
+          (= op "resume") (resume id)
+          (= op "remove") (remove id)
+          (refuse "no op " (string/format "%j" op) "; add, run, pause, resume or remove")))
       ([e] (let [t (string e)] (error (if (string/has-prefix? "CRON-ERROR: " t) (string/slice t 12) t))))))
   (def out @{"jobs" (map job-json jobs)})
   (when text (put out "text" text))

@@ -228,7 +228,7 @@
   (def off-at (get-in (job) [:wake :off-at]))
   (def again (wake :off :now (+ NOW 600)))
   (check (string/has-prefix? "wakes are already off; only " again) again)
-  (check (string/has-suffix? " turns them on again" again) again)
+  (check (string/has-suffix? " turns them on" again) again)
   (check (= :paused ((job) :state)))
   (check (= off-at (get-in (job) [:wake :off-at])) "the first off's time stands"))
 
@@ -426,7 +426,7 @@
 (deftest "/wake: the panel and its choices"
   (runtime)
   (def [text panel] ((m "wake-slash") "" OPERATOR))
-  (check (string/find "never turned on" text))
+  (check (string/find "wakes are off; /wake on turns them on" text) text)
   (check (= "Wake" (panel :title)))
   (check (string/find "wakes on" ((m "wake-slash") "on" OPERATOR)))
   (check (string/find "wakes off" ((m "wake-slash") "off" OPERATOR)))
@@ -453,14 +453,14 @@
   (check (string/find "“ZZ”" (caught |((m "wake-slash") "ZZ" OPERATOR))) "the word as typed")
   (check (string/find "wakes are off" ((m "wake-slash") "Status" OPERATOR)) "a verb in capitals is the verb")
   (def status ((m "wake-slash") "status" OPERATOR))
-  (check (= "wakes are off and were never turned on; /wake on turns them on" status) status)
+  (check (= "wakes are off; /wake on turns them on" status) status)
   (check (string/find "(cron/wake :on)" (wake :status)) "the model's status still names its call")
   (check (= "[on|off|now|status]" (get-in cells/state [:commands "wake" :args])) "its usage names the verbs"))
 
 (deftest "/wake: words after a verb are refused, and the wake stays as it was"
   (runtime)
   (check (= "/wake on takes nothing after it (not “extra”)" (caught |((m "wake-slash") "on extra" OPERATOR))))
-  (check (string/find "were never turned on" ((m "wake-slash") "status" OPERATOR)) "the refused on did not turn wakes on")
+  (check (string/find "wakes are off;" ((m "wake-slash") "status" OPERATOR)) "the refused on did not turn wakes on")
   (check (= "/wake status takes nothing after it (not “zz”)" (caught |((m "wake-slash") "Status zz" OPERATOR)))))
 
 (deftest "/wake takes a choice begun as that choice, and a shared start names its choices first"
@@ -475,5 +475,38 @@
   (check (= "/wake on takes nothing after it (not “a b”)" e) e)
   (def e (caught |((m "wake-slash") "\"on" OPERATOR)))
   (check (= "the quote before “on” is never closed: close it after the word" e) e))
+
+(deftest "/cron run wake and resume wake are refused in /wake's words, no call a person cannot type"
+  (runtime)
+  (wake-on)
+  (wake :off)
+  (each verb ["run" "resume"]
+    (def e (caught |((m "slash") (string verb " wake") OPERATOR)))
+    (check (= "the wake job is /wake's: /wake on turns it on, /wake now wakes it once, /wake off stops it" e) (string/format "%s: %j" verb e)))
+  (check (string/find "(cron/wake :on ...)" (caught |((m "run") "wake"))) "the model's refusal still names its calls"))
+
+(deftest "route: the jobs panel's resume and run on the wake job turn wakes on and wake it once"
+  (runtime)
+  (wake-on)
+  (wake :off)
+  (def e (caught |(cells/api "POST" "/api/cron/jobs?op=run&id=wake")))
+  (check (= "wakes are off; /wake on first" e) (string/format "%j" e))
+  (def on (cells/api "POST" "/api/cron/jobs?op=resume&id=wake"))
+  (check (string/has-prefix? "wakes on; next wake " (on "text")) (on "text"))
+  (check (not (string/find "\n" (on "text"))) "one line, for a sheet's row")
+  (check (= "active" (get-in on ["jobs" 0 "state"])))
+  (def ran (cells/api "POST" "/api/cron/jobs?op=run&id=wake"))
+  (check (string/has-prefix? "woke into session cron-wake" (ran "text")) (ran "text"))
+  (check (= 1 (length submits)) "one wake turn"))
+
+(deftest "/wake with its job removed says wakes are off, not that they never were on; off is the same plain answer"
+  (runtime)
+  (wake-on)
+  (wake :off)
+  (def off ((m "wake-slash") "off" OPERATOR))
+  ((m "slash") "remove wake" OPERATOR)
+  (check (= "wakes are off; /wake on turns them on" ((m "wake-slash") "status" OPERATOR)))
+  (check (= "wakes are already off; only /wake on turns them on" off) off)
+  (check (= off ((m "wake-slash") "off" OPERATOR)) "with the job there or gone"))
 
 (finish)
