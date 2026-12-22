@@ -337,7 +337,7 @@
       (let [v (or (get args (inc i)) (refuse 2 a " needs a NAME"))]
         (when (o :profile) (refuse 2 a " names a second profile, " v "; a launch runs one"))
         (unless (paths/profile-name? v)
-          (refuse 2 "\"" v "\" is not a profile name: a-z, 0-9, _ and -, 64 at most, starting with a letter or digit"))
+          (refuse 2 "\"" v "\" is not a profile name: names take a-z, 0-9, _ and -, 64 at most, starting with a letter or digit"))
         (put o :profile v)
         (+= i 2))
       (do (array/push kept a) (++ i))))

@@ -893,8 +893,11 @@
   goes back as open-field's BACK says, SEARCH still typed."
   [model &named clone from back search]
   (def clone (or clone :settings))
+  # The rule alone: the name it is broken by stands in the field above it.
+  (defn check [name] (when-let [rule (profiles/name-rule name)] (error rule)) (profiles/check-new-name name))
   (open-field model (if from (string " New from " from) " New") (create-labels clone) (create-subtitles clone)
               (fn [model name]
+                (check name)
                 [name (string "Created " name " at "
                               (string/trimr (profiles/create-profile name :clone clone :from from) "/")
                               " — enter takes this shell there")])
@@ -904,7 +907,7 @@
               # Enter would refuse says why instead, as Enter would.
               :input-context (fn [text]
                                (def name (string/trim text))
-                               (def refusal (unless (empty? name) (try (do (profiles/check-new-name name) nil) ([e] e))))
+                               (def refusal (unless (empty? name) (try (do (check name) nil) ([e] e))))
                                (if refusal
                                  (profile-line-refusal refusal)
                                  (string "enter makes " (util/home-abbreviated (paths/profiles-dir)) "/"
@@ -929,7 +932,9 @@
           (open-profiles model :seat name))
         nil)
       :kind :profiles :context (string " " name)
-      :subtitle "Removes this profile's whole home: store, layer and secrets."
+      # Its folder: another home may go by the same name.
+      :subtitle (string "Removes " (util/home-abbreviated (string/trimr ((profiles/resolve-profile name) :home) "/"))
+                        " whole: store, layer and secrets.")
       :hint "enter select  esc cancel"
       :on-cancel (fn [model] (open-profiles model :seat name)))))
 

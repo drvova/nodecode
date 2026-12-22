@@ -138,28 +138,39 @@
   []
   (distinct [;(map |($ :name) (profiles)) (paths/profile-name)]))
 
-(defn check-name
-  "NAME, or a refusal when it is no profile name: one that is only in
+(defn name-rule
+  "The rule NAME breaks as a profile name, or nil: one that is only in
   capitals where a name has none (`Work') is told the name it would be."
   [name]
-  (def name (string (or name "")))
   (unless (paths/profile-name? name)
     (def low (string/ascii-lower name))
-    (fail (string/format "%j" name) " is not a profile name: "
-          (if (paths/profile-name? low)
-            (string "names are lower case, as in " (string/format "%j" low))
-            "a-z, 0-9, _ and -, 64 at most, starting with a letter or digit")))
+    (if (paths/profile-name? low)
+      (string "names are lower case, as in " (string/format "%j" low))
+      "names take a-z, 0-9, _ and -, 64 at most, starting with a letter or digit")))
+
+(defn check-name
+  "NAME, or a refusal quoting it when it is no profile name (name-rule)."
+  [name]
+  (def name (string (or name "")))
+  (when-let [rule (name-rule name)]
+    (fail (string/format "%j" name) " is not a profile name: " rule))
   name)
 
 (defn check-new-name
-  "NAME, or the refusal create-profile would give it: no profile name
-  (check-name), a reserved one, or one whose home is already there."
-  [name]
+  "NAME, or the refusal a new home of that name gets: no profile name
+  (check-name), a reserved one, one whose home is already there, or the
+  name the home running here goes by from outside the roster, as two homes
+  of one name could not be told apart.  OTHERWISE, the caller's way to
+  another name (`--name NAME picks another'), closes the refusal."
+  [name &named otherwise]
   (check-name name)
+  (defn way [reason] (if otherwise (string "; " otherwise) reason))
   (when (index-of name paths/reserved-profile-names)
-    (fail "the name " name " is reserved: the default home, its folder, or a launch verb"))
+    (fail "the name " name " is reserved" (way ": the default home, its folder, or a launch verb")))
   (def home (paths/profile-home name))
-  (when (util/exists? home) (fail "a profile named " name " already exists at " home))
+  (when (util/exists? home) (fail "a profile named " name " already exists" (way (string " at " home))))
+  (when (= name (paths/profile-name))
+    (fail "the home running here is named " name " too" (way ": pick another name")))
   name)
 
 (defn find-profile
@@ -515,11 +526,8 @@
       (fail "the archive holds " (length folders) " top-level folders, not one"))
     (def folder (util/path-join staging (first folders)))
     (def name (or name (get (read-manifest folder) "name") (string/triml (first folders) ".")))
-    (check-name name)
-    (when (index-of name paths/reserved-profile-names)
-      (fail "the name " name " is reserved; --name NAME picks another"))
+    (check-new-name name :otherwise "--name NAME picks another")
     (def home (paths/profile-home name))
-    (when (util/exists? home) (fail "a profile named " name " already exists; --name NAME picks another"))
     (try ((util/archive 'extract) entries home :strip 1 :only (first folders)) ([e] (fail e)))
     (write-manifest home "name" name "imported_at" (util/iso-time) "imported_from" path)
     name))
@@ -565,11 +573,8 @@
     (def name (or name (get (read-manifest repository) "name")
                   (let [tail (last (string/split "/" (string/trimr url "/")))]
                     (if (string/has-suffix? ".git" tail) (string/slice tail 0 -5) tail))))
-    (check-name name)
-    (when (index-of name paths/reserved-profile-names)
-      (fail "the name " name " is reserved; --name NAME picks another"))
+    (check-new-name name :otherwise "--name NAME picks another")
     (def home (paths/profile-home name))
-    (when (util/exists? home) (fail "a profile named " name " already exists; --name NAME picks another"))
     (copy-tree repository home)
     (write-manifest home "name" name)
     # Out of the repository: the private entries, then the cell folders the
