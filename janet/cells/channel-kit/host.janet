@@ -736,6 +736,8 @@
       "reasoning" (do (digest-note-thinking d (delta "text")) (digest-note-streamed d (length (or (delta "text") "")) now))
       "text" (do (when (host :stream) (digest-note-writing d (delta "text")))
                (digest-note-streamed d (length (or (delta "text") "")) now))
+      # A retry streams its answer from the start.
+      "stream_reset" (digest-note-reset d)
       nil)
     (digest-note-visible d now)))
 

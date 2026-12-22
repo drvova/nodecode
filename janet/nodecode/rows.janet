@@ -133,6 +133,8 @@
   [view payload]
   (def d (or (payload "delta") {}))
   (def tid (payload "turn_id"))
+  # The attempt after a retry answers: the wait is over.
+  (unless (= "stream_reset" (d "type")) (put view :retry nil))
   (case (d "type")
     "text" (do (append-text! (live-row! view "text" tid) (or (d "text") ""))
              (put view :verb "Writing"))
@@ -147,6 +149,8 @@
                   (put row :tool-args (or (d "arguments") ""))
                   (touch! row)
                   (put view :verb "Calling"))
+    # Another attempt streams afresh: a call the last one began never ran.
+    "stream_reset" (do (settle! view) (put view :streaming @{}) (put view :verb nil))
     nil))
 
 (defn- prompt-images [ev]
@@ -232,7 +236,10 @@
     (put view :retry (string "retrying" (if (p "status") (string " · HTTP " (p "status")) "")
                              (if (p "attempt") (string " · attempt " (p "attempt")) "")))
     "turn.attempt_voided"
-    (do (each r (view :live) (put r :voided true) (put r :live false) (touch! r))
+    (do (def calls (filter |(= "tool_call" ($ :kind)) (view :live)))
+      (drop-rows! view |(index-of $ calls))
+      (put view :live (filter |(not (index-of $ calls)) (view :live)))
+      (each r (view :live) (put r :voided true) (put r :live false) (touch! r))
       (when-let [r (last (view :live))]
         (put r :voided (string "attempt cut off" (if (p "detail") (string ": " (p "detail")) ""))))
       (array/clear (view :live))

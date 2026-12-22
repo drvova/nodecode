@@ -551,11 +551,11 @@
           mark (live-mark model)
           verb (cond (model :stopping) "stopping…" fresh (activity 0) "waiting on the model")
           quiet (and (not fresh) activity (- elapsed-ms activity-ms))
-          retry (state :retry-status)
+          retry (unless (model :stopping) (state :retry-status))
           elapsed [(seg :text (string " · " (format/format-turn-elapsed elapsed-ms)) :tone :muted)]]
       (stop-key
         (if retry
-          (let [[head source] (ig/retry-status-text retry)]
+          (let [[head source] (ig/retry-status-text retry (os/clock :monotonic))]
             (bar-segs mark :tool
                       [(seg :text head :tone :tool)]
                       (if source [(seg :text " · " :tone :muted) (seg :text source :tone :foreground)] [])
@@ -569,12 +569,15 @@
 
 (defn retry-reason-rows
   "What the provider said of the retry the bar counts, wrapped on the bar's
-  column: [painted plains], or nil."
+  column and cut where it would take more than about two rows: [painted
+  plains], or nil."
   [model width]
-  (when (model :turn-in-flight)
+  (when (and (model :turn-in-flight) (not (model :stopping)))
     (when-let [retry ((model :state) :retry-status)
                reason (get (ig/retry-status-text retry) 2)]
-      (lay/llines-rows (map |(lay/lline :text $ :tone :foreground :role :prose) (string/split "\n" reason)) width))))
+      (lay/llines-rows [(lay/lline :text (text/clip (util/one-line reason) (* 2 (- width ((theme/body-gutter :prose) 2) theme/transcript-right-padding)))
+                                   :tone :foreground :role :prose)]
+                       width))))
 
 (defn pending-input-rows
   "Queued follow-up prompts, under the live bar: `⌎ queued: TEXT', its

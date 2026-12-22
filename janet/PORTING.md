@@ -338,7 +338,8 @@ from the reference build:
   `tool-name`.
 - `turn.completed` carries `turn-number` and `message-count`.
 - `item_delta` streams `text`, `reasoning`, and `tool_call` with its
-  accumulated arguments.
+  accumulated arguments. `stream_reset` voids what the round streamed: another
+  attempt streams it from its start, and `retry` says which retry it waits for.
   A `session_stream_resumed` of a session whose reply is streaming is followed
   by the round's stream so far, from its start.
 

@@ -256,6 +256,17 @@
   (check (string/has-prefix? "Done in " text))
   (check (string/find "✓ Read file src/main.lisp" text) "the step settled"))
 
+(deftest "a retried answer is written on the card from its start, not after the words of the attempt cut off"
+  (def d ((k 'make-turn-digest) :started-at-ms 1000 :session-id "s" :turn-id "t"))
+  (defn live [delta] ((k 'fold-live) {:stream true} @{:digest d} {"turn_id" "t" "delta" delta}))
+  (live {"type" "reasoning" "text" "Let me see"})
+  (live {"type" "text" "text" "The answer is for"})
+  (live {"type" "stream_reset" "retry" {"attempt" 1}})
+  (live {"type" "reasoning" "text" "Let me see."})
+  (live {"type" "text" "text" "The answer is forty-two."})
+  (check (= "The answer is forty-two." (d :writing)) (string/format "%q" (d :writing)))
+  (check (= "Let me see\nLet me see." (d :thinking)) (string/format "%q" (d :thinking))))
+
 (deftest "the digest card keeps the pictures its turn looked at, the newest four"
   (def d ((k 'make-turn-digest) :started-at-ms 1000 :session-id "s" :turn-id "t"))
   (for i 1 7

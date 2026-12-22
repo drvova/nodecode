@@ -171,7 +171,7 @@
     @{:attempt (retry "attempt") :limit (retry "limit")
       :due (when-let [d (retry "delay_seconds")] (+ now d))
       :continuation (retry "continuation") :status (retry "status")
-      :provider (format/text? (retry "provider")) :reason (format/text? (retry "reason"))}))
+      :provider (format/text? (retry "provider")) :reason (when-let [said (format/text? (retry "reason"))] (format/provider-said said))}))
 
 (defn retry-status-text
   "[head source reason] of a retry: `retry 2 of 4 in 6s' (`continue ...'
@@ -577,7 +577,7 @@
         (if recorder (string "• " recorder " · " (string/slice line (length "• "))) line))
       (do (put state :turn-resting-status nil)
         (set worked @{:outcome kind :elapsed-ms elapsed :usage (state :usage)
-                      :tools (count |(and (= :tool-call ($ :kind)) (not ($ :voided)) (row-turn-matches? $ turn-id))
+                      :tools (count |(and (= :tool-call ($ :kind)) ($ :hydrated) (row-turn-matches? $ turn-id))
                                     (state :tail-rows))})
         (turn-finish-divider-text (if (index-of kind ["cancelled" "steered"]) kind "completed")
                                   :usage (state :usage) :elapsed-ms elapsed :ended-at-ms ended-at-ms))))

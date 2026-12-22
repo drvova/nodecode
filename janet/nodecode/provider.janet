@@ -2230,6 +2230,9 @@
                      :stream-attempt stream-attempt :request-retries-used request-retries-used
                      :status (v :status) :delay-seconds wait :detail (v :provider-error)
                      :continued (truthy? continue)
+                     # Which of the failure's own budget this retry is.
+                     :retry (if contract stream-attempt (inc request-retries-used))
+                     :limit (if contract stream-retries (length ladder))
                      :provider (tt "provider") :model (tt "model")})
           (if contract
             (do (++ stream-attempt) (set request-retries-used 0))

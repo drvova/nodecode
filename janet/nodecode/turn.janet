@@ -153,22 +153,31 @@
 
 (defn- stream-afresh
   "What TURN's round has streamed is void: another attempt streams it from
-  its start."
-  [turn]
-  (put turn :partial @[]))
+  its start.  RETRY, the retry it waits for, is what a live bar counts."
+  [turn &opt retry]
+  (put turn :partial @[])
+  (put turn :retry (when retry {:said retry :due (+ (util/monotonic) (retry "delay_seconds"))}))
+  (organism/publish (delta-frame turn @{"type" "stream_reset" "retry" retry}) (turn :sid)))
 
 (defn streamed-so-far
   "The item_delta frames that bring a client attaching now to where SID's
-  running round is: all it has streamed, which no fact holds yet.  A thought
-  says how long it took (elapsed_ms)."
+  running round is: the retry it waits for, or all it has streamed, which no
+  fact holds yet.  A thought says how long it took (elapsed_ms)."
   [sid]
   (def turn (get (rt sid) :turn))
   (def parts (or (get turn :partial) []))
-  (seq [i :range [0 (length parts)]]
-    (def delta (part-delta (parts i)))
-    (when (= "reasoning" (delta "type"))
-      (put delta "elapsed_ms" (math/round (* 1000 (- (get-in parts [(inc i) :started] (util/monotonic)) ((parts i) :started))))))
-    (delta-frame turn delta)))
+  (def retry (get turn :retry))
+  (cond
+    (not (empty? parts))
+    (seq [i :range [0 (length parts)]]
+      (def delta (part-delta (parts i)))
+      (when (= "reasoning" (delta "type"))
+        (put delta "elapsed_ms" (math/round (* 1000 (- (get-in parts [(inc i) :started] (util/monotonic)) ((parts i) :started))))))
+      (delta-frame turn delta))
+    retry
+    [(delta-frame turn @{"type" "stream_reset"
+                         "retry" (merge (retry :said) {"delay_seconds" (max 0 (- (retry :due) (util/monotonic)))})})]
+    []))
 
 (defn- assistant-wire
   "BLOCKS (the turn's content blocks) as the protocol's assistant message:
@@ -698,7 +707,12 @@
                                                            (tabseq [k :in [:attempt :reasoning :text :detail :stream-duration-ms :disposition]]
                                                              (string k) (e k)) tid)
                                            :fallback (append sid "turn.provider_fallback" @{"provider" (e :provider) "model" (e :model) "reason" (e :reason)} tid))
-                                         (stream-afresh turn))))))
+                                         # Behind its fact, which seals what the attempt streamed.
+                                         (stream-afresh turn
+                                                        (when (= :retry (e :kind))
+                                                          @{"attempt" (e :retry) "limit" (e :limit) "delay_seconds" (e :delay-seconds)
+                                                            "status" (e :status) "provider" (e :provider) "reason" (e :detail)
+                                                            "continuation" (e :continued)})))))))
     # The edit context.txt holds is taken at the request boundary, and its
     # receipt reaches the model with the request.
     (when-let [receipt (try (context/sync-workspace st sid tid)
@@ -756,6 +770,7 @@
     # The pictures the answer names, read once as it completes.
     (def images (facts/answer-images (util/text-of-blocks (result "content") "\n") (get (session sid) "cwd")))
     (put turn :partial nil)
+    (put turn :retry nil)
     (def u (or (result "usage") {}))
     (set cut (when (format/reply-cut-kind (result "stop_reason")) (result "stop_reason")))
     (append sid "turn.assistant_message_completed"

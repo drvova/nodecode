@@ -184,6 +184,14 @@
         (put d :thinking (thinking-tail (string (string/trimr reasoning "\n") "\n"))))
   d)
 
+(defn digest-note-reset
+  "The attempt streaming was cut off: the next one's words are not joined to
+  its own."
+  [d]
+  (put d :writing nil)
+  (digest-note-round d nil (d :thinking))
+  (digest-note-round-over d))
+
 (defn digest-note-terminal [d phase detail now]
   (put d :phase phase) (put d :detail detail) (put d :ended-at-ms now) d)
 
