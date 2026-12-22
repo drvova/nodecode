@@ -1284,22 +1284,41 @@
   (check (not (find |(= "m1" $) (visible model))) (string/format "the list searched: %j" (visible model)))
   (dialog/set-dialog model nil))
 
-(deftest "/models' Backup tab: the search finds no trigger; the triggers stay whole under Add a backup…, under their heading"
+(deftest "/models' Backup tab: a search naming a trigger goes to it where it stands, under its heading; any other opens Add a backup without words no model there answers"
   (cells/api "POST" "/api/gateway/failover" {"chain" [] "on" ["rate_limit" "outage" "slow_start" "broken_answer" "refusal"]})
   (def model (m/make-model :session-id "s-mb-trig"))
   (frame/update model (msg/window-size 80 24))
-  (models/open-models-picker model :tab "backup")
-  (each c ["r" "a" "t" "e"] (press model c))
-  (def labels (visible model))
-  (check (deep= @["No backup matches “rate”" "Add a backup…" "Switch when the model hits"
-                  "✓ rate limit" "✓ outage" "✓ slow start" "✓ broken answer" "✓ refusal"] labels)
-         (string/format "%j" labels))
-  (check (= [:backup :add] (dialog/picker-highlighted-value (dialog/current model)))
-         "Enter takes Add a backup…, not a trigger")
-  (press model :enter)
-  (check (deep= @["rate_limit" "outage" "slow_start" "broken_answer" "refusal"] (map |($ "id") (filter |($ "on") ((cells/api "GET" "/api/gateway/failover") "triggers"))))
-         "no trigger was turned off")
-  (dialog/set-dialog model nil))
+  (defn on? [id] (truthy? (index-of id (config/get-in ["failover" "on"]))))
+  (defn typed [text]
+    (dialog/set-dialog model nil)
+    (models/open-models-picker model :tab "backup")
+    (each c text (press model (string/from-bytes c)))
+    (dialog/current model))
+  (def whole ["Add a backup…" "Switch when the model hits" "✓ rate limit" "✓ outage" "✓ slow start" "✓ broken answer" "✓ refusal"])
+  (each [text id] [["slow" "slow_start"] ["outage" "outage"] ["rate" "rate_limit"]]
+    (def d (typed text))
+    (check (deep= (array ;whole) (visible model)) (string/format "%s: every trigger stands in its place, and no word that nothing matches: %j" text (visible model)))
+    (check (deep= [:backup :toggle id] (dialog/picker-highlighted-value d)) (string/format "%s: %j" text (dialog/picker-highlighted-value d)))
+    (check (string/find "turn off" ((d :hint-for) d)) (string "Enter says what it does there: " ((d :hint-for) d)))
+    (press model :enter)
+    (check (not (on? id)) (string text ": Enter turns it off"))
+    (check (= d (dialog/current model)) "the tab stays")
+    (press model :enter)
+    (check (on? id) "and on again"))
+  # Letters in order name no trigger, and what a row says it does is no name.
+  (each text ["zzz" "ruslt" "turns"]
+    (def d (typed text))
+    (check (deep= (array (string "No backup matches “" text "”") ;whole) (visible model)) (string/format "%j" (visible model)))
+    (check (= [:backup :add] (dialog/picker-highlighted-value d)) (string text ": on Add a backup…"))
+    (press model :enter)
+    (def add (dialog/current model))
+    (check (= "Add a backup" (add :title)) (add :title))
+    (check (= "" (add :search)) (string/format "%s: no model there answers it, so the whole list shows: %j" text (add :search))))
+  # A backup the search names comes before a trigger.
+  (cells/api "POST" "/api/gateway/failover" {"chain" [{"provider" "acme" "model" "m2"}]})
+  (check (= :remove (get (dialog/picker-highlighted-value (typed "m")) 1)) "the backup first")
+  (dialog/set-dialog model nil)
+  (cells/api "POST" "/api/gateway/failover" {"chain" []}))
 
 (deftest "a command typed into /models' search, where no row answers it, makes the key row say Enter runs it"
   (def model (m/make-model :session-id "s-mb-cmd-keys"))

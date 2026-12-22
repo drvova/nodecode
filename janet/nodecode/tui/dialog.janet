@@ -281,11 +281,13 @@
                            :wrap-rest (rest (inc i))))]))))))
 
 (defn picker-search-fields
-  "The fields a query ranks row R by, best first; nil for a heading, and for
-  a row marked :unsearched (a section the search is not about, shown whole
-  under the matches as :search-stays), which no query finds."
+  "The fields a query ranks row R by, best first; nil for a heading.  A row
+  marked :found-in-place answers with the words of its label alone (no
+  letters in order, which only the first field takes)."
   [r]
-  (unless (or (r :heading) (r :unsearched)) [(r :label) (r :key) (r :detail) ;(if (bytes? (r :search)) [(r :search)] [])]))
+  (cond (r :heading) nil
+        (r :found-in-place) ["" (r :label)]
+        [(r :label) (r :key) (r :detail) ;(if (bytes? (r :search)) [(r :search)] [])]))
 
 (defn picker-visible-rows
   "The rows DIALOG shows: the selected tab's, then those the query answers,
@@ -293,7 +295,9 @@
   and after them each :search-stays row (an action, as `Add a backup…'),
   which no query hides but one led by `/': that is a command typed here
   (picker-typed-command), and Enter takes no row for it; a :wrap row wrapped at the
-  panel's width."
+  panel's width.  A :search-stays row marked :found-in-place (one of a section
+  shown whole, as /models' failover triggers) keeps its place there when the
+  query names it: the selection goes to it (picker-seat-top)."
   [dialog]
   (def rows (dialog :rows))
   (def search (dialog :search))
@@ -310,12 +314,12 @@
                           # A dialog that matches its own way keeps its order.
                           (dialog :search-filter) ((dialog :search-filter) shown search)
                           (dialog :search-match) (filter |((dialog :search-match) $ search) shown)
-                      (list/rank shown search picker-search-fields))
+                      (list/rank (filter |(not ($ :found-in-place)) shown) search picker-search-fields))
               stays (if (or (empty? search) (string/has-prefix? "/" (string/triml search))) []
                       (filter |(and ($ :search-stays) (not (index-of $ found))) shown))
               # Rows that stay would hide that the search found nothing:
               # the no-match words head them, as an empty list says them.
-              lead (if (and (empty? found) (not (empty? stays)))
+              lead (if (and (empty? found) (not (empty? stays)) (empty? (list/rank stays search picker-search-fields)))
                      [(picker-row :label (no-match-label dialog) :heading true :tone :muted)]
                      [])
               out (wrapped-rows [;found ;lead ;stays] room rows (truthy? (dialog :tabs)))
@@ -352,10 +356,16 @@
 
 (defn picker-seat-top
   "The highlight on the first row that is no heading (nor a row a search
-  shows only as context, :search-context), the window at the top." [dialog]
+  shows only as context, :search-context) -- past the rows a search only
+  leaves standing, where it names one of them (:found-in-place) -- the
+  window at the top." [dialog]
   (def rows (picker-visible-rows dialog))
   (def context (or (dialog :search-context) {}))
-  (def first-match (find-index |(and (not ($ :heading)) (not (context $))) rows))
+  (def search (or (dialog :search) ""))
+  (def top (find-index |(and (not ($ :heading)) (not (context $))) rows))
+  (def first-match (or (when (and top (not (empty? search)) (get-in rows [top :search-stays]))
+                         (index-of (first (list/rank rows search picker-search-fields)) rows))
+                       top))
   (put dialog :selection (or first-match (past-headings rows 0 1)))
   (put dialog :view-offset 0))
 

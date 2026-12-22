@@ -25,6 +25,7 @@
 (import ../provider)
 (import ../util)
 (import ../verbs)
+(import ../ui/list)
 (import ./dialog)
 (import ./format)
 (import ./composer)
@@ -536,14 +537,15 @@
                :value [:backup :remove i (b "provider") (b "model")]))
        (own :label "Add a backup…" :detail "pick a model; it goes last" :value [:backup :add] :search-stays true)
        ;(if none [] [(own :label "Test backups" :detail "asks each backup once" :value [:backup :test])])
-       # The triggers are no backups for the tab's search to find: shown
-       # whole under its matches and Add a backup…, under their heading.
+       # The triggers are no backups for the tab's search to list among its
+       # matches: they stay whole under them and Add a backup…, under their
+       # heading, and a search that names one there goes to it.
        (own :heading true :search-stays true)
        (own :label "Switch when the model hits" :heading true :search-stays true)
        ;(seq [t :in (or (state "triggers") [])]
           (own :label (string (if (t "on") "✓" " ") " " (t "label"))
                :detail (if (t "on") "on · enter turns it off" "off · enter turns it on")
-               :value [:backup :toggle (t "id")] :search-stays true :unsearched true))])
+               :value [:backup :toggle (t "id")] :search-stays true :found-in-place true))])
    (own :heading true)])
 
 (defn auxiliary-rows
@@ -600,8 +602,8 @@
    {:label "Auxiliary" :value "aux" :match (fn [r _] (index-of (r :tab) [nil "aux"]))}
    {:label "Decider" :value "decider" :title "Models" :match (fn [r _] (= "decider" (r :tab)))}
    {:label "Backup" :value "backup" :title "Models" :match (fn [r _] (= "backup" (r :tab))) :search-placeholder "Type to search backups…"
-    # Add a backup… and the triggers stay under a search that finds no
-    # backup: the words say it was the backups that were searched.
+    # Add a backup… and the triggers stay under a search that finds none of
+    # them: the words say it was the backups that were searched.
     :search-noun "backup"}])
 
 (defn- tab-index [tab] (or (find-index |(= tab ($ :value)) models-tabs) 0))
@@ -958,9 +960,13 @@
                                        (if (v :error) (show model (string "Couldn't test backups: " (v :error)) :error-p true :about (here))
                                          (do (read-into "/api/gateway/failover" nil take-backups)
                                            (show model (test-summary v) :about (here)))))))
-                   # The words typed over Add a backup… (a model's name) search
-                   # its list: they were typed to find the model to add.
-                   :add (open-models-picker model :lands :backup :chain (chain-pairs state) :search (d :search)
+                   # The words typed over Add a backup… search its list where
+                   # they name a model there: typed to find the model to add.
+                   # Before the models are read nothing says they name none.
+                   :add (open-models-picker model :lands :backup :chain (chain-pairs state)
+                                            :search (when (or (empty? all-rows)
+                                                              (not (empty? (list/rank all-rows (d :search) dialog/picker-search-fields))))
+                                                      (d :search))
                                             :then (fn [model picked]
                                                     (dialog/set-dialog model d)
                                                     (when picked
