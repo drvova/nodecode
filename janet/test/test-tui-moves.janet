@@ -419,5 +419,16 @@
                                                                   "result" @{"status" "rejected" "command" "start_turn" "command_id" id "message" "no room"}}}})
   (check (= "sent since" (draft model)) (draft model)))
 
+(deftest "a prompt refused while the gateway was away is no longer told so once it is back"
+  (def model (tm/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 100 30))
+  (frame/update model @{:type :gateway-lost})
+  (editor/insert (model :editor) "while dead")
+  (frame/update model (msg/key :enter))
+  (check (= "Not connected: your prompt is kept; send it once reconnected" (said model)) (said model))
+  (frame/update model @{:type :gateway-reattached})
+  (check (= "Reconnected" (said model)) (said model))
+  (check (= "while dead" (draft model)) "kept"))
+
 (try (os/proc-kill proc false :kill) ([_] nil))
 (finish)

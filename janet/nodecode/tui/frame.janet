@@ -922,6 +922,7 @@
     # Nothing carries a prompt while the organism is away: kept, and said.
     (model :disconnected)
     (do (composer/show-status model "Not connected: your prompt is kept; send it once reconnected" :error-p true)
+      (put (model :composer-status) :outage true)
       [model nil])
     (let [text-out (composer/expand-composer-pastes model (slash/prompt-text text))
           content (composer/composer-content model text-out)
