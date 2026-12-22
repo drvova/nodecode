@@ -1974,11 +1974,19 @@
                   (dialog/forget-visible-memo d))))
   (defn done
     "What a rename or a delete did, SAID: the list rebuilt, on the row
-    SEAT, unless a draft or another dialog has the keys by now."
+    SEAT, unless a draft or another dialog has the keys by now.  The list
+    open meanwhile keeps the search typed in it, and its own row."
     [model said seat]
+    (def searched (and (= d (dialog/current model)) (not (empty? (or (d :search) "")))))
     (if (or (= d (dialog/current model)) (composer/unoccupied? model d))
       (do (open-snapshots-dialog model)
-        (dialog/picker-reseat-selection (dialog/current model) seat)
+        (def new (dialog/current model))
+        (dialog/picker-reseat-selection new seat)
+        (when searched
+          (def on (dialog/picker-highlighted-value d))
+          (dialog/picker-search-mutate new (d :search))
+          (put new :search-caret (d :search-caret))
+          (when (find |(= on ($ :value)) (dialog/picker-visible-rows new)) (dialog/picker-reseat-selection new on)))
         (show model said))
       (composer/say-late model said)))
   (put d :on-delete
