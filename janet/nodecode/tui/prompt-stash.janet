@@ -19,6 +19,7 @@
 # draft is always restored on its opening and one draft per session is
 # all there is to keep.
 
+(import ../util)
 (import ../json)
 (import ../paths)
 (import ./editor)
@@ -43,10 +44,12 @@
 
 (defn stash-draft
   "Keep the composer's draft, with its pastes and pictures, under
-  SESSION-ID and empty the composer; true when there was a draft."
+  SESSION-ID and empty the composer; true when there was a draft (blanks
+  are none)."
   [model session-id]
   (def ed (model :editor))
-  (unless (or (nil? session-id) (editor/empty-editor? ed))
+  (when (editor/no-draft? ed) (editor/reset ed))
+  (unless (or (nil? session-id) (editor/no-draft? ed))
     (put (stashes model) session-id
          @{:text (editor/value ed) :row (ed :row) :col (ed :col)
            :pastes (array/slice (model :pastes))
@@ -102,7 +105,7 @@
   (def kept (read-kept))
   (when (pos? (length kept))
     (eachp [sid d] kept
-      (when (and (string? sid) (dictionary? d) (string? (d "text")) (not (get (stashes model) sid)))
+      (when (and (string? sid) (dictionary? d) (string? (d "text")) (not (util/blank? (d "text"))) (not (get (stashes model) sid)))
         (put (stashes model) sid
              @{:text (d "text") :row (or (d "row") 0) :col (or (d "col") 0) :kept true
                :pastes (seq [p :in (or (d "pastes") []) :when (and (indexed? p) (number? (get p 0)) (string? (get p 1)))]
@@ -125,11 +128,11 @@
       (when (and (string? sid) s) (keep sid (s :text) (s :row) (s :col) (s :pastes))))
     (def ed (model :editor))
     (when session-id
-      (if (editor/empty-editor? ed)
+      (if (editor/no-draft? ed)
         (put out session-id nil)
         (keep session-id (editor/value ed) (ed :row) (ed :col) (model :pastes))))
     (try
       (do (if (empty? out) (when (os/stat f) (os/rm f))
             (spit f (json/encode out)))
-        (and session-id (not (editor/empty-editor? ed))))
+        (and session-id (not (editor/no-draft? ed))))
       ([_] nil))))

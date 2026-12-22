@@ -1326,6 +1326,8 @@
   (def alt (msg/mod-contains md msg/mod-alt))
   (def ed (model :editor))
   (def empty (editor/empty-editor? ed))
+  # Blanks alone are no draft a quit would keep; Ctrl+D still deletes them.
+  (def nothing-kept (if (and ctrl (= code "d")) empty (editor/no-draft? ed)))
   (def dlg (model :dialog))
   (defn matches [action] (keys/keybind-matches? keymap action code md))
   (var cmd nil)
@@ -1358,15 +1360,15 @@
     (dialog/picker-dialog-key model (merge k {:code :escape :mod 0}))
     # Quitting over a dialog or a draft asks a second press; the draft is
     # kept in the prompt history (Up brings it back next time).
-    (and (matches :quit) (not (and ctrl (= code "d"))) (or dlg (not empty)))
+    (and (matches :quit) (not (and ctrl (= code "d"))) (or dlg (not nothing-kept)))
     (if (exit-guard/armed? model)
-      (do (unless empty (history/note-submitted-prompt model (composer/expand-composer-pastes model (editor/value ed))))
+      (do (unless nothing-kept (history/note-submitted-prompt model (composer/expand-composer-pastes model (editor/value ed))))
         (set cmd (msg/quit-cmd)))
       (exit-guard/arm! model (string "Press " (if (= code "d") "ctrl+d" "ctrl+q") " again to quit"
-                                     (if empty "" "; your draft is kept in history"))))
+                                     (if nothing-kept "" "; your draft is kept in history"))))
     # A turn running: a stray Ctrl+D or Ctrl+Q would end it with the shell,
     # so quitting asks a second press, as Ctrl+C does.
-    (and (matches :quit) empty (not (exit-guard/armed? model))
+    (and (matches :quit) nothing-kept (not (exit-guard/armed? model))
          (exit-guard/running-turn-hint model (string "press " (if (= code "d") "ctrl+d" "ctrl+q"))))
     (exit-guard/arm! model (exit-guard/running-turn-hint model (string "press " (if (= code "d") "ctrl+d" "ctrl+q"))))
     (and (matches :quit) (not (and ctrl (= code "d") (not empty))))

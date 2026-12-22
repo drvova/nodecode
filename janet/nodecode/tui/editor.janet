@@ -65,6 +65,8 @@
 (defn- current-line [e] ((e :lines) (e :row)))
 
 (defn empty-editor? "Whether the buffer holds no text." [e] (= "" (value e)))
+(defn no-draft? "Whether the buffer holds nothing worth keeping: no text, or only blanks." [e]
+  (util/blank? (value e)))
 
 (defn mark "The selection anchor [row col], or nil." [e] (e :mark))
 (defn forget-mark "Drop the mark." [e] (put e :mark nil) e)
