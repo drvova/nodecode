@@ -138,6 +138,15 @@
 (defn band-window-range "Content rows [START, END) as [painted plain ref] each." [w start end]
   (seq [i :range [(max 0 start) (min end (w :count))]] (band-window-row w i)))
 
+(defn- band-rows-all?
+  "Whether every content row [START, END) of W is one PRED holds of, read
+  no further than the first that is not."
+  [w pred start end]
+  (var i (max 0 start))
+  (def end (min end (w :count)))
+  (while (and (< i end) (pred (band-window-row w i))) (++ i))
+  (>= i end))
+
 (defn blank-band-row? "Whether a band row shows no character." [entry]
   (empty? (string/trim (or (get entry 1) ""))))
 
@@ -182,15 +191,27 @@
       (- (- e s 2) (- head (- (inc s) from)) (if last 1 0)))
     0))
 
+(defn- line-starts
+  "Running counts over FACTS, N rows' own: at I, how many of the rows
+  before I start a line, no wrap's continuation of the one above."
+  [facts n]
+  (def out (array/new (inc n)))
+  (array/push out 0)
+  (for i 0 n (array/push out (+ (out i) (if (get-in facts [i :continues]) 0 1))))
+  out)
+
+(defn- band-line-starts "How many of W's first I content rows start a line." [w i]
+  (def base (w :base-count))
+  (+ ((w :line-starts) (min i base))
+     (count |(not (get-in (w :tail-facts) [$ :continues])) (range 0 (- (min i (w :count)) base)))))
+
 (defn- band-rows-lines
   "The lines rows [FROM, TO) of W hold, wrapped rows counting as the one
   line they wrap: the rows that start a line, and the line FROM's row
   continues, whose rest they hide."
   [w from to]
-  (var n 0)
-  (for i from to
-    (when (or (= i from) (not (get-in (band-window-row w i) [3 :continues]))) (++ n)))
-  n)
+  (if (>= from to) 0
+    (+ 1 (- (band-line-starts w to) (band-line-starts w (inc from))))))
 
 (def band-short-rows
   "A band this short (a short window, or one under a docked panel) ends on
@@ -358,8 +379,8 @@
   (and (< from (min to start))
        (< to (+ start rows))
        (or (<= to start)
-           (all turn-closing-band-row? (band-window-range w start to)))
-       (not (all blank-band-row? (band-window-range w from (min to start))))))
+           (band-rows-all? w turn-closing-band-row? start to))
+       (not (band-rows-all? w blank-band-row? from (min to start)))))
 
 (defn- band-prompt-inline?
   "Whether SPAN's prompt block shows whole in W from offset TOP, only its
@@ -367,7 +388,7 @@
   it and take the blank under it from the answer."
   [w [s e] top]
   (and (<= s top) (<= e (+ top (w :height)))
-       (all blank-band-row? (band-window-range w s top))))
+       (band-rows-all? w blank-band-row? s top)))
 
 (defn- band-window-pin-at
   "[START ROWS CONTENT-START CONTENT-ROWS] of the prompt W pins with TOP its
@@ -390,14 +411,12 @@
         # would hide the answer's end for nothing: no pin.
         (def summary-only
           (and bottom
-               (all turn-closing-band-row? (band-window-range w content-start (+ content-start content-rows)))))
+               (band-rows-all? w turn-closing-band-row? content-start (+ content-start content-rows))))
         (unless (or summary-only
                     (and answer-end (band-window-answer-passed? w after answer-end content-start content-rows)))
           [start pinned content-start content-rows])))))
 
-(defn band-window-max-offset
-  "The last scroll offset, including the pinned prompt's separator budget."
-  [w]
+(defn- find-max-offset "band-window-max-offset, worked out from W's rows." [w]
   (def whole w)
   (def w (band-window-ending w))
   (def plain (- (w :count) (w :height)))
@@ -412,6 +431,17 @@
                            (not (band-window-pin-at whole (+ plain spacer) true))))
                  0 spacer))
   (max 0 (+ plain spacer) (+ (if span (span 0) 0) (if (pos? omitted) 1 0))))
+
+(defn band-window-max-offset
+  "The last scroll offset, including the pinned prompt's separator budget.
+  Kept until W's rows (band-window-set-lines), its height or its ending
+  change: one draw asks for it many times over."
+  [w]
+  (def of [(w :height) (w :count) (w :summary-shown)])
+  (unless (= of (w :max-offset-of))
+    (put w :max-offset (find-max-offset w))
+    (put w :max-offset-of of))
+  (w :max-offset))
 
 (defn band-whole?
   "Whether a band HEIGHT rows tall over W, at its bottom, shows its newest
@@ -462,6 +492,11 @@
     (put w :prompt-spans (refs-prompt-spans refs))
     (put w :spans-of refs))
   (put w :base-count (length lines))
+  (put w :max-offset-of nil)
+  # The live lanes alone move while a turn runs: the lines' counts stay.
+  (unless (and (w :line-starts) (= (w :facts) (w :starts-of)) (= (length lines) (dec (length (w :line-starts)))))
+    (put w :line-starts (line-starts (w :facts) (length lines)))
+    (put w :starts-of (w :facts)))
   (def count (+ (length lines) (length (w :tail))))
   # New rows (another turn) end where the band ends on its own again.
   (unless (= count (w :count)) (put w :summary-shown nil))
@@ -490,7 +525,7 @@
   "Whether W's row I is one of the blank rows a picture's band reserves
   (:image-bands, [OPENS IMAGE] each): blank from where the band opens."
   [w i]
-  (truthy? (some (fn [[at _]] (and (<= at i) (all blank-band-row? (band-window-range w at (inc i)))))
+  (truthy? (some (fn [[at _]] (and (<= at i) (band-rows-all? w blank-band-row? at (inc i))))
                  (or (w :image-bands) []))))
 
 (defn- past-bare-edges
@@ -536,9 +571,9 @@
     (and (> text-end at) (not (skip? head)) (> (- text-end head) room)) at
     # Past the run, a window showing nothing of the reply (its summary and
     # blanks alone) would read less than the run's tail: the tail stays.
-    (all summary-band-row? (band-window-range w end (+ end room))) at
+    (band-rows-all? w summary-band-row? end (+ end room)) at
     (and (> (+ end room) (w :count)) (not (skip? head))
-         (all |(or (blank-band-row? $) (bare-edge-band-row? $)) (band-window-range w (+ head room) (+ at room))))
+         (band-rows-all? w |(or (blank-band-row? $) (bare-edge-band-row? $)) (+ head room) (+ at room)))
     head
     end))
 
@@ -673,7 +708,7 @@
       (and (pos? pad) (> (+ pad (band-trailing-blanks w)) 1))
       (let [end ((band-window-ending w) :count)
             counted-top (min top (- end (dec room)))]
-        (if (all blank-band-row? (band-window-range w 0 counted-top))
+        (if (band-rows-all? w blank-band-row? 0 counted-top)
           (set top (max 0 (min top (- end room))))
           (do (-- room)
             (set top counted-top)
@@ -686,7 +721,7 @@
       # a count either.
       (and (summary-band-row? (band-window-row w top)) (not (picture-band-row? w top))
            (>= ((band-window-ending w) :count) (- (w :count) (band-trailing-blanks w)))
-           (not (all blank-band-row? (band-window-range w 0 top))))
+           (not (band-rows-all? w blank-band-row? 0 top)))
       (do (++ top) (-- room)
         (array/push prefix [:hidden (band-rows-lines w 0 top)]))
       # Nor on a table's body row with its header out of sight: it reads
@@ -710,7 +745,7 @@
         (and i (<= after top)
              (or (< i (dec (length spans)))
                  (and (>= room counted-band-rows)
-                      (not (all blank-band-row? (band-window-range w after top)))))))
+                      (not (band-rows-all? w blank-band-row? after top))))))
       (do (if (> (- (+ top room) (- (w :count) (band-trailing-blanks w))) 1)
             (-- room)
             (do (++ top) (-- room)))
@@ -808,7 +843,7 @@
               pin (band-window-pinned (merge w {:top top}))]
           (cond (= s e) 6
                 (and pin (<= s (pin 0)) (< (pin 0) e)) 5
-                (all blank-band-row? (band-window-range w (max s top) (min e (+ top height)))) 4
+                (band-rows-all? w blank-band-row? (max s top) (min e (+ top height))) 4
                 6))))
 
 (defn- band-content-run

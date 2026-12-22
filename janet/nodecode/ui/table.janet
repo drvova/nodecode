@@ -114,13 +114,19 @@
     (forever
       (def h (height ws))
       (var best nil)
+      # Most rows of a long table ask for the same few widenings: each is
+      # weighed once.
+      (def weighed @{})
       (defn weigh [wide]
-        (def given (sum (seq [[i w] :pairs wide] (- w (ws i)))))
-        (def score (/ (- h (height (merge ws wide))) given))
-        (when (and (pos? score) (or (nil? best) (> score (best 0)))) (set best [score wide])))
+        (def k (table/to-struct wide))
+        (unless (weighed k)
+          (put weighed k true)
+          (def given (sum (seq [[i w] :pairs wide] (- w (ws i)))))
+          (def score (/ (- h (height (merge ws wide))) given))
+          (when (and (pos? score) (or (nil? best) (> score (best 0)))) (set best [score wide]))))
       (each i fitted
         (when-let [w (least (inc (ws i)) (min (+ (ws i) left-over) (out i)) |(< (height (merge ws {i $})) h))]
-          (weigh {i w})))
+          (weigh @{i w})))
       # Rows in order, the header's first: its cells widened together.
       (each r (range (length rows))
         (when-let [wide (shorten r)] (weigh wide)))

@@ -152,10 +152,16 @@
   [prefix-segs body-segs fill-bg width &named shadow]
   (bar/render (bar/fit [;prefix-segs ;body-segs] nil width) width (pen fill-bg :lines true :shadow shadow)))
 
+(defn- spans-in-order "LINE's spans by their start." [line]
+  (sort-by |($ :start) (array/slice (line :spans))))
+
 (defn fragment-segs
   "Paint segments for the fragment [S E) of LINE: spans styled, hidden marker
-  runs skipped, unspanned runs in the line's base style."
-  [line s e]
+  runs skipped, unspanned runs in the line's base style.  One after
+  another down a line, its rows share SPANS, the line's in order, and read
+  them from the FROMth on: those before it end above S."
+  [line s e &opt spans from]
+  (def spans (or spans (spans-in-order line)))
   (def text (line :text))
   (def out @[])
   (var pos s)
@@ -171,7 +177,7 @@
                                           (and (scope :hover-target) (= (span :link) (scope :hover-target))))
                            :strike (span :strike) :link (span :link) :ground (span :ground)
                            :glint (span :glint)))))
-  (each span (sort-by |($ :start) (array/slice (line :spans)))
+  (loop [i :range [(or from 0) (length spans)] :let [span (spans i)] :while (< (span :start) e)]
     (def ss (max s (span :start)))
     (def se (min e (span :end)))
     (when (< ss se)
@@ -184,16 +190,17 @@
 (def aside-min-width "Narrowest frame a line's aside stands in." 40)
 
 (defn- fragments-at
-  "LINE's rows as [start end] byte ranges, its first row FW columns wide
-  and the rest CW, and the bytes its hidden spans take out (or nil)."
-  [line fw cw]
+  "LINE's rows (MOST of them, or all) as [start end] byte ranges, its first
+  row FW columns wide and the rest CW, and the bytes its hidden spans take
+  out (or nil)."
+  [line fw cw &opt most]
   (def text (line :text))
   (var hidden nil)
   (each span (line :spans)
     (when (span :hidden)
       (unless hidden (set hidden (array/new-filled (length text) false)))
       (for i (span :start) (min (span :end) (length text)) (put hidden i true))))
-  [(theme/break-fragments text fw cw :soft true :hidden hidden :glued (line :glued)) hidden])
+  [(theme/break-fragments text fw cw :soft true :hidden hidden :glued (line :glued) :most most) hidden])
 
 (defn- continuation-width "Columns LINE's rows after its first wrap at, at WIDTH." [line width]
   (def [_ _ _ cont-indent] (theme/body-gutter (line :role)))
@@ -210,7 +217,7 @@
   (def fw (- room 2 (theme/text-display-width text)))
   (and (or mark (>= width aside-min-width))
        (>= fw (div room 2))
-       (let [[frags hidden] (fragments-at line (max 1 fw) (continuation-width line width))
+       (let [[frags hidden] (fragments-at line (max 1 fw) (continuation-width line width) 2)
              [s e] (first frags)
              shown (string/trimr (string/slice (line :text) s e))]
          (or (< (length frags) 2)
@@ -385,11 +392,16 @@
     (let [b (bar/fit [(seg :text lead) (seg :text (string/repeat "─" ((lline-widths line width) 0)) :tone (line :tone) :dim (line :dim))] nil width)]
       [[b b [nil [] [] nil nil (line :follows) nil]]])
     (let [aside (lline-aside-shown line width)
-          frags (lline-fragments line width)]
+          frags (lline-fragments line width)
+          spans (spans-in-order line)]
+      # Rows run down the line as its spans do: one long line's rows share
+      # one pass over them.
+      (var reached 0)
       (seq [[row [s e]] :pairs frags]
+        (while (and (< reached (length spans)) (<= ((spans reached) :end) s)) (++ reached))
         (def firstp (zero? row))
         (def prefix (if firstp gutter cont))
-        (def words (fragment-segs line s e))
+        (def words (fragment-segs line s e spans reached))
         (def b (bar/fit [;prefix ;words] (when (and firstp aside) [[aside]]) width
                         :trail theme/transcript-right-padding :min-gap 2))
         (def text-end (+ (segs-display-width prefix) (segs-display-width words)))

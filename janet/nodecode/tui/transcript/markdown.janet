@@ -802,12 +802,15 @@
   records: a cell that fits two rows of fewer columns may wrap that
   narrow." 12)
 
+(defn- two-rows? "Whether CELL wraps in at most two rows W columns wide." [cell w]
+  (<= (length (text/break-fragments cell w w :soft true :most 3)) 2))
+
 (defn- two-row-width
-  "Fewest columns, from CELL's longest word up to CAP, that CELL wraps in
-  at most two rows."
-  [cell cap]
-  (var w (text/longest-word-width cell))
-  (while (and (< w cap) (> (length (text/break-fragments cell w w :soft true)) 2)) (++ w))
+  "Fewest columns, from FROM (CELL's longest word) up to CAP, that CELL
+  wraps in at most two rows."
+  [cell from cap]
+  (var w from)
+  (while (and (< w cap) (not (two-rows? cell w))) (++ w))
   (min w cap))
 
 (defn table-column-floors
@@ -822,10 +825,15 @@
   [all-rows columns &opt content-width]
   (def word-cap (if content-width (max min-table-grid-column-width (math/floor (/ content-width 3))) math/inf))
   (seq [i :range [0 columns]]
-    (def cells (map |(get $ i "") all-rows))
-    (max 0 ;(map |(max (two-row-width $ min-table-grid-column-width)
-                       (min word-cap (text/longest-word-width $)))
-                 cells))))
+    (var floor 0)
+    (each row all-rows
+      (def cell (get row i ""))
+      (def word (text/longest-word-width cell))
+      (set floor (max floor (min word-cap word)))
+      # Only a cell the floor so far leaves over two rows can raise it.
+      (when (and (< floor min-table-grid-column-width) (pos? word) (not (two-rows? cell floor)))
+        (set floor (max floor (two-row-width cell word min-table-grid-column-width)))))
+    floor))
 
 (defn table-column-widths
   "Each column's width over ALL-ROWS, the widest of its cells (ui/table's

@@ -1756,4 +1756,35 @@
       (check (index-of "Zed" rows) (string/format "%dx%d keeps the header: %q" w h rows))
       (check (not (find |(string/find "↑ " $) rows)) (string/format "%dx%d counts no lines above: %q" w h rows)))))
 
+(deftest "band: PgUp through a long table or one long line costs no more than a moment, however many rows are above"
+  (defn band [reply]
+    (def st (ig/make-state))
+    (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}
+                        "payload" {"content" "show it" "disposition" "started" "role" "user"}})
+    (ig/ingest-message-fact st "assistant" reply :turn-id "t1")
+    (def [lines plains refs _ facts] (lay/transcript-line-table (lay/project-state st :width 86)))
+    (def w (m/make-band-window :height 26))
+    (put w :width 86)
+    (m/band-window-set-lines w lines plains refs nil nil nil facts)
+    (m/band-window-goto-bottom w)
+    w)
+  (each [name reply] [["a 400-row table" (string "| Key | Value |\n|---|---|\n" (string/join (seq [i :range [0 400]] (string "| key" i " | value " i " |")) "\n"))]
+                      ["an 18 KB line" (string "```json\n{" (string/join (seq [i :range [0 600]] (string "\"key" i "\":{\"a\":" i ",\"b\":\"text\"}")) ",") "}\n```")]]
+    (def w (band reply))
+    (def from (m/band-window-offset w))
+    (def started (os/clock :cputime))
+    (repeat 6 (m/band-window-page w -1))
+    (def took (- (os/clock :cputime) started))
+    (check (< took 1) (string/format "%s: six pages in %.2fs of processor time" name took))
+    (check (<= 120 (- from (m/band-window-offset w)) 160) (string/format "%s: each moved a page: %d rows" name (- from (m/band-window-offset w))))))
+
+(deftest "band: its last offset follows a change of height and of content"
+  (def w (band-of 5 (seq [i :range [0 30]] (string "a" i))))
+  (check (= 25 (m/band-window-max-offset w)))
+  (put w :height 12)
+  (check (= 18 (m/band-window-max-offset w)) "a taller band's")
+  (def more (seq [i :range [0 40]] (string "a" i)))
+  (m/band-window-set-lines w more more (map (fn [_] @{:kind :text :role "assistant"}) more))
+  (check (= 28 (m/band-window-max-offset w)) "more rows'"))
+
 (finish)

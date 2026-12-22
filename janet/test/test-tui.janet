@@ -5346,4 +5346,17 @@ print(json.dumps({"seen": seen}))
       (check (deep= want (words lang src)) (string/format "%s %q: %q" lang src (words lang src)))))
   (check (deep= @[@["for" "new"]] (words "js" "a <b> for new")) "plain js has no elements"))
 
+(deftest "a reply's long table or one long line is laid out in a moment"
+  (defn rows [n line] (string "| Key | Value |\n|---|---|\n" (string/join (seq [i :range [0 n]] (string "| key" i " | " (line i) " |")) "\n")))
+  (each [name reply most]
+    [["1000 rows" (rows 1000 |(string "a b c d e f g h i j k l m n o p " $)) 1.5]
+     ["a 140 KB line" (string "```json\n{" (string/join (seq [i :range [0 4800]] (string "\"key" i "\":{\"a\":" i ",\"b\":\"text\"}")) ",") "}\n```") 2.5]]
+    (def st (ig/make-state))
+    (ig/ingest-message-fact st "assistant" reply :turn-id "t1")
+    (def started (os/clock :cputime))
+    (def [_ plains] (lay/transcript-line-table (lay/project-state st :width 86)))
+    (def took (- (os/clock :cputime) started))
+    (check (< took most) (string/format "%s: laid out in %.2fs of processor time" name took))
+    (check (> (length plains) 900) (string/format "%s: %d rows" name (length plains)))))
+
 (finish)
