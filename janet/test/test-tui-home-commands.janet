@@ -6425,6 +6425,21 @@ print(json.dumps(res))
       (when (>= w 100) (check (= (at 0) (column-of "+ New fork" "your own cells")) (string/format "%d columns: the gestures' details stand there too\n%s" w (string/join shown "\n"))))
       (dialog/set-dialog model nil))))
 
+(deftest "/context history with no turns says No turns yet, as Enter on its row does"
+  (stub)
+  (def empty-data (merge context-data {"units" @[] "total" 10000
+                                       "parts" @[;(array/slice (context-data "parts") 0 2)
+                                                 @{"key" "history" "label" "history" "tone" "thought" "tokens" 0 "items" @[]}]}))
+  (set answers @{["POST" "/api/gateway/slash"]
+                 (fn [_] @{"text" "history" "context" empty-data "part" "history"})})
+  (def model (frame-model))
+  (run-line model "/context history")
+  (check (= "Context / history" (get (dialog/current model) :title)) "the page opens")
+  (def shown (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "No turns yet" shown) shown)
+  (check (not (string/find "Nothing here" shown)) shown)
+  (dialog/set-dialog model nil))
+
 (deftest "/profile: the note after New empty profile names the folder from ~, as its row does, so its way forward reads whole"
   (def model (frame-model 100 30))
   (run-line model "/profile")

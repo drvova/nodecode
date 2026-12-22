@@ -406,7 +406,7 @@
     # The share goes before the count where the title row is narrow.
     :kind :context :context (string " " (format/format-token-count (part "tokens")) " · " (share (part "tokens") data))
     :summary-rows @[[(seg :text (part-about key) :tone :muted)]]
-    :empty-label "Nothing here"
+    :empty-label (if (= key "history") "No turns yet" "Nothing here")
     # Wrapped at the panel's room, not cut: its end says how to shrink the part.
     :on-width (fn [d panel]
                 (def room (dialog/docked-panel-room panel))
