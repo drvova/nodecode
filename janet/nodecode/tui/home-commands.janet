@@ -642,6 +642,7 @@
   [model question &opt thread]
   (def thread (array ;(or thread []) @{"question" question :pending true}))
   (def width (btw-wrap-width (or (model :term-width) 80)))
+  (def waits "The answer is still coming: Enter sends this once it is here")
   (var d nil)
   (set d (dialog/open-picker-dialog
            model "/btw" (btw-rows thread width)
@@ -649,7 +650,10 @@
              (def text (string/trim (d :search)))
              (def command (btw-command text))
              (cond
-               (or (empty? text) (find |($ :pending) thread)) (dialog/set-dialog model d)
+               (empty? text) (dialog/set-dialog model d)
+               ((last thread) :pending)
+               (do (dialog/set-dialog model d)
+                 (composer/show-status model waits :about d))
                # A command typed as a follow-up: the pane left closed and the
                # line put back in the composer to run, as after /btw COMMAND.
                command
@@ -658,7 +662,7 @@
              nil)
            :kind :btw :searchable true :search-placeholder "Ask a follow-up…"
            :search-max verbs/btw-question-cap
-           :footer-hints [["enter" "follow up"] ["esc" "close"]]
+           :footer-hints (fn [_] [;(if ((last thread) :pending) [] [["enter" "follow up"]]) ["esc" "close"]])
            :on-search (fn [d text] (dialog/picker-rows-filtered-for d text))
            # The thread wraps at the width the pane paints at: a resize re-wraps it.
            :on-width (fn [d panel]
@@ -677,6 +681,7 @@
               (def x (last thread))
               (put x :pending nil)
               (if (v :error) (put x :error (v :error)) (put x "answer" (or (v "text") "")))
+              (when (= waits (get (model :composer-status) :text)) (composer/show-status model nil))
               (btw-show-newest d thread (d :btw-width)))
             :seconds 300 :detached true)
   d)
