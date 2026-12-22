@@ -204,12 +204,12 @@
                    "\", the string a secret reads as -- write only the members you mean to change, or :remove to take one out")))
   (def p (or file (paths/config-path)))
   (def existing (util/slurp-or p))
-  (def [text added replaced removed] (json/set-jsonc-path (or existing "") path value))
-  # The splice reads only what it passes: a slip elsewhere in the document
+  # The splice reads only what it passes: a slip anywhere in the document
   # is the operator's to mend before anything is written into it.
   (unless (util/blank? (or existing ""))
     (try (json/decode-jsonc existing)
-      ([e] (error (string (util/basename p) ": " e "; nothing was written")))))
+      ([e] (error (string "nothing was saved, since " (util/basename p) " does not parse (" e "): mend it first")))))
+  (def [text added replaced removed] (json/set-jsonc-path (or existing "") path value))
   (unless (and (empty? added) (empty? replaced) (empty? removed))
     (util/mkdirp (util/dirname p))
     (def tmp (string p ".tmp-" (os/getpid) "-" (util/token 4)))

@@ -194,7 +194,9 @@
     # A write to a member before the slip, one after it, and one of its own.
     (each path [["general" "theme"] ["zz" "a"] ["new"]]
       (def refusal (try (config/set-in! path "x") ([e] (string e))))
-      (check (string/find "malformed JSON" refusal) (string/format "%j refused: %s" path refusal))
+      (check (and (string/has-prefix? "nothing was saved, since config.jsonc does not parse (malformed JSON at byte " refusal)
+                  (string/has-suffix? "): mend it first" refusal))
+             (string/format "%j refused: %s" path refusal))
       (check (= broken (string (slurp p))) "the file is as the operator left it"))
     (spit p (string/replace "\"dawn\"}" "\"dawn\"}," broken))
     (config/invalidate)
@@ -330,5 +332,14 @@
   (when util/windows? (os/rm p)) # as set-in! does: Windows renames onto no existing file
   (os/rename tmp p)
   (check (= "high" (config/get-in ["general" "default_model" "effort"])) "read again, not the cached low"))
+
+(deftest "a member with no colon: the refusal names the file, and the file stays as it is"
+  (def p (paths/config-path))
+  (def broken "{\n  \"general\" {\"theme\": \"dusk\"}\n}\n")
+  (defer (do (spit p "{}") (config/invalidate))
+    (spit p broken)
+    (def refusal (try (config/set-in! ["general" "default_model" "effort"] "low") ([e] (string e))))
+    (check (= "nothing was saved, since config.jsonc does not parse (malformed JSON at byte 14: expected :): mend it first" refusal) refusal)
+    (check (= broken (string (slurp p))))))
 
 (finish)
