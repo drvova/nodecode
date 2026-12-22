@@ -26,6 +26,7 @@
 (import ./theme)
 (import ./format)
 (import ./dialog)
+(import ./gateway :as gw)
 (import ./transcript/layout :as lay)
 (import ./transcript/ingest :as ig)
 (import ./paint)
@@ -90,7 +91,7 @@
   => ROW."
   [row fetch]
   (def value (row :value))
-  (def id (and value (value :checkpoint-id)))
+  (def id (and (dictionary? value) (value :checkpoint-id)))
   (when (and id (not (value :files-loaded)) (not (value :files-pending)))
     (put value :files-pending true)
     (fetch id (fn [files ok]
@@ -1256,7 +1257,7 @@
                            # turn row still offers the moves: a rewind of it).
                            (def stays (and turn (not on-turn) (turn :head-p)))
                            # A turn with no calls has nothing to fold; nor has a search's list.
-                           (def no-fold (or (not (empty? (dialog/picker-query d)))
+                           (def no-fold (or (not (empty? (dialog/picker-query d))) (= :again value)
                                             (and on-turn (empty? (or (and turn (turn :calls)) [])))))
                            (filter |(not (or (and stays (= "enter" ($ 0))) (and no-fold (= "←→" ($ 0)))))
                                    (get dialog/footer-hint-sets :session-tree)))
@@ -1290,10 +1291,16 @@
                 (when (= d (dialog/current model))
                   (if (= 200 status)
                     (fill-tree-dialog model d (let [c (get body "checkpoints")] (if (indexed? c) c [])) keep)
-                    (do (put d :empty-label (string "tree: " (or (get-in body ["error" "message"]) status)))
-                      (dialog/forget-visible-memo d)))))))
+                    # Turns read before stay as they were.
+                    (unless (d :tree-fold)
+                      (dialog/read-failed d "Could not read the tree"
+                                          (or (get-in body ["error" "message"])
+                                              (if (= 0 status) gw/away (string "the gateway answered " status)))
+                                          (d :refresh))))))))
   # A turn that ends while it is open reads the tree again, the highlight
   # kept on its row: the turn shows its calls and its time, not `running'.
-  (put d :refresh (fn [model] (load model (get (dialog/picker-highlighted-row d) :value))))
+  (put d :refresh (fn [model]
+                    (def on (dialog/picker-highlighted-value d))
+                    (load model (when (dictionary? on) on))))
   (load model)
   nil)

@@ -403,11 +403,11 @@
                 (last (asked :navigates))))
   (check (nil? (dialog/current model))))
 
-(deftest "tree: a refused listing is the empty label"
+(deftest "tree: a refused listing says why in its place"
   (stub-gateway @{base [500 @{"error" @{"message" "store busy"}}]})
   (def model (frame-model))
   (commands/execute-slash-command model "/tree")
-  (check (= "tree: store busy" ((dialog/current model) :empty-label)))
+  (check (deep= @["Could not read the tree: store busy"] (labels (dialog/current model))))
   (stub-gateway @{base [200 @{"checkpoints" @[]}]})
   (commands/execute-slash-command model "/tree")
   (check (= "Nothing in the tree yet: the session has no prompt" ((dialog/current model) :empty-label)))
@@ -1644,5 +1644,33 @@
   (check (= "say two" (on)) (string "a Space after a word: " (on)))
   (key "u" msg/mod-ctrl)
   (check (= "say two" (on)) "a cleared search stays on what it found"))
+
+(deftest "tree: opened while disconnected it says why it could not be read, tries again on Enter, and fills"
+  (def was tree/http-get)
+  (var reply [0 @{}])
+  (var asked 0)
+  (set tree/http-get (fn [model path then] (++ asked) (then model reply)))
+  (defer (set tree/http-get was)
+    (def model (frame-model 100 30))
+    (commands/execute-slash-command model "/tree")
+    (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (string/find "Could not read the tree: not connected: try again once reconnected" (screen)) (screen))
+    (check (string/find "enter  try again" (screen)) (screen))
+    (frame/update model @{:type :tick})
+    (press model :right)
+    (press model :enter)
+    (check (= 2 asked) (string "Enter asks again: " asked))
+    (set reply [500 @{}])
+    (press model :enter)
+    (check (string/find "Could not read the tree: the gateway answered 500" (screen)) (screen))
+    (set reply [200 @{"checkpoints" listing}])
+    (frame/update model @{:type :gateway-reattached})
+    (def d (dialog/current model))
+    (check (= 3 (length (turn-rows d))) (string/format "%j" (labels d)))
+    # Read once, what it shows outlasts a later outage.
+    (set reply [0 @{}])
+    ((d :refresh) model)
+    (check (= 3 (length (turn-rows d))) (string/format "%j" (labels d)))
+    (press model :escape)))
 
 (finish)
