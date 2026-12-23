@@ -1232,7 +1232,8 @@
                         :held true :wrap true))
 
 (defn- refresh-open-panel
-  "A turn has ended, or the gateway is back: the dialog open over it that
+  "A turn has ended, the head has moved (another shell's /undo), or the
+  gateway is back: the dialog open over it that
   reads what a turn changes (/context's figures, /tree's turns), or a read
   that failed (/models), reads them again, in place."
   [model]
@@ -1502,6 +1503,7 @@
         (when-let [ev (get fr "event")] (fold-event model ev)))
       (def whole (or (nil? (p "replay_chunk_index")) (p "replay_chunk_final")))
       (when whole
+        (refresh-open-panel model)
         (mark-fork)
         # The turns that stay as they were keep their layout.
         (def state (model :state))

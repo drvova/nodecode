@@ -866,7 +866,7 @@
     (def parents (composed-parents st sid))
     (def new-head (cond (nil? target) nil (= boundary "user_message") (parents target) target))
     (def current (head-turn-id st sid))
-    (when (= new-head current) (reject "noop" "target is already the session head"))
+    (when (= new-head current) (reject "noop" "the session is already there"))
     {:target target :boundary boundary :new-head new-head
      :checkpoint-id (req "checkpoint_id")
      :restore-files (not (false? (req "restore_files")))

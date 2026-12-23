@@ -20,6 +20,7 @@
 (import /nodecode/tui/prompt-stash)
 (import /nodecode/tui/paint)
 (import /nodecode/tui/model :as tm)
+(import /nodecode/tui/dialog)
 (import /nodecode/tui/frame)
 (import /nodecode/tui/commands)
 (import /nodecode/tui/gateway :as gw)
@@ -356,6 +357,38 @@
   (check (wait-until |(and (idle? model) (some |(= "second answer" ($ :text)) (ig/transcript-rows (model :state)))) 30) "the prompt runs")
   (check (deep= @["kept turn" "next turn"] (prompts model)) (string/format "after the turn before it: %j" (prompts model)))
   (check (empty? (filter |(= sid ($ "session_id")) (facts "session.head_moved"))) "the head was not moved"))
+
+(deftest "an open /tree, and the moves picked in it, follow a head moved in another shell"
+  (def [model post] (told "shared one"))
+  (def sid (model :session-id))
+  (array/push (m :script) {:text "answer to shared two"})
+  (typed post "shared two\r")
+  (check (wait-until |(and (idle? model) (= 2 (length (prompts model)))) 30) "two turns")
+  (def other (client/connect (serving-port store-path 60) :client-id "nodecode-other"))
+  ((other :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" sid}]}})
+  (defn move [direction]
+    (def r (client/command other {"type" "navigate_checkpoint" "session_id" sid "direction" direction}))
+    (check (= "accepted" (r "status")) (string/format "%j" r)))
+  (put (model :client) :port (serving-port store-path 60))
+  (defn head [] (when-let [r (find |(get-in $ [:value :head-p]) (get (model :dialog) :rows []))] (get-in r [:value :summary])))
+  (defn on [] (get (dialog/picker-highlighted-value (model :dialog)) :summary))
+  (defer ((other :close))
+    (typed post "/tree\r")
+    (check (wait-until |(= "shared two" (head)) 20) "the tree opens on the head")
+    (move "undo")
+    (check (wait-until |(= "shared one" (head)) 20) (string/format "HEAD moves in the open tree: %q" (head)))
+    (check (= "shared two" (on)) (string/format "the highlight stays: %q" (on)))
+    # Its moves now lead back to it.
+    (post (msg/key :enter))
+    (check (wait-until |(= "Checkpoint" (get (model :dialog) :title)) 10) "its moves open")
+    (check (= "Continue from this turn" (get-in model [:dialog :rows 0 :label])) (string/format "%q" (get-in model [:dialog :rows 0 :label])))
+    # The head moved under them: the tree is back, saying why, and moves nothing.
+    (move "redo")
+    (check (wait-until |(and (= "Session tree" (get (model :dialog) :title)) (= "shared two" (head))) 20)
+           (string/format "%q" (get (model :dialog) :title)))
+    (check (= "The session moved to another turn meanwhile: pick again" (said model)) (said model))
+    (post (msg/key :escape))
+    (check (wait-until |(nil? (model :dialog)) 10) "Esc closes the tree")))
 
 (deftest "the organism killed with a steer waiting and a prompt sent: both come back to the composer, said"
   (def [model post] (told "lost one"))

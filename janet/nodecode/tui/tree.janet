@@ -29,6 +29,7 @@
 (import ./gateway :as gw)
 (import ./transcript/layout :as lay)
 (import ./transcript/ingest :as ig)
+(import ./composer)
 (import ./paint)
 (import ./model :as m)
 
@@ -1127,6 +1128,26 @@
   (navigate model {"type" "navigate_checkpoint" "target_turn_id" (value :turn-id)
                    "boundary" boundary "restore_files" restore-files}))
 
+(defn- watch-moves
+  "The moves of VALUE's row, just opened over TREE, are those of the head as
+  it stood: read again with TREE while they are open, they give way to it
+  where another shell has moved the head since."
+  [model tree value]
+  (when tree
+    (def step (dialog/current model))
+    (defn standing []
+      (map |(truthy? (get (tree-fold-turn-value (tree :rows) (value :turn-id)) $)) [:head-p :on-chain]))
+    (def was (standing))
+    (put step :refresh
+         (fn [model]
+           ((tree :refresh) model step
+            (fn [model]
+              (unless (deep= was (standing))
+                (dialog/back-to model tree)
+                (composer/show-status model "The session moved to another turn meanwhile: pick again"
+                                      :error-p true :wrap true :about tree)))))))
+  nil)
+
 (defn tree-select
   "Enter on the /tree row whose value is VALUE: a prompt row opens the
   confirm stage of its moves, drawn on STATE's graph; a tool row navigates
@@ -1152,7 +1173,8 @@
         (case move
           :continue (navigate-to model value "turn" false)
           :rewind (navigate-to model value "user_message" restore-files)))
-      :preview (fn [option room] (tree-move-rows state value option room))))
+      :preview (fn [option room] (tree-move-rows state value option room)))
+      (watch-moves model tree value))
     # A call of the turn the session stands on: nowhere to move, and the
     # tree stays open on it (its footer offers no Enter there).
     (get-in state [:by-id (value :turn-id) :head-p])
@@ -1179,7 +1201,7 @@
                       "Move the session to this call's turn; where you are now stays as a branch in /tree"))
         :option-marker true
         :footer-hints :checkpoint)
-      nil)))
+      (watch-moves model tree value))))
 
 (defn fill-tree-dialog
   "Lay the listing ENTRIES into the open /tree DIALOG: the fold, the rows,
@@ -1285,22 +1307,25 @@
                              (if (and (= 200 status) (indexed? (get body "files")))
                                (then (filter string? (body "files")) true)
                                (then nil false)))))))))
-  (defn load [model &opt keep]
+  # OVER, the step open over the tree, if any: THEN once it is read under it.
+  (defn load [model &opt keep over then]
     (http-get model (string "/api/gateway/sessions/" sid "/checkpoints")
               (fn [model [status body]]
-                (when (= d (dialog/current model))
+                (when (= (or over d) (dialog/current model))
                   (if (= 200 status)
-                    (fill-tree-dialog model d (let [c (get body "checkpoints")] (if (indexed? c) c [])) keep)
+                    (do (fill-tree-dialog model d (let [c (get body "checkpoints")] (if (indexed? c) c [])) keep)
+                      (when then (then model)))
                     # Turns read before stay as they were.
                     (unless (d :tree-fold)
                       (dialog/read-failed d "Could not read the tree"
                                           (or (get-in body ["error" "message"])
                                               (if (= 0 status) gw/away (string "the gateway answered " status)))
                                           (d :refresh))))))))
-  # A turn that ends while it is open reads the tree again, the highlight
-  # kept on its row: the turn shows its calls and its time, not `running'.
-  (put d :refresh (fn [model]
+  # A turn that ends while it is open, or a head moved in another shell,
+  # reads the tree again, the highlight kept on its row: the turn shows its
+  # calls and its time, not `running', and HEAD stands where it is.
+  (put d :refresh (fn [model & more]
                     (def on (dialog/picker-highlighted-value d))
-                    (load model (when (dictionary? on) on))))
+                    (load model (when (dictionary? on) on) ;more)))
   (load model)
   nil)
