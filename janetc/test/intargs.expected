@@ -1,0 +1,216 @@
+@[1 5 3]
+@"aAc"
+@[1 nil nil 1]
+2
+2
+98
+99
+2
+98
+2
+2
+@{1 2}
+2
+@"\x02\0\0\0\0\0\0\0"
+<core/s64 3>
+@[1 1]
+@[1 2]
+@[]
+@[1]
+(1)
+true
+-1365709855
+"1"
+"1"
+"1 1 1"
+@"\x01"
+@"\xD2\x02\0\x01\x80\xC8"
+0
+true
+1
+@[0 1 2]
+@[1 2]
+true
+:number
+true
+(2)
+@[]
+@[]
+@[]
+@[1 0]
+@[25185]
+:core/parser
+err arity mismatch, expected 0, got 1
+{:dst false :hours 0 :minutes 0 :month 0 :month-day 1 :seconds 0 :week-day 5 :year 1970 :year-day 1}
+4
+@"'\xFD\xF1"
+nil
+@"AA"
+false
+@"\x05\0"
+8
+3
+{1 3}
+@[3 1]
+:yes
+:y
+:y
+-1
+2
+@{}
+(1 2)
+(1)
+(2 3)
+(97)
+-2
+"a"
+(1 2)
+100
+1
+@[1 2]
+@[0 1 :a :b]
+@[]
+nil
+@["a" "a"]
+@[]
+@["b"]
+@["a" "a"]
+@[]
+nil
+@[24930]
+@[]
+@["10" 2]
+@[]
+err grammar error in 1.5, expected integer, got 1.5
+err grammar error in (1.5 "a"), expected grammar command, found 1.5
+5
+2
+err expected positive integer
+0
+2
+:core/channel
+0
+1
+"b"
+(2)
+@[3]
+"c"
+@"bc"
+2
+98
+98
+2
+2
+2
+(1 2)
+2
+@[@[1 3]]
+@[1 3]
+@[1]
+0
+1
+2
+2
+(1 2)
+(3)
+(2 3)
+@[(1 2) (3)]
+@[0 1]
+@[0 1]
+@[2 1]
+xxnil
+01nil
+"2 2 B a 2 2 2"
+"2"
+"2"
+1
+nil
+<core/s64 2>
+<core/u64 2>
+<core/s64 3>
+false
+0
+true
+true
+1700046601
+true
+@{2 1}
+:a
+:a
+true
+true
+@"c"
+3
+4
+-2
+2
+1
+1
+2
+6
+4
+nil
+1
+{:dst false :hours 0 :minutes 0 :month 0 :month-day 0 :seconds 0 :week-day 4 :year 1970 :year-day 0}
+"1970"
+"aa"
+"12"
+97
+:y
+:y
+:y
+@[1 2]
+2
+(1 2)
+@{1 2}
+@"\xD2\x04\0\x01\x02\xBF\xFF\x81,"
+true
+true
+true
+false
+true
+true
+true
+:number
+"rw-r--r--"
+420
+3
+2
+@[2 3]
+@[2 1]
+@[]
+@[0 0]
+@"AA"
+@"AA"
+@"axc"
+@"axc"
+@"ab"
+@"\x02\0\0\0"
+@"\x02\0\0\0"
+"A"
+1
+@[1 2]
+"aba"
+@["b" "b"]
+2
+98
+2
+2
+98
+2
+nil
+nil
+nil
+err expected integer key for tuple in range [0, 1), got 1
+nil
+nil
+err expected integer key for array in range [0, 2147483646), got 0.5
+err expected integer key for array in range [0, 2147483646), got -1
+@"a\0c"
+@"a\xFFc"
+err can only put integers in buffers, got 1.5
+err can only put integers in buffers, got "x"
+err can only put integers in buffers, got 2147483648
+err can only put integers in buffers, got nil
+@"abcA"
+@"\0A"

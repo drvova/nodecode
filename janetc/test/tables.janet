@@ -122,3 +122,6 @@
 (each o (keys byobj) (when (odd? (byobj o)) (put byobj o nil)))
 (print (length byobj) " " (sum byobj) " " (length (keys byobj)) " " (byobj @{}) " " (deep= (keys byobj) (keys byobj)))
 (def [o1 o2] [@[] @[]]) (print (= (struct o1 1) (struct o1 1)) " " (= (struct o1 1) (struct o2 1)) " " (= (hash [o1]) (hash [o1])) " " (get {[o1 :x] 5} [o1 :x]))
+# A key that holds a NaN equals no other, itself included (struct.c compares even the same value).
+(def nk [math/nan 1]) (def ns (struct nk 1 nk 2 :a 3)) (print (length ns) " " (length (struct nk 1 :a 3)) " " (get ns nk) " " (length @{nk 1 nk 2}))
+(var c 0) (loop [i :range [0 40]] (def s (struct ;(mapcat |[(if (= 0 (% $ 3)) nk $) $] (range i)))) (set c (+ c (* i (length s))))) (print c)

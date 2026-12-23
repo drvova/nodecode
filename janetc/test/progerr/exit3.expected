@@ -1,0 +1,3 @@
+(false "arity mismatch, expected at most 2, got 3")
+last
+exit 3

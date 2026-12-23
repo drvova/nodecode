@@ -1757,3 +1757,36 @@ a12345
 a1234ZZZ
 @"1 x\n1.5yktrue0 1e+100\n"
 @[@"1 x\n" @"a1\n" @"b"]
+@"hello{e 7 :b 2 :c 3 :a 1 \"d\" 4 5 6}|" :same; {e 7 :b 2 :c 3 :a 1 "d" 4 5 6}
+@"hello@{e 7 :b 2 :c 3 :a 1 \"d\" 4 5 6}|" :same; @{e 7 :b 2 :c 3 :a 1 "d" 4 5 6}
+@"hello@{1 2}|" :same; @{1 2}
+@"hello{1 2}|" :same; {1 2}
+@"hello(1 [2 3] @[4 @\"5\"] nil true 0.10000000000000001 1e+100)|" :same; (1 [2 3] @[4 @"5"] nil true 0.10000000000000001 1e+100)
+@"hello{:a " "could not print to jdn format"; false
+@"hello(1 2 " "could not print to jdn format"; false
+@"hello" "could not print to jdn format"; false
+@"hello" "could not print to jdn format"; false
+@"hello(" "could not print to jdn format"; false
+@"hello@[1:s]|" :same; @[1:s]
+@"hello" "could not print to jdn format"; false
+@"hello((((1))))|" :same; ((((1))))
+false "could not print to jdn format" 4094
+(true "a")
+@"helloa" :same; 
+(true "1")
+@"hello1" :same; 
+(true "")
+@"hello" :same; 
+(false "invalid conversion '%' to 'format'")
+@"hello" "invalid conversion '%' to 'format'"; 
+(false "invalid conversion '%5' to 'format'")
+@"helloa" "invalid conversion '%5' to 'format'"; 
+(false "bad slot #1, expected string, symbol, keyword or buffer, got 1")
+@"hello" "bad slot #2, expected string, symbol, keyword or buffer, got 1"; 
+(false "bytes contain embedded 0s")
+(false "bytes contain embedded 0s")
+(false "bytes contain embedded 0s")
+(false "bytes contain embedded 0s")
+(false "bytes contain embedded 0s")
+(false "bytes contain embedded 0s")
+(true @"abzdef") (true "A\0")

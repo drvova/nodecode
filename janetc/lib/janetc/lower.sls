@@ -3813,6 +3813,11 @@
   ;; Env cells of top-level def bindings -> their def-constant-info.
   (define const-call-info (make-weak-eq-hashtable))
   (define const-aliases (make-weak-eq-hashtable))   ; those whose value is a symbol's -> (symbol . env)
+  ;; The builtin a def names, by (def f error) or through others such: its value is a constant
+  ;; that a call of f is compiled with, as a call of the builtin.
+  (define (aliased-builtin x env)
+    (let* ([cell (and (symbol? x) (own-cell (assq x env)))] [a (and cell (hashtable-ref const-aliases cell #f))])
+      (and a (let ([env (remq cell (cdr a))]) (or (builtin-of (car a) env) (aliased-builtin (car a) env))))))
   (define (note-const-def! env name val)
     (let ([info (def-constant-info val env)] [cell (assq name env)])
       (when (and cell (symbol? val)) (hashtable-set! const-aliases cell (cons val env)))
@@ -3994,7 +3999,7 @@
             `(let ([,f ,c]) ,(build (lambda (use) (use f)))))))
     (when (and eval-env (symbol? head) (not (bound? env head)) (not (exists splice? args)))
       (call-lints head args))
-    (let* ([builtin (builtin-of head env)]
+    (let* ([builtin (or (builtin-of head env) (aliased-builtin head env))]
            [grammar (and (memq builtin peg-functions) (pair? args) (constant-grammar (car args)))]
            [largs (map (lambda (a) (cond [(and grammar (eq? a (car args))) grammar] [(splice? a) (lower-spliced a env)] [else (lower a env)])) args)])
       (call-arity-check! head args env)

@@ -1090,3 +1090,5 @@ d b q r c a @{:a 1 :b {:q 2 :r 3} :c 3 :d 4}
 1000 true
 500 249500 500  true
 true false true 5
+3 2 2 1
+20540

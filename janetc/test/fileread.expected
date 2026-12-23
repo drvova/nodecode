@@ -1,0 +1,22 @@
+nil
+nil
+@"xabc\ndef\n"
+@"x"
+@""
+nil
+nil
+nil
+nil
+@"qabc\n"
+nil
+@""
+@"def\n"
+err expected one of :all, :line, got :xx
+err expected positive integer
+err bad slot #1, expected 32 bit signed integer, got 1.5
+err bad slot #1, expected 32 bit signed integer, got "a"
+nil
+err bad slot #2, expected buffer, got "x"
+@"ab"
+@"c"
+@"\ndef\n"

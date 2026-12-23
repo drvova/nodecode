@@ -1,0 +1,6 @@
+error: xy
+  in h [aliases.janet] (tail call) on line 7, column 13
+error: expected integer key for string in range [0, 2), got 9
+  in k [aliases.janet] (tail call) on line 8, column 13
+error: z
+  in thunk [aliases.janet] (tail call) on line 10, column 5

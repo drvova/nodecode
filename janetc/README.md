@@ -52,7 +52,7 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 | Janet           | Chez                                                                                       |
 |-----------------|--------------------------------------------------------------------------------------------|
 | `nil`           | `(void)`. `nil` and `false` are the only falsy values                                      |
-| number          | Chez number. Integers stay exact within ±2^53, where doubles are exact, and become flonums beyond that. `/` gives a flonum when the result is not an integer |
+| number          | Chez number. Integers stay exact within ±2^53, where doubles are exact, and become flonums beyond that. `/` gives a flonum when the result is not an integer. Float arithmetic may give a flonum of integer value (`(+ 0.5 0.5)`), which is that integer wherever one is read |
 | string / symbol | string / symbol                                                                            |
 | `:kw`           | interned `jkw` record                                                                      |
 | `[..]` tuple    | vector. A quoted paren form is a list, and the runtime accepts both                        |
@@ -266,6 +266,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   Janet:
   - boot.janet and C functions get no frames, but `debug/stack` its own.
   - A tail call with a wrong number of arguments fails after its caller's frame is gone.
+  - Nor does the caller's frame stay when what a tail call names at run time, as a parameter does,
+    is a C function; a `def` of one is that function.
   - Janet does not record the position of a `resume`, so a fiber waiting for a child it resumed
     is shown at the call it made before, as here; when a branch decides which call that was,
     the position is that of the last one in the source.
@@ -985,6 +987,9 @@ extra arguments, and replace copies the text before the start; as there, a tuple
   files, OS, the event loop) matched up to two differences, both fixed since: `peg/find-all`
   counts overlapping matches, and `file/write` rejects numbers; its last lines (after that
   error stopped Janet) have not been re-run against Janet. `posix`, `netunix` and `cliflags` (its expected output has POSIX paths, the `:` `JANET_PATH` separator and POSIX file modes) are skipped on Windows.
+
+- `(put ds k v)` with a literal `k` from -128 to -1 uses the key `k`. Janet 1.43.1 compiles it to an
+  instruction with an unsigned byte, so it stores under `k + 256` (`(put @{} -1 2)` is `@{255 2}`).
 
 ## Interpreted fibers (`:janetc-interpret-fibers`)
 

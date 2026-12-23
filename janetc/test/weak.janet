@@ -24,3 +24,7 @@
 (put kv :b keep)
 (gccollect)
 (pp (keys kv))
+# A weak container that is itself dead keeps nothing alive.
+(def seen (array/weak 4))
+(defn fill [] (def x @"held") (array/push seen x) (def t (table/weak-values 2)) (put t :x x) (put t x x) (def w (array/weak 2)) (array/push w t x) nil)
+(fill) (gccollect) (gccollect) (pp seen)

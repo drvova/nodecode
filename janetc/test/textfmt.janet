@@ -86,3 +86,12 @@
 (def b @"abc") (buffer/format-at b 1 "%d" 12345) (print b) (buffer/format-at b -2 "ZZZ") (print b)
 (def o @"") (with-dyns [:out o] (printf "%d %s" 1 "x") (prin 1.5 "y" :k nil true) (print -0 " " 1e100)) (pp o)
 (def o @[]) (with-dyns [:out (fn [x] (array/push o x))] (printf "%d %s" 1 "x") (print "a" 1) (prin "b")) (pp o)
+# %j (pp.c print_jdn_one): entries in the order of the slots, no class name, and what was printed before an error stays.
+(each x [{:a 1 :b 2 :c 3 "d" 4 5 6 'e 7} @{:a 1 :b 2 :c 3 "d" 4 5 6 'e 7} (table/setproto @{1 2} @{:_name "Foo"}) (struct/with-proto {:_name "Bar"} 1 2) [1 '[2 3] @[4 @"5"] nil true 0.1 1e100]
+         {:a print} [1 2 print 3] math/inf (- math/inf) [math/nan] @[(int/s64 1)] (coro 1) [[[[1]]]]]
+  (on buffer/format "%j|" x) (def [ok v] (protect (string/format "%j" x))) (if ok (print v) (print (string/has-prefix? "cannot" v))))
+(def cyc @[1]) (array/push cyc cyc) (def b @"") (def [ok v] (protect (buffer/format b "%j" cyc))) (printf "%q %q %d" ok v (length b))
+# A format is a C string: it ends at a NUL, and the printing functions refuse one that has a NUL.
+(each f ["a\0b%d" "%d\0%d" "\0" "%\0d" "a%5\0" "%s\0"] (printf "%q" (protect (string/format f 1))) (on buffer/format f 1) (print))
+(each f [printf prinf eprintf eprinf (partial xprintf stdout) (partial xprinf nil)] (printf "%q" (protect (f "a\0b"))))
+(printf "%q %q" (protect (buffer/format-at @"abcdef" 2 "z\0y")) (protect (string/format "%c%c" 65.0 -0.0)))
