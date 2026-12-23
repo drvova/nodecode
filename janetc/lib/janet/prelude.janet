@@ -590,7 +590,6 @@
 # :source-line and :source-column (the call's position), innermost first. A top-level form's
 # frame is named thunk, as in Janet.
 # compile, eval and friends belong to janetc's opt-in eval mode (lib/janetc/lower.sls).
-(defn debug/stack [& args] (array ;(debug-frames ;args)))
 
 # ---- more boot.janet macros and functions -------------------------------------------
 # janet/version is the Janet release whose semantics janetc follows (src/conf/janetconf.h);
@@ -740,15 +739,6 @@
 (def *pretty-format* :pretty-format)
 (def *profilepath* :profilepath)
 (def *repl-prompt* :repl-prompt)
-# The grammar janetc's peg compiler builds in; peg/compile does not consult *peg-grammar*.
-(def default-peg-grammar
-  ~@{:a (range "az" "AZ") :d (range "09") :h (range "09" "af" "AF")
-     :s (set " \t\r\n\0\f\v") :w (range "az" "AZ" "09")
-     :A (if-not :a 1) :D (if-not :d 1) :H (if-not :h 1) :S (if-not :s 1) :W (if-not :w 1)
-     :a+ (some :a) :d+ (some :d) :h+ (some :h) :s+ (some :s) :w+ (some :w)
-     :A+ (some :A) :D+ (some :D) :H+ (some :H) :S+ (some :S) :W+ (some :W)
-     :a* (any :a) :d* (any :d) :h* (any :h) :s* (any :s) :w* (any :w)
-     :A* (any :A) :D* (any :D) :H* (any :H) :S* (any :S) :W* (any :W)})
 (defn getline [& args]
   # corelib.c janet_core_getline: a passed prompt or buffer is checked even when nil.
   # As janet_dynfile: a binding that is not a file falls back to the standard stream.
@@ -769,11 +759,18 @@
       (file/write outf prmpt)
       (file/flush outf)))
   (buffer/clear buf)
-  (forever
-    (def c (file/read inf 1))
-    (if (or (nil? c) (empty? c)) (break))
-    (buffer/push buf c)
-    (if (= (in c 0) 10) (break)))
+  # The line editor of janetc's janet program: a line, nil at the end of input, :cancel, or
+  # false where it cannot be used.
+  (def line (if-let [edit (dyn :janetc-line-editor)] (edit (or (get args 0) "") (get args 2)) false))
+  (case line
+    :cancel (break line)
+    nil (break buf)
+    false (forever
+            (def c (file/read inf 1))
+            (if (or (nil? c) (empty? c)) (break))
+            (buffer/push buf c)
+            (if (= (in c 0) 10) (break)))
+    (buffer/push buf line))
   buf)
 (defn bad-parse [p where]
   (def ec (dyn *err-color*))
@@ -798,17 +795,12 @@
     (def newv (table/setproto @{:private (not export)} v))
     (put target (symbol prefix k) newv))
   target)
-# janetc's root-env holds no entries; reaching it stands for Janet's core env, whose
-# names the core registry (load-image-dict) lists, as env-lookup does.
 (defn- env-walk [pred &opt env local]
   (default env (fiber/getenv (fiber/current)))
   (def envs @[])
   (do (var e env) (while e (array/push envs e) (set e (table/getproto e)) (if local (break))))
   (def ret-set @{})
-  (each envi envs
-    (eachk k envi (when (pred k) (put ret-set k true)))
-    (when (= envi root-env)
-      (eachk k load-image-dict (when (pred k) (put ret-set k true)))))
+  (loop [envi :in envs k :keys envi :when (pred k)] (put ret-set k true))
   (sort (keys ret-set)))
 (defn all-bindings [&opt env local] (env-walk symbol? env local))
 (defn all-dynamics [&opt env local] (env-walk keyword? env local))
@@ -2742,6 +2734,272 @@
         (break))))
   (if-not found
     (print "documentation for value " x " not found.")))
+
+# ---- cli-main (boot.janet) -------------------------------------------------------------
+(defn- getenv-alias [env-var]
+  (def x (os/getenv env-var))
+  (if (= x "") nil x))   # empty string is coerced to nil
+(defn- run-main
+  [env subargs]
+  (when-let [main (module/value env 'main true)]
+    (def guard (if (get env :debug) :ydt :y))
+    (defn wrap-main [&]
+      (main ;subargs))
+    (def f (fiber/new wrap-main guard env))
+    (var res nil)
+    (while (fiber/can-resume? f)
+      (set res (resume f res))
+      (when (not= :dead (fiber/status f))
+        ((debugger-on-status env) f res)))
+    (break true))
+  false)
+# ---- cli-main (boot.janet) -------------------------------------------------------------
+(defn- getenv-alias [env-var &opt dflt]
+  (def x (os/getenv env-var dflt))
+  (if (= x "") nil x))   # empty string is coerced to nil
+(defn- run-main
+  [env subargs]
+  (when-let [main (module/value env 'main true)]
+    (def guard (if (get env :debug) :ydt :y))
+    (defn wrap-main [&]
+      (main ;subargs))
+    (def f (fiber/new wrap-main guard env))
+    (var res nil)
+    (while (fiber/can-resume? f)
+      (set res (resume f res))
+      (when (not= :dead (fiber/status f))
+        ((debugger-on-status env) f res)))
+    (break true))
+  false)
+(def- long-to-short
+  "map long options to short options"
+  {"-help" "h"
+   "-version" "v"
+   "-stdin" "s"
+   "-eval" "e"
+   "-expression" "E"
+   "-debug" "d"
+   "-repl" "r"
+   "-noprofile" "R"
+   "-persistent" "p"
+   "-quiet" "q"
+   "-flycheck" "k"
+   "-syspath" "m"
+   "-compile" "c"
+   "-image" "i"
+   "-nocolor" "n"
+   "-color" "N"
+   "-library" "l"
+   "-tool" "t"
+   "-install" "b"
+   "-reinstall" "B"
+   "-uninstall" "u"
+   "-update-all" "U"
+   "-list" "L"
+   "-prune" "P"
+   "-lint-warn" "w"
+   "-bundle-hook" "z"
+   "-lint-error" "x"})
+
+(defn- apply-color
+  [colorize]
+  (setdyn *pretty-format* (if colorize "%.20Q" "%.20q"))
+  (setdyn *err-color* (if colorize true))
+  (setdyn *doc-color* (if colorize true)))
+
+(defn- getstdin [prompt buf _]
+  (file/write stdout prompt)
+  (file/flush stdout)
+  (file/read stdin :line buf))
+
+(defn cli-main
+  `Entrance for the Janet CLI tool. Call this function with the command line
+  arguments as an array or tuple of strings to invoke the CLI interface.`
+  [args]
+
+  (setdyn *args* args)
+
+  (var should-repl nil)
+  (var no-file true)
+  (var quiet false)
+  (var raw-stdin false)
+  (var handleopts true)
+  (var exit-on-error true)
+  (var compile-only false)
+  (var expect-image false)
+
+  (when-let [jp (getenv-alias "JANET_PATH")]
+    (def path-sep (if (index-of (os/which) [:windows :mingw]) ";" ":"))
+    (def paths (string/split path-sep jp))
+    (loop [i :down-to [(- (length paths) 1) 1]]
+      (module/add-syspath (get paths i)))
+    (setdyn *syspath* (first paths)))
+  (if-let [jprofile (getenv-alias "JANET_PROFILE")] (setdyn *profilepath* jprofile))
+  (apply-color
+    (and
+      (not (getenv-alias "NO_COLOR"))
+      (os/isatty stdout)
+      (os/isatty stderr)))
+
+  (defn- get-lint-level
+    [i]
+    (def x (in args (+ i 1)))
+    (or (scan-number x) (keyword x)))
+
+  # Flag handlers
+  (def handlers
+    {"h" (fn [&]
+           (print "usage: " (dyn *executable* "janet") " [options] script args...")
+           (print
+             ```
+             Options are:
+               --help (-h)             : Show this help
+               --version (-v)          : Print the version string
+               --stdin (-s)            : Use raw stdin instead of getline like functionality
+               --eval (-e) code        : Evaluate some code for side effects
+               --expression (-E) code arguments... : Evaluate an expression as a short-fn with arguments
+               --debug (-d)            : Set the debug flag in the REPL
+               --repl (-r)             : Enter the REPL after running all scripts
+               --noprofile (-R)        : Disables loading profile.janet when JANET_PROFILE is present
+               --persistent (-p)       : Keep on executing if there is a top-level error (persistent)
+               --quiet (-q)            : Hide logo (quiet)
+               --flycheck (-k)         : Compile scripts but do not execute (flycheck)
+               --syspath (-m) syspath  : Set system path for loading global modules
+               --compile (-c) source output : Compile janet source code into an image
+               --image (-i)            : Load the script argument as an image file instead of source code
+               --nocolor (-n)          : Disable ANSI color output in the REPL
+               --color (-N)            : Enable ANSI color output in the REPL
+               --library (-l) lib      : Use a module before processing more arguments
+               --tool (-t) lib args... : Use a module before processing more arguments, and then call it's `main` function
+               --lint-warn (-w) level  : Set the lint warning level - default is "normal"
+               --lint-error (-x) level : Set the lint error level - default is "none"
+               --install (-b) dirpath  : Install a bundle from a directory
+               --reinstall (-B) name   : Reinstall a bundle by bundle name
+               --uninstall (-u) name   : Uninstall a bundle by bundle name
+               --update-all (-U)       : Reinstall all installed bundles
+               --prune (-P)            : Uninstall all bundles that are orphaned
+               --list (-L)             : List all installed bundles
+               --do-hook (-z) hooks... : Run software lifecycle hooks from the ./bundle module
+               --                      : Stop handling options
+             ```)
+           (os/exit 0)
+           1)
+     "v" (fn [&] (print janet/version "-" janet/build) (os/exit 0) 1)
+     "s" (fn [&] (set raw-stdin true) (set should-repl true) 1)
+     "r" (fn [&] (set should-repl true) 1)
+     "p" (fn [&] (set exit-on-error false) 1)
+     "q" (fn [&] (set quiet true) 1)
+     "i" (fn [&] (set expect-image true) 1)
+     "k" (fn [&] (set compile-only true) (set exit-on-error false) 1)
+     "n" (fn [&] (apply-color false) 1)
+     "N" (fn [&] (apply-color true) 1)
+     "m" (fn [i &] (setdyn *syspath* (in args (+ i 1))) 2)
+     "c" (fn :c-switch [i &]
+           (def path (in args (+ i 1)))
+           (def e (dofile path))
+           (def output-path
+             (if (< (+ i 2) (length args))
+               (in args (+ i 2))
+               (string
+                 (if (string/has-suffix? ".janet" path) (string/slice path 0 -7) path)
+                 ".jimage")))
+           (spit output-path (make-image e))
+           (set no-file false)
+           3)
+     "-" (fn [&] (set handleopts false) 1)
+     "l" (fn :l-switch [i &]
+           (import* (in args (+ i 1))
+                    :prefix "" :exit exit-on-error)
+           2)
+     "z" (fn :z-switch [i &]
+           (set no-file false)
+           (def m (require "./bundle" :exit exit-on-error))
+           (for j (inc i) (length args)
+             (def hook (module/value m (symbol (get args j))))
+             (unless hook (errorf "no hook found for %V" (get args j)))
+             (hook))
+           math/inf)
+     "t" (fn :t-switch [i &]
+           (set should-repl false)
+           (set no-file false)
+           (def lib (in args (+ i 1)))
+           (def tool-env (require lib :exit exit-on-error))
+           (def subargs (tuple/slice args (+ i 2)))
+           (put tool-env *args* subargs)
+           (assertf (run-main tool-env subargs) "no main found for module %s" lib)
+           math/inf)
+     "e" (fn :e-switch [i &]
+           (set no-file false)
+           (eval-string (in args (+ i 1)))
+           2)
+     "E" (fn :E-switch [i &]
+           (set no-file false)
+           (def subargs (array/slice args (+ i 2)))
+           (def src ~(short-fn ,(parse (in args (+ i 1))) E-expression))
+           (def thunk (compile src))
+           (if (function? thunk)
+             ((thunk) ;subargs)
+             (error (get thunk :error)))
+           math/inf)
+     "b" (fn [i &] (bundle/install (in args (+ i 1))) (set no-file false) (if (= nil should-repl) (set should-repl false)) 2)
+     "B" (fn [i &] (bundle/reinstall (in args (+ i 1))) (set no-file false) (if (= nil should-repl) (set should-repl false)) 2)
+     "u" (fn [i &] (bundle/uninstall (in args (+ i 1))) (set no-file false) (if (= nil should-repl) (set should-repl false)) 2)
+     "P" (fn [i &] (bundle/prune) (set no-file false) (if (= nil should-repl) (set should-repl false)) 1)
+     "U" (fn [i &] (bundle/update-all) (set no-file false) (if (= nil should-repl) (set should-repl false)) 1)
+     "L" (fn [i &] (each l (bundle/list) (print l)) (set no-file false) (if (= nil should-repl) (set should-repl false)) 1)
+     "d" (fn [&] (setdyn *debug* true) (setdyn *redef* true) 1)
+     "w" (fn [i &] (setdyn *lint-warn* (get-lint-level i)) 2)
+     "x" (fn [i &] (setdyn *lint-error* (get-lint-level i)) 2)
+     "R" (fn [&] (setdyn *profilepath* nil) 1)})
+
+  (defn- dohandler [n i &]
+    (def h (in handlers (get long-to-short n n)))
+    (if h (h i handlers) (do (print "unknown flag -" n) ((in handlers "h")))))
+
+  # Process arguments
+  (var i 0)
+  (def lenargs (length args))
+  (while (< i lenargs)
+    (def arg (in args i))
+    (if (and handleopts (= "-" (string/slice arg 0 1)))
+      (+= i (dohandler (string/slice arg 1) i))
+      (do
+        (def subargs (array/slice args i))
+        (set no-file false)
+        (if expect-image
+          (do
+            (def env (load-image (slurp arg)))
+            (put env *args* subargs)
+            (run-main env subargs))
+          (do
+            (def env (make-env))
+            (put env *args* subargs)
+            (if compile-only
+              (flycheck arg :exit exit-on-error :env env)
+              (do
+                (dofile arg :exit exit-on-error :env env)
+                (run-main env subargs)))))
+        (set i lenargs))))
+
+  (if (or should-repl no-file)
+    (if
+      compile-only (flycheck stdin :source :stdin :exit exit-on-error)
+      (do
+        (if-not quiet
+          (print "Janet " janet/version "-" janet/build " " (os/which) "/" (os/arch) "/" (os/compiler) " - '(doc)' for help"))
+        (flush)
+        (def env (make-env))
+        (defn getprompt [p]
+          (when-let [custom-prompt (get env *repl-prompt*)] (break (custom-prompt p)))
+          (def [line] (parser/where p))
+          (string "repl:" line ":" (parser/state p :delimiters) "> "))
+        (def getter (if raw-stdin getstdin getline))
+        (defn getchunk [buf p]
+          (getter (getprompt p) buf env))
+        (when-let [profile.janet (dyn *profilepath*)]
+          (dofile profile.janet :exit true :env env)
+          (put env *current-file* nil))
+        (repl getchunk nil env)))))
 
 # The table of boot.janet's macros, by name, installed once (lower.sls, core-registrations).
 (defn- macex-boot-macros []

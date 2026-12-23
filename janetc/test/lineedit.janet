@@ -53,7 +53,7 @@
 (let [st (le/new-state @[])]
   (le/feed-all st (string/repeat "a" 2000))
   (print (length (st :buf))))
-# Completion over an environment, its prototypes, extra names and the specials.
+# Completion over an environment, its prototypes and the specials.
 (def env (make-env))
 (put env 'print-all @{:value 1})
 (put env 'printer @{:value 1})
@@ -62,7 +62,7 @@
   (def st (le/new-state @[]))
   (le/feed-all st text)
   (when pos (put st :pos pos))
-  (def ms (le/complete st env showing ['print 'prin 'printf]))
+  (def ms (le/complete st env showing))
   (printf "%j %j %j" (st :buf) (st :pos) ms))
 (comp "(pri")
 (comp "(print")

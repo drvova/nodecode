@@ -339,7 +339,7 @@
                     `((only (janetc bytecode) ,@(if bytecode? '(janetc-bytecode-install!) '()) ,@(if evals? '(janetc-dropped-install!) '())))
                     '())
               ,@(if cmod? '((only (janet cmod) jcmod-install!)) '()))
-      (begin ,@(if compiler? `((set-eval-prelude! ,(slurp-text prelude-file))) '())
+      (begin ,@(if compiler? `((set-eval-prelude! ,(slurp-text prelude-file) ',(prelude-public-names))) '())
              ,@(if bytecode? '((janetc-bytecode-install!)) '())
              ,@(if evals? '((janetc-dropped-install!)) '())
              ,@(if cmod? `((jcmod-install! ,(build-cmod-shim!))) '())

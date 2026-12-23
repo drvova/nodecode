@@ -198,16 +198,14 @@
 (defn find-matches
   "The symbols of env and its prototypes, and the special forms, that start with prefix:
   sorted, without repeats, at most match-max of them (shell.c's find_matches and
-  check_specials), with the symbols of extra (janetc's builtins, which its root-env does
-  not hold)."
-  [prefix env &opt extra]
+  check_specials)."
+  [prefix env]
   (def seen @{})
   (var e env)
   (while e
     (eachk k e
       (when (and (symbol? k) (string/has-prefix? prefix k)) (put seen (string k) true)))
     (set e (table/getproto e)))
-  (each s (or extra []) (when (string/has-prefix? prefix s) (put seen (string s) true)))
   (each s specials (when (string/has-prefix? prefix s) (put seen s true)))
   (def all (sort (keys seen)))
   (if (> (length all) match-max) (array/slice all 0 match-max) all))
@@ -228,7 +226,7 @@
   line, or nil when there is nothing to list: fewer than two, or the prefix grew and no list
   is showing (showing is true while an earlier list is on screen). Without env, inserts two
   spaces."
-  [st env &opt showing extra]
+  [st env &opt showing]
   (if (nil? env)
     (do (insert st 32) (insert st 32) nil)
     (do
@@ -236,7 +234,7 @@
       (while (symbol-char? (get buf (st :pos))) (put st :pos (+ (st :pos) 1)))
       (def prefix (symprefix st))
       (unless (= prefix "")
-        (def ms (find-matches prefix env extra))
+        (def ms (find-matches prefix env))
         (def lcp (common-prefix ms))
         (for i (length prefix) (length lcp) (insert st (lcp i)))
         (when (and (or showing (= (length prefix) (length lcp))) (>= (length ms) 2))

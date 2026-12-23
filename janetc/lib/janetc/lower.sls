@@ -16,7 +16,7 @@
 ;; lowered and evaluated in a compile-time environment holding the same runtime library.
 ;; `import`/`use` lower a module's forms in place, once, in a scope of their own.
 (library (janetc lower)
-  (export lower-program lower-program/report eval-names compiler-needed? set-eval-prelude!
+  (export lower-program lower-program/report eval-names compiler-needed? set-eval-prelude! prelude-public-names
           $eval $compile $curenv $make-env $native jmacro-value
           janetc-global jgensym set-native-loader!
           annotate-sites refers? core-sym core-public core-macro-name special-macro? set-find-dropped! core-name? bt indexed->list idempotent? expand-match
@@ -91,7 +91,7 @@
              (hashtable-contains? top-defs x)
              (jtable? (eval-entry x)))))
   ;; Under runtime eval, the environment's entry for x.
-  (define (eval-entry x) (if (jtable? eval-env) ($get eval-env x) jnil))
+  (define (eval-entry x) (if (jtable? eval-env) (jenv-ref eval-env x) jnil))
   ;; The symbol a plain name stands for: itself, or the prelude definition of that name.
   (define (canon x env)
     (if (bound? env x)
@@ -229,7 +229,7 @@
   ;; The same lint under runtime eval, for a name that code refers to through the environment.
   (define (eval-deprecated-lint! x)
     (when eval-lints
-      (let* ([e ($get eval-env x)] [l (and (jtable? e) (deprecation ($get e ($kw "deprecated"))))])
+      (let* ([e (jenv-ref eval-env x)] [l (and (jtable? e) (deprecation ($get e ($kw "deprecated"))))])
         (when l (lint! l (format "~a is deprecated" x))))))
   ;; Under the interpreted-fiber switch (see interp-fibers?): env entries of locals that live
   ;; in a jcell, shared with the bytecode interpreter's funcenv slots.
@@ -290,7 +290,7 @@
          (not (char=? (string-ref (symbol->string n) 0) #\_))))
   (define (shadow-lints! env names)
     (unless (null? names)
-      (let* ([n (car names)] [e ($get eval-env n)] [entry? (jtable? e)])
+      (let* ([n (car names)] [e (jenv-ref eval-env n)] [entry? (jtable? e)])
         (define (shadowing level what) (lint! level (format what n)))
         (cond [(char=? (string-ref (string-append (symbol->string n) " ") 0) #\_) (void)]
               [(memq (kind env n) '(var fn))
@@ -416,7 +416,8 @@
   (define (container? v) (or (jarray? v) (jtable? v) (jbuffer? v)))
   (define (register-value! v name sym)
     (unless (or (number? v) (string? v) (boolean? v) (symbol? v) (jkw? v) (eq? v jnil) (vector? v) (pair? v) (null? v) (jstruct? v) (jint? v))
-      (when (and (container? v) (not (hashtable-contains? value-contents v)))
+      ;; A macro that reads root-env makes the program a dynamic one (init-ct-dyn!).
+      (when (and (container? v) (not (eq? v $root-env)) (not (hashtable-contains? value-contents v)))
         (hashtable-set! value-contents v (contents-of v)))
       (let ([ns (hashtable-ref value-names v '())])
         (unless (assq name ns) (hashtable-set! value-names v (cons (cons name sym) ns))))))
@@ -539,7 +540,7 @@
     (ct-need! expr)
     (if (pair? expr)
         (begin
-          (when (refers? expr '($debug-frames)) (jkeep-locals!))
+          (when (refers? expr '($debug/stack)) (jkeep-locals!))
           (eval-marked expr (append (if eval-sources? '(trace marshal) '(trace))
                                     ;; Chez's interpreter keeps no variable names.
                                     (if (and (jkeep-locals?) (not ct-env-building?) (not (eq? (current-eval) interpret)))
@@ -2978,7 +2979,7 @@
   (define (compiled-entries names attrs env)
     (let ([kvs (var-attr-kvs names attrs env)] [redef (jtruthy ($get eval-env ($kw "redef")))])
       (map (lambda (n)
-             (let* ([name (public-name n)] [old ($get eval-env name)]
+             (let* ([name (public-name n)] [old (jenv-ref eval-env name)]
                     [e (ct-eval `($make-entry ,@kvs ,@(eval-source-map attrs)))])
                ($put eval-env name e)
                (cond [redef
@@ -3056,7 +3057,7 @@
           (let*-values ([(code) (lower val env)] [(binds names) (fluid-let ([top-binding? #t]) (destructure/all pat code env))])
             (let ([refs (map (lambda (n)
                                ;; Under :redef, that of the var it defines again (specials.c varleaf).
-                               (let* ([old (if (jtruthy ($get eval-env ($kw "redef"))) ($get eval-env n) jnil)]
+                               (let* ([old (if (jtruthy ($get eval-env ($kw "redef"))) (jenv-ref eval-env n) jnil)]
                                       [r (if (jtable? old) ($get old ($kw "ref")) jnil)]
                                       [r (if (and (jarray? r) (not (jtruthy ($get old ($kw "redef"))))) r ($array/push ($array/new 1) jnil))]
                                       [e ($make-entry)])
@@ -3885,8 +3886,8 @@
        (cond
          [(bound? env head) (hashtable-ref const-call-info (assq head env) #f)]
          [redef? #f]
-         [(and eval-env (jtable? ($get eval-env head)))
-          (let* ([b ($get eval-env head)] [v ($get b ($kw "value"))])
+         [(and eval-env (jtable? (jenv-ref eval-env head)))
+          (let* ([b (jenv-ref eval-env head)] [v ($get b ($kw "value"))])
             (cond [(or (not (eq? ($get b ($kw "ref")) jnil)) (jtruthy ($get b ($kw "redef")))) #f]
                   [(procedure? v) (procedure-call-info v)]
                   [(memq (string->symbol (jkw-name ($type v))) '(number string keyword boolean symbol tuple array struct table buffer fiber)) (list v)]
@@ -3957,7 +3958,7 @@
   ;; Lints for a call, under compile with a lints array, to a &keys or &named function the
   ;; environment binds (compile.c janetc_call).
   (define (call-lints head args)
-    (let* ([b ($get eval-env head)]
+    (let* ([b (jenv-ref eval-env head)]
            [f (and (jtable? b) ($get b ($kw "value")))]
            [info (and eval-lints (procedure? f) (jkeys-fn-info f))])
       (when info
@@ -4117,7 +4118,7 @@
           [(symbol? x)
            (if (bound? env x)
                (let ([i (hashtable-ref const-call-info (assq x env) #f)]) (and (pair? i) i))
-               (let ([e (if eval-env ($get eval-env x) jnil)])
+               (let ([e (if eval-env (jenv-ref eval-env x) jnil)])
                  (if (jtable? e)
                      (and (eq? ($get e ($kw "ref")) jnil) (not (jtruthy ($get e ($kw "macro"))))
                           (list ($get e ($kw "value"))))
@@ -4185,7 +4186,7 @@
            (let ([e (cond [(and form-guard (not (in-process?)) (not (user-binding? target)) (not (and (core-visible? target) (core-name? target))))
                            (let ([v (form-entry target #f)]) (guard-test! `(jentry-var? ,v)) (list v))]
                           [(and (not free-symbol-hook) (runtime-prefixed? target)) 'module]
-                          [(and (jtable? eval-env) ($get eval-env target))
+                          [(and (jtable? eval-env) (jenv-ref eval-env target))
                            => (lambda (e) (and (jtable? e) (jarray? ($get e ($kw "ref"))) e))]
                           [else #f])]
                  [t (temp "v")])
@@ -4905,7 +4906,10 @@
   (define eval-loaded #f)
   (define (note-loaded! names)
     (when (and eval-loaded core-code?) (for-each (lambda (n) (hashtable-set! eval-loaded n 'defined)) names)))
-  (define (set-eval-prelude! src) (set! eval-prelude-src src))
+  ;; The prelude's text and the names it defines, for a program linked with this library.
+  (define eval-prelude-names #f)
+  (define (set-eval-prelude! src names) (set! eval-prelude-src src) (set! eval-prelude-names names))
+  (define (prelude-public-names) (or eval-prelude-names (vector->list (hashtable-keys prelude-public))))
   (define eval-procs
     (lambda () (list (cons 'eval $eval) (cons 'compile $compile) (cons 'curenv $curenv) (cons 'make-env $make-env)
                      (cons 'native $native))))
@@ -4917,7 +4921,7 @@
       (set! eval-loaded (make-eq-hashtable))
       (set! eval-prelude (bind-prelude (if eval-prelude-src (read-janet-string eval-prelude-src "boot.janet") '())))))
   (define (env-lookup env x)
-    (entry-ref (if (jtable? env) ($get env x) jnil)))
+    (entry-ref (if (jtable? env) (jenv-ref env x) jnil)))
   ;; A binding entry (@{:value v} or @{:ref @[v]}) -> code reading it, or #f.
   (define (entry-ref e)
       (cond [(not (jtable? e)) #f]
@@ -4929,7 +4933,7 @@
   ;; Returns code reading the binding, or #f.
   (define (shadowed-builtin env x)
     (and (jtable? eval-env) (not (bound? env x)) (hashtable-ref (builtins) x #f)
-         (let ([e ($get eval-env x)])
+         (let ([e (jenv-ref eval-env x)])
            (and (jtable? e)
                 (or (jarray? ($get e ($kw "ref")))
                     (not (eq? ($get e ($kw "value")) (guard (c [#t (void)]) (ct-eval (rt-name x))))))
@@ -5059,7 +5063,7 @@
   (define (janetc-global name env)
     (eval-init!)
     (let* ([pub (public-name name)] [h (core-sym pub)]
-           [e (if (and (jtable? env) (not (core-public name))) ($get env name) jnil)])
+           [e (if (and (jtable? env) (not (core-public name))) (jenv-ref env name) jnil)])
       (cond
         [(jtable? e)
          (cond [(jtruthy ($get e ($kw "macro"))) (values 'macro ($get e ($kw "value")))]
@@ -5087,14 +5091,17 @@
           (if (and (eq? e jnil) (not (eq? f jnil)))
               (let ([e ($make-table)]) ($fiber/setenv f e) e)
               e))))
-  (define ($curenv . n)
-    (let ([f ($fiber/current)])
-      (let loop ([e (if (eq? f jnil) jnil ($fiber/getenv f))] [n (if (and (pair? n) (fixnum? (car n))) (car n) 0)])
-        (if (or (eq? e jnil) (<= n 0)) e (loop ($table/getproto e) (- n 1))))))
-  (define ($make-env . parent)
-    (let ([t ($make-table)])
-      ($table/setproto t (if (and (pair? parent) (jtable? (car parent))) (car parent) $root-env))
-      t))
+  (define $curenv
+    (case-lambda
+      [() ($curenv 0)]
+      [(n)
+       (let ([f ($fiber/current)])
+         (let loop ([e (if (eq? f jnil) jnil ($fiber/getenv f))] [n (if (fixnum? n) n 0)])
+           (if (or (eq? e jnil) (<= n 0)) e (loop ($table/getproto e) (- n 1)))))]))
+  (define $make-env
+    (case-lambda
+      [() ($make-env jnil)]
+      [(parent) ($table/setproto ($make-table) (if (jtable? parent) parent $root-env))]))
   ;; A form's (line . column) when it has a source position (compile.c janetc_value).
   (define (sourcemap-of x)
     (and (or (pair? x) (and (vector? x) (fx> (vector-length x) 0)))
@@ -5650,7 +5657,7 @@
                        $number? $odd? $pairs $parse $parse-all $pos? $pp $reduce $reverse $reverse! $slurp
                        $sort $sorted $spit $string? $struct? $sum $symbol? $table? $tuple? $values $walk $zero?)]
            ;; C functions of Janet's that the prelude defines.
-           [c-fns (map (lambda (n) (scheme-name "" (core-sym n))) '(debug/stack getline))]
+           [c-fns (map (lambda (n) (scheme-name "" (core-sym n))) '(getline))]
            [tail-callee? (lambda (f)
                            (and (symbol? f) (not (memq f c-fns))
                                 (or (eq? f '$apply) (memq f boot-fns)
@@ -5979,8 +5986,9 @@
   (define needs-compiler? #f)
   (define (compiler-needed?) needs-compiler?)
   (define compiler-users
-    (append '(jmacro-value $dyn $janetc/macro-entry $make-image-dict $load-image-dict $marshal $unmarshal $disasm)
-            (map rt-name eval-names)))
+    (append '(jmacro-value $dyn $janetc/macro-entry $make-image-dict $load-image-dict $marshal $unmarshal $disasm $root-env)
+            (map rt-name eval-names)
+            (list (mangle (core-sym 'all-bindings)))))   ; it walks root-env
   (define (uses-compiler? e)
     (cond [(symbol? e) (and (memq e compiler-users) #t)]
           [(vector? e) (exists uses-compiler? (vector->list e))]
@@ -6028,9 +6036,9 @@
            ;; Names resolve statically, so a function can only become traced if the program
            ;; refers to trace. Without it, the entry test on every named function is dropped.
            [traced? (refers? body '($trace $debug/fbreak $debug/unfbreak))]
-           [debug-stack? (refers? body '($debug-frames))]
+           [debug-stack? (refers? body '($debug/stack))]
            ;; Whether a fiber that waits for a child it resumed can be asked for its frames.
-           [waits? (refers? body '($debug-frames $debug/stacktrace))]
+           [waits? (refers? body '($debug/stack $debug/stacktrace))]
            [disasm? (refers? body '($disasm))]
            ;; marshal (and make-image, which calls it) writes closures as Janet bytecode compiled
            ;; from their source forms, with their captured values; other programs keep neither.
@@ -6079,7 +6087,17 @@
   ;; eval and the others are core functions, in the registry under their names, as the
   ;; runtime's own are.
   (for-each (lambda (p) (jregister-core! (car p) (cdr p))) (eval-procs))
-  (set-core-macro-entry!
+  (jfn-mask! $eval 6)   ; one argument or two
+  (set-core-entries!
     (lambda (k)
-      (let ([m (and (hashtable-contains? core-macro-arities k) (core-macro-value k))])
-        (and m ($make-entry ($kw "macro") #t ($kw "value") m))))))
+      (cond [(hashtable-contains? core-macro-arities k)
+             (let ([m (core-macro-value k)]) (and m ($make-entry ($kw "macro") #t ($kw "value") m)))]
+            ;; A program being built has the definitions it takes from the prelude only.
+            [(and (not ct-env-building?) (memq k (prelude-public-names)))
+             (let-values ([(kind v) (janetc-global k #f)])
+               (and (eq? kind 'def)
+                    (if (core-dynamic? (mangle (core-sym k)))
+                        ($make-entry ($kw "dyn") #t ($kw "value") v)
+                        ($make-entry ($kw "value") v))))]
+            [else #f]))
+    (lambda () (append (vector->list (hashtable-keys core-macro-arities)) (prelude-public-names)))))

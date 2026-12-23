@@ -28,7 +28,7 @@
     (lambda (x)
       (define helpers
         '($->list $import-module $apply-ds $apply-ds1 $arity-fail $arith-imm $call $getindex $getkey $kw $make-array $make-buffer
-          $make-entry $make-struct $make-table $method $method-of $slice-from $splice-list))
+          $make-entry $make-struct $make-table $method $method-of $slice-from $splice-list $each $eachk $eachp))
       (define (builtin-name id)
         (let* ([s (syntax->datum id)] [str (symbol->string s)])
           (and (fx> (string-length str) 1) (char=? (string-ref str 0) #\$) (not (memq s helpers))
@@ -57,10 +57,10 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $arith-imm $splice-list $janetc/dict-into $janetc/map-n $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber call-as-macro jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of $debug-frames $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macros-clear! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jfn-mask jfn-mask! jvar-ref jlate-ref jlate-set! jbound? jentry jentry-value jentry-var? jentry-set! jmodule-env! jmodule-loaded! make-jmodule jmodule-register! make-module-error macro-fiber-frames module-file-for file-hash $import-module jimport! jexit? jexit-value jend-program! jform-end! $module/cache $module/loading $janetc/more-syspaths $janetc/compiled-module? $janetc/loads-compiled? $janetc/load-compiled $arity-fail $setdyn $fiber/getenv $fiber/setenv
+    $arith-imm $splice-list $janetc/dict-into $janetc/map-n $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber call-as-macro jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of $debug/stack $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macros-clear! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jfn-mask jfn-mask! jvar-ref jlate-ref jlate-set! jbound? jentry jentry-value jentry-var? jentry-set! jmodule-env! jmodule-loaded! make-jmodule jmodule-register! make-module-error macro-fiber-frames module-file-for file-hash $import-module jimport! jexit? jexit-value jend-program! jform-end! $module/cache $module/loading $janetc/more-syspaths $janetc/compiled-module? $janetc/loads-compiled? $janetc/load-compiled $arity-fail $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
-    $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/builtin-names $janetc/macro-entry $os/open $method
+    $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/macro-entry $os/open $method
     $net/connect $net/socket $net/listen $net/accept $net/accept-loop $net/server $net/read $net/chunk $net/write $net/close
     $net/address $net/address-unpack $net/localname $net/peername $net/recv-from $net/send-to
     $net/shutdown $net/setsockopt $net/flush
@@ -91,8 +91,8 @@
     $os/sleep $os/cd $os/getpid $os/touch $os/chmod $os/realpath $os/stat $os/date $os/mktime $os/posix-exec $sandbox
     $table/weak $table/weak-keys $table/weak-values $gccollect $gcinterval $gcsetinterval $ev/lock $ev/rwlock
     $ev/thread $ev/thread-chan $ev/acquire-lock $ev/release-lock $ev/acquire-wlock $ev/release-wlock $ev/acquire-rlock $ev/release-rlock
-    $marshal $unmarshal $env-lookup $make-image-dict $load-image-dict jregister-core! set-core-macro-entry!
-    $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all
+    $marshal $unmarshal $env-lookup $make-image-dict $load-image-dict jregister-core! set-core-entries! jenv-ref
+    $default-peg-grammar $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all
     jint? jint-kind jint-v make-jint $int/s64 $int/u64 $int/to-number $int/to-bytes)
 
   (define jnil (void))
@@ -346,7 +346,8 @@
   ;; is nil, nil; one whose entry was removed is nil, #f. A key is looked for from slot
   ;; hash mod capacity on, up to an empty one. A removed entry's slot is not used again until the
   ;; table is laid out anew (rehash!).
-  ;; kind: #f for a struct, #t for a table, a `weak` record for a weak table.
+  ;; kind: #f for a struct, #t for a table, a `weak` record for a weak table, a procedure for
+  ;; root-env until something walks it (see fill-root!).
   ;; count: the entries. deleted: the removed ones' slots (of a struct being built: how many
   ;; entries were announced). proto: #f or a dictionary of the same type.
   ;; hash: a struct's hash or a table's identity hash, once computed, or #f.
@@ -432,7 +433,9 @@
         [(_ t next found)
          (let loop ([t t] [depth 1])
            (let-syntax ([next (syntax-rules ()
-                                [(_) (let ([p (dict-proto t)]) (if (and p (#3%fx< depth max-proto-depth)) (loop p (#3%fx+ depth 1)) dflt))])])
+                                [(_) (let ([p (dict-proto t)]) (cond [(and p (#3%fx< depth max-proto-depth)) (loop p (#3%fx+ depth 1))]
+                                                                   [(procedure? (dict-kind t)) ((dict-kind t) k dflt)]
+                                                                   [else dflt]))])])
              found))]))
     (define (search k)
       (if (eq? k jnil) dflt
@@ -442,6 +445,10 @@
           [(and (fixnum? k) (not (eq? k 0)))
            (let ([h (fixnum-hash k)]) (along t next (let ([v (dict-data t)]) (probe-eq v k h i (slot-value v i) (next)))))]
           [else (search (dict-key k))]))
+  ;; The same in the environment t for a name, where a core name that nothing asked for as an
+  ;; entry is absent.
+  (define (jenv-ref t name)
+    (let loop ([t t]) (cond [(not t) jnil] [(tref t name #f)] [else (loop (jdict-proto t))])))
   (define max-proto-depth 200)   ; janet.h JANET_MAX_PROTO_DEPTH: tables may be their own prototypes
   (define missing (list 'missing))
   (define (thas? t k) (not (eq? (tref t k missing) missing)))
@@ -494,6 +501,9 @@
   ;; gc.c janet_sweep: the entries of a weak table whose key died, removed when it is next used.
   (define-syntax sweep!
     (syntax-rules () [(_ t) (unless (eq? (dict-kind t) #t) (sweep-dead! t))]))
+  ;; The same before a walk of all of t's entries, which root-env makes for it.
+  (define-syntax complete!
+    (syntax-rules () [(_ t) (unless (eq? (dict-kind t) #t) (let ([w (dict-kind t)]) (if (procedure? w) (w) (sweep-dead! t))))]))
   (define (sweep-dead! t)
     (let ([w (dict-kind t)])
       (when (and (weak? w) (weak-keys? w) (not (eqv? (weak-swept w) (collections))))
@@ -502,14 +512,15 @@
           (do ([i 0 (fx+ i 2)]) ((fx= i (vector-length v)))
             (when (and (pair? (vector-ref v i)) (bwp-object? (car (vector-ref v i)))) (remove-slot! t v i)))))))
   (define (weak-key k) (if (and (weakable? k) (not (jkw? k))) (weak-cons k '()) k))
-  (define (dict-size t) (sweep! t) (dict-count t))
+  (define (dict-size t) (complete! t) (dict-count t))
   (define (dict-clear! t)
     (vector-fill! (dict-data t) jnil)
+    (when (procedure? (dict-kind t)) (jdict-kind-set! t #t))
     (jdict-count-set! t 0)
     (jdict-deleted-set! t 0))
   ;; janet_table_clone: the same slots, in an ordinary table even for a weak one.
   (define (dict-clone t)
-    (sweep! t)
+    (complete! t)
     (let ([v (vector-copy (dict-data t))])
       (when (weak-keyed? t)
         (do ([i 0 (fx+ i 2)]) ((fx= i (vector-length v))) (vector-set! v i (slot-key t v i))))
@@ -539,8 +550,9 @@
       (jdict-deleted-set! s 0)
       s))
   ;; f on each entry of t in order, for an f that does not change t.
-  (define (dict-each t f)
-    (sweep! t)
+  (define (dict-each t f) (complete! t) (made-each t f))
+  ;; The same, of root-env only for the entries made so far.
+  (define (made-each t f)
     (let* ([v (dict-data t)] [n (#3%vector-length v)])
       (let loop ([i 0])
         (when (#3%fx< i n)
@@ -549,7 +561,7 @@
   ;; The same for any f, as a loop on janet_next goes: on from the slot of the entry last given,
   ;; or where a search for its key ends if it is no longer there.
   (define (each-entry t f)
-    (sweep! t)
+    (complete! t)
     (let loop ([v (dict-data t)] [i 0])
       (when (#3%fx< i (#3%vector-length v))
         (let ([k (slot-key t v i)])
@@ -563,7 +575,7 @@
                       (loop now (#3%fx+ (find-slot t now k (janet-hash k)) 2))))))))))
   ;; janet_next: the key after k0, or the first for nil; nil at the end.
   (define (dict-next t k0)
-    (sweep! t)
+    (complete! t)
     (let* ([v (dict-data t)] [k (dict-key k0)])
       (let loop ([i (if (eq? k jnil) 0 (#3%fx+ (find-slot t v k (janet-hash k)) 2))])
         (if (#3%fx< i (#3%vector-length v))
@@ -2784,13 +2796,13 @@
             ;; scheduled makes later schedules (before it runs) do nothing.
             (mutable sched) (mutable canceled?)
             ;; The continuation of the error the fiber failed with (a tfk), for uncaught-error
-            ;; traces and debug/stack ($debug-frames).
+            ;; traces and debug/stack.
             (mutable frames))
     (protocol (lambda (new) (lambda (fn mask k caller status error last sig env wait sup)
                               (new fn mask k caller status error last sig env wait sup 0 #f '()))))
     (nongenerative janet-fiber))
   ;; The former per-call frame recording of debug/stack programs (%frame-entry in lower.sls).
-  ;; lower-program no longer emits it (debug/stack reads continuations, $debug-frames); these
+  ;; lower-program no longer emits it (debug/stack reads continuations); these
   ;; stay for code compiled by older janetc versions and are never called by new programs.
   (define (jframes-get) (let ([f current-fiber]) (if f (jfiber-frames f) root-frames)))
   (define (jframes-set! v) (let ([f current-fiber]) (if f (jfiber-frames-set! f v) (set! root-frames v))))
@@ -3030,14 +3042,14 @@
       (when env
         (let ([n (let loop ([t env] [n 0] [d 0])
                    (if (and t (fx< d 64))
-                       (loop (jdict-proto t) (fx+ n (dict-size t)) (fx+ d 1))
+                       (loop (jdict-proto t) (fx+ n (dict-count t)) (fx+ d 1))
                        n))])
           (unless (eqv? n dbg-env-size)
             (set! dbg-env-size n)
             (let ([vk ($kw "value")])
               (let loop ([t env] [d 0])
                 (when (and t (fx< d 64))
-                  (dict-each t
+                  (made-each t
                     (lambda (k b)
                       (let ([f (if (jdict? b) (tref b vk #f) b)])
                         (when (procedure? f)
@@ -3052,8 +3064,6 @@
     (let* ([d (vector-ref e 1)] [t (sized-table 3)] [loc (new-table)]
            [own (car (last-pair insps))]
            [code (guard (c [#t #f]) (let ([ci (own 'code)]) (and ci (ci 'value))))]
-           ;; debug/stack is a C function in Janet.
-           [c? (and (equal? (vector-ref d 0) "debug/stack") (not (string? (vector-ref d 1))))]
            [fn #f])
       (define (absent? n) (not (thas? loc n)))
       (define (cand! f) (when (and (not fn) (procedure? f) code (eq? (dbg-code-of f) code)) (set! fn f)))
@@ -3072,7 +3082,7 @@
       (when (and (not fn) code)
         (set! fn (hashtable-ref dbg-code-closures code #f))
         (unless fn (dbg-scan-env!) (set! fn (hashtable-ref dbg-code-closures code #f))))
-      (when (and fn (not c?))
+      (when fn
         ($put t ($kw "function") fn)
         ;; Its own name, and what it captured.
         (when (vector-ref d 0)
@@ -3083,11 +3093,7 @@
           (dict-each before (lambda (k v) ($put loc k v)))))
       (when (vector-ref d 0) ($put t ($kw "name") (vector-ref d 0)))
       (when (string? (vector-ref d 1)) ($put t ($kw "source") (vector-ref d 1)))
-      (cond [c?   ; as Janet's C functions are registered
-             ($put t ($kw "source") "src/core/debug.c")
-             ($put t ($kw "source-line") 376)
-             ($put t ($kw "source-column") 1)]
-            [(eq? (vector-ref d 1) 'none) (void)]
+      (cond [(eq? (vector-ref d 1) 'none) (void)]
             [(not (fx= (vector-ref e 2) 0))
              ($put t ($kw "source-line") (vector-ref e 2))
              ($put t ($kw "source-column") (vector-ref e 3))]
@@ -3096,7 +3102,7 @@
              ($put t ($kw "source-line") (car (vector-ref d 5)))
              ($put t ($kw "source-column") (cdr (vector-ref d 5)))])
       (when (or tail? (vector-ref d 2)) ($put t ($kw "tail") #t))
-      (if c? ($put t ($kw "c") #t) ($put t ($kw "locals") loc))
+      ($put t ($kw "locals") loc)
       t))
   ;; The tfk of the continuation holding fb's frames, or #f. k is that of the caller, the
   ;; running fiber's.
@@ -3115,7 +3121,7 @@
                     => (lambda (child) (make-tfk (jfiber-caller child) (fiber-base fb) 'waiting))]
                    [else #f]))]
           [else #f]))
-  (define-cfun ($debug-frames fb) (1 1 any)
+  (define-cfun ($debug/stack fb) (1 1 any)
     (define (frames tk)
       (guard (c [#t (when (trace-env-on? "JANETC_TRACE_DEBUG")
                       (guard (c2 [#t #f])
@@ -3123,13 +3129,19 @@
                           (display "janetc: debug/stack frames unavailable: " e)
                           (if (condition? c) (display-condition c e) (write c e))
                           (newline e))))
-                    '#()])
-        (list->vector
-          (map (lambda (fr) (dbg-frame-table (vector-ref fr 0) (vector-ref fr 1) (vector-ref fr 2)))
-               (tf-frames tk vector)))))
+                    '()])
+        (map (lambda (fr) (dbg-frame-table (vector-ref fr 0) (vector-ref fr 1) (vector-ref fr 2)))
+             (tf-frames tk vector))))
     ;; A macro that runs as a program is built is in no fiber: fiber/current is nil there.
     (unless (or (jfiber? fb) (and (eq? fb jnil) (not current-fiber))) (jfail "bad slot #0, expected fiber, got ~a" ($describe fb)))
-    (let ([tk (fiber-frames-k fb (call/cc (lambda (k) k)))]) (if tk (frames tk) '#())))
+    (let ([tk (fiber-frames-k fb (call/cc (lambda (k) k)))]) (list->jarray
+        (append
+          ;; Its own frame, on the running fiber, as Janet's C functions have one.
+          (if (eq? fb current-fiber)
+              (list ($table ($kw "c") #t ($kw "name") "debug/stack" ($kw "source") "src/core/debug.c"
+                            ($kw "source-line") 376 ($kw "source-column") 1))
+              '())
+          (if tk (frames tk) '())))))
   ;; debug/stacktrace: debug.c janet_stacktrace_ext, to (dyn :err). A failed fiber's trace
   ;; starts with those of the child fibers the error came through. The error line, printed when
   ;; a prefix is given, goes before the first frame, so a finished fiber has none.
@@ -3279,33 +3291,53 @@
     (case-lambda
       [(k) ($dyn k jnil)]
       [(k dflt) (let* ([e (current-env)] [v (if e (table-lookup e k jnil) jnil)])
-                  (cond [(not (eq? v jnil)) v]
-                        [(and (symbol? k) (hashtable-ref macro-table k #f))]
-                        [(and (symbol? k) (core-entry e k))]
-                        [else dflt]))]))
+                  ;; A macro of the program's own comes before the core one.
+                  (cond [(and (symbol? k) (or (eq? v jnil) (and (eq? v (tref $root-env k #f)) (not (jboot-macro k))))
+                              (hashtable-ref macro-table k #f))]
+                        [(eq? v jnil) dflt]
+                        [else v]))]))
   ;; What macex1 looks a form's head up with: dyn, but for lower.sls's init-ct-dyn!.
   (define ($janetc/macro-entry k) ($dyn k))
-  ;; The entry of a core name in env's root: made when first asked for, as $root-env has only
-  ;; those of the prelude's definitions. #f for another name. lower.sls knows the core macros.
-  (define core-macro-entry (lambda (k) #f))
-  (define (set-core-macro-entry! f) (set! core-macro-entry f))
-  (define (core-datum k)
-    (case k
-      [(math/pi) $math/pi] [(math/e) $math/e] [(math/inf) $math/inf] [(math/-inf) $math/-inf] [(math/nan) $math/nan]
-      [(math/int-min) $math/int-min] [(math/int-max) $math/int-max]
-      [(math/int32-min) $math/int32-min] [(math/int32-max) $math/int32-max]
-      [(stdout) $stdout] [(stderr) $stderr] [(stdin) $stdin]
-      [(module/cache) $module/cache] [(module/loading) $module/loading] [(janet/config-bits) $janet/config-bits]
-      [(make-image-dict) $make-image-dict] [(load-image-dict) $load-image-dict]
-      [else jnil]))
-  (define (core-entry env k)
-    (and env
-         (let loop ([t env]) (or (eq? t $root-env) (let ([p (jdict-proto t)]) (and p (loop p)))))
-         (begin (fill-core-registry!)
-                (let* ([v (tref $load-image-dict k (core-datum k))]
-                       [e (if (eq? v jnil) (core-macro-entry k) ($make-entry ($kw "value") v))])
-                  (when e (tset! $root-env k e))
-                  e))))
+  ;; root-env's kind: the entries of core names are made when first asked for, and all of them when
+  ;; something walks the table, which a program seldom does. lower.sls knows the core names that
+  ;; are not the runtime's (its macros and the prelude's definitions): other-entry gives the entry
+  ;; of one, or #f, and other-names their list.
+  (define other-entry (lambda (k) #f))
+  (define other-names (lambda () '()))
+  (define (set-core-entries! entry names) (set! other-entry entry) (set! other-names names))
+  ;; The core names of data.
+  (define (core-data)
+    (list
+      (cons 'math/pi $math/pi) (cons 'math/e $math/e) (cons 'math/inf $math/inf) (cons 'math/-inf $math/-inf)
+      (cons 'math/nan $math/nan) (cons 'math/int-min $math/int-min) (cons 'math/int-max $math/int-max)
+      (cons 'math/int32-min $math/int32-min) (cons 'math/int32-max $math/int32-max) (cons 'stdout $stdout)
+      (cons 'stderr $stderr) (cons 'stdin $stdin) (cons 'module/cache $module/cache)
+      (cons 'module/loading $module/loading) (cons 'janet/config-bits $janet/config-bits)
+      (cons 'default-peg-grammar $default-peg-grammar) (cons 'make-image-dict $make-image-dict)
+      (cons 'load-image-dict $load-image-dict)))
+  (define root-entries
+    (case-lambda
+      [(k dflt)
+       (if (symbol? k)
+           (begin
+             (fill-core-registry!)
+             (let* ([v (tref $load-image-dict k (cond [(assq k (core-data)) => cdr] [else jnil]))]
+                    [e (if (eq? v jnil) (other-entry k) ($make-entry ($kw "value") v))])
+               (if e (begin (tset! $root-env k e) e) dflt)))
+           dflt)]
+      [()
+       (jdict-kind-set! $root-env #t)
+       (fill-core-registry!)
+       (for-each
+         (lambda (k)
+           (unless (or (thas? $root-env k) (own-name? k)) (root-entries k #f)))
+         (append (map car (core-data)) (dict-keys $load-image-dict) (other-names)))]))
+  ;; The program's root environment table. Compiled code resolves names statically, so writing to
+  ;; it does not define anything there.
+  (define $root-env (new-table))
+  ;; Whether a name is janetc's, not Janet's.
+  (define (own-name? k)
+    (let ([s (symbol->string k)]) (and (fx> (string-length s) 7) (string=? (substring s 0 7) "janetc/"))))
   (define ($setdyn k v)
     (unless (ignored-key? k)
       (if (eq? v jnil) (tdelete! (ensure-env!) k) (tset! (ensure-env!) k v)))
@@ -3519,7 +3551,7 @@
     jnil)
   ;; The entry of a name in the environment of its module, or in the program's (env #f): compiled
   ;; code refers to its own scope's bindings wherever it runs.
-  (define (env-entry env name) (table-lookup (or env top-env) name jnil))
+  (define (env-entry env name) (jenv-ref (or env top-env) name))
   ;; The array holding a var that varfn made, for the forms after it (lower.sls, after-varfns).
   (define (jvar-ref env name)
     (let ([e (env-entry env name)]) (if (table? e) ($get e ($kw "ref")) jnil)))
@@ -3558,7 +3590,7 @@
     (define-values (core macros others needs) (apply values names))
     ;; varfn puts Janet's own entry of a core name in the environment.
     (define (core-entry? n e)
-      (let ([c (table-lookup $root-env n jnil)])
+      (let ([c ($get $root-env n)])
         (and (table? c) (for-all (lambda (k) (eqv? ($get e ($kw k)) ($get c ($kw k)))) '("value" "macro")) (not (jarray? ($get e ($kw "ref")))))))
     (define (entry n) (let ([e (env-entry env n)]) (and (table? e) (not (core-entry? n e)) e)))
     (define (macro? e) (jtruthy ($get e ($kw "macro"))))
@@ -4675,15 +4707,13 @@
   (define (bc-disasm def)
     (apply $struct (apply append (map (lambda (k) (list ($kw k) (bc-disasm-field def k))) bc-disasm-keys))))
   ;; A native closure has no bytecode: only the arity its arity mask shows is reported.
-  ;; &opt and & parameters both compile to a rest argument, so for such a function only
-  ;; :min-arity is known; a fixed-arity one also gets :arity, :max-arity and :vararg false.
+  ;; A variadic one is taken to have no optional parameters.
   (define (bc-native-disasm f)
     (let* ([m (jfn-mask f)]
            [lo (let loop ([i 0]) (if (or (logbit? i m) (fx> i 64)) i (loop (fx+ i 1))))]
            [hi (fx- (integer-length m) 1)])
-      (if (< m 0)
-          ($table ($kw "min-arity") lo)
-          ($table ($kw "arity") hi ($kw "min-arity") lo ($kw "max-arity") hi ($kw "vararg") #f))))
+      ($table ($kw "arity") (if (< m 0) lo hi) ($kw "min-arity") lo
+              ($kw "max-arity") (if (< m 0) 2147483647 hi) ($kw "vararg") (< m 0))))
   ;; A native closure whose source form the program recorded (janetc lowers `(jfn-source! f
   ;; thunk)` around top-level functions only when it uses disasm) is compiled to bytecode on
   ;; first disasm by Janet's compiler (janetc bytecode, installed in such programs); the thunk
@@ -5840,17 +5870,20 @@
       (let ([c ($net/accept l)])
         (unless (eq? c jnil) ($ev/go (lambda () (handler c))) (loop)))))
   ;; (net/server host port &opt handler type no-reuse)
-  (define ($net/server host port . opt)
-    (let* ([handler (if (pair? opt) (car opt) jnil)]
-           [type (if (fx>= (length opt) 2) (cadr opt) jnil)]
-           [l ($net/listen host port type (if (fx>= (length opt) 3) (caddr opt) jnil))])
-      (unless (eq? handler jnil)
-        (when (eq? (jsock-kind l) 'dgram) (jfail "handler not supported for :datagram servers"))
-        ($ev/go (lambda () ($net/accept-loop l handler)))
-        ;; As boot.janet: let the accept loop start before returning, so closing the
-        ;; server at once does not make the handler task report an error.
-        ($ev/sleep 0))
-      l))
+  (define $net/server
+    (case-lambda
+      [(host port) ($net/server host port jnil jnil jnil)]
+      [(host port handler) ($net/server host port handler jnil jnil)]
+      [(host port handler type) ($net/server host port handler type jnil)]
+      [(host port handler type no-reuse)
+       (let ([l ($net/listen host port type no-reuse)])
+         (unless (eq? handler jnil)
+           (when (eq? (jsock-kind l) 'dgram) (jfail "handler not supported for :datagram servers"))
+           ($ev/go (lambda () ($net/accept-loop l handler)))
+           ;; As boot.janet: let the accept loop start before returning, so closing the
+           ;; server at once does not make the handler task report an error.
+           ($ev/sleep 0))
+         l)]))
   ;; (net/address host port &opt type multi)
   (define-cfun ($net/address host port . opt) (2 4) (sandbox-assert sb-net-connect)
     (let* ([type (sock-type (if (pair? opt) (car opt) jnil) 'net/address)]
@@ -6060,19 +6093,23 @@
   ;; operator form. Captures go on a stack that is cut back whenever a branch fails, and
   ;; tagged captures are remembered for backref and backmatch.
   (define-record-type jpeg (fields pattern (mutable matcher)) (sealed #t) (nongenerative janet-peg))
-  (define peg-builtins
-    (let* ([g (new-table)]
-          [r (lambda (k v) (tset! g ($kw k) v))])
-      (for-each (lambda (e) (r (car e) (cadr e)))
-        '(("d" (range "09")) ("a" (range "az" "AZ")) ("w" (range "az" "AZ" "09"))
-          ("s" (set " \t\r\n\x0;\f\v")) ("h" (range "09" "af" "AF"))))
-      (for-each (lambda (c)
-                  (let ([base (tref g ($kw c) #f)])
-                    (r (string-upcase c) `(if-not ,base 1))
-                    (r (string-append c "+") `(some ,base))
-                    (r (string-append c "*") `(any ,base))))
-                '("d" "a" "w" "s" "h"))
+  ;; boot.janet's default-peg-grammar, in its order.
+  (define $default-peg-grammar
+    (let ([g (new-table)] [classes '("a" "d" "h" "s" "w")])
+      (define (each-class suffix form)
+        (for-each (lambda (c) (tset! g ($kw (string-append c suffix)) (form ($kw c)))) classes))
+      (for-each (lambda (c p) (tset! g ($kw c) p)) classes
+        '((range "az" "AZ") (range "09") (range "09" "af" "AF") (set " \t\r\n\x0;\f\v") (range "az" "AZ" "09")))
+      (for-each (lambda (c) (tset! g ($kw (string-upcase c)) `(if-not ,($kw c) 1))) classes)
+      (let ([both (lambda (suffix op) (each-class suffix (lambda (k) (list op k)))
+                    (for-each (lambda (c) (let ([k (string-upcase c)]) (tset! g ($kw (string-append k suffix)) (list op ($kw k))))) classes))])
+        (both "+" 'some)
+        (both "*" 'any))
       g))
+  (define root-grammar (tset! $root-env ($kw "peg-grammar") $default-peg-grammar))
+  ;; compile_peg: the rules (dyn :peg-grammar) names, when it is a table.
+  (define (peg-defaults) (let ([g ($dyn ($kw "peg-grammar"))]) (if (table? g) g #f)))
+  (define (default-rule defaults k) (if defaults (table-lookup defaults k #f) #f))
   (define (peg-pattern x) (if (jpeg? x) (jpeg-pattern x) x))
   (define-cfun ($peg/compile p) (1 1) (make-jpeg p (peg-compile p)))
   ;; Compilation turns a pattern into a matcher, (lambda (st i) ...) -> end index or #f, built
@@ -6087,7 +6124,7 @@
   (define-record-type pst (fields text end (mutable n) (mutable caps) (mutable tags) args backref? tagnums (mutable outer) (mutable newlines)) (sealed #t))
   (define (new-pst p text end args) (make-pst text end end '() '() args (cpeg-backref? p) (cpeg-tagnums p) '() #f))
   ;; constant?: the pattern holds no buffer or table, which might change after it is compiled.
-  (define-record-type cpeg (fields matcher backref? tagnums constant?) (sealed #t))
+  (define-record-type cpeg (fields matcher backref? tagnums constant? defaults) (sealed #t))
   (define (pst-push! st v tag)
     (pst-caps-set! st (cons v (pst-caps st)))
     (when (pst-backref? st) (pst-tags-set! st (cons (cons tag v) (pst-tags st)))))
@@ -6169,7 +6206,8 @@
 
   (define (peg-compile pat)
     (let ([rules (make-eq-hashtable)]   ; grammar table -> (key -> box of matcher)
-          [tagnums (new-table)] [backref? #f] [constant? #t])
+          [tagnums (new-table)] [backref? #f] [constant? #t]
+          [defaults (peg-defaults)] [used '()])   ; the default rules the pattern uses, (key . rule)
       ;; Tags are numbered from 1 in order of first use, as emit_tag; only (debug) shows them.
       (define (tag! k)
         (unless (thas? tagnums k)
@@ -6228,9 +6266,10 @@
                 [else (set! form p) (rule p gs (fx- chain 1))]))
         (let loop ([gs gs])
           (cond [(null? gs)
-                 (let ([b (tref peg-builtins k #f)])
+                 (let ([b (default-rule defaults k)])
                    (unless b (pfail "unknown rule"))
-                   (in peg-builtins b '()))]
+                   (unless (assq k used) (set! used (cons (cons k b) used)))
+                   (in defaults b '()))]
                 [(table-lookup (car gs) k #f) => (lambda (p) (in (car gs) p gs))]
                 [else (loop (cdr gs))])))
       ;; Matchers of one byte of a set, with the set as a vector of 256 booleans: what combines
@@ -6535,7 +6574,7 @@
                         (fx+ i w)))))]
             [(debug ??) peg-debug]
             [else (pfail "unknown special ~a" h)])))
-      (let ([m (c pat '())]) (make-cpeg m backref? tagnums constant?))))
+      (let ([m (c pat '())]) (make-cpeg m backref? tagnums constant? used))))
   ;; RULE_CAPTURE_NUM: base #f reads any Janet number literal, as scan-number.
   (define (peg-number s base)
     (if base
@@ -6555,13 +6594,17 @@
   (define (char-alphabetic-or-digit? ch) (or (char-alphabetic? ch) (char-numeric? ch)))
 
   ;; Plain (uncompiled) patterns are compiled on first use and, unless they can change,
-  ;; remembered while they live.
+  ;; remembered while they live and the default rules they use stay the same.
   (define compiled-patterns (make-weak-eq-hashtable))
   (define (peg-matcher p)
     (cond [(jpeg? p) (jpeg-matcher p)]
           [(not (or (pair? p) (vector? p) (struct? p))) (peg-compile p)]
-          [(hashtable-ref compiled-patterns p #f) => values]
+          [(let ([m (hashtable-ref compiled-patterns p #f)]) (and m (same-defaults? m) m)) => values]
           [else (let ([m (peg-compile p)]) (when (cpeg-constant? m) (hashtable-set! compiled-patterns p m)) m)]))
+  (define (same-defaults? m)
+    (let ([used (cpeg-defaults m)])
+      (or (null? used)
+          (let ([g (peg-defaults)]) (for-all (lambda (e) (eq? (default-rule g (car e)) (cdr e))) used)))))
   (define (peg-run p st start)
     (let ([r ((cpeg-matcher p) st start)])
       (and r (cons r (reverse (pst-caps st))))))
@@ -7360,8 +7403,17 @@
       (cond [(and env (not (string=? env ""))) env]
             [(and baked-janet (file-exists? baked-janet)) baked-janet]
             [else #f])))
-  ;; (dyn :syspath) at the start, as cli-main: the first entry of JANET_PATH, or Janet's default.
-  (define (put-syspath!) ($put $root-env ($kw "syspath") (default-syspath)))
+  ;; The dynamic bindings cli-main sets before it runs a program.
+  (define (put-cli-dyns!)
+    (define (set-dyn! k v) ($put $root-env ($kw k) v))
+    (define (env-var name) (let ([v (getenv name)]) (and v (not (string=? v "")) (from-native v))))   ; getenv-alias
+    (let ([color? (and (not (env-var "NO_COLOR")) (not (fx= 0 (c-isatty 1))) (not (fx= 0 (c-isatty 2))))])
+      (set-dyn! "syspath" (default-syspath))
+      (set-dyn! "profilepath" (or (env-var "JANET_PROFILE") jnil))
+      (set-dyn! "pretty-format" (if color? "%.20Q" "%.20q"))
+      (when color?
+        (set-dyn! "err-color" #t)
+        (set-dyn! "doc-color" #t))))
   ;; The call of the program's main function, set by its last top-level form, or #f.
   (define main-call #f)
   (define (jset-main! f) (set! main-call f))
@@ -7372,7 +7424,7 @@
     (default-signals!)
     (open-std-ports!)
     (fill-core-registry!)
-    (put-syspath!)
+    (put-cli-dyns!)
     (let ([cl (command-line)])
       (when (and (pair? cl) (string? (car cl)))
         ;; In the root environment, as cli-main puts them, so modules see them too.
@@ -7868,9 +7920,6 @@
       (dict-each s (lambda (k v) (tset! t k v)))
       (when p (jdict-proto-set! t ($struct/to-table p #t)))
       t))
-  ;; The program's root environment table. Compiled code resolves names statically, so this
-  ;; table is only a store: writing to it does not define anything.
-  (define $root-env (new-table))
   ;; As in Janet, the program's environment inherits from the root environment.
   (define top-env-proto ($table/setproto top-env $root-env))
   ;; table.c janet_table_proto_flatten: from t outward, each key as first met.
@@ -9134,12 +9183,6 @@
           [else (jfail "~a: expected core/file" who)]))
   (define-cfun ($os/isatty . f) (0 1 file)
     (not (fx= 0 (c-isatty (jfile-fd 'os/isatty (if (pair? f) (car f) $stdout))))))
-  ;; (janetc/builtin-names): the names of janetc's runtime builtins, sorted, as an array of
-  ;; symbols. janetc's root-env holds no bindings, so the CLI's tab completion lists these.
-  (define ($janetc/builtin-names)
-    (list->jarray
-      (list-sort (lambda (a b) (string<? (symbol->string a) (symbol->string b)))
-        (map car (runtime-builtins)))))
   ;; (janetc/tty op ...): the terminal primitives of the CLI's line editor, after shell.c (POSIX
   ;; only; on Windows :raw answers nil and the editor falls back to plain line reading).
   ;;   :raw         stdin to raw mode as shell.c's rawmode; the saved termios (a buffer), or nil
@@ -9673,7 +9716,7 @@
        backmatch to thru lenprefix readint line column unref capture-num sub til split nth
        only-tags matchsplice debug))
   (define (peg-op x) (let loop ([i 0]) (if (eq? (vector-ref peg-op-names i) x) i (loop (fx+ i 1)))))
-  (define (peg->bytecode pat)   ; pat has been through peg-compile, which reports its errors
+  (define (peg->bytecode pat defaults)   ; pat has been through peg-compile, which reports its errors and gives defaults
     (define (pfail fmt . args) (apply jfail (string-append "peg: " fmt) args))
     (let ([bc (make-vector 16 0)] [n 0] [consts '()] [nconst 0]
           [tags (new-table)] [nexttag 1] [depth 1024]
@@ -9807,9 +9850,7 @@
              (let ([found (lookup-chain g peg)])
                (if found
                    (resolve (car found) (cdr found) (fx- k 1))
-                   (let ([d (tref peg-builtins peg #f)])
-                     (unless d (pfail "unknown rule ~a" ($describe peg)))
-                     (resolve d g (fx- k 1)))))]
+                   (resolve (cdr (assq peg defaults)) g (fx- k 1))))]
             [else
              (let* ([tuple? (or (pair? peg) (vector? peg) (null? peg))]
                     [cached (if tuple? (tref (car g) peg #f) (let ([f (lookup-chain g peg)]) (and f (car f))))])
@@ -10533,7 +10574,7 @@
                      (loop (bitwise-arithmetic-shift-right u 8) (cons (bitwise-and u #xff) acc))))))]
         [(jpeg? x)   ; peg.c peg_marshal
          (byte! LB-ABSTRACT) (one 'core/peg)
-         (let-values ([(bc consts) (peg->bytecode (jpeg-pattern x))])
+         (let-values ([(bc consts) (peg->bytecode (jpeg-pattern x) (cpeg-defaults (jpeg-matcher x)))])
            (let ([len (vector-length bc)])   ; janet_marshal_size: push64
              (if (<= len #xf0)
                  (byte! len)
@@ -10867,10 +10908,10 @@
   ;; the prototype chain.
   (define ($env-lookup env)
     (unless (table? env) (jfail "bad slot #0, expected table, got ~a" ($describe env)))
-    (let ([out (sized-table (dict-size env))])
+    (let ([out (sized-table (dict-count env))])
       (let loop ([e env])
         (when e
-          (dict-each e
+          (made-each e
             (lambda (k entry)
               ;; An outer environment's value replaces an inner one's (janet_env_lookup_into).
               (when (symbol? k)
@@ -10878,13 +10919,11 @@
                              (let ([v (table-lookup entry ($kw "value") jnil)]) (if (eq? v jnil) (table-lookup entry ($kw "ref") jnil) v))
                              jnil)])
                   ($put out k v)))))
-          ;; janetc's root env holds no entries: core bindings live in the image registry.
-          ;; Reaching it stands for reaching Janet's core env, whose entries env-lookup lists.
+          ;; The registry has the values of the core names whose entries are not made.
           (if (eq? e $root-env)
               (begin
                 (fill-core-registry!)
                 (dict-each $load-image-dict (lambda (k v) (tset! out k v))))
               (loop (jdict-proto e)))))
       out))
-
-)
+  (jdict-kind-set! $root-env root-entries))
