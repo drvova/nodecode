@@ -6206,6 +6206,63 @@ sys.stdout.buffer.write(out)
   (gccollect)
   (check (empty? rows) (string (length rows) " rows of the session left are still held")))
 
+(deftest "a very long reply opens on its end, and a place kept in it on that place, before all of it is laid out; scrolled meanwhile, nothing shown moves"
+  (defn paragraph [turn p]
+    (case (% p 7)
+      3 (string "- item " turn "." p "\n- its next, long enough to wrap where the window is a narrow one, which this line is there to do\n\n  goes on")
+      5 (string "```sh\necho " turn "." p "\n\necho again\n```")
+      6 (string "| a | b |\n|---|---|\n| " turn "." p " | cell |")
+      (string "Paragraph " turn "." p " says **a thing** with `code`.")))
+  (defn shell [turns pin width]
+    (def model (m/make-model :session-id "s"))
+    (frame/update model (msg/window-size width 30))
+    (def state (ig/make-state))
+    (eachp [i paras] turns
+      (def [turn n] [(string "t" i) (* 10 i)])
+      (ig/append-history-rows state
+        [(ig/make-row {:kind :text :role "user" :text (string "prompt " i) :turn-id turn :hydrated true :at-ms 1700000000000 :log-position (+ n 1)})
+         (ig/make-row {:kind :text :role "assistant" :text (string/join (map |(paragraph i $) (range paras)) "\n\n")
+                       :turn-id turn :hydrated true :at-ms 1700000000000 :log-position (+ n 2)})]))
+    (put model :state state)
+    (when pin (put model :transcript-pin ["s" ;pin]))
+    (frame/render-state model)
+    model)
+  (defn tick [model] (frame/update model (msg/tick)))
+  (defn drawn [model] (while (or (not (frame/drawn? model)) (get-in model [:rewrap :seeking])) (tick model)) (frame/compose-frame model) model)
+  (defn settle [model] (while (model :rewrap) (tick model)) (frame/compose-frame model) model)
+  # The rows as drawn, but for the counts of the lines above, not known yet.
+  (defn rows [model] (map |(if (string/find "lines above" ($ 1)) "" (string ($ 1))) (m/band-window-visible (model :band))))
+  (defn held [model] (length (get-in model [:band :plains])))
+  (def turns [3 150 4 150])
+  (each [name pin width & steps]
+    [["at its end" nil 100]
+     ["at its end, up" nil 44 [:page-up] [:line-up 3] [:page-up]]
+     ["at its end, far up" nil 100 ;(seq [_ :range [0 9]] [:page-up]) [:line-down 2]]
+     ["at its top, down" [1] 100 [:page-down] [:line-down 5] ;(seq [_ :range [0 9]] [:page-down]) [:line-up 1]]
+     ["in a long reply, up and down" [12 40 0 1] 44 [:page-up] [:page-down] [:page-down] [:line-up 2]]
+     ["at its top, then its end" [1] 100 [:page-down] [:end]]
+     ["down in the last reply" [32 160 0 1] 100 [:page-up]]
+     ["at its end, up, at another width" nil 100 [:page-up] [:line-up 3] [:width 60] [:line-up 2]]]
+    (def model (drawn (shell turns pin width)))
+    (check (get-in model [:rewrap :work]) (string name ": shown while the rest is still to come"))
+    (def full (settle (shell turns pin width)))
+    (check (< (held model) (* 0.8 (held full))) (string/format "%s: %d rows laid out for it of %d" name (held model) (held full)))
+    (check (deep= (rows full) (rows model)) (string/format "%s: as it is drawn whole\n%s\n--\n%s" name (string/join (rows model) "\n") (string/join (rows full) "\n")))
+    (each [action n] steps
+      (each m [model full]
+        (if (= action :width)
+          (do (frame/update m (msg/window-size n 30)) ((if (= m full) settle drawn) m))
+          (frame/scroll-transcript m action n)))
+      (while (model :scrolls-due) (tick model)))
+    (drawn model)
+    (frame/compose-frame full)
+    (def shown (rows model))
+    (check (deep= (rows full) shown) (string/format "%s, scrolled: as in the whole\n%s\n--\n%s" name (string/join shown "\n") (string/join (rows full) "\n")))
+    (check (get-in model [:rewrap :work]) (string name ": scrolled while the rest is still to come"))
+    (settle model)
+    (check (deep= shown (rows model)) (string/format "%s: no row moved\n%s\n--\n%s" name (string/join shown "\n") (string/join (rows model) "\n")))
+    (check (deep= (get-in full [:band :plains]) (get-in model [:band :plains])) (string name ": every row a whole layout's"))))
+
 (deftest "the window title holds no mark that would turn its text round, and keeps what is drawn"
   (check (= "abc gnp.exe · nodecode" (view/compose-window-title "abc \u202Egnp.exe" :idle)) "a right-to-left override")
   (check (= "ab · nodecode" (view/compose-window-title "a\u2066\u200Fb\u2069\uFEFF" :idle)) "isolates, a direction mark, a byte order mark")

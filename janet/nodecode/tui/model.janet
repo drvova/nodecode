@@ -215,11 +215,13 @@
     (+ 1 (- (band-line-starts w to) (band-line-starts w (inc from))))))
 
 (defn- lines-above
-  "The count of W's lines over row TO, all of them: with `+' while turns
-  above its rows are still being laid out (:more-above)."
-  [w to]
-  (def n (band-rows-lines w 0 to))
-  [:hidden (if (w :more-above) (string n "+") n)])
+  "The count of W's lines over row TO, all of them or those from row FROM
+  on: with `+' while more of them are still being laid out: turns above W's
+  rows (:more-above), or for a FROM those under its first :more-above rows."
+  [w to &opt from]
+  (def n (band-rows-lines w (or from 0) to))
+  (def more (w :more-above))
+  [:hidden (if (and more (or (nil? from) (pos? more))) (string n "+") n)])
 
 (def band-short-rows
   "A band this short (a short window, or one under a docked panel) ends on
@@ -558,8 +560,10 @@
 
 (defn band-window-goto-top [w] (put w :summary-shown nil) (set-band-window-offset w 0))
 (defn band-window-goto-bottom [w] (set-band-window-offset w (band-window-max-offset w)))
-(defn band-window-at-bottom? "Whether the window shows the last row." [w]
-  (>= (band-window-offset w) (band-window-max-offset w)))
+(defn band-window-at-bottom?
+  "Whether the window shows the last row, none under W's still to be laid out."
+  [w]
+  (and (not (w :more-below)) (>= (band-window-offset w) (band-window-max-offset w))))
 
 (defn band-window-pinned
   "[START ROWS CONTENT-START CONTENT-ROWS] of the pinned prompt, or nil
@@ -742,7 +746,7 @@
     (when (pos? spacer) (array/push prefix (cond (= 1 hidden) [(dec content-start) 1]
                                                  # With no row of the prompt over it, the
                                                  # count is of all above, as with no pin.
-                                                 (pos? hidden) (if (pos? rows) [:hidden (band-rows-lines w after content-start)] (lines-above w content-start))
+                                                 (pos? hidden) (lines-above w content-start (when (pos? rows) after))
                                                  :spacer)))
     (set top content-start)
     (-= room (+ rows spacer)))

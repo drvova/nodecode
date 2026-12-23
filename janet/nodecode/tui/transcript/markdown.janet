@@ -225,6 +225,45 @@
   (when-let [m (peg/match ~(* (between 0 3 " ") (<- (+ (some "`") (some "~"))) (any " ") -1) line)]
     (and (= (in (m 0) 0) (fence 0)) (>= (length (m 0)) (fence 1)))))
 
+(def- cut-places
+  "The bytes of a text where a line starts at the margin past a blank one."
+  (peg/compile ~(any (+ (* "\n" (any (set " \t\r")) "\n" (not (set " \t\r\n")) ($) 1) 1))))
+
+(def- fence-lines
+  "The bytes where the lines start that open on a fence, after the marks of
+  an item or a quote too."
+  (peg/compile ~(any (+ (* (+ (> -1 "\n") (not (> -1 1))) ($) (any (+ (set " \t>.)*+-") :d)) (+ "```" "~~~")) 1))))
+
+(defn cut-at
+  "The byte of TEXT where a line starts that nothing above it has a part in,
+  as in the places markdown-llines settles on: at the margin, past a blank
+  line, in no fence.  The first with LINES lines above it, or with UP the
+  last with as many from it on; nil where there is none.  None is past a
+  fence that stands in a list item or a quote."
+  [text lines &opt up]
+  (defn line-at [from] (string/slice text from (or (string/find "\n" text from) (length text))))
+  (def places (peg/match cut-places text))
+  (def out @[])
+  (var fence nil)
+  (var i 0)
+  (each at [;(peg/match fence-lines text) math/inf]
+    # The places up to the fence's line, in no fence.
+    (while (<= (get places i math/inf) (min at (length text)))
+      (unless fence (array/push out (places i)))
+      (++ i))
+    (when (< at math/inf)
+      (def line (line-at at))
+      # One that stands in an item or a quote never closes here.
+      (if fence (when (fence-close? line fence) (set fence nil))
+        (set fence (or (fence-open-info line) [0 math/inf])))))
+  (var from (if up (length text) 0))
+  (var n (if up 1 0))
+  (find (fn [at]
+          (+= n (length (string/find-all "\n" (string/slice text (min at from) (max at from)))))
+          (set from at)
+          (>= n lines))
+        (if up (reverse! out) out)))
+
 (defn heading-marker-end "[marker-end level] for an ATX heading, else nil." [line]
   (when-let [m (peg/match ~(* (<- (between 1 6 "#")) (+ " " -1) ($)) line)]
     [(m 1) (length (m 0))]))

@@ -302,38 +302,44 @@
 
 (def- rewrap-first-seconds
   "How long it works at once while a session just opened has nothing to
-  show yet, or a key waits for the rows over those it has."
+  show yet, or a key waits for the rows past those it has."
   0.04)
 
 (defn drawn?
   "Whether the band shows MODEL's session as it stands: not so between a
-  session's opening, an /undo or a reconnect and its first turns laid out."
+  session's opening, an /undo or a reconnect and its first rows laid out."
   [model]
   (= (model :state) ((model :band) :of)))
 
-(defn- to-come?
-  "Whether turns above the first the band holds are still being laid out."
+(defn- near-place
+  "The place in MODEL's session the rows shown first are about, for a
+  :rewrap: :at its pin's, or nil for the end, with a window of rows to
+  scroll in on each side."
   [model]
-  (not (empty? (get-in model [:rewrap :waiting] []))))
+  (def h (model :term-height))
+  (def [_ position unit] (or (model :transcript-pin) []))
+  {:at (when position [position unit]) :before (if position h (* 2 h)) :after (if position (* 2 h) 0) :pieces @{}})
 
-(defn- enough?
-  "Whether the rows REFS own, those of the newest turns, can be shown while
-  the others are laid out: they reach over the window's top, or up to the
-  place pinned there."
-  [model refs]
-  (if-let [[_ position] (model :transcript-pin)]
-    (truthy? (find |(and (dictionary? $) ($ :log-position) (<= ($ :log-position) position)) refs))
-    (and (model :follow-bottom) (>= (length refs) (* 2 (model :term-height))))))
+(defn- seek
+  "Have R, MODEL's :rewrap, lay out at WIDTH the blocks about NEAR's place
+  (near-place's fields) before it goes on with the rest."
+  [model r width near]
+  (each k [:at :before :after :pieces] (put r k (near k)))
+  (defn blocks [] (lay/blocks-near (r :state) width (r :at) (r :before) (r :after) (r :pieces)))
+  (put r :near blocks)
+  (put r :seeking (fiber/new blocks :yei))
+  (when (with-scope model |(util/run-slice (r :seeking) rewrap-first-seconds)) (put r :seeking nil)))
 
 (defn- projected
   "MODEL's line table (layout/transcript-line-table) at WIDTH.  A long
   session is laid out in slices: at a new width it is drawn from drafts till
-  all of it is; one just opened shows its newest turns first.  :rewrap,
-  {:width :state :drafts :waiting :from :blocks :work}, WAITING the rows
-  never laid out before, FROM where those drawn begin (layout/laid-from),
-  WORK the fiber laying it out, as MODEL stood when it began.  Till there is
-  a window of it the band keeps what it showed of the same session, or is
-  empty."
+  all of it is; one just opened shows the rows about its place first.
+  :rewrap, {:width :state :drafts :work :then}, WORK the fiber laying
+  it out, as MODEL stood when it began (THEN); while a session is opening
+  also near-place's fields, :near giving their blocks (layout/blocks-near),
+  :seeking the fiber laying those out, till it is through, :above and
+  :below what is missing past them.  Till they are laid out the band keeps
+  what it showed of the same session, or is empty."
   [model width]
   (def state (model :state))
   (def band (model :band))
@@ -341,20 +347,28 @@
     (fn []
       (def was (when-let [r (model :rewrap)] (when (= state (r :state)) r)))
       (def kept (when (and was (= width (was :width)) (= (model :tool-detail) (get-in was [:then :tool-detail]))) was))
-      (def waiting (cond was (was :waiting) (not (drawn? model)) (lay/never-laid state)))
+      (def opening (or (not (drawn? model)) (get was :near)))
       (def r (or kept
-                 (when (and (not (state :opening)) (or waiting (not= width (band :width)))
+                 (when (and (not (state :opening)) (or opening (not= width (band :width)))
                             (> (lay/rows-to-lay state width) rewrap-rows))
-                   @{:width width :state state :drafts @{} :waiting waiting :then (table/clone model)
-                     :work (fiber/new (fn [] (lay/lay-out-blocks state width)) :yei)})))
-      (when r (put r :from (or (r :from) (lay/laid-from state (or (r :waiting) @{})))))
-      (def from (if r (r :from) (not (state :opening))))
-      (def blocks (if from (lay/project-state state :width width :drafts (get r :drafts) :from from) @[]))
-      (put model :rewrap (when (or (some |($ :draft-of) blocks) (not (empty? (get r :waiting [])))) (put r :blocks blocks)))
-      (def laid (lay/transcript-line-table blocks))
-      (cond (or (drawn? model) (= true from) (and from (enough? model (laid 2)))) (do (put band :of state) laid)
-            (= (model :session-id) (band :session)) (let [[lines plains refs facts] (band :given)] [lines plains refs (band :image-bands) facts])
-            (lay/transcript-line-table [])))))
+                   (def r @{:width width :state state :drafts @{} :then (table/clone model)
+                            :work (fiber/new (fn [] (lay/lay-out-blocks state width)) :yei)})
+                   (when opening (seek model r width (if (get was :near) was (near-place model))))
+                   r)))
+      # Followed to its end since: the rows shown are the end's.
+      (when (and r (r :near) (r :at) (model :follow-bottom) (nil? (model :transcript-pin)))
+        (seek model r width (near-place model)))
+      (def near (and r (r :near)))
+      (def [blocks above below]
+        (cond near (if (r :seeking) [nil (r :above) (r :below)] (near))
+              (state :opening) [nil]
+              [(lay/project-state state :width width :drafts (get r :drafts))]))
+      (put model :rewrap (when (or near (some |($ :draft-of) (or blocks []))) r))
+      (when r (put r :above above) (put r :below below))
+      (cond blocks (do (put band :of state) (put band :blocks blocks) (put band :near near) (lay/transcript-line-table blocks))
+            (and (= (model :session-id) (band :session)) (or (not near) (= width (band :width))))
+            (let [[lines plains refs facts] (band :given)] [lines plains refs (band :image-bands) facts])
+            (do (put band :of nil) (lay/transcript-line-table []))))))
 
 (defn render-state
   "Project the transcript at the band's text width, stack the live block
@@ -370,7 +384,8 @@
   (def band (model :band))
   (put band :width width)
   (put band :image-bands bands)
-  (put band :more-above (to-come? model))
+  (put band :more-above (get-in model [:rewrap :above]))
+  (put band :more-below (get-in model [:rewrap :below]))
   (when (drawn? model) (put band :session (model :session-id)))
   (var lines lines) (var plains plains) (var refs refs) (var facts facts)
   # The height it was laid out for is kept even when it drew nothing (a
@@ -409,14 +424,31 @@
   (when share
     (m/set-band-window-offset band (math/round (* share (length (or (band :refs) [])))))))
 
+(defn- block-owner [b] (let [row (b :row)] (if (row :group) (first (row :members)) row)))
+
+(defn- stands-at
+  "The row the band's block of OWNER opens on, or with END the one past it."
+  [band [owner end]]
+  (when-let [b (find |(= owner (block-owner $)) (band :blocks))]
+    (+ (b :at) (if end (length (b :lines)) 0))))
+
 (defn- rewrap-in-place
-  "Project MODEL again under the rows it shows, the rows above them wrapped
+  "Project MODEL again under the rows it shows, the rows about them wrapped
   anew, or laid out since: they and the marks on them stay where they are."
   [model]
-  (when-let [r (model :rewrap)] (put r :from nil))
   (def band (model :band))
   (def top (m/band-window-content-top band))
-  (keeping-place model |(render-state model))
+  # Rows laid out about a place stay as far from where their block opens:
+  # the last part of an answer from where it ends, as more of it comes above.
+  (def mark (when-let [_ (and (band :near) (not (model :follow-bottom)))
+                       b (find |(> (+ ($ :at) (length ($ :lines))) top) (band :blocks))]
+              [(block-owner b) (= :end (b :part))]))
+  (if mark
+    (let [offset (m/band-window-offset band) was (stands-at band mark)]
+      (put model :transcript-pin nil)
+      (render-state model)
+      (m/set-band-window-offset band (+ offset (- (or (stands-at band mark) was) was))))
+    (keeping-place model |(render-state model)))
   (select/move-marks model (- (m/band-window-content-top band) top)))
 
 (defn- lay-shown
@@ -427,69 +459,87 @@
     (def h (band :height))
     (seq [[start n] :in (filter |(and (indexed? $) (number? (first $))) (m/band-window-pieces band))]
       [(- start h) (+ start n h)]))
-  (while (when-let [r (model :rewrap)] (with-scope model |(lay/lay-near (r :blocks) (near) (r :width))))
+  (while (when-let [r (model :rewrap)] (with-scope model |(lay/lay-near ((model :band) :blocks) (near) (r :width))))
     (rewrap-in-place model)))
 
 (defn- lay-more
-  "Lay out more of MODEL's session for about SECONDS, and draw it once all
-  is done, or a turn more is that the band or a scroll waits for."
+  "Lay out more of MODEL's session for about SECONDS, and draw it once what
+  the band or a scroll waits for is done, then once all is."
   [model seconds]
   (def r (model :rewrap))
-  (def through (with-scope (r :then) |(util/run-slice (r :work) seconds)))
-  (when through (put model :rewrap nil))
-  (def from (when (and (not through) (r :waiting) (or (not (drawn? model)) (model :scrolls-due)))
-              (lay/laid-from (r :state) (r :waiting))))
-  (when (or through (not= from (r :from)))
+  (def seeking (r :seeking))
+  (when (with-scope (r :then) |(util/run-slice (or seeking (r :work)) seconds))
+    (if seeking (put r :seeking nil) (put model :rewrap nil))
     (rewrap-in-place model)
     true))
 
-(defn- over-top?
-  "Whether scroll ACTION of COUNT goes over the first row the band holds
-  while the turns above it are still to come."
+(defn- upward? [action] (truthy? (index-of action [:page-up :line-up :home])))
+
+(defn- rows-short
+  "The rows scroll ACTION of COUNT goes, where the band does not hold so
+  many that way and more are still to come; else nil."
   [model action count]
-  (and (to-come? model)
-       (when-let [n (case action :home math/inf :page-up ((model :band) :height) :line-up (or count 1))]
-         (< (m/band-window-offset (model :band)) n))))
+  (def band (model :band))
+  (def up (upward? action))
+  (def n (case action :home math/inf (or count (if (index-of action [:page-up :page-down]) (band :height) 1))))
+  (def missing (band (if up :more-above :more-below)))
+  (def held (if up (- (m/band-window-offset band) (or missing 0))
+              (- (band :base-count) (m/band-window-offset band) (band :height))))
+  (when (and missing (< held n)) n))
+
+(defn- seek-past
+  "Lay out N rows or more past those the band holds, UP or down."
+  [model n up]
+  (def r (model :rewrap))
+  (def held ((model :band) :base-count))
+  (seek model r (r :width) (merge {:at (r :at) :before (r :before) :after (r :after) :pieces (r :pieces)}
+                                  {(if up :before :after) (+ held (max n held))}))
+  (unless (r :seeking) (rewrap-in-place model)))
+
+(defn pin-transcript-bottom "Re-pin the follow and snap to the tail." [model]
+  (put model :scrolls-due nil)
+  (put model :transcript-pin nil)
+  (put model :follow-bottom true)
+  # The rows shown are about another place: the end's are laid out first.
+  (when ((model :band) :more-below) (render-state model))
+  (m/band-window-goto-bottom (model :band))
+  model)
 
 (defn scroll-transcript
   "Apply one scroll ACTION (:page-up :page-down :line-up :line-down :home
-  :end) and re-pin the follow when the window lands at the bottom.  One up
-  past the turns laid out so far waits for those above (scroll-due)."
+  :end) and re-pin the follow when the window lands at the bottom.  One
+  past the rows laid out so far waits for those there (scroll-due)."
   [model action &opt count]
   (def w (model :band))
-  (def up (index-of action [:page-up :line-up :home]))
-  (when (and up (not (model :scrolls-due)) (over-top? model action count)) (lay-more model rewrap-first-seconds))
-  (when (and up (or (model :scrolls-due) (over-top? model action count)))
-    (put model :scrolls-due [;(or (model :scrolls-due) []) [action count]])
+  (def up (upward? action))
+  (def due (when-let [due (model :scrolls-due)] (when (= up (upward? (get-in due [0 0]))) due)))
+  (put model :held-follow nil)
+  (when (= action :end) (break (pin-transcript-bottom model)))
+  (when-let [n (and (not due) (rows-short model action count))]
+    # A session's top is there once all of it is.
+    (unless (or (= n math/inf) (get-in model [:rewrap :seeking])) (seek-past model n up)))
+  (when (or due (rows-short model action count))
+    (put model :scrolls-due [;(or due []) [action count]])
     (break model))
   (put model :scrolls-due nil)
   (put model :transcript-pin nil)
-  (put model :held-follow nil)
   (case action
     :page-up (m/band-window-page w -1)
     :page-down (m/band-window-page w 1)
     :line-up (m/band-window-scroll w (- (or count 1)))
     :line-down (m/band-window-scroll w (or count 1))
-    :home (m/band-window-goto-top w)
-    :end (m/band-window-goto-bottom w))
+    :home (m/band-window-goto-top w))
   (put model :follow-bottom (m/band-window-at-bottom? w))
   model)
 
 (defn- scroll-due
-  "Make the scrolls that waited for the turns above (:scrolls-due), in
+  "Make the scrolls that waited for rows still to come (:scrolls-due), in
   order, as far as there are rows for them now."
   [model]
   (when-let [due (model :scrolls-due)]
     (put model :scrolls-due nil)
     (each [action count] due (scroll-transcript model action count))
     true))
-
-(defn pin-transcript-bottom "Re-pin the follow and snap to the tail." [model]
-  (put model :scrolls-due nil)
-  (put model :transcript-pin nil)
-  (put model :follow-bottom true)
-  (m/band-window-goto-bottom (model :band))
-  model)
 
 # ------------------------------------------------------------ the band rows
 

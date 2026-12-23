@@ -1814,18 +1814,14 @@
   [state width]
   (each item (reverse (projection-items state)) (item-block item width)))
 
-# A session just opened has no block at all: its newest turns show as soon
-# as they are laid out, the rest once all are (tui/frame).
+# A session just opened has no block at all: the blocks about the place it
+# opens at show as soon as they are laid out, the rest once all are
+# (tui/frame).
 
 (defn- item-rows [item] (if (item :group) (item :members) [item]))
 
 (defn- never-laid? [item]
   (nil? (if (item :group) (group-cache (first (item :members))) (block-cache item))))
-
-(defn never-laid
-  "The rows of STATE no block was ever laid out for, a set."
-  [state]
-  (tabseq [item :in (projection-items state) :when (never-laid? item) row :in (item-rows item)] row true))
 
 (defn rows-to-lay
   "About how many rows of STATE have no layout at WIDTH: those laid out at
@@ -1838,20 +1834,73 @@
              (sum (map |(let [t (string (or ($ :text) ""))] (+ 1 (length (string/find-all "\n" t)) (div (length t) width))) (item-rows item)))
              0)))))
 
-(defn laid-from
-  "Where the turns of STATE that can show begin, WAITING the set of rows to
-  be laid out in slices (those that are now go from it): true, all of them;
-  the row of the first prompt with nothing left to lay out from it on; or
-  nil, not one whole turn yet."
-  [state waiting]
-  (var from nil)
-  (each item (projection-items state)
-    (def rows (item-rows item))
-    (if (and (some waiting rows) (never-laid? item))
-      (set from nil)
-      (do (each row rows (put waiting row nil))
-        (when (and (nil? from) (user-prompt? item) (not (item :steer-p))) (set from item)))))
-  (if (empty? waiting) true from))
+(def- piece-lines "A part of an answer has as many lines at least: a shorter answer is laid out whole." 200)
+
+(defn- piece
+  "ROW's block at WIDTH, or of a long answer never laid out the block of a
+  part of it, LINES lines of its text or more: its first, or with UP its
+  last.  Kept in PIECES by row, so that a part once laid out stays."
+  [row width lines up pieces]
+  (def had (pieces row))
+  (if (and had (>= (had :asked) lines))
+    (merge (row-display-block (had :row) :width width) {:row row :part (had :part)})
+    (if-let [text (when (and (= :text (row :kind)) (= "assistant" (row :role)) (row :hydrated) (never-laid? row))
+                    (string/trim (string (row :text))))
+             asked (max lines piece-lines)
+             at (md/cut-at text asked up)]
+      (do (put pieces row {:asked asked :part (if up :end :start)
+                           :row (merge row {:text (if up (string/slice text at) (string/slice text 0 at))})})
+        (piece row width lines up pieces))
+      (do (put pieces row nil) (row-display-block row :width width)))))
+
+(defn blocks-near
+  "The blocks of STATE at WIDTH about a place, laid out before the others:
+  AT, [log-position unit] of a pin (tui/frame), or nil for the end.  BEFORE
+  and AFTER are the rows wanted on each side of it; where the conversation
+  ends short of AFTER, as many more before.  They open on the prompt they
+  answer.  PIECES, a table kept with the place, holds the parts of long
+  answers and how far up the blocks went, so that they never give way to
+  newer ones.  [blocks above below]: ABOVE and BELOW whether any more stand
+  there; ABOVE is the number of rows under which some are missing, the
+  prompt's where rows between it and the rest are."
+  [state width at before after pieces]
+  (def items (projection-items state))
+  (defn block [item lines up]
+    (if (item :group) (group-display-block item width) (piece item width lines up pieces)))
+  (def [position unit] (or at [math/inf 0]))
+  (def place (or (find-index (fn [item] (some |(>= (or ($ :log-position) -1) position) (item-rows item))) items) (length items)))
+  (def blocks @[])
+  # Down from the place, UNIT units into its block: each is of two lines of
+  # the text at most (a table's header, rule and first row, and the blank).
+  (var i place)
+  (var room (+ after (* 2 (or unit 0))))
+  (while (and (pos? room) (< i (length items)))
+    (def b (block (items i) room false))
+    (array/push blocks b)
+    (-= room (length (b :lines)))
+    (++ i)
+    (when (= :start (b :part)) (set room 0) (-- i)))
+  (def below (< i (length items)))
+  # Up from it.
+  (def missing (if at (max 0 room) 0))
+  (var room (+ before missing))
+  (var i place)
+  (var part false)
+  (while (and (not part) (pos? i) (or (pos? room) (> i (get pieces :top math/inf))))
+    (-- i)
+    (def b (block (items i) (max 1 room) true))
+    (array/insert blocks 0 b)
+    (-= room (length (b :lines)))
+    (set part (= :end (b :part))))
+  (put pieces :top i)
+  (defn prompt? [i] (let [item (items i)] (and (user-prompt? item) (not (item :steer-p)))))
+  (def asked (when (and (pos? i) (not (and (< i (length items)) (not part) (prompt? i)))) (find prompt? (range (dec i) -1 -1))))
+  (def lone (and asked (or part (< asked (dec i)))))
+  (when asked (array/insert blocks 0 (block (items asked) 1 false)))
+  [(filter |(not (empty? ($ :lines))) blocks)
+   (cond lone (length ((first blocks) :lines))
+         (or part (pos? (or asked i))) 0)
+   below])
 
 (defn- draft-block
   "ITEM's draft at WIDTH, or nil when its block is to be laid out for real;
@@ -1907,12 +1956,10 @@
 (defn project-state
   "Project STATE's conversation in order at WIDTH: one display block per
   item, queued prompts left to the status band.  With DRAFTS, a table kept
-  while the width stands, a block laid out at another width is a draft.
-  FROM, the row it begins at (`laid-from`'s), else at the first."
-  [state &named width drafts from]
+  while the width stands, a block laid out at another width is a draft."
+  [state &named width drafts]
   (def width (or width 80))
-  (def items (projection-items state))
-  (seq [item :in (array/slice items (if (dictionary? from) (or (index-of from items) 0) 0))
+  (seq [item :in (projection-items state)
         :let [b (or (and drafts (draft-block item width drafts)) (item-block item width))]
         :when (and b (not (empty? (b :lines))))]
     b))
