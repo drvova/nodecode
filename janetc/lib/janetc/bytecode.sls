@@ -337,6 +337,12 @@
     (when (and cur-scope (< (slot-envindex retslot) 0) (>= (slot-index retslot) 0))
       (ra-touch! (scope-ra cur-scope) (slot-index retslot))))
 
+  ;; A form recorded as the program was built can hold the core's own name of a macro or a
+  ;; function (lower.sls, core-sym) that nothing has asked this process for.
+  (define (note-core-name! sym)
+    (let* ([s (symbol->string sym)] [n (string-length s)])
+      (when (and (fx> n 5) (string=? (substring s 0 5) "core "))
+        (core-sym (string->symbol (substring s 5 n))))))
   ;; Global names, as janet_resolve_ext sees them in janetc's environment.
   (define (global-binding sym)
     (cond [(and finding (assq sym (analysis-tops finding))) => cdr]
@@ -347,7 +353,8 @@
                 (cond [(pair? (cdr p)) (cdr p)]
                       [(jarray? ($get (cdr p) ($kw "ref"))) (cons 'var ($get (cdr p) ($kw "ref")))]
                       [else (cons (if (jtruthy ($get (cdr p) ($kw "macro"))) 'macro 'def) ($get (cdr p) ($kw "value")))]))]
-          [else (call-with-values (lambda () (janetc-global (if (and cur-globals (not (core-public sym)) (core-name? sym)) (core-sym sym) sym) cur-env)) cons)]))
+          [else (note-core-name! sym)
+                (call-with-values (lambda () (janetc-global (if (and cur-globals (not (core-public sym)) (core-name? sym)) (core-sym sym) sym) cur-env)) cons)]))
   (define (resolve sym)
     (let loop ([scope cur-scope] [foundlocal #t] [unused #f])
       (if (not scope)
@@ -1876,6 +1883,7 @@
         (push-scope! (fxior SCOPE-FUNCTION SCOPE-TOP) "root")
         (value (make-fopts (fxior FOPTS-TAIL SLOTTYPE-ANY) (nil-slot)) form)
         (let ([def (pop-funcdef! 'thunk)])
+          (fdef-max-arity-set! def INT32-MAX)
           (optimize! def)
           (bc-make-function (->bcdef def) '#())))))
 

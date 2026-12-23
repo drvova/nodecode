@@ -5941,12 +5941,13 @@
                           (let ([r (reverse (cddr e))] [vars (bound-reads (cadr e))])
                             `(,(car e) ,(distinct (car e) (walk (cadr e))) ,@(map walk (reverse (cdr r))) ,(then-live vars (walk (car r)))))]
                          [(and debug-stack? (pair? e) (eq? (car e) '%form))
-                          (fluid-let ([reads '()] [live '()])
-                            (when (vector-ref cur-fn 2)
-                              (let ([known (vector-ref cur-fn 4)])   ; those of the forms before
-                                (describe-locals! cur-fn (cadr e) '())
-                                (vector-set! cur-fn 4 (append (vector-ref cur-fn 4) known))))
-                            (walk (cadr e)))]
+                          ;; Each form's thunk has the locals of that form.
+                          (let ([d (if (vector-ref cur-fn 2) (vector-copy cur-fn) cur-fn)])
+                            (fluid-let ([reads '()] [live '()] [cur-fn d] [thunk-fn (if (eq? cur-fn thunk-fn) d thunk-fn)])
+                              (when (vector-ref d 2)
+                                (vector-set! d 3 (vector-ref (new-fn #f #f #f) 3))
+                                (describe-locals! d (cadr e) '()))
+                              (walk (cadr e))))]
                          ;; A runtime procedure that runs a loop's function (loop-fn).
                          [(and (pair? e) (eq? (car e) '%rt)) `(,(builtin-ref (cadr e)) ,@(walk (cddr e)))]
                          [(and (pair? e) (memq (car e) '(%form %thunk-body))) (walk (cadr e))]
@@ -6131,7 +6132,8 @@
             [(and (not ct-env-building?) (memq k (prelude-public-names)))
              (let-values ([(kind v) (janetc-global k #f)])
                (and (eq? kind 'def)
-                    (if (core-dynamic? (mangle (core-sym k)))
+                    (if (let* ([s (symbol->string k)] [n (string-length s)])   ; *out* and the like
+                          (and (> n 2) (char=? (string-ref s 0) #\*) (char=? (string-ref s (- n 1)) #\*)))
                         ($make-entry ($kw "dyn") #t ($kw "value") v)
                         ($make-entry ($kw "value") v))))]
             [else #f]))

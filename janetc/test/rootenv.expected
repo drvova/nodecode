@@ -1,0 +1,601 @@
+% function 0 0 2147483647 true
+%= function macro 1 1 2147483647 true
+* function 0 0 2147483647 true
+*= function macro 1 1 2147483647 true
+*args* keyword dyn
+*current-file* keyword dyn
+*debug* keyword dyn
+*defdyn-prefix* keyword dyn
+*doc-color* keyword dyn
+*doc-width* keyword dyn
+*err* keyword dyn
+*err-color* keyword dyn
+*executable* keyword dyn
+*exit* keyword dyn
+*exit-value* keyword dyn
+*ffi-context* keyword dyn
+*flychecking* keyword dyn
+*lint-error* keyword dyn
+*lint-levels* keyword dyn
+*lint-warn* keyword dyn
+*macro-form* keyword dyn
+*macro-lints* keyword dyn
+*module-cache* keyword dyn
+*module-loaders* keyword dyn
+*module-loading* keyword dyn
+*module-make-env* keyword dyn
+*module-paths* keyword dyn
+*optimize* keyword dyn
+*out* keyword dyn
+*peg-grammar* keyword dyn
+*pretty-format* keyword dyn
+*profilepath* keyword dyn
+*redef* keyword dyn
+*repl-prompt* keyword dyn
+*syspath* keyword dyn
+*task-id* keyword dyn
++ function 0 0 2147483647 true
+++ function macro 1 1 1 false
++= function macro 1 1 2147483647 true
+- function 0 0 2147483647 true
+-- function macro 1 1 1 false
+-= function macro 1 1 2147483647 true
+-> function macro 1 1 2147483647 true
+->> function macro 1 1 2147483647 true
+-?> function macro 1 1 2147483647 true
+-?>> function macro 1 1 2147483647 true
+/ function 0 0 2147483647 true
+/= function macro 1 1 2147483647 true
+< function 0 0 2147483647 true
+<= function 0 0 2147483647 true
+= function 0 0 2147483647 true
+> function 0 0 2147483647 true
+>= function 0 0 2147483647 true
+abstract? cfunction
+accumulate function 3 3 3 false
+accumulate2 function 2 2 2 false
+all function 2 2 2147483647 true
+all-bindings function 0 2 2 false
+all-dynamics function 0 2 2 false
+and function macro 0 0 2147483647 true
+any? function 1 1 1 false
+apply function 1 1 2147483647 true
+array cfunction
+array/clear cfunction
+array/concat cfunction
+array/ensure cfunction
+array/fill cfunction
+array/insert cfunction
+array/join cfunction
+array/new cfunction
+array/new-filled cfunction
+array/peek cfunction
+array/pop cfunction
+array/push cfunction
+array/remove cfunction
+array/slice cfunction
+array/trim cfunction
+array/weak cfunction
+array? function 1 1 1 false
+as-> function macro 2 2 2147483647 true
+as-macro function macro 1 1 2147483647 true
+as?-> function macro 2 2 2147483647 true
+asm cfunction
+assert function macro 1 2 2 false
+assertf function macro 2 2 2147483647 true
+bad-compile function 3 5 5 false
+bad-parse function 2 2 2 false
+band function 0 0 2147483647 true
+blshift function 0 0 2147483647 true
+bnot function 1 1 1 false
+boolean? function 1 1 1 false
+bor function 0 0 2147483647 true
+brshift function 0 0 2147483647 true
+brushift function 0 0 2147483647 true
+buffer cfunction
+buffer/bit cfunction
+buffer/bit-clear cfunction
+buffer/bit-set cfunction
+buffer/bit-toggle cfunction
+buffer/blit cfunction
+buffer/clear cfunction
+buffer/fill cfunction
+buffer/format cfunction
+buffer/format-at cfunction
+buffer/from-bytes cfunction
+buffer/new cfunction
+buffer/new-filled cfunction
+buffer/popn cfunction
+buffer/push cfunction
+buffer/push-at cfunction
+buffer/push-byte cfunction
+buffer/push-float32 cfunction
+buffer/push-float64 cfunction
+buffer/push-string cfunction
+buffer/push-uint16 cfunction
+buffer/push-uint32 cfunction
+buffer/push-uint64 cfunction
+buffer/push-word cfunction
+buffer/slice cfunction
+buffer/trim cfunction
+buffer? function 1 1 1 false
+bundle/add function 2 4 4 false
+bundle/add-bin function 2 4 4 false
+bundle/add-directory function 2 3 3 false
+bundle/add-file function 2 4 4 false
+bundle/add-manpage function 2 3 3 false
+bundle/install function 1 1 2147483647 true
+bundle/installed? function 1 1 1 false
+bundle/list function 0 0 0 false
+bundle/manifest function 1 1 1 false
+bundle/prune function 0 0 0 false
+bundle/reinstall function 1 1 2147483647 true
+bundle/replace function 2 2 2147483647 true
+bundle/topolist function 0 0 0 false
+bundle/uninstall function 1 1 1 false
+bundle/update-all function 0 0 2147483647 true
+bundle/whois function 1 1 1 false
+bxor function 0 0 2147483647 true
+bytes? cfunction
+cancel function 2 2 2 false
+case function macro 1 1 2147483647 true
+catseq function macro 1 1 2147483647 true
+cfunction? function 1 1 1 false
+chr function macro 1 1 1 false
+cli-main function 1 1 1 false
+cmp function 2 2 2 false
+comp function 0 0 2147483647 true
+compare function 2 2 2 false
+compare< function 0 0 2147483647 true
+compare<= function 0 0 2147483647 true
+compare= function 0 0 2147483647 true
+compare> function 0 0 2147483647 true
+compare>= function 0 0 2147483647 true
+compif function macro 2 3 3 false
+compile cfunction
+complement function 1 1 1 false
+comptime function macro 1 1 1 false
+compwhen function macro 1 1 2147483647 true
+cond function macro 0 0 2147483647 true
+coro function macro 0 0 2147483647 true
+count function 2 2 2147483647 true
+curenv function 0 1 1 false
+debug function 0 1 1 false
+debug/arg-stack cfunction
+debug/break cfunction
+debug/fbreak cfunction
+debug/lineage cfunction
+debug/stack cfunction
+debug/stacktrace cfunction
+debug/step cfunction
+debug/unbreak cfunction
+debug/unfbreak cfunction
+debugger function 1 2 2 false
+debugger-env table
+debugger-on-status function 1 3 3 false
+dec function 1 1 1 false
+deep-not= function 2 2 2 false
+deep= function 2 2 2 false
+def- function macro 1 1 2147483647 true
+default function macro 2 2 2 false
+default-peg-grammar table
+defdyn function macro 1 1 2147483647 true
+defer function macro 1 1 2147483647 true
+defglobal function 2 2 2 false
+defmacro function macro 1 1 2147483647 true
+defmacro- function macro 1 1 2147483647 true
+defn function macro 1 1 2147483647 true
+defn- function macro 1 1 2147483647 true
+delay function macro 0 0 2147483647 true
+describe cfunction
+dictionary? cfunction
+disasm cfunction
+distinct function 1 1 1 false
+div function 0 0 2147483647 true
+doc function macro 0 1 1 false
+doc* function 0 1 1 false
+doc-format function 1 4 4 false
+doc-of function 1 1 1 false
+dofile function 1 1 2147483647 true
+drop function 2 2 2 false
+drop-until function 2 2 2 false
+drop-while function 2 2 2 false
+dyn cfunction
+each function macro 2 2 2147483647 true
+eachk function macro 2 2 2147483647 true
+eachp function macro 2 2 2147483647 true
+edefer function macro 1 1 2147483647 true
+eflush cfunction
+empty? function 1 1 1 false
+env-lookup cfunction
+eprin cfunction
+eprinf cfunction
+eprint cfunction
+eprintf cfunction
+error function 1 1 1 false
+errorf function 1 1 2147483647 true
+eval function 1 2 2 false
+eval-string function 1 2 2 false
+even? function 1 1 1 false
+every? function 1 1 1 false
+extreme function 2 2 2 false
+false? function 1 1 1 false
+fiber-fn function macro 1 1 2147483647 true
+fiber/can-resume? cfunction
+fiber/current cfunction
+fiber/getenv cfunction
+fiber/last-value cfunction
+fiber/maxstack cfunction
+fiber/new cfunction
+fiber/root cfunction
+fiber/setenv cfunction
+fiber/setmaxstack cfunction
+fiber/status cfunction
+fiber? function 1 1 1 false
+file/close cfunction
+file/flush cfunction
+file/lines function 1 1 1 false
+file/open cfunction
+file/read cfunction
+file/seek cfunction
+file/tell cfunction
+file/temp cfunction
+file/write cfunction
+filter function 2 2 2 false
+find function 2 3 3 false
+find-index function 2 3 3 false
+first function 1 1 1 false
+flatten function 1 1 1 false
+flatten-into function 2 2 2 false
+flush cfunction
+flycheck function 1 1 2147483647 true
+for function macro 3 3 2147483647 true
+forever function macro 0 0 2147483647 true
+forv function macro 3 3 2147483647 true
+freeze function 1 1 1 false
+frequencies function 1 1 1 false
+from-pairs function 1 1 1 false
+function? function 1 1 1 false
+gccollect cfunction
+gcinterval cfunction
+gcsetinterval cfunction
+generate function macro 1 1 2147483647 true
+gensym cfunction
+geomean function 1 1 1 false
+get function 2 3 3 false
+get-in function 2 3 3 false
+getline cfunction
+getproto cfunction
+group-by function 2 2 2 false
+has-key? function 2 2 2 false
+has-value? function 2 2 2 false
+hash cfunction
+idempotent? function 1 1 1 false
+identity function 1 1 1 false
+if-let function macro 2 3 3 false
+if-not function macro 2 3 3 false
+if-with function macro 2 3 3 false
+import function macro 1 1 2147483647 true
+import* function 1 1 2147483647 true
+in function 2 3 3 false
+inc function 1 1 1 false
+index-of function 2 3 3 false
+indexed? cfunction
+int? cfunction
+interleave function 0 0 2147483647 true
+interpose function 2 2 2 false
+invert function 1 1 1 false
+juxt function macro 0 0 2147483647 true
+juxt* function 0 0 2147483647 true
+keep function 2 2 2147483647 true
+keep-syntax function 2 2 2 false
+keep-syntax! function 2 2 2 false
+keys function 1 1 1 false
+keyword cfunction
+keyword/slice cfunction
+keyword? function 1 1 1 false
+kvs function 1 1 1 false
+label function macro 1 1 2147483647 true
+last function 1 1 1 false
+length function 1 1 1 false
+lengthable? cfunction
+let function macro 1 1 2147483647 true
+load-image function 1 1 1 false
+load-image-dict table
+loop function macro 1 1 2147483647 true
+macex function 1 2 2 false
+macex1 function 1 2 2 false
+maclintf function 2 2 2147483647 true
+make-env function 0 1 1 false
+make-image function 1 1 1 false
+make-image-dict table
+map function 2 2 2147483647 true
+mapcat function 2 2 2147483647 true
+marshal cfunction
+match function macro 1 1 2147483647 true
+math/-inf number
+math/abs cfunction
+math/acos cfunction
+math/acosh cfunction
+math/asin cfunction
+math/asinh cfunction
+math/atan cfunction
+math/atan2 cfunction
+math/atanh cfunction
+math/cbrt cfunction
+math/ceil cfunction
+math/cos cfunction
+math/cosh cfunction
+math/e number
+math/erf cfunction
+math/erfc cfunction
+math/exp cfunction
+math/exp2 cfunction
+math/expm1 cfunction
+math/floor cfunction
+math/frexp cfunction
+math/gamma cfunction
+math/gcd cfunction
+math/hypot cfunction
+math/inf number
+math/int-max number
+math/int-min number
+math/int32-max number
+math/int32-min number
+math/lcm cfunction
+math/ldexp cfunction
+math/log cfunction
+math/log-gamma cfunction
+math/log10 cfunction
+math/log1p cfunction
+math/log2 cfunction
+math/nan number
+math/next cfunction
+math/pi number
+math/pow cfunction
+math/random cfunction
+math/rng cfunction
+math/rng-buffer cfunction
+math/rng-int cfunction
+math/rng-uniform cfunction
+math/round cfunction
+math/seedrandom cfunction
+math/sin cfunction
+math/sinh cfunction
+math/sqrt cfunction
+math/tan cfunction
+math/tanh cfunction
+math/trunc cfunction
+max function 0 0 2147483647 true
+max-of function 1 1 1 false
+mean function 1 1 1 false
+memcmp cfunction
+merge function 0 0 2147483647 true
+merge-into function 1 1 2147483647 true
+merge-module function 2 5 5 false
+min function 0 0 2147483647 true
+min-of function 1 1 1 false
+mod function 0 0 2147483647 true
+module/add-file-extension function 2 2 2 false
+module/add-paths function 2 2 2 false
+module/add-syspath function 1 1 1 false
+module/cache table
+module/expand-path cfunction
+module/find function 1 2 2 false
+module/loaders table
+module/loading table
+module/paths array
+module/value function 2 3 3 false
+nan? function 1 1 1 false
+nat? cfunction
+native cfunction
+neg? function 1 1 1 false
+next function 1 2 2 false
+nil? function 1 1 1 false
+not cfunction
+not= function 0 0 2147483647 true
+number? function 1 1 1 false
+odd? function 1 1 1 false
+one? function 1 1 1 false
+or function macro 0 0 2147483647 true
+pairs function 1 1 1 false
+parse function 1 1 1 false
+parse-all function 1 1 1 false
+parser/byte cfunction
+parser/clone cfunction
+parser/consume cfunction
+parser/eof cfunction
+parser/error cfunction
+parser/flush cfunction
+parser/has-more cfunction
+parser/insert cfunction
+parser/new cfunction
+parser/produce cfunction
+parser/state cfunction
+parser/status cfunction
+parser/where cfunction
+partial function 1 1 2147483647 true
+partition function 2 2 2 false
+partition-by function 2 2 2 false
+peg/compile cfunction
+peg/find cfunction
+peg/find-all cfunction
+peg/match cfunction
+peg/replace cfunction
+peg/replace-all cfunction
+pos? function 1 1 1 false
+postwalk function 2 2 2 false
+pp function 1 1 1 false
+prewalk function 2 2 2 false
+prin cfunction
+prinf cfunction
+print cfunction
+printf cfunction
+product function 1 1 1 false
+prompt function macro 1 1 2147483647 true
+propagate function 2 2 2 false
+protect function macro 0 0 2147483647 true
+put function 3 3 3 false
+put-in function 3 3 3 false
+quit function 0 1 1 false
+range cfunction
+reduce function 3 3 3 false
+reduce2 function 2 2 2 false
+repeat function macro 1 1 2147483647 true
+repl function 0 5 5 false
+require function 1 1 2147483647 true
+resume function 1 2 2 false
+return function 1 2 2 false
+reverse function 1 1 1 false
+reverse! function 1 1 1 false
+root-env table
+run-context function 1 1 1 false
+sandbox cfunction
+scan-number cfunction
+seq function macro 1 1 2147483647 true
+setdyn cfunction
+short-fn function macro 1 2 2 false
+signal cfunction
+slice cfunction
+slurp function 1 1 1 false
+some function 2 2 2147483647 true
+sort function 1 2 2 false
+sort-by function 2 2 2 false
+sorted function 1 2 2 false
+sorted-by function 2 2 2 false
+spit function 2 3 3 false
+stderr core/file
+stdin core/file
+stdout core/file
+string cfunction
+string/ascii-lower cfunction
+string/ascii-upper cfunction
+string/bytes cfunction
+string/check-set cfunction
+string/find cfunction
+string/find-all cfunction
+string/format cfunction
+string/from-bytes cfunction
+string/has-prefix? cfunction
+string/has-suffix? cfunction
+string/join cfunction
+string/repeat cfunction
+string/replace cfunction
+string/replace-all cfunction
+string/reverse cfunction
+string/slice cfunction
+string/split cfunction
+string/trim cfunction
+string/triml cfunction
+string/trimr cfunction
+string? function 1 1 1 false
+struct cfunction
+struct/getproto cfunction
+struct/proto-flatten cfunction
+struct/rawget cfunction
+struct/to-table cfunction
+struct/with-proto cfunction
+struct? function 1 1 1 false
+sum function 1 1 1 false
+symbol cfunction
+symbol/slice cfunction
+symbol? function 1 1 1 false
+table cfunction
+table/clear cfunction
+table/clone cfunction
+table/getproto cfunction
+table/new cfunction
+table/proto-flatten cfunction
+table/rawget cfunction
+table/setproto cfunction
+table/to-struct cfunction
+table/weak cfunction
+table/weak-keys cfunction
+table/weak-values cfunction
+table? function 1 1 1 false
+tabseq function macro 2 2 2147483647 true
+take function 2 2 2 false
+take-until function 2 2 2 false
+take-while function 2 2 2 false
+thaw function 1 1 1 false
+thaw-keep-keys function 1 1 1 false
+toggle function macro 1 1 1 false
+trace cfunction
+tracev function macro 1 1 1 false
+true? function 1 1 1 false
+truthy? function 1 1 1 false
+try function macro 2 2 2 false
+tuple cfunction
+tuple/brackets cfunction
+tuple/join cfunction
+tuple/setmap cfunction
+tuple/slice cfunction
+tuple/sourcemap cfunction
+tuple/type cfunction
+tuple? function 1 1 1 false
+type cfunction
+unless function macro 1 1 2147483647 true
+unmarshal cfunction
+untrace cfunction
+update function 3 3 2147483647 true
+update-in function 3 3 2147483647 true
+use function macro 0 0 2147483647 true
+values function 1 1 1 false
+var- function macro 1 1 2147483647 true
+varfn function macro 1 1 2147483647 true
+varglobal function 2 2 2 false
+walk function 2 2 2 false
+warn-compile function 3 5 5 false
+when function macro 1 1 2147483647 true
+when-let function macro 1 1 2147483647 true
+when-with function macro 1 1 2147483647 true
+with function macro 1 1 2147483647 true
+with-dyns function macro 1 1 2147483647 true
+with-env function macro 1 1 2147483647 true
+with-syms function macro 1 1 2147483647 true
+with-vars function macro 1 1 2147483647 true
+xprin cfunction
+xprinf cfunction
+xprint cfunction
+xprintf cfunction
+yield function 0 1 1 false
+zero? function 1 1 1 false
+zipcoll function 2 2 2 false
+true
+== dyns
+:args array
+:executable string
+:peg-grammar table
+:pretty-format string
+:syspath string
+:args array
+:current-file string
+:source string
+"%.20q"
+== entries
+true
+nil
+true
+3
+true
+<function accumulate>
+true
+(def f :private "(f x)\n\n" (fn f [x] x))
+<function mq>
+3
+4
+(if 1 nil (do 2))
+== peg
+(false "grammar error in :foo, unknown rule")
+(true @["x"])
+(true @["y"])
+(true @["y" "y" "y" "y"])
+(true @["y" "y"])
+(true @["y" "y" "y" "y"])
+(false "grammar error in :main, unknown rule")
+(false "grammar error in :d, unknown rule")
+(false "grammar error in :w, unknown rule")
+(false "grammar error in :d, unknown rule")
+(true nil)
+(true @[])
+"grammar error in :zz, unknown rule"

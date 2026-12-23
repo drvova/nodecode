@@ -3127,7 +3127,8 @@
              ($put t ($kw "source-line") (car (vector-ref d 5)))
              ($put t ($kw "source-column") (cdr (vector-ref d 5)))])
       (when (or tail? (vector-ref d 2)) ($put t ($kw "tail") #t))
-      ($put t ($kw "locals") loc)
+      ;; The thunk of a form without local names has none (its funcdef has no symbolmap).
+      (unless (and (vector-ref d 2) (null? (vector-ref d 4))) ($put t ($kw "locals") loc))
       t))
   ;; The tfk of the continuation holding fb's frames, or #f. k is that of the caller, the
   ;; running fiber's.

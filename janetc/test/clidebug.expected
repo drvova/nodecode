@@ -1,0 +1,319 @@
+== -d -p prog.janet -> 0
+start
+@[6 8 10]
+:fiber
+"too big 6"
+:function
+@{a 3 b 3 total 6}
+@ acc @[6 8 10] i 3 n 5}
+@[3 3 6 6 true "too big 6" <cfunction string>]
+3
+5
+
+
+nil
+@[(add 2 0 1) (movn 3 2) (gtim 4 3 5) (jmpno 4 6) (ldc 5 0) (push2 5 3) (ldc 6 1) (call 5 6) (err 5) (mulim 4 3 2) (ret 4)]
+nil
+nil
+@{:function <function main-loop> :locals @ acc @[6 8 10] i 3 n 5} :name "main-loop" :pc 10 :slots @[5 @[6 8 10] @[6 8 10] 3 true 3 3 <function helper> <cfunction array/push>] :source "prog.janet" :source-column 21 :source-line 10}
+3
+<function foo>
+@{}
+nil
+nil
+<function foo>
+nil
+after
+
+
+nil
+nil
+nil
+end
+-- stderr
+error: too big 6
+  in helper [prog.janet] on line 4, column 5
+  in main-loop [prog.janet] on line 10, column 21
+  in thunk [prog.janet] (tail call) on line 16, column 1
+entering debug[1] - (quit) to exit
+error: too big 6
+  in helper [prog.janet] on line 4, column 5
+  in main-loop [prog.janet] on line 10, column 21
+  in thunk [prog.janet] (tail call) on line 16, column 1
+
+  signal:     too big 6
+  status:     error
+  function:   helper [prog.janet]
+  constants:  @["too big " <cfunction string>]
+  slots:      @[3 3 6 6 true "too big 6" <cfunction string>]
+
+   1: (defn helper [a b]
+   2:   (def total (+ a b))
+   3:   (when (> total 5)
+ > 4:     (error (string "too big " total)))
+   5:   (* total 2))
+   6: 
+   7: (defn main-loop [n]
+   8:   (var acc @[])
+
+   add 2 0 1            # line 2, column 14
+   movn 3 2             # line 2, column 3
+   gtim 4 3 5           # line 3, column 9
+   jmpno 4 6            # line 3, column 3
+   ldc 5 0              # line 4, column 12
+   push2 5 3           
+   ldc 6 1             
+   call 5 6            
+ > err 5                # line 4, column 5
+   mulim 4 3 2          # line 5, column 3
+   ret 4               
+
+
+(defn helper [a b]
+  (def total (+ a b))
+  (when (> total 5)
+    (error (string "too big " total)))
+  (* total 2))
+
+(defn main-loop [n]
+  (var acc @[])
+  (for i 0 n
+    (array/push acc (helper i 3)))
+  acc)
+
+(print "start")
+(def data (main-loop 3))
+(pp data)
+(main-loop 5)
+(print "after")
+(helper 9 9)
+(print "end")
+
+error: inner
+  in foo [<anonymous>] on line 15, column 14
+  in thunk [<anonymous>] (tail call) on line 16, column 1
+entering debug[2] - (quit) to exit
+
+  signal:     inner
+  status:     error
+  function:   foo [<anonymous>]
+  constants:  @["inner"]
+  slots:      @["inner"]
+
+   ldc 0 0              # line 15, column 14
+ > err 0               
+
+exiting debug[2]
+exiting debug[1]
+error: too big 18
+  in helper [prog.janet] on line 4, column 5
+  in thunk [prog.janet] (tail call) on line 18, column 1
+entering debug[1] - (quit) to exit
+error: too big 18
+  in helper [prog.janet] on line 4, column 5
+  in thunk [prog.janet] (tail call) on line 18, column 1
+set 11 breakpoints in <function helper>
+exiting debug[1]
+== -d -p prog.janet -> 0
+@{x 3 y 4}
+nil
+@{a 12 x 3 y 4}
+:here
+@[3 4 12 12 :here nil nil nil nil]
+nil
+nil
+nil
+go big 11
+nil
+:dead
+nil
+@{a 42 x 6 y 7}
+nil
+:here
+nil
+nil
+nil
+@{.break @{:doc "(.break)\n\nSet breakpoint at the current pc." :value <function .break>} .breakall @{:doc "(.breakall &opt n)\n\nSet breakpoints on all instructions in the current function." :value <function .breakall>} .bytecode @{:doc "(.bytecode &opt n)\n\nGet the bytecode for the current function." :value <function .bytecode>} .clear @{:doc "(.clear)\n\nClear the current breakpoint." :value <function .clear>} .clearall @{:doc "(.clearall &opt n)\n\nClear all breakpoints on the current function." :value <function .clearall>} .disasm @{:doc "(.disasm &opt n)\n\nGets the assembly for the current function." :value <function .disasm>} .fiber @{:doc "(.fiber)\n\nGet the current fiber being debugged." :value <function .fiber>} .fn @{:doc "(.fn &opt n)\n\nGet the current function." :value <function .fn>} .frame @{:doc "(.frame &opt n)\n\nShow a stack frame" :value <function .frame>} .locals @{:doc "(.locals &opt n)\n\nShow local bindings" :value <function .locals>} .next @{:doc "(.next &opt n)\n\nGo to the next breakpoint." :value <function .next>} .nextc @{:doc "(.nextc &opt n)\n\nGo to the next breakpoint, clearing the current breakpoint." :value <function .nextc>} .ppasm @{:doc "(.ppasm &opt n)\n\nPretty prints the assembly for the current function." :value <function .ppasm>} .signal @{:doc "(.signal)\n\nGet the current signal being debugged." :value <function .signal>} .slot @{:doc "(.slot &opt nth frame-idx)\n\nGet the value of the nth slot." :value <function .slot>} .slots @{:doc "(.slots &opt n)\n\nGet an array of slots in a stack frame." :value <function .slots>} .source @{:doc "(.source &opt n)\n\nShow the source code for the function being debugged." :value <function .source>} .stack @{:doc "(.stack)\n\nPrint the current fiber stack." :value <function .stack>} .step @{:doc "(.step &opt n)\n\nExecute the next n instructions." :value <function .step>} _ @{:value <cycle 0>} :debug-level 1 :fiber <fiber ADDR> :resume-value 77}
+nil
+"big 41"
+nil
+:dead
+<function .fn>
+nil
+nil
+@{n 2}
+:here
+nil
+@{a 2 x 1 y 2}
+
+
+nil
+{:arity 2 :bytecode @[(mul 2 0 1) (movn 3 2) (ldc 4 0) (sig 5 4 2) (subim 4 3 1) (movn 6 4) (gtim 7 6 10) (jmpno 7 5) (ldc 8 1) (push2 8 6) (ldc 8 2) (tcall 8) (push2 3 6) (mktup 8) (ret 8)] :constants @[:here "big " <cfunction string>] :defs @[] :environments @[] :max-arity 2 :min-arity 2 :name "g" :slotcount 9 :source "prog.janet" :sourcemap @[(2 10) (2 3) (3 3) (3 3) (4 10) (4 3) (5 7) (5 3) (6 5) (6 5) (6 5) (6 5) (7 5) (7 5) (7 5)] :structarg false :symbolmap @[(0 15 0 x) (0 15 1 y) (1 15 3 a) (5 15 6 b)] :vararg false}
+nil
+@[(0 -1) (2 1)]
+-- stderr
+debug: 
+  in g [prog.janet] on line 2, column 3
+  in thunk [prog.janet] (tail call) on line 10, column 14
+entering debug[1] - (quit) to exit
+cleared breakpoint in <function g> at pc=3
+set breakpoint in <function g> at pc=3
+
+  signal:     
+  status:     debug
+  function:   g [prog.janet]
+  constants:  @[:here "big " <cfunction string>]
+  slots:      @[3 4 12 12 :here nil nil nil nil]
+
+   1: (defn g [x y]
+   2:   (def a (* x y))
+ > 3:   (debug :here)
+   4:   (def b (- a 1))
+   5:   (if (> b 10)
+   6:     (string "big " b)
+   7:     [a b]))
+
+   mul 2 0 1            # line 2, column 10
+*  movn 3 2             # line 2, column 3
+   ldc 4 0              # line 3, column 3
+*> sig 5 4 2           
+   subim 4 3 1          # line 4, column 10
+   movn 6 4             # line 4, column 3
+   gtim 7 6 10          # line 5, column 7
+   jmpno 7 5            # line 5, column 3
+   ldc 8 1              # line 6, column 5
+   push2 8 6           
+   ldc 8 2             
+   tcall 8             
+   push2 3 6            # line 7, column 5
+   mktup 8             
+   ret 8               
+
+exiting debug[1]
+debug: 
+  in g [prog.janet] on line 3, column 3
+  in thunk [prog.janet] (tail call) on line 12, column 5
+entering debug[1] - (quit) to exit
+set 15 breakpoints in <function g>
+cleared breakpoint in <function g> at pc=5
+
+  signal:     
+  status:     debug
+  function:   g [prog.janet]
+  constants:  @[:here "big " <cfunction string>]
+  slots:      @[6 7 42 42 41 nil 41 nil nil]
+
+    1: (defn g [x y]
+    2:   (def a (* x y))
+    3:   (debug :here)
+    4:   (def b (- a 1))
+ >  5:   (if (> b 10)
+    6:     (string "big " b)
+    7:     [a b]))
+    8: (defn h [n] (map |(g $ 2) (range n)))
+    9: (debug/fbreak g 1)
+
+*  mul 2 0 1            # line 2, column 10
+*  movn 3 2             # line 2, column 3
+*  ldc 4 0              # line 3, column 3
+*  sig 5 4 2           
+*  subim 4 3 1          # line 4, column 10
+   movn 6 4             # line 4, column 3
+*> gtim 7 6 10          # line 5, column 7
+*  jmpno 7 5            # line 5, column 3
+*  ldc 8 1              # line 6, column 5
+*  push2 8 6           
+*  ldc 8 2             
+*  tcall 8             
+*  push2 3 6            # line 7, column 5
+*  mktup 8             
+*  ret 8               
+
+cleared 15 breakpoints in <function g>
+exiting debug[1]
+debug: 
+  in h [prog.janet] on line 8, column 13
+  in thunk [prog.janet] (tail call) on line 14, column 5
+entering debug[1] - (quit) to exit
+exiting debug[1]
+debug: here
+  in g [prog.janet] (tail call) on line 3, column 3
+  in thunk [prog.janet] (tail call) on line 14, column 5
+entering debug[1] - (quit) to exit
+debug: here
+  in g [prog.janet] (tail call) on line 3, column 3
+  in thunk [prog.janet] (tail call) on line 14, column 5
+exiting debug[1]
+== prog.janet -> 0
+:nil
+1
+1@[4 8 nil nil]@{n 4}
+@["g"]
+2
+9
+-- stderr
+== -d -s -> 0
+banner
+repl:1:> repl:2:(> repl:3:(> repl:4:(> <function g>
+repl:5:> nil
+repl:6:> @{x 3 y 4}
+nil
+@[3 4 12 12 nil nil]
+nil
+nil
+:here
+:debug
+nil
+"go 11"
+repl:7:> nil
+nil
+nil
+nil
+nil
+
+
+nil
+{:arity 0 :bytecode @[(ldc 0 0) (err 0)] :constants @["at the prompt"] :defs @[] :environments @[] :max-arity 2147483647 :min-arity 0 :name "thunk" :slotcount 1 :source "<anonymous>" :sourcemap @[(1 1) (1 1)] :structarg false :vararg false}
+nil
+3
+29
+repl:8:> -- stderr
+debug: 
+  in g [repl] on line 2, column 3
+  in thunk [repl] (tail call) on line 6, column 15
+entering debug[1] - (quit) to exit
+
+  signal:     
+  status:     debug
+  function:   g [repl]
+  constants:  @[:here]
+  slots:      @[3 4 12 12 nil nil]
+
+   mul 2 0 1            # line 2, column 10
+*  movn 3 2             # line 2, column 3
+ > ldc 4 0              # line 3, column 3
+   sig 5 4 2           
+   subim 4 3 1          # line 4, column 3
+   ret 4               
+
+cleared breakpoint in <function g> at pc=2
+exiting debug[1]
+debug: 
+  in g [repl] on line 2, column 3
+  in thunk [repl] (tail call) on line 7, column 1
+entering debug[1] - (quit) to exit
+set 6 breakpoints in <function g>
+cleared breakpoint in <function g> at pc=2
+cleared 6 breakpoints in <function g>
+exiting debug[1]
+debug: here
+  in g [repl] on line 3, column 3
+  in thunk [repl] (tail call) on line 7, column 1
+entering debug[1] - (quit) to exit
+error: at the prompt
+  in thunk [<anonymous>] (tail call) on line 1, column 1
+entering debug[2] - (quit) to exit
+error: at the prompt
+  in thunk [<anonymous>] (tail call) on line 1, column 1
+exiting debug[2]
+exiting debug[1]

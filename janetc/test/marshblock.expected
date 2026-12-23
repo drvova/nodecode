@@ -1,0 +1,16 @@
+(3 1)
+(201 1)
+(3 1)
+4
+(3 1)
+@[(0 nil) (1 1) (2 2)]
+@[(0 nil) (1 1) (2 2)]
+@[(0 0) (1 10) (2 20)]
+@[0 1 2]
+@[@[(:upvalue 0 1 i)] @[(:upvalue 0 1 i)] @[(:upvalue 0 1 i)]]
+@[(20 27) (20 23) (20 36) (20 36) (20 36) (20 36) (21 25) (21 25) (21 25)]
+@[(ldc 1 0) (eq 2 0 1) (jmpno 2 3) (ldi 1 1) (ret 1) (ldc 3 1) (eq 1 0 3) (jmpno 1 3) (ldi 3 2) (ret 3) (ldi 3 3) (ret 3)]
+@[(clo 1 0) (push2 1 0) (ldc 2 0) (call 3 2) (movn 1 3) (ldn 2) (next 3 1 2) (movn 2 3) (jmpni 2 8) (in 3 1 2) (movn 4 3) (push 4) (ldc 5 1) (call 3 5) (next 2 1 2) (jmp -7) (retn)]
+@[(clo 1 0) (push2 1 0) (ldc 2 0) (tcall 2)]
+@[(clo 1 0) (push 0) (ldc 2 0) (call 3 2) (push2 1 3) (ldc 2 1) (tcall 2)]
+@[(push 0) (ldc 1 0) (call 2 1) (push 2) (ldc 3 1) (call 1 3) (movn 2 1) (ldn 3) (next 1 2 3) (movn 3 1) (jmpni 3 25) (in 1 2 3) (movn 4 1) (push 4) (call 1 0) (movn 5 1) (ldc 1 2) (push2 4 1) (ldc 6 3) (call 1 6) (ldc 7 4) (eq 6 4 7) (jmpno 6 6) (push 5) (ldc 8 5) (call 7 8) (movn 1 7) (jmp 2) (movn 1 5) (ldc 6 6) (push2 6 1) (ldc 7 7) (call 6 7) (next 3 2 3) (jmp -24) (retn)]

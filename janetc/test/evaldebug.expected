@@ -1,0 +1,36 @@
+:function nil
+:number 4
+:string "bad 6"
+function=:function locals=@[(r ()) (x 5) (z 6)] name="foo" pc=8 slots=@[5 nil () 6 6 true "bad 6" <cfunction string>] source="f.janet" source-column=68 source-line=1 
+function=:function name="thunk" pc=3 slots=@[5 :function] source="f.janet" source-column=1 source-line=3 
+:function nil
+:number 4
+:number 0
+7
+:tuple (1 2)
+9
+10
+:string "could not find method :+ for 1 or :r+ for nil"
+function=:function locals=@[(x 1)] pc=1 slots=@[1 nil nil] source="f.janet" source-column=14 source-line=11 
+function=:function name="thunk" pc=4 slots=@[:function (1 2) :function] source="f.janet" source-column=1 source-line=11 
+:string "deep"
+function=:function locals=@[(f :function) (n 0)] name="f" pc=4 slots=@[0 :function true "deep" nil nil] source="f.janet" source-column=31 source-line=12 
+function=:function locals=@[(f :function) (n 1)] name="f" pc=7 slots=@[1 :function false 0 nil nil] source="f.janet" source-column=51 source-line=12 
+function=:function locals=@[(f :function) (n 2)] name="f" pc=7 slots=@[2 :function false 1 nil nil] source="f.janet" source-column=51 source-line=12 tail=true 
+:function nil
+:tuple (1 nil 2)
+:tuple (1 nil nil)
+16
+:string "bad 10error"
+:function nil
+:struct {:a 1 :b 3}
+:nil nil
+:tuple (1 {:a 1 :b 3} 2 3)
+:number 3
+:string "can not convert string \"x\" to 64 bit signed integer"
+function=:function name="thunk" pc=4 slots=@["%d" <cfunction string/format>] source="f.janet" source-column=1 source-line=23 
+:string "expected string, symbol, keyword, array, tuple, table, struct or buffer, got 3"
+function=:function name="thunk" pc=1 slots=@[3 nil] source="f.janet" source-column=1 source-line=24 
+:doc "(foo x &opt y & r)\n\ndocs"; :private true; :source-form (defn- foo "docs" :zz [x &opt y & r] (def z (+ x 1)) (when (> z 3) (error (string "bad " z))) (* z 2)); :source-map ("f.janet" 1 1); :zz true; 
+:doc "(mm a & body)\n\n"; :macro true; :source-form (defmacro mm [a & body] (quasiquote (do (def q (unquote a)) (unquote (splice body))))); :source-map ("f.janet" 4 1); 
+:ref @[1]; :source-map ("f.janet" 6 1); 

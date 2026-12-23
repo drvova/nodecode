@@ -1,0 +1,44 @@
+9
+function=:function locals=@[(n 3) (total 9)] name="work" pc=16 slots=@[3 nil 2 2 9 3 false 2 :function 4] source="debugvm.janet" source-column=3 source-line=21 
+function=:function locals=@[] pc=3 slots=@[3 :function nil] source="debugvm.janet" source-column=34 source-line=24 
+nil
+(17 @[3 nil 2 2 9 0 false 2 :function 4] 22)
+nil
+(18 @[3 nil 2 2 9 0 18 2 :function 4] 22)
+nil
+(19 @[3 nil 2 2 9 0 18 18 :function 4] 23)
+nil
+(20 @[3 nil 2 2 9 0 18 18 :function "!"] 23)
+nil
+(21 @[3 nil 2 2 9 0 18 18 :function "!"] 23)
+nil
+(22 @[3 nil 2 2 9 0 18 18 :function <cfunction string>] 23)
+("18!" 19)
+(false "cannot resume fiber with status :dead")
+:dead
+19
+nil
+function=:function locals=@[(a 0) (b 2)] name="add" pc=1 slots=@[0 2 2 nil nil nil] source="debugvm.janet" source-column=17 source-line=16 
+function=:function locals=@[(i 0) (n 2) (total 0)] name="work" pc=12 slots=@[2 nil 2 2 0 0 true 0 :function nil] source="debugvm.janet" source-column=24 source-line=20 
+function=:function locals=@[] pc=3 slots=@[2 :function nil] source="debugvm.janet" source-column=34 source-line=29 
+5
+("10!" 24)
+24
+nil
+function=:function locals=@[(n 1)] name="work" pc=5 slots=@[1 nil 2 2 nil nil nil nil nil nil] source="debugvm.janet" source-column=3 source-line=19 tail=true 
+function=:function locals=@[(l @[3]) (q 5) (x 3)] name="inner" pc=5 slots=@[3 @[3] <cfunction array/push> nil nil] source="debugvm.janet" source-column=36 source-line=38 tail=true 
+nil
+function=:function locals=@[(l @[3]) (q 5) (x 3)] name="inner" pc=6 slots=@[3 @[3] nil nil nil] source="debugvm.janet" source-column=44 source-line=38 tail=true 
+8
+@[3]
+c=true name="debug/stack" source="src/core/debug.c" source-column=1 source-line=376 
+function=:function locals=@[] name="show" pc=3 slots=@[:fiber nil :function nil <cfunction debug/stack> nil] source="debugvm.janet" source-column=46 source-line=5 
+function=:function locals=@[] name="vis" pc=4 slots=@[<cfunction fiber/current> :fiber :function] source="debugvm.janet" source-column=14 source-line=41 
+c=true name="debug/stack" source="src/core/debug.c" source-column=1 source-line=376 
+function=:function locals=@[] name="show" pc=3 slots=@[:fiber nil :function nil <cfunction debug/stack> nil] source="debugvm.janet" source-column=46 source-line=5 
+function=:function locals=@[] name="vis" pc=4 slots=@[<cfunction fiber/current> :fiber :function] source="debugvm.janet" source-column=14 source-line=41 
+(false "could not find breakpoint")
+(false "invalid bytecode offset")
+(true nil)
+@[(0 nil) (1 1) (2 2)]
+2

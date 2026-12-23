@@ -1,0 +1,52 @@
+# debug/step, breakpoints by function and by source position, and the frames of debug/stack with
+# their :pc, :slots and :locals, in a compiled program. The names gensym makes are left out, and
+# the frames of the program's own top-level forms, which are not bytecode.
+(defn show [fb]
+  (each fr (filter |(not= "thunk" ($ :name)) (debug/stack fb))
+    (each k (sorted (keys fr))
+      (def v (fr k))
+      (prin k "=")
+      (prinf "%q " (case k
+                     :function (type v)
+                     :locals (sort-by first (filter |(not (or (string/has-prefix? "_" ($ 0)) (fiber? ($ 1)))) (pairs v)))
+                     :slots (map |(if (index-of (type $) [:function :fiber]) (type $) $) v)
+                     v)))
+    (print)))
+(var counter 10)
+(defn add [a b] (def s (+ a b)) (set counter (+ counter s)) s)
+(defn work [n &opt k]
+  (default k 2)
+  (var total 0)
+  (for i 0 n (+= total (add i k)))
+  (yield total)
+  (def t2 (* total 2))
+  (string t2 "!"))
+(def fb (fiber/new (fn [] (def r (work 3)) [r counter]) :yde))
+(pp (resume fb)) (show fb)
+(for i 0 8 (if (index-of (fiber/status fb) [:error :dead]) (break)) (pp (debug/step fb i)) (def s (first (debug/stack fb))) (when s (pp [(s :pc) (map |(if (function? $) :function $) (s :slots)) (s :source-line)])))
+(pp (protect (resume fb))) (pp (fiber/status fb)) (pp counter)
+(debug/fbreak add 1)
+(def fb (fiber/new (fn [] (def r (work 2)) [r counter]) :yde))
+(pp (resume fb)) (show fb)
+(debug/unfbreak add 1)
+(pp (resume fb)) (pp (resume fb)) (pp counter)
+(debug/break "debugvm.janet" 20 25)
+(def fb (fiber/new (fn [] (work 1)) :yde))
+(pp (resume fb)) (show fb)
+(debug/unbreak "debugvm.janet" 20 25)
+(let [q 5 l @[]]
+  (defn inner [x] (array/push l x) (debug) (+ x q))
+  (def fb (fiber/new |(inner $) :yd))
+  (resume fb 3) (show fb) (pp (debug/step fb)) (show fb) (pp (resume fb)) (pp l))
+(defn vis [] (show (fiber/current)) nil)
+(vis)
+(do (vis) 3)
+# A break by position in a function made later, and a position no function has.
+(pp (protect (debug/break "nowhere.janet" 1 1)))
+(pp (protect (debug/fbreak work 1000)))
+(pp (protect (debug/step fb)))
+# Each turn of a loop has its own variables, and closures of one activation share theirs.
+(def fs (seq [i :range [0 3] :let [k (if (= i 0) nil i)]] (fn [] [i k])))
+(pp (map |($) fs))
+(defn pair [] (var n 0) [(fn [] (++ n)) (fn [] n)])
+(let [[up now] (pair)] (up) (up) (pp (now)))
