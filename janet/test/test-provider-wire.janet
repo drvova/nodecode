@@ -262,6 +262,15 @@
   (check (find |(= :fallback ($ :kind)) events))
   (check (= "slow_start" (provider/failover-trigger {:slow-start true :provider-error "x"}))))
 
+(deftest "a backup the config names no provider or no model for is never asked, and the next one is"
+  (reset)
+  (mock-cfg "anthropic" "m1" {"failover" {"chain" [1 {"model" "m-only"} {"provider" "mock2"} {"provider" "mock2" "model" 7} {"provider" "mock2" "model" "b1"}]}})
+  (array/push (m :script) {:status 400 :body `{"error":{"message":"no such model"}}`})
+  (array/push (m2 :script) {:text "from the backup"})
+  (check (= "from the backup" (text-of (provider/complete (provider/target) "sys" @[(user "hi")] @[] (fn [_])))))
+  (check (= 1 (length (m :requests))) "no model nobody named is asked of the default provider")
+  (check (deep= @["b1"] (map |(get-in $ [:json "model"]) (m2 :requests))) (string/format "%j" (map |(get-in $ [:json "model"]) (m2 :requests)))))
+
 (deftest "a room's press skips an attempt waiting for its first token"
   (reset)
   (mock-cfg "anthropic" "m1" {"failover" {"chain" [{"provider" "mock2" "model" "b1"}] "first_token_seconds" 0}})

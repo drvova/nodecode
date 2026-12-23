@@ -1906,10 +1906,7 @@
                         ids (map first provider/failover-trigger-catalog)]
                     (unless (or chain on) (refuse 400 "invalid_request" "chain or on is required"))
                     (when chain
-                      (unless (and (indexed? chain)
-                                   (all |(and (dictionary? $)
-                                              (all (fn [k] (and (string? ($ k)) (not (util/blank? ($ k))))) ["provider" "model"]))
-                                        chain))
+                      (unless (and (indexed? chain) (all |(and (dictionary? $) (not (provider/backup-flaw $))) chain))
                         (refuse 400 "invalid_request" "chain must be an array of {provider, model}")))
                     (when on
                       (unless (and (indexed? on) (all |(index-of $ ids) on))
@@ -1926,7 +1923,7 @@
        (fn [req]
          (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "failover test is a POST"))
          # Asked all at once: the test takes as long as its slowest backup.
-         (def probes (seq [b :in (provider/backup-chain)] [b (test-backup b)]))
+         (def probes (seq [b :in (provider/backup-chain) :unless (provider/backup-flaw b)] [b (test-backup b)]))
          @{"results" (seq [[b ch] :in probes :let [[ok reason seconds] (ev/take ch)]]
                        @{"provider" (b "provider") "model" (b "model") "ok" ok
                          "reason" (or reason :null) "seconds" seconds})}))

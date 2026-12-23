@@ -384,9 +384,14 @@
 (defn- chain-pairs [state] (seq [b :in (or (and state (state "chain")) [])] {"provider" (b "provider") "model" (b "model")}))
 
 (defn- without-model
-  "CHAIN, pairs as chain-pairs gives them, less MDL of provider P."
-  [chain p mdl]
-  (filter |(not (and (= ($ "provider") p) (= ($ "model") mdl))) chain))
+  "[CHAIN SAID]: STATE's chain to write back less MDL of provider P.  An
+  entry no turn could use goes too, for the gateway refuses a chain that
+  holds one: SAID says so of those beside MDL, empty where there are none."
+  [state p mdl]
+  (def others (filter |(not (and (= ($ "provider") p) (= ($ "model") mdl))) (chain-pairs state)))
+  (def [flawed kept] (map |(filter $ others) [provider/backup-flaw |(not (provider/backup-flaw $))]))
+  [kept (if (empty? flawed) ""
+          (string " · took out " (util/plural (length flawed) "backup") " with no provider or model too"))])
 
 (defn- effort-dropped-text
   "What a pick's line adds when its answer V says the rung set before it
@@ -399,15 +404,18 @@
 (defn- leave-backups
   "Take [provider model] TOKENS, now the main model, out of the backup
   chain: a backup equal to the main model fails as it does.  THEN gets
-  (model left), LEFT true when the chain held it and lets it go."
+  (model left), LEFT what the pick's line says when the chain held it and
+  lets it go."
   [model tokens then]
   (api-call model "GET" "/api/gateway/failover" nil
             (fn [model v]
-              (def chain (if (v :error) [] (chain-pairs v)))
-              (def left (without-model chain (tokens 0) (tokens 1)))
-              (if (= (length left) (length chain)) (then model false)
-                (api-call model "POST" "/api/gateway/failover" {"chain" left}
-                          (fn [model r] (then model (not (r :error)))))))))
+              (def held (find |(= tokens [($ "provider") ($ "model")]) (if (v :error) [] (chain-pairs v))))
+              (if (nil? held) (then model nil)
+                (let [[chain said] (without-model v ;tokens)]
+                  (api-call model "POST" "/api/gateway/failover" {"chain" chain}
+                            (fn [model r]
+                              (then model (unless (r :error)
+                                            (string " (taken out of the backups: a backup must be another model)" said))))))))))
 
 (defn unsaved-default
   "Why the default a pick moves too was not saved, from the route's answer
@@ -450,7 +458,7 @@
               said (string (cond (= lands :default) (string "Default model: " shown)
                                  already (string "Already on " shown (if moved ": new sessions start on it now too" ""))
                                  (string "Model: " shown (if moved ", for new sessions too" "")))
-                           (if left " (taken out of the backups: a backup must be another model)" "")
+                           (or left "")
                            (effort-dropped-text v))
               unsaved (unsaved-default v)
               held (and quiet (not unsaved))]
@@ -707,9 +715,11 @@
 
 (defn backup-name
   "Backup B ({\"provider\" \"model\"}) as MODEL-ROWS (the picker's own rows)
-  name its model, the id where they do not list it."
+  name its model, the id where they do not list it; one with no model by
+  its provider."
   [b model-rows]
-  (or (get (find |(deep= ($ :value) [(b "provider") (b "model")]) (or model-rows [])) :label) (b "model")))
+  (or (get (find |(deep= ($ :value) [(b "provider") (b "model")]) (or model-rows [])) :label)
+      (find |(not (or (= :null $) (util/blank? $))) [(b "model") (b "provider")] "unnamed")))
 
 (defn backup-rows
   "The rows only /models' Backup tab shows, over STATE -- the failover
@@ -728,7 +738,8 @@
       [;(seq [[i b] :pairs (or (state "chain") [])]
           (own :label (string (inc i) ". " (named b))
                # The provider last: the label names the model already.
-               :detail (string (backup-record-words b) " · " (b "provider"))
+               :detail (if-let [flaw (provider/backup-flaw b)] (string flaw ": cannot be used")
+                         (string (backup-record-words b) " · " (b "provider")))
                # Narrow, the answer still stands beside the name, its mark alone at the least.
                :detail-narrow (when-let [t (backup-test-words b)] [t (string/slice t 0 (length "✓"))])
                # The backup itself, not only its place: the one that takes
@@ -736,7 +747,7 @@
                # taken for a click on the next).
                :value [:backup :remove i (b "provider") (b "model")]))
        (own :label "Add a backup…" :detail "pick a model; it goes last" :value [:backup :add] :search-stays true)
-       ;(if none [] [(own :label "Test backups" :detail "asks each backup once" :value [:backup :test])])
+       ;(if (every? (map provider/backup-flaw (or (state "chain") []))) [] [(own :label "Test backups" :detail "asks each backup once" :value [:backup :test])])
        # The triggers are no backups for the tab's search to list among its
        # matches: they stay whole under them and Add a backup…, under their
        # heading, and a search that names one there goes to it.
@@ -1249,8 +1260,9 @@
                                  (dialog/back-to model d)
                                  (when yes
                                    (dialog/picker-reseat-selection d [:backup :add])
-                                   (write-backups tokens (fn [] [{"chain" (without-model (chain-pairs state) (tokens 3) (tokens 4))}
-                                                          (string "Took out " name)])))
+                                   (write-backups tokens (fn []
+                                                           (def [chain also] (without-model state (tokens 3) (tokens 4)))
+                                                           [{"chain" chain} (string "Took out " name also)])))
                                  nil)
                                :hint "enter select  esc back  ↑↓ navigate"))
                    :toggle (do (dialog/set-dialog model d)
@@ -1292,8 +1304,8 @@
                                                         picked
                                                         (fn []
                                                           (def b {"provider" (picked 0) "model" (picked 1)})
-                                                          (def chain [;(without-model (chain-pairs state) ;picked) b])
-                                                          [{"chain" chain} (string (backup-name b all-rows) " is backup " (length chain))]))))))
+                                                          (def [others also] (without-model state ;picked))
+                                                          [{"chain" [;others b]} (string (backup-name b all-rows) " is backup " (inc (length others)) also)]))))))
                  # In use, with nothing to change: the list stays on it,
                  # saying so, to pick another.
                  (settled? (find |(deep= tokens ($ :value)) (d :rows)))

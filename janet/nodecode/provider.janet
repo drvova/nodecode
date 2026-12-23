@@ -2123,6 +2123,13 @@
       (put w :skip (or reason "skipped"))
       (w :next))))
 
+(defn backup-flaw
+  "What backup B, one entry of the chain as the config holds it, lacks to be
+  asked: `no provider' or `no model'; nil when it names both.  One that
+  lacks either is never asked, nor read as a model nobody named."
+  [b]
+  (some (fn [k] (def v (get b k)) (when (or (not (string? v)) (util/blank? v)) (string "no " k))) ["provider" "model"]))
+
 (defn backup-chain
   "The backup models a failing turn climbs, {provider model} each, in order."
   []
@@ -2140,7 +2147,7 @@
   [t system messages tools on-delta &named on-event session recovers]
   (def on-event (or on-event (fn [_])))
   (def targets @[t])
-  (each b (backup-chain)
+  (each b (filter |(not (backup-flaw $)) (backup-chain))
     (def bt (target {"provider" (b "provider") "model" (b "model") "effort" (t "effort")}))
     (unless (bt "unconfigured") (array/push targets bt)))
   # Images a provider refused twice stay withheld, their note in place.
