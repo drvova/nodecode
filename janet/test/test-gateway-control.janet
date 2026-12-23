@@ -884,6 +884,34 @@
   (config/get-in ["general"])
   (check (not (find |(= "shared config" ($ 0)) (organism/standing-notices))) "mended, the notice goes"))
 
+(deftest "a default model or a provider written as plain text: /models still lists, /doctor and a notice name the member, and a pick mends it"
+  (def path (paths/config-path))
+  (def text (string (slurp path)))
+  (def good (json/decode-jsonc text))
+  (def mock (get-in good ["providers" "mock"]))
+  (defn notice [] (get (find |(= "shared config" ($ 0)) (organism/standing-notices)) 1 ""))
+  (defer (do (spit path text) (config/invalidate) (config/get-in ["general"]))
+    (each [cfg member] [[{"general" {"default_model" "m1"} "providers" {"mock" mock}} "general.default_model"]
+                        [{"general" (good "general") "providers" {"mock" mock "acme" "x"}} "providers.acme"]
+                        [{"general" (good "general") "providers" 5} "providers"]]
+      (spit path (json/encode cfg))
+      (config/invalidate)
+      (def listed (cells/api "GET" "/api/gateway/models"))
+      (check (not (empty? (listed "providers"))) member)
+      (check (string/find (string "config.jsonc: " member " must be an object, {") (notice)) (notice))
+      (def fact (find |(= "misfit" ($ "key")) ((cells/api "POST" "/api/gateway/doctor") "facts")))
+      (check (and fact (= "danger" (fact "tone")) (string/has-prefix? (string member " must be an object, {") (fact "detail")))
+             (string/format "%j" fact)))
+    (spit path (json/encode {"general" {"default_model" "m1"} "providers" {"mock" mock}}))
+    (config/invalidate)
+    (def sid (turn/new-session :cwd (workspace)))
+    (def refusal ((cells/api "GET" (string "/api/gateway/target?session_id=" sid)) "refusal"))
+    (check (= "no provider is chosen: pick a model" refusal) (string/format "%j" refusal))
+    (def r (cells/api "POST" (string "/api/gateway/sessions/" sid "/model") {"provider" "mock" "model" "m1"}))
+    (check (= "saved" (r "shared_config")) (string/format "%j" r))
+    (check (= "m1" (get-in (json/decode (slurp path)) ["general" "default_model" "model"])) (slurp path))
+    (check (= "" (notice)) "mended, the notice goes")))
+
 (deftest "a launch on a config.jsonc that does not read says so at once, and so does the wait for a lost organism"
   (def broken-home (util/path-join home "broken"))
   (util/mkdirp broken-home)

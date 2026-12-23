@@ -1552,9 +1552,7 @@
   (def old (or (util/slurp-or file) ""))
   (unless (= stamp (util/sha256-hex old))
     (refuse 409 "changed" "config.jsonc changed since it was read: reload it and edit again"))
-  (def [ok v] (try [true (json/decode-jsonc text)] ([e] [false e])))
-  (unless ok (refuse 400 "invalid_config" (string "config.jsonc would not read: " v)))
-  (unless (dictionary? v) (refuse 400 "invalid_config" "config.jsonc would not read: its root must be an object"))
+  (try (config/parse text) ([e] (refuse 400 "invalid_config" (string "config.jsonc would not read: " e))))
   (def [restored secrets] (restore-secrets text old))
   (util/write-atomic file restored)
   (config/invalidate)
@@ -1686,18 +1684,19 @@
 
 (defn config-facts
   "Upstream health.lisp's: whether config.jsonc parses, then every member it
-  holds that nothing reads (a top-level key spelled with dots) and every
+  holds that is not what its readers need (config/take-misfits!) or that
+  nothing reads (a top-level key spelled with dots) and every
   declared section it holds but leaves wanting, each in the words /settings
   shows.  A section it does not hold is one never set up: /settings calls
   it Not set, so it is no problem here either."
   []
   (def text (util/slurp-or (paths/config-path)))
-  (def [ok cfg] (if (or (nil? text) (util/blank? text)) [true nil]
-                  (try [true (json/decode-jsonc text)] ([e] [false (string e)]))))
+  (def [ok cfg] (try [true (config/parse text)] ([e] [false (string e)])))
   (if (not ok)
     @[(fact "config" "config" "config.jsonc does not parse, so the settings from before are used"
             :tone :danger :remedy cfg)]
-    (let [sections (settings/sections)
+    (let [misfits (config/take-misfits! cfg)
+          sections (settings/sections)
           table-of (fn [d] (let [t (util/get-path cfg (d :path))] (when (dictionary? t) t)))
           wanting (filter (fn [d] (def t (table-of d))
                             (and t (not= false (t "enabled"))
@@ -1705,10 +1704,14 @@
                           sections)
           n (length sections)]
       @[(fact "config" "config"
-              (cond (or (nil? cfg) (empty? cfg)) "no config.jsonc yet"
+              (cond (and (empty? cfg) (empty? misfits)) "no config.jsonc yet"
                     (not (empty? wanting))
                     (string "parses · " (length wanting) " of " (util/plural n "declared section") " incomplete")
                     (string "parses · " (util/plural n "declared section") ", all complete")))
+        ;(seq [line :in misfits]
+           (fact "misfit" "config.jsonc" line :tone :danger
+                 :remedy (if (string/has-prefix? "general.default_model" line) "pick a model in /models, or mend it there"
+                           "mend it there")))
         ;(seq [[name path] :in (config/misplaced-keys cfg)]
            (fact "misplaced-key" name "read by nothing: a dot does not nest a key" :tone :warn
                  :remedy (string "write it nested: " (config/nested-spelling path (get cfg name)))))

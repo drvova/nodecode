@@ -23,24 +23,69 @@
    "providers" {}})
 
 # The last config that read, of the file at :path, as its stamp was then;
-# :problem, why the file as it stands now does not read.
+# :problem, why the file as it stands now does not read; :misfits, what
+# take-misfits! left out of the one that did.
 (var- cache nil)
 (var- cache-path nil)
 (var- cache-mtime nil)
 (var- cache-problem nil)
+(var- cache-misfits @[])
 
 (var on-problem
   "A function of why config.jsonc stopped reading, called once a change to
-  it, and of nil once it reads again (cells.janet tells the operator)."
+  it, and of nil once it reads again or holds other misfits than before
+  (boot.janet tells the operator)."
   nil)
 
+(defn parse
+  "config.jsonc's TEXT as its object, empty for none; one that does not
+  parse, or is no object, raises why."
+  [text]
+  (def v (if (util/blank? (or text "")) @{} (or (json/decode-jsonc text) @{})))
+  (unless (dictionary? v) (error "its root must be an object, {...}"))
+  v)
+
 (defn- read-file []
-  (def p (paths/config-path))
-  (def text (util/slurp-or p))
-  (if (or (nil? text) (util/blank? text)) @{}
-    (let [[ok v] (try [true (json/decode-jsonc text)] ([e] [false e]))]
-      (if ok (or v @{})
-        (error (string "config.jsonc: " v))))))
+  (def text (util/slurp-or (paths/config-path)))
+  (try (parse text) ([e] (error (string "config.jsonc: " e)))))
+
+(def- shapes
+  "The members whose readers open them as an object, a list or text:
+  [PATH FITS WRITE], `*' any name, WRITE what to write there instead."
+  (let [text [string? "text in quotes"]
+        object (fn [inside] [dictionary? (string "an object, {" inside "}")])
+        model (object `"provider": "...", "model": "..."`)]
+    [;(seq [k :in ["general" "providers" "cells" "channels" "mcp" "tui" "gateway" "eval" "turn"]] [[k] ;(object "...")])
+     ;(mapcat (fn [k] [[["general" k] ;model]
+                       ;(seq [m :in ["provider" "model" "effort"]] [["general" k m] ;text])])
+              ["default_model" "auxiliary_model" "decider_model"])
+     [["failover"] ;(object `"chain": [...]`)]
+     ;(seq [path :in [["failover" "chain"] ["backup"]]] [path indexed? "a list, [...]"])
+     [["provider"] ;text]
+     [["model"] ;text]
+     [["cells" "*"] ;(object `"enabled": true`)]
+     [["providers" "*"] ;(object `"sdk": "...", "base_url": "..."`)]
+     ;(seq [m :in ["sdk" "dialect" "base_url" "endpoint" "api_key" "api_key_env" "proxy"]] [["providers" "*" m] ;text])
+     [["providers" "*" "headers"] ;(object "...")]
+     [["providers" "*" "models"] indexed? "a list, [...]"]]))
+
+(defn take-misfits!
+  "Take out of CONFIG, as parsed, each member written as something its
+  readers cannot use (shapes), so they find it unset and the rest works.
+  => a line for each, naming it and what to write."
+  [config]
+  (def out @[])
+  (defn walk [at path trail fits write]
+    (def [k & more] path)
+    (each name (if (= k "*") (sort (keys at)) [k])
+      (def v (get at name))
+      (def here [;trail name])
+      (cond (nil? v) nil
+        (not (empty? more)) (walk v more here fits write)
+        (not (fits v)) (do (put at name nil)
+                         (array/push out (string (string/join here ".") " must be " write ", so it is not used"))))))
+  (each [path fits write] shapes (walk config path [] fits write))
+  out)
 
 (defn- file-stamp
   "What says the file at P changed: its mtime (whole seconds), and its inode
@@ -62,12 +107,13 @@
     (def before (when (= p cache-path) cache))
     (def [ok v] (try [true (read-file)] ([e] [false e])))
     (unless (or ok before) (error v))
-    (def said cache-problem)
+    (def said [cache-problem cache-misfits])
+    (when ok (set cache-misfits (take-misfits! v)))
     (set cache (if ok (util/deep-merge default-config v) before))
     (set cache-path p)
     (set cache-mtime mtime)
     (set cache-problem (unless ok v))
-    (when (and on-problem (not= said cache-problem))
+    (when (and on-problem (not (deep= said [cache-problem cache-misfits])))
       (try (on-problem cache-problem) ([_] nil))))
   cache)
 
@@ -142,25 +188,23 @@
                           (if (> (length p) 1) (string "{" (spell (slice p 1)) "}") leaf)))
   (spell (if (empty? path) [""] path)))
 
-(defn misplaced-text
-  "One line naming each misplaced member of CONFIG and the nested member it
-  meant, or nil when there is none."
+(defn- unused-text
+  "One line naming each member of CONFIG nothing uses, a misfit or a
+  misplaced one, and what to write instead; nil when there is none."
   [config]
-  (def m (misplaced-keys config))
-  (unless (empty? m)
-    (string "config.jsonc: "
-            (string/join (seq [[name path] :in m]
-                           (string (json/encode name) " is read by nothing, since a dot does not nest a key: write "
-                                   (nested-spelling path (get config name))))
-                         "; "))))
+  (def lines [;(take-misfits! config)
+              ;(seq [[name path] :in (misplaced-keys config)]
+                 (string (json/encode name) " is read by nothing, since a dot does not nest a key: write "
+                         (nested-spelling path (get config name))))])
+  (unless (empty? lines) (string "config.jsonc: " (string/join lines "; "))))
 
 (defn start-notice
   "What starting the cells says of the config (upstream's %START-CELLS
   notice): a file that does not read, or the members it holds that nothing
-  reads; nil when there is nothing to say."
+  uses; nil when there is nothing to say."
   []
   (def [ok v] (try [true (read-file)] ([e] [false e])))
-  (if ok (misplaced-text v)
+  (if ok (unused-text v)
     (string "cells started without shared config: " v)))
 
 (defn- diff-line

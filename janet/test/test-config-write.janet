@@ -9,6 +9,7 @@
 (import /nodecode/util)
 (import /nodecode/json)
 (import /nodecode/config)
+(import /nodecode/provider)
 (import /nodecode/paths)
 
 (def home (scratch-home "config-write"))
@@ -341,5 +342,41 @@
     (def refusal (try (config/set-in! ["general" "default_model" "effort"] "low") ([e] (string e))))
     (check (= "nothing was saved, since config.jsonc does not parse (malformed JSON at byte 14: expected :): mend it first" refusal) refusal)
     (check (= broken (string (slurp p))))))
+
+(deftest "a member of config.jsonc its readers cannot use counts as unset, is named with what to write, and a write mends it"
+  (def p (paths/config-path))
+  (def pin {"provider" "acme" "model" "m1"})
+  (def acme {"sdk" "openai-completions" "base_url" "http://127.0.0.1:1/v1" "api_key" "k"})
+  (defn reads [cfg]
+    (spit p (json/encode cfg))
+    (config/invalidate)
+    [(provider/target) (provider/providers) (config/start-notice)])
+  (defer (do (spit p "{}") (config/invalidate))
+    (let [[t all said] (reads {"general" {"default_model" "some-model" "theme" "dusk"} "providers" {"acme" acme}})]
+      (check (t "unconfigured") "a default model written as text is none")
+      (check (all "acme") "the rest is read")
+      (check (= "dusk" (config/get-in ["general" "theme"])))
+      (check (= `config.jsonc: general.default_model must be an object, {"provider": "...", "model": "..."}, so it is not used` said) said)
+      (config/set-in! ["general" "default_model"] pin)
+      (check (= "m1" ((provider/target) "model")) "a pick mends it")
+      (check (nil? (config/start-notice))))
+    (let [[t all said] (reads {"general" {"default_model" pin} "providers" {"acme" acme "other" "x"}})]
+      (check (and (not (t "unconfigured")) (nil? (all "other"))))
+      (check (string/find `providers.other must be an object, {"sdk": "...", "base_url": "..."}, so it is not used` said) said))
+    (let [[_ all said] (reads {"general" {"default_model" {"provider" 5 "model" "m1"}} "providers" 5})]
+      (check (all "anthropic") "the shipped ones stand")
+      (check (and (string/find "providers must be an object" said) (string/find "general.default_model.provider must be text in quotes" said)) said))
+    (let [[_ all said] (reads {"providers" {"acme" (merge acme {"base_url" 5 "models" 7 "headers" "x"})}})]
+      (check (deep= @{"sdk" "openai-completions" "api_key" "k"} (all "acme")) (string/format "%j" (all "acme")))
+      (check (not (string/find "\"k\"" said)) said))
+    (each cfg [{"general" 5} {"cells" 5 "channels" [1] "mcp" "x" "tui" 1 "gateway" 2 "eval" 3 "turn" 4 "backup" 5 "failover" 6}]
+      (def [_ _ said] (reads cfg))
+      (each k (keys cfg) (check (string/find (string k " must be ") said) said))
+      (check (= 64 (config/get-in ["turn" "max_rounds"])) "the defaults stand"))
+    (reads {})
+    (spit p "[1]")
+    (config/invalidate)
+    (check (nil? (config/get-in ["provider"])))
+    (check (= "config.jsonc: its root must be an object, {...}" (config/problem)) (config/problem))))
 
 (finish)
