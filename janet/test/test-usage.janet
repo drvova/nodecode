@@ -14,6 +14,7 @@
 (import /nodecode/config)
 (import /nodecode/turn)
 (import /nodecode/usage)
+(import /nodecode/restart)
 (import /nodecode/ui/text)
 (import /nodecode/update)
 (import /nodecode/client)
@@ -86,6 +87,20 @@
   (check (= "m9" (get-in ms [0 "model"])))
   (check (= 2 (get-in ms [0 "turns"])))
   (check (= "m1" (get-in ms [1 "model"]))))
+
+(deftest "the note a boot says is counted: a call and side work, of no session and no folder"
+  (defn seen [] (def u (usage/usage-json "all"))
+    [(get-in u ["totals" "calls"]) (get-in u ["side_calls" "calls"]) (get-in u ["totals" "sessions"])
+     (length (u "folders")) (length (u "sessions"))])
+  (def was (seen))
+  (def listed (length (store/sessions st)))
+  (check (= "Back on my feet, none the worse for the nap." (restart/say-note "You were gone a moment.")) "the note is said")
+  (def now (seen))
+  (check (= (inc (was 0)) (now 0)) (string/format "a model call more: %j %j" was now))
+  (check (= (inc (was 1)) (now 1)) (string/format "a side call more: %j %j" was now))
+  (check (deep= (tuple/slice was 2) (tuple/slice now 2)) (string/format "no session, no folder: %j %j" was now))
+  (check (= listed (length (store/sessions st))) "and no session on the list")
+  (check (= "note" (get-in (last (store/events-of-type st "side_call.usage")) ["payload" "purpose"]))))
 
 (deftest "the journal replays to the same read, and is derived again without it"
   (def before (json/encode (usage/usage-json "all" 1800000000)))

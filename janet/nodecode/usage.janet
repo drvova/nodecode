@@ -483,13 +483,14 @@
     (when-let [price (prices-of model prov memo)]
       (+= saved (cache-saving price band sizes input cached write))))
   # The folders: each root session's spend under its folder, then the turns.
+  # A side call of no session ran in none.
   (def folders @{})
-  (eachp [root sum] roots
+  (loop [[root sum] :pairs roots :when (not= root "")]
     (def cwd (or (get (session-meta root) "cwd") ""))
     (def f (sum-of folders cwd))
     (each k [:calls :priced :input :cached :write :output] (+= (f k) (sum k)))
     (when (sum :cost) (put f :cost (+ (or (f :cost) 0) (sum :cost))))
-    (unless (= root "") (++ (f :sessions))))
+    (++ (f :sessions)))
   (var failed 0)
   (var turns 0)
   (def timed @{})

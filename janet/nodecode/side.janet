@@ -85,9 +85,10 @@
 
 (defn- record-side-call
   "The side call's spend as a side_call.usage fact of SID, PURPOSE what it
-  was for."
+  was for.  One made for no session (the note a boot says) is a fact of
+  none: billed all the same, so counted all the same."
   [sid purpose result]
-  (when (and sid (organism/state :store))
+  (when (organism/state :store)
     (try
       (let [u (or (result "usage") {})
             cost (catalog/round-cost (try (catalog/price (result "model") (result "provider")) ([_] nil))
