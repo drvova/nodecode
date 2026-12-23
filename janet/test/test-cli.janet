@@ -263,6 +263,20 @@
   ((conn :close))
   (os/proc-wait serve-proc))
 
+(deftest "an organism starts whatever valid but odd line its bookkeeping files end on"
+  (each [suffix odd] [[".usage.jsonl" `{"t":"rollup"}`] [".state.json" "[1]"] ["" `{"seq":99999,"type":"turn.started","payload":5}`]]
+    (def path (string store-path suffix))
+    (spit path (string (if (= suffix ".state.json") "" (or (util/slurp-or path) "")) odd "\n")))
+  (def generations (util/path-join home "generations.jsonl"))
+  (spit generations (string (or (util/slurp-or generations) "") "{}\n5\n"))
+  (set port (start-serve))
+  (check port "it starts")
+  (def conn (connect port))
+  (check (= "accepted" ((client/command conn {"type" "get_state" "session_id" sid}) "status")) "the old session reads back")
+  (client/command conn {"type" "shutdown"})
+  ((conn :close))
+  (os/proc-wait serve-proc))
+
 (deftest "the CLI refuses with guidance"
   (def r (nc "servve"))
   (check (= 2 (r :code)))

@@ -123,7 +123,9 @@
   (var at 0)
   (while (and at (nil? out))
     (def [ok ev] (json/decode-safe (if (zero? at) line (string/slice line at))))
-    (if (and ok (dictionary? ev) (number? (ev "seq")))
+    (if (and ok (dictionary? ev) (nat? (ev "seq")) (string? (ev "type"))
+             (all |(or (nil? (ev $)) (string? (ev $))) ["session_id" "turn_id" "occurred_at"])
+             (or (nil? (ev "payload")) (dictionary? (ev "payload"))))
       (set out [ev at])
       (set at (string/find `{"` line (inc at)))))
   out)
@@ -362,7 +364,9 @@
 
 (defn- state-table [store]
   (or (store :state)
-      (let [t (or (try (json/decode (util/slurp-or (state-path store) "{}")) ([_] nil)) @{})]
+      (let [read (try (json/decode (util/slurp-or (state-path store) "{}")) ([_] nil))
+            # What is no session's table was not written here.
+            t (if (dictionary? read) (tabseq [[sid kept] :pairs read :when (dictionary? kept)] sid kept) @{})]
         (put store :state t)
         t)))
 

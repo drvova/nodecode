@@ -2015,8 +2015,8 @@
 (deftest "late: a generation restored and a sign-out say they are under way, and name what was not done when the answer is lost"
   (def file (paths/home "generations.jsonl"))
   (defer (os/rm file)
-    (spit file (string `{"n":57,"at":"2026-01-01T00:00:00Z","version":"0.9.0","reason":"cron added"}` "\n"
-                       `{"n":58,"at":"2026-01-02T00:00:00Z","version":"0.9.0","reason":"web added"}` "\n"))
+    (spit file (string `{"n":57,"at":"2026-01-01T00:00:00Z","version":"0.9.0","heads":{},"reason":"cron added"}` "\n"
+                       `{"n":58,"at":"2026-01-02T00:00:00Z","version":"0.9.0","heads":{},"reason":"web added"}` "\n"))
     (each [opens op words done lost]
       [[|(do (cells-sheet/open-generations-sheet $) (press $ :down) (press $ :enter) (pick-row $ true))
         "rollback" "Restoring generation 57…" "Rolled back to 57" "Generation 57 not restored: the connection was lost before it answered"]

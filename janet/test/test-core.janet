@@ -83,6 +83,26 @@
   (def r (util/run ["janet" "-e" (string `(import /nodecode/store) (print (store/owned-elsewhere? ` (string/format "%j" p) `))`)]))
   (check (string/find "true" (r :out)) "another process sees the lock held"))
 
+(deftest "store: a line that is no fact, and a state file that is no state, are passed over"
+  (def p (util/path-join home "odd.jsonl"))
+  (def s (store/open p))
+  (store/append s "s-1" "session.created" @{"cwd" "/x"})
+  (store/close s)
+  (spit p (string (slurp p) "5\n[1]\n{\"seq\":2}\n"
+                  `{"seq":2,"type":"session.title","session_id":"s-1","payload":5}` "\n"
+                  `{"seq":2,"type":"turn.started","session_id":7}` "\n"))
+  (each odd ["[1]" "5" `{"s-1":5}` `"x"`]
+    (spit (string p ".state.json") odd)
+    (def s2 (store/open p))
+    (check (= 1 (store/cursor s2)) "the one fact")
+    (check (= "/x" ((store/session s2 "s-1") "cwd")))
+    (check (nil? (store/state-get s2 "s-1" "k")) odd)
+    (check (= 3 (store/state-put s2 "s-1" "k" 3)) odd)
+    (store/close s2)
+    (def s3 (store/open p))
+    (check (= 3 (store/state-get s3 "s-1" "k")) "what is kept after it reads back")
+    (store/close s3)))
+
 (deftest "url parsing and no_proxy"
   (def u (http/parse-url "https://api.example.com:8443/v1/x?y=1"))
   (check (and (= 8443 (u :port)) (= "/v1/x?y=1" (u :path)) (u :tls)))

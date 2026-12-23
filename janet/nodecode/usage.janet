@@ -64,10 +64,11 @@
 (defn- text [x] (if (string? x) x ""))
 
 (defn bucket-of
-  "The UTC quarter hour an ISO stamp falls in: YYYY-MM-DDTHH:MM."
+  "The UTC quarter hour an ISO stamp falls in: YYYY-MM-DDTHH:MM; \"\" for no stamp."
   [iso]
-  (def minute (or (scan-number (string/slice iso 14 16)) 0))
-  (string (string/slice iso 0 14) (string/format "%02d" (* 15 (math/floor (/ minute 15))))))
+  (if (< (length iso) 16) ""
+    (let [minute (or (scan-number (string/slice iso 14 16)) 0)]
+      (string (string/slice iso 0 14) (string/format "%02d" (* 15 (math/floor (/ minute 15))))))))
 
 (defn- band-of [sizes sent]
   (count |(< $ sent) sizes))
@@ -94,7 +95,7 @@
   (def cached (num (p "cached-input-tokens")))
   (def write (num (p "cache-write-tokens")))
   (def cost (when (= true (p "cost_known")) (num-or-nil (p "cost_usd"))))
-  [[(bucket-of (ev "occurred_at")) (or (ev "session_id") "") (text (p "model")) (text (p "provider"))
+  [[(bucket-of (text (ev "occurred_at"))) (or (ev "session_id") "") (text (p "model")) (text (p "provider"))
     (if (= true (p "voided")) 1 0) (if cost 1 0) (band-of sizes (+ input cached write))
     (if (= "side_call.usage" (ev "type")) 1 0)]
    {:rounds 1 :input input :cached cached :write write :output (num (p "output-tokens")) :cost cost}])
@@ -105,6 +106,25 @@
     (if (= k :started-at)
       (unless (s :started-at) (put s k v))
       (put s k v))))
+
+(defn- line-fits?
+  "Whether the journal line L holds what the tables' readers take from one
+  of its kind."
+  [l]
+  (defn every [ok & ks] (all |(ok (l $)) ks))
+  (defn or-none [ok] |(or (nil? $) (ok $)))
+  (def key (get l "key"))
+  (and (dictionary? l) ((or-none number?) (l "pos"))
+       (case (l "t")
+         "schema" (and (= schema-version (l "version")) (indexed? (l "sizes")) (all number? (l "sizes")))
+         "rollup" (and (indexed? key) (= 8 (length key)) (all string? (slice key 0 4)) (all number? (slice key 4))
+                       (every number? "rounds" "input" "cached" "write" "output") (every (or-none number?) "cost"))
+         "timing" (and (every (or-none string?) "occurred_at") (every (or-none number?) "ttft" "streamed"))
+         "span" (and (every string? "turn_id") (every (or-none string?) "session_id" "started_at" "ended_at" "kind"))
+         "model" (and (every string? "provider" "model" "turn_id" "session_id") (every number? "pos"))
+         "attempt" (every (or-none string?) "occurred_at")
+         "through" (every number? "pos")
+         true)))
 
 (defn- apply-line
   "One journal line into the tables."
@@ -239,11 +259,12 @@
   (def path (journal-path store-path))
   (put state :path path)
   (def text (util/slurp-or path ""))
-  (def lines (seq [l :in (string/split "\n" text) :when (not (empty? l))
-                   :let [v (try (json/decode l) ([_] nil))] :when (dictionary? v)] v))
+  (def lines (seq [l :in (string/split "\n" text) :when (not (empty? l))]
+               (try (json/decode l) ([_] nil))))
   (def head (first lines))
-  (if (and head (= "schema" (head "t")) (= schema-version (head "version")))
-    (do (put state :sizes (array ;(or (head "sizes") [])))
+  # A line torn, or written by another hand: the log says it all again.
+  (if (and head (all line-fits? lines) (= "schema" (head "t")))
+    (do (put state :sizes (array ;(head "sizes")))
       (each l (slice lines 1) (if (= "through" (l "t")) (put state :through (max (state :through) (l "pos"))) (apply-line l)))
       (put state :lines (length lines))
       # A journal longer than the log is another store's: derive again.

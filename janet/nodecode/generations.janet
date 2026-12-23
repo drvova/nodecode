@@ -21,10 +21,13 @@
 
 (defn- file [] (paths/home "generations.jsonl"))
 
-(defn all []
+(defn all
+  "Every generation sealed, oldest first; a line that is none is passed over."
+  []
   (def text (util/slurp-or (file) ""))
   (seq [l :in (util/lines text) :when (not (util/blank? l))
-        :let [g (try (json/decode l) ([_] nil))] :when g] g))
+        :let [g (try (json/decode l) ([_] nil))]
+        :when (and (dictionary? g) (int? (g "n")) (dictionary? (g "heads")))] g))
 
 (defn heads
   "Every cell folder's git head: {folder sha}."

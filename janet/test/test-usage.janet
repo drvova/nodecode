@@ -101,6 +101,23 @@
   (check (= before (json/encode (usage/usage-json "all" 1800000000))) "derived from the log")
   (check (util/file? path) "and written again"))
 
+(deftest "a line of the journal that is no row of it, or a torn one, is derived again from the log, and the journal is mended"
+  (def path (usage/journal-path store-path))
+  (def text (slurp path))
+  (def heard (array/slice (st :listeners)))
+  (def before (json/encode (usage/usage-json "7d")))
+  (each line [`{"t":"rollup"}` `{"t":"rollup","key":[1,2]}` `{"t":"span"}` `{"t":"model"}` `{"t":"through"}` `{"pos":"x"}`
+              `{"t":"timing","occurred_at":5}` "5" "[1]" `{"t":"roll`]
+    (spit path (string text line "\n"))
+    (def why (try (do (usage/attach store-path st) nil) ([e] (string e))))
+    (check (nil? why) (string line ": " why))
+    (check (= before (json/encode (usage/usage-json "7d"))) (string line " changes nothing the read says"))
+    (check (not (string/find (string line "\n") (slurp path))) (string line " is gone")))
+  (spit path "{\"t\":\"schema\",\"version\":1,\"sizes\":5}\n")
+  (check (nil? (try (do (usage/attach store-path st) nil) ([e] (string e)))) "a header with no sizes")
+  (check (= before (json/encode (usage/usage-json "7d"))))
+  (put st :listeners heard))
+
 (deftest "a turn that failed before it started counts among the turns its failure is counted in"
   (defn totals [] ((usage/usage-json "all") "totals"))
   (def was (totals))

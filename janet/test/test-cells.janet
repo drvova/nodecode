@@ -131,6 +131,16 @@
   (check (string/find "quad" (ev "(quad 1)")) "quad is gone")
   (check (= :loaded (status "greeter")) "cells come back after the reload"))
 
+(deftest "a line of generations.jsonl that is no generation is passed over, and the next one sealed follows the last that is"
+  (def before (generations/seal! "before odd lines"))
+  (def path (paths/home "generations.jsonl"))
+  (def text (slurp path))
+  (each odd ["{}" "5" "[1]" `"x"` `{"n":"x","heads":{}}` `{"n":3}`]
+    (spit path (string text odd "\n"))
+    (check (= (before "n") ((last (generations/all)) "n")) odd)
+    (check (= (before "n") ((generations/seal! "nothing changed") "n")) odd))
+  (spit path text))
+
 (deftest "a removed cell goes to the trash and a rollback brings it back"
   (def before (generations/seal! "before remove"))
   (cells/remove-cell "fan2")
