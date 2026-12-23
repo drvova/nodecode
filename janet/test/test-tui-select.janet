@@ -427,6 +427,8 @@
       (array/push (get-in model [:state :tail-rows]) (ig/make-row {:kind :text :role "assistant" :text reply :hydrated true}))
       (frame/update model (msg/window-size w h))
       (frame/render-state model)
+      (while (model :rewrap) (frame/update model (msg/tick)))
+      (frame/compose-frame model)
       model)
     (defn shown [model]
       (map |(string/trim ($ 1) " ▌") (m/band-window-visible (model :band))))

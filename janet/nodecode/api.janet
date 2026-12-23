@@ -1762,7 +1762,7 @@
                         :remedy "`nodecode gateway' says where it stands, `nodecode gateway logs' why"))))
   # The sessions this store holds, as the list counts them (none for one
   # nothing was said in): orientation, not a problem.
-  (array/push out (fact "sessions" "sessions" (string (if (organism/state :store) (last (newest-sessions (store/sessions (st)) 0)) 0))))
+  (array/push out (fact "sessions" "sessions" (string (if (organism/state :store) (last (newest-sessions (store/sessions (st)) 0 [])) 0))))
   # What the exact request bodies take, beside what they were as sent and the cap.
   (def [bytes n size] (observe/request-bodies-size))
   (when (pos? n)
