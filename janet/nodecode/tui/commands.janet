@@ -3067,7 +3067,7 @@
                 # It ends in the way back: wrapped, never cut before it.
                 "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (composer/say-late model (util/capitalized (string/trim text)) :error-p error-p)))))
                 # Words after /exit are a slip, not a reason to lose the session.
-                # With a turn running (here, or in a session left mid-turn) it asks
+                # With a turn running (here, or in a session left mid-turn) or a backup it asks
                 # a second /exit, as Ctrl+Q does:
                 # the line comes back, and Enter on it inside the window quits.
                 "exit" (fn [model args]

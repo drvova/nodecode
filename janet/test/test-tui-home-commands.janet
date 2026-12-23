@@ -7076,4 +7076,34 @@ print(json.dumps(res))
       (check (string/find "typed on still" screen) screen)
       (check (string/find said screen) (string said ":\n" screen)))))
 
+(deftest "/exit and ctrl+q while a backup is being made ask first, and quit at once when it is done"
+  (def model (frame-model 90 24))
+  (def ed (model :editor))
+  (defn quits? [cmd] (and (function? cmd) (msg/is? (cmd) :quit)))
+  (def was home/api-call)
+  (var answer nil)
+  (defer (set home/api-call was)
+    (set home/api-call
+         (fn [model method path body then]
+           # The job's start is answered, and how it went once it is over.
+           (if (= method "POST") (then model @{}) (set answer then))))
+    (run-line model "/backup")
+    (editor/insert ed "/exit")
+    (check (not (quits? ((frame/update model (msg/key :enter)) 1))) "the first /exit does not quit")
+    (def said (get-in model [:composer-status :text]))
+    (check (= "A backup is being made: /exit again to quit, and it is finished all the same" said) said)
+    (check (quits? ((frame/update model (msg/key :enter)) 1)) "Enter on it again quits")
+    (put model :exit-armed-at nil)
+    (editor/reset ed)
+    (check (not (quits? ((frame/update model (msg/key "q" :mod msg/mod-ctrl)) 1))) "nor does ctrl+q")
+    (check (string/find "A backup is being made: press ctrl+q again" (get-in model [:composer-status :text]))
+           (get-in model [:composer-status :text]))
+    (put model :exit-armed-at nil)
+    (answer model @{"folder" "/h/backups" "job" @{"state" "done" "verb" "backup" "text" "nodecode-x.tar.gz · 2 MB"}
+                    "backups" @[@{"name" "nodecode-x.tar.gz" "left_out" @["link" "nodecode.log" "snapshots"]}]})
+    (check (= (string "Backed up (2 MB); it leaves out link, nodecode.log and snapshots, and holds this home's keys, "
+                      "so keep it where you keep passwords:\n/h/backups/nodecode-x.tar.gz") (status-said model)) (status-said model))
+    (editor/insert ed "/exit")
+    (check (quits? ((frame/update model (msg/key :enter)) 1)) "done, /exit quits at once")))
+
 (finish)

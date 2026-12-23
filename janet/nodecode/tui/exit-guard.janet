@@ -51,7 +51,8 @@
   nil)
 
 (defn running-turn-hint
-  "What a quit says first while a turn runs that it would stop, or nil:
+  "What a quit says first while a turn runs that it would stop, or while a
+  /backup of this shell's is being made (:backing-up), or nil: a turn is
   this session's, or one in a session this shell left mid-turn (a /clear,
   a switch) that the organism still runs (:running-sessions, its activity).
   AGAIN is the second press, as said (`/exit', `press ctrl+q')."
@@ -65,7 +66,8 @@
                (if (empty? title)
                  (string "A turn is running in another session" tail)
                  (composer/titled-status model "A turn is running in “" title (string "”" tail)
-                                         (string "A turn is running in another session" tail))))))
+                                         (string "A turn is running in another session" tail))))
+        (model :backing-up) (string "A backup is being made: " again " again to quit, and it is finished all the same")))
 
 (defn armed-over?
   "Whether the guard stands armed by the typed command DRAFT, still as it

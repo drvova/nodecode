@@ -590,7 +590,8 @@
       (os/sigaction :term stop true)
       (os/sigaction :int stop true)))
   (when auto-exit
-    # Started by a client: live while one is attached or a turn runs.
+    # Started by a client: live while one is attached, or a turn, a backup or a
+    # restore runs.
     (tasks/spawn "auto-exit"
                  (fn []
                    (var idle 0)
@@ -600,7 +601,7 @@
                      # A cell asked for the work it runs to go on
                      # (organism/keep-running): no longer the shells' alone.
                      (when (organism/state :keep-running) (break))
-                     (if (and (zero? (gateway/attached-count))
+                     (if (and (zero? (gateway/attached-count)) (not (organism/state :job-running))
                               (not (some |(turn/running-turn $) (keys turn/runtime))))
                        (+= idle 0.5) (set idle 0))
                      (when (>= idle 2) (put restart/state :stop-reason "quit") (stop) (break))))))

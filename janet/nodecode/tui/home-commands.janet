@@ -784,13 +784,16 @@
   [model]
   (show model "Backing up this home…")
   (defn failed [model why] (composer/say-late model (string "Could not back up this home: " why) :error-p true))
+  # :backing-up, while the job runs: a quit asks first (exit-guard).
   (defn watch [model]
+    (put model :backing-up true)
     (api-call model "GET" "/api/gateway/backups" nil
               (fn [model v]
                 (def job (and (dictionary? v) (v "job")))
+                (put model :backing-up (= "running" (and job (job "state"))))
                 (cond
                   (v :error) (failed model (v :error))
-                  (= "running" (and job (job "state")))
+                  (model :backing-up)
                   (dialog/off-loop model (fn [] (ev/sleep backup-poll-seconds)) (fn [model _] (watch model)))
                   (= "failed" (and job (job "state"))) (failed model (job "error"))
                   job (composer/say-late model (backup-done-text v))
