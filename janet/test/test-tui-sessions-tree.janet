@@ -2233,4 +2233,13 @@
       (check (= want (last (map |($ :count) ((dialog/current model) :tabs)))) (string text " is counted so"))
       (frame/update model (msg/key :escape)))))
 
+(deftest "a session on its way has no count of the lines above over its empty place"
+  (def model (m/make-model :session-id "s-from" :client @{:session-id "s-from" :closed true}))
+  (each [w h] [[100 30] [60 16] [100 10] [30 8]]
+    (frame/update model (msg/window-size w h))
+    (frame/switch-session model (string "s-to" w))
+    (for _ 0 2 (frame/update model (msg/tick)))
+    (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (not (string/find "above" screen)) (string w "x" h ": " screen))))
+
 (finish)

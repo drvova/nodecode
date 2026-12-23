@@ -819,7 +819,10 @@
   its height) is the count of its rows alone."
   [w]
   (if (and (w :fragment) (band-window-at-bottom? w))
-    [(lines-above w (- (w :count) (band-trailing-blanks w)))]
+    # With no text (a session on its way, none of its lines here yet) no
+    # line is above: no count.
+    (let [to (- (w :count) (band-trailing-blanks w))]
+      (if (pos? to) [(lines-above w to)] []))
     (band-window-runs w)))
 
 (defn- scroll-rows
