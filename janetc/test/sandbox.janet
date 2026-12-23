@@ -51,5 +51,15 @@
 (print (err |(slurp "sandbox.janet")))
 (print (err |(file/temp)))
 (print (err |(os/stat ".")))
-(sandbox :sandbox)
-(print (err |(sandbox :exit)))
+# Janet compiles no form after the one that forbids it.
+(do
+  (sandbox :compile :modules)
+  (print (err |(compile '(+ 1 2))))
+  (print (err |(compile)))
+  (print (err |(eval '(+ 1 2))))
+  (print (err |(eval-string "1")))
+  (print (type (parse "(+ 1 2)")))
+  (print (err |(native "sandbox-no-module.so")))
+  (print (err |(native 1)))
+  (sandbox :sandbox)
+  (print (err |(sandbox :exit))))

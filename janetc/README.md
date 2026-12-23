@@ -829,8 +829,10 @@ is available. The check has run on Linux x86-64 only.
   `os/mkdir`, `os/rm`, `os/rmdir`, `os/rename`, `os/touch`, `os/chmod`, `os/cd`, `os/dir`,
   `os/stat`, `os/lstat`, `os/realpath` (the :fs flags), `os/sigaction` (:signal), `net/address`, `net/connect`,
   `net/socket`, `net/listen` and `net/server` (:net-connect, :net-listen), `ev/thread`
-  (:threads) and `unmarshal` (:unmarshal). `asm`/`disasm` check :asm. Capabilities whose functions janetc lacks
-  (:compile, :ffi, :modules, :chroot, :locale) are accepted and have nothing to guard.
+  (:threads) and `unmarshal` (:unmarshal). `asm`/`disasm` check :asm.
+  `compile` and `eval` check :compile (what the program itself was compiled from is not affected),
+  `native` :modules, `os/setlocale` :locale and `os/posix-chroot` :chroot. The :ffi capabilities
+  are accepted and have nothing to guard.
 - Threads (needs a threaded Chez build): `ev/thread` (flags `:n` and `:t`; `:a` and `:c` are
   accepted and ignored), `ev/do-thread`, `ev/spawn-thread`, `ev/thread-chan`. Each thread runs
   its own event loop, whose state lives in Chez virtual registers 0-10, so task switches cost

@@ -2688,6 +2688,7 @@
       (unless (<= 1 n 2) ($error ($string "arity mismatch, expected at " (if (= n 0) "least 1" "most 2") ", got " n)))
       (unless (string? (car args)) ($error ($string/format "bad slot #0, expected string, got %v" (car args))))
       (unless (or (= n 1) (jtable? (cadr args))) ($error ($string/format "bad slot #1, expected table, got %v" (cadr args)))))
+    (sandbox-assert sb-modules)
     (unless native-loader ($error "native modules can only be loaded in a program that imports one"))
     (let ([t (if (pair? (cdr args)) (cadr args) ($make-table))])
       ($janetc/dict-into t (native-loader (car args)))
@@ -5140,12 +5141,13 @@
         (if thunk (run-thunk thunk) ($error msg)))))
   ;; Janet's compile returns a function, or a table describing the compile error.
   ;; The fourth argument, an array, collects maclintf warnings as [level line column message].
-  ;; compile.c cfun_compile's checks of its arguments.
+  ;; compile.c cfun_compile's checks: the sandbox, then its arguments.
   (define (check-compile-args args)
     (define (arg i ok? what)
       (when (> (length args) i)
         (let ([x (list-ref args i)])
           (unless (ok? x) ($error (format "bad slot #~a, expected ~a, got ~a" i what ($describe x)))))))
+    (sandbox-assert sb-compile)
     (let ([n (length args)])
       (cond [(= n 0) ($error "arity mismatch, expected at least 1, got 0")]
             [(> n 4) ($error (format "arity mismatch, expected at most 4, got ~a" n))]))
