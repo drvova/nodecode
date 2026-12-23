@@ -3379,6 +3379,10 @@
              (fill-core-registry!)
              (let* ([v (tref $load-image-dict k (cond [(assq k (core-data)) => cdr] [else jnil]))]
                     [e (if (eq? v jnil) (other-entry k) ($make-entry ($kw "value") v))])
+               ;; defdyn's, which are named *out* and the like.
+               (when (and e (let* ([s (symbol->string k)] [n (string-length s)])
+                              (and (fx> n 2) (char=? (string-ref s 0) #\*) (char=? (string-ref s (fx- n 1)) #\*))))
+                 ($put e ($kw "dyn") #t))
                (if e (begin (hashtable-set! made-entries e ($get e ($kw "value"))) (tset! $root-env k e) e) dflt)))
            dflt)]
       [()

@@ -6132,9 +6132,6 @@
             [(and (not ct-env-building?) (memq k (prelude-public-names)))
              (let-values ([(kind v) (janetc-global k #f)])
                (and (eq? kind 'def)
-                    (if (let* ([s (symbol->string k)] [n (string-length s)])   ; *out* and the like
-                          (and (> n 2) (char=? (string-ref s 0) #\*) (char=? (string-ref s (- n 1)) #\*)))
-                        ($make-entry ($kw "dyn") #t ($kw "value") v)
-                        ($make-entry ($kw "value") v))))]
+                    ($make-entry ($kw "value") v)))]
             [else #f]))
     (lambda () (append (vector->list (hashtable-keys core-macro-arities)) (prelude-public-names)))))
