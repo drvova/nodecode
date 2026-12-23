@@ -805,6 +805,9 @@
         [(_ (opt type) i x) #'(unless (eq? x jnil) (check-arg type i x))]
         [(_ type i x)
          (if (eq? (syntax->datum #'type) 'any) #'(void) (with-syntax ([get (getter-name #'type)]) #'(get i x)))])))
+  ;; The function f, a C function that needs what the sandbox bits forbid. In a box, so
+  ;; that Chez does not inline it and its code is there once.
+  (define sandboxed (box (lambda (bits f) (lambda args (sandbox-assert bits) (apply f args)))))
   (define-syntax define-cfun
     (lambda (stx)
       (define (split types)   ; the types before a (* type), and its type or #f
@@ -831,7 +834,7 @@
         [(_ (name . formals) sig (assert bits) body ...)
          (and (identifier? #'assert) (eq? (syntax->datum #'assert) 'sandbox-assert))
          #'(begin (define-cfun checked sig (lambda formals body ...))
-                  (define (name . args) (sandbox-assert bits) (apply checked args)))]
+                  (define name ((unbox sandboxed) bits checked)))]
         [(_ (name . formals) sig body ...) #'(define-cfun name sig (lambda formals body ...))]
         [(_ name (first lo hi type) proc)
          (and (identifier? #'first) (eq? (syntax->datum #'first) 'first))
