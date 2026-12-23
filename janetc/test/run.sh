@@ -22,6 +22,15 @@ run_limited() {
   if [ -e "$work/expired" ]; then return 124; fi
   return 0
 }
+# native_exp FILE prints the expected-output file to compare with. The files name native modules
+# as .so; Windows, in Janet too, looks for .dll.
+native_exp() {
+  if [ "${OS:-}" = Windows_NT ] && grep -q '\.so' "$1"; then
+    sed 's/\.so/.dll/g' "$1" >"$work/native.exp"; echo "$work/native.exp"
+  else
+    echo "$1"
+  fi
+}
 for src in "$root"/test/*.janet; do
   name=$(basename "$src" .janet)
   # posix.janet drives a POSIX shell through os/shell and os/execute.
@@ -42,6 +51,7 @@ for src in "$root"/test/*.janet; do
   # A NAME.expected.darwin holds macOS's output where its libc prints differently (NaN signs).
   exp="$root/test/$name.expected"
   if [ "$(uname -s)" = Darwin ] && [ -f "$exp.darwin" ]; then exp="$exp.darwin"; fi
+  exp=$(native_exp "$exp")
   for mode in so exe; do
     if [ "$mode" = so ]; then set -- ${SCHEME:-scheme} --program "$work/$name/$name.so"; else set -- "$work/$name/$name"; fi
     if ! run_limited "$@"; then echo "FAIL $name ($mode) timed out"; status=1; continue; fi
@@ -142,9 +152,7 @@ for src in "$root"/test/progerr/*.janet; do
   rc=0
   (cd "$root/test/progerr" && ${SCHEME:-scheme} --script "$root/janetc.ss" run -o "$work/pe-$name" "$name.janet" a b >"$work/pe.out" 2>"$work/pe.err") || rc=$?
   { cat "$work/pe.out" "$work/pe.err"; echo "exit $rc"; } >"$work/pe.all"
-  # A NAME.expected.windows holds Windows's output where module paths differ (.dll for .so).
-  exp="$root/test/progerr/$name.expected"
-  if [ "${OS:-}" = Windows_NT ] && [ -f "$exp.windows" ]; then exp="$exp.windows"; fi
+  exp=$(native_exp "$root/test/progerr/$name.expected")
   if diff "$work/pe.all" "$exp" >/dev/null; then
     echo "ok   progerr $name"
   else
