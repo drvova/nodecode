@@ -16,7 +16,7 @@
 ;; lowered and evaluated in a compile-time environment holding the same runtime library.
 ;; `import`/`use` lower a module's forms in place, once, in a scope of their own.
 (library (janetc lower)
-  (export lower-program lower-program/report eval-names set-eval-prelude!
+  (export lower-program lower-program/report eval-names compiler-needed? set-eval-prelude!
           $eval $compile $curenv $make-env $native jmacro-value
           janetc-global jgensym set-native-loader!
           annotate-sites refers? core-sym core-public core-macro-name special-macro? set-find-dropped! core-name? bt indexed->list idempotent? expand-match
@@ -142,8 +142,7 @@
   (define (builtins)
     (or builtins-table
     (let ([h (make-eq-hashtable)])
-      (for-each (lambda (s) (let ([n (builtin-name s)]) (when n (hashtable-set! h n #t))))
-                (environment-symbols (runtime-env)))
+      (for-each (lambda (p) (hashtable-set! h (car p) #t)) (runtime-builtins))
       (set! builtins-table h)
       h)))
   ;; Most builtins are procedures and are called directly; a few (root-env, math/pi) are data,
@@ -774,26 +773,26 @@
                   [target (hashtable-ref hoisted n n)])
               ;; A container in the definition's value has no name.
               (unless (and (hashtable-contains? top-vars target) (eq? v (ct-value (ct-key n)))) (want-dynamic!))
-              (set! embed-code
-                (cons (cond [(jarray? v)
-                             (let ([added (list-tail new keep)])
-                               (unless (for-all plain? added) (want-dynamic!))
-                               `(jreplay-array! ,(top-ref target) ,keep ,@(map (lambda (x) (quote-data x embed-env #f)) added)))]
-                            [(jbuffer? v) `(jreplay-buffer! ,(top-ref target) ,(jbuffer->string v))]
-                            [else
-                             ;; The keys, the values and the prototype.
-                             (let* ([half (quotient (length old) 2)] [olds (map cons (list-head old half) (list-head (list-tail old half) half))]
-                                    [half (quotient (length new) 2)] [news (map cons (list-head new half) (list-head (list-tail new half) half))]
-                                    [gone (remp (lambda (p) (assv (car p) news)) olds)]
-                                    [put (remp (lambda (p) (let ([o (assv (car p) olds)]) (and o (eqv? (cdr o) (cdr p))))) news)])
-                               (unless (and (eq? (car (last-pair old)) (car (last-pair new)))
-                                            (for-all (lambda (p) (and (plain? (car p)) (plain? (cdr p)))) (append gone put)))
-                                 (want-dynamic!))
-                               `(jreplay-table! ,(top-ref target)
-                                  ,@(apply append (map (lambda (p) (list (quote-data (car p) embed-env #f) '(void))) gone))
-                                  ,@(apply append (map (lambda (p) (list (quote-data (car p) embed-env #f) (quote-data (cdr p) embed-env #f)))
-                                                       put))))])
-                      embed-code)))
+              ;; The statements quote-data adds for the constants come first.
+              (add-before!
+                (cond [(jarray? v)
+                       (let ([added (list-tail new keep)])
+                         (unless (for-all plain? added) (want-dynamic!))
+                         `(jreplay-array! ,(top-ref target) ,keep ,@(map (lambda (x) (quote-data x embed-env #f)) added)))]
+                      [(jbuffer? v) `(jreplay-buffer! ,(top-ref target) ,(jbuffer->string v))]
+                      [else
+                       ;; The keys, the values and the prototype.
+                       (let* ([half (quotient (length old) 2)] [olds (map cons (list-head old half) (list-head (list-tail old half) half))]
+                              [half (quotient (length new) 2)] [news (map cons (list-head new half) (list-head (list-tail new half) half))]
+                              [gone (remp (lambda (p) (assv (car p) news)) olds)]
+                              [put (remp (lambda (p) (let ([o (assv (car p) olds)]) (and o (eqv? (cdr o) (cdr p))))) news)])
+                         (unless (and (eq? (car (last-pair old)) (car (last-pair new)))
+                                      (for-all (lambda (p) (and (plain? (car p)) (plain? (cdr p)))) (append gone put)))
+                           (want-dynamic!))
+                         `(jreplay-table! ,(top-ref target)
+                            ,@(apply append (map (lambda (p) (list (quote-data (car p) embed-env #f) '(void))) gone))
+                            ,@(apply append (map (lambda (p) (list (quote-data (car p) embed-env #f) (quote-data (cdr p) embed-env #f)))
+                                                 put))))])))
             (when (hashtable-contains? value-contents v) (hashtable-set! value-contents v new))
             (note-macro-change! n))))
       read))
@@ -1420,13 +1419,47 @@
   (define (sorted-kvs h)
     (apply append (list-sort (lambda (a b) (< ($cmp (car a) (car b)) 0)) (map list (dict-keys h) (dict-values h)))))
 
-  ;; The same in the dictionary's own order.
-
   ;; `level` counts the quasiquotes nested inside the one being lowered (specials.c quasiquote):
   ;; only an unquote at level 0 is evaluated; deeper ones stay data, one level shallower.
+  ;; A quoted tuple is a constant, as in Janet's bytecode: a program-level variable made once.
+  ;; A quasiquoted one is made afresh by each evaluation.
   (define (quote-data x env quasi?)
-   (if (and (in-process?) (not quasi?))
-    `',(quoted-value x)
+    (cond [(and (in-process?) (not quasi?)) `',(quoted-value x)]
+          [(and (not quasi?) (not (in-process?)) (not source-form?) (or (pair? x) (and (vector? x) (fx> (vector-length x) 0))))
+           (or (hashtable-ref embedded x #f)
+               (let ([var (embed! (quoted-value x) (lambda (var) `((set! ,var ,(quoted-code x embed-env #f)))))])
+                 (hashtable-set! embedded x var)
+                 var))]
+          [else (quoted-code x env quasi?)]))
+  ;; The code of a PEG function's first argument, a quasiquoted grammar without unquotes: a
+  ;; constant as well, which is compiled once, since the function keeps no part of it. #f for
+  ;; another argument.
+  (define peg-functions '(peg/match peg/find peg/find-all peg/replace peg/replace-all peg/compile))
+  (define (constant-grammar arg)
+    (and (pair? arg) (eq? (car arg) 'quasiquote) (pair? (cdr arg)) (null? (cddr arg))
+         (not (in-process?)) (not source-form?) (plain-grammar? (cadr arg))
+         (let ([x (cadr arg)])
+           (embed! (copy-tuple x) (lambda (var) `((set! ,var ,(quoted-code x embed-env #t))))))))
+  ;; Whether x is a tuple of data without unquotes, or anything made afresh each time (an array, a
+  ;; table, a buffer), or a tuple that a match gives back (as constant and replace do).
+  (define (plain-grammar? x)
+    (define (tuple? x) (or (null? x) (pair? x) (vector? x)))
+    (define (gives-tuple? x)
+      (case (car x)
+        [(constant) (and (pair? (cdr x)) (tuple? (cadr x)))]
+        [(replace /) (and (pair? (cdr x)) (pair? (cddr x)) (tuple? (caddr x)))]
+        [else #f]))
+    (define (plain? x)
+      (cond [(pair? x) (and (list? x) (not (gives-tuple? x)) (for-all plain? x))]
+            [(vector? x) (or (fx= (vector-length x) 0) (plain? (vector->list x)))]
+            [else (or (null? x) (jkw? x) (number? x) (string? x) (boolean? x) (eq? x jnil)
+                      (and (symbol? x) (not (memq x '(unquote quasiquote splice)))))]))
+    (and (pair? x) (plain? x)))
+  (define (copy-tuple x)
+    (cond [(pair? x) (map copy-tuple x)] [(null? x) '#()]
+          [(and (vector? x) (not (mutable-vector? x))) (vector->immutable-vector (vector-map copy-tuple x))]
+          [else x]))
+  (define (quoted-code x env quasi?)
     (let qd ([x x] [level 0])
       ;; Inside a quasiquote ,;x splices x into the enclosing sequence; ;x alone is data.
       (define (splice-of i level)
@@ -1462,7 +1495,7 @@
         [(jkw? x) (kw-ref x)]
         [(eq? x jnil) '(void)]
         [(or (number? x) (string? x) (boolean? x)) x]
-        [else (value-ref x env)]))))
+        [else (value-ref x env)])))
   ;; True while a function's source form is written into the program (lower-fn), for disasm
   ;; and marshal: that is a copy, whose arrays and tables are never evaluated as such.
   (define source-form? #f)
@@ -3961,7 +3994,9 @@
             `(let ([,f ,c]) ,(build (lambda (use) (use f)))))))
     (when (and eval-env (symbol? head) (not (bound? env head)) (not (exists splice? args)))
       (call-lints head args))
-    (let ([largs (map (lambda (a) (if (splice? a) (lower-spliced a env) (lower a env))) args)] [builtin (builtin-of head env)])
+    (let* ([builtin (builtin-of head env)]
+           [grammar (and (memq builtin peg-functions) (pair? args) (constant-grammar (car args)))]
+           [largs (map (lambda (a) (cond [(and grammar (eq? a (car args))) grammar] [(splice? a) (lower-spliced a env)] [else (lower a env)])) args)])
       (call-arity-check! head args env)
       (cond
         [(runtime-arity-mismatch head args env)
@@ -4820,7 +4855,7 @@
   (define boot-macros-name '|private macex-boot-macros|)
 
   ;; ---- runtime eval ------------------------------------------------------------------
-  ;; Every program is linked with this library and the runtime's exports visible, so eval lowers forms at run time exactly as
+  ;; A program that needs it (compiler-needed?) is linked with this library, so eval lowers forms at run time exactly as
   ;; janetc does at build time and runs them with Chez's interpreter in the macro environment.
   ;; Free symbols resolve through the environment table (the program's top-level defs and defns
   ;; are registered there by binding-entries), then through prelude definitions loaded on demand.
@@ -5903,6 +5938,29 @@
     (cond [(memq e names) #t]
           [(pair? e) (and (not (eq? (car e) 'quote)) (or (refers? (car e) names) (refers? (cdr e) names)))]
           [else #f]))
+  ;; Whether the program last lowered can come to use this library as it runs, and so must be
+  ;; linked with it: through eval and the others, a macro used as a value, Janet's bytecode
+  ;; compiler, or a core name looked up by a value that may be eval's or a macro's (dyn of
+  ;; anything but a keyword, the tables of core names, an image).
+  (define needs-compiler? #f)
+  (define (compiler-needed?) needs-compiler?)
+  (define compiler-users
+    (append '(jmacro-value $dyn $janetc/macro-entry $make-image-dict $load-image-dict $marshal $unmarshal $disasm)
+            (map rt-name eval-names)))
+  (define (uses-compiler? e)
+    (cond [(symbol? e) (and (memq e compiler-users) #t)]
+          [(vector? e) (exists uses-compiler? (vector->list e))]
+          [(not (pair? e)) #f]
+          [(eq? (car e) 'quote) #f]
+          [(and (eq? (car e) '%bcall) (eq? (cadr e) '$dyn) (pair? (list-ref e 4)))
+           (let* ([a (car (list-ref e 4))] [k (cond [(and (symbol? a) (assq a (list-ref e 3))) => cadr] [else a])])
+             (or (not (or (and (pair? k) (eq? (car k) '$kw)) (core-dynamic? k))) (uses-compiler? (cddr e))))]
+          [else (or (uses-compiler? (car e)) (uses-compiler? (cdr e)))]))
+  ;; Whether e is one of boot.janet's names of dynamic bindings (*out*, ...), which are keywords.
+  (define (core-dynamic? e)
+    (and (symbol? e)
+         (let* ([s (symbol->string e)] [n (string-length s)] [start (symbol->string (mangle (core-sym '*)))] [m (string-length start)])
+           (and (> n m) (string=? (substring s 0 m) start) (char=? (string-ref s (- n 1)) #\*)))))
   ;; The names of the prelude's definitions that the program takes.
   (define prelude-names '())
   (define (lower-program forms dir prelude . file)
@@ -5931,6 +5989,7 @@
                      (set-cdr! early-place (append early-code (cdr early-place)))
                      (strip-ct-fns code)))]
            [body (if (null? embed-vars) body `(let ,(map (lambda (v) `(,v #f)) embed-vars) ,body))]
+           [_ (set! needs-compiler? (uses-compiler? body))]
            [kws (make-hashtable string-hash string=?)]
            ;; Names resolve statically, so a function can only become traced if the program
            ;; refers to trace. Without it, the entry test on every named function is dropped.

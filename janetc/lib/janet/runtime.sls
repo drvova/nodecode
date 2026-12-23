@@ -17,7 +17,30 @@
 ;; The driver compiles this library at optimize-level 2 so its own checks stay on while
 ;; generated code runs at level 3; generated code only uses primitives it has guarded.
 (library (janet runtime)
-  (export
+  (export runtime-builtins)
+  (import (chezscheme))
+
+  ;; Exports the names, and defines runtime-builtins: a list of (Janet name . value) for the
+  ;; builtins among them. $x is the builtin x, unless it is one of the helpers that only compiled
+  ;; code calls. The list is made here, at expansion, so that a program needs none of the
+  ;; library's compile-time information to know its builtins.
+  (define-syntax define-exports
+    (lambda (x)
+      (define helpers
+        '($->list $import-module $apply-ds $apply-ds1 $arity-fail $arith-imm $call $getindex $getkey $kw $make-array $make-buffer
+          $make-entry $make-struct $make-table $method $method-of $slice-from $splice-list))
+      (define (builtin-name id)
+        (let* ([s (syntax->datum id)] [str (symbol->string s)])
+          (and (fx> (string-length str) 1) (char=? (string-ref str 0) #\$) (not (memq s helpers))
+               (string->symbol (substring str 1 (string-length str))))))
+      (syntax-case x ()
+        [(k name ...)
+         (with-syntax ([((id . janet) ...)
+                        (map (lambda (id) (cons id (datum->syntax #'k (builtin-name id)))) (filter builtin-name #'(name ...)))]
+                       [runtime-builtins (datum->syntax #'k 'runtime-builtins)])
+           #'(begin (export name ...)
+                    (define (runtime-builtins) (list (cons 'janet id) ...))))])))
+  (define-exports
     jrun-source jwarnings! $janetc/warned? jform-ok? jentry-use jentry-ok? jcall-ok? jentry-changed jreplay-array! jreplay-buffer! jreplay-table! jentry-binding jredef-entry! jredef-var-entry! jput-entry! jset-main-entry! jvar-entry! jcell jcell-ref jcell-set! jinterpret-fibers! jinterpret-fibers? jnil jtruthy jnorm jmul z0 jmain jset-main! shown-name set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
     jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
     jext jext? make-jext jext-name jext-tag jext-ops
@@ -68,10 +91,9 @@
     $os/sleep $os/cd $os/getpid $os/touch $os/chmod $os/realpath $os/stat $os/date $os/mktime $os/posix-exec $sandbox
     $table/weak $table/weak-keys $table/weak-values $gccollect $gcinterval $gcsetinterval $ev/lock $ev/rwlock
     $ev/thread $ev/thread-chan $ev/acquire-lock $ev/release-lock $ev/acquire-wlock $ev/release-wlock $ev/acquire-rlock $ev/release-rlock
-    $marshal $unmarshal $env-lookup $make-image-dict $load-image-dict jregister-core! set-core-macro-entry! builtin-name
+    $marshal $unmarshal $env-lookup $make-image-dict $load-image-dict jregister-core! set-core-macro-entry!
     $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all
     jint? jint-kind jint-v make-jint $int/s64 $int/u64 $int/to-number $int/to-bytes)
-  (import (chezscheme))
 
   (define jnil (void))
   ;; Event-loop state is per OS thread (ev/thread runs its own loop). Each hot variable lives
@@ -140,14 +162,29 @@
   ;; text therefore passes through byte for byte. Text crossing into the OS (paths, the
   ;; environment, commands) is converted to and from the native UTF-8 strings Chez expects.
   (define latin1 (make-transcoder (latin-1-codec) (eol-style none) (error-handling-mode raise)))
-  ;; Direct copies: far cheaper per call than going through the transcoder. A character
-  ;; above U+00FF (never produced for Janet data) fails bytevector-u8-set!.
+  ;; Direct copies: far cheaper per call than going through the transcoder. Each checks its two
+  ;; ranges once and then copies unchecked. A character above U+00FF (never produced for Janet
+  ;; data) fails.
+  (define-syntax check-range
+    (syntax-rules () [(_ who x at n len) (unless (and (fx<= 0 n len) (fx<= 0 at (fx- len n))) (assertion-violation 'who "invalid range" x at n))]))
+  (define (chars->bytes! s from bv at n)
+    (check-range chars->bytes! s from n (string-length s))
+    (check-range chars->bytes! bv at n (bytevector-length bv))
+    (let loop ([i 0] [all 0])
+      (if (#3%fx= i n)
+          (unless (#3%fx< all 256) (assertion-violation 'chars->bytes! "not a byte string" s))
+          (let ([c (#3%char->integer (#3%string-ref s (#3%fx+ from i)))])
+            (#3%bytevector-u8-set! bv (#3%fx+ at i) (#3%fxlogand c 255))
+            (loop (#3%fx+ i 1) (#3%fxlogor all c))))))
+  (define (bytes->chars! bv from s at n)
+    (check-range bytes->chars! bv from n (bytevector-length bv))
+    (check-range bytes->chars! s at n (string-length s))
+    (do ([i 0 (#3%fx+ i 1)]) ((#3%fx= i n))
+      (#3%string-set! s (#3%fx+ at i) (#3%integer->char (#3%bytevector-u8-ref bv (#3%fx+ from i))))))
   (define (s->bv s)
-    (let* ([n (string-length s)] [b (make-bytevector n)])
-      (do ([i 0 (fx+ i 1)]) ((fx= i n) b) (bytevector-u8-set! b i (char->integer (string-ref s i))))))
+    (let* ([n (string-length s)] [b (make-bytevector n)]) (chars->bytes! s 0 b 0 n) b))
   (define (bv->s b)
-    (let* ([n (bytevector-length b)] [s (make-string n)])
-      (do ([i 0 (fx+ i 1)]) ((fx= i n) s) (string-set! s i (integer->char (bytevector-u8-ref b i))))))
+    (let* ([n (bytevector-length b)] [s (make-string n)]) (bytes->chars! b 0 s 0 n) s))
   (define (jnative s) (utf8->string (s->bv s)))
   (define (from-native s) (bv->s (string->utf8 s)))
   (define (native-getenv name) (let ([v (getenv (jnative name))]) (and v (from-native v))))
@@ -293,10 +330,10 @@
   (define (jkey=? a b)
     (or (eq? a b)
         (cond [(or (fixnum? a) (jkw? a) (symbol? a)) (and (eq? a 0) (eqv? b -0.0))]
-              [(string? a) (and (string? b) (string-equal? a b))]
+              [(string? a) (and (string? b) (str=? a b))]
               [(jext? a) #f]
               [else (jequal? a b)])))
-  (define (string-equal? a b)
+  (define (str=? a b)
     (let ([n (#3%string-length a)])
       (and (#3%fx= n (#3%string-length b))
            (let loop ([i 0]) (or (#3%fx= i n) (and (#3%char=? (#3%string-ref a i) (#3%string-ref b i)) (loop (#3%fx+ i 1))))))))
@@ -365,7 +402,7 @@
                (if (if (eq? x jnil) (eq? (slot-value v i) jnil) same?) i (loop (#3%fxlogand (#3%fx+ i 2) mask))))))]))
     (cond [(weak-keyed? t) (search x (let ([x (if (pair? x) (live-key x) x)]) (jkey=? x k)))]
           [(or (jkw? k) (and (fixnum? k) (not (eq? k 0)))) (search x (eq? x k))]
-          [(string? k) (search x (and (string? x) (string-equal? x k)))]
+          [(string? k) (search x (and (string? x) (str=? x k)))]
           [(or (vector? k) (eq? k 0) (flonum? k) (pair? k) (null? k) (jint? k) (struct? k)) (search x (jkey=? x k))]
           [else (search x (eq? x k))]))
   (define-syntax home (syntax-rules () [(_ h mask) (#3%fxlogand (#3%fxsll h 1) mask)]))
@@ -585,26 +622,25 @@
     (when (hashtable-contains? pinned-buffers buf) (jfail "buffer cannot reallocate pinned memory")))
   (define (string->jbuffer s)
     (let ([b (s->bv s)]) (make-jbuffer b (bytevector-length b))))
-  (define (jbuffer-append! buf bv)
-    (let* ([n (jbuffer-len buf)] [m (bytevector-length bv)] [need (+ n m)])
-      (when (> need (bytevector-length (jbuffer-bytes buf)))
-        (check-unpinned buf)
-        (let ([nb (make-bytevector (max (* 2 need) 8) 0)])
-          (bytevector-copy! (jbuffer-bytes buf) 0 nb 0 n)
-          (jbuffer-bytes-set! buf nb)))
-      (bytevector-copy! bv 0 (jbuffer-bytes buf) n m)
-      (jbuffer-len-set! buf need)))
   ;; Room for m more bytes; returns the bytevector to write into at jbuffer-len.
   (define (jbuffer-reserve! buf m)
-    (let* ([n (jbuffer-len buf)] [need (+ n m)] [bs (jbuffer-bytes buf)])
-      (if (> need (bytevector-length bs))
+    (let* ([n (jbuffer-len buf)] [need (fx+ n m)] [bs (jbuffer-bytes buf)])
+      (if (fx> need (bytevector-length bs))
           (begin
             (check-unpinned buf)
-            (let ([nb (make-bytevector (max (* 2 need) 8) 0)])
+            (let ([nb (make-bytevector (fxmax (fx* 2 need) 8) 0)])
               (bytevector-copy! bs 0 nb 0 n)
               (jbuffer-bytes-set! buf nb)
               nb))
           bs)))
+  (define (jbuffer-append! buf bv)
+    (let* ([m (bytevector-length bv)] [bs (jbuffer-reserve! buf m)] [n (jbuffer-len buf)])
+      (bytevector-copy! bv 0 bs n m)
+      (jbuffer-len-set! buf (fx+ n m))))
+  (define (jbuffer-append-byte! buf byte)   ; byte's low 8 bits
+    (let* ([bs (jbuffer-reserve! buf 1)] [n (jbuffer-len buf)])
+      (bytevector-u8-set! bs n (fxlogand byte 255))
+      (jbuffer-len-set! buf (fx+ n 1))))
   ;; jbuffer-append! of (s->bv s) without the intermediate bytevector.
   (define (jbuffer-append-string! buf s) (jbuffer-append-piece! buf s 0 (string-length s)))
   ;; Appends src's current contents; src may be buf itself.
@@ -622,16 +658,11 @@
   (define (text-piece t from to)
     (if (string? t)
         (substring t from to)
-        (let* ([n (fx- to from)] [s (make-string n)])
-          (do ([k 0 (fx+ k 1)]) ((fx= k n) s) (string-set! s k (integer->char (bytevector-u8-ref t (fx+ from k))))))))
+        (let* ([n (fx- to from)] [s (make-string n)]) (bytes->chars! t from s 0 n) s)))
   (define (jbuffer-append-piece! buf t from to)
-    (if (string? t)
-        (let* ([m (fx- to from)] [bs (jbuffer-reserve! buf m)] [n (jbuffer-len buf)])
-          (do ([k 0 (fx+ k 1)]) ((fx= k m)) (bytevector-u8-set! bs (fx+ n k) (char->integer (string-ref t (fx+ from k)))))
-          (jbuffer-len-set! buf (fx+ n m)))
-        (let* ([m (fx- to from)] [bs (jbuffer-reserve! buf m)] [n (jbuffer-len buf)])
-          (bytevector-copy! t from bs n m)
-          (jbuffer-len-set! buf (fx+ n m)))))
+    (let* ([m (fx- to from)] [bs (jbuffer-reserve! buf m)] [n (jbuffer-len buf)])
+      (if (string? t) (chars->bytes! t from bs n m) (bytevector-copy! t from bs n m))
+      (jbuffer-len-set! buf (fx+ n m))))
 
   ;; ---- errors ---------------------------------------------------------------
   (define-record-type jerror (fields payload) (nongenerative janet-error))
@@ -958,7 +989,15 @@
       (case-lambda
         [(a b) (if (and (fixnum? a) (fixnum? b) (not (fx= b 0)) (fx< (fxabs a) 2251799813685248)) (fxmodulo a b) (mod2 a b))]
         [args (apply f args)])))
-  (define $div (varop 1 1 div-floor2))
+  ;; 0 over a negative divisor is negative zero (div-floor2).
+  (define $div
+    (let ([f (varop 1 1 div-floor2)])
+      (case-lambda
+        [(a b) (if (and (fixnum? a) (fixnum? b) (not (fx= b 0)) (fx< -2251799813685248 a 2251799813685248) (not (fx= a 0)))
+                   (let* ([q (fxquotient a b)] [r (fx- a (fx* q b))])
+                     (if (or (fx= r 0) (eq? (fx< r 0) (fx< b 0))) q (fx- q 1)))
+                   (div-floor2 a b))]
+        [args (apply f args)])))
   ;; Bit operations work on 32-bit integers as Janet's VM does (_vm_bitop): the left operand
   ;; must fit the operation's integer type, the right a signed 32-bit integer; results wrap.
   ;; Shift counts are taken modulo 32, as x86 does for C's otherwise undefined large shifts.
@@ -973,12 +1012,25 @@
         (unless (int-in? b -2147483648 2147483647)
           (jfail "rhs must be valid 32-bit signed integer, got ~a" ($describe b)))
         (f (exact a) (exact b)))))
-  (define $band (varop -1 -1 (bitop "&" (lambda (a b) (bitwise-and a b)) #f)))
-  (define $bor (varop 0 0 (bitop "|" (lambda (a b) (bitwise-ior a b)) #f)))
-  (define $bxor (varop 0 0 (bitop "^" (lambda (a b) (bitwise-xor a b)) #f)))
-  (define $blshift (varop 1 1 (bitop "<<" (lambda (a b) (wrap32 (bitwise-arithmetic-shift-left a (bitwise-and b 31)))) #f)))
-  (define $brshift (varop 1 1 (bitop ">>" (lambda (a b) (bitwise-arithmetic-shift-right a (bitwise-and b 31))) #f)))
-  (define $brushift (varop 1 1 (bitop ">>" (lambda (a b) (bitwise-arithmetic-shift-right a (bitwise-and b 31))) #t)))
+  ;; op is the operation on two fixnums in range; everything else goes through bitop.
+  (define-syntax define-bitop
+    (syntax-rules ()
+      [(_ name method nullary unary lo hi unsigned? op)
+       (define name
+         (let* ([slow (bitop method op unsigned?)] [f (varop nullary unary slow)])
+           (case-lambda
+             [(a b) (if (and (fixnum? a) (fixnum? b) (fx<= lo a hi) (fx<= -2147483648 b 2147483647)) (op a b) (slow a b))]
+             [args (apply f args)])))]))
+  (define-bitop $band "&" -1 -1 -2147483648 2147483647 #f fxlogand)
+  (define-bitop $bor "|" 0 0 -2147483648 2147483647 #f fxlogor)
+  (define-bitop $bxor "^" 0 0 -2147483648 2147483647 #f fxlogxor)
+  ;; The bits that a shift moves out of the low 32 are dropped first, so a fixnum holds the rest.
+  (define-bitop $blshift "<<" 1 1 -2147483648 2147483647 #f
+    (lambda (a b)
+      (let* ([k (fxlogand b 31)] [r (fxsll (fxlogand a (fxsrl #xffffffff k)) k)])
+        (if (fx>= r #x80000000) (fx- r #x100000000) r))))
+  (define-bitop $brshift ">>" 1 1 -2147483648 2147483647 #f (lambda (a b) (fxsra a (fxlogand b 31))))
+  (define-bitop $brushift ">>" 1 1 0 #xffffffff #t (lambda (a b) (fxsra a (fxlogand b 31))))
   ;; janet_unary_call("~", x) for non-numbers.
   (define ($bnot x)
     (cond [(number? x) (wrap32 (bitwise-not (exact (truncate x))))]
@@ -1208,12 +1260,12 @@
                    [else (if (< (object-address a) (object-address b)) -1 1)])]
             [else (if (< (object-address a) (object-address b)) -1 1)])))
   (define (str-cmp a b)
-    (let ([na (string-length a)] [nb (string-length b)])
-      (let loop ([i 0])
-        (cond [(fx= i na) (if (fx= i nb) 0 -1)]
-              [(fx= i nb) 1]
-              [else (let ([x (string-ref a i)] [y (string-ref b i)])
-                      (cond [(char=? x y) (loop (fx+ i 1))] [(char<? x y) -1] [else 1]))]))))
+    (let* ([na (string-length a)] [nb (string-length b)] [n (fxmin na nb)])
+      (let loop ([i 0])   ; unchecked: i < n
+        (if (#3%fx= i n)
+            (cond [(fx= na nb) 0] [(fx< na nb) -1] [else 1])
+            (let ([x (#3%string-ref a i)] [y (#3%string-ref b i)])
+              (cond [(#3%char=? x y) (loop (#3%fx+ i 1))] [(#3%char<? x y) -1] [else 1]))))))
   (define-syntax chain
     (syntax-rules ()
       [(_ ok? fxop flop numop)
@@ -1221,6 +1273,7 @@
                    (cond [(and (fixnum? a) (fixnum? b)) (fxop a b)]
                          [(and (flonum? a) (flonum? b)) (flop a b)]
                          [(and (number? a) (number? b)) (numop a b)]
+                         [(and (string? a) (string? b)) (ok? (str-cmp a b))]
                          [else (ok? (jcompare a b))])))]))
   ;; vm_compop: two numbers compare as doubles (NaN is unordered), anything else by
   ;; janet_compare. The comparator checks each adjacent pair the same way.
@@ -1241,7 +1294,7 @@
     (cond [(flonum? a) (and (number? b) (= a b))]
           [(eq? a b) #t]
           [(and (number? a) (number? b)) (= a b)]
-          [(and (string? a) (string? b)) (string=? a b)]
+          [(string? a) (and (string? b) (str=? a b))]
           [(and (jint? a) (jint? b)) (and (eq? (jint-kind a) (jint-kind b)) (= (jint-v a) (jint-v b)))]
           [(and (jext? a) (jext? b)) (and (eqv? (jext-tag a) (jext-tag b)) (jext-op a 4) (fx= 0 ((jext-op a 4) a b)))]
           [(and (vector? a) (vector? b))
@@ -1265,7 +1318,7 @@
                   (if (and p q) (jequal? p q) (eq? p q))))]
           [else #f]))
   (define $=
-    (case-lambda [(a b) (jequal? a b)]
+    (case-lambda [(a b) (if (string? a) (and (string? b) (or (eq? a b) (str=? a b))) (jequal? a b))]
                  [() #t]
                  [(a . rest) (for-all (lambda (x) (jequal? a x)) rest)]))
   (define ($not= . xs) (not (apply $= xs)))
@@ -1361,6 +1414,8 @@
        (let ([v (cond [(jarray? ds) (if (index-ok? k (jarray-count ds)) (vector-ref (jarray-data ds) k) missing)]
                       [(vector? ds) (if (index-ok? k (vector-length ds)) (vector-ref ds k) missing)]
                       [(jdict? ds) (table-lookup ds k jnil)]
+                      [(string? ds) (if (index-ok? k (string-length ds)) (char->integer (string-ref ds k)) missing)]
+                      [(jbuffer? ds) (if (index-ok? k (jbuffer-len ds)) (bytevector-u8-ref (jbuffer-bytes ds) k) missing)]
                       [else missing])])
          (cond [(eq? v missing) (in-slow ds k dflt)] [(eq? v jnil) dflt] [else v]))]))
   (define (in-slow ds k dflt)
@@ -1391,9 +1446,15 @@
   (define (put-index ds k)
     (if (and (fixnum? k) (fx<= 0 k 2147483645)) k
         (jfail "expected integer key for ~a in range [0, 2147483646), got ~a" (jkw-name ($type ds)) ($describe k))))
-  (define ($put ds k0 v)
-    (cond [(table? ds) (table-put! ds k0 v)]
-          [(jarray? ds)
+  (define ($put ds k v)
+    ;; An element that is there, and a table; put-slow takes the rest and the errors.
+    (cond [(and (jarray? ds) (index-ok? k (jarray-count ds))) (vector-set! (jarray-data ds) k v) ds]
+          [(table? ds) (table-put! ds k v) ds]
+          [(and (jbuffer? ds) (fixnum? v) (index-ok? k (jbuffer-len ds)))
+           (bytevector-u8-set! (jbuffer-bytes ds) k (fxlogand v 255)) ds]
+          [else (put-slow ds k v)]))
+  (define (put-slow ds k0 v)
+    (cond [(jarray? ds)
            (let ([k (z0 k0)])
              (put-index ds k)
              (jarray-reserve! ds (fx+ k 1))
@@ -1583,9 +1644,7 @@
     (let loop ([ss ss] [i 1])
       (unless (null? ss)
         (let ([s (car ss)])
-          (cond [(string? s) (jbuffer-append-string! b s)]
-                [(jbuffer? s) (jbuffer-append-buffer! b s)]
-                [else (jbuffer-append! b (bytes-of i s))]))
+          (if (jbuffer? s) (jbuffer-append-buffer! b s) (jbuffer-append-string! b (string-of i s))))
         (loop (cdr ss) (fx+ i 1))))
     b)
   (define ($first ds) ($get ds 0))
@@ -1732,7 +1791,7 @@
       [(name) (jfail "method call (~a) takes at least 1 argument, got 0" ($describe name))]))
   ;; $apply-ds of one argument: a lookup in f, for the data that has nothing before it.
   (define ($apply-ds1 f a)
-    (if (or (jarray? f) (vector? f) (jdict? f)) ($in f a) ($apply-ds f (list a))))
+    (if (or (jarray? f) (vector? f) (jdict? f) (string? f) (jbuffer? f)) ($in f a) ($apply-ds f (list a))))
   (define ($apply-ds f args)
     (cond [(jkw? f) (apply $method f args)]
           [(and (jext? f) (jext-op f 2)) => (lambda (c) (apply c f args))]
@@ -1815,49 +1874,45 @@
           [(fl= x +inf.0) "inf"]
           [(fl= x -inf.0) "-inf"]
           [(fl= x 0.0) "0"]
-          [(and (flinteger? x) (fl<= (flabs x) 9007199254740992.0)) (number->string (exact x))]
-          [else (format-g15 x)]))
-  (define (format-g15 x)
-    (let-values ([(digits e) (exp-digits (flabs x) 14)] [(sign) (if (fl< x 0.0) "-" "")])
-      (define (strip s)
-        (let loop ([i (string-length s)])
-          (if (and (> i 1) (char=? (string-ref s (- i 1)) #\0)) (loop (- i 1)) (substring s 0 i))))
-      (if (or (< e -4) (>= e 15))
-          (let ([frac (strip (substring digits 1 15))])
-            (string-append sign (substring digits 0 1)
-                           (if (string=? frac "0") "" (string-append "." frac))
-                           "e" (if (< e 0) "-" "+")
-                           (let ([d (number->string (abs e))]) (if (< (string-length d) 2) (string-append "0" d) d))))
-          (let* ([padded (if (< e 0) (string-append (make-string (- e) #\0) digits) digits)]
-                 [point (if (< e 0) 1 (+ e 1))]
-                 [int-part (substring padded 0 point)]
-                 [frac (strip (substring padded point (string-length padded)))])
-            (string-append sign int-part (if (member frac (quote ("" "0"))) "" (string-append "." frac)))))))
+          [(and (flinteger? x) (fl<= (flabs x) 9007199254740992.0)) (fixnum->string (flonum->fixnum x))]
+          [else (let-values ([(ds e) (exp-digits (flabs x) 14)])
+                  (let ([s (general-digits ds e 15 #f #f)]) (if (fl< x 0.0) (string-append "-" s) s)))]))
   ;; ---- Janet's three renderings (pp.c) ----------------------------------------
   ;; to-string (print, string): nil is empty, no sigils, reference types opaque.
   ;; describe (janet_description): like to-string, but nil, strings and keywords print as source.
   ;; pretty (%q/%p): describe, except arrays, tuples, structs and tables show their contents.
 
-  ;; janet_escape_string_impl, over the UTF-8 bytes.
-  (define (escape-bytes bv)
-    (let ([out (open-output-string)])
-      (write-char #\" out)
-      (do ([i 0 (fx+ i 1)]) ((fx= i (bytevector-length bv)))
-        (let ([c (bytevector-u8-ref bv i)])
-          (case c
-            [(34) (display "\\\"" out)] [(10) (display "\\n" out)] [(13) (display "\\r" out)]
-            [(0) (display "\\0" out)] [(12) (display "\\f" out)] [(11) (display "\\v" out)]
-            [(7) (display "\\a" out)] [(8) (display "\\b" out)] [(27) (display "\\e" out)]
-            [(92) (display "\\\\" out)] [(9) (display "\\t" out)]
-            [else (if (or (fx< c 32) (fx> c 126))
-                      (display (string-append "\\x" (string-upcase (number->string (fxsrl c 4) 16))
-                                              (string-upcase (number->string (fxand c 15) 16)))
-                               out)
-                      (write-char (integer->char c) out))])))
-      (write-char #\" out)
-      (get-output-string out)))
-  (define (jbuffer-bytes-copy b)
-    (let ([out (make-bytevector (jbuffer-len b))]) (bytevector-copy! (jbuffer-bytes b) 0 out 0 (jbuffer-len b)) out))
+  ;; janet_escape_string_impl: the byte string s in quotes. An escape is a backslash and one
+  ;; character, or \xHH.
+  (define (escape-string s)
+    (define (escape c)   ; the character after the backslash, #f for a plain byte, or #\x
+      (case c
+        [(34) #\"] [(10) #\n] [(13) #\r] [(0) #\0] [(12) #\f] [(11) #\v] [(7) #\a] [(8) #\b] [(27) #\e] [(92) #\\] [(9) #\t]
+        [else (if (or (fx< c 32) (fx> c 126)) #\x #f)]))
+    (define (hex d) (string-ref "0123456789ABCDEF" d))
+    (let* ([n (string-length s)]
+           [extra (let loop ([i 0] [k 0])
+                    (if (fx= i n) k
+                        (let ([c (char->integer (string-ref s i))])
+                          (loop (fx+ i 1)
+                                (if (and (fx<= 32 c 126) (not (fx= c 34)) (not (fx= c 92))) k
+                                    (fx+ k (if (eq? (escape c) #\x) 3 1)))))))]
+           [out (make-string (fx+ n extra 2) #\")])
+      (if (fx= extra 0)
+          (string-copy! s 0 out 1 n)
+          (let loop ([i 0] [k 1])
+            (when (fx< i n)
+              (let* ([ch (string-ref s i)] [c (char->integer ch)] [e (escape c)])
+                (cond [(not e) (string-set! out k ch) (loop (fx+ i 1) (fx+ k 1))]
+                      [else
+                       (string-set! out k #\\)
+                       (string-set! out (fx+ k 1) e)
+                       (if (eq? e #\x)
+                           (begin (string-set! out (fx+ k 2) (hex (fxsrl c 4)))
+                                  (string-set! out (fx+ k 3) (hex (fxlogand c 15)))
+                                  (loop (fx+ i 1) (fx+ k 4)))
+                           (loop (fx+ i 1) (fx+ k 2)))])))))
+      out))
   (define (ref-type-name x)
     (cond [(jarray? x) "array"] [(or (vector? x) (pair? x) (null? x)) "tuple"]
           [(table? x) "table"] [(jdict? x) "struct"] [(jfiber? x) "fiber"]
@@ -1874,8 +1929,8 @@
     (case-lambda [(x) (describe1 x)] [xs (apply string-append (map describe1 xs))]))
   (define (describe1 x)
     (cond [(eq? x jnil) "nil"]
-          [(string? x) (escape-bytes (s->bv x))]
-          [(jbuffer? x) (string-append "@" (escape-bytes (jbuffer-bytes-copy x)))]
+          [(string? x) (escape-string x)]
+          [(jbuffer? x) (string-append "@" (escape-string (jbuffer->string x)))]
           [(jkw? x) (string-append ":" (jkw-name x))]
           [(jint? x) (string-append "<" (int-type-name x) " " (number->string (jint-v x)) ">")]
           [(and (jext? x) (jext-op x 3)) => (lambda (f) (string-append "<" (jext-name x) " " (f x) ">"))]
@@ -1962,7 +2017,7 @@
   ;; a Janet function with its own wording; a core function reports as it always does.
   (define (capi-call f args)
     (let ([n (length args)])
-      (if (and (procedure? f) (not (core-function? f)) (not (logbit? n (jfn-mask f))))
+      (if (and (procedure? f) (not (logbit? n (jfn-mask f))) (not (core-function? f)))
           (let* ([m (jfn-mask f)]
                  [lo (let loop ([i 0]) (if (or (logbit? i m) (fx> i 64)) i (loop (fx+ i 1))))]
                  [hi (if (< m 0) -1 (fx- (integer-length m) 1))])
@@ -1986,7 +2041,7 @@
     (cond [(and (jint? x) (pretty-jdn?))
            (string-append (number->string (jint-v x)) (if (eq? (jint-kind x) 's64) ":s" ":u"))]
           ;; janet_buffer_dtostr: "%.17g", so numbers read back exactly.
-          [(and (number? x) (pretty-jdn?)) (format-real #\g '() #f 17 x 0)]
+          [(and (number? x) (pretty-jdn?)) (written (lambda (buf) (put-real! buf #\g '() #f 17 x 0)))]
           [else ($describe x)]))
   (define array-limit 160)
   (define dict-limit 30)
@@ -2233,29 +2288,25 @@
   (define ($print . xs) (print-to ($dyn ($kw "out")) stdout-port (lazy-strings xs) #t))
   (define-cfun ($xprin to . xs) (1 #f) (print-to to #f (lazy-strings xs) #f))
   (define-cfun ($xprint to . xs) (1 #f) (print-to to #f (lazy-strings xs) #t))
+  ;; string.c janet_string_join: every part must be a byte sequence. The length is computed
+  ;; first, then each part is copied from where it is.
   (define-cfun ($string/join parts . sep) (1 2 indexed bytes)
-    (let ([sep (if (null? sep) "" (to-string (car sep)))]
-          [ps (let loop ([xs ($->list parts)] [i 0])
-                ;; string.c janet_string_join: every part must be a byte sequence.
-                (if (null? xs) '()
-                    (let ([x (car xs)])
-                      (unless (or (string? x) (jbuffer? x) (symbol? x) (jkw? x))
-                        (jfail "item ~a of parts is not a byte sequence, got ~a" i ($describe x)))
-                      (cons (to-string x) (loop (cdr xs) (fx+ i 1))))))])
-      (cond [(null? ps) ""]
-            [(null? (cdr ps)) (car ps)]
-            [else
-             ;; One allocation; a left fold of string-append copied the prefix once per part.
-             (let* ([sl (string-length sep)]
-                    [out (make-string (fold-left (lambda (a s) (fx+ a sl (string-length s))) (fx- sl) ps))])
-               (string-copy! (car ps) 0 out 0 (string-length (car ps)))
-               (let loop ([ps (cdr ps)] [i (string-length (car ps))])
-                 (if (null? ps) out
-                     (let ([n (string-length (car ps))])
-                       (string-copy! sep 0 out i sl)
-                       (string-copy! (car ps) 0 out (fx+ i sl) n)
-                       (loop (cdr ps) (fx+ i sl n))))))])))
-  ;; ---- string/ (byte semantics, as in Janet: indices count UTF-8 bytes) ----------
+    (let* ([sep (if (null? sep) "" (string-of 1 (car sep)))] [sl (string-length sep)])
+      (with-elements (v n) parts
+        (define (part i)   ; a string, or a buffer
+          (let ([x (vector-ref v i)])
+            (cond [(or (string? x) (jbuffer? x)) x]
+                  [(byte-seq? x) (string-of 0 x)]
+                  [else (jfail "item ~a of parts is not a byte sequence, got ~a" i ($describe x))])))
+        (define (size x) (if (string? x) (string-length x) (jbuffer-len x)))
+        (let ([out (make-string (let loop ([i 0] [total 0])
+                                  (if (fx= i n) (if (fx= n 0) 0 (fx+ total (fx* sl (fx- n 1))))
+                                      (loop (fx+ i 1) (fx+ total (size (part i)))))))])
+          (let loop ([i 0] [at 0])
+            (if (fx= i n) out
+                (let* ([at (if (fx= i 0) 0 (begin (if (fx= sl 1) (string-set! out at (string-ref sep 0)) (string-copy! sep 0 out at sl)) (fx+ at sl)))] [x (part i)] [k (size x)])
+                  (if (string? x) (string-copy! x 0 out at k) (bytes->chars! (jbuffer-bytes x) 0 out at k))
+                  (loop (fx+ i 1) (fx+ at k)))))))))
   (define (bytes-of who x)
     (cond [(string? x) (s->bv x)]
           [(jbuffer? x) (let ([out (make-bytevector (jbuffer-len x))])
@@ -2363,38 +2414,48 @@
                   (list->jarray (reverse (cons (text-piece t last n) acc))))))))))
   ;; string.c: the search begins at start; what precedes it is kept. The text is copied when it
   ;; is a buffer, which a replacement function may change.
-  (define (replace-bytes who pat sub s start all?)
+  (define (replace-bytes pat sub s start all?)
     (let* ([p (string-of 0 pat)] [t (string-of 2 s)] [start (find-start 3 start)] [p (nonempty-pattern p)]
            [m (string-length p)] [n (string-length t)])
-      (let loop ([from 0] [acc '()])
-        (let ([r (text-find p t (fxmax from start) n)])
+      ;; A non-byte replacement is stringified, as janet_to_string does.
+      (define (text x) (if (byte-seq? x) (string-of 2 x) ($string x)))
+      (define fixed #f)
+      (define (replacement) (if (procedure? sub) (text (sub pat)) (or fixed (begin (set! fixed (text sub)) fixed))))
+      ;; found: (index . replacement) of each match, the last one first; size: the result's.
+      (let loop ([from start] [found '()] [size n])
+        (let ([r (and (or all? (null? found)) (text-find p t from n))])
           (if r
-              (let ([x (let ([x (if (procedure? sub) (sub pat) sub)])
-                         ;; A non-byte replacement is stringified, as janet_to_string does.
-                         (if (byte-seq? x) (string-of who x) ($string x)))])
-                (if all?
-                    (loop (fx+ r m) (cons* x (substring t from r) acc))
-                    (string-append (substring t 0 r) x (substring t (fx+ r m) n))))
-              (if (null? acc)
-                  (string-copy t)
-                  (apply string-append (reverse (cons (substring t from n) acc)))))))))
+              (let ([x (replacement)]) (loop (fx+ r m) (cons (cons r x) found) (fx+ size (fx- (string-length x) m))))
+              (let ([out (make-string size)])
+                (let fill ([found found] [end n] [at size])   ; from the end: t up to end goes before at
+                  (if (null? found)
+                      (string-copy! t 0 out 0 end)
+                      (let* ([r (caar found)] [x (cdar found)] [k (string-length x)] [at (fx- at (fx- end (fx+ r m)))])
+                        (string-copy! t (fx+ r m) out at (fx- end (fx+ r m)))
+                        (string-copy! x 0 out (fx- at k) k)
+                        (fill (cdr found) r (fx- at k)))))
+                out))))))
   (define-cfun ($keyword/slice s . opt) (first 1 3 bytes) ($kw (apply $string/slice s opt)))
   (define-cfun ($symbol/slice s . opt) (first 1 3 bytes) (string->symbol (apply $string/slice s opt)))
-  (define-cfun ($string/replace pat sub s . start) (3 4) (replace-bytes 'string/replace pat sub s start #f))
-  (define-cfun ($string/replace-all pat sub s . start) (3 4) (replace-bytes 'string/replace-all pat sub s start #t))
-  (define (map-bytes s f)
+  (define-cfun ($string/replace pat sub s . start) (3 4) (replace-bytes pat sub s start #f))
+  (define-cfun ($string/replace-all pat sub s . start) (3 4) (replace-bytes pat sub s start #t))
+  ;; s with the letters from lo to hi (byte values) moved by `by`.
+  (define (shift-letters s lo hi by)
     (let* ([t (string-of 0 s)] [n (string-length t)] [out (make-string n)])
-      (do ([i 0 (fx+ i 1)]) ((fx= i n) out) (string-set! out i (f (string-ref t i))))))
-  (define (ascii-shift c lo hi by) (if (and (char>=? c lo) (char<=? c hi)) (integer->char (fx+ (char->integer c) by)) c))
-  (define ($string/ascii-upper s) (map-bytes s (lambda (c) (ascii-shift c #\a #\z -32))))
-  (define ($string/ascii-lower s) (map-bytes s (lambda (c) (ascii-shift c #\A #\Z 32))))
+      (do ([i 0 (#3%fx+ i 1)]) ((#3%fx= i n) out)   ; unchecked: i < n, the length of both
+        (let ([c (#3%char->integer (#3%string-ref t i))])
+          (#3%string-set! out i (#3%integer->char (if (#3%fx<= lo c hi) (#3%fx+ c by) c)))))))
+  (define ($string/ascii-upper s) (shift-letters s 97 122 -32))
+  (define ($string/ascii-lower s) (shift-letters s 65 90 32))
   ;; Default trim set as in string.c: space, \t, \r, \n, \v, \f.
   (define (trim who s set left? right?)
     (with-text (t n) 0 s
-      (let* ([cs (if (pair? set) (string-of 1 (car set)) " \t\r\n\v\f")] [k (string-length cs)]
-             [in? (lambda (i)
-                    (let ([c (integer->char (text-byte t i))])
-                      (let find ([j 0]) (and (fx< j k) (or (char=? c (string-ref cs j)) (find (fx+ j 1)))))))]
+      (let* ([in? (if (pair? set)
+                      (let* ([cs (string-of 1 (car set))] [k (string-length cs)])
+                        (lambda (i)
+                          (let ([c (integer->char (text-byte t i))])
+                            (let find ([j 0]) (and (fx< j k) (or (char=? c (string-ref cs j)) (find (fx+ j 1))))))))
+                      (lambda (i) (let ([c (text-byte t i)]) (or (fx= c 32) (fx<= 9 c 13)))))]
              [from (if left? (let loop ([i 0]) (if (and (fx< i n) (in? i)) (loop (fx+ i 1)) i)) 0)]
              [to (if right? (let loop ([i n]) (if (and (fx> i from) (in? (fx- i 1))) (loop (fx- i 1)) i)) n)])
         (text-piece t from to))))
@@ -2408,19 +2469,30 @@
         (do ([i 0 (fx+ i 1)]) ((fx= i n) out) (string-copy! t 0 out (fx* i m) m)))))
   (define ($string/reverse s)
     (let* ([t (string-of 0 s)] [n (string-length t)] [out (make-string n)])
-      (do ([i 0 (fx+ i 1)]) ((fx= i n) out) (string-set! out i (string-ref t (fx- n i 1))))))
+      (do ([i 0 (#3%fx+ i 1)]) ((#3%fx= i n) out)   ; unchecked: i < n, the length of both
+        (#3%string-set! out i (#3%string-ref t (#3%fx- n i 1))))))
   (define ($string/bytes s) (list->vector (bytevector->u8-list (bytes-of 0 s))))
   (define ($string/from-bytes . bs)
     (bv->s (u8-list->bytevector (let loop ([bs bs] [i 0]) (if (null? bs) '() (cons (fxlogand (int32-arg i (car bs)) 255) (loop (cdr bs) (fx+ i 1))))))))
   ;; ---- C printf conversions for string/format (pp.c hands these to snprintf) ------
   ;; flags is a list of chars from "-+ #0"; width and prec are integers or #f.
-  (define (pad-field flags width sign prefix body numeric?)
+  ;; What write appends to the buffer it is given.
+  (define (written write)
+    (let ([buf (make-jbuffer (make-bytevector 64) 0)]) (write buf) (jbuffer->string buf)))
+  ;; Appends one item to buf. pp.c has snprintf write it into 256 bytes (MAX_ITEM).
+  (define (put-field! buf flags width sign prefix body numeric?)
     (let* ([len (fx+ (string-length sign) (string-length prefix) (string-length body))]
            [gap (if (and width (fx> width len)) (fx- width len) 0)])
-      (cond [(fx= gap 0) (string-append sign prefix body)]
-            [(memv #\- flags) (string-append sign prefix body (make-string gap #\space))]
-            [(and numeric? (memv #\0 flags)) (string-append sign prefix (make-string gap #\0) body)]
-            [else (string-append (make-string gap #\space) sign prefix body)])))
+      (define (fill! byte) (do ([i 0 (fx+ i 1)]) ((fx= i gap)) (jbuffer-append-byte! buf byte)))
+      (define (text! s) (unless (fx= (string-length s) 0) (jbuffer-append-string! buf s)))
+      (define left? (memv #\- flags))
+      (define zeros? (and (not left?) numeric? (memv #\0 flags)))
+      (when (fx>= (fx+ len gap) 256) (jfail "format buffer overflow"))
+      (unless (or left? zeros?) (fill! 32))
+      (text! sign) (text! prefix)
+      (when zeros? (fill! 48))
+      (text! body)
+      (when left? (fill! 32))))
   (define (sign-of neg? flags)
     (cond [neg? "-"] [(memv #\+ flags) "+"] [(memv #\space flags) " "] [else ""]))
   ;; 10^k, k >= 0.
@@ -2429,6 +2501,24 @@
   ;; x * 10^k rounded to an integer, ties to even, for a finite x >= 0. Computed on x's integer
   ;; mantissa and power of two, as a ratio of integers it need not reduce.
   (define (round-scaled x k)
+    (or (round-scaled-small x k) (round-scaled-any x k)))
+  ;; The same in fixnums, or #f: for k from 0 to 18, a result below 10^18 and a fraction of at most
+  ;; 90 bits. The fraction is three 30-bit digits, which are multiplied by up to 10^9 at a time.
+  (define (round-scaled-small x k)
+    (and (fx<= 0 k 18) (fl< x 1e18)
+         (let*-values ([(i) (flonum->fixnum x)]
+                       [(next) (lambda (f) (let* ([t (fl* f 1073741824.0)] [d (flonum->fixnum t)]) (values d (fl- t (fixnum->flonum d)))))]
+                       [(a f) (next (fl- x (fixnum->flonum i)))]
+                       [(b f) (next f)]
+                       [(c f) (next f)])
+           (and (fl= f 0.0) (fx< i (ten^ (fx- 18 k)))
+                (let loop ([a a] [b b] [c c] [q i] [k k])
+                  (if (fx= k 0)
+                      (if (or (fx> a #x20000000) (and (fx= a #x20000000) (or (fx> (fxlogor b c) 0) (fxodd? q)))) (fx+ q 1) q)
+                      (let* ([j (fxmin k 9)] [p (ten^ j)] [c (fx* c p)] [b (fx+ (fx* b p) (fxsrl c 30))] [a (fx+ (fx* a p) (fxsrl b 30))])
+                        (loop (fxlogand a #x3fffffff) (fxlogand b #x3fffffff) (fxlogand c #x3fffffff)
+                              (fx+ (fx* q p) (fxsrl a 30)) (fx- k j)))))))))
+  (define (round-scaled-any x k)
     (let* ([d (decode-float x)] [m (vector-ref d 0)] [e (vector-ref d 1)]
            [num (let ([m (if (fx> k 0) (* m (ten^ k)) m)]) (if (fx> e 0) (bitwise-arithmetic-shift-left m e) m))]
            [bits (if (fx< e 0) (fx- e) 0)])
@@ -2440,15 +2530,21 @@
                                    (values (bitwise-arithmetic-shift-right num bits) (bitwise-and num (- den 1))))]
                         [(twice) (* 2 r)])
             (if (or (> twice den) (and (= twice den) (odd? q))) (+ q 1) q)))))
+  ;; The first n of the decimal digits ds, the last f of them after a point, which is left out
+  ;; when f is 0 unless point?.
+  (define (point-digits ds n f point?)
+    (let* ([whole (fx- n f)] [w (fxmax whole 1)] [p (if (or point? (fx> f 0)) 1 0)] [out (make-string (fx+ w p f) #\0)])
+      (when (fx= p 1) (string-set! out w #\.))
+      (if (fx> whole 0)
+          (begin (string-copy! ds 0 out 0 whole) (string-copy! ds whole out (fx+ w p) f))
+          (string-copy! ds 0 out (fx- (fx+ w p f) n) n))
+      out))
+  ;; How many of the last k of the first n digits of ds are zeros at their end.
+  (define (end-zeros ds n k)
+    (let loop ([z 0]) (if (and (fx< z k) (char=? (string-ref ds (fx- n z 1)) #\0)) (loop (fx+ z 1)) z)))
   ;; Exact decimal digits, rounding ties to even as glibc printf does on the binary value.
-  (define (fixed-digits x prec)
-    (let* ([s (number->string (round-scaled x prec))]
-           [s (if (fx<= (string-length s) prec) (string-append (make-string (fx- (fx+ prec 1) (string-length s)) #\0) s) s)]
-           [k (fx- (string-length s) prec)])
-      (values (substring s 0 k) (substring s k (string-length s)))))
   (define (fmt-f x prec alt?)
-    (let-values ([(ip fp) (fixed-digits x prec)])
-      (string-append ip (if (or (fx> prec 0) alt?) "." "") fp)))
+    (let ([ds (num->string (round-scaled x prec))]) (point-digits ds (string-length ds) prec alt?)))
   ;; x >= 0 as printf's %e: the digit string (prec+1 digits) and the decimal exponent.
   (define (exp-digits x prec)
     (if (fl= x 0.0) (values (make-string (fx+ prec 1) #\0) 0)
@@ -2457,46 +2553,42 @@
           ;; The logarithm may be one off. The exponent is right when the digits are in [low, high):
           ;; high means one more, by size or by rounding up, and low itself may come from
           ;; rounding up a number whose exponent is one less.
-          (let loop ([e (exact (flfloor (fl/ (fllog x) (fllog 10.0))))])
+          (let loop ([e (flonum->fixnum (flfloor (fl/ (fllog x) (fllog 10.0))))])
             (let ([m (at e)])
               (cond [(>= m high) (loop (fx+ e 1))]
                     [(< m low) (loop (fx- e 1))]
                     [(and (= m low) (< (at (fx- e 1)) high)) (loop (fx- e 1))]
-                    [else (values (number->string m) e)]))))))
+                    [else (values (num->string m) e)]))))))
+  ;; The first n digits of ds with a point after the first, and the exponent e.
+  (define (exponent-digits ds n e alt? upper?)
+    (string-append (point-digits ds n (fx- n 1) alt?)
+                   (if upper? "E" "e") (if (fx< e 0) "-" "+") (if (fx< -10 e 10) "0" "") (num->string (fxabs e))))
   (define (fmt-e x prec alt? upper?)
-    (let-values ([(ds e) (exp-digits x prec)])
-      (string-append (substring ds 0 1) (if (or (fx> prec 0) alt?) "." "") (substring ds 1 (string-length ds))
-                     (if upper? "E" "e") (if (< e 0) "-" "+")
-                     (let ([d (number->string (abs e))]) (if (fx< (string-length d) 2) (string-append "0" d) d)))))
-  (define (strip-fraction s)
-    ;; %g without #: drop trailing zeros of the fraction, then a bare point.
-    (let* ([epos (let f ([i 0]) (cond [(fx= i (string-length s)) (string-length s)]
-                                      [(memv (string-ref s i) '(#\e #\E)) i] [else (f (fx+ i 1))]))]
-           [mant (substring s 0 epos)] [tail (substring s epos (string-length s))])
-      (if (not (memv #\. (string->list mant))) s
-          (let loop ([k (string-length mant)])
-            (let ([c (string-ref mant (fx- k 1))])
-              (cond [(char=? c #\0) (loop (fx- k 1))]
-                    [(char=? c #\.) (string-append (substring mant 0 (fx- k 1)) tail)]
-                    [else (string-append (substring mant 0 k) tail)]))))))
+    (let-values ([(ds e) (exp-digits x prec)]) (exponent-digits ds (string-length ds) e alt? upper?)))
+  ;; %g with p significant digits, given them and the exponent: without #, no zeros at the end
+  ;; of the fraction.
+  (define (general-digits ds e p alt? upper?)
+    (let ([n (string-length ds)])
+      (define (zeros k) (if alt? 0 (end-zeros ds n k)))
+      (if (and (fx> p e) (fx>= e -4))
+          (let* ([f (fx- p 1 e)] [z (zeros f)]) (point-digits ds (fx- n z) (fx- f z) alt?))
+          (exponent-digits ds (fx- n (zeros (fx- n 1))) e alt? upper?))))
   (define (fmt-g a prec alt? upper?)
     (let ([p (cond [(not prec) 6] [(fx= prec 0) 1] [else prec])])
-      (let-values ([(ds x) (exp-digits a (fx- p 1))])
-        (let ([s (if (and (> p x) (>= x -4)) (fmt-f a (- p 1 x) alt?) (fmt-e a (fx- p 1) alt? upper?))])
-          (if alt? s (strip-fraction s))))))
-  (define (format-real conv flags width prec x slot)
+      (let-values ([(ds e) (exp-digits a (fx- p 1))]) (general-digits ds e p alt? upper?))))
+  (define (put-real! buf conv flags width prec x slot)
     (unless (real? x) (jfail "bad slot #~a, expected number, got ~a" slot ($describe x)))
-    (let* ([x (inexact x)] [upper? (char-upper-case? conv)] [alt? (memv #\# flags)]
-           [neg? (and (flsign-bit? x) (or nan-shows-sign? (not (flnan? x))))] [sign (sign-of neg? flags)])
+    (let* ([x (inexact x)] [upper? (char<=? #\A conv #\Z)] [alt? (memv #\# flags)]
+           [neg? (or (fl< x 0.0) (and (not (fl> x 0.0)) (flsign-bit? x) (or nan-shows-sign? (not (flnan? x)))))] [sign (sign-of neg? flags)])
       (if (or (flnan? x) (flinfinite? x))
-          (pad-field flags width sign "" (let ([s (if (flnan? x) "nan" "inf")]) (if upper? (string-upcase s) s)) #f)
+          (put-field! buf flags width sign "" (let ([s (if (flnan? x) "nan" "inf")]) (if upper? (string-upcase s) s)) #f)
           (let* ([a (flabs x)]
                  [body (case (char-downcase conv)
                          [(#\f) (fmt-f a (or prec 6) alt?)]
                          [(#\e) (fmt-e a (or prec 6) alt? upper?)]
                          [(#\a) (fmt-a (exact a) prec alt? upper?)]
                          [else (fmt-g a prec alt? upper?)])])
-            (pad-field flags width sign (if (char-ci=? conv #\a) (if upper? "0X" "0x") "") body #t)))))
+            (put-field! buf flags width sign (if (memv conv '(#\a #\A)) (if upper? "0X" "0x") "") body #t)))))
   ;; glibc's %a: 0x<lead>.<hex>p<exp>; subnormals keep a leading 0 at p-1022, rounding is
   ;; ties-to-even and a carry may make the leading digit 2 (glibc does not renormalize).
   (define (fmt-a r prec alt? upper?)
@@ -2522,12 +2614,21 @@
       (string-append (number->string lead)
                      (if (or alt? (fx> (string-length hex) 0)) "." "")
                      hex (if upper? "P" "p") (if (< e 0) "-" "+") (number->string (abs e)))))
-  (define (format-integer conv flags width prec x)
+  ;; The digits of a fixnum n >= 0 in base 2^shift.
+  (define (fixnum-digits n shift upper?)
+    (let* ([k (let loop ([n (fxsrl n shift)] [k 1]) (if (fx= n 0) k (loop (fxsrl n shift) (fx+ k 1))))] [s (make-string k)])
+      (let loop ([n n] [i (fx- k 1)])
+        (string-set! s i (string-ref (if upper? "0123456789ABCDEF" "0123456789abcdef") (fxlogand n (fx- (fxsll 1 shift) 1))))
+        (if (fx= i 0) s (loop (fxsrl n shift) (fx- i 1))))))
+  (define (put-integer! buf conv flags width prec x)
     ;; janet_getinteger64 / janet_getuinteger64: janet_unwrap_s64 / janet_unwrap_u64.
     (let* ([unsigned? (memv conv '(#\x #\X #\o #\u))]
-           [n (int-unwrap (if unsigned? 'u64 's64) x)])
-      (let* ([digits (if (and (char=? conv #\d) (fixnum? n)) (fixnum->string (fxabs n)) (number->string (abs n) (case conv [(#\x #\X) 16] [(#\o) 8] [else 10])))]
-             [digits (case conv [(#\X) (string-upcase digits)] [(#\x) (string-downcase digits)] [else digits])]
+           [n (if (and (fixnum? x) (fx<= (if unsigned? 0 -9007199254740992) x 9007199254740992)) x (int-unwrap (if unsigned? 'u64 's64) x))])
+      (let* ([digits (if (and (fixnum? n) (fx> n (most-negative-fixnum)))
+                         (case conv [(#\x) (fixnum-digits n 4 #f)] [(#\X) (fixnum-digits n 4 #t)] [(#\o) (fixnum-digits n 3 #f)]
+                                    [else (fixnum->string (fxabs n))])
+                         (let ([s (number->string (abs n) (case conv [(#\x #\X) 16] [(#\o) 8] [else 10]))])
+                           (if (eqv? conv #\x) (string-downcase s) (string-upcase s))))]
              [digits (cond [(and (eqv? prec 0) (= n 0)) ""]
                            [(and prec (fx< (string-length digits) prec))
                             (string-append (make-string (fx- prec (string-length digits)) #\0) digits)]
@@ -2536,7 +2637,7 @@
              [prefix (cond [(and alt? (memv conv '(#\x #\X)) (not (= n 0))) (if (char=? conv #\x) "0x" "0X")]
                            [(and alt? (char=? conv #\o) (not (and (fx> (string-length digits) 0) (char=? (string-ref digits 0) #\0)))) "0"]
                            [else ""])])
-        (pad-field (if prec (remv #\0 flags) flags) width (if unsigned? "" (sign-of (< n 0) flags)) prefix digits #t))))
+        (put-field! buf (if prec (remv #\0 flags) flags) width (if unsigned? "" (sign-of (< n 0) flags)) prefix digits #t))))
   ;; janet_jdn_: like %q on one line, but fails on anything that would not read back.
   (define (jdn-check x depth)
     (when (fx= depth 0) (jfail "could not print to jdn format"))
@@ -2557,57 +2658,58 @@
   ;; omitted here.
   (define-cfun ($string/format fmt . args) (1 #f string) (format-from 0 fmt args))
   (define (format-from slot fmt args)
-    (pieces->string (lambda (to) (format-to to slot fmt args))))
-  ;; Each piece is written to `to` before the next argument is read, which may be that buffer.
+    (written (lambda (buf) (format-to buf slot fmt args))))
+  ;; Each piece is written to the buffer `to` before the next argument is read, which may be that buffer.
   ;; fmt is argument number `slot` of the calling function; errors number args after it.
   (define (format-to to slot fmt args)
     (let ()
-      (define (out! s) (emit! to s))
+      (define (out! s) (jbuffer-append-string! to s))
       ;; A buffer described into itself. pretty shows what it had before the call, as pp.c;
       ;; janet_escape_buffer_b shows what it has by then, with the @ just written.
-      (define start (and (jbuffer? to) (jbuffer-len to)))
+      (define start (jbuffer-len to))
       (define (self-text) ($describe (string->jbuffer (string-append (jbuffer->string to) "@"))))
       (define (start-text) ($describe (string->jbuffer (text-piece (jbuffer-bytes to) 0 start))))
       (define n (string-length fmt))
-      ;; What pp.c has snprintf write into its item of MAX_ITEM bytes.
-      (define (item! s) (when (fx>= (string-length s) 256) (jfail "format buffer overflow")) (out! s))
+      (define (digit-char? c) (char<=? #\0 c #\9))
+      (define (number-in j e)   ; of the digits from j to e
+        (let loop ([j j] [v 0]) (if (fx= j e) v (loop (fx+ j 1) (fx+ (fx* v 10) (fx- (char->integer (string-ref fmt j)) 48))))))
       (define (literal-end i) (if (and (fx< i n) (not (char=? (string-ref fmt i) #\%))) (literal-end (fx+ i 1)) i))
       (define nargs (fx+ slot (length args)))
       (define (digits-at j)
         (let loop ([k j] [c 0])
-          (if (and (fx< k n) (fx< c 2) (char-numeric? (string-ref fmt k))) (loop (fx+ k 1) (fx+ c 1)) k)))
+          (if (and (fx< k n) (fx< c 2) (digit-char? (string-ref fmt k))) (loop (fx+ k 1) (fx+ c 1)) k)))
       (let loop ([i 0] [args args])
         (cond
           [(fx>= i n) (void)]
-          [(not (char=? (string-ref fmt i) #\%)) (let ([e (literal-end i)]) (out! (substring fmt i e)) (loop e args))]
+          [(not (char=? (string-ref fmt i) #\%)) (let ([e (literal-end i)]) (jbuffer-append-piece! to fmt i e) (loop e args))]
           [(and (fx< (fx+ i 1) n) (char=? (string-ref fmt (fx+ i 1)) #\%)) (out! "%") (loop (fx+ i 2) args)]
           [else
            (when (null? args) (jfail "not enough values for format"))
            (let* ([fe (let f ([k (fx+ i 1)]) (if (and (fx< k n) (memv (string-ref fmt k) '(#\- #\+ #\space #\# #\0))) (f (fx+ k 1)) k))]
                   [_ (when (fx>= (fx- fe (fx+ i 1)) 6) (jfail "invalid format (repeated flags)"))]
-                  [flags (string->list (substring fmt (fx+ i 1) fe))]
+                  [flags (if (fx= fe (fx+ i 1)) '() (string->list (substring fmt (fx+ i 1) fe)))]
                   [we (digits-at fe)]
-                  [width (and (fx> we fe) (string->number (substring fmt fe we)))]
+                  [width (and (fx> we fe) (number-in fe we))]
                   [dot? (and (fx< we n) (char=? (string-ref fmt we) #\.))]
                   [pe (if dot? (digits-at (fx+ we 1)) we)]
-                  [prec (and dot? (if (fx> pe (fx+ we 1)) (string->number (substring fmt (fx+ we 1) pe)) 0))]
-                  [_ (when (and (fx< pe n) (char-numeric? (string-ref fmt pe)))
+                  [prec (and dot? (if (fx> pe (fx+ we 1)) (number-in (fx+ we 1) pe) 0))]
+                  [_ (when (and (fx< pe n) (digit-char? (string-ref fmt pe)))
                        (jfail "invalid format (width or precision too long)"))]
                   [c (if (fx< pe n) (string-ref fmt pe) #\nul)]
                   [x (car args)])
              (case c
                [(#\c) (int32-arg (fx- (fx+ nargs 1) (length args)) x)
-                      (item! (pad-field flags width "" "" (string (integer->char (fxand x 255))) #f))]
-               [(#\d #\i #\D #\I) (item! (format-integer #\d flags width prec x))]
-               [(#\x #\X #\o #\u) (item! (format-integer c flags width prec x))]
-               [(#\a #\A #\e #\E #\f #\g #\G) (item! (format-real c flags width prec x (fx- (fx+ nargs 1) (length args))))]
+                      (put-field! to flags width "" "" (string (integer->char (fxand x 255))) #f)]
+               [(#\d #\i #\D #\I) (put-integer! to #\d flags width prec x)]
+               [(#\x #\X #\o #\u) (put-integer! to c flags width prec x)]
+               [(#\a #\A #\e #\E #\f #\g #\G) (put-real! to c flags width prec x (fx- (fx+ nargs 1) (length args)))]
                ;; janet_getcbytes: only byte sequences, and none holding a 0 byte.
                [(#\s) (let* ([s (if (or (string? x) (jbuffer? x) (symbol? x) (jkw? x)) (to-string x)
                                      (jfail "bad slot #~a, expected string, symbol, keyword or buffer, got ~a"
                                             (fx- (fx+ nargs 1) (length args)) ($describe x)))]
                              [_ (when (let find ([k 0]) (and (fx< k (string-length s)) (or (char=? (string-ref s k) #\nul) (find (fx+ k 1))))) (jfail "bytes contain embedded 0s"))]
                              [s (if (and prec (fx< prec (string-length s))) (substring s 0 prec) s)])
-                        (if (fx= pe (fx+ i 1)) (out! s) (item! (pad-field flags width "" "" s #f))))]
+                        (if (fx= pe (fx+ i 1)) (out! s) (put-field! to flags width "" "" s #f)))]
                [(#\V) (out! (to-string x))]
                [(#\v) (out! (if (eq? x to) (self-text) ($describe x)))]
                [(#\t) (out! (jkw-name ($type x)))]
@@ -2624,7 +2726,7 @@
                         (out! (parameterize ([pretty-jdn? #t]) (pretty x #f #t 80 d #f to self-text))))]
                [else (jfail "invalid conversion '%~a' to 'format'" (substring fmt (fx+ i 1) (fxmin n (fx+ pe 1))))])
              (loop (fx+ pe 1) (cdr args)))]))))
-  (define (lazy-format slot fmt args) (list (lambda (to) (format-to to slot fmt args))))
+  (define (lazy-format slot fmt args) (list (lambda (to) (if (jbuffer? to) (format-to to slot fmt args) (to (format-from slot fmt args))))))
   (define-cfun ($printf fmt . args) (1 #f string) (print-to ($dyn ($kw "out")) stdout-port (lazy-format 0 fmt args) #t))
   (define-cfun ($prinf fmt . args) (1 #f string) (print-to ($dyn ($kw "out")) stdout-port (lazy-format 0 fmt args) #f))
   (define-cfun ($eprintf fmt . args) (1 #f string) (print-to ($dyn ($kw "err")) stderr-port (lazy-format 0 fmt args) #t))
@@ -5953,7 +6055,8 @@
   ;; (debug) can show the whole stack and accumulate buffer as Janet does.
   (define-record-type pst (fields text end (mutable n) (mutable caps) (mutable tags) args backref? tagnums (mutable outer) (mutable newlines)) (sealed #t))
   (define (new-pst p text end args) (make-pst text end end '() '() args (cpeg-backref? p) (cpeg-tagnums p) '() #f))
-  (define-record-type cpeg (fields matcher backref? tagnums) (sealed #t))
+  ;; constant?: the pattern holds no buffer or table, which might change after it is compiled.
+  (define-record-type cpeg (fields matcher backref? tagnums constant?) (sealed #t))
   (define (pst-push! st v tag)
     (pst-caps-set! st (cons v (pst-caps st)))
     (when (pst-backref? st) (pst-tags-set! st (cons (cons tag v) (pst-tags st)))))
@@ -5961,7 +6064,8 @@
     ;; Runs body; on #f, puts the capture stack and tags back as they were.
     (syntax-rules ()
       [(_ st body) (let ([c (pst-caps st)] [t (pst-tags st)])
-                     (or body (begin (pst-caps-set! st c) (pst-tags-set! st t) #f)))]))
+                     (or body
+                         (begin (unless (eq? (pst-caps st) c) (pst-caps-set! st c)) (unless (eq? (pst-tags st) t) (pst-tags-set! st t)) #f)))]))
   (define-syntax probe
     ;; Runs body for its result only: captures and tags are put back either way.
     (syntax-rules ()
@@ -6034,7 +6138,7 @@
 
   (define (peg-compile pat)
     (let ([rules (make-eq-hashtable)]   ; grammar table -> (key -> box of matcher)
-          [tagnums (new-table)] [backref? #f])
+          [tagnums (new-table)] [backref? #f] [constant? #t])
       ;; Tags are numbered from 1 in order of first use, as emit_tag; only (debug) shows them.
       (define (tag! k)
         (unless (thas? tagnums k)
@@ -6102,12 +6206,19 @@
       ;; them (repetition, choice, not) then tests bytes itself.
       (define classes (make-eq-hashtable))
       (define (class-of m) (hashtable-ref classes m #f))
+      ;; add! is called with the first and the last byte of each run of bytes in the set.
+      (define (byte-runs each-run)
+        (let ([v (make-vector 256 #f)])
+          (each-run (lambda (lo hi) (do ([b lo (fx+ b 1)]) ((fx> b hi)) (vector-set! v b #t))))
+          (class-matcher v)))
       (define (byte-class in?)
         (let ([v (make-vector 256 #f)])
           (do ([b 0 (fx+ b 1)]) ((fx= b 256)) (when (in? b) (vector-set! v b #t)))
-          (let ([m (lambda (st i) (and (fx< i (pst-n st)) (vector-ref v (text-byte (pst-text st) i)) (fx+ i 1)))])
-            (hashtable-set! classes m v)
-            m)))
+          (class-matcher v)))
+      (define (class-matcher v)
+        (let ([m (lambda (st i) (and (fx< i (pst-n st)) (vector-ref v (text-byte (pst-text st) i)) (fx+ i 1)))])
+          (hashtable-set! classes m v)
+          m))
       ;; One matcher per rule of a grammar; a box breaks the cycle of recursive rules.
       (define (rule-in g k p gs)
         (let* ([per (or (hashtable-ref rules g #f) (let ([h (new-table)]) (hashtable-set! rules g h) h))]
@@ -6134,15 +6245,15 @@
           (let ([m (c1 p gs)]) (set! form outer) (set! depth (fx+ depth 1)) m)))
       (define (c1 p gs)
         (cond
-          [(jbuffer? p) (c (jbuffer->string p) gs)]
+          [(jbuffer? p) (set! constant? #f) (c (jbuffer->string p) gs)]
           [(string? p)
            (let ([len (string-length p)])
              (if (fx= len 1)
-                 (let ([b (char->integer (string-ref p 0))]) (byte-class (lambda (x) (fx= x b))))
+                 (let ([b (char->integer (string-ref p 0))]) (byte-runs (lambda (add!) (add! b b))))
                  (lambda (st i) (and (text-at? p (pst-text st) i (pst-n st)) (fx+ i len)))))]
           [(number? p)
            (int-arg p)
-           (cond [(eqv? p 1) (byte-class (lambda (b) #t))]
+           (cond [(eqv? p 1) (byte-runs (lambda (add!) (add! 0 255)))]
                  [(fx>= p 0)
                (lambda (st i) (and (fx<= (fx+ i p) (pst-n st)) (fx+ i p)))]
                  [else (lambda (st i) (and (fx< (fx- (pst-n st) i) (fx- p)) i))])]
@@ -6150,6 +6261,7 @@
           [(eq? p #f) (lambda (st i) #f)]
           [(jkw? p) (rule p gs 1024)]
           [(jdict? p)
+           (when (table? p) (set! constant? #f))
            (let ([main (table-lookup p ($kw "main") #f)])
              (unless main (pfail "grammar requires :main rule"))
              (rule-in p ($kw "main") main (cons p gs)))]
@@ -6166,6 +6278,12 @@
       (define (seq ms)
         (cond [(null? ms) (lambda (st i) i)]
               [(null? (cdr ms)) (car ms)]
+              [(null? (cddr ms))
+               (let ([m1 (car ms)] [m2 (cadr ms)])
+                 (lambda (st i) (with-restore st (let ([j (m1 st i)]) (and j (m2 st j))))))]
+              [(null? (cdddr ms))
+               (let ([m1 (car ms)] [m2 (cadr ms)] [m3 (caddr ms)])
+                 (lambda (st i) (with-restore st (let* ([j (m1 st i)] [j (and j (m2 st j))]) (and j (m3 st j))))))]
               [else (lambda (st i)
                       (with-restore st
                         (let loop ([ms ms] [i i])
@@ -6218,10 +6336,11 @@
         (let ([sub (lambda (k) (c (list-ref a k) gs))])
           (case h
             [(range)
-             (byte-class (lambda (b)
-                           (exists (lambda (r) (fx<= (char->integer (string-ref r 0)) b (char->integer (string-ref r 1)))) a)))]
+             (byte-runs (lambda (add!)
+                          (for-each (lambda (r) (add! (char->integer (string-ref r 0)) (char->integer (string-ref r 1)))) a)))]
             [(set)
-             (let ([bs (map char->integer (string->list (car a)))]) (byte-class (lambda (b) (memv b bs))))]
+             (byte-runs (lambda (add!)
+                          (string-for-each (lambda (ch) (let ([b (char->integer ch)]) (add! b b))) (car a))))]
             [(sequence *) (seq (map (lambda (x) (c x gs)) a))]
             [(choice +)
              (let ([ms (map (lambda (x) (c x gs)) a)])
@@ -6385,7 +6504,7 @@
                         (fx+ i w)))))]
             [(debug ??) peg-debug]
             [else (pfail "unknown special ~a" h)])))
-      (let ([m (c pat '())]) (make-cpeg m backref? tagnums))))
+      (let ([m (c pat '())]) (make-cpeg m backref? tagnums constant?))))
   ;; RULE_CAPTURE_NUM: base #f reads any Janet number literal, as scan-number.
   (define (peg-number s base)
     (if base
@@ -6404,13 +6523,14 @@
                  (and (fx<= 0 d 9) (loop (fx+ i 1) (fx+ (fx* v 10) d))))))))
   (define (char-alphabetic-or-digit? ch) (or (char-alphabetic? ch) (char-numeric? ch)))
 
-  ;; Plain (uncompiled) patterns are compiled on first use and remembered while they live.
+  ;; Plain (uncompiled) patterns are compiled on first use and, unless they can change,
+  ;; remembered while they live.
   (define compiled-patterns (make-weak-eq-hashtable))
   (define (peg-matcher p)
     (cond [(jpeg? p) (jpeg-matcher p)]
-          [(not (or (pair? p) (vector? p) (jbuffer? p) (jdict? p))) (peg-compile p)]
+          [(not (or (pair? p) (vector? p) (struct? p))) (peg-compile p)]
           [(hashtable-ref compiled-patterns p #f) => values]
-          [else (let ([m (peg-compile p)]) (hashtable-set! compiled-patterns p m) m)]))
+          [else (let ([m (peg-compile p)]) (when (cpeg-constant? m) (hashtable-set! compiled-patterns p m)) m)]))
   (define (peg-run p st start)
     (let ([r ((cpeg-matcher p) st start)])
       (and r (cons r (reverse (pst-caps st))))))
@@ -6971,7 +7091,7 @@
                  (hashtable-set! seen x a)
                  (do ([i 0 (fx+ i 1)]) ((fx= i n) a)
                    (vector-set! (jarray-data a) i (copy (vector-ref (jarray-data x) i)))))]
-              [(jbuffer? x) (let ([b (make-jbuffer (jbuffer-bytes-copy x) (jbuffer-len x))]) (hashtable-set! seen x b) b)]
+              [(jbuffer? x) (let ([b (make-jbuffer (bytes-of 0 x) (jbuffer-len x))]) (hashtable-set! seen x b) b)]
               [(struct? x)
                (let ([s (struct-begin (dict-size x))])
                  (dict-each x (lambda (k v) (struct-put! s (copy k) (copy v) #t)))
@@ -7167,7 +7287,10 @@
   ;; Math results are doubles; integral ones but -0.0 are kept exact within 2^53 so they print and
   ;; index like Janet's.
   (define (jnum x)
-    (if (and (flonum? x) (flinteger? x) (fl< (flabs x) 9007199254740992.0) (not (eqv? x -0.0))) (exact x) x))
+    (if (and (flonum? x) (fl< (flabs x) 9007199254740992.0))
+        (let ([i (flonum->fixnum x)])
+          (if (and (fl= (fixnum->flonum i) x) (not (and (eq? i 0) (eqv? x -0.0)))) i x))
+        x))
   (define-syntax defmath
     (syntax-rules ()
       [(_ (name who) f) (define (name x) (jnum (f (flo 0 x))))]))
@@ -7485,29 +7608,35 @@
   (define-cfun ($buffer/new-filled n . b) (1 2 int int)
     (let ([n (max (z0 n) 0)])
       (make-jbuffer (make-bytevector n (if (pair? b) (bitwise-and (z0 (car b)) 255) 0)) n)))
-  (define ($buffer . xs) (string->jbuffer (apply $string xs)))
-  (define ($buffer/push-byte b . xs)
-    (buffer-check 'buffer/push-byte b)
-    (if (and (pair? xs) (null? (cdr xs)) (fixnum? (car xs)))
-        (let* ([bs (jbuffer-reserve! b 1)] [n (jbuffer-len b)])
-          (bytevector-u8-set! bs n (fxlogand (car xs) 255))
-          (jbuffer-len-set! b (fx+ n 1)))
-        (jbuffer-append! b (u8-list->bytevector
-                            (let loop ([xs xs] [i 1])
-                              (if (null? xs) '() (cons (fxlogand (int32-arg i (car xs)) 255) (loop (cdr xs) (fx+ i 1))))))))
-    b)
-  (define ($buffer/push b . xs)
-    (buffer-check 'buffer/push b)
-    (push-args! b xs 1))
-  ;; buffer.c buffer_push_impl: the values xs, the first being argument i.
+  (define ($buffer . xs)
+    (if (and (pair? xs) (null? (cdr xs)))
+        (string->jbuffer (to-string (car xs)))
+        (let ([b (make-jbuffer (make-bytevector 16) 0)])
+          (for-each (lambda (x) (if (jbuffer? x) (jbuffer-append-buffer! b x) (jbuffer-append-string! b (to-string x)))) xs)
+          b)))
+  (define $buffer/push-byte
+    (case-lambda
+      [(b x) (buffer-check 'buffer/push-byte b) (jbuffer-append-byte! b (if (fixnum? x) x (int32-arg 1 x))) b]
+      [(b . xs)
+       (buffer-check 'buffer/push-byte b)
+       (let loop ([xs xs] [i 1])
+         (unless (null? xs) (jbuffer-append-byte! b (int32-arg i (car xs))) (loop (cdr xs) (fx+ i 1))))
+       b]))
+  (define $buffer/push
+    (case-lambda
+      [(b x) (buffer-check 'buffer/push b) (buffer-push-arg! b x 1) b]
+      [(b x y) (buffer-check 'buffer/push b) (buffer-push-arg! b x 1) (buffer-push-arg! b y 2) b]
+      [(b . xs) (buffer-check 'buffer/push b) (push-args! b xs 1)]))
+  ;; buffer.c buffer_push_impl: the value x, argument i, and the values xs, the first being
+  ;; argument i.
+  (define (buffer-push-arg! b x i)
+    (cond [(string? x) (jbuffer-append-string! b x)]
+          [(number? x) (jbuffer-append-byte! b (int32-arg i x))]
+          [(jbuffer? x) (jbuffer-append-buffer! b x)]
+          [else (jbuffer-append-string! b (string-of i x))]))
   (define (push-args! b xs i)
     (let loop ([xs xs] [i i])
-      (unless (null? xs)
-        (let ([x (car xs)])
-          (cond [(string? x) (jbuffer-append-string! b x)]
-                [(jbuffer? x) (jbuffer-append-buffer! b x)]
-                [else (jbuffer-append! b (if (number? x) (bytevector (fxlogand (int32-arg i x) 255)) (bytes-of i x)))]))
-        (loop (cdr xs) (fx+ i 1))))
+      (unless (null? xs) (buffer-push-arg! b (car xs) i) (loop (cdr xs) (fx+ i 1))))
     b)
   (define ($buffer/clear b) (buffer-check 'buffer/clear b) (jbuffer-len-set! b 0) b)
   (define ($buffer/popn b n)
@@ -7565,17 +7694,18 @@
       j))
   (define-cfun ($buffer/blit dest src . opt) (2 5 buffer bytes)
     (buffer-check 'buffer/blit dest)
-    (let* ([buf? (jbuffer? src)] [sb (if buf? (jbuffer-bytes src) (bytes-of 1 src))] [sn (if buf? (jbuffer-len src) (bytevector-length sb))]
-           [arg (lambda (k) (if (fx> (length opt) k) (list-ref opt k) jnil))]
+   (with-text (t sn) 1 src
+    (let* ([arg (lambda (k) (if (fx> (length opt) k) (list-ref opt k) jnil))]
            [od (if (eq? (arg 0) jnil) 0 (half-range 2 "dest-start" (arg 0) (jbuffer-len dest)))]
            [os (if (eq? (arg 1) jnil) 0 (half-range 3 "src-start" (arg 1) sn))]
            [len (if (fx> (length opt) 2)
                     (max 0 (fx- (if (eq? (arg 2) jnil) sn (half-range 4 "src-end" (arg 2) sn)) os))
                     (fx- sn os))]
-           [last (fx+ od len)] [n (jbuffer-len dest)])
-      (when (fx> last n) (jbuffer-append! dest (make-bytevector (fx- last n) 0)))
-      (bytevector-copy! sb os (jbuffer-bytes dest) od len)
-      dest))
+           ;; od is at most n, so all the bytes a growing dest gains are written.
+           [n (jbuffer-len dest)] [bs (jbuffer-reserve! dest (fxmax 0 (fx- (fx+ od len) n)))])
+      (if (string? t) (chars->bytes! t os bs od len) (bytevector-copy! t os bs od len))
+      (jbuffer-len-set! dest (fxmax n (fx+ od len)))
+      dest)))
 
   ;; Tables and structs.
   (define ($table/new n)
@@ -7750,7 +7880,9 @@
           (arg:number i x)
           (unless (and (integer? x) (<= 0 x 4294967295))
             (jfail "cannot convert ~a to machine word" ($describe x)))
-          ($buffer/push-uint32 b ($kw "le") x))
+          (let ([bs (jbuffer-reserve! b 4)] [n (jbuffer-len b)])
+            (bytevector-u32-set! bs n (exact x) (endianness little))
+            (jbuffer-len-set! b (fx+ n 4))))
         (loop (cdr xs) (fx+ i 1))))
     b)
   (define (bit-op who f)
@@ -8197,7 +8329,28 @@
   ;; Port of strtod.c's janet_scan_number: [-+]R[rR]I.F[eE&][-+]X with `_` separators after the
   ;; first digit, `0x` hex, `&` exponents in the radix, and `p` binary exponents for hex. Returns
   ;; #f when tok is not a number. Literals with a point or exponent are flonums, as before.
-  (define (janet-scan-number tok . base0)
+  (define janet-scan-number
+    (case-lambda [(tok) (janet-scan-number tok 0)] [(tok base) (or (scan-plain-number tok base) (scan-any-number tok base))]))
+  ;; The common numbers, or #f: a sign, and digits that make less than 2^53, in base 10 with a
+  ;; point. Both parts of a quotient by at most 10^18 are doubles exactly, so dividing them as
+  ;; doubles rounds once; it cannot be a tie, where strtod.c rounds otherwise.
+  (define (scan-plain-number tok base0)
+    (let* ([n (string-length tok)] [base (if (eqv? base0 0) 10 base0)] [c0 (if (fx> n 0) (string-ref tok 0) #\nul)]
+           [neg? (char=? c0 #\-)] [start (if (or neg? (char=? c0 #\+)) 1 0)])
+      (and (fixnum? base) (fx<= 2 base 36)
+           (let loop ([i start] [m 0] [places #f])   ; places: how many digits follow the point
+             (if (fx= i n)
+                 (and (fx> (fx- n start) (if places 1 0))
+                      (if places
+                          (and (fx<= places 18)
+                               (let ([x (fl/ (fixnum->flonum m) (fixnum->flonum (ten^ places)))]) (if neg? (fl- x) x)))
+                          (cond [(not neg?) m] [(fx= m 0) -0.0] [else (fx- m)])))
+                 (let* ([c (char->integer (string-ref tok i))]
+                        [d (cond [(fx<= 48 c 57) (fx- c 48)] [(fx<= 97 c 122) (fx- c 87)] [(fx<= 65 c 90) (fx- c 55)] [else 99])])
+                   (cond [(and (fx< d base) (fx<= m 250000000000000)) (loop (fx+ i 1) (fx+ (fx* m base) d) (and places (fx+ places 1)))]
+                         [(and (fx= c 46) (fx= base 10) (not places)) (loop (fx+ i 1) m 0)]
+                         [else #f])))))))
+  (define (scan-any-number tok base0)
     (let ([n (string-length tok)])
       (define (digit c)
         (cond [(char<=? #\0 c #\9) (- (char->integer c) 48)]
@@ -8207,7 +8360,7 @@
         (lambda (k)
           (define (bad) (k #f))
           (when (or (= n 0) (> n 1000)) (bad))
-          (let* ([i 0] [neg #f] [base (if (pair? base0) (car base0) 0)] [mant 0] [ex 0] [seenpoint #f] [seendigit #f] [foundexp #f] [exp-base 0] [inexact? #f])
+          (let* ([i 0] [neg #f] [base base0] [mant 0] [ex 0] [seenpoint #f] [seendigit #f] [foundexp #f] [exp-base 0] [inexact? #f])
             (define (ch j) (string-ref tok j))
             (cond [(char=? (ch 0) #\-) (set! neg #t) (set! i 1)] [(char=? (ch 0) #\+) (set! i 1)])
             (cond [(not (= base 0))]
@@ -8808,15 +8961,7 @@
   (define ($janetc/builtin-names)
     (list->jarray
       (list-sort (lambda (a b) (string<? (symbol->string a) (symbol->string b)))
-        (filter values (map builtin-name (environment-symbols (environment '(janet runtime))))))))
-  ;; The Janet name of the exported name s, or #f: $x is the builtin x, unless it is one of the
-  ;; helpers that only compiled code calls.
-  (define (builtin-name s)
-    (let ([str (symbol->string s)])
-      (and (fx> (string-length str) 1) (char=? (string-ref str 0) #\$)
-           (not (memq s '($->list $import-module $apply-ds $apply-ds1 $arity-fail $arith-imm $call $getindex $getkey $kw $make-array $make-buffer
-                          $make-struct $make-table $method $method-of $slice-from $splice-list)))
-           (string->symbol (substring str 1 (string-length str))))))
+        (map car (runtime-builtins)))))
   ;; (janetc/tty op ...): the terminal primitives of the CLI's line editor, after shell.c (POSIX
   ;; only; on Windows :raw answers nil and the editor falls back to plain line reading).
   ;;   :raw         stdin to raw mode as shell.c's rawmode; the saved termios (a buffer), or nil
@@ -9652,8 +9797,7 @@
 ;; The core registry: Janet builds make-image-dict (value -> name) and load-image-dict
   ;; (name -> value) from its root environment, so core functions marshal by name (LB_REGISTRY)
   ;; under a registry. Here they hold every procedure the runtime exports under its Janet name
-  ;; (filled on first use, from the runtime library's own environment, which only exists once
-  ;; the library has been initialised) and every public prelude function the program uses,
+  ;; (filled on first use, from runtime-builtins) and every public prelude function the program uses,
   ;; which the compiled program registers through jregister-core! as it starts.
   (define $make-image-dict (new-table))
   (define $load-image-dict (new-table))
@@ -9730,20 +9874,16 @@
       (set! core-filled? #t)
       ;; Data, but registered as in Janet: an image refers to the environment that way.
       (jregister-core! 'root-env $root-env)
-      (let ([e (environment '(janet runtime))])
-        (for-each
-          (lambda (s)
-            (let ([name (builtin-name s)])
-              (when name
-                (let ([v (guard (c [#t #f]) (top-level-value s e))])
-                  ;; A prelude registration made before the fill keeps its entry.
-                  (when (and (procedure? v) (not (thas? $load-image-dict name)))
-                    (unless (thas? $make-image-dict v)
-                      (tset! $make-image-dict v name))
-                    (tset! $load-image-dict name v))))))
-          (environment-symbols e))
-        (unless (thas? $make-image-dict jminus-fn)
-          (tset! $make-image-dict jminus-fn '-)))))
+      (for-each
+        (lambda (p)
+          ;; A prelude registration made before the fill keeps its entry.
+          (when (and (procedure? (cdr p)) (not (thas? $load-image-dict (car p))))
+            (unless (thas? $make-image-dict (cdr p))
+              (tset! $make-image-dict (cdr p) (car p)))
+            (tset! $load-image-dict (car p) (cdr p))))
+        (runtime-builtins))
+      (unless (thas? $make-image-dict jminus-fn)
+        (tset! $make-image-dict jminus-fn '-))))
   ;; Without a registry, a function in the core registry is written as a janetc record:
   ;; LB_FUNCTION, then the 255 byte (which Janet's function reader rejects as an integer, so
   ;; Janet never mistakes it for bytecode), then its name. janetc's unmarshal resolves the

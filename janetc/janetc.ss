@@ -331,18 +331,29 @@
          ;; The code a program evaluates leaves out the operations that compiler removes.
          [evals? (refers? evals)]
          ;; Only a program that imports a native (C) module links (janet cmod) and its C shim.
-         [cmod? (refers? '(jcmod-install!))])
-    `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! jmacro-value ,@evals)
+         [cmod? (refers? '(jcmod-install!))]
+         [compiler? (or bytecode? evals? cmod? (compiler-needed?))])
+    `((import (chezscheme) (janet runtime)
+              ,@(if compiler? `((only (janetc lower) set-eval-prelude! jmacro-value ,@evals)) '())
               ,@(if (or bytecode? evals?)
                     `((only (janetc bytecode) ,@(if bytecode? '(janetc-bytecode-install!) '()) ,@(if evals? '(janetc-dropped-install!) '())))
                     '())
               ,@(if cmod? '((only (janet cmod) jcmod-install!)) '()))
-      (begin (set-eval-prelude! ,(slurp-text prelude-file))
+      (begin ,@(if compiler? `((set-eval-prelude! ,(slurp-text prelude-file))) '())
              ,@(if bytecode? '((janetc-bytecode-install!)) '())
              ,@(if evals? '((janetc-dropped-install!)) '())
              ,@(if cmod? `((jcmod-install! ,(build-cmod-shim!))) '())
              ,@(if (and (pair? janet-exe) (car janet-exe)) `((set-janet-executable! ,(car janet-exe))) '())
              ,body))))
+
+;; The libraries a program (generate's) imports, as linked-libs names them.
+(define (program-libs program)
+  (map (lambda (spec)
+         (let ([spec (if (eq? (car spec) 'only) (cadr spec) spec)])
+           (format "~a/~a" (car spec) (cadr spec))))
+       (filter (lambda (spec) (not (equal? spec '(chezscheme)))) (cdar program))))
+;; Whether it is linked with this compiler, which runtime eval uses.
+(define (links-compiler? program) (and (member "janetc/lower" (program-libs program)) #t))
 
 (define (write-program forms out)
   (call-with-output-file out
@@ -381,13 +392,9 @@
           (let ([op (open-file-output-port part (file-options no-fail))])
             (compile-to-port (list `(top-level-program ,@annotated)) op)
             (close-port op))))
-      (let* ([imported (let ([imports (cdar forms)])
-                         (map (lambda (spec)
-                                (let ([spec (if (and (pair? spec) (eq? (car spec) 'only)) (cadr spec) spec)])
-                                  (format "~a/~a" (car spec) (cadr spec))))
-                              (filter (lambda (spec) (and (pair? spec) (not (equal? spec '(chezscheme))))) imports)))]
-             ;; lower needs the runtime and the reader; bytecode and cmod need lower.
-             [needed (filter (lambda (l) (or (member l imported) (member l '("janet/runtime" "janetc/reader" "janetc/lower"))))
+      (let* ([imported (program-libs forms)]
+             ;; lower needs the reader.
+             [needed (filter (lambda (l) (or (member l imported) (and (string=? l "janetc/reader") (links-compiler? forms))))
                              linked-libs)]
              [parts (append (map (lambda (l) (string-append libs-dir "/" l ".so")) needed) (list part))]
              [out (open-file-output-port so-file (file-options no-fail))])
@@ -423,16 +430,23 @@
 (define (shell-quote p)
   (if (machine-os? "nt") (string-append "\"" p "\"") (string-append "'" p "'")))
 
-;; Chez 9.5: petite.boot without its compile-time library information (syntax and export
-;; data of the system libraries). Only Chez's expander needs it, so only programs that can reach
-;; runtime eval (reaches-eval?) keep the full petite.boot. Decoding 167 KB less (1.83 MB -> 1.66 MB) cuts a hello program's start by
-;; about 7% of its instructions and 3-6 ms of CPU. Kept beside the cached runtime objects.
-(define (stripped-petite-boot chez so-file)
+;; A boot or object file without its compile-time library information (syntax and export data),
+;; which only Chez's expander needs, so only a program linked with this compiler
+;; (links-compiler?) keeps it; dst is a cached file.
+(define (stripped src dst)
+  (cache-file! dst (fingerprint (list "strip compile-time-information v1") (list src))
+    (lambda (tmp) (strip-fasl-file src tmp (fasl-strip-options compile-time-information)))))
+(define (petite-boot chez so-file full?)
   (let ([src (string-append chez "/petite.boot")])
-    (cache-file! (string-append (if runtime-cache cache-base (string-append (path-parent so-file) "/obj"))
-                                "/petite-stripped.boot")
-                 (fingerprint (list "strip compile-time-information v1") (list src))
-                 (lambda (tmp) (strip-fasl-file src tmp (fasl-strip-options compile-time-information))))))
+    (if full?
+        src
+        (stripped src (string-append (if runtime-cache cache-base (string-append (path-parent so-file) "/obj")) "/petite-stripped.boot")))))
+;; The objects to link: the program's libraries, stripped if they may be, and the program's own.
+(define (link-parts parts full?)
+  (if full?
+      parts
+      (let ([libs (list-head parts (- (length parts) 1))])
+        (append (map (lambda (f) (stripped f (string-append (path-root f) "-stripped.so"))) libs) (list-tail parts (length libs))))))
 
 ;; Chez 10.3's vfasl writer copies a closure's code before it records the closure as copied
 ;; (s/vfasl.ss, do-copy), so a static closure (no free variables) whose code reaches the
@@ -509,14 +523,13 @@
                   [(and (node? x) (not (hashtable-contains? index x)) (visit x)) #t]
                   [else (next)])))))))
 
-;; Chez 10: the base heap for an executable, as one cached vfasl boot file: petite.boot and
+;; Chez 10: the base heap for an executable, as one cached vfasl boot file: petite and
 ;; the longest run of the program's linked libraries, in order, whose objects have no vfasl
 ;; hazard. Returns that file and the objects left to load as plain fasl after it: the other
 ;; libraries and the program itself, which is never converted, so the program's own closures
 ;; never meet the writer. Cached beside the runtime objects, named after the libraries.
-(define (vfasl-base-boot chez parts so-file)
+(define (vfasl-base-boot petite parts so-file)
   (let* ([dir (or runtime-cache (string-append (path-parent so-file) "/obj"))]
-         [petite (string-append chez "/petite.boot")]
          [libs (list-head parts (- (length parts) 1))]
          [fresh? (lambda (dst srcs)
                    (and (file-exists? dst)
@@ -535,7 +548,7 @@
          [prefix (let loop ([libs libs])
                    (if (and (pair? libs) (clean? (car libs))) (cons (car libs) (loop (cdr libs))) '()))]
          [dst (format "~a/vfasl~{-~a~}.boot" dir
-                      (map (lambda (f) (path-root (path-last f))) prefix))])
+                      (map (lambda (f) (path-root (path-last f))) (cons petite prefix)))])
     (cache-file! dst
       (fingerprint (list "vfasl base v1") (cons petite prefix))
       (lambda (tmp)
@@ -545,19 +558,19 @@
           (delete-file fasl))))
     (values dst (list-tail parts (length prefix)))))
 
-(define (build-exe so-file parts boot-file exe-file eval?)
+(define (build-exe so-file parts boot-file exe-file compiler?)
   (let* ([chez (chez-lib-dir)]
+         [petite (petite-boot chez so-file compiler?)]
+         [parts (link-parts parts compiler?)]
          [c-file (string-append (path-root exe-file) "-main.c")])
     ;; One self-contained boot file: base heaps first, then the program, which runs while the heap is built.
     ;; On Chez 10 the base heap and the runtime libraries are vfasl (vfasl-base-boot), which the
     ;; kernel loads by copying whole heap segments instead of decoding one object at a time;
     ;; the program stays plain fasl. Chez 9.5 has no vfasl.
     (if (top-level-bound? 'vfasl-convert-file)
-        (let-values ([(base rest) (vfasl-base-boot chez parts so-file)])
+        (let-values ([(base rest) (vfasl-base-boot petite parts so-file)])
           (apply make-boot-file boot-file '() base rest))
-        (make-boot-file boot-file '()
-                        (if eval? (string-append chez "/petite.boot") (stripped-petite-boot chez so-file))
-                        so-file))
+        (apply make-boot-file boot-file '() petite parts))
     (call-with-output-file c-file
       (lambda (p) (display (launcher-source boot-file) p))
       'replace)
@@ -681,18 +694,6 @@ int main(int argc, char **argv) {
                    (remove-tree dir)))))
            (path-absolute exe)))))
 
-;; Whether a program body can reach runtime eval, whose lowering expands code against
-;; (chezscheme) with Chez's expander: through an eval entry point, a macro
-;; used as a value, or Janet's bytecode compiler (janetc-global).
-(define (reaches-eval? body)
-  (let ([entry (append (map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names)
-                       '(jmacro-value janetc-bytecode-install!))])
-    (let scan ([e body])
-      (cond [(symbol? e) (and (memq e entry) #t)]
-            [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
-            [(vector? e) (exists scan (vector->list e))]
-            [else #f]))))
-
 (define (build input out-dir exe? . janet-exe)
   (let* ([stem (path-stem input)]
          [dir (or out-dir (string-append stem ".build"))]
@@ -711,7 +712,7 @@ int main(int argc, char **argv) {
           (write-program exe-program exe-ss)
           (build-exe exe-so (compile-native exe-program exe-so)
                      (string-append dir "/" stem ".boot") (string-append dir "/" stem)
-                     (reaches-eval? (cadr program))))))
+                     (links-compiler? program)))))
     so))
 
 (define prog-args '())
