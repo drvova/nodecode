@@ -49,6 +49,7 @@
   (define (c-buffer-count v) ((foreign-procedure "jc_buffer_count" (unsigned-64) integer-32) v))
   (define (c-buffer-copy v bv) ((foreign-procedure "jc_buffer_copy" (unsigned-64 u8*) void) v bv))
   (define (c-table-new n) ((foreign-procedure "jc_table_new" (integer-32) unsigned-64) n))
+  (define (c-table-set t i k v) ((foreign-procedure "jc_table_set" (unsigned-64 integer-32 unsigned-64 unsigned-64) void) t i k v))
   (define (c-table-put t k v) ((foreign-procedure "jc_table_put" (unsigned-64 unsigned-64 unsigned-64) void) t k v))
   (define (c-struct-begin n) ((foreign-procedure "jc_struct_begin" (integer-32) uptr) n))
   (define (c-struct-put p k v) ((foreign-procedure "jc_struct_put" (uptr unsigned-64 unsigned-64) void) p k v))
@@ -72,7 +73,7 @@
   (define (c-struct-set-proto st p) ((foreign-procedure "jc_struct_set_proto" (uptr unsigned-64) void) st p))
   (define (c-array-reset v) ((foreign-procedure "jc_array_reset" (unsigned-64) void) v))
   (define (c-array-push v x) ((foreign-procedure "jc_array_push" (unsigned-64 unsigned-64) void) v x))
-  (define (c-table-clear v) ((foreign-procedure "jc_table_clear" (unsigned-64) void) v))
+  (define (c-table-reset v n) ((foreign-procedure "jc_table_reset" (unsigned-64 integer-32) void) v n))
   (define (c-buffer-set v bv n) ((foreign-procedure "jc_buffer_set" (unsigned-64 u8* integer-32) void) v bv n))
   ;; The entry C calls for janet_call / janet_pcall (see run-callback), likewise in a wrapper.
   (define (make-callback p) (foreign-callable p (integer-64 integer-32 uptr uptr) int))
@@ -196,17 +197,15 @@
              (remember! cx x v #t)
              v)]
           [(jtable? x)
-           (let ([v (c-table-new (hashtable-size x))])
+           (let ([v (c-table-new 0)])
              (remember! cx x v #t)
-             (let-values ([(ks vs) (hashtable-entries x)])
-               (vector-for-each (lambda (k val) (c-table-put v (->janet cx k) (->janet cx val))) ks vs))
+             (load-c-table! cx v x)
              (set-c-proto! cx v x)
              v)]
           [(jstruct? x)
-           (let* ([p (c-struct-begin (hashtable-size x))] [v (c-struct-wrap p)])
+           (let* ([p (c-struct-begin (dict-size x))] [v (c-struct-wrap p)])
              (remember! cx x v #f)
-             (let-values ([(ks vs) (hashtable-entries x)])
-               (vector-for-each (lambda (k val) (c-struct-put p (->janet cx k) (->janet cx val))) ks vs))
+             (put-kvs! cx c-struct-put p (dict-kvs x))
              (let ([proto ($struct/getproto x)])
                (unless (eq? proto jnil) (c-struct-set-proto p (->janet cx proto))))
              (c-struct-end p)
@@ -216,6 +215,9 @@
           [(procedure? x)
            (let ([v (c-wrap-function (function-id x))]) (hashtable-set! (cx-out cx) x v) v)]
           [else ($error ($string "cannot pass a value of type " (jkw-name ($type x)) " to a native function"))]))
+
+  (define (put-kvs! cx put to kvs)
+    (let loop ([l kvs]) (unless (null? l) (put to (->janet cx (car l)) (->janet cx (cadr l))) (loop (cddr l)))))
 
   (define (janet-> cx v)
     (let ([t (c-type v)])
@@ -250,21 +252,25 @@
             [(fx= t T-STRUCT)
              ;; A struct cannot contain itself except through a mutable container, so its
              ;; entries are converted first.
-             (let* ([kvs (dict-entries cx v)] [pv (c-struct-proto v)]
+             (let* ([kvs (vector->list (c-slots cx v))] [pv (c-struct-proto v)]
                     [s (if (fx= (c-type pv) T-NIL) (apply $make-struct kvs) (apply $struct/with-proto (janet-> cx pv) kvs))])
                (hashtable-set! (cx-back cx) v s)
                s)]
             [else ($error ($string "native module returned an unsupported value (Janet type #" t ")"))])))
 
-  (define (dict-entries cx v)
-    (let ([cap (c-dict-cap v)])
-      (let loop ([i 0] [acc '()])
-        (if (fx= i cap)
-            acc
-            (let ([k (c-dict-key v i)])
-              (if (fx= (c-type k) T-NIL)
-                  (loop (fx+ i 1) acc)
-                  (loop (fx+ i 1) (cons* (janet-> cx k) (janet-> cx (c-dict-value v i)) acc))))))))
+  ;; The layout of a C dictionary, as dict-slots gives that of ours: a table keeps its slots
+  ;; when it crosses, removed entries' included. With keys hashed by address, which hash
+  ;; otherwise on the other side, only the order of its entries as far as that allows.
+  (define (c-slots cx v)
+    (let* ([cap (c-dict-cap v)] [slots (make-vector (fx* 2 cap))])
+      (do ([i 0 (fx+ i 1)]) ((fx= i cap) slots)
+        (vector-set! slots (fx* 2 i) (janet-> cx (c-dict-key v i)))
+        (vector-set! slots (fx+ (fx* 2 i) 1) (janet-> cx (c-dict-value v i))))))
+  (define (load-c-table! cx v x)
+    (let* ([slots (dict-slots x)] [vals (vector-map (lambda (e) (->janet cx e)) slots)] [n (vector-length slots)] [set (if (slots-by-content? slots) c-table-set (lambda (v i k x) (c-table-put v k x)))])
+      (c-table-reset v (fx- (fxsrl n 1) 1))
+      (do ([i 0 (fx+ i 2)]) ((fx= i n))
+        (set v (fxsrl i 1) (vector-ref vals i) (vector-ref vals (fx+ i 1))))))
   (define (fill-array! cx a v)
     (let* ([n (c-array-count v)] [p (c-array-data v)]
            [items (let loop ([i 0]) (if (fx= i n) '() (cons (foreign-ref 'unsigned-64 p (fx* 8 i)) (loop (fx+ i 1)))))])
@@ -274,8 +280,7 @@
       (c-buffer-copy v bv)
       ($buffer/push-string b (bv->s bv))))
   (define (fill-table! cx h v)
-    (let loop ([kvs (dict-entries cx v)])
-      (unless (null? kvs) ($put h (car kvs) (cadr kvs)) (loop (cddr kvs))))
+    (dict-load! h (c-slots cx v))
     (let ([pv (c-table-proto v)])
       ($table/setproto h (if (fx= (c-type pv) T-NIL) jnil (janet-> cx pv)))))
   (define (set-c-proto! cx v x)
@@ -296,7 +301,7 @@
                                (let ([d (jarray-data a)])
                                  (do ([i 0 (fx+ i 1)]) ((fx= i (jarray-count a))) ($array/push x (vector-ref d i)))))]
                 [(jbuffer? x) ($buffer/clear x) (fill-buffer! x v)]
-                [else ($table/clear x) (fill-table! cx x v)])))
+                [else (fill-table! cx x v)])))
       (reverse (cx-mutables cx))))
   ;; Before a callback returns to C: each C copy takes its Chez value's contents now.
   (define (copy-out! cx)
@@ -309,10 +314,7 @@
                    (for-each (lambda (e) (c-array-push v e)) vals))]
                 [(jbuffer? x) (let ([bv (s->bv (jbuffer->string x))]) (c-buffer-set v bv (bytevector-length bv)))]
                 [else
-                 (let-values ([(ks vs) (hashtable-entries x)])
-                   (let ([kvs (map (lambda (k val) (cons (->janet cx k) (->janet cx val))) (vector->list ks) (vector->list vs))])
-                     (c-table-clear v)
-                     (for-each (lambda (kv) (c-table-put v (car kv) (cdr kv))) kvs)))
+                 (load-c-table! cx v x)
                  (set-c-proto! cx v x)])))
       (reverse (cx-mutables cx))))
 

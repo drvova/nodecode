@@ -401,14 +401,12 @@
   (define (toslots vals)
     (let ([o (make-fopts FOPTS-ACCEPT-SPLICE (nil-slot))])
       (map (lambda (v) (value o v)) vals)))
-  ;; Dictionary entries in a stable order (Janet sorts the keys too, by janet_compare).
-  (define (sorted-kvs h)
-    (let-values ([(ks vs) (hashtable-entries h)])
-      (list-sort (lambda (a b) (< ($cmp (car a) (car b)) 0))
-                 (map cons (vector->list ks) (vector->list vs)))))
+  ;; A dictionary's entries in its order, and as janetc_toslotskv sorts them.
+  (define (entries h) (map cons (dict-keys h) (dict-values h)))
+  (define (sorted-entries h) (list-sort (lambda (a b) (< ($cmp (car a) (car b)) 0)) (entries h)))
   (define (toslotskv ds)
     (let ([o (make-fopts FOPTS-ACCEPT-SPLICE (nil-slot))])
-      (apply append (map (lambda (kv) (let* ([k (value o (car kv))] [v (value o (cdr kv))]) (list k v))) (sorted-kvs ds)))))
+      (apply append (map (lambda (kv) (let* ([k (value o (car kv))] [v (value o (cdr kv))]) (list k v))) (sorted-entries ds)))))
   (define (spliced? s) (flag? (slot-flags s) SLOT-SPLICED))
   (define (pushslots! slots)
     (let loop ([s slots] [min-arity 0] [splice #f])
@@ -649,7 +647,7 @@
                            (if (vector? x) MKBTP MKTUP)))))]
         [(jarray? x)
          (qq-slots opts (map (lambda (i) (qq-form sub i (- depth 1) level)) ($->list x)) MKARR)]
-        [(hashtable? x)
+        [(jdict? x)
          (qq-slots opts
                    (apply append
                           (map (lambda (kv)
@@ -657,7 +655,7 @@
                                         [v (qq-form sub (cdr kv) (- depth 1) level)])
                                    (list (slot-with-flags k (fxand (slot-flags k) (fxnot SLOT-SPLICED)))
                                          (slot-with-flags v (fxand (slot-flags v) (fxnot SLOT-SPLICED))))))
-                               (sorted-kvs x)))
+                               (entries x)))
                    (if (jtable? x) MKTAB MKSTU))]
         [else (cslot x)])))
   (define (sp-quasiquote opts argv)
@@ -711,7 +709,7 @@
                        (set! guard-depth (+ guard-depth 1))
                        (loop (+ i 1)))))))))
        #t]
-      [(hashtable? left)
+      [(jdict? left)
        (for-each (lambda (kv)
                    (let* ([nextright (farslot)] [k (value (fopts-default) (car kv))] [start nbuf])
                      (emit-sss! IN nextright right k #t)
@@ -719,7 +717,7 @@
                      (set! guard-depth (- guard-depth 1))
                      (when (destructure! (cdr kv) nextright leaf attr) (freeslot! nextright))
                      (set! guard-depth (+ guard-depth 1))))
-                 (sorted-kvs left))
+                 (entries left))
        #t]
       [else (bc-error "unexpected type in destructuring, got ~a" ($describe left))]))
 
@@ -752,7 +750,7 @@
                   [(jkw? a) (loop (cdr as) (cons (cons (jkw-name a) #t) acc))]
                   [(string? a) (loop (cdr as) (cons (cons "doc" a) acc))]
                   [(jstruct? a) (loop (cdr as) (append (map (lambda (kv) (cons (if (jkw? (car kv)) (jkw-name (car kv)) (car kv)) (cdr kv)))
-                                                            (sorted-kvs a))
+                                                            (sorted-entries a))
                                                        acc))]
                   [else (bc-error "cannot add metadata ~a to binding ~a" ($describe a) (if (symbol? (car argv)) (car argv) "<multiple bindings>"))])))))
   (define (attr-true? attr k) (let ([p (assoc k attr)]) (and p (jtruthy (cdr p)))))
@@ -1440,8 +1438,7 @@
   ;; compile time (macex) sees tuples as vectors, paren ones mutable and bracket ones not.
   (define (map-form f x)
     (cond [(jarray? x) (list->jarray (map f ($->list x)))]
-          [(jstruct? x) (apply $struct (apply append (map (lambda (k) (list (f k) (f ($get x k)))) ($->list ($keys x)))))]
-          [(jtable? x) (apply $table (apply append (map (lambda (k) (list (f k) (f ($get x k)))) ($->list ($keys x)))))]
+          [(jdict? x) (apply (if (jtable? x) $table $struct) (apply append (map (lambda (e) (list (f (car e)) (f (cdr e)))) (entries x))))]
           [else x]))
   (define (to-runtime-form x)
     (cond [(or (pair? x) (null? x)) (list->vector (map to-runtime-form x))]

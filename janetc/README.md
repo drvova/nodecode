@@ -57,7 +57,7 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 | `:kw`           | interned `jkw` record                                                                      |
 | `[..]` tuple    | vector. A quoted paren form is a list, and the runtime accepts both                        |
 | `@[..]`         | `jarray`, a growable vector                                                                |
-| `{..}` / `@{..}`| immutable / mutable hashtable whose keys compare as `=` does. Table prototypes live in a weak side table |
+| `{..}` / `@{..}`| `jdict`, an open-addressed hash table laid out slot for slot as Janet's struct or table, with its prototype |
 | `@".."`         | `jbuffer`, a growable bytevector                                                           |
 | fiber           | `jfiber`, driven by one-shot `call/1cc` continuations                                      |
 
@@ -88,7 +88,19 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   range errors. `compare`, `<` and friends follow `janet_compare`'s total order: by type, then
   by value, tuples element-wise (functions and C functions share one rank), and
   structs by capacity, hash, entries and prototype. `hash` gives Janet's numbers for whatever it
-  hashes by value; the rest is hashed by address. `math/rng`, `math/rng-int`, `math/rng-uniform`, `math/rng-buffer`,
+  hashes by value.
+- **Tables and structs** follow `table.c` and `struct.c`: Janet's hashes, capacities, probing and
+  resizing, with a removed entry's slot left marked until the table is next resized. So `keys`, `pairs`, loops, printing,
+  `marshal` and `merge` go in Janet's order whatever happened to the table before, and a loop that puts,
+  deletes or clears as it goes visits what it visits in Janet. What Janet hashes by address
+  (tables, arrays, buffers, functions, fibers and abstract values) gets the hash of a number
+  handed out the first time it is a key or is hashed: the order of such keys is not Janet's, which itself
+  changes from run to run, but a program that does the same gets the same.
+  An environment has one more source of order: Janet's compiler puts `:macro-form` and
+  `:macro-lints` in it and removes them again at every macro expansion, which moves the resizes;
+  janetc does not, so the order of a whole environment (`(keys (curenv))`) can differ. That
+  of each of its entries is Janet's.
+- **Numbers.** `math/rng`, `math/rng-int`, `math/rng-uniform`, `math/rng-buffer`,
   `math/random` and `math/seedrandom` (integer or byte seed) use Janet's xorwow generator and
   seeding; `math/gamma` and `math/log-gamma` use a Lanczos approximation. Also `range` (as
   `janet_core_range`), `memcmp`, `abstract?`, and `int?`/`nat?` checking the 32-bit range.
@@ -474,14 +486,14 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
 
 The string, buffer and PEG functions read a string or buffer where it is, so a call costs what it
 looks at, not the size of the buffer: a parser may search a growing buffer from a position as it
-does in Janet (`test/inplace.janet` compares them with Janet's on random inputs). Tables and structs
-are Chez hashtables whose buckets the runtime reads itself (`table access` in
-`lib/janet/runtime.sls`); that layout is checked when the library loads, and the public hashtable
-procedures are used if it differs. Of sixteen programs of 0.2 to 0.5 s written to compare with
-Janet, start-up excluded, the furthest behind it are the ones that use a dictionary keyed by tuples
-(1.7 to 1.9 times Janet's time: iterating one computes Janet's order, for which every key is hashed
-as Janet hashes it), format and rebuild many short strings (1.7 to 1.8), look keys up through
-prototypes (1.5), and sort by a field of a struct (1.4). Eight run at Janet's speed or faster on Chez 10.3.
+does in Janet (`test/inplace.janet` compares them with Janet's on random inputs). A keyword and a
+struct keep their hash, as in Janet; those of strings, symbols, tuples and numbers are computed when
+asked for, which for the short keys programs use costs less than a place to keep them. A table with
+many thousands of consecutive integer keys is slower than a table that keeps them side by side would
+be, as Janet's hash scatters them over memory: filling and reading one of 300,000 takes about as long as in
+Janet. Of fourteen programs of 0.2 to 0.7 s written to compare with Janet, start-up excluded, the
+furthest behind it formats and rebuilds many short strings (1.6 times Janet's time); on Chez 10.3 the
+others take 0.5 to 1.1 times Janet's time, eleven of them no more than Janet, and on Chez 9.5 0.6 to 1.2 times.
 
 `bench/check.sh [N]` is an opt-in regression check, not run by `test/run.sh` or CI: it builds
 each benchmark, takes the best of N (default 5) runs of user+sys CPU time, and fails when one is
@@ -548,7 +560,9 @@ What works:
   `janet_buffer_push_*` and direct writes to `data`/`count` are visible to the caller. A Chez
   value reached several ways is one C value within a call (`same?` style pointer checks hold),
   and a result that is a passed-in container is the caller's own value. A container the module
-  makes and returns becomes a new value. Table and struct prototypes cross both ways (the C
+  makes and returns becomes a new value. Tables and structs have Janet's layout in C too and
+  keep it as they cross, so C iterates them in Janet's order (keys hashed by address apart).
+  Table and struct prototypes cross both ways (the C
   `proto` field), including a prototype C sets or clears on a passed-in table.
 - Abstract values: `janet_abstract` (and `_begin`/`_end`) makes a value that the program sees as
   an abstract value whose `type` is the type's name (`:mymod/counter`), and can pass back to C,
@@ -687,7 +701,7 @@ is available. The check has run on Linux x86-64 only.
 - `array/weak`, `table/weak`, `table/weak-keys` and `table/weak-values` make weak containers.
   Weak keys are dropped by every Chez collection; weak values and weak array slots are weakened
   only by `gccollect`, which turns a dead array slot into nil and removes a table entry whose
-  value died, as Janet's sweep does. Strings, tuples, structs and boxed integers are found by
+  value died, as Janet's sweep does. Their order is that of an ordinary table. Strings, tuples, structs and boxed integers are found by
   value in a table with weak keys too. Numbers, nil, booleans and symbols are never collected.
 - `parser/new` and the rest of `parser/*` (`consume`, `byte`, `eof`, `insert`, `produce` with
   its wrap flag, `has-more`, `status`, `error`, `flush`, `where`, `clone`, `state` with
@@ -717,10 +731,8 @@ is available. The check has run on Linux x86-64 only.
   bytes on every platform, tuple bracket flags, table and struct prototypes, and back-references
   numbered as Janet numbers them, so plain data (nil, booleans, numbers, strings, symbols,
   keywords, buffers, arrays, tuples, tables, structs, cycles and shared values) and channels
-  (`core/channel`, threaded or not), weak arrays and tables (with their weak lead bytes) and `int/s64`/`int/u64` boxes pass between janetc and Janet in both directions. The
-  order of a table's entries also depends on its history in Janet, which is not kept here, so the bytes can
-  differ while the value read back is the same (so can some flags and positions of a closure's
-  funcdef). `make-image-dict` and `load-image-dict`
+  (`core/channel`, threaded or not), weak arrays and tables (with their weak lead bytes) and `int/s64`/`int/u64` boxes pass between janetc and Janet in both directions, with the same bytes (some
+  flags and positions of a closure's funcdef can differ). `make-image-dict` and `load-image-dict`
   are the core registry, as Janet builds them from its root environment: every function the
   runtime provides and every public prelude (boot.janet) function the program uses, and
   `root-env`, under its Janet name, so `(marshal identity make-image-dict)` writes Janet's bytes (`LB_REGISTRY` and
@@ -841,8 +853,8 @@ is available. The check has run on Linux x86-64 only.
   work the same way). Arithmetic wraps to 64 bits; `>>` is logical for both types, as the C
   code's casts make it. Two platform-dependent points are fixed here: shift counts are taken
   modulo 64 (C leaves 64 and above undefined; x86-64 and arm64 do this), and in the primitive
-  order (`<`, `cmp`, `sort`) every `core/s64` comes before every `core/u64` (Janet orders the
-  two by their type's address). Boxes are values: `=`, `hash` and table keys compare type and
+  order (`<`, `cmp`, `sort`) every `core/u64` comes before every `core/s64` (Janet orders the
+  two by the address of their type, which comes out so in the Linux build these notes compare with). Boxes are values: `=`, `hash` and table keys compare type and
   value. PEG `int`/`uint` captures wider than 6 bytes give boxes. `marshal` writes them as
   `inttypes.c` does (LB_ABSTRACT, the symbol `core/s64` or `core/u64`, then the 64-bit value in
   marsh.c's push64 form), equal boxes sharing one reference, and `unmarshal` reads them back.

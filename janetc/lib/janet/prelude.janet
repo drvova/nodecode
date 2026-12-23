@@ -742,13 +742,13 @@
 (def *repl-prompt* :repl-prompt)
 # The grammar janetc's peg compiler builds in; peg/compile does not consult *peg-grammar*.
 (def default-peg-grammar
-  @{:a '(range "az" "AZ") :d '(range "09") :h '(range "09" "af" "AF")
-    :s '(set " \t\r\n\0\f\v") :w '(range "az" "AZ" "09")
-    :A '(if-not :a 1) :D '(if-not :d 1) :H '(if-not :h 1) :S '(if-not :s 1) :W '(if-not :w 1)
-    :a+ '(some :a) :d+ '(some :d) :h+ '(some :h) :s+ '(some :s) :w+ '(some :w)
-    :A+ '(some :A) :D+ '(some :D) :H+ '(some :H) :S+ '(some :S) :W+ '(some :W)
-    :a* '(any :a) :d* '(any :d) :h* '(any :h) :s* '(any :s) :w* '(any :w)
-    :A* '(any :A) :D* '(any :D) :H* '(any :H) :S* '(any :S) :W* '(any :W)})
+  ~@{:a (range "az" "AZ") :d (range "09") :h (range "09" "af" "AF")
+     :s (set " \t\r\n\0\f\v") :w (range "az" "AZ" "09")
+     :A (if-not :a 1) :D (if-not :d 1) :H (if-not :h 1) :S (if-not :s 1) :W (if-not :w 1)
+     :a+ (some :a) :d+ (some :d) :h+ (some :h) :s+ (some :s) :w+ (some :w)
+     :A+ (some :A) :D+ (some :D) :H+ (some :H) :S+ (some :S) :W+ (some :W)
+     :a* (any :a) :d* (any :d) :h* (any :h) :s* (any :s) :w* (any :w)
+     :A* (any :A) :D* (any :D) :H* (any :H) :S* (any :S) :W* (any :W)})
 (defn getline [& args]
   # corelib.c janet_core_getline: a passed prompt or buffer is checked even when nil.
   # As janet_dynfile: a binding that is not a file falls back to the standard stream.

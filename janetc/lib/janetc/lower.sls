@@ -413,7 +413,7 @@
   (define (contents-of v)
     (cond [(jarray? v) ($->list v)]
           [(jbuffer? v) (list (jbuffer->string v))]
-          [else (let-values ([(ks vs) (hashtable-entries v)]) (append (vector->list ks) (vector->list vs) (list ($table/getproto v))))]))
+          [else (append (dict-keys v) (dict-values v) (list ($table/getproto v)))]))
   (define (container? v) (or (jarray? v) (jtable? v) (jbuffer? v)))
   (define (register-value! v name sym)
     (unless (or (number? v) (string? v) (boolean? v) (symbol? v) (jkw? v) (eq? v jnil) (vector? v) (pair? v) (null? v) (jstruct? v) (jint? v))
@@ -717,7 +717,7 @@
     (cond [(container? v) #t]
           [(pair? v) (or (mutable? (car v)) (mutable? (cdr v)))]
           [(vector? v) (exists mutable? (vector->list v))]
-          [(jstruct? v) (exists mutable? (vector->list (hashtable-values v)))]
+          [(jstruct? v) (exists mutable? (dict-values v))]
           [(or (number? v) (string? v) (symbol? v) (jkw? v) (boolean? v) (null? v) (eq? v jnil)) #f]
           [else #t]))
   (define (top-var? n) (and (memq (hashtable-ref top-vars n #f) '(var ref cell late)) #t))
@@ -739,7 +739,7 @@
                        (for-each note c)))]
                   [(pair? v) (note (car v)) (note (cdr v))]
                   [(vector? v) (vector-for-each note v)]
-                  [(jstruct? v) (vector-for-each note (hashtable-values v))]
+                  [(jstruct? v) (for-each note (dict-values v))]
                   ;; A fiber, a parser, a random number generator: what a macro does to it cannot
                   ;; be done again.
                   [(or (string? v) (jkw? v) (symbol? v) (number? v) (procedure? v)) (void)]
@@ -749,7 +749,7 @@
     (or (number? x) (string? x) (symbol? x) (jkw? x) (boolean? x) (null? x) (eq? x jnil)
         (and (pair? x) (plain? (car x)) (plain? (cdr x)))
         (and (vector? x) (for-all plain? (vector->list x)))
-        (and (jstruct? x) (for-all plain? (sorted-kvs x)))))
+        (and (jstruct? x) (for-all plain? (dict-kvs x)))))
   ;; A macro changed the value of the definition n: the values computed from it, which are made
   ;; only when a macro reads them, may be others.
   (define (note-macro-change! n)
@@ -792,7 +792,7 @@
                                `(jreplay-table! ,(top-ref target)
                                   ,@(apply append (map (lambda (p) (list (quote-data (car p) embed-env #f) '(void))) gone))
                                   ,@(apply append (map (lambda (p) (list (quote-data (car p) embed-env #f) (quote-data (cdr p) embed-env #f)))
-                                                       (list-sort (lambda (a b) (string<? ($describe (car a)) ($describe (car b)))) put)))))])
+                                                       put))))])
                       embed-code)))
             (when (hashtable-contains? value-contents v) (hashtable-set! value-contents v new))
             (note-macro-change! n))))
@@ -974,7 +974,7 @@
                      [else (and (pattern-ok? (car l)) (ok? (cdr l)))]))]
             [(pair? p) (cond [(memq (car p) '(quote @)) (= (length p) 2)]
                              [else (or (null? (cdr p)) (pattern-ok? (car p)))])]
-            [(jstruct? p) (for-all pattern-ok? (vector->list (hashtable-values p)))]
+            [(jstruct? p) (for-all pattern-ok? (dict-values p))]
             [else (not (jtable? p))]))
     (define (cases-ok? l) (or (null? l) (null? (cdr l)) (and (pattern-ok? (car l)) (cases-ok? (cddr l)))))
     (let ([arity (hashtable-ref core-macro-arities name #f)] [n (length a)])
@@ -1272,9 +1272,7 @@
                (map (lambda (x) `($array/push ,var ,(q x))) ($->list v))]
               [else
                (set! embed-code (cons `(set! ,var ($make-table)) embed-code))
-               (append (let loop ([kvs (sorted-kvs v)])
-                         (if (null? kvs) '()
-                             (let ([k (q (car kvs))]) (cons `($put ,var ,k ,(q (cadr kvs))) (loop (cddr kvs))))))
+               (append (list `(dict-load! ,var (vector ,@(map q (vector->list (dict-slots v))))))
                        (let ([p ($table/getproto v)])
                          (if (eq? p jnil) '() `(($table/setproto ,var ,(q p))))))]))))
   ;; A closure made at compile time: its source form, compiled in the scope it was written in
@@ -1334,7 +1332,7 @@
             [(pair? x) (or (m (car x)) (m (cdr x)))]
             [(vector? x) (exists m (vector->list x))]
             [(jarray? x) (exists m ($->list x))]
-            [(hashtable? x) (exists m (sorted-kvs x))]
+            [(jdict? x) (exists m (dict-kvs x))]
             [else #f])))
   ;; Other values (pegs, random generators, channels, ...) go through marshal.
   (define (embed-marshalled! v)
@@ -1417,13 +1415,12 @@
         (let ([lists (map (lambda (i t) (if (car i) (list (temp "l") `($splice-list ,t)) (list #f `(list ,t)))) items ts)])
           `(let* ,(filter car lists)
              (append ,@(map (lambda (l) (or (car l) (cadr l))) lists) '()))))))
-  ;; Struct/table entries in a stable order, so generated code does not depend on hashing.
+  ;; A struct's or table's keys and values as a literal evaluates them: compile.c
+  ;; janetc_toslotskv sorts the keys by janet_compare.
   (define (sorted-kvs h)
-    (let-values ([(ks vs) (hashtable-entries h)])
-      (apply append
-             (map (lambda (p) (list (car p) (cdr p)))
-                  (list-sort (lambda (a b) (string<? ($describe (car a)) ($describe (car b))))
-                             (map cons (vector->list ks) (vector->list vs)))))))
+    (apply append (list-sort (lambda (a b) (< ($cmp (car a) (car b)) 0)) (map list (dict-keys h) (dict-values h)))))
+
+  ;; The same in the dictionary's own order.
 
   ;; `level` counts the quasiquotes nested inside the one being lowered (specials.c quasiquote):
   ;; only an unquote at level 0 is evaluated; deeper ones stay data, one level shallower.
@@ -1458,7 +1455,7 @@
         ;; A quoted [...] keeps its brackets; see bracket-tuple? in the runtime.
         [(vector? x) (keep-map x `(apply $tuple/brackets ,(seq (vector->list x) level)))]
         [(jarray? x) `(list->jarray ,(seq ($->list x) level))]
-        [(hashtable? x) `(apply ,(if (jtable? x) '$make-table '$make-struct) ,(seq (sorted-kvs x) level))]
+        [(jdict? x) `(apply ,(if (jtable? x) '$make-table '$make-struct) ,(seq (dict-kvs x) level))]
         [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]
         [(jint? x) `(make-jint ',(jint-kind x) ,(jint-v x))]
         [(symbol? x) `',x]
@@ -1486,7 +1483,7 @@
            (let ([y (vector-map expanded-source x)])
              (if (for-all eq? (vector->list x) (vector->list y)) x (vector->immutable-vector y)))]
           [(jarray? x) (list->jarray (map expanded-source ($->list x)))]
-          [(hashtable? x) (apply (if (jtable? x) $make-table $make-struct) (map expanded-source (sorted-kvs x)))]
+          [(jdict? x) (apply (if (jtable? x) $make-table $make-struct) (map expanded-source (dict-kvs x)))]
           [else x]))
   ;; The global names in the source form x as they are bound where it is lowered, for Janet's
   ;; compiler to resolve when the function is marshalled: ((name . binding) ...), a binding
@@ -1516,7 +1513,7 @@
             [(pair? x) (unless (eq? (car x) 'quote) (scan (car x)) (scan (cdr x)))]
             [(vector? x) (vector-for-each scan x)]
             [(jarray? x) (for-each scan ($->list x))]
-            [(hashtable? x) (for-each scan (sorted-kvs x))]))
+            [(jdict? x) (for-each scan (dict-kvs x))]))
     `(list ,@acc))
   ;; The thunk that gives a top-level function's source: (form file globals), or #f for a form
   ;; that has a value janetc cannot write into the program.
@@ -1589,9 +1586,9 @@
              [else
               (let*-values ([(e cells) (part '$getindex t i i)] [(bs ns) (destructure* (car ps) e env cells)])
                 (loop (cdr ps) (+ i 1) (append (reverse bs) binds) (append ns names)))])))]
-      [(hashtable? pat)
+      [(jdict? pat)
        (let ([t (temp "d")])
-         (let loop ([kv (sorted-kvs pat)] [binds (list (list t expr))] [names '()])
+         (let loop ([kv (dict-kvs pat)] [binds (list (list t expr))] [names '()])
            (if (null? kv)
                (values (reverse binds) names)
                (let*-values ([(e cells) (part '$getkey t (lower (car kv) env) (car kv))] [(bs ns) (destructure* (cadr kv) e env cells)])
@@ -1740,13 +1737,7 @@
   ;; The elements of an array form as a vector, or the keys and values of a dictionary form in
   ;; Janet's order of the keys.
   (define (form-children x)
-    (list->vector
-      (if (jarray? x)
-          ($->list x)
-          (let-values ([(ks vs) (hashtable-entries x)])
-            (apply append (map (lambda (p) (list (car p) (cdr p)))
-                               (list-sort (lambda (a b) (< ($cmp (car a) (car b)) 0))
-                                          (map cons (vector->list ks) (vector->list vs)))))))))
+    (list->vector (if (jarray? x) ($->list x) (sorted-kvs x))))
   ;; debug/stack positions: the latest source position (line . column) of a program form seen
   ;; by lower-list, and the position of the function form being lowered, used by %frame-entry.
   (define last-pos #f)
@@ -2013,9 +2004,9 @@
         (cond [(and (vector? x) (mutable-vector? x) (fx> (vector-length x) 0)) (f (macro-result x))]
               [(vector? x) (bracketed (map f (vector->list x)))]
               [(jarray? x) (list->jarray (map f ($->list x)))]
-              [(hashtable? x)
+              [(jdict? x)
                (apply (if (jtable? x) $table $struct)
-                      (let loop ([l (sorted-kvs x)])
+                      (let loop ([l (dict-kvs x)])
                         (if (null? l) '() (cons* (if (eq? f walk-quasi) (f (car l)) (walk (car l))) (f (cadr l)) (loop (cddr l))))))]
               [else x]))
       (define (bracketed l) (vector->immutable-vector (list->vector l)))
@@ -2352,7 +2343,7 @@
           (cond [(symbol? p) (list p)]
                 [(vector? p) (apply append (map collect (remq '& (vector->list p))))]
                 [(and (pair? p) (list? p)) (apply append (map collect (remq '& p)))]
-                [(hashtable? p) (apply append (map collect (vector->list (hashtable-values p))))]
+                [(jdict? p) (apply append (map collect (dict-values p)))]
                 [else '()]))
         '()))
   ;; An import form's option, or #f.
@@ -2422,7 +2413,7 @@
           [(pair? x) (or (touches-modules? (car x)) (touches-modules? (cdr x)))]
           [(vector? x) (exists touches-modules? (vector->list x))]
           [(jarray? x) (exists touches-modules? ($->list x))]
-          [(hashtable? x) (let-values ([(ks vs) (hashtable-entries x)]) (or (touches-modules? ks) (touches-modules? vs)))]
+          [(jdict? x) (exists touches-modules? (dict-kvs x))]
           [else #f]))
   ;; Whether a form names quit or sets :exit, so the forms after it may not run (exit-check).
   (define (sets-exit? x)
@@ -2648,7 +2639,7 @@
   (define ($native path . env)
     (unless native-loader ($error "native modules can only be loaded in a program that imports one"))
     (let ([t (if (and (pair? env) (jtable? (car env))) (car env) ($make-env))] [m (native-loader path)])
-      (vector-for-each (lambda (k) ($put t k ($get m k))) (hashtable-keys m))
+      ($janetc/dict-into t m)
       t))
   ;; Prefixes of the scope's imports deferred to run time.
   (define runtime-prefixes '())
@@ -2761,13 +2752,13 @@
                          [(hashtable-ref macros x #f) (guard-record-macros-set! g (cons x (guard-record-macros g)))]
                          [(or (bound? (guard-record-env g) x) (not (core-name? x))) (guard-record-others-set! g (cons x (guard-record-others g)))]
                          [else (guard-record-core-set! g (cons x (guard-record-core g)))]))]
-                [(or (pair? x) (vector? x) (jarray? x) (hashtable? x))
+                [(or (pair? x) (vector? x) (jarray? x) (jdict? x))
                  (unless (hashtable-contains? (guard-record-seen g) x)
                    (hashtable-set! (guard-record-seen g) x #t)
                    (cond [(pair? x) (walk (car x)) (walk (cdr x))]
                          [(vector? x) (vector-for-each walk x)]
                          [(jarray? x) (for-each walk ($->list x))]
-                         [else (for-each walk (sorted-kvs x))]))])))))
+                         [else (for-each walk (dict-kvs x))]))])))))
   (define (guard-test! t) (guard-record-tests-set! form-guard (cons t (guard-record-tests form-guard))))
   ;; The variable that holds what an entry has now, for a name of kind entry (cell), or for an
   ;; unknown one (#f): #f where that is the definition the form was compiled for.
@@ -2918,7 +2909,7 @@
         (compiled-entries names attrs env)
         (let ([kvs (var-attr-kvs names attrs env)])
           ;; The prelude's definitions are core ones: their entries go where Janet's core env is.
-          (map (lambda (n) `(,@(if core-code? '($put $root-env) `(jput-entry! ,(scope-env))) ',(public-name n) ($make-table ,@kvs ,(kw-ref ($kw "value")) ,(mangle n) ,@(eval-source-map attrs))))
+          (map (lambda (n) `(,@(if core-code? '($put $root-env) `(jput-entry! ,(scope-env))) ',(public-name n) ($make-entry ,@kvs ,@(eval-source-map attrs) ,(kw-ref ($kw "value")) ,(mangle n))))
                (entry-names names)))))
   (define (entry-names names)
     (filter (lambda (n) (not (memv #\space (string->list (symbol->string (public-name n)))))) names))
@@ -2929,7 +2920,7 @@
     (if (compiled-entries?)
         (values '() (compiled-entries names attrs env))
         (let* ([ns (entry-names names)] [ts (map (lambda (n) (temp "e")) ns)] [kvs (var-attr-kvs names attrs env)])
-          (values (map (lambda (n t) `(,t (let ([e ($make-table ,@kvs ,@(eval-source-map attrs))]) (jput-entry! ,(scope-env) ',(public-name n) e) e))) ns ts)
+          (values (map (lambda (n t) `(,t (let ([e ($make-entry ,@kvs ,@(eval-source-map attrs))]) (jput-entry! ,(scope-env) ',(public-name n) e) e))) ns ts)
                   (map (lambda (n t) `($put ,t ,(kw-ref ($kw "value")) ,(mangle n))) ns ts)))))
   ;; Code compiled in this process gets its entries now, in the environment it is compiled in,
   ;; as specials.c defleaf does: a form compiled before this one runs finds them, without a
@@ -2940,7 +2931,7 @@
     (let ([kvs (var-attr-kvs names attrs env)] [redef (jtruthy ($get eval-env ($kw "redef")))])
       (map (lambda (n)
              (let* ([name (public-name n)] [old ($get eval-env name)]
-                    [e (ct-eval `($make-table ,@kvs ,@(eval-source-map attrs)))])
+                    [e (ct-eval `($make-entry ,@kvs ,@(eval-source-map attrs)))])
                ($put eval-env name e)
                (cond [redef
                       (let ([ref (if (and (jtable? old) (jtruthy ($get old ($kw "redef"))) (jarray? ($get old ($kw "ref"))))
@@ -2966,7 +2957,7 @@
                       (map (lambda (a)
                              (cond [(jkw? a) (list (kw-ref a) #t)]
                                    [(string? a) (list (kw-ref ($kw "doc")) a)]
-                                   [else (map (lambda (e) (quote-data e env #f)) (sorted-kvs a))]))
+                                   [else (map (lambda (e) (quote-data e env #f)) (dict-kvs a))]))
                            attrs)))
   ;; (defn name & more) attributes, as boot.janet's defn: keywords, structs and the docstring
   ;; in order, then a :doc of the signature "(name arg...)" followed by a blank line and the
@@ -2974,16 +2965,17 @@
   ;; would not pass %j's check. Under (dyn :debug) evaluated code records its :source-form too.
   (define (defn-attrs d)
     (let loop ([rest (cddr d)]
-               [mods (if (and eval-env (not core-code?) (not ct-lowering?) (jtruthy ($dyn ($kw "debug"))))
-                         (list ($make-struct ($kw "source-form") d))
-                         '())]
+               [mods '()]
                [doc ""])
       (if (tuple-form? (car rest))
-          (reverse (cons (apply string-append "(" (symbol->string (public-name (cadr d)))
-                                (append (map (lambda (p) (string-append " " (if (symbol? p) (symbol->string p) ($string/format "%j" p))))
-                                             (tuple-items (car rest)))
-                                        (list ")\n\n" doc)))
-                         mods))
+          (append (reverse mods)
+                  (list (apply string-append "(" (symbol->string (public-name (cadr d)))
+                               (append (map (lambda (p) (string-append " " (if (symbol? p) (symbol->string p) ($string/format "%j" p))))
+                                            (tuple-items (car rest)))
+                                       (list ")\n\n" doc))))
+                  (if (and eval-env (not core-code?) (not ct-lowering?) (jtruthy ($dyn ($kw "debug"))))
+                      (list ($make-struct ($kw "source-form") d))
+                      '()))
           (if (string? (car rest))
               (loop (cdr rest) mods (car rest))
               (loop (cdr rest) (cons (car rest) mods) doc)))))
@@ -3019,11 +3011,11 @@
                                (let* ([old (if (jtruthy ($get eval-env ($kw "redef"))) ($get eval-env n) jnil)]
                                       [r (if (jtable? old) ($get old ($kw "ref")) jnil)]
                                       [r (if (and (jarray? r) (not (jtruthy ($get old ($kw "redef"))))) r ($array/push ($array/new 1) jnil))]
-                                      [e ($make-table)])
+                                      [e ($make-entry)])
                                  (for-each (lambda (a)
                                              (cond [(jkw? a) ($put e a #t)]
                                                    [(string? a) ($put e ($kw "doc") a)]
-                                                   [else (let loop ([kv (sorted-kvs a)]) (unless (null? kv) ($put e (car kv) (cadr kv)) (loop (cddr kv))))]))
+                                                   [else ($janetc/dict-into e a)]))
                                            attrs)
                                  ($put e ($kw "ref") r)
                                  ($put e ($kw "source-map") (source-map-tuple))
@@ -3419,8 +3411,7 @@
                                 (guard (c [#t #f])
                                   ;; Its lints were made as define-macro! lowered it.
                                   (let ([code (fluid-let ([eval-lints #f]) (lower `(fn ,(cadr f) ,@(cdr (defn->fn f))) env))]
-                                        [t (ct-eval `($make-table ,@(var-attr-kvs (list (cadr f)) (defn-attrs f) env) ,@(eval-source-map)))])
-                                    ($put t ($kw "macro") #t)
+                                        [t (ct-eval `($make-entry ,(kw-ref ($kw "macro")) #t ,@(var-attr-kvs (list (cadr f)) (defn-attrs f) env) ,@(eval-source-map)))])
                                     ($put eval-env (cadr f) t)
                                     ;; The form's own value is the macro's function.
                                     `(let ([f ,code]) ($put ',t ',($kw "value") f) f))))]
@@ -3571,7 +3562,7 @@
          (if (const-negzero-tuple? x env) (const-tuple-code x env) (lower-elements 'vector (vector->list x) env)))]
       ;; One of those may be a splice.
       [(jarray? x) (lower-elements '$make-array (map macro-result ($->list x)) env)]
-      [(hashtable? x) (lower-elements (if (jtable? x) '$make-table '$make-struct) (map macro-result (sorted-kvs x)) env)]
+      [(jdict? x) (lower-elements (if (jtable? x) '$make-table '$make-struct) (map macro-result (sorted-kvs x)) env)]
       [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]
       [(jint? x) `(make-jint ',(jint-kind x) ,(jint-v x))]
       [(pair? x) (lower-list x env)]
@@ -3774,7 +3765,7 @@
   (define (def-constant-info val env)
     (cond [(macro-form? val env) (def-constant-info (expanded-value val env) env)]
           [(fn-form-arity val env)]
-          [(or (eq? val jnil) (tuple-literal? val) (jarray? val) (hashtable? val) (jbuffer? val)) (list val)]
+          [(or (eq? val jnil) (tuple-literal? val) (jarray? val) (jdict? val) (jbuffer? val)) (list val)]
           [(and (symbol? val) (bound? env val) (not (hashtable-ref const-cells (assq val env) #f))) #f]
           [else (callee-const-info val env)]))
   (define (tuple-literal? x) (or (null? x) (vector? x)))
@@ -3782,7 +3773,7 @@
   (define (constant-literal? x env)
     (cond [(or (number? x) (string? x) (jkw? x) (boolean? x) (eq? x jnil) (null? x)) #t]
           [(vector? x) (for-all (lambda (e) (constant-literal? e env)) (vector->list x))]
-          [(jstruct? x) (for-all (lambda (e) (constant-literal? e env)) (sorted-kvs x))]
+          [(jstruct? x) (for-all (lambda (e) (constant-literal? e env)) (dict-kvs x))]
           [(symbol? x) (and (callee-const-info x env) #t)]
           [(pair? x) (and (eq? (car x) 'quote) (pair? (cdr x)))]
           [else #f]))
@@ -4310,8 +4301,8 @@
                           ,(match-pat (car ps) t env (lambda (env2) (elems (cdr ps) (+ i 1) env2)) fail-expr)))))
               ,fail-expr))]
       [(jstruct? pat)
-       `(if (hashtable? ,v)
-            ,(let entries ([kv (sorted-kvs pat)] [env env])
+       `(if (jdict? ,v)
+            ,(let entries ([kv (dict-kvs pat)] [env env])
                (if (null? kv)
                    (k env)
                    (let ([t (temp "m")])
@@ -4329,7 +4320,7 @@
   (define (indexed->list x)
     (cond [(vector? x) (vector->list x)] [(or (pair? x) (null? x)) x] [(jarray? x) ($->list x)] [else #f]))
   (define (idempotent? x)
-    (not (or (jarray? x) (pair? x) (null? x) (vector? x) (hashtable? x) (jbuffer? x) (symbol? x))))
+    (not (or (jarray? x) (pair? x) (null? x) (vector? x) (jdict? x) (jbuffer? x) (symbol? x))))
   (define (expand-match x cases core fail)
     (let* ([n (length cases)] [oddlen (odd? n)]
            [else-form (if oddlen (list-ref cases (- n 1)) jnil)]
@@ -4775,11 +4766,9 @@
         (cond [(symbol? x) (k x)]
               [(pair? x) (walk (car x) k) (walk (cdr x) k)]
               [(vector? x) (vector-for-each (lambda (e) (walk e k)) x)]
-              [(and (or (jarray? x) (hashtable? x)) (memq x walking)) (void)]   ; it holds itself
+              [(and (or (jarray? x) (jdict? x)) (memq x walking)) (void)]   ; it holds itself
               [(jarray? x) (fluid-let ([walking (cons x walking)]) (for-each (lambda (e) (walk e k)) ($->list x)))]
-              [(hashtable? x) (fluid-let ([walking (cons x walking)]) (let-values ([(ks vs) (hashtable-entries x)])
-                                (vector-for-each (lambda (e) (walk e k)) ks)
-                                (vector-for-each (lambda (e) (walk e k)) vs)))]))
+              [(jdict? x) (fluid-let ([walking (cons x walking)]) (for-each (lambda (e) (walk e k)) (dict-kvs x)))]))
       (for-each (lambda (f) (for-each (lambda (n) (hashtable-set! index n f)) (definer-names f))) prelude)
       (let scan ([forms forms] [dir dir])
         (let ([own (make-eq-hashtable)])
@@ -6000,4 +5989,4 @@
   (set-core-macro-entry!
     (lambda (k)
       (let ([m (and (hashtable-contains? core-macro-arities k) (core-macro-value k))])
-        (and m ($make-table ($kw "macro") #t ($kw "value") m))))))
+        (and m ($make-entry ($kw "macro") #t ($kw "value") m))))))

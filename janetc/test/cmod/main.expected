@@ -90,3 +90,33 @@ red 3
 1 2 {:y 2}
 red true
 
+@[0 0 9 ... 34 (24 "s24") 24]
+@[48 32 :key31 ... 34 (24 "s24") 24]
+@[:key31 (24 "s24") "long string key 10" "long string key 26" :key32 :key35 "long string key 29" (8 "s8") "long string key 7" 25.5 "long string key 17" (36 "s36") (39 "s39") (31 "s31") 13.5 "long string key 12" (26 "s26") "long string key 27" "long string key 1" 34.5 (4 "s4") (12 "s12") "long string key 16" (3 "s3") 19.5 "long string key 24" 28.5 "long string key 22" "long string key 15" (15 "s15") "long string key 21" (5 "s5") :key38 (16 "s16") 31.5 (37 "s37") (32 "s32") (33 "s33") 10.5 "long string key 4" (25 "s25") :key37 "long string key 23" 7.5 "long string key 11" (28 "s28") "long string key 5" "long string key 3" "long string key 18" 1.5 (11 "s11") (7 "s7") 40.5 (34 "s34") (10 "s10") 46.5 (38 "s38") "long string key 14" (1 "s1") (14 "s14") "long string key 0" "long string key 25" 22.5 "long string key 28" (9 "s9") (30 "s30") 4.5 52.5 "long string key 9" (18 "s18") 37.5 (17 "s17") "long string key 13" "long string key 20" (21 "s21") (0 "s0") (2 "s2") "long string key 8" 55.5 (19 "s19") (23 "s23") 49.5 (22 "s22") (6 "s6") "long string key 2" 43.5 (29 "s29") 58.5 (20 "s20") (27 "s27") "long string key 6" 16.5 (13 "s13") "long string key 19" (35 "s35") :key34]
+@[:key31 (24 "s24") "long string key 10" "long string key 26" :key32 :key35 "long string key 29" (8 "s8") "long string key 7" 25.5 "long string key 17" (36 "s36") (39 "s39") (31 "s31") 13.5 "long string key 12" (26 "s26") "long string key 27" "long string key 1" 34.5 (4 "s4") (12 "s12") "long string key 16" (3 "s3") 19.5 "long string key 24" 28.5 "long string key 22" "long string key 15" (15 "s15") "long string key 21" (5 "s5") :key38 (16 "s16") 31.5 (37 "s37") (32 "s32") (33 "s33") 10.5 "long string key 4" (25 "s25") :key37 "long string key 23" 7.5 "long string key 11" (28 "s28") "long string key 5" "long string key 3" "long string key 18" 1.5 (11 "s11") (7 "s7") 40.5 (34 "s34") (10 "s10") 46.5 (38 "s38") "long string key 14" (1 "s1") (14 "s14") "long string key 0" "long string key 25" 22.5 "long string key 28" (9 "s9") (30 "s30") 4.5 52.5 "long string key 9" (18 "s18") 37.5 (17 "s17") "long string key 13" "long string key 20" (21 "s21") (0 "s0") (2 "s2") "long string key 8" 55.5 (19 "s19") (23 "s23") 49.5 (22 "s22") (6 "s6") "long string key 2" 43.5 (29 "s29") 58.5 (20 "s20") (27 "s27") "long string key 6" 16.5 (13 "s13") "long string key 19" (35 "s35") :key34]
+@[:key31 "long string key 10" "long string key 26" :key32 :key35 "long string key 29" (8 "s8") "long string key 7" 25.5 "long string key 17" (36 "s36") (39 "s39") (31 "s31") 13.5 "long string key 12" (26 "s26") "long string key 27" "long string key 1" 34.5 (4 "s4") (12 "s12") "long string key 16" (3 "s3") 19.5 "long string key 24" 28.5 "long string key 22" "long string key 15" (15 "s15") "long string key 21" :key38 (5 "s5") 31.5 (16 "s16") (37 "s37") (32 "s32") (33 "s33") 10.5 "long string key 4" (25 "s25") :key37 "long string key 23" 7.5 "long string key 11" (28 "s28") "long string key 5" "long string key 3" "long string key 18" (11 "s11") 1.5 (7 "s7") (38 "s38") (34 "s34") 40.5 (10 "s10") 46.5 "long string key 14" "long string key 0" (1 "s1") (14 "s14") "long string key 25" 22.5 "long string key 28" (9 "s9") (30 "s30") 52.5 4.5 "long string key 9" (18 "s18") "long string key 20" 37.5 (17 "s17") "long string key 13" (21 "s21") (0 "s0") (2 "s2") "long string key 8" 55.5 (19 "s19") (23 "s23") 49.5 (22 "s22") (6 "s6") "long string key 2" 43.5 (29 "s29") 58.5 (20 "s20") (27 "s27") "long string key 6" 16.5 "long string key 19" (13 "s13") (35 "s35") :key34 (24 "s24")]
+@[:key31 (24 "s24") "long string key 10" "long string key 26" :key32 :key35 "long string key 29" (8 "s8") "long string key 7" 25.5 "long string key 17" (36 "s36") (39 "s39") (31 "s31") 13.5 "long string key 12" :after (26 "s26") "long string key 27" "long string key 1" 34.5 (4 "s4") (12 "s12") "long string key 16" (3 "s3") 19.5 "long string key 24" 28.5 "long string key 22" "long string key 15" (15 "s15") "long string key 21" (5 "s5") :key38 (16 "s16") 31.5 (37 "s37") (32 "s32") (33 "s33") 10.5 "long string key 4" (25 "s25") :key37 "long string key 23" 7.5 "long string key 11" (28 "s28") "long string key 5" "long string key 3" "long string key 18" 1.5 (11 "s11") (7 "s7") 40.5 (34 "s34") (10 "s10") 46.5 (38 "s38") "long string key 14" (1 "s1") (14 "s14") "long string key 0" "long string key 25" 22.5 "long string key 28" (9 "s9") (30 "s30") 4.5 52.5 "long string key 9" (18 "s18") 37.5 (17 "s17") "long string key 13" "long string key 20" (21 "s21") (0 "s0") (2 "s2") "long string key 8" 55.5 (19 "s19") (23 "s23") 49.5 (22 "s22") (6 "s6") "long string key 2" 43.5 (29 "s29") 58.5 (20 "s20") (27 "s27") "long string key 6" 16.5 (13 "s13") "long string key 19" (35 "s35") :key34]
+@[:key31 (24 "s24") "long string key 10" "long string key 26" :key32 :key35 "long string key 29" (8 "s8") "long string key 7" 25.5 "long string key 17" (36 "s36") (39 "s39") (31 "s31") 13.5 "long string key 12" :after (26 "s26") "long string key 27" "long string key 1" 34.5 (4 "s4") (12 "s12") "long string key 16" (3 "s3") 19.5 "long string key 24" 28.5 "long string key 22" "long string key 15" (15 "s15") "long string key 21" (5 "s5") :key38 (16 "s16") 31.5 (37 "s37") (32 "s32") (33 "s33") 10.5 "long string key 4" (25 "s25") :key37 "long string key 23" 7.5 "long string key 11" (28 "s28") "long string key 5" "long string key 3" "long string key 18" 1.5 (11 "s11") (7 "s7") 40.5 (34 "s34") (10 "s10") 46.5 (38 "s38") "long string key 14" (1 "s1") (14 "s14") "long string key 0" "long string key 25" 22.5 "long string key 28" (9 "s9") (30 "s30") 4.5 52.5 "long string key 9" (18 "s18") 37.5 (17 "s17") "long string key 13" "long string key 20" (21 "s21") (0 "s0") (2 "s2") "long string key 8" 55.5 (19 "s19") (23 "s23") 49.5 (22 "s22") (6 "s6") "long string key 2" 43.5 (29 "s29") 58.5 (20 "s20") (27 "s27") "long string key 6" 16.5 (13 "s13") "long string key 19" (35 "s35") :key34]
+{1 5 "x" 6 :a 3 :b 2 :d 4}
+@[0 9 14 6 3 2 15 10 17 13 18 16 11 7 1 19 8 12 4 5]
+true
+0 true
+1 true
+0 true
+0 true
+-1365709855 true
+-1784919109 true
+461764399 true
+-701392662 true
+-1667209487 true
+1369644999 true
+456532531 true
+1640890467 true
+-21200471 true
+-1758088076 true
+-590869128 true
+267576982 true
+-1402242920 true
+-826756726 true
+-686591088 true
+-1208067899 true

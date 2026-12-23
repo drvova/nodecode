@@ -57,10 +57,43 @@ void janet_signalv(JanetSignal sig, Janet message) {
 }
 
 /* ---- strings and tuples -------------------------------------------------------------- */
+/* Janet's own hashes (util.c, the default build), as the order of tables and structs follows
+   from them. */
+static int32_t hash_u64(uint64_t h) {
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    h *= 0xc4ceb9fe1a85ec53ULL;
+    h ^= h >> 33;
+    return (int32_t)(h >> 32);
+}
+static uint64_t hash_round(uint64_t h, uint64_t word) {
+    h += word * 0xc2b2ae3d27d4eb4fULL;
+    return ((h << 31) | (h >> 33)) * 0x9e3779b185ebca87ULL;
+}
 static int32_t hash_bytes(const uint8_t *s, int32_t len) {
-    uint32_t h = 5381;
-    for (int32_t i = 0; i < len; i++) h = (h << 5) + h + s[i];
-    return (int32_t) h;
+    uint64_t h = 0x9e3779b97f4a7c15ULL * ((uint64_t) len + 1), tail = 0;
+    int32_t i = 0;
+    for (; len - i >= 8; i += 8) {
+        uint64_t word;
+        memcpy(&word, s + i, 8);
+        h = hash_round(h, word);
+    }
+    int32_t r = len - i;
+    if (r >= 4) {
+        uint32_t lo, hi;
+        memcpy(&lo, s + i, 4);
+        memcpy(&hi, s + len - 4, 4);
+        tail = ((uint64_t) hi << 32) | lo;
+    } else if (r > 0) {
+        tail = ((uint64_t) s[i] << 16) | ((uint64_t) s[i + r / 2] << 24) | s[len - 1] | ((uint64_t) r << 8);
+    }
+    return hash_u64(h ^ tail);
+}
+static int32_t hash_array(const Janet *values, int32_t n) {
+    uint64_t h = 0xc2b2ae3d27d4eb4fULL * ((uint64_t) n + 1);
+    for (int32_t i = 0; i < n; i++) h = hash_round(h, (uint32_t) janet_hash(values[i]));
+    return hash_u64(h);
 }
 
 uint8_t *janet_string_begin(int32_t length) {
@@ -101,7 +134,10 @@ Janet *janet_tuple_begin(int32_t length) {
     return (Janet *) head->data;
 }
 
-JanetTuple janet_tuple_end(Janet *tuple) { return tuple; }
+JanetTuple janet_tuple_end(Janet *tuple) {
+    janet_tuple_head(tuple)->hash = hash_array(tuple, janet_tuple_length(tuple));
+    return tuple;
+}
 
 JanetTuple janet_tuple_n(const Janet *values, int32_t n) {
     Janet *t = janet_tuple_begin(n);
@@ -730,39 +766,19 @@ JanetArray *janet_optarray(const Janet *argv, int32_t argc, int32_t n, int32_t d
 
 /* Hashing and equality (value.c): strings, symbols, keywords, tuples and structs by content,
    numbers by value, everything else by identity. */
-static int32_t hash_mix(int32_t h, int32_t x) { return (int32_t)((uint32_t) h * 31u + (uint32_t) x); }
 int32_t janet_hash(Janet x) {
     switch (janet_type(x)) {
         case JANET_NIL: return 0;
         case JANET_BOOLEAN: return janet_unwrap_boolean(x);
-        case JANET_STRING: case JANET_SYMBOL: case JANET_KEYWORD: {
-            const uint8_t *s = janet_unwrap_string(x);
-            return hash_bytes(s, janet_string_length(s));
-        }
+        case JANET_STRING: case JANET_SYMBOL: case JANET_KEYWORD: return janet_string_hash(janet_unwrap_string(x));
         case JANET_NUMBER: {
-            double d = janet_unwrap_number(x);
-            if (d == 0) d = 0; /* -0 and 0 are equal */
+            double d = janet_unwrap_number(x) + 0.0; /* -0 and 0 are equal */
             uint64_t bits; memcpy(&bits, &d, 8);
-            return (int32_t)(bits ^ (bits >> 32));
+            return hash_u64(bits);
         }
-        case JANET_TUPLE: {
-            const Janet *t = janet_unwrap_tuple(x);
-            int32_t h = 7;
-            for (int32_t i = 0; i < janet_tuple_length(t); i++) h = hash_mix(h, janet_hash(t[i]));
-            return h;
-        }
-        case JANET_STRUCT: {
-            JanetStruct st = janet_unwrap_struct(x);
-            int32_t h = 11, cap = janet_struct_capacity(st);
-            for (int32_t i = 0; i < cap; i++)
-                if (!janet_checktype(st[i].key, JANET_NIL))
-                    h += hash_mix(janet_hash(st[i].key), janet_hash(st[i].value)); /* order-free */
-            return h;
-        }
-        default: {
-            uintptr_t p = (uintptr_t) janet_unwrap_pointer(x);
-            return (int32_t)(p ^ (p >> 32));
-        }
+        case JANET_TUPLE: return janet_tuple_hash(janet_unwrap_tuple(x));
+        case JANET_STRUCT: return janet_struct_hash(janet_unwrap_struct(x));
+        default: return hash_u64((uint64_t)(uintptr_t) janet_unwrap_pointer(x));
     }
 }
 int janet_equals(Janet x, Janet y) {
@@ -797,25 +813,18 @@ int janet_equals(Janet x, Janet y) {
 
 /* Open addressing over JanetKV buckets: an empty bucket has key and value nil, a deleted one
    key nil and value false, as in Janet (so janet_dictionary_next and loops over capacity work). */
-static int32_t pow2_at_least(int32_t n) {
+static int32_t tablen(int32_t n) { /* the smallest power of two above n */
     int32_t c = 1;
-    while (c < n) c <<= 1;
+    while (c <= n) c <<= 1;
     return c;
 }
+/* The bucket of key, or the empty one that ends the search. */
 static JanetKV *dict_find(JanetKV *buckets, int32_t cap, Janet key) {
-    if (!cap) return NULL;
-    uint32_t start = (uint32_t) janet_hash(key) & (uint32_t)(cap - 1);
-    JanetKV *tomb = NULL;
-    for (int32_t j = 0; j < cap; j++) {
-        JanetKV *kv = buckets + ((start + (uint32_t) j) & (uint32_t)(cap - 1));
-        if (janet_checktype(kv->key, JANET_NIL)) {
-            if (janet_checktype(kv->value, JANET_NIL)) return tomb ? tomb : kv;
-            if (!tomb) tomb = kv;
-        } else if (janet_equals(kv->key, key)) {
-            return kv;
-        }
+    uint32_t i = (uint32_t) janet_hash(key);
+    for (;; i++) {
+        JanetKV *kv = buckets + (i & (uint32_t)(cap - 1));
+        if (janet_checktype(kv->key, JANET_NIL) ? janet_checktype(kv->value, JANET_NIL) : janet_equals(kv->key, key)) return kv;
     }
-    return tomb;
 }
 static JanetKV *new_buckets(int32_t cap) {
     JanetKV *d = (JanetKV *) jc_alloc(sizeof(JanetKV) * (size_t) cap);
@@ -828,8 +837,8 @@ JanetTable *janet_table_init(JanetTable *table, int32_t capacity) {
     table->count = 0;
     table->deleted = 0;
     table->proto = NULL;
-    table->capacity = capacity > 0 ? pow2_at_least(capacity * 2) : 0;
-    table->data = table->capacity ? new_buckets(table->capacity) : NULL;
+    table->capacity = tablen(capacity);
+    table->data = new_buckets(table->capacity);
     return table;
 }
 JanetTable *janet_table_init_raw(JanetTable *table, int32_t capacity) { return janet_table_init(table, capacity); }
@@ -841,7 +850,7 @@ JanetTable *janet_opttable(const Janet *argv, int32_t argc, int32_t n, int32_t d
     if (n >= argc || janet_checktype(argv[n], JANET_NIL)) return janet_table(dflt_len);
     return janet_gettable(argv, n);
 }
-static int find_live(JanetKV *kv) { return kv && !janet_checktype(kv->key, JANET_NIL); }
+static int find_live(JanetKV *kv) { return !janet_checktype(kv->key, JANET_NIL); }
 JanetKV *janet_table_find(JanetTable *t, Janet key) {
     JanetKV *kv = dict_find(t->data, t->capacity, key);
     return find_live(kv) ? kv : NULL;
@@ -889,9 +898,8 @@ void janet_table_put(JanetTable *t, Janet key, Janet value) {
     JanetKV *kv = janet_table_find(t, key);
     if (kv) { kv->value = value; return; }
     if (2 * (t->count + t->deleted + 1) > t->capacity)
-        table_rehash(t, pow2_at_least(4 * (t->count + 1)));
+        table_rehash(t, tablen(2 * t->count + 2));
     kv = dict_find(t->data, t->capacity, key);
-    if (janet_checktype(kv->value, JANET_BOOLEAN)) t->deleted--;
     kv->key = key;
     kv->value = value;
     t->count++;
@@ -915,9 +923,13 @@ void janet_table_merge_struct(JanetTable *table, JanetStruct other) {
             janet_table_put(table, other[i].key, other[i].value);
 }
 JanetTable *janet_table_clone(JanetTable *table) {
-    JanetTable *t = janet_table(table->count);
-    janet_table_merge_table(t, table);
+    JanetTable *t = janet_table(0);
+    t->count = table->count;
+    t->deleted = table->deleted;
+    t->capacity = table->capacity;
     t->proto = table->proto;
+    t->data = new_buckets(t->capacity);
+    memcpy(t->data, table->data, sizeof(JanetKV) * (size_t) t->capacity);
     return t;
 }
 
@@ -927,27 +939,59 @@ JanetStructHead *janet_struct_head(JanetStruct st) {
 }
 #define janet_struct_head(t) ((JanetStructHead *)((char *)t - offsetof(JanetStructHead, data)))
 JanetKV *janet_struct_begin(int32_t count) {
-    int32_t cap = pow2_at_least(count > 0 ? 2 * count : 1);
+    int32_t cap = tablen(2 * count);
     JanetStructHead *head = (JanetStructHead *) jc_alloc(sizeof(JanetStructHead) + sizeof(JanetKV) * (size_t) cap);
     head->gc.flags = 0;
-    head->length = 0;
-    head->hash = 0;
+    head->length = count;
+    head->hash = 0; /* until janet_struct_end: how many entries it has */
     head->capacity = cap;
     head->proto = NULL;
     JanetKV *st = (JanetKV *) head->data;
     for (int32_t i = 0; i < cap; i++) { st[i].key = janet_wrap_nil(); st[i].value = janet_wrap_nil(); }
     return st;
 }
+/* Robin Hood probing, as struct.c: equal structs have equal buckets. */
 void janet_struct_put(JanetKV *st, Janet key, Janet value) {
-    if (bad_key(key) || janet_checktype(value, JANET_NIL)) return;
     JanetStructHead *head = janet_struct_head(st);
-    JanetKV *kv = dict_find(st, head->capacity, key);
-    if (!kv) return; /* more puts than janet_struct_begin's count */
-    if (janet_checktype(kv->key, JANET_NIL)) { kv->key = key; head->length++; }
-    kv->value = value;
+    if (bad_key(key) || janet_checktype(value, JANET_NIL) || head->hash == head->length) return;
+    uint32_t mask = (uint32_t)(head->capacity - 1), dist = 0;
+    int32_t hash = janet_hash(key);
+    for (uint32_t i = (uint32_t) hash & mask;; i = (i + 1) & mask, dist++) {
+        JanetKV *kv = st + i;
+        if (janet_checktype(kv->key, JANET_NIL)) {
+            kv->key = key;
+            kv->value = value;
+            head->hash++;
+            return;
+        }
+        int32_t otherhash = janet_hash(kv->key);
+        uint32_t otherdist = (i - (uint32_t) otherhash) & mask;
+        if (dist == otherdist && hash == otherhash && janet_equals(key, kv->key)) {
+            kv->value = value;
+            return;
+        }
+        if (dist > otherdist || (dist == otherdist && hash > otherhash)) {
+            JanetKV other = *kv;
+            kv->key = key;
+            kv->value = value;
+            key = other.key;
+            value = other.value;
+            dist = otherdist;
+            hash = otherhash;
+        }
+    }
 }
 JanetStruct janet_struct_end(JanetKV *st) {
-    janet_struct_head(st)->hash = janet_hash(janet_wrap_struct(st));
+    JanetStructHead *head = janet_struct_head(st);
+    if (head->hash != head->length) {
+        JanetKV *all = janet_struct_begin(head->hash);
+        for (int32_t i = 0; i < head->capacity; i++) janet_struct_put(all, st[i].key, st[i].value);
+        janet_struct_head(all)->proto = head->proto;
+        st = all;
+        head = janet_struct_head(st);
+    }
+    head->hash = hash_array((const Janet *) st, 2 * head->capacity);
+    if (head->proto) head->hash = (int32_t)((uint32_t) head->hash + 2654435761u * (uint32_t) janet_struct_hash(head->proto));
     return st;
 }
 const JanetKV *janet_struct_find(JanetStruct st, Janet key) {
@@ -1215,7 +1259,17 @@ void jc_struct_set_proto(JanetKV *st, uint64_t p) {
 }
 void jc_array_reset(uint64_t v) { janet_unwrap_array(unbox(v))->count = 0; }
 void jc_array_push(uint64_t v, uint64_t x) { janet_array_push(janet_unwrap_array(unbox(v)), unbox(x)); }
-void jc_table_clear(uint64_t v) { janet_table_clear(janet_unwrap_table(unbox(v))); }
+/* Sets bucket i of an empty or partly filled table as another has it (a nil key and false: a removed entry). */
+void jc_table_set(uint64_t v, int32_t i, uint64_t k, uint64_t x) {
+    JanetTable *t = janet_unwrap_table(unbox(v));
+    JanetKV *kv = t->data + i;
+    kv->key = unbox(k);
+    kv->value = unbox(x);
+    if (!janet_checktype(kv->key, JANET_NIL)) t->count++;
+    else if (!janet_checktype(kv->value, JANET_NIL)) t->deleted++;
+}
+/* Empties a table and gives it the capacity janet_table(n) has. */
+void jc_table_reset(uint64_t v, int32_t n) { janet_table_init(janet_unwrap_table(unbox(v)), n); }
 void jc_buffer_set(uint64_t v, const uint8_t *bytes, int32_t n) {
     JanetBuffer *b = janet_unwrap_buffer(unbox(v));
     b->count = 0;

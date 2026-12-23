@@ -308,6 +308,41 @@ static Janet make_child(int32_t argc, Janet *argv) {
     return janet_wrap_tuple(janet_tuple_end(t));
 }
 
+/* (dict-list d) -> @[k v ...] in the order of d's buckets as C sees them. */
+static Janet dict_list(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    JanetDictView d = janet_getdictionary(argv, 0);
+    JanetArray *a = janet_array(2 * d.len);
+    for (const JanetKV *kv = janet_dictionary_next(d.kvs, d.cap, NULL); kv; kv = janet_dictionary_next(d.kvs, d.cap, kv)) {
+        janet_array_push(a, kv->key);
+        janet_array_push(a, kv->value);
+    }
+    return janet_wrap_array(a);
+}
+/* (dict-puts t kvs) puts each pair of kvs in t (nil removes); returns [clone struct] of t. */
+static Janet dict_puts(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    JanetTable *t = janet_gettable(argv, 0);
+    JanetView v = janet_getindexed(argv, 1);
+    for (int32_t i = 0; i + 1 < v.len; i += 2) janet_table_put(t, v.items[i], v.items[i + 1]);
+    Janet pair[2];
+    pair[0] = janet_wrap_table(janet_table_clone(t));
+    pair[1] = janet_wrap_struct(janet_table_to_struct(t));
+    return janet_wrap_tuple(janet_tuple_n(pair, 2));
+}
+/* (dict-struct kvs) builds a struct for more pairs than it may get. */
+static Janet dict_struct(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    JanetView v = janet_getindexed(argv, 0);
+    JanetKV *st = janet_struct_begin(v.len / 2);
+    for (int32_t i = 0; i + 1 < v.len; i += 2) janet_struct_put(st, v.items[i], v.items[i + 1]);
+    return janet_wrap_struct(janet_struct_end(st));
+}
+static Janet chash(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    return janet_wrap_integer(janet_hash(argv[0]));
+}
+
 static const JanetReg cfuns[] = {
     {"add", add, "(mymod/add a b)\n\nSum."},
     {"times", times, NULL},
@@ -339,6 +374,10 @@ static const JanetReg cfuns[] = {
     {"struct-proto-get", struct_proto_get, NULL},
     {"set-proto", set_proto, NULL},
     {"make-child", make_child, NULL},
+    {"dict-list", dict_list, NULL},
+    {"dict-puts", dict_puts, NULL},
+    {"dict-struct", dict_struct, NULL},
+    {"hash", chash, NULL},
     {NULL, NULL, NULL}
 };
 
