@@ -211,9 +211,11 @@
 
 (defn- no-match-label
   "What DIALOG's list says where its search finds no row: its own
-  :no-match-label, else `no-match-text' naming its tab's :search-noun."
+  :no-match-label (words, or a function (fn [query]) of them, nil for the
+  usual), else `no-match-text' naming its tab's :search-noun."
   [dialog]
-  (or (dialog :no-match-label)
+  (def own (dialog :no-match-label))
+  (or (if (function? own) (own (dialog :search)) own)
       (no-match-text (dialog :search) (get (get (dialog :tabs) (dialog :tab)) :search-noun))))
 
 (defn- wrap-columns

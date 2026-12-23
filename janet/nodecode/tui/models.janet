@@ -43,7 +43,10 @@
 
 (var api-call "(fn [model method path body then]): tui/commands' control-surface call." nil)
 
-(var- refreshing "Whether a /models open's listing refresh is in flight." false)
+(var- refreshing
+  "While a /models open's listing refresh is in flight, what each list opened
+  since waits to be told with (fn [model answer]); else nil."
+  nil)
 
 (def key-check-seconds "How long the key check waits for the provider." 15)
 
@@ -360,20 +363,46 @@
   (def rest (string/slice name (min (length name) (length lead))))
   (when (and (all |(string/has-prefix? lead $) names) (peg/find :a rest)) rest))
 
+(defn- no-models-text
+  "That provider P lists no model, and what to do where it runs here."
+  [p]
+  (if (local-provider? (get (provider/providers) p {}))
+    (string "No models from " p ": start it on this machine, then connect it again")
+    (string "No models listed under " p)))
+
+(defn- unlisted-text
+  "Why the models answer's row R, a provider it could list no model of, has
+  none, or that its list is on its way when it is one of FETCHING."
+  [r fetching]
+  (cond (index-of (r "provider") fetching) "Reading the list…"
+        (r "empty") (no-models-text (r "provider"))
+        (string "Couldn't list its models: " (r "reason"))))
+
 (defn models-rows
   "The picker's rows from a /api/gateway/models answer: each provider's
   models under its one heading, [provider model] the value.  The answer
   runs newest first across providers: they stand in the order it first
-  names them, each one's models in its order."
-  [answer]
+  names them, each one's models in its order.  The providers it could list
+  none of (unlisted) follow, a :note under the heading saying why, or that
+  its list is being read when it is one of FETCHING.  OWN, the [provider
+  model] in use, has a row whether or not its provider lists it."
+  [answer &opt own fetching]
   (def out @[])
-  (def listed (or (get answer "models") []))
+  (def unlisted (tabseq [r :in (or (get answer "unlisted") [])] (r "provider") r))
+  (def listed (let [ms (or (get answer "models") [])
+                    [p m] (or own [])]
+                (if (or (nil? p) (nil? m) (find |(and (= p ($ "provider")) (= m ($ "model"))) ms)) ms
+                  [;ms {"provider" p "model" m}])))
   (defn named [r] (or (r "name") (r "model")))
   (def by-provider (group-by |($ "provider") listed))
-  (each p (distinct (map |($ "provider") listed))
-    (def names (map named (by-provider p)))
+  (each p (distinct [;(map |($ "provider") listed) ;(sort (keys unlisted))])
+    (def of-p (or (by-provider p) []))
+    (def names (map named of-p))
     (array/push out (row :label p :heading true))
-    (each r (by-provider p)
+    (when-let [r (unlisted p)]
+      (array/push out (row :heading true :note true :key p :tone :muted :wrap true
+                           :label (unlisted-text r (or fetching [])))))
+    (each r of-p
       (array/push out (row :label (named r) :label-narrow (narrow-name (named r) names) :value [p (r "model")]
                            :key p :detail (if-let [c (r "context")] (string (if (number? c) (format/format-token-count c) c) " context") "")
                            # The window's size only qualifies the name: narrow, it goes before
@@ -532,13 +561,6 @@
                           models)]
         (when (= 1 (length named)) (first named)))))
 
-(defn- no-models-text
-  "That provider P lists no model, and what to do where it runs here."
-  [p]
-  (if (local-provider? (get (provider/providers) p {}))
-    (string "No models from " p ": start it on this machine, then connect it again")
-    (string "No models listed under " p)))
-
 (defn- stale-listings
   "The providers whose listing is past its time, or was never fetched."
   []
@@ -692,7 +714,7 @@
                       # Set up, and no model of it listed: why, never that
                       # there is no such provider.
                       (and (empty? hits) known (not (find |(= (lower known) (lower $)) providers)))
-                      (refuse (if-let [r (find |(= known ($ "provider")) (or (v "unlisted") []))]
+                      (refuse (if-let [r (find |(and (= known ($ "provider")) (not ($ "empty"))) (or (v "unlisted") []))]
                                 (string "Couldn't list the models of " known ": " (r "reason"))
                                 (no-models-text known)))
                       # A model named right, then words it does not take.
@@ -801,14 +823,15 @@
 (defn- keep-off-auxiliary
   "Leave the auxiliary model AUX names out of the catalog's ROWS on /models'
   Auxiliary tab, whose first row it is already (`auxiliary-rows'), and its
-  provider's heading where it has no other model.  Main still lists both."
+  provider's heading where it has no other model, nor a note to head.  Main
+  still lists both."
   [aux rows]
   (def in-use [(get aux "provider") (get aux "model")])
   (var head nil)
   (each r rows
-    (def main-alone (or (r :heading) (deep= (r :value) in-use)))
+    (def main-alone (or (and (r :heading) (not (r :note))) (deep= (r :value) in-use)))
     (put r :tab (when main-alone "main"))
-    (cond (r :heading) (set head r)
+    (cond (and main-alone (r :heading)) (set head r)
           (and head (not main-alone)) (put head :tab nil))))
 
 (defn auxiliary-rows
@@ -1112,6 +1135,10 @@
     # Whether the list has been read: before, no models is no news.
     (var listed false)
     (def loading "Loading the model list…")
+    # The providers whose listings are being fetched for this list, and what
+    # the list was last answered with.
+    (var fetching [])
+    (var answer nil)
     (var d nil)
     # Setup's model step and Add a backup list models and no more.
     (def models-alone (or setup (= lands :backup)))
@@ -1134,6 +1161,11 @@
       (def v (get r :value))
       (and (indexed? v) (index-of (first v) [:aux :decider]) (r :badge)
            (not (and (= :aux (first v)) (not= :default (v 1)) (has-rungs? aux)))))
+    # The one PROVIDER, where no model of it could be listed: why, or in
+    # place of a bare error what to do, for one that runs here.
+    (defn own-unlisted []
+      (when-let [r (find |(= provider ($ "provider")) (or (get answer "unlisted") []))]
+        (if (local-provider? (get (provider/providers) provider {})) (merge r {"empty" true}) r)))
     (defn restock [&opt seat]
       (def keep (unless seat (dialog/picker-highlighted-row d)))
       (keep-off-auxiliary aux model-rows)
@@ -1149,8 +1181,9 @@
                      @[;(if load-error [(row :label (string "Couldn't load models: " load-error) :heading true :tone :danger)] [])
                        # A provider that lists none says so, and what to do,
                        # over the Connect row: not a list that looks broken.
-                       ;(if (and provider listed (not load-error) (not (find |(not ($ :heading)) model-rows)))
-                          [(row :label (no-models-text provider)
+                       ;(if (and provider listed (not load-error)
+                                 (or (own-unlisted) (not (find |(not ($ :heading)) model-rows))))
+                          [(row :label (if-let [r (own-unlisted)] (unlisted-text r fetching) (no-models-text provider))
                                 # Main's: Auxiliary's rows start at its own heading.
                                 :heading true :tone :muted :tab "main")]
                           [])
@@ -1420,6 +1453,18 @@
       (read-into "/api/gateway/failover" "backup" take-backups)
       (read-into "/api/gateway/auxiliary-model" "aux" (fn [v] (set aux v)))
       (read-into "/api/gateway/decider-model" "decider" (fn [v] (set decider v))))
+    # A search that finds nothing says so of the lists it could look through.
+    (put d :no-match-label
+         (fn [query]
+           (def [reading failed]
+             (if (index-of (on-tab) ["main" "aux"])
+               (let [missing (or (get answer "unlisted") [])
+                     of (fn [ok] (seq [r :in missing :let [p (r "provider")]
+                                       :when (and (ok (index-of p fetching)) (not (r "empty")) (or (nil? provider) (= p provider)))] p))]
+                 [(of truthy?) (of nil?)])
+               [[] []]))
+           (cond (not (empty? reading)) (string "Still reading " (util/and-list (map |(string $ "'s") reading)) " list…")
+                 (not (empty? failed)) (string (dialog/no-match-text query) "; couldn't list the models of " (util/and-list failed)))))
     (put d :on-tab (fn [_] (read-again)))
     (put d :refresh (fn [_] (read-again)))
     (when (= lands :backup) (put d :title "Add a backup"))
@@ -1431,8 +1476,13 @@
     (defn take-models [model v]
       (set load-error (v :error))
       (set listed true)
-      (set all-rows (if (v :error) @[] (models-rows v)))
-      (set model-rows (if provider (filter |(or (= provider ($ :key)) (and ($ :heading) (= provider ($ :label)))) all-rows) all-rows))
+      (set answer v)
+      (set all-rows (if (v :error) @[] (models-rows v (own-target) fetching)))
+      # On one provider's, what its note says heads the list (restock).
+      (set model-rows (if provider
+                        (let [own (filter |(and (= provider ($ :key)) (not ($ :note))) all-rows)]
+                          (if (empty? own) [] [(find |(and ($ :heading) (= provider ($ :label))) all-rows) ;own]))
+                        all-rows))
       (mark-rows)
       # A second reading (the refreshed listings) keeps the reader's row.
       (restock (not seated))
@@ -1470,9 +1520,16 @@
     # read again into the picker still open (upstream's
     # start-provider-models-refresh).  One refresh at a time.
     (def stale (stale-listings))
-    (when (and (not (empty? stale)) (not refreshing) (not (model :disconnected)))
-      (set refreshing true)
-      (list-anew model stale (fn [model v] (set refreshing false) (take-models model v))))
+    (unless (or (empty? stale) (model :disconnected))
+      (set fetching stale)
+      (when (and answer (not (answer :error))) (take-models model answer))
+      (defn land [model v] (set fetching []) (take-models model v))
+      (if refreshing (array/push refreshing land)
+        (do (set refreshing @[land])
+          (list-anew model stale (fn [model v]
+                                   (def waiting refreshing)
+                                   (set refreshing nil)
+                                   (each f waiting (f model v)))))))
     nil))
 
 # ------------------------------------------------------------- the effort

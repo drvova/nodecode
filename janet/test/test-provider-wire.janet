@@ -535,4 +535,33 @@
   (check (< (- (os/clock :monotonic) t0) 5))
   (set provider/credential-command-seconds old))
 
+(deftest "/models: every provider the operator set up has a model listed or a word why not; a runtime merely looked for has none"
+  (def dir (util/path-join home "unlisted"))
+  (util/mkdirp dir)
+  (def path (util/path-join dir "listings.json"))
+  (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" path)
+  (mock-cfg "openai-completions" "m1"
+            {"providers" {"mock" {"sdk" "openai-completions" "base_url" "http://127.0.0.1:9/v1" "api_key" "k-told-no-one"}
+                          "bare" {"sdk" "openai-completions"}
+                          "wireless" {"base_url" "http://127.0.0.1:9/v1"}
+                          "listed" {"sdk" "openai-completions" "base_url" "http://127.0.0.1:9/v1" "models" ["one"]}}})
+  (defn why [] (tabseq [r :in ((provider/model-choices) 1)] (r "provider") (r "reason")))
+  (def unread (why))
+  (check (= "its list has not been read yet" (unread "mock")) (string/format "%j" unread))
+  (check (= "no key is saved for it" (unread "bare")) (string/format "%j" unread))
+  (check (string/find "names no wire" (or (unread "wireless") "")) (string/format "%j" unread))
+  (check (nil? (unread "listed")) "one with a model of its own needs no word")
+  (check (nil? (unread "ollama")) "nor a runtime nobody configured")
+  (def old provider/listing-get)
+  (set provider/listing-get (fn [&] (error "Connection refused")))
+  (provider/refresh-provider-models ["mock"])
+  (check (= "Connection refused" ((why) "mock")) (string/format "%j" (why)))
+  (set provider/listing-get (fn [&] {:status 200 :body `{"data":[]}`}))
+  (provider/refresh-provider-models ["mock"])
+  (def r (find |(= "mock" ($ "provider")) ((provider/model-choices) 1)))
+  (check (= true (r "empty")) (string/format "%j" r))
+  (check (not (string/find "told-no-one" (string/format "%j" ((provider/model-choices) 1)))) "and no key in any of it")
+  (set provider/listing-get old)
+  (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" ""))
+
 (finish)

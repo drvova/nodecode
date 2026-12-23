@@ -437,6 +437,9 @@
     "google" {"x-goog-api-key" key}
     {"authorization" (string "Bearer " key)}))
 
+(defn- no-wire-text [name]
+  (string "providers." name ".sdk names no wire: set it to one of anthropic, openai-completions, openai-responses, google"))
+
 (defn list-provider-models
   "[ROWS ERROR]: GET provider NAME's model listing from BASE (its listing
   base), with KEY in place of its credential when given. Never raises."
@@ -450,7 +453,7 @@
     (try ((spec "listing") name spec (or key (try (credential name spec) ([_] nil))))
       ([e] [nil (util/truncate (if (dictionary? e) (or (e :provider-error) (string/format "%j" e)) (string e)) 120)]))
     (nil? base) [nil "no base_url configured"]
-    (nil? d) [nil (string "providers." name ".sdk names no wire: set it to one of anthropic, openai-completions, openai-responses, google")]
+    (nil? d) [nil (no-wire-text name)]
     (let [k (or key (try (credential name spec) ([_] nil)) "public")
           headers (auth-headers d k)
           proxy (let [p (spec "proxy")] (unless (util/blank? p) (string/trim p)))]
@@ -679,6 +682,27 @@
 (def own-provider "nodecode.ai's own provider id: its models lead every model list." "nodecode")
 (def free-provider "The free key's provider id beside it: its rows lead ours." "nodecode-free")
 
+(defn- configured-ids
+  "The providers of the operator's own setting up: a config entry, a saved
+  key, a sign-in.  A local runtime that is merely looked for is none."
+  [listable]
+  (def runtimes (implicit-local-runtime-ids))
+  (filter |(and (string? $) (not (index-of $ runtimes)))
+          (distinct [;(keys (or (config/get-in ["providers"]) {})) ;(secrets/saved-key-ids (config/auth)) ;listable])))
+
+(defn- unlisted-reason
+  "Why provider P, set up by the operator, has no model to list."
+  [p spec listable connected]
+  (def e (provider-models-entry p))
+  (cond (and e (e :error)) (e :error)
+        (nil? spec) "nothing says where it answers: set its base_url"
+        (nil? (dialect-of p spec)) (no-wire-text p)
+        e "it lists no models"
+        (index-of p listable) "its list has not been read yet"
+        (not (index-of p connected)) "no key is saved for it"
+        (nil? (provider-listing-base p)) "no base_url configured"
+        "it lists no models"))
+
 (defn model-choices
   "[MODELS UNLISTED]: the (provider, model) rows a turn can run on, each
   {provider model name context}: the models.dev catalog's turn models of
@@ -687,7 +711,9 @@
   models[] -- a row sized as a turn on it is (configured window, then the
   listing's, then the catalog's) -- nodecode.ai's own first, then newest
   first (newer-model?). UNLISTED: one {provider reason} per provider whose
-  listing failed and kept no row."
+  listing failed and kept no row, and per provider the operator set up that
+  has no model here for any other reason; empty is true where it answered
+  with none."
   []
   (def rows @[])
   (def seen @{})
@@ -705,7 +731,8 @@
         (array/push rows row))))
   (def all (providers))
   (def listable (listable-provider-ids))
-  (def retained (tabseq [id :in [;(connected-provider-ids) ;listable]] (string/ascii-lower id) true))
+  (def connected (connected-provider-ids))
+  (def retained (tabseq [id :in [;connected ;listable]] (string/ascii-lower id) true))
   (def lane @{})
   (defn lane? [p]
     (when (nil? (lane p))
@@ -732,6 +759,11 @@
       (when (string? id)
         (fold p id (when (dictionary? m) (or (m "name") (m "display_name")))
               (when (dictionary? m) (or (m "context") (m "context_window"))) true))))
+  (def told (tabseq [r :in [;rows ;unlisted]] (string/ascii-lower (r "provider")) true))
+  (each p (configured-ids listable)
+    (unless (told (string/ascii-lower p))
+      (def reason (unlisted-reason p (or (all p) (catalog-provider-spec p)) listable connected))
+      (array/push unlisted @{"provider" p "reason" reason "empty" (= reason "it lists no models")})))
   # A row no source named or sized takes the name most catalog rows give
   # its id and the window a turn on it resolves.
   (each row rows

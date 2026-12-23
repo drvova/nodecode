@@ -104,6 +104,62 @@
   (put d :selection (find-index |(= wanted ($ :label)) (dialog/picker-visible-rows d))))
 (defn status [model] (string (get-in model [:composer :status :text] (get model :status ""))))
 
+(deftest "/models: a configured provider whose list is still read, or could not be, has its heading and says so, and the model in use its row"
+  (def was models/api-call)
+  (def answer @{"models" @[@{"provider" "acme" "model" "m1"}]
+                "unlisted" @[@{"provider" "far" "reason" "HTTP 401 invalid_api_key"}
+                             @{"provider" "mock" "reason" "its list has not been read yet"}]})
+  (var land nil)
+  (def ids @[])
+  (set models/api-call
+       (fn [model method path body then & _]
+         (case path
+           "/api/gateway/provider-models/refresh" (do (array/push ids ;(body "ids")) (set land |(then model @{})))
+           (then model (if (= path "/api/gateway/models") answer @{})))))
+  (def saved (slurp (paths/config-path)))
+  (spit (paths/config-path) `{"general": {"default_model": {"provider": "mock", "model": "m2"}},
+  "providers": {"mock": {"sdk": "openai-completions", "base_url": "http://127.0.0.1:9/v1"}}}`)
+  (config/invalidate)
+  (defer (do (set models/api-call was) (spit (paths/config-path) saved) (config/invalidate))
+    (defn opened [& opts]
+      (def model (m/make-model :session-id "s-mb-unlisted"))
+      (put model :target @{"provider" "mock" "model" "m2"})
+      (frame/update model (msg/window-size 100 40))
+      (models/open-models-picker model ;opts)
+      model)
+    (defn under [model p] (def rows (visible model)) (array/slice rows (inc (index-of p rows))))
+    (def model (opened))
+    (check (index-of "mock" ids) (string/format "its list is asked for: %j" ids))
+    (check (deep= @["Reading the list…" "m2"] (array/slice (under model "mock") 0 2)) (string/format "%j" (visible model)))
+    (check (= "Couldn't list its models: HTTP 401 invalid_api_key" (first (under model "far"))) (string/format "%j" (visible model)))
+    (def here (dialog/picker-highlighted-row (dialog/current model)))
+    (check (deep= ["mock" "m2"] (here :value)) (string/format "the list opens on the model in use: %j" here))
+    (check (= "main" (get-in here [:badge 0])) "badged as it")
+    # A search that finds nothing yet says what it could not look through.
+    (each c "zzz" (press model (string/from-bytes c)))
+    (check (= "Still reading mock's list…" (first (visible model))) (string/format "%j" (visible model)))
+    # A list opened meanwhile is told too: one refresh serves both.
+    (def second (opened))
+    (def one-provider (opened :provider "far"))
+    (check (= "Couldn't list its models: HTTP 401 invalid_api_key" (first (visible one-provider))) (string/format "%j" (visible one-provider)))
+    (check (= 1 (count |(= "mock" $) ids)) (string/format "%j" ids))
+    (put-in answer ["unlisted" 1 "reason"] "Connection refused")
+    (land)
+    (check (= "Nothing matches “zzz”; couldn't list the models of far and mock" (first (visible model))) (string/format "%j" (visible model)))
+    (each m [model second]
+      (put (dialog/current m) :search "")
+      (dialog/forget-visible-memo (dialog/current m))
+      (check (deep= @["Couldn't list its models: Connection refused" "m2"] (array/slice (under m "mock") 0 2)) (string/format "%j" (visible m)))
+      # Auxiliary lists the same.
+      (press m :tab)
+      (check (= "Couldn't list its models: Connection refused" (first (under m "mock"))) (string/format "Auxiliary: %j" (visible m))))
+    # Listed at last, the note goes.
+    (array/remove (answer "unlisted") 1)
+    (array/push (answer "models") @{"provider" "mock" "model" "m2" "name" "Em Two"})
+    (def after (opened))
+    (check (= "Em Two" (first (under after "mock"))) (string/format "%j" (visible after)))
+    (land)))
+
 (deftest "/models: the model this session runs on says so"
   (def model (m/make-model :session-id "s-mb"))
   (frame/update model (msg/window-size 100 40))
@@ -1890,6 +1946,7 @@
     # A provider with no other model is no heading over nothing there.
     (config/set-in! ["providers" "acme" "models"] @[@{"id" "m2"}])
     (config/invalidate)
+    (put model :target @{"provider" "acme" "model" "m2"})
     (models/open-models-picker model :tab "aux")
     (check (not (find |(and ($ :heading) (= "acme" ($ :label))) (dialog/picker-visible-rows (dialog/current model)))) (string/format "%j" (visible model)))
     (dialog/set-dialog model nil)))
