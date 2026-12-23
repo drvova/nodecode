@@ -597,9 +597,14 @@
 
 (defn- tree-row-label
   "A sessions row's label: NAME indented to DEPTH, after ARROW, the fold
-  mark (`▾ ' its forks shown, `▸ ' folded, \"\" none to fold)."
-  [depth arrow name]
-  (string (string/repeat "  " depth) arrow name))
+  mark (`▾ ' its forks shown, `▸ ' folded, \"\" none to fold).  Of a label
+  ROOM columns wide the name keeps a dozen: a fork too deep for its indent
+  stands with the others past that depth, its depth said (`⋯14 ')."
+  [depth arrow name &opt room]
+  (def mark (string "⋯" depth " "))
+  (def lead (if (or (nil? room) (<= (+ (* 2 depth) 2) (- room 12))) (string/repeat "  " depth)
+              (string (string/repeat " " (max 0 (- room 12 2 (text/display-width mark)))) mark)))
+  (string lead arrow name))
 
 (defn- session-fork-name
   "A fork E with no prompt of its own yet, named as the header names it:
@@ -634,8 +639,9 @@
   what the age leaves; the turns beside it go first when short of room,
   then the forks count.
   RUNNING, a table by id, holds the sessions with a turn running: their
-  rows say so in the age's place, a folded one for any fork it hides."
-  [entries open here &opt now-ms detail-width running]
+  rows say so in the age's place, a folded one for any fork it hides.
+  LABEL-ROOM, the columns a label has, is tree-row-label's."
+  [entries open here &opt now-ms detail-width running label-room]
   (def now-ms (or now-ms (* 1000 (os/time))))
   (def kids @{})
   (each e entries (when-let [p (e "parent_id")] (when (string? p) (put kids p (inc (or (kids p) 0))))))
@@ -668,10 +674,11 @@
             (array/push out (row :label heading :heading true)))))
       (def title (or (session-row-name by-id e) "(untitled)"))
       (def arrow (cond (nil? n) "" (open id) "▾ " "▸ "))
-      (def r (row :label (tree-row-label depth arrow title) :name title
+      (def label (tree-row-label depth arrow title label-room))
+      (def r (row :label label :name title
                   # The indent and fold mark are no title: a badge gives
                   # way before the title past them would be a bare "…".
-                  :label-lead (+ (* 2 depth) (text/display-width arrow))
+                  :label-lead (- (text/display-width label) (text/display-width title))
                   :value id :title (e "title") :depth depth :forks n :where (e "working_directory")
                   # Cut where its column ends: the age column lines up, so
                   # a cut back to a word's start leaves blanks before it.
@@ -804,11 +811,11 @@
   row's :key the folder its tree began in, the bucket the folder tab
   selects, and each day heading's :folders those of the rows under it.
   Given FOLDER (the This folder tab's), only the trees begun there: their
-  details are worked out over the rows that tab shows.  RUNNING, as
-  session-tree-rows'."
-  [entries by-id open here &opt now-ms detail-width folder running]
+  details are worked out over the rows that tab shows.  RUNNING and
+  LABEL-ROOM, as session-tree-rows'."
+  [entries by-id open here &opt now-ms detail-width folder running label-room]
   (def entries (if folder (filter |(= folder (session-folder by-id ($ "id"))) entries) entries))
-  (def rows (session-tree-rows entries open here now-ms detail-width running))
+  (def rows (session-tree-rows entries open here now-ms detail-width running label-room))
   (var heading nil)
   (each r rows
     (if (r :heading)
@@ -1071,7 +1078,7 @@
                             (when (r :forks)
                               (def next (get out (inc i)))
                               (def folded (not (and next (> (or (next :depth) 0) (or (r :depth) 0)))))
-                              (put r :label (tree-row-label (or (r :depth) 0) (if folded "▸ " "▾ ") (r :name)))
+                              (put r :label (tree-row-label (or (r :depth) 0) (if folded "▸ " "▾ ") (r :name) (d :label-room)))
                               (unless (= here (r :value))
                                 (put r :badge (when (and folded (holds-here (r :value))) ["current inside" :success])))))
                           # A session shown only for the fork under it reads muted.
@@ -1092,7 +1099,7 @@
     (def fold (if (searching?) (tabseq [e :in entries :when (string? (e "id"))] (e "id") true) open))
     (put d :rows (sessions-fold-rows entries by-id fold (m/session-id model) nil (d :detail-width)
                                      (get-in d [:tabs (d :tab) :value])
-                                     (tabseq [r :in (or (model :running-sessions) [])] (r "id") true)))
+                                     (tabseq [r :in (or (model :running-sessions) [])] (r "id") true) (d :label-room)))
     (when total
       (array/push (d :rows) (row :label (string "Older sessions are not listed: type to search all " (util/grouped total))
                                  :heading true :tone :muted :every-tab true)))
@@ -1114,12 +1121,18 @@
   # cut once here rather than twice, there.
   (put d :on-width (fn [d panel]
                      (def room (- (dialog/docked-panel-room panel true) 2))
+                     # The most the title may take of it: deep forks indent within that.
+                     (def half (max 1 (- room (max 14 (math/floor (/ room 2))))))
+                     (def label-room (max half (min 24 (max 0 (- room 2)))))
+                     (unless (= label-room (d :label-room))
+                       (put d :label-room label-room)
+                       (unless (empty? entries) (lay-out model (dialog/picker-highlighted-value d))))
                      (def label (max 0 ;(map |(lay/segs-display-width (dialog/picker-field-segs $ :label ($ :label) :system))
                                              (d :rows))))
                      # The title keeps two dozen columns (all of a shorter one)
                      # before the details do: they drop whole columns to fit.
                      (def title (max (min label 24 (max 0 (- room 2)))
-                                     (min label (max 1 (- room (max 14 (math/floor (/ room 2))))))))
+                                     (min label half)))
                      (def width (max 0 (- room 2 title)))
                      (unless (= width (d :detail-width))
                        (put d :detail-width width)

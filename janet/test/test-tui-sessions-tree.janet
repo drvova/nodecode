@@ -2401,4 +2401,30 @@
     (answer (listed 5))
     (check (model :dialog) "no search")))
 
+(deftest "sessions: in a line of 26 forks each row keeps the start of its name, at 100, 60 and 40 columns"
+  (def was commands/api-call)
+  (def es (seq [i :range [0 27]]
+            @{"id" (string "s-d" i) "title" (string "deep " i " of a long line") "parent_id" (if (= 0 i) :null (string "s-d" (dec i))) "depth" i
+              "updated_at" today "working_directory" "/w" "turn_count" i}))
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) es))))
+  (defer (set commands/api-call was)
+    (def model (m/make-model :session-id "s-d26"))
+    (each [w h] [[100 40] [60 20] [40 14] [100 40]]
+      (frame/update model (msg/window-size w h))
+      (commands/open-sessions-dialog model)
+      (frame/compose-frame model)
+      (def d (dialog/current model))
+      (each query ["" "deep"]
+        (put d :search query)
+        (dialog/forget-visible-memo d)
+        (def seen @{})
+        (loop [i :range [0 27 2]]
+          (dialog/picker-reseat-selection d (string "s-d" i))
+          (each line (map mouse/plain-frame-row (frame/compose-frame model))
+            (check (not (string/has-prefix? "…" (string/trim line " ›▾▸⋯0123456789"))) (string w " columns: " line))
+            (loop [n :range [0 27] :when (peg/find ~(* ,(string "deep " n) (not :d)) line)] (put seen n line))))
+        (check (= 27 (length seen)) (string/format "%d columns, %q: %d rows named" w query (length seen)))
+        # Past the last indent there is room for, a row says how deep it is.
+        (check (string/find (if (= w 100) "  ▾ deep 9 of" "⋯9 ▾ deep 9 of") (seen 9)) (string w " columns: " (seen 9)))))))
+
 (finish)
