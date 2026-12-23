@@ -1,0 +1,53 @@
+(true true)
+(true false)
+(true true)
+(7 8)
+(-1 -1)
+(3 16)
+(-1 -1)
+:brackets
+true
+false
+@[1 2]
+2
+@["a"]
+nil
+@["a"]
+@"--b-"
+@"--"
+@[(p q) (r s) 5]
+false
+false
+@["b"]
+nil
+@["b"]
+(false "grammar error in (nosuch), unknown special nosuch")
+@[]
+nil
+@[]
+@[]
+nil
+@[]
+@[]
+nil
+@[]
+@[]
+nil
+@[]
+(false "bad slot #3, expected 32 bit signed integer, got \"x\"")
+@"AB"
+(false "bad slot #2, expected 32 bit signed integer, got 1.5")
+@"ABa"
+(false "bad slot #2, expected 32 bit signed integer, got nil")
+@"ABab"
+:table
+true
+(if a (do b))
+<cfunction print>
+nil
+:function
+3
+nil
+@[nil nil]
+<cfunction compile>
+print

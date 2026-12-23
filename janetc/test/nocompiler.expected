@@ -1,0 +1,26 @@
+<cfunction print>
+<cfunction string/format>
+<function ->
+<cfunction array/push>
+"<function map>"
+(:cfunction :function true false true)
+@[<cfunction array/pop> <cfunction print> <cfunction string/find>]
+<function +> <function />
+6
+(false "print called with 3 arguments, possibly expected 1")
+(false "arity mismatch, expected 2, got 1")
+(false "<function named> called with 0 arguments, expected 1")
+4
+5
+6
+6
+7
+0
+true
+:a
+error: boom
+  in <anonymous> [nocompiler.janet] on line 13, column 27
+
+:error
+(a b)
+31

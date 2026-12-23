@@ -17,7 +17,7 @@ janetc/test/cache.sh                                              # runtime obje
 |--------------|---------------------------------------------------------------------------------------------|
 | `prog.ss`    | generated R6RS program, `(import (chezscheme) (janet runtime))`                             |
 | `prog.so`    | the linked libraries' objects followed by the program's; `scheme --program prog.so`         |
-| `prog.boot`  | `--exe`: `make-boot-file` of petite.boot (stripped on Chez 9.5 when the program cannot reach eval) + `prog-exe.so`, a variant of the program that registers itself as `scheme-start` |
+| `prog.boot`  | `--exe`: `make-boot-file` of petite.boot, the libraries' objects (all without their export data when the program does not link the compiler, see Performance) and `prog-exe.so`, a variant of the program that registers itself as `scheme-start` |
 | `prog`       | `--exe`: standalone executable. A C launcher embeds the boot file, links `kernel.o`, and runs the program through `Sscheme_start`. Its exit status is the program's |
 
 Requires Chez Scheme 9.5+ with `scheme.h` and `kernel.o` (Debian: `chezscheme chezscheme-dev`), plus
@@ -436,52 +436,68 @@ writable cache, or when the CLI fails to build, nothing is baked.
 
 ## Performance
 
-`bench/` holds seven small programs that print a checksum. Wall time of the standalone
+`bench/` holds nine small programs that print a checksum. Wall time of the standalone
 executable on the development machine (Linux x86-64, Chez 9.5.8), against the Janet 1.43.1
 binary on the same machine; both print the same checksums:
 
 | benchmark     | janetc | janet  | note |
 |---------------|--------|--------|------|
-| `fib`         | 0.06 s | 0.07 s | recursive calls, integer arithmetic |
-| `collections` | 0.11 s | 0.09 s | array/table puts and gets |
-| `strings`     | 0.09 s | 0.05 s | buffer building, slicing, split |
-| `peg`         | 0.05 s | 0.01 s | one grammar matched 300 times |
-| `chan`        | 0.04 s | 0.01 s | 50,000 values through a channel |
-| `particles`   | 0.16 s | 0.12 s | table and struct simulation, keyword calls |
-| `stream`      | 0.13 s | 0.06 s | requests parsed out of a buffer that grows by chunks |
+| `fib`         | 0.06 s | 0.05 s | recursive calls, integer arithmetic |
+| `collections` | 0.09 s | 0.09 s | array/table puts and gets |
+| `strings`     | 0.07 s | 0.04 s | buffer building, slicing, split |
+| `format`      | 0.18 s | 0.12 s | `string/format`, join, replace, buffer pushes |
+| `base64`      | 0.14 s | 0.09 s | base64 and hex by bit operations on buffers |
+| `peg`         | 0.04 s | 0.01 s | one grammar matched 300 times |
+| `chan`        | 0.06 s | 0.01 s | 50,000 values through a channel |
+| `particles`   | 0.15 s | 0.14 s | table and struct simulation, keyword calls |
+| `stream`      | 0.10 s | 0.06 s | requests parsed out of a buffer that grows by chunks |
 
-About 28 ms of every janetc run is startup: the executable embeds Chez's `petite.boot` (the
-runtime without the compiler) and builds its heap from it. Loading `petite.boot` alone takes
-about 25 ms; an uncompressed copy saves about 2 ms at 3.7 times the size, so it is not used. Where a hello program's start goes
-(Chez 9.5, instruction counts): decoding the boot image's objects about 50%, the collection
-`Sbuild_heap` runs once the image is loaded 28%, LZ4 11%, Scheme code (library bodies and the
-program) 6%. Of the whole, `petite.boot` is about two thirds and the runtime library most of
-the rest; the lowering library adds about 3%, now that it builds its table of runtime names
-on first use rather than at load. With Chez 9.5, a program that cannot reach runtime eval (no `eval`, `compile`, `require`, ..., macro used as a value, or bytecode compiler) embeds a copy of `petite.boot` stripped of its compile-time library information (`strip-fasl-file`), which only Chez's expander uses: 1.66 MB instead of 1.83 MB, 7% fewer instructions at start (215M to 199M for hello), and the executable shrinks from 4.10 MB to 3.93 MB. Stripping the program's own fasl gains nothing (it already has no inspector information), and dropping its compile-time information breaks the start. Programs that reach eval keep the full `petite.boot`. With Chez 10, `build --exe` converts `petite.boot` and the runtime libraries to vfasl
+Startup is about 40 ms of these on Chez 9.5 and 28 ms on Chez 10.3 (Janet: 3 ms): the executable
+embeds Chez's `petite.boot` (the runtime without the compiler) and builds its heap from it. Nearly
+all of it is Chez decoding, copying and collecting the image; `petite.boot` alone takes about 30 ms
+on 9.5. What janetc controls is the size of the image, and what it runs before the program, so:
+
+- a program is linked with the compiler (`(janetc lower)`, and the prelude's source) only when it
+  can use it as it runs: it names `eval`, `compile`, `require`, ..., uses a macro as a value,
+  marshals or disassembles, or looks a core name up by a value (`dyn` of anything but a keyword,
+  `load-image-dict`, ...); `compiler-needed?` in `lib/janetc/lower.sls` decides;
+- without the compiler, nothing expands Chez code at run time, so `petite.boot` and the runtime
+  library are linked without their compile-time information (`strip-fasl-file`), cached beside
+  the originals. The registry of core functions (`runtime-builtins`) is made when the runtime
+  library is compiled, not read from that information.
+
+A hello program runs 178M instructions on 9.5 (230M with all of it) and 105M on 10.3 (163M), and its
+executable is 3.9 MB instead of 4.4 MB (4.1 instead of 6.0 on 10.3). An uncompressed image saves
+about 2 ms at 3.7 times the size, so it is not used. With Chez 10, `build --exe` converts
+`petite.boot` and the runtime libraries to vfasl
 (cached), which loads whole heap segments at once; the program and any library after the first
 one holding a closure that Chez 10.3's vfasl writer would duplicate (a static closure on a cycle
-of references, found by reading its objects) stay plain fasl. hello runs 145M instructions at
-start instead of 198M with no runtime library converted (about 44 ms instead of 50 ms), and the
-executable is 5.4 MB instead of 4.4 MB. PEG patterns compile once into
-closures (on `peg/compile`, or on first use of a pattern value); the matching loop of the
+of references, found by reading its objects) stay plain fasl. PEG patterns compile once into
+closures (on `peg/compile`, or on first use of a pattern value that cannot change: one that holds a
+buffer or a table is compiled for each call, as in Janet); the matching loop of the
 `peg` benchmark itself takes about 8 ms.
 Channels follow `ev.c`'s scheduling order exactly (`ev/take` always suspends, so every take is a
 task switch); `test/evorder.janet` holds a trace whose expected output is Janet's own. A task
 switch is a pair of one-shot continuation jumps. Fibers carry no exception handler of their own
 (a handler in a fiber's extent would be unwound and rewound on every switch); they start on a
-continuation captured inside one global handler instead. 500,000 values take 0.11 s, of which
-28 ms is startup, so the `chan` gap is now mostly startup.
+continuation captured inside one global handler instead. 500,000 values take 0.11 s, so the
+`chan` gap is mostly startup.
 
 The string, buffer and PEG functions read a string or buffer where it is, so a call costs what it
 looks at, not the size of the buffer: a parser may search a growing buffer from a position as it
 does in Janet (`test/inplace.janet` compares them with Janet's on random inputs). Tables and structs
 are Chez hashtables whose buckets the runtime reads itself (`table access` in
 `lib/janet/runtime.sls`); that layout is checked when the library loads, and the public hashtable
-procedures are used if it differs. Of sixteen programs of 0.2 to 0.5 s written to compare with
-Janet, start-up excluded, the furthest behind it are the ones that use a dictionary keyed by tuples
-(1.7 to 1.9 times Janet's time: iterating one computes Janet's order, for which every key is hashed
-as Janet hashes it), format and rebuild many short strings (1.7 to 1.8), look keys up through
-prototypes (1.5), and sort by a field of a struct (1.4). Eight run at Janet's speed or faster on Chez 10.3.
+procedures are used if it differs. Numbers are formatted and scanned with fixnum arithmetic where
+53 bits of digits suffice and with exact integers otherwise, never through the C library, so the
+digits are Janet's on every platform (`test/textfmt.janet`). A string is one Chez character per byte,
+four bytes of memory, which is what string-heavy programs still pay.
+
+Of eighteen programs of 0.3 to 0.7 s written to compare with Janet (startup excluded), string
+building with `string/format`, header parsing, base64 and sorting by a struct's field are at 1.0 to 1.2
+times Janet's time on Chez 9.5; the others, among them JSON, CSV, tokenizing, PEG grammars, a
+sieve, tasks, generators and closures, take 0.35 to 0.95 of it. On Chez 10.3 all but the sort are
+faster than Janet.
 
 `bench/check.sh [N]` is an opt-in regression check, not run by `test/run.sh` or CI: it builds
 each benchmark, takes the best of N (default 5) runs of user+sys CPU time, and fails when one is
