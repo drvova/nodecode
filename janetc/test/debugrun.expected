@@ -39,3 +39,11 @@ error: 1
 @[("waits" 2 nil 65 27) (nil 3 nil 66 34)]
 @[("waits" 0 true 65 17)]
 @[("waits" 2 true 65 27)]
+error: bad 1
+  in bad [debugrun.janet] on line 77, column 15
+  in juxt [debugrun.janet] (tail call) on line 78, column 16
+error: bad 2
+  in bad [debugrun.janet] on line 77, column 15
+  in juxt [debugrun.janet] (tail call) on line 80, column 3
+error: could not find method :+ for 1 or :r+ for nil
+  in short-fn [debugrun.janet] (tail call) on line 83, column 10

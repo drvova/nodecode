@@ -1822,6 +1822,10 @@
                            [(and (pair? last-special-form) (eq? (cdr last-special-form) (cdr form)))
                             last-special-form]
                            [else form])]
+              ;; One a macro made is at the position of its call.
+              [sform (if (and cur-map (not (sourcemap-of sform)))
+                         ($tuple/setmap (cons (car sform) (cdr sform)) (car cur-map) (cdr cur-map))
+                         sform)]
               [code (fluid-let ([fn-source-outer sform]) (lower-fn/pos form env))])
          `(%fn-source-outer %fn-src ,(source-thunk sform env) ,code))]
       [(and fn-source-outer (> fn-depth 0) (not ct-lowering?) (form-path fn-source-outer form))

@@ -73,3 +73,12 @@
 (resume ft)
 (def fu (unmarshal (marshal (unmarshal (marshal ft)))))
 (frames fu) (resume fu) (frames fu)
+# A function a macro makes is where the macro is called.
+(defn bad [x] (error (string "bad " x)))
+(trace (fn [] ((juxt inc bad) 1)))
+(def jx
+  (juxt inc
+        bad))
+(trace (fn [] (jx 2)))
+(def sf |(+ $ nil))
+(trace (fn [] (sf 1)))
