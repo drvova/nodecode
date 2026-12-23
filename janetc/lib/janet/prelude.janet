@@ -1174,7 +1174,9 @@
   (put nextenv :debug-level level)
   (put nextenv :signal (fiber/last-value fib))
 
-  (merge-into nextenv debugger-env)
+  # Read as the debugger starts: a program that can start it, as one that loads a module when it
+  # runs, need not hold the commands, whose name would bring them in.
+  (merge-into nextenv ((compile (symbol "debugger-env") root-env)))
   (defn debugger-chunks [buf p]
     (def status (:state p :delimiters))
     (def c ((:where p) 0))

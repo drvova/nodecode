@@ -41,7 +41,7 @@
            #'(begin (export name ...)
                     (define (runtime-builtins) (list (cons 'janet id) ...))))])))
   (define-exports
-    jrun-source jwarnings! $janetc/warned? jform-ok? jentry-use jentry-ok? jcall-ok? jentry-changed jreplay-array! jreplay-buffer! jreplay-table! jentry-binding jredef-entry! jredef-var-entry! jput-entry! jset-main-entry! jvar-entry! jcell jcell-ref jcell-set! jinterpret-fibers! jinterpret-fibers? jnil jtruthy jnorm jmul z0 jmain jset-main! shown-name set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
+    jrun-source jwarnings! $janetc/warned? jform-ok? jentry-use jentry-ok? jcall-ok? jentry-changed jreplay-array! jreplay-buffer! jreplay-table! jentry-binding jredef-entry! jredef-var-entry! jput-entry! jput-core-entry! jset-main-entry! jvar-entry! jcell jcell-ref jcell-set! jinterpret-fibers! jinterpret-fibers? jnil jtruthy jnorm jmul z0 jmain jset-main! shown-name set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
     jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
     jext jext? make-jext jext-name jext-tag jext-ops
     jstruct? jtable? jdict? dict-size dict-keys dict-values dict-kvs dict-slots dict-load! slots-by-content? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted $tuple/brackets $pp
@@ -3436,6 +3436,9 @@
   ;; Puts the entry of a definition in the environment its form is compiled in: a module's, or
   ;; with #f the program's. The fiber that runs it may have another by then (fiber/setenv).
   (define (jput-entry! env name e) (tset! (or env top-env) name e) e)
+  ;; The same for a definition of the prelude's. Unlike $root-env in a program's code, it does not
+  ;; mean that the program reads the table (lower.sls, compiler-users).
+  (define (jput-core-entry! name e) ($put $root-env name e))
   ;; The same for a definition under (dyn :redef), whose array is that of an earlier one under it
   ;; (specials.c defleaf and varleaf), so code compiled against that one sees the new value.
   (define (jredef-entry! env name v . kvs)

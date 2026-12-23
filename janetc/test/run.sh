@@ -175,6 +175,17 @@ for src in "$root"/test/progerr/*.janet; do
     fi
   fi
 done
+# Only a program that may evaluate code is linked with the compiler and the prelude's text, and
+# one that can start the debugger does not hold its commands.
+printf '%s\n' "(pp (some odd? [1 2]))" "(pp (peg/match '(some 1) \"ab\"))" >"$work/plain.janet"
+printf '%s\n' '(pp (require (string "./no" "ne")))' >"$work/loads.janet"
+for name in plain loads; do ${SCHEME:-scheme} --script "$root/janetc.ss" build "$work/$name.janet" -o "$work/l-$name" >/dev/null; done
+if grep -q 'janetc lower' "$work/l-plain/plain.ss" || ! grep -q 'janetc lower' "$work/l-loads/loads.ss" ||
+   grep -q '\[\$:core.x20;debugger-env' "$work/l-loads/loads.ss"; then
+  echo "FAIL linked parts"; status=1
+else
+  echo "ok   linked parts"
+fi
 if ${SCHEME:-scheme} --script "$root/test/address-check.ss" >"$work/addr.out"; then
   echo "ok   addresses ($(head -1 "$work/addr.out"))"
 else

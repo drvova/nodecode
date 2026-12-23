@@ -2985,7 +2985,7 @@
         (compiled-entries names attrs env)
         (let ([kvs (var-attr-kvs names attrs env)])
           ;; The prelude's definitions are core ones: their entries go where Janet's core env is.
-          (map (lambda (n) `(,@(if core-code? '($put $root-env) `(jput-entry! ,(scope-env))) ',(public-name n) ($make-entry ,@kvs ,@(eval-source-map attrs) ,(kw-ref ($kw "value")) ,(mangle n))))
+          (map (lambda (n) `(,@(if core-code? '(jput-core-entry!) `(jput-entry! ,(scope-env))) ',(public-name n) ($make-entry ,@kvs ,@(eval-source-map attrs) ,(kw-ref ($kw "value")) ,(mangle n))))
                (entry-names names)))))
   (define (entry-names names)
     (filter (lambda (n) (not (memv #\space (string->list (symbol->string (public-name n)))))) names))
