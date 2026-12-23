@@ -2415,4 +2415,41 @@
       (check (string/find "draft here goes on" screen) screen)
       (check (string/find said screen) (string label ":\n" screen)))))
 
+(deftest "/models: setup's model step and Add a backup offer to read a list again that could not be read, and never raise"
+  (def was models/api-call)
+  (var down true)
+  (var held nil)
+  (set models/api-call
+       (fn [model method path body then & _]
+         (defn answer [] (then model (cond down @{:error "no answer from the gateway yet: it may still happen"}
+                                           (= path "/api/gateway/models") @{"models" @[@{"provider" "acme" "model" "m1" "name" "M One"} @{"provider" "acme" "model" "m2" "name" "M Two"}]}
+                                           @{})))
+         (if held (array/push held answer) (answer))))
+  (defer (set models/api-call was)
+    (each opts [[:lands :default :provider "acme" :setup true] [:lands :backup]]
+      (set down true)
+      (def model (m/make-model :session-id "s-mb-unread"))
+      (frame/update model (msg/window-size 100 30))
+      (var picked nil)
+      (models/open-models-picker model ;opts :then (fn [model tokens &] (set picked tokens)))
+      (def d (dialog/current model))
+      (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+      (check (string/find "Couldn't load models: no answer from the gateway yet" (screen)) (screen))
+      (check (string/find "enter  try again" (screen)) (screen))
+      # Again while it is still away: the same row, no error of our own.
+      (press model :enter)
+      (check (= d (dialog/current model)) "the step stays")
+      (check (string/find "enter  try again" (screen)) (screen))
+      (set held @[])
+      (press model :enter)
+      (check (string/find "Loading the model list" (screen)) (screen))
+      (def out (array/slice held))
+      (set held nil)
+      (set down false)
+      (each answer out (answer))
+      (check (nil? (composer/active-status model)) (string/format "%q" (composer/active-status model)))
+      (check (index-of "M Two" (visible model)) (string/format "%j" (visible model)))
+      (check (not (string/find "try again" (screen))) (screen))
+      (check (nil? picked) "nothing was picked on the way"))))
+
 (finish)

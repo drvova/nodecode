@@ -1067,7 +1067,10 @@
     (var load-error (when (model :disconnected) "the organism is not connected"))
     # Whether the list has been read: before, no models is no news.
     (var listed false)
+    (def loading "Loading the model list…")
     (var d nil)
+    # Setup's model step and Add a backup list models and no more.
+    (def models-alone (or setup (= lands :backup)))
     # Setup's model step has no tabs: it picks the main model alone.
     (defn on-tab [] (if setup "main" (get-in d [:tabs (or (d :tab) 0) :value])))
     # The model the list is about: picked as the default (/settings), the
@@ -1094,10 +1097,11 @@
       # once, there: no provider column on every row, still found by search.
       (defn by-heading [rows] (map |(if ($ :heading) $ (merge $ {:key "" :search ($ :key)})) rows))
       (put d :rows (cond
-                     (= lands :backup) (by-heading model-rows)
+                     # The models alone, no Connect row: unread, the one
+                     # thing to do is to read them again.
+                     (and models-alone load-error) @[(dialog/unread-row "Couldn't load models" load-error :search-stays true)]
                      # Setup chose the provider a step back: its models alone.
-                     setup @[;(if load-error [(row :label (string "Couldn't load models: " load-error) :heading true :tone :danger)] [])
-                             ;(by-heading (if provider (filter |(not ($ :heading)) model-rows) model-rows))]
+                     models-alone (by-heading (if (and setup provider) (filter |(not ($ :heading)) model-rows) model-rows))
                      @[;(if load-error [(row :label (string "Couldn't load models: " load-error) :heading true :tone :danger)] [])
                        # A provider that lists none says so, and what to do,
                        # over the Connect row: not a list that looks broken.
@@ -1167,7 +1171,12 @@
       back, or Enter on the row that says so."
       []
       (unless (model :disconnected)
-        (when load-error (read-models))
+        (when load-error
+          (when models-alone
+            (set load-error nil)
+            (put d :empty-label loading)
+            (restock))
+          (read-models))
         (read-side-again)))
     # The chain and the triggers as the route answers them, on the rows.
     (defn take-backups [v] (set state v) (mark-rows))
@@ -1332,7 +1341,7 @@
                              :name (get (find |(deep= tokens ($ :value)) model-rows) :label)))
                nil)
              :kind :models :searchable true :search (or search "") :search-placeholder "Type to search models…"
-             :empty-label "Loading the model list…"
+             :empty-label loading
              :hint (string/replace "esc close" (if on-cancel "esc back" "esc close")
                                    (case lands
                                      :session "enter select  esc close  ↑↓ navigate  tab next tab"
@@ -1363,7 +1372,7 @@
                                (empty? verb) (hint-without-enter hint)
                                (string/replace "enter select" (string "enter " verb) hint)))
              :on-cancel (or on-cancel (and then (fn [model] (then model nil))))))
-    (unless (or setup (= lands :backup))
+    (unless models-alone
       (dialog/register-picker-tabs d models-tabs (tab-index tab))
       (read-into "/api/gateway/failover" "backup" take-backups)
       (read-into "/api/gateway/auxiliary-model" "aux" (fn [v] (set aux v)))
