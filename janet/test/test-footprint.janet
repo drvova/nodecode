@@ -246,7 +246,11 @@
     # the source's own and a gateway that holds no prompt behind slow work took
     # it to 6,212,667, the eager part to 2,255,544: no module landed eager.
     # 6,280,000 and 2,280,000 now.
-    (check (< (x :image) 6280000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
+    # A session that opens on the rows about its place, config members checked
+    # before their readers and walks that never follow a link round took it to
+    # 6,274,589 (some 7,000 more on Windows): no module landed eager.
+    # 6,340,000 now.
+    (check (< (x :image) 6340000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
     (check (< (x :eager) 2280000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2880) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
