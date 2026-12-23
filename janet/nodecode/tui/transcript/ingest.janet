@@ -254,7 +254,7 @@
   (def from (side from-provider from-model))
   (string "• Fell back " (if from (string "from " from " ") "") "to "
           (or (side to-provider to-model) "the next model")
-          (if (format/text? reason) (string " (" reason ")") "")))
+          (if (format/text? reason) (string " (" (format/provider-said reason) ")") "")))
 
 (defn ingest-provider-fallback-fact
   "One muted line where the round moved to the chain's next model."
@@ -272,7 +272,7 @@
   (def said (string "Attempt " (if (int? attempt) attempt 1) " cut off"
               (if (and (number? stream-duration-ms) (>= stream-duration-ms 100))
                 (string " after " (format/format-turn-elapsed stream-duration-ms)) "")
-              (if (format/text? detail) (string ": " detail) "")
+              (if (format/text? detail) (string ": " (format/provider-said detail)) "")
               ". "))
   (def next-said ({"rerun" "Trying again." "continued" "Continued below."} disposition))
   (def sealed @[])

@@ -1377,7 +1377,7 @@
                   (let [open (fold-open? row)]
                     [(error-summary-lline t :tone :diagnostic-block :role :diagnostic :italic true :keep "turn failed: " :open open)
                      ;(if open (map |(copy-lline $ :role :system-cont) (system-notice-llines t true)) [])])
-                  (system-notice-llines t (row :error-p)))))))
+                  (system-notice-llines (if (row :error-p) (format/http-said t) t) (row :error-p)))))))
         :finish-divider (let [t (if (row :worked) (ig/turn-worked-text (row :worked)) (string/trim text))
                               build |(lline :text $ :tone :muted :role :status :hang 2 :spans (diamond-spans $))
                               room ((lline-widths (build t) width) 0)

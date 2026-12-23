@@ -314,11 +314,6 @@
     (def lines (util/lines (or (util/slurp-or path) "")))
     (if (some |(string/find unit-marker $) (array/slice lines 0 (min 2 (length lines)))) :ours :foreign)))
 
-(defn xml-unescaped "TEXT with util/xml-escaped's references read back." [text]
-  (->> (string text)
-       (string/replace-all "&lt;" "<") (string/replace-all "&gt;" ">")
-       (string/replace-all "&quot;" "\"") (string/replace-all "&amp;" "&")))
-
 (defn unit-quoted
   "TEXT as one double-quoted word of a unit file: backslashes and quotes
   escaped, `%' doubled -- systemd's specifier sign -- and, under EXEC, `$'
@@ -366,7 +361,7 @@
                     (when (string/has-prefix? "NODECODE_HOME=" w) (string/slice w 14))))
                 (util/lines text))
           (when-let [[v] (peg/match ~(* (thru "<key>NODECODE_HOME</key>") (any (set " \t\r\n")) "<string>" (<- (to "<"))) text)]
-            (xml-unescaped v))
+            (util/xml-unescaped v))
           (some (fn [line]
                   (when-let [at (string/find unit-marker line)]
                     (util/trim (string/replace "-->" "" (string/slice line (+ at (length unit-marker)))))))

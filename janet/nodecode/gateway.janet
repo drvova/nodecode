@@ -687,12 +687,6 @@
 
 # ------------------------------------------------------------------ http
 
-(def- reasons
-  {101 "Switching Protocols" 200 "OK" 204 "No Content" 302 "Found" 304 "Not Modified"
-   400 "Bad Request" 401 "Unauthorized" 403 "Forbidden" 404 "Not Found" 405 "Method Not Allowed"
-   409 "Conflict" 413 "Payload Too Large" 415 "Unsupported Media Type" 429 "Too Many Requests"
-   500 "Internal Server Error" 502 "Bad Gateway" 503 "Service Unavailable" 504 "Gateway Timeout"})
-
 (def get-routes
   "Further operator GET routes, PATH to (fn [query] [status body]); QUERY
   maps each name to its value. Each takes the operator's Bearer token."
@@ -866,7 +860,7 @@
   (put headers "content-length" (string (if (resp :file) (or (os/stat (resp :file) :size) 0) (length body))))
   (put headers "connection" (if keep-alive "keep-alive" "close"))
   (def out @"")
-  (buffer/push out "HTTP/1.1 " (string (resp :status)) " " (get reasons (resp :status) "Status") "\r\n")
+  (buffer/push out "HTTP/1.1 " (string (resp :status)) " " (get util/http-reasons (resp :status) "Status") "\r\n")
   (eachp [k v] headers (buffer/push out (string k) ": " (string v) "\r\n"))
   (buffer/push out "\r\n")
   (unless head-only (buffer/push out body))
@@ -889,7 +883,7 @@
   "A streamed answer's head: no length, the connection closing after it."
   [resp]
   (def out @"")
-  (buffer/push out "HTTP/1.1 " (string (resp :status)) " " (get reasons (resp :status) "Status") "\r\n")
+  (buffer/push out "HTTP/1.1 " (string (resp :status)) " " (get util/http-reasons (resp :status) "Status") "\r\n")
   (eachp [k v] (resp :headers) (buffer/push out (string k) ": " (string v) "\r\n"))
   (buffer/push out "connection: close\r\n\r\n")
   out)

@@ -1456,6 +1456,17 @@
     (check (string/find "\n\nRun sleep then say done" after) (string "ended, it is in the copy: " after))
     (check (not (string/find "A turn is running" after)) after)))
 
+(deftest "an export says a provider's web page or empty answer in the transcript's words"
+  (each [status body want]
+    [[400 "<html><head><title>502 Bad Gateway</title></head>\n<body><p>oops</p></body></html>" "_Failed: HTTP 400 Bad Request: 502 Bad Gateway_"]
+     [402 "" "_Failed: HTTP 402 Payment Required, with no message_"]]
+    (array/push (m :script) {:status status :body body})
+    (def sid (turn/new-session :cwd (workspace)))
+    (def r (turn/submit sid (turn/content-of "Say hello")))
+    (check (= "turn.failed" (get (turn/await-turn sid (r :turn_id) 20) "type")) (string status " fails the turn"))
+    (def md (api/session-markdown sid))
+    (check (string/find want md) (string/format "%d: %s" status md))))
+
 (deftest "btw: the context lists each call on a line of its own, as the export does"
   (array/push (m :script) {:tools [{:name "eval" :input {"form" "(+ 1 2)"}}]})
   (array/push (m :script) {:tools [{:name "eval" :input {"form" "(error \"boom\")"}}]})

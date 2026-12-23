@@ -173,12 +173,36 @@
   (when-let [lbl (status-identity-label provider model-id)]
     (if (text? effort) (string lbl " (" effort ")") lbl)))
 
+(defn http-said
+  "TEXT, an error, with the web page or the nothing a server sent after its
+  `HTTP 502:' put in words: the status's name and the page's title.  Any
+  other TEXT is itself."
+  [text]
+  (def page '(> 0 (* "<" (+ "!doctype" "!--" "html" "head" "body" "title" "center" "h1"))))
+  (def head '(* "HTTP " (number (3 :d)) ":" (any :s)))
+  (def [at status from] (or (peg/match ~(* (any (if-not (+ ,head "\n") 1)) ($) ,head ($)) text) []))
+  (def body (and status (string/ascii-lower (string/slice text from))))
+  (if (and body (or (empty? body) (peg/match page body)))
+    (let [[a b] (or (peg/match '(* (thru (* "<title" (thru ">"))) ($) (to (+ "<" -1)) ($)) body) [0 0])
+          title (util/one-line (util/xml-unescaped (string/slice text (+ from a) (+ from b))) :cap 120)
+          name (util/http-reasons status)]
+      (string (string/slice text 0 at) "HTTP " status (if name (string " " name) "")
+              (cond (empty? body) ", with no message"
+                    (empty? title) ", with a web page for a message"
+                    # Most say the status and its name again.
+                    (and name (string/has-suffix? (string/ascii-lower name) (string/ascii-lower title))
+                         (<= (length title) (+ 6 (length name)))) ""
+                    (string ": " title))))
+    text))
+
 (defn provider-said
   "The provider's own sentence in DETAIL, the head of an error body, else
-  DETAIL itself."
+  DETAIL itself, a page or nothing in words (http-said)."
   [detail]
   (def parsed (try (json/decode detail) ([_] nil)))
-  (or (and (dictionary? parsed)
+  (def worded (and detail (http-said detail)))
+  (or (when (not= worded detail) worded)
+      (and (dictionary? parsed)
            (or (text? (get-in parsed ["error" "message"])) (text? (parsed "message"))
                (text? (parsed "error")) (text? (parsed "detail"))))
       (when-let [m (peg/match ~(* (any (if-not "\"message\"" 1)) "\"message\"" (any :s) ":" (any :s) "\""
@@ -255,12 +279,15 @@
   reads it -- the first line, or past a trace (or with TAIL, for a tool's
   output, where the failure comes last) the last line that is not the
   trace's context; blanks collapsed, escapes and control
-  bytes stripped, cut to CAP bytes (160) with an ellipsis."
+  bytes stripped, cut to CAP bytes (160) with an ellipsis.  A web page a
+  server sent is said in words (http-said), every line of it hidden."
   [text &named cap tail]
   (def plain (plain-error-text text))
   (def lines (filter |(not (empty? (string/trim $))) (string/split "\n" plain)))
-  (if (<= (length lines) 1)
-    [(string/trim (or (first lines) "")) 0]
+  (def worded (http-said plain))
+  (cond
+    (not= worded plain) [worded (if (string/has-suffix? ":" plain) 0 (length lines))]
+    (<= (length lines) 1) [(string/trim (or (first lines) "")) 0]
     (let [said (provider-said plain)
           line (or (find |(string/has-prefix? "error: " (string/triml $)) lines)
                    (and (not= said plain) said)

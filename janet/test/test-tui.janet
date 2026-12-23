@@ -6290,4 +6290,44 @@ sys.stdout.buffer.write(out)
   # The third attempt said nothing: the second was tried again.
   (check (deep= @["Trying again." "Trying again."] (said "22" :silent true)) (string/format "a later attempt failed: %q" (said "22" :silent true))))
 
+(deftest "a provider's web page or empty answer is said in words: the status's name and the page's title, the page behind a click"
+  (def gateway "<html><head><title>502 Bad Gateway</title></head><body><p>oops</p><p>oops</p></body></html>")
+  (def proxy "<!DOCTYPE html>\n<html>\n<TITLE lang=\"en\">\n  Blocked &amp; logged\n</TITLE>\n<script>{\"message\": \"no\"}</script>")
+  (each [said want hidden]
+    [[(string "HTTP 502: " gateway) "HTTP 502 Bad Gateway" 1]
+     [(string "HTTP 400: " gateway) "HTTP 400 Bad Request: 502 Bad Gateway" 1]
+     [(string "HTTP 403: " proxy) "HTTP 403 Forbidden: Blocked & logged" 6]
+     ["HTTP 500: <h1>Oops" "HTTP 500 Internal Server Error, with a web page for a message" 1]
+     ["HTTP 402: " "HTTP 402 Payment Required, with no message" 0]
+     ["HTTP 499:" "HTTP 499, with no message" 0]
+     ["2 images withheld after: HTTP 413: " "2 images withheld after: HTTP 413 Payload Too Large, with no message" 0]
+     # None of these is a page.
+     ["HTTP 400: <think> is not allowed here" "HTTP 400: <think> is not allowed here" 0]
+     ["HTTP 400: max_tokens is too large" "HTTP 400: max_tokens is too large" 0]]
+    (check (= want (format/provider-said said)) (string/format "a retry's words: %q" (format/provider-said said)))
+    (check (deep= [want hidden] (format/error-summary said)) (string/format "a failure's: %q" (format/error-summary said))))
+  (put lay/scope :expanded nil)
+  (put lay/scope :detail :standard)
+  (put lay/scope :folds (table/weak-keys 8))
+  (defn failed [error]
+    (def st (ig/make-state))
+    (defn at [type payload] (ig/apply-event st {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}}))
+    (at "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"})
+    (at "turn.provider_retry" {"attempt" 1 "delay-seconds" 0 "provider" "mock" "status" 502 "detail" error})
+    (at "turn.failed" {"error" error})
+    st)
+  (defn shown [row w] (string/join (map string/trim ((lay/llines-rows (lay/row-llines row w) w) 1)) " "))
+  (each w [20 24 30 40 60 100]
+    (def rows (ig/transcript-rows (failed (string "HTTP 400: " gateway))))
+    (def notice (find |(= :system-notice ($ :kind)) rows))
+    (def words (shown notice w))
+    (check (not (string/find "<" words)) (string/format "%d columns, no tags: %q" w words))
+    (check (string/find "more" words) (string/format "%d columns, the page counted: %q" w words))
+    (check (string/find "HTTP 400 Bad Request: 502 Bad Gateway" (shown (find |($ :retry-tally) rows) 100)) "and the retries' line says the same")
+    (lay/toggle-fold (lay/scope :folds) notice)
+    (check (string/find "title" (shown notice w)) (string/format "%d columns, a click shows the page" w))
+    (def empty-notice (find |(= :system-notice ($ :kind)) (ig/transcript-rows (failed "HTTP 402: "))))
+    (check (string/find "message" (shown empty-notice w)) (string/format "%d columns, nothing said is told: %q" w (shown empty-notice w))))
+  (put lay/scope :folds nil))
+
 (finish)

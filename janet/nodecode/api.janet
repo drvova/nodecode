@@ -1298,7 +1298,7 @@
                            (array/push blocks "_Stopped_"))
         "notice" (if (= "failed" (row :outcome))
                    (do (flush) (set speaker nil)
-                     (array/push blocks (string "_Failed: " (util/one-line (string/replace "turn failed: " "" (or (row :text) ""))) "_")))
+                     (array/push blocks (string "_Failed: " (util/one-line (tfmt/http-said (string/replace "turn failed: " "" (or (row :text) "")))) "_")))
                    # A turn an exit woke: its own, marked, the answer under it heard
                    # as a new reply rather than more of the one before.
                    (when (row :wake)

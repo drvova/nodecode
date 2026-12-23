@@ -1247,10 +1247,23 @@
   [from to]
   ((archive 'copy-tree) from to))
 
+(def http-reasons
+  "The names of the HTTP statuses, by number."
+  {101 "Switching Protocols" 200 "OK" 204 "No Content" 302 "Found" 304 "Not Modified"
+   400 "Bad Request" 401 "Unauthorized" 402 "Payment Required" 403 "Forbidden" 404 "Not Found"
+   405 "Method Not Allowed" 408 "Request Timeout" 409 "Conflict" 413 "Payload Too Large"
+   415 "Unsupported Media Type" 422 "Unprocessable Content" 429 "Too Many Requests"
+   500 "Internal Server Error" 502 "Bad Gateway" 503 "Service Unavailable" 504 "Gateway Timeout"})
+
 (defn xml-escaped "TEXT as XML or HTML character data." [text]
   (->> (string text)
        (string/replace-all "&" "&amp;") (string/replace-all "<" "&lt;")
        (string/replace-all ">" "&gt;") (string/replace-all "\"" "&quot;")))
+
+(defn xml-unescaped "TEXT with xml-escaped's references read back." [text]
+  (->> (string text)
+       (string/replace-all "&lt;" "<") (string/replace-all "&gt;" ">")
+       (string/replace-all "&quot;" "\"") (string/replace-all "&amp;" "&")))
 
 (defn iso-epoch
   "The epoch second an ISO-8601 UTC stamp names, or nil."
