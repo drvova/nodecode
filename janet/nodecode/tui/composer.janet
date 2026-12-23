@@ -410,6 +410,15 @@
       (when (or (m/slash-commands name) (slash/known-name? name))
         [(string "/" typed " ") args]))))
 
+(defn- held-by-marker?
+  "Whether TEXT, pasted, goes into MODEL's composer as a marker: too long to
+  show there, or opening an empty one with a `//' (a comment's), which as
+  text would lose a slash as the command escape (slash/prompt-text)."
+  [model text]
+  (or (> (length text) keys/paste-collapse-max-chars)
+      (> (inc (length (string/find-all "\n" text))) keys/paste-collapse-max-lines)
+      (and (editor/empty-editor? (model :editor)) (not= text (slash/prompt-text text)))))
+
 (defn attach-composer-paste
   "Insert pasted TEXT: verbatim when small, else a `[Paste #N] ' marker
   whose content is expanded at submit.  A command pasted whole keeps its
@@ -417,13 +426,12 @@
   anything landed."
   [model text]
   (def normalized (keys/normalize-pasted-text (or text "")))
-  (def tall (or (> (length normalized) keys/paste-collapse-max-chars)
-                (> (inc (length (string/find-all "\n" normalized))) keys/paste-collapse-max-lines)))
-  (def command (when (and tall (editor/empty-editor? (model :editor))) (pasted-command normalized)))
+  (def held (held-by-marker? model normalized))
+  (def command (when (and held (editor/empty-editor? (model :editor))) (pasted-command normalized)))
   (when command (editor/insert (model :editor) (command 0)))
-  (def normalized (if command (keys/normalize-pasted-text (command 1)) normalized))
+  (def normalized (if command (command 1) normalized))
   (when (pos? (length normalized))
-    (if tall
+    (if held
       (let [id (inc (model :paste-counter))]
         (put model :paste-counter id)
         (editor/insert (model :editor) (string "[Paste #" id "] "))
@@ -442,8 +450,7 @@
   whose stash is TEXT itself."
   [model text]
   (if (and (= text (keys/normalize-pasted-text text))
-           (<= (length text) keys/paste-collapse-max-chars)
-           (<= (inc (length (string/find-all "\n" text))) keys/paste-collapse-max-lines))
+           (not (held-by-marker? model text)))
     (editor/insert (model :editor) text)
     (let [id (inc (model :paste-counter))]
       (put model :paste-counter id)
@@ -451,12 +458,14 @@
       (array/push (model :pastes) [id text]))))
 
 (defn expand-composer-pastes
-  "TEXT with every stored `[Paste #N]' marker replaced by its content."
+  "TEXT with every stored `[Paste #N]' marker replaced by its content, the
+  blank put after a marker TEXT ends on gone with it."
   [model text]
   (def stash (model :pastes))
-  (def peg (peg/compile ~(% (any (+ (/ (<- (* "[Paste #" (some :d) "]"))
+  (def peg (peg/compile ~(% (any (+ (* (/ (<- (* "[Paste #" (some :d) "]"))
                                        ,(fn [marker] (or (when-let [p (find |(= marker (string "[Paste #" ($ 0) "]")) stash)] (p 1))
                                                          marker)))
+                                       (? (* " " -1)))
                                     (<- 1))))))
   (in (peg/match peg text) 0))
 

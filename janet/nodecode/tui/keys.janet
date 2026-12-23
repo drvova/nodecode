@@ -316,6 +316,7 @@
   (string/join (map theme/display-text (string/split "\n" t)) "\n"))
 
 (defn normalize-pasted-text
-  "Pictured text with its outer blanks trimmed."
+  "Pictured text less the newlines it ends on: its first line's indent and
+  its outer blanks are part of what was pasted."
   [text]
-  (string/trim (pictured-text text) " \t\n"))
+  (string/trimr (pictured-text text) "\n"))

@@ -112,6 +112,29 @@
          (string "the turn of " prompt " ended"))
   [model post])
 
+(deftest "a paste reaches the model as it was pasted, but for the newlines it ends on: short, held as a marker, between typed words, or as keys"
+  (set delay 0)
+  (def [model post] (shell))
+  (defn turn-ended? [] (and (idle? model) (empty? (draft model))))
+  (def block "        if x:\n            return 1\n        return 2")
+  (def tall (string/join (seq [i :range [1 21]] (string "        line " i)) "\n"))
+  (each [name sent & keys]
+    [["an indented block" block (string block "\n")]
+     ["twenty indented lines" tall (string tall "\n\n")]
+     ["a paste between typed words" "foo bar baz qux" [:typed "foo"] " bar baz " [:typed "qux"]]
+     ["one space" "foo bar" [:typed "foo"] " " [:typed "bar"]]
+     ["a tab, and blank lines before" "\n\n\tdeep  end" "\r\n\r\n\tdeep  end\r\n"]
+     ["a comment, whose // is no escape" "    // a comment\n    go()" "    // a comment\n    go()\n"]
+     ["keys in a burst" "    four spaces  in" [:typed "    four spaces  in"]]]
+    (array/clear (m :requests))
+    (array/push (m :script) {:text (string "answer to " name)})
+    (each k keys (if (tuple? k) (typed post (k 1)) (post (msg/paste k))))
+    (post (msg/key :enter))
+    (check (wait-until |(and (turn-ended?) (some |(= (string "answer to " name) ($ :text)) (ig/transcript-rows (model :state)))) 30) (string name ": answered"))
+    (def asked (seq [r :in (m :requests) w :in (or (get-in r [:json "messages"]) []) :when (= "user" (w "role"))
+                     b :in (if (bytes? (w "content")) [{"text" (w "content")}] (w "content"))] (b "text")))
+    (check (index-of sent asked) (string/format "%s: %q" name asked))))
+
 (deftest "/clear, then a prompt at once: it is held, said, and goes to the new session"
   (def [model post] (told "clear one"))
   (def old (model :session-id))

@@ -634,7 +634,7 @@
     [(composer-value model) (composer/expand-composer-pastes model (composer-value model))])
   (def [shown whole] (paste (string "/rename " words)))
   (check (= "/rename [Paste #1] " shown) shown)
-  (check (= (string "/rename " words " ") whole) "whole, the word and what follows it")
+  (check (= (string "/rename " words) whole) "whole, the word and what follows it, the blank after the marker no part of it")
   (check (= "![Paste #1] " ((paste (string "!cat <<EOF\n" (string/repeat "line\n" 20) "EOF")) 0)) "a local command too")
   (check (= "[Paste #1] " ((paste (string "/etc/hosts " words)) 0)) "a path is a prompt")
   (check (= "[Paste #1] " ((paste (string "/nosuchcommand " words)) 0)) "and so is a word that names no command")
