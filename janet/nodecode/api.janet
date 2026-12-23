@@ -163,11 +163,9 @@
     "waits" (if (= "turn.failed" (get (store/session-newest-of-type (st) (s :id) store/terminal-kinds) "type")) @{"why" "failed"} :null)})
 
 (defn- search-rank
-  "How well session S answers TEXT, in lower case: 0 named or with the id it
-  gives, 1 begun by it, 2 holding it in its name, its folder or what was
-  asked in it, 3 with each of its WORDS in the name; nil not at all.  What
+  "How well session S answers TEXT, in lower case (util/session-rank).  What
   is looked through is kept on S until it has another event."
-  [s text words]
+  [s text]
   (def at (last (s :seqs)))
   (unless (= at (get-in s [:search 0]))
     (def naming (gateway/naming-events (s :id)))
@@ -177,11 +175,7 @@
   (def [_ own whole] (s :search))
   # A fork with no name of its own goes by its parent's, which may change.
   (def name (or own (string/ascii-lower (gateway/shown-name (s :id)))))
-  (def id (string/ascii-lower (s :id)))
-  (cond (or (= text name) (= text id) (= (string "s-" text) id)) 0
-        (or (string/has-prefix? text name) (string/has-prefix? text id) (string/has-prefix? (string "s-" text) id)) 1
-        (or (string/find text whole) (string/find text name)) 2
-        (all |(string/find $ name) words) 3))
+  (util/session-rank text (string/ascii-lower (s :id)) name whole))
 
 (defn- keep-with-above "Put in KEPT the id of session S and of those it hangs from." [kept s]
   (var up s)
@@ -194,12 +188,11 @@
   with those they hang from, and how many answer it."
   [all text limit]
   (def text (string/ascii-lower (util/trim text)))
-  (def words (util/words text))
   (def found @[])
   (eachp [i s] all
     # The first search of a big home reads every prompt: others get their turns.
     (when (= 99 (% i 100)) (ev/sleep 0))
-    (when-let [rank (search-rank s text words)] (array/push found [rank i s])))
+    (when-let [rank (search-rank s text)] (array/push found [rank i s])))
   (def kept @{})
   (each [_ _ s] (take limit (sort found)) (keep-with-above kept s))
   [(filter |(kept ($ :id)) all) (length found)])

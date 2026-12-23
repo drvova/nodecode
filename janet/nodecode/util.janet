@@ -274,6 +274,27 @@
 (defn words "The words of TEXT: what single spaces part, the empty left out." [text]
   (filter |(not (empty? $)) (string/split " " text)))
 
+(defn session-id-start
+  "The start of a session's id that TEXT (in lower case) spells, with or
+  without its `s-', as s-xxxx: four characters at least, a shorter one being
+  too likely a slip; else nil."
+  [text]
+  (def bare (if (string/has-prefix? "s-" text) (string/slice text 2) text))
+  (when (and (>= (length bare) 4) (peg/match ~(* (some (+ :w (set "-_"))) -1) bare)) (string "s-" bare)))
+
+(defn session-rank
+  "How well a session answers the search QUERY: 0 named so or with that id,
+  1 its name or its id begun by it, 2 holding it whole in the name or in
+  TEXT (its folder, what was asked in it), 3 with each of its words in the
+  name; nil not at all.  All in lower case; ID nil to go by the name alone.
+  The one rule of the sessions list, /resume NAME and the gateway's search."
+  [query id name text]
+  (def start (and id (session-id-start query)))
+  (cond (or (= query name) (and id (or (= query id) (= start id)))) 0
+        (or (string/has-prefix? query name) (and start (string/has-prefix? start id))) 1
+        (or (string/find query name) (string/find query text)) 2
+        (all |(string/find $ name) (words query)) 3))
+
 (defn capitalized
   "S (any value, nil as empty) with its first letter up and the rest as it
   is: how a refusal or a summary opens a sentence."

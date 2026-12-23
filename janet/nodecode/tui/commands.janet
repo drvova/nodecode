@@ -1015,7 +1015,7 @@
                                                     [["enter" "open"] ["esc" "close"] ;(if fold [fold] []) ["tab" "folder/all"] ["f2" "rename"]])))
   # The picker opens on this folder's sessions, and Tab reaches every one.
   (dialog/register-picker-tabs d (sessions-folder-tabs nil by-id here) (if search 1 0))
-  # What a search looks through of each session, by id: its name, its
+  # What a search looks through of each session, by id: its name, then its
   # folder and what was asked in it (a renamed session is found by its
   # prompts), a line each -- a `1 fork' count is no match for "fork" (the
   # fork itself is).  Made once for the rows as they stand, not at every key.
@@ -1023,9 +1023,10 @@
   (defn answers? [id q]
     (unless (texts id)
       (def e (or (by-id id) {}))
-      (put texts id (string/ascii-lower (string/join (filter bytes? [(or (session-row-name by-id e) "(untitled)") (e "title") (e "working_directory")
-                                                                     ;(let [p (e "prompts")] (if (indexed? p) p []))]) "\n"))))
-    (truthy? (string/find (string/ascii-lower q) (texts id))))
+      (put texts id (map string/ascii-lower
+                         [id (or (session-row-name by-id e) "(untitled)")
+                          (string/join (filter bytes? [(e "working_directory") ;(let [p (e "prompts")] (if (indexed? p) p []))]) "\n")])))
+    (truthy? (util/session-rank (string/ascii-lower q) ;(texts id))))
   (put d :search-match (fn [r q] (and (not (r :heading)) (answers? (r :value) q))))
   # What the list does not hold under the search Q, in words, or nil: the
   # sessions older than those it read are asked for (look-further), and one
@@ -1035,8 +1036,10 @@
     (cond (nil? total) nil
           (and (= q text) why) (string "The older sessions could not be searched: " why)
           (and (= q text) (> n sessions-listed)) (string "More than " sessions-listed " sessions match: type more to find the others")
-          # All that answered `fix' were listed: so are those that answer `fix t'.
-          (and text (not why) (<= n sessions-listed) (string/has-prefix? text q)) nil
+          # All that answered `fix' were listed: so are those that answer `fix t',
+          # but one whose id `mdw6' begins had no word to answer to `mdw'.
+          (and text (not why) (<= n sessions-listed) (string/has-prefix? text q)
+               (or (util/session-id-start text) (not (util/session-id-start q)))) nil
           "Looking through the older sessions…"))
   # A fork that matches brings the sessions it hangs from, so it never
   # stands alone under a search.
@@ -1328,11 +1331,13 @@
   (defn by-name [entries &opt again]
     (set by-id (tabseq [e :in entries] (e "id") e))
     (def want (string/ascii-lower typed))
-    (def named (seq [e :in entries :when (= want (listed-name e))] e))
-    (def begun (if (empty? named) (seq [e :in entries :let [n (listed-name e)] :when (and n (string/has-prefix? want n))] e) named))
-    # Else each word found inside the name, as the list's search finds it.
+    # As the list's search finds them, by the name alone: those named so,
+    # else those begun so, else those with each word inside the name.
+    (def ranked (group-by |(when-let [n (listed-name $)] (util/session-rank want nil n "")) entries))
+    (def named (get ranked 0 []))
+    (def begun (if (empty? named) (get ranked 1 []) named))
     (def wanted (util/words want))
-    (def found (if (empty? begun) (seq [e :in entries :let [n (listed-name e)] :when (and n (all |(string/find $ n) wanted))] e) begun))
+    (def found (if (empty? begun) [;(get ranked 2 []) ;(get ranked 3 [])] begun))
     # A name typed whole opens it.  The start of a name, or words found
     # inside one, open it only from three characters (and those words
     # where each starts a word of it): `a' of `Ask color…' or `x' inside

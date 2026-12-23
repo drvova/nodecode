@@ -2207,4 +2207,30 @@
   (settle model)
   (check (string/find "/profile" (text model)) (text model)))
 
+(deftest "sessions: words standing apart in a name find it in the list as /resume does, and an id finds its session"
+  (def was commands/api-call)
+  (def es (map (fn [[id title]] @{"id" id "title" title "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "prompts" ["what was asked of the quince"]})
+               [["s-WORDS001" "tests fix login build 63"] ["s-WORDS002" "fix index build login 96"] ["s-WORDS003" "build login theme fix 264"] ["s-WORDS004" "fix the login"]]))
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (string/has-prefix? "/api/gateway/sessions?" path) (map |(table/clone $) es) @{:error "not found"}))))
+  (defer (set commands/api-call was)
+    (defn shell []
+      (def model (m/make-model :session-id "s-b"))
+      (frame/update model (msg/window-size 100 30))
+      model)
+    (defn found [model] (sort (map |($ :value) (dialog/picker-visible-rows (dialog/current model)))))
+    (def model (shell))
+    ((commands/handlers "sessions") model "fix build login")
+    (check (dialog/current model) "several go by the words: the list opens")
+    (check (deep= @["s-WORDS001" "s-WORDS002" "s-WORDS003"] (found model)) (string/format "on them: %q" (found model)))
+    (check (= 3 (last (map |($ :count) ((dialog/current model) :tabs)))) "and All counts them")
+    (def model (shell))
+    (commands/open-sessions-dialog model)
+    (frame/update model (msg/key :tab))
+    (each [text want] [["fix build login" 3] ["login 96 fix" 1] ["quince" 4] ["quince fix" 0] ["words003" 1] ["s-words003" 1] ["wor" 0]]
+      (each c text (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+      (check (= want (length (found model))) (string/format "%s: %q" text (found model)))
+      (check (= want (last (map |($ :count) ((dialog/current model) :tabs)))) (string text " is counted so"))
+      (frame/update model (msg/key :escape)))))
+
 (finish)
