@@ -42,3 +42,15 @@
 (pp ((fn [x] (def {(do (print "k") :a) a} x) :r) 2))
 (pp ((fn [x] (def {(do (print "k") :a) a} x) (def v a) :r) {:a 1}))
 (pp ((fn [x k] (def {k a} x) (def v a) :r) 2 :a))
+(defn itself [x] x)
+# A tuple, an array, a table or a struct as a top-level form.
+[(do (* (itself 1) nil 2) (print "tuple"))]
+[1 (try (error "e") ([err] (eachk k [5 6] (* (itself k) nil 2)) (print "in try")))]
+@[(do (in (itself 1) :a) (print "array"))]
+{:a (do (< (itself 1) (itself nil)) (print "struct"))}
+@{:a (do (+ (itself :x) 1) (print "table"))}
+@{(do (+ (itself :x) 1) (print "key") :k) 1}
+[[(do (* (itself 1) nil 2) (print "inner"))]]
+[(print "kept") (when (itself true) (def v (* (itself 1) nil)) (print "v") 1)]
+(pp (protect (eval '[(do (* (itself 1) nil 2) (print "eval") 3)])))
+(pp (protect (eval '[(+ 1 (itself nil))])))

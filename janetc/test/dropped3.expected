@@ -38,3 +38,15 @@ k
 k
 :r
 :r
+tuple
+in try
+array
+struct
+table
+key
+inner
+kept
+v
+eval
+(true (3))
+(false "could not find method :+ for 1 or :r+ for nil")

@@ -29,3 +29,13 @@
 (each line (string/split "\n" buf)
   (unless (empty? line) (print (peg/replace-all '(* "[" (thru "]")) "[src]" line))))
 
+# In a short-fn, whose macros are expanded first, an error in a quasiquote is at the quasiquote.
+(defn position [f]
+  (def fib (fiber/new f :e)) (resume fib)
+  (def fr (find |(not ($ :c)) (debug/stack fib)))
+  (print (fr :source-line) ":" (fr :source-column)))
+(position |(do $& (quasiquote ((unquote (assert false "e"))))))
+(position |(do $& ~(a ,(assert false "e"))))
+(position |(do $& ~[1 [2 ,(assert false "e")]]))
+(position |(do $& [(assert false "e")]))
+(position |(do $& ~(a ,(error "e"))))

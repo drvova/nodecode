@@ -1,0 +1,6 @@
+error: fail 1
+  in fail [formend.janet] on line 4, column 16
+  in <anonymous> [formend.janet] on line 5, column 27
+error: fail 2
+  in fail [formend.janet] on line 4, column 16
+  in <anonymous> [formend.janet] on line 6, column 45

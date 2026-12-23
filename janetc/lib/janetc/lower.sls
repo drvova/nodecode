@@ -1030,7 +1030,7 @@
   (define dropped-lookups (make-weak-eq-hashtable))   ; a binding pattern -> the keys of such lookups of its
   (define (note-dropped! f env)
     (set! expansions (make-weak-eq-hashtable))
-    (when (and find-dropped (pair? f) (not core-code?))
+    (when (and find-dropped (or (pair? f) (vector? f) (jarray? f) (jdict? f)) (not core-code?))
       (set! noting-dropped? #t)
       (let ([fs (find-dropped f (lambda (x) (dropped-expand x env)) (lambda (n) (dropped-global n env)))])
         (set! noting-dropped? #f)
@@ -2055,7 +2055,7 @@
       (define (walk-special x)
         (case (car x)
           [(quote) x]
-          [(quasiquote) (cons 'quasiquote (map walk-quasi (cdr x)))]
+          [(quasiquote) (keep-position x (cons 'quasiquote (map walk-quasi (cdr x))))]
           [(def var set)
            (if (null? (cdr x))
                x
@@ -5750,8 +5750,11 @@
                                                        (let ([call (car (last-pair t))])
                                                          (if (eq? (car t) 'begin)
                                                              `(begin ,@(list-head (cdr t) (- (length t) 2)) (%ann ,(site! 3 thunk-fn l c) ,call))
-                                                             `(%ann ,(site! (if (memq f boot-fns) 4 3) thunk-fn l c)
-                                                                    ,(if (builtin-proc? f) `(,(builtin-ref f) ,@(cdr t)) t))))))
+                                                             (let ([call (if (builtin-proc? f) `(,(builtin-ref f) ,@(cdr t)) t)])
+                                                               (cond [(not (memq f boot-fns)) `(%ann ,(site! 3 thunk-fn l c) ,call)]
+                                                                     ;; The lambda's frame stays, to say that the form's is gone.
+                                                                     [form-end? (keep `(%ann ,(site! 4 thunk-fn l c) ,call))]
+                                                                     [else `(%ann ,(site! 4 thunk-fn l c) ,call)]))))))
                                                    (if form-end? keep (lambda (x) x)))
                                         (site! 0 thunk-fn l c)))]
                            [form-end? (keep (walk e))]

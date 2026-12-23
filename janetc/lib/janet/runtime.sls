@@ -2908,7 +2908,8 @@
                 (let ([e (let ([e (entry (car items))]) (if (and (tfk-waiting? tk) (null? out)) (waiting e) e))])
                   (case (vector-ref e 0)
                     [(3 7) (loop (cdr items) #f (importers e (if after-mark? out (cons (frame e #t (list (vector-ref (car items) 2))) out))))]
-                    [(4) (loop (cdr items) #f (importers e out))]
+                    ;; The frame around a form's code (kind 7) is part of the form's, which is gone.
+                    [(4) (loop (let ([r (cdr items)]) (if (and (pair? r) (vector? (car r)) (fx= (kind (car r)) 7)) (cdr r) r)) #f (importers e out))]
                     [(6) (loop (cdr items) after-mark? out)]
                     [else
                      ;; A marker right below the call's frame is the call's; one farther is that of
