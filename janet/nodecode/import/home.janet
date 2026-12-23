@@ -18,8 +18,9 @@
 #                     a MEMORY.md of links is the home's hot index instead
 #   a conversation    transcripts.janet, given the roots
 #
-# -- and the bounds: a depth, a file count, a byte cap per file, and the
-# directories nobody's settings live in.  What was seen and not understood
+# -- and the bounds: a depth, a file count, a byte cap per file, the
+# directories nobody's settings live in, and no link into a folder the walk
+# has been in.  What was seen and not understood
 # comes back as the home's :unmapped list; a file that would not parse is a
 # note.
 
@@ -39,6 +40,9 @@
 # --- the bounds -------------------------------------------------------------
 
 (def walk-file-depth "How far below a root the walk goes." 5)
+(def walk-entry-limit "How many files and folders one home's walk opens." 6000)
+(def support-depth "How far below its own folder a skill's support files are looked for." 4)
+(def support-entry-limit "How many of a skill's support files and folders are looked at." 200)
 (def text-byte-cap "The largest instruction or memory file the walk reads." (* 512 1024))
 
 (def skip-directories
@@ -122,6 +126,7 @@
   "DIRECTORY's entries as [FILES SUBDIRECTORIES], names sorted, a link
   counted as what it reaches and one that reaches nothing left out."
   [directory]
+  (util/breathe)
   (def files @[])
   (def subs @[])
   (each name (try (sort (os/dir directory)) ([_] @[]))
@@ -139,13 +144,18 @@
 (defn skill-support
   "[LINES NAMED]: the small text files beside a skill's SKILL.md as
   sections a converted skill carries, and every other file named with its
-  size; hidden files and __pycache__ left out."
+  size, a folder past the bounds by its name alone; hidden files and
+  __pycache__ left out."
   [directory]
   (def inlined @[])
   (def named @[])
-  (defn walk [folder trail]
+  (def enter? (util/folder-gate))
+  (var left support-entry-limit)
+  (defn walk [folder trail depth]
+    (-- left)
     (def [files subs] (directory-entries folder))
-    (each name files
+    (each name (take (max 0 left) files)
+      (-- left)
       (def relative (string trail name))
       (def native (string folder name))
       (def bytes (or (os/stat native :size) 0))
@@ -154,9 +164,15 @@
           (array/push inlined [(string "--- " relative " ---") ;(text/lines-of (util/slurp-or native ""))])
           (array/push named (string relative " (" bytes " bytes)")))))
     (each name subs
-      (unless (or (hidden-name? name) (= "__pycache__" name))
-        (walk (string folder name "/") (string trail name "/")))))
-  (walk (dir-path directory) "")
+      (def sub (string folder name "/"))
+      (cond
+        (or (hidden-name? name) (= "__pycache__" name)) nil
+        (or (<= left 0) (>= depth support-depth)) (array/push named (string trail name "/ (a folder not looked into)"))
+        (enter? sub) (walk sub (string trail name "/") (inc depth)))))
+  (def top (dir-path directory))
+  (enter? top)
+  (walk top "" 0)
+  (when (<= left 0) (array/push named (string "what lies past the first " support-entry-limit " files")))
   [[;(mapcat identity inlined)
     ;(if (empty? named) []
        [(string "support files not carried: " (string/join named ", "))
@@ -176,8 +192,7 @@
               slug (util/basename directory)))
   (shape/make-fact :skill name world relative
                    @{:name name :directory (dir-path directory) :text text
-                     :summary (when text (text/one-line-of text 80))
-                     :support (skill-support directory)}))
+                     :summary (when text (text/one-line-of text 80))}))
 
 # --- the import's frontmatter -----------------------------------------------
 
@@ -424,11 +439,12 @@
 (defn walk-home
   "Read HOME's files into its facts, in walk order, at most DEPTH below a
   root (walk-file-depth); TEXT false leaves its prose (instructions,
-  memory, skills) unread."
+  memory, skills) unread.  A walk that comes to its limit says so in the
+  home's notes."
   [home read-text roots-box &opt depth]
   (default depth walk-file-depth)
   (def max-depth depth)
-  (var budget 6000)
+  (var budget walk-entry-limit)
   (def first-root (let [r (first (home :roots))] (if (string/has-suffix? "/" r) r (util/dirname r))))
   (def first-root (dir-path first-root))
   (def facts (home :facts))
@@ -449,8 +465,10 @@
       (array/concat facts (read-text-facts home path relative trail
                                            (when (index-of "projects" trail)
                                              (or (roots-box 0) (get (put roots-box 0 (project-roots)) 0)))))))
+  (var enter? nil)
   (defn walk [directory trail depth crossing]
-    (when (and (> budget 0) (<= depth max-depth))
+    (when (and (> budget 0) (<= depth max-depth) (enter? directory))
+      (-- budget)
       (def [files subs] (directory-entries directory))
       (unless crossing
         (each name files
@@ -466,10 +484,14 @@
         (unless (or (skip-directory? home name) (and into (not read-text)))
           (walk (string directory name "/") [;trail lower] (inc depth) into)))))
   (each root (home :roots)
+    (set enter? (util/folder-gate))
     (if (string/has-suffix? "/" root)
       (let [name (string/ascii-lower (util/basename (string/trimr root "/")))]
         (walk root (if (index-of name ["skills" ;memory-directories]) [name] []) 0 false))
-      (visit root (util/basename root) [] (util/basename root)))))
+      (visit root (util/basename root) [] (util/basename root))))
+  (unless (> budget 0)
+    (array/push (home :notes) (string "the read stopped after " walk-entry-limit " files and folders, so more was left out;"
+                                      " /import a folder inside this one to read what is in it"))))
 
 (defn home-at-top?
   "Whether DIRECTORY's own top holds what a coding agent keeps: a file the

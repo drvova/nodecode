@@ -18,6 +18,7 @@
 (import /nodecode/secrets)
 (import /nodecode/store)
 (import /nodecode/layer)
+(import /nodecode/launch)
 (import /nodecode/cells)
 (import /nodecode/import/text)
 (import /nodecode/import/toml)
@@ -1262,5 +1263,49 @@ mcp_servers:
       (check (string/has-prefix? (if skill "1 to import · 1 skipped" "0 to import · 1 skipped") (plan/summary-line p)) (plan/summary-line p))
       (plan/apply-plan p)
       (check (not (util/exists? (util/path-join home "AGENTS.md"))) "nothing of it lands"))))
+
+(deftest "a skill whose folders link to each other, or to a folder of thousands, is read once, others are served meanwhile, and its cell launches"
+  (def [home box] (fresh))
+  (def r (util/path-join box "linked"))
+  (def s "skills/s/")
+  (write-file r "CLAUDE.md" "Be brief.\n")
+  (write-file r (string s "SKILL.md") "---\nname: s\ndescription: S.\n---\n\n# S\n")
+  (write-file r (string s "notes.md") "Beside it.\n")
+  (write-file r (string s "a/b/c/d/e/deep.md") "Deep.\n")
+  (loop [i :range [0 300]] (write-file r (string s "many/" i ".bin") "x"))
+  (each p ["a" "b"] (write-file r (string s "node_modules/" p "/index.js") "x"))
+  # Windows makes a junction: util/link-folder is what an import links by.
+  (each [at to] [["self" "."] ["self2" "."] ["node_modules/a/again" "node_modules/b"]
+                 ["node_modules/b/again" "node_modules/a"] ["node_modules/b/up" "node_modules"]]
+    (util/link-folder (string/trimr (util/path-join r s to) "/.") (util/path-join r s at)))
+  (var ticks 0)
+  (def ticking (util/go-stoppable |(forever (++ ticks) (ev/sleep 0))))
+  (def linking plan/*link-skills*)
+  (def t0 (util/monotonic))
+  (defer (do (set plan/*link-skills* linking) (util/stop-fiber ticking))
+    (each link [true false]
+      (set plan/*link-skills* (and link linking))
+      (def p (plan/make-plan (api/settings) :src r :only "skills,instructions"))
+      (check (deep= @["imported"] (statuses p "skills")) (string/format "%j" (map |($ :reason) (items p "skills"))))
+      (unless link
+        (def body (get-in (first (items p "skills")) [:keep :body]))
+        (check (= 1 (length (string/find-all "--- notes.md ---" body))) "a file beside it is carried once")
+        (check (and (has? body "a/b/c/d/e/ (a folder not looked into)") (not (has? body "Deep."))) "a folder too deep is named")
+        (check (has? body "what lies past the first 200 files") "and what lies past the limit is said"))))
+  (check (< (- (util/monotonic) t0) 10) "it ends")
+  (check (pos? ticks) "another fiber ran while it read")
+  # The library linked into a cell is walked by each launch.
+  (check (= 1 (count |(string/has-suffix? "/deep.md" $) (util/walk-files (util/path-join r "skills")))))
+  (util/link-folder (util/path-join r "skills") (util/path-join (util/mkdirp (util/path-join home "cells/linked")) "lib"))
+  (check (launch/folder-stamp)))
+
+(deftest "a home of more files than an import opens says that some were left out"
+  (def [_ box] (fresh))
+  (def r (util/path-join box "large"))
+  (write-file r "CLAUDE.md" "Be brief.\n")
+  (loop [d :range [0 65] i :range [0 100]] (write-file r (string "notes" d "/" i ".bin") "x"))
+  (def p (plan/make-plan (api/settings) :src r :only "instructions"))
+  (check (deep= @["imported"] (statuses p "instructions")))
+  (check (has? (plan/report-text p) "the read stopped after 6000 files and folders, so more was left out") (plan/report-text p)))
 
 (finish)

@@ -628,7 +628,7 @@
   [fact]
   (def name (fact :id))
   (def [fields body] (home/frontmatter (or (v fact :text) "")))
-  (def [support named] (v fact :support))
+  (def [support named] (home/skill-support (v fact :directory)))
   (def description (or (home/field fields "description")
                        (let [l (text/one-line-of body 100)] (unless (empty? l) l))
                        name))

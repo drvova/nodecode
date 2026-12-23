@@ -487,6 +487,16 @@
   []
   (when (and slice-end (>= (os/clock :monotonic) slice-end)) (yield)))
 
+(var- breath-end 0)
+
+(defn breathe
+  "Between two steps of long work done in the gateway: let the other fibers
+  run once this one has had the loop for a moment."
+  []
+  (when (>= (os/clock :monotonic) breath-end)
+    (ev/sleep 0)
+    (set breath-end (+ 0.02 (os/clock :monotonic)))))
+
 (defn go-stoppable
   "Run F in a fiber of its own that stop-fiber ends without a word: the event
   loop prints any other error a fiber ends with, its stack too."
@@ -762,6 +772,19 @@
     (try (sys/file-id p) ([_] nil))
     (when-let [st (os/stat p)] (string (st :dev) ":" (st :inode)))))
 
+(defn folder-gate
+  "A function saying whether a walk that follows links enters the folder it
+  is given: never a link into a folder the walk has been in, so links that
+  point at each other end."
+  []
+  (def been @{})
+  (fn [folder]
+    (def p (if (> (length folder) 1) (string/trimr folder "/") folder))
+    (def id (or (file-identity p) p))
+    (def again (been id))
+    (put been id true)
+    (not (and again (link? p)))))
+
 (defn temp-dir
   "The folder temporary files go in: TMPDIR, else on Windows the user's own
   (GetTempPathW: TMP, TEMP, else AppData\\Local\\Temp), else /tmp."
@@ -903,12 +926,13 @@
 
 (defn walk-files
   "Every regular file under ROOT, as paths relative to ROOT, sorted; dot
-  entries skipped."
+  entries skipped, links followed (folder-gate)."
   [root]
   (def out @[])
+  (def enter? (folder-gate))
   (defn walk [rel]
     (def abs (if (= rel "") root (path-join root rel)))
-    (each e (list-dir abs)
+    (each e (if (enter? abs) (list-dir abs) [])
       (unless (string/has-prefix? "." e)
         (def r (if (= rel "") e (string rel "/" e)))
         (case (os/stat (path-join root r) :mode)

@@ -126,17 +126,13 @@
     (string what " " (st :inode) " " (st :size) " " (st :modified) " " (st :changed))))
 
 (defn- visible-files
-  "Every visible file under ROOT -- links followed, cycles cut, dot entries
-  (.git, a scribe's .tmp) passed over -- as [relative-path stat path].  A
-  folder is known by its identity (util/file-identity: on Windows the
-  volume and file index, os/stat's inode being 0 there)."
+  "Every visible file under ROOT -- links followed (util/folder-gate), dot
+  entries (.git, a scribe's .tmp) passed over -- as [relative-path stat path]."
   [root]
   (def out @[])
-  (def seen @{})
+  (def enter? (util/folder-gate))
   (defn walk [dir rel]
-    (def id (util/file-identity dir))
-    (when (and id (not (seen id)))
-      (put seen id true)
+    (when (enter? dir)
       (each name (sort (or (try (os/dir dir) ([_] nil)) @[]))
         (unless (string/has-prefix? "." name)
           (def p (util/path-join dir name))

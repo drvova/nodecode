@@ -130,6 +130,7 @@
     (while (< n 20000)
       (def line (file/read f :line))
       (unless line (break))
+      (util/breathe)
       (++ n)
       (def t (string/trim line " \t\r\n"))
       (when (string/has-prefix? "{" t)
@@ -223,8 +224,11 @@
   [home skip? &opt walk-depth]
   (def found @[])
   (var budget 4000)
+  (def enter? (util/folder-gate))
   (defn walk [directory depth]
-    (when (and (> budget 0) (<= depth (+ (or walk-depth 5) 2)))
+    (when (and (> budget 0) (<= depth (+ (or walk-depth 5) 2)) (enter? directory))
+      (util/breathe)
+      (-- budget)
       (def names (try (sort (os/dir directory)) ([_] @[])))
       (each name names
         (def p (string directory name))
