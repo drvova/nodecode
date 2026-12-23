@@ -9895,16 +9895,24 @@
         (let ([start pos])
           (let loop () (let ([c (peek)]) (when (and c (symbol-char? c)) (next!) (loop))))
           (substring src start pos)))
+      (define (utf8? tok)
+        (let ([k (string-length tok)])
+          (or (let ascii? ([i 0]) (or (fx= i k) (and (char<? (string-ref tok i) #\x80) (ascii? (fx+ i 1)))))
+              (valid-utf8? (s->bv tok) 0 k))))
+      ;; parse.c tokenchar: only a token that starts so is scanned as a number.
+      (define (number-start? tok)
+        (and (fx> (string-length tok) 0)
+             (let ([c (string-ref tok 0)]) (or (char<=? #\0 c #\9) (memv c '(#\- #\+ #\.))))))
       (define (parse-atom tok)
         (cond
           [(string=? tok "true") #t]
           [(string=? tok "false") #f]
           [(string=? tok "nil") jnil]
-          [(and (> (string-length tok) 0) (char=? (string-ref tok 0) #\:) (valid-utf8? (s->bv tok) 0 (string-length tok)))
+          [(and (> (string-length tok) 0) (char=? (string-ref tok 0) #\:) (utf8? tok))
            ($kw (substring tok 1 (string-length tok)))]
-          [(parse-number tok) => (lambda (x) x)]
+          [(and (number-start? tok) (parse-number tok))]
           [(and (fx> (string-length tok) 0) (char<=? #\0 (string-ref tok 0) #\9)) (fail "symbol literal cannot start with a digit")]
-          [(valid-utf8? (s->bv tok) 0 (string-length tok)) (string->symbol tok)]
+          [(utf8? tok) (string->symbol tok)]
           [else (fail "bad symbol")]))
       ;; janet_scan_numeric: a :s, :u or :n suffix reads an int/s64, an int/u64 or a number.
       (define (parse-number tok)
