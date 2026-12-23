@@ -10,7 +10,7 @@
 (foo (bar 1) [1 (+ 2 2)] @[(+ 3 2)])
 (quote (inc2 1))
 (def x (+ 1 2))
-(fn :short-fn [_00001$0 _00001$1] (+ _00001$0 _00001$1))
+(fn :short-fn true 9 "_" "$0" "$1")
 true
 (false "too many short-fn parameters ($10000)")
 (false "expected indexed parameter, got $8.8")

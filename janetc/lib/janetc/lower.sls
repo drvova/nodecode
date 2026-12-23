@@ -18,8 +18,8 @@
 (library (janetc lower)
   (export lower-program lower-program/report eval-names compiler-needed? set-eval-prelude! prelude-public-names
           $eval $compile $curenv $make-env $native jmacro-value
-          janetc-global jgensym set-native-loader!
-          annotate-sites refers? core-sym core-public core-macro-name special-macro? set-find-dropped! core-name? bt indexed->list idempotent? expand-match
+          janetc-global set-native-loader!
+          annotate-sites refers? core-sym core-public core-macro-name special-macro? set-find-dropped! set-compile-bytecode! defn-attrs core-name? bt indexed->list idempotent? expand-match
           form-children (rename (map map-in-order)))
   (import (except (chezscheme) map) (janet runtime) (janetc reader))
 
@@ -239,7 +239,7 @@
     env)
   (define (cell? env s) (let ([e (assq s env)]) (and e (hashtable-ref cell-cells e #f))))
   ;; True while lowering the user code of a program with (setdyn :janetc-interpret-fibers true)
-  ;; at its top level: its local vars (and names declared by with-scope-defs) are jcells, so
+  ;; at its top level, or whose functions run as bytecode (debugging?): its local vars (and names declared by with-scope-defs) are jcells, so
   ;; native code and fibers that fiber/new runs on the bytecode interpreter share them.
   (define interp-fibers? #f)
   (define interp-wanted #f)
@@ -829,6 +829,8 @@
   ;; Under runtime eval a macro sees its form as (dyn :macro-form), for maclintf.
   (define as-macro? #f)   ; whether as-macro makes the call
   (define (call-macro m x)
+    ;; The environment of a macro's fiber is the one its form is compiled in.
+    (define (in-env f) (if (and (jtable? eval-env) (not macex?)) (jwith-env eval-env f) (f)))
     (define (run)
       ;; compile.c macroexpand1: an error in a macro is a compile error, whose macrofiber has the
       ;; macro's stack frames.
@@ -857,7 +859,7 @@
           (check-macro-arity (- (integer-length (logand mask (- mask))) 1) (if (< mask 0) -1 (- (integer-length mask) 1)) n))))
     (macro-result
       (if (or free-symbol-hook prog-lints)
-          (let* ([k ($kw "macro-form")] [old ($dyn k)] [lk ($kw "macro-lints")] [old-lints ($dyn lk)]
+          (in-env (lambda () (let* ([k ($kw "macro-form")] [old ($dyn k)] [lk ($kw "macro-lints")] [old-lints ($dyn lk)]
                  [lints (if prog-lints ($make-array) eval-lints)] [fk ($kw "current-file")] [old-file ($dyn fk)])
             (dynamic-wind
               (lambda () ($setdyn k x) (when lints ($setdyn lk lints)) (when prog-lints ($setdyn fk fn-source-file)))
@@ -873,7 +875,7 @@
                                     (lint! ($string ($get l 0)) ($string ($get l 3))))))
                               ($->list lints)))
                   r))
-              (lambda () ($setdyn k old) (when lints ($setdyn lk old-lints)) (when prog-lints ($setdyn fk old-file)))))
+              (lambda () ($setdyn k old) (when lints ($setdyn lk old-lints)) (when prog-lints ($setdyn fk old-file)))))))
           (run))))
   ;; The copy y of x keeps a position x has (tuple/setmap, keep-syntax).
   (define (keep-position x y)
@@ -1030,7 +1032,7 @@
   (define dropped-ops (make-weak-eq-hashtable))   ; the calls that are such operations
   (define dropped-lookups (make-weak-eq-hashtable))   ; a binding pattern -> the keys of such lookups of its
   (define (note-dropped! f env)
-    (set! expansions (make-weak-eq-hashtable))
+    (unless eval-env (set! expansions (make-weak-eq-hashtable)))
     (when (and find-dropped (or (pair? f) (vector? f) (jarray? f) (jdict? f)) (not core-code?))
       (set! noting-dropped? #t)
       (let ([fs (find-dropped f (lambda (x) (dropped-expand x env)) (lambda (n) (dropped-global n env)))])
@@ -2566,7 +2568,7 @@
          (let ([m (hoist-module! file fresh?)])
            (list (import-form m) (list '|janetc bind module| (or (minfo-exports m) (list '() '())) prefix export? only)))]
         [else
-          (let ([forms (read-janet-program (jnative file))] [p cur-map] [m (make-minfo file #f #f #f)])
+          (let ([forms (read-module-forms file)] [p cur-map] [m (make-minfo file #f #f #f)])
             (hashtable-set! imported file m)
             (note-definitions! forms)
             `((|janetc begin module| ,(vector file module-in (if p (car p) 0) (if p (cdr p) 0) (if exit? 'exit tail?)))
@@ -2579,7 +2581,7 @@
   ;; before the top-level form being lowered, and returns its minfo. At its end, the thunk puts
   ;; the values of its top-level bindings in variables of the program.
   (define (hoist-module! file fresh?)
-    (let* ([var (temp "m")] [forms (read-janet-program (jnative file))] [m (make-minfo file #f var (or (may-end? forms) (and (member file evaling-modules) #t)))] [module (vector file #f 0 0 #f)] [code #f])
+    (let* ([var (temp "m")] [forms (read-module-forms file)] [m (make-minfo file #f var (or (may-end? forms) (and (member file evaling-modules) #t)))] [module (vector file #f 0 0 #f)] [code #f])
       (hashtable-set! imported file m)
       (set! embed-vars (cons var embed-vars))
       ;; A macro may run the import too.
@@ -3022,7 +3024,7 @@
                                (append (map (lambda (p) (string-append " " (if (symbol? p) (symbol->string p) ($string/format "%j" p))))
                                             (tuple-items (car rest)))
                                        (list ")\n\n" doc))))
-                  (if (and eval-env (not core-code?) (not ct-lowering?) (jtruthy ($dyn ($kw "debug"))))
+                  (if (and eval-env (not core-code?) (not ct-lowering?) (jtruthy ($get eval-env ($kw "debug"))))
                       (list ($make-struct ($kw "source-form") d))
                       '()))
           (if (string? (car rest))
@@ -5000,14 +5002,14 @@
     (set! eval-error-map #f)
     (set! eval-error-fiber #f)
     (guard (c [#t (set! eval-error-fiber (failed-macro-fiber c)) (values #f (condition-text c))])
-      (let ([expr (fluid-let ([free-symbol-hook (eval-hook env)] [eval-env env] [fn-depth 0] [break-target #f] [const-pool '()]
+      (let ([code (fluid-let ([free-symbol-hook (eval-hook env)] [eval-env env] [fn-depth 0] [break-target #f] [const-pool '()]
                               [eval-source (if (pair? source) (car source) "eval")]
                               [eval-map (or (sourcemap-of form) '(-1 . -1))]
                               [eval-body-map (or (sourcemap-of form) '(-1 . -1))]
                               [pos-marks? #t] [cur-map '(-1 . -1)] [block-map '(-1 . -1)] [last-pos #f]
                               [module-in #f] [prog-lints #f] [eval-lints wanted-lints] [wanted-lints #f]
                               [ct-lowering? #f] [current-dir "."] [core-code? #f]
-                              [expansions expansions] [noting-dropped? #f]
+                              [expansions (make-weak-eq-hashtable)] [noting-dropped? #f]
                               ;; What earlier forms defined is in env, each environment having its own.
                               [macros (make-eq-hashtable)] [form-macros '()] [top-defs (make-eq-hashtable)]
                               [eval-isolated? (let loop ([e env]) (cond [(eq? e $root-env) #f]
@@ -5019,11 +5021,27 @@
                         (let ([x (with-exception-handler
                                    (lambda (c) (set! eval-error-map cur-map) (raise-continuable c))
                                    (lambda () (unused-scope (lambda () (lower-body* (list form) '() #t)))))])
-                          ;; The form's function, which is named thunk.
-                          `(letrec ([%thunk (%tf-fn "thunk" ,(frame-source) %thunk %thunk (lambda () (%thunk-body ,x)))]) %thunk)))))])
-        (let ([thunk (fluid-let ([eval-sources? (bc-native-compiler-installed?)]) (ct-eval expr))])
-          (jfn-named! thunk "thunk")
-          (values thunk #f)))))
+                          (when (and (not (jvm-functions?)) (debugging? form)) (jvm-functions!))
+                          (or (and compile-bytecode (runs-as-bytecode? env)
+                                   (compile-bytecode form (lambda (x) (debugged-expand x '())) env eval-source))
+                              ;; The form's function, which is named thunk.
+                              `(letrec ([%thunk (%tf-fn "thunk" ,(frame-source) %thunk %thunk (lambda () (%thunk-body ,x)))]) %thunk))))))])
+        (if (procedure? code)
+            (values code #f)
+            (let ([thunk (fluid-let ([eval-sources? (bc-native-compiler-installed?)]) (ct-eval code))])
+              (jfn-named! thunk "thunk")
+              (values thunk #f))))))
+  ;; Code evaluated under (dyn :debug), or in a program that uses debug/step, breakpoints or the
+  ;; debugger, runs as Janet's bytecode: what they show and stop at are its instructions.
+  (define compile-bytecode #f)
+  (define (set-compile-bytecode! f) (set! compile-bytecode f))
+  (define (runs-as-bytecode? env)
+    (or (jvm-functions?) (and (jtable? env) (jtruthy ($get env ($kw "debug"))))))
+  (define (debugged-expand x env)
+    (let ([name (public-name (car x))])
+      (if (and (memq name definers) (not (macro-form? x env)) (not (bound? env (car x))) (not (eval-entry name)))
+          (values 'special name)
+          (dropped-expand x env))))
   ;; boot.janet's eval and run-context call it in tail position.
   (define (run-thunk thunk) (set! jtf-ta thunk) (thunk))
   ;; The function of core macro `name`. Macros of Janet's (defn, when, and, ...) that janetc
@@ -5147,6 +5165,20 @@
                 ($put t ($kw "column") (cdr eval-error-map)))
               (when eval-error-fiber ($put t ($kw "fiber") eval-error-fiber))
               t)))))
+  ;; Whether forms name a function that shows or stops at the VM's instructions. The functions of
+  ;; such a program, and code it evaluates, run as bytecode (runtime.sls, jvm-functions!).
+  (define (debugging? forms)
+    (let scan ([x forms])
+      (cond [(symbol? x) (and (memq x debugging-names) #t)]
+            [(pair? x) (or (scan (car x)) (scan (cdr x)))]
+            [(vector? x) (exists scan (vector->list x))]
+            [else #f])))
+  (define debugging-found? #f)   ; whether a module that does was found as the program was lowered before
+  (define (read-module-forms file)
+    (let ([forms (read-janet-program (jnative file))])
+      (unless (or debugged? eval-env (not (debugging? forms))) (raise (make-wanted '(debugging))))
+      forms))
+  (define debugged? #f)
   ;; Whether forms can reach runtime eval or look a binding up by name: they name one of
   ;; eval-names, or call dyn on a quoted symbol. Only such programs keep their top-level vars
   ;; in environment entries (see ref-vars?).
@@ -5185,6 +5217,7 @@
     (set! prelude-wanted '())
     (set! dynamic-forms '())
     (set! evals-found? #f)
+    (set! debugging-found? #f)
     (set! evaling-modules '())
     ;; lints: those of the forms up to the one with the error.
     (let try ([at #f] [text #f] [code #f] [lints #f])
@@ -5214,6 +5247,7 @@
                  (cond [(symbol? w) (set! prelude-wanted (cons w prelude-wanted))]
                        [(eq? (car w) 'form) (set! dynamic-forms (cons (cdr w) dynamic-forms))]
                        [(eq? (car w) 'vars) (set! evals-found? #t)]
+                       [(eq? (car w) 'debugging) (set! debugging-found? #t)]
                        [else (set! evaling-modules (cons (cdr w) evaling-modules))]))
                (try at text code lints)]
               [(vector? (cdr r))
@@ -6013,13 +6047,14 @@
     (init-modules!)
     (set! prelude (bind-prelude (or prelude '())))
     (note-definitions! forms)
+    (set! debugged? (or debugging-found? (debugging? forms)))
     (set! top-quoted (make-eq-hashtable))
     (set! ct-dirty '())
     (let* ([dir (if (string=? dir "") "." (from-native dir))]
            [pforms (prelude-forms prelude forms dir)]
            [forms (append pforms (core-registrations pforms) (list (list '|janetc user code|)) forms
                          (if (or evals-found? (may-bind-main? forms) (eval-user? forms)) (list (list '|janetc run main|)) '()))]
-           [interp? (interp-switch? forms)]
+           [interp? (or debugged? (interp-switch? forms))]
            [_ (set! prelude-names (apply append (map definer-names pforms)))]
            [body (fluid-let ([current-dir dir] [core-code? #t] [fn-source-marks? #f] [pos-marks? #f] [ref-vars? #f] [interp-fibers? #f]
                              [interp-wanted interp?]
@@ -6050,7 +6085,7 @@
                                   (filter values (list (and traced? 'trace) (and debug-stack? 'debug-stack) (and waits? 'waits)
                                                        (and marshal? 'marshal) (and disasm? 'disasm))))]
                     [(names temps) (hashtable-entries kws)])
-        (let* ([body (if interp? `(begin (jinterpret-fibers!) ,body) body)]
+        (let* ([body (if interp? `(begin (jinterpret-fibers!) ,@(if debugged? '((jvm-functions!)) '()) ,body) body)]
                [body `(begin (jtf-sites! ',sites) ,@(if debug-stack? '((jkeep-locals!)) '()) ,body)]
                [binds (append (map (lambda (p) (list (cadr p) (cddr p))) source-texts) (map (lambda (n t) `(,t ($kw ,n))) (vector->list names) (vector->list temps)))]
                ;; The tail-call marker: s runs below this frame, the function a tail call named.

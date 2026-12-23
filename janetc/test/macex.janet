@@ -1,4 +1,3 @@
-# janetc-specific: (macex1 '|(+ $ $1)) prints gensym names (_00001$0), whose counter differs from real Janet's.
 # macex/macex1 at run time (boot.janet), with dyn reporting macros.
 (defmacro twice [x] ~(do ,x ,x))
 (defmacro inc2 [x] ~(+ ,x 2))
@@ -14,7 +13,9 @@
 (pp (macex '(foo (bar 1) [1 (inc2 2)] @[(inc2 3)])))
 (pp (macex '(quote (inc2 1))))
 (pp (macex '(def x (inc2 1))))
-(pp (macex1 '|(+ $ $1)))
+# The names gensym makes: an underscore and six digits.
+(let [[f n [a b] body] (macex1 '|(+ $ $1))]
+  (pp [f n (= body ~(+ ,a ,b)) (length a) (string/slice a 0 1) (string/slice a -3) (string/slice b -3)]))
 (pp (= (macex1 '|(set (my-table [2 1]) 'foo))
        '(fn :short-fn [] (set (my-table [2 1]) (quote foo)))))
 (pp (protect (macex1 '|$10000)))

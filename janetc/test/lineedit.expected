@@ -37,11 +37,11 @@ nil "draft" 5
 "(print" 6 @["print" "print-all" "printer" "printf"]
 "(print" 6 @["print" "print-all" "printer" "printf"]
 "(proto-sym" 10 nil
-"(qu" 3 @["quasiquote" "quote"]
+"(qu" 3 @["quasiquote" "quit" "quote"]
 "(zz" 3 nil
 "(" 1 nil
 "(proto-sym) x" 10 nil
-"(def" 4 nil
+"(de" 3 @["debug" "debug/arg-stack" "debug/break" "debug/fbreak" "debug/lineage" "debug/stack" "debug/stacktrace" "debug/step" "debug/unbreak" "debug/unfbreak" "debugger" "debugger-env" "debugger-on-status" "dec" "deep-not=" "deep=" "def" "def-" "default" "default-peg-grammar" "defdyn" "defer" "defglobal" "defmacro" "defmacro-" "defn" "defn-" "delay" "describe"]
 "  "
 a/b-c
 ("\nprint     prin      \nprintf    " 2)

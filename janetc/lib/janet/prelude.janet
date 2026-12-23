@@ -1012,8 +1012,160 @@
   (var ret nil)
   (each x (parse-all str) (set ret (eval x env)))
   ret)
-# boot.janet fills it with the dot functions of its debugger; janetc has none of them.
-(def debugger-env @{})
+(defn- fexists [path] (= :file (os/stat path :mode)))
+# The dot functions of the debugger, which boot.janet takes out of its root environment.
+(defn- .fiber
+  []
+  (dyn :fiber))
+(defn- .signal
+  []
+  (dyn :signal))
+(defn- .stack
+  []
+  (print)
+  (with-dyns [*err-color* false] (debug/stacktrace (.fiber) (.signal) ""))
+  (print))
+(defn- .frame
+  [&opt n]
+  (def stack (debug/stack (.fiber)))
+  (in stack (or n 0)))
+(defn- .locals
+  [&opt n]
+  (get (.frame n) :locals))
+(defn- .fn
+  [&opt n]
+  (in (.frame n) :function))
+(defn- .slots
+  [&opt n]
+  (in (.frame n) :slots))
+(defn- .slot
+  [&opt nth frame-idx]
+  (in (.slots frame-idx) (or nth 0)))
+(defn- .disasm
+  [&opt n]
+  (def frame (.frame n))
+  (def func (frame :function))
+  (disasm func))
+(defn- .bytecode
+  [&opt n]
+  ((.disasm n) :bytecode))
+(defn- .ppasm
+  [&opt n]
+  (def frame (.frame n))
+  (def func (frame :function))
+  (def dasm (disasm func))
+  (def bytecode (in dasm :bytecode))
+  (def pc (frame :pc))
+  (def sourcemap (in dasm :sourcemap))
+  (var last-loc [-2 -2])
+  (eprint "\n  signal:     " (.signal))
+  (eprint "  status:     " (fiber/status (.fiber)))
+  (eprint "  function:   " (get dasm :name "<anonymous>") " [" (in dasm :source "") "]")
+  (when-let [constants (dasm :constants)]
+    (eprintf "  constants:  %.4q" constants))
+  (eprintf "  slots:      %.4q\n" (frame :slots))
+  (when-let [src-path (in dasm :source)]
+    (when (and (fexists src-path)
+               sourcemap)
+      (defn dump
+        [src cur]
+        (def offset 5)
+        (def beg (max 1 (- cur offset)))
+        (def lines (array/concat @[""] (string/split "\n" src)))
+        (def end (min (+ cur offset) (length lines)))
+        (def digits (inc (math/floor (math/log10 end))))
+        (def fmt-str (string "%" digits "d: %s"))
+        (for i beg end
+          (eprin " ")
+          (eprin (if (= i cur) "> " "  "))
+          (eprintf fmt-str i (get lines i))))
+      (let [[sl _] (sourcemap pc)]
+        (dump (slurp src-path) sl)
+        (eprint))))
+  (def padding (string/repeat " " 20))
+  (loop [i :range [0 (length bytecode)]
+         :let [instr (bytecode i)]]
+    (eprin (if (= (tuple/type instr) :brackets) "*" " "))
+    (eprin (if (= i pc) "> " "  "))
+    (eprinf "%.20s" (string (string/join (map string instr) " ") padding))
+    (when sourcemap
+      (let [[sl sc] (sourcemap i)
+            loc [sl sc]]
+        (when (not= loc last-loc)
+          (set last-loc loc)
+          (eprin " # line " sl ", column " sc))))
+    (eprint))
+  (eprint))
+(defn- .breakall
+  [&opt n]
+  (def fun (.fn n))
+  (def bytecode (.bytecode n))
+  (forv i 0 (length bytecode)
+    (debug/fbreak fun i))
+  (eprint "set " (length bytecode) " breakpoints in " fun))
+(defn- .clearall
+  [&opt n]
+  (def fun (.fn n))
+  (def bytecode (.bytecode n))
+  (forv i 0 (length bytecode)
+    (debug/unfbreak fun i))
+  (eprint "cleared " (length bytecode) " breakpoints in " fun))
+(defn- .source
+  [&opt n]
+  (def frame (.frame n))
+  (def s (frame :source))
+  (def all-source (slurp s))
+  (eprint "\n" all-source "\n"))
+(defn- .break
+  []
+  (def frame (.frame))
+  (def fun (frame :function))
+  (def pc (frame :pc))
+  (debug/fbreak fun pc)
+  (eprint "set breakpoint in " fun " at pc=" pc))
+(defn- .clear
+  []
+  (def frame (.frame))
+  (def fun (frame :function))
+  (def pc (frame :pc))
+  (debug/unfbreak fun pc)
+  (eprint "cleared breakpoint in " fun " at pc=" pc))
+(defn- .next
+  [&opt n]
+  (var res nil)
+  (forv i 0 (or n 1)
+    (set res (resume (.fiber))))
+  res)
+(defn- .nextc
+  [&opt n]
+  (.clear)
+  (.next n))
+(defn- .step
+  [&opt n]
+  (var res nil)
+  (forv i 0 (or n 1)
+    (set res (debug/step (.fiber))))
+  res)
+(def debugger-env
+  @{'.fiber @{:doc "(.fiber)\n\nGet the current fiber being debugged." :value .fiber}
+    '.signal @{:doc "(.signal)\n\nGet the current signal being debugged." :value .signal}
+    '.stack @{:doc "(.stack)\n\nPrint the current fiber stack." :value .stack}
+    '.frame @{:doc "(.frame &opt n)\n\nShow a stack frame" :value .frame}
+    '.locals @{:doc "(.locals &opt n)\n\nShow local bindings" :value .locals}
+    '.fn @{:doc "(.fn &opt n)\n\nGet the current function." :value .fn}
+    '.slots @{:doc "(.slots &opt n)\n\nGet an array of slots in a stack frame." :value .slots}
+    '.slot @{:doc "(.slot &opt nth frame-idx)\n\nGet the value of the nth slot." :value .slot}
+    '.disasm @{:doc "(.disasm &opt n)\n\nGets the assembly for the current function." :value .disasm}
+    '.bytecode @{:doc "(.bytecode &opt n)\n\nGet the bytecode for the current function." :value .bytecode}
+    '.ppasm @{:doc "(.ppasm &opt n)\n\nPretty prints the assembly for the current function." :value .ppasm}
+    '.breakall @{:doc "(.breakall &opt n)\n\nSet breakpoints on all instructions in the current function." :value .breakall}
+    '.clearall @{:doc "(.clearall &opt n)\n\nClear all breakpoints on the current function." :value .clearall}
+    '.source @{:doc "(.source &opt n)\n\nShow the source code for the function being debugged." :value .source}
+    '.break @{:doc "(.break)\n\nSet breakpoint at the current pc." :value .break}
+    '.clear @{:doc "(.clear)\n\nClear the current breakpoint." :value .clear}
+    '.next @{:doc "(.next &opt n)\n\nGo to the next breakpoint." :value .next}
+    '.nextc @{:doc "(.nextc &opt n)\n\nGo to the next breakpoint, clearing the current breakpoint." :value .nextc}
+    '.step @{:doc "(.step &opt n)\n\nExecute the next n instructions." :value .step}})
 (defn debugger
   [fib &opt level]
   (default level 1)
@@ -1090,6 +1242,7 @@
     (set exit-fiber y))
   (unless f
     (error (string "could not find file " path)))
+  (janetc/debugged-file! path)
   (def nenv
     (run-context {:env env
                   :chunks chunks
@@ -1188,7 +1341,6 @@
 # ---- modules (boot.janet) ------------------------------------------------------------
 # boot.janet's. module/cache and module/loading are the runtime's, which an import that is
 # compiled into the program shares with these functions (lib/janet/runtime.sls).
-(defn- fexists [path] (= :file (os/stat path :mode)))
 (defn- check-dyn-relative [x] (if (string/has-prefix? "@" x) x))
 (defn- check-relative [x] (if (string/has-prefix? "." x) x))
 (defn- check-preloadable [x] (if-not (or (string/has-prefix? "/" x) (string/find "." x) (string/find "@" x)) x))

@@ -6,7 +6,8 @@
 ;; uses disasm or marshal records the source form of each of its top-level functions (see lower-fn and
 ;; jfn-source! in the runtime); the first disasm of such a function compiles that form here,
 ;; as Janet would have, into a funcdef the runtime's asm/disasm/interpreter already handle.
-;; The compiler runs it over each top-level form too (dropped-operations). Of the programs, only
+;; The compiler runs it over each top-level form too (dropped-operations). Code evaluated under
+;; (dyn :debug) runs as its bytecode (compile-thunk). Of the programs, only
 ;; those that disassemble, marshal or evaluate code import this library.
 ;;
 ;; This is a port of compile.c (scopes, slots, symbol resolution, calls, symbol and source
@@ -23,11 +24,11 @@
 ;; specialised code and calls to other functions get no arity checks; lints are not kept.
 (library (janetc bytecode)
   (export janetc-bytecode-install! janetc-compile-function janetc-dropped-install!)
-  (import (except (chezscheme) map) (janet runtime) (rename (only (janetc lower) map-in-order form-children core-sym core-public core-macro-name special-macro? set-find-dropped! core-name? bt indexed->list idempotent? expand-match janetc-global jgensym $curenv)
+  (import (except (chezscheme) map) (janet runtime) (rename (only (janetc lower) map-in-order form-children core-sym core-public core-macro-name special-macro? set-find-dropped! core-name? bt indexed->list idempotent? expand-match janetc-global $curenv defn-attrs set-compile-bytecode!)
                                                               (map-in-order map)))
 
   (define (janetc-bytecode-install!) (set-bc-native-compiler! janetc-compile-function))
-  (define (janetc-dropped-install!) (set-find-dropped! dropped-operations))
+  (define (janetc-dropped-install!) (set-find-dropped! dropped-operations) (set-compile-bytecode! compile-thunk))
 
   ;; ---- opcodes (bytecode.c janet_instructions order) ----
   (define-syntax defops
@@ -131,7 +132,9 @@
     (fields (mutable name) (mutable source) (mutable arity) (mutable min-arity) (mutable max-arity)
             (mutable vararg) (mutable structarg) (mutable namedargs) (mutable named-count)
             (mutable slotcount) (mutable bytecode) (mutable constants) (mutable defs)
-            (mutable envs) (mutable sourcemap) (mutable symbolmap) (mutable closure-bitset)))
+            (mutable envs) (mutable sourcemap) (mutable symbolmap) (mutable closure-bitset)
+            symbols?     ; whether it had a symbolmap before the optimizer, which may empty it
+            upnames))    ; (env slot name) of the enclosing functions' locals in scope where it is made
 
   (define cur-scope #f)
   (define buf (make-vector 64 0))
@@ -170,8 +173,9 @@
       (when (> reg #xFFFF) (bc-error "ran out of internal registers"))
       reg))
   (define (allocnear tag) (ra-temp! (cur-ra) tag))
-  (define (fn-scope)
-    (let loop ([s cur-scope]) (if (or (not s) (flag? (scope-flags s) SCOPE-FUNCTION)) s (loop (scope-parent s)))))
+  (define (fn-scope) (fn-scope-of cur-scope))
+  (define (fn-scope-of scope)
+    (let loop ([s scope]) (if (or (not s) (flag? (scope-flags s) SCOPE-FUNCTION)) s (loop (scope-parent s)))))
   (define (janet-equal? a b)
     (and (eq? (number? a) (number? b))
          (or (not (number? a)) (eq? (exact? a) (exact? b)))
@@ -370,7 +374,7 @@
                     [else
                      (let ([original scope])
                        (sympair-keep-set! pair #t)
-                       (let ([fs (let up ([s scope]) (if (or (not s) (flag? (scope-flags s) SCOPE-FUNCTION)) s (up (scope-parent s))))])
+                       (let ([fs (fn-scope-of scope)])
                          (unless fs (bc-error "invalid scopes"))
                          (scope-flags-set! fs (fxior (scope-flags fs) SCOPE-ENV))
                          (ra-touch! (scope-ua fs) (slot-index ret))
@@ -489,6 +493,12 @@
     (let ([b (global-binding name)])
       (case (car b) [(macro) (cdr b)] [(special) 'special] [else #f])))
 
+  ;; A name for a local of a macro's expansion, as gensym makes them. The forms compiled hold
+  ;; names gensym made as the program was built, so these start far from its first.
+  (define symbols-made (expt 62 5))
+  (define (fresh-symbol)
+    (set! symbols-made (+ symbols-made 1))
+    (gensym-symbol symbols-made))
   ;; compile.c macroexpand1: (values expanded? form special)
   (define (macroexpand1 x)
     (define (expand-special name x)
@@ -496,20 +506,31 @@
         ;; (++ x) and the like: the operation is the macro form's.
         (when (and finding (memq name '(++ -- += -= *= /=))) (hashtable-set! (analysis-origins finding) (caddr y) x))
         y))
+    ;; boot.janet's defn and its kin, with the metadata a definition that runs records.
+    (define (expand-defn name x)
+      (let ([fname (cadr x)])
+        `(def ,fname
+           ,@(if (memq name '(defmacro defmacro-)) (list ($kw "macro")) '())
+           ,@(if (memq name '(defn- defmacro-)) (list ($kw "private")) '())
+           ,@(defn-attrs x)
+           (fn ,fname ,@(let loop ([l (cddr x)]) (if (or (pair? (car l)) (null? (car l)) (vector? (car l))) l (loop (cdr l))))))))
+    ;; A bracketed tuple has a position too.
+    (when (or (pair? x) (and (vector? x) (fx> (vector-length x) 0)))
+      (let ([m (form-map x)]) (when m (set! cur-line (vector-ref m 0)) (set! cur-col (vector-ref m 1)))))
     (if (not (pair? x))
         (values #f x #f)
         (begin
-          (let ([m (form-map x)]) (when m (set! cur-line (vector-ref m 0)) (set! cur-col (vector-ref m 1))))
           (let ([head (car x)])
             (cond
               [(not (symbol? head)) (values #f x #f)]
               [(special-form head) => (lambda (s) (values #f x s))]
               [(eq? head '%%core) (values #t (cons (core-sym (cadr x)) (cddr x)) #f)]
-              [finding
-               (let-values ([(kind y) ((analysis-expand finding) x)])
+              [(or finding expander)
+               (let-values ([(kind y) ((if finding (analysis-expand finding) expander) x)])
                  (case kind
                    [(macro) (values #t y #f)]
-                   [(special) (values #t (expand-special y x) #f)]
+                   [(special)
+                    (values #t (if (and expander (memq y '(defn defn- defmacro defmacro-))) (expand-defn y x) (expand-special y x)) #f)]
                    [else (values #f x #f)]))]
               [else
                (let ([m (macro-binding head)])
@@ -557,6 +578,14 @@
           (set! guard-depth (+ guard-depth 1))
           ret))))
 
+  ;; (env slot name) for those of syms, function s's named locals, that scope's function reaches
+  ;; through its environment for s.
+  (define (env-names scope s syms)
+    (let loop ([es (scope-envs scope)] [j 0])
+      (cond [(null? es) '()]
+            [(eq? (fn-scope-of (envref-scope (car es))) s)
+             (map (lambda (p) (list j (slot-index (sympair-slot p)) (sympair-sym p))) (filter sympair-sym syms))]
+            [else (loop (cdr es) (+ j 1))])))
   ;; compile.c janetc_pop_funcdef
   (define (pop-funcdef! name)
     (let* ([scope cur-scope]
@@ -593,10 +622,17 @@
                              (if (sympair-death p) (- (sympair-death p) start) len)
                              (slot-index (sympair-slot p)) (sympair-sym2 p)))
                    (filter sympair-sym2 (scope-syms scope))))]
+           ;; The symbolmap leaves out the locals of a block (do, let) that a closure captured.
+           [upnames
+            (let up ([s (scope-parent scope)] [seen '()])
+              (cond [(not s) '()]
+                    [(flag? (scope-flags s) SCOPE-FUNCTION)
+                     (append (env-names scope s (append (scope-syms s) seen)) (up (scope-parent s) '()))]
+                    [else (up (scope-parent s) (append (scope-syms s) seen))]))]
            [def (make-fdef (and name (symbol->string name)) cur-source 0 0 0 #f #f #f 0 slotcount code
                            (list->vector (scope-consts scope)) (list->vector (scope-defs scope))
                            (list->vector (map envref-envindex (scope-envs scope)))
-                           smap (list->vector locals) clobits)])
+                           smap (list->vector locals) clobits (pair? locals) upnames)])
       (set! nbuf start)
       (pop-scope!)
       def))
@@ -791,19 +827,50 @@
   (define (varleaf sym s attr)
     (if (flag? (scope-flags cur-scope) SCOPE-TOP)
         (let ([ref (cslot (list->jarray '()))])
-          (unless finding (bc-error "top-level var is not compiled"))
-          (define-top! sym (cons 'var (slot-constant ref)))
-          (slot-flags-set! ref (fxand (fxior (slot-flags ref) SLOT-REF SLOT-NAMED SLOT-MUTABLE SLOTTYPE-ANY) (fxnot SLOT-CONSTANT)))
-          (copy! ref s)
+          (cond [expander
+                 (let-values ([(kind old) (janetc-global sym cur-env)])
+                   (if (and (redef?) (eq? kind 'var) (not (jtruthy ($get (binding-entry sym) ($kw "redef")))))
+                       (slot-constant-set! ref old)
+                       ($array/push (slot-constant ref) jnil)))
+                 (let ([e (attr-entry attr)])
+                   ($put e ($kw "ref") (slot-constant ref))
+                   ($put e ($kw "source-map") (source-position))
+                   ($put cur-env sym e))]
+                [finding (define-top! sym (cons 'var (slot-constant ref)))]
+                [else (bc-error "top-level var is not compiled")])
+          (emit-ssu! PUTI ref s 0 #f)
           #t)
         (namelocal! sym SLOT-MUTABLE s (local-def-flags attr))))
+  ;; A binding's entry with the metadata, and the position its :source-map gives.
+  (define (attr-entry attr)
+    (let ([e ($make-table)])
+      (for-each (lambda (a) ($put e (if (string? (car a)) ($kw (car a)) (car a)) (cdr a))) (reverse attr))
+      e))
+  (define (source-position) (vector cur-source cur-line cur-col))
+  (define (redef?) (jtruthy ($get cur-env ($kw "redef"))))
+  (define (binding-entry sym) (let ([e ($get cur-env sym)]) (if (jtable? e) e ($make-table))))
   (define (defleaf sym s attr)
     (if (flag? (scope-flags cur-scope) SCOPE-TOP)
-        (begin
-          (unless finding (bc-error "top-level def is not compiled"))
-          (define-top! sym (cons 'def unknown-constant))
-          (emit-sss! PUT (cslot ($make-table)) (cslot ($kw "value")) s #f)
-          #t)
+        (if expander
+            (let ([e (attr-entry attr)])
+              ($put e ($kw "source-map") (source-position))
+              (cond [(redef?)
+                     (let* ([old (binding-entry sym)]
+                            [ref (if (and (jtruthy ($get old ($kw "redef"))) (jarray? ($get old ($kw "ref"))))
+                                     ($get old ($kw "ref"))
+                                     (list->jarray (list jnil)))])
+                       ($put e ($kw "redef") #t)
+                       ($put e ($kw "ref") ref)
+                       (emit-ssu! PUTI (cslot ref) s 0 #f))]
+                    [else (emit-sss! PUT (cslot e) (cslot ($kw "value")) s #f)])
+              (namelocal! sym 0 s (local-def-flags attr))
+              ($put cur-env sym e)
+              #t)
+            (begin
+              (unless finding (bc-error "top-level def is not compiled"))
+              (define-top! sym (cons 'def unknown-constant))
+              (emit-sss! PUT (cslot ($make-table)) (cslot ($kw "value")) s #f)
+              #t))
         (namelocal! sym 0 s (local-def-flags attr))))
   (define (sp-def opts argv)
     (let* ([attr (handleattr "def" argv)]
@@ -1219,7 +1286,7 @@
          (cond [(null? cs) jnil] [(null? (cdr cs)) (car cs)] [else `(if ,(car cs) ,(cadr cs) ,(aux (cddr cs)))]))]
       [(case)
        (need 1)
-       (let* ([dispatch (car args)] [atm (idempotent? dispatch)] [sym (if atm dispatch (jgensym))] [eqf (global-value '=)]
+       (let* ([dispatch (car args)] [atm (idempotent? dispatch)] [sym (if atm dispatch (fresh-symbol))] [eqf (global-value '=)]
               [body (let aux ([cs (cdr args)])
                       (cond [(null? cs) jnil] [(null? (cdr cs)) (car cs)]
                             [else `(if (,eqf ,sym ,(car cs)) ,(cadr cs) ,(aux (cddr cs)))]))])
@@ -1234,7 +1301,7 @@
                    (loop (- i 1)
                          (cond [(= i (- (length args) 1)) v]
                                [(idempotent? v) `(if ,v ,ret ,v)]
-                               [else (let ([s (jgensym)]) `(if (def ,s ,v) ,ret ,s))]))))))]
+                               [else (let ([s (fresh-symbol)]) `(if (def ,s ,v) ,ret ,s))]))))))]
       [(or)
        (if (null? args)
            jnil
@@ -1245,7 +1312,7 @@
                    (loop (- i 1)
                          (if (idempotent? fi)
                              `(if ,fi ,fi ,ret)
-                             (let ([s (jgensym)]) `(do (def ,s ,fi) (if ,s ,s ,ret)))))))))]
+                             (let ([s (fresh-symbol)]) `(do (def ,s ,fi) (if ,s ,s ,ret)))))))))]
       [(let)
        (need 1)
        (let ([b (let ([x (car args)]) (if (vector? x) (vector->list x) x))])
@@ -1257,17 +1324,17 @@
        `(set ,(car args) (,(global-value (case name [(+=) '+] [(-=) '-] [(*=) '*] [else '/])) ,(car args) ,@(cdr args)))]
       [(repeat)
        (need 1)
-       (let ([iter (jgensym)])
+       (let ([iter (fresh-symbol)])
          `(do (var ,iter ,(car args)) (while (,(global-value '>) ,iter 0) ,@(cdr args) (set ,iter (,(global-value '-) ,iter 1)))))]
       [(for)
        (need 3)
-       (let ([i (jgensym)] [s (jgensym)])
+       (let* ([i (fresh-symbol)] [s (fresh-symbol)])
          `(do (var ,i ,(cadr args)) (def ,s ,(caddr args))
               (while (,(global-value '<) ,i ,s) (def ,(car args) ,i) ,@(cdddr args) (set ,i (,(global-value '+) ,i 1)))))]
       [(each eachk eachp)
        (need 2)
-       (let* ([binding (car args)] [inx (cadr args)] [k (jgensym)]
-              [ds (if (idempotent? inx) inx (jgensym))]
+       (let* ([binding (car args)] [inx (cadr args)] [k (fresh-symbol)]
+              [ds (if (idempotent? inx) inx (fresh-symbol))]
               [nextf (global-value 'next)] [inf (global-value 'in)])
          `(do ,(if (eq? ds inx) jnil `(def ,ds ,inx))
               (var ,k (,nextf ,ds ,jnil))
@@ -1311,14 +1378,14 @@
       [(loop) (need 1) (loop1 (cdr args) (car args) 0)]
       [(seq catseq)
        (need 1)
-       (let ([acc (jgensym)])
+       (let ([acc (fresh-symbol)])
          `(do (def ,acc ,(list->jarray '()))
               (as-macro ,(bc-mac 'loop) ,(car args)
                         (,(global-value (if (eq? name 'seq) 'array/push 'array/concat)) ,acc (do ,@(cdr args))))
               ,acc))]
       [(tabseq)
        (need 2)
-       (let ([acc (jgensym)])
+       (let ([acc (fresh-symbol)])
          `(do (def ,acc ,($make-table))
               (as-macro ,(bc-mac 'loop) ,(car args) (,(global-value 'put) ,acc ,(cadr args) (do ,@(cddr args))))
               ,acc))]
@@ -1349,7 +1416,7 @@
       (let* ([b (indexed->list (car c))]
              [err (if (pair? b) (car b) jnil)]
              [fib (if (and (pair? b) (pair? (cdr b))) (cadr b) jnil)]
-             [r (jgensym)] [f (jgensym)])
+             [r (fresh-symbol)] [f (fresh-symbol)])
         `(let ,(bt f `(,(global-value 'fiber/new) (fn ,($kw "try") ,(bt) ,body) ,($kw "ie"))
                    r `(,(global-value 'resume) ,f))
            (if (,(global-value '=) (,(global-value 'fiber/status) ,f) ,($kw "error"))
@@ -1358,7 +1425,7 @@
                    ,@(cdr c))
                ,r)))))
   (define (for-var-template i start stop step comparison delta body)
-    (let* ([s (jgensym)] [st (if (idempotent? step) step (jgensym))]
+    (let* ([s (fresh-symbol)] [st (if (idempotent? step) step (fresh-symbol))]
            [loop-body `(while (,comparison ,i ,s) ,@body (set ,i (,delta ,i ,st)))])
       `(do (var ,i ,start)
            (def ,s ,stop)
@@ -1373,7 +1440,7 @@
                         [(1) (if (eq? kind 'range) (values 0 a 1) (values a 0 1))]
                         [(2) (values a b 1)]
                         [else (values a b c)])])
-          (let ([i (jgensym)])
+          (let ([i (fresh-symbol)])
             (for-var-template i start stop step (global-value comparison) (global-value op)
                               (list `(def ,binding ,i) rest)))))))
   (define (loop1 body head i)
@@ -1391,7 +1458,7 @@
                     [(string=? m "after") `(do ,rest ,verb ,jnil)]
                     [(string=? m "before") `(do ,verb ,rest ,jnil)]
                     [(string=? m "repeat")
-                     (let ([iter (jgensym)])
+                     (let ([iter (fresh-symbol)])
                        `(do (var ,iter ,verb) (while (,(global-value '>) ,iter 0) ,rest (as-macro ,(bc-mac '--) ,iter))))]
                     [(string=? m "when") `(as-macro ,(bc-mac 'when) ,verb ,rest)]
                     [(string=? m "unless") `(as-macro ,(bc-mac 'unless) ,verb ,rest)]
@@ -1407,12 +1474,12 @@
                     [(string=? v "pairs") (expand-janet-macro 'eachp (list binding object rest))]
                     [(string=? v "in") (expand-janet-macro 'each (list binding object rest))]
                     [(string=? v "iterate")
-                     (let ([it (jgensym)])
+                     (let ([it (fresh-symbol)])
                        `(do (var ,it ,jnil) (while (set ,it ,object) (def ,binding ,it) ,rest)))]
                     [else (bc-error "unexpected loop verb ~a" ($describe verb))])))))))
   ;; short-fn renames $-symbols with Janet's own macex (from the prelude), as boot.janet does.
   (define (expand-short-fn arg name)
-    (let* ([max-seen -1] [vararg #f] [prefix (symbol->string (jgensym))]
+    (let* ([max-seen -1] [vararg #f] [prefix (symbol->string (fresh-symbol))]
            [on-binding
             (lambda (x)
               (let ([str (symbol->string x)])
@@ -1730,13 +1797,13 @@
                 (fdef-vararg d) (fdef-structarg d) (and (fdef-namedargs d) (fdef-named-count d))
                 (fdef-slotcount d) (fdef-bytecode d) (fdef-constants d)
                 (vector-map ->bcdef (fdef-defs d)) (fdef-envs d) (fdef-sourcemap d)
-                (and (> (vector-length (fdef-symbolmap d)) 0) (fdef-symbolmap d))
+                (and (fdef-symbols? d) (fdef-symbolmap d))
                 (let ([b (fdef-closure-bitset d)])
                   (and b (let ([n (+ 1 (bitwise-arithmetic-shift-right (- (max 1 (fdef-slotcount d)) 1) 5))])
                            (let ([v (make-vector n 0)])
                              (do ([i 0 (+ i 1)]) ((= i n) v)
                                (vector-set! v i (bitwise-bit-field b (* 32 i) (* 32 (+ i 1)))))))))
-                #f))
+                #f (fdef-upnames d)))
   ;; The funcdef of `target` with, for marshal, the frame size of the function each of its
   ;; environments belongs to (Janet sizes a closure's funcenv by that function's slotcount).
   (define (->bcdef/envsizes root target)
@@ -1784,7 +1851,7 @@
                                    [else (let ([e ($curenv)]) (if (jtable? e) e $root-env))])]
                     [cur-globals globals]
                     [cur-source (let ([s (if (pair? source) (cdr source) source)]) (if (string? s) s jnil))] [cur-line -1] [cur-col -1]
-                    [guard-depth 1024]
+                    [guard-depth 1024] [expander #f]
                     [target-fn (and nested (follow-path form path))] [target-def #f])
           (when (and nested (not (pair? target-fn))) (bc-error "nested function form not found"))
           (push-scope! (fxior SCOPE-FUNCTION SCOPE-TOP) "root")
@@ -1795,6 +1862,22 @@
                      (if (pair? defs) (->bcdef/envsizes (car (last-pair defs)) target-def) (->bcdef target-def))))
               (let ([defs (scope-defs cur-scope)])
                 (and (pair? defs) (->bcdef (car (last-pair defs))))))))))
+
+  ;; The function of a form (janet_compile), run as bytecode, for code whose instructions the
+  ;; debugger is to see. (janetc lower) has found it to compile; #f for a form this compiler
+  ;; cannot take. expand: as for dropped-operations.
+  (define (compile-thunk form expand env source)
+    (guard (c [#t (when (getenv "JANETC_BYTECODE_TRACE")
+                    (display-condition c (current-error-port)) (newline (current-error-port)))
+                  #f])
+      (fluid-let ([cur-scope #f] [buf (make-vector 64 0)] [mapbuf (make-vector 64 #f)] [nbuf 0]
+                  [cur-env env] [cur-globals #f] [finding #f] [target-fn #f] [target-def #f] [expander expand]
+                  [cur-source (if (string? source) source jnil)] [cur-line -1] [cur-col -1] [guard-depth 1024])
+        (push-scope! (fxior SCOPE-FUNCTION SCOPE-TOP) "root")
+        (value (make-fopts (fxior FOPTS-TAIL SLOTTYPE-ANY) (nil-slot)) form)
+        (let ([def (pop-funcdef! 'thunk)])
+          (optimize! def)
+          (bc-make-function (->bcdef def) '#())))))
 
   ;; ---- operations Janet drops ----
   ;; Its optimizer (movopt-full!) removes an instruction whose result nothing reads, even one
@@ -1812,6 +1895,8 @@
             (mutable tops))            ; the names the form has defined at top level
     (nongenerative))
   (define finding #f)
+  ;; The expander (as analysis's) while a form that is to run as bytecode is compiled.
+  (define expander #f)
   (define (define-top! sym b) (analysis-tops-set! finding (cons (cons sym b) (analysis-tops finding))))
   (define (unknown-constant . args) (void))
   (define (check-known! s)
@@ -1841,7 +1926,7 @@
                   '()])
       (fluid-let ([cur-scope #f] [buf (make-vector 64 0)] [mapbuf (make-vector 64 #f)] [nbuf 0]
                   [cur-source ""] [cur-line -1] [cur-col -1] [guard-depth 1024] [target-fn #f]
-                  [finding (make-analysis expand global (make-eq-hashtable) (make-eq-hashtable) '() '())])
+                  [expander #f] [finding (make-analysis expand global (make-eq-hashtable) (make-eq-hashtable) '() '())])
         (push-scope! (fxior SCOPE-FUNCTION SCOPE-TOP) "root")
         (value (make-fopts (fxior FOPTS-TAIL SLOTTYPE-ANY) (nil-slot)) form)
         (let ([ops (analysis-ops finding)] [kept (make-eq-hashtable)] [live (make-eq-hashtable)])
