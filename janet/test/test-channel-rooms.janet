@@ -32,6 +32,7 @@
 
 (def updates @[])
 (var next-id 1000)
+(var queued-lag 0) # seconds the mock takes to answer a waiting line's post
 (def id-of-md @{}) # markdown sent -> the message id the mock gave it
 (def tg
   (channel-mock/start
@@ -49,6 +50,7 @@
         (do (def id (++ next-id))
           (when-let [md (get-in req [:json "rich_message" "markdown"])]
             (put id-of-md md (or (get-in req [:json "message_id"]) id)))
+          (when (string/find "Queued" (get-in req [:json "rich_message" "html"] "")) (ev/sleep queued-lag))
           [200 @{"ok" true "result" @{"message_id" id}}])
         [200 @{"ok" true "result" true}]))))
 
@@ -311,6 +313,9 @@
   (def was (host :max-concurrent-turns))
   # No slot free: the ask waits on the line, written down as it waits.
   (put host :max-concurrent-turns 0)
+  # The stop comes while the line is still being posted: it edits that line,
+  # and posts no second one.
+  (set queued-lag 0.5)
   (deliver (message 70 "summarize the logs"))
   (check (wait-until |(store/state-get (organism/store) "channel-telegram" "queued-asks") 10) "the waiting ask is written down")
   (def kept (json/decode (store/state-get (organism/store) "channel-telegram" "queued-asks")))
@@ -322,6 +327,9 @@
   # The stop: the line says the ask waits on, and it stays written down
   # with the line it shows.
   ((k 'hold-queued-lines) host)
+  (set queued-lag 0)
+  (check (not (some |(string/find "the bot stopped before this ran" (get-in $ [:json "rich_message" "html"] "")) (channel-mock/calls tg "/sendRichMessage")))
+         "no second line is posted")
   (def line (get-in (json/decode (store/state-get (organism/store) "channel-telegram" "queued-asks")) [0 "status"]))
   (check line "the line it shows is written down")
   (check (find |(and (= line (string (get-in $ [:json "message_id"]))) (string/find "the bot stopped before this ran" (get-in $ [:json "rich_message" "html"] "")))

@@ -344,26 +344,33 @@
       (put card-details (first card-details-order) nil)
       (array/remove card-details-order 0))))
 
+(defn- deliver-card "One card of LANE's DIGEST, as its plan asks for now." [host lane digest]
+  (def now (util/now-ms))
+  (def controls (line-controls lane digest))
+  (def [kind card] (digest-status-plan digest now :min-update-ms (host :status-update-ms) :controls controls))
+  (unless (= kind :skip)
+    (digest-status-attempted digest now :controls controls)
+    (case kind
+      :post (let [r (post-card host lane card controls)
+                  id (and r (r :ok) ((get-in host [:platform :message-id-of]) (r :body)))]
+              # The card is the lane's: a reply to it, or a reaction on it, finds the lane.
+              (when id (bind-addresses host lane (lane :target) [(string id)]))
+              (cond (and r (r :ok)) (digest-status-delivered digest card id (card-media host r))
+                    (and r (< 0 (r :status) 500) (not= 429 (r :status))) (digest-status-refused digest card)))
+      :edit (let [r (edit-card host lane (digest :status-id) card "card edit" controls)]
+              (cond (and r (r :ok)) (digest-status-delivered digest card nil (card-media host r))
+                    (and r ((get-in host [:platform :edit-spent?]) r)) (digest-status-edit-spent digest now))))))
+
 (defn flush-card
-  "Worker: deliver the card the digest's plan asks for now, if any."
+  "Worker, or a stopping host: deliver the card the digest's plan asks for
+  now, if any, once the one on its way has landed: a card still being posted
+  has no address to edit yet, and would be posted twice."
   [host lane]
   (def digest (lane :digest))
   (when digest
-    (def now (util/now-ms))
-    (def controls (line-controls lane digest))
-    (def [kind card] (digest-status-plan digest now :min-update-ms (host :status-update-ms) :controls controls))
-    (unless (= kind :skip)
-      (digest-status-attempted digest now :controls controls)
-      (case kind
-        :post (let [r (post-card host lane card controls)
-                    id (and r (r :ok) ((get-in host [:platform :message-id-of]) (r :body)))]
-                # The card is the lane's: a reply to it, or a reaction on it, finds the lane.
-                (when id (bind-addresses host lane (lane :target) [(string id)]))
-                (cond (and r (r :ok)) (digest-status-delivered digest card id (card-media host r))
-                      (and r (< 0 (r :status) 500) (not= 429 (r :status))) (digest-status-refused digest card)))
-        :edit (let [r (edit-card host lane (digest :status-id) card "card edit" controls)]
-                (cond (and r (r :ok)) (digest-status-delivered digest card nil (card-media host r))
-                      (and r ((get-in host [:platform :edit-spent?]) r)) (digest-status-edit-spent digest now)))))))
+    (while (digest :delivering) (ev/sleep 0.02))
+    (put digest :delivering true)
+    (defer (put digest :delivering nil) (deliver-card host lane digest))))
 
 (defn lane-empty-thread
   "The origin of a thread the kit opened for LANE's ask that nothing but
