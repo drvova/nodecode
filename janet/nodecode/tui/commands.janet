@@ -984,6 +984,9 @@
   (var found @[])
   (var answered nil)
   (var asking nil)
+  # The list's first read is out; an Enter pressed meanwhile waits for it.
+  (var reading true)
+  (var early nil)
   (def here (string/trimr (m/session-directory model) "/\\"))
   (def d (dialog/open-picker-dialog model "Sessions" @[]
                                     (fn [model sid]
@@ -1122,7 +1125,10 @@
                        (put d :detail-width width)
                        (unless (empty? entries)
                          (lay-out model (dialog/picker-highlighted-value d))))))
+  (def still "Still reading the sessions")
+  (defn say-reading [model] (when reading (composer/show-status model still :about d)))
   (put d :on-rename (fn [model dialog]
+                      (say-reading model)
                       (when-let [r (dialog/picker-highlighted-row dialog)
                                  _ (by-id (r :value))]
                         (def sid (r :value))
@@ -1162,6 +1168,18 @@
     (table/clear texts)
     (set entries (newest-trees-first (listable-sessions (with-standby-fork model (joined-sessions newest found)) (m/session-id model) (model :prompt-stashes))))
     (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e)))
+  (put d :on-early (fn [model] (set early reading) (say-reading model)))
+  # All the search asks for is here, or could not be read: an Enter pressed
+  # before the rows opens the one session that answers it, as it would now.
+  (defn take-early [model]
+    (def pressed early)
+    (set early nil)
+    (def context (or (d :search-context) {}))
+    (def found (filter |(and (by-id ($ :value)) (not (context $))) (dialog/picker-visible-rows d)))
+    (when (= still (get (model :composer-status) :text)) (composer/show-status model nil))
+    (when (and pressed (searching?) (not (unlisted (dialog/picker-query d))) (one? (length found)))
+      (dialog/picker-reseat-selection d ((first found) :value))
+      (dialog/picker-dialog-key model (msg/key :enter))))
   # A search asks the gateway for the sessions older than the list's: one
   # call at a time, the next for what the search says by then.
   (defn look-further [model]
@@ -1172,14 +1190,23 @@
         (set asking nil)
         (when (= d (dialog/current model))
           (set answered [q n why])
+          # One that failed is asked again once the gateway is back.
+          (put d :refresh (when why
+                            (fn [model]
+                              (put d :refresh nil)
+                              (set answered nil)
+                              (look-further model)
+                              (lay-out model (dialog/picker-highlighted-value d)))))
           (take-sessions model)
           (count-tabs)
           (lay-out model (dialog/picker-highlighted-value d))
-          (look-further model)))
+          (look-further model)
+          (unless asking (take-early model))))
       (read-sessions model q
                      (fn [model es n] (set found es) (done model (or n 0) nil))
                      (fn [why] (done model 0 why)))))
   (put d :on-search (fn [dialog text]
+                      (set early nil)
                       (unless (empty? entries)
                         (look-further model)
                         (count-tabs)
@@ -1225,9 +1252,12 @@
                       (read-entries model again (fn [_] nil))
                       true)))
   (defn fill [model]
-   (put d :refresh nil)
+   (set reading true)
    (read-entries model
     (fn [model]
+      (set reading false)
+      # Kept till now: a second Enter on the row that failed asks again too.
+      (put d :refresh nil)
       # A fork open now shows where it is: the sessions above it opened.
       (open-ancestors open by-id (m/session-id model))
       # And the one left last, for the seat below.
@@ -1255,6 +1285,10 @@
       (when (and search (empty? (or (d :search) "")))
         (dialog/picker-search-mutate d search)
         (break))
+      # Under a search typed meanwhile the seat is its best match.
+      (when (searching?)
+        (unless asking (take-early model))
+        (break))
       # On the session left last, else the newest other than
       # the one open now: Enter there switches (back), where
       # the open one would do nothing. Alone, the open one
@@ -1269,7 +1303,10 @@
         other (dialog/picker-reseat-selection d (other :value))
         (find |(= (m/session-id model) ($ :value)) (dialog/picker-visible-rows d))
         (dialog/picker-reseat-selection d (m/session-id model))))
-    (fn [why] (dialog/read-failed d "Could not read the sessions" why fill))))
+    (fn [why]
+      (set reading false)
+      (dialog/read-failed d "Could not read the sessions" why fill)
+      (take-early model))))
   (fill model)
   nil)
 

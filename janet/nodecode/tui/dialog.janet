@@ -348,7 +348,8 @@
                       (filter |(and ($ :search-stays) (not (index-of $ found))) shown))
               # Rows that stay would hide that the search found nothing:
               # the no-match words head them, as an empty list says them.
-              lead (if (and (empty? found) (not (empty? stays)) (empty? (list/rank stays search picker-search-fields)))
+              # Over a read that failed nothing was looked through to say so.
+              lead (if (and (empty? found) (not (empty? stays)) (not= :again ((first stays) :value)) (empty? (list/rank stays search picker-search-fields)))
                      [(picker-row :label (no-match-label dialog) :heading true :tone :muted)]
                      [])
               out (wrapped-rows [;found ;lead ;stays] room rows (truthy? (dialog :tabs)))
@@ -386,9 +387,10 @@
 
 (defn read-failed
   "D was opened for a read that failed: its unread-row stands for what it
-  would show, on every tab, and READ (fn [model]) asks again."
+  would show, on every tab and whatever is searched for, and READ
+  (fn [model]) asks again."
   [d said why read]
-  (put d :rows @[(unread-row said why :every-tab true)])
+  (put d :rows @[(unread-row said why :every-tab true :search-stays true)])
   (put d :refresh read)
   (forget-visible-memo d))
 
@@ -3192,9 +3194,10 @@
           (dismiss-dialog model (dialog :on-cancel)))
         # Enter over no rows (a search that matches nothing, a provider with
         # no models) keeps the dialog: there is no row to take, and closing
-        # lost the words typed, or a walk's step, with nothing said.
+        # lost the words typed, or a walk's step, with nothing said.  One
+        # still reading its rows may keep the Enter for them (:on-early).
         (and (= code :enter) (not (dialog :on-toggle)) (empty? rows))
-        nil
+        (when-let [early (dialog :on-early)] (early model))
         (and (= code :enter) (dialog :unpicked))
         (composer/show-status model (no-search-typing-text model dialog) :about dialog)
         # A question takes no Enter pressed before it could be read.
