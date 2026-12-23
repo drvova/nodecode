@@ -1236,12 +1236,12 @@
             (cons "&" and_) (cons "r&" and_) (cons "|" or_) (cons "r|" or_) (cons "^" xor_) (cons "r^" xor_)
             (cons "~" (int-not kind)) (cons "<<" (op shl)) (cons ">>" (op shr))
             (cons "compare" (int-compare kind)))))
-  ;; C functions known only as methods.
-  (define method-cfuns (make-weak-eq-hashtable))
+  ;; C functions known only as methods, and the one the prelude defines, getline.
+  (define other-cfuns (make-weak-eq-hashtable))
   (define s64-methods (int-methods 's64))
   (define u64-methods (int-methods 'u64))
   (define int-methods-registered
-    (for-each (lambda (e) (hashtable-set! method-cfuns (cdr e) #t)) (append s64-methods u64-methods)))
+    (for-each (lambda (e) (hashtable-set! other-cfuns (cdr e) #t)) (append s64-methods u64-methods)))
   (define (int-method x name)
     (let ([e (assoc name (if (eq? (jint-kind x) 's64) s64-methods u64-methods))]) (and e (cdr e))))
 
@@ -2020,9 +2020,7 @@
   (define (jfn-name f)
     (or (and (procedure? f) (hashtable-ref fn-names f #f))
         (let ([info (bc-function-info f)]) (and info (car info) (string? (bcdef-name (car info))) (bcdef-name (car info))))
-        (let* ([o (and (procedure? f) (inspect/object f))]
-               [c (and o (eq? (o 'type) 'procedure) (o 'code))]
-               [n (and c (c 'name))]
+        (let* ([n (and (procedure? f) (($primitive $code-name) (($primitive $closure-code) f)))]
                [len (if (string? n) (string-length n) 0)])
           (cond [(and (fx> len 2) (char=? (string-ref n 0) #\$) (char=? (string-ref n 1) #\:)) (shown-name n 2)]
                 ;; A closure is "%janet-envs-N name" (see lower.sls, build-lambda).
@@ -3018,18 +3016,19 @@
   (define (jkeep-locals!) (set! keep-locals? #t))
   (define (jkeep-locals?) keep-locals?)
   ;; Whether a tail call of the procedure f replaces the caller's frame, as it does for a
-  ;; function, or f runs in that frame, as a C function. The name of a program's function, as
-  ;; lower.sls makes it, tells without a look into the registry.
+  ;; function, or f runs in that frame, as a C function.
   (define-syntax jtail-callee?
     (syntax-rules () [(_ f) (or (eq? (($primitive 3 $closure-code) f) tail-code) (find-tail-callee f))]))
   (define (find-tail-callee f)
     (and (not (eq? f tail-cfun))
-         (let* ([code (($primitive $closure-code) f)] [n (($primitive $code-name) code)])
-           (cond [(and (string? n) (fx> (string-length n) 1)
-                       (or (and (char=? (string-ref n 0) #\$) (char=? (string-ref n 1) #\:)) (char=? (string-ref n 0) #\%)))
-                  (set! tail-code code) #t]
-                 [($cfunction? f) (set! tail-cfun f) #f]
-                 [else #t]))))
+         (cond [($cfunction? f) (set! tail-cfun f) #f]
+               [else (when (compiled-janet? f) (set! tail-code (($primitive $closure-code) f))) #t])))
+  ;; Whether f is a function compiled from Janet, by the name lower.sls gives its code. No look into
+  ;; the registry of the runtime's functions, which would give each closure asked about a hash.
+  (define (compiled-janet? f)
+    (let ([n (($primitive $code-name) (($primitive $closure-code) f))])
+      (and (string? n) (fx> (string-length n) 1)
+           (or (and (char=? (string-ref n 0) #\$) (char=? (string-ref n 1) #\:)) (char=? (string-ref n 0) #\%)))))
   ;; The method a method call in tail position calls ($method without the call).
   (define ($method-of name x)
     (let ([m ($get x name)])
@@ -3818,7 +3817,7 @@
   ;; fiber/new gives a function its least number of arguments, nils, and a first resume with nil
   ;; leaves them (vm.c). An asm closure takes any count of arguments and checks it itself.
   (define (fiber-fn-needs-one? f)
-    (let ([info (and (fx> (hashtable-size bc-functions) 0) (bc-function-info f))])
+    (let ([info (bc-function-info f)])
       (if info (fx> (bcdef-min-arity (car info)) 0) (not (logbit? 0 (procedure-arity-mask f))))))
   ;; The error a fiber with recorded frames last failed with, and those frames, for the uncaught
   ;; error report once the root task's error leaves it. An error a child fiber passed on to its
@@ -4618,7 +4617,7 @@
   (define (jcell-ref c) (jcell-v c))
   (define (jcell-set! c x) (jcell-v-set! c x))
   (define (bc-function-info f)
-    (and (procedure? f) (with-mutex bc-functions-lock (hashtable-ref bc-functions f #f))))
+    (and (procedure? f) (fx> (hashtable-size bc-functions) 0) (with-mutex bc-functions-lock (hashtable-ref bc-functions f #f))))
   (define (bc-make-function def envs)
     (letrec ([f (lambda args (bc-enter def envs f args))])
       (with-mutex bc-functions-lock (hashtable-set! bc-functions f (cons def envs)))
@@ -10337,6 +10336,7 @@
   (define $load-image-dict (new-table))
   (define core-filled? #f)
   (define (jregister-core! name v)
+    (when (eq? name 'getline) (hashtable-set! other-cfuns v #t))
     (tset! $make-image-dict v name)
     (tset! $load-image-dict name v))
   ;; The names Janet 1.43.1 registers as C functions (JANET_CORE_REG in src/core/*.c),
@@ -10346,8 +10346,9 @@
   ;; :function for them, as for every janetc procedure).
   (define ($cfunction? x)
     (and (procedure? x)
-         (or (let ([n (core-function-name x)]) (and n (janet-cfunction-name? n) #t))
-             (hashtable-contains? method-cfuns x))))
+         (or (hashtable-contains? other-cfuns x)
+             (and (not (compiled-janet? x))
+                  (let ([n (core-function-name x)]) (and n (janet-cfunction-name? n) #t))))))
   (define (janet-cfunction-name? name)
     (unless janet-cfunction-names
       (let ([h (make-eq-hashtable)] [p (open-string-input-port "abstract? array array/clear array/concat array/ensure array/fill array/insert array/join
