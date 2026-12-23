@@ -1,0 +1,121 @@
+-- the environment and paths
+(os/setenv "G33_X" "one")          -> nil
+(os/getenv "G33_X")                -> "one"
+(os/setenv "G33_X" nil)            -> nil
+(os/getenv "G33_X")                -> nil
+(os/getenv "G33_X" :default)       -> :default
+(os/setenv "G33_X" "two")          -> nil
+(os/setenv "G33_X")                -> nil
+(os/getenv "G33_X" 1 2)            !! "arity mismatch, expected at most 2, got 3"
+(os/setenv "G33_X" 1)              !! "bad slot #1, expected string, got 1"
+(os/setenv :a "x")                 !! "bad slot #0, expected string, got :a"
+(os/cd 1)                          !! "bad slot #0, expected string, got 1"
+(os/cd)                            !! "arity mismatch, expected 1, got 0"
+(os/rm nil)                        !! "bad slot #0, expected string, got nil"
+(os/mkdir :a)                      !! "bad slot #0, expected string, got :a"
+(os/which :linux 1)                !! "arity mismatch, expected at most 1, got 2"
+(os/which "linux")                 !! "bad slot #0, expected keyword, got \"linux\""
+(os/isatty 1)                      !! "bad slot #0, expected core/file, got 1"
+(os/isatty stdout stdout)          !! "arity mismatch, expected at most 1, got 2"
+-- os/mktime
+(os/mktime base)                   -> 1709183167
+(os/mktime @{:year 1970})          -> 0
+(os/mktime {:hours 30 :minutes -5 :month 13 :month-day 40 :year 1999}) -> 952926900
+(os/mktime {:month 1 :month-day 29 :seconds 100000 :year 2024}) -> 1709351200
+(= (os/mktime (os/date 86400)) 86400) -> true
+(= (os/mktime (os/date 1000000000 true) true) 1000000000) -> true
+(os/mktime 1)                      !! "bad slot #0, expected table or struct, got 1"
+(os/mktime "x")                    !! "bad slot #0, expected table or struct, got \"x\""
+(os/mktime base nil 3)             !! "arity mismatch, expected at most 2, got 3"
+(os/date 1 false 3)                !! "arity mismatch, expected at most 2, got 3"
+(os/date "x")                      !! "can not convert string \"x\" to 64 bit signed integer"
+-- os/execute, os/spawn and os/posix-exec
+(f)                                !! "arity mismatch, expected at least 1, got 0"
+(f ["x"] :p nil 4)                 !! "arity mismatch, expected at most 3, got 4"
+(f nil)                            !! "bad slot #0, expected array or tuple, got nil"
+(f "ls")                           !! "bad slot #0, expected array or tuple, got \"ls\""
+(f [])                             !! "expected at least 1 command line argument"
+(f [1])                            !! "bad slot #0, expected string, got 1"
+(f ["x"] nil)                      !! "bad slot #1, expected keyword, got nil"
+(f ["x"] "p")                      !! "bad slot #1, expected keyword, got \"p\""
+(f ["x"] :pz)                      !! "unexpected flag z, expected one of \"epxd\""
+(f ["x"] :p 3)                     !! "bad slot #2, expected table or struct, got 3"
+(f ["x"] :p {:cd 3})               !! "expected string for :cd argumnet, got 3"
+(f ["x" :y] :p {})                 !! "bad slot #1, expected string, got :y"
+(f)                                !! "arity mismatch, expected at least 1, got 0"
+(f ["x"] :p nil 4)                 !! "arity mismatch, expected at most 3, got 4"
+(f nil)                            !! "bad slot #0, expected array or tuple, got nil"
+(f "ls")                           !! "bad slot #0, expected array or tuple, got \"ls\""
+(f [])                             !! "expected at least 1 command line argument"
+(f [1])                            !! "bad slot #0, expected string, got 1"
+(f ["x"] nil)                      !! "bad slot #1, expected keyword, got nil"
+(f ["x"] "p")                      !! "bad slot #1, expected keyword, got \"p\""
+(f ["x"] :pz)                      !! "unexpected flag z, expected one of \"epxd\""
+(f ["x"] :p 3)                     !! "bad slot #2, expected table or struct, got 3"
+(f ["x"] :p {:cd 3})               !! "expected string for :cd argumnet, got 3"
+(f ["x" :y] :p {})                 !! "bad slot #1, expected string, got :y"
+-- other functions
+(os/cryptorand -1)                 !! "expected positive integer"
+(os/cryptorand :a)                 !! "bad slot #0, expected 32 bit signed integer, got :a"
+(os/cryptorand 1 2)                !! "bad slot #1, expected buffer, got 2"
+(length (os/cryptorand 5 @"abc"))  -> 8
+(os/cryptorand 0)                  -> @""
+(os/clock 1)                       !! "bad slot #0, expected keyword, got 1"
+(os/clock :what)                   !! "expected :realtime, :monotonic, or :cputime, got :what"
+(os/clock :realtime :what)         !! "expected :double, :int, or :tuple, got :what"
+(os/clock :monotonic :int 3)       !! "arity mismatch, expected at most 2, got 3"
+(type (os/clock nil :tuple))       -> :tuple
+(os/setlocale 1)                   !! "bad slot #0, expected string, got 1"
+(os/setlocale nil :what)           !! "expected one of :all, :collate, :ctype, :monetary, :numeric, or :time, got :what"
+(os/setlocale "C" :all 1)          !! "arity mismatch, expected at most 2, got 3"
+(getproto 1)                       !! "expected struct or table, got 1"
+(getproto @{})                     -> nil
+(gcsetinterval -1)                 !! "bad slot #0, expected size, got -1"
+(fiber/setenv 1 @{})               !! "bad slot #0, expected fiber, got 1"
+(fiber/setenv (fiber/current) 1)   !! "bad slot #1, expected table, got 1"
+(trace print)                      !! "bad slot #0, expected function, got <cfunction print>"
+(untrace 1)                        !! "bad slot #0, expected function, got 1"
+(unmarshal 1)                      !! "bad slot #0, expected string, symbol, keyword or buffer, got 1"
+(unmarshal "x" 1)                  !! "bad slot #1, expected table, got 1"
+(unmarshal "x" @{} 1)              !! "arity mismatch, expected at most 2, got 3"
+(ev/go print)                      !! "bad slot #0, expected fiber, got <cfunction print>"
+(ev/go (fn [a b] 1))               !! "task function must accept 0 or 1 arguments"
+(ev/go (fn []) nil 1)              !! "bad slot #2, expected core/channel, got 1"
+(ev/go (fn []) nil nil 1)          !! "arity mismatch, expected at most 3, got 4"
+(ev/deadline "x")                  !! "bad slot #0, expected number, got \"x\""
+(ev/deadline 1 2)                  !! "bad slot #1, expected fiber, got 2"
+(ev/deadline 1 nil nil 1)          !! "bad slot #3, expected boolean, got 1"
+(ev/thread (fn [a b]))             !! "function must take 0 or 1 arguments"
+(ev/thread (fn []) nil :q)         !! "unexpected flag q, expected one of \"nact\""
+(ev/thread (fn []) nil "n")        !! "bad slot #2, expected keyword, got \"n\""
+(net/address "127.0.0.1" 80 :stream true 5) !! "arity mismatch, expected at most 4, got 5"
+(net/address 1 80)                 !! "bad slot #0, expected string, got 1"
+(net/address "127.0.0.1" 80 "stream") !! "bad slot #2, expected keyword, got \"stream\""
+(net/address-unpack 1)             !! "bad slot #0, expected core/socket-address, got 1"
+(net/address-unpack (net/address "127.0.0.1" 80)) -> ("127.0.0.1" 80)
+(net/connect "x")                  !! "arity mismatch, expected at least 2, got 1"
+(net/listen "x" 1 :datagram false 1) !! "arity mismatch, expected at most 4, got 5"
+(net/read 1 2)                     !! "bad slot #0, expected core/stream, got 1"
+(net/shutdown 1 2 3)               !! "arity mismatch, expected at most 2, got 3"
+(net/socket :stream :ipv4 1)       !! "arity mismatch, expected at most 2, got 3"
+(net/setsockopt 1 2)               !! "arity mismatch, expected at least 3, got 2"
+(net/setsockopt 1 2 3 4)           !! "arity mismatch, expected at most 3, got 4"
+(os/getenv)                        !! "operation forbidden by sandbox"
+(net/connect)                      !! "operation forbidden by sandbox"
+-- os/stat
+(sort (keys st))                   -> @[:accessed :blocks :blocksize :changed :dev :gid :inode :int-permissions :mode :modified :nlink :permissions :rdev :size :uid]
+(map (short-fn (type (in st $))) (sort (keys st))) -> @[:number :number :number :number :number :number :number :number :keyword :number :number :string :number :number :number]
+[(st :mode) (st :size) (st :nlink)] -> (:file 5 1)
+(all (short-fn (deep= (st $) (os/stat file $))) (filter (short-fn (not= $ :accessed)) (keys st))) -> true
+(os/stat file :nothing)            !! "unexpected keyword :nothing"
+(os/stat file 1)                   !! "bad slot #1, expected table, got 1"
+(os/stat (string dir "/none"))     -> nil
+(os/stat (string dir "/none") :size) -> nil
+(os/stat dir :mode)                -> :directory
+(= into (os/stat file into))       -> true
+[(into :mine) (into :size) (length into)] -> (1 5 16)
+(= (os/lstat file :modified) (st :modified)) -> true
+(os/stat file :size 3)             !! "arity mismatch, expected at most 2, got 3"
+(os/lstat)                         !! "arity mismatch, expected at least 1, got 0"
+(os/mkdir dir)                     -> false
+(os/stat dir)                      -> nil

@@ -1315,7 +1315,7 @@
   (define (ct-scope env) (vector env renames macros module-scope module-in fn-source-file top-defs core-code?))
   ;; Lowers a function of its own (lower) in that scope.
   (define (in-scope scope lower)
-    (fluid-let ([fn-depth 0] [break-target #f] [defn-self #f]
+    (fluid-let ([fn-depth 0] [break-target #f] [defn-self #f] [const-pool '()]
                 [renames (vector-ref scope 1)] [macros (vector-ref scope 2)] [module-scope (vector-ref scope 3)]
                 [module-in (vector-ref scope 4)] [fn-source-file (vector-ref scope 5)]
                 [top-defs (vector-ref scope 6)] [core-code? (vector-ref scope 7)])
@@ -1421,16 +1421,26 @@
 
   ;; `level` counts the quasiquotes nested inside the one being lowered (specials.c quasiquote):
   ;; only an unquote at level 0 is evaluated; deeper ones stay data, one level shallower.
-  ;; A quoted tuple is a constant, as in Janet's bytecode: a program-level variable made once.
+  ;; A quoted tuple or struct is a constant, as in Janet's bytecode: a program-level variable made
+  ;; once.
   ;; A quasiquoted one is made afresh by each evaluation.
   (define (quote-data x env quasi?)
-    (cond [(and (in-process?) (not quasi?)) `',(quoted-value x)]
-          [(and (not quasi?) (not (in-process?)) (not source-form?) (or (pair? x) (and (vector? x) (fx> (vector-length x) 0))))
+    (cond [(and (in-process?) (not quasi?))
+           (if (or (pair? x) (vector? x) (jstruct? x)) (pooled (quoted-value x) (lambda (v) `',v)) `',(quoted-value x))]
+          [(and (not quasi?) (not (in-process?)) (not source-form?) (or (pair? x) (and (vector? x) (fx> (vector-length x) 0)) (jstruct? x)))
            (or (hashtable-ref embedded x #f)
-               (let ([var (embed! (quoted-value x) (lambda (var) `((set! ,var ,(quoted-code x embed-env #f)))))])
+               (let ([var (pooled (quoted-value x)
+                                  (lambda (v) (embed! v (lambda (var) `((set! ,var ,(quoted-code x embed-env #f)))))))])
                  (hashtable-set! embedded x var)
                  var))]
           [else (quoted-code x env quasi?)]))
+  ;; The tuple and struct constants of the function being lowered, with their code: equal ones are
+  ;; one constant (compile.c janetc_const).
+  (define const-pool '())
+  (define (pooled v code)
+    (let ([p (find (lambda (p) ($= (car p) v)) const-pool)])
+      (if p (cdr p)
+          (let ([c (code v)]) (set! const-pool (cons (cons v c) const-pool)) c))))
   ;; The code of a PEG function's first argument, a quasiquoted grammar without unquotes: a
   ;; constant as well, which is compiled once, since the function keeps no part of it. #f for
   ;; another argument.
@@ -1938,7 +1948,7 @@
              [frame (list '() act)]
              [env (cons (cons fn-frame-key frame) env)]
              [env (let ([env (const! (extend env names) (length names))]) (fluid-let ([eval-env #f] [prog-lints #f] [eval-lints #f]) (if (and named (not (memq named names))) (const! (extend env (list named) 'fn) 1) env)))]
-             [code (fluid-let ([fn-depth (+ fn-depth 1)] [break-target #f] [defn-self #f])
+             [code (fluid-let ([fn-depth (+ fn-depth 1)] [break-target #f] [defn-self #f] [const-pool '()])
                      (return-breaks (with-break (lambda () (lower-block body env)))))]
              ;; trace (corelib.c): a named function reports its calls while it is traced. The
              ;; name must still mean the function itself, not a parameter that shadows it.
@@ -2669,10 +2679,15 @@
   (define native-loader #f)
   (define (set-native-loader! f) (set! native-loader f))
   ;; corelib.c janet_core_native: the native module's entries go in env, a new one by default.
-  (define ($native path . env)
+  (define ($native . args)
+    (let ([n (length args)])
+      (unless (<= 1 n 2) ($error ($string "arity mismatch, expected at " (if (= n 0) "least 1" "most 2") ", got " n)))
+      (unless (string? (car args)) ($error ($string/format "bad slot #0, expected string, got %v" (car args))))
+      (unless (or (= n 1) (jtable? (cadr args))) ($error ($string/format "bad slot #1, expected table, got %v" (cadr args)))))
     (unless native-loader ($error "native modules can only be loaded in a program that imports one"))
-    (let ([t (if (and (pair? env) (jtable? (car env))) (car env) ($make-env))] [m (native-loader path)])
-      ($janetc/dict-into t m)
+    (let ([t (if (pair? (cdr args)) (cadr args) ($make-table))])
+      ($janetc/dict-into t (native-loader (car args)))
+      ($put t ($kw "native") (car args))
       t))
   ;; Prefixes of the scope's imports deferred to run time.
   (define runtime-prefixes '())
@@ -3165,7 +3180,7 @@
                           (make-guard-record env '() '() '() '() '() '() (make-eq-hashtable)))]
               [lower-form
                (lambda ()
-                (fluid-let ([embed-env env] [embed-code '()] [form-entries (if (= upscope-depth 0) '() form-entries)]
+                (fluid-let ([embed-env env] [embed-code '()] [const-pool '()] [form-entries (if (= upscope-depth 0) '() form-entries)]
                             [cur-form (cond [form? (cons fn-source-file (form-place (car forms)))] [(= upscope-depth 0) #f] [else cur-form])]
                             [form-guard (if (= upscope-depth 0) guard form-guard)])
                   (when guard
@@ -3592,9 +3607,10 @@
       [(and (vector? x) (mutable-vector? x) (fx> (vector-length x) 0)) (lower (macro-result x) env)]
       [(vector? x)
        (fluid-let ([cur-map (or (map-pos x) cur-map)])
-         (if (const-negzero-tuple? x env) (const-tuple-code x env) (lower-elements 'vector (vector->list x) env)))]
+         (or (literal-code x env) (lower-elements 'vector (vector->list x) env)))]
       ;; One of those may be a splice.
       [(jarray? x) (lower-elements '$make-array (map macro-result ($->list x)) env)]
+      [(and (jstruct? x) (literal-code x env)) => values]
       [(jdict? x) (lower-elements (if (jtable? x) '$make-table '$make-struct) (map macro-result (sorted-kvs x)) env)]
       [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]
       [(jint? x) `(make-jint ',(jint-kind x) ,(jint-v x))]
@@ -3603,26 +3619,36 @@
       [(or (number? x) (string? x) (boolean? x)) x]
       [else (value-ref x env)]))
 
-  ;; compile.c janetc_maker inlines a tuple of constant slots as one constant, so a -0.0
-  ;; inside it keeps its sign where an evaluated -0.0 is loaded as integer 0. Only tuples
-  ;; holding a -0.0 take this path; the rest lower element by element as before.
-  ;; Core constants (janet_def'd numbers) are constant slots too; a program's own defs are
-  ;; not treated so here.
-  (define (const-literal? e env)
-    (or (number? e) (string? e) (jkw? e) (eq? e jnil) (boolean? e)
-        (and (symbol? e) (not (bound? env e))
-             (memq e '(math/pi math/e math/inf math/-inf math/nan math/int-max math/int-min
-                       math/int32-max math/int32-min)))
-        (and (vector? e) (for-all (lambda (y) (const-literal? y env)) (vector->list e)))))
-  (define (has-negzero? e)
-    (or (eqv? e -0.0) (and (vector? e) (exists has-negzero? (vector->list e)))))
-  (define (const-negzero-tuple? x env)
-    (and (fx> (vector-length x) 0) (has-negzero? x) (const-literal? x env)))
-  (define (const-tuple-code x env)
-    (cond [(eqv? x -0.0) x]
-          [(and (vector? x) (fx> (vector-length x) 0) (has-negzero? x))
-           `(vector ,@(map (lambda (e) (const-tuple-code e env)) (vector->list x)))]
-          [else (lower x env)]))
+  ;; compile.c janetc_maker makes a tuple or struct of constant slots one constant: a program-level
+  ;; variable made once, and a -0.0 inside it keeps its sign where an evaluated one is loaded as
+  ;; integer 0. Core constants (janet_def'd numbers) are constant slots too; a tuple naming a
+  ;; definition of the program is not treated so here. #f for another tuple or struct.
+  (define (literal-code x env)
+    (and (not (equal? x '#())) (literal? x env)
+         (if core-code? (literal-maker x env)   ; boot.janet's own, which nothing can tell apart
+             (pooled (literal-value x)
+                     (lambda (v) (if (in-process?) `',v (embed! v (lambda (var) `((set! ,var ,(literal-maker x env)))))))))))
+  (define core-constants
+    '(math/pi math/e math/inf math/-inf math/nan math/int-max math/int-min math/int32-max math/int32-min))
+  (define (literal? e env)
+    (cond [(or (number? e) (string? e) (jkw? e) (eq? e jnil) (boolean? e) (null? e)) #t]
+          [(symbol? e) (and (memq e core-constants) (not (bound? env e)))]
+          [(vector? e) (for-all (lambda (y) (literal? y env)) (vector->list e))]
+          [(jstruct? e) (for-all (lambda (y) (literal? y env)) (dict-kvs e))]
+          [else (and (pair? e) (eq? (car e) 'quote) (pair? (cdr e)) (null? (cddr e)) (not (bound? env 'quote)))]))
+  (define (literal-value e)
+    (cond [(symbol? e) (eval (string->symbol (string-append "$" (symbol->string e))) ct-env)]
+          [(null? e) '#()]
+          [(vector? e) (vector-map literal-value e)]
+          [(jstruct? e) (apply $make-struct (map literal-value (sorted-kvs e)))]
+          [(pair? e) (quoted-value (cadr e))]
+          [else e]))
+  (define (literal-maker e env)
+    (cond [(flonum? e) e]
+          [(or (null? e) (equal? e '#())) ''#()]
+          [(vector? e) `(vector ,@(map (lambda (e) (literal-maker e env)) (vector->list e)))]
+          [(jstruct? e) `($make-struct ,@(map (lambda (e) (literal-maker e env)) (sorted-kvs e)))]
+          [else (lower e env)]))
   (define (lower-list x env)
     (let ([m (and eval-env (sourcemap-of x))])
       (if m
@@ -4970,7 +4996,7 @@
     (set! eval-error-map #f)
     (set! eval-error-fiber #f)
     (guard (c [#t (set! eval-error-fiber (failed-macro-fiber c)) (values #f (condition-text c))])
-      (let ([expr (fluid-let ([free-symbol-hook (eval-hook env)] [eval-env env] [fn-depth 0] [break-target #f]
+      (let ([expr (fluid-let ([free-symbol-hook (eval-hook env)] [eval-env env] [fn-depth 0] [break-target #f] [const-pool '()]
                               [eval-source (if (pair? source) (car source) "eval")]
                               [eval-map (or (sourcemap-of form) '(-1 . -1))]
                               [eval-body-map (or (sourcemap-of form) '(-1 . -1))]

@@ -767,6 +767,8 @@
   (define-getter (tuple x) "tuple" ($tuple? x))
   (define-getter (table x) "table" (table? x))
   (define-getter (keyword-or-table x) "table" (or (jkw? x) (table? x)))
+  (define-getter (dictionary x) "table or struct" (jdict? x))
+  (define-getter (size x) "size" (let ([x (z0 x)]) (and (fixnum? x) (fx>= x 0))))
   (define-getter (struct x) "struct" (struct? x))
   (define-getter (buffer x) "buffer" (jbuffer? x))
   (define-getter (function x) "function" (and (procedure? x) (not ($cfunction? x))))
@@ -804,6 +806,11 @@
           #`[(v ...) #,@(checks types #'(v ...) 0) (#,f #,@(values-of types #'(v ...)))]))
       (define (upto lo hi types f) (map (lambda (n) (clause types n f)) (map (lambda (k) (fx+ lo k)) (iota (fx- hi lo)))))
       (syntax-case stx ()
+        ;; The C functions check the sandbox before their arguments.
+        [(_ (name . formals) sig (assert bits) body ...)
+         (and (identifier? #'assert) (eq? (syntax->datum #'assert) 'sandbox-assert))
+         #'(begin (define-cfun checked sig (lambda formals body ...))
+                  (define (name . args) (sandbox-assert bits) (apply checked args)))]
         [(_ (name . formals) sig body ...) #'(define-cfun name sig (lambda formals body ...))]
         [(_ name (first lo hi type) proc)
          (and (identifier? #'first) (eq? (syntax->datum #'first) 'first))
@@ -3618,9 +3625,7 @@
           ($put ($get e ($kw "ref")) 0 v)
           (if (table? e) (jfail "cannot set constant") (jfail "unknown symbol ~a" name)))))
   (define-cfun ($fiber/getenv f) (1 1 fiber) (or (jfiber-env f) jnil))
-  (define ($fiber/setenv f t)
-    (jfiber-env-set! f (if (eq? t jnil) #f (begin (unless (table? t) (jfail "bad slot #1, expected table, got ~a" ($describe t))) t)))
-    f)
+  (define-cfun ($fiber/setenv f t) (2 2 fiber (? table)) (jfiber-env-set! f (if (eq? t jnil) #f t)) f)
   (define-cfun ($fiber/last-value f) (1 1 fiber) (jfiber-last f))
   ;; dead, error and user0-user4 are terminal (Janet's "termination" signals); a fiber stopped
   ;; by debug, yield or user5-user9 (the last two named interrupted and suspended) may be resumed.
@@ -3886,15 +3891,11 @@
   ;; such call.
   (define traced (make-weak-eq-hashtable))
   (define jtrace-on (box 0))
-  (define (trace-check who f)
-    (unless (procedure? f) (jfail "bad slot #0, expected function, got ~a" ($describe f))))
-  (define ($trace f)
-    (trace-check "trace" f)
+  (define-cfun ($trace f) (1 1 function)
     (unless (hashtable-contains? traced f)
       (hashtable-set! traced f #t) (set-box! jtrace-on (fx+ (unbox jtrace-on) 1)))
     f)
-  (define ($untrace f)
-    (trace-check "untrace" f)
+  (define-cfun ($untrace f) (1 1 function)
     (when (hashtable-contains? traced f)
       (hashtable-delete! traced f) (set-box! jtrace-on (fx- (unbox jtrace-on) 1)))
     f)
@@ -5011,42 +5012,51 @@
   (define ($eflush) (flush-output-port (current-error-port)) jnil)
   (define ($eprin . xs) (print-to ($dyn ($kw "err")) stderr-port (lazy-strings xs) #f))
   (define ($eprint . xs) (print-to ($dyn ($kw "err")) stderr-port (lazy-strings xs) #t))
-  (define ($os/getenv name . dflt) (sandbox-assert sb-env) (check-string 0 name)
-    (or (native-getenv (to-string name)) (if (pair? dflt) (car dflt) jnil)))
-  (define ($os/setenv name val) (sandbox-assert sb-env) (putenv (jnative (to-string name)) (jnative (if (eq? val jnil) "" (to-string val)))) jnil)
+  (define-cfun ($os/getenv name . dflt) (1 2 string) (sandbox-assert sb-env)
+    (or (native-getenv name) (if (pair? dflt) (car dflt) jnil)))
+  ;; Without a value the variable is removed. The C library's own failures are not reported.
+  (define-cfun ($os/setenv name . val) (1 2 string (? string)) (sandbox-assert sb-env)
+    (load-libc!)
+    (let ([k (jnative name)] [v (and (pair? val) (not (eq? (car val) jnil)) (jnative (car val)))])
+      (cond [windows? ((foreign-procedure "_putenv_s" (string string) int) k (or v ""))]
+            [v ((foreign-procedure "setenv" (string string int) int) k v 1)]
+            [else ((foreign-procedure "unsetenv" (string) int) k)])
+      jnil))
   (define ($os/time) (time-second (current-time 'time-utc)))
   ;; (os/clock &opt source as), os.c: sources :realtime (default), :monotonic, :cputime;
   ;; output :double (default), :int, :tuple.
-  (define ($os/clock . args) (sandbox-assert sb-hrtime)
+  (define-cfun ($os/clock . args) (0 2 (? keyword) (? keyword)) (sandbox-assert sb-hrtime)
     (let* ([src (if (pair? args) (car args) jnil)]
            [as (if (and (pair? args) (pair? (cdr args))) (cadr args) jnil)]
            [kind (cond [(eq? src jnil) 'time-utc]
-                       [(and (jkw? src) (string=? (jkw-name src) "realtime")) 'time-utc]
-                       [(and (jkw? src) (string=? (jkw-name src) "monotonic")) 'time-monotonic]
-                       [(and (jkw? src) (string=? (jkw-name src) "cputime")) 'time-process]
+                       [(string=? (jkw-name src) "realtime") 'time-utc]
+                       [(string=? (jkw-name src) "monotonic") 'time-monotonic]
+                       [(string=? (jkw-name src) "cputime") 'time-process]
                        [else (jfail "expected :realtime, :monotonic, or :cputime, got ~a" ($string/format "%v" src))])]
            [t (current-time kind)] [sec (time-second t)] [ns (time-nanosecond t)])
-      (cond [(or (eq? as jnil) (and (jkw? as) (string=? (jkw-name as) "double"))) (+ sec (/ ns 1e9))]
-            [(and (jkw? as) (string=? (jkw-name as) "int")) sec]
-            [(and (jkw? as) (string=? (jkw-name as) "tuple")) (vector sec ns)]
+      (cond [(or (eq? as jnil) (string=? (jkw-name as) "double")) (+ sec (/ ns 1e9))]
+            [(string=? (jkw-name as) "int") sec]
+            [(string=? (jkw-name as) "tuple") (vector sec ns)]
             [else (jfail "expected :double, :int, or :tuple, got ~a" ($string/format "%v" as))])))
   ;; A status that is no integer is 1. force: _Exit, which leaves what is buffered unwritten.
-  (define-cfun ($os/exit . opt) (0 2)
-    (sandbox-assert sb-exit)
-    (for-each (if (and (pair? opt) (pair? (cdr opt)) (jtruthy (cadr opt))) clear-output-port flush-output-port)
-              (list (current-output-port) (current-error-port)))
-    (exit (if (null? opt) 0 (let ([code (z0 (car opt))]) (if (and (fixnum? code) (fx<= -2147483648 code 2147483647)) code 1)))))
+  (define-cfun $os/exit (0 2)
+    (lambda opt
+      (sandbox-assert sb-exit)
+      (for-each (if (and (pair? opt) (pair? (cdr opt)) (jtruthy (cadr opt))) clear-output-port flush-output-port)
+                (list (current-output-port) (current-error-port)))
+      (exit (if (null? opt) 0 (let ([code (z0 (car opt))]) (if (and (fixnum? code) (fx<= -2147483648 code 2147483647)) code 1))))))
   (define ($os/cwd) (from-native (current-directory)))
   (define-cfun ($os/mkdir p) (1 1 string) (sandbox-assert sb-fs-write)
-    (if (file-exists? (jnative p)) #f (begin (path-op p mkdir) #t)))
+    (if (file-exists? (jnative p) #f) #f (begin (path-op p mkdir) #t)))
   ;; os.c's report of a failed call on a path. Chez's own file procedures raise conditions
   ;; that carry the C library's text.
   (define (path-op p f)
     (guard (c [(and (condition? c) (message-condition? c)) (jfail "~a: ~a" (open-error-text c) p)])
       (f (jnative p))))
-  (define ($os/rm p) (sandbox-assert sb-fs-write)
-    (let ([p (jnative (to-string p))])
-      (if (file-directory? p) (delete-directory p #t) (delete-file p #t)) jnil))
+  ;; C's remove, which takes an empty directory as well on POSIX.
+  (define-cfun ($os/rm p) (1 1 string) (sandbox-assert sb-fs-write)
+    (path-op p (lambda (q) (if (and (not windows?) (file-directory? q #f)) (delete-directory q #t) (delete-file q #t))))
+    jnil)
   (define-cfun ($os/rmdir p) (1 1 string) (sandbox-assert sb-fs-write) (path-op p (lambda (q) (delete-directory q #t))) jnil)
   (define-cfun ($os/rename a b) (2 2 string string) (sandbox-assert sb-fs-write)
     (guard (c [(i/o-error? c) (jfail "~a" (open-error-text c))]) (rename-file (jnative a) (jnative b)))
@@ -5061,11 +5071,8 @@
       ($kw (cond [(string-search mt "osx") "macos"] [(string-search mt "nt") "windows"]
                  [(string-search mt "fb") "freebsd"] [(string-search mt "ob") "openbsd"]
                  [(string-search mt "nb") "netbsd"] [else "linux"]))))
-  (define ($os/which . test)
-    (if (and (pair? test) (jtruthy (car test)))
-        (begin (unless (jkw? (car test)) (jfail "bad slot #0, expected keyword, got ~a" ($string/format "%v" (car test))))
-               (eq? (car test) (os-name)))
-        (os-name)))
+  (define-cfun ($os/which . test) (0 1)
+    (if (and (pair? test) (jtruthy (car test))) (begin (arg:keyword 0 (car test)) (eq? (car test) (os-name))) (os-name)))
   (define windows? (let* ([mt (symbol->string (machine-type))] [n (string-length mt)])
                      (and (>= n 2) (string=? (substring mt (- n 2) n) "nt"))))
   ;; (os/shell str): the raw status of C's system(), as Janet returns it; on POSIX a normal
@@ -5107,13 +5114,34 @@
   (define (check-exit who code x?)
     (when (and x? (not (eqv? code 0))) (jfail "command failed with non-zero exit code ~a" code))
     code)
-  (define $os/execute
-    (case-lambda
-      [(args) ($os/execute args jnil jnil)]
-      [(args flags) ($os/execute args flags jnil)]
-      [(args flags env)
-       (sandbox-assert sb-subprocess)
-       ($os/proc-wait (if windows? (shell-spawn args flags env) (posix-spawn 'os/execute args flags env)))]))
+  ;; os.c os_execute_impl: the checks os/execute, os/spawn and os/posix-exec share. Gives
+  ;; (launch argv flags env dir): the arguments as native strings, whether the flags have a
+  ;; character, the dictionary of streams and variables or #f, and the directory of its :cd or #f.
+  (define (launching args opt launch)
+    (let ([flags (if (pair? opt) (begin (arg:keyword 1 (car opt)) (string->list (jkw-name (car opt)))) '())]
+          [env (and (pair? opt) (pair? (cdr opt)) (cadr opt))])
+      (for-each (lambda (c) (unless (memv c '(#\e #\p #\x #\d)) (jfail "unexpected flag ~a, expected one of \"epxd\"" c))) flags)
+      (when env (arg:dictionary 2 env))
+      (arg:indexed 0 args)
+      (when (eqv? ($length args) 0) (jfail "expected at least 1 command line argument"))
+      (let ([dir (if env ($get env ($kw "cd")) jnil)])
+        (unless (or (string? dir) (eq? dir jnil)) (jfail "expected string for :cd argumnet, got ~a" ($describe dir)))
+        (let ([args ($->list args)])
+          (for-each arg:string (iota (length args)) args)
+          (launch (map jnative args) (lambda (c) (memv c flags)) env (and (string? dir) (jnative dir)))))))
+  ;; The variables of an :e dictionary, as KEY=VALUE.
+  (define (env-items env)
+    (filter values
+      (map (lambda (k)
+             (let ([v ($get env k)])
+               ;; os.c skips a key holding '=' or NUL.
+               (and (string? k) (string? v) (not (exists (lambda (c) (memv c '(#\= #\nul))) (string->list k)))
+                    (jnative (string-append k "=" v)))))
+           ($->list ($keys env)))))
+  (define (launch-fail argv text) (jfail "~a: ~a" ($string/format "%p" (list->vector (map from-native argv))) text))
+  (define-cfun ($os/execute args . opt) (1 3)
+    (sandbox-assert sb-subprocess)
+    ($os/proc-wait (launching args opt (if windows? win-spawn (posix-spawn 'os/execute)))))
   ;; ---- subprocesses and streams --------------------------------------------------
   ;; A core/stream is a pair of binary ports (either may be #f). A core/process records its
   ;; pid and, on Windows, its process handle; os/proc-wait waits on one or the other.
@@ -5122,11 +5150,9 @@
     (fields pid in out err (mutable code) handle x?)
     (nongenerative janet-process))
   (define (stream-check who s) (unless (jstream? s) (jfail "bad slot #0, expected core/stream, got ~a" ($describe s))))
-  (define $os/spawn
-    (case-lambda
-      [(args) ($os/spawn args jnil jnil)]
-      [(args flags) ($os/spawn args flags jnil)]
-      [(args flags env) (sandbox-assert sb-subprocess) (if windows? (shell-spawn args flags env) (posix-spawn 'os/spawn args flags env))]))
+  (define-cfun ($os/spawn args . opt) (1 3)
+    (sandbox-assert sb-subprocess)
+    (launching args opt (if windows? win-spawn (posix-spawn 'os/spawn))))
   ;; Windows: the program is started directly with CreateProcess, its command line quoted by
   ;; the C runtime's rules. Streams that are not piped are inherited; a core/file or stream is
   ;; passed by its OS handle; :pipe gives a core/stream over an anonymous pipe, read through a
@@ -5178,19 +5204,14 @@
   (define (port-handle who port)
     (let ([fd (guard (c [#t (jfail "~a: cannot pass this port to a process" who)]) (port-file-descriptor port))])
       ((foreign-procedure "_get_osfhandle" (int) uptr) fd)))
-  (define (shell-spawn args flags env)
+  (define (win-spawn argv has env dir)
     (load-libc!) (load-kernel32!)
     (let* ([who 'os/spawn]
-           [argv (map (lambda (a) (jnative (to-string a))) ($->list args))]
-           [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])]
-           [has (lambda (c) (memv c (string->list fl)))]
-           [envget (lambda (k) (if (jdict? env) ($get env ($kw k)) jnil))]
+           [envget (lambda (k) (if env ($get env ($kw k)) jnil))]
            [pipe? (lambda (v) (and (jkw? v) (string=? (jkw-name v) "pipe")))]
            [child-close '()]
            [streams '()])
-      (when (null? argv) (jfail "~a: expected at least one argument" who))
-      (unless (or (has #\p) (file-exists? (car argv)))
-        (jfail "~a: No such file or directory" ($string/format "%p" (list->vector (map from-native argv)))))
+      (unless (or (has #\p) (file-exists? (car argv))) (launch-fail argv "No such file or directory"))
       (let* ([std (map (lambda (key n)
                         (let ([v (envget key)] [in? (string=? key "in")])
                           (cond [(pipe? v)
@@ -5227,23 +5248,16 @@
         ;; ended by NUL, the whole ended by another NUL (two when empty), in table order, keys
         ;; holding '=' or NUL skipped. Passed as lpEnvironment to CreateProcessA (ANSI, so no
         ;; CREATE_UNICODE_ENVIRONMENT); bytes are UTF-8, as for the command line.
-        (let* ([envblock (and (has #\e) (jdict? env)
-                              (let ([items (filter values
-                                             (map (lambda (k) (and (string? k)
-                                                               (not (exists (lambda (c) (memv c '(#\= #\nul))) (string->list k)))
-                                                               (string-append (jnative k) "=" (jnative (to-string ($get env k))) "\x0;")))
-                                                  ($->list ($keys env))))])
+        (let* ([envblock (and (has #\e) env
+                              (let ([items (map (lambda (i) (string-append i "\x0;")) (env-items env))])
                                 (string->utf8 (string-append (apply string-append items)
                                                              (if (null? items) "\x0;\x0;" "\x0;")))))]
-               [ok (if envblock
-                       ((foreign-procedure "CreateProcessA" (uptr u8* uptr uptr int unsigned-32 u8* uptr u8* u8*) int)
-                        0 cmdline 0 0 1 0 envblock 0 si pi)
-                       ((foreign-procedure "CreateProcessA" (uptr u8* uptr uptr int unsigned-32 uptr uptr u8* u8*) int)
-                        0 cmdline 0 0 1 0 0 0 si pi))])
+               [ok ((foreign-procedure "CreateProcessA" (uptr u8* uptr uptr int unsigned-32 u8* string u8* u8*) int)
+                    0 cmdline 0 0 1 0 envblock dir si pi)])
           (for-each close-handle child-close)
           (when (fx= ok 0)
             (for-each (lambda (s) ($ev/close (cdr s))) streams)
-            (jfail "~a: could not start process" ($string/format "%p" (list->vector (map from-native argv)))))
+            (launch-fail argv "could not start process"))
           (close-handle (bytevector-u64-native-ref pi 8))  ; the thread handle is not needed
           (let ([stream (lambda (k) (let ([e (assoc k streams)]) (if e (cdr e) jnil)))])
             (make-jproc (bytevector-u32-native-ref pi 16) (stream "in") (stream "out") (stream "err")
@@ -5326,21 +5340,17 @@
             (let-values ([(r w) (make-pipe!)])
               (vector (make-jstream (open-fd-input-port r (buffer-mode block)) #f)
                       (make-jstream #f (open-fd-output-port w (buffer-mode block)))))))))
-  (define (posix-spawn who args flags env)
+  (define (posix-spawn who) (lambda (argv has env dir) (posix-spawn* who argv has env dir)))
+  (define (posix-spawn* who argv has env dir)
     (load-libc!)
-    (let* ([argv (map (lambda (a) (jnative (to-string a))) ($->list args))]
-           [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])]
-           [has (lambda (c) (memv c (string->list fl)))]
-           [envget (lambda (k) (if (jdict? env) ($get env ($kw k)) jnil))]
+    (let* ([envget (lambda (k) (if env ($get env ($kw k)) jnil))]
            [pipe? (lambda (v) (and (jkw? v) (string=? (jkw-name v) "pipe")))]
            [close (foreign-procedure "close" (int) int)]
            [fa (foreign-alloc 512)]
            [parent-close '()]
            [streams '()])
-      (when (null? argv) (jfail "~a: expected at least one argument" who))
-      (unless (or (has #\p) (file-exists? (car argv)))
-        (jfail "~a: No such file or directory" ($string/format "%p" (list->vector (map from-native argv)))))
       ((foreign-procedure "posix_spawn_file_actions_init" (void*) int) fa)
+      (when dir ((foreign-procedure "posix_spawn_file_actions_addchdir_np" (void* string) int) fa dir))
       (let ([adddup2 (foreign-procedure "posix_spawn_file_actions_adddup2" (void* int int) int)])
         (for-each
           (lambda (key target)
@@ -5370,14 +5380,7 @@
       (flush-output-port (current-output-port))
       (flush-output-port (current-error-port))
       (let* ([cargv (c-string-array! argv)]
-             [cenv (and (has #\e) (jdict? env)
-                        (c-string-array!
-                          (filter values
-                                  (map (lambda (k) (and (string? k)
-                                                    ;; os.c skips a key holding '=' or NUL.
-                                                    (not (exists (lambda (c) (memv c '(#\= #\nul))) (string->list k)))
-                                                    (jnative (string-append k "=" (to-string ($get env k))))))
-                                       ($->list ($keys env))))))]
+             [cenv (and (has #\e) env (c-string-array! (env-items env)))]
              [envp (or (and cenv (car cenv))
                        (if (foreign-entry? "_NSGetEnviron")
                            (foreign-ref 'void* ((foreign-procedure "_NSGetEnviron" () void*)) 0)
@@ -5396,8 +5399,7 @@
         (for-each close parent-close)
         (unless (fx= rc 0)
           (for-each (lambda (s) ($ev/close (cdr s))) streams)
-          (jfail "~a: ~a" ($string/format "%p" (list->vector (map from-native argv)))
-                 ((foreign-procedure "strerror" (int) string) rc)))
+          (launch-fail argv ((foreign-procedure "strerror" (int) string) rc)))
         (let ([stream (lambda (k) (let ([e (assoc k streams)]) (if e (cdr e) jnil)))])
           (make-jproc (bytevector-s32-native-ref pidbuf 0) (stream "in") (stream "out") (stream "err")
                       #f #f (has #\x))))))
@@ -5698,7 +5700,7 @@
     (if (fx= 0 ((foreign-procedure "connect" (uptr u8* int) int) fd sa (bytevector-length sa))) 0 'connect))
   (define (sock-bind fd sa) ((foreign-procedure "bind" (uptr u8* int) int) fd sa (bytevector-length sa)))
   ;; (net/connect host port &opt type bindhost bindport)
-  (define ($net/connect host port . opt) (sandbox-assert sb-net-connect)
+  (define-cfun ($net/connect host port . opt) (2 5) (sandbox-assert sb-net-connect)
     (let* ([type (sock-type (if (pair? opt) (car opt) jnil) 'net/connect)]
            [_ (unless (unix-host? host) (host-check host))]
            [bhost (if (fx>= (length opt) 2) (cadr opt) jnil)]
@@ -5715,7 +5717,7 @@
                   (if (fx= type 1) 'stream 'dgram))))
   ;; (net/socket &opt type family): an unbound socket. AF_INET is 2 everywhere; AF_INET6 is
   ;; 10 on Linux, 30 on macOS and 23 on Windows; AF_UNSPEC (0) takes getaddrinfo's first.
-  (define ($net/socket . opt) (sandbox-assert sb-net-connect)
+  (define-cfun ($net/socket . opt) (0 2) (sandbox-assert sb-net-connect)
     (let* ([type (sock-type (if (pair? opt) (car opt) jnil) 'net/socket)]
            [f (if (fx>= (length opt) 2) (cadr opt) jnil)]
            [family (cond [(eq? f jnil) 0]
@@ -5728,7 +5730,7 @@
           (cond [fd (unless windows? (set-cloexec! fd)) (make-jsock fd (if (fx= type 1) 'stream 'dgram))]
                 [else (loop (cdr as))])))))
   ;; (net/listen host port &opt type no-reuse)
-  (define ($net/listen host port . opt) (sandbox-assert sb-net-listen)
+  (define-cfun ($net/listen host port . opt) (2 4) (sandbox-assert sb-net-listen)
     (let ([type (sock-type (if (pair? opt) (car opt) jnil) 'net/listen)]
           [no-reuse (and (fx>= (length opt) 2) (jtruthy (cadr opt)))])
       (define (bind-listen fd sa)
@@ -5824,7 +5826,7 @@
                (let ([r (make-bytevector (fx- (bytevector-length b) k))])
                  (bytevector-copy! b k r 0 (bytevector-length r)) (loop r))]))))
   ;; (net/accept server &opt timeout): the next connection, or nil once the server is closed.
-  (define ($net/accept l . opt)
+  (define-cfun ($net/accept l . opt) (1 2 stream (? number))
     (sock-check 'net/accept l 'listen)
     (if (not (sock-wait l (opt-deadline 'net/accept opt 0))) jnil
         (let ([c (if windows?
@@ -5850,7 +5852,7 @@
         ($ev/sleep 0))
       l))
   ;; (net/address host port &opt type multi)
-  (define ($net/address host port . opt) (sandbox-assert sb-net-connect)
+  (define-cfun ($net/address host port . opt) (2 4) (sandbox-assert sb-net-connect)
     (let* ([type (sock-type (if (pair? opt) (car opt) jnil) 'net/address)]
            [as (if (unix-host? host)
                    (list (make-jaddr (unix-sockaddr 'net/address port)))
@@ -5883,8 +5885,8 @@
         (jfail "net: cannot unpack address"))
       (let ([cstr (lambda (b) (let loop ([i 0]) (if (fx= 0 (bytevector-u8-ref b i)) (from-native (utf8->string (let ([r (make-bytevector i)]) (bytevector-copy! b 0 r 0 i) r))) (loop (fx+ i 1)))))])
         (vector (cstr h) (string->number (cstr sv))))))
-  (define ($net/address-unpack a)
-    (unless (jaddr? a) (jfail "net/address-unpack: expected core/socket-address"))
+  (define-getter (address x) "core/socket-address" (jaddr? x))
+  (define-cfun ($net/address-unpack a) (1 1 address)
     (sockaddr-unpack (jaddr-bytes a)))
   (define (sock-name who s f)
     (sock-check who s 'stream 'listen 'dgram)
@@ -5898,7 +5900,7 @@
   (define ($net/localname s) (sock-name 'net/localname s "getsockname"))
   (define ($net/peername s) (sock-name 'net/peername s "getpeername"))
   ;; (net/recv-from stream nbytes buf): appends a datagram to buf and returns its sender.
-  (define ($net/recv-from s n buf . opt)
+  (define-cfun ($net/recv-from s n buf . opt) (3 4 stream nat buffer (? number))
     (sock-check 'net/recv-from s 'dgram)
     (sock-wait s (opt-deadline 'net/recv-from opt 0))
     (let ([b (make-bytevector (max n 1))] [sa (make-bytevector 128 0)] [len (make-bytevector 4 0)])
@@ -5910,24 +5912,21 @@
           (jbuffer-append! buf r)
           (make-jaddr a)))))
   ;; (net/send-to stream dest data)
-  (define ($net/send-to s dest data . opt)
+  (define-cfun ($net/send-to s dest data . opt) (3 4 stream address any (? number))
     (sock-check 'net/send-to s 'dgram)
-    (unless (jaddr? dest) (jfail "net/send-to: expected core/socket-address, got ~a" ($describe dest)))
     (let* ([b (bytes-of 2 data)] [a (jaddr-bytes dest)]
            [k ((foreign-procedure "sendto" (uptr u8* int int u8* int) int) (jsock-fd s) b (bytevector-length b) no-sigpipe a (bytevector-length a))])
       (when (fx< k 0) (jfail "~a" (sock-lasterr)))
       s))
-  (define ($net/read s n . opt) (sock-check 'net/read s 'stream 'dgram) (apply $ev/read s n opt))
-  (define ($net/chunk s n . opt) (sock-check 'net/chunk s 'stream 'dgram) (apply $ev/chunk s n opt))
-  (define ($net/write s data . opt) (sock-check 'net/write s 'stream 'dgram) ($ev/write s data))
+  (define-cfun ($net/read s n . opt) (2 4 stream any (? buffer) (? number)) (sock-check 'net/read s 'stream 'dgram) (apply $ev/read s n opt))
+  (define-cfun ($net/chunk s n . opt) (2 4 stream nat (? buffer) (? number)) (sock-check 'net/chunk s 'stream 'dgram) (apply $ev/chunk s n opt))
+  (define-cfun ($net/write s data . opt) (2 3 stream any (? number)) (sock-check 'net/write s 'stream 'dgram) ($ev/write s data))
   (define ($net/close s) ($ev/close s))
   ;; (net/shutdown stream &opt mode): SHUT_RD/WR/RDWR are 0/1/2, as SD_RECEIVE/SEND/BOTH.
-  (define ($net/shutdown s . opt)
+  (define-cfun ($net/shutdown s . opt) (1 2 stream keyword)
     (sock-check 'net/shutdown s 'stream 'listen 'dgram)
-    (let* ([m (if (pair? opt) (car opt) jnil)]
-           [how (cond [(eq? m jnil) 2]
-                      [(not (jkw? m)) (jfail "net/shutdown: expected keyword, got ~a" ($describe m))]
-                      [(string=? (jkw-name m) "rw") 2]
+    (let* ([m (if (pair? opt) (car opt) ($kw "rw"))]
+           [how (cond [(string=? (jkw-name m) "rw") 2]
                       [(string=? (jkw-name m) "r") 0]
                       [(string=? (jkw-name m) "w") 1]
                       [else (jfail "unexpected keyword ~a" ($describe m))])])
@@ -5935,9 +5934,13 @@
         (jfail "could not shutdown socket: ~a" (sock-lasterr)))
       s))
   ;; (net/setsockopt stream option val): Janet's list (net.c sockopt_type_list).
-  (define ($net/setsockopt s opt v)
+  ;; It counts its arguments with janet_arity, unlike other functions of a fixed number.
+  (define-cfun ($net/setsockopt . args) (3 #f)
+    (unless (null? (cdddr args)) (jfail "arity mismatch, expected at most 3, got ~a" (length args)))
+    (apply set-socket-option args))
+  (define-cfun (set-socket-option s opt v) (3 3 stream keyword)
     (sock-check 'net/setsockopt s 'stream 'listen 'dgram)
-    (let* ([name (if (jkw? opt) (jkw-name opt) (jfail "net/setsockopt: expected keyword, got ~a" ($describe opt)))]
+    (let* ([name (jkw-name opt)]
            [bool (lambda () (cond [(eq? v #t) 1] [(eq? v #f) 0]
                                   [else (jfail "bad slot #2, expected boolean, got ~a" ($describe v))]))]
            [r (cond [(string=? name "so-broadcast") (sock-setopt (jsock-fd s) sol-socket so-broadcast (bool) 4)]
@@ -6679,22 +6682,21 @@
       jnil))
   (define (task-of-current)
     (let loop ([f current-fiber]) (and f f)))
-  (define ($ev/go f . opt)
+  (define-cfun ($ev/go f . opt) (1 3)
     (let* ([v (if (pair? opt) (car opt) jnil)]
-           [fb (cond [(jfiber? f)
-                      (unless (eq? (jfiber-status f) 'new) (jfail "can only schedule new fibers where (= (fiber/status f) :new)"))
-                      f]
-                     [(procedure? f)
+           ;; A task without a supervisor of its own inherits the current task's.
+           [sup (if (and (pair? opt) (pair? (cdr opt)) (not (eq? (cadr opt) jnil)))
+                    (begin (unless (or (jchan? (cadr opt)) (jtchan? (cadr opt))) (slot-fail 2 "core/channel" (cadr opt)))
+                           (cadr opt))
+                    (and root-fiber (jfiber-sup root-fiber)))]
+           [fb (cond [(and (procedure? f) (not ($cfunction? f)))
+                      (unless (fxlogtest (jfn-mask f) 3) (jfail "task function must accept 0 or 1 arguments"))
                       (let ([t (new-table)])
                         ($table/setproto t (or (current-env) top-env))
                         (make-jfiber f (apply bits sig-error sig-yield (map sig-user '(0 1 2 3 4))) #f #f 'new #f jnil #f t #f #f))]
-                     [else (jfail "bad slot #0, expected fiber, got ~a" ($describe f))])]
-           ;; A task without a supervisor of its own inherits the current task's.
-           [sup (if (and (pair? opt) (pair? (cdr opt)) (not (eq? (cadr opt) jnil)))
-                    (begin (unless (or (jchan? (cadr opt)) (jtchan? (cadr opt)))
-                             (jfail "bad slot #2, expected core/channel, got ~a" ($describe (cadr opt))))
-                           (cadr opt))
-                    (and root-fiber (jfiber-sup root-fiber)))])
+                     [else (arg:fiber 0 f)
+                           (unless (eq? (jfiber-status f) 'new) (jfail "can only schedule new fibers where (= (fiber/status f) :new)"))
+                           f])])
       (when sup (jfiber-sup-set! fb sup))
       (schedule! fb v)
       fb))
@@ -6713,14 +6715,11 @@
   ;; (ev/deadline sec &opt tocancel tocheck intr?): after sec seconds, cancel tocancel with
   ;; "deadline expired" (ev.c janet_loop1) if tocheck can still be resumed. With intr?, a
   ;; task that is busy and never waits is stopped too (see intr-deadlines).
-  (define ($ev/deadline sec . opt)
-    (unless (real? sec) (jfail "bad slot #0, expected number, got ~a" ($describe sec)))
+  (define-cfun ($ev/deadline sec . opt) (1 4 number (? fiber) (? fiber) (? boolean))
     (let ([tocancel (if (and (pair? opt) (not (eq? (car opt) jnil))) (car opt) root-fiber)]
           [tocheck (if (and (pair? opt) (pair? (cdr opt)) (not (eq? (cadr opt) jnil))) (cadr opt) current-fiber)]
-          [intr? (and (fx>= (length opt) 3) (not (memq (caddr opt) (list jnil #f))))]
+          [intr? (and (fx= (length opt) 3) (eq? (caddr opt) #t))]
           [at (+ (now) (max sec 0))] [due (ts-delta (now-ms) sec)])
-      (unless (jfiber? tocancel) (jfail "bad slot #1, expected fiber, got ~a" ($describe tocancel)))
-      (unless (jfiber? tocheck) (jfail "bad slot #2, expected fiber, got ~a" ($describe tocheck)))
       (add-timer! due (make-dline tocheck tocancel))
       (when intr?
         (set! intr-deadlines (cons (list at tocheck tocancel) intr-deadlines))
@@ -6831,7 +6830,7 @@
   (define (signal-number kw)
     (cond [(assoc (jkw-name kw) signal-numbers) => cdr]
           [else (jfail "undefined signal ~a" ($describe kw))]))
-  (define-cfun (sigaction sig . opt) (1 3 any)
+  (define-cfun ($os/sigaction sig . opt) (1 3 any) (sandbox-assert sb-signal)
     (when windows? (jfail "unsupported on this platform"))
     (arg:keyword 0 sig)
     (let ([sig (signal-number sig)] [handler (if (pair? opt) (car opt) jnil)]
@@ -6849,9 +6848,6 @@
       ((foreign-procedure "siginterrupt" (int int) int) sig 0)
       (signal-mask! sig #f)
       jnil))
-  (define ($os/sigaction . args)
-    (sandbox-assert sb-signal)
-    (apply sigaction args))
   ;; Chez catches or ignores these signals, which Janet leaves alone: left so, an interrupted
   ;; program would go on, and the processes it starts would ignore SIGPIPE too.
   (define (default-signals!)
@@ -7313,12 +7309,11 @@
   ;; (ev/thread main &opt value flags supervisor): flags :n (return nil at once instead of
   ;; waiting for the thread to end) and :t (value is also the task-id); :a and :c are accepted
   ;; and do nothing. The supervisor must be a thread channel.
-  (define ($ev/thread main . opt) (sandbox-assert sb-threads)
+  (define-cfun ($ev/thread main . opt) (1 4) (sandbox-assert sb-threads)
     (let* ([value (if (pair? opt) (car opt) jnil)]
            [flags (if (and (pair? opt) (pair? (cdr opt))) (cadr opt) jnil)]
            [sup (if (and (pair? opt) (pair? (cdr opt)) (pair? (cddr opt))) (caddr opt) jnil)]
-           [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [(eq? flags jnil) ""]
-                     [else (jfail "ev/thread: expected keyword flags, got ~a" ($describe flags))])])
+           [fl (if (and (pair? opt) (pair? (cdr opt))) (begin (arg:keyword 2 flags) (jkw-name flags)) "")])
       (cond [(procedure? main)
              (unless (fxlogtest (procedure-arity-mask main) 3) (jfail "function must take 0 or 1 arguments"))]
             [(not (jfiber? main)) (jfail "bad slot #0, expected fiber, got ~a" ($describe main))])
@@ -7867,7 +7862,7 @@
       s))
   (define ($struct/getproto s) (struct-check 'struct/getproto s) (proto-or-nil s))
   (define ($struct/rawget s k) (struct-check 'struct/rawget s) (tref s k jnil))
-  (define ($getproto d) (if (jdict? d) (proto-or-nil d) jnil))
+  (define ($getproto d) (if (jdict? d) (proto-or-nil d) (jfail "expected struct or table, got ~a" ($string/format "%v" d))))
   (define-cfun ($struct/to-table s . rec) (1 2 struct)
     (let ([t (sized-table (dict-size s))] [p (and (pair? rec) (jtruthy (car rec)) (jdict-proto s))])
       (dict-each s (lambda (k v) (tset! t k v)))
@@ -8054,7 +8049,11 @@
               (unless o (jfail "unknown capability ~a" ($string/format "%v" k)))
               (loop (cdr cs) (+ i 1) (logor flags (cdr o)))))))
     jnil)
-  (define ($os/cd p) (sandbox-assert (logor sb-fs-read sb-fs-write)) (current-directory (jnative (to-string p))) jnil)
+  (define-cfun ($os/cd p) (1 1 string) (sandbox-assert (logor sb-fs-read sb-fs-write))
+    (load-libc!)
+    (unless (fx= 0 ((foreign-procedure (if windows? "_chdir" "chdir") (string) int) (jnative p)))
+      (jfail "~a: ~a" (last-errno-string) p))
+    jnil)
   (define ($os/getpid) (sandbox-assert sb-subprocess)
     (if windows?
         (begin (load-shared-object "kernel32.dll") ((foreign-procedure "GetCurrentProcessId" () unsigned-32)))
@@ -8075,16 +8074,13 @@
     (let ([m (unix-mode 1 mode)])
       (path-op p (lambda (q) (chmod q m)))
       jnil))
-  (define (c-errno-string)
-    ((foreign-procedure "strerror" (int) string)
-     (foreign-ref 'int ((foreign-procedure (if macos? "__error" "__errno_location") () void*)) 0)))
   (define-cfun ($os/link old new . opt) (2 3 string string)
     (sandbox-assert sb-fs-write)
     (when windows? (jfail "not supported on Windows or Plan 9"))
     (load-libc!)
     (let* ([o (jnative (to-string old))] [n (jnative (to-string new))]
            [r ((foreign-procedure (if (and (pair? opt) (jtruthy (car opt))) "symlink" "link") (string string) int) o n)])
-      (when (fx= r -1) (jfail "~a: ~a -> ~a" (c-errno-string) o n))
+      (when (fx= r -1) (jfail "~a: ~a -> ~a" (last-errno-string) o n))
       jnil))
   (define-cfun ($os/symlink old new) (2 2 string string) (sandbox-assert sb-fs-write) ($os/link old new #t))
   (define-cfun ($os/readlink p) (1 1 string)
@@ -8093,17 +8089,15 @@
     (load-libc!)
     (let* ([path (jnative (to-string p))] [buf (make-bytevector 4096 0)]
            [n ((foreign-procedure "readlink" (string u8* size_t) ssize_t) path buf 4096)])
-      (when (or (< n 0) (>= n 4096)) (jfail "~a: ~a" (c-errno-string) path))
+      (when (or (< n 0) (>= n 4096)) (jfail "~a: ~a" (last-errno-string) path))
       (from-native (utf8->string (let ([b (make-bytevector n)]) (bytevector-copy! buf 0 b 0 n) b)))))
   (define ($os/umask mask)
     (sandbox-assert sb-fs-write)
     (load-libc!)
     ((foreign-procedure (if windows? "_umask" "umask") (int) int) (unix-mode 0 mask)))
-  (define ($os/setlocale . opt)
-    (sandbox-assert sb-locale)
-    (when (fx> (length opt) 2) (jfail "arity mismatch, expected 0 to 2, got ~a" (length opt)))
+  (define-cfun ($os/setlocale . opt) (0 2 (? string)) (sandbox-assert sb-locale)
     (load-libc!)
-    (let* ([name (if (or (null? opt) (eq? (car opt) jnil)) #f (jnative (to-string (car opt))))]
+    (let* ([name (if (or (null? opt) (eq? (car opt) jnil)) #f (jnative (car opt)))]
            [cat (if (or (fx< (length opt) 2) (eq? (cadr opt) jnil)) "all"
                     (let ([c (cadr opt)])
                       (if (and (jkw? c) (member (jkw-name c) '("all" "collate" "ctype" "monetary" "numeric" "time")))
@@ -8182,28 +8176,60 @@
   ;; os/lstat reports a symbolic link itself; os/stat follows it.
   (define-cfun ($os/stat p . opt) (1 2 string keyword-or-table) (sandbox-assert sb-fs-read) (stat-path #t p opt))
   (define-cfun ($os/lstat p . opt) (1 2 string keyword-or-table) (sandbox-assert sb-fs-read) (stat-path #f p opt))
+  ;; stat(2)'s struct: the byte size of each field and its offset on this system.
+  (define stat-fields
+    (cond [windows? '((dev 4 . 0) (inode 2 . 4) (mode 2 . 6) (nlink 2 . 8) (uid 2 . 10) (gid 2 . 12) (rdev 4 . 16)
+                      (size 8 . 24) (accessed 8 . 32) (modified 8 . 40) (changed 8 . 48))]   ; struct __stat64
+          [macos? '((dev 4 . 0) (mode 2 . 4) (nlink 2 . 6) (inode 8 . 8) (uid 4 . 16) (gid 4 . 20) (rdev 4 . 24)
+                    (accessed 8 . 32) (modified 8 . 48) (changed 8 . 64) (size 8 . 96) (blocks 8 . 104) (blocksize 4 . 112))]
+          [(memq (machine-type) '(a6le ta6le))
+           '((dev 8 . 0) (inode 8 . 8) (nlink 8 . 16) (mode 4 . 24) (uid 4 . 28) (gid 4 . 32) (rdev 8 . 40) (size 8 . 48)
+             (blocksize 8 . 56) (blocks 8 . 64) (accessed 8 . 72) (modified 8 . 88) (changed 8 . 104))]
+          [else   ; the layout of Linux on arm64 and riscv64
+           '((dev 8 . 0) (inode 8 . 8) (mode 4 . 16) (nlink 4 . 20) (uid 4 . 24) (gid 4 . 28) (rdev 8 . 32) (size 8 . 48)
+             (blocksize 4 . 56) (blocks 8 . 64) (accessed 8 . 72) (modified 8 . 88) (changed 8 . 104))]))
+  ;; Fills buf with the struct for path: whether that worked. On macOS x64 the plain names are of
+  ;; an older struct, and glibc before 2.33 has the calls under other names.
+  (define (stat! path follow? buf)
+    (load-libc!)
+    (fx= 0
+      (cond [windows? ((foreign-procedure "_wstat64" (u8* u8*) int) (string->utf16 (string-append path "\x0;") 'little) buf)]
+            [follow?
+             (cond [(foreign-entry? "stat$INODE64") ((foreign-procedure "stat$INODE64" (string u8*) int) path buf)]
+                   [(foreign-entry? "stat") ((foreign-procedure "stat" (string u8*) int) path buf)]
+                   [else ((foreign-procedure "__xstat" (int string u8*) int) (if (memq (machine-type) '(a6le ta6le)) 1 0) path buf)])]
+            [(foreign-entry? "lstat$INODE64") ((foreign-procedure "lstat$INODE64" (string u8*) int) path buf)]
+            [(foreign-entry? "lstat") ((foreign-procedure "lstat" (string u8*) int) path buf)]
+            [else ((foreign-procedure "__lxstat" (int string u8*) int) (if (memq (machine-type) '(a6le ta6le)) 1 0) path buf)])))
   (define (stat-path follow? p opt)
-    (let ([path (jnative (to-string p))])
-      (if (not (file-exists? path follow?))
+    (let ([buf (make-bytevector 256 0)])
+      (if (not (stat! (jnative (to-string p)) follow? buf))
           jnil
-          (let* ([mode (cond [(and (not follow?) (file-symbolic-link? path)) "link"] [(file-directory? path) "directory"]
-                             [(file-regular? path) "file"] [else "other"])]
-                 [secs (lambda (t) (time-second t))]
-                 [t (new-table)])
-            (tset! t ($kw "mode") ($kw mode))
-            (tset! t ($kw "size")
-                            (if (string=? mode "file")
-                                (let* ([port (open-file-input-port path)] [n (port-length port)]) (close-port port) n)
-                                0))
-            (tset! t ($kw "modified") (secs (file-modification-time path follow?)))
-            (tset! t ($kw "accessed") (secs (file-access-time path follow?)))
-            (tset! t ($kw "changed") (secs (file-change-time path follow?)))
-            (let ([perm (logand (get-mode path follow?) #o777)])
-              (tset! t ($kw "int-permissions") perm)
-              (tset! t ($kw "permissions") ($os/perm-string perm)))
-            (cond [(null? opt) t] [(table? (car opt)) (dict-each t (lambda (k v) (tset! (car opt) k v))) (car opt)]
-                  [(tref t (car opt) #f) => values]
-                  [else (jfail "unexpected keyword ~a" ($describe (car opt)))])))))
+          (let* ([field (lambda (name)
+                          (let ([f (assq name stat-fields)])
+                            (cond [(not f) 0]
+                                  [(memq name '(size accessed modified changed)) (bytevector-s64-native-ref buf (cddr f))]
+                                  [else (bytevector-uint-ref buf (cddr f) (native-endianness) (cadr f))])))]
+                 [bits (field 'mode)]
+                 [perm (if windows?   ; os.c janet_perm_to_unix
+                           (fxlogor (if (fxlogtest bits #o100) #o111 0) (if (fxlogtest bits #o200) #o222 0) (if (fxlogtest bits #o400) #o444 0))
+                           (fxlogand bits #o777))]
+                 [value (lambda (name)
+                          (case name
+                            [(mode) ($kw (case (fxsrl bits 12) [(8) "file"] [(4) "directory"] [(1) "fifo"] [(6) "block"]
+                                           [(12) "socket"] [(10) "link"] [(2) "character"] [else "other"]))]
+                            [(int-permissions) perm]
+                            [(permissions) ($os/perm-string perm)]
+                            [else (jnorm (field name))]))]
+                 [names '(dev inode mode int-permissions permissions uid gid nlink rdev size blocks blocksize accessed
+                          modified changed)]
+                 [key (and (pair? opt) (car opt))])
+            (cond [(jkw? key)
+                   (let ([n (string->symbol (jkw-name key))])
+                     (if (memq n names) (value n) (jfail "unexpected keyword ~a" ($describe key))))]
+                  [else (let ([t (or key (new-table))])
+                          (for-each (lambda (n) ($put t ($kw (symbol->string n)) (value n))) names)
+                          t)])))))
   ;; (os/date &opt time local): a struct of the broken-down time, 0-indexed as os.c.
   (define (seconds->date secs local?)
     (let ([t (make-time 'time-utc 0 secs)])
@@ -8211,7 +8237,7 @@
             ;; Chez takes the -1 of mktime for a failure: that second has its neighbour's offset.
             [(= secs -1) (time-utc->date t (date-zone-offset (seconds->date 0 #t)))]
             [else (time-utc->date t)])))
-  (define ($os/date . opt)
+  (define-cfun ($os/date . opt) (0 2)
     (let* ([secs (if (and (pair? opt) (not (eq? (car opt) jnil))) (int-unwrap 's64 (car opt)) ($os/time))]
            [local? (and (pair? opt) (pair? (cdr opt)) (jtruthy (cadr opt)))]
            [d (seconds->date secs local?)])
@@ -8269,18 +8295,20 @@
                               [else (loop (+ i 1) (cons (string (string-ref fmt i)) acc))]))])
             (if (>= (string-length out) 250) "" out))))))
   ;; (os/cryptorand n &opt buf): n bytes from the OS random source, appended to buf.
-  (define ($os/cryptorand n . opt)
-    (let ([bv (make-bytevector n 0)])
+  (define-cfun ($os/cryptorand n . opt) (1 2 int)
+    (when (< n 0) (jfail "expected positive integer"))
+    (let ([buf (if (pair? opt) (begin (arg:buffer 1 (car opt)) (car opt)) (make-jbuffer (make-bytevector 0) 0))]
+          [bv (make-bytevector n 0)])
       (if windows?
           (begin (load-shared-object "advapi32.dll")
                  (when (fx= 0 ((foreign-procedure "SystemFunction036" (u8* unsigned-32) int) bv n))
-                   (jfail "could not get random bytes")))
+                   (jfail "unable to get sufficient random data")))
           (let ([p (open-file-input-port "/dev/urandom")])
-            (let ([r (get-bytevector-n p n)]) (close-port p)
-              (unless (and (bytevector? r) (= (bytevector-length r) n)) (jfail "could not get random bytes"))
+            (let ([r (if (eqv? n 0) bv (get-bytevector-n p n))]) (close-port p)
+              (unless (and (bytevector? r) (= (bytevector-length r) n)) (jfail "unable to get sufficient random data"))
               (set! bv r))))
-      (let ([buf (if (and (pair? opt) (jbuffer? (car opt))) (car opt) (make-jbuffer (make-bytevector 0) 0))])
-        (jbuffer-append! buf bv) buf)))
+      (jbuffer-append! buf bv)
+      buf))
   ;; os.c os_get_unix_mode, on argument number slot.
   (define (unix-mode slot x0)
     (define x (z0 x0))
@@ -8299,32 +8327,45 @@
   (define-cfun ($os/perm-string x) (1 1)
     (let ([m (unix-mode 0 x)])
       (list->string (map (lambda (i) (if (fxlogbit? (- 8 i) m) (string-ref "rwxrwxrwx" i) #\-)) (iota 9)))))
-  (define ($os/mktime ds . opt)
-    (let* ([g (lambda (k) (let ([v ($get ds ($kw k))]) (if (eq? v jnil) 0 v)))]
-           [local? (and (pair? opt) (jtruthy (car opt)))]
-           [offset (if local? (date-zone-offset (current-date)) 0)]
-           [d (make-date 0 (g "seconds") (g "minutes") (g "hours") (+ 1 (g "month-day")) (+ 1 (g "month")) (g "year") offset)])
-      (time-second (date->time-utc d))))
+  ;; The C library's mktime or timegm on a struct tm, which takes fields out of their ranges.
+  (define-cfun ($os/mktime ds . opt) (1 2 dictionary)
+    (load-libc!)
+    (let ([tm (make-bytevector 64 0)] [dst ($get ds ($kw "dst"))])
+      (for-each
+        (lambda (key i more)
+          (let* ([v ($get ds ($kw key))] [x (z0 v)])
+            (unless (or (eq? v jnil) (if windows? (and (fixnum? x) (fx<= -2147483648 x 2147483647)) (and (integer? x) (exact? x))))
+              (jfail "bad slot #~a, expected ~a bit signed integer, got ~a" key (if windows? 32 64) ($describe v)))
+            (bytevector-u32-native-set! tm (fx* 4 i) (logand (+ (if (eq? v jnil) 0 x) more) #xffffffff))))
+        '("seconds" "minutes" "hours" "month-day" "month" "year") '(0 1 2 3 4 5) '(0 0 0 1 0 -1900))
+      (bytevector-s32-native-set! tm 32 (cond [(eq? dst jnil) -1] [(jtruthy dst) 1] [else 0]))
+      (let ([t (let ([local? (and (pair? opt) (jtruthy (car opt)))])
+                 ((foreign-procedure (cond [windows? (if local? "_mktime64" "_mkgmtime64")] [local? "mktime"] [else "timegm"])
+                                     (u8*) integer-64) tm))])
+        (when (eqv? t -1) (jfail "~a" (last-errno-string)))
+        t)))
   ;; (os/posix-exec args &opt flags env): replace this process (POSIX).
-  (define $os/posix-exec
-    (case-lambda
-      [(args) ($os/posix-exec args jnil jnil)]
-      [(args flags) ($os/posix-exec args flags jnil)]
-      [(args flags env)
-       (sandbox-assert sb-subprocess)
-       (when windows? (jfail "os/posix-exec: not supported on Windows"))
-       (load-libc!)
-       (let* ([argv (map (lambda (a) (jnative (to-string a))) ($->list args))]
-              [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])]
-              [cargv (c-string-array! argv)])
-         (flush-output-port (current-output-port))
-         (flush-output-port (current-error-port))
-         ((if (memv #\p (string->list fl))
-              (foreign-procedure "execvp" (string void*) int)
-              (foreign-procedure "execv" (string void*) int))
-          (car argv) (car cargv))
-         (free-c-array! cargv)
-         (jfail "~a: could not execute" ($string/format "%p" (list->vector (map from-native argv)))))]))
+  (define-cfun ($os/posix-exec args . opt) (1 3)
+    (sandbox-assert sb-subprocess)
+    (when windows? (jfail "not supported on Windows"))
+    (launching args opt
+      (lambda (argv has env dir)
+        (load-libc!)
+        (let ([cargv (c-string-array! argv)])
+          (flush-output-port (current-output-port))
+          (flush-output-port (current-error-port))
+          (when (has #\e)
+            (let ([envp (car (c-string-array! (if env (env-items env) '())))])
+              (if (foreign-entry? "_NSGetEnviron")
+                  (foreign-set! 'void* ((foreign-procedure "_NSGetEnviron" () void*)) 0 envp)
+                  (foreign-set! 'void* (foreign-entry "environ") 0 envp))))
+          ((if (has #\p)
+               (foreign-procedure "execvp" (string void*) int)
+               (foreign-procedure "execv" (string void*) int))
+           (car argv) (car cargv))
+          (let ([text (last-errno-string)])
+            (free-c-array! cargv)
+            (launch-fail argv text))))))
 
   ;; ---- weak tables, GC, locks ---------------------------------------------------
   ;; A table with weak keys holds them through weak pairs (jdict's kind `weak`): the collector
@@ -8372,7 +8413,7 @@
     jnil)
   (define gc-interval 0)
   (define ($gcinterval) gc-interval)
-  (define ($gcsetinterval n) (set! gc-interval n) jnil)
+  (define-cfun ($gcsetinterval n) (1 1 size) (set! gc-interval n) jnil)
   ;; Locks are shared between threads. A task waiting for a lock another thread holds polls
   ;; for it (see await-poll). ev/lock is recursive (abstract.c: PTHREAD_MUTEX_RECURSIVE, or a
   ;; critical section): its own thread, whichever task, takes it again, and depth counts how
@@ -9091,7 +9132,7 @@
           [(and (jfile? f) (or (jfile-in f) (jfile-out f)))
            => (lambda (p) (guard (c [#t (jfail "~a: not a valid stream" who)]) (port-file-descriptor p)))]
           [else (jfail "~a: expected core/file" who)]))
-  (define ($os/isatty . f)
+  (define-cfun ($os/isatty . f) (0 1 file)
     (not (fx= 0 (c-isatty (jfile-fd 'os/isatty (if (pair? f) (car f) $stdout))))))
   ;; (janetc/builtin-names): the names of janetc's runtime builtins, sorted, as an array of
   ;; symbols. janetc's root-env holds no bindings, so the CLI's tab completion lists these.
@@ -10507,12 +10548,10 @@
         [else (cannot x)]))
     (one x)
     late?)
-  (define ($unmarshal b . opt) (sandbox-assert sb-unmarshal)
+  (define-cfun ($unmarshal b . opt) (1 2 bytes (? table)) (sandbox-assert sb-unmarshal)
     (let ([bv (cond [(string? b) (s->bv b)] [(symbol? b) (s->bv (symbol->string b))] [(jkw? b) (s->bv (jkw-name b))]
-                    [(jbuffer? b) (let ([o (make-bytevector (jbuffer-len b))]) (bytevector-copy! (jbuffer-bytes b) 0 o 0 (jbuffer-len b)) o)]
-                    [else (jfail "bad slot #0, expected bytes, got ~a" ($describe b))])]
+                    [else (let ([o (make-bytevector (jbuffer-len b))]) (bytevector-copy! (jbuffer-bytes b) 0 o 0 (jbuffer-len b)) o)])]
           [reg (if (and (pair? opt) (not (eq? (car opt) jnil))) (car opt) #f)])
-      (when (and reg (not (table? reg))) (jfail "bad slot #1, expected table, got ~a" ($describe reg)))
       (unmarshal-from bv reg)))
   (define (unmarshal-from bv reg)
     (define end (bytevector-length bv))

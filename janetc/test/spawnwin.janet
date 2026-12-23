@@ -12,3 +12,10 @@
 (pp (string/trim (string (:read (e :out) :all))))
 (pp (os/proc-wait e))
 (pp (os/execute ["cmd" "/c" "if \"%JANETC_ENV_TEST%\"==\"x\" (exit 5) else (exit 6)"] :pe (merge (os/environ) {"JANETC_ENV_TEST" "x"})))
+# :cd is the child's directory.
+(def dir "g33-cd.tmp")
+(os/mkdir dir)
+(spit (string dir "/mark") "")
+(pp (os/execute ["cmd" "/c" "if exist mark (exit 4) else (exit 5)"] :p {:cd dir}))
+(os/rm (string dir "/mark"))
+(os/rmdir dir)

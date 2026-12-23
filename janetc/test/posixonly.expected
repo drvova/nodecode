@@ -1,2 +1,19 @@
 false
 3
+-> ("in dir" 0)
+-> ("a\nsub\n" 0)
+-> ("a\nsub\nv\n" 0)
+-> 0
+-> 1
+!! "command failed with non-zero exit code 1"
+!! "expected string for :cd argumnet, got :a"
+!! "(\"ls\"): No such file or directory"
+-> :core/process
+-> ("G33_A=1\nG33_E=\n" 0)
+!! "(\"g33-no-such\"): No such file or directory"
+!! "(\"./g33-no-such\" \"b\"): No such file or directory"
+!! "unexpected flag q, expected one of \"epxd\""
+!! "expected at least 1 command line argument"
+-> "hi\n"
+-> 3
+end:

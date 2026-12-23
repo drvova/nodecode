@@ -1,6 +1,43 @@
-# POSIX-only calls split from bindings2.janet: Janet rejects them on Windows. The chroot error
+# Calls that Janet rejects on Windows, and os/spawn's and os/execute's options with POSIX programs. The chroot error
 # text depends on the platform and privileges (ENOENT, EPERM), so only the failure is shown.
 (pp (first (protect (os/posix-chroot "/nonexistent-g23"))))
 (flush)
 (def p (os/posix-fork))
 (if p (pp (os/proc-wait p)) (os/exit 3))
+
+# The :cd option, the variables of :e, and failures. Janet names a wrong value in the message of
+# an os/posix-exec that fails.
+(defmacro t [& body]
+  ~(let [[ok r] (protect (do ,;body))] (printf "%s %q" (if ok "->" "!!") r)))
+(defn out [args flags env]
+  (def p (os/spawn args flags (merge env {:out :pipe})))
+  (def text (ev/read (p :out) :all))
+  [(string text) (os/proc-wait p)])
+(def dir "g33-spawn.tmp")
+(os/mkdir dir)
+(os/mkdir (string dir "/sub"))
+(spit (string dir "/a") "in dir")
+(t (out ["cat" "a"] :p {:cd dir}))
+(t (out ["ls"] :p {:cd dir}))
+(t (out ["sh" "-c" "cd sub && ls .. && echo $G33"] :pe {:cd dir "G33" "v" "PATH" (os/getenv "PATH")}))
+(t (os/execute ["test" "-f" "a"] :p {:cd dir}))
+(t (os/execute ["test" "-f" "a"] :p))
+(t (os/execute ["cat" "a"] :px {:cd (string dir "/sub") :err (file/open "/dev/null" :w)}))
+(t (os/spawn ["cat" "a"] :p {:cd :a}))
+(t (os/spawn ["ls"] :p {:cd "g33-spawn.none"}))
+(t (type (os/spawn ["true"] :p @{:cd nil "A" 1})))
+(t (out ["sh" "-c" "env | grep G33 | sort"] :pe {"G33_A" "1" "G33_B" 2 :G33_C "3" "G33=D" "4" "G33_E" "" "PATH" (os/getenv "PATH")}))
+(t (os/spawn ["g33-no-such"] :p))
+(t (os/execute ["./g33-no-such" "b"]))
+(t (os/posix-exec ["ls"] :q))
+(t (os/posix-exec []))
+(def p (os/spawn ["sh"] :p {:in :pipe :out :pipe}))
+(ev/write (p :in) "echo hi; pwd | grep -c spawn; exit 3\n")
+(ev/close (p :in))
+(t (string (ev/read (p :out) 100)))
+(t (os/proc-wait p))
+(os/rm (string dir "/a"))
+(os/rmdir (string dir "/sub"))
+(os/rmdir dir)
+(flush)
+(os/posix-exec ["sh" "-c" "echo $G33:$G34"] :pe {"G33" "end" "G34" 5 "PATH" (os/getenv "PATH")})

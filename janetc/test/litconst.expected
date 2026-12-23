@@ -1,0 +1,49 @@
+f true {:a 1}
+g true {:a 1}
+h true [1 2]
+i true (1 2)
+j true {}
+k true []
+l true {:a {:b 2}}
+m true (1 2)
+n true ()
+o true (1 {:x 2} [3])
+p true {:a "s" :b (1 2)}
+q true @{:a 1}
+r true @[1 2]
+s true ({:a 1} (2))
+t true @"buf"
+u true ()
+v true {}
+w false {:a 2}
+x true {:k 1}
+y true (1 (2 (3)))
+2
+false
+{:x 1}
+{:x 1}
+false
+123
+12
+12
+0(0 1 (0)){:a 0}{0 1}
+123
+(3.14159265358979 3.14159265358979)
+(3.14159265358979 1)
+true
+{:a (1 {:b (x y)})}
+parensbracketsparens
+(1 2 {:a 1})
+(1 {:a (2)})
+truetruefalse
+true
+truefalse
+(3 1)
+@[(1 1) (1 2)]
+(1 2 3)
+{:a 1}
+false
+true
+true
+(-1 -1)
+(34 57)
