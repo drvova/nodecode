@@ -5,10 +5,10 @@
 #
 # Upstream `store/backup.lisp` and the profile routes of
 # `gateway/control.lisp`.  A backup is the whole archive
-# `profiles/export-home` writes -- the rows a clone carries, the keys and
-# secrets among them, and the store as it reads now -- kept in this home's
-# backups/, 0700, each archive 0600 beside a small JSON note saying what it
-# holds.  Bringing one back is `profiles/import-archive`: a profile of its
+# `profiles/export-home` writes -- all this home holds but what is made or
+# minted again, the keys and secrets with it, and the store as it reads now --
+# kept in this home's backups/, 0700, each archive 0600 beside a small JSON
+# note saying what it holds and what it leaves out.  Bringing one back is `profiles/import-archive`: a profile of its
 # own beside this home, never this home overwritten.  A job is read as it
 # goes; one runs at a time, and an archive is sent from its file, never
 # read into the image.
@@ -69,11 +69,12 @@
   (def archive (util/path-join (backups-dir) name))
   (when (util/exists? archive) (refuse 409 "backup_exists" (string "a backup named " name " was made this second")))
   (util/mkdirp (backups-dir))
+  ((util/archive 'sweep) (backups-dir))
   (util/owner-only! (backups-dir) 8r700)
   (def store-file (if-let [st (organism/state :store)] (st :path) (paths/store-path)))
-  (def [_ holds] (profiles/export-home (paths/home) archive :whole true :store store-file :step step))
+  (def [_ holds left] (profiles/export-home (paths/home) archive :whole true :store store-file :step step))
   (def note @{"created_at" (util/iso-time) "profile" (paths/profile-name)
-              "version" organism/version "holds" holds})
+              "version" organism/version "holds" holds "left_out" left})
   (when-let [st (and (index-of "history.jsonl" holds) (organism/state :store))]
     (put note "sessions" (length (store/sessions st))))
   (util/write-atomic (note-path name) (json/encode note))
@@ -114,11 +115,15 @@
   (when (and job (= :running (job :state)))
     (refuse 409 "job_running" (string "a " (job :verb) " is running; one at a time")))
   (set job (merge (table ;pairs) {:verb verb :state :running :step "starting" :started (os/time)}))
+  # What a shell that quits leaves running is finished before the organism
+  # it started ends (main.janet's auto-exit).
+  (put organism/state :job-running true)
   (ev/spawn
-    (try (let [text (work (fn [step] (note-job :step step)))]
+    (defer (put organism/state :job-running nil)
+     (try (let [text (work (fn [step] (note-job :step step)))]
            (note-job :state :done :text text :ended (os/time)))
       ([e] (note-job :state :failed :error (string (if (table? e) (or (get-in e [:refusal :body "error" "message"]) e) e))
-                     :ended (os/time))))))
+                     :ended (os/time)))))))
 
 (defn backups-json
   "The backups kept and the job, as the routes answer them."
@@ -247,6 +252,10 @@
                                    "content-disposition" (string "attachment; filename=\"nodecode-profile-" name ".tar.gz\"")}))))))
 
 (defn install!
-  "Put this module's routes on the gateway."
+  "Put this module's routes on the gateway, and take out what a backup or a
+  restore stopped halfway left behind."
   []
+  (each dir [(backups-dir) (paths/profiles-dir)]
+    # Looked for by name first: the archive module is not unpacked for nothing.
+    (when (some |(string/has-suffix? ".making" $) (util/list-dir dir)) ((util/archive 'sweep) dir)))
   (each [path f] routes (gateway/route path f)))

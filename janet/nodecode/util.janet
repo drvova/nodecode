@@ -1229,15 +1229,42 @@
            (when (zero? connecting) (gcsetinterval saved-interval)))
     (net/connect host port kind)))
 
+(defn- on-thread
+  "What `off-loop's thread runs: F over ARGS, its answer or its refusal
+  given on CH."
+  [[ch f args]]
+  # A word nobody has taken yet is dropped, never waited on.
+  (defn said [word] (when (< (ev/count ch) 8) (ev/give ch [:said word])))
+  (ev/give ch (with-dyns [:off-loop/said said] (try [:done (f ;args)] ([e] [:failed (string e)])))))
+
+(defn off-loop
+  "F over ARGS on an OS thread of its own: its answer, or its refusal raised
+  here, while this process's event loop goes on.  The thread works on copies
+  of F, of all F reaches and of ARGS, so F is a function that changes
+  nothing here; what it passes `off-loop-said' is given to SAID here."
+  [f args &opt said]
+  (def ch (ev/thread-chan 16))
+  (ev/thread on-thread [ch f args] :n)
+  (var out nil)
+  (while (nil? out)
+    (def [kind value] (ev/take ch))
+    (if (= kind :said) (when said (said value)) (set out [kind value])))
+  (if (= :failed (out 0)) (error (out 1)) (out 1)))
+
+(defn off-loop-said
+  "Under `off-loop', tell the caller's loop WORD, how far the work is."
+  [word]
+  (when-let [f (dyn :off-loop/said)] (f word)))
+
 # Archives (.tar.gz, .zip), read and written in this process: archive.janet,
 # which only a release's lay-out and a profile's export and import reach,
 # rides a slot.
 (def- archive-slot
-  (slot/declare "./archive" ['read-archive 'extract 'unpack 'collect 'write-tar-gz 'copy-tree]))
+  (slot/declare "./archive" ['read-archive 'extract 'unpack 'pack 'making 'sweep 'copy-tree]))
 
 (defn archive
-  "archive.janet's SYM (`read-archive`, `extract`, `unpack`, `collect`,
-  `write-tar-gz`, `copy-tree`), the module unpacked the first time."
+  "archive.janet's SYM (`read-archive`, `extract`, `unpack`, `pack`,
+  `making`, `sweep`, `copy-tree`), the module unpacked the first time."
   [sym]
   (slot/resolve archive-slot sym))
 

@@ -301,4 +301,75 @@
     (check (= "ssh is not installed here: use the repository's https:// address" (git/unread-reason "git@example.org:foo/bar.git" err))
            (string/format "%j" (git/unread-reason "git@example.org:foo/bar.git" err)))))
 
+(defn- job-ended []
+  (wait-until |(not= "running" (get-in (backup/backups-json) ["job" "state"])) 60)
+  ((backup/backups-json) "job"))
+
+(deftest "a backup holds all a person made in this home, names what it leaves out, and comes back as it was"
+  (each [f text] [["cron/jobs.json" "[{\"id\":\"j1\"}]"] ["channels/telegram.heard" "42"] ["mcp/oauth.json" "{}"] ["memory/m.md" "note"]
+                  ["drafts/d" "half"] ["a-file-of-mine" "x"] ["operator-token" "t"] ["nodecode.log" "l"] ["snapshots/s/image" "i"]
+                  ["link/state.json" "{}"] ["release.json" "{}"] ["sandbox/jailed.json" "{}"] ["sandbox/tmp/t" "t"]]
+    (util/mkdirp (util/dirname (util/path-join home f)))
+    (spit (util/path-join home f) text))
+  (util/owner-only! (util/path-join home "secrets" "k") 8r600)
+  (util/owner-only! home 8r700)
+  # The log's last line is still being written as the packing starts.
+  (def f (file/open store-path :ab))
+  (file/write f `{"seq":2,"type":"turn.sta`)
+  (file/close f)
+  (gateway/api "POST" "/api/gateway/backups" {})
+  (check (organism/state :job-running) "an organism its shells left ends only after it")
+  (check (= "done" ((job-ended) "state")) (string/format "%j" ((backup/backups-json) "job")))
+  (check (nil? (organism/state :job-running)))
+  (def b (first (backup/backups)))
+  (def archive (util/path-join (backup/backups-dir) (b "name")))
+  (check-mode archive 8r600)
+  (def names (map |($ :name) ((util/archive 'read-archive) (slurp archive))))
+  (each f ["cron/jobs.json" "channels/telegram.heard" "mcp/oauth.json" "memory/m.md" "drafts/d" "a-file-of-mine" "sandbox/jailed.json" "auth.json"]
+    (check (index-of (string ".nodecode/" f) names) (string f " is in it")))
+  (each f ["operator-token" "nodecode.log" "link" "release.json" "snapshots" "backups" "profiles" "sandbox/tmp"]
+    (check (index-of f (b "left_out")) (string f " is named as left out: " (string/format "%j" (b "left_out"))))
+    (check (not (some |(string/has-prefix? (string ".nodecode/" f) $) names)) (string f " is not in it")))
+  (gateway/api "POST" "/api/gateway/backups/restore" {"name" (b "name") "profile" "whole"})
+  (check (= "done" ((job-ended) "state")) (string/format "%j" ((backup/backups-json) "job")))
+  (def back (paths/profile-home "whole"))
+  (check (= "[{\"id\":\"j1\"}]" (string (slurp (util/path-join back "cron" "jobs.json")))) "the cron job comes back")
+  (check (string/has-suffix? "}\n" (slurp (util/path-join back "history.jsonl"))) "the log ends on a whole line")
+  (check-mode (util/path-join back "secrets" "k") 8r600)
+  (check-mode back 8r700)
+  (check (not (some |(string/has-suffix? ".making" $) [;(util/list-dir (paths/profiles-dir)) ;(util/list-dir (backup/backups-dir))]))
+         "nothing half made is left"))
+
+(deftest "a backup and a restore leave the event loop free"
+  # Four files of bytes that do not compress: a second and more of packing.
+  (util/mkdirp (util/path-join home "big"))
+  (for i 0 4 (spit (util/path-join home "big" (string i)) (os/cryptorand 1500000)))
+  (var worst 0)
+  (var stop nil)
+  (def watch (ev/go (fn [] (var t (os/clock :monotonic))
+                      (while (not stop)
+                        (ev/sleep 0.005)
+                        (def now (os/clock :monotonic))
+                        (set worst (max worst (- now t)))
+                        (set t now)))))
+  (defn longest [what]
+    (check (= "done" ((job-ended) "state")) (string/format "%s: %j" what ((backup/backups-json) "job")))
+    (check (< worst 0.2) (string/format "%s: the loop waited %.0f ms" what (* 1000 worst)))
+    (set worst 0))
+  (ev/sleep 1.1) # a backup is named by its second
+  (set worst 0)
+  (gateway/api "POST" "/api/gateway/backups" {})
+  (longest "the backup")
+  (gateway/api "POST" "/api/gateway/backups/restore" {"name" ((first (backup/backups)) "name") "profile" "big"})
+  (longest "the restore")
+  (set stop true))
+
+(deftest "a start clears what a backup stopped halfway left"
+  (def old (util/path-join (backup/backups-dir) ".nodecode-nodecode-default-2026-01-02-030405.tar.gz.making"))
+  (util/mkdirp (util/path-join old ".nodecode"))
+  (spit (util/path-join old ".nodecode" "history.jsonl") "all of it")
+  (backup/install!)
+  (check (not (util/exists? old)))
+  (check (not (empty? (backup/backups))) "the backups stay"))
+
 (finish)

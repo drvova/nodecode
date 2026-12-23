@@ -85,7 +85,7 @@ const REMEDIES = {
 const sectionFix = (section) => [t("Open its settings"), { act: "tab", tab: "settings", section }];
 // What a backup holds, in words; the store is said by its sessions.
 const HOLDS = { "config.jsonc": t("config"), "auth.json": t("keys"), secrets: t("secrets"), memory: t("memory"),
-  skills: t("skills"), cells: t("cells"), "SOUL.md": "SOUL.md", "themes.json": t("themes") };
+  skills: t("skills"), cron: t("cron jobs"), cells: t("cells"), "SOUL.md": "SOUL.md", "themes.json": t("themes") };
 
 // A level word the line says of itself wins; failing one, its words.
 function levelOf(line) {
@@ -614,7 +614,8 @@ export function makeControl({ api, download, toast, openSession, isOpen, folder,
       const name = el("span", "ctl-name", k.created_at ? when(k.created_at) : k.name);
       name.title = k.name;
       const holds = (k.holds || []).map((h) => HOLDS[h]).filter(Boolean).join(t(", "));
-      const what = [bytes(k.bytes), k.sessions != null ? plural(k.sessions, t("{n} session"), t("{n} sessions")) : "", holds].filter(Boolean);
+      const what = [bytes(k.bytes), k.sessions != null ? plural(k.sessions, t("{n} session"), t("{n} sessions")) : "", holds,
+        k.left_out?.length ? t("left out: {names}", { names: k.left_out.join(t(", ")) }) : ""].filter(Boolean);
       const acts = el("span", "ctl-acts");
       acts.append(button("word", t("Restore"), { act: "ask-restore", name: k.name }),
         mark("download", t("Download"), { act: "get-backup", name: k.name }, c.busy === `get:${k.name}` && t("Saving…")),

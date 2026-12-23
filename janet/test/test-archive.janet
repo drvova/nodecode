@@ -59,7 +59,7 @@
   (util/mkdirp (util/dirname (util/path-join src deeper)))
   (spit (util/path-join src deeper) "past both ustar fields\n")
   (def out (util/path-join root "mine.tar.gz"))
-  (archive/write-tar-gz (archive/collect src "top") out)
+  (check (empty? (archive/pack out [[(util/path-join src "top") "top"]])) "nothing left out")
   (def back (util/path-join root "back"))
   (def written (archive/unpack out back))
   (check (index-of "top/sub/b.txt" written) "the names written are answered")
@@ -69,7 +69,9 @@
   (check (= "" (string (archive/gunzip (archive/gzip "")))) "an empty gzip and back")
   # Following links: the link comes as the file it names.
   (unless (not-on-windows "a link followed" "symbolic links are made on POSIX only")
-    (def followed (by-name (archive/collect src "top" :follow true)))
+    (def out (util/path-join root "followed.tar.gz"))
+    (archive/pack out [[(util/path-join src "top") "top" {:follow true}]])
+    (def followed (by-name (archive/read-archive (slurp out))))
     (check (= :file ((followed "top/link") :type)) "followed, a link is its file"))
   (check (deep= (archive/read-tar (archive/write-tar [@{:name "e" :type :file :data "" :mode 8r600}]))
                 @[@{:name "e" :type :file :data "" :mode 8r600 :mtime 0 :link ""}])
@@ -120,5 +122,42 @@
   (put bad 0 (chr "b"))
   (check (string/find "checksum" (try (archive/read-tar bad) ([e] e))) "a header whose checksum fails")
   (check (string/find "not a" (try (archive/read-archive "plain words") ([e] e))) "not an archive"))
+
+(deftest "what is packed: a file's first bytes alone, a folder alone, names left out, big files in pieces, and nothing half made"
+  (def src (util/path-join root "packed"))
+  (util/mkdirp (util/path-join src "in" "skip"))
+  (util/mkdirp (util/path-join src "bare"))
+  (each f ["in/skip/x" "in/keep" "bare/x" "in/.nodecode-a.tar.gz.making"] (spit (util/path-join src f) f))
+  (def big (string/repeat "0123456789abcde\n" 200000)) # over three pieces
+  (spit (util/path-join src "in" "big") big)
+  (spit (util/path-join src "log") "one\ntwo\nthr")
+  (def out (util/path-join root "packed.tar.gz"))
+  (def said @[])
+  (def left (util/off-loop archive/pack
+              [out [[(util/path-join src "bare") "top" {:bare true}]
+                    [(util/path-join src "log") "top/log" {:size 8}]
+                    [(util/path-join src "in") "top/in" {:exclude ["top/in/skip"]}]
+                    [(util/path-join src "gone") "top/gone"]]]
+              |(array/push said $)))
+  (check (empty? left) (string/format "%j" left))
+  (check (some |(string/has-prefix? "packing, " $) said) "how far it is, said on the way")
+  (def es (archive/read-archive (slurp out)))
+  (check (deep= @["top/" "top/log" "top/in/" "top/in/big" "top/in/keep"] (map |($ :name) es)) (string/format "%j" (map |($ :name) es)))
+  (check (= "one\ntwo\n" (string (((by-name es) "top/log") :data))))
+  (check (= big (string (((by-name es) "top/in/big") :data))) "whole over its pieces"))
+
+(deftest "what a stopped process left half made is removed, and only that"
+  (def dir (util/path-join root "sweep"))
+  (util/mkdirp dir)
+  (def live (string ".nodecode-a.tar.gz.ab12." (if util/windows? 4 1) ".making"))
+  (each f [".nodecode-a.tar.gz.ab12.999999999.making" live ".nodecode-a.tar.gz" "mine.making"] (spit (util/path-join dir f) "x"))
+  # As the build before this one named it: a folder, no process in the name.
+  (util/mkdirp (util/path-join dir ".nodecode-nodecode-default.tar.gz.making" ".nodecode"))
+  (archive/making (util/path-join dir "b.tar.gz")
+    (fn [made]
+      (spit made "y")
+      (archive/sweep dir)
+      (check (util/exists? made) "one under way here stays")))
+  (check (deep= (sort @[live ".nodecode-a.tar.gz" "mine.making"]) (sort (util/list-dir dir))) (string/format "%j" (util/list-dir dir))))
 
 (finish)

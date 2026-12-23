@@ -216,34 +216,40 @@
   (put-field h 148 8 (string/format "%06o\0 " sum))
   h)
 
-(defn- pad [out]
-  (def r (% (length out) 512))
-  (when (pos? r) (buffer/push out (buffer/new-filled (- 512 r) 0))))
+(defn- padding
+  "The zero bytes that fill an entry of SIZE up to tar's 512."
+  [size]
+  (buffer/new-filled (% (- 512 (% size 512)) 512) 0))
+
+(def- tar-end "What closes a tar." (string (buffer/new-filled 1024 0)))
+
+(defn- entry-head
+  "What goes before the SIZE bytes of the entry E in a ustar tar: its
+  header, a name or link ustar cannot hold in a pax header ahead of it."
+  [e size]
+  (def out @"")
+  (def kind (e :type))
+  (def name (if (= kind :dir) (string (string/trimr (e :name) "/") "/") (e :name)))
+  (def link (or (e :link) ""))
+  (def mtime (math/floor (or (e :mtime) 0)))
+  (def mode (or (e :mode) (if (= kind :dir) 8r755 8r644)))
+  (unless (and (ustar-split name) (<= (length link) 100))
+    (def recs (string (pax-record "path" name) (if (> (length link) 100) (pax-record "linkpath" link) "")))
+    (def leaf (last (string/split "/" (string/trimr name "/"))))
+    (buffer/push out (tar-header (string "PaxHeader/" (string/slice leaf 0 (min 80 (length leaf))))
+                                 "x" (length recs) 8r644 mtime "")
+                 recs (padding (length recs))))
+  (buffer/push out (tar-header name (case kind :dir "5" :symlink "2" :hardlink "1" "0") size mode mtime link)))
 
 (defn write-tar
   "ENTRIES (tables as `read-tar` answers them) as a ustar tar, its end
-  included. A name or link ustar cannot hold rides a pax header."
+  included."
   [entries]
   (def out @"")
   (each e entries
-    (def kind (e :type))
-    (def name (if (= kind :dir) (string (string/trimr (e :name) "/") "/") (e :name)))
-    (def link (or (e :link) ""))
-    (def data (if (= kind :file) (e :data) ""))
-    (def mtime (math/floor (or (e :mtime) 0)))
-    (def mode (or (e :mode) (if (= kind :dir) 8r755 8r644)))
-    (unless (and (ustar-split name) (<= (length link) 100))
-      (def recs (string (pax-record "path" name) (if (> (length link) 100) (pax-record "linkpath" link) "")))
-      (def leaf (last (string/split "/" (string/trimr name "/"))))
-      (buffer/push out (tar-header (string "PaxHeader/" (string/slice leaf 0 (min 80 (length leaf))))
-                                   "x" (length recs) 8r644 mtime ""))
-      (buffer/push out recs)
-      (pad out))
-    (buffer/push out (tar-header name (case kind :dir "5" :symlink "2" :hardlink "1" "0") (length data) mode mtime link))
-    (buffer/push out data)
-    (pad out))
-  (buffer/push out (buffer/new-filled 1024 0))
-  out)
+    (def data (if (= (e :type) :file) (e :data) ""))
+    (buffer/push out (entry-head e (length data)) data (padding (length data))))
+  (buffer/push out tar-end))
 
 # ------------------------------------------------------------------ zip
 
@@ -383,36 +389,100 @@
 
 # ------------------------------------------------------------------ packing
 
-(defn collect
-  "Entries for the file or folder at BASE/NAME, named NAME in the archive,
-  folders walked in name order: with FOLLOW (always on Windows) a link is
-  stored as what it points at, else as a link. A name in EXCLUDE (and all
-  under it) is left out; sockets, pipes and devices are passed by."
-  [base name &named follow exclude]
-  (def follow (or follow util/windows?))
-  (def exclude (or exclude []))
-  (def out @[])
-  (defn walk [name depth]
-    (when (> depth 64) (fail "would follow links too deep at " name))
-    (unless (index-of name exclude)
-      (def p (util/path-join base name))
-      (def st (if follow (os/stat p) (os/lstat p)))
-      (when st
-        (def mode (band (or (st :int-permissions) 8r644) 8r7777))
-        (def mtime (or (st :modified) 0))
-        (case (st :mode)
-          :file (array/push out @{:name name :type :file :mode mode :mtime mtime :data (slurp p)})
-          :link (array/push out @{:name name :type :symlink :mode 8r777 :mtime mtime :link (os/readlink p)})
-          :directory (do (array/push out @{:name name :type :dir :mode mode :mtime mtime})
-                       (each c (sort (os/dir p)) (walk (string name "/" c) (+ depth 1))))
-          nil))))
-  (walk name 0)
-  out)
+(def- piece "How much of a tar is held and compressed at a time." (* 1024 1024))
 
-(defn write-tar-gz
-  "ENTRIES as a gzipped tar at PATH."
-  [entries path]
-  (spit path (gzip (write-tar entries))))
+(def- making-mark "How what `making` makes is named, and what `sweep` looks for." [".nodecode-" ".making"])
+
+(defn- making? [name] (and (string/has-prefix? (making-mark 0) name) (string/has-suffix? (making-mark 1) name)))
+
+(defn pack
+  "What is at ROOTS, [FROM NAME OPTIONS] each, as a gzipped tar at PATH:
+  the file, link or folder FROM, NAME in the archive, a folder walked in
+  name order.  Read, compressed (a gzip member for each `piece') and written
+  as it goes, so its size is never held.  OPTIONS: :follow (always on
+  Windows) stores a link as what it points at; :exclude names left out, and
+  all under them; :size a file's first bytes alone; :bare a folder without what it holds.  Sockets, pipes, devices
+  and what `making` has under way are passed by.  => the names that could
+  not be read, left out."
+  [path roots]
+  (def unread @[])
+  (def held @"")
+  (var packed 0)
+  (with [out (file/open path :wbn)]
+    (defn put-bytes [& bytes]
+      (buffer/push held ;bytes)
+      (when (>= (length held) piece)
+        (file/write out (gzip held))
+        (+= packed (length held))
+        (buffer/clear held)
+        (util/off-loop-said (string "packing, " (util/size-text packed) " so far"))))
+    (defn file [from e size]
+      # A file no longer than a piece is as long as it reads: written anew
+      # meanwhile, it still goes in whole.
+      (def in (try (file/open from :rbn) ([_] nil)))
+      (def first-bytes (when in (try (or (when (pos? size) (file/read in (min size piece))) @"") ([_] nil))))
+      (defer (when in (file/close in))
+        (cond
+          first-bytes
+          (let [size (if (<= size piece) (length first-bytes) size)]
+            (put-bytes (entry-head e size) first-bytes)
+            (var left (- size (length first-bytes)))
+            (while (pos? left)
+              (def more (file/read in (min left piece)))
+              (when (nil? more) (error (string (e :name) " was cut short while it was packed: try again")))
+              (put-bytes more)
+              (-= left (length more)))
+            (put-bytes (padding size)))
+          # One gone since its folder was listed is nothing left out.
+          (os/lstat from) (array/push unread (e :name)))))
+    (each [from name options] roots
+      (def {:follow follow :exclude exclude :size size :bare bare} (or options {}))
+      (def follow (or follow util/windows?))
+      (defn walk [from name depth]
+        (when (> depth 64) (fail "would follow links too deep at " name))
+        (unless (or (index-of name (or exclude [])) (making? (util/basename from)))
+          (def st (if follow (os/stat from) (os/lstat from)))
+          (def e @{:name name :mode (band (or (get st :int-permissions) 8r644) 8r7777) :mtime (get st :modified)})
+          (case (get st :mode)
+            :file (file from (put e :type :file) (min (st :size) (or size math/inf)))
+            :link (put-bytes (entry-head (merge e {:type :symlink :mode 8r777 :link (os/readlink from)}) 0))
+            :directory (if-let [names (if bare [] (try (sort (os/dir from)) ([_] nil)))]
+                         (do (put-bytes (entry-head (put e :type :dir) 0))
+                           (each c names (walk (util/path-join from c) (string name "/" c) (+ depth 1))))
+                         (array/push unread name)))))
+      (walk from name 0))
+    (put-bytes tar-end)
+    (file/write out (gzip held))
+    (file/flush out))
+  unread)
+
+# -------------------------------------------------- made beside its place
+
+(def- under-way "What `making` has under way in this process, by path." @{})
+
+(defn making
+  "What F answers, given a path beside PATH that is F's to make a file or a
+  folder at and move into place; what is left there when F is done is
+  removed.  Its name says that this program made it and in which process,
+  so `sweep` finds what a process stopped halfway left."
+  [path f]
+  (def made (util/path-join (util/dirname path)
+                            (string (making-mark 0) (util/basename path) "." (util/token 3) "." (os/getpid) (making-mark 1))))
+  (put under-way made true)
+  (defer (do (util/rm-rf made) (put under-way made nil))
+    (f made)))
+
+(defn sweep
+  "Remove what `making` left in the folder DIR in a process that is gone.
+  A build before this one named no process, and none of its jobs runs
+  while this one owns the home."
+  [dir]
+  (each name (util/list-dir dir)
+    (when (making? name)
+      (def path (util/path-join dir name))
+      (def pid (scan-number (or (get (string/split "." name) (- (length (string/split "." name)) 2)) "")))
+      (unless (or (under-way path) (and pid (not= pid (os/getpid)) (util/pid-live? pid)))
+        (util/rm-rf path)))))
 
 # ------------------------------------------------------------ folder trees
 

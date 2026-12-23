@@ -761,7 +761,7 @@
 
 (defn backup-done-text
   "What /backup says once its job FOLDER/... is done: where it went, its
-  size, and that it holds this home's keys."
+  size, what it left out, and that it holds this home's keys."
   [listing]
   (def job (listing "job"))
   (def folder (string/trimr (or (listing "folder") "") "/"))
@@ -769,8 +769,11 @@
   # account's home: the status wraps it between its folders, and a status
   # cut to the composer's rows reads whole on a click.
   (def path (string folder "/" (name-of (job "text"))))
+  # The backup is the one the job names; what it left out is in its note.
+  (def left (or (get (find |(= ($ "name") (name-of (job "text"))) (or (listing "backups") [])) "left_out") []))
   (string "Backed up" (if-let [s (size-of (job "text"))] (string " (" s ")") "")
-          "; it holds this home's keys, so keep it where you keep passwords:\n"
+          "; it " (if (empty? left) "" (string "leaves out " (util/and-list left) ", and "))
+          "holds this home's keys, so keep it where you keep passwords:\n"
           (util/home-abbreviated path)))
 
 (var backup-poll-seconds "How often /backup reads the job while it runs." 0.5)

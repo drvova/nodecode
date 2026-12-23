@@ -12,16 +12,16 @@
 # Every entry a home holds is one row of `home-entries`, and the row is the
 # only place a question about it is answered: whether a clone carries it,
 # shares it (a link into the source home: secrets and credentials have one
-# owner), and whether an archive ships it. An entry no row claims stays
-# behind.
+# owner), whether an archive to hand on ships it, and whether a whole one, a
+# backup, keeps it. An entry no row claims stays behind in the first three;
+# a backup keeps it, as it may be a person's, and names what it leaves out.
 #
 # Where this port differs: a `settings' clone carries every installed cell
 # folder but the layer (Janet cells keep no installer's marker telling a
 # shipped install from the operator's own), linking the knowledge cells;
 # no wrapper command is written into ~/.local/bin; a whole archive's store
-# is history.jsonl as it reads now (the log is append-only, so a copy taken
-# while the organism writes ends on a whole line or on a tail the store's
-# repair drops).
+# is history.jsonl up to its last whole line as the packing starts (the log
+# is append-only, so what a turn writes meanwhile changes nothing of that).
 
 (import ./util)
 (import ./json)
@@ -32,37 +32,42 @@
 (import ./git)
 
 (def home-entries
-  "Every entry a home holds: [ENTRY CARRIED SHARED SHIPPED WHOSE WHAT]. A
-  clone carries CARRIED rows (SHARED ones linked), an archive ships SHIPPED
-  rows, a whole archive every CARRIED row too, and the store."
-  [["config.jsonc" true false true :settings "the operator's settings"]
-   ["SOUL.md" true false true :settings "who this organism is"]
-   ["AGENTS.md" true false true :settings "the operator's rules for every session"]
-   ["SYSTEM.md" true false true :settings "the system prompt laid over the harness"]
-   ["themes.json" true false true :settings "the operator's themes"]
-   ["cells" true false true :settings "the cell folders"]
-   ["profile.jsonc" false false true :manifest "what this profile is"]
-   ["history.jsonl*" false false false :state "the store and its sidecars"]
-   ["standby.json" false false false :state "the sessions opened and not yet spoken in"]
-   ["composer-history" false false false :state "what was typed"]
-   ["usage.jsonl" false false false :state "the use ledger the index ranks by"]
-   ["theme-selection" false false false :state "the theme in use"]
-   ["keybinds.json" false false false :state "the chords as bound"]
-   ["operator-token" false false false :state "this home's gateway token"]
-   ["generations" false false false :state "the sealed generations"]
-   ["generations.jsonl" false false false :state "the generations' record"]
-   ["release-pin" false false false :state "the release `nodecode update VERSION' holds this home at"]
-   ["release.json" false false false :state "where this home was installed from"]
-   ["import" false false false :state "the import's held record"]
-   ["mcp" false false false :state "the MCP servers' sign-ins"]
-   ["secrets" true true false :settings "the pasted secrets"]
-   ["auth.json" true true false :settings "the provider credentials"]
-   ["link" false false false :state "this machine's name at its relay, and the browsers let in"]
-   ["backups" false false false :state "the backups, each this home whole, keys and all"]
-   ["snapshots" false false false :state "the snapshots, each this organism frozen"]
-   ["nodecode.log" false false false :state "the organism's log"]
-   ["profiles" false false false :default "the named homes, under the default one"]
-   ["active-profile" false false false :default "the sticky file, under the default one"]])
+  "Every entry a home holds: [ENTRY CARRIED SHARED SHIPPED KEPT WHOSE WHAT].
+  A clone carries CARRIED rows (SHARED ones linked), an archive ships SHIPPED
+  rows, a whole archive holds everything but the rows not KEPT, and the
+  store."
+  [["config.jsonc" true false true true :settings "the operator's settings"]
+   ["SOUL.md" true false true true :settings "who this organism is"]
+   ["AGENTS.md" true false true true :settings "the operator's rules for every session"]
+   ["SYSTEM.md" true false true true :settings "the system prompt laid over the harness"]
+   ["themes.json" true false true true :settings "the operator's themes"]
+   ["cells" true false true true :settings "the cell folders"]
+   ["profile.jsonc" false false true true :manifest "what this profile is"]
+   ["history.jsonl*" false false false false :state "the store and its sidecars"]
+   ["standby.json" false false false true :state "the sessions opened and not yet spoken in"]
+   ["composer-history" false false false true :state "what was typed"]
+   ["usage.jsonl" false false false true :state "the use ledger the index ranks by"]
+   ["theme-selection" false false false true :state "the theme in use"]
+   ["keybinds.json" false false false true :state "the chords as bound"]
+   ["operator-token" false false false false :state "this home's gateway token"]
+   ["generations" false false false true :state "the sealed generations"]
+   ["generations.jsonl" false false false true :state "the generations' record"]
+   ["release-pin" false false false true :state "the release `nodecode update VERSION' holds this home at"]
+   ["release.json" false false false false :state "where this home was installed from"]
+   ["import" false false false true :state "the import's held record"]
+   ["mcp" false false false true :state "the MCP servers' sign-ins"]
+   ["channels" false false false true :state "what each channel remembers"]
+   ["cron" false false false true :state "the scheduled jobs"]
+   ["secrets" true true false true :settings "the pasted secrets"]
+   ["auth.json" true true false true :settings "the provider credentials"]
+   ["link" false false false false :state "this machine's name at its relay, and the browsers let in"]
+   ["backups" false false false false :state "the backups, each this home whole, keys and all"]
+   ["snapshots" false false false false :state "the snapshots, each this organism frozen"]
+;(map (fn [part] [(string "sandbox/" part) false false false false :state "what a jail made for itself, or had laid down on this machine"])
+         ["tmp" "cache" "run" "srt" "acl-applied"])
+   ["nodecode.log" false false false false :state "the organism's log"]
+   ["profiles" false false false false :default "the named homes, under the default one"]
+   ["active-profile" false false false false :default "the sticky file, under the default one"]])
 
 (defn fail
   "Refuse a profile request: raise TEXT."
@@ -399,79 +404,79 @@
 
 # --------------------------------------------------------- export, import
 
-(defn- snapshot-store
-  "Copy the store at FROM to TO up to its last whole line."
-  [from to]
-  (with [i (file/open from :rb)]
-    (with [o (file/open to :wb)]
-      (def chunk @"")
-      (def held @"")
-      (while (do (buffer/clear chunk) (file/read i (* 1024 1024) chunk) (pos? (length chunk)))
-        (buffer/push held chunk)
-        (when-let [cut (last (string/find-all "\n" held))]
-          (file/write o (buffer/slice held 0 (inc cut)))
-          (def rest (buffer/slice held (inc cut)))
-          (buffer/clear held) (buffer/push held rest))))))
+(defn- whole-lines
+  "How many bytes the file at PATH holds up to the end of its last whole
+  line, now."
+  [path]
+  (with [f (file/open path :rbn)]
+    (file/seek f :end)
+    (var end (file/tell f))
+    (var size nil)
+    (while (nil? size)
+      (def from (max 0 (- end 65536)))
+      (file/seek f :set from)
+      (def cut (when (pos? end) (last (string/find-all "\n" (file/read f (- end from))))))
+      (cond cut (set size (+ from cut 1))
+            (zero? from) (set size 0)
+            (set end from)))
+    size))
 
 (defn export-home
   "HOME as a gzipped tar at PATH: the rows an archive ships, or with WHOLE
-  every row a clone carries (the secrets and credentials among them) and the
-  store at STORE. STEP is called with what it is doing. One folder in the
-  tar, so `import-archive' brings it back as a home of its own; a linked row
-  rides by its content. => [PATH entries]."
+  everything but the rows no archive keeps (`home-entries'), and the store at
+  STORE. Packed off this process's event loop (archive/pack), STEP called
+  with how far it is. One folder in the tar, so `import-archive' brings it
+  back as a home of its own; a linked row rides by its content. => [PATH
+  what it holds, what a whole one leaves out]."
   [home path &named whole store step]
-  (def step (or step (fn [_])))
   (def home (string/trimr home "/"))
   (def folder (util/basename home))
-  (def parent (util/dirname home))
   (def path (util/resolve-path path))
-  (def entries (seq [[entry carried _ shipped] :in home-entries
-                     :when (and (or shipped (and whole carried))
-                                (not (string/has-suffix? "*" entry))
-                                (util/exists? (util/path-join home entry)))]
-                 entry))
-  (def linked (filter |(link? (util/path-join home $)) entries))
-  (def plain (filter |(not (index-of $ linked)) entries))
+  (def store (or store (store-path-of home)))
+  (def stored (and whole (util/file? store)))
+  (defn sidecar? [name] (string/has-prefix? "history.jsonl" name))
+  (def dropped (seq [[entry _ _ _ kept] :in home-entries :when (and whole (not kept))] entry))
+  (def [entries left]
+    (if whole
+      [(filter |(not (or (sidecar? $) (index-of $ dropped))) (util/list-dir home))
+       (filter |(util/exists? (util/path-join home $)) dropped)]
+      [(seq [[entry _ _ shipped] :in home-entries :when (and shipped (util/exists? (util/path-join home entry)))] entry) @[]]))
   (def knowledge (if (index-of "cells" entries)
                    (seq [c :in (util/list-dir (util/path-join home "cells"))
                          :let [d (util/path-join home "cells" c)]
                          :when (and (link? d) (knowledge-folder? d))]
                      (string "cells/" c))
                    @[]))
-  (def staging (util/path-join (util/dirname path) (string "." (util/basename path) ".making")))
-  (defn written [f]
-    # The file system's own words (`Not a directory') after where it was,
-    # the hidden folder it was packed in left out: not where it was asked.
-    (try (f) ([e] (let [e (string e) at (string/find (string ": " staging) e)]
-                    (fail "could not write the archive to " (util/home-abbreviated path) ": " (if at (string/slice e 0 at) e))))))
-  (util/rm-rf staging)
-  (written |(util/mkdirp (util/path-join staging folder)))
-  (util/owner-only! staging 8r700)
-  (defer (util/rm-rf staging)
-    (def store (or store (store-path-of home)))
-    (def stored (when (and whole (util/file? store))
-                  (step "copying the store")
-                  (snapshot-store store (util/path-join staging folder "history.jsonl"))
-                  true))
-    # Packed in this process (archive.janet), as `tar -c` packs them: the
-    # plain rows with links kept as links (the knowledge cells left out),
-    # then the linked rows and the knowledge cells by their content (tar -h).
-    (step "packing")
-    (def collect (util/archive 'collect))
-    (defn under [name] (string folder "/" name))
-    (def tar-entries
-      (array/concat
-        @[]
-        (if stored (collect staging (under "history.jsonl")) [])
-        ;(seq [e :in plain] (collect parent (under e) :exclude (map under knowledge)))
-        ;(seq [e :in (array/concat @[] linked knowledge)] (collect parent (under e) :follow true))))
-    (when (empty? tar-entries) (fail home " holds nothing an archive carries"))
-    (step "compressing")
-    (def made (util/path-join staging "home.tar.gz"))
-    (try ((util/archive 'write-tar-gz) tar-entries made) ([e] (fail "packing failed: " e)))
-    (when whole (util/owner-only! made 8r600))
-    (written |(do (util/mkdirp (util/dirname path)) (util/rename-over made path))))
-  [path (if (and whole (util/file? (or store (store-path-of home)))) (array/concat @["history.jsonl"] entries) entries)])
+  (defn under [name] (string folder "/" name))
+  # The plain rows with links kept as links (the knowledge cells left out),
+  # then the linked rows and the knowledge cells by their content (tar -h).
+  (def [linked plain] (map |(filter $ entries) [|(link? (util/path-join home $)) |(not (link? (util/path-join home $)))]))
+  (def state-file (string store ".state.json"))
+  (def roots
+    [[home folder {:bare true}]
+     ;(if stored [[store (under "history.jsonl") {:follow true :size (whole-lines store)}]] [])
+     ;(if (and stored (util/file? state-file)) [[state-file (under "history.jsonl.state.json")]] [])
+     ;(map |[(util/path-join home $) (under $) {:exclude (map under [;knowledge ;dropped])}] plain)
+     ;(map |[(util/path-join home $) (under $) {:follow true}] [;linked ;knowledge])])
+  (def unread
+    ((util/archive 'making) path
+      (fn [made]
+        (defn written [f]
+          # The file system's own words (`Not a directory') after where it
+          # was, the hidden file it is packed in left out: not where it was
+          # asked.
+          (try (f) ([e] (let [e (string e) at (string/find (string ": " made) e)]
+                          (fail "could not write the archive to " (util/home-abbreviated path) ": " (if at (string/slice e 0 at) e))))))
+        (written |(do (util/mkdirp (util/dirname path)) (:close (os/open made :wce))))
+        (when (and (empty? entries) (not stored)) (fail home " holds nothing an archive carries"))
+        (when whole (util/owner-only! made 8r600))
+        (when step (step "packing"))
+        (def unread (try (util/off-loop (util/archive 'pack) [made roots] step) ([e] (fail "packing failed: " e))))
+        (written |(util/rename-over made path))
+        unread)))
+  [path
+   (if stored (array/concat @["history.jsonl"] entries) entries)
+   (array/concat left (map |(string/slice $ (inc (length folder))) unread))])
 
 (defn- resolved
   "PATH, one a person typed, made absolute against BASE, the folder they
@@ -513,10 +518,15 @@
 
 (defn export
   "NAME's home as a gzipped tar where `export-path' puts PATH (`export-home`).
-  => the path written."
+  => what `export-home' answers."
   [name path &named whole base]
   (def home ((require-profile name) :home))
-  (first (export-home home (export-path name path base) :whole whole)))
+  (export-home home (export-path name path base) :whole whole))
+
+(defn left-out-text
+  "What a whole archive says of LEFT, the entries it does not hold, or \"\"."
+  [left]
+  (if (empty? left) "" (string "Left out: " (util/and-list left))))
 
 (defn import-archive
   "A profile from the archive at PATH, as NAME (default: its manifest's name,
@@ -524,22 +534,22 @@
   [path &named name base]
   (def path (resolved path base))
   (unless (util/file? path) (fail "no archive at " path))
-  (def staging (util/path-join (paths/cache-dir) (string "profile-import-" (util/token 4))))
-  (util/mkdirp staging)
-  (defer (util/rm-rf staging)
-    # Unpacked in this process (archive.janet): no tar is run.
-    (def entries (try ((util/archive 'read-archive) (slurp path)) ([e] (fail e))))
-    (try ((util/archive 'extract) entries staging) ([e] (fail e)))
-    (def folders (filter |(util/dir? (util/path-join staging $)) (util/list-dir staging)))
-    (unless (= 1 (length folders))
-      (fail "the archive holds " (length folders) " top-level folders, not one"))
-    (def folder (util/path-join staging (first folders)))
-    (def name (or name (get (read-manifest folder) "name") (string/triml (first folders) ".")))
-    (check-new-name name :otherwise "--name NAME picks another")
-    (def home (paths/profile-home name))
-    (try ((util/archive 'extract) entries home :strip 1 :only (first folders)) ([e] (fail e)))
-    (write-manifest home "name" name "imported_at" (util/iso-time) "imported_from" path)
-    name))
+  # Unpacked in this process (archive.janet) and off its event loop, in a
+  # folder nobody else may enter, and published by one rename.
+  ((util/archive 'making) (util/path-join (paths/profiles-dir) "import")
+    (fn [staging]
+      (util/mkdirp staging)
+      (util/owner-only! staging 8r700)
+      (try (util/off-loop (util/archive 'unpack) [path staging]) ([e] (fail e)))
+      (def folders (filter |(= :directory (os/lstat (util/path-join staging $) :mode)) (util/list-dir staging)))
+      (unless (= 1 (length folders))
+        (fail "the archive holds " (length folders) " top-level folders, not one"))
+      (def folder (util/path-join staging (first folders)))
+      (def name (or name (get (read-manifest folder) "name") (string/triml (first folders) ".")))
+      (check-new-name name :otherwise "--name NAME picks another")
+      (write-manifest folder "name" name "imported_at" (util/iso-time) "imported_from" path)
+      (os/rename folder (paths/profile-home name))
+      name)))
 
 # ------------------------------------------- distributions: a git remote
 
@@ -612,7 +622,7 @@
       (util/mkdirp (util/path-join home ".git" "info"))
       (spit (util/path-join home ".git" "info" "exclude")
             (string "# nodecode: what a profile keeps for itself\n"
-                    ;(seq [[entry _ _ shipped whose] :in home-entries
+                    ;(seq [[entry _ _ shipped _ whose] :in home-entries
                            :unless (or shipped (= whose :default))]
                        (string "/" entry "\n"))
                     "/cells\n")))
@@ -838,8 +848,10 @@
     "export" (let [whole (flag "--whole") name (home-named (positional "NAME")) path (last-positional "PATH")]
                # Said as typed, from the working folder when the path was
                # one: the archive's name, picked here, is read in full.
-               (answer "exported " name " to " (util/path-as-typed (export name path :whole whole :base base) path base)
-                       (if whole ", its store and keys with it: keep it where you keep passwords" "")))
+               (def [written _ left] (export name path :whole whole :base base))
+               (answer "exported " name " to " (util/path-as-typed written path base)
+                       (if whole ", its store and keys with it: keep it where you keep passwords" "")
+                       (if (empty? left) "" (string "\n" (left-out-text left)))))
     "import" (let [name (option "--name") path (last-positional "PATH")
                    imported (import-archive path :name name :base base)]
                (answer "imported " imported " from " path "; " (runs imported)))
