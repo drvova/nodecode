@@ -25,7 +25,7 @@ function=:function locals=@[] pc=3 slots=@[2 :function nil] source="debugvm.jane
 ("10!" 24)
 24
 nil
-function=:function locals=@[(n 1)] name="work" pc=5 slots=@[1 nil 2 2 nil nil nil nil nil nil] source="debugvm.janet" source-column=3 source-line=19 tail=true 
+function=:function locals=@[(i 0) (n 1) (total 0)] name="work" pc=10 slots=@[1 nil 2 2 0 0 true 0 nil nil] source="debugvm.janet" source-column=24 source-line=20 tail=true 
 function=:function locals=@[(l @[3]) (q 5) (x 3)] name="inner" pc=5 slots=@[3 @[3] <cfunction array/push> nil nil] source="debugvm.janet" source-column=36 source-line=38 tail=true 
 nil
 function=:function locals=@[(l @[3]) (q 5) (x 3)] name="inner" pc=6 slots=@[3 @[3] nil nil nil] source="debugvm.janet" source-column=44 source-line=38 tail=true 

@@ -1,0 +1,73 @@
+in outer
+parameter:
+error: expected non-negative number of repetitions
+  in callit [cfuncallee.janet] (tail call) on line 12, column 20
+in outer
+not last:
+error: expected non-negative number of repetitions
+  in callit [cfuncallee.janet] (tail call) on line 12, column 20
+  in <anonymous> [cfuncallee.janet] on line 15, column 32
+chosen:
+error: expected non-negative number of repetitions
+  in callit [cfuncallee.janet] (tail call) on line 12, column 20
+method:
+  in method [cfuncallee.janet] (tail call) on line 17, column 18
+no method:
+error: unknown method :foo invoked on "str"
+  in method [cfuncallee.janet] (tail call) on line 17, column 18
+splice:
+error: expected non-negative number of repetitions
+  in ap [cfuncallee.janet] (tail call) on line 20, column 19
+splice, type:
+error: bad slot #1, expected 32 bit signed integer, got "b"
+  in ap [cfuncallee.janet] (tail call) on line 20, column 19
+splice, count:
+error: arity mismatch, expected 2, got 0
+  in ap [cfuncallee.janet] (tail call) on line 20, column 19
+splice, too many:
+error: arity mismatch, expected 0, got 4
+  in ap [cfuncallee.janet] (tail call) on line 20, column 19
+number:
+error: 5 called with 2 arguments, possibly expected 1
+  in ap [cfuncallee.janet] (tail call) on line 20, column 19
+nil:
+error: nil called with 0 arguments, possibly expected 1
+  in ap [cfuncallee.janet] (tail call) on line 20, column 19
+var:
+error: expected non-negative number of repetitions
+  in from-var [cfuncallee.janet] on line 29, column 19
+in outer
+function:
+error: own
+  in fails [cfuncallee.janet] (tail call) on line 31, column 19
+function by splice:
+error: own
+  in fails [cfuncallee.janet] (tail call) on line 31, column 19
+var, a function:
+error: own
+  in fails [cfuncallee.janet] (tail call) on line 31, column 19
+again:
+error: expected non-negative number of repetitions
+  in callit [cfuncallee.janet] (tail call) on line 12, column 20
+again:
+error: own
+  in fails [cfuncallee.janet] (tail call) on line 31, column 19
+again:
+error: expected non-negative number of repetitions
+  in callit [cfuncallee.janet] (tail call) on line 12, column 20
+again:
+error: own
+  in fails [cfuncallee.janet] (tail call) on line 31, column 19
+branch 1:
+error: expected non-negative number of repetitions
+  in branch [cfuncallee.janet] (tail call) on line 38, column 30
+branch 2:
+error: expected non-negative number of repetitions
+  in branch [cfuncallee.janet] (tail call) on line 38, column 57
+branch 3:
+error: expected non-negative number of repetitions
+  in branch [cfuncallee.janet] (tail call) on line 38, column 80
+zz
+evaluated:
+error: expected non-negative number of repetitions
+  in e1 [eval] (tail call) on line 43, column 45

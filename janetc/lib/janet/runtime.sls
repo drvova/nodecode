@@ -57,7 +57,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $arith-imm $splice-list $janetc/dict-into $janetc/map-n $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $debug/step $janetc/debugged-file! $disasm gensym-symbol $asm make-bcdef bcdef-envsizes-set! bc-make-function jvm-functions! debugging-names jvm-functions? jwith-env jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber call-as-macro jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of $debug/stack $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macros-clear! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jfn-mask jfn-mask! jvar-ref jlate-ref jlate-set! jbound? jentry jentry-value jentry-var? jentry-set! jmodule-env! jmodule-loaded! make-jmodule jmodule-register! make-module-error macro-fiber-frames module-file-for file-hash $import-module jimport! jexit? jexit-value jend-program! jform-end! $module/cache $module/loading $janetc/more-syspaths $janetc/compiled-module? $janetc/loads-compiled? $janetc/load-compiled $arity-fail $setdyn $fiber/getenv $fiber/setenv
+    $arith-imm $splice-list $janetc/dict-into $janetc/map-n $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $debug/step $janetc/debugged-file! $disasm gensym-symbol $asm make-bcdef bcdef-envsizes-set! bc-make-function jvm-functions! debugging-names jvm-functions? jwith-env jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber call-as-macro jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of jtail-callee? $debug/stack $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macros-clear! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jfn-mask jfn-mask! jvar-ref jlate-ref jlate-set! jbound? jentry jentry-value jentry-var? jentry-set! jmodule-env! jmodule-loaded! make-jmodule jmodule-register! make-module-error macro-fiber-frames module-file-for file-hash $import-module jimport! jexit? jexit-value jend-program! jform-end! $module/cache $module/loading $janetc/more-syspaths $janetc/compiled-module? $janetc/loads-compiled? $janetc/load-compiled $arity-fail $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/macro-entry $os/open $method
@@ -147,7 +147,7 @@
       (pollers '())           ; tasks waiting on the OS: (fiber . check)
       (parked 0)              ; count of tasks waiting on anything
       (await-request #f))     ; what the running task's await signal waits on
-    ;; Hot: a register each. Free: 8 and 10-15.
+    ;; Hot: a register each. Free: 11-15.
     (current-fiber 0 #f)
     (root-fiber 1 #f)
     (base-launch 2 #f)
@@ -157,7 +157,10 @@
     ;; The tail-call bit of uncaught-error frames (see tf-frames): the callee a tail call
     ;; names, from a caller not entered by a tail call (ta) or from one that was (tb).
     (jtf-ta 6 #f)
-    (jtf-tb 7 #f))
+    (jtf-tb 7 #f)
+    ;; What jtail-callee? saw last: a function's code, and a C function.
+    (tail-code 8 #f)
+    (tail-cfun 10 #f))
   ;; Janet strings are byte strings. Here each byte is one Chez character (U+0000-U+00FF), and
   ;; the program's ports use Latin-1, which maps those characters to bytes one to one; UTF-8
   ;; text therefore passes through byte for byte. Text crossing into the OS (paths, the
@@ -445,14 +448,16 @@
           [(and (fixnum? k) (not (eq? k 0)))
            (let ([h (fixnum-hash k)]) (along t next (let ([v (dict-data t)]) (probe-eq v k h i (slot-value v i) (next)))))]
           [else (search (dict-key k))]))
-  ;; The same in the environment t for a name, where a core name that nothing asked for as an
-  ;; entry is absent.
+  ;; The same in the environment t for a name, where an entry the root environment made itself
+  ;; (root-entries) counts only in a table the program put it in.
   (define (jenv-ref t name)
-    (let loop ([t t])
-      (cond [(not t) jnil]
-            [(tref t name #f)
-             => (lambda (e) (if (and (jdict? e) (eq? (hashtable-ref made-entries e e) ($get e ($kw "value")))) jnil e))]
-            [else (loop (jdict-proto t))])))
+    (let loop ([t t] [depth 0])
+      (if (or (not t) (fx> depth max-proto-depth)) jnil
+          (let ([e (tref t name jnil)])
+            (if (or (eq? e jnil)
+                    (and (eq? t $root-env) (jdict? e) (eq? (hashtable-ref made-entries e e) ($get e ($kw "value")))))
+                (loop (jdict-proto t) (fx+ depth 1))
+                e)))))
   (define max-proto-depth 200)   ; janet.h JANET_MAX_PROTO_DEPTH: tables may be their own prototypes
   (define missing (list 'missing))
   (define (thas? t k) (not (eq? (tref t k missing) missing)))
@@ -3004,6 +3009,19 @@
   (define keep-locals? #f)
   (define (jkeep-locals!) (set! keep-locals? #t))
   (define (jkeep-locals?) keep-locals?)
+  ;; Whether a tail call of the procedure f replaces the caller's frame, as it does for a
+  ;; function, or f runs in that frame, as a C function. The name of a program's function, as
+  ;; lower.sls makes it, tells without a look into the registry.
+  (define-syntax jtail-callee?
+    (syntax-rules () [(_ f) (or (eq? (($primitive 3 $closure-code) f) tail-code) (find-tail-callee f))]))
+  (define (find-tail-callee f)
+    (and (not (eq? f tail-cfun))
+         (let* ([code (($primitive $closure-code) f)] [n (($primitive $code-name) code)])
+           (cond [(and (string? n) (fx> (string-length n) 1)
+                       (or (and (char=? (string-ref n 0) #\$) (char=? (string-ref n 1) #\:)) (char=? (string-ref n 0) #\%)))
+                  (set! tail-code code) #t]
+                 [($cfunction? f) (set! tail-cfun f) #f]
+                 [else #t]))))
   ;; The method a method call in tail position calls ($method without the call).
   (define ($method-of name x)
     (let ([m ($get x name)])
@@ -3448,7 +3466,7 @@
   (define (jmodule-loading! file on?) ($put $module/loading file (if on? #t jnil)))
   ;; ---- where modules are ----
   ;; The directories of bare module names: (dyn :syspath), which starts as the first entry of
-  ;; JANET_PATH or Janet's default (put-syspath!), then the other entries, which cli-main adds
+  ;; JANET_PATH or Janet's default (put-cli-dyns!), then the other entries, which cli-main adds
   ;; with module/add-syspath.
   (define (janet-path)
     (let split ([cs (string->list (or (native-getenv "JANET_PATH") ""))] [dir '()])

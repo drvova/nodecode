@@ -239,8 +239,9 @@
     env)
   (define (cell? env s) (let ([e (assq s env)]) (and e (hashtable-ref cell-cells e #f))))
   ;; True while lowering the user code of a program with (setdyn :janetc-interpret-fibers true)
-  ;; at its top level, or whose functions run as bytecode (debugging?): its local vars (and names declared by with-scope-defs) are jcells, so
-  ;; native code and fibers that fiber/new runs on the bytecode interpreter share them.
+  ;; at its top level, or whose functions run as bytecode (debugging?): its local vars (and names
+  ;; declared by with-scope-defs) are jcells, so native code and fibers that fiber/new runs on the
+  ;; bytecode interpreter share them.
   (define interp-fibers? #f)
   (define interp-wanted #f)
   ;; Runtime eval in a program with the switch on (jinterpret-fibers? is set by its jmain) also
@@ -5705,12 +5706,22 @@
                            [bs (filter values (map (lambda (t a) (and (not (eq? t a)) `(,t ,a))) ts (cdr e)))])
                       (if (null? bs) (k (car e) ts) `(let* ,bs ,(k (car e) ts)))))]
            ;; The walked call e in tail position: (tail-set f args) makes a tail call, finish
-           ;; wraps another call.
-           [tail-call (lambda (e tail-set finish)
+           ;; wraps another call. in-fn?: in a function, whose frame stays below a C function that
+           ;; a value turns out to be when the call is made.
+           [tail-call (lambda (e in-fn? tail-set finish)
+                        (define (call-value f e ts)   ; e calls the function f with ts
+                          (let ([call (tail-set (car e) ts)])
+                            (if in-fn? `(if (jtail-callee? ,f) ,call ,(finish e)) call)))
                         (let tc ([e e])
                           (cond [(pure? e) e]
                                 [(scope-form? e)
                                  (let ([r (reverse (cddr e))]) `(,(car e) ,(cadr e) ,@(reverse (cdr r)) ,(tc (car r))))]
+                                ;; The call of a value (lower-call).
+                                [(and (pair? e) (eq? (car e) 'if) (= (length e) 4) (pair? (cadr e)) (eq? (car (cadr e)) 'procedure?)
+                                      (pair? (caddr e)) (eq? (car (caddr e)) (cadr (cadr e))) (tail-callee? (car (caddr e))))
+                                 `(if ,(cadr e)
+                                      ,(hoist (caddr e) (lambda (f ts) (call-value f `(,f ,@ts) ts)))
+                                      ,(tc (cadddr e)))]
                                 [(and (pair? e) (eq? (car e) 'if) (= (length e) 4)) `(if ,(cadr e) ,(tc (caddr e)) ,(tc (cadddr e)))]
                                 [(and (pair? e) (eq? (car e) 'begin) (pair? (cdr e)) (list? e))
                                  (let ([r (reverse (cdr e))]) `(begin ,@(reverse (cdr r)) ,(tc (car r))))]
@@ -5720,10 +5731,10 @@
                                  (hoist e (lambda (f ts)
                                             (let ([m (temp "m")])
                                               `(let ([,m ($method-of ,(car ts) ,(cadr ts))])
-                                                 (if (procedure? ,m) ,(tail-set m (cdr ts)) ,(finish `($apply-ds ,m (list ,@(cdr ts)))))))))]
+                                                 (if (procedure? ,m) ,(call-value m `(,m ,@(cdr ts)) (cdr ts)) ,(finish `($apply-ds ,m (list ,@(cdr ts)))))))))]
                                 ;; Calling what is no function fails in the caller.
                                 [(and (pair? e) (eq? (car e) '$apply) (list? e) (pair? (cdr e)))
-                                 (hoist e (lambda (f ts) `(if (procedure? ,(car ts)) ,(tail-set f ts) ,(finish `(,f ,@ts)))))]
+                                 (hoist e (lambda (f ts) `(if (procedure? ,(car ts)) ,(call-value (car ts) `(,f ,@ts) ts) ,(finish `(,f ,@ts)))))]
                                 [(and (pair? e) (list? e) (tail-callee? (car e))) (hoist e tail-set)]
                                 [else (finish e)])))]
            ;; The callee a tail call names, which the callee's entry test recognizes (%tf-fn):
@@ -5792,7 +5803,7 @@
                             (ann-apps (let ([x (walk (cadddr e))])
                                         (if (pure? x)
                                             (keep-live live x)
-                                            (tail-call x (lambda (f ts) (set! has-tail #t) (keep-live live (tail-set f ts cur-mk))) keep)))
+                                            (tail-call x #t (lambda (f ts) (set! has-tail #t) (keep-live live (tail-set f ts cur-mk))) keep)))
                                       (call-site! e))]
                            [else (let* ([x (walk e)] [y (keep x)]) (if (eq? x y) (keep-live live x) y))]))
                    ;; Code of a %form-end. The form's frame is that of the lambda, which its tail calls
@@ -5815,7 +5826,7 @@
                             (ann-apps (top-tail (cadddr e)) (site! 0 thunk-fn (cadr e) (caddr e)))]
                            [(and (pair? e) (eq? (car e) '%at0))
                             (let ([l (cadr e)] [c (caddr e)])
-                              (ann-apps (tail-call (walk (cadddr e))
+                              (ann-apps (tail-call (walk (cadddr e)) #f
                                                    (lambda (f ts)
                                                      (let ([t (tail-set f ts #f)])
                                                        ;; The call is (f ts...), last in t.

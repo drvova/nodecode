@@ -196,8 +196,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   defined again gets a Scheme name of its own, so earlier functions, and values macros unquote,
   keep the earlier definition. A
   top-level `(eval 'form)` or `(eval name)` (name a top-level `def` of a quoted form) whose form
-  is a `def`, `var` or `defn` is compiled in place, so later code sees the binding; under
-  `(dyn :debug)` such a `defn` records `:source-form`.
+  is a `def`, `var` or `defn` is compiled in place, so later code sees the binding; when the
+  environment evaluated in has a true `:debug`, such a `defn` records `:source-form`.
   Macros expand in source order. `(defn name :macro ...)` and `(def name :macro (fn ...))` at top
   level define macros too. In the rest of the form that defines it (an `upscope`, a `do`, a form
   given to `eval`) a macro is a function, as Janet compiles that form first. A macro may put any value into its expansion. A program is written to
@@ -257,27 +257,26 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   for it; a function entered by a tail call runs below a marker frame, its "(tail call)".
   `debug/stack` gives the frames innermost first, with `:name`, `:function`, `:locals` (the
   Janet variables in scope at the call), `:source`, `:source-line`, `:source-column` and
-  `:tail`; there are no `:pc` or `:slots`. In a program that refers to `debug/stack`, each path
-  of a function ends with a call that takes its variables and itself, so that Chez keeps them;
-  other programs have no such calls.
+  `:tail`, and for a function that runs as bytecode (below) `:pc` and `:slots`. In a program that
+  refers to `debug/stack`, each path of a native function ends with a call that takes its
+  variables and itself, so that Chez keeps them; other programs have no such calls.
   Names, files, positions and tail calls are Janet's, checked by `fuzz/gen-trace.janet`,
   including the frames of constructs that run in place here but in a fiber or a function there
   (`try` without a fiber binding, and `while` for a loop that creates a closure). Different from
   Janet:
-  - boot.janet and C functions get no frames, but `debug/stack` its own.
+  - boot.janet and C functions get no frames, but `debug/stack` its own. Nor does `error`, or
+    another of the core functions Janet assembles, called through a value.
   - A tail call with a wrong number of arguments fails after its caller's frame is gone.
-  - Nor does the caller's frame stay when what a tail call names at run time, as a parameter does,
-    is a C function; a `def` of one is that function.
   - Janet does not record the position of a `resume`, so a fiber waiting for a child it resumed
     is shown at the call it made before, as here; when a branch decides which call that was,
     the position is that of the last one in the source.
-  - `:function` is missing for the thunk of the program's own top-level forms, which is no
-    function here. `:locals` has none of the names a macro generated, and no value for a
-    variable Janet's optimizer has reused the slot of; it has a variable that only its own
+  - `:function`, `:pc` and `:slots` are missing for the thunk of the program's own top-level
+    forms, which is no function here. In a function that does not run as bytecode, `:locals` has none
+    of the names a macro generated, and no value for a variable Janet's optimizer has reused the slot of; it has a variable that only its own
     updates read, and lacks a function's own name where the function does not use it and a
     variable, read by nothing, that holds a call's result (Janet has it if the call wrote its
     register). In an
-    executable, code run by `eval` has frames but no `:locals`: Chez's interpreter runs it.
+    executable, native code of `eval` has frames but no `:locals`: Chez's interpreter runs it.
   - Janet shows `pc=N` instead of a position for code that `compile` was given no source for.
   - Janet's compiler removes an operation (arithmetic, comparison, `in`, `get`, `length`, ...)
     whose result no later instruction reads, together with its error, so `(do (+ 1 nil) 2)` is 2.
@@ -285,13 +284,24 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
     code. The compiler finds the same operations by running its port of Janet's bytecode compiler
     over each top-level form. Where the port rejects a form, or one tests a constant whose value
     is not known at compile time, the operations stay and raise.
-  `debug/fbreak`/`debug/unfbreak` accept any pc and break on entry: the call raises a debug
-  signal (the fiber is left `:debug` and resumable) before the body runs. They share `trace`'s
-  entry hook: named functions compiled from Janet (`defn`, `(fn name ...)`) test it on entry,
-  and direct calls of runtime builtins such as `map` test it at the call site when the program
-  mentions `trace` or `debug/fbreak` (a builtin passed as a value and called elsewhere does not). `debug/break`/`debug/unbreak` need source positions and fail.
-  `asm` assembles Janet's assembly format (asm.c) into 32-bit instruction words, run by a port
-  of vm.c's bytecode interpreter; `disasm` gives the full description of such a function.
+- **Stepping and breakpoints.** What `debug/step`, `debug/break`, `debug/fbreak` and the debugger
+  stop at, and the `:pc` and `:slots` of a frame, are the VM's instructions. So a program that
+  names one of `debug/stack`, `debug/step`, `debug/break`, `debug/unbreak`, `debug/fbreak`,
+  `debug/unfbreak`, `debugger`, `debugger-on-status` or `debugger-env`, in its own text or a
+  module's, runs its functions as Janet's bytecode, from their recorded sources, on the
+  interpreter `asm` uses; its variables are shared with the native code of its top-level forms
+  as under "Interpreted fibers". `eval`, `compile` and what `dofile` and the `janet` program run do
+  the same when the file or the form names one, and for every form compiled in an environment
+  whose `:debug` is true, as `janet -d` sets it. Other programs pay nothing. `debugger-env` has
+  boot.janet's dot commands (`.break`, `.breakall`, `.bytecode`, `.clear`, `.clearall`, `.disasm`,
+  `.fiber`, `.fn`, `.frame`, `.locals`, `.next`, `.nextc`, `.ppasm`, `.signal`, `.slot`, `.slots`,
+  `.source`, `.stack`, `.step`). Limits: boot.janet's functions are native here, the dot commands
+  too, so they have no instructions to show, and `debug/fbreak` on one breaks as it is entered
+  whatever the pc (as for `trace`, in a call written with its name). The same holds for a function
+  janetc's port of the bytecode compiler rejects, and for one defined at the REPL without `-d`
+  before the first form that names one of the functions above.
+- **Bytecode.** `asm` assembles Janet's assembly format (asm.c) into 32-bit instruction words, run
+  by a port of vm.c's bytecode interpreter; `disasm` gives the full description of such a function.
   `:o` runs a smaller optimizer than bytecode.c's (block-local constant folding into `ldi`,
   dead-load removal, slot compaction). Functions janetc compiles natively have no bytecode
   of their own. When a program mentions `disasm`, each top-level function keeps its source
@@ -403,7 +413,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 
 ## The janet CLI
 
-`cli/janet.janet` follows `cli-main` in boot.janet: `janet [options] script args...` runs the
+`cli/janet.janet` calls boot.janet's `cli-main`, which the prelude has and any program may call, with the
+line editor for its prompt: `janet [options] script args...` runs the
 script (through runtime eval, so it is interpreted by Chez, not compiled ahead of time) and then
 its `main` with the script arguments; `-` reads the script from stdin (an addition: janet itself
 rejects `-` as an unknown flag). Options: `-e code`, `-E code args...`, `-l lib`, `-q`, `-n`,
@@ -411,8 +422,8 @@ rejects `-` as an unknown flag). Options: `-e code`, `-E code args...`, `-l lib`
 running it, as `flycheck`: only definitions of functions and macros, `import` and `use` run), `-d`, `-w level`, `-x level`, `-v`, `-h`, `--` and the long names. `-m syspath` sets
 `(dyn :syspath)`; `JANET_PATH`'s first entry does the same at startup, and its other entries are
 added to `module/paths`. Scripts, `-l`, `-k` and the REPL are boot.janet's `dofile`, `import*`,
-`flycheck` and `repl`, and `-d` starts its `debugger` on an error (without the debugger's dot
-commands such as `(.stack)`, whose environment is not there).
+`flycheck` and `repl`, and `-d` starts its `debugger` on an error, breakpoint or signal (see
+"Stepping and breakpoints").
 `-t lib args...` requires `lib` and calls its `main` with the arguments. `JANET_PROFILE` names a
 file run in the REPL's environment before the REPL starts; `-R` turns it off. `-c source
 [output]` runs `source` and writes its environment with `make-image` (to `source.jimage` when no
@@ -433,9 +444,7 @@ alt-b/f/d/backspace, ctrl-left/right, ctrl-l (clear screen), up/down and ctrl-p/
 the session's history (100 lines, not saved to a file), alt-,/alt-. (oldest/newest), ctrl-q
 (cancel the form), ctrl-c (SIGINT), ctrl-z (SIGSTOP), tab completion and ctrl-g (the symbol's
 docstring). Tab completes the symbol before the cursor from the REPL environment and its
-prototypes, janetc's runtime builtins (`janetc/builtin-names`; janetc's `root-env` holds no
-bindings) and the special forms; boot.janet macros and prelude functions (`defn`, `when`, ...)
-are not offered unless the session defined them. Otherwise, as shell.c, a plain line is read and
+prototypes, `root-env` among them, and the special forms. Otherwise, as shell.c, a plain line is read and
 no prompt is printed; with `-s` the prompt goes to stdout, as boot.janet's `getstdin`. The
 editing core is `cli/lineedit.janet`, pure functions over key bytes (tested by
 `test/lineedit.janet`); terminal access is `janetc/tty` (`:raw`, `:restore`, `:read`, `:cols`,
@@ -818,13 +827,13 @@ is available. The check has run on Linux x86-64 only.
   `os/execute`, `os/spawn`, `os/posix-exec`, `os/shell`, `os/getpid` (:subprocess), `file/open`
   and `spit` by mode as io.c's checkflags, `slurp`, `file/temp`, `os/open` by flags, `os/pipe`,
   `os/mkdir`, `os/rm`, `os/rmdir`, `os/rename`, `os/touch`, `os/chmod`, `os/cd`, `os/dir`,
-  `os/stat`, `os/lstat`, `os/realpath` (the :fs flags), `net/address`, `net/connect`,
+  `os/stat`, `os/lstat`, `os/realpath` (the :fs flags), `os/sigaction` (:signal), `net/address`, `net/connect`,
   `net/socket`, `net/listen` and `net/server` (:net-connect, :net-listen), `ev/thread`
   (:threads) and `unmarshal` (:unmarshal). `asm`/`disasm` check :asm. Capabilities whose functions janetc lacks
-  (:compile, :ffi, :modules, :signal, :chroot, :locale) are accepted and have nothing to guard.
+  (:compile, :ffi, :modules, :chroot, :locale) are accepted and have nothing to guard.
 - Threads (needs a threaded Chez build): `ev/thread` (flags `:n` and `:t`; `:a` and `:c` are
   accepted and ignored), `ev/do-thread`, `ev/spawn-thread`, `ev/thread-chan`. Each thread runs
-  its own event loop, whose state lives in Chez virtual registers 0-9, so task switches cost
+  its own event loop, whose state lives in Chez virtual registers 0-10, so task switches cost
   what they did before. Where Janet marshals, the value passed to the thread and every value
   given to a thread channel is deep-copied (arrays, tables with their prototypes, buffers,
   tuples, structs); functions, fibers and other abstract values are shared, not copied, so
@@ -936,8 +945,11 @@ extra arguments, and replace copies the text before the start; as there, a tuple
   Tuples the reader (and `parse`) builds carry their line and column, and a quoted tuple keeps
   them, so `tuple/sourcemap` (and `->`/`->>` expansions via `keep-syntax`) report them; other
   tuples give `(-1 -1)` until `tuple/setmap` sets one.
-  `root-env` is a table that can be read and written, but compiled code resolves names at compile
-  time, so storing into it defines nothing.
+  `root-env` has an entry for each of Janet's core names (but `ffi/*` functions janetc lacks), with
+  `:value` and `:macro` or `:dyn`, and without the docstrings and source positions of Janet's. An
+  entry is made when it is first asked for, and all when the table is walked. It can be read and
+  written, but compiled code resolves names at compile time, so storing into it defines nothing
+  for that; `eval` sees it.
 - `(:m obj & args)` is a method call, as in Janet's VM: it calls `(get obj :m)` with `obj` and
   `args`, so `(:area rect)` works through table prototypes, and `(:a {:a 1})` is nil (Janet calls
   `1` as a method, which indexes `{:a 1}` by `1`).
@@ -981,7 +993,7 @@ extra arguments, and replace copies the text before the start; as there, a tuple
   `ev/sleep`) fails with "nil coerced from await to error", `ev/give`, `ev/take` and `ev/select`
   fail with "cannot give to channel inside janet_call" and so on, and a yield from the calling
   fiber fails with "<value> coerced from yield to error"; fibers it resumes may still yield to it.
-  `pp` uses `(dyn :pretty-format "%q")`.
+  `pp` uses `(dyn :pretty-format "%q")`, which the janet command and a compiled program set to `%.20q`.
 - The `poc` and `features` golden tests, including the pretty-printer section, match Janet 1.43.1 (built from
   source) line for line. `strings`, `posix` and `bytes` also match Janet 1.43.1 exactly. `stdlib` (fibers, PEG,
   files, OS, the event loop) matched up to two differences, both fixed since: `peg/find-all`

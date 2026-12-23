@@ -1493,7 +1493,7 @@
     (and (all no-side-effects (keys src))
          (all no-side-effects (values src)))
     true))
-# The :flycheck metadata boot.janet puts in the entries of core names (root-env has none here),
+# The :flycheck metadata boot.janet puts in the entries of core names (root-env's have none here),
 # and its flycheck-specials.
 (defn- core-flycheck [name evaluator]
   (defn safe-def [thunk source env where]
