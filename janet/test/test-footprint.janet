@@ -250,8 +250,11 @@
     # before their readers and walks that never follow a link round took it to
     # 6,274,589 (some 7,000 more on Windows): no module landed eager.
     # 6,340,000 now.
+    # Backups packed off the loop, a start that says what it is at, a grammar
+    # that indexes a long log, and events folded each on its own took it to
+    # 6,316,375 and 2,285,365: no module landed eager.  2,300,000 now.
     (check (< (x :image) 6340000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
-    (check (< (x :eager) 2280000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
+    (check (< (x :eager) 2300000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2880) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
     (check (>= (x :slots) 4) "the modules only a call reaches ride slots")

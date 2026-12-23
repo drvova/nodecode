@@ -1279,6 +1279,9 @@ mcp_servers:
                  ["node_modules/b/again" "node_modules/a"] ["node_modules/b/up" "node_modules"]]
     (util/link-folder (string/trimr (util/path-join r s to) "/.") (util/path-join r s at)))
   (var ticks 0)
+  # Past the breath the read before this one took: a quick read of its own
+  # may end before the next is due.
+  (ev/sleep 0.03)
   (def ticking (util/go-stoppable |(forever (++ ticks) (ev/sleep 0))))
   (def linking plan/*link-skills*)
   (def t0 (util/monotonic))
