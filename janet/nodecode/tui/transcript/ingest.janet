@@ -210,29 +210,38 @@
 
 (defn ingest-provider-retry-fact
   "Tally one turn.provider_retry fact, said at AT-MS, for the line its turn
-  leaves.  Its own wait stands apart (:delay) from those that passed whole."
+  leaves.  Its own wait stands apart (:delay) from those that passed whole.
+  :sealed is the attempt it follows, where that one left words."
   [state &named turn-id delay-seconds status provider detail scope at-ms]
+  (def sealed (state :sealed-attempt))
+  (put state :sealed-attempt nil)
   (unless (= scope "provider_relearn")
     (def tally (state :turn-retries))
     (def same (and tally (= turn-id (tally :turn-id))))
     (put state :turn-retries
          @{:turn-id turn-id :count (inc (if same (tally :count) 0))
            :waited (if same (+ (tally :waited) (tally :delay)) 0)
-           :delay (or delay-seconds 0) :at-ms at-ms
+           :delay (or delay-seconds 0) :at-ms at-ms :sealed sealed
            :status status :provider (format/text? provider)
            :reason (and detail (format/provider-said detail))}))
   state)
 
+(defn- last-wait
+  "[SECONDS CUT-SHORT] of TALLY's last wait that passed before its turn
+  ended at ENDED-AT-MS, CUT-SHORT when it ended in it: what it waited to
+  send was never sent."
+  [tally ended-at-ms]
+  (def passed (if (and ended-at-ms (tally :at-ms)) (max 0 (/ (- ended-at-ms (tally :at-ms)) 1000)) math/inf))
+  [(min passed (tally :delay)) (< passed (tally :delay))])
+
 (defn retry-tally-text
   "The line a retried turn leaves.  A turn that ended, at ENDED-AT-MS, in its
-  last wait says only what passed of it, and counts no retry for it: it was
-  never sent."
+  last wait says only what passed of it, and counts no retry for it."
   [tally &opt ended-at-ms]
-  (def passed (if (and ended-at-ms (tally :at-ms)) (max 0 (/ (- ended-at-ms (tally :at-ms)) 1000)) math/inf))
-  (def cut-short (< passed (tally :delay)))
+  (def [passed cut-short] (last-wait tally ended-at-ms))
   (def n (if cut-short (dec (tally :count)) (tally :count)))
   (def said (retry-said tally))
-  (string "• Waited " (format/format-turn-elapsed (math/round (* 1000 (+ (tally :waited) (min passed (tally :delay))))))
+  (string "• Waited " (format/format-turn-elapsed (math/round (* 1000 (+ (tally :waited) passed))))
           (if (pos? n) (string " through " n " retr" (if (= n 1) "y" "ies")) " to retry") (if said (string " · " said) "")))
 
 (defn fallback-line-text
@@ -250,20 +259,22 @@
 (defn ingest-provider-fallback-fact
   "One muted line where the round moved to the chain's next model."
   [state &named turn-id from-provider from-model to-provider to-model reason]
+  (put state :sealed-attempt nil)
   (tail-row state {:kind :finish-divider :role "system" :turn-id turn-id :hydrated true
                    :text (fallback-line-text from-provider from-model to-provider to-model reason)})
   state)
 
 (defn ingest-attempt-voided-fact
   "Seal a failed attempt's streamed thinking and text rows as history,
-  labelled on the last kept row."
+  labelled on the last kept row; [ROW LABEL], the label less what came
+  next, is kept while another try is to come (ingest-provider-retry-fact)."
   [state &named attempt reasoning text detail stream-duration-ms disposition turn-id]
-  (def seal-label (string "Attempt " (if (int? attempt) attempt 1) " cut off"
-                     (if (and (number? stream-duration-ms) (>= stream-duration-ms 100))
-                       (string " after " (format/format-turn-elapsed stream-duration-ms)) "")
-                     (if (format/text? detail) (string ": " detail) "")
-                     ". "
-                     (case disposition "rerun" "Trying again." "continued" "Continued below." "Not retried.")))
+  (def said (string "Attempt " (if (int? attempt) attempt 1) " cut off"
+              (if (and (number? stream-duration-ms) (>= stream-duration-ms 100))
+                (string " after " (format/format-turn-elapsed stream-duration-ms)) "")
+              (if (format/text? detail) (string ": " detail) "")
+              ". "))
+  (def next-said ({"rerun" "Trying again." "continued" "Continued below."} disposition))
   (def sealed @[])
   (defn seal [kind content]
     (when (format/text? content)
@@ -271,7 +282,8 @@
                                       kind content turn-id true))))
   (seal :reasoning reasoning)
   (seal :text text)
-  (unless (empty? sealed) (put (last sealed) :voided seal-label))
+  (unless (empty? sealed) (put (last sealed) :voided (string said (or next-said "Not retried."))))
+  (put state :sealed-attempt (when (and next-said (last sealed)) [(last sealed) said]))
   state)
 
 (defn ingest-stream-tool
@@ -570,6 +582,8 @@
         (when ended-at-ms (put row :ended-ms ended-at-ms)))))
   (when-let [tally (state :turn-retries)]
     (when (= turn-id (tally :turn-id))
+      (when-let [[row said] (and ((last-wait tally ended-at-ms) 1) (tally :sealed))]
+        (put row :voided (string said "Stopped before the next try.")))
       (tail-row state {:kind :finish-divider :role "system" :turn-id turn-id :hydrated true
                        :retry-tally true :text (retry-tally-text tally ended-at-ms)})))
   (def started (state :turn-started-at-ms))
@@ -605,6 +619,7 @@
   (put state :turn-started-at-ms nil)
   (put state :retry-status nil)
   (put state :turn-retries nil)
+  (put state :sealed-attempt nil)
   (settle-tail-rows state))
 
 (def- eviction-reason-text

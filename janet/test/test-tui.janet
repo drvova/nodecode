@@ -6269,4 +6269,25 @@ sys.stdout.buffer.write(out)
   (each kept ["\u05E9\u05DC\u05D5\u05DD" "e\u0301te\u0301" "\U01F468\u200D\U01F469\u200D\U01F467 x" "日本語"]
     (check (= (string kept " · nodecode") (view/compose-window-title kept :idle)) kept)))
 
+(deftest "a turn stopped while it waited to try again says so under its last attempt, not `Trying again.'"
+  (defn said [stopped-at &named disposition silent]
+    (def st (ig/make-state))
+    (defn at [when type payload] (ig/apply-event st {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" (string "2026-01-01T10:00:" when ".000Z")}}))
+    (at "00" "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"})
+    (at "00" "turn.started" {"model" "m1" "provider" "mock"})
+    (defn cut [n when how]
+      (at when "turn.attempt_voided" {"attempt" n "text" "Half of it" "detail" "the connection closed before the reply was finished" "disposition" how}))
+    (defn retry [n when] (at when "turn.provider_retry" {"attempt" n "delay-seconds" 4 "provider" "mock" "detail" "the connection closed before the reply was finished"}))
+    (cut 1 "01" "rerun") (retry 1 "01")
+    (cut 2 "10" (or disposition "rerun"))
+    (retry 2 "10")
+    (when silent (retry 3 "20"))
+    (at stopped-at "turn.cancelled" {})
+    (map |(last (string/split "finished. " ($ :voided))) (filter |(bytes? ($ :voided)) (ig/transcript-rows st))))
+  (check (deep= @["Trying again." "Stopped before the next try."] (said "12")) (string/format "in the wait: %q" (said "12")))
+  (check (deep= @["Trying again." "Stopped before the next try."] (said "12" :disposition "continued")) "one to be continued as well")
+  (check (deep= @["Trying again." "Trying again."] (said "15")) (string/format "the next try was sent: %q" (said "15")))
+  # The third attempt said nothing: the second was tried again.
+  (check (deep= @["Trying again." "Trying again."] (said "22" :silent true)) (string/format "a later attempt failed: %q" (said "22" :silent true))))
+
 (finish)
