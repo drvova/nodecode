@@ -1308,4 +1308,30 @@ mcp_servers:
   (check (deep= @["imported"] (statuses p "instructions")))
   (check (has? (plan/report-text p) "the read stopped after 6000 files and folders, so more was left out") (plan/report-text p)))
 
+(deftest "a first import reads the whole models.dev catalog without holding the event loop"
+  (def [home box] (fresh))
+  # As large as models.dev's, some megabytes: seconds of decoding.
+  (def filler (string/join (seq [i :range [0 6000]] (string/format `"m-%d":{"id":"m-%d","tool_call":true,"release_date":"2025-01-01","cost":{"input":1.5,"output":2},"limit":{"context":200000,"output":8192},"modalities":{"input":["text"],"output":["text"]}}` i i)) ","))
+  (def models (string `"old-line":{"tool_call":true,"release_date":"2024-01-01"},"new-line":{"tool_call":true,"release_date":"2026-01-01"},"no-line":{"release_date":"2026-05-01"}`))
+  (os/setenv "NODECODE_MODELS_CATALOG"
+             (write-file root "large.json" (string/format `{"big":{"env":["BIG_KEY"],"npm":"@ai-sdk/openai","api":"https://api.big.test/v1/","models":{%s,%s}},"b2":{"env":["BIG_KEY"],"models":{%s}},"b3":{"models":{%s}}}`
+                                                          models filler filler filler)))
+  (var worst 0)
+  (var stop false)
+  (ev/go (fn [] (var t (os/clock :monotonic))
+           (while (not stop)
+             (ev/sleep 0.005)
+             (def now (os/clock :monotonic))
+             (set worst (max worst (- now t)))
+             (set t now))))
+  (ev/sleep 0.02)
+  (check (= "b2" (catalog/provider-for-env "BIG_KEY")) "the first id in order")
+  (ev/sleep 0.02)
+  (set stop true)
+  (check (< worst 0.2) (string/format "the loop waited %.0f ms" (* 1000 worst)))
+  (check (= "big" (catalog/provider-for-base "https://api.big.test/v1")))
+  (check (= "openai-responses" (catalog/sdk "big")))
+  (check (= "new-line" (catalog/model-id "big" "line")) "the newest a turn runs on")
+  (check (= "no-line" (catalog/model-id "big" "no-line")) "any it lists, by its own id"))
+
 (finish)

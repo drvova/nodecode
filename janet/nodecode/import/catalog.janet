@@ -7,26 +7,16 @@
 # endpoint.  models.dev publishes all three for every provider it carries --
 # `env` (the variable names), `npm` (the SDK, which names the wire) and `api`
 # (the base URL) -- so the import needs no provider table of its own.  The
-# file is upstream's cache: $NODECODE_MODELS_CATALOG, else
-# <cache>/nodecode/models.dev/api.json, fetched from https://models.dev/api.json
-# when a plan of providers finds none.  What the catalog cannot answer -- a
+# file is the cache ../catalog keeps, fetched when a plan of providers finds
+# none.  What the catalog cannot answer -- a
 # private router, a local server -- still lands, as a providers.<id> entry
 # carrying the endpoint the home named.
 
 (import ../util)
 (import ../json)
-(import ../paths)
-(import ../http)
+(import ../catalog :as cache)
 (import ../provider)
 (import ./text)
-
-(def catalog-url "https://models.dev/api.json")
-
-(defn catalog-path
-  "Where the models.dev api.json cache lives."
-  []
-  (def env (os/getenv "NODECODE_MODELS_CATALOG"))
-  (if (util/blank? env) (util/path-join (paths/cache-dir) "models.dev" "api.json") env))
 
 (var- memo nil)   # [path mtime root env-table base-table]
 
@@ -37,28 +27,48 @@
     (def t (string/trimr (string/ascii-lower (string/trim url " ")) "/"))
     (unless (empty? t) t)))
 
+(defn- turn-model?
+  "Whether a turn can run on the catalog MODEL: it takes tool calls and
+  answers in text alone."
+  [m]
+  (and (dictionary? m) (= true (m "tool_call"))
+       (let [out (get-in m ["modalities" "output"])]
+         (or (nil? out) (and (indexed? out) (all |(= "text" $) out))))))
+
+(defn- vocabulary
+  "What this file reads of the catalog at PATH, or nil: provider id -> its
+  env, npm and api, and models, each id -> the day a turn's model was
+  released, or true."
+  [path]
+  (def root (try (json/decode (slurp path)) ([_] nil)))
+  (when (dictionary? root)
+    (tabseq [[id e] :pairs root :when (dictionary? e)]
+      id (merge (tabseq [k :in ["env" "npm" "api"]] k (e k))
+                (if (dictionary? (e "models"))
+                  {"models" (tabseq [[mid m] :pairs (e "models")]
+                              mid (or (and (turn-model? m) (string? (m "release_date")) (m "release_date")) true))}
+                  {})))))
+
 (defn- load-catalog []
-  (def p (catalog-path))
+  (def p (cache/catalog-path))
   (def mtime (os/stat p :modified))
   (unless (and memo (= p (memo 0)) (= mtime (memo 1)))
-    (def text (and mtime (<= (os/stat p :size) (* 8 1024 1024)) (util/slurp-or p)))
-    (def root (when text (try (json/decode text) ([_] nil))))
-    (def root (if (dictionary? root) root nil))
+    # Seven megabytes: seconds of reading, so not on the event loop.
+    (def root (when (and mtime (<= (os/stat p :size) cache/max-bytes)) (util/off-loop vocabulary [p])))
     (def envs @{})
     (def bases @{})
     # First provider wins, in id order: two sharing a name would otherwise flip.
     (each id (sort (keys (or root {})))
       (def entry (root id))
-      (when (dictionary? entry)
-        (each name (or (and (indexed? (entry "env")) (entry "env")) [])
-          (when (and (string? name) (nil? (envs name))) (put envs name id)))
-        (when-let [api (normalize-base (entry "api"))]
-          (when (nil? (bases api)) (put bases api id)))))
+      (each name (or (and (indexed? (entry "env")) (entry "env")) [])
+        (when (and (string? name) (nil? (envs name))) (put envs name id)))
+      (when-let [api (normalize-base (entry "api"))]
+        (when (nil? (bases api)) (put bases api id))))
     (set memo [p mtime root envs bases]))
   memo)
 
 (defn providers
-  "The catalog's root object (provider id -> entry), or nil without one."
+  "What the catalog says of every provider (`vocabulary'), or nil without one."
   []
   ((load-catalog) 2))
 
@@ -67,17 +77,7 @@
   the fetch failed; a failure leaves the plan reading without the catalog."
   []
   (unless (providers)
-    (try
-      (do
-        (def r (http/request {:url catalog-url :timeout 30}))
-        (unless (= 200 (r :status)) (error (string "HTTP " (r :status))))
-        (def body (string (r :body)))
-        (json/decode body)
-        (def p (catalog-path))
-        (util/mkdirp (util/dirname p))
-        (util/write-atomic p body)
-        (set memo nil)
-        nil)
+    (try (do (cache/fetch) (set memo nil) (unless (providers) "models.dev answered a body that is not JSON"))
       ([e] (string e)))))
 
 (defn provider-for-env
@@ -93,10 +93,7 @@
 (defn entry
   "The catalog's providers.<ID> object, or nil."
   [id]
-  (def root (providers))
-  (when (and root (string? id))
-    (def e (root id))
-    (when (dictionary? e) e)))
+  (when (string? id) (get (providers) id)))
 
 (def lane-npm
   "Which models.dev npm package each wire this build speaks rides."
@@ -122,17 +119,9 @@
   (when-let [e (entry id)] (when (string? (e "api")) (e "api"))))
 
 (defn models
-  "ID's catalog models object, or nil."
+  "ID's catalog models, id -> when a turn's was released, or true; or nil."
   [id]
-  (when-let [e (entry id)] (when (dictionary? (e "models")) (e "models"))))
-
-(defn- turn-model?
-  "Whether a turn can run on the catalog MODEL: it takes tool calls and
-  answers in text alone."
-  [m]
-  (and (dictionary? m) (= true (m "tool_call"))
-       (let [out (get-in m ["modalities" "output"])]
-         (or (nil? out) (and (indexed? out) (all |(= "text" $) out))))))
+  (get (entry id) "models"))
 
 (defn suggested-model
   "The model id ID's catalog lists that a turn can run on and was released
@@ -141,11 +130,9 @@
   [id &opt word]
   (var best nil)
   (var best-date nil)
-  (eachp [mid m] (or (models id) {})
-    (def date (and (dictionary? m) (string? (m "release_date")) (m "release_date")))
-    (when (and date
+  (eachp [mid date] (or (models id) {})
+    (when (and (string? date)
                (or (nil? word) (index-of word (string/split "-" mid)))
-               (turn-model? m)
                (or (nil? best-date) (> date best-date) (and (= date best-date) (< mid best))))
       (set best mid)
       (set best-date date)))

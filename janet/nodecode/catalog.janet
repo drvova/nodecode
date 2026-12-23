@@ -29,7 +29,7 @@
                           (util/cache-root))
                       "nodecode" "models.dev" "api.json")))
 
-(def- max-bytes (* 8 1024 1024))
+(def max-bytes "The largest catalog read." (* 8 1024 1024))
 (var- memo nil)   # [path mtime size rows-by-id every-id-read], rows-by-id false when unparseable
 
 (def ttl-seconds "How old the cache may grow before a read refetches it." 3600)
