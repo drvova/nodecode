@@ -164,11 +164,11 @@
 
 (defn show
   "A command's answer TEXT: the composer status, the Answer picker titled
-  TITLE when it is too tall there; WRAP, and TEXT a function of the model,
-  as composer/show-status's."
-  [model text &named error-p title held wrap]
+  TITLE when it is too tall there; WRAP, OF, STAYS, and TEXT a function
+  of the model, as composer/show-status's."
+  [model text &named error-p title held wrap of stays]
   (def t (if (function? text) text (string/trimr (string (or text "")))))
-  (unless (= "" t) (composer/show-status model t :error-p error-p :title title :held held :wrap wrap))
+  (unless (= "" t) (composer/show-status model t :error-p error-p :title title :held held :wrap wrap :of of :stays stays))
   nil)
 
 # -------------------------------------------------------------- /help, `?`
@@ -1560,7 +1560,10 @@
       # view goes to the end, where the turn went or came
       # back: scrolled up, it would look as if nothing moved.
       (do (frame/pin-transcript-bottom model)
-        (show model (navigated-text model cmd r) :held true :wrap true)
+        # Under a line typed meanwhile it stays as the typing goes on.
+        (let [said (navigated-text model cmd r)]
+          (show model said :held true :wrap true :of :moved
+                :stays (not (or (model :rewound-draft) (editor/empty-editor? (model :editor))))))
         # Back at the start, the session is still this one.
         (put model :rewound-to-start (= "" (get-in r ["response" "turn_id"])))
         (when (and (model :rewound-to-start) name
@@ -2707,7 +2710,7 @@
             # The line goes back to fix, as a refused command's does.
             (composer/refuse-line model line (string "Could not export: " why))
             (let [typed (get (export-path-words args here) 0)]
-              (composer/say-late model (export-notice model v typed))))))))
+              (composer/say-late model (export-notice model v typed) :of v)))))))
   nil)
 
 (defn open-export-dialog

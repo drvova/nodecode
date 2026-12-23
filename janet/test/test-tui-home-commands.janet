@@ -7139,4 +7139,57 @@ print(json.dumps(res))
   (each [typed path] [["$HOME" "~"] ["$HOMELY/x" "$HOMELY/x"] ["'$HOME/x'" "$HOME/x"] ["a/$HOME/x" "a/$HOME/x"]]
     (check (= path (first (verbs/typed-path typed))) (string/format "%s: %q" typed (verbs/typed-path typed)))))
 
+(deftest "/undo and /export answered at once are both said, whichever comes first; /undo's word stays under a line typed meanwhile"
+  (def server (net/server "127.0.0.1" "0"
+                          (fn [conn]
+                            (defer (net/close conn)
+                              (def buf @"")
+                              (while (and (not (string/find "\r\n\r\n" buf)) (net/read conn 4096 buf)))
+                              (net/write conn "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nhere")))))
+  (def root (util/path-join home-dir "both"))
+  (util/mkdirp root)
+  (defn shell []
+    (def box (mailbox/new))
+    (def model (frame-model 100 30))
+    (put (model :client) :port (in (net/localname server) 1))
+    (put model :program @{:running true :mailbox box})
+    (put model :session-cwd root)
+    (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+    [model box])
+  (def lane-was commands/lane-call)
+  (var landed nil)
+  (set commands/lane-call (fn [model cmd then & _] (set landed |(then model {"status" "accepted" "response" {"turn_id" "t0" "undone_prompt" "hi" "redo_available" true}})) nil))
+  (defer (do (set commands/lane-call lane-was) (net/close server))
+    (defn exported [model box file]
+      (for _ 0 300
+        (while (pos? (mailbox/depth box)) (frame/update model (mailbox/take! box)))
+        (unless (string/find "Exported" (status-said model)) (ev/sleep 0.01)))
+      (check (string/find (string "Exported to ./" file) (status-said model)) (status-said model)))
+    (defn painted [model] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (each first-back [:undo :export]
+      (def [model box] (shell))
+      (def file (string first-back ".md"))
+      (run-line model "/undo")
+      (run-line model (string "/export " file))
+      (if (= first-back :undo) (do (landed) (exported model box file)) (do (exported model box file) (landed)))
+      (def screen (painted model))
+      (each words ["your prompt is back in the composer" "Exported to" (string "./" file)]
+        (check (string/find words screen) (string first-back " first: " screen)))
+      (check (= "hi" (editor/value (model :editor)))))
+    # Read by then (a key pressed since), the first gives way.
+    (def [model box] (shell))
+    (run-line model "/undo")
+    (landed)
+    (press model :right)
+    (editor/reset (model :editor))
+    (run-line model "/export later.md")
+    (exported model box "later.md")
+    (check (not (string/find "Rewound" (status-said model))) (status-said model))
+    (def [model box] (shell))
+    (run-line model "/undo")
+    (type-string model "/exp")
+    (landed)
+    (type-string model "ort")
+    (check (string/find "Rewound" (painted model)) (painted model))))
+
 (finish)
