@@ -1339,7 +1339,7 @@
                                                            (and (not thinking) (pos? n) (string "~" (format/format-token-count n) " tokens"))])
                                          " · ")]
                   [(fold-header-lline true title :thought stats (- width (or inset 0)))
-                   ;(row-markdown-llines row text :shadow true)])
+                   ;(row-markdown-llines row text :shadow true :width width)])
                 (let [end (do (var e (length text)) (while (and (pos? e) (theme/blank-byte? (in text (dec e)))) (-- e)) e)
                       start (if thinking
                               (let [nl (last (string/find-all "\n" (string/slice text 0 end)))] (if nl (inc nl) 0))

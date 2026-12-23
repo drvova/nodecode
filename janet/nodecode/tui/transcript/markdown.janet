@@ -1224,10 +1224,24 @@
   (def result @[])
   (def content-width (and width (max 1 (- width ((theme/body-gutter :prose) 2) theme/transcript-right-padding))))
   (defn emit [& args] (array/push result (lline ;args)))
-  # An item's column as blanks, never over half the row.
-  (defn indent-to [col] (string/repeat " " (min (or col 0) (math/floor (/ (or content-width math/int32-max) 2)))))
+  # What stands before a line's words takes at most half the row.
+  (def half (math/floor (/ (or content-width math/int32-max) 2)))
+  # An item's column as blanks, beside the TAKEN columns.
+  (defn indent-to [col &opt taken] (string/repeat " " (max 0 (min (or col 0) (- half (or taken 0))))))
   # The bars of a quote DEPTH deep, at the column of the item it stands in.
-  (defn bars-of [depth] (if (zero? depth) "" (string (indent-to (last outer-cols)) (string/repeat "▌ " depth))))
+  (defn bars-of [depth]
+    (def shown (min depth (max 1 (div half 2))))
+    (if (zero? depth) "" (string (indent-to (last outer-cols) (* 2 shown)) (string/repeat "▌ " shown))))
+  (defn lead-in [blanks taken]
+    # [drawn spans] of the BLANKS a line opens on beside the TAKEN columns:
+    # one at least, a copy taking them all.
+    (def drawn (if (empty? blanks) "" (string " " (indent-to (dec (length blanks)) (inc taken)))))
+    [drawn (if (= drawn blanks) [] [(mspan 0 (length drawn) :source blanks)])])
+  (defn led [line lead taken]
+    # [source head marks] of LINE, which opens on LEAD blanks: they are its
+    # source's own unless they are cut.
+    (def [head marks] (lead-in (string/slice line 0 lead) taken))
+    (if (empty? marks) [line "" []] [(string/slice line lead) head marks]))
   (defn slab [& args]
     # In a quote the gutter's bar is the outer quote's: any inner ones and
     # the slab's own bar lead the text, and the slab's ground starts there.
@@ -1238,7 +1252,7 @@
     # still reads (unless the indent would take over half the row), and
     # never breaks in or right after its indent: a row of blanks alone.
     (def lead (do (var i 0) (while (and (< i (length (l :text))) (= 32 (in (l :text) i))) (++ i)) i))
-    (def own (if (<= lead (math/floor (/ (or content-width (* 2 theme/max-markdown-hang)) 2))) lead 0))
+    (def own (if (<= lead (- (div (or content-width (* 2 theme/max-markdown-hang)) 2) wide)) lead 0))
     (when (pos? fence-depth)
       (put l :spans @[;(bar-spans bars) ;(map |(shifted-span $ (length bars)) (l :spans))])
       (put l :text (string bars (l :text))))
@@ -1310,28 +1324,31 @@
             :hang (if banded 2 0) :hang-mark (when banded (seg :text "▌" :tone :subheading))
             :ground (and banded [(if (= level 1) :title-band :heading-band) 1 :text 36])
             :spans spans)))
-  (defn list-item [line [end task]]
+  (defn list-item [line [end task] taken]
     # [source head marks fields] of LINE's list item, END and TASK its
-    # list-marker-end: its mark drawn, its hang.
-    (def indent (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i))
+    # list-marker-end, beside the TAKEN columns: its mark drawn, its hang.
+    (def nested (do (var i 0) (while (and (< i (length line)) (= 32 (in line i))) (++ i)) i))
     (def source (string/slice line end))
-    (def indented (string/slice line 0 indent))
+    (def mark (string/slice line nested end))
+    (def [indented cut] (lead-in (string/slice line 0 nested) (+ taken (if task 2 (length mark)))))
+    (def indent (length indented))
+    (def hang (min (+ indent (length mark)) theme/max-markdown-hang))
     (cond
       task
       (let [done (= task :done)
             head (string indented (if done "▣" "□") " ")]
-        [source head [(mspan indent (+ indent (length "▣")) :tone (if done :markdown-line :list-mark) :bold (not done))
-                      (mspan indent (+ indent (length "▣")) :source (string/trim (string/slice line indent end)))]
+        [source head [;cut (mspan indent (+ indent (length "▣")) :tone (if done :markdown-line :list-mark) :bold (not done))
+                      (mspan indent (+ indent (length "▣")) :source (string/trim mark))]
          {:dim done :hang (min (theme/text-display-width head) theme/max-markdown-hang)}])
-      (<= 48 (in line indent) 57)
-      [source (string/slice line 0 end)
-       [(mspan indent (or (string/find " " line indent) (length line)) :tone :list-mark)]
-       {:role [:ordinal 0] :hang (min end theme/max-markdown-hang)}]
-      (let [bullet (if (< indent 2) "•" "◦")]
-        [source (string indented bullet (string/slice line (inc indent) end))
-         [(mspan indent (+ indent (length bullet)) :tone :list-mark)
-          (mspan indent (+ indent (length bullet)) :source (string/slice line indent (inc indent)))]
-         {:hang (min end theme/max-markdown-hang)}])))
+      (<= 48 (in mark 0) 57)
+      [source (string indented mark)
+       [;cut (mspan indent (+ indent (or (string/find " " mark) (length mark))) :tone :list-mark)]
+       {:role [:ordinal 0] :hang hang}]
+      (let [bullet (if (< nested 2) "•" "◦")]
+        [source (string indented bullet (string/slice mark 1))
+         [;cut (mspan indent (+ indent (length bullet)) :tone :list-mark)
+          (mspan indent (+ indent (length bullet)) :source (string/slice mark 0 1))]
+         {:hang hang}])))
   (while (< index line-count)
     (util/pause)
     # Tabs are widened to 4-column stops before a line's shape is read, as
@@ -1399,8 +1416,10 @@
       (def bars (bars-of depth))
       (def wide (theme/text-display-width bars))
       (def [end _ from] (or heading-mark []))
-      (def [source head marks fields] (if item (list-item body item) [body (if end (string/slice body 0 from) "") [] {}]))
-      (def fields (if end (merge {:hang (min from theme/max-markdown-hang)} fields {:tone :subheading :bold true}) fields))
+      (def [source head marks fields] (cond item (list-item body item wide)
+                                              end [body ;(lead-in (string/slice body 0 from) wide) {}]
+                                              [;(led body line-lead wide) {}]))
+      (def fields (if end (merge {:hang (min (length head) theme/max-markdown-hang)} fields {:tone :subheading :bold true}) fields))
       (prose (if end (strip-closing-hashes (string/slice body end)) source) :head (string bars head) :bars bars
              :starts (or item end (all theme/blank-byte? body))
              :marks [;(if (pos? depth) (bar-spans bars) []) ;(map |(shifted-span $ (length bars)) marks)]
@@ -1420,7 +1439,7 @@
       (let [rows (do (def r @[]) (var i (inc index))
                    (while (when-let [row (table-row-at i)] (array/push r row)) (util/pause) (++ i)) r)
             # Under an item it stands at the item's column, as its words do.
-            lead (string (bars-of depth) (if (and item-col (>= line-lead item-col)) (indent-to item-col) ""))
+            lead (string (bars-of depth) (if (and item-col (>= line-lead item-col)) (indent-to item-col (theme/text-display-width (bars-of depth))) ""))
             room (and content-width (max 1 (- content-width (theme/text-display-width lead))))
             table (markdown-table-llines body separator rows :content-width room :memo memo)]
         (+= index (inc (length rows)))
@@ -1499,8 +1518,9 @@
              (not= index (inc (get (last paragraph) :index -1))))
         (do (heading (string/trim whole " ") 1) (++ index))
         # A paragraph of an open list item wraps under its own start.
-        (prose whole :plain true
-               :fields {:hang (if (and item-col (>= line-lead item-col)) (min line-lead theme/max-markdown-hang) 0)}))))
+        (let [[source head marks] (led whole line-lead 0)]
+          (prose source :head head :marks marks :plain true
+                 :fields {:hang (if (and item-col (>= line-lead item-col)) (min line-lead half theme/max-markdown-hang) 0)})))))
   (settle)
   (each l result
     (when (some |(dictionary? ($ :tone)) (l :spans))

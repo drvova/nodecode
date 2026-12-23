@@ -2198,4 +2198,44 @@
   (check (string/has-suffix? "…" (rows (+ 2 at))) (string/format "three rows, the last cut with an …: %q" rows))
   (check (empty? (rows (+ 3 at))) (string/format "and no fourth: %q" rows)))
 
+(deftest "list items and quotes nested deep keep half a narrow window for their words, and are copied as written"
+  (defn nested [n step mark tail] (string/join (seq [i :range [0 n]] (string (string/repeat step i) mark (string/from-bytes (+ 97 i)) " has words" tail)) "\n"))
+  (def bullets (nested 7 "  " "- " ""))
+  (def under "\n\n              more words on")
+  (defn view [w h src &opt thought]
+    (def model (m/make-model :session-id "s-nested"))
+    (def row (ig/make-row {:kind (if thought :reasoning :text) :role "assistant" :text src :hydrated true}))
+    (array/push (get-in model [:state :tail-rows]) row)
+    (when thought (lay/toggle-fold (model :folds) row))
+    (frame/update model (msg/window-size w h))
+    (frame/render-state model)
+    model)
+  (each [name items src]
+    [["bullets" 7 bullets]
+     ["numbers" 5 (nested 5 "   " "1. " "")]
+     ["tasks" 7 (nested 7 "  " "- [ ] " "")]
+     ["a paragraph of the seventh" 8 (string bullets under)]
+     ["a quoted list" 8 (string "> " (string/replace-all "\n" "\n> " (string bullets under)))]
+     ["quotes" 7 (string/join (seq [i :range [1 8]] (string (string/repeat "> " i) "q" i " has words\n" (string/repeat "> " i))) "\n")]]
+    (each w [20 24 30 40 60 100]
+      (each h [6 7 8 30]
+        (def rows (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame (view w h src))))
+        (check (not (index-of "…" rows)) (string/format "%s, %dx%d: no row of a lone …: %q" name w h rows)))
+      (def model (view w 80 src))
+      (def lines (seq [l :range [0 (get-in model [:band :count])]] (string/trimr (select/line-text model l))))
+      (check (= items (length (filter |(string/find "words" $) lines)))
+             (string/format "%s, %d columns: every `words' whole: %q" name w lines))
+      (check (all |(<= (theme/text-display-width $) w) lines) (string/format "%s, %d columns: no row past the window" name w))
+      # A quote's bars are left behind by a copy, one level or more.
+      (unless (string/has-prefix? ">" src)
+        (def shown (filter |(not (empty? (string/trim (lines $)))) (range (length lines))))
+        (put model :mark nil)
+        (frame/update model (msg/key "y" :mod msg/mod-ctrl))
+        (put-in model [:select :cursor] [(first shown) 0])
+        (each k ["V" "G" "y"] (frame/update model (msg/key k :text k)))
+        (check (= src (model :selection-text)) (string/format "%s, %d columns, copied: %q" name w (model :selection-text))))))
+  (def thought (view 20 80 bullets true))
+  (def lines (seq [l :range [0 (get-in thought [:band :count])]] (select/line-text thought l)))
+  (check (= 7 (length (filter |(string/find "words" $) lines))) (string/format "a thought's list too: %q" lines)))
+
 (finish)
