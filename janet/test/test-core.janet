@@ -306,4 +306,31 @@
   (check (= "next" (get-in (store/event again 5) ["payload" "text"])) "the torn tail is cut before the next fact")
   (store/close again))
 
+(deftest "store: a log opens on what its lines say of themselves, a payload decoded only where the index reads one"
+  (def path (util/path-join (scratch-home "core-envelope") "history.jsonl"))
+  (def st (store/open path))
+  (store/append st "s-1" "session.created" @{"cwd" "/w" "title" "one"})
+  (def big (string/repeat "a \"quoted\" line\n\u00e9 " 20000))
+  (store/append st "s-1" "turn.input_committed" @{"message" big "seq" 900 "type" "session.deleted"} :turn-id "t-1")
+  (store/append st nil "organism.loaded" @{"cells" @[{"seq" 7 "deep" [[[1 -2.5e3 true nil]]]}]})
+  (store/append st "s-\"2\"" "turn.started" nil :turn-id "t-2")
+  (store/append st "s-1" "session.title" @{"title" "named"})
+  (store/close st)
+  # Written by another hand: spaced, its members in another order, one name
+  # escaped; then a line whose payload is broken, which is no fact.
+  (spit path (string "{ \"payload\" : {\"a\": 1} , \"type\":\"turn.completed\", \"seq\" :6, \"session_id\":\"s-1\"}\n"
+                     `{"payload":{},"type":"turn.failed","\u0073eq":7,"session_id":"s-1"}` "\n"
+                     `{"payload":{"a":\q},"type":"turn.failed","seq":8,"session_id":"s-1"}` "\n") :ab)
+  (def back (store/open path))
+  (check (= 7 (store/cursor back)) (string (store/cursor back)))
+  (def s (store/session back "s-1"))
+  (check (= "named" (s "title")))
+  (check (= "/w" (s "cwd")))
+  (check (s :prompted))
+  (check (deep= @[1 2 5 6 7] (s :seqs)) (string/format "%j" (s :seqs)))
+  (check (deep= @[4] ((store/session back "s-\"2\"") :seqs)) "an id with a quote in it is read whole")
+  (check (= big (get-in (store/event back 2) ["payload" "message"])) "and the fact itself reads as it was written")
+  (check (deep= @[2] (map |($ "seq") (store/events-of-type back "turn.input_committed"))))
+  (store/close back))
+
 (finish)

@@ -2136,4 +2136,42 @@
   (store/append (st) sid "turn.input_committed" {"message" "Say the word green" "disposition" "started"} :turn-id "t-green")
   (check (deep= [(inc before) (inc before)] (counted)) (string/format "with a prompt it counts: %j" (counted))))
 
+(deftest "a start still at work is waited for past the limit and says what it is at; one that says nothing is given up and stopped"
+  (def start-home (util/path-join home "slow-start"))
+  (util/mkdirp start-home)
+  (def store-path (util/path-join start-home "history.jsonl"))
+  # Stands in for an organism: it owns the store, says N counts half a
+  # second apart (util's own words), then serves, or goes quiet.
+  (defn organism [counts then]
+    (def script (util/path-join start-home (string "organism-" counts ".janet")))
+    (spit script (string/format ```
+(import /nodecode/store)
+(def path %j)
+(store/try-own path)
+(for i 0 %d (store/note-boot path |(string "reading the session log, " i " of 9")) (ev/sleep 0.55))
+(when %j
+  (def server (net/listen "127.0.0.1" 0))
+  (store/publish-endpoint path ((net/localname server) 1))
+  (ev/go (fn [] (net/accept-loop server (fn [c] (net/close c))))))
+(ev/sleep 30)``` store-path counts then))
+    (set client/self-argv ["janet" script]))
+  (def argv client/self-argv)
+  (defer (do (paths/set-home! home) (set client/self-argv argv))
+    (paths/set-home! start-home)
+    (organism 7 true)
+    (def said @[])
+    (def [port proc] (client/find-or-start store-path :seconds 2 :say |(array/push said $)))
+    (check (= port (client/owner-port store-path)) "found, 4 seconds in on a limit of 2")
+    (check (nil? (last said)) "the words are taken back once it serves")
+    (def words (distinct (filter identity said)))
+    (check (and (< 1 (length words)) (all |(string/has-prefix? "Starting: reading the session log, " $) words)
+                (not (index-of "Starting: reading the session log, 0 of 9" words)))
+           (string/format "%j" words))
+    (os/proc-kill proc)
+    (client/wait-ended proc)
+    (organism 1 false)
+    (def why (try (do (client/find-or-start store-path :seconds 2 :say (fn [_])) "it started") ([e] (string e))))
+    (check (string/find "has said nothing for 2s since it was reading the session log, 0 of 9; " why) why)
+    (check (wait-until |(not (store/owned-elsewhere? store-path)) 10) "and it is stopped: the next launch starts afresh")))
+
 (finish)

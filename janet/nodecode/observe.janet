@@ -715,6 +715,16 @@
     (journal-act! l))
   (put act :through (max (act :through) q)))
 
+(def- folded-kinds "The facts `fold-activity` reads."
+  ["turn.provider_request" "turn.usage" "turn.tool_call_started" "turn.tool_result" "turn.started"
+   "turn.provider_retry" "turn.provider_fallback" ;store/terminal-kinds])
+
+(defn- fold-past
+  "Fold every fact past AFTER, a log position."
+  [after]
+  (store/fold-events (act :store) folded-kinds after "counting what was done" fold-activity)
+  (put act :through (max (act :through) (store/cursor (act :store)))))
+
 (defn activity-journal-path [store-path] (string store-path ".activity.jsonl"))
 
 (defn- act-lines
@@ -766,9 +776,7 @@
 
 (defn- derive-act! []
   (reset-act!)
-  (def st (act :store))
-  (for q 1 (inc (store/cursor st))
-    (when-let [ev (try (store/event st q) ([_] nil))] (fold-activity ev)))
+  (fold-past 0)
   (rewrite-act!))
 
 (defn- act-size []
@@ -792,8 +800,7 @@
       (if (> (act :through) (store/cursor st))
         (derive-act!)
         (do (put act :out (file/open path :ab))
-          (for q (inc (act :through)) (inc (store/cursor st))
-            (when-let [ev (try (store/event st q) ([_] nil))] (fold-activity ev)))
+          (fold-past (act :through))
           (when (> (act :lines) (+ 1000 (* 4 (act-size)))) (rewrite-act!)))))
     (derive-act!))
   act)

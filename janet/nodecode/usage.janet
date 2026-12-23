@@ -194,6 +194,15 @@
     (journal! l))
   (put state :through (max (state :through) q)))
 
+(def- folded-kinds "The facts `fold` reads."
+  [;usage-kinds "turn.provider_request" "turn.started" "turn.provider_retry" "turn.provider_fallback" ;store/terminal-kinds])
+
+(defn- fold-past
+  "Fold every fact past AFTER, a log position."
+  [after]
+  (store/fold-events (state :store) folded-kinds after "counting what was spent" fold)
+  (put state :through (max (state :through) (store/cursor (state :store)))))
+
 # -------------------------------------------------------- the journal
 
 (defn journal-path [store-path] (string store-path ".usage.jsonl"))
@@ -240,11 +249,9 @@
   [sizes]
   (reset-tables!)
   (put state :sizes (sort (array ;sizes)))
-  (def st (state :store))
   (def out (state :out))
   (put state :out nil)
-  (for q 1 (inc (store/cursor st))
-    (when-let [ev (try (store/event st q) ([_] nil))] (fold ev)))
+  (fold-past 0)
   (put state :out out)
   (rewrite!))
 
@@ -271,8 +278,7 @@
       (if (> (state :through) (store/cursor st))
         (derive! (state :sizes))
         (do (put state :out (file/open path :ab))
-          (for q (inc (state :through)) (inc (store/cursor st))
-            (when-let [ev (try (store/event st q) ([_] nil))] (fold ev)))
+          (fold-past (state :through))
           # Compact a journal that grew well past its rows.
           (when (> (state :lines) (+ 1000 (* 2 (+ (length (state :rollup)) (length (state :timings))
                                                  (length (state :spans)) (length (state :models))))))

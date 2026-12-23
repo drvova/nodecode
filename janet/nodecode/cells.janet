@@ -732,7 +732,9 @@
   (def [order refused] (load-order (filter |($ :manifest) found)))
   (each r refused
     (put-in state [:cells (r :name)] @{:name (r :name) :status :refused :error (r :reason)}))
-  (each c order (load-cell c))
+  (each c order
+    (when-let [st (organism/state :store)] (store/note-boot (st :path) (string "loading the cell " (c :name))))
+    (load-cell c))
   (refresh-shipped-cell-notice)
   (values (state :cells)))
 

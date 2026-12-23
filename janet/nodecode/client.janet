@@ -119,12 +119,33 @@
   (while (nil? (get proc :return-code)) (ev/sleep 0.02))
   (proc :return-code))
 
+(def wait-said-after "How long a start may take before the wait for it says what it is at." 1.5)
+
+(defn- wait-line
+  "What says on stderr what a client waits for: a function of the words, nil
+  taking them back.  On a terminal one row, written over; else a line for
+  each thing the organism is at, its counts (past a comma) left out."
+  []
+  (def tty (os/isatty stderr))
+  (var said "")
+  (fn [words]
+    (def line (cond (nil? words) "" tty (string words "…") (first (string/split ", " words))))
+    (unless (= line said)
+      # Blanks, not an escape: a Windows console may read none yet.
+      (if tty (eprin "\r" (string/repeat " " (length said)) "\r" line)
+        (unless (empty? line) (eprint line)))
+      (set said line)
+      (eflush))))
+
 (defn find-or-start
   "The port of the organism serving STORE-PATH, starting one when none runs
   (and none is handing over to its successor). Returns [port
   started-proc-or-nil]; raises why the one it started ended at once, when
-  it did."
-  [store-path &named seconds no-start extra-env]
+  it did.  A start is waited for as long as it says what it is at
+  (store/note-boot), and past `wait-said-after' that is said on stderr
+  (or by SAY, `wait-line''s); one that said nothing new for SECONDS (30) is
+  given up, and stopped when it was started here."
+  [store-path &named seconds no-start extra-env say]
   # A port counts once it answers: the .owner a new organism finds still
   # names its predecessor's port until it writes its own, and between the
   # two a stale port refuses the connection.
@@ -135,17 +156,34 @@
         port)))
   (var port (answering (owner-port store-path)))
   (var started nil)
-  (def deadline (+ (util/monotonic) (or seconds 30)))
-  (while (and (nil? port) (< (util/monotonic) deadline))
-    (when-let [why (get started :failure)] (error why))
-    (when (and (nil? started) (not no-start) (not (store/owned-elsewhere? store-path))
-               (not (handing-over? store-path)))
-      (set started (start-organism store-path extra-env)))
-    (ev/sleep 0.05)
-    (set port (answering (owner-port store-path))))
+  (def say (or say (wait-line)))
+  (def seconds (or seconds 30))
+  (def began (util/monotonic))
+  (var heard-at began)
+  (var heard nil)
+  (var at nil)
+  (defer (say nil)
+    (while (and (nil? port) (< (- (util/monotonic) heard-at) seconds))
+      (when-let [why (get started :failure)] (error why))
+      (when (and (nil? started) (not no-start) (not (store/owned-elsewhere? store-path))
+                 (not (handing-over? store-path)))
+        (set started (start-organism store-path extra-env)))
+      (ev/sleep 0.05)
+      (def owner (when (store/owned-elsewhere? store-path) (store/read-owner store-path)))
+      (when (and owner (not (deep= owner heard)))
+        (set heard owner)
+        (set heard-at (util/monotonic))
+        (set at (get owner "starting")))
+      (when (and at (>= (- (util/monotonic) began) wait-said-after))
+        (say (string "Starting: " at)))
+      (set port (answering (get owner "port")))))
   (unless port
     (when started (try (os/proc-kill (started :proc)) ([_] nil)))
-    (error (string "no organism serves " store-path)))
+    (error (if heard
+             (string "the organism that holds this home, pid " (get heard "pid") ", has said nothing for "
+                     (util/duration-text seconds) (if at (string " since it was " at) "") "; "
+                     (paths/log-path) " has its last words")
+             (string "no organism serves " store-path))))
   [port (get started :proc)])
 
 (defn admin-value

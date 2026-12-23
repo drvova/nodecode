@@ -33,6 +33,31 @@
   collected, so every held lock stays reachable from here."
   @{})
 
+(def- booting
+  "Stores this process owns and does not serve yet -> when it last said what
+  it is at (note-boot)."
+  @{})
+
+(def boot-note-seconds "The least time between two counts a start says." 0.5)
+
+(defn note-boot
+  "Say in PATH's .owner that this process is still starting and WORDS, what
+  it is at: a client waiting for it reads them (client/find-or-start), and
+  waits on while they come.  WORDS a function is a count under way, asked
+  for at most every `boot-note-seconds'.  Nothing once it serves, or when it
+  is not PATH's owner."
+  [path words]
+  (when-let [last-said (booting path)]
+    (def now (util/monotonic))
+    (when (or (string? words) (>= (- now last-said) boot-note-seconds))
+      (put booting path now)
+      # Windows refuses the replace while a client reads the file: the next
+      # word says it.
+      (try (util/write-atomic (owner-path path)
+                              (string (json/encode {"pid" (os/getpid) "at" (util/now-ms)
+                                                    "starting" (if (string? words) words (words))}) "\n"))
+        ([_] nil)))))
+
 (defn try-own
   "Take PATH's ownership lock: the lock, or nil when another process holds it."
   [path]
@@ -40,12 +65,14 @@
   (def lock (sys/try-lock (lock-path path)))
   (when lock
     (put held-locks path lock)
+    (put booting path 0)
     (util/write-atomic (owner-path path) (string (json/encode {"pid" (os/getpid)}) "\n")))
   lock)
 
 (defn release
   "Give up PATH's ownership lock."
   [path]
+  (put booting path nil)
   (when-let [l (held-locks path)] (sys/unlock l) (put held-locks path nil)))
 
 (defn owned-elsewhere? [path] (sys/lock-held? (lock-path path)))
@@ -54,6 +81,7 @@
   "Say in PATH's .owner that this process serves it on PORT, and with FREES
   that it takes the signal that frees its event loop (client/free-loop)."
   [path port &named frees]
+  (put booting path nil)
   (util/write-atomic (owner-path path)
                      (string (json/encode (merge {"pid" (os/getpid) "port" port} (if frees {"frees" true} {}))) "\n")))
 
@@ -130,6 +158,44 @@
       (set at (string/find `{"` line (inc at)))))
   out)
 
+(def- payload-indexed
+  "The facts whose payload the index reads (index-session!)."
+  ["session.created" "session.deleted" "session.title" "session.titled" "session.model_selected" "session.moved"])
+
+(def- envelope
+  "The grammar of a whole line, one JSON object: the members the index reads
+  captured, its payload checked and passed over.  An open decodes no more of
+  a long log than that."
+  (peg/compile
+    ~{:ws (any (set " \t\r\n"))
+      :hex (range "09" "af" "AF")
+      :string (* "\"" (any (+ (some (if-not (set "\"\\") 1)) (* "\\" (+ (set "\"\\/bfnrt") (* "u" (4 :hex)))))) "\"")
+      :plain (* "\"" (<- (any (if-not (set "\"\\") 1))) "\"")
+      :number (* (? "-") (some :d) (? (* "." (some :d))) (? (* (set "eE") (? (set "+-")) (some :d))))
+      :object (* "{" :ws (? (* :member (any (* "," :member)))) "}")
+      :array (* "[" :ws (? (* :value (any (* "," :value)))) "]")
+      :value (* :ws (+ :object :array :string :number "true" "false" "null") :ws)
+      :member (* :ws :string :ws ":" :value)
+      :top (* :ws (+ (* (<- "\"seq\"") ":" (<- (some :d)))
+                     (* (<- (+ "\"type\"" "\"session_id\"" "\"turn_id\"" "\"occurred_at\"")) ":" (+ :plain (* "null" (constant nil))))
+                     (* "\"payload\":" (+ :object "null"))
+                     (if-not (* "\"" (+ "seq" "type" "session_id" "turn_id" "occurred_at" "payload") "\"") :member))
+              :ws)
+      :main (* "{" :top (any (* "," :top)) "}" -1)}))
+
+(defn- line-record
+  "What the index reads of the log's LINE and where in LINE it starts, or
+  nil: a whole line by its `envelope', any other, or one whose payload the
+  index reads, decoded (record-in)."
+  [line]
+  (def read (try (peg/match envelope line) ([_] nil)))
+  (def ev @{})
+  (each [k v] (partition 2 (or read [])) (put ev (string/slice k 1 -2) v))
+  (put ev "seq" (when-let [q (ev "seq")] (scan-number q)))
+  (if (and (nat? (ev "seq")) (ev "type") (not (index-of (ev "type") payload-indexed)))
+    [ev 0]
+    (record-in line)))
+
 (defn- index-event!
   "Fold EV into the indexes by type and by session."
   [store ev]
@@ -144,12 +210,13 @@
   (var good 0)
   (def n (length text))
   (while (< pos n)
+    (note-boot path |(string "reading the session log, " (util/size-text pos) " of " (util/size-text n)))
     (def nl (string/find "\n" text pos))
     (if (nil? nl)
       (set pos n) # torn tail
       (do
         (def line (string/slice text pos nl))
-        (when-let [[ev at] (record-in line)]
+        (when-let [[ev at] (line-record line)]
           (def q (ev "seq"))
           (put (store :offsets) q [(+ pos at) (- nl pos at)])
           (index-event! store ev)
@@ -352,6 +419,16 @@
   [store types &opt after]
   (default after 0)
   (seq [q :in (of-type store types after)] (read-at store q)))
+
+(defn fold-events
+  "Call F with every event of TYPES (a list of them), in any session, past
+  AFTER, in log order, one at a time; one that does not read is passed over.
+  WHAT is what F makes of them, said while this organism starts (note-boot)."
+  [store types after what f]
+  (def seqs (of-type store types after))
+  (eachp [i q] seqs
+    (note-boot (store :path) |(string what ", " (util/grouped i) " of " (util/grouped (length seqs))))
+    (when-let [ev (try (read-at store q) ([_] nil))] (f ev))))
 
 (defn session [store id] (get-in store [:sessions id]))
 
