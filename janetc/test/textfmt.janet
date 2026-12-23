@@ -58,7 +58,7 @@
 (each [name f] [["band" band] ["bxor" bxor] ["blshift" blshift] ["brshift" brshift] ["brushift" brushift] ["div" div]]
   (each a ns
     (prin name " " (string/format "%q" a))
-    (each b ns (def [ok v] (protect (f a b))) (prin " " (if ok v (if (number? b) "!" v))))
+    (each b ns (def [ok v] (protect (f a b))) (prin " " (cond (not ok) (if (number? b) "!" v) (nan? v) "nan" v)))   # C libraries print a NaN's sign differently
     (print)))
 
 # ---- strings and buffers ----

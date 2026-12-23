@@ -1638,7 +1638,7 @@ brushift -2147483648 ! ! ! ! ! ! ! ! ! ! ! ! ! ! could not find method :>> for -
 brushift 2147483648 2147483648 1073741824 1 536870912 2 1 2147483648 1073741824 64 1 ! 1 2147483648 ! could not find method :>> for 2147483648 or :r>> for nil could not find method :>> for 2147483648 or :r>> for "a"
 brushift nil ! ! ! ! ! ! ! ! ! ! ! ! ! ! could not find method :>> for nil or :r>> for nil could not find method :>> for nil or :r>> for "a"
 brushift "a" ! ! ! ! ! ! ! ! ! ! ! ! ! ! could not find method :>> for "a" or :r>> for nil could not find method :>> for "a" or :r>> for "a"
-div 0 -nan 0 0 0 0 0 0 0 0 0 0 0 0 0 could not find method :div for 0 or :rdiv for nil could not find method :div for 0 or :rdiv for "a"
+div 0 nan 0 0 0 0 0 0 0 0 0 0 0 0 0 could not find method :div for 0 or :rdiv for nil could not find method :div for 0 or :rdiv for "a"
 div 1 inf 1 -1 0 -1 0 0 0 -1 0 0 0 -1 0 could not find method :div for 1 or :rdiv for nil could not find method :div for 1 or :rdiv for "a"
 div -1 -inf -1 1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 could not find method :div for -1 or :rdiv for nil could not find method :div for -1 or :rdiv for "a"
 div 2 inf 2 -2 1 -1 0 0 0 -1 0 1 0 -1 0 could not find method :div for 2 or :rdiv for nil could not find method :div for 2 or :rdiv for "a"
