@@ -2,8 +2,10 @@
 # ahead of the other tasks, or breaks into a busy loop when it was set to interrupt. Every signal
 # goes to this program or to a janet it starts.
 (def pid (os/getpid))
-# The signal comes before sh ends, so its handler has run when the wait returns.
-(defn send [name] (os/proc-wait (os/spawn ["sh" "-c" (string "kill -" name " " pid)] :p)))
+# On a busy machine the end of sh can be seen before the signal it sent; the pause is for that.
+(defn send [name]
+  (os/proc-wait (os/spawn ["sh" "-c" (string "kill -" name " " pid)] :p))
+  (ev/sleep 0.3))
 (def procs @[])   # Janet's collector kills a process nothing refers to
 (defn send-later [name] (array/push procs (os/spawn ["sh" "-c" (string "sleep 0.3; kill -" name " " pid)] :p)))
 (defmacro why [& body] ~(let [r (protect ,;body)] (print (string/join (map string r) ": "))))

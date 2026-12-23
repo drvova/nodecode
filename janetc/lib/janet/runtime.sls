@@ -7506,6 +7506,8 @@
             [(begin (drop-stale-timers!) #f) (void)]
             [(pair? pollers)
              (run-pollers!)
+             ;; A signal from before what they found is ahead of it in Janet's self-pipe.
+             (when (signals-waiting?) (take-signals!))
              (when (null? ready)
                ;; Nothing became ready: wait a millisecond, or less if a timer is due sooner.
                (sleep-seconds (if (timer-pending?) (min 0.001 (until-timer)) 0.001)))
