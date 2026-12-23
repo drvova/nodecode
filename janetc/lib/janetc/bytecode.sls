@@ -73,6 +73,9 @@
           [(jkw? x) 6] [(jarray? x) 7] [(or (vector? x) (pair? x) (null? x)) 8] [(jtable? x) 9]
           [(jstruct? x) 10] [(jbuffer? x) 11] [(procedure? x) 12] [else 14]))
   (define (cslot x) (make-slot x -1 -1 (fxior (fxsll 1 (janet-type x)) SLOT-CONSTANT)))
+  ;; janet_checkint: a number that is an int32 is one to the compiler, and -0.0 is 0.
+  (define (as-int x)
+    (if (and (flonum? x) (flinteger? x) (fl<= -2147483648.0 x 2147483647.0)) (flonum->fixnum x) x))
   (define (nil-slot) (cslot jnil))
   (define-record-type fopts (fields flags hint))
   (define (fopts-default) (make-fopts 0 (nil-slot)))
@@ -192,8 +195,8 @@
   (define (loadconst! k reg)
     (cond [(eq? k jnil) (emit! (fxior (sh reg 8) LDN))]
           [(boolean? k) (emit! (fxior (sh reg 8) (if k LDT LDF)))]
-          ;; Exact integers only: janetc keeps 1.0 apart from 1, which an ldi would merge.
-          [(and (fixnum? k) (<= -32768 k 32767)) (emit! (bitwise-ior (sh (u32 k) 16) (sh reg 8) LDI))]
+          [(let ([i (as-int k)]) (and (fixnum? i) (<= -32768 i 32767) i))
+           => (lambda (i) (emit! (bitwise-ior (sh (u32 i) 16) (sh reg 8) LDI)))]
           [else (emit! (bitwise-ior (sh (add-const! k) 16) (sh reg 8) LDC))]))
   (define (movenear! dest src)
     (cond [(flag? (slot-flags src) (fxior SLOT-CONSTANT SLOT-REF))
@@ -350,9 +353,7 @@
                       (if (eq? kind 'unknown) (cons 'def unknown-constant) (cons kind v)))]
           [(and cur-globals (assq sym cur-globals))
            => (lambda (p)
-                (cond [(pair? (cdr p)) (cdr p)]
-                      [(jarray? ($get (cdr p) ($kw "ref"))) (cons 'var ($get (cdr p) ($kw "ref")))]
-                      [else (cons (if (jtruthy ($get (cdr p) ($kw "macro"))) 'macro 'def) ($get (cdr p) ($kw "value")))]))]
+                (if (pair? (cdr p)) (cdr p) (entry-binding (cdr p))))]
           [else (note-core-name! sym)
                 (call-with-values (lambda () (janetc-global (if (and cur-globals (not (core-public sym)) (core-name? sym)) (core-sym sym) sym) cur-env)) cons)]))
   (define (resolve sym)
@@ -687,7 +688,7 @@
              (if unq
                  (value (make-fopts FOPTS-ACCEPT-SPLICE (nil-slot)) (cadr items))
                  (qq-slots opts (map (lambda (i) (qq-form sub i (- depth 1) level)) items)
-                           (if (vector? x) MKBTP MKTUP)))))]
+                           (if (and (vector? x) (bracket-form? x)) MKBTP MKTUP)))))]
         [(jarray? x)
          (qq-slots opts (map (lambda (i) (qq-form sub i (- depth 1) level)) ($->list x)) MKARR)]
         [(jdict? x)
@@ -1160,7 +1161,7 @@
       t))
   (define (slot-imm s)
     (and (flag? (slot-flags s) SLOT-CONSTANT)
-         (let ([x (slot-constant s)]) (and (fixnum? x) (<= -128 x 127) x))))
+         (let ([x (as-int (slot-constant s))]) (and (fixnum? x) (<= -128 x 127) x))))
   (define (opreduce opts args op opim nullary unary)
     (let ([len (length args)])
       (cond

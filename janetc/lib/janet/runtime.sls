@@ -57,7 +57,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $arith-imm $splice-list $janetc/dict-into $janetc/map-n $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $debug/step $janetc/debugged-file! $disasm gensym-symbol $asm make-bcdef bcdef-envsizes-set! bc-make-function jvm-functions! debugging-names jvm-functions? jwith-env jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber call-as-macro jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of jtail-callee? sandbox-assert sb-compile sb-modules $debug/stack $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macros-clear! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jfn-mask jfn-mask! jvar-ref jlate-ref jlate-set! jbound? jentry jentry-value jentry-var? jentry-set! jmodule-env! jmodule-loaded! make-jmodule jmodule-register! make-module-error macro-fiber-frames module-file-for file-hash $import-module jimport! jexit? jexit-value jend-program! jform-end! $module/cache $module/loading $janetc/more-syspaths $janetc/compiled-module? $janetc/loads-compiled? $janetc/load-compiled $arity-fail $setdyn $fiber/getenv $fiber/setenv
+    $arith-imm $splice-list $janetc/dict-into $janetc/map-n $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $debug/step $janetc/debugged-file! $disasm gensym-symbol $asm make-bcdef bcdef-envsizes-set! bc-make-function jvm-functions! debugging-names jvm-functions? jwith-env jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! jtf-ta jtf-tb jtf-sites! jtf-eval-sites! make-jtf-mark japp jtf-tail-mark jwhile-first jwhile-each jwhile-eachk jwhile-eachp macro-fiber call-as-macro jfiber-trace jlive jself jkeep-locals! jkeep-locals? $method-of jtail-callee? sandbox-assert sb-compile sb-modules $debug/stack $debug/stacktrace jtry jcaught? jcaught-value $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-table jmacro-table! jmacro-register! jmacro-entry! jboot-macros! jboot-macros-clear! jboot-macro jboot-macro-name jkeys-fn! jkeys-fn-info core-function? core-function-name jfn-name jfn-named! jfn-mask jfn-mask! jvar-ref jlate-ref jlate-set! jbound? jentry entry-binding jentry-value jentry-var? jentry-set! jmodule-env! jmodule-loaded! make-jmodule jmodule-register! make-module-error macro-fiber-frames module-file-for file-hash $import-module jimport! jexit? jexit-value jend-program! jform-end! $module/cache $module/loading $janetc/more-syspaths $janetc/compiled-module? $janetc/loads-compiled? $janetc/load-compiled $arity-fail $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/macro-entry $os/open $method
@@ -72,7 +72,7 @@
     $parser/new $parser/consume $parser/byte $parser/eof $parser/insert $parser/has-more $parser/status
     $parser/error $parser/produce $parser/flush $parser/where $parser/clone $parser/state
     $filewatch/new $filewatch/add $filewatch/remove $filewatch/listen $filewatch/unlisten
-    $cmp $compare $next $math/floor $math/ceil $math/trunc $math/round $math/abs $math/sqrt $math/cbrt
+    $cmp $next $math/floor $math/ceil $math/trunc $math/round $math/abs $math/sqrt $math/cbrt
     $math/exp $math/exp2 $math/expm1 $math/log $math/log10 $math/log2 $math/log1p $math/sin $math/cos $math/tan
     $math/asin $math/acos $math/atan $math/sinh $math/cosh $math/tanh $math/atan2 $math/pow $math/hypot $math/gcd
     $math/lcm $math/acosh $math/asinh $math/atanh $math/erf $math/erfc $math/next $math/frexp $math/ldexp
@@ -2983,7 +2983,8 @@
                     [(4) (loop (let ([r (cdr items)]) (if (and (pair? r) (vector? (car r)) (fx= (kind (car r)) 7)) (cdr r) r)) #f (importers e out))]
                     [(6) (loop (cdr items) after-mark? out)]
                     [(8) (let* ([a (vector-ref e 1)] [pc (bcact-at a (and (tfk-waiting? tk) (null? out)))])
-                           (loop (cdr items) #f (cons (if make (make (vector 8 a pc) #f '()) (bc-frame-line a pc)) out)))]
+                           ;; It has no marker frame: it tells itself whether a tail call made it.
+                           (loop (cdr items) (vector-ref (bcact-fr a) 8) (cons (if make (make (vector 8 a pc) #f '()) (bc-frame-line a pc)) out)))]
                     [else
                      ;; A marker right below the call's frame is the call's; one farther is that of
                      ;; a boot.janet function (map, update...) tail-called there, which called it.
@@ -3189,7 +3190,9 @@
               (list ($table ($kw "c") #t ($kw "name") "debug/stack" ($kw "source") "src/core/debug.c"
                             ($kw "source-line") 376 ($kw "source-column") 1))
               '())
-          (if tk (frames tk) '())))))
+          (cond [(unresumed-frames fb) => (lambda (as) (map (lambda (a) (bc-frame-table a (bcact-at a #f))) as))]
+                [tk (frames tk)]
+                [else '()])))))
   ;; debug/stacktrace: debug.c janet_stacktrace_ext, to (dyn :err). A failed fiber's trace
   ;; starts with those of the child fibers the error came through. The error line, printed when
   ;; a prefix is given, goes before the first frame, so a finished fiber has none.
@@ -3200,7 +3203,8 @@
       [(fb err prefix)
        (let* ([k (call/cc (lambda (k) k))]
               [tk (fiber-frames-k fb k)]
-              [frames (cond [(left? fb) (chain-frames fb)]
+              [frames (cond [(unresumed-frames fb) => (lambda (as) (map (lambda (a) (bc-frame-line a (bcact-at a #f))) as))]
+                            [(left? fb) (chain-frames fb)]
                             [(not tk) '()]
                             [(eq? (jfiber-status fb) 'error) (chain-frames fb)]
                             [(tfk-waiting? tk) (waiting-frames fb k)]
@@ -3652,12 +3656,12 @@
   ;; The entry of a name that an import may have bound again, as code compiled now refers to
   ;; it: a constant's value, or a var's :ref array. core gives the core definition of a name that
   ;; has no entry.
-  (define-record-type jentry-record (fields ref value var?) (sealed #t))
+  (define-record-type jentry-record (fields ref value var? macro?) (sealed #t))
   (define (jentry env name core)
     (let ([e (env-entry env name)])
       (if (table? e)
-          (let ([r ($get e ($kw "ref"))]) (make-jentry-record (and (jarray? r) r) ($get e ($kw "value")) (entry-var? e r)))
-          (make-jentry-record #f (core) #f))))
+          (let ([r ($get e ($kw "ref"))]) (make-jentry-record (and (jarray? r) r) ($get e ($kw "value")) (entry-var? e r) (jtruthy ($get e ($kw "macro")))))
+          (make-jentry-record #f (core) #f #f))))
   (define (jentry-value e) (let ([r (jentry-record-ref e)]) (if r ($get r 0) (jentry-record-value e))))
   (define (jentry-var? e) (jentry-record-var? e))
   (define (entry-var? e r) (and (jarray? r) (not (jtruthy ($get e ($kw "redef"))))))
@@ -3668,14 +3672,26 @@
   (define (jentry-changed env name static ref?)
     (let ([e (env-entry env name)])
       (and (table? e)
-           (let* ([r ($get e ($kw "ref"))] [v ($get e ($kw "value"))])
-             (cond [(jarray? r) (if (and ref? (eq? r static)) #f (make-jentry-record r jnil (entry-var? e r)))]
+           (let* ([r ($get e ($kw "ref"))] [v ($get e ($kw "value"))] [macro? (jtruthy ($get e ($kw "macro")))])
+             (cond [(jarray? r) (if (and ref? (eq? r static)) #f (make-jentry-record r jnil (entry-var? e r) macro?))]
                    [(and (not ref?) (eqv? v static)) #f]
-                   [else (make-jentry-record #f v #f)])))))
+                   [else (make-jentry-record #f v #f macro?)])))))
   ;; What a form uses for a name with entry record e (or #f): static's like.
   (define (jentry-use e static) (cond [(not e) static] [(jentry-record-ref e)] [else (jentry-record-value e)]))
   ;; The binding of source-globals (lower.sls) for a name that entry record e has.
-  (define (jentry-binding e) (let ([r (jentry-record-ref e)]) (if r (cons 'var r) (cons 'def (jentry-value e)))))
+  (define (jentry-binding e)
+    (let ([r (jentry-record-ref e)])
+      (cond [(jentry-record-macro? e) (cons 'macro (jentry-value e))]
+            [r (cons 'var r)]
+            [else (cons 'def (jentry-value e))])))
+  ;; An environment's entry as (def . value), (var . ref array) or (macro . function): util.c
+  ;; janet_binding_from_entry.
+  (define (entry-binding e)
+    (let ([ref ($get e ($kw "ref"))] [value ($get e ($kw "value"))])
+      (cond [(jtruthy ($get e ($kw "macro")))
+             (cons 'macro (if (and (jarray? ref) (jtruthy ($get e ($kw "redef")))) ($get ref 0) value))]
+            [(jarray? ref) (cons 'var ref)]
+            [else (cons 'def value)])))
   ;; Whether a form compiled for these names has the same code now. names: a list of core, names
   ;; of Janet's core that nothing defines; macros, those of the program as it defined them;
   ;; others, which are no macros; needs, names that have an entry. tests: the results of more tests.
@@ -3785,7 +3801,7 @@
   (define (fiber-body fb val)
     (let ([f (jfiber-fn fb)])
       (when (cancel-token? val) ($error (cancel-token-error val)))
-      (let ([r (if (if (eq? val jnil) (fiber-fn-needs-one? f) (logbit? 1 (procedure-arity-mask f))) (f val) (f))])
+      (let ([r (if (if (eq? val jnil) (fiber-fn-needs-one? f) (let ([m (procedure-arity-mask f)]) (logbit? 1 (if (eqv? m -1) (jfn-mask f) m)))) (f val) (f))])
         (jfiber-sig-set! fb 0)
         (jfiber-status-set! fb 'dead)
         r)))
@@ -4619,9 +4635,8 @@
         (let ([rest (if (> n arity) (list-tail args arity) '())])
           (vector-set! slots arity
             (if (bcdef-structarg def)
-                (if (odd? (length rest))
-                    (jfail "expected even number of arguments to struct constructor, got ~a" (length rest))
-                    (apply $struct rest))
+                ;; fiber.c make_struct_n: an odd trailing key is dropped.
+                (apply $struct (if (odd? (length rest)) (list-head rest (- (length rest) 1)) rest))
                 (list->vector rest)))))
       (bc-run def envs self slots)))
   (define (bc-type-names mask)
@@ -4644,24 +4659,38 @@
   ;; activation of bc-run pushes #(def envs self slots pc entrance? ...) on its fiber's list and restores the
   ;; list when it returns or tail-calls. The pc field is set only while the frame waits: in a
   ;; call (op 53) to another bytecode function, or in a signal (op 56), when bc-suspended
-  ;; also maps the fiber to the frame. Only bytecode functions touch these. Three more fields are for
+  ;; also maps the fiber to the frame. Only bytecode functions touch these. The next three are for
   ;; stack traces and debug/stack: the pc the VM would have stored in the frame (vm_commit: at
   ;; the instructions that can fail or call), the pc of a resume while its child runs, which is
-  ;; stored once the child's signal passes on, and whether the frame was made by a tail call.
+  ;; stored once the child's signal passes on, and whether the frame was made by a tail call. The
+  ;; last is whether a closure has its slots.
   (define bc-stacks (make-weak-eq-hashtable))
   (define bc-suspended (make-weak-eq-hashtable))
   ;; Fibers made by unmarshal, whose function resumes their frames (the base of their stack).
   (define bc-resumers (make-weak-eq-hashtable))
-  (define bc-tail-entries (make-weak-eq-hashtable))
+  (define bc-tail-entries (make-weak-eq-hashtable))   ; fiber -> bytecode function its entrance tail-calls
   ;; Fibers made by unmarshal and not yet resumed -> (flags . frames), so marshalling them
   ;; again writes the same LB_FIBER record.
-  (define bc-unresumed (make-weak-eq-hashtable))   ; fiber -> bytecode function its entrance tail-calls
+  (define bc-unresumed (make-weak-eq-hashtable))
   (define (bc-stack-key) (or current-fiber 'root))
   (define (bc-stack-ref k) (with-mutex bc-functions-lock (hashtable-ref bc-stacks k '())))
   (define (bc-stack-set! k l) (with-mutex bc-functions-lock (hashtable-set! bc-stacks k l)))
   ;; An activation of a bytecode function, in the frame of its bc-run-at, where stack traces
   ;; find it (tf-items): fr is its frame above, f and args the function a tail call names.
   (define-record-type bcact (fields fr (mutable f) (mutable args)) (sealed #t))
+  ;; The activations of a fiber that has not run yet, or not since unmarshal made it, or #f.
+  (define (unresumed-frames fb)
+    (let* ([e (with-mutex bc-functions-lock (hashtable-ref bc-unresumed fb #f))]
+           [info (and (not e) (jfiber? fb) (eq? (jfiber-status fb) 'new) (bc-function-info (jfiber-fn fb)))])
+      (cond [e (map (lambda (fr) (make-bcact fr #f #f)) (cdr e))]
+            [info (list (make-bcact (new-frame (car info) (cdr info) (jfiber-fn fb)) #f #f))]
+            [else #f])))
+  ;; The frame fiber/new makes for f.
+  (define (new-frame def envs f)
+    (let ([slots (make-vector (bcdef-slotcount def) jnil)])
+      (when (and (bcdef-vararg def) (fx< (bcdef-arity def) (vector-length slots)))
+        (vector-set! slots (bcdef-arity def) (if (bcdef-structarg def) ($struct) '#())))
+      (vector def envs f slots 0 #t 0 #f #f #f)))
   (define (bcact-at a waiting?)
     (let ([fr (bcact-fr a)]) (or (and (not waiting?) (vector-ref fr 7)) (vector-ref fr 6))))
   (define (bc-frame-line a pc)
@@ -4698,8 +4727,15 @@
             (list->vector (reverse (vector->list (bcdef-symbolmap def)))))
           (put! "locals" locals)))
       t))
-  (define (bc-run def envs self slots) (bc-run-at def envs self slots 0))
-  (define (bc-run-at def envs self slots pc0)
+  ;; fiber.c janet_env_detach: of a frame that ended, closures keep the slots they name.
+  (define (detach-env! def slots)
+    (let ([bits (bcdef-closure-bitset def)])
+      (when bits
+        (do ([i 0 (fx+ i 1)]) ((fx= i (vector-length slots)))
+          (unless (logbit? (fxand i 31) (vector-ref bits (fxsrl i 5))) (vector-set! slots i jnil))))))
+  (define (bc-run def envs self slots) (bc-run-at def envs self slots 0 #f))
+  ;; With before, the frame waits at pc0 for that procedure, which gives the pc to go on from.
+  (define (bc-run-at def envs self slots pc0 before)
     (let* ([key (bc-stack-key)] [saved (bc-stack-ref key)]
            ;; The frame is its fiber's entrance (the bottom of its stack) when the fiber's
            ;; function is this one, or a tail call from the entrance, or an unmarshalled fiber's.
@@ -4709,12 +4745,17 @@
                                  (let ([t (hashtable-ref bc-tail-entries key #f)])
                                    (hashtable-delete! bc-tail-entries key)
                                    (or (eq? t self) (hashtable-ref bc-resumers key #f))))))]
-           [fr (vector def envs self slots #f entrance? pc0 #f (and (or (eq? jtf-ta self) (eq? jtf-tb self)) #t))]
+           [fr (vector def envs self slots #f entrance? pc0 #f (and (or (eq? jtf-ta self) (eq? jtf-tb self)) #t) #f)]
            [act (make-bcact fr #f #f)])
       (set! jtf-ta #f)
       (set! jtf-tb #f)
       (bc-stack-set! key (cons fr saved))
-      (let ([r (bc-run1 def envs self slots pc0 fr key saved act)])
+      (let ([r (bc-run1 def envs self slots
+                        (if before
+                            (begin (vector-set! fr 4 pc0) (let ([pc (before)]) (vector-set! fr 4 #f) pc))
+                            pc0)
+                        fr key saved act)])
+        (when (vector-ref fr 9) (detach-env! def slots))
         (if (eq? r act)
             (let ([f (bcact-f act)]) (set! jtf-ta f) (apply $call f (bcact-args act)))
             r))))
@@ -4737,6 +4778,9 @@
       [(2) (not (logbit? (bc-type-index (vector-ref slots (bc-a w))) (bc-e w)))]
       [else #f]))
   (define (bc-run1 def envs self slots pc0 fr key saved act)
+    ;; vm.c resolve_method: the method a keyword names, stk having the arguments last first.
+    (define (callee f stk)
+      (if (and (jkw? f) (pair? stk)) ($method-of f (list-ref stk (fx- (length stk) 1))) f))
     (let ([code (bcdef-bytecode def)] [consts (bcdef-constants def)])
       (define-syntax S (syntax-rules () [(_ i) (vector-ref slots i)]))
       (let loop ([pc pc0] [stk '()])
@@ -4824,21 +4868,22 @@
                     (unless (< i (vector-length defs)) (jfail "invalid funcdef"))
                     (let* ([fd (vector-ref defs i)] [n (vector-length envs)])
                       (set-a! (bc-make-function fd
-                                (vector-map (lambda (inherit) (if (or (< inherit 0) (>= inherit n)) slots (vector-ref envs inherit)))
+                                (vector-map (lambda (inherit)
+                                              (if (or (< inherit 0) (>= inherit n)) (begin (vector-set! fr 9 #t) slots) (vector-ref envs inherit)))
                                             (bcdef-environments fd))))))]
             [(49) (loop (fx+ pc 1) (cons (S (bc-d w)) stk))]
             [(50) (loop (fx+ pc 1) (cons* (S (bc-e w)) (S (bc-a w)) stk))]
             [(51) (loop (fx+ pc 1) (cons* (S (bc-c w)) (S (bc-b w)) (S (bc-a w)) stk))]
             [(52) (let* ([x (S (bc-d w))] [xs (bc-indexed x)])
                     (unless (or (vector? x) (jarray? x) (list? x))
-                      (jfail "expected array|tuple, got ~a" ($describe x)))
+                      (jfail "expected array or tuple, got ~a" ($describe x)))
                     (loop (fx+ pc 1) (append (reverse xs) stk)))]
-            [(53) (let* ([f (S (bc-e w))] [_ (when (bc-function-info f) (vector-set! fr 4 pc))]
+            [(53) (let* ([f (callee (S (bc-e w)) stk)] [_ (when (bc-function-info f) (vector-set! fr 4 pc))]
                          [r (apply $call f (hooked f (reverse stk)))])
                     (vector-set! fr 4 #f)
                     (vector-set! slots (bc-a w) r)
                     (loop (fx+ pc 1) '()))]
-            [(54) (let* ([f (S (bc-d w))] [args (hooked f (reverse stk))])
+            [(54) (let* ([f (callee (S (bc-d w)) stk)] [args (hooked f (reverse stk))])
                     (cond [(and (procedure? f) (not ($cfunction? f)))
                            (bc-stack-set! key saved)
                            (when (and (vector-ref fr 5) (bc-function-info f))
@@ -4868,7 +4913,7 @@
             [(58) (set-a! ($in (S (bc-b w)) (S (bc-c w))))]
             [(59) (set-a! ($get (S (bc-b w)) (S (bc-c w))))]
             [(60) ($put (S (bc-a w)) (S (bc-b w)) (S (bc-c w))) (loop (fx+ pc 1) stk)]
-            [(61) (set-a! ($get (S (bc-b w)) (bc-c w)))]
+            [(61) (set-a! ($getindex (S (bc-b w)) (bc-c w)))]
             [(62) ($put (S (bc-a w)) (bc-c w) (S (bc-b w))) (loop (fx+ pc 1) stk)]
             [(63) (set-a! ($length (S (bc-e w))))]
             [(64) (consume! $array)]
@@ -7587,7 +7632,7 @@
            [sup (if (and (pair? opt) (pair? (cdr opt)) (pair? (cddr opt))) (caddr opt) jnil)]
            [fl (if (and (pair? opt) (pair? (cdr opt))) (begin (arg:keyword 2 flags) (jkw-name flags)) "")])
       (cond [(procedure? main)
-             (unless (fxlogtest (procedure-arity-mask main) 3) (jfail "function must take 0 or 1 arguments"))]
+             (unless (logtest (jfn-mask main) 3) (jfail "function must take 0 or 1 arguments"))]
             [(not (jfiber? main)) (jfail "bad slot #0, expected fiber, got ~a" ($describe main))])
       (for-each (lambda (c) (unless (memv c '(#\n #\a #\c #\t)) (jfail "unexpected flag ~a, expected one of \"nact\"" c))) (string->list fl))
       (let ([sup (cond [(jtchan? sup) sup]
@@ -7678,7 +7723,6 @@
 
   ;; ---- core library tail (C functions of Janet's corelib, math, array, buffer, table) -------
   (define ($cmp a b) (jcompare a b))
-  (define ($compare a b) ($cmp a b))
   ;; janet_next: keys in iteration order; nil starts and ends the walk.
   (define $next
     (case-lambda
@@ -10330,8 +10374,7 @@
               (tset! $make-image-dict (cdr p) (car p)))
             (tset! $load-image-dict (car p) (cdr p))))
         (runtime-builtins))
-      (unless (thas? $make-image-dict jminus-fn)
-        (tset! $make-image-dict jminus-fn '-))))
+      (jregister-core! '- jminus-fn)))
   ;; Without a registry, a function in the core registry is written as a janetc record:
   ;; LB_FUNCTION, then the 255 byte (which Janet's function reader rejects as an integer, so
   ;; Janet never mistakes it for bytecode), then its name. janetc's unmarshal resolves the
@@ -10455,7 +10498,7 @@
     '(dead error debug pending user0 user1 user2 user3 user4 user5 user6 user7 interrupted suspended new alive))
   (define FIB-HASCHILD #x20000000) (define FIB-HASENV #x40000000)
   (define FIB-NO-USEVAL #x2000000) (define FIB-NO-SKIP #x4000000)
-  (define FRAME-ENTRANCE 2) (define FRAME-HASENV (- (expt 2 31)))
+  (define FRAME-TAILCALL 1) (define FRAME-ENTRANCE 2) (define FRAME-HASENV (- (expt 2 31)))
   (define fiber-stack-max #x7fffffff)
   (define (fiber-status-code st)
     (let loop ([l fiber-status-codes] [i 0]) (cond [(null? l) 0] [(eq? (car l) st) i] [else (loop (cdr l) (fx+ i 1))])))
@@ -10486,20 +10529,19 @@
   ;; Fiber made by unmarshal: its function runs the frames (innermost first) from where they
   ;; stopped, each outer frame receiving the inner one's result as a call's return value.
   (define (bc-resume-frames frames new? val)
-    (let loop ([frs frames] [v val] [first? #t])
-      (if (null? frs)
-          v
-          (let* ([fr (car frs)] [def (vector-ref fr 0)] [slots (vector-ref fr 3)] [pc (vector-ref fr 4)]
-                 [start (if (and first? new?)
-                            (begin
-                              (unless (eq? v jnil)
-                                (cond [(fx> (bcdef-arity def) 0) (vector-set! slots 0 v)]
-                                      [(bcdef-vararg def) (vector-set! slots 0 (vector v))]))
-                              0)
-                            (begin (vector-set! slots (bc-a (vector-ref (bcdef-bytecode def) pc)) v)
-                                   (fx+ pc 1)))])
-            (bc-stack-set! (bc-stack-key) (cdr frs))
-            (loop (cdr frs) (bc-run-at def (vector-ref fr 1) (vector-ref fr 2) slots start) #f)))))
+    (let run ([frs (reverse frames)])   ; the outermost, and in its activation those it called
+      (let* ([fr (car frs)] [def (vector-ref fr 0)] [slots (vector-ref fr 3)] [pc (vector-ref fr 4)])
+        (when (vector-ref fr 8) (set! jtf-ta (vector-ref fr 2)))
+        (bc-run-at def (vector-ref fr 1) (vector-ref fr 2) slots pc
+          (lambda ()
+            (cond [new?
+                   (unless (eq? val jnil)
+                     (cond [(fx> (bcdef-arity def) 0) (vector-set! slots 0 val)]
+                           [(bcdef-vararg def) (vector-set! slots 0 (vector val))]))
+                   0]
+                  [else
+                   (vector-set! slots (bc-a (vector-ref (bcdef-bytecode def) pc)) (if (null? (cdr frs)) val (run (cdr frs))))
+                   (fx+ pc 1)]))))))
   ;; ev.c janet_chan_pack / janet_chan_unpack, applied where a thread channel is marshalled:
   ;; janetc keeps thread-channel items unpacked, so marshal writes them in their packed form
   ;; and unmarshal unpacks them again, as the receiving thread's ev/take would.
@@ -10661,7 +10703,7 @@
         (let loop ([fs frames] [offs (reverse offsets)])
           (unless (null? fs)
             (let* ([fr (car fs)] [def (vector-ref fr 0)] [env? (fx> (vector-length (bcdef-defs def)) 0)])
-              (int! (bitwise-ior (if (null? (cdr fs)) FRAME-ENTRANCE 0) (if env? FRAME-HASENV 0)))
+              (int! (bitwise-ior (if (vector-ref fr 8) FRAME-TAILCALL 0) (if (null? (cdr fs)) FRAME-ENTRANCE 0) (if env? FRAME-HASENV 0)))
               (int! (if (null? (cdr fs)) 0 (cadr offs)))
               (int! (vector-ref fr 4))
               (one (vector-ref fr 2))
@@ -10764,10 +10806,7 @@
               (let ([f (jfiber-fn x)])
                 (let-values ([(def why) (closure-parts f)])
                   (if def
-                      (let ([slots (make-vector (bcdef-slotcount def) jnil)])
-                        (when (and (bcdef-vararg def) (fx< (bcdef-arity def) (vector-length slots)))
-                          (vector-set! slots (bcdef-arity def) (if (bcdef-structarg def) ($struct) '#())))
-                        (fiber! x code (bitwise-ior mask FIB-NO-USEVAL FIB-NO-SKIP) (list (vector def #f f slots 0 #t))))
+                      (fiber! x code (bitwise-ior mask FIB-NO-USEVAL FIB-NO-SKIP) (list (new-frame def #f f)))
                       (fiber-by-identity! x (string-append "its function cannot be written as bytecode: " why)))))]
              [(alive) (fiber-by-identity! x "it is running (Janet refuses to marshal an alive fiber)")]
              [else
@@ -10948,7 +10987,7 @@
                   (when (> (+ prev 4) stack) (jfail "fiber stackframe does not align with previous frame"))
                   (let ([slots (frame-vector! fb stack (- top stack))])
                     (do ([i 0 (fx+ i 1)]) ((fx= i (vector-length slots))) (vector-set! slots i (one)))
-                    (loop prev (- stack 4) (cons (vector def (cdr info) f slots pcdiff (= prev 0)) acc)))))
+                    (loop prev (- stack 4) (cons (vector def (cdr info) f slots pcdiff (= prev 0) pcdiff #f (odd? fflags) #f) acc)))))
               (begin
                 (when (< stack 0) (jfail "fiber has too many stackframes"))
                 (let* ([frames (reverse acc)]

@@ -1,0 +1,41 @@
+() (1 ()) () [] (1 ()) (() ()) (() [] ()) (() []) 
+@[:parens :parens :brackets]
+(true true false)
+(1 {})
+(1 {:a 2})
+({} nil)
+({} "x")
+5
+(3 nil)
+(3)
+()
+(false "fiber function must accept 0 or 1 arguments")
+(false "function must take 0 or 1 arguments")
+(:a 7)
+error: unknown method :foo invoked on "x"
+  in <anonymous> [debugrun.janet] on line 40, column 15
+error: method call (:foo) takes at least 1 argument, got 0
+  in <anonymous> [debugrun.janet] on line 41, column 28
+error: 1
+  in go [debugrun.janet] (tail call) on line 39, column 30
+error: 1
+  in go [debugrun.janet] on line 39, column 30
+  in <anonymous> [debugrun.janet] on line 43, column 20
+  in <anonymous> [debugrun.janet] on line 44, column 15
+(3 (1 2 3))
+@[("debug/stack" nil nil 376 1) ("frames" 3 nil 10 131) ("here" 4 nil 47 16) ("thunk" nil true 48 1)]
+@[("debug/stack" nil nil 376 1) ("frames" 3 nil 10 131) ("here" 4 nil 47 16) ("thunk" nil true 51 3)]
+@[("debug/stack" nil nil 376 1) ("frames" 3 nil 10 131) ("here" 4 nil 47 16) ("inner" 2 nil 52 19) ("thunk" nil true 53 3)]
+@[("debug/stack" nil nil 376 1) ("frames" 3 nil 10 131) ("here" 4 nil 47 16) ("inner" 2 nil 52 19) ("thunk" nil true 54 17)]
+@[("debug/stack" nil nil 376 1) ("frames" 3 nil 10 131) ("here" 4 nil 47 16) ("inner" 2 nil 52 19) ("thunk" nil true 54 17)]
+@[("debug/stack" nil nil 376 1) ("frames" 3 nil 10 131) ("here" 4 nil 47 16) ("thunk" nil true 55 14)]
+@[("debug/stack" nil nil 376 1) ("frames" 3 nil 10 131) ("here" 4 nil 47 16) ("thunk" nil true 55 23)]
+@[("debug/stack" nil nil 376 1) ("frames" 3 nil 10 131) ("here" 4 nil 47 16) ("inner" 2 true 52 19)]
+@[("here" 0 nil 47 24)]
+@[(nil 0 nil 58 46)]
+@[(1 @[:paused nil] @{secret 48879})]
+48879
+@[("waits" 0 nil 65 17) (nil 3 nil 66 34)]
+@[("waits" 2 nil 65 27) (nil 3 nil 66 34)]
+@[("waits" 0 true 65 17)]
+@[("waits" 2 true 65 27)]
