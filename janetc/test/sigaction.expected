@@ -1,0 +1,97 @@
+false: arity mismatch, expected at least 1, got 0
+false: arity mismatch, expected at most 3, got 4
+false: undefined signal :nope
+false: bad slot #0, expected keyword, got "usr1"
+false: bad slot #1, expected function, got 1
+false: bad slot #1, expected function, got <cfunction print>
+false: bad slot #2, expected boolean, got 1
+true: 
+true: 
+true: 
+true: 
+true: 
+got abrt 0 no x
+sent abrt
+got alrm 0 no x
+sent alrm
+got bus 0 no x
+sent bus
+got cont 0 no x
+sent cont
+got fpe 0 no x
+sent fpe
+got hup 0 no x
+sent hup
+got ill 0 no x
+sent ill
+got int 0 no x
+sent int
+got pipe 0 no x
+sent pipe
+got quit 0 no x
+sent quit
+got segv 0 no x
+sent segv
+got sys 0 no x
+sent sys
+got term 0 no x
+sent term
+got trap 0 no x
+sent trap
+got tstp 0 no x
+sent tstp
+got ttin 0 no x
+sent ttin
+got ttou 0 no x
+sent ttou
+got urg 0 no x
+sent urg
+got usr1 0 no x
+sent usr1
+got usr2 0 no x
+sent usr2
+got xcpu 0 no x
+sent xcpu
+got xfsz 0 no x
+sent xfsz
+--- a handler that fails, and one that waits
+failing
+in
+out
+--- before the tasks that are ready
+os/sleep went on
+task
+handler
+--- while the program waits
+handler
+slept
+handler
+code 3
+handler
+read hi
+task in os/shell
+shell 512
+--- a busy loop
+interrupts
+left the loop
+interrupts
+left an evaluated one
+loop over
+after the loop
+--- without a handler
+still here
+held back until now
+--- unhandled
+INT exit 130
+QUIT exit 131
+PIPE exit 141
+TERM exit 143
+USR1 exit 138
+HUP exit 129
+bye
+exit 7
+false: operation forbidden by sandbox
+false: operation forbidden by sandbox
+held back until now
+main ends
+held back until now

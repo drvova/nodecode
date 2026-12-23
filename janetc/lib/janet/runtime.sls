@@ -77,7 +77,7 @@
     $math/asin $math/acos $math/atan $math/sinh $math/cosh $math/tanh $math/atan2 $math/pow $math/hypot $math/gcd
     $math/lcm $math/acosh $math/asinh $math/atanh $math/erf $math/erfc $math/next $math/frexp $math/ldexp
     $buffer/fill $cfunction? $struct/rawget $fiber/maxstack $fiber/setmaxstack $os/arch $os/compiler $os/cpu-count
-    $os/link $os/symlink $os/readlink $os/umask $os/setlocale $os/posix-fork $os/posix-chroot $ev/give-supervisor $ev/all-tasks $ev/to-file $debug/lineage $debug/arg-stack $janet/config-bits $math/pi $math/e $math/inf $math/-inf $math/nan $math/int-min $math/int-max $math/int32-min
+    $os/link $os/symlink $os/readlink $os/umask $os/setlocale $os/sigaction $os/posix-fork $os/posix-chroot $ev/give-supervisor $ev/all-tasks $ev/to-file $debug/lineage $debug/arg-stack $janet/config-bits $math/pi $math/e $math/inf $math/-inf $math/nan $math/int-min $math/int-max $math/int32-min
     $math/int32-max $math/random $math/seedrandom $nan? $array/new $array/weak $array/new-filled $array/clear $array/ensure
     $array/trim $array/fill $array/insert $array/remove $array/join $array/slice $tuple/slice $tuple/join $tuple/type
     $tuple/sourcemap $tuple/setmap $buffer/from-bytes $buffer/push-at $buffer/format-at $buffer/blit
@@ -142,6 +142,7 @@
       (fiber-chain '())       ; fibers resume has entered, innermost first
       (closed-copies #f)      ; #f, or files this thread closed its copy of
       (intr-deadlines '())
+      (signals? #f)           ; whether this thread's loop has set a signal handler (os/sigaction)
       (active-tasks #f)       ; eq-hashtable of this thread's tasks, made on first use
       (pollers '())           ; tasks waiting on the OS: (fiber . check)
       (parked 0)              ; count of tasks waiting on anything
@@ -754,6 +755,7 @@
   (define-getter (number x) "number" (number? x))
   (define-getter (int x) "32 bit signed integer"
     (let ([x (z0 x)]) (and (fixnum? x) (fx<= -2147483648 x 2147483647))))
+  (define-getter (boolean x) "boolean" (boolean? x))
   (define-getter (nat x) "non-negative 32 bit signed integer"
     (let ([x (z0 x)]) (and (fixnum? x) (fx<= 0 x 2147483647))))
   (define-getter (string x) "string" (string? x))
@@ -3653,16 +3655,15 @@
   (define (fiber-body fb val)
     (let ([f (jfiber-fn fb)])
       (when (cancel-token? val) ($error (cancel-token-error val)))
-      (let ([r (if (and (logbit? 1 (procedure-arity-mask f)) (not (bc-arity0-nil? f val))) (f val) (f))])
+      (let ([r (if (if (eq? val jnil) (fiber-fn-needs-one? f) (logbit? 1 (procedure-arity-mask f))) (f val) (f))])
         (jfiber-sig-set! fb 0)
         (jfiber-status-set! fb 'dead)
         r)))
-  ;; vm.c: a new fiber resumed with nil passes no argument to a bytecode function of arity 0
-  ;; (asm closures accept any argument count and check it themselves).
-  (define (bc-arity0-nil? f val)
-    (and (eq? val jnil) (fx> (hashtable-size bc-functions) 0)
-         (let ([info (bc-function-info f)])
-           (and info (let ([d (car info)]) (and (eqv? (bcdef-arity d) 0) (not (bcdef-vararg d))))))))
+  ;; fiber/new gives a function its least number of arguments, nils, and a first resume with nil
+  ;; leaves them (vm.c). An asm closure takes any count of arguments and checks it itself.
+  (define (fiber-fn-needs-one? f)
+    (let ([info (and (fx> (hashtable-size bc-functions) 0) (bc-function-info f))])
+      (if info (fx> (bcdef-min-arity (car info)) 0) (not (logbit? 0 (procedure-arity-mask f))))))
   ;; The error a fiber with recorded frames last failed with, and those frames, for the uncaught
   ;; error report once the root task's error leaves it. An error a child fiber passed on to its
   ;; resumer keeps the child's frames first, as debug.c prints the fiber chain.
@@ -5073,7 +5074,13 @@
     (case-lambda
       [() #t]   ; system(NULL): a command processor is available
       [(cmd) (sandbox-assert sb-subprocess) (flush-output-port (current-output-port))
-             (let ([c (system (jnative (to-string cmd)))])
+             ;; As os.c, on a thread of its own in a task, so the other tasks go on.
+             (let* ([cmd (jnative (to-string cmd))] [status #f]
+                    [c (cond [current-fiber
+                              (fork-thread (lambda () (set! status (system cmd))))
+                              (await-poll (lambda () status))
+                              status]
+                             [else (system cmd)])])
                (cond [windows? c] [(< c 0) (- c)] [else (* c 256)]))]))
   (define (posix-quote a)
     (string-append "'" (apply string-append (map (lambda (c) (if (char=? c #\') "'\\''" (string c))) (string->list a))) "'"))
@@ -5414,9 +5421,8 @@
       (check-exit 'os/proc-wait code (jproc-x? p))))
   ;; (os/proc-kill proc &opt wait? signal): SIGKILL unless a signal keyword is given.
   (define-cfun ($os/proc-kill p . opt) (1 3 proc)
-    (let ([sig (if (and (pair? opt) (pair? (cdr opt)) (begin (arg:keyword 2 (cadr opt)) #t))
-                   (let ([e (assoc (jkw-name (cadr opt)) '(("hup" . 1) ("int" . 2) ("quit" . 3) ("kill" . 9) ("usr1" . 10) ("usr2" . 12) ("term" . 15)))])
-                     (if e (cdr e) (jfail "undefined signal ~a" ($describe (cadr opt)))))
+    (let ([sig (if (and (pair? opt) (pair? (cdr opt)) (not (eq? jnil (cadr opt))) (begin (arg:keyword 2 (cadr opt)) #t))
+                   (signal-number (cadr opt))
                    9)])
       (if windows?
           ((foreign-procedure "TerminateProcess" (uptr unsigned-32) int) (jproc-handle p) 1)
@@ -5578,12 +5584,10 @@
   (define (net-init!)
     (load-libc!)
     (unless net-ready
-      (if windows?
-          (begin (load-shared-object "ws2_32.dll")
-                 (unless (fx= 0 ((foreign-procedure "WSAStartup" (unsigned-short u8*) int) #x202 (make-bytevector 512 0)))
-                   (jfail "net: cannot start Winsock")))
-          ;; A write to a closed peer must raise, not kill the program: ignore SIGPIPE (13).
-          ((foreign-procedure "signal" (int uptr) uptr) 13 1))
+      (when windows?
+        (load-shared-object "ws2_32.dll")
+        (unless (fx= 0 ((foreign-procedure "WSAStartup" (unsigned-short u8*) int) #x202 (make-bytevector 512 0)))
+          (jfail "net: cannot start Winsock")))
       (set! net-ready #t)))
   ;; Socket handles are passed as uptr everywhere: a SOCKET on Windows, an int descriptor
   ;; (in the low half of the register) on POSIX.
@@ -5591,7 +5595,11 @@
     (let ([s (if windows?
                  ((foreign-procedure "socket" (int int int) uptr) fam type 0)
                  ((foreign-procedure "socket" (int int int) int) fam type 0))])
-      (and (not (eqv? s (if windows? #xFFFFFFFFFFFFFFFF -1))) s)))
+      (and (not (eqv? s (if windows? #xFFFFFFFFFFFFFFFF -1))) (begin (no-sigpipe! s) s))))
+  ;; A write to a closed peer raises an error and sends no SIGPIPE: MSG_NOSIGNAL (net.c), or
+  ;; SO_NOSIGPIPE on macOS, which has no such flag.
+  (define no-sigpipe (if (or windows? macos?) 0 #x4000))
+  (define (no-sigpipe! fd) (when macos? (sock-setopt fd #xffff #x1022 1 4)))
   (define (sock-close! fd)
     (if windows? ((foreign-procedure "closesocket" (uptr) int) fd) ((foreign-procedure "close" (uptr) int) fd)))
   ;; net.c janet_get_sockettype: the type is slot 0 of net/socket and slot 2 elsewhere.
@@ -5810,7 +5818,7 @@
                 [else (let ([h (make-bytevector k)]) (bytevector-copy! b 0 h 0 k) h)]))))
   (define (sock-send s b)
     (let loop ([b b])
-      (let ([k ((foreign-procedure "send" (uptr u8* int int) int) (jsock-fd s) b (bytevector-length b) 0)])
+      (let ([k ((foreign-procedure "send" (uptr u8* int int) int) (jsock-fd s) b (bytevector-length b) no-sigpipe)])
         (cond [(fx< k 0) (jfail "~a" (sock-lasterr))]
               [(fx< k (bytevector-length b))
                (let ([r (make-bytevector (fx- (bytevector-length b) k))])
@@ -5823,7 +5831,7 @@
                      ((foreign-procedure "accept" (uptr uptr uptr) uptr) (jsock-fd l) 0 0)
                      ((foreign-procedure "accept" (uptr uptr uptr) int) (jsock-fd l) 0 0))])
           (when (eqv? c (if windows? #xFFFFFFFFFFFFFFFF -1)) (jfail "~a" (sock-lasterr)))
-          (unless windows? (set-cloexec! c))
+          (unless windows? (set-cloexec! c) (no-sigpipe! c))
           (make-jsock c 'stream))))
   (define ($net/accept-loop l handler)
     (let loop ()
@@ -5906,7 +5914,7 @@
     (sock-check 'net/send-to s 'dgram)
     (unless (jaddr? dest) (jfail "net/send-to: expected core/socket-address, got ~a" ($describe dest)))
     (let* ([b (bytes-of 2 data)] [a (jaddr-bytes dest)]
-           [k ((foreign-procedure "sendto" (uptr u8* int int u8* int) int) (jsock-fd s) b (bytevector-length b) 0 a (bytevector-length a))])
+           [k ((foreign-procedure "sendto" (uptr u8* int int u8* int) int) (jsock-fd s) b (bytevector-length b) no-sigpipe a (bytevector-length a))])
       (when (fx< k 0) (jfail "~a" (sock-lasterr)))
       s))
   (define ($net/read s n . opt) (sock-check 'net/read s 'stream 'dgram) (apply $ev/read s n opt))
@@ -6746,7 +6754,111 @@
                      (find (lambda (d) (and (>= t (car d)) (eq? (caddr d) root-fiber))) intr-deadlines))])
       (when hit (set! intr-deadlines (remq hit intr-deadlines)))
       (when (pair? intr-deadlines) (set-timer intr-ticks))
-      (when hit (jerror-raise "deadline expired"))))
+      (cond [hit (jerror-raise "deadline expired")]
+            [(and sig-interrupt? current-fiber)
+             ;; A function of the runtime may be changing a value the handler reads: like Janet's C
+             ;; functions it is not interrupted, and a tick soon after tries again.
+             (if (call/cc in-janet-code?) (emit-checked sig-interrupt jnil) (set-timer 100))])))
+  ;; Whether k, intr-check's continuation, was in compiled Janet code, whose code objects alone keep
+  ;; their source, in Chez's interpreter running evaluated code, or in the bytecode interpreter.
+  (define (in-janet-code? k)
+    (let loop ([i ((inspect/object k) 'link)] [n 0])
+      (and (eq? (i 'type) 'continuation)
+           (let ([c (i 'code)])
+             (cond [(not c) #f]
+                   [(c 'source-object) #t]
+                   [(member (c 'name) '(#f "t")) (and (fx< n 8) (loop (i 'link) (fx+ n 1)))]
+                   [else (and (member (c 'name) '("bc-run1" "japp" "interpret")) #t)])))))
+  ;; ---- signals (os.c os/sigaction) ----
+  ;; Chez's handler, which only queues the signal, runs signal-posted! at the next safe point of
+  ;; the main thread: that is the event ev.c gets through its self-pipe. The event loop takes it
+  ;; when it has no task left to run and starts the handler as a task, ahead of the others. With
+  ;; interrupt-interpreter the running task is suspended first, wherever it is (intr-check).
+  (define signal-handlers '())   ; signal number -> #(handler or #f, interrupt?, loop), loop being the thread's
+  (define posted-signals '())    ; the numbers of signals that came, oldest first
+  (define sig-interrupt? #f)     ; whether one of them is to suspend the running task
+  (define signal-lock (make-mutex))
+  (define-syntax with-signals
+    (syntax-rules () [(_ e ...) (with-interrupts-disabled (with-mutex signal-lock e ...))]))
+  (define (this-loop) (virtual-register 9))   ; the thread's own vector (define-thread-locals)
+  (define (signal-posted! sig)
+    (with-signals
+      (set! posted-signals (append posted-signals (list sig)))
+      (let ([h (cdr (assv sig signal-handlers))])
+        (when (and (vector-ref h 1) (eq? (vector-ref h 2) (this-loop)))
+          (set! sig-interrupt? #t)
+          (timer-interrupt-handler intr-check)
+          (set-timer 1)))))
+  (define (signals-waiting?)
+    (and signals?
+         (begin (#%$event) (pair? posted-signals))   ; $event has Chez hand over what has come
+         (exists (lambda (sig) (eq? (vector-ref (cdr (assv sig signal-handlers)) 2) (this-loop))) posted-signals)))
+  ;; os.c janet_signal_callback, for each signal that came: a fiber without an environment runs the
+  ;; handler (janet_schedule_soon). A signal without one is blocked and raised again, so it waits
+  ;; until os/sigaction unblocks it.
+  (define (take-signals!)
+    (let ([mine (with-signals
+                  (let-values ([(mine others) (partition (lambda (sig) (eq? (vector-ref (cdr (assv sig signal-handlers)) 2) (this-loop))) posted-signals)])
+                    (set! posted-signals others)
+                    (set! sig-interrupt? #f)
+                    mine))])
+      (for-each
+        (lambda (sig)
+          (let ([f (vector-ref (cdr (assv sig signal-handlers)) 0)])
+            (cond [f (let ([fb (new-fiber f "" jnil)])
+                       (active-task-add! fb)
+                       (jfiber-sched-set! fb 1)
+                       (set! ready (cons (cons* fb jnil 1) ready))
+                       (when (null? (cdr ready)) (set! ready-tail ready)))]
+                  [else (signal-mask! sig #t) ((foreign-procedure "raise" (int) int) sig)])))
+        mine)))
+  ;; Blocks sig in this thread, or lets it through again.
+  (define (signal-mask! sig block?)
+    (let ([set (make-bytevector 128 0)] [bit (fx- sig 1)])   ; a sigset_t, little-endian
+      (bytevector-u8-set! set (fxsrl bit 3) (fxsll 1 (fxand bit 7)))
+      ((foreign-procedure "pthread_sigmask" (int u8* uptr) int)
+       (if block? (if macos? 1 0) (if macos? 2 1)) set 0)))
+  ;; The signals of os.c signal_keywords. macOS numbers some differently and has no SIGPOLL.
+  (define signal-numbers
+    (append '(("kill" . 9) ("int" . 2) ("abrt" . 6) ("fpe" . 8) ("ill" . 4) ("segv" . 11) ("term" . 15) ("alrm" . 14)
+              ("hup" . 1) ("pipe" . 13) ("quit" . 3) ("ttin" . 21) ("ttou" . 22) ("prof" . 27) ("trap" . 5)
+              ("vtlarm" . 26) ("xcpu" . 24) ("xfsz" . 25))
+            (if macos?
+                '(("usr1" . 30) ("usr2" . 31) ("chld" . 20) ("cont" . 19) ("stop" . 17) ("tstp" . 18) ("bus" . 10)
+                  ("sys" . 12) ("urg" . 16))
+                '(("usr1" . 10) ("usr2" . 12) ("chld" . 17) ("cont" . 18) ("stop" . 19) ("tstp" . 20) ("bus" . 7)
+                  ("poll" . 29) ("sys" . 31) ("urg" . 23)))))
+  (define (signal-number kw)
+    (cond [(assoc (jkw-name kw) signal-numbers) => cdr]
+          [else (jfail "undefined signal ~a" ($describe kw))]))
+  (define-cfun (sigaction sig . opt) (1 3 any)
+    (when windows? (jfail "unsupported on this platform"))
+    (arg:keyword 0 sig)
+    (let ([sig (signal-number sig)] [handler (if (pair? opt) (car opt) jnil)]
+          [intr? (if (and (pair? opt) (pair? (cdr opt))) (cadr opt) jnil)])
+      (check-arg (? function) 1 handler)
+      (check-arg (? boolean) 2 intr?)
+      (load-libc!)
+      (set! signals? #t)
+      (with-signals
+        (set! signal-handlers
+          (cons (cons sig (vector (and (not (eq? handler jnil)) handler) (eq? intr? #t) (this-loop)))
+                (remp (lambda (p) (fx= (car p) sig)) signal-handlers))))
+      (register-signal-handler sig signal-posted!)
+      ;; SA_RESTART, which sigaction gets there and Chez leaves out.
+      ((foreign-procedure "siginterrupt" (int int) int) sig 0)
+      (signal-mask! sig #f)
+      jnil))
+  (define ($os/sigaction . args)
+    (sandbox-assert sb-signal)
+    (apply sigaction args))
+  ;; Chez catches or ignores these signals, which Janet leaves alone: left so, an interrupted
+  ;; program would go on, and the processes it starts would ignore SIGPIPE too.
+  (define (default-signals!)
+    (unless windows?
+      (load-libc!)
+      (for-each (lambda (name) ((foreign-procedure "signal" (int uptr) uptr) (cdr (assoc name signal-numbers)) 0))
+                '("int" "quit" "ill" "fpe" "bus" "segv" "pipe"))))
   ;; Timers: ev.c's binary heap on the wake time in whole milliseconds, so tasks due in the
   ;; same millisecond wake in Janet's order. An entry is (when . x), x being a deadline (dline)
   ;; or (fiber . request) for a sleeping task, which is stale once the fiber waits on another.
@@ -7053,6 +7165,8 @@
   (define (sleep-seconds wait)
     (when (> wait 0)
       (sleep (make-time 'time-duration (exact (floor (* (- wait (floor wait)) 1e9))) (exact (floor wait))))))
+  ;; A signal ends the sleep, but not one that comes just before it starts.
+  (define (loop-sleep wait) (sleep-seconds (if signals? (min wait 0.05) wait)))
   (define (until-timer) (- (/ (timer-when) 1000.0) (now)))
   ;; janet_loop1 schedules every timer due by now, then runs the scheduled tasks.
   (define (wake-timers!)
@@ -7066,7 +7180,8 @@
           (loop)))))
   (define (run-loop root)
     (let loop ()
-      (cond [(pair? ready)
+      (cond [(and sig-interrupt? (signals-waiting?)) (take-signals!) (loop)]
+            [(pair? ready)
              (let* ([e (car ready)] [fb (car e)])
                (set! ready (cdr ready))
                (jfiber-canceled?-set! fb #f)
@@ -7074,6 +7189,7 @@
                  (step! fb (cadr e) root)
                  (unless (fiber-unfinished? fb) (active-task-remove! fb)))
                (loop))]
+            [(signals-waiting?) (take-signals!) (loop)]
             [(begin (drop-stale-timers!) #f) (void)]
             [(pair? pollers)
              (run-pollers!)
@@ -7083,12 +7199,12 @@
              (wake-timers!)
              (loop)]
             [(timer-pending?)
-             (sleep-seconds (until-timer))
+             (loop-sleep (until-timer))
              (wake-timers!)
              (loop)]
             ;; Only tasks waiting on channels remain, and nothing can wake them: Janet
             ;; waits forever here rather than exiting, and so does this loop.
-            [(fx> parked 0) (let forever () (sleep-seconds 3600) (forever))]
+            [(fx> parked 0) (loop-sleep 3600) (loop)]
             [else (void)])))
   ;; ---- threads ----------------------------------------------------------------------
   ;; ev/thread runs a task on a new OS thread with an event loop of its own. Janet threads
@@ -7258,6 +7374,7 @@
   (define program-end #f)
   (define (jend-program!) (program-end jnil))
   (define (jmain thunk . file)
+    (default-signals!)
     (open-std-ports!)
     (fill-core-registry!)
     (put-syspath!)
@@ -7920,11 +8037,10 @@
   (define $buffer/bit-toggle (bit-update 'buffer/bit-toggle (lambda (v bit) (fxxor v bit))))
 
   ;; ---- more of os/ ----------------------------------------------------------------
-  (define ($os/sleep secs)
-    (unless (real? secs) (jfail "bad slot #0, expected number, got ~a" ($describe secs)))
-    (when (> secs 0)
-      (let ([whole (exact (floor secs))])
-        (sleep (make-time 'time-duration (exact (floor (* (- secs whole) 1e9))) whole))))
+  (define-cfun ($os/sleep secs) (1 1 number)
+    (when (< secs 0) (jfail "invalid argument to sleep"))
+    (let ([end (+ (now) secs)])   ; a signal does not end it
+      (let loop () (let ([left (- end (now))]) (when (> left 0) (sleep-seconds left) (loop)))))
     jnil)
   ;; (sandbox & forbidden-capabilities)
   (define ($sandbox . caps)
