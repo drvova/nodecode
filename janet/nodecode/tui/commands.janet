@@ -36,6 +36,7 @@
 (import ../client)
 (import ../images)
 (import ../provider)
+(import ../side)
 (import ../term/message :as msg)
 (import ./theme)
 (import /nodecode/ui/text)
@@ -1839,24 +1840,36 @@
 
 # ------------------------------------------------------------- /privacy
 
-(defn open-privacy-dialog "Who can read a prompt to the chosen model, and how it gets there." [model]
-  (def target (or (model :target) @{}))
-  (def key [(get target "provider") (get target "model")])
-  # Opening it measures the connection when nothing has yet; the rows
-  # fill in on the tick the verdict lands.
-  (connection/check-connection target)
-  (defn rows-now [] (seq [r :in (or (connection/connection-dialog-rows target) [])] (row ;(kvs r))))
+(defn open-privacy-dialog
+  "Who can read a prompt to the chosen model, and how it gets there; then
+  whoever else a prompt, or a part of one, goes to."
+  [model]
+  # What the read finds, and each verdict that lands, fills the rows in on
+  # the next tick.
+  (paint/follow-config model)
+  (var target nil)
+  (var others nil)
+  (defn state-now []
+    [(model :target) ;(map |(connection/connection-checks [(get $ "provider") (get $ "model")]) [target ;(map last others)])])
+  (defn read-target []
+    (set target (or (model :target) @{}))
+    (set others (side/other-readers target))
+    # Opening it measures the connections nothing has yet.
+    (each t [target ;(map last others)] (connection/check-connection t)))
   (defn empty-now []
     (cond (nil? (get target "model")) "No model chosen yet"
-          (= :checking (connection/connection-checks key)) "Checking…"
+          (= :checking (connection/connection-checks [(get target "provider") (get target "model")])) "Checking…"
           "Could not be measured"))
-  (var seen (connection/connection-checks key))
+  (defn rows-now [] (seq [r :in (or (connection/connection-dialog-rows target others (empty-now)) [])] (row ;(kvs r))))
+  (read-target)
+  (var seen (state-now))
   (dialog/open-picker-dialog
     model "Privacy" (rows-now)
     nil :kind :privacy :header-rows 2 :hint "esc close"
     :empty-label (empty-now)
     :on-tick (fn [model d]
-               (def now (connection/connection-checks key))
+               (unless (= target (or (model :target) target)) (read-target))
+               (def now (state-now))
                (unless (= now seen)
                  (set seen now)
                  (put d :rows (rows-now))

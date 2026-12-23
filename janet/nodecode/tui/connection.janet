@@ -23,6 +23,7 @@
 (import ../util)
 (import ../paths)
 (import ../json)
+(import ../provider)
 
 (def provider-terms-checked "2026-10")
 
@@ -136,14 +137,20 @@
    "godaddy" "starfield" "entrust" "zerossl" "identrust" "cloudflare" "ssl corporation" "certum"
    "asseco" "buypass" "harica" "actalis" "quovadis" "swisssign" "telia" "trustasia" "geant" "apple"])
 
-(defn connection-proxy "The proxy provider requests go through, else nil." []
-  (let [p (or (os/getenv "HTTPS_PROXY") (os/getenv "https_proxy"))] (and p (pos? (length p)) p)))
-
-(defn local-endpoint? "Whether URL names this machine or a private network." [host]
-  (or (index-of host ["localhost" "127.0.0.1" "::1" "0.0.0.0"])
-      (string/has-prefix? "127." host) (string/has-prefix? "10." host) (string/has-prefix? "192.168." host)
-      (truthy? (peg/match ~(* "172." (+ (* "1" (range "69")) (* "2" :d) (* "3" (range "01"))) ".") host))
-      (string/has-suffix? ".local" host)))
+(defn endpoint-facts
+  "What is known of URL's connection before anything is sent there: a table
+  of :host, the :proxy its requests go through (OWN, the provider's, else
+  the environment's; a name and password in it left out), and :local,
+  :plain or, for no URL, :error."
+  [url &opt own]
+  (def u (try (http/parse-url url) ([_] nil)))
+  (def proxy (when u (http/proxy-taken u own)))
+  (merge @{:host (get u :host)
+           :proxy (when proxy (last (string/split "@" proxy)))}
+         (cond (nil? u) {:error "no endpoint"}
+               (provider/local-endpoint? url) {:local true}
+               (u :tls) {}
+               {:plain true})))
 
 (def connection-probe-timeout "Seconds one exchange may take." 3)
 
@@ -167,26 +174,26 @@
     @{}))
 
 (defn connection-probe
-  "Measure the connection URL's requests take, sending nothing of anyone's:
-  a table of :host :proxy and :local, :plain, the handshake's facts
-  (`tls-peer-facts`) with :https and :cloudflare, or :error."
-  [url &opt timeout]
-  (def u (try (http/parse-url url) ([_] nil)))
-  (def host (and u (u :host)))
-  (def base @{:host host :proxy (connection-proxy)})
-  (cond (nil? host) (merge base {:error "no endpoint"})
-        (local-endpoint? host) (merge base {:local true})
-        (not (u :tls)) (merge base {:plain true})
-        (try
-          (ev/with-deadline (or timeout connection-probe-timeout)
-            (def r (http/open {:method "HEAD" :url (string (u :scheme) "://" host (if (= 443 (u :port)) "" (string ":" (u :port))) "/")}))
-            (def hs (or (r :headers) {}))
-            (defn h [k] (or (get hs k) (get hs (string/ascii-lower k))))
-            (def facts (tls-peer-facts (try (http/peer-facts r) ([_] nil))))
-            (try ((r :close)) ([_] nil))
-            (merge base facts {:https true
-                         :cloudflare (truthy? (or (h "cf-ray") (string/find "cloudflare" (string/ascii-lower (string (or (h "server") ""))))))}))
-          ([e] (merge base {:error (string e)})))))
+  "Measure the connection URL's requests take, through the provider's OWN
+  proxy when it has one, sending nothing of anyone's: `endpoint-facts',
+  with the handshake's (`tls-peer-facts`), :https and :cloudflare where
+  there is one, or :error."
+  [url &opt own]
+  (def base (endpoint-facts url own))
+  (def host (base :host))
+  (if (some base [:error :local :plain])
+    base
+    (try
+      (ev/with-deadline connection-probe-timeout
+        (def u (http/parse-url url))
+        (def r (http/open {:method "HEAD" :proxy own :url (string (u :scheme) "://" host (if (= 443 (u :port)) "" (string ":" (u :port))) "/")}))
+        (def hs (or (r :headers) {}))
+        (defn h [k] (or (get hs k) (get hs (string/ascii-lower k))))
+        (def facts (tls-peer-facts (try (http/peer-facts r) ([_] nil))))
+        (try ((r :close)) ([_] nil))
+        (merge base facts {:https true
+                           :cloudflare (truthy? (or (h "cf-ray") (string/find "cloudflare" (string/ascii-lower (string (or (h "server") ""))))))}))
+      ([e] (merge base {:error (string e)})))))
 
 (defn connection-label "The verdict in a word or two." [level]
   (case level :private "Private" :not-private "Not private" :unknown "Not private"
@@ -241,7 +248,7 @@
   (if (= level :local)
     [[:ok "Stays on your machine or network"]]
     (filter identity
-            [(cond (probe :plain) [:no "Not encrypted: anyone on the way can read it"]
+            [(cond (probe :plain) [:no (string "Not encrypted: anyone on the way can read it" (if proxy (string ", proxy " proxy " among them") ""))]
                    # The proxy is what the ✗ is for: it leads, the wire to it after,
                    # `to it' held to the wire so a wrap never leaves it alone.
                    proxy [:no (string "Through proxy " proxy (if wire (string " · " wire "\u00a0to\u00a0it") ""))]
@@ -280,7 +287,8 @@
   [provider probe]
   (def terms (terms-for (probe :host)))
   (def plan (and terms (not (index-of provider (terms :ids)))))
-  (def level (cond (probe :local) :local (probe :plain) :plain (probe :error) :unchecked
+  # Behind a proxy a machine of ours is reached through someone else's.
+  (def level (cond (and (probe :local) (not (probe :proxy))) :local (probe :plain) :plain (probe :error) :unchecked
                    (and terms (terms :own) (not (probe :proxy)) (not (probe :cloudflare))) :private
                    terms :not-private
                    :unknown))
@@ -304,11 +312,11 @@
     (put memory :rows (or (try (let [d (json/decode (slurp (memory-file)))] (when (dictionary? d) d)) ([_] nil)) @{})))
   (memory :rows))
 
-(defn remembered-probe "What URL's host measured within the memory days, with today's proxy." [url]
+(defn remembered-probe "What URL's host measured within the memory days, with today's proxy (OWN as endpoint-facts')." [url &opt own]
   (when-let [row (get (connection-memory) url)]
     (def [t probe] row)
     (when (and (number? t) (< (- (os/time) t) (* connection-memory-days 86400)) (dictionary? probe))
-      (merge (tabseq [[k v] :pairs probe] (keyword k) v) {:proxy (connection-proxy)}))))
+      (merge (tabseq [[k v] :pairs probe] (keyword k) v) {:proxy ((endpoint-facts url own) :proxy)}))))
 
 (defn remember-probe "Keep PROBE, a measurement that succeeded, as URL's, on disk too." [url probe]
   (def rows (connection-memory))
@@ -321,56 +329,101 @@
   (def spec (get target "spec"))
   (and (dictionary? spec) (or (spec "endpoint") (spec "base_url"))))
 
+(defn- own-proxy [target] (get-in target ["spec" "proxy"]))
+
+(defn- reaches "Where TARGET's requests go, and how: a verdict is of this." [target]
+  [(connection-endpoint target) (own-proxy target)])
+
 (defn measure-connection
-  "KEY's verdict from a fresh exchange, trying again after each of
+  "TARGET's verdict from a fresh exchange, trying again after each of
   RETRY-DELAYS while it fails; nil when none measured anything."
-  [provider url retry-delays]
+  [target retry-delays]
+  (def [url own] (reaches target))
   (var verdict nil)
   (each pause [0 ;retry-delays]
     (unless verdict
       (when (pos? pause) (ev/sleep pause))
-      (def probe (and url (connection-probe url)))
+      (def probe (and url (connection-probe url own)))
       (when (and probe (not (probe :error)))
         (remember-probe url probe)
-        (set verdict (connection-verdict provider probe)))))
+        (set verdict (connection-verdict (target "provider") probe)))))
   verdict)
 
 (defn check-connection
   "Measure the connection TARGET's turns take, in a fiber of its own,
-  unless this pick has been; a host measured before colours at once.
-  ON-DONE is called (no arguments) when a measurement lands."
+  unless this pick has been, at the address its provider has now; a host
+  measured before colours at once.  ON-DONE is called (no arguments) when a measurement lands."
   [target &opt on-done]
   (def provider (get target "provider"))
   (def key [provider (get target "model")])
-  (when (and provider (not (get target "unconfigured")) (nil? (connection-checks key)))
-    (def url (connection-endpoint target))
-    (def kept (and url (remembered-probe url)))
-    (put connection-checks key (if kept (connection-verdict provider kept) :checking))
+  (def seen (connection-checks key))
+  (def at (reaches target))
+  (when (and provider (not (get target "unconfigured"))
+             (or (nil? seen) (and (dictionary? seen) (seen :at) (not= at (seen :at)))))
+    (def [url own] at)
+    (def kept (and url (remembered-probe url own)))
+    (put connection-checks key (if kept (put (connection-verdict provider kept) :at at) :checking))
     (ev/go (fn []
-             (def v (try (measure-connection provider url connection-retry-delays) ([_] nil)))
-             (cond v (put connection-checks key v)
+             (def v (try (measure-connection target connection-retry-delays) ([_] nil)))
+             (cond v (put connection-checks key (put v :at at))
                    (= :checking (connection-checks key)) (put connection-checks key nil))
              (when on-done (try (on-done) ([_] nil)))))))
 
-(defn connection-identity-tone
-  "The footer's model name's colour for TARGET: green when private, red
-  when not, nil while measured or when it could not be."
+(defn- verdict-now
+  "TARGET's measured verdict, else what its address alone says of it."
   [target]
   (def check (connection-checks [(get target "provider") (get target "model")]))
-  (and (dictionary? check) (connection-level-tone (check :level))))
+  (if (dictionary? check) check
+    (connection-verdict (get target "provider") (endpoint-facts ;(reaches target)))))
+
+(defn- ours? "Whether only we or this machine reads what VERDICT is of." [verdict]
+  (= :success (connection-level-tone (verdict :level))))
+
+(defn connection-identity-tone
+  "The footer's model name's colour for TARGET: green when private, red
+  when not, nil while measured or when it could not be, and when it is
+  private but one of OTHERS (side/other-readers), who may read a prompt
+  too, is not."
+  [target &opt others]
+  (def check (connection-checks [(get target "provider") (get target "model")]))
+  (when (dictionary? check)
+    (unless (and (ours? check) (some |(not (ours? (verdict-now ($ 1)))) (or others [])))
+      (connection-level-tone (check :level)))))
+
+(def reader-phrases
+  "What goes to each of side/other-readers, as its /privacy line starts."
+  {:auxiliary "Titles and side calls go to " :reflection "The notes on each turn are written by "
+   :backup "When the model fails, the whole session goes to " :decider "Prompts are judged by "})
 
 (defn connection-dialog-rows
-  "The /privacy box's rows for TARGET: [{:label :mark :mark-tone :tone :heading}]."
-  [target]
+  "The /privacy box's rows for TARGET: [{:label :mark :mark-tone :tone :heading}],
+  a line for each of OTHERS, who may read a prompt too, after its own.  WAITING heads them while TARGET itself is not
+  measured; nil then when there are none."
+  [target &opt others waiting]
+  (def others (or others []))
   (def key [(get target "provider") (get target "model")])
   (def check (connection-checks key))
-  (when (dictionary? check)
+  (defn line [mark text]
+    {:heading true :label text :wrap true
+     :mark (case mark :ok "✓" :no "✗" :claim "?" " ")
+     :mark-tone (case mark :ok :success :no :danger :claim :tool :muted)
+     :tone (and (nil? mark) :muted)})
+  (def seen (seq [[role t] :in others] [role t (verdict-now t)]))
+  (def elsewhere (some |(not (ours? ($ 2))) seen))
+  (def rows
+    (seq [[role t v] :in seen]
+      # NODECODE's own is private only as measured: Cloudflare may stand before it.
+      (line (cond (not (ours? v)) :no (or (= :local (v :level)) (v :at)) :ok :claim)
+            (string (reader-phrases role) (t "model") " · " (or (v :name) (t "provider"))
+                    (if (= :plain (v :level)) ", not encrypted" "")))))
+  (if (dictionary? check)
     [{:heading true :tone (connection-level-tone (check :level)) :wrap true
       # The verdict leads: it is what the box is for; a narrow box wraps
       # it at its parts, as the rows under it.
       :label (string/join [(check :label) ;(if (key 1) [(key 1)] []) (check :name)] " · ")}
      ;(seq [[mark text] :in (check :rows)]
-        {:heading true :label text :wrap true
-         :mark (case mark :ok "✓" :no "✗" :claim "?" " ")
-         :mark-tone (case mark :ok :success :no :danger :claim :tool :muted)
-         :tone (and (nil? mark) :muted)})]))
+        (line mark (if (and elsewhere (= :local (check :level)))
+                     (string/replace "Stays" "The main model stays" text) text)))
+     ;rows]
+    (when (and waiting (not (empty? rows)))
+      [{:heading true :wrap true :label waiting} ;rows])))

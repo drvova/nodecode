@@ -5659,7 +5659,7 @@ print(json.dumps(res))
   (def lane commands/lane-call)
   (def admin commands/admin-call)
   (def api commands/api-call)
-  (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "1" "pid" 1 "cells" ""}})))
+  (set commands/lane-call (fn [model msg then & _] (then model {"response" {"version" "1" "pid" 1 "cells" ""}})))
   (set commands/admin-call (fn [model verb args then] (then model "" nil)))
   (set commands/api-call (fn [model method path body then] (then model @{})))
   (each open [commands/open-privacy-dialog commands/open-status-dialog]

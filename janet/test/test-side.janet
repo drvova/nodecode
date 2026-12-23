@@ -116,4 +116,33 @@
   (check (nil? (get-in organism/state [:notices "effort-auto"])) "an answer clears the notice")
   (side/select-decider-model nil))
 
+(deftest "who else reads a prompt: each configured model it can reach, and none that is never asked"
+  (defn others [&opt m] (map (fn [[role t]] [role (t "provider") (t "model")])
+                             (side/other-readers {"provider" "mock" "model" (or m "m1")})))
+  (check (empty? (others)) "the main model alone")
+  (config/set-in! ["general" "auxiliary_model"] @{"provider" "auxp" "model" "cheap"})
+  (config/set-in! ["experience"] @{"provider" "auxp" "model" "notes"})
+  (config/set-in! ["failover"] @{"chain" [{"provider" "mock" "model" "m1"} {"provider" "auxp" "model" "spare"}
+                                           {"provider" "nowhere" "model" "x"} {"provider" "auxp"}]})
+  (config/set-in! ["general" "decider_model"] @{"provider" "djev" "model" "dgemma"})
+  (check (deep= @[[:auxiliary "auxp" "cheap"] [:reflection "auxp" "notes"] [:backup "auxp" "spare"] [:decider "djev" "dgemma"]]
+                (others))
+         (string/format "%j" (others)))
+  (check (= (aux :url) (get-in (side/other-readers {"provider" "mock" "model" "m1"}) [0 1 "spec" "base_url"])) "each with its address")
+  (check (deep= [:backup "mock" "m1"] ((others "m2") 2)) "a session on another model may fall back to this one")
+  (config/set-in! ["failover" "on"] [])
+  (config/set-in! ["experience" "reflect"] "off")
+  (check (deep= @[:auxiliary :decider] (map first (others))) "every trigger off, no backup is asked; no reflection, no notes")
+  (each path [["general" "auxiliary_model"] ["general" "decider_model"] ["failover"] ["experience"]] (config/set-in! path nil)))
+
+(deftest "a pick of who does the side work, or decides, has every shell read its target again"
+  (def heard @[])
+  (def unhear (organism/on-live (fn [p & _] (array/push heard (p "type")))))
+  (side/select-auxiliary-model "cheap" :provider "auxp")
+  (side/select-auxiliary-model nil)
+  (side/select-decider-model "djev")
+  (side/select-decider-model nil)
+  (unhear)
+  (check (= 4 (length (filter |(= "model_changed" $) heard))) (string/format "%j" heard)))
+
 (finish)

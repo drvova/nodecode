@@ -175,18 +175,25 @@
     (when-let [d (find |(= (string/ascii-lower ($ :id)) (string/ascii-lower id)) (decider-choices))]
       (merge d {:model (or (pin "model") (d :model))}))))
 
+(defn- tell-shells
+  "Have every attached shell read what a prompt runs on again: who reads one
+  moved."
+  []
+  (organism/publish @{"type" "model_changed"}))
+
 (defn select-decider-model
   "Pin decider ID -- MODEL, else its own -- as general.decider_model; a nil
   ID takes the pin out. An ID no decider has is refused before anything
   moves. Returns [ID MODEL]."
   [id &named model]
   (if (nil? id)
-    (do (config/set-in! ["general" "decider_model"] nil) [nil nil])
+    (do (config/set-in! ["general" "decider_model"] nil) (tell-shells) [nil nil])
     (let [d (or (find |(= (string/ascii-lower ($ 0)) (string/ascii-lower id)) deciders)
                 (error (string id " is no decider; the deciders are " (string/join (map first deciders) ", "))))
           m (or model (d 2))]
       (config/set-in! ["general" "decider_model"] nil)
       (config/set-in! ["general" "decider_model"] @{"provider" (d 0) "model" m})
+      (tell-shells)
       [(d 0) m])))
 
 (defn local-address?
@@ -220,6 +227,32 @@
   (def answers (get (try (json/decode (string (r :body))) ([_] nil)) "answers"))
   (unless (dictionary? answers) (error (string "decider " (d :id) "/" (d :model) " answered no answers")))
   answers)
+
+# ------------------------------------------------- where a prompt can go
+
+(defn other-readers
+  "Where else a prompt sent to MAIN, a target, or a part of one, goes or can
+  go as the config stands: [ROLE TARGET] each, MAIN itself left out.
+  :auxiliary reads what a side call is told of a session (its title, a
+  recap); :reflection, the experience section's own model, reads a turn
+  again; a :backup is sent the whole session when the model asked fails,
+  unless every trigger is off; :decider judges a prompt.  One whose provider
+  is not set up is never asked, and not named.  The one answer to who reads
+  a prompt: /privacy and the footer's colour go by it."
+  [main]
+  (defn pinned [role pin]
+    (def t (provider/target {"provider" (pin "provider") "model" (pin "model")}))
+    (if (t "unconfigured") [] [[role t]]))
+  (def notes (config/get-in ["experience"]))
+  (defn same? [t] (all |(= (get t $) (get main $)) ["provider" "model"]))
+  (filter |(not (same? ($ 1)))
+          [;(if-let [pin (pin-of "auxiliary_model")] (pinned :auxiliary pin) [])
+           ;(if (and (dictionary? notes) (not= "off" (notes "reflect")) (notes "provider") (notes "model")
+                     (not= false (config/get-in ["cells" "experience" "enabled"])))
+              (pinned :reflection notes) [])
+           ;(if (empty? (provider/failover-triggers)) [] (map |[:backup $] (provider/backup-targets)))
+           ;(if-let [d (decider-model)]
+              [[:decider {"provider" (d :id) "model" (d :model) "spec" {"base_url" (d :base) "proxy" (d :proxy)}}]] [])]))
 
 # ----------------------------------------------------------- effort routing
 
@@ -266,7 +299,7 @@
   DROPPED the rung set before that MODEL lacks."
   [model &named provider effort effort-given]
   (if (nil? model)
-    (do (config/set-in! ["general" "auxiliary_model"] nil) [nil nil])
+    (do (config/set-in! ["general" "auxiliary_model"] nil) (tell-shells) [nil nil])
     (let [p (or provider ((provider/target) "provider"))
           t (provider/target {"provider" p "model" model})]
       (when (or (nil? p) (nil? (t "spec")))
@@ -281,6 +314,7 @@
       (config/set-in! ["general" "auxiliary_model"] nil)
       (config/set-in! ["general" "auxiliary_model"]
                       (merge @{"provider" p "model" model} (if e {"effort" e} {})))
+      (tell-shells)
       [p model dropped])))
 
 (registry/defl effort-rubrics

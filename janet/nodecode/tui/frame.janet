@@ -685,7 +685,7 @@
   (def band (transcript-band model text-width bg))
   # Short windows keep the footer too, in the first of their two last rows:
   # without the model's name nothing says the shell is alive.
-  (def footer (paint/footer-bar model width :connection-tone (connection/connection-identity-tone (model :target))))
+  (def footer (paint/footer-bar model width :connection-tone (connection/connection-identity-tone (model :target) (model :other-readers))))
   (def status-line (when footed (paint/status-line-bar model width)))
   (def composer-part (or panel (composer/composer-rows model width height bg)))
   (defn blank [] (layout/space :height 1))

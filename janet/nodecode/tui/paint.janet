@@ -31,6 +31,7 @@
 (import ../util)
 (import ../config)
 (import ../provider)
+(import ../side)
 (import ../context)
 (import ../organism)
 (import ../generations)
@@ -328,6 +329,7 @@
   whether the shell restarted."
   [model t]
   (put model :target t)
+  (put model :other-readers (try (side/other-readers t) ([_] [])))
   (connection/check-connection t (fn [] (when-let [prog (model :program)]
                                           (program/send prog @{:type :connection-checked})))))
 
@@ -338,7 +340,7 @@
   session's own, as the gateway binds it: a model /models pinned to the
   session stays its model when /settings moves the default.  Without one,
   or when the gateway's read fails, it is the default's; a read that fails
-  keeps the one held."
+  keeps the one held.  The others who may read a prompt are read with it."
   [model]
   (defn local [] (take-target model (try (provider/target) ([_] (model :target)))))
   (def sid (m/session-id model))
@@ -352,6 +354,12 @@
                                                             "effort" (when (v "effort_set") (v "effort"))})
                                           ([_] (model :target)))))))
     (local)))
+
+(defn follow-config
+  "Read the target again where the gateway answers: config.jsonc may have
+  been edited since by hand, which no model_changed tells of."
+  [model]
+  (when (and (model :client) (not (model :disconnected))) (refresh-target model)))
 
 (defn footer-identity
   "[provider model effort state] of the target the next turn runs on, state

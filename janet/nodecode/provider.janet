@@ -368,7 +368,7 @@
   (def o (map scan-number (string/split "." host)))
   (and (not (empty? host))
        (truthy?
-         (or (index-of host ["localhost" "::1"])
+         (or (index-of host ["localhost" "::1" "0.0.0.0"])
              (some |(string/has-suffix? $ host) [".localhost" ".local" ".ts.net"])
              (and (string/find ":" host) (index-of (string/slice host 0 (min 2 (length host))) ["fc" "fd"]))
              (and (= 4 (length o)) (all number? o)
@@ -2135,6 +2135,16 @@
   []
   (filter dictionary? (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) [])))
 
+(defn backup-targets
+  "The targets of the backups that can be asked, in the chain's order, at
+  EFFORT: one that lacks a part, or whose provider is not set up, is
+  skipped."
+  [&opt effort]
+  (seq [b :in (backup-chain) :unless (backup-flaw b)
+        :let [t (target {"provider" (b "provider") "model" (b "model") "effort" effort})]
+        :unless (t "unconfigured")]
+    t))
+
 (registry/defl complete
   "Stream one assistant message for SYSTEM, MESSAGES and TOOLS on target T,
   climbing the retry ladder, then the backup models. ON-EVENT receives
@@ -2146,10 +2156,7 @@
   evicts and asks again (upstream's overflow arm precedes the chain)."
   [t system messages tools on-delta &named on-event session recovers]
   (def on-event (or on-event (fn [_])))
-  (def targets @[t])
-  (each b (filter |(not (backup-flaw $)) (backup-chain))
-    (def bt (target {"provider" (b "provider") "model" (b "model") "effort" (t "effort")}))
-    (unless (bt "unconfigured") (array/push targets bt)))
+  (def targets @[t ;(backup-targets (t "effort"))])
   # Images a provider refused twice stay withheld, their note in place.
   (def refused (get refused-images session))
   (var messages (if (and refused (not (empty? refused)))

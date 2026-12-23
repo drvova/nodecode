@@ -1909,6 +1909,8 @@
                                       (map |@{"provider" (string/trim ($ "provider")) "model" (string/trim ($ "model"))} chain)))
                     (when on
                       (config/set-in! ["failover" "on"] (filter |(index-of $ on) ids)))
+                    # Who a prompt can reach moved: the shells' footers follow.
+                    (broadcast-model-changed)
                     (failover-json))
            (error-response 405 "method_not_allowed" "failover is a GET or a POST"))))
 

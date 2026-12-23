@@ -14,6 +14,7 @@
 (import /nodecode/util)
 (import /nodecode/paths)
 (import /nodecode/config)
+(import /nodecode/provider)
 (import /nodecode/generations)
 (import /nodecode/term/message :as msg)
 (import /nodecode/term/program)
@@ -7404,5 +7405,69 @@
   (def p (program/make-program model :update frame/update :view (fn [_] nil) :join frame/join-typing))
   (program/handle-messages p [;(keys-of "abcd") (msg/key :left) (msg/key :backspace) ;(keys-of "xyz") (msg/key "a" :mod msg/mod-ctrl) ;(keys-of "12")])
   (check (= "12abxyzd" (composer-value model)) (composer-value model)))
+
+(deftest "/privacy names every model a prompt can reach, and says a machine keeps it only when each one does"
+  (def before (map |(config/get-in $) [["general"] ["failover"] ["providers"]]))
+  (config/set-in! ["providers" "here"] @{"sdk" "openai-completions" "base_url" "http://127.0.0.1:9/v1"})
+  (config/set-in! ["providers" "there"] @{"sdk" "anthropic" "base_url" "https://api.anthropic.com/v1" "api_key" "k-told-no-one"})
+  (config/set-in! ["general" "default_model"] @{"provider" "here" "model" "mine"})
+  (put connection/connection-checks ["here" "mine"] nil)
+  (put connection/connection-checks ["there" "far"] :checking) # nothing is dialled here
+  (connection/check-connection (provider/target))
+  (wait-until |(dictionary? (connection/connection-checks ["here" "mine"])) 5)
+  (defn said []
+    (def model (frame-model 100 30))
+    (paint/refresh-target model)
+    (commands/open-privacy-dialog model)
+    (def rows (map |[($ :mark) ($ :label)] ((dialog/current model) :rows)))
+    [rows (connection/connection-identity-tone (model :target) (model :other-readers))])
+  (def [alone green] (said))
+  (check (deep= ["✓" "Stays on your machine or network"] (last alone)) (string/format "%q" alone))
+  (check (= :success green) "all of it here: green")
+  # A side model elsewhere is told what the session is about.
+  (config/set-in! ["general" "auxiliary_model"] @{"provider" "there" "model" "far"})
+  (def [aux tone] (said))
+  (check (deep= ["✓" "The main model stays on your machine or network"] (aux 1)) (string/format "%q" aux))
+  (check (deep= ["✗" "Titles and side calls go to far · Anthropic"] (aux 2)) (string/format "%q" aux))
+  (check (nil? tone) "no green for a prompt others may read")
+  (config/set-in! ["general" "auxiliary_model"] nil)
+  # So is a backup, all of it, on an outage.
+  (config/set-in! ["failover" "chain"] [{"provider" "here" "model" "spare"} {"provider" "there" "model" "far"}])
+  (def [backed _] (said))
+  (check (deep= @[["✓" "The main model stays on your machine or network"]
+                  ["✓" "When the model fails, the whole session goes to spare · 127.0.0.1"]
+                  ["✗" "When the model fails, the whole session goes to far · Anthropic"]]
+                (array/slice backed 1))
+         (string/format "%q" backed))
+  # Not measured yet, or never, the main model hides none of them.
+  (put connection/connection-checks ["here" "mine"] :checking)
+  (def [unread _] (said))
+  (check (= "Checking…" (get-in unread [0 1])) (string/format "%q" unread))
+  (check (= "When the model fails, the whole session goes to far · Anthropic" (get-in unread [2 1])) (string/format "%q" unread))
+  (each k [["here" "mine"] ["there" "far"]] (put connection/connection-checks k nil))
+  (eachp [i path] [["general"] ["failover"] ["providers"]] (config/set-in! path (before i))))
+
+(deftest "a provider's own proxy, or one the environment names, takes a prompt off this machine; a proxy's password is never said"
+  (def was (os/getenv "HTTPS_PROXY"))
+  (def facts (connection/endpoint-facts "http://127.0.0.1:9/v1" "http://me:s3cret@proxy.example:3128"))
+  (def v (connection/connection-verdict "here" facts))
+  (check (not= :local (v :level)) (string/format "%q" v))
+  (check (find |(string/find "proxy.example:3128" ($ 1)) (v :rows)) (string/format "%q" (v :rows)))
+  (check (not (string/find "s3cret" (string/format "%q" v))) "nor its password")
+  (check (= :local ((connection/connection-verdict "here" (connection/endpoint-facts "http://127.0.0.1:9/v1")) :level)))
+  (os/setenv "HTTPS_PROXY" "me:s3cret@proxy.example:3128")
+  (check (= "proxy.example:3128" ((connection/endpoint-facts "https://llm.example/v1") :proxy)))
+  (os/setenv "HTTPS_PROXY" was)
+  (check (not= :local ((connection/connection-verdict "x" (connection/endpoint-facts "http://10.example.com/v1")) :level))
+         "a name that only starts as a private address does is no machine of ours"))
+
+(deftest "a provider moved to another address under a running shell is measured again, never read as where it was"
+  (def key ["p-moved" "m"])
+  (defn at [url] {"provider" "p-moved" "model" "m" "spec" {"base_url" url}})
+  (connection/check-connection (at "http://127.0.0.1:9/v1"))
+  (check (wait-until |(= :local (get (connection/connection-checks key) :level)) 5))
+  (connection/check-connection (at "http://plain.example/v1"))
+  (check (wait-until |(= :plain (get (connection/connection-checks key) :level)) 5) (string/format "%q" (connection/connection-checks key)))
+  (put connection/connection-checks key nil))
 
 (finish)

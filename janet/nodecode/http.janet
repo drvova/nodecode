@@ -168,14 +168,19 @@
     (net/close sock)
     (error (string "proxy refused CONNECT to " (u :host) ": " (util/first-line head)))))
 
+(defn proxy-taken
+  "The proxy URL a request to U goes through, nil for none: OWN, a
+  provider's, which carries http and https; else the environment's, which
+  carries https only."
+  [u &opt own]
+  (if (util/blank? own) (when (u :tls) (proxy-for (u :host) true)) own))
+
 (defn connect
   "A transport to the URL's origin: through PROXY (a provider's own,
   http:// or socks5://) when given, else through the proxy the environment
   names for it. TLS is verified end to end either way."
   [u &opt proxy]
-  # The environment's proxy carries https only, as before; a provider's own
-  # carries both.
-  (def proxy (if (util/blank? proxy) (when (u :tls) (proxy-for (u :host) true)) proxy))
+  (def proxy (proxy-taken u proxy))
   (def scheme (when proxy (when-let [i (string/find "://" proxy)] (string/ascii-lower (string/slice proxy 0 i)))))
   (def socks (and scheme (string/has-prefix? "socks5" scheme)))
   # The proxy's own address, read as an http URL whatever its scheme.
