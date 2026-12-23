@@ -1830,17 +1830,19 @@
               `(%fn-source ,code ,(nested-source path) ,(captures-getter env code))))]
       [else (lower-fn/pos form env)]))
   ;; The source-thunk of root, the top-level form being lowered as a function, is a variable that
-  ;; the functions of the form share, set before the form (lower-body*): #(variable root scope), or #f.
-  (define top-source #f)
+  ;; the functions of the form share, set before the form (lower-body*).
+  (define-record-type top-source (fields var root env renames (mutable made?)))
+  (define form-source #f)   ; that of the form, or #f
   (define (top-source-thunk root)
-    (unless top-source (set! top-source (vector (embed-var!) root (ct-scope embed-env))))
-    `(lambda () (,(vector-ref top-source 0))))
-  ;; Its code is made when the form is lowered, whose macros are expanded then.
-  (define (top-source-code)
-    (if top-source
-        `((%fn-src-set! ,(vector-ref top-source 0)
-                        ,(in-scope (vector-ref top-source 2) (lambda () (source-thunk (vector-ref top-source 1) embed-env)))))
-        '()))
+    (unless form-source (set! form-source (make-top-source (embed-var!) root embed-env (hashtable-copy renames #t) #f)))
+    `(lambda () (,(top-source-var form-source))))
+  ;; Makes its code, once the form is lowered, whose macros are expanded then.
+  (define (make-form-source!)
+    (when (and form-source (not (top-source-made? form-source)))
+      (top-source-made?-set! form-source #t)
+      (let ([thunk (fluid-let ([renames (top-source-renames form-source)])
+                     (source-thunk (top-source-root form-source) (top-source-env form-source)))])
+        (set! embed-code (cons `(%fn-src-set! ,(top-source-var form-source) ,thunk) embed-code)))))
   ;; The source of a function nested in the one %fn-src gives: that one's, with the path to it.
   (define (nested-source path)
     `(lambda () (let ([s (%fn-src)]) (and s (append s '(,path))))))
@@ -3196,7 +3198,8 @@
        (set! evals-seen? #t)
        (lower-body* forms (entries-env env) top?)]
       [else
-       ;; The assignments macros made while the form before this one was expanded.
+       ;; The form before this one is lowered. The assignments macros made while it was expanded.
+       (make-form-source!)
        (ct-replay!)
        (when (= upscope-depth 0) (note-output!))
        ;; The program's variables for values embedded in this form are set before it, and the
@@ -3207,7 +3210,7 @@
                           (make-guard-record env '() '() '() '() '() '() (make-eq-hashtable)))]
               [lower-form
                (lambda ()
-                (fluid-let ([embed-env env] [embed-code '()] [const-pool '()] [top-source #f] [form-entries (if (= upscope-depth 0) '() form-entries)]
+                (fluid-let ([embed-env env] [embed-code '()] [const-pool '()] [form-source #f] [form-entries (if (= upscope-depth 0) '() form-entries)]
                             [cur-form (cond [form? (cons fn-source-file (form-place (car forms)))] [(= upscope-depth 0) #f] [else cur-form])]
                             [form-guard (if (= upscope-depth 0) guard form-guard)])
                   (when guard
@@ -3221,11 +3224,11 @@
                          [rest (and guard (not dynamic?) (run-source-code forms #t))]
                          [code (if dynamic? (lower-dynamic forms env) (lower-body/form forms env top?))])
                     (when (or (null? forms) (null? (cdr forms))) (ct-replay!))
-                    (let* ([source (top-source-code)]
-                           [before (append (cond [hoisting '()]
+                    (make-form-source!)
+                    (let* ([before (append (cond [hoisting '()]
                                                  [ref-vars? (set! early-code (append (reverse hoist-code) early-code)) '()]
                                                  [else (reverse hoist-code)])
-                                           (reverse embed-code) source)]
+                                           (reverse embed-code))]
                            [code (if (null? before) code `(begin ,@before ,code))]
                            [code (if rest (guarded guard scope code rest) code)])
                       (if (null? check) code `(begin ,@check ,code))))))])
