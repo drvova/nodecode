@@ -2288,30 +2288,31 @@
 
 (defn join-typing
   "The program's JOIN: [KEY N], one key press that types what the N from I in
-  MESSAGES do, for characters typed on in a draft, or in a dialog's search
-  that has no room for them; nil where each is folded by itself: the first
-  of them, and any with a meaning of its own there (a dialog's, a
-  selection's, a key binding's)."
+  MESSAGES do, for characters typed on in a draft, or in a dialog where they
+  are one edit or one refusal (dialog/takes-runs?); nil where each is folded
+  by itself: the first of them, and any with a meaning of its own there (a
+  dialog's, a selection's, a key binding's)."
   [model messages i]
   (defn types? [k] (and (msg/is? k :key) (= 0 (k :mod)) (field/printable? (k :code))))
+  (def d (model :dialog))
   (when (and (pos? i) (types? (messages (dec i))) (types? (messages i))
-             (if-let [d (model :dialog)]
-               (and (dialog/search-full? d) (not (d :step)) (not (d :type-through)))
+             (if d (dialog/takes-runs? d)
                (and (not (model :select)) (not (get (m/top-overlay model) :key))
                     (not (editor/empty-editor? (model :editor))))))
     (def keymap (model :keymap))
     (def plain @{})
-    # A space may act on the dialog's row.
-    (when-let [d (model :dialog)] (when (or (d :on-space) (d :on-toggle)) (put plain " " false)))
     (defn plain? [code]
       (when (nil? (plain code))
-        (put plain code (not (some |(and (indexed? $) (find |(and (dictionary? $) (keys/key-chord-matches? $ code 0)) $)) keymap))))
+        (put plain code (not (or (and d (dialog/acts-when-typed? d code))
+                                 (some |(and (indexed? $) (find |(and (dictionary? $) (keys/key-chord-matches? $ code 0)) $)) keymap)))))
       (plain code))
     (var end i)
     (while (and (< end (length messages)) (types? (messages end)) (plain? ((messages end) :code))) (++ end))
     (when (> (- end i) 1)
       (def keys (array/slice messages i end))
-      [(merge (first keys) {:text (string/join (map |(if (empty? ($ :text)) ($ :code) ($ :text)) keys))}) (length keys)])))
+      # Its code is the whole run: no one character of it is taken for a key.
+      (def typed (string/join (map |(if (empty? ($ :text)) ($ :code) ($ :text)) keys)))
+      [(merge (first keys) {:code typed :text typed}) (length keys)])))
 
 # The light's clock: a place whose old words have gone out, or a glowing
 # mark, is a render; a moving ember, fade or glint is the frame's paint.

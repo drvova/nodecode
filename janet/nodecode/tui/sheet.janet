@@ -177,7 +177,7 @@
                      (and alt (index-of code ["b" "f" "d"]))
                      (and (not (sheet :stacked)) (index-of code [:left :right])))))
     (def f @{:text query :caret (query-caret sheet)})
-    (dialog/type-into model sheet f code (dialog/search-room query keys/max-dialog-search-chars) :ctrl ctrl :alt alt)
+    (dialog/type-into model sheet f code keys/max-dialog-search-chars :ctrl ctrl :alt alt :search true)
     (unless (= (f :text) query) (search (f :text)))
     (put sheet :query-caret [(sheet :query) (f :caret)])
     true))
@@ -772,7 +772,7 @@
   (put sheet :key list-sheet-key)
   (put sheet :paste (fn [model sheet line]
                       (def f @{:text (sheet :query) :caret (query-caret sheet)})
-                      (dialog/paste-search model sheet f line keys/max-dialog-search-chars)
+                      (dialog/insert-said model sheet f line keys/max-dialog-search-chars :search true :pasted true)
                       (list-sheet-search sheet (f :text))
                       (put sheet :query-caret [(sheet :query) (f :caret)])))
   (put sheet :wheel (fn [model sheet delta x y]

@@ -631,15 +631,6 @@
   (composer/show-status model (string (if pasted "Pasted text cut: this" "This") " field holds at most " (util/grouped most) " characters")
                         :about dialog))
 
-(defn type-into
-  "One key against F, a field of DIALOG's held to MOST characters
-  (ui/field/key); a character there is no room for is said."
-  [model dialog f code most &named ctrl alt]
-  (def before (f :text))
-  (when (field/key f code :ctrl ctrl :alt alt :max most)
-    (when (and (= before (f :text)) (field/printable? code :ctrl ctrl :alt alt)) (say-field-full model dialog most))
-    true))
-
 (defn- command-line? [line]
   (when-let [[name] (slash/parse-slash-input line)]
     (or (m/slash-commands name) (slash/known-name? name))))
@@ -650,13 +641,52 @@
   [text most]
   (if (command-line? text) math/inf most))
 
-(defn search-full?
-  "Whether DIALOG's search has room for no character more, so that one typed
-  there changes nothing."
+(defn insert-held
+  "TEXT put in the field F (ui/field) at its caret, as much of it as leaves
+  F at most MOST characters.  Whether some of it was cut."
+  [f text most]
+  (def fits (util/clip-chars text (max 0 (- most (util/char-count (f :text))))))
+  (field/insert f fits)
+  (< (length fits) (length text)))
+
+(defn insert-said
+  "TEXT put in F, a field of DIALOG's held to MOST characters -- its SEARCH
+  so unless TEXT makes a command's line there (search-room); a cut is said,
+  as a paste's when PASTED."
+  [model dialog f text most &named search pasted]
+  (def room (if search (search-room ((field/insert (merge f) text) :text) most) most))
+  (when (insert-held f text room) (say-field-full model dialog most pasted)))
+
+(defn type-into
+  "One key against F, a field of DIALOG's held to MOST characters, or its
+  SEARCH (insert-said): what CODE types, a character or a run of them
+  (takes-runs?), else an edit (ui/field/key)."
+  [model dialog f code most &named ctrl alt search]
+  (if (field/printable? code :ctrl ctrl :alt alt)
+    (do (insert-said model dialog f code most :search search) true)
+    (field/key f code :ctrl ctrl :alt alt)))
+
+(defn takes-runs?
+  "Whether characters typed on in DIALOG do there together what they do one
+  by one: a field's or a search's text, or, in a list with no search that
+  has refused the ones before them, a refusal.  None is a letter that acts
+  (a sheet's, while its search is empty), a question's number, or typing
+  that goes through to the composer."
   [dialog]
-  (def search (or (dialog :search) ""))
-  (and (dialog :searchable) (not (sheet? dialog))
-       (>= (util/char-count search) (search-room search (dialog :search-max)))))
+  (truthy? (cond (dialog :type-through) false
+                 (sheet? dialog) (pos? (length (or (dialog :query) "")))
+                 (dialog :input-label) true
+                 (dialog :searchable) (not (dialog :numbered))
+                 (and (dialog :typed-aside) (not (dialog :by-number))))))
+
+(defn acts-when-typed?
+  "Whether the character CODE may act on DIALOG's highlighted row rather
+  than be typed: a space that marks or switches it, a list's i for its
+  detail.  In a field none does."
+  [dialog code]
+  (truthy? (cond (dialog :input-label) false
+                 (= code " ") (or (dialog :on-space) (dialog :on-toggle))
+                 (index-of code ["i" "I"]) (and (dialog :on-detail) (not (dialog :searchable))))))
 
 (defn picker-search-key
   "One key against DIALOG's search at its caret (ui/field): Left/Right
@@ -666,7 +696,7 @@
   [model dialog code &named ctrl alt]
   (def search (or (dialog :search) ""))
   (def f @{:text search :caret (picker-search-caret dialog)})
-  (when (type-into model dialog f code (search-room search (dialog :search-max)) :ctrl ctrl :alt alt)
+  (when (type-into model dialog f code (dialog :search-max) :ctrl ctrl :alt alt :search true)
     (unless (= (f :text) search) (picker-search-mutate dialog (f :text)))
     (put dialog :search-caret [(dialog :search) (f :caret)])
     true))
@@ -1485,21 +1515,6 @@
     (when (dialog :input-secret) (put f :caret (length (f :text))))
     (input-take dialog f)
     true))
-
-(defn insert-held
-  "TEXT put in the field F (ui/field) at its caret, as much of it as leaves
-  F at most MOST characters.  Whether some of it was cut."
-  [f text most]
-  (def fits (util/clip-chars text (max 0 (- most (util/char-count (f :text))))))
-  (field/insert f fits)
-  (< (length fits) (length text)))
-
-(defn paste-search
-  "TEXT pasted in F, DIALOG's search, held to MOST characters unless it
-  makes a command's line there (search-room); a cut is said."
-  [model dialog f text most]
-  (def whole (field/insert (merge f) text))
-  (when (insert-held f text (search-room (whole :text) most)) (say-field-full model dialog most true)))
 
 (defn pasted-line
   "Pasted TEXT as the one line a field takes: its lines joined with a space,
@@ -3279,7 +3294,7 @@
       (do (when (dialog-input-insert dialog line) (say-field-full model dialog (dialog :input-max) true)) true)
       (not (dialog :searchable)) (do (put dialog :by-number nil) (refuse-typing model dialog) nil)
       (let [f @{:text (or (dialog :search) "") :caret (picker-search-caret dialog)}]
-        (paste-search model dialog f line (dialog :search-max))
+        (insert-said model dialog f line (dialog :search-max) :search true :pasted true)
         (picker-search-mutate dialog (f :text))
         (put dialog :search-caret [(dialog :search) (f :caret)])
         (picker-notify-highlight model dialog)

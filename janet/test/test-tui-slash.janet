@@ -7506,4 +7506,58 @@
   (set paint/api-call paint-api)
   (config/set-in! ["general" "default_model"] before))
 
+(deftest "a run of keys typed into a dialog is one edit, or one refusal, and ends as it does a key at a time"
+  (def chars (peg/compile ~{:tail (range "\x80\xBF") :main (any (<- (+ (* (range "\xC0\xFF") (some :tail)) 1)))}))
+  # \r is Enter, \x1b Esc, \x7f Backspace.
+  (defn keys-of [text]
+    (map |(if-let [named ({"\r" :enter "\x1b" :escape "\x7f" :backspace} $)] (msg/key named) (msg/key $ :text $)) (peg/match chars text)))
+  (defn picker [&keys opts]
+    (fn [model] (dialog/open-picker-dialog model "Pick" (seq [w :in ["aab" "ab c" "zed" "abba"]] (dialog/picker-row :label w :value w))
+                                           (fn [model v] (put model :took v) (string "took " v)) ;(kvs opts))))
+  (defn field [&keys opts]
+    (fn [model] (dialog/open-picker-dialog model "Rename" [] nil :input-label "Name" ;(kvs opts)
+                                           :on-input (fn [model text] (put model :took text) (dialog/set-dialog model nil)))))
+  (defn sheet [&keys opts]
+    (fn [model] (sheet/open-list-sheet model "Jobs" (seq [w :in ["aab" "ab c" "xed"]] @{:label w}) (fn [item] [["about it" :muted]]) [["esc" "close"]]
+                                       ;(kvs opts))))
+  (defn state [model]
+    (def d (dialog/current model))
+    [(composer-value model) (status-said model) (model :took)
+     (when d [(d :title) (d :input) (d :input-caret) (d :search) (d :search-caret) (d :query) (d :query-caret)
+              (d :selection) (d :sel) (d :marks) (d :by-number) (d :unpicked) (d :typed-aside)])
+     (string/join (map text/strip-escapes (frame/compose-frame model)) "\n")])
+  (def long (string/repeat "words that go on, " 60))
+  (each [name text most setup]
+    [["a field" long 2 (field)]
+     ["a field in Japanese, with emoji" (string/repeat "日本語 👩‍💻 é" 20) 2 (field)]
+     ["a field with less room" long 2 (field :input-max 64)]
+     ["a secret field" long 2 (field :input-secret true)]
+     ["a field over rows a space would mark" long 2 (field :on-toggle (fn [&]))]
+     ["Backspace, then Enter within the run, the rest to the draft" (string long "\x7f\x7fend\rthree four") 9 (field)]
+     ["Esc within the run, the rest to the draft" (string long "\x1bthree four") 5 (field)]
+     ["a list with no search" long 2 (picker)]
+     ["a list with no search: Enter takes nothing, Esc closes" (string long "\rmore\x1bdraft words") 8 (picker)]
+     ["a list whose i opens a detail" "this is it" 10 (picker :on-detail (fn [model v] (put model :took [:detail v]) nil))]
+     ["a list whose space marks" "ab cd ef" 8 (picker :on-toggle (fn [&] nil))]
+     ["a search" long 2 (picker :searchable true)]
+     ["a command typed in a search" (string "/cells " long) 2 (picker :searchable true)]
+     ["a question" (string "say no 2 " long) 2 (picker :numbered true)]
+     ["a question's number, then more" (string "12 of " long) 4 (picker :numbered true)]
+     ["a sheet's search" long 2 (sheet)]
+     ["a sheet whose x acts" "xx xab" 6 (sheet :on-key (fn [model s k] (when (and (= "x" (k :code)) (empty? (s :query)))
+                                                                    (put model :took (inc (or (model :took) 0))))))]]
+    (defn run [join]
+      (def model (frame-model 90 30))
+      (setup model)
+      (frame/compose-frame model)
+      (var folds 0)
+      (def p (program/make-program model :update (fn [model m] (++ folds) (frame/update model m)) :view (fn [_] nil) :join join))
+      (put p :running true)
+      (program/handle-messages p (keys-of text))
+      [(state model) folds])
+    (def [one-by-one _] (run nil))
+    (def [joined folds] (run frame/join-typing))
+    (check (deep= one-by-one joined) (string/format "%s: %q\n%q" name joined one-by-one))
+    (check (<= folds most) (string/format "%s: %d folds for %d keys" name folds (length (keys-of text))))))
+
 (finish)
