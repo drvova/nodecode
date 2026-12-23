@@ -1760,7 +1760,7 @@
            model (fn [model effort]
                    (def was (d :effort-now))
                    (models/apply-effort model effort
-                                        (fn [model answer] (when answer (show model (models/effort-landed-text model effort answer was) :wrap true)))
+                                        (fn [model answer] (when answer (composer/say-late model (models/effort-landed-text model effort answer was))))
                                         :default default :back d))
            :default default))
   nil)
@@ -1805,7 +1805,7 @@
                     (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= word "default") :null word)}
                               (fn [model v] (if (v :error) (refuse (v :error))
                                               (do (paint/refresh-target model)
-                                                (show model (models/effort-landed-text model (if (= word "default") nil word) v was) :wrap true))))))))
+                                                (composer/say-late model (models/effort-landed-text model (if (= word "default") nil word) v was)))))))))
   nil)
 
 # ------------------------------------------------------------------ /evict
@@ -1827,7 +1827,7 @@
                 |(api-call model "POST" (string "/api/gateway/sessions/" sid "/evict") {"percent" percent} $)
                 (fn [model v] (if (v :error)
                                 (let [e (string (v :error))]
-                                  (show model (util/capitalized e) :error-p true))
+                                  (composer/say-late model (util/capitalized e) :error-p true))
                                 (home/evicted model v))))
       nil)))
   nil)
@@ -2079,7 +2079,7 @@
                (waiting/saving model "Switching…" |(admin-call model "image-switch" [name] $)
                                (fn [model text error-p]
                                  (def said (util/capitalized (string/trim text)))
-                                 (if error-p (dialog/back-refused model d said) (show model said :wrap true)))))
+                                 (if error-p (dialog/back-refused model d said) (composer/say-late model said)))))
              nil)
            :searchable true :search-placeholder "Type to search snapshots…" :empty-label "No snapshots yet: /snapshot takes one"
            # Fresh from files is no snapshot: nothing to rename or delete.
@@ -2241,7 +2241,7 @@
     model (string "Delete " name "?")
     [(row :label "Keep it" :value false) (row :label (string "Delete " name) :value true :tone :danger)]
     (fn [model yes]
-      (when yes (waiting/saving model (string "Deleting " name "…") |(admin-call model "image-delete" [name] $) (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p))))
+      (when yes (waiting/saving model (string "Deleting " name "…") |(admin-call model "image-delete" [name] $) (fn [model text error-p] (composer/say-late model (util/capitalized (string/trim text)) :error-p error-p))))
       nil)))
 
 (defn- fallback [model line]
@@ -2251,7 +2251,7 @@
   "/snapshots fresh (or switch fresh) typed: as the picker's Fresh from files
   row, the organism asked to run the folder; its answer, or why not, shown."
   [model]
-  (admin-call model "image-switch" [] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p :wrap true))))
+  (admin-call model "image-switch" [] (fn [model text error-p] (composer/say-late model (util/capitalized (string/trim text)) :error-p error-p))))
 
 (defn- snapshot-verb-typed
   "/snapshots switch|restore|delete|rename typed with WORDS: the names
@@ -2296,9 +2296,9 @@
         (admin-call model "image-rename" [name new]
                     (fn [model out error-p]
                       (if error-p (refuse model out)
-                        (show model (if (= name new) (string name " keeps its name") (string "Renamed " name " to " new))))))))
+                        (composer/say-late model (if (= name new) (string name " keeps its name") (string "Renamed " name " to " new))))))))
     (admin-call model (string "image-" verb) [name]
-                (fn [model text error-p] (if error-p (refuse model text) (show model (util/capitalized (string/trim text)) :wrap true))))))
+                (fn [model text error-p] (if error-p (refuse model text) (composer/say-late model (util/capitalized (string/trim text))))))))
 
 (defn- cell-named
   "The row of ROWS, the cells there are, that TYPED names, or nil with
@@ -2639,7 +2639,7 @@
             # The line goes back to fix, as a refused command's does.
             (composer/refuse-line model line (string "Could not export: " why))
             (let [typed (get (export-path-words args here) 0)]
-              (show model (export-notice model v typed) :wrap true)))))))
+              (composer/say-late model (export-notice model v typed))))))))
   nil)
 
 (defn open-export-dialog
@@ -3060,7 +3060,7 @@
                                                                         :near near))
                                       [model nil])))
                 # It ends in the way back: wrapped, never cut before it.
-                "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p :wrap true)))))
+                "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (composer/say-late model (util/capitalized (string/trim text)) :error-p error-p)))))
                 # Words after /exit are a slip, not a reason to lose the session.
                 # With a turn running (here, or in a session left mid-turn) it asks
                 # a second /exit, as Ctrl+Q does:

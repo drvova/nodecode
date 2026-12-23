@@ -7020,4 +7020,56 @@ print(json.dumps(res))
   (check (not (os/stat (util/path-join root "up"))) "which stays gone")
   (net/close server))
 
+(deftest "/export says where the file went under a draft typed before it was written"
+  (def typed (ev/chan 1))
+  (def body "# the session\n")
+  (def server (net/server "127.0.0.1" "0"
+                          (fn [conn]
+                            (defer (net/close conn)
+                              (def buf @"")
+                              (while (and (not (string/find "\r\n\r\n" buf)) (net/read conn 4096 buf)))
+                              (ev/take typed)
+                              (net/write conn (string "HTTP/1.1 200 OK\r\nContent-Length: " (length body) "\r\nConnection: close\r\n\r\n" body))))))
+  (def box (mailbox/new))
+  (def model (frame-model 100 30))
+  (put (model :client) :port (in (net/localname server) 1))
+  (put model :program @{:running true :mailbox box})
+  (put model :session-cwd home-dir)
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (run-line model "/export late/one.md")
+  (type-string model "typed on")
+  (ev/give typed true)
+  (def file (util/path-join home-dir "late/one.md"))
+  (for _ 0 200
+    (while (pos? (mailbox/depth box)) (frame/update model (mailbox/take! box)))
+    (unless (string/find "Exported" (status-said model)) (ev/sleep 0.01)))
+  (check (= body (util/slurp-or file)) "the file is written")
+  (type-string model " still")
+  (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "typed on still" screen) screen)
+  (check (string/find "Exported to ./late/one.md" screen) screen)
+  (net/close server))
+
+(deftest "/evict and /backup say what they came to under a draft typed meanwhile"
+  (def was home/api-call)
+  (var job nil)
+  (def held @[])
+  (set home/api-call (fn [model method path body then & _]
+                       (cond (= method "POST") (array/push held (fn [] (then model @{"evicted_turn_count" 2})))
+                             (string/has-suffix? "/backups" path) (then model @{"job" job}))))
+  (defer (set home/api-call was)
+    (each [begin state said]
+      [[(fn [model] (array/push held |(home/evicted model @{"evicted_turn_count" 2}))) nil "Evicted 2 turns from the context"]
+       [home/run-backup @{"state" "failed" "error" "the disk is full"} "Could not back up this home: the disk is full"]]
+      (set job state)
+      (array/clear held)
+      (def model (frame-model 100 30))
+      (begin model)
+      (type-string model "typed on")
+      (each answer (array/slice held) (answer))
+      (type-string model " still")
+      (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+      (check (string/find "typed on still" screen) screen)
+      (check (string/find said screen) (string said ":\n" screen)))))
+
 (finish)

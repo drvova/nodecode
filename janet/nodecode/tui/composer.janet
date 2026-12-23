@@ -171,10 +171,12 @@
   "TEXT as the answer to something asked a while ago: it shows under what
   has been typed since, and stays there as the typing goes on (or once a
   dialog opened since has closed) until Esc or another status.  TITLE, as
-  show-status's."
-  [model text &named error-p title]
-  (show-status model text :error-p error-p :title title :wrap true
-               :stays (not (unoccupied? model))))
+  show-status's.  ABOUT, the dialog it was asked from: while that one is
+  still open the answer is said there, and goes with it."
+  [model text &named error-p title about]
+  (def there (and about (= about (model :dialog))))
+  (show-status model text :error-p error-p :title title :wrap true :about (when there about)
+               :stays (not (or there (unoccupied? model)))))
 
 (defn note-kept-line
   "The composer holds a command that did not run: the menu stays shut under

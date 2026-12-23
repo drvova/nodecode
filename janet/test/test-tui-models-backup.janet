@@ -2375,4 +2375,44 @@
   (cells/api "POST" "/api/gateway/failover/test" {})
   (check (= 4 (length (mk :requests))) "answered, a new test asks again"))
 
+(deftest "/models: what a backups' test, a switch, an auxiliary model or a decider came to stands under a draft typed since the list was closed"
+  (def was models/api-call)
+  (var held nil)
+  (set models/api-call
+       (fn [model method path body then & _]
+         (defn answer [] (then model (cond (string/has-suffix? "/test" path)
+                                           @{"results" @[@{"provider" "acme" "model" "m1" "ok" false "reason" "HTTP 500"}
+                                                         @{"provider" "acme" "model" "m2" "ok" false "reason" "HTTP 500"}]}
+                                           (= path "/api/gateway/failover")
+                                           @{"chain" @[@{"provider" "acme" "model" "m1"} @{"provider" "acme" "model" "m2"}]
+                                             "triggers" @[@{"id" "rate_limit" "label" "rate limit" "on" true}]}
+                                           (= path "/api/gateway/models")
+                                           @{"models" @[@{"provider" "acme" "model" "m1" "name" "M One"}]}
+                                           (= path "/api/gateway/decider-model")
+                                           @{"provider" "djev" "deciders" @[@{"id" "djev" "name" "Djev" "model" "dgemma" "base_url" "https://d.example.invalid/v1"}]}
+                                           @{"provider" :null})))
+         (if (and held (= method "POST")) (array/push held answer) (answer))))
+  (defer (set models/api-call was)
+    (each [tab label said] [["backup" "Test backups" "0 of 2 backups answered · M One did not: HTTP 500 · m2 did not: HTTP 500"]
+                            ["backup" "✓ rate limit" "Rate limit no longer switches to a backup"]
+                            ["aux" "M One" "Auxiliary model: M One"]
+                            ["decider" "None" "Decider: none; nothing decides"]]
+      (def model (m/make-model :session-id "s-mb-under"))
+      (frame/update model (msg/window-size 100 30))
+      (set held nil)
+      (models/open-models-picker model :tab tab)
+      (highlight model label)
+      (set held @[])
+      (press model :enter)
+      (for _ 0 3 (when (dialog/current model) (press model :escape)))
+      (check (nil? (dialog/current model)) (string label ": the list is closed"))
+      (each c "draft here" (press model (string/from-bytes c)))
+      (def out (array/slice held))
+      (set held nil)
+      (each answer out (answer))
+      (each c " goes on" (press model (string/from-bytes c)))
+      (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+      (check (string/find "draft here goes on" screen) screen)
+      (check (string/find said screen) (string label ":\n" screen)))))
+
 (finish)

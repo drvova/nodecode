@@ -318,7 +318,7 @@
   "An /evict that answered V: said, and the occupancy shown re-counted."
   [model v]
   (def n (v "evicted_turn_count"))
-  (show model (string "Evicted " (util/plural n "turn") " from the context"))
+  (composer/say-late model (string "Evicted " (util/plural n "turn") " from the context"))
   # The newest round counted the evicted turns.
   (when-let [u (get-in model [:state :context-usage])] (put u :stale true))
   (refresh-context-estimate model))
@@ -407,7 +407,7 @@
           (show model "That turn stays: the newest is never evicted"))
         (when through
           (api-call model "POST" (string "/api/gateway/sessions/" sid "/evict") {"through" through}
-                    (fn [model v] (if (v :error) (show model (v :error) :error-p true)
+                    (fn [model v] (if (v :error) (composer/say-late model (v :error) :error-p true)
                                     (do (set back nil) (evicted model v))))))
         nil))
     # The share goes before the count where the title row is narrow.
@@ -780,7 +780,7 @@
   /api/gateway/backups) and say where it went once its job is done."
   [model]
   (show model "Backing up this home…")
-  (defn failed [model why] (show model (string "Could not back up this home: " why) :error-p true))
+  (defn failed [model why] (composer/say-late model (string "Could not back up this home: " why) :error-p true))
   (defn watch [model]
     (api-call model "GET" "/api/gateway/backups" nil
               (fn [model v]
@@ -790,7 +790,7 @@
                   (= "running" (and job (job "state")))
                   (dialog/off-loop model (fn [] (ev/sleep backup-poll-seconds)) (fn [model _] (watch model)))
                   (= "failed" (and job (job "state"))) (failed model (job "error"))
-                  job (show model (backup-done-text v))
+                  job (composer/say-late model (backup-done-text v))
                   (failed model "the organism answered no job")))))
   (api-call model "POST" "/api/gateway/backups" {}
             (fn [model v]
@@ -1417,7 +1417,7 @@
       (when yes
         (show model (string "Bringing " (text/clip-path named (- (composer/status-width model) 15)) " over…"))
         (admin-call model "import" [request true]
-                    (fn [model text error-p] (show model text :error-p error-p :title "/import"))))
+                    (fn [model text error-p] (composer/say-late model text :error-p error-p :title "/import"))))
       nil)
     :kind :import :context (string " " named)
     # A plan taller than the window scrolls: what Import would land is read

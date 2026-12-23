@@ -65,13 +65,6 @@
 (defn- show [model text &named error-p about wrap]
   (composer/show-status model text :error-p error-p :about about :wrap wrap))
 
-(defn- show-pick
-  "Say what a pick landed, SAID: its end is what the user would not
-  otherwise learn (the effort, a backup taken out), so it wraps rather
-  than be cut there."
-  [model said]
-  (show model said :wrap true))
-
 # ------------------------------------------------------------- the key check
 
 (defn local-provider?
@@ -463,7 +456,7 @@
               held (and quiet (not unsaved))]
           (paint/refresh-target model)
           (unless held
-            (show-pick model (string said (if unsaved (string " (not saved: " unsaved ")") ""))))
+            (composer/say-late model (string said (if unsaved (string " (not saved: " unsaved ")") ""))))
           (when then (then model tokens (when held said))))))
     :key key))
 
@@ -864,14 +857,14 @@
     (fn [model v]
       (cond
         (v :error) (dialog/back-refused model list (v :error))
-        (nil? id) (show model "Decider: none; nothing decides")
+        (nil? id) (composer/say-late model "Decider: none; nothing decides")
         (do (def said (string "Decider: " (v "provider") "/" (v "model") " at " (v "base_url")))
-            (show model said)
+            (composer/say-late model said)
             (dialog/off-loop model (fn [] (decider-answers? (v "base_url")))
                              (fn [model up]
                                (unless (= true up)
-                                 (show model (string said ": nothing answers there yet, so judgments go without it")
-                                       :error-p true)))))))))
+                                 (composer/say-late model (string said ": nothing answers there yet, so judgments go without it")
+                                                     :error-p true)))))))))
 
 (defn- unsaved-effort-text
   "What an effort's line adds when the session took it and the default did
@@ -1001,10 +994,10 @@
                      |(api-call model "POST" "/api/gateway/auxiliary-model"
                                 {"provider" p "model" mdl "effort" (or effort :null)} $)
                      (fn [model r]
-                       (if (r :error) (show model (r :error) :error-p true :about (when (open? ladder) ladder))
+                       (if (r :error) (composer/say-late model (r :error) :error-p true :about ladder)
                          (do (when (open? ladder) (dialog/set-dialog model nil) (dialog/leave-chain model))
-                           (show-pick model (string "Auxiliary model: " (or named (string p "/" mdl)) " at "
-                                                    (if (r "effort_set") (r "effort") (string (r "effort") ", its lightest rung")))))))
+                           (composer/say-late model (string "Auxiliary model: " (or named (string p "/" mdl)) " at "
+                                                              (if (r "effort_set") (r "effort") (string (r "effort") ", its lightest rung")))))))
                      :key ladder))
          :aux (or named mdl) :hint "enter select  esc back  ↑↓ navigate"
          :on-cancel (fn [model]
@@ -1027,14 +1020,14 @@
                        (if (= tokens :default) {"model" :null} {"provider" (tokens 0) "model" (tokens 1)}) $)
             (fn [model v]
               (unless (v :error) (take v))
-              (cond (v :error) (show model (v :error) :error-p true :about (when (open?) list))
+              (cond (v :error) (composer/say-late model (v :error) :error-p true :about list)
                     (= tokens :default) (do (when (open?) (close))
-                                          (show model "Auxiliary model: each session's own (Same as main)"))
+                                          (composer/say-late model "Auxiliary model: each session's own (Same as main)"))
                     (let [landed (string "Auxiliary model: " (or name (string/join tokens "/")) (effort-dropped-text v))]
                       (cond
                         # Left while the pick was on its way: only said.
-                        (not (open?)) (show-pick model landed)
-                        (empty? (or (v "efforts") [])) (do (close) (show-pick model landed))
+                        (not (open?)) (composer/say-late model landed)
+                        (empty? (or (v "efforts") [])) (do (close) (composer/say-late model landed))
                         (open-auxiliary-ladder model list tokens name landed)))))
             :key [:aux tokens]))
 
@@ -1051,9 +1044,9 @@
                   (fn [model effort]
                     (apply-effort model effort
                                   (fn [model ok]
-                                    (when ok (show-pick model (string said " · reasoning effort: " (or effort "Default") (unsaved-effort-text ok)))))
+                                    (when ok (composer/say-late model (string said " · reasoning effort: " (or effort "Default") (unsaved-effort-text ok)))))
                                   :back ladder))
-                  :on-cancel (fn [model] (show-pick model said))))
+                  :on-cancel (fn [model] (composer/say-late model said))))
     (composer/say-late model (string said " · /think sets its effort"))))
 
 (set open-models-picker
@@ -1201,9 +1194,9 @@
                         (array/push writes [change done])
                         (when (one? (length writes)) (write-next)))
                       (fn [model v said]
-                        (if (v :error) (show model (v :error) :error-p true :about (here))
+                        (if (v :error) (composer/say-late model (v :error) :error-p true :about d)
                           (do (take-backups v) (restock)
-                            (show model said :about (here)))))
+                            (composer/say-late model said :about d))))
                       :key [:backup ;key]))
     (defn land-aux [tokens &opt name]
       (dialog/set-dialog model d)
@@ -1268,9 +1261,9 @@
                                            # A backup is given a minute to answer.
                                            |(api-call model "POST" "/api/gateway/failover/test" {} $ :seconds 90)
                                            (fn [model v]
-                                             (if (v :error) (show model (string "Couldn't test backups: " (v :error)) :error-p true :about (here))
+                                             (if (v :error) (composer/say-late model (string "Couldn't test backups: " (v :error)) :error-p true :about d)
                                                (do (read-into "/api/gateway/failover" nil take-backups)
-                                                 (show model (test-summary v all-rows) :wrap true :about (here)))))
+                                                 (composer/say-late model (test-summary v all-rows) :about d))))
                                            :key :test-backups))
                    # The words typed over Add a backup… search its list where
                    # they name a model there: typed to find the model to add.
