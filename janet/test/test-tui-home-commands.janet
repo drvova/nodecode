@@ -805,6 +805,13 @@
   (check (not (find |(string/has-prefix? "19-23-50" $) said)) "no row starts mid-timestamp")
   (set home/admin-call was))
 
+(deftest "/gc's window opens at a shell's first span, not when the program was built"
+  (def built (require "/nodecode/tui/gc-report" :fresh true))
+  (check (nil? (get-in built ['stats :ref 0 :since])) "the program holds no time of its build")
+  (check (string/find "window 0s" ((get-in built ['report :value]))))
+  ((get-in built ['note-span :value]) :work 5 0 false)
+  (check (string/find "window 5s" ((get-in built ['report :value]))) ((get-in built ['report :value]))))
+
 (deftest "/gc: the dialog, the counters and a fresh window"
   (def f (gc-report/timed (fn [x] :work) (fn [x] (+ x 1))))
   (gc-report/reset)

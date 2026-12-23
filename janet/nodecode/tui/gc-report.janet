@@ -24,18 +24,20 @@
 (defn- fresh-stats []
   @{:spans 0 :span-worst 0 :span-worst-label nil :span-worst-cpu 0 :span-time 0
     :gc-spans 0 :gc-worst 0 :gc-worst-label nil :gc-time 0 :by-label @{} :collections 0
-    :since (os/clock :monotonic)})
+    :since nil})
 
+# Made as the program is built, so the window opens at its first span.
 (var stats "The attribution window's counters." (fresh-stats))
 
 (defn reset "Start a fresh attribution window." []
-  (set stats (fresh-stats))
+  (set stats (put (fresh-stats) :since (os/clock :monotonic)))
   (arm))
 
 (defn note-span
   "Count one span of WHAT that took WALL and CPU seconds, GC whether a
   collection ran inside it."
   [what wall cpu gc]
+  (unless (stats :since) (put stats :since (- (os/clock :monotonic) wall)))
   (put stats :spans (inc (stats :spans)))
   (put stats :span-time (+ (stats :span-time) wall))
   (when (> wall (stats :span-worst))
@@ -93,7 +95,7 @@
                  (if (pos? gc) (string " · gc " (ms gc)) "")))
   (say "\ncollections seen: " (stats :collections)
                " · interval " (string/format "%.1fMB" (/ (gcinterval) 1048576))
-               " · window " (string/format "%.0fs" (- (os/clock :monotonic) (stats :since))))
+               " · window " (string/format "%.0fs" (if-let [t (stats :since)] (- (os/clock :monotonic) t) 0)))
   (def rss (resident-bytes))
   (say "\nresident " (if rss (string/format "%.1fMB" (/ rss 1048576)) "n/a"))
   (string out))
