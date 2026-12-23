@@ -1345,6 +1345,10 @@
       (composer/show-status model (string "Not sent: " (get-in event ["payload" "error"])) :error-p true)
       (prompt-stash/say-not-run model))
     (ig/apply-event (model :state) event))
+  # The gateway reads config.jsonc for each turn: one edited since moved the
+  # model with no model_changed, and the footer names the one that answers.
+  (when (and (index-of kind ["turn.started" "turn.failed"]) (not (model :replaying)))
+    (paint/follow-config model))
   (case kind
     "turn.started"
     (do (put model :turn-in-flight (or turn-id true))

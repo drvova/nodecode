@@ -7470,4 +7470,40 @@
   (check (wait-until |(= :plain (get (connection/connection-checks key) :level)) 5) (string/format "%q" (connection/connection-checks key)))
   (put connection/connection-checks key nil))
 
+(deftest "config.jsonc edited by hand: from the next turn on the footer and /privacy name the model that answers"
+  (def before (config/get-in ["general" "default_model"]))
+  (def paint-api paint/api-call)
+  (def asked @[])
+  (defn default! [m] (config/set-in! ["general" "default_model"] @{"provider" "anthropic" "model" m}))
+  # The gateway's answer: the config as it reads it now.
+  (set paint/api-call (fn [model method path body then & _]
+                        (array/push asked path)
+                        (def t (provider/target))
+                        (then model @{"provider" (t "provider") "model" (t "model")})))
+  (default! "m-old")
+  (def model (frame-model 100 30))
+  (put model :client @{:session-id (model :session-id)})
+  (paint/refresh-target model)
+  (defn event [kind payload]
+    (frame/fold-frame model @{"payload" {"type" "session_stream_event" "session_id" (model :session-id)
+                                         "frame" {"event" {"type" kind "payload" payload "metadata" {"turn_id" "t-1"}}}}}))
+  (default! "m-new")
+  (check (= "m-old" (get (paint/footer-identity model) 1)) "nothing told the shell yet")
+  (event "turn.started" @{"provider" "anthropic" "model" "m-new"})
+  (check (= "m-new" (get (paint/footer-identity model) 1)) (string/format "%q" (paint/footer-identity model)))
+  (default! "m-newer")
+  (event "turn.failed" @{"error" "no"})
+  (check (= "m-newer" (get (paint/footer-identity model) 1)) "a turn that failed too")
+  (default! "m-newest")
+  (commands/open-privacy-dialog model)
+  (check (= "m-newest" (get-in model [:target "model"])) "/privacy reads it before any turn")
+  (press model :escape)
+  # A session's past is no turn of now.
+  (array/clear asked)
+  (put model :replaying true)
+  (event "turn.started" @{"provider" "anthropic" "model" "m-old"})
+  (check (empty? asked) "a replay asks nothing")
+  (set paint/api-call paint-api)
+  (config/set-in! ["general" "default_model"] before))
+
 (finish)
