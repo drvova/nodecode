@@ -14,6 +14,7 @@
 (import /nodecode/tasks)
 (import /nodecode/exec)
 (import /nodecode/replay)
+(import /nodecode/rows)
 (import /test/mock)
 
 (def home (scratch-home "turn"))
@@ -147,6 +148,35 @@
   (check (= "turn.cancelled" (end "type")))
   (check (< (- (os/clock :monotonic) t0) 2) "promptly")
   (check (nil? (turn/running-turn sid))))
+
+(deftest "a cancel keeps what the model had thought, for the transcript alone: no provider is sent it"
+  (each dialect ["anthropic" "openai-completions"]
+    (each [text chunks] [[nil 5] ["Half an answer" 30]]
+      (def at (string dialect (if text ", stopped in its answer" ", stopped while thinking")))
+      (use-dialect dialect)
+      (array/clear (m :script))
+      (array/push (m :script) {:reasoning "Pondering decorators." :text (or text "never said") :hang 30 :hang-after (if text 1000 (if (= dialect "anthropic") 5 3))})
+      (def sid (turn/new-session :cwd home))
+      (def r (turn/submit sid (turn/content-of "explain decorators")))
+      (wait-until |(when-let [parts (get (turn/running-turn sid) :partial)]
+                     (string/has-suffix? (or text "decorators.") (string/join (map |(string ($ :text)) parts)))))
+      (turn/cancel sid (r :turn_id))
+      (turn/await-turn sid (r :turn_id) 5)
+      (def all (store/session-events (organism/store) sid))
+      (def kept (events-of sid "turn.thinking_kept"))
+      (check (deep= @["Pondering decorators."] (map |(get-in $ ["payload" "text"]) kept)) (string/format "%s: %q" at kept))
+      (check (= (if text 1 0) (length (events-of sid "turn.assistant_message_completed"))) (string at ": thoughts alone are no answer"))
+      (def view (rows/new-view sid))
+      (each e all (rows/fold-event! view e))
+      (def shown (map |[($ :kind) ($ :text)] (filter |(= "assistant" ($ :role)) (view :rows))))
+      (check (deep= @[["reasoning" "Pondering decorators."] ;(if text [["text" text]] [])] shown) (string/format "%s: a page shows %q" at shown))
+      (array/clear (m :requests))
+      (array/clear (m :script))
+      (array/push (m :script) {:text "1 2 3"})
+      (def r2 (turn/submit sid (turn/content-of "count to three")))
+      (turn/await-turn sid (r2 :turn_id) 10)
+      (check (find |(string/find "count to three" ($ :body)) (m :requests)) (string at ": asked again"))
+      (check (not (find |(string/find "Pondering" ($ :body)) (m :requests))) (string at ": the next request carries none of it")))))
 
 (deftest "a cancel keeps what streamed, and the next turn's model hears it was stopped"
   (use-dialect "anthropic")

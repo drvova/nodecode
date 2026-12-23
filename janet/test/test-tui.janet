@@ -6380,4 +6380,22 @@ sys.stdout.buffer.write(out)
     (check (= want (format/http-said said)) (string/format "an export's: %q" (format/http-said said)))
     (check (deep= [want hidden] (format/error-summary said)) (string/format "a failure's: %q" (format/error-summary said)))))
 
+(deftest "a stopped turn's thinking is there when its session is opened again, once, over what it had answered"
+  (defn at [st type payload] (ig/apply-event st {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}}))
+  (each answer [nil "Half an answer"]
+    (defn fold [live]
+      (def st (ig/make-state))
+      (at st "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"})
+      (at st "turn.started" {"model" "m1" "provider" "mock"})
+      (when live
+        (ig/apply-delta st {"type" "reasoning" "text" "pondering"} "t1")
+        (when answer (ig/apply-delta st {"type" "text" "text" answer} "t1")))
+      (at st "turn.thinking_kept" {"text" "pondering"})
+      (when answer (at st "turn.assistant_message_completed" {"message" {"content" answer} "blocks" [{"type" "text" "text" answer}] "interrupted" true}))
+      (at st "turn.cancelled" {})
+      (map |[($ :kind) (string ($ :text)) (truthy? ($ :voided))] (filter |(= "assistant" ($ :role)) (ig/transcript-rows st))))
+    (def want @[[:reasoning "pondering" true] ;(if answer [[:text answer true]] [])])
+    (check (deep= want (fold true)) (string/format "live: %q" (fold true)))
+    (check (deep= want (fold false)) (string/format "opened again: %q" (fold false)))))
+
 (finish)

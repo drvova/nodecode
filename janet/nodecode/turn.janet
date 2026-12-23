@@ -960,10 +960,15 @@
 (defn- keep-partial
   "What a cancelled round had streamed, kept as its answer: an assistant
   message marked interrupted, so the transcript shows it after a reload and
-  the next turn's model sees how far it got."
+  the next turn's model sees how far it got.  Its thoughts are facts of
+  their own, for the transcript alone: unsigned, no provider takes them back."
   [sid turn]
-  (def text (string/trimr (string/join (seq [part :in (or (turn :partial) []) :when (= "text" (part :type))] (part :text)))))
+  (def parts (or (turn :partial) []))
+  (def text (string/trimr (string/join (seq [part :in parts :when (= "text" (part :type))] (part :text)))))
   (put turn :partial nil)
+  (each part parts
+    (when (and (= "reasoning" (part :type)) (not (util/blank? (part :text))))
+      (append-regardless sid "turn.thinking_kept" @{"text" (string (part :text))} (turn :id))))
   (unless (empty? text)
     (def blocks @[@{"type" "text" "text" text}])
     (append-regardless sid "turn.assistant_message_completed"

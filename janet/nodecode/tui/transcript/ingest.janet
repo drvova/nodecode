@@ -1004,6 +1004,12 @@
     (fn [state event]
       (ingest-turn-terminal state "cancelled" :turn-id (meta event "turn_id")
                             :ended-at-ms (format/iso-8601-ms (meta event "occurred_at"))))
+    # What a cancelled turn had thought (turn.janet's keep-partial): dimmed,
+    # as the rest it had streamed.
+    "turn.thinking_kept"
+    (fn [state event]
+      (def turn-id (meta event "turn_id"))
+      (hydrate-row state (open-tail-row state :reasoning turn-id :oldest true) :reasoning (get-in event ["payload" "text"]) turn-id true))
     "turn.attempt_voided"
     (fn [state event]
       (def p (event "payload"))

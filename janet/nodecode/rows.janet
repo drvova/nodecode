@@ -209,6 +209,13 @@
           (array/push keep row)))
       # What streamed and no block confirmed goes; the rest stands where it is.
       (drop-rows! view |(index-of $ live)))
+    # What a cancelled turn had thought: its live row, or one of its own.
+    "turn.thinking_kept"
+    (let [i (find-index |(= "reasoning" ($ :kind)) (view :live))
+          row (if i ((view :live) i) (row! view "reasoning" "assistant" {:turn-id tid}))]
+      (when i (array/remove (view :live) i))
+      (put row :live false)
+      (set-text! row (p "text")))
     "turn.tool_call_started"
     (when-let [row (get-in view [:tools (p "call-id")])]
       (put row :status "running")
