@@ -107,7 +107,8 @@
   nothing runs or waits."
   [model width blank-above]
   (def bar (paint/live-status-line model width))
-  (def [said said-plains said-facts] (or (paint/retry-reason-rows model width) [@[] @[] @[]]))
+  # As the queued prompts: never the bar's row.
+  (def [said said-plains said-facts] (or (paint/retry-reason-rows model width (dec (m/band-tail-room model))) [@[] @[] @[]]))
   (def [queued queued-plains queued-facts]
     (or (paint/pending-input-rows model width (queued-room model (+ (if bar 1 0) (length said)))) [@[] @[] @[]]))
   (def lines @[]) (def plains @[]) (def refs @[]) (def facts @[])

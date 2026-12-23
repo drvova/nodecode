@@ -2170,4 +2170,32 @@
   (def rows (screen 30 8 "I added a test for it and ran it again." false))
   (check (find |(string/has-prefix? "Stopped after" $) rows) (string/format "the Stopped line where it fits: %q" rows)))
 
+(deftest "band: what a provider said of a retry never pushes the live bar off a short window"
+  (defn screen [w h reason]
+    (def model (m/make-model :session-id "s-retry"))
+    (frame/update model (msg/window-size w h))
+    (defn ev [type payload] (ig/apply-event (model :state) {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" "2026-12-20T04:38:00Z"}}))
+    (ev "turn.input_committed" {"content" [{"type" "text" "text" "Write a report"}] "disposition" "started" "role" "user"})
+    (ig/ingest-stream-reset (model :state) :turn-id "t1"
+                            :retry (ig/retry-status {"attempt" 2 "limit" 4 "delay_seconds" 9 "provider" "mock" "status" 502 "reason" reason}))
+    (put model :turn-in-flight "t1")
+    (put model :turn-started-at (os/clock :monotonic))
+    (put model :transcript-dirty true)
+    (frame/update model (msg/window-size w h))
+    (frame/compose-frame model)
+    (map |(string/trim (string/replace-all "▐" "" (lay/plain-frame-row $))) (frame/compose-frame model)))
+  (def long (string "upstream " (string/repeat "overloaded and still busy " 12)))
+  (each reason [long "the connection closed before the reply was finished"]
+    (each w [20 24 30 40 60 100]
+      (each h [6 7 8 30]
+        (def rows (screen w h reason))
+        (def bar (find-index |(string/find "retry 2" $) rows))
+        (check bar (string/format "%dx%d shows the retry's row: %q" w h rows))
+        (when (= h 30)
+          (check (string/has-prefix? (string/slice reason 0 3) (get rows (inc (or bar 0)) "")) (string/format "%dx%d says why under it: %q" w h rows))))))
+  (def rows (screen 60 30 long))
+  (def at (find-index |(string/has-prefix? "upstream" $) rows))
+  (check (string/has-suffix? "…" (rows (+ 2 at))) (string/format "three rows, the last cut with an …: %q" rows))
+  (check (empty? (rows (+ 3 at))) (string/format "and no fourth: %q" rows)))
+
 (finish)

@@ -582,14 +582,20 @@
 
 (defn retry-reason-rows
   "What the provider said of the retry the bar counts, wrapped on the bar's
-  column and cut where it would take more than about two rows: [painted
-  plains], or nil."
-  [model width]
-  (when (and (model :turn-in-flight) (not (model :stopping)))
+  column on three rows at most, or ROOM where the band has fewer, the last cut
+  with an …: [painted plains], or nil."
+  [model width room]
+  (when (and (model :turn-in-flight) (not (model :stopping)) (pos? room))
     (when-let [retry ((model :state) :retry-status)
                reason (get (ig/retry-status-text retry) 2)]
-      (lay/llines-rows [(lay/lline :text (text/clip (util/one-line reason) (* 2 (- width ((theme/body-gutter :prose) 2) theme/transcript-right-padding)))
-                                   :tone :foreground :role :prose)]
+      (def words (util/one-line reason))
+      (defn line [text] (lay/lline :text text :tone :foreground :role :prose))
+      (def rows (lay/lline-fragments (line words) width))
+      (def most (min 3 room))
+      (lay/llines-rows [(line (if (<= (length rows) most) words
+                                (let [[from] (rows (dec most))]
+                                  (string (string/slice words 0 from)
+                                          (text/clip (string/slice words from) (first (lay/lline-widths (line words) width)))))))]
                        width))))
 
 (defn pending-input-rows
