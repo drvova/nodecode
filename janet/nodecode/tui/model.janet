@@ -1106,6 +1106,12 @@
   "The session MODEL works in: its gateway lane's, once it has one."
   [model] (or (get-in model [:client :session-id]) (model :session-id)))
 
+(defn turn-under-way?
+  "Whether a turn runs in MODEL's session, or a prompt was sent there whose
+  turn the gateway has not begun yet: no move of the head is made then."
+  [model]
+  (truthy? (or (model :turn-in-flight) (model :pending-command-id))))
+
 (defn unsent-fork?
   "Whether MODEL's open session is the fork /fork just made, no prompt sent
   in it yet: it shows its parent's turns but holds none of its own."

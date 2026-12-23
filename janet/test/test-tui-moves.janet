@@ -345,6 +345,18 @@
     (gw/cancel-turn lane (model :turn-in-flight))
     (check (wait-until |(idle? model) 20) "stopped in the end")))
 
+(deftest "/undo right behind a prompt is refused as a turn's running, and takes back no turn before it"
+  (def [model post] (told "kept turn"))
+  (def sid (model :session-id))
+  (set delay 1)
+  (array/push (m :script) {:text "second answer"})
+  (typed post "next turn\r/undo\r")
+  (check (wait-until |(= "A turn is running: Esc stops it, then /undo" (said model)) 0.9) (said model))
+  (check (= "/undo" (util/trim (draft model))) (draft model))
+  (check (wait-until |(and (idle? model) (some |(= "second answer" ($ :text)) (ig/transcript-rows (model :state)))) 30) "the prompt runs")
+  (check (deep= @["kept turn" "next turn"] (prompts model)) (string/format "after the turn before it: %j" (prompts model)))
+  (check (empty? (filter |(= sid ($ "session_id")) (facts "session.head_moved"))) "the head was not moved"))
+
 (deftest "the organism killed with a steer waiting and a prompt sent: both come back to the composer, said"
   (def [model post] (told "lost one"))
   (def lane (model :client))

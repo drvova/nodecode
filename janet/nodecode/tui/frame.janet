@@ -1071,7 +1071,7 @@
     (cond
       (not= (launch :session-id) (model :session-id)) nil
       (not= (editor/value (model :editor)) (launch :composer)) nil
-      (or (model :turn-in-flight) (model :pending-command-id))
+      (m/turn-under-way? model)
       (composer/show-status model "A turn is running: the prompt waits in the composer (Enter steers it, Tab queues it)")
       (set cmd ((submit model) 1))))
   cmd)
@@ -1673,7 +1673,7 @@
     (put model :previous-session (model :session-id))
     # Left mid-turn, its turn runs on: a quit would stop it, so it asks
     # first while the organism says it runs (exit-guard/running-turn-hint).
-    (when (or (model :turn-in-flight) (model :pending-command-id))
+    (when (m/turn-under-way? model)
       (unless (model :left-running) (put model :left-running @{}))
       (put (model :left-running) (model :session-id) (or (format/text? (model :session-title)) ""))))
   (prompt-stash/switch-draft model left session-id)
@@ -1938,7 +1938,7 @@
     # turns the next command into `//name'.
     (cond (and (composer/composer-suggestions model) (= "/" (editor/value ed))) (editor/reset ed)
           (composer/composer-suggestions model) (put model :suggestion-dismissed (editor/value ed))
-          (or (model :turn-in-flight) (model :pending-command-id)) (set cmd (interrupt-turn model))
+          (m/turn-under-way? model) (set cmd (interrupt-turn model))
           # Work this shell runs under a status that says Esc stops it
           # (/profile install's clone): it says so of a turn running first.
           (model :under-way) ((get-in model [:under-way :stop]) model)

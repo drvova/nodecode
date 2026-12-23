@@ -1136,7 +1136,7 @@
     (nil? (value :turn-id)) "checkpoint carries no turn"
     # No move is made while a turn runs: said before its moves are offered,
     # the tree left open where it was.
-    (model :turn-in-flight)
+    (m/turn-under-way? model)
     (do (when tree (dialog/set-dialog model tree))
       (turn-running-text "/tree"))
     (= "user_message" (value :kind))
