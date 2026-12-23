@@ -345,19 +345,19 @@
     (let [in-place (some |(or (string/has-prefix? "--in-place" $)
                               (and (shell-flag? $) (not (string/has-prefix? "--" $)) (string/find "i" $))) args)
           script (shell-flag-value args "-e" "--expression")
-          files (if (or script (shell-flag-value args "-f" "--file")) positional (array/slice positional 1))
+          files (if (or script (shell-flag-value args "-f" "--file")) positional (drop 1 positional))
           script (string/trim (or script (first positional) "") " \t")]
       (if in-place
         (each-of :edit files)
         (each-of :read files (and (= 1 (length files))
                                   (when-let [m (peg/match ~(* (<- :d+) (? (* "," (<- :d+))) "p" -1) script)]
-                                    (if (m 1) (string (m 0) "-" (m 1)) (m 0)))))))
+                                    (if-let [to (get m 1)] (string (m 0) "-" to) (m 0)))))))
     (index-of program ["head" "tail"])
     (let [count (string/triml (or (shell-flag-value args "-n" "--lines")
                                   (some |(and (shell-flag? $) (digits? (string/slice $ 1)) (string/slice $ 1)) args)
                                   "") "+-")]
       (each-of :read positional (and (digits? count) (if (= program "head") (string "1-" count) (string "last " count)))))
-    (= program "jq") (each-of :read (array/slice positional 1))
+    (= program "jq") (each-of :read (drop 1 positional))
     (= family :read) (each-of :read positional)
     (= program "find")
     (if (some |(index-of $ ["-delete" "-exec" "-execdir" "-ok" "-fprint"]) args)
@@ -388,7 +388,7 @@
     (eachp [i stage] pipeline
       (def filters (if (zero? i) [] shell-filters))
       (def words (shell-strip-prefix (stage :words)))
-      (def program (and (not (empty? words)) (shell-program-name (first words))))
+      (def program (when-let [word (first words)] (shell-program-name word)))
       (cond (stage :substitution) (array/push out [:command text nil])
             (or (nil? program) (index-of program filters)) nil
             (array/concat out (shell-program-entries program (array/slice words 1) text)))

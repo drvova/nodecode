@@ -230,4 +230,23 @@
   (check (= "(sh ($ \"x\"))" (a/tool-argument-text (json/encode {"form" `(sh ($ "x"))`}) a/tool-command-keys))
          "a reference with no strings table stays as written"))
 
+(deftest "activity: a command names itself however far it is typed, a wrapper or an assignment alone and one line of sed too"
+  (each [command expected]
+    [["env" []] ["FOO=bar" []] ["timeout 20" []] ["> out.txt" [[:write "out.txt" nil]]]
+     ["DIR=/etc; ls $DIR | head -3" [[:list "$DIR" nil]]]
+     ["timeout 20 jq .a f.json" [[:read "f.json" nil]]]
+     ["sed" []] ["jq" []]
+     ["sed -n 3p f" [[:read "f" "3"]]]]
+    (check (deep= (map tuple/slice (a/shell-command-entries command)) (map tuple/slice expected)) command))
+  # Each is streamed, so every start of it is read too.
+  (each command ["DIR=/etc; ls $DIR | head -3" "env A=1 ls" "timeout -s KILL 20 jq --arg a b .a f.json" "sed -n 3p README.md" "sed -i -e s/a/b/ f"
+                 "sed -e p -f x" "head -n 5 f" "tail -n +3 f" "find . -name x -exec rm {} \\;" "fd -x wc" "rg -e a" "git grep foo" "nohup sleep 5 &"
+                 "bash -lc 'ls | wc'" "cat <a >b 2>&1" "$(ls) x" "for i in 1 2; do ls $i; done" "(cd x && ls)" "&& ls" "python3 - <<'X'\nprint(1)\nX"
+                 "nice -n 5 ls" "exec" "\"\"" "2>/dev/null"]
+    (def unread (seq [i :range-to [0 (length command)] :let [start (string/slice command 0 i)]
+                      :when (try (do (a/activity-title (or (a/tool-call-activity "eval" (string/format "(sh %j)" start)) {:entries []})) (a/shell-command-entries start) false)
+                              ([e] (string start ": " e)))]
+                  start))
+    (check (empty? unread) (string/join unread " / "))))
+
 (finish)

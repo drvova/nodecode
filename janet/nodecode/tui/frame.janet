@@ -299,9 +299,9 @@
   once: more are laid out in slices, between the keys."
   200)
 
-(def- rewrap-slice-seconds "How long the rewrap works in one tick of the frame clock." 0.025)
+(var rewrap-slice-seconds "How long the rewrap works in one tick of the frame clock." 0.025)
 
-(def- rewrap-first-seconds
+(var rewrap-first-seconds
   "How long it works at once while a session just opened has nothing to
   show yet, or a key waits for the rows past those it has."
   0.04)
@@ -441,7 +441,8 @@
   (def top (m/band-window-content-top band))
   # Rows laid out about a place stay as far from where their block opens:
   # the last part of an answer from where it ends, as more of it comes above.
-  (def mark (when-let [_ (and (band :near) (not (model :follow-bottom)))
+  # A band emptied till they are (a new width) goes by the place pinned then.
+  (def mark (when-let [_ (and (drawn? model) (band :near) (not (model :follow-bottom)))
                        b (find |(> (+ ($ :at) (length ($ :lines))) top) (band :blocks))]
               [(block-owner b) (= :end (b :part))]))
   (if mark
@@ -519,7 +520,7 @@
   (when-let [n (and (not due) (rows-short model action count))]
     # A session's top is there once all of it is.
     (unless (or (= n math/inf) (get-in model [:rewrap :seeking])) (seek-past model n up)))
-  (when (or due (rows-short model action count))
+  (when (or due (rows-short model action count) (and (get-in model [:rewrap :near]) (not (drawn? model))))
     (put model :scrolls-due [;(or due []) [action count]])
     (break model))
   (put model :scrolls-due nil)

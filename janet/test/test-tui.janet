@@ -6234,7 +6234,12 @@ sys.stdout.buffer.write(out)
   (defn rows [model] (map |(if (string/find "lines above" ($ 1)) "" (string ($ 1))) (m/band-window-visible (model :band))))
   (defn held [model] (length (get-in model [:band :plains])))
   (def turns [3 150 4 150])
-  (each [name pin width & steps]
+  # On a slow machine a slice is spent before what is shown first is laid out.
+  (def slices (map |(get-in (require "/nodecode/tui/frame") [$ :ref]) '[rewrap-slice-seconds rewrap-first-seconds]))
+  (def usual (map first slices))
+  (loop [[pace seconds] :in [["" usual] [", slowly" [0.0005 0.0005]]]
+         :before (map |(put $0 0 $1) slices seconds)
+         [place pin width & steps] :in
     [["at its end" nil 100]
      ["at its end, up" nil 44 [:page-up] [:line-up 3] [:page-up]]
      ["at its end, far up" nil 100 ;(seq [_ :range [0 9]] [:page-up]) [:line-down 2]]
@@ -6243,6 +6248,7 @@ sys.stdout.buffer.write(out)
      ["at its top, then its end" [1] 100 [:page-down] [:end]]
      ["down in the last reply" [32 160 0 1] 100 [:page-up]]
      ["at its end, up, at another width" nil 100 [:page-up] [:line-up 3] [:width 60] [:line-up 2]]]
+     :let [name (string place pace)]]
     (def model (drawn (shell turns pin width)))
     (check (get-in model [:rewrap :work]) (string name ": shown while the rest is still to come"))
     (def full (settle (shell turns pin width)))
@@ -6261,7 +6267,8 @@ sys.stdout.buffer.write(out)
     (check (get-in model [:rewrap :work]) (string name ": scrolled while the rest is still to come"))
     (settle model)
     (check (deep= shown (rows model)) (string/format "%s: no row moved\n%s\n--\n%s" name (string/join shown "\n") (string/join (rows model) "\n")))
-    (check (deep= (get-in full [:band :plains]) (get-in model [:band :plains])) (string name ": every row a whole layout's"))))
+    (check (deep= (get-in full [:band :plains]) (get-in model [:band :plains])) (string name ": every row a whole layout's")))
+  (map |(put $0 0 $1) slices usual))
 
 (deftest "the window title holds no mark that would turn its text round, and keeps what is drawn"
   (check (= "abc gnp.exe · nodecode" (view/compose-window-title "abc \u202Egnp.exe" :idle)) "a right-to-left override")
