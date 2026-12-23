@@ -532,20 +532,42 @@
                           models)]
         (when (= 1 (length named)) (first named)))))
 
+(defn- no-models-text
+  "That provider P lists no model, and what to do where it runs here."
+  [p]
+  (if (local-provider? (get (provider/providers) p {}))
+    (string "No models from " p ": start it on this machine, then connect it again")
+    (string "No models listed under " p)))
+
+(defn- stale-listings
+  "The providers whose listing is past its time, or was never fetched."
+  []
+  (try (provider/stale-provider-ids) ([_] [])))
+
+(defn- list-anew
+  "Have the gateway fetch the listings of IDS anew, its cells' hooks on a
+  listing run; THEN gets (model answer), /api/gateway/models' answer after."
+  [model ids then]
+  (api-call model "POST" "/api/gateway/provider-models/refresh" {"ids" ids}
+            (fn [model _] (api-call model "GET" "/api/gateway/models" nil then))))
+
 (defn land-model-named
   "/model ARGS: `PROVIDER MODEL', `provider/model', a model's id or name,
   or words of it (`sonnet 5.5'), set as this session's model and the default once the
   provider's listing names it; a provider alone opens the list of its models,
   a tab's name (`backup') the list on that tab, and `connect' the Connect
   list, at the provider named after it; refused, said, the line put back to fix,
-  otherwise (a model nobody serves would only fail the next turn).  WORD
+  otherwise (a model nobody serves would only fail the next turn).  Words
+  that name nothing are looked for once more in the listings fetched anew,
+  where some are past their time or were never fetched.  WORD
   is the command as typed (model, models), put back as it was."
   [model args &opt word]
   (def word (or word "model"))
   # The line goes back as typed; the refusal names the command in lower case.
   (def said (string/ascii-lower word))
   (def line (string "/" word " " (string/trim args)))
-  (defn refuse [why] (composer/refuse-line model line why))
+  # Said late, a refusal stays under what was typed since.
+  (defn refuse [why] (composer/refuse-line model line why :stays (not (composer/unoccupied? model))))
   # A quoted name is the name, as a shell reads it.
   (def [typed-words unclosed] (verbs/typed-words args said))
   (when unclosed (break (refuse unclosed)))
@@ -569,9 +591,9 @@
     own-word (connect-then-models model [])
     (do
     (composer/show-work model :models "Reading the model list…")
+    (var stale nil)
     (api-call model "GET" "/api/gateway/models" nil
-              (fn [model v]
-                (composer/show-work model :models)
+              (fn landing [model v]
                 # Over another dialog, or a draft typed since, no list opens.
                 (defn opening [f]
                   (if (composer/unoccupied? model) (f)
@@ -629,9 +651,9 @@
                 # `connect', and the provider named after it.
                 (def connecting (and (not exact) (= "connect" (lower (words 0)))))
                 # The provider this build knows that the words name: P, the
-                # one word typed, or the word after `connect'; and it again
+                # first word typed, or the word after `connect'; and it again
                 # where it is not connected, listing no model.
-                (def [known spec] (or (when-let [w (cond connecting mdl p p (= 1 (length words)) (words 0))]
+                (def [known spec] (or (when-let [w (if connecting mdl (words 0))]
                                         (find |(= (lower w) (lower ($ 0))) (pairs (provider/providers))))
                                       [nil nil]))
                 (def unconnected (unless (or (nil? known) (find |(= (lower known) (lower $)) providers) (provider-ready? known spec))
@@ -640,7 +662,12 @@
                 # A provider named alone (`/models anthropic') opens its list.
                 (def provider-named (when (and (= 1 (length words)) (not exact))
                                       (find |(= typed (lower ($ "provider"))) all)))
-                (cond (and connecting (or (= 1 (length words)) unconnected))
+                (def again (when (and (nil? stale) (empty? hits) (not (or connecting provider-named unconnected (v :error))))
+                             (set stale (stale-listings))
+                             (not (empty? stale))))
+                (unless again (composer/show-work model :models))
+                (cond again (list-anew model stale landing)
+                      (and connecting (or (= 1 (length words)) unconnected))
                       (opening |(connect-then-models model [] :search unconnected))
                       # Connected already: its models, as Enter on it in Connect opens.
                       (and connecting known) (opening |(open-models-picker model :provider known))
@@ -662,6 +689,12 @@
                       # model of it is listed till one is saved.
                       (and (empty? hits) unconnected)
                       (refuse (string (verbs/curly unconnected) " is not connected: /models > Connect a provider… saves its key"))
+                      # Set up, and no model of it listed: why, never that
+                      # there is no such provider.
+                      (and (empty? hits) known (not (find |(= (lower known) (lower $)) providers)))
+                      (refuse (if-let [r (find |(= known ($ "provider")) (or (v "unlisted") []))]
+                                (string "Couldn't list the models of " known ": " (r "reason"))
+                                (no-models-text known)))
                       # A model named right, then words it does not take.
                       (and (empty? hits) choice)
                       (refuse (verbs/extra-words-text (choice 0) (choice 1) (string "/" said " " (choice 0) " takes nothing after it")
@@ -1117,9 +1150,7 @@
                        # A provider that lists none says so, and what to do,
                        # over the Connect row: not a list that looks broken.
                        ;(if (and provider listed (not load-error) (not (find |(not ($ :heading)) model-rows)))
-                          [(row :label (if (local-provider? (get (provider/providers) provider {}))
-                                         (string "No models from " provider ": start it on this machine, then connect it again")
-                                         (string "No models listed under " provider))
+                          [(row :label (no-models-text provider)
                                 # Main's: Auxiliary's rows start at its own heading.
                                 :heading true :tone :muted :tab "main")]
                           [])
@@ -1438,13 +1469,10 @@
     # the gateway, whose cells' hooks on a listing run, then the list is
     # read again into the picker still open (upstream's
     # start-provider-models-refresh).  One refresh at a time.
-    (def stale (try (provider/stale-provider-ids) ([_] [])))
+    (def stale (stale-listings))
     (when (and (not (empty? stale)) (not refreshing) (not (model :disconnected)))
       (set refreshing true)
-      (api-call model "POST" "/api/gateway/provider-models/refresh" {"ids" stale}
-                (fn [model _]
-                  (api-call model "GET" "/api/gateway/models" nil
-                            (fn [model v] (set refreshing false) (take-models model v))))))
+      (list-anew model stale (fn [model v] (set refreshing false) (take-models model v))))
     nil))
 
 # ------------------------------------------------------------- the effort
