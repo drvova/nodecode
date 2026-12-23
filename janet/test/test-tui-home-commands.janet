@@ -7106,4 +7106,37 @@ print(json.dumps(res))
     (editor/insert ed "/exit")
     (check (quits? ((frame/update model (msg/key :enter)) 1)) "done, /exit quits at once")))
 
+(deftest "/export $HOME/x.md writes in the home folder, as ~/x.md does, and makes no folder named $HOME"
+  (def server (net/server "127.0.0.1" "0"
+                          (fn [conn]
+                            (defer (net/close conn)
+                              (def buf @"")
+                              (while (and (not (string/find "\r\n\r\n" buf)) (net/read conn 4096 buf)))
+                              (net/write conn "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nhere")))))
+  (def root (util/path-join home-dir "dollar"))
+  (util/mkdirp root)
+  (defn export [typed]
+    (def box (mailbox/new))
+    (def model (frame-model 100 30))
+    (put (model :client) :port (in (net/localname server) 1))
+    (put model :program @{:running true :mailbox box})
+    (put model :session-cwd root)
+    (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+    (run-line model (string "/export " typed))
+    (for _ 0 200
+      (while (pos? (mailbox/depth box)) (frame/update model (mailbox/take! box)))
+      (unless (string/find "xport" (status-said model)) (ev/sleep 0.01))
+      (when (= "Writing the export…" (status-said model)) (ev/sleep 0.01)))
+    (status-said model))
+  (def was (os/getenv "HOME"))
+  (os/setenv "HOME" home-dir)
+  (defer (do (os/setenv "HOME" was) (net/close server))
+    (each [typed file] [["$HOME/dollar-1.md" "dollar-1.md"] ["${HOME}/dollar-2.md" "dollar-2.md"] ["\"$HOME/dollar 3.md\"" "dollar 3.md"]]
+      (def said (export typed))
+      (check (= (string "Exported to ~/" file) said) said)
+      (check (= "here" (string (util/slurp-or (util/path-join home-dir file)))) (string file " is in the home folder")))
+    (check (empty? (os/dir root)) (string/format "nothing made in the folder worked in: %q" (os/dir root))))
+  (each [typed path] [["$HOME" "~"] ["$HOMELY/x" "$HOMELY/x"] ["'$HOME/x'" "$HOME/x"] ["a/$HOME/x" "a/$HOME/x"]]
+    (check (= path (first (verbs/typed-path typed))) (string/format "%s: %q" typed (verbs/typed-path typed)))))
+
 (finish)

@@ -299,11 +299,16 @@
 
 (def- escaped-marks (peg/compile ~(% (any (+ ,escaped-mark (<- 1))))))
 
+(defn- home-as-tilde "PATH with the $HOME or ${HOME} it leads with written `~', as a shell reads it." [path]
+  (if-let [[rest] (peg/match ~(* (+ "$HOME" "${HOME}") '(+ -1 (* (set ,util/path-separators) (any 1)))) path)]
+    (string "~" rest)
+    path))
+
 (defn typed-path
   "The path TEXT names, as a shell reads one word: in quotes (\"…\", '…'
   or “…”) the text inside them, spaces and all; bare, its backslashed
   spaces and marks unescaped (not on Windows, where a backslash parts
-  folders).  => [PATH nil QUOTED], or [nil REFUSAL] for a quote never
+  folders).  A $HOME it leads with is `~', but in '…'.  => [PATH nil QUOTED], or [nil REFUSAL] for a quote never
   closed, quotes round nothing, words after the closing quote, or a line
   break (a path pasted off a wrapped line), said by COMMAND (said-by)."
   [text &opt command]
@@ -311,7 +316,7 @@
   (def quoted (some (fn [[open close]]
                       (when (string/has-prefix? open t)
                         (when-let [end (string/find close t (length open))]
-                          [(string/slice t (length open) end) (string/trim (string/slice t (+ end (length close))))])))
+                          [((if (index-of open ["'" "‘"]) identity home-as-tilde) (string/slice t (length open) end)) (string/trim (string/slice t (+ end (length close))))])))
                     util/quote-pairs))
   (def unclosed (unless quoted (unclosed-quote-text t "path" command)))
   (cond
@@ -323,8 +328,8 @@
     (and quoted (util/blank? (quoted 0)))
     [nil (empty-quotes-text "path" command)]
     quoted [(quoted 0) nil true]
-    util/windows? [t nil false]
-    [(first (peg/match escaped-marks t)) nil false]))
+    util/windows? [(home-as-tilde t) nil false]
+    [(first (peg/match escaped-marks (home-as-tilde t))) nil false]))
 
 (def- escaped-mark-here (peg/compile escaped-mark))
 
