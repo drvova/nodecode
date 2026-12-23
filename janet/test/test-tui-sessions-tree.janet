@@ -19,6 +19,7 @@
 (import /nodecode/tui/commands)
 (import /nodecode/tui/format)
 (import /nodecode/images)
+(import /nodecode/activity)
 (import /nodecode/organism)
 (import /nodecode/freeze)
 (import /nodecode/json)
@@ -2241,5 +2242,61 @@
     (for _ 0 2 (frame/update model (msg/tick)))
     (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
     (check (not (string/find "above" screen)) (string w "x" h ": " screen))))
+
+(deftest "an event that cannot be folded, or drawn, is left out with one plain line: the turn goes on and ends, and the session opens again"
+  (def raised @[])
+  (defn shell []
+    (def model (m/make-model :session-id "s-odd" :client @{:session-id "s-odd" :closed true}))
+    (put model :program @{:errors (fn [where err fiber] (array/push raised err)) :running true})
+    (frame/update model (msg/window-size 100 30))
+    model)
+  (defn drawn [model]
+    (frame/update model (msg/tick))
+    (while (model :rewrap) (frame/update model (msg/tick)))
+    (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (defn gateway [model payload]
+    (frame/update model @{:type :gateway-frame :frame @{"session_id" "s-odd" "payload" (merge {"session_id" "s-odd"} payload)}}))
+  (var pos 0)
+  (defn event [turn type payload]
+    {"session_id" "s-odd" "event" {"type" type "payload" payload
+                                   "metadata" {"turn_id" turn "occurred_at" "2026-12-20T10:00:00Z" "log_position" (++ pos) "event_id" (string "e" pos)}}})
+  (def events
+    [(event "t1" "turn.started" {})
+     (event "t1" "turn.input_committed" {"content" "look about" "role" "user" "disposition" "started" "prompt_id" "p1"})
+     (event "t1" "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(slurp \\\"a.txt\\\")\"}"})
+     (event "t1" "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "fine"})
+     (event "t1" "test.odd" {}) (event "t1" "test.odd" {})
+     (event "t1" "turn.assistant_message_completed" {"message" "The answer stands."})
+     (event "t1" "turn.completed" {"message-count" 2 "elapsed-ms" 1000})])
+  (defn whole [said model]
+    (def screen (drawn model))
+    (each words ["look about" "eval" "2 steps could not be shown" "The answer stands."]
+      (check (string/find words screen) (string said ", no " words ": " screen)))
+    (check (= 1 (length (string/find-all "could not be shown" screen))) (string said ", one line: " screen))
+    (check (not (or (string/find "waiting on" screen) (string/find "Opening" screen) (model :turn-in-flight))) (string said ": " screen)))
+  (put ig/event-folds "test.odd" (fn [& _] (error "odd event")))
+  # No words can be made of a call: neither the running turn's, nor its line's as it is laid out.
+  (def heads activity/activity-head-rows)
+  (set activity/activity-head-rows (fn [] (error "no words for it")))
+  (defer (do (put ig/event-folds "test.odd" nil) (set activity/activity-head-rows heads))
+    (def live (shell))
+    (gateway live {"type" "session_stream_resumed" "accumulated_frames" [] "replay_chunk_index" 0 "replay_chunk_final" true})
+    (each e events
+      (gateway live {"type" "session_stream_event" "frame" e})
+      (when (= "turn.tool_result" (get-in e ["event" "type"]))
+        (gateway live {"type" "item_delta" "turn_id" "t1" "delta" {"type" "tool_call" "index" 1 "name" "eval" "arguments" "{\"form\":\"(slurp 1)\"}"}})))
+    (whole "live" live)
+    (def told (length raised))
+    (drawn live)
+    (check (= told (length raised)) "and not again each time it is drawn")
+    (each why ["odd event" "no words for it"] (check (index-of why raised) (string "the log has why: " why)))
+    (def again (shell))
+    (put (again :state) :opening true)
+    (gateway again {"type" "session_stream_resumed" "accumulated_frames" events "replay_chunk_index" 0 "replay_chunk_final" true})
+    (whole "replayed" again))
+  (put lay/scope :detail :developer)
+  (def odd (ig/make-row {:kind :reasoning :turn-id "t1" :text "hm" :thought-ms "x" :hydrated true}))
+  (check (find |(string/find "One step could not be shown" $) ((lay/row-display-block odd :width 60) :plain-lines)) "a row that cannot be drawn at all is the line")
+  (put lay/scope :detail :standard))
 
 (finish)

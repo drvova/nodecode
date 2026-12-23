@@ -28,6 +28,7 @@
 (import ../client)
 (import ../config)
 (import ../term/terminal)
+(import ../term/program)
 (import ../util)
 (import ../verbs)
 (import ./theme)
@@ -77,6 +78,16 @@
   [model]
   (or (model :now-ms) (math/floor (* 1000 (os/clock :realtime)))))
 
+(defn- log-fault "Have ERR, raised in FIB as MODEL's session was folded or laid out, logged once." [model err fib]
+  (program/report-error (or (model :program) @{}) :transcript err fib))
+
+(defn- unfailing
+  "Run F, a part of folding one thing the gateway sent into MODEL: what it
+  raises is logged and goes no further, so that the rest of the session is
+  still folded.  => whether it went through."
+  [model f]
+  (try (do (f) true) ([err fib] (log-fault model err fib) false)))
+
 (defn- with-scope
   "Bind the layout's render scope from MODEL around F."
   [model f]
@@ -87,6 +98,7 @@
   (put lay/scope :hover-target (model :hover-target))
   (put lay/scope :image-protocol (images/image-protocol model))
   (put lay/scope :fades (truthy? (model :program)))
+  (put lay/scope :on-fault (partial log-fault model))
   (put lay/scope :live-turn (model :turn-in-flight))
   (put lay/scope :now-ms (wall-ms model))
   (f))
@@ -1289,7 +1301,7 @@
   reads what a turn changes (/context's figures, /tree's turns), or a read
   that failed (/models), reads them again, in place."
   [model]
-  (when-let [d (dialog/current model)] (when (d :refresh) ((d :refresh) model))))
+  (when-let [d (dialog/current model)] (when (d :refresh) (unfailing model |((d :refresh) model)))))
 
 (defn- say-back
   "The gateway is back: what was refused while it was away, said in the
@@ -1323,32 +1335,10 @@
   (ig/clear-pending-input (model :state) id nil)
   (when draft (prompt-stash/give-back-to-name model [draft])))
 
-(defn fold-event
-  "Fold one stored EVENT into the model: the transcript reducers, then the
-  turn's lifecycle and the bar's activity."
-  [model event]
-  (def kind (event "type"))
-  (def turn-id (get-in event ["metadata" "turn_id"]))
-  # What was typed into the turn and not yet taken: its end drops the rows.
-  (def untaken (when (and (index-of kind ["turn.completed" "turn.failed" "turn.cancelled"])
-                          (model :turn-in-flight) (not (model :replaying)))
-                 (seq [r :in (or ((model :state) :tail-rows) [])
-                       :when (and (= :pending-input (r :kind)) (r :steer-p)
-                                  (not (empty? (string/trim (string (or (r :text) ""))))))]
-                   (string (r :text)))))
-  # A turn that failed before the log held its prompt never began: the prompt
-  # is given back, not left on the screen as if it had been sent.
-  (def id (get-in event ["metadata" "command_id"]))
-  (if (and (= "turn.failed" kind) id (not (model :replaying))
-           (find |(= id ($ :prompt-id)) (ig/unconfirmed-prompts (model :state))))
-    (do (take-back-prompt model id)
-      (composer/show-status model (string "Not sent: " (get-in event ["payload" "error"])) :error-p true)
-      (prompt-stash/say-not-run model))
-    (ig/apply-event (model :state) event))
-  # The gateway reads config.jsonc for each turn: one edited since moved the
-  # model with no model_changed, and the footer names the one that answers.
-  (when (and (index-of kind ["turn.started" "turn.failed"]) (not (model :replaying)))
-    (paint/follow-config model))
+(defn- follow-turn
+  "What EVENT, of KIND, says of MODEL's turn TURN-ID, begun by the command
+  ID: the bar's activity, and what the person is told of its end."
+  [model event kind turn-id id]
   (case kind
     "turn.started"
     (do (put model :turn-in-flight (or turn-id true))
@@ -1383,32 +1373,57 @@
           (when (model :unfocused) (put model :attention "finished"))
           # A turn may have spent the account's requests or credit.
           (account-meter/refresh model)
-          (refresh-open-panel model))
-      (put model :turn-in-flight nil) (put model :stopping nil))
+          (refresh-open-panel model)))
     "turn.failed" (do (when (and (model :turn-in-flight) (not (model :replaying)))
                         (when (model :unfocused) (put model :attention "failed"))
                         (account-meter/refresh model)
-                        (refresh-open-panel model))
-                    (put model :turn-in-flight nil) (put model :stopping nil))
+                        (refresh-open-panel model)))
     "turn.cancelled" (do (when (and (model :turn-in-flight) (not (model :replaying)))
                            (exit-guard/note-stopped! model)
-                           (refresh-open-panel model))
-                       (put model :turn-in-flight nil) (put model :stopping nil))
+                           (refresh-open-panel model)))
     # The session's folder, the paths its calls name resolve against
     # (/changes): its birth's, then each move-sessions'.
     "session.created" (note-session-cwd model (get-in event ["payload" "cwd"]))
-    "session.moved" (note-session-cwd model (get-in event ["payload" "cwd"])))
+    "session.moved" (note-session-cwd model (get-in event ["payload" "cwd"]))))
+
+(defn fold-event
+  "Fold one stored EVENT into the model: the transcript reducers, then the
+  turn's lifecycle and the bar's activity.  An event the reducers cannot
+  fold is left out, a line in its place; the turn still begins or ends by it."
+  [model event]
+  (def kind (event "type"))
+  (def turn-id (get-in event ["metadata" "turn_id"]))
+  # What was typed into the turn and not yet taken: its end drops the rows.
+  (def ends (index-of kind ["turn.completed" "turn.failed" "turn.cancelled"]))
+  (def untaken (when (and ends (model :turn-in-flight) (not (model :replaying)))
+                 (seq [r :in (or ((model :state) :tail-rows) [])
+                       :when (and (= :pending-input (r :kind)) (r :steer-p)
+                                  (not (empty? (string/trim (string (or (r :text) ""))))))]
+                   (string (r :text)))))
+  # A turn that failed before the log held its prompt never began: the prompt
+  # is given back, not left on the screen as if it had been sent.
+  (def id (get-in event ["metadata" "command_id"]))
+  (if (and (= "turn.failed" kind) id (not (model :replaying))
+           (find |(= id ($ :prompt-id)) (ig/unconfirmed-prompts (model :state))))
+    (do (take-back-prompt model id)
+      (composer/show-status model (string "Not sent: " (get-in event ["payload" "error"])) :error-p true)
+      (prompt-stash/say-not-run model))
+    (unless (unfailing model |(ig/apply-event (model :state) event))
+      (ig/ingest-unshown (model :state))))
+  # The gateway reads config.jsonc for each turn: one edited since moved the
+  # model with no model_changed, and the footer names the one that answers.
+  (when (and (index-of kind ["turn.started" "turn.failed"]) (not (model :replaying)))
+    (paint/follow-config model))
+  (unfailing model |(follow-turn model event kind turn-id id))
+  (when ends (put model :turn-in-flight nil) (put model :stopping nil))
   # A word true only while the turn ran ("A turn is running: Esc stops
   # it, then /undo") goes with it; the line it refused stays to send.
-  (when (and (index-of kind ["turn.completed" "turn.failed" "turn.cancelled"])
-             (get (model :composer-status) :while-turn))
+  (when (and ends (get (model :composer-status) :while-turn))
     (put model :composer-status nil))
   (unless (empty? (or untaken [])) (give-back-steers model untaken))
   model)
 
-(defn fold-delta
-  "Fold one item_delta into the model: the stream reducers and the bar's verb."
-  [model delta turn-id]
+(defn- stream-delta "Fold DELTA of TURN-ID into MODEL: the stream reducers and the bar's verb." [model delta turn-id]
   (ig/apply-delta (model :state) delta turn-id)
   (when (model :turn-in-flight)
     (case (get delta "type")
@@ -1420,7 +1435,13 @@
                     (paint/note-turn-activity model verb family))
       "stream_reset" nil
       "fallback" nil
-      (paint/note-turn-activity model "streaming" :streaming)))
+      (paint/note-turn-activity model "streaming" :streaming))))
+
+(defn fold-delta
+  "Fold one item_delta into the model.  One that cannot be folded is left
+  out: the event that follows holds the whole of what it was part of."
+  [model delta turn-id]
+  (unfailing model |(stream-delta model delta turn-id))
   model)
 
 (defn show-answer

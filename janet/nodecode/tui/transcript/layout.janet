@@ -48,7 +48,8 @@
   "Render-scope state: :detail, :expanded, :folds (the flipped folds),
   :hover-row, :hover-target,
   :image-protocol (how the terminal takes a picture, which reserves bands),
-  :fades (places fade: a terminal paints), :live-turn (the running turn)
+  :fades (places fade: a terminal paints), :on-fault (fn [err fiber]) (told
+  of a row that raised as it was laid out), :live-turn (the running turn)
   and :now-ms (the wall clock a running call's time counts to; none, no
   time while it runs)."
   @{:detail :standard :expanded nil :folds nil :hover-row nil :hover-target nil})
@@ -1524,16 +1525,28 @@
   (when (some |($ :owner) llines)
     (mapcat (fn [[i l]] (array/new-filled (- (get tops (inc i) count) (tops i)) (or (l :owner) row))) (pairs llines))))
 
+(defn- plainer
+  "ROW, which raised as it was laid out, with less to go wrong: a call by
+  its name alone, else the line that says a step could not be shown.  Nil
+  when it is that line already."
+  [row]
+  (cond (and (= :tool-call (row :kind)) (or (row :metadata) (not= "" (or (row :tool-args) ""))))
+        (merge-into row {:tool-args "" :metadata nil})
+        (not= :system-notice (row :kind))
+        (merge-into row {:kind :system-notice :role "system" :hydrated true :voided nil :metadata nil
+                         :text (ig/unshown-text 1)})))
+
 (defn row-display-block
   "One row's display block, its padding included when its policy owns any;
   memoized on everything the block is a function of; its rows marked for
-  the fade of the place it stands in (note-row-fades)."
+  the fade of the place it stands in (note-row-fades).  A row that raises
+  is said to the scope's :on-fault and laid out `plainer', so that it never
+  keeps the others from the screen."
   [row &named width]
   (def width (or width 80))
   (def key [(look-key row width (fold-flipped? row)) (row-key row)])
   (def hit (block-cache row))
-  (if (and hit (deep= (hit 0) key))
-    (note-row-fades row (hit 1))
+  (defn laid []
     (let [fill (row-block-fill row)
           body (row-llines-with-eviction row width)
           llines (cond (not (row-block-padding? row)) body
@@ -1547,7 +1560,14 @@
                            :lines lines :plain-lines plains :facts facts :images images
                            :llines shown :tops tops :refs (line-owners row shown tops (length lines)))]
       (put block-cache row [key b])
-      (note-row-fades row b))))
+      (note-row-fades row b)))
+  (if (and hit (deep= (hit 0) key))
+    (note-row-fades row (hit 1))
+    (try (laid)
+      ([err fib]
+        (unless (plainer row) (propagate err fib))
+        (when-let [f (scope :on-fault)] (f err fib))
+        (row-display-block row :width width)))))
 
 # -------------------------------------------------------- the Standard work trail
 
@@ -1755,7 +1775,12 @@
   (def members (tuple ;(group :members)))
   (def hit (group-cache (first members)))
   (group-block group (if (and hit (= (hit 1) members) (deep= (hit 0) key)) (hit 2)
-                       (let [v (group-card group width)] (put group-cache (first members) [key members v]) v))))
+                       (let [v (try (group-card group width)
+                                 # The row that raised is laid out plainer, then the card again.
+                                 ([_] (each row members (row-display-block row :width width))
+                                   (group-card group width)))]
+                         (put group-cache (first members) [key members v])
+                         v))))
 
 (defn- item-block [item width]
   (if (item :group) (group-display-block item width) (row-display-block item :width width)))

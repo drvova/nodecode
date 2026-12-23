@@ -467,6 +467,18 @@
     (array/insert tail i note))
   state)
 
+(defn unshown-text "The line that stands for N steps this shell could not show." [n]
+  (string (if (= 1 n) "One step" (string n " steps")) " could not be shown"))
+
+(defn ingest-unshown
+  "Say in STATE that an event it could not fold was left out: one line for
+  any number in a row."
+  [state]
+  (def row (last (state :tail-rows)))
+  (if-let [n (get-in row [:metadata "unshown"])]
+    (merge-into row {:text (unshown-text (inc n)) :metadata {"unshown" (inc n)}})
+    (ingest-system-notice state (unshown-text 1) :retention :live-only :metadata {"unshown" 1})))
+
 (defn turn-rest-text
   "`24.8s completed (11:29 AM)', each fact only when known."
   [outcome elapsed-ms ended-at-ms]
