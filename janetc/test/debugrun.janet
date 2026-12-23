@@ -82,3 +82,15 @@
 (trace (fn [] (jx 2)))
 (def sf |(+ $ nil))
 (trace (fn [] (sf 1)))
+# Below a tail call, of a function, of apply and of a value that is apply.
+(defn inner-of [x]
+  (pp (seq [f :in (debug/stack (fiber/current)) :when (not= "boot.janet" (f :source))] [(f :name) (f :pc) (f :tail)]))
+  (error x))
+(defn ta [x] (inner-of x))
+(defn tb [x] (apply inner-of [x]))
+(defn tc [x] (def f apply) (f inner-of [x]))
+(defn td [x] (apply apply [inner-of [x]]))
+(defn te [x] (def r (apply inner-of [x])) r)
+(defn tf [x &keys ks] (map inc x))
+(each f [ta tb tc td te] (trace (fn [] (f 1))) (trace (fn [] (def v (f 1)) v)))
+(trace (fn [] (tf 5))) (trace (fn [] (def v (tf 5 :a 1)) v)) (trace (fn [] (apply tf [5 :a 1])))

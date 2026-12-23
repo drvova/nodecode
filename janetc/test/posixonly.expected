@@ -16,4 +16,16 @@ false
 !! "expected at least 1 command line argument"
 -> "hi\n"
 -> 3
+-> 1
+!! "cannot wait twice on a process"
+-> nil
+-> 0
+-> 0
+!! "cannot wait twice on a process"
+-> nil
+!! "cannot kill process that has already finished"
+!! "cannot open directory: g33-spawn.tmp"
+!! "cannot open directory: g33-spawn.tmp"
+-> nil
+!! "cannot open directory: g33-spawn.tmp"
 end:

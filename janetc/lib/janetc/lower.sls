@@ -3681,6 +3681,8 @@
           [(or (null? e) (equal? e '#())) ''#()]
           [(vector? e) `(vector ,@(map (lambda (e) (literal-maker e env)) (vector->list e)))]
           [(jstruct? e) `($make-struct ,@(map (lambda (e) (literal-maker e env)) (sorted-kvs e)))]
+          ;; No constant of its own, which might be pooled with an equal one that differs in a zero's sign.
+          [(pair? e) (if (in-process?) `',(quoted-value (cadr e)) (quoted-code (cadr e) embed-env #f))]
           [else (lower e env)]))
   (define (lower-list x env)
     (let ([m (and eval-env (sourcemap-of x))])

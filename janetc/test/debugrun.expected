@@ -47,3 +47,44 @@ error: bad 2
   in juxt [debugrun.janet] (tail call) on line 80, column 3
 error: could not find method :+ for 1 or :r+ for nil
   in short-fn [debugrun.janet] (tail call) on line 83, column 10
+@[("debug/stack" nil nil) ("inner-of" 6 true)]
+error: 1
+  in inner-of [debugrun.janet] (tail call) on line 88, column 3
+@[("debug/stack" nil nil) ("inner-of" 6 true) (nil 3 nil)]
+error: 1
+  in inner-of [debugrun.janet] (tail call) on line 88, column 3
+  in <anonymous> [debugrun.janet] on line 95, column 69
+@[("debug/stack" nil nil) ("inner-of" 6 true)]
+error: 1
+  in inner-of [debugrun.janet] (tail call) on line 88, column 3
+@[("debug/stack" nil nil) ("inner-of" 6 true) (nil 3 nil)]
+error: 1
+  in inner-of [debugrun.janet] (tail call) on line 88, column 3
+  in <anonymous> [debugrun.janet] on line 95, column 69
+@[("debug/stack" nil nil) ("inner-of" 6 true)]
+error: 1
+  in inner-of [debugrun.janet] (tail call) on line 88, column 3
+@[("debug/stack" nil nil) ("inner-of" 6 true) (nil 3 nil)]
+error: 1
+  in inner-of [debugrun.janet] (tail call) on line 88, column 3
+  in <anonymous> [debugrun.janet] on line 95, column 69
+@[("debug/stack" nil nil) ("inner-of" 6 true)]
+error: 1
+  in inner-of [debugrun.janet] (tail call) on line 88, column 3
+@[("debug/stack" nil nil) ("inner-of" 6 true) (nil 3 nil)]
+error: 1
+  in inner-of [debugrun.janet] (tail call) on line 88, column 3
+  in <anonymous> [debugrun.janet] on line 95, column 69
+@[("debug/stack" nil nil) ("inner-of" 6 nil) ("te" 4 true)]
+error: 1
+  in inner-of [debugrun.janet] on line 88, column 3
+  in te [debugrun.janet] (tail call) on line 93, column 21
+@[("debug/stack" nil nil) ("inner-of" 6 nil) ("te" 4 nil) (nil 3 nil)]
+error: 1
+  in inner-of [debugrun.janet] on line 88, column 3
+  in te [debugrun.janet] on line 93, column 21
+  in <anonymous> [debugrun.janet] on line 95, column 69
+error: expected iterable type, got 5
+error: expected iterable type, got 5
+  in <anonymous> [debugrun.janet] on line 96, column 45
+error: expected iterable type, got 5

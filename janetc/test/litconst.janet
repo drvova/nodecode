@@ -32,3 +32,11 @@
 (print (eval '(= (describe {:z 1}) (describe {:z 1}))))
 (def ff (eval '(fn [] {:q 1}))) (print (= (describe (ff)) (describe (ff))))
 (pp (tuple/sourcemap (do [1 2]))) (pp (tuple/sourcemap '(1 2)))
+# A zero's sign is not lost to an equal constant.
+(def signs (fn [& xs] (pp (map |(/ 1 (in $ 0)) xs))))
+(defn za [] (signs '(0) '(-0.0) '(0))) (za)
+(defn zb [] (signs '(-0.0) '(0))) (zb)
+(defn zd [] ['(0) '(-0.0) '(0)]) (signs ;(zd))
+(defn ze [] [['(0) '(-0.0)] '{:a (-0.0) :b (0)}]) (signs ;(in (ze) 0) ;(values (in (ze) 1)))
+(defn zc [] ['{:a -0.0} {:a 0} '{:a (-0.0) :b (0)}]) (pp (map |(/ 1 ($ :a)) (slice (zc) 0 2))) (signs (get-in (zc) [2 :a]) (get-in (zc) [2 :b]))
+(eval '(signs '(0) '(-0.0) [0]))

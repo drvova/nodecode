@@ -76,6 +76,8 @@ interrupts
 left the loop
 interrupts
 left an evaluated one
+interrupts
+left a collecting one
 loop over
 after the loop
 --- without a handler
@@ -86,7 +88,7 @@ INT exit 130
 QUIT exit 131
 PIPE exit 141
 TERM exit 143
-USR1 exit 138
+ALRM exit 142
 HUP exit 129
 bye
 exit 7

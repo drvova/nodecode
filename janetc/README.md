@@ -915,7 +915,8 @@ extra arguments, and replace copies the text before the start; as there, a tuple
   ports, `:e` with a table passes it as an ANSI `lpEnvironment` block (as `os.c`), and the exit code comes from `GetExitCodeProcess`. `:in`, `:out` and `:err` may be `:pipe`, giving a `core/stream` with `:read`,
   `:chunk`, `:write` and `:close` (also `ev/read`, `ev/chunk`, `ev/write`, `ev/close`), and
   `os/proc-wait`, `os/proc-kill`, `os/proc-close` and the fields `:pid` and `:return-code`
-  follow `os.c`. Networking (`net/`) is described above. Native C modules work only
+  follow `os.c`, but a process started with a file has no field for it (Janet gives a stream over a
+  duplicate), and on Windows a stream is not passed to a process: it is inherited there instead. Networking (`net/`) is described above. Native C modules work only
   within the subset described under "Native C modules".
 - The standard library has two layers. The runtime holds what Janet writes in C (including
   `math/`, `array/`, `buffer/`, `table/`, `slice`, `cmp`, `next`, `hash`). `lib/janet/prelude.janet`
@@ -958,7 +959,8 @@ extra arguments, and replace copies the text before the start; as there, a tuple
 - Strings are byte strings, as in Janet: each byte is one Chez character (U+0000-U+00FF) and the
   program's ports use Latin-1, so `"\xff"` is one byte, UTF-8 text passes through unchanged, and
   `length` and indexing are constant time. Paths, environment variables and commands are
-  converted to and from UTF-8 at the OS boundary. `string/` has `join`, `format`, `slice`, `find`, `find-all`, `has-prefix?`,
+  converted to and from UTF-8 at the OS boundary, so bytes there that are not UTF-8 become U+FFFD,
+  and one that holds a NUL is an error, as in Janet. `string/` has `join`, `format`, `slice`, `find`, `find-all`, `has-prefix?`,
   `has-suffix?`, `split`, `replace`, `replace-all`, `ascii-upper`, `ascii-lower`, `trim`,
   `triml`, `trimr`, `repeat`, `reverse`, `bytes` and `from-bytes`, all on UTF-8 bytes as in Janet.
 - Number printing follows Janet's `pp.c`: zero prints as `0`, integral values within ±2^53 print as integers,

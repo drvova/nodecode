@@ -100,6 +100,53 @@
 (net/socket :stream :ipv4 1)       !! "arity mismatch, expected at most 2, got 3"
 (net/setsockopt 1 2)               !! "arity mismatch, expected at least 3, got 2"
 (net/setsockopt 1 2 3 4)           !! "arity mismatch, expected at most 3, got 4"
+-- a NUL in a string for C
+(f z)                              !! "bytes contain embedded 0s"
+(f z)                              !! "bytes contain embedded 0s"
+(f z)                              !! "bytes contain embedded 0s"
+(f z)                              !! "bytes contain embedded 0s"
+(f z)                              !! "bytes contain embedded 0s"
+(f z)                              !! "bytes contain embedded 0s"
+(f z)                              !! "bytes contain embedded 0s"
+(f z)                              !! "bytes contain embedded 0s"
+(f z)                              !! "bytes contain embedded 0s"
+(f z)                              !! "bytes contain embedded 0s"
+(f z)                              !! "bytes contain embedded 0s"
+(f z)                              !! "bytes contain embedded 0s"
+(f z)                              !! "bytes contain embedded 0s"
+(f z)                              !! "bytes contain embedded 0s"
+(os/rename z "b")                  !! "bytes contain embedded 0s"
+(os/rename "b" z)                  !! "bytes contain embedded 0s"
+(os/chmod z 511)                   !! "bytes contain embedded 0s"
+(os/setenv z "1")                  !! "bytes contain embedded 0s"
+(os/setenv "G33_X" z)              !! "bytes contain embedded 0s"
+(os/execute ["x" z] :p)            !! "bytes contain embedded 0s"
+(os/spawn [z] :p)                  !! "bytes contain embedded 0s"
+(net/address z 80)                 !! "bytes contain embedded 0s"
+-- text that is not ASCII
+(os/getenv "G33_X")                -> "gr\xC3\xBCn \xE2\x82\xAC"
+((os/environ) "G33_X")             -> "gr\xC3\xBCn \xE2\x82\xAC"
+-- what :in, :out and :err take
+(= pw (ev/close pw))               -> true
+(= pw (:close pw))                 -> true
+(= pr (ev/close pr))               -> true
+(ev/read pr 1)                     !! "stream is closed"
+(ev/write pw "x")                  !! "stream is closed"
+(f ["x"] :p {:in 1})               !! "expected file|stream, got 1"
+(f ["x"] :p {:out "x"})            !! "expected file|stream, got \"x\""
+(f ["x"] :p {:err :nope})          !! "expected file|stream, got :nope"
+(f ["x"] :p {:out :out})           !! "expected file|stream, got :out"
+(f ["x"] :p {:in closed})          !! "file is closed"
+(f ["x"] :p {:out pw})             !! "stream is closed"
+(f ["x"] :p {:in 1})               !! "expected file|stream, got 1"
+(f ["x"] :p {:out "x"})            !! "expected file|stream, got \"x\""
+(f ["x"] :p {:err :nope})          !! "expected file|stream, got :nope"
+(f ["x"] :p {:out :out})           !! "expected file|stream, got :out"
+(f ["x"] :p {:in closed})          !! "file is closed"
+(f ["x"] :p {:out pw})             !! "stream is closed"
+(os/execute ["x"] :p {:in :pipe})  !! "expected file|stream, got :pipe"
+(os/shell 3)                       !! "bad slot #0, expected string, got 3"
+(os/shell "a" "b")                 !! "arity mismatch, expected at most 1, got 2"
 (os/getenv)                        !! "operation forbidden by sandbox"
 (net/connect)                      !! "operation forbidden by sandbox"
 -- os/stat
@@ -118,4 +165,24 @@
 (os/stat file :size 3)             !! "arity mismatch, expected at most 2, got 3"
 (os/lstat)                         !! "arity mismatch, expected at least 1, got 0"
 (os/mkdir dir)                     -> false
+-- positions in files
+(file/tell f)                      -> 5
+(file/tell f)                      -> 6
+(file/tell f)                      -> 7
+(file/read f 1)                    !! "file is not readable"
+(slurp file)                       -> @"helloqr"
+(file/tell f)                      -> 0
+(file/read f 2)                    -> @"he"
+(file/tell f)                      -> 10
+(file/read f :all)                 -> @"elloqrEND"
+(= f (file/seek f :end -3))        -> true
+(file/read f 2)                    -> @"EN"
+(file/seek f :set -5)              !! "error seeking file"
+(file/seek f :end -100)            !! "error seeking file"
+(file/tell f)                      -> 9
+(file/seek f :cur)                 !! "file is closed"
+(file/tell f)                      !! "file is closed"
+(file/close f)                     !! "file not closable"
+(file/close f)                     !! "file not closable"
+(file/close f)                     !! "file not closable"
 (os/stat dir)                      -> nil

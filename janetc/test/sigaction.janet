@@ -62,6 +62,10 @@
 (send-later "USR1")
 (eval '(let [t @{}] (var k 0) (while (not done) (put t (% (++ k) 10) (string k)))))
 (print "left an evaluated one")
+(set done false)
+(send-later "USR1")
+(while (not done) (gccollect))
+(print "left a collecting one")
 (os/sigaction :usr1 (fn [] (print "after the loop")))
 (send-later "USR1")
 (def t (os/clock :monotonic))
@@ -80,7 +84,8 @@
   (flush)
   (def p (os/spawn [janet "-e" ;args] :p))
   (print "exit " (os/proc-wait p)))
-(each n ["INT" "QUIT" "PIPE" "TERM" "USR1" "HUP"]
+# These have one number on every system.
+(each n ["INT" "QUIT" "PIPE" "TERM" "ALRM" "HUP"]
   (prin n " ") (flush)
   (run (string `(do (os/spawn ["sh" "-c" (string "kill -` n ` " (os/getpid))] :p) (os/sleep 20))`)))
 (run `(do (os/sigaction :term (fn [] (print "bye") (os/exit 7)))

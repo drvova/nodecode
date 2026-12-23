@@ -189,7 +189,9 @@
     (let* ([n (string-length s)] [b (make-bytevector n)]) (chars->bytes! s 0 b 0 n) b))
   (define (bv->s b)
     (let* ([n (bytevector-length b)] [s (make-string n)]) (bytes->chars! b 0 s 0 n) s))
-  (define (jnative s) (utf8->string (s->bv s)))
+  (define (utf8-text s) (utf8->string (s->bv s)))
+  ;; A string for a C function, as janet_getcstring gives it.
+  (define (jnative s) (no-nuls s) (utf8-text s))
   (define (from-native s) (bv->s (string->utf8 s)))
   (define (native-getenv name) (let ([v (getenv (jnative name))]) (and v (from-native v))))
   (define-syntax jtruthy
@@ -1812,6 +1814,8 @@
     (let ([all (let loop ([xs args]) (if (null? xs) '() (if (null? (cdr xs)) ($splice-list (car xs)) (cons (car xs) (loop (cdr xs))))))])
       (when (and (procedure? f) (not (logbit? (length all) (procedure-arity-mask f))))
         ($arity-fail f (length all)))
+      ;; A tail call that names apply itself goes on to f, which apply tail-calls.
+      (cond [(eq? jtf-ta $apply) (set! jtf-ta f)] [(eq? jtf-tb $apply) (set! jtf-tb f)])
       (apply $call f all)))
 
   ;; Janet lets data structures and keywords sit in call position.
@@ -4752,7 +4756,7 @@
                                    (hashtable-delete! bc-tail-entries key)
                                    (or (eq? t self) (hashtable-ref bc-resumers key #f))))))]
            [fr (vector def envs self slots #f entrance? pc0 #f (and (or (eq? jtf-ta self) (eq? jtf-tb self)) #t) #f)]
-           [act (make-bcact fr #f #f)])
+           [act (make-bcact fr #f #f)] [ta? (eq? jtf-ta self)])
       (set! jtf-ta #f)
       (set! jtf-tb #f)
       (bc-stack-set! key (cons fr saved))
@@ -4763,7 +4767,13 @@
                         fr key saved act)])
         (when (vector-ref fr 9) (detach-env! def slots))
         (if (eq? r act)
-            (let ([f (bcact-f act)]) (set! jtf-ta f) (apply $call f (bcact-args act)))
+            ;; As %tf-fn (lower.sls): what a function entered by a tail call calls so runs below one
+            ;; marker frame, which tells that the frame it was called from is gone.
+            (let ([f (bcact-f act)])
+              (cond [ta? (set! jtf-tb f)
+                         (let ([r (apply (unbox marked) tail-mark f (bcact-args act))]) (set! jtf-tb #f) r)]
+                    [(vector-ref fr 8) (set! jtf-tb f) (apply f (bcact-args act))]
+                    [else (set! jtf-ta f) (apply f (bcact-args act))]))
             r))))
   ;; Whether the VM stores the pc in the frame at the instruction w (vm_commit in vm.c).
   (define (bc-commits? op w slots)
@@ -5163,7 +5173,9 @@
       s))
   (define (open-jfile path mode)
     (let* ([chars (string->list mode)] [plus? (memv #\+ chars)]
-           [m (if (pair? chars) (car chars) #\r)] [p (jnative (to-string path))] [bt (buffer-mode block)])
+           [m (if (pair? chars) (car chars) #\r)] [bt (buffer-mode block)]
+           ;; fopen gets the string as it is, so it ends at a NUL.
+           [p (utf8-text (substring path 0 (nul-index path)))])
       (case m
         [(#\r) (if plus?
                    (let ([io (open-file-input/output-port p (file-options no-create no-truncate) bt)]) (make-jfile io io))
@@ -5171,8 +5183,11 @@
         [(#\w) (if plus?
                    (let ([io (open-file-input/output-port p (file-options no-fail) bt)]) (make-jfile io io))
                    (make-jfile #f (open-file-output-port p (file-options no-fail) bt)))]
-        [(#\a) (let ([o (open-file-output-port p (file-options no-fail no-truncate append) bt)])
-                 (make-jfile (and plus? (open-file-input-port p (file-options) bt)) o))]
+        [(#\a) (if plus?
+                   (let ([io (open-file-input/output-port p (file-options no-fail no-truncate append) bt)]) (make-jfile io io))
+                   (let ([o (open-file-output-port p (file-options no-fail no-truncate append) bt)])
+                     (when (port-has-set-port-position!? o) (guard (c [(i/o-error? c) (void)]) (set-port-position! o (port-length o))))
+                     (make-jfile #f o)))]
         [else (jfail "file/open: bad mode ~a" mode)])))
   ;; io.c cfun_io_fopen reads the mode only when no buffer size follows it.
   (define-cfun $file/open (1 3 string)
@@ -5188,7 +5203,11 @@
                                 (if (memv #\n (string->list m))
                                     (jfail "failed to open file ~a: ~a" (to-string path) (open-error-text c))
                                     jnil)])
-                       (open-jfile path m)))]))
+                       (let ([f (open-jfile path m)])
+                         (when (and (not windows?) (file-directory? (utf8-text path)))
+                           ($file/close f)
+                           (jfail "cannot open directory: ~a" path))
+                         f)))]))
   ;; strerror(errno) for a failed open, as Janet's file/open :n reports it. Chez's open
   ;; conditions name the cause, not errno, so the common causes map to their errno values
   ;; (ENOENT, EACCES, EEXIST) and the C library supplies the text.
@@ -5264,24 +5283,23 @@
   (define std-files (list $stdout $stderr $stdin))
   ;; (file/seek f whence &opt n): whence :cur, :set or :end; returns f.
   (define-cfun ($file/seek f whence . n) (2 3 file)
-    (let* ([port (or (open-in f) (open-out f) (jfail "file is closed"))]
+    (let* ([port (seekable-port f)]
            [w (begin (arg:keyword 1 whence) (jkw-name whence))]
            [_ (unless (member w '("cur" "set" "end")) (jfail "expected one of :cur, :set, :end, got ~a" ($describe whence)))]
            [off (if (pair? n) (int-unwrap 's64 (car n)) 0)])
-      (unless (port-has-set-port-position!? port) (jfail "file/seek: file is not seekable"))
-      (set-port-position! port
-        (cond [(string=? w "set") off]
-              [(string=? w "cur") (+ (port-position port) off)]
-              [(string=? w "end") (+ (let ([p (port-position port)])
-                                       (set-port-position! port p)
-                                       (if (input-port? port)
-                                           (let loop ([k p]) (if (eof-object? (get-u8 port)) k (loop (+ k 1))))
-                                           p))
-                                     off)]
-              [else 0]))
+      (guard (c [(condition? c) (jfail "error seeking file")])
+        (set-port-position! port
+          (+ off (cond [(string=? w "set") 0] [(string=? w "cur") (port-position port)] [else (port-length port)]))))
       f))
   (define-cfun ($file/tell f) (1 1 file)
-    (port-position (or (open-in f) (open-out f) (jfail "file is closed"))))
+    (let ([port (seekable-port f)])
+      (guard (c [(condition? c) (jfail "error getting position in file")]) (port-position port))))
+  ;; The port whose position is the file's. What is written goes out first: where it lands is
+  ;; known only then for a file opened to append.
+  (define (seekable-port f)
+    (let ([o (open-out f)])
+      (when o (flush-output-port o))
+      (or (open-in f) o (jfail "file is closed"))))
   ;; (file/temp): a temporary file opened for reading and writing, removed at once (POSIX)
   ;; so it disappears when closed, as tmpfile().
   (define ($file/temp) (sandbox-assert sb-fs-temp)
@@ -5298,6 +5316,7 @@
         (hashtable-set! closed-copies f #t))]
      [else
     (let ([i (jfile-in f)] [o (jfile-out f)])
+      (when (memq f std-files) (jfail "file not closable"))
       (when o (close-port o))
       (when (and i (not (eq? i o))) (close-port i))
       (jfile-in-set! f #f) (jfile-out-set! f #f))])
@@ -5328,7 +5347,9 @@
   (define-cfun ($os/setenv name . val) (1 2 string (? string)) (sandbox-assert sb-env)
     (load-libc!)
     (let ([k (jnative name)] [v (and (pair? val) (not (eq? (car val) jnil)) (jnative (car val)))])
-      (cond [windows? ((foreign-procedure "_putenv_s" (string string) int) k (or v ""))]
+      ;; There an empty value removes it too. The wide call, as getenv's: not in the ANSI code page.
+      (cond [windows? (load-kernel32!)
+                      ((foreign-procedure "SetEnvironmentVariableW" (wstring wstring) int) k (and v (not (string=? v "")) v))]
             [v ((foreign-procedure "setenv" (string string int) int) k v 1)]
             [else ((foreign-procedure "unsetenv" (string) int) k)])
       jnil))
@@ -5387,12 +5408,12 @@
                      (and (>= n 2) (string=? (substring mt (- n 2) n) "nt"))))
   ;; (os/shell str): the raw status of C's system(), as Janet returns it; on POSIX a normal
   ;; exit code n reads as n*256 and death by signal s as s. Chez's system decodes both.
-  (define $os/shell
+  (define-cfun $os/shell (0 1 (? string))
     (case-lambda
       [() #t]   ; system(NULL): a command processor is available
       [(cmd) (sandbox-assert sb-subprocess) (flush-output-port (current-output-port))
              ;; As os.c, on a thread of its own in a task, so the other tasks go on.
-             (let* ([cmd (jnative (to-string cmd))] [status #f]
+             (let* ([cmd (jnative cmd)] [status #f]
                     [c (cond [current-fiber
                               (fork-thread (lambda () (set! status (system cmd))))
                               (await-poll (lambda () status))
@@ -5438,7 +5459,7 @@
         (unless (or (string? dir) (eq? dir jnil)) (jfail "expected string for :cd argumnet, got ~a" ($describe dir)))
         (let ([args ($->list args)])
           (for-each arg:string (iota (length args)) args)
-          (launch (map jnative args) (lambda (c) (memv c flags)) env (and (string? dir) (jnative dir)))))))
+          (launch (map jnative args) (lambda (c) (memv c flags)) env (and (string? dir) (utf8-text dir)))))))
   ;; The variables of an :e dictionary, as KEY=VALUE.
   (define (env-items env)
     (filter values
@@ -5446,23 +5467,44 @@
              (let ([v ($get env k)])
                ;; os.c skips a key holding '=' or NUL.
                (and (string? k) (string? v) (not (exists (lambda (c) (memv c '(#\= #\nul))) (string->list k)))
-                    (jnative (string-append k "=" v)))))
+                    (utf8-text (string-append k "=" v)))))
            ($->list ($keys env)))))
   (define (launch-fail argv text) (jfail "~a: ~a" ($string/format "%p" (list->vector (map from-native argv))) text))
   (define-cfun ($os/execute args . opt) (1 3)
     (sandbox-assert sb-subprocess)
-    ($os/proc-wait (launching args opt (if windows? win-spawn (posix-spawn 'os/execute)))))
+    ($os/proc-wait (launching args opt (spawn #f))))
   ;; ---- subprocesses and streams --------------------------------------------------
   ;; A core/stream is a pair of binary ports (either may be #f). A core/process records its
   ;; pid and, on Windows, its process handle; os/proc-wait waits on one or the other.
   (define-record-type jstream (fields (mutable in) (mutable out)) (nongenerative janet-stream))
   (define-record-type jproc
-    (fields pid in out err (mutable code) handle x?)
+    (fields pid in out err (mutable code) handle x? (mutable waited?))
     (nongenerative janet-process))
   (define (stream-check who s) (unless (jstream? s) (jfail "bad slot #0, expected core/stream, got ~a" ($describe s))))
   (define-cfun ($os/spawn args . opt) (1 3)
     (sandbox-assert sb-subprocess)
-    (launching args opt (if windows? win-spawn (posix-spawn 'os/spawn))))
+    (launching args opt (spawn #t)))
+  (define (spawn pipes?)
+    (lambda (argv has env dir) ((if windows? win-spawn posix-spawn) argv has env dir (redirections env pipes?))))
+  ;; What os.c takes for :in, :out and :err: 'pipe (os/spawn only), 'out (stderr as stdout), a
+  ;; core/file, a core/stream, or #f.
+  (define (redirections env pipes?)
+    (map (lambda (key)
+           (let* ([v (if env ($get env ($kw key)) jnil)] [is? (lambda (name) (and (jkw? v) (string=? (jkw-name v) name)))])
+             (cond [(eq? v jnil) #f]
+                   [(and pipes? (is? "pipe")) 'pipe]
+                   [(and (string=? key "err") (is? "out")) 'out]
+                   [(jstream? v) (when (stream-closed? v) (jfail "stream is closed")) v]
+                   [(jsock? v) (unless (jsock-fd v) (jfail "stream is closed")) v]
+                   [(jfile? v) (when (file-closed? v) (jfail "file is closed")) (flush-file v) v]
+                   [else (jfail "expected file|stream, got ~a" ($describe v))])))
+         '("in" "out" "err")))
+  (define (flush-file f) (let ([o (jfile-out f)]) (when o (flush-output-port o))))
+  ;; The descriptor of a file or stream; the child finds out if it is not open for its use of it.
+  (define (redirect-fd v)
+    (cond [(jfile? v) (jfile-fd 'os/spawn v)]
+          [(jsock? v) (jsock-fd v)]
+          [else (port-file-descriptor (or (jstream-in v) (jstream-out v)))]))
   ;; Windows: the program is started directly with CreateProcess, its command line quoted by
   ;; the C runtime's rules. Streams that are not piped are inherited; a core/file or stream is
   ;; passed by its OS handle; :pipe gives a core/stream over an anonymous pipe, read through a
@@ -5511,20 +5553,14 @@
       (let ([r (bytevector-u64-native-ref r 0)] [w (bytevector-u64-native-ref w 0)])
         ((foreign-procedure "SetHandleInformation" (uptr unsigned-32 unsigned-32) int) (if mine-reads? r w) 1 0)
         (values r w))))
-  (define (port-handle who port)
-    (let ([fd (guard (c [#t (jfail "~a: cannot pass this port to a process" who)]) (port-file-descriptor port))])
-      ((foreign-procedure "_get_osfhandle" (int) uptr) fd)))
-  (define (win-spawn argv has env dir)
+  (define (win-spawn argv has env dir redirects)
     (load-libc!) (load-kernel32!)
-    (let* ([who 'os/spawn]
-           [envget (lambda (k) (if env ($get env ($kw k)) jnil))]
-           [pipe? (lambda (v) (and (jkw? v) (string=? (jkw-name v) "pipe")))]
-           [child-close '()]
+    (let* ([child-close '()]
            [streams '()])
       (unless (or (has #\p) (file-exists? (car argv))) (launch-fail argv "No such file or directory"))
-      (let* ([std (map (lambda (key n)
-                        (let ([v (envget key)] [in? (string=? key "in")])
-                          (cond [(pipe? v)
+      (let* ([std (map (lambda (key v n)
+                        (let ([in? (string=? key "in")])
+                          (cond [(eq? v 'pipe)
                                  (let-values ([(r w) (win-pipe! (not in?))])
                                    (let-values ([(child mine) (if in? (values r w) (values w r))])
                                      (set! child-close (cons child child-close))
@@ -5533,16 +5569,11 @@
                                                                        (make-jstream (handle-input-port mine) #f)))
                                                          streams))
                                      child))]
-                                [(jfile? v)
-                                 (let ([port (if in? (jfile-in v) (jfile-out v))])
-                                   (unless port (jfail "~a: file for :~a is not ~a" who key (if in? "readable" "writable")))
-                                   (when (output-port? port) (flush-output-port port))
-                                   (port-handle who port))]
+                                [(jfile? v) ((foreign-procedure "_get_osfhandle" (int) uptr) (redirect-fd v))]
                                 [else ((foreign-procedure "GetStdHandle" (int) uptr) n)])))
-                      '("in" "out" "err") '(-10 -11 -12))]
+                      '("in" "out" "err") redirects '(-10 -11 -12))]
             ;; :err :out sends the child's stderr wherever its stdout went (os.c stderr_is_stdout).
-            [std (let ([v (envget "err")])
-                   (if (and (jkw? v) (string=? (jkw-name v) "out")) (list (car std) (cadr std) (cadr std)) std))]
+            [std (if (eq? (caddr redirects) 'out) (list (car std) (cadr std) (cadr std)) std)]
             [si (make-bytevector 104 0)] [pi (make-bytevector 24 0)]
             [cmdline (string->utf8 (string-append (apply string-append
                                                          (map (lambda (a) (string-append (windows-quote a) " ")) argv))
@@ -5571,7 +5602,7 @@
           (close-handle (bytevector-u64-native-ref pi 8))  ; the thread handle is not needed
           (let ([stream (lambda (k) (let ([e (assoc k streams)]) (if e (cdr e) jnil)))])
             (make-jproc (bytevector-u32-native-ref pi 16) (stream "in") (stream "out") (stream "err")
-                        #f (bytevector-u64-native-ref pi 0) (has #\x)))))))
+                        #f (bytevector-u64-native-ref pi 0) (has #\x) #f))))))
   ;; Waits for a process started by CreateProcess; in a task, polls so other tasks run.
   (define (win-wait p)
     (let ([h (jproc-handle p)] [code (make-bytevector 4 0)])
@@ -5650,12 +5681,9 @@
             (let-values ([(r w) (make-pipe!)])
               (vector (make-jstream (open-fd-input-port r (buffer-mode block)) #f)
                       (make-jstream #f (open-fd-output-port w (buffer-mode block)))))))))
-  (define (posix-spawn who) (lambda (argv has env dir) (posix-spawn* who argv has env dir)))
-  (define (posix-spawn* who argv has env dir)
+  (define (posix-spawn argv has env dir redirects)
     (load-libc!)
-    (let* ([envget (lambda (k) (if env ($get env ($kw k)) jnil))]
-           [pipe? (lambda (v) (and (jkw? v) (string=? (jkw-name v) "pipe")))]
-           [close (foreign-procedure "close" (int) int)]
+    (let* ([close (foreign-procedure "close" (int) int)]
            [fa (foreign-alloc 512)]
            [parent-close '()]
            [streams '()])
@@ -5663,30 +5691,20 @@
       (when dir ((foreign-procedure "posix_spawn_file_actions_addchdir_np" (void* string) int) fa dir))
       (let ([adddup2 (foreign-procedure "posix_spawn_file_actions_adddup2" (void* int int) int)])
         (for-each
-          (lambda (key target)
-            (let ([v (envget key)])
-              (cond [(pipe? v)
-                     (let-values ([(r w) (make-pipe!)])
-                       (let-values ([(child mine) (if (fx= target 0) (values r w) (values w r))])
-                         (adddup2 fa child target)
-                         (set! parent-close (cons child parent-close))
-                         (set! streams (cons (cons key (if (fx= target 0)
-                                                           (make-jstream #f (open-fd-output-port mine (buffer-mode block)))
-                                                           (make-jstream (open-fd-input-port mine (buffer-mode block)) #f)))
-                                             streams))))]
-                    [(jfile? v)
-                     (let ([port (if (fx= target 0) (jfile-in v) (jfile-out v))])
-                       (unless port (jfail "~a: file for :~a is not ~a" who key (if (fx= target 0) "readable" "writable")))
-                       (when (output-port? port) (flush-output-port port))
-                       (adddup2 fa (port-file-descriptor port) target))]
-                    [(jstream? v)
-                     (let ([port (if (fx= target 0) (jstream-in v) (jstream-out v))])
-                       (unless port (jfail "~a: stream for :~a has no ~a end" who key (if (fx= target 0) "read" "write")))
-                       (adddup2 fa (port-file-descriptor port) target))])))
-          '("in" "out" "err") '(0 1 2))
-        ;; :err :out sends the child's stderr wherever its stdout went (os.c stderr_is_stdout).
-        (let ([v (envget "err")])
-          (when (and (jkw? v) (string=? (jkw-name v) "out")) (adddup2 fa 1 2))))
+          (lambda (key v target)
+            (cond [(not v) (void)]
+                  [(eq? v 'pipe)
+                   (let-values ([(r w) (make-pipe!)])
+                     (let-values ([(child mine) (if (fx= target 0) (values r w) (values w r))])
+                       (adddup2 fa child target)
+                       (set! parent-close (cons child parent-close))
+                       (set! streams (cons (cons key (if (fx= target 0)
+                                                         (make-jstream #f (open-fd-output-port mine (buffer-mode block)))
+                                                         (make-jstream (open-fd-input-port mine (buffer-mode block)) #f)))
+                                           streams))))]
+                  [(eq? v 'out) (adddup2 fa 1 2)]   ; wherever its stdout went (os.c stderr_is_stdout)
+                  [else (adddup2 fa (redirect-fd v) target)]))
+          '("in" "out" "err") redirects '(0 1 2)))
       (flush-output-port (current-output-port))
       (flush-output-port (current-error-port))
       (let* ([cargv (c-string-array! argv)]
@@ -5712,7 +5730,7 @@
           (launch-fail argv ((foreign-procedure "strerror" (int) string) rc)))
         (let ([stream (lambda (k) (let ([e (assoc k streams)]) (if e (cdr e) jnil)))])
           (make-jproc (bytevector-s32-native-ref pidbuf 0) (stream "in") (stream "out") (stream "err")
-                      #f #f (has #\x))))))
+                      #f #f (has #\x) #f)))))
   ;; waitpid, decoded as os.c: the exit status, or 128 + the signal that ended the process.
   (define (posix-wait pid)
     (let ([st (make-bytevector 4 0)] [waitpid (foreign-procedure "waitpid" (int u8* int) int)])
@@ -5726,13 +5744,15 @@
         (if (fx= (fxand s #x7f) 0) (fxand (fxsrl s 8) #xff) (fx+ 128 (fxand s #x7f))))))
   (define ($os/proc-wait p)
     (unless (jproc? p) (jfail "bad slot #0, expected core/process, got ~a" ($describe p)))
-    (when (jproc-code p) (jfail "cannot wait twice on a process"))
+    (when (jproc-waited? p) (jfail "cannot wait twice on a process"))
+    (jproc-waited?-set! p #t)
     (flush-output-port (current-output-port))
     (let ([code (if (jproc-handle p) (win-wait p) (posix-wait (jproc-pid p)))])
       (jproc-code-set! p code)
       (check-exit 'os/proc-wait code (jproc-x? p))))
   ;; (os/proc-kill proc &opt wait? signal): SIGKILL unless a signal keyword is given.
   (define-cfun ($os/proc-kill p . opt) (1 3 proc)
+    (when (jproc-code p) (jfail "cannot kill process that has already finished"))
     (let ([sig (if (and (pair? opt) (pair? (cdr opt)) (not (eq? jnil (cadr opt))) (begin (arg:keyword 2 (cadr opt)) #t))
                    (signal-number (cadr opt))
                    9)])
@@ -5743,7 +5763,7 @@
   (define ($os/proc-close p)
     (unless (jproc? p) (jfail "bad slot #0, expected core/process, got ~a" ($describe p)))
     (for-each (lambda (s) (when (jstream? s) ($ev/close s))) (list (jproc-in p) (jproc-out p) (jproc-err p)))
-    (if (jproc-code p) jnil ($os/proc-wait p)))
+    (if (jproc-waited? p) jnil ($os/proc-wait p)))
   ;; (ev/read stream n &opt buf): up to n bytes (or :all to the end), appended to buf;
   ;; nil at end of stream.
   ;; A procedure reading up to n bytes from stream s (a pipe or a socket), as a bytevector
@@ -5753,6 +5773,7 @@
     (cond [(jsock? s) (sock-check who s 'stream 'dgram) (lambda (n) (sock-recv s n deadline))]
           [else (stream-check who s)
                 (let ([in (jstream-in s)])
+                  (when (stream-closed? s) (jfail "stream is closed"))
                   (unless in (jfail "stream is not readable"))
                   (lambda (n) (read-when-ready in n deadline)))]))
   ;; The deadline for an optional timeout in seconds at index i of opt, as janet_addtimeout.
@@ -5806,6 +5827,7 @@
         (begin
           (stream-check 'ev/write s)
           (let ([out (jstream-out s)])
+            (when (stream-closed? s) (jfail "stream is closed"))
             (unless out (jfail "stream is not writable"))
             (put-bytevector out (bytes-of 1 data))
             (flush-output-port out)
@@ -5818,13 +5840,14 @@
           [else (jfail "bad slot #0, expected core/stream, got ~a" ($describe s))]))
   (define ($ev/close s)
     (if (jsock? s)
-        (begin (when (jsock-fd s) (sock-close! (jsock-fd s)) (jsock-fd-set! s #f)) jnil)
+        (begin (when (jsock-fd s) (sock-close! (jsock-fd s)) (jsock-fd-set! s #f)) s)
         ($ev/close-stream s)))
   (define ($ev/close-stream s)
     (stream-check 'ev/close s)
     (when (jstream-in s) (close-port (jstream-in s)) (jstream-in-set! s #f))
     (when (jstream-out s) (close-port (jstream-out s)) (jstream-out-set! s #f))
-    jnil)
+    s)
+  (define (stream-closed? s) (not (or (jstream-in s) (jstream-out s))))
   ;; (os/open path &opt flags mode), as os.c: a core/stream over a file. Reads of a regular
   ;; file are always ready, so they never suspend. POSIX opens with open(2) (O_NONBLOCK is
   ;; left off: readiness is polled instead); Windows maps the flags onto Chez file ports and
@@ -5922,7 +5945,8 @@
           [else (jfail "bad slot #~a, expected keyword, got ~a" (if (eq? who 'net/socket) 0 2) ($describe t))]))
   ;; janet_get_addrinfo takes the host with janet_getcstring from slot 0.
   (define (host-check host)
-    (unless (string? host) (jfail "bad slot #0, expected string, got ~a" ($describe host))))
+    (unless (string? host) (jfail "bad slot #0, expected string, got ~a" ($describe host)))
+    (no-nuls host))
   ;; The addresses of host:port as (family . sockaddr bytes), from getaddrinfo.
   (define (resolve who host port passive type . family)
     (net-init!)
@@ -7079,8 +7103,9 @@
       (cond [hit (jerror-raise "deadline expired")]
             [(and sig-interrupt? current-fiber)
              ;; A function of the runtime may be changing a value the handler reads: like Janet's C
-             ;; functions it is not interrupted, and a tick soon after tries again.
-             (if (call/cc in-janet-code?) (emit-checked sig-interrupt jnil) (set-timer 100))])))
+             ;; functions it is not interrupted, and a tick soon after tries again,
+             ;; at no fixed interval, which a loop's own could keep in step with.
+             (if (call/cc in-janet-code?) (emit-checked sig-interrupt jnil) (set-timer (fx+ 1 (random 100))))])))
   ;; Whether k, intr-check's continuation, was in compiled Janet code, whose code objects alone keep
   ;; their source, in Chez's interpreter running evaluated code, or in the bytecode interpreter.
   (define (in-janet-code? k)
@@ -8463,7 +8488,7 @@
         (cond [(and (fx= r -1) (eqv? (last-errno) 4)) (loop)]
               [(fx= r -1) (jfail "~a" (last-errno-string))]
               [(fx= r 0) jnil]
-              [else (make-jproc r jnil jnil jnil #f #f #f)]))))
+              [else (make-jproc r jnil jnil jnil #f #f #f #f)]))))
   (define ($os/posix-chroot dir)
     (sandbox-assert sb-chroot)
     (when windows? (jfail "not supported on Windows or Plan 9"))
@@ -8582,6 +8607,7 @@
           [months '#("January" "February" "March" "April" "May" "June" "July" "August"
                      "September" "October" "November" "December")])
       (lambda (fmt . opt)
+        (no-nuls fmt)
         (let* ([n (string-length fmt)]
                [secs (lambda () (if (and (pair? opt) (not (eq? (car opt) jnil))) (int-unwrap 's64 (car opt)) ($os/time)))]
                [local? (and (pair? opt) (pair? (cdr opt)) (jtruthy (cadr opt)))])
