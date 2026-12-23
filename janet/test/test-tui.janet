@@ -6337,4 +6337,47 @@ sys.stdout.buffer.write(out)
     (check (string/find "message" (shown empty-notice w)) (string/format "%d columns, nothing said is told: %q" w (shown empty-notice w))))
   (put lay/scope :folds nil))
 
+(deftest "a failed command says its own last words, then its exit code; the count and the code are no lines of it"
+  (each [output want hidden]
+    [["[text: 2 lines, 70 characters]\nls: cannot access '/none': No such file or directory\n[exit 2]" "ls: cannot access '/none': No such file or directory · exit 2" 0]
+     ["[text: 5 lines, 90 characters]\nTraceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n    import json\njson.decoder.JSONDecodeError: Expecting property name\n[exit 1]"
+      "json.decoder.JSONDecodeError: Expecting property name · exit 1" 3]
+     ["[text: 2 lines, 60 characters]\nmake: *** No rule to make target 'nothing'.  Stop.\n[exit 2]" "make: *** No rule to make target 'nothing'.  Stop. · exit 2" 0]
+     ["[text: 3 lines, 50 characters]\nbuilding\nsrc/a.c:3: error: expected ;\n[exit 2]" "src/a.c:3: error: expected ; · exit 2" 1]
+     ["killed here\n[exit -9]" "killed here · exit -9" 0]
+     # It printed nothing: the code is all there is to say.
+     ["[text: 2 lines, 9 characters]\n\n[exit 4]" "[exit 4]" 0]
+     ["[exit 4]" "[exit 4]" 0]]
+    (def got (format/error-summary output :tail true))
+    (check (deep= [want hidden] got) (string/format "%q" got)))
+  (check (deep= ["a" 1] (format/error-summary "a\n[exit 2]")) "only a tool's output is read so"))
+
+(deftest "a failed call says what it raised, not the title of a page it printed first"
+  (def page "<html><head><title>Welcome</title></head><body>ok</body></html>")
+  (each [output want hidden]
+    [[(string "[text: 3 lines, 170 characters]\nGET /health HTTP 200: " page "\nsaving report\nERROR in form 1 of 1: disk full: cannot write /srv/report.csv")
+      "ERROR in form 1 of 1: disk full: cannot write /srv/report.csv" 2]
+     ["{\"message\": \"saved\"}\nERROR in form 1 of 1: disk full" "ERROR in form 1 of 1: disk full" 1]
+     [(string "GET / HTTP 500: " page "\nAssertionError: want 200\n[exit 1]") "AssertionError: want 200 · exit 1" 1]
+     # The page is the error itself, raised or printed last.
+     ["fetching\nERROR in form 1 of 1: HTTP 502: <html>\n<title>502 Bad Gateway</title>\n</html>" "ERROR in form 1 of 1: HTTP 502 Bad Gateway" 4]
+     ["fetching\nERROR in form 1 of 1: HTTP 502:" "ERROR in form 1 of 1: HTTP 502 Bad Gateway, with no message" 1]
+     [(string "fetching\nHTTP 500: " page "\n[exit 22]") "HTTP 500 Internal Server Error: Welcome · exit 22" 2]]
+    (def got (format/error-summary output :tail true))
+    (check (deep= [want hidden] got) (string/format "%q" got))))
+
+(deftest "a provider's XML error is said by its message, and an empty JSON body as no message"
+  (def xml "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>")
+  (each [said want hidden]
+    [[(string "HTTP 400: " xml) "HTTP 400 Bad Request: Access Denied" 2]
+     [(string "turn failed: HTTP 403: " xml) "turn failed: HTTP 403 Forbidden: Access Denied" 2]
+     ["HTTP 503: <Error><Code>SlowDown</Code><Message></Message></Error>" "HTTP 503 Service Unavailable: SlowDown" 1]
+     ["HTTP 400: <?xml version=\"1.0\"?><a/>" "HTTP 400 Bad Request, with no message" 1]
+     ["HTTP 400: {}" "HTTP 400 Bad Request, with no message" 0]
+     ["HTTP 400: null" "HTTP 400 Bad Request, with no message" 0]
+     ["HTTP 400: <html><title>Bad Gate &#8212; way &#x41;&#27;[2J &amp;#65;</title></html>" "HTTP 400 Bad Request: Bad Gate — way A&#27;[2J &#65;" 1]]
+    (check (= want (format/provider-said said)) (string/format "a retry's words: %q" (format/provider-said said)))
+    (check (= want (format/http-said said)) (string/format "an export's: %q" (format/http-said said)))
+    (check (deep= [want hidden] (format/error-summary said)) (string/format "a failure's: %q" (format/error-summary said)))))
+
 (finish)

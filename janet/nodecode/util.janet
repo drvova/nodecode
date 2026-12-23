@@ -1287,8 +1287,14 @@
        (string/replace-all "&" "&amp;") (string/replace-all "<" "&lt;")
        (string/replace-all ">" "&gt;") (string/replace-all "\"" "&quot;")))
 
-(defn xml-unescaped "TEXT with xml-escaped's references read back." [text]
+(defn xml-unescaped
+  "TEXT with xml-escaped's references read back, and a character's by its
+  number (&#8212;) unless it is a control's."
+  [text]
   (->> (string text)
+       (peg/replace-all '(* "&#" (+ (* (set "xX") (number :h+ 16)) (number :d+)) ";")
+                        (fn [ref cp] (if (or (<= 32 cp 126) (<= 0xA0 cp 0xD7FF) (<= 0xE000 cp 0x10FFFF)) (utf8-encode cp) ref)))
+       string
        (string/replace-all "&lt;" "<") (string/replace-all "&gt;" ">")
        (string/replace-all "&quot;" "\"") (string/replace-all "&amp;" "&")))
 

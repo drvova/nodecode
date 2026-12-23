@@ -174,43 +174,51 @@
     (if (text? effort) (string lbl " (" effort ")") lbl)))
 
 (defn http-said
-  "TEXT, an error, with the web page or the nothing a server sent after its
-  `HTTP 502:' put in words: the status's name and the page's title.  Any
-  other TEXT is itself."
+  "TEXT, an error, with the web page, the XML or the nothing a server sent
+  after its `HTTP 502:' put in words: the status's name and what the page's
+  title, or the XML's message, says.  Any other TEXT is itself."
   [text]
-  (def page '(> 0 (* "<" (+ "!doctype" "!--" "html" "head" "body" "title" "center" "h1"))))
+  (def page '(> 0 (* "<" (+ "!doctype" "!--" "html" "head" "body" "title" "center" "h1" "?xml" "error"))))
   (def head '(* "HTTP " (number (3 :d)) ":" (any :s)))
   (def [at status from] (or (peg/match ~(* (any (if-not (+ ,head "\n") 1)) ($) ,head ($)) text) []))
-  (def body (and status (string/ascii-lower (string/slice text from))))
-  (if (and body (or (empty? body) (peg/match page body)))
-    (let [[a b] (or (peg/match '(* (thru (* "<title" (thru ">"))) ($) (to (+ "<" -1)) ($)) body) [0 0])
-          title (util/one-line (util/xml-unescaped (string/slice text (+ from a) (+ from b))) :cap 120)
+  (def body (and status (string/trimr (string/ascii-lower (string/slice text from)))))
+  (def none (index-of body ["" "{}" "[]" "null"]))
+  (if (or none (and body (peg/match page body)))
+    (let [html (not (peg/match '(+ "<?xml" "<error") body))
+          said (fn [tag]
+                 (def [a b] (or (peg/match ~(* (thru (* "<" ,tag (+ ">" (* :s (thru ">"))))) ($) (to (+ "<" -1)) ($)) body) [0 0]))
+                 (text? (util/one-line (util/xml-unescaped (string/slice text (+ from a) (+ from b))) :cap 120)))
+          title (or (some said (if html ["title"] ["message" "title" "code"])) "")
           name (util/http-reasons status)]
       (string (string/slice text 0 at) "HTTP " status (if name (string " " name) "")
-              (cond (empty? body) ", with no message"
-                    (empty? title) ", with a web page for a message"
+              (cond (not (empty? title))
                     # Most say the status and its name again.
-                    (and name (string/has-suffix? (string/ascii-lower name) (string/ascii-lower title))
-                         (<= (length title) (+ 6 (length name)))) ""
-                    (string ": " title))))
+                    (if (and name (string/has-suffix? (string/ascii-lower name) (string/ascii-lower title))
+                             (<= (length title) (+ 6 (length name)))) ""
+                      (string ": " title))
+                    (or none (not html)) ", with no message"
+                    ", with a web page for a message")))
     text))
 
-(defn provider-said
-  "The provider's own sentence in DETAIL, the head of an error body, else
-  DETAIL itself, a page or nothing in words (http-said)."
+(defn- json-said
+  "The sentence in DETAIL, an error's JSON body or its head; nil for none."
   [detail]
   (def parsed (try (json/decode detail) ([_] nil)))
-  (def worded (and detail (http-said detail)))
-  (or (when (not= worded detail) worded)
-      (and (dictionary? parsed)
+  (or (and (dictionary? parsed)
            (or (text? (get-in parsed ["error" "message"])) (text? (parsed "message"))
                (text? (parsed "error")) (text? (parsed "detail"))))
       (when-let [m (peg/match ~(* (any (if-not "\"message\"" 1)) "\"message\"" (any :s) ":" (any :s) "\""
                                    (<- (any (+ (* "\\" 1) (if-not "\"" 1)))) (? (<- "\"")))
                               (or detail ""))]
         (string (peg/replace-all ~(* "\\" (<- 1)) (fn [_ c] (if (string/find c "nrt") " " c)) (m 0))
-                (if (get m 1) "" "…")))
-      detail))
+                (if (get m 1) "" "…")))))
+
+(defn provider-said
+  "The provider's own sentence in DETAIL, the head of an error body, else
+  DETAIL itself, a page or nothing in words (http-said)."
+  [detail]
+  (def worded (and detail (http-said detail)))
+  (or (when (not= worded detail) worded) (json-said detail) detail))
 
 (def- terminal-escape
   ~(+ (* "\e[" (any (range "0?")) (any (range " /")) (range "@~"))
@@ -280,20 +288,37 @@
   output, where the failure comes last) the last line that is not the
   trace's context; blanks collapsed, escapes and control
   bytes stripped, cut to CAP bytes (160) with an ellipsis.  A web page a
-  server sent is said in words (http-said), every line of it hidden."
+  server sent is said in words (http-said), every line of it hidden.
+  With TAIL, the count the output opens with is no line of it, and the
+  `[exit 2]' it ends on follows the line it is the code of (` · exit 2')."
   [text &named cap tail]
-  (def plain (plain-error-text text))
+  (def plain (let [t (plain-error-text text)] (if tail (util/without-text-header t) t)))
   (def lines (filter |(not (empty? (string/trim $))) (string/split "\n" plain)))
-  (def worded (http-said plain))
-  (cond
-    (not= worded plain) [worded (if (string/has-suffix? ":" plain) 0 (length lines))]
-    (<= (length lines) 1) [(string/trim (or (first lines) "")) 0]
-    (let [said (provider-said plain)
-          line (or (find |(string/has-prefix? "error: " (string/triml $)) lines)
-                   (and (not= said plain) said)
-                   (and (or tail (some stack-context? lines)) (find |(not (stack-context? $)) (reverse lines)))
-                   (first lines))]
-      [(cut-bytes (util/one-line line) (or cap 160)) (dec (length lines))])))
+  (def exit (when (and tail (> (length lines) 1))
+              (when-let [[code] (peg/match '(* "[exit " (<- (* (? "-") :d+)) "]" -1) (last lines))]
+                (array/pop lines)
+                (string " · exit " code))))
+  # A call's own error, where it raised one, is all from its line on: a page
+  # or a JSON body printed above it is output, not what went wrong.
+  (def raised (when tail (find-index |(string/has-prefix? "ERROR in form " $) lines)))
+  (def own (if raised (string/join (array/slice lines raised) "\n") plain))
+  (def worded (if (and tail (not raised)) own (http-said own)))
+  (def n (length lines))
+  (def picked (if (<= n 1) (string/trim (or (first lines) ""))
+                (or (find |(string/has-prefix? "error: " (string/triml $)) lines)
+                    (json-said own)
+                    (and (or tail (some stack-context? lines)) (find |(not (stack-context? $)) (reverse lines)))
+                    (first lines))))
+  # A line of output may be a page of its own.
+  (def said (if tail (http-said picked) picked))
+  (def [line hidden]
+    (cond
+      # A page is behind the click; an empty answer has nothing there.
+      (not= worded own) [worded (if (string/find "<" own) n (dec n))]
+      (not= said picked) [said n]
+      (<= n 1) [picked 0]
+      [(cut-bytes (util/one-line picked) (or cap 160)) (dec n)]))
+  [(string line (or exit "")) hidden])
 
 (defn content-text
   "The text of a message content: a string, or the text parts of a part array."
