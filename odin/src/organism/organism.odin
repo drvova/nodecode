@@ -48,6 +48,8 @@ Organism :: struct {
 	// What is generated from each cell's cell.json: a package a cell.
 	declared:                   string,
 	compiler, compiler_version: string,
+	// Where a release for Windows has the libraries to link with, or "".
+	libraries:                  string,
 	root, cells_folder, memory: string,
 	// The record of what is used.
 	ledger:                     string,
@@ -205,6 +207,12 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 		return nil, "", fmt.aprintf("nodecode evaluates Odin and needs its compiler: %q does not run. Install Odin (https://odin-lang.org/docs/install/) or set NODECODE_ODIN to it", o.compiler)
 	}
 	o.compiler_version = strings.trim_space(version.output)
+	when ODIN_OS == .Windows {
+		beside, _ := os.split_path(o.compiler)
+		if folder := fmt.aprintf("%s/lib", beside); os.exists(fmt.tprintf("%s/libcmt.lib", folder)) {
+			o.libraries = folder
+		}
+	}
 
 	digest: [32]byte
 	hash.hash_string_to_buffer(.SHA256, fmt.tprintf("%s%s", SDK[0][1], SDK[1][1]), digest[:])

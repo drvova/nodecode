@@ -275,19 +275,21 @@ compile :: proc(o: ^Organism, files: []Definition, run: string, imports: []strin
 // build compiles a folder of sources, nc_glue.odin among them, to a library.
 @(private)
 build :: proc(o: ^Organism, work, library: string) -> (problem: string) {
-	r := proc_run.run(
-		{
-			argv = {
-				o.compiler, "build", work, "-build-mode:shared", "-o:none", "-terse-errors",
-				fmt.tprintf("-out:%s", library),
-				fmt.tprintf("-collection:nodecode=%s", o.sdk),
-				fmt.tprintf("-collection:cells=%s", o.cells_folder),
-				fmt.tprintf("-collection:declared=%s", o.declared),
-			},
-			timeout = COMPILE_LIMIT,
-		},
-		context.temp_allocator,
+	argv := make([dynamic]string, context.temp_allocator)
+	append(
+		&argv, o.compiler, "build", work, "-build-mode:shared", "-o:none", "-terse-errors",
+		fmt.tprintf("-out:%s", library),
+		fmt.tprintf("-collection:nodecode=%s", o.sdk),
+		fmt.tprintf("-collection:cells=%s", o.cells_folder),
+		fmt.tprintf("-collection:declared=%s", o.declared),
 	)
+	environment: []string
+	if o.libraries != "" {
+		// These and no Visual Studio's, so that it links alike with one and without.
+		append(&argv, "-ignore-vs-search")
+		environment = {fmt.tprintf("LIB=%s", o.libraries)}
+	}
+	r := proc_run.run({argv = argv[:], environment = environment, timeout = COMPILE_LIMIT}, context.temp_allocator)
 	when ODIN_OS == .Windows {
 		// The linker leaves these beside a library, for programs linked to it.
 		for suffix in ([]string{".lib", ".exp"}) {

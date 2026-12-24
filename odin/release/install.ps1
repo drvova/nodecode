@@ -3,9 +3,9 @@ Install nodecode-odin on Windows, or move an install to the newest release:
 
   irm https://raw.githubusercontent.com/drvova/nodecode/main/odin/release/install.ps1 | iex
 
-It offers to install what the program needs and this machine lacks, has
-install.sh do the install in the shell of Git for Windows, and puts the
-program's folder on the PATH of this account.
+It offers to install Git for Windows where that is missing, has install.sh do
+the install in its shell, and puts the program's folder on the PATH of this
+account.
 
 This file stays ASCII: Windows PowerShell may read a script it fetches as Latin-1.
 #>
@@ -30,41 +30,16 @@ function Install-NodecodeOdin([string]$From, [string]$Version, [string]$Beside) 
       if ((Test-Path "$folder\usr\bin\sh.exe") -and (Test-Path "$folder\bin\sh.exe")) { return "$folder\bin\sh.exe" }
     }
   }
-  $studio = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
-  function Find-BuildTools {
-    $kits = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue).KitsRoot10
-    if (-not $kits -or -not (Test-Path "${kits}Lib\*\um\x64\kernel32.lib") -or -not (Test-Path "$studio\vswhere.exe")) { return }
-    & "$studio\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-  }
-  function Install-WithWinget([string[]]$words) {
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Say 'this machine has no winget'; return }
-    & winget install --exact --source winget --accept-package-agreements --accept-source-agreements @words | Out-Host
-  }
-  function Install-BuildTools {
-    $parts = '--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive --norestart'
-    # Build tools that are there without the C++ ones: winget would upgrade them, and add nothing.
-    $there = if (Test-Path "$studio\vswhere.exe") { & "$studio\vswhere.exe" -all -latest -products Microsoft.VisualStudio.Product.BuildTools -property installationPath }
-    if (-not $there) { Install-WithWinget @('--id', 'Microsoft.VisualStudio.2022.BuildTools', '--override', "--wait $parts"); return }
-    Say "adding the C++ tools to $there; this takes some minutes"
-    $done = Start-Process "$studio\setup.exe" "modify --installPath `"$there`" $parts" -Verb RunAs -Wait -PassThru
-    if ($done.ExitCode -notin 0, 3010) { Say "the installer of Visual Studio ended with code $($done.ExitCode)" }
-  }
-  # Has $find find it, once $install brought it if need be and the person agrees.
-  function Get-Needed([string]$what, [string]$page, [scriptblock]$find, [scriptblock]$install) {
-    $found = & $find
-    if ($found) { return $found }
+  $shell = Find-Shell
+  if (-not $shell -and (Get-Command winget -ErrorAction SilentlyContinue)) {
     $answer = 'n'
-    try { $answer = Read-Host "nodecode-odin needs $what. Install now? [Y/n]" } catch { }
+    try { $answer = Read-Host 'nodecode-odin needs Git for Windows. Install it with winget now? [Y/n]' } catch { }
     if ($answer -match '^\s*(y|yes)?\s*$') {
-      try { & $install } catch { Say $_.Exception.Message }
-      $found = & $find
-      if ($found) { return $found }
+      & winget install --exact --id Git.Git --source winget --accept-package-agreements --accept-source-agreements | Out-Host
+      $shell = Find-Shell
     }
-    throw "nodecode-odin needs $what. Install it, then run this again: $page"
   }
-
-  $shell = Get-Needed 'Git for Windows' 'https://gitforwindows.org' ${function:Find-Shell} { Install-WithWinget @('--id', 'Git.Git') }
-  Get-Needed 'the C++ build tools of Visual Studio with a Windows SDK (some GB)' 'https://visualstudio.microsoft.com/visual-cpp-build-tools/' ${function:Find-BuildTools} ${function:Install-BuildTools} | Out-Null
+  if (-not $shell) { throw 'nodecode-odin needs Git for Windows. Install it, then run this again: https://gitforwindows.org' }
 
   $bin = "$env:LOCALAPPDATA\Programs\nodecode-odin\bin"
   if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$bin;$env:Path" }

@@ -16,8 +16,8 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/drvova/nodecode/main/odin/release/install.ps1 | iex
 ```
 
-It needs Git for Windows and the C++ build tools named below, and offers to install
-those that are missing with winget. It puts `nodecode-odin` on your PATH.
+It needs Git for Windows, and offers to install it with winget where it is missing. It
+puts `nodecode-odin` on your PATH.
 
 On Linux:
 
@@ -49,7 +49,7 @@ finds Playwright, and says so where it does not. It runs on Linux and Windows,
 both x86-64.
 
 On Windows run all of this in the Git Bash of
-[Git for Windows](https://gitforwindows.org). Odin needs the C++
+[Git for Windows](https://gitforwindows.org). To build it there Odin needs the C++
 [build tools of Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
 with a Windows SDK there, SQLite comes with the system, and the end-to-end test
 also needs `pip install pywinpty`.

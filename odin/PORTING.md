@@ -284,8 +284,8 @@ definitions as the Lisp image does. So one script does the whole of it.
 build a small library, and only then moves the link `current`. `nodecode-odin
 update` and the organism's own look at the channel both run the one that lies
 beside the program. On Windows the shell of Git for Windows runs the same
-script, and `install.ps1` is what fetches that script there, sees to Git and the
-build tools, and sets the PATH. `current` is a file with the label there, and `bin/nodecode-odin.exe`, a
+script, and `install.ps1` is what fetches that script there, sees to Git, and sets
+the PATH. `current` is a file with the label there, and `bin/nodecode-odin.exe`, a
 copy of the program that no update touches, starts the release it names.
 
 No running process is changed. A background gateway compares `current` with its
@@ -306,9 +306,18 @@ lies in the install, not in a home.
 A release has Odin's own download of the compiler in it, 56 of its 58 MB:
 few systems package Odin, and what was kept has to compile again with the
 version it was written for. `clang`, the C library's development files, git and
-SQLite come from the system. On Windows that is Git for Windows, and the C++ build
-tools of Visual Studio with a Windows SDK for their libraries; SQLite is the
-system's `winsqlite3.dll`.
+SQLite come from the system. On Windows that is Git for Windows alone, and SQLite is
+the system's `winsqlite3.dll`.
+
+To link there, Odin looks for the C++ build tools of Visual Studio and a Windows SDK,
+some GB of which it uses the import libraries and the C runtime. A release has its own
+in `odin/lib`, made by `release/windows/libraries.odin` as it is packed: the import
+libraries anew from the names in the SDK's, and `libcmt.lib` of `runtime.asm` and the
+system's `ucrtbase.dll`. Where that folder is, what is evaluated links with it and
+nothing else (`-ignore-vs-search`), Visual Studio or not. Odin's `-no-crt` would need
+no C runtime at all, but takes thread-local variables away, and with them each
+thread's own temporary allocator. What the folder lacks is C's `printf` and `scanf`,
+C++, and SDK libraries that are more than names, such as `uuid.lib`.
 
 ## Windows
 
