@@ -99,8 +99,12 @@ a_call_that_outlives_its_window_goes_on_and_can_be_stopped :: proc(t: ^testing.T
 	b := bench(t)
 	defer os.remove_all(b.root)
 	says(b, {define = "slow :: 1", run = `nc.print("a"); time.sleep(400 * time.Millisecond); nc.print("b")`, yield_ms = 200}, "a\n", "running in the background as eval 1")
-	time.sleep(time.Second)
-	ended := finished(b.seat)
+	// What it kept is compiled before it ends, which a busy machine takes its time for.
+	ended: string
+	for began := time.tick_now(); ended == "" && time.tick_since(began) < 30 * time.Second; {
+		time.sleep(50 * time.Millisecond)
+		ended = finished(b.seat)
+	}
 	testing.expect(t, strings.contains(ended, "[eval 1 ended]\nb\n[layer: kept slow]"), ended)
 	testing.expect_value(t, finished(b.seat), "")
 
