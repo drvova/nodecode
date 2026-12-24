@@ -46,7 +46,10 @@ jobs:
         if: matrix.system == 'linux' && matrix.part == 'e2e'
         run: |
           npm install --silent --global playwright@1.63.0
+          # Not in the cache folder, as each test has one of its own.
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/browsers"
           playwright install --with-deps chromium
+          echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
           echo "NODE_PATH=$(npm root --global)" >> "$GITHUB_ENV"
       - name: Fetch the compiler
         if: matrix.system == 'windows'
