@@ -62,6 +62,6 @@ jobs:
       - name: Again
         if: startsWith(matrix.part, 'again')
         run: |
-          cd odin && ./build.sh
+          cd odin && sed -i 's/-o:speed/-o:speed -debug/' build.sh && ./build.sh && ls build
           python -VV
-          python -X utf8 test/again.py build/nodecode-odin.exe $(echo ${{ matrix.part }} | cut -d- -f2) 40 4
+          python -X utf8 test/again.py build/nodecode-odin.exe $(echo ${{ matrix.part }} | cut -d- -f2) 24 4

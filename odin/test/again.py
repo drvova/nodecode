@@ -3,7 +3,7 @@ import subprocess, sys, concurrent.futures as cf
 binary, part, times, beside = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 code = f"""
 import sys, faulthandler, threading, runpy
-faulthandler.dump_traceback_later(30, exit=False)
+faulthandler.dump_traceback_later(60, exit=False)
 faulthandler.dump_traceback_later = lambda *a, **k: None
 sys.argv = ["test/e2e.py", {binary!r}, {part!r}]
 runpy.run_path("test/e2e.py", run_name="__main__")
@@ -15,5 +15,5 @@ def one(i):
 bad = 0
 with cf.ThreadPoolExecutor(beside) as p:
     for code_, said in p.map(one, range(times)):
-        if code_: bad += 1; print("=====", part, code_); print(said[-14000:], flush=True)
+        if code_: bad += 1; print("=====", part, code_); print(said[-26000:], flush=True)
 print(f"===== {part}: {bad} of {times} failed")
