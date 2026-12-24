@@ -11,7 +11,7 @@ export XDG_CACHE_HOME="$work/cache"
 ./build.sh
 status=0
 declare -A jobs
-for package in wire home proc_run http store snapshot engine organism history client; do
+for package in wire home proc_run http store snapshot engine organism history client tui; do
     (
         "$odin" build "src/$package" -build-mode:test -vet -out:"$work/$package"
         "$work/$package"

@@ -4,17 +4,21 @@
 usage: e2e.py BINARY [PART]    (needs `odin` on PATH, or NODECODE_ODIN)
 """
 import base64
+import fcntl
 import http.server
 import json
 import os
 import pty
 import queue
+import re
 import select
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 
@@ -31,6 +35,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
     asked = []
     # Refuses a request of more messages than this, as one too long for the model.
     most = 1000
+    # What it calls a conversation it is asked to name. Without one it refuses to.
+    title = None
+    named = []
 
     def log_message(self, *args):
         pass
@@ -47,6 +54,17 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if "You name conversations." in json.dumps(body):
+            Provider.named.append(body)
+            if Provider.title is None:
+                self.refuse(404, "no such model")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.event(choices=[{"delta": {"content": Provider.title}, "finish_reason": "stop"}], usage={"prompt_tokens": 900, "completion_tokens": 9})
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         Provider.asked.append(body)
         if self.path.startswith("/down"):
             self.refuse(503, "overloaded")
@@ -145,7 +163,7 @@ class Terminal:
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir(folder)
-            os.execve(BINARY, [BINARY, *args], env)
+            os.execve(BINARY, [BINARY, "--line", *args], env)
         self.seen = ""
 
     def until(self, text, seconds=20):
@@ -163,6 +181,210 @@ class Terminal:
 
     def say(self, line):
         os.write(self.fd, line.encode() + b"\n")
+
+
+class Screen:
+    """The full screen, and a terminal of the few things it asks of one."""
+
+    SAID = re.compile(r"\x1b\[(\d+);(\d+)H|\x1b\[2J|\x1b\[[<>?]?[\d;]*[a-zA-Z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b.?|[^\x1b]")
+
+    def __init__(self, env, folder, *args, width=100, height=30):
+        self.width, self.height = width, height
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("4H", height, width, 0, 0))
+            os.chdir(folder)
+            os.execve(BINARY, [BINARY, *args], dict(env, TERM="xterm-256color"))
+        self.raw = ""
+        self.rest = b""
+        self.clear()
+
+    def clear(self):
+        self.x = self.y = 0
+        self.rows = [[" "] * self.width for _ in range(self.height)]
+
+    def feed(self, wait):
+        """Takes what comes within the time. False when nothing did."""
+        if not select.select([self.fd], [], [], wait)[0]:
+            return False
+        try:
+            data = self.rest + os.read(self.fd, 65536)
+        except OSError:
+            return False
+        # Every frame ends so; the rest of one is on its way.
+        end = data.rfind(b"\x1b[?2026l")
+        end = end + 8 if end >= 0 else 0
+        text, self.rest = data[:end].decode(), data[end:]
+        self.raw += text
+        for said in self.SAID.finditer(text):
+            if said[1]:
+                self.y, self.x = int(said[1]) - 1, int(said[2]) - 1
+            elif said[0] == "\x1b[2J":
+                self.clear()
+            elif said[0][0] != "\x1b":
+                assert self.x < self.width and self.y < self.height, (said[0], self.x, self.y)
+                self.rows[self.y][self.x] = said[0]
+                self.x += 1
+        return True
+
+    def text(self):
+        return "\n".join("".join(row).rstrip() for row in self.rows)
+
+    def until(self, wanted, seconds=20):
+        """Waits for a text, or for a condition on the screen's."""
+        holds = wanted if callable(wanted) else lambda text: wanted in text
+        deadline = time.time() + seconds
+        while not holds(self.text()):
+            assert time.time() < deadline, f"no {wanted!r} on the screen:\n{self.text()}"
+            self.feed(0.05)
+        return self.text()
+
+    def gone(self, unwanted):
+        return self.until(lambda text: unwanted not in text)
+
+    def keys(self, *keys):
+        for key in keys:
+            os.write(self.fd, key.encode())
+
+    def resize(self, width, height):
+        self.width, self.height = width, height
+        self.clear()
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("4H", height, width, 0, 0))
+
+    def leave(self):
+        """What is written once the screen is given back."""
+        data = self.rest
+        while True:
+            try:
+                data += os.read(self.fd, 65536)
+            except OSError:
+                break
+        os.waitpid(self.pid, 0)
+        before, _, after = data.decode().rpartition("\x1b[?1049l")
+        assert "\x1b[?2004l" in before and "\x1b[?25h" in before, data
+        return after
+
+
+ESC, UP, DOWN, LEFT = "\x1b", "\x1b[A", "\x1b[B", "\x1b[D"
+
+
+def screen(run, env, root):
+    """The full screen: a turn, its queue, the dialogs, a local command, a restart."""
+    work = os.path.join(root, "work")
+    os.makedirs(os.path.join(work, "src"))
+    os.makedirs(os.path.join(work, "node_modules"))
+    for name in ("src/parser.odin", "node_modules/parser.js"):
+        open(os.path.join(work, name), "w").close()
+
+    def prompts():
+        return [m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "user"]
+
+    term = Screen(env, work)
+    term.until("commands")
+    # A file by a part of its name; a folder of others' code is not looked in.
+    term.keys("look at @pars")
+    assert "parser.js" not in term.until("@src/parser.odin")
+    term.keys("\t", "please\r")
+    term.until("heard: look at @src/parser.odin please")
+    term.until("Completed in")
+
+    # A call is a line, which the viewport or a click opens.
+    term.keys(evaluate("// Say one\nnc.print(1)") + "\r")
+    term.until("▸ Say one")
+    term.until("heard: 1")
+    term.keys("\x0f")
+    term.until("nc.print(1)\n")
+    term.keys("\x0f")
+    shown = term.until(lambda text: "▸ Say one" in text and "Standard viewport" in text)
+    row = [line.strip().startswith("▸ Say one") for line in shown.split("\n")].index(True) + 1
+    term.keys(f"\x1b[<0;8;{row}M", f"\x1b[<0;8;{row}m")
+    term.until("▾ Say one")
+
+    # A drag copies, without what moves the text in.
+    before = len(term.raw)
+    shown = term.until("heard: 1")
+    row = [line.strip().startswith("heard: 1") for line in shown.split("\n")].index(True) + 1
+    term.keys(f"\x1b[<0;3;{row}M", f"\x1b[<32;14;{row}M", f"\x1b[<0;14;{row}m")
+    term.until("copied")
+    copied = re.search(r"\x1b\]52;c;([^\x07]*)\x07", term.raw[before:])[1]
+    assert base64.b64decode(copied) == b"heard: 1", base64.b64decode(copied)
+
+    # What waits behind a turn is taken back, and what came to nothing returns.
+    term.keys("a slow one\r")
+    term.until("thinking it over")
+    term.keys("behind it\t")
+    term.until("next  behind it")
+    term.keys(UP)
+    term.gone("next  behind it")
+    term.until("   behind it")
+    term.keys("\x03")
+    term.until("Steer the turn")
+    term.keys(ESC)
+    term.gone("thinking it over")
+    term.until(lambda text: text.count("a slow one") == 1)
+    term.keys("\x03")
+    term.gone("a slow one")
+
+    # Escape twice: the turns. The first one is gone back to.
+    term.keys(ESC)
+    time.sleep(0.1)
+    term.keys(ESC)
+    term.until("left behind")
+    term.keys("look at\r")
+    term.until("at turn 1")
+    term.gone("heard: 1")
+    # Said of the session by this shell alone; the next prompt goes on from turn 1.
+    term.keys("\x1b[200~" + "\n".join(["many lines"] * 11) + "\x1b[201~")
+    term.until("[Paste #1]")
+    term.keys(" and more\r")
+    term.until("heard: many lines and more")
+    assert len(prompts()) == 2 and prompts()[-1].count("many lines") == 11, prompts()
+
+    # A command here, and what it said with a question.
+    term.keys("!echo from here; exit 3\r")
+    term.until("· exit 3")
+    term.keys("\r")
+    term.until("$ echo from here")
+    term.keys("why\r")
+    term.until("heard: why")
+    assert "$ echo from here; exit 3\nfrom here\n[exit 3]" in prompts()[-1], prompts()[-1]
+
+    term.keys(" !important\r")
+    term.until("heard: !important")
+
+    # Models, then a session anew, and back through the list.
+    term.keys("/models\r")
+    term.until("fake/thinker")
+    term.keys("thinker\r")
+    term.until("fake thinker")
+    term.keys("/new\r")
+    term.gone("heard:")
+    term.keys(LEFT)
+    term.until(lambda text: "Sessions" in text and "~/work" in text.split("Sessions")[1])
+    term.keys("\r")
+    term.until("heard: !important")
+
+    # The size changes, down to one that has room for little.
+    term.resize(40, 10)
+    term.until("heard: !important")
+    term.resize(100, 30)
+    term.until("fake thinker")
+
+    # The organism killed, the turn goes on in the next one.
+    term.keys(evaluate('nc.sh("touch started; sleep 20")') + "\r")
+    while not os.path.exists(os.path.join(work, "started")):
+        term.feed(0.05)
+    os.kill(organism(root), signal.SIGKILL)
+    term.until("heard: [interrupted")
+    term.keys("\x04")
+    said = term.leave().split()
+    assert said[:4] == ["To", "resume:", "nodecode-odin", "resume"], said
+
+    # A signal ends it, and the terminal is given back all the same.
+    term = Screen(env, work, "resume", said[4])
+    term.until("heard: [interrupted")
+    os.kill(term.pid, signal.SIGTERM)
+    assert term.leave() == ""
 
 
 def evaluate(run, **more):
@@ -456,6 +678,57 @@ def tools(run, env, root):
     program.say(jsonrpc="2.0", id=7, method="nonsense")
     assert answer(7)["error"]["code"] == -32601
     assert program.leave() == 0
+
+
+def titles(run, env, root):
+    """A session's name from the auxiliary model, and its Markdown copy."""
+    config = os.path.join(root, ".nodecode/config.jsonc")
+    with open(config) as f:
+        settings = f.read()
+    with open(config, "w") as f:
+        f.write(settings.replace('"general": {', '"general": {"auxiliary_model": {"provider": "fake", "model": "small"}, '))
+    Provider.title = 'Title: "Moving the parser tests."\nmore'
+    work = os.path.join(root, "work")
+    os.makedirs(os.path.join(work, "copies"))
+    term = Terminal(env, work)
+    term.until("› ")
+    term.say("/export")
+    term.until("nothing to export yet")
+    term.until("› ")
+    prompt = "please move the parser tests beside the parser"
+    term.say(prompt)
+    term.until("heard: " + prompt)
+    term.until("› ")
+    deadline = time.time() + 10
+    while "Moving the parser tests" not in run("sessions").stdout:
+        assert time.time() < deadline, run("sessions").stdout
+        time.sleep(0.05)
+    assert [b["model"] for b in Provider.named] == ["small"] and "tools" not in Provider.named[0], Provider.named
+    assert prompt in Provider.named[0]["messages"][-1]["content"]
+    term.say("/usage")
+    assert "900 tokens in" in term.until("› ")
+    term.say(evaluate("// Count to three\nnc.print(1 + 2)"))
+    term.until("heard: 3")
+    term.until("› ")
+    term.say("/export copies")
+    term.until("exported to " + os.path.join(work, "copies/moving-the-parser-tests.md"))
+    term.until("› ")
+    with open(os.path.join(work, "copies/moving-the-parser-tests.md")) as f:
+        copy = f.read()
+    for part in ("# Moving the parser tests\n", work, " · 2 turns\n", "**You** · 20", prompt, "\n**Nodecode**\n\nheard: ", "- `eval` Count to three\n", "heard: 3"):
+        assert part in copy, (part, copy)
+    # A person's name for it outranks the model's.
+    term.say("/rename Mine")
+    term.until("named Mine")
+    term.say("/new")
+    term.until("a new session")
+    term.until("› ")
+    term.say("five words need no model")
+    term.until("heard: five")
+    term.until("› ")
+    assert len(Provider.named) == 1, Provider.named
+    listed = run("sessions").stdout
+    assert "Mine" in listed and "five words need no model" in listed, listed
 
 
 def editor(run, env, root):
@@ -779,7 +1052,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, sessions, rpc, tools, editor, service, models, login)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login)}
 
 
 def main():

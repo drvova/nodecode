@@ -64,6 +64,8 @@ Live :: struct {
 	said:         strings.Builder,
 	thought:      strings.Builder,
 	used_at:      time.Tick,
+	// Ends the request that names the session.
+	naming:       http.Cancel,
 }
 
 @(private)
@@ -366,6 +368,10 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 	sync.guard(&live.lock)
 	for event in events {
 		switch event.kind {
+		case history.STARTED:
+			if history.prompted(live.past) == 1 {
+				name_later(live.g, live.past.id, event.text)
+			}
 		case history.ANSWER:
 			strings.builder_reset(&live.said)
 			strings.builder_reset(&live.thought)

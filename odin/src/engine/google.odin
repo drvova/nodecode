@@ -19,7 +19,7 @@ google_url :: proc(p: home.Provider) -> string {
 }
 
 @(private)
-google_body :: proc(p: home.Provider, system: string, messages: []Message, prefix: string) -> string {
+google_body :: proc(p: home.Provider, system: string, messages: []Message, prefix: string, tools := true) -> string {
 	b := strings.builder_make()
 	strings.write_byte(&b, '{')
 	if p.reasons != .No && p.effort != "" {
@@ -43,10 +43,12 @@ google_body :: proc(p: home.Provider, system: string, messages: []Message, prefi
 	strings.write_string(&b, `{"parts":[{`)
 	wire.str_member(&b, "text", system)
 	strings.write_string(&b, "}]}")
-	wire.member(&b, "tools")
-	fmt.sbprintf(&b, `[{{"functionDeclarations":[{{"name":"eval","parametersJsonSchema":%s`, EVAL_TOOL_SCHEMA)
-	wire.str_member(&b, "description", EVAL_TOOL_TEXT)
-	strings.write_string(&b, "}]}]")
+	if tools {
+		wire.member(&b, "tools")
+		fmt.sbprintf(&b, `[{{"functionDeclarations":[{{"name":"eval","parametersJsonSchema":%s`, EVAL_TOOL_SCHEMA)
+		wire.str_member(&b, "description", EVAL_TOOL_TEXT)
+		strings.write_string(&b, "}]}]")
+	}
 
 	// A result names its call by the function as well.
 	names := make(map[string]string, context.temp_allocator)

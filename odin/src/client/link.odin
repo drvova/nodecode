@@ -51,6 +51,8 @@ Kind :: enum {
 	Voided,
 	Note,
 	Title,
+	// What a command that was sent and not asked came to: text is its result.
+	Reply,
 	// The gateway went, came back, or did not.
 	Lost,
 	Back,
@@ -59,7 +61,11 @@ Kind :: enum {
 
 Event :: struct {
 	kind:          Kind,
+	// The session it is of; empty for what is of none.
+	session:       string,
 	turn, command: string,
+	// When the log took it, as RFC 3339.
+	at:            string,
 	text:          string,
 	thinking:      string,
 	// Call and Result: the call's id. Call: the tool's name, text its arguments.
@@ -84,6 +90,8 @@ Link :: struct {
 	version, warning: string,
 	pid:             int,
 	again:           bool,
+	// The session of the line that is being heard.
+	about:           string,
 
 	// Called on the link's thread, one at a time. An event's texts last for the call.
 	data:            rawptr,
@@ -346,6 +354,8 @@ pump :: proc(link: ^Link) {
 @(private)
 tell :: proc(link: ^Link, event: Event) {
 	if link.on_event != nil {
+		event := event
+		event.session = link.about
 		link.on_event(link.data, event)
 	}
 }
@@ -369,10 +379,12 @@ hear :: proc(link: ^Link, line: string) {
 		link.on_line(link.data, line)
 		return
 	}
+	link.about = wire.str(frame, "session_id")
+	defer link.about = ""
 	// A frame of the session before a switch.
 	{
 		sync.guard(&link.lock)
-		if about := wire.str(frame, "session_id"); about != "" && about != link.session {
+		if link.about != "" && link.about != link.session {
 			return
 		}
 	}
@@ -403,6 +415,10 @@ hear :: proc(link: ^Link, line: string) {
 			return
 		}
 		tell(link, event)
+	case "gateway_turn_command_result":
+		b := strings.builder_make(context.temp_allocator)
+		wire.encode(&b, wire.at(payload, "result"))
+		tell(link, {kind = .Reply, command = wire.str(payload, "result", "command_id"), text = strings.to_string(b)})
 	case "organism.note":
 		tell(link, {kind = .Note, text = wire.str(payload, "text")})
 	case "session_titled":
@@ -419,6 +435,7 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 	payload := wire.at(fact, "event", "payload")
 	event := Event{
 		turn = wire.str(fact, "turn_id"), command = wire.str(fact, "event", "metadata", "command_id"),
+		at = wire.str(fact, "event", "metadata", "occurred_at"),
 		past = past, wake = wire.at(payload, "wake").(bool) or_else false,
 	}
 	switch wire.str(fact, "event", "type") {

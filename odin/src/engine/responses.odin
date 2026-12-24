@@ -12,7 +12,7 @@ import "core:strings"
 // which the API hands out encrypted for that.
 
 @(private)
-responses_body :: proc(p: home.Provider, system: string, messages: []Message, prefix: string) -> string {
+responses_body :: proc(p: home.Provider, system: string, messages: []Message, prefix: string, tools := true) -> string {
 	b := strings.builder_make()
 	strings.write_byte(&b, '{')
 	wire.str_member(&b, "model", p.model)
@@ -34,10 +34,12 @@ responses_body :: proc(p: home.Provider, system: string, messages: []Message, pr
 	if p.reasons != .No {
 		wire.raw_member(&b, "include", `["reasoning.encrypted_content"]`)
 	}
-	wire.member(&b, "tools")
-	fmt.sbprintf(&b, `[{{"type":"function","name":"eval","parameters":%s`, EVAL_TOOL_SCHEMA)
-	wire.str_member(&b, "description", EVAL_TOOL_TEXT)
-	strings.write_string(&b, "}]")
+	if tools {
+		wire.member(&b, "tools")
+		fmt.sbprintf(&b, `[{{"type":"function","name":"eval","parameters":%s`, EVAL_TOOL_SCHEMA)
+		wire.str_member(&b, "description", EVAL_TOOL_TEXT)
+		strings.write_string(&b, "}]")
+	}
 
 	// DeepSeek's thinking models, and Kimi's, want reasoning on every answer they are shown.
 	model := strings.to_lower(p.model, context.temp_allocator)

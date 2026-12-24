@@ -1,5 +1,6 @@
 package client
 
+import "../gateway"
 import "../wire"
 import "core:encoding/json"
 import "core:fmt"
@@ -642,7 +643,7 @@ session_told :: proc(s: ^Editor_Session, event: Event) -> (opening: string) {
 			respond_error(s.prompt, INTERNAL_ERROR, event.text)
 			s.prompt = ""
 		}
-	case .Started, .Note, .Lost, .Back:
+	case .Started, .Note, .Reply, .Lost, .Back:
 	}
 	return
 }
@@ -650,12 +651,7 @@ session_told :: proc(s: ^Editor_Session, event: Event) -> (opening: string) {
 @(private = "file")
 call_update :: proc(event: Event) -> string {
 	arguments, _ := wire.parse(event.text, false, context.temp_allocator)
-	title, kind := event.name, "other"
-	if source := strings.trim_space(wire.str(arguments, "run")); source != "" {
-		title, kind = title_of(source), kind_of(source)
-	} else if source = strings.trim_space(wire.str(arguments, "define")); source != "" {
-		title, kind = title_of(source), "edit"
-	}
+	title, kind := gateway.call_title(event.name, event.text)
 	b := strings.builder_make(context.temp_allocator)
 	wire.str_member(&b, "sessionUpdate", "tool_call")
 	wire.str_member(&b, "toolCallId", unique_call(event))
@@ -676,29 +672,6 @@ call_update :: proc(event: Event) -> string {
 @(private = "file")
 unique_call :: proc(event: Event) -> string {
 	return fmt.tprintf("%s/%s", event.turn, event.call)
-}
-
-// title_of is code's leading note, else its first line.
-@(private = "file")
-title_of :: proc(source: string) -> string {
-	line, _, _ := strings.partition(source, "\n")
-	return strings.trim_space(strings.trim_left(line, "/") if strings.has_prefix(line, "//") else line)
-}
-
-@(private = "file")
-kind_of :: proc(source: string) -> string {
-	at := strings.index(source, "nc.")
-	for at >= 0 {
-		rest := source[at + 3:]
-		for known in ([][2]string{{"sh(", "execute"}, {"edit(", "edit"}, {"write_file(", "edit"}, {"read_file(", "read"}, {"recall", "search"}}) {
-			if strings.has_prefix(rest, known[0]) {
-				return known[1]
-			}
-		}
-		next := strings.index(rest, "nc.")
-		at = at + 3 + next if next >= 0 else -1
-	}
-	return "other"
 }
 
 @(private = "file")

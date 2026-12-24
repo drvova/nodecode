@@ -40,10 +40,10 @@ Attempt :: struct {
 // as src/engine/provider.lisp's do: each stream attempt has its own requests.
 // An answer that has not begun after first_token is given up at once; 0 waits.
 @(private)
-ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer, first_token: time.Duration = 0) -> (answer: Attempt, problem: string) {
+ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer, first_token: time.Duration = 0, tools := true) -> (answer: Attempt, problem: string) {
 	request_failures, stream_failures := 0, 0
 	for {
-		answer = attempt(p, system, messages, cancel, observer, first_token)
+		answer = attempt(p, system, messages, cancel, observer, first_token, tools)
 		count, budget: int
 		switch answer.outcome {
 		case .Answered, .Cancelled:
@@ -74,6 +74,19 @@ ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http
 			return answer, ""
 		}
 	}
+}
+
+// complete asks one question outside any conversation, with no tools, and
+// answers the text. Its caller has something to do without: it is asked again once.
+complete :: proc(p: home.Provider, system, question: string, cancel: ^http.Cancel) -> (text: string, usage: Usage, problem: string) {
+	p := p
+	p.request_retries, p.stream_retries = min(p.request_retries, 1), min(p.stream_retries, 1)
+	answer: Attempt
+	answer, problem = ask(p, system, {{role = .User, text = question}}, cancel, {}, tools = false)
+	if problem == "" && answer.outcome != .Answered {
+		problem = "it was stopped"
+	}
+	return answer.message.text, answer.usage, problem
 }
 
 // retryable: no status (the connection failed), 408, 409, 425, 429 and every
@@ -120,7 +133,7 @@ pause :: proc(duration: time.Duration, cancel: ^http.Cancel) -> bool {
 }
 
 @(private)
-attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer, first_token: time.Duration) -> (result: Attempt) {
+attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer, first_token: time.Duration, tools: bool) -> (result: Attempt) {
 	answer := Assembly{observer = observer, guard = {level = p.watch}}
 	defer assembly_destroy(&answer)
 	events := Events{answer = &answer}
@@ -133,20 +146,20 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 	append(&headers, http.Header{"Content-Type", "application/json"}, http.Header{"Accept", "text/event-stream"}, http.Header{"User-Agent", "nodecode-odin"})
 	switch p.dialect {
 	case .Anthropic:
-		body = anthropic_body(p, system, messages, prefix)
+		body = anthropic_body(p, system, messages, prefix, tools)
 		events.handle = anthropic_event
 		append(&headers, http.Header{"x-api-key", p.key}, http.Header{"anthropic-version", "2023-06-01"})
 	case .Openai_Completions:
-		body = completions_body(p, system, messages)
+		body = completions_body(p, system, messages, tools)
 		events.handle = completions_event
 		append(&headers, http.Header{"Authorization", fmt.tprintf("Bearer %s", p.key)})
 	case .Openai_Responses:
-		body = responses_body(p, system, messages, prefix)
+		body = responses_body(p, system, messages, prefix, tools)
 		events.handle = responses_event
 		append(&headers, http.Header{"Authorization", fmt.tprintf("Bearer %s", p.key)})
 	case .Google:
 		url = google_url(p)
-		body = google_body(p, system, messages, prefix)
+		body = google_body(p, system, messages, prefix, tools)
 		events.handle = google_event
 		append(&headers, http.Header{"x-goog-api-key", p.key})
 	}

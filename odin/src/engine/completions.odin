@@ -8,7 +8,7 @@ import "core:strings"
 // The OpenAI chat-completions dialect, as many hosts speak it.
 
 @(private)
-completions_body :: proc(p: home.Provider, system: string, messages: []Message) -> string {
+completions_body :: proc(p: home.Provider, system: string, messages: []Message, tools := true) -> string {
 	b := strings.builder_make()
 	strings.write_byte(&b, '{')
 	wire.str_member(&b, "model", p.model)
@@ -18,10 +18,12 @@ completions_body :: proc(p: home.Provider, system: string, messages: []Message) 
 	if p.effort != "" && p.effort != "off" {
 		wire.str_member(&b, "reasoning_effort", p.effort)
 	}
-	wire.member(&b, "tools")
-	fmt.sbprintf(&b, `[{{"type":"function","function":{{"name":"eval","parameters":%s`, EVAL_TOOL_SCHEMA)
-	wire.str_member(&b, "description", EVAL_TOOL_TEXT)
-	strings.write_string(&b, "}}]")
+	if tools {
+		wire.member(&b, "tools")
+		fmt.sbprintf(&b, `[{{"type":"function","function":{{"name":"eval","parameters":%s`, EVAL_TOOL_SCHEMA)
+		wire.str_member(&b, "description", EVAL_TOOL_TEXT)
+		strings.write_string(&b, "}}]")
+	}
 
 	// A host in thinking mode wants reasoning_content on every assistant message
 	// once one had it. Mistral's schema has no such field and refuses it.

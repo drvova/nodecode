@@ -1,4 +1,4 @@
-// The launcher and the line shell. One process, `serve`, is the organism and
+// The launcher, and the line shell; the full-screen one is src/tui. One process, `serve`, is the organism and
 // owns the sessions; everything else that opens one is a client of it, and
 // starts it when it is not there.
 package main
@@ -10,6 +10,7 @@ import "../home"
 import "../organism"
 import "../proc_run"
 import "../store"
+import "../tui"
 import "../wire"
 import "core:fmt"
 import "core:os"
@@ -20,9 +21,9 @@ import "core:time"
 
 VERSION :: #config(VERSION, "checkout")
 
-USAGE :: `usage: nodecode-odin [-p NAME] [-c | --ephemeral] [COMMAND]
+USAGE :: `usage: nodecode-odin [-p NAME] [-c | --ephemeral] [--line] [COMMAND]
 
-With no command, opens the line shell. With a prompt on standard input, runs
+With no command, opens the shell, on the full screen; ? shows its keys. With a prompt on standard input, runs
 that one turn, prints the answer and exits. The first of either starts the
 organism all the others share, and it ends with the last of them.
 
@@ -42,6 +43,7 @@ organism all the others share, and it ends with the last of them.
   -p, --profile NAME   use ~/.nodecode/profiles/NAME
   -c, --continue       go on with the session last used in this folder
   --ephemeral          keep the session in memory only
+  --line               the shell line by line, as on a terminal that is TERM=dumb
 
 In the shell:
   /undo  /redo         step back before the last turn, or return; files follow
@@ -53,16 +55,21 @@ In the shell:
   /models [TEXT]       list the models there is a key for, or look among them;
                        PROVIDER/MODEL chooses one, here and for new sessions
   /effort [RUNG]       how hard the model is to think; also /think
+  /export [PATH]       write the session to a Markdown file
   /context             how full the model's window is
   /evict [PERCENT]     take the oldest finished turns out of it; 50 if not said
   /layer  /forget NAME  /usage  /help  /quit
 and every kept command_NAME as /NAME. Ctrl-C stops a turn; at the prompt it leaves.
+The full screen also has /history, /themes and /details, !COMMAND to run one here,
+and @ for files.
 `
 
 Options :: struct {
 	profile, command: string,
 	rest:             []string,
 	last, ephemeral:  bool,
+	// The line shell, though the terminal could show the full screen.
+	line:             bool,
 	// serve: end with the last client.
 	while_used:       bool,
 	cursor:           int,
@@ -99,6 +106,8 @@ main :: proc() {
 		quit(2, "--ephemeral goes with the shell, a piped prompt or rpc")
 	case options.ephemeral && len(rest) > 0:
 		quit(2, "an --ephemeral organism has no session to go on with")
+	case options.line && command != "" && command != "resume":
+		quit(2, "--line goes with the shell")
 	case options.while_used && command != "serve":
 		quit(2, "--while-used goes with serve")
 	case options.has_cursor && (command != "rpc" || len(rest) == 0):
@@ -178,7 +187,11 @@ main :: proc() {
 		color     = os.is_tty(os.stdout) && os.get_env("NO_COLOR", context.temp_allocator) == "",
 		aside     = os.stderr if piped else os.stdout,
 	}
-	client.listen(link, &shell, on_event)
+	term := os.get_env("TERM", context.allocator)
+	full := (command == "" || command == "resume") && !piped && !options.line && os.is_tty(os.stdout) && term != "" && term != "dumb"
+	if !full {
+		client.listen(link, &shell, on_event)
+	}
 	switch command {
 	case "layer":
 		said, layer_problem := client.ask(link, "layer", "")
@@ -194,6 +207,17 @@ main :: proc() {
 		if _, provider_problem := home.chosen(h); provider_problem != "" {
 			quit(1, "%s", provider_problem)
 		}
+	}
+	if full {
+		stood: string
+		stood, problem = tui.run({link = link, home = h, profile = options.profile, version = VERSION, session = session, folder = folder, ephemeral = options.ephemeral})
+		if stood != "" {
+			resume_with(stood)
+		}
+		if problem != "" {
+			quit(1, "%s", problem)
+		}
+		return
 	}
 	state: wire.Value
 	if state, problem = client.choose(link, session, folder); problem != "" {
@@ -237,6 +261,9 @@ arguments :: proc(args: []string) -> (options: Options) {
 			continue
 		case "--ephemeral":
 			options.ephemeral = true
+			continue
+		case "--line":
+			options.line = true
 			continue
 		case "--while-used":
 			options.while_used = true

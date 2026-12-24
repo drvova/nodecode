@@ -173,8 +173,7 @@ answer_payload :: proc(m: engine.Message) -> string {
 	wire.str_member(&b, "provider", m.provider)
 	wire.str_member(&b, "model", m.model)
 	wire.str_member(&b, "prefix", m.prefix)
-	wire.member(&b, "usage")
-	fmt.sbprintf(&b, `{{"input":%d,"output":%d,"cache-read":%d,"cache-write":%d}}`, m.usage.input, m.usage.output, m.usage.cache_read, m.usage.cache_write)
+	usage_member(&b, m.usage)
 	wire.member(&b, "thinking")
 	strings.write_byte(&b, '[')
 	for t in m.thinking {
@@ -183,6 +182,25 @@ answer_payload :: proc(m: engine.Message) -> string {
 	}
 	strings.write_string(&b, "]}")
 	return strings.to_string(b)
+}
+
+@(private)
+usage_member :: proc(b: ^strings.Builder, u: engine.Usage) {
+	wire.member(b, "usage")
+	fmt.sbprintf(b, `{{"input":%d,"output":%d,"cache-read":%d,"cache-write":%d}}`, u.input, u.output, u.cache_read, u.cache_write)
+}
+
+// note_side_call keeps what a request beside the conversation spent.
+note_side_call :: proc(s: ^Session, purpose, provider, model: string, usage: engine.Usage) {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_byte(&b, '{')
+	wire.str_member(&b, "purpose", purpose)
+	wire.str_member(&b, "provider", provider)
+	wire.str_member(&b, "model", model)
+	usage_member(&b, usage)
+	strings.write_byte(&b, '}')
+	sync.guard(&s.lock)
+	record(s, {turn = s.head, kind = SIDE_CALL, payload = strings.to_string(b)})
 }
 
 @(private)

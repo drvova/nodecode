@@ -58,7 +58,7 @@ thinking_prefix :: proc(p: home.Provider, system: string) -> string {
 }
 
 @(private)
-anthropic_body :: proc(p: home.Provider, system: string, messages: []Message, prefix: string) -> string {
+anthropic_body :: proc(p: home.Provider, system: string, messages: []Message, prefix: string, tools := true) -> string {
 	b := strings.builder_make()
 	strings.write_byte(&b, '{')
 	wire.str_member(&b, "model", p.model)
@@ -90,10 +90,12 @@ anthropic_body :: proc(p: home.Provider, system: string, messages: []Message, pr
 			fmt.sbprintf(&b, `{{"type":"enabled","budget_tokens":%d}}`, budget)
 		}
 	}
-	wire.member(&b, "tools")
-	fmt.sbprintf(&b, `[{{"name":"eval","input_schema":%s`, EVAL_TOOL_SCHEMA)
-	wire.str_member(&b, "description", EVAL_TOOL_TEXT)
-	strings.write_string(&b, "}]")
+	if tools {
+		wire.member(&b, "tools")
+		fmt.sbprintf(&b, `[{{"name":"eval","input_schema":%s`, EVAL_TOOL_SCHEMA)
+		wire.str_member(&b, "description", EVAL_TOOL_TEXT)
+		strings.write_string(&b, "}]")
+	}
 
 	// The cache reads up to a marked block. The marks: the system prompt, which
 	// covers the tools before it, where the last request ended, and this one's end.

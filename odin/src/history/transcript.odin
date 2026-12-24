@@ -129,16 +129,19 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 	if problem = learned_window(s.log, &c.provider); problem != "" {
 		return
 	}
-	spent: [][]string
-	spent, problem = store.rows(s.log, "select total(json_extract(payload, '$.usage.input')), total(json_extract(payload, '$.usage.output')), total(json_extract(payload, '$.usage.cache-read')), total(json_extract(payload, '$.usage.cache-write')) from events where session = ? and kind = '" + ANSWER + "'", s.id)
-	if problem != "" {
-		return
-	}
-	c.usage = {count(spent[0][0]), count(spent[0][1]), count(spent[0][2]), count(spent[0][3])}
-
 	s.conversation = c
 	c.journal = {data = s, wrote = wrote, evicted = evicted, edited = edited, too_long = too_long}
 	return
+}
+
+// spent is the tokens the session's own requests took, those beside its turns too.
+spent :: proc(s: ^Session) -> (usage: engine.Usage, problem: string) {
+	found: [][]string
+	found, problem = store.rows(s.log, "select total(json_extract(payload, '$.usage.input')), total(json_extract(payload, '$.usage.output')), total(json_extract(payload, '$.usage.cache-read')), total(json_extract(payload, '$.usage.cache-write')) from events where session = ? and kind in ('" + ANSWER + "', '" + SIDE_CALL + "')", s.id)
+	if problem != "" {
+		return
+	}
+	return {count(found[0][0]), count(found[0][1]), count(found[0][2]), count(found[0][3])}, ""
 }
 
 // learned_window lowers a provider's window to what its refusals taught.

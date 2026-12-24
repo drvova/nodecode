@@ -139,8 +139,14 @@ run_shell :: proc(shell: ^Shell) {
 @(private)
 farewell :: proc(shell: ^Shell) {
 	if shell.stored && !shell.ephemeral && !shell.piped {
-		fmt.printf("\nTo resume: nodecode-odin resume %s\n", shell.link.session)
+		fmt.println()
+		resume_with(shell.link.session)
 	}
+}
+
+@(private)
+resume_with :: proc(session: string) {
+	fmt.println("To resume: nodecode-odin resume", session)
 }
 
 // slash runs a command. false leaves the shell.
@@ -153,6 +159,10 @@ slash :: proc(shell: ^Shell, text: string) -> bool {
 		return false
 	case "help":
 		fmt.print(USAGE)
+	case "export":
+		folder, _ := os.get_working_directory(context.temp_allocator)
+		said, _ := client.export(shell.link, args, folder)
+		fmt.println(plain(said))
 	case "resume":
 		switch {
 		case args == "":

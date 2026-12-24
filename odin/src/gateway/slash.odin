@@ -104,7 +104,13 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		}
 		defer let_go(next)
 		return answered("a new session", next.past.id)
-	case "undo", "redo", "tree", "fork", "context", "evict", "usage":
+	case "usage":
+		u, problem := history.spent(live.past)
+		if problem != "" {
+			return answered(problem)
+		}
+		return answered(fmt.tprintf("this session: %d tokens in, %d read from cache, %d written to it, %d out", u.input, u.cache_read, u.cache_write, u.output))
+	case "undo", "redo", "tree", "fork", "context", "evict":
 	case:
 		kept := fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name)
 		if name == "" || !organism.defines(live.g.body, kept) {
@@ -122,7 +128,14 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 	switch name {
 	case "undo":
 		move, prompt, problem := history.undo(live.past)
-		return answered(moved(live, move, problem, fmt.tprintf("back to before: %s", history.line_of(prompt, 60))))
+		answer := answered(moved(live, move, problem, fmt.tprintf("back to before: %s", history.line_of(prompt, 60))))
+		if problem == "" {
+			b := strings.builder_make(context.temp_allocator)
+			strings.write_string(&b, answer.response)
+			wire.str_member(&b, "prompt", prompt)
+			answer.response = strings.to_string(b)
+		}
+		return answer
 	case "redo":
 		move, problem := history.redo(live.past)
 		return answered(moved(live, move, problem, "returned"))
@@ -162,8 +175,7 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		}
 		return answered(fmt.tprintf("%d turns left the context. They stay in the log, and the model can read them back", turns))
 	}
-	u := c.usage
-	return answered(fmt.tprintf("this session: %d tokens in, %d read from cache, %d written to it, %d out", u.input, u.cache_read, u.cache_write, u.output))
+	unreachable()
 }
 
 // moved reads the conversation again after the head moved, and says what came of the files.

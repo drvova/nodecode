@@ -209,5 +209,6 @@ halt :: proc(live: ^Live) {
 	organism.quit(live.seat)
 	sync.guard(&live.lock)
 	http.stop(&live.cancel)
+	http.stop(&live.naming)
 	sync.cond_broadcast(&live.changed)
 }

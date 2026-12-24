@@ -34,6 +34,9 @@ Options :: struct {
 	input:     string,
 	// 0 is OUTPUT_LIMIT.
 	limit:     int,
+	// Set to be given the output as it comes, in place of the result and with no limit.
+	on_output: proc(data: rawptr, piece: []byte),
+	data:      rawptr,
 }
 
 Ending :: enum {
@@ -93,7 +96,9 @@ run :: proc(options: Options, allocator := context.allocator) -> Result {
 		if posix.poll(&watch, 1, POLL_MS) > 0 {
 			chunk: [16384]byte
 			n := posix.read(pipe[0], &chunk[0], len(chunk))
-			if n > 0 {
+			if n > 0 && options.on_output != nil {
+				options.on_output(options.data, chunk[:n])
+			} else if n > 0 {
 				strings.write_bytes(&out, chunk[:n])
 				if strings.builder_len(out) > limit {
 					ending = .Output_Limit

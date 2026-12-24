@@ -35,7 +35,7 @@ and give its provider's key as before:
 
 ```sh
 odin/build/nodecode-odin doctor          # checks the home, the compiler and the model's settings
-odin/build/nodecode-odin                 # the line shell
+odin/build/nodecode-odin                 # the full-screen shell; --line for the one line by line
 echo "a prompt" | odin/build/nodecode-odin
 odin/build/nodecode-odin -c              # go on with the session last used in this folder
 odin/build/nodecode-odin resume ID       # or with any other; `sessions` lists them
@@ -53,7 +53,13 @@ What it has to say past its start is in `~/.nodecode/odin/gateway.log`.
 
 Sessions are saved as they happen. `/undo` steps back a turn and puts back the
 files it changed, `/redo` returns, `/tree` goes to any turn and `/fork` branches
-off. `/help` lists the rest.
+off. `/export` writes the session to a Markdown file. `/help` lists the rest.
+
+The full screen has the keys of the Lisp shell, which
+[docs/shell.mdx](../docs/shell.mdx) lists, and `?` shows the ones in use.
+`~/.nodecode/keybinds.json` changes them for both builds. `/themes` picks
+the colours, from the shipped themes and `~/.nodecode/themes.json`. `!COMMAND` runs a
+command beside the session. A terminal with `TERM=dumb` gets the line shell.
 
 `/models` lists the models there is a key for, and `/models PROVIDER/MODEL`
 chooses one. `/effort` sets how hard it is to think. What is known of a provider
@@ -61,7 +67,7 @@ beyond the config comes from the [models.dev](https://models.dev) catalog, which
 is downloaded about once an hour while the organism runs.
 
 What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. Of the
-files it shares with the Lisp build it changes three: `login` writes `auth.json`
+files it shares with the Lisp build it changes four: `login` writes `auth.json`
 and `config.jsonc`, `/models PROVIDER/MODEL` writes the default model to
-`config.jsonc`, both leaving the rest of the file as it is, and the catalog's
-download is one for both builds.
+`config.jsonc`, both leaving the rest of the file as it is, `/themes` writes
+`theme-selection`, and the catalog's download is one for both builds.

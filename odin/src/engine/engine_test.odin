@@ -78,7 +78,17 @@ ok_stream :: proc(events: ..string) -> string {
 	return strings.to_string(b)
 }
 
-@(private = "file")
+// spent is what the provider counted over a conversation.
+spent :: proc(s: Session) -> (total: Usage) {
+	for m in s.messages {
+		total.input += m.usage.input
+		total.output += m.usage.output
+		total.cache_read += m.usage.cache_read
+		total.cache_write += m.usage.cache_write
+	}
+	return
+}
+
 echo :: proc(seat: ^organism.Seat, input: organism.Input) -> string {
 	return fmt.aprintf("ran %s", input.run)
 }
@@ -136,7 +146,7 @@ a_turn_runs_its_calls_and_replays_them :: proc(t: ^testing.T) {
 		testing.expect_value(t, len(s.messages), 4)
 		testing.expect_value(t, s.messages[2].text, "ran x")
 		testing.expect_value(t, s.messages[3].text, "done")
-		testing.expect_value(t, s.usage, Usage{10, 5, 3, 0})
+		testing.expect_value(t, spent(s), Usage{10, 5, 3, 0})
 		testing.expect_value(t, len(f.asked), 4)
 		sent, is_json := wire.parse(f.asked[3])
 		testing.expect(t, is_json, f.asked[3])
@@ -167,7 +177,7 @@ a_turn_runs_its_calls_and_replays_them :: proc(t: ^testing.T) {
 		fake_stop(&f)
 		testing.expect_value(t, problem, "")
 		testing.expect_value(t, ending, Ending.Completed)
-		testing.expect_value(t, s.usage, Usage{5, 2, 4, 0})
+		testing.expect_value(t, spent(s), Usage{5, 2, 4, 0})
 		sent, _ := wire.parse(f.asked[1])
 		turns := wire.array(sent, "messages")
 		testing.expect_value(t, len(turns), 5)
@@ -207,7 +217,7 @@ a_turn_runs_its_calls_and_replays_them :: proc(t: ^testing.T) {
 		fake_stop(&f)
 		testing.expect_value(t, problem, "")
 		testing.expect_value(t, ending, Ending.Completed)
-		testing.expect_value(t, s.usage, Usage{6, 3, 4, 0})
+		testing.expect_value(t, spent(s), Usage{6, 3, 4, 0})
 		testing.expect_value(t, s.messages[3].text, "done")
 		sent, _ := wire.parse(f.asked[2])
 		testing.expect_value(t, wire.str(sent, "reasoning", "effort"), "high")
@@ -231,7 +241,7 @@ a_turn_runs_its_calls_and_replays_them :: proc(t: ^testing.T) {
 		fake_stop(&f)
 		testing.expect_value(t, problem, "")
 		testing.expect_value(t, ending, Ending.Completed)
-		testing.expect_value(t, s.usage, Usage{10, 7, 0, 0})
+		testing.expect_value(t, spent(s), Usage{10, 7, 0, 0})
 		sent, _ := wire.parse(f.asked[1])
 		turns := wire.array(sent, "contents")
 		testing.expect_value(t, len(turns), 3)

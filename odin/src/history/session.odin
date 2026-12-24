@@ -26,6 +26,8 @@ CAPTURED :: "session.workspace_captured"
 EVICTED :: "session.context.evicted"
 EDITED :: "session.context.edited"
 STATE :: "session.state_set"
+// A request beside the conversation, and what it spent.
+SIDE_CALL :: "side_call.usage"
 // The model a person chose. It belongs to no turn, so no undo takes it back.
 SELECTED :: "session.model_selected"
 WINDOW :: "provider.window_observed"
@@ -435,6 +437,23 @@ rename :: proc(s: ^Session, title: string) -> (problem: string) {
 	return
 }
 
+// name gives a session the title a model wrote, unless one was given meanwhile.
+name :: proc(s: ^Session, title: string) -> (problem: string) {
+	sync.guard(&s.lock)
+	given: int
+	if given, problem = store.number(s.log, "select count(*) from events where session = ? and kind = '" + TITLE + "'", s.id); problem != "" || given > 0 {
+		return
+	}
+	_, problem = record(s, {turn = s.head, kind = TITLE, text = title})
+	return
+}
+
+// prompted is how many prompts the session itself was given.
+prompted :: proc(s: ^Session) -> int {
+	count, _ := store.number(s.log, "select count(*) from events where session = ? and kind = '" + STARTED + "'", s.id)
+	return count
+}
+
 // title is the session's name: the last one given, else its first prompt's line.
 title :: proc(s: ^Session) -> string {
 	found, _ := store.rows(s.log, "select coalesce((select nullif(text, '') from (select text from events where session = ? and kind = '" + TITLE + "' order by seq desc limit 1)), (select text from events where session = ? and kind = '" + STARTED + "' order by seq limit 1), '')", s.id, s.id)
@@ -477,6 +496,17 @@ from s where ? = '' or cwd = ? order by last desc limit ?`, folder, folder, limi
 	entries = make([]Entry, len(found))
 	for row, i in found {
 		entries[i] = {row[0], row[1], line_of(row[2], TITLE_LENGTH), row[3], row[4], row[5] != "0"}
+	}
+	return
+}
+
+// prompts is what people asked last, in any session, the newest first and none twice.
+prompts :: proc(log: ^store.Store, limit: int) -> (texts: []string, problem: string) {
+	found: [][]string
+	found, problem = store.rows(log, "select text from events where kind = '" + STARTED + "' and text <> '' and json_extract(payload, '$.wake') is null group by text order by max(seq) desc limit ?", limit)
+	texts = make([]string, len(found))
+	for row, i in found {
+		texts[i] = row[0]
 	}
 	return
 }

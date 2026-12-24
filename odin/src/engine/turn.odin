@@ -27,7 +27,6 @@ Session :: struct {
 	// Why the running turn's images are not sent; "" when they are.
 	withheld:     string,
 	journal:      Journal,
-	usage:        Usage,
 	// Stops the turn; nil when nothing will.
 	cancel:       ^http.Cancel,
 	// Set while a prompt waits to run as soon as the turn can end; read atomically.
@@ -169,10 +168,6 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			waits := route.at < len(s.failover.chain) && (route.at > 0 || .Slow_Start in s.failover.on)
 			answer, problem = ask(p^, system, request, s.cancel, observer, s.failover.first_token if waits else 0)
 		}
-		s.usage.input += answer.usage.input
-		s.usage.output += answer.usage.output
-		s.usage.cache_read += answer.usage.cache_read
-		s.usage.cache_write += answer.usage.cache_write
 		if answer.outcome == .Cancelled {
 			return .Cancelled, ""
 		}

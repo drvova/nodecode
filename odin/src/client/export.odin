@@ -1,0 +1,38 @@
+package client
+
+import "../wire"
+import "core:fmt"
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
+
+// export writes the link's session to a Markdown file, and says where. `asked`
+// is a file or a folder as a person writes it in the folder `from`; empty is
+// that folder. A file that is there already is replaced.
+export :: proc(link: ^Link, asked, from: string) -> (said: string, ok: bool) {
+	response, problem := ask(link, "export", link.session)
+	if problem != "" {
+		return problem, false
+	}
+	file := resolve_path(asked, from)
+	if asked == "" || strings.has_suffix(asked, "/") || os.is_directory(file) {
+		file = fmt.tprintf("%s/%s", strings.trim_right(file, "/"), wire.str(response, "name"))
+	}
+	if err := os.write_entire_file(file, transmute([]byte)wire.str(response, "text")); err != nil {
+		return fmt.tprintf("%s cannot be written: %v", file, err), false
+	}
+	return fmt.tprintf("exported to %s", file), true
+}
+
+// resolve_path is a path a person wrote as the system takes it. The answer is
+// the temp allocator's.
+resolve_path :: proc(asked, from: string) -> string {
+	path := asked
+	if path == "~" || strings.has_prefix(path, "~/") {
+		path = fmt.tprintf("%s%s", os.get_env("HOME", context.temp_allocator), path[1:])
+	} else if !strings.has_prefix(path, "/") {
+		path = fmt.tprintf("%s/%s", from, path)
+	}
+	clean, _ := filepath.clean(path, context.temp_allocator)
+	return clean
+}

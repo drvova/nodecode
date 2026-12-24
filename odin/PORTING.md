@@ -10,8 +10,8 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | 2 | Sessions that outlive the process: the event log, resume, undo with files, the turn tree, forks; context eviction and recall | Done |
 | 3 | The gateway and its clients: serve, attach, RPC, MCP, ACP; background work and wakes | Done |
 | 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Done |
-| 5 | The full-screen TUI; `/export`, titles by the auxiliary model | Next |
-| 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | |
+| 5 | The full-screen TUI; `/export`, titles by the auxiliary model | Done |
+| 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | Next |
 | 7 | Import, profiles' verbs, `gateway on` and its system services, remote access, channels, web, updates, installers, macOS and Windows | |
 
 ## Map
@@ -34,6 +34,8 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `gateway/gateway.lisp`, `gateway/protocol.lisp` and what admits turns | `src/gateway` |
 | `cli/rpc.lisp`, `cli/mcp.lisp`, `cli/acp.lisp` | `src/client` |
 | `cli/entry.lisp` | `src/app` |
+| the shell's half of `src/tui`, themes included | `src/tui` |
+| `/export` and the titles | `src/gateway/export.odin`, `src/gateway/naming.odin` |
 
 ## Eval
 
@@ -148,6 +150,25 @@ each costs, and `nc.window_drop` takes some out, with a note in their place. A
 call and its result leave together. The edit is an event of its turn: a restart
 replays it, undo takes it back, and `nc.recall` still finds what left.
 
+## The full screen
+
+`src/tui` is a client like the others, and asks the gateway for all it shows. One
+thread owns the screen and the keyboard. The link's thread leaves what it hears
+in a queue and wakes it.
+
+Each frame is painted whole into cells, and only the cells that changed are
+written. What is slow is kept: a row of the transcript is laid out again when
+its text, the width, the theme or the viewport changes. Nothing is drawn while
+nothing happens.
+
+A prompt is not lost to a failure. One the gateway refused, one the organism
+died with, and one whose turn was stopped before it produced anything come back
+to the composer, unless something else was typed there meanwhile.
+
+**Titles.** The first prompt names a session. When it has more than five words,
+`general.auxiliary_model` is asked for a title behind the turn, and without one
+the session's own model at its lowest effort. A name given with `/rename` stays.
+
 ## Differences
 
 - **The language of self-edits is Odin.** Lisp cells, the Lisp layer and hub
@@ -193,6 +214,15 @@ replays it, undo takes it back, and `nc.recall` still finds what left.
   A model in neither the catalog nor the config that takes only a thinking
   budget needs its `reasoning_options` in the config, with no rung above `high`.
   How a model wants thinking turned off is learned from its first refusal.
+- **Left opens the list of sessions** over the session. In Lisp a fresh session
+  stands behind it.
+- **The full screen shows no images, and its links cannot be clicked.** An
+  address stands beside its text. There is no `$` lane, no `sigils.json`, no
+  hover, no folding in the lists of sessions and turns, and Ctrl+V pastes images only.
+- **The header has no cost, and the footer no account, no count of running
+  sessions and no link to the web page.**
+- **Without a command yet:** `/settings`, `/setup`, `/status`, `/execs` and the
+  tabs of `/usage`. What belongs to a later stage comes with it.
 - **TLS is 1.3 only**, which is what `core:crypto/tls` speaks.
 - **Each request opens a connection of its own.**
 - **Stopping a loop that never leaves its own code works on Linux only.** It
