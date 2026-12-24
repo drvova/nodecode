@@ -3,6 +3,7 @@ package organism
 import "../../sdk/nc"
 import "../knowledge"
 import "../vcs"
+import "../wire"
 import "core:fmt"
 import "core:odin/tokenizer"
 import "core:os"
@@ -27,7 +28,7 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 		forked = seat.forked
 	}
 	#partial switch verb {
-	case .Fork, .Forget, .Cell_Make, .Cell_On, .Cell_Off, .Rollback:
+	case .Fork, .Forget, .Cell_Make, .Cell_Port, .Cell_On, .Cell_Off, .Rollback:
 		if forked {
 			return "", "this is a fork, which cannot fork, nor change what is kept but by a memory or a skill. Say in your answer what should be done"
 		}
@@ -67,7 +68,39 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 		if c == nil {
 			return "", fmt.aprintf("there is no cell %s", cell)
 		}
+		if type_of(wire.at(c.manifest, "settings", key)) == "secret" {
+			return "", fmt.aprintf("%s.%s is a secret, which only %s itself reads", cell, key, cell)
+		}
 		return setting(o, c, key)
+	case .Settings:
+		if e.cell == nil {
+			return "", "only a cell has settings of its own"
+		}
+		return resolved_settings(o, e.cell)
+	case .Http:
+		return fetched(e, arguments[0], arguments[1], arguments[2], strconv.parse_int(arguments[3], 10) or_else 60, headers_of(arguments[4:]))
+	case .Socket_Open:
+		return open_socket(e, arguments[0], strconv.parse_int(arguments[1], 10) or_else 120, headers_of(arguments[2:]))
+	case .Socket_Next:
+		return heard(e.cell, arguments[0]), ""
+	case .Socket_Send:
+		return sent(e.cell, arguments[0], arguments[1]), ""
+	case .Socket_Close:
+		if s := socket(e.cell, arguments[0]); s != nil {
+			end_socket(e.cell, s)
+			let_go(e.cell, s)
+		}
+		return
+	case .Release:
+		sync.guard(&e.lock)
+		#reverse for each, i in e.owned {
+			if raw_data(each) == raw_data(arguments[0]) {
+				unordered_remove(&e.owned, i)
+				delete(each)
+				break
+			}
+		}
+		return
 	case .Data:
 		if e.cell == nil {
 			return "", "only a cell has a folder of its own; keep state with nc.state_set"
@@ -90,6 +123,8 @@ requested :: proc(e: ^Eval, verb: nc.Verb, arguments: []string) -> (text, proble
 		return cells_text(o), ""
 	case .Cell_Make:
 		return cell_make(o, arguments[0], arguments[1])
+	case .Cell_Port:
+		return cell_port(o, resolved(seat, arguments[0]), arguments[1])
 	case .Cell_On:
 		return cell_on(o, arguments[0])
 	case .Cell_Off:

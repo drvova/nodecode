@@ -280,6 +280,7 @@ build :: proc(o: ^Organism, work, library: string) -> (problem: string) {
 				fmt.tprintf("-out:%s", library),
 				fmt.tprintf("-collection:nodecode=%s", o.sdk),
 				fmt.tprintf("-collection:cells=%s", o.cells_folder),
+				fmt.tprintf("-collection:declared=%s", o.declared),
 			},
 			timeout = COMPILE_LIMIT,
 		},
@@ -295,7 +296,7 @@ build :: proc(o: ^Organism, work, library: string) -> (problem: string) {
 	message, _ = strings.replace_all(message, fmt.tprintf("%s/", o.cells_folder), "", context.temp_allocator)
 	if strings.contains(message, "nc_glue.odin") {
 		// The error is in generated source, which its author never saw.
-		message = fmt.tprintf("%s\n%sNAME, %sNAME, %s and %s must be proc(_: string) -> string; a cell's run and stop, proc()", message, COMMAND_PREFIX, TOOL_PREFIX, HOOK_PROMPT, HOOK_TOOL)
+		message = fmt.tprintf("%s\n%sNAME, %s and %s must be proc(_: string) -> string; a cell's run and stop, proc(); %sNAME, proc(call: own.Name_Call) -> string with the type generated from its parameters, or proc(_: string) -> string", message, COMMAND_PREFIX, HOOK_PROMPT, HOOK_TOOL, TOOL_PREFIX)
 	}
 	return strings.clone(strings.trim_space(message))
 }

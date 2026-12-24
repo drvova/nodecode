@@ -103,7 +103,10 @@ is downloaded about once an hour while the organism runs.
 The agent keeps more than definitions. A memory or a skill is a text it finds
 again in every session. A cell is a folder of Odin that adds commands, tools or
 something that runs by itself. `/index` lists what is kept, `/forget NAME` takes
-one out, and `/cells` turns cells on and off. `/generations` lists how the
+one out, and `/cells` turns cells on and off. `/cells port FOLDER` begins a cell
+from one of the Lisp build: its settings, tools and commands are written, and a
+`PORT.md` in it lists the functions left to translate, which you can ask the
+agent to do. `/generations` lists how the
 definitions and cells were before, and `/rollback N` goes back. All of these but
 `/index` are commands of `nodecode-odin` as well, for when no session starts.
 

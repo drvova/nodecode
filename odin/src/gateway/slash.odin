@@ -8,6 +8,7 @@ import "../store"
 import "../web"
 import "../wire"
 import "core:fmt"
+import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
@@ -38,7 +39,7 @@ SLASHES := []Slash{
 	{"layer", "list the definitions this home keeps", false},
 	{"index", "list what is kept, or what of it mentions a text", false},
 	{"forget", "take out a definition, a memory or a skill", false},
-	{"cells", "list the cells; NAME tells of one, NAME on|off|remove changes it", false},
+	{"cells", "list the cells; NAME tells of one, NAME on|off|remove changes it; port FOLDER begins one from a Lisp cell", false},
 	{"generations", "list how the layer and the cells were before", false},
 	{"rollback", "put the layer and the cells back to generation N", false},
 	{"web", "the link to this machine's page, for a browser here; off closes it", false},
@@ -287,6 +288,15 @@ kept :: proc(seat: ^organism.Seat, name, args: string) -> (said: string, done, k
 		said, problem = organism.rollback(o, number)
 	case "cells":
 		cell, _, act := strings.partition(args, " ")
+		if cell == "port" && act != "" {
+			from, called := strings.trim_space(act), ""
+			// A folder's name may have spaces; a cell's has none.
+			if space := strings.last_index_byte(from, ' '); space > 0 && !os.is_directory(organism.resolved(seat, from)) {
+				from, called = strings.trim_space(from[:space]), from[space + 1:]
+			}
+			said, problem = organism.cell_port(o, organism.resolved(seat, from), called)
+			break
+		}
 		switch strings.trim_space(act) {
 		case "":
 			return organism.cells_text(o) if cell == "" else organism.cell_text(o, cell), true, true

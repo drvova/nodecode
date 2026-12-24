@@ -308,7 +308,7 @@ begin_launch :: proc(root: string) -> (pristine: bool) {
 	return died >= EARLY_DEATHS
 }
 
-// settled says that the start went well.
-settled :: proc(o: ^Organism) {
-	os.remove(fmt.tprintf("%s/odin/starting", o.root))
+// settled says that the start went well, or that nothing kept had a part in its end.
+settled :: proc(root: string) {
+	os.remove(fmt.tprintf("%s/odin/starting", root))
 }

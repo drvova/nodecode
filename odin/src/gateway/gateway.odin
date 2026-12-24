@@ -114,6 +114,10 @@ create :: proc(version: string, h: home.Home, log: ^store.Store, ephemeral := fa
 	}
 	pristine := !ephemeral && organism.begin_launch(h.root)
 	if g.body, g.warning, problem = organism.create(h.root, pristine); problem != "" {
+		if !ephemeral {
+			// It never came to what is kept, so this is no early death.
+			organism.settled(h.root)
+		}
 		return
 	}
 	home.keep_catalog()
@@ -240,7 +244,7 @@ serve :: proc(g: ^Gateway, alive: proc()) {
 		}
 		if !settled && time.tick_since(started) > SETTLED {
 			settled = true
-			organism.settled(g.body)
+			organism.settled(g.root)
 		}
 		if g.while_used {
 			sync.guard(&g.lock)
@@ -286,7 +290,7 @@ close :: proc(g: ^Gateway) {
 		posix.close(g.listener)
 	}
 	context.allocator = runtime.heap_allocator()
-	organism.settled(g.body)
+	organism.settled(g.root)
 	organism.stop_cells(g.body)
 	sync.guard(&g.lock)
 	for _, live in g.sessions {

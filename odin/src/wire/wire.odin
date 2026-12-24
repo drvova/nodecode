@@ -7,6 +7,7 @@ package wire
 
 import "core:encoding/json"
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
 
@@ -46,6 +47,28 @@ integer :: proc(value: Value, path: ..string) -> (number: int, found: bool) #opt
 		}
 	}
 	return 0, false
+}
+
+number :: proc(value: Value, path: ..string) -> f64 {
+	#partial switch v in at(value, ..path) {
+	case json.Integer:
+		return f64(v)
+	case json.Float:
+		return v
+	}
+	return 0
+}
+
+// given is an object's member, or when it has none, or null, the JSON of usual.
+given :: proc(value: Value, key: string, usual := "") -> (member: Value, found: bool) {
+	member = at(value, key)
+	if _, is_null := member.(json.Null); member == nil || is_null {
+		if usual == "" {
+			return nil, false
+		}
+		return parse(usual)
+	}
+	return member, true
 }
 
 array :: proc(value: Value, path: ..string) -> []Value {
@@ -129,7 +152,8 @@ raw_member :: proc(b: ^strings.Builder, key, encoded: string) {
 	strings.write_string(b, encoded)
 }
 
-// encode writes a parsed value back as JSON.
+// encode writes a parsed value back as JSON, an object's members by name: the
+// order a map gives them in is another one every time.
 encode :: proc(b: ^strings.Builder, value: Value) {
 	switch v in value {
 	case json.Null:
@@ -151,9 +175,14 @@ encode :: proc(b: ^strings.Builder, value: Value) {
 		strings.write_byte(b, ']')
 	case json.Object:
 		strings.write_byte(b, '{')
-		for key, item in v {
+		keys := make([dynamic]string, 0, len(v), context.temp_allocator)
+		for key in v {
+			append(&keys, key)
+		}
+		slice.sort(keys[:])
+		for key in keys {
 			member(b, key)
-			encode(b, item)
+			encode(b, v[key])
 		}
 		strings.write_byte(b, '}')
 	case nil:

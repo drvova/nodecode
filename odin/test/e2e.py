@@ -1095,6 +1095,35 @@ class Hub(http.server.BaseHTTPRequestHandler):
         self.wfile.write(text)
 
 
+LAMP = """(in-package #:lamp)
+(defparameter +path+ "/set" "Where a lamp is set.")
+(nlk:define-contract set-arguments
+  (:doc "Sets a lamp.")
+  ("room" :text :required t :doc "which room")
+  ("level" :integer :default 5 :options '(1 5 9)))
+(defun light (call) (nlk:http :get (setting :url)))
+(defun report (args) (declare (ignore args)) "lit")
+(nle:define-cell :lamp
+  (:section ("lamp") ("url" :string :required t :doc "where it is") ("key_env" :env :default "LAMP_KEY") ("key_file" :path))
+  (:tool "lamp_set" (nlk:contract 'set-arguments) #'light)
+  (:command "lamp" #'report :description "how the lamp is"))
+"""
+
+
+class Lamp(http.server.BaseHTTPRequestHandler):
+    """What the ported cell calls."""
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        body = f"{self.path} with {self.headers['X-Key']}".encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
 def cells(run, env, root):
     """A cell from its first file to its end, one from the hub, and the way back."""
     folder = os.path.join(root, ".nodecode/odin/cells")
@@ -1143,6 +1172,52 @@ run :: proc() {
     assert len(Provider.asked[-1]["tools"]) == 1 and "battery" not in Provider.asked[-1]["messages"][-1]["content"]
     term.until("› ")
 
+    # A cell of the Lisp build: what it declares is written, and the rest is asked for.
+    lisp = os.path.join(root, "nodecode-lamp")
+    os.makedirs(lisp)
+    with open(lisp + "/cell.lisp", "w") as f:
+        f.write(LAMP)
+    shop = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Lamp)
+    threading.Thread(target=shop.serve_forever, daemon=True).start()
+    ported = run("cells", "port", lisp)
+    assert ported.returncode == 0 and "2 settings, 1 tools, 1 commands, and 1 constants" in ported.stdout, ported
+    assert "is there already" in run("cells", "port", lisp).stdout
+    with open(root + "/lamp-key", "w") as f:
+        f.write("sesame\n")
+    path = root + "/.nodecode/config.jsonc"
+    with open(path) as f:
+        config = f.read()
+    lamp = {"lamp": {"url": f"http://127.0.0.1:{shop.server_port}", "key_file": root + "/lamp-key"}}
+    with open(path, "w") as f:
+        f.write(config[:config.rindex("}")].rstrip().rstrip(",") + ', "cells": ' + json.dumps(lamp) + "}")
+    unfinished = run("cells", "lamp", "on")
+    assert "Undeclared name: light" in unfinished.stdout, unfinished
+    with open(folder + "/lamp/rest.odin", "w") as f:
+        f.write("""package lamp
+import own "declared:lamp"
+import "core:fmt"
+import "nodecode:nc"
+light :: proc(call: own.Lamp_Set_Call) -> string {
+	s := own.settings()
+	r := nc.http(fmt.tprintf("%s%s?%s=%d", s.url, PATH, call.room, call.level), headers = {{"X-Key", s.key.? or_else ""}})
+	return fmt.tprintf("%d %s", r.status, r.body)
+}
+report :: proc(args: string) -> string { return "the lamp is lit" }
+""")
+    finished = run("cells", "lamp", "on")
+    assert "lamp is on" in finished.stdout, finished
+    term.say('call lamp_set: {"room":"hall"}')
+    term.until("heard: 200 /set?hall=5 with sesame")
+    term.until("› ")
+    term.say('call lamp_set: {"room":"hall","level":11}')
+    term.until("heard: ERROR, not run: level must be one of")
+    term.until("› ")
+    term.say(evaluate(f'nc.print(nc.cell_port("{lisp}"))'))
+    term.until("lamp is there already")
+    term.until("› ")
+    term.say("/lamp")
+    term.until("the lamp is lit")
+
     # The hub: what is shown is what is installed.
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Hub)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -1187,6 +1262,15 @@ run :: proc() {
     careful = run(stdin="hello")
     assert careful.returncode == 0 and "loaded nothing that is kept" in careful.stderr, careful
     assert run(stdin="hello").stderr == ""
+
+    # A start without a compiler never came to what is kept, so it counts against none of it.
+    compiler = env.get("NODECODE_ODIN", "odin")
+    env["NODECODE_ODIN"] = "/nowhere"
+    for _ in range(3):
+        assert "needs its compiler" in run("cells").stderr
+    env["NODECODE_ODIN"] = compiler
+    listed = run("cells")
+    assert "lamp" in listed.stdout and "died early" not in listed.stdout + listed.stderr, listed
 
 
 def memory(run, env, root):

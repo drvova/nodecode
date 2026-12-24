@@ -11,7 +11,7 @@ export XDG_CACHE_HOME="$work/cache"
 ./build.sh
 status=0
 declare -A jobs
-for package in wire home proc_run http web link store snapshot knowledge hub release profiles service adopt engine organism history client tui; do
+for package in wire home proc_run http web link store snapshot knowledge hub release profiles service adopt engine organism port history client tui; do
     (
         "$odin" build "src/$package" -build-mode:test -vet -out:"$work/$package"
         "$work/$package"

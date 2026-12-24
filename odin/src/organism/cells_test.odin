@@ -244,7 +244,7 @@ starts_that_die_early_lead_to_one_that_loads_nothing :: proc(t: ^testing.T) {
 	testing.expect(t, !begin_launch(root) && !begin_launch(root) && begin_launch(root))
 	o, _, problem := create(root, pristine = true)
 	testing.expect_value(t, problem, "")
-	settled(o)
+	settled(o.root)
 	testing.expect(t, !begin_launch(root))
 }
 

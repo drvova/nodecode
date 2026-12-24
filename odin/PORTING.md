@@ -12,7 +12,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Done |
 | 5 | The full-screen TUI; `/export`, titles by the auxiliary model | Done |
 | 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | Done |
-| 7 | Profiles, `gateway on` with its systemd service, import from other agents, the web page and remote access, updates and the installer for Linux: done. Next: channels, macOS and Windows | Under way |
+| 7 | Profiles, `gateway on` with its systemd service, import from other agents, the web page and remote access, updates and the installer for Linux, typed cells and the start of a port of the Lisp ones: done. Next: channels, macOS and Windows | Under way |
 
 ## Map
 
@@ -36,6 +36,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `cli/entry.lisp` | `src/app` |
 | the shell's half of `src/tui`, themes included | `src/tui` |
 | `organism/cells.lisp`, `organism/made-cells.lisp`, `organism/generation.lisp` | `src/organism/cells.odin`, `cell_files.odin`, `generations.odin` |
+| `lib/contract.lisp` and `define-section`, for cells | `src/organism/declared.odin`; read from Lisp in `src/port` |
 | the hub | `src/hub`, `src/organism/install.odin` |
 | `organism/knowledge.lisp` | `src/knowledge`, `src/organism/kept.odin` |
 | `gateway/questions.lisp`, notices and rows | `src/gateway/board.odin` |
@@ -150,6 +151,23 @@ agent reads with `nc.help("cells")`.
 Turning a cell on again builds its files as they are now. While they do not
 build, the one that ran goes on. The cells and definitions built on it are built
 again after it, since a library holds what it imports.
+
+**What a cell declares** in `cell.json` is written out as an Odin package of its
+own, `declared:NAME`: a struct of its settings and one for the arguments of each
+tool. nodecode checks both against the declaration before the cell's code sees
+them. The declarations are a part of JSON Schema; the model is shown the rest of
+it too, but nodecode does not check it. A secret is named in
+the config by a file or a variable, and no other cell or definition can read it.
+
+**The start of a port.** `cells port FOLDER` reads a Lisp cell without running
+it. Sections, contracts, tools, commands, help and constants become `cell.json`,
+Odin and `SKILL.md`. Functions are not translated: `PORT.md` holds the source of
+each, callees first, with what stands here for the Lisp helpers it calls and what
+has no counterpart. The cell is off, and does not build until they are there. Of
+the 752 published cells, as of cf1308b of `nodecode-ai/cells`, 743 can be begun
+so. What is written holds 4172 settings, 2047 of the 2412 tools whole and 5405
+constants, and about 70% of the lines are left. For the other 365 tools the parameters are worked
+out as the Lisp runs, so `PORT.md` asks for them.
 
 **The hub.** `add` reads the two indexes the Lisp build reads, shows what is
 listed, and installs only the commit that was shown. An index with one entry out
@@ -361,7 +379,7 @@ a note rather than guess. No home but the tests' own has been imported yet.
   `gateway` says so, and `serve` in a terminal does the same.
 - **In a shell `/profile delete` needs `--yes`.** It does not ask.
 - **The language of self-edits is Odin.** Lisp cells and the Lisp layer do not
-  run here, and there is no translation. The hub's indexes list Lisp cells today,
+  run here. `cells port` writes what a cell declares, and no more. The hub's indexes list Lisp cells today,
   and one of those is refused before it is installed.
 - **What is shipped cannot be redefined.** In Lisp any function can be, live.
   Here the agent adds definitions and cells. `command_NAME` becomes a slash

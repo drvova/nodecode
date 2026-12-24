@@ -23,6 +23,10 @@ Websocket :: struct {
 	// leaves what came behind the head.
 	buffer:     [32 * 1024]byte,
 	start, end: int,
+
+	// What the peer's goodbye said: 0 and nothing when it left without one.
+	code:       int,
+	reason:     string,
 }
 
 Message :: enum {
@@ -88,6 +92,7 @@ open_websocket :: proc(request: Request) -> (ws: ^Websocket, response: Response)
 // close_websocket ends one that open_websocket opened. Nobody may use it any more.
 close_websocket :: proc(ws: ^Websocket, cancel: ^Cancel) {
 	hang_up((^Connection)(ws.data), cancel)
+	delete(ws.reason)
 	free(ws)
 }
 
@@ -145,6 +150,9 @@ next_message :: proc(ws: ^Websocket, into: ^[dynamic]byte, limit := MAX_MESSAGE)
 			unmask(said, mask)
 			#partial switch op {
 			case .Close:
+				if len(said) >= 2 {
+					ws.code, ws.reason = int(said[0]) << 8 | int(said[1]), strings.clone(string(said[2:]))
+				}
 				transmit_frame(ws, .Close, true, said[:min(len(said), 2)])
 				return .Closed
 			case .Ping:

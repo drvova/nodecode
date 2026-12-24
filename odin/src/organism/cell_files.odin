@@ -86,8 +86,9 @@ read_cell :: proc(o: ^Organism, name: string) -> (c: ^Cell) {
 	sources, _ := sources_of(c.folder)
 	names := make([dynamic]string)
 	imported := make([dynamic]string, context.temp_allocator)
+	declared := make([dynamic]string, context.temp_allocator)
 	for source in sources {
-		if c.problem = survey(source, &names, &imported); c.problem != "" {
+		if c.problem = survey(source, &names, &imported, &declared); c.problem != "" {
 			return
 		}
 	}
@@ -96,12 +97,21 @@ read_cell :: proc(o: ^Organism, name: string) -> (c: ^Cell) {
 		c.problem = "it has neither a cell.json nor an Odin file"
 		return
 	}
+	for other in declared {
+		if other != c.name {
+			c.problem = fmt.aprintf("it imports declared:%s, which is another's; its own is declared:%s", other, c.name)
+			return
+		}
+	}
+	if c.declared, c.problem = generated(c); c.problem != "" {
+		return
+	}
 	digest: string
 	if digest, _, c.problem = digest_of(c.folder); c.problem != "" {
 		return
 	}
 	b := strings.builder_make(context.temp_allocator)
-	fmt.sbprintf(&b, "%s\n%s\n%s\n", o.sdk, o.compiler_version, digest)
+	fmt.sbprintf(&b, "%s\n%s\n%s\n%s\n", o.sdk, o.compiler_version, digest, c.declared)
 	for other in imported {
 		if !slice.contains(c.depends, other) {
 			c.problem = fmt.aprintf("it imports cells:%s, which its depends_on does not name", other)
@@ -187,7 +197,7 @@ sources_of :: proc(folder: string) -> (paths: []string, problem: string) {
 
 // survey adds what a source file declares for the host, and the cells it imports.
 @(private)
-survey :: proc(path: string, names, imported: ^[dynamic]string) -> (problem: string) {
+survey :: proc(path: string, names, imported, declared: ^[dynamic]string) -> (problem: string) {
 	data, err := os.read_entire_file(path, context.allocator)
 	if err != nil {
 		return fmt.aprintf("%s cannot be read: %v", path, err)
@@ -209,6 +219,9 @@ survey :: proc(path: string, names, imported: ^[dynamic]string) -> (problem: str
 		#partial switch d in decl.derived {
 		case ^ast.Import_Decl:
 			said := strings.trim(d.relpath.text, "\"`")
+			if strings.has_prefix(said, "declared:") {
+				append(declared, strings.clone(said[len("declared:"):]))
+			}
 			if strings.has_prefix(said, "cells:") {
 				other, _, _ := strings.partition(said[len("cells:"):], "/")
 				append(imported, other)
@@ -229,24 +242,46 @@ survey :: proc(path: string, names, imported: ^[dynamic]string) -> (problem: str
 	return ""
 }
 
+// A tool's procedure takes the text of its arguments, or the type generated for them.
+@(private)
+TYPED_CALL :: `import own "declared:%s"
+import nc_wire "nodecode:wire"
+typed :: proc(tool: proc(arguments: $T) -> string, text: string, read: proc(value: nc_wire.Value) -> $U) -> string {{
+	when T == string {{
+		return tool(text)
+	}} else {{
+		value, _ := nc_wire.parse(text)
+		return tool(read(value))
+	}}
+}}
+`
+
 @(private)
 cell_glue :: proc(c: ^Cell) -> string {
 	b := strings.builder_make(context.temp_allocator)
+	has_tool: bool
+	for name in c.names {
+		has_tool ||= strings.has_prefix(name, TOOL_PREFIX)
+	}
 	fmt.sbprintf(&b, `package nc_cell
 import nc_host "nodecode:nc"
 import cell "cells:%s"
-@(export) nc_abi := u32(nc_host.ABI_VERSION)
+%s@(export) nc_abi := u32(nc_host.ABI_VERSION)
 @(export) nc_entry :: proc "c" (api: ^nc_host.Host_Api) {{ context = nc_host.enter(api); %s }}
 @(export) nc_call :: proc "c" (api: ^nc_host.Host_Api, name, arg: string) {{
 	context = nc_host.enter(api)
 	switch name {{
-`, c.name, "cell.run()" if slice.contains(c.names, "run") else "")
+`, c.name, fmt.tprintf(TYPED_CALL, c.name) if has_tool else "", "cell.run()" if slice.contains(c.names, "run") else "")
 	for name in c.names {
 		switch name {
 		case "run":
 		case "stop":
 			strings.write_string(&b, "\tcase \"stop\": cell.stop()\n")
 		case:
+			if strings.has_prefix(name, TOOL_PREFIX) {
+				fmt.sbprintf(&b, "\tcase \"%s\": nc_host.result(typed(cell.%s, arg, own.read_%s))\n", name, name, call_type(name[len(TOOL_PREFIX):]))
+				continue
+			}
 			fmt.sbprintf(&b, "\tcase \"%s\": nc_host.result(cell.%s(arg))\n", name, name)
 		}
 	}

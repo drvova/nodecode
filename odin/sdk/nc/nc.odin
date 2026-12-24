@@ -5,6 +5,8 @@ package nc
 
 import "base:runtime"
 import "core:fmt"
+import "core:strconv"
+import "core:strings"
 
 // Raised whenever Host_Api changes shape. The host refuses a module that was
 // built against another number instead of calling through a wrong table.
@@ -58,6 +60,14 @@ Verb :: enum i32 {
 	Cell_Off,
 	Generations,
 	Rollback,
+	Settings,
+	Http,
+	Socket_Open,
+	Socket_Next,
+	Socket_Send,
+	Socket_Close,
+	Release,
+	Cell_Port,
 }
 
 // What a recall reads. Its text, seq and limit mean what recall,
@@ -280,6 +290,109 @@ setting :: proc(key: string) -> string {
 	return request(.Setting, key)
 }
 
+// settings is every setting of the calling cell as one JSON object. The cell's
+// own declared package reads it: own.settings().
+settings :: proc() -> string {
+	return taken(request(.Settings))
+}
+
+// taken copies what the host returned to the caller's allocator and has the host
+// let go of its own. Without it a run that never ends would hold every answer.
+@(private)
+taken :: proc(text: string) -> string {
+	if text == "" {
+		return ""
+	}
+	copied := strings.clone(text)
+	request(.Release, text)
+	return copied
+}
+
+Header :: struct {
+	name, value: string,
+}
+
+Response :: struct {
+	// 0 when there was no answer; failure then says why.
+	status:  int,
+	failure: string,
+	// Names are in small letters.
+	headers: []Header,
+	// Of an answer that is not 2xx, the first 64 KB.
+	body:    string,
+}
+
+// http asks an address, http or https, and waits for the whole answer. seconds is
+// how long the peer may say nothing. A GET or HEAD follows redirects, and takes no
+// header but accept and user-agent to another host.
+http :: proc(url: string, method := "GET", headers: []Header = nil, body := "", seconds := 60) -> (r: Response) {
+	arguments := make([dynamic]string, context.temp_allocator)
+	append(&arguments, url, method, body, fmt.tprint(seconds))
+	for h in headers {
+		append(&arguments, h.name, h.value)
+	}
+	// A line of the status and the failure, one for each header, an empty one, the body.
+	head: string
+	head, _, r.body = strings.partition(taken(request(.Http, ..arguments[:])), "\n\n")
+	found := make([dynamic]Header)
+	first := true
+	for line in strings.split_lines_iterator(&head) {
+		if first {
+			status, _, failure := strings.partition(line, " ")
+			r.status, _ = strconv.parse_int(status, 10)
+			r.failure = failure
+			first = false
+			continue
+		}
+		name, _, value := strings.partition(line, ": ")
+		append(&found, Header{name, value})
+	}
+	r.headers = found[:]
+	return
+}
+
+header :: proc(r: Response, name: string) -> string {
+	for h in r.headers {
+		if h.name == name {
+			return h.value
+		}
+	}
+	return ""
+}
+
+// A WebSocket. Only a cell can hold one, and it ends when the cell does. One
+// thread may wait in socket_next while others send.
+Socket :: distinct int
+
+// socket_open answers 0 and why when there is none. silence is how many seconds
+// the peer may say nothing before the socket counts as ended.
+socket_open :: proc(url: string, headers: []Header = nil, silence := 120) -> (s: Socket, problem: string) {
+	arguments := make([dynamic]string, context.temp_allocator)
+	append(&arguments, url, fmt.tprint(silence))
+	for h in headers {
+		append(&arguments, h.name, h.value)
+	}
+	id, _, why := strings.partition(request(.Socket_Open, ..arguments[:]), " ")
+	number, _ := strconv.parse_int(id, 10)
+	return Socket(number), why
+}
+
+// socket_next waits for a message. When open is false the socket has ended, and
+// message is the peer's reason: its code, a space and its words, or "0 ".
+socket_next :: proc(s: Socket) -> (message: string, open: bool) {
+	said := taken(request(.Socket_Next, fmt.tprint(int(s))))
+	return said[1:], said[0] == '+'
+}
+
+// socket_send is false when the socket has ended.
+socket_send :: proc(s: Socket, text: string) -> bool {
+	return request(.Socket_Send, fmt.tprint(int(s)), text) != ""
+}
+
+socket_close :: proc(s: Socket) {
+	request(.Socket_Close, fmt.tprint(int(s)))
+}
+
 // data is a folder of the calling cell's own, for what it stores.
 data :: proc() -> string {
 	return request(.Data)
@@ -320,6 +433,13 @@ cells :: proc() -> string {
 // cell_make begins a cell: a folder with its cell.json and first file.
 cell_make :: proc(name, sentence: string) -> string {
 	return request(.Cell_Make, name, sentence)
+}
+
+// cell_port begins one from the folder of a cell of the Lisp build: cell.json,
+// its constants and what nodecode calls are written, and PORT.md has the
+// functions left to translate. Until they are, it does not build.
+cell_port :: proc(folder: string, name := "") -> string {
+	return request(.Cell_Port, folder, name)
 }
 
 // cell_on builds a cell as its files are now and turns it on, in place of the

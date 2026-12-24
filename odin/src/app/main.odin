@@ -42,6 +42,7 @@ organism all the others share, and it ends with the last of them.
   layer           list the definitions this home keeps
   forget NAME     take out a definition, a memory or a skill
   cells [NAME [on|off|remove]]   list the cells, tell of one, or change it
+  cells port FOLDER [NAME]   begin one from a cell of the Lisp build
   add nc://NAME [--yes]   install a cell from the hub, once you have seen it
   generations     list how the layer and the cells were before
   rollback N      put them back to generation N
@@ -132,7 +133,7 @@ main :: proc() {
 	case "forget", "resume", "rpc", "add", "rollback", "web":
 		most = 1
 	case "cells":
-		most = 2
+		most = 3 if len(rest) > 0 && rest[0] == "port" else 2
 	case "link":
 		// A code is read aloud as two words.
 		most = 3

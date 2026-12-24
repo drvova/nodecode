@@ -1,9 +1,10 @@
 package organism
 
 import "../home"
+import "../port"
 import "../vcs"
 import "../wire"
-import "core:encoding/json"
+import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
@@ -43,11 +44,20 @@ Cell :: struct {
 	names:               []string,
 	// Everything its library was built from.
 	key:                 string,
+	// The source generated from cell.json.
+	declared:            string,
 	module:              Module,
 	seat:                ^Seat,
 	runner:              ^Eval,
 	// Holds all of the above that was read off the disk.
 	memory:              virtual.Arena,
+
+	// Guards the rest.
+	socket_lock:         sync.Mutex,
+	sockets:             [dynamic]^Socket,
+	last_socket:         int,
+	// It is being turned off.
+	no_sockets:          bool,
 }
 
 @(private)
@@ -176,6 +186,12 @@ turn_on :: proc(o: ^Organism, name: string) -> (problem: string) {
 		}
 	}
 	if problem == "" {
+		_, problem = resolved_settings(o, c)
+	}
+	if problem == "" {
+		problem = put_declared(o, c)
+	}
+	if problem == "" {
 		problem = ready(o, c)
 	}
 	if problem != "" {
@@ -237,6 +253,7 @@ halt :: proc(o: ^Organism, c: ^Cell) {
 			fmt.eprintfln("nodecode: the cell %s did not stop well: %s", c.name, said)
 		}
 	}
+	end_sockets(c)
 	if c.runner != nil {
 		stop(c.runner)
 	}
@@ -462,6 +479,49 @@ cell_make :: proc(o: ^Organism, name, about: string) -> (said, problem: string) 
 	return fmt.aprintf("%s has cell.json and %s.odin. Write them, then nc.cell_on(\"%s\"). nc.help(\"cells\") says what a cell can do.%s", folder, word, name, with_line(warning)), ""
 }
 
+// cell_port begins one from the folder of a cell of the Lisp build: what it
+// declares is written, and PORT.md has what is left to translate.
+cell_port :: proc(o: ^Organism, folder, name: string) -> (said, problem: string) {
+	called := name if name != "" else port.cell_name(folder)
+	if !is_cell_name(called) {
+		return "", fmt.aprintf("%q cannot name a cell: a letter, then letters, digits, - and _, all small", called)
+	}
+	arena: virtual.Arena
+	defer virtual.arena_destroy(&arena)
+	made: port.Result
+	{
+		context.allocator = virtual.arena_allocator(&arena)
+		if made, problem = port.port(folder, called); problem != "" {
+			context.allocator = runtime.heap_allocator()
+			return "", strings.clone(problem)
+		}
+	}
+	sync.guard(&o.lock)
+	target := fmt.tprintf("%s/%s", o.cells_folder, called)
+	if os.exists(target) {
+		return "", fmt.aprintf("%s is there already", target)
+	}
+	if err := os.make_directory(target); err != nil {
+		return "", fmt.aprintf("%s cannot be made: %v", target, err)
+	}
+	for file in made.files {
+		if problem = write_atomically(fmt.tprintf("%s/%s", target, file[0]), file[1]); problem != "" {
+			return
+		}
+	}
+	if problem = set_off(o, called, true); problem != "" {
+		return
+	}
+	warning := vcs.commit(target, fmt.tprintf("ported from %s", folder[strings.last_index_byte(strings.trim_right(folder, "/"), '/') + 1:]))
+	c := read_cell(o, called)
+	c.state = .Off
+	put_cell(o, c)
+	if c.declared != "" {
+		problem = put_declared(o, c)
+	}
+	return fmt.aprintf("%s has the cell's declarations: %d settings, %d tools, %d commands, and %d constants.\n%d definitions, %d lines of Lisp, are left to translate: %s/PORT.md has them in order, and what is different here.%s", target, made.settings, made.tools, made.commands, made.constants, made.left, made.lines, target, with_line(warning)), problem
+}
+
 @(private)
 is_cell_name :: proc(name: string) -> bool {
 	for c, i in name {
@@ -509,6 +569,9 @@ use :: proc(seat: ^Seat, tool, arguments: string) -> (text: string, known: bool)
 		if c = offering(seat.organism, name); c == nil {
 			return
 		}
+	}
+	if why := unfit(c, tool, arguments); why != "" {
+		return fmt.aprintf("ERROR, not run: %s", why), true
 	}
 	ok: bool
 	if text, ok = called(seat, c.module, c, name, arguments, TOOL_LIMIT); !ok {
@@ -607,55 +670,6 @@ commands :: proc(o: ^Organism) -> []Command {
 		}
 	}
 	return found[:]
-}
-
-// setting is a cell's setting: what the config says under cells.NAME, else the
-// default in its cell.json. Text is as it is; anything else is JSON.
-@(private)
-setting :: proc(o: ^Organism, c: ^Cell, key: string) -> (text, problem: string) {
-	cell := c.name
-	said := wire.at(c.manifest, "settings", key)
-	if said == nil {
-		return "", fmt.aprintf("%s has no setting %s in its cell.json", cell, key)
-	}
-	usual := wire.at(said, "default")
-	config: wire.Value
-	if config, problem = settings_file(o); problem != "" {
-		return
-	}
-	given := wire.at(config, "cells", cell, key)
-	if given != nil {
-		same := false
-		switch v in given {
-		case json.Null:
-		case bool:
-			_, same = usual.(bool)
-		case i64, f64:
-			#partial switch u in usual {
-			case i64, f64:
-				same = true
-			}
-		case string:
-			_, same = usual.(string)
-		case json.Array:
-			_, same = usual.(json.Array)
-		case json.Object:
-			_, same = usual.(json.Object)
-		}
-		if !same && usual != nil {
-			return "", fmt.aprintf("cells.%s.%s in config.jsonc is not of its default's kind", cell, key)
-		}
-		usual = given
-	}
-	if usual == nil {
-		return "", ""
-	}
-	if plain, is_text := usual.(string); is_text {
-		return strings.clone(plain), ""
-	}
-	b := strings.builder_make()
-	wire.encode(&b, usual)
-	return strings.to_string(b), ""
 }
 
 @(private)
@@ -770,9 +784,15 @@ cell_text :: proc(o: ^Organism, name: string) -> string {
 	if len(c.depends) > 0 {
 		fmt.sbprintf(&b, "\nneeds %s", strings.join(c.depends, ", ", context.temp_allocator))
 	}
+	if c.declared != "" {
+		fmt.sbprintf(&b, "\nits generated types are in %s", declared_file(o, name))
+	}
 	settings := wire.at(c.manifest, "settings")
 	for key in sorted_keys(settings) {
 		said, problem := setting(o, c, key)
+		if type_of(wire.at(settings, key)) == "secret" {
+			said = "(set)" if said != "" else "(not set)"
+		}
 		fmt.sbprintf(&b, "\ncells.%s.%s = %s", name, key, said if problem == "" else problem)
 		if doc := wire.str(settings, key, "doc"); doc != "" {
 			fmt.sbprintf(&b, "   %s", doc)

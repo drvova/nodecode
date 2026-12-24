@@ -280,7 +280,7 @@ other :: proc(e: ^Eval, id: i32) -> ^Eval {
 	return found
 }
 
-@(private)
+// resolved is where a path leads from the session's folder.
 resolved :: proc(seat: ^Seat, path: string) -> string {
 	sync.guard(&seat.lock)
 	switch {

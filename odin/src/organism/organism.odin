@@ -7,6 +7,7 @@
 package organism
 
 import "../../sdk/nc"
+import "../http"
 import "../knowledge"
 import "../proc_run"
 import "../vcs"
@@ -22,7 +23,9 @@ import "core:sync"
 import "core:sys/posix"
 import "core:time"
 
-SDK_SOURCE :: #load("../../sdk/nc/nc.odin", string)
+// The packages evaluated code imports from "nodecode:".
+@(private)
+SDK := [?][2]string{{"nc", #load("../../sdk/nc/nc.odin", string)}, {"wire", #load("../wire/wire.odin", string)}}
 
 DEFAULT_YIELD_MS :: 30_000
 MAX_YIELD_MS :: 600_000
@@ -42,6 +45,8 @@ Module :: struct {
 
 Organism :: struct {
 	layer, images, cache, sdk:  string,
+	// What is generated from each cell's cell.json: a package a cell.
+	declared:                   string,
 	compiler, compiler_version: string,
 	root, cells_folder, memory: string,
 	// The record of what is used.
@@ -151,6 +156,8 @@ Eval :: struct {
 	failure:       string,
 	note:          string,
 	owned:         [dynamic]string,
+	// Requests under way.
+	waits_on:      [dynamic]^http.Cancel,
 	background:    bool,
 	reported:      bool,
 }
@@ -163,6 +170,7 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 	o.root, o.pristine = strings.clone(root), pristine
 	o.layer = fmt.aprintf("%s/odin/layer", root)
 	o.cells_folder = fmt.aprintf("%s/odin/cells", root)
+	o.declared = fmt.aprintf("%s/odin/declared", root)
 	o.memory = fmt.aprintf("%s/odin/memory", root)
 	o.ledger = fmt.aprintf("%s/odin/usage.jsonl", root)
 	o.images = fmt.aprintf("%s/odin/images", root)
@@ -171,7 +179,7 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 		cache_home = fmt.tprintf("%s/.cache", os.get_env("HOME", context.temp_allocator))
 	}
 	o.cache = fmt.aprintf("%s/nodecode/odin", cache_home)
-	for directory in ([]string{o.layer, o.cells_folder, o.memory, o.images, o.cache, fmt.tprintf("%s/layers", o.cache)}) {
+	for directory in ([]string{o.layer, o.cells_folder, o.declared, o.memory, o.images, o.cache, fmt.tprintf("%s/layers", o.cache)}) {
 		// Private: these folders hold code this process will load, and what a person showed it.
 		if err := os.make_directory_all(directory, {.Read_User, .Write_User, .Execute_User}); err != nil && !os.is_directory(directory) {
 			return nil, "", fmt.aprintf("%s cannot be made: %v", directory, err)
@@ -193,13 +201,16 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 	}
 	o.compiler_version = strings.trim_space(version.output)
 
-	digest := hash.hash_string(.SHA256, SDK_SOURCE, context.temp_allocator)
+	digest: [32]byte
+	hash.hash_string_to_buffer(.SHA256, fmt.tprintf("%s%s", SDK[0][1], SDK[1][1]), digest[:])
 	o.sdk = fmt.aprintf("%s/sdk-%s", o.cache, string(hex.encode(digest[:8], context.temp_allocator)))
-	sdk_file := fmt.tprintf("%s/nc/nc.odin", o.sdk)
-	if !os.exists(sdk_file) {
-		_ = os.make_directory_all(fmt.tprintf("%s/nc", o.sdk))
-		if problem = write_atomically(sdk_file, SDK_SOURCE); problem != "" {
-			return nil, "", problem
+	for each in SDK {
+		folder := fmt.tprintf("%s/%s", o.sdk, each[0])
+		if file := fmt.tprintf("%s/%s.odin", folder, each[0]); !os.exists(file) {
+			_ = os.make_directory_all(folder)
+			if problem = write_atomically(file, each[1]); problem != "" {
+				return nil, "", problem
+			}
 		}
 	}
 	guard_install()
@@ -261,7 +272,7 @@ join :: proc(seat: ^Seat) {
 	sync.guard(&seat.lock)
 	seat.forked, seat.own = false, nil
 	for e in seat.evals {
-		sync.atomic_store(&e.cancel, true)
+		cancel(e)
 		sync.guard(&e.lock)
 		e.reported = true
 	}
@@ -547,11 +558,21 @@ describe :: proc(e: ^Eval) -> string {
 	return fmt.tprintf("%v", e.signal)
 }
 
+// cancel asks an evaluation to stop, and ends what it waits for on the network.
+@(private)
+cancel :: proc(e: ^Eval) {
+	sync.atomic_store(&e.cancel, true)
+	sync.guard(&e.lock)
+	for c in e.waits_on {
+		http.stop(c)
+	}
+}
+
 // stop ends an evaluation. Code that never leaves libc or the kernel for its
 // own module may outlast the attempts; it then stays, asked to stop.
 @(private)
 stop :: proc(e: ^Eval) -> State {
-	sync.atomic_store(&e.cancel, true)
+	cancel(e)
 	for _ in 0 ..< 400 {
 		if state := wait(e, 5 * time.Millisecond); state != .Running {
 			return state
@@ -612,7 +633,7 @@ interrupt :: proc(seat: ^Seat, id: int) -> bool {
 	if found == nil {
 		return false
 	}
-	sync.atomic_store(&found.cancel, true)
+	cancel(found)
 	for _ in 0 ..< 400 {
 		{
 			// Under the lock, so the thread is not joined between the look and the signal.
@@ -632,7 +653,7 @@ interrupt :: proc(seat: ^Seat, id: int) -> bool {
 quit :: proc(seat: ^Seat) {
 	sync.guard(&seat.lock)
 	for e in seat.evals {
-		sync.atomic_store(&e.cancel, true)
+		cancel(e)
 	}
 }
 
