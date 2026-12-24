@@ -2328,7 +2328,8 @@ def web(run, env, root):
     work = os.path.join(root, "a folder & more")
     os.makedirs(work)
     # A job in the background ignores Ctrl-C, and what it starts does as well.
-    opener = subprocess.Popen([BINARY, "web"], env=env, cwd=work, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+    own_group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {"preexec_fn": lambda: signal.signal(signal.SIGINT, signal.SIG_DFL)}
+    opener = subprocess.Popen([BINARY, "web"], env=env, cwd=work, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **own_group)
     STARTED.append(opener)
     address = opener.stdout.readline().strip()
     port, token = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/web/#t=([0-9a-f]{64})&in=\S+", address).groups()
@@ -2395,7 +2396,7 @@ def web(run, env, root):
         raise AssertionError("the page is still served")
     except ConnectionRefusedError:
         pass
-    opener.send_signal(signal.SIGINT)
+    stop(opener, signal.SIGINT)
     opener.wait(10)
 
 
@@ -2893,7 +2894,9 @@ def drive(part):
     """Runs one part in a home of its own."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    with tempfile.TemporaryDirectory() as root:
+    # What still runs in it on Windows cannot be removed, and goes with the machine.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=WINDOWS) as root:
+        root = os.path.realpath(root).replace("\\", "/")
         home = os.path.join(root, ".nodecode")
         os.makedirs(home)
         with open(os.path.join(home, "config.jsonc"), "w") as f:
@@ -2914,6 +2917,9 @@ def drive(part):
                             "reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["low", "high"]}]}}}}, f)
         env = {name: value for name, value in os.environ.items() if not name.startswith("NODECODE_") or name == "NODECODE_ODIN"}
         env.update(HOME=root, XDG_CACHE_HOME=os.path.join(root, "cache"), NODECODE_MODELS_CATALOG=catalog)
+        if WINDOWS:
+            # There is always a screen there, and no page is to open on it.
+            env["BROWSER"] = "true"
 
         def run(*args, stdin=""):
             return subprocess.run([BINARY, *args], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=30)
@@ -2926,6 +2932,9 @@ def drive(part):
 
 
 PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack)}
+if WINDOWS:
+    # systemd keeps the gateway, and install.sh installs.
+    del PARTS["gateway"], PARTS["updates"]
 
 
 # Seconds for all parts side by side, on a slow machine too.
@@ -2937,7 +2946,7 @@ def main():
         drive(PARTS[sys.argv[2]])
         return
     # Side by side: each has its own home, provider and organism.
-    started = {name: subprocess.Popen([sys.executable, "-X", "faulthandler", __file__, BINARY, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in PARTS}
+    started = {name: subprocess.Popen([sys.executable, "-X", "faulthandler", "-X", "utf8", __file__, BINARY, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in PARTS}
     failed = False
     deadline = time.time() + LONGEST
     for name, process in started.items():
@@ -2945,7 +2954,10 @@ def main():
             said = process.communicate(timeout=max(1, deadline - time.time()))[0]
         except subprocess.TimeoutExpired:
             # It says where it stands as it dies of this.
-            process.send_signal(signal.SIGABRT)
+            if WINDOWS:
+                process.kill()
+            else:
+                process.send_signal(signal.SIGABRT)
             try:
                 said = process.communicate(timeout=5)[0]
             except subprocess.TimeoutExpired as still:

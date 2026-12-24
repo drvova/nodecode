@@ -33,12 +33,7 @@ mkdir -p "$work/sdk"
 cp -r sdk/nc src/wire "$work/sdk/"
 "$odin" test "$work/sdk/nc" -vet -collection:nodecode="$work/sdk" -out:"$work/nc$suffix" >"$work/nc.log" 2>&1 &
 jobs[nc]=$!
-if [ -z "$suffix" ]; then
-    python3 test/e2e.py build/nodecode-odin >"$work/e2e.log" 2>&1 &
-else
-    # It drives the program by Unix sockets and a pseudo-terminal, which Python has not there.
-    echo "e2e: not run on Windows" >"$work/e2e.log" &
-fi
+python3 -X utf8 test/e2e.py "build/nodecode-odin$suffix" >"$work/e2e.log" 2>&1 &
 e2e=$!
 for package in "${!jobs[@]}"; do
     if wait "${jobs[$package]}"; then

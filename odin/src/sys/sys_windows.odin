@@ -504,6 +504,10 @@ shared_folders :: proc() -> []string {
 
 // browser is the command that shows a page.
 browser :: proc(address: string) -> []string {
+	// As xdg-open has it elsewhere.
+	if own := os.get_env("BROWSER", context.temp_allocator); own != "" {
+		return slice.clone([]string{own, address}, context.temp_allocator)
+	}
 	return slice.clone([]string{"rundll32", "url.dll,FileProtocolHandler", address}, context.temp_allocator)
 }
 

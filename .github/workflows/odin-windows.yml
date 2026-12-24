@@ -1,4 +1,5 @@
-# The Odin port on a hosted Windows: every package's tests.
+# The Odin port on a hosted Windows: every package's tests,
+# then the program end to end.
 name: odin-windows
 
 on:
@@ -35,5 +36,7 @@ jobs:
           compiler=$(find "$temp/odin" -name odin.exe | head -n 1)
           "$compiler" report
           echo "NODECODE_ODIN=$compiler" >> "$GITHUB_ENV"
-      - name: Every package
+      - name: Fetch a terminal for Python
+        run: pip install --quiet pywinpty==3.1.2
+      - name: Every package, then end to end
         run: odin/test.sh
