@@ -2893,15 +2893,31 @@ def drive(part):
 PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions, profiles, gateway, updates, web, remote, imports, telegram, discord, slack)}
 
 
+# Seconds for all parts side by side, on a slow machine too.
+LONGEST = 480
+
+
 def main():
     if len(sys.argv) > 2:
         drive(PARTS[sys.argv[2]])
         return
     # Side by side: each has its own home, provider and organism.
-    started = {name: subprocess.Popen([sys.executable, __file__, BINARY, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in PARTS}
+    started = {name: subprocess.Popen([sys.executable, "-X", "faulthandler", __file__, BINARY, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in PARTS}
     failed = False
+    deadline = time.time() + LONGEST
     for name, process in started.items():
-        said = process.communicate()[0]
+        try:
+            said = process.communicate(timeout=max(1, deadline - time.time()))[0]
+        except subprocess.TimeoutExpired:
+            # It says where it stands as it dies of this.
+            process.send_signal(signal.SIGABRT)
+            try:
+                said = process.communicate(timeout=5)[0]
+            except subprocess.TimeoutExpired as still:
+                # What it started holds its output open.
+                said = (still.stdout or b"").decode()
+            process.returncode = process.returncode or 1
+            said += f"\nit took over {LONGEST} s"
         if process.returncode:
             failed = True
             print(f"e2e: {name} failed\n{said}")

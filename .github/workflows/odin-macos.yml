@@ -32,6 +32,13 @@ jobs:
           echo "NODECODE_ODIN=$RUNNER_TEMP/odin/odin" >> "$GITHUB_ENV"
       - name: Every package, then end to end
         run: odin/test.sh
+      - name: What crashed, and where
+        if: failure()
+        run: |
+          sleep 5
+          for report in ~/Library/Logs/DiagnosticReports/*.ips; do
+            [ -e "$report" ] && python3 odin/test/crash.py "$report"
+          done
       - name: A release, packed and installed
         run: |
           odin/release/pack.sh --into "$RUNNER_TEMP/releases"
