@@ -253,12 +253,12 @@ resolved_setting :: proc(c: ^Cell, config: wire.Value, key: string) -> (value: w
 
 // resolved_settings is all of them, as the JSON the generated code reads.
 @(private)
-resolved_settings :: proc(o: ^Organism, c: ^Cell) -> (text, problem: string) {
+resolved_settings :: proc(o: ^Organism, c: ^Cell, running := false) -> (text, problem: string) {
 	settings := wire.at(c.manifest, "settings")
 	keys := sorted_keys(settings)
 	config: wire.Value
 	if len(keys) > 0 || is_channel(c) {
-		if config, problem = settings_file(o); problem != "" {
+		if config, problem = settings_file(o, running); problem != "" {
 			return
 		}
 	}
@@ -289,12 +289,12 @@ resolved_settings :: proc(o: ^Organism, c: ^Cell) -> (text, problem: string) {
 
 // setting is one, for who asks by name. Text is as it is; anything else is JSON.
 @(private)
-setting :: proc(o: ^Organism, c: ^Cell, key: string) -> (text, problem: string) {
+setting :: proc(o: ^Organism, c: ^Cell, key: string, running := false) -> (text, problem: string) {
 	if wire.at(c.manifest, "settings", key) == nil {
 		return "", fmt.aprintf("%s has no setting %s in its cell.json", c.name, key)
 	}
 	config: wire.Value
-	if config, problem = settings_file(o); problem != "" {
+	if config, problem = settings_file(o, running); problem != "" {
 		return
 	}
 	value: wire.Value

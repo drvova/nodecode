@@ -1399,6 +1399,7 @@ class DiscordApi(Upgraded):
     allowed = 1 << 9 | 1 << 12
     begun = []
     seq = 0
+    sent = []
     beats = []
 
     def welcome(self):
@@ -1417,11 +1418,18 @@ class DiscordApi(Upgraded):
                 return
             self.event("READY", session_id="s1", resume_gateway_url=DiscordApi.address.replace("http", "ws"), user={"id": "77"})
         else:
+            for missed in [each for each in DiscordApi.sent if each["s"] > message["d"]["seq"]]:
+                self.say(**missed)
             self.event("RESUMED")
 
     def event(self, kind, **about):
         DiscordApi.seq += 1
-        self.say(op=0, t=kind, s=DiscordApi.seq, d=about)
+        DiscordApi.sent.append({"op": 0, "t": kind, "s": DiscordApi.seq, "d": about})
+        try:
+            self.say(**DiscordApi.sent[-1])
+        except (OSError, ValueError):
+            # The bot hung up, as it does on a late answer to its heartbeat. It is told when it is back.
+            pass
 
     last = 0
 
@@ -1638,6 +1646,18 @@ def telegram(run, env, root):
     assert is_private(secret)
     with open(posixpath.join(root, ".nodecode/config.jsonc")) as f:
         assert "77:good" not in f.read()
+
+    # What it says goes by the config, which is halfway saved here.
+    path = posixpath.join(root, ".nodecode/config.jsonc")
+    with open(path) as f:
+        whole = f.read()
+    for i, half in enumerate(("", whole[:len(whole) // 2])):
+        with open(path, "w") as f:
+            f.write(half)
+        BotApi.write("too early", user=70 + i)
+        assert BotApi.said("I do not know you yet")["chat_id"] == 70 + i
+    with open(path, "w") as f:
+        f.write(whole)
 
     # Nobody knows them: in a group nothing is said, in private there is a code.
     group = {"id": -9, "type": "supergroup", "title": "All"}
@@ -1898,6 +1918,8 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
                  {"name": "liar", "description": "Something else.", "git": "https://cells.test/greeter", "commit": commit}]
     term.say("/quit")
     term.tty.wait()
+    # Or the next joins it, which knows neither of these.
+    ended(root)
     env.update(NODECODE_HUB_INDEX=f"http://127.0.0.1:{server.server_port}/index", NODECODE_COMMUNITY_INDEX=f"http://127.0.0.1:{server.server_port}/community")
     looked = run("add", "nc://greeter")
     assert looked.returncode == 1 and commit in looked.stdout and "nothing is installed" in looked.stdout, looked
@@ -1924,11 +1946,14 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
         f.write("2")
     careful = run(stdin="hello")
     assert careful.returncode == 0 and "loaded nothing that is kept" in careful.stderr, careful
+    ended(root)
     assert run(stdin="hello").stderr == ""
 
     # A start without a compiler never came to what is kept, so it counts against none of it.
     compiler = env.get("NODECODE_ODIN", "odin")
     env["NODECODE_ODIN"] = "/nowhere"
+    # One that still runs has no need of it.
+    ended(root)
     for _ in range(3):
         assert "needs its compiler" in run("cells").stderr
     env["NODECODE_ODIN"] = compiler

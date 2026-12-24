@@ -40,9 +40,9 @@ is_channel :: proc(c: ^Cell) -> bool {
 // access_text is the access settings of a channel as the config has them now,
 // once they read as rules.
 @(private)
-access_text :: proc(o: ^Organism, c: ^Cell) -> (text, problem: string) {
+access_text :: proc(o: ^Organism, c: ^Cell, running := false) -> (text, problem: string) {
 	config: wire.Value
-	if config, problem = settings_file(o); problem != "" {
+	if config, problem = settings_file(o, running); problem != "" {
 		return
 	}
 	section := wire.at(config, "cells", c.name)
