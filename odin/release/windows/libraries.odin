@@ -5,9 +5,10 @@
 //
 // SDK_LIB is the Lib\VERSION folder of a Windows SDK, COMPILER the folder of
 // Odin's own download, and INTO the bin\msvc of the one that is to link. There Odin
-// looks first, for folders laid out as Microsoft's are. Nothing of Microsoft's is copied. Each import library
-// there is read for the names in it and the DLL that has each, and one is made
-// anew of those; the C runtime is the assembly here and the system's ucrtbase.dll.
+// looks first, for folders laid out as Microsoft's are. Nothing of Microsoft's is
+// copied. Each import library there is read for the names in it and the DLL that has
+// each, and one is made anew of those; the C runtime is what the folder start has and
+// the system's ucrtbase.dll.
 package libraries
 
 import "core:encoding/endian"
@@ -63,11 +64,13 @@ main :: proc() {
 	}
 	runtime := make([dynamic]string)
 	append(&runtime, private)
-	for part in ([]string{"runtime", "start_library", "start_program"}) {
+	for part in ([]string{"runtime", "library", "program"}) {
 		object := fmt.tprintf("%s.obj", part)
-		run(work, {fmt.tprintf("%s/bin/nasm/windows/nasm.exe", compiler), "-f", "win64", "-o", object, fmt.tprintf("%s/%s.asm", #directory, part)})
+		run(work, {fmt.tprintf("%s/odin.exe", compiler), "build", fmt.tprintf("%s/start/%s.odin", #directory, part), "-file", "-build-mode:obj", "-no-entry-point", "-use-single-module", "-o:size", fmt.tprintf("-out:%s", object)})
 		append(&runtime, object)
 	}
+	run(work, {fmt.tprintf("%s/bin/nasm/windows/nasm.exe", compiler), "-f", "win64", "-o", "thread_local.obj", fmt.tprintf("%s/start/thread_local.asm", #directory)})
+	append(&runtime, "thread_local.obj")
 	ucrt := fmt.tprintf("%s/ucrt/x64/ucrt.lib", sdk)
 	// The first is what Odin links with, the others what its core:c/libc names. The
 	// printf and scanf of C are in none: they are no functions of the DLL.
