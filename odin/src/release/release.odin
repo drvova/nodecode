@@ -193,6 +193,10 @@ settings_of :: proc(h: home.Home, i: Install) -> (s: Settings, problem: string) 
 	return
 }
 
+// How many hosts may send the question on. GitHub's keeps its files on another.
+@(private)
+MAX_REDIRECTS :: 5
+
 // newest is the release that the channel's pointer names.
 @(private)
 newest :: proc(s: Settings) -> (b: Build, problem: string) {
@@ -207,12 +211,21 @@ newest :: proc(s: Settings) -> (b: Build, problem: string) {
 	} else {
 		body := strings.builder_make(context.temp_allocator)
 		// The query is past any cache on the way.
-		r := http.send({method = "GET", url = fmt.tprintf("%s?at=%d", pointer, time.time_to_unix(time.now())), idle = POINTER_IDLE, data = &body, on_body = proc(data: rawptr, piece: []byte) -> bool {
-				body := (^strings.Builder)(data)
-				strings.write_bytes(body, piece)
-				// One line. A page of a server that has no such file ends here.
-				return strings.builder_len(body^) < 256
-			}})
+		url := fmt.tprintf("%s?at=%d", pointer, time.time_to_unix(time.now()))
+		r: http.Response
+		for _ in 0 ..= MAX_REDIRECTS {
+			r = http.send({method = "GET", url = url, idle = POINTER_IDLE, data = &body, on_body = proc(data: rawptr, piece: []byte) -> bool {
+					body := (^strings.Builder)(data)
+					strings.write_bytes(body, piece)
+					// One line. A page of a server that has no such file ends here.
+					return strings.builder_len(body^) < 256
+				}})
+			next := http.header(r, "location")
+			if r.status < 300 || r.status > 399 || !strings.has_prefix(next, "https://") {
+				break
+			}
+			url = next
+		}
 		if r.status != 200 {
 			return b, fmt.aprintf("the %s channel did not answer: %s: %s", s.channel, pointer, r.detail if r.status == 0 else fmt.tprintf("HTTP %d", r.status))
 		}

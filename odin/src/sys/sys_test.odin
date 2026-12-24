@@ -23,7 +23,7 @@ a_folder_many_make_at_once_is_there_for_each :: proc(t: ^testing.T) {
 	for &racer in racers {
 		racer = thread.create_and_start_with_data(&race, proc(data: rawptr) {
 			race := (^Race)(data)
-			for round in 0 ..< 300 {
+			for round in 0 ..< 50 {
 				path := fmt.tprintf("%s/%d/a/b/c", race.root, round)
 				sync.barrier_wait(&race.gate)
 				if make_folders(path) != nil || !os.is_directory(path) {

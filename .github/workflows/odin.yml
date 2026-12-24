@@ -1,5 +1,5 @@
 # The Odin port on Linux and Windows: every package's tests, the program end to
-# end, and a release of it.
+# end, and a release of it, which main publishes once all of them pass.
 name: odin
 
 on:
@@ -14,7 +14,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Not on main, where one may be publishing.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   test:
@@ -75,7 +76,8 @@ jobs:
           odin/release/pack.sh --into "$RUNNER_TEMP/releases"
           unset NODECODE_ODIN
           if [ "$RUNNER_OS" = Windows ]; then
-            sh odin/release/install.sh --from "file:///$(cygpath -m "$RUNNER_TEMP")/releases"
+            powershell -NoProfile -ExecutionPolicy Bypass -File odin/release/install.ps1 -From "file:///$(cygpath -m "$RUNNER_TEMP")/releases"
+            powershell -NoProfile -Command "[Environment]::GetEnvironmentVariable('Path', 'User')" | grep -F 'Programs\nodecode-odin\bin'
             program="$LOCALAPPDATA/Programs/nodecode-odin/bin/nodecode-odin.exe"
           else
             sh odin/release/install.sh --from "file://$RUNNER_TEMP/releases"
@@ -86,3 +88,56 @@ jobs:
           "$program" doctor | tee said || true
           grep "^ok   release" said
           grep "^ok   compiler .*nodecode-odin" said
+      - uses: actions/upload-artifact@v4
+        if: matrix.part == 'release' && github.ref == 'refs/heads/main'
+        with:
+          name: release-${{ matrix.system }}
+          path: ${{ runner.temp }}/releases
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    name: Publish the Odin release
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/releases
+          merge-multiple: true
+      - name: Publish
+        run: odin/release/publish.sh "$RUNNER_TEMP/releases"
+
+  install:
+    name: Install the published Odin release (${{ matrix.system }})
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [linux, windows]
+    runs-on: ${{ matrix.system == 'linux' && 'ubuntu-24.04' || 'windows-latest' }}
+    timeout-minutes: 15
+    env:
+      SCRIPTS: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/odin/release
+    steps:
+      - name: Install as the README says
+        if: matrix.system == 'linux'
+        run: |
+          curl -fsSL "$SCRIPTS/install.sh" | sh
+          "$HOME/.local/bin/nodecode-odin" --version | grep "${GITHUB_SHA:0:9}"
+          "$HOME/.local/bin/nodecode-odin" update --check | grep "the installed one"
+      - name: Install as the README says
+        if: matrix.system == 'windows'
+        shell: powershell
+        run: |
+          irm "$env:SCRIPTS/install.ps1" | iex
+          if ("$(nodecode-odin --version)" -notmatch $env:GITHUB_SHA.Substring(0, 9)) { throw 'another version' }
+          if ("$(nodecode-odin update --check)" -notmatch 'the installed one') { throw 'the channel did not answer' }
