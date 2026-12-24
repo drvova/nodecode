@@ -59,6 +59,21 @@ test_asks :: proc(t: ^testing.T) {
 }
 
 // Two readers, ZXing's and OpenCV's, read this one back when it was written.
+// What holds the flows is not the first one's, to go when it ends.
+@(test)
+test_flows_outlast_a_request :: proc(t: ^testing.T) {
+	context.allocator = runtime.heap_allocator()
+	l: Link
+	defer delete(l.flows)
+	on_open(&l, 1, `{"kind":"http","method":"GET","path":"/"}`)
+	on_open(&l, 2, `{"kind":"http","method":"GET","path":"/two"}`)
+	on_reset(&l, 1)
+	testing.expect_value(t, len(l.flows), 1)
+	second := l.flows[2]
+	testing.expect(t, second != nil && second.path == "/two")
+	on_reset(&l, 2)
+}
+
 @(test)
 test_qr_code :: proc(t: ^testing.T) {
 	GOLDEN :: `000000000000000000000000000000000

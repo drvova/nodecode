@@ -58,16 +58,19 @@ PAGES := #load_directory("page")
 on_open :: proc(l: ^Link, id: u32, text: string) {
 	flow := new(Flow, runtime.heap_allocator())
 	flow.l, flow.id, flow.fd = l, id, sys.NONE
-	context.allocator = virtual.arena_allocator(&flow.arena)
-	about, _ := wire.parse(text)
-	flow.socket = wire.str(about, "kind") == "ws"
-	flow.method, flow.path = wire.str(about, "method"), wire.str(about, "path")
-	flow.ip, flow.place = wire.str(about, "ip"), wire.str(about, "place")
-	pairs := wire.array(about, "headers")
-	flow.headers = make([]http.Header, len(pairs))
-	for pair, i in pairs {
-		if both := wire.array(pair); len(both) == 2 {
-			flow.headers[i] = {strings.to_lower(both[0].(string) or_else ""), both[1].(string) or_else ""}
+	{
+		// Only for what the flow owns: the map of them outlasts it.
+		context.allocator = virtual.arena_allocator(&flow.arena)
+		about, _ := wire.parse(text)
+		flow.socket = wire.str(about, "kind") == "ws"
+		flow.method, flow.path = wire.str(about, "method"), wire.str(about, "path")
+		flow.ip, flow.place = wire.str(about, "ip"), wire.str(about, "place")
+		pairs := wire.array(about, "headers")
+		flow.headers = make([]http.Header, len(pairs))
+		for pair, i in pairs {
+			if both := wire.array(pair); len(both) == 2 {
+				flow.headers[i] = {strings.to_lower(both[0].(string) or_else ""), both[1].(string) or_else ""}
+			}
 		}
 	}
 	{
@@ -139,8 +142,6 @@ on_reset :: proc(l: ^Link, id: u32) {
 start :: proc(flow: ^Flow) {
 	flow.started = true
 	flow.l.holders += 1
-	// The thread outlives the flow, so it is not kept in the flow's arena.
-	context.allocator = runtime.heap_allocator()
 	thread.create_and_start_with_poly_data(flow, run, runtime.default_context(), .Normal, true)
 }
 
