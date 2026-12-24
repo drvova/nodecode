@@ -566,11 +566,14 @@ def sessions(run, env, root):
         time.sleep(0.05)
     kill(term.tty.pid)
     term.tty.wait()
+    # Who joins before the organism ends finds the evaluation still running.
+    ended(root)
     assert ", unfinished" in run("sessions").stdout
     asked = len(Provider.asked)
     term = Terminal(env, work, "-c")
-    term.until("was not over")
-    term.until("heard: [interrupted")
+    # The answer may be there before the shell is, and then stands above this.
+    if "heard: [interrupted" not in term.until("was not over"):
+        term.until("heard: [interrupted")
     term.until("› ")
     assert len(Provider.asked) == asked + 1
 
@@ -2530,6 +2533,8 @@ def certified(folder):
                     "-addext", "subjectAltName=DNS:localhost", "-keyout", certificate + ".key", "-out", certificate], check=True, capture_output=True)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(certificate, certificate + ".key")
+    # With one it names no preference, which core:crypto/tls would refuse (PORTING.md).
+    tls.set_ecdh_curve("prime256v1")
     return certificate, tls
 
 
