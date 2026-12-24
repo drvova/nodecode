@@ -1929,6 +1929,8 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
     # A start without a compiler never came to what is kept, so it counts against none of it.
     compiler = env.get("NODECODE_ODIN", "odin")
     env["NODECODE_ODIN"] = "/nowhere"
+    # One that still runs has no need of it.
+    ended(root)
     for _ in range(3):
         assert "needs its compiler" in run("cells").stderr
     env["NODECODE_ODIN"] = compiler
