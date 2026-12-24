@@ -244,7 +244,11 @@ wait :: proc(fds: []FD, limit: time.Duration) -> (ready: Ready) {
 	}
 	stdin, _ := handle_of(STDIN)
 	if win.GetFileType(stdin) != win.FILE_TYPE_CHAR {
-		return wait_pipe(fds, input, stdin, limit)
+		return wait_pipe(fds, input, limit)
+	}
+	mode: win.DWORD
+	if win.GetConsoleMode(stdin, &mode) && mode & win.ENABLE_LINE_INPUT != 0 {
+		return wait_pipe(fds, input, limit)
 	}
 	handles: [8]win.HANDLE
 	for fd, i in fds {
@@ -286,13 +290,35 @@ wait_sockets :: proc(fds: []FD, limit: time.Duration) -> (ready: Ready) {
 	return
 }
 
-// wait_pipe looks again and again: nothing tells when a pipe has something.
+// has_input says whether a read of standard input would not wait: at a pipe's
+// end too, and in a console that takes lines only once one is whole.
 @(private)
-wait_pipe :: proc(fds: []FD, input: int, handle: win.HANDLE, limit: time.Duration) -> (ready: Ready) {
+has_input :: proc() -> bool {
+	handle, _ := handle_of(STDIN)
+	if win.GetFileType(handle) != win.FILE_TYPE_CHAR {
+		there: u32
+		return !win.PeekNamedPipe(handle, nil, 0, nil, &there, nil) || there > 0
+	}
+	records: [512]win.INPUT_RECORD
+	came: win.DWORD
+	if !win.PeekConsoleInputW(handle, &records[0], len(records), &came) {
+		return true
+	}
+	for record in records[:came] {
+		if record.EventType == .KEY_EVENT && record.Event.KeyEvent.bKeyDown && record.Event.KeyEvent.uChar.UnicodeChar == '\r' {
+			return true
+		}
+	}
+	return int(came) == len(records)
+}
+
+// wait_pipe looks again and again: nothing tells when a pipe has something, or
+// a console a line.
+@(private)
+wait_pipe :: proc(fds: []FD, input: int, limit: time.Duration) -> (ready: Ready) {
 	started := time.tick_now()
 	for {
-		there: u32
-		if !win.PeekNamedPipe(handle, nil, 0, nil, &there, nil) || there > 0 {
+		if has_input() {
 			ready += {input}
 		}
 		others: [8]FD

@@ -73,8 +73,9 @@ if [ -z "$exe" ]; then
 fi
 folders=("$HOME/")
 [ -z "$exe" ] || folders=("$(cygpath -m "$HOME")/" "$(cygpath -w "$HOME")\\")
-if printf '%s\n' "${folders[@]}" | grep -rqiF -f - "$tree"; then
-    die "the release has a path under $HOME in it"
+if found=$(printf '%s\n' "${folders[@]}" | grep -rilF -f - "$tree"); then
+    grep -aoiE '.{0,60}runneradmin.{0,80}' $found | tr -c '[:print:]\n' '?' | head # PROBE
+    die "the release has a path under $HOME in it, in ${found//$work\//}"
 fi
 
 mkdir -p "$into"

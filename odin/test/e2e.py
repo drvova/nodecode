@@ -44,6 +44,13 @@ STARTED = []
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
 
+class Server(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, address):
+        # A client that goes in the middle of an answer is no error here.
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, address)
+
+
 class Provider(http.server.BaseHTTPRequestHandler):
     """Answers by the last user text: a tool call for `eval: ...`, else an echo."""
 
@@ -260,7 +267,7 @@ class Terminal:
     def until(self, text, seconds=20):
         if WINDOWS:
             # Its terminal passes on what changed, and a blank at a line's end does not.
-            text = text.rstrip()
+            text = text.rstrip(" ")
         deadline = time.time() + seconds
         while text not in self.seen:
             data = self.tty.read(max(0, deadline - time.time()))
@@ -449,7 +456,7 @@ def screen(run, env, root):
     term.keys("/new\r")
     term.gone("heard:")
     term.keys(LEFT)
-    term.until(lambda text: "Sessions" in text and "~/work" in text.split("Sessions")[1])
+    term.until("~/work · now")
     term.keys("\r")
     term.until("heard: !important")
 
@@ -657,7 +664,9 @@ def ended(root):
     """Wait for an organism to go with its last client."""
     deadline = time.time() + 10
     while os.path.exists(posixpath.join(root, ".nodecode/odin/gateway.sock")):
-        assert time.time() < deadline
+        if time.time() > deadline:
+            with open(posixpath.join(root, ".nodecode/odin/gateway.log")) as f:
+                raise AssertionError(f"process {organism(root)} serves on; its log:\n{f.read()}")
         time.sleep(0.02)
 
 
@@ -1076,7 +1085,7 @@ def models(run, env, root):
 
 def login(run, env, root):
     """A sign-in, against an account service of its own."""
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Account)
+    server = Server(("127.0.0.1", 0), Account)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     env["NODECODE_ACCOUNT_URL"] = f"http://127.0.0.1:{server.server_port}"
     home = posixpath.join(root, ".nodecode")
@@ -1250,7 +1259,7 @@ class Chat(http.server.BaseHTTPRequestHandler):
 
     @classmethod
     def serve(cls):
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), cls)
+        server = Server(("127.0.0.1", 0), cls)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         return f"http://127.0.0.1:{server.server_port}"
 
@@ -1730,12 +1739,16 @@ def telegram(run, env, root):
         f.write("// mine\n")
 
     # With nothing running, a setup leaves the system's service behind it.
-    with Systemd(env, root):
-        settings(root, telegram={"owner": 5})
+    settings(root, telegram={"owner": 5})
+    if WINDOWS:
         done = run("gateway", "setup", "telegram", stdin="77:good\n")
-        assert done.returncode == 0 and "only while" not in done.stdout, done
-        BotApi.write("anybody home")
-        BotApi.said("heard: anybody home")
+        assert done.returncode == 0 and "only while" in done.stdout, done
+    else:
+        with Systemd(env, root):
+            done = run("gateway", "setup", "telegram", stdin="77:good\n")
+            assert done.returncode == 0 and "only while" not in done.stdout, done
+            BotApi.write("anybody home")
+            BotApi.said("heard: anybody home")
     with open(cell + "/telegram.odin") as f:
         assert f.read().endswith("// mine\n")
     checked(env, root, "telegram")
@@ -1804,7 +1817,7 @@ run :: proc() {
     os.makedirs(lisp)
     with open(lisp + "/cell.lisp", "w") as f:
         f.write(LAMP)
-    shop = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Lamp)
+    shop = Server(("127.0.0.1", 0), Lamp)
     threading.Thread(target=shop.serve_forever, daemon=True).start()
     ported = run("cells", "port", lisp)
     assert ported.returncode == 0 and "2 settings, 1 tools, 1 commands, and 1 constants" in ported.stdout, ported
@@ -1846,7 +1859,7 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
     term.until("the lamp is lit")
 
     # The hub: what is shown is what is installed.
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Hub)
+    server = Server(("127.0.0.1", 0), Hub)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     far = posixpath.join(root, "far")
     os.makedirs(far)
@@ -2646,7 +2659,7 @@ def remote(run, env, root):
         def log_message(self, *args):
             pass
 
-    account = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Account)
+    account = Server(("127.0.0.1", 0), Account)
     threading.Thread(target=account.serve_forever, daemon=True).start()
     env["NODECODE_ACCOUNT_URL"] = f"http://127.0.0.1:{account.server_port}"
     with open(posixpath.join(home, "auth.json"), "w") as f:
@@ -2918,6 +2931,7 @@ def imports(run, env, root):
     term.until("SKILL.md, which is not nodecode")
     term.keys("/import claude\r")
     term.until("0 to import")
+    term.until("exit 0")
     term.keys(ESC)
     term.gone("0 to import")
     term.keys("\x03")
@@ -2956,7 +2970,7 @@ def imports(run, env, root):
 
 def drive(part):
     """Runs one part in a home of its own."""
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    server = Server(("127.0.0.1", 0), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     # What still runs in it on Windows cannot be removed, and goes with the machine.
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=WINDOWS) as root:

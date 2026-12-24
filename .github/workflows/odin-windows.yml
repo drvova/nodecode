@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [packages, e2e, release]
+        part: [packages, e2e, release, again]
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -42,10 +42,10 @@ jobs:
           "$compiler" report
           echo "NODECODE_ODIN=$compiler" >> "$GITHUB_ENV"
       - name: Fetch a terminal for Python
-        if: matrix.part == 'e2e'
+        if: matrix.part == 'e2e' || matrix.part == 'again'
         run: pip install --quiet pywinpty==3.1.2
       - name: Test
-        if: matrix.part != 'release'
+        if: matrix.part != 'release' && matrix.part != 'again'
         run: odin/test.sh ${{ matrix.part }}
       - name: Pack this commit, and install it with the compiler it brings
         if: matrix.part == 'release'
@@ -59,3 +59,8 @@ jobs:
           "$program" doctor | tee said || true
           grep "^ok   release" said
           grep "^ok   compiler .*Programs.nodecode-odin" said
+      - name: Again
+        if: matrix.part == 'again'
+        run: |
+          cd odin && ./build.sh
+          python3 -X utf8 test/again.py build/nodecode-odin.exe remote 16 4
