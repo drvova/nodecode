@@ -1,0 +1,44 @@
+package sys
+
+import "core:fmt"
+import "core:os"
+import "core:sync"
+import "core:testing"
+import "core:thread"
+
+@(test)
+a_folder_many_make_at_once_is_there_for_each :: proc(t: ^testing.T) {
+	Race :: struct {
+		root:   string,
+		gate:   sync.Barrier,
+		failed: int,
+	}
+	RACERS :: 4
+	race: Race
+	race.root, _ = os.make_directory_temp("", "nc-folders-*", context.allocator)
+	defer delete(race.root)
+	defer os.remove_all(race.root)
+	sync.barrier_init(&race.gate, RACERS)
+	racers: [RACERS]^thread.Thread
+	for &racer in racers {
+		racer = thread.create_and_start_with_data(&race, proc(data: rawptr) {
+			race := (^Race)(data)
+			for round in 0 ..< 300 {
+				path := fmt.tprintf("%s/%d/a/b/c", race.root, round)
+				sync.barrier_wait(&race.gate)
+				if make_folders(path) != nil || !os.is_directory(path) {
+					sync.atomic_add(&race.failed, 1)
+				}
+			}
+		})
+	}
+	for racer in racers {
+		thread.destroy(racer)
+	}
+	testing.expect_value(t, race.failed, 0)
+
+	file := fmt.tprintf("%s/file", race.root)
+	testing.expect_value(t, os.write_entire_file(file, ""), nil)
+	testing.expect(t, make_folders(file) != nil)
+	testing.expect(t, make_folders(fmt.tprintf("%s/below", file)) != nil)
+}

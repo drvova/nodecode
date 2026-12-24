@@ -15,6 +15,7 @@ import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
+import "../sys"
 
 // The first line of a unit nodecode wrote. One without it is somebody else's.
 @(private)
@@ -272,7 +273,7 @@ write_unit :: proc(s: State, root: string) -> (changed: bool, problem: string) {
 	if was, _ := os.read_entire_file(s.file, context.temp_allocator); string(was) == text {
 		return
 	}
-	os.make_directory_all(folder())
+	sys.make_folders(folder())
 	beside := fmt.tprintf("%s.%d.tmp", s.file, os.get_pid())
 	err := os.write_entire_file(beside, text, {.Read_User, .Write_User})
 	if err == nil {

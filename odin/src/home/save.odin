@@ -70,7 +70,7 @@ write_private :: proc(file, text: string) -> (problem: string) {
 		target = whole
 	}
 	if folder := target[:max(0, strings.last_index_byte(target, '/'))]; !os.is_directory(folder) {
-		if err := os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}); err != nil {
+		if err := sys.make_folders(folder, {.Read_User, .Write_User, .Execute_User}); err != nil {
 			return fmt.aprintf("%s cannot be made: %v", folder, err)
 		}
 	}

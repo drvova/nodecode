@@ -1,6 +1,7 @@
 package organism
 
 import "../hub"
+import "../sys"
 import "../vcs"
 import "../wire"
 import "core:fmt"
@@ -138,7 +139,7 @@ seal :: proc(o: ^Organism, by: string) -> (warning: string) {
 	}
 	strings.write_string(&b, "]}\n")
 	folder := fmt.tprintf("%s/odin/generations", o.root)
-	os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User})
+	sys.make_folders(folder, {.Read_User, .Write_User, .Execute_User})
 	if problem := write_atomically(fmt.tprintf("%s/%d.json", folder, next), strings.to_string(b)); problem != "" {
 		return problem
 	}

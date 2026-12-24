@@ -214,7 +214,7 @@ turn_on :: proc(o: ^Organism, name: string) -> (problem: string) {
 		halt(o, old)
 	}
 	folder := data_of(o, name)
-	if err := os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}); err != nil && !os.is_directory(folder) {
+	if err := sys.make_folders(folder, {.Read_User, .Write_User, .Execute_User}); err != nil {
 		return fmt.aprintf("%s cannot be made: %v", folder, err)
 	}
 	c.seat = sit(o, folder, {data = o.service.data, request = o.service.request})

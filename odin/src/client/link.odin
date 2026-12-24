@@ -267,7 +267,7 @@ start_organism :: proc(options: Options) -> (said: string, fd: sys.FD) {
 	append(&argv, "serve", "--while-used")
 
 	folder := home.path(options.home, "odin", context.temp_allocator)
-	if make_err := os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}); make_err != nil && !os.is_directory(folder) {
+	if make_err := sys.make_folders(folder, {.Read_User, .Write_User, .Execute_User}); make_err != nil {
 		return fmt.aprintf("%s cannot be made: %v", folder, make_err), sys.NONE
 	}
 	// What it has to say past its start, a crash included.

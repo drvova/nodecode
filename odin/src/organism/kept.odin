@@ -289,7 +289,7 @@ remember :: proc(seat: ^Seat, entry: knowledge.Entry) -> (said, problem: string)
 			return "", fmt.aprintf("%s is already the name of %s; choose another", entry.name, other.path)
 		}
 	}
-	if err := os.make_directory_all(folder); err != nil && !os.is_directory(folder) {
+	if err := sys.make_folders(folder); err != nil {
 		return "", fmt.aprintf("%s cannot be made: %v", folder, err)
 	}
 	if problem = write_atomically(path, knowledge.text(entry)); problem != "" {

@@ -82,7 +82,7 @@ open_log :: proc(h: home.Home, ephemeral: bool) -> (log: ^store.Store, problem: 
 	if !ephemeral {
 		path = home.path(h, "odin/history.db")
 		folder := home.path(h, "odin", context.temp_allocator)
-		if err := os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}); err != nil && !os.is_directory(folder) {
+		if err := sys.make_folders(folder, {.Read_User, .Write_User, .Execute_User}); err != nil {
 			return nil, fmt.aprintf("%s cannot be made: %v", folder, err)
 		}
 	}

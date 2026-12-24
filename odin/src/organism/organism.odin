@@ -183,7 +183,7 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 	o.cache = fmt.aprintf("%s/nodecode/odin", cache_home)
 	for directory in ([]string{o.layer, o.cells_folder, o.declared, o.memory, o.images, o.cache, fmt.tprintf("%s/layers", o.cache)}) {
 		// Private: these folders hold code this process will load, and what a person showed it.
-		if err := os.make_directory_all(directory, {.Read_User, .Write_User, .Execute_User}); err != nil && !os.is_directory(directory) {
+		if err := sys.make_folders(directory, {.Read_User, .Write_User, .Execute_User}); err != nil {
 			return nil, "", fmt.aprintf("%s cannot be made: %v", directory, err)
 		}
 	}
@@ -212,7 +212,7 @@ create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, probl
 	for each in SDK {
 		folder := fmt.tprintf("%s/%s", o.sdk, each[0])
 		if file := fmt.tprintf("%s/%s.odin", folder, each[0]); !os.exists(file) {
-			_ = os.make_directory_all(folder)
+			sys.make_folders(folder)
 			// Another process may just have put the same one there, and read it (place).
 			if problem = write_atomically(file, each[1]); problem != "" && !os.exists(file) {
 				return nil, "", problem

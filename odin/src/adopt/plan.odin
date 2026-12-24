@@ -969,7 +969,7 @@ land :: proc(plan: ^Plan, item: Item) -> (problem: string) {
 		}
 		return
 	case Link:
-		if err := os.make_directory_all(it.path[:strings.last_index_byte(it.path, '/')]); err != nil && !os.exists(it.path[:strings.last_index_byte(it.path, '/')]) {
+		if err := sys.make_folders(it.path[:strings.last_index_byte(it.path, '/')]); err != nil {
 			return fmt.aprintf("its folder cannot be made: %v", err)
 		}
 		os.remove(it.path)
@@ -979,7 +979,7 @@ land :: proc(plan: ^Plan, item: Item) -> (problem: string) {
 		return said if code != 0 else ""
 	case ^Conversation:
 		if plan.log == nil {
-			if err := os.make_directory_all(home.path(h, "odin")); err != nil && !os.is_directory(home.path(h, "odin")) {
+			if err := sys.make_folders(home.path(h, "odin")); err != nil {
 				return fmt.aprintf("%s cannot be made: %v", home.path(h, "odin"), err)
 			}
 			if plan.log, problem = store.open(home.path(h, "odin/history.db")); problem != "" {
