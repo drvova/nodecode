@@ -6,6 +6,7 @@
 package wire
 
 import "core:encoding/json"
+import "core:fmt"
 import "core:strings"
 import "core:unicode/utf8"
 
@@ -120,4 +121,36 @@ str_member :: proc(b: ^strings.Builder, key, text: string) {
 raw_member :: proc(b: ^strings.Builder, key, encoded: string) {
 	member(b, key)
 	strings.write_string(b, encoded)
+}
+
+// encode writes a parsed value back as JSON.
+encode :: proc(b: ^strings.Builder, value: Value) {
+	switch v in value {
+	case json.Null:
+		strings.write_string(b, "null")
+	case json.Boolean:
+		strings.write_string(b, "true" if v else "false")
+	case json.Integer:
+		fmt.sbprint(b, v)
+	case json.Float:
+		fmt.sbprintf(b, "%.17g", v)
+	case json.String:
+		quote(b, v)
+	case json.Array:
+		strings.write_byte(b, '[')
+		for item in v {
+			comma(b)
+			encode(b, item)
+		}
+		strings.write_byte(b, ']')
+	case json.Object:
+		strings.write_byte(b, '{')
+		for key, item in v {
+			member(b, key)
+			encode(b, item)
+		}
+		strings.write_byte(b, '}')
+	case nil:
+		strings.write_string(b, "null")
+	}
 }

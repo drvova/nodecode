@@ -78,7 +78,7 @@ ok_stream :: proc(events: ..string) -> string {
 }
 
 @(private = "file")
-echo :: proc(o: ^organism.Organism, input: organism.Input) -> string {
+echo :: proc(seat: ^organism.Seat, input: organism.Input) -> string {
 	return fmt.aprintf("ran %s", input.run)
 }
 

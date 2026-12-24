@@ -92,7 +92,6 @@ undo_redo_and_forks_follow_the_head :: proc(t: ^testing.T) {
 	testing.expect_value(t, line(t, child), "one other k=1")
 
 	// Reopened, both stand where they stood.
-	leave(child)
 	child, problem = open(log, child.id)
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, line(t, child), "one other k=1")
@@ -171,6 +170,23 @@ a_conversation_comes_back_as_it_was :: proc(t: ^testing.T) {
 	testing.expect_value(t, c.messages[6].text, "done")
 	testing.expect_value(t, c.messages[7].call_id, "b")
 	testing.expect_value(t, c.messages[7].text, INTERRUPTED)
+
+	// Prompts that waited are there to run, but for the one taken back.
+	for name in ([]string{"t-A", "t-B"}) {
+		testing.expect_value(t, queue(s, {turn = name, command = "c"}, name), "")
+	}
+	testing.expect_value(t, withdraw(s, "t-A"), "")
+	waiting, _ := queued(s)
+	testing.expect_value(t, len(waiting), 1)
+	testing.expect_value(t, waiting[0], Waiting{{turn = "t-B", command = "c"}, "t-B"})
+	left, _ := unfinished(log)
+	testing.expect_value(t, len(left), 1)
+
+	// A client that read the first turn is sent the rest, until the head moves.
+	testing.expect(t, can_resume(s, 7) && !can_resume(s, 0) && !can_resume(s, 9999))
+	since, _ := shown(s, 7)
+	testing.expect_value(t, since[0].kind, STARTED)
+	testing.expect_value(t, since[0].text, "two")
 
 	// Taken up too often, it is ended instead.
 	for _ in 0 ..< MAX_RESUMES {

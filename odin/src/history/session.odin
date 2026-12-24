@@ -14,6 +14,7 @@ import "../store"
 import "../wire"
 import "core:fmt"
 import "core:math/rand"
+import "core:mem/virtual"
 import "core:strings"
 import "core:sync"
 
@@ -33,6 +34,11 @@ RESULT :: "turn.tool_result"
 COMPLETED :: "turn.completed"
 FAILED :: "turn.failed"
 CANCELLED :: "turn.cancelled"
+// The process that ran the turn stopped in good order, so taking it up again is no retry.
+RELEASED :: "turn.released"
+// A prompt that waits its turn. Its turn's id is settled when it is admitted.
+QUEUED :: "session.prompt_queued"
+WITHDRAWN :: "session.prompt_withdrawn"
 
 @(private)
 ENDS :: "('" + COMPLETED + "', '" + FAILED + "', '" + CANCELLED + "')"
@@ -66,6 +72,22 @@ Session :: struct {
 	before:         string,
 	conversation:   ^engine.Session,
 	observer:       engine.Observer,
+	// What load read, for as long as the conversation is the one it built.
+	memory:         virtual.Arena,
+
+	// What the next prompt's turn is to be: its id, and the command it came by.
+	next:           Origin,
+	// Told of every event, in order, right after it is stored and under the lock.
+	watch:          proc(data: rawptr, events: []store.Event),
+	watcher:        rawptr,
+	// Nothing more is recorded: the process is stopping.
+	frozen:         bool,
+}
+
+Origin :: struct {
+	turn, command: string,
+	// Nobody typed it: a background evaluation's end began this turn.
+	wake:          bool,
 }
 
 @(private)
@@ -76,10 +98,10 @@ Segment :: struct {
 }
 
 // begin makes a session that is stored once something happens in it.
-begin :: proc(log: ^store.Store, folder: string) -> ^Session {
+begin :: proc(log: ^store.Store, folder: string, id := "") -> ^Session {
 	s := new(Session)
 	s.log = log
-	s.id = new_id("s-", 8)
+	s.id = strings.clone(id) if id != "" else new_id("s-", 8)
 	s.folder = strings.clone(folder)
 	s.lineage = make([]Segment, 1)
 	s.lineage[0] = {s.id, 0}
@@ -113,6 +135,25 @@ inherited :: proc(id: string, from: []Segment, until: int) -> []Segment {
 	return line
 }
 
+new_turn :: proc() -> string {
+	return new_id("t-", 16)
+}
+
+// is_id says whether a client may name a new session this way.
+is_id :: proc(text: string) -> bool {
+	if !strings.has_prefix(text, "s-") || len(text) < 3 || len(text) > 64 {
+		return false
+	}
+	for c in text[2:] {
+		switch c {
+		case '0' ..= '9', 'A' ..= 'Z', 'a' ..= 'z', '-', '_':
+		case:
+			return false
+		}
+	}
+	return true
+}
+
 @(private)
 new_id :: proc(prefix: string, length: int) -> string {
 	LETTERS := "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -124,15 +165,12 @@ new_id :: proc(prefix: string, length: int) -> string {
 	return strings.to_string(b)
 }
 
-// open takes up a stored session, for this process alone.
+// open takes up a stored session. Its caller owns the store.
 open :: proc(log: ^store.Store, id: string) -> (s: ^Session, problem: string) {
 	line: []Segment
 	born: store.Event
 	if line, born, problem = lineage(log, id); problem != "" {
 		return
-	}
-	if holder, ok := store.claim(log, born.seq); !ok {
-		return nil, fmt.aprintf("%s is open in another nodecode-odin, process %d", id, holder)
 	}
 	about, _ := wire.parse(born.payload)
 	s = new(Session)
@@ -187,17 +225,68 @@ lineage :: proc(log: ^store.Store, id: string) -> (line: []Segment, born: store.
 	return inherited(born.session, above, wire.integer(about, "until") or_else born.seq), born, ""
 }
 
-// leave lets another process open the session.
-leave :: proc(s: ^Session) {
-	if s.created != 0 {
-		store.release(s.log, s.created)
+// freeze records nothing from here on, and says that a turn it cuts is not at fault.
+freeze :: proc(s: ^Session) {
+	sync.guard(&s.lock)
+	if s.turn != "" {
+		record(s, {turn = s.turn, kind = RELEASED})
 	}
+	s.frozen = true
+}
+
+// close frees what the session read. Nothing may use its conversation after.
+close :: proc(s: ^Session) {
+	virtual.arena_destroy(&s.memory)
+}
+
+// queue stores a prompt that waits, so that a restart does not lose it.
+queue :: proc(s: ^Session, origin: Origin, text: string) -> (problem: string) {
+	sync.guard(&s.lock)
+	_, problem = record(s, {turn = origin.turn, kind = QUEUED, text = text, payload = object({"command-id", origin.command})})
+	return
+}
+
+withdraw :: proc(s: ^Session, turn: string) -> (problem: string) {
+	sync.guard(&s.lock)
+	_, problem = record(s, {turn = turn, kind = WITHDRAWN})
+	return
+}
+
+Waiting :: struct {
+	origin: Origin,
+	text:   string,
+}
+
+// queued is the prompts that never got their turn, in order.
+queued :: proc(s: ^Session) -> (waiting: []Waiting, problem: string) {
+	found: []store.Event
+	found, problem = store.events(s.log, "select " + store.EVENT_COLUMNS + " from events e where e.session = ? and e.kind = '" + QUEUED + "' and not exists (select 1 from events x where x.turn = e.turn and x.kind in ('" + STARTED + "', '" + WITHDRAWN + "')) order by e.seq", s.id)
+	waiting = make([]Waiting, len(found))
+	for event, i in found {
+		about, _ := wire.parse(event.payload)
+		waiting[i] = {{turn = event.turn, command = wire.str(about, "command-id")}, event.text}
+	}
+	return
+}
+
+// unfinished is the sessions with a turn or a prompt that a stop left behind.
+unfinished :: proc(log: ^store.Store) -> (ids: []string, problem: string) {
+	found: [][]string
+	found, problem = store.rows(log, "select distinct session from events e where (e.kind = '" + STARTED + "' and not exists (select 1 from events x where x.turn = e.turn and x.kind in " + ENDS + ")) or (e.kind = '" + QUEUED + "' and not exists (select 1 from events x where x.turn = e.turn and x.kind in ('" + STARTED + "', '" + WITHDRAWN + "')))")
+	ids = make([]string, len(found))
+	for row, i in found {
+		ids[i] = row[0]
+	}
+	return
 }
 
 // record appends events to the session, creating it first if need be, and
 // answers the seq of the first. The caller holds the lock.
 @(private)
 record :: proc(s: ^Session, events: ..store.Event) -> (first: int, problem: string) {
+	if s.frozen {
+		return 0, "nodecode is stopping"
+	}
 	all := make([dynamic]store.Event, context.temp_allocator)
 	if s.created == 0 {
 		b := strings.builder_make(context.temp_allocator)
@@ -216,14 +305,15 @@ record :: proc(s: ^Session, events: ..store.Event) -> (first: int, problem: stri
 	for &event in all {
 		event.session = s.id
 	}
-	if first, problem = store.append_events(s.log, ..all[:]); problem != "" {
+	if first, problem = store.append_events(s.log, all[:]); problem != "" {
 		return
 	}
 	if s.created == 0 {
 		s.created = first
-		// Nobody else can hold a session that was not there a moment ago.
-		store.claim(s.log, first)
 		first += 1
+	}
+	if s.watch != nil {
+		s.watch(s.watcher, all[:])
 	}
 	return
 }
@@ -263,6 +353,23 @@ rename :: proc(s: ^Session, title: string) -> (problem: string) {
 	}
 	_, problem = note(s, TITLE, title)
 	return
+}
+
+// title is the session's name: the last one given, else its first prompt's line.
+title :: proc(s: ^Session) -> string {
+	found, _ := store.rows(s.log, "select coalesce((select nullif(text, '') from (select text from events where session = ? and kind = '" + TITLE + "' order by seq desc limit 1)), (select text from events where session = ? and kind = '" + STARTED + "' order by seq limit 1), '')", s.id, s.id)
+	return line_of(found[0][0], TITLE_LENGTH) if len(found) > 0 else ""
+}
+
+// last_seq is the newest place in the log, whoever's it is.
+last_seq :: proc(s: ^Session) -> int {
+	last, _ := store.number(s.log, "select max(seq) from events")
+	return last
+}
+
+known :: proc(log: ^store.Store, id: string) -> (bool, string) {
+	count, problem := store.number(log, "select count(*) from events where session = ? and kind = '" + CREATED + "'", id)
+	return count > 0, problem
 }
 
 Entry :: struct {

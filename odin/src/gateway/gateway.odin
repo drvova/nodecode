@@ -1,0 +1,212 @@
+// gateway is the organism's one process and the socket its clients share. The
+// line shell, a piped prompt, rpc, mcp and acp are all clients of it, and a
+// home has at most one: whoever owns the log.
+//
+// The protocol is the Lisp gateway's sync protocol (gateway/protocol.schema.json),
+// a JSON object a line both ways. It goes over a Unix socket that only its
+// owner can open, so there is no port, token or challenge.
+//
+// Locks, outermost first: Gateway.lock; Live.admission; Live.work; the seat's;
+// the history.Session's; Live.lock; Peer.lock.
+package gateway
+
+import "../history"
+import "../home"
+import "../http"
+import "../organism"
+import "../store"
+import "base:runtime"
+import "core:c"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:sync"
+import "core:sys/posix"
+import "core:time"
+
+// Moves when a client built before cannot talk to a gateway built after.
+PROTOCOL :: 1
+
+// How long a gateway that lasts while it is used waits for its first client.
+FIRST_CLIENT :: 30 * time.Second
+// How long evaluations and turns have to end when it stops.
+STOP_LIMIT :: 3 * time.Second
+
+Gateway :: struct {
+	profile, version: string,
+	// What is wrong with the layer, for whoever comes.
+	warning:          string,
+	root, path:       string,
+	log:              ^store.Store,
+	body:             ^organism.Organism,
+	listener:         posix.FD,
+	// A byte in it makes serve look around.
+	wake:             [2]posix.FD,
+	// Set by a signal, or by serve itself; read atomically.
+	stopping:         bool,
+
+	// Guards the rest.
+	lock:             sync.Mutex,
+	sessions:         map[string]^Live,
+	peers:            [dynamic]^Peer,
+	used:             bool,
+}
+
+socket_path :: proc(root: string, allocator := context.allocator) -> string {
+	return fmt.aprintf("%s/odin/gateway.sock", root, allocator = allocator)
+}
+
+// address is a socket's path as the system takes it. false when it is too long.
+address :: proc(path: string) -> (at: posix.sockaddr_un, ok: bool) {
+	at.sun_family = .UNIX
+	if len(path) >= len(at.sun_path) {
+		return at, false
+	}
+	copy(at.sun_path[:], transmute([]c.char)path)
+	return at, true
+}
+
+open_log :: proc(h: home.Home, ephemeral: bool) -> (log: ^store.Store, problem: string) {
+	path := ""
+	if !ephemeral {
+		path = home.path(h, "odin/history.db")
+		folder := home.path(h, "odin", context.temp_allocator)
+		if err := os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}); err != nil && !os.is_directory(folder) {
+			return nil, fmt.aprintf("%s cannot be made: %v", folder, err)
+		}
+	}
+	return store.open(path)
+}
+
+// create readies the organism over a log this process owns.
+create :: proc(profile, version: string, h: home.Home, log: ^store.Store) -> (g: ^Gateway, problem: string) {
+	g = new(Gateway)
+	g.profile, g.version, g.root, g.log = profile, version, h.root, log
+	g.listener = -1
+	if posix.pipe(&g.wake) != .OK {
+		return nil, "the system has no pipe to give"
+	}
+	for fd in g.wake {
+		posix.fcntl(fd, .SETFD, posix.FD_CLOEXEC)
+		posix.fcntl(fd, .SETFL, posix.O_Flags{.NONBLOCK})
+	}
+	g.body, g.warning, problem = organism.create(h.root)
+	return
+}
+
+// listen opens the socket. The caller owns the log, so a file in its place is a
+// dead gateway's.
+listen :: proc(g: ^Gateway) -> (problem: string) {
+	g.path = socket_path(g.root)
+	at, fits := address(g.path)
+	if !fits {
+		return fmt.aprintf("%s is too long a path for a socket (%d bytes at most): use a home with a shorter one", g.path, len(at.sun_path) - 1)
+	}
+	posix.unlink(strings.clone_to_cstring(g.path, context.temp_allocator))
+	g.listener = posix.socket(.UNIX, .STREAM)
+	posix.fcntl(g.listener, .SETFD, posix.FD_CLOEXEC)
+	// The folder is private already; so is the socket, from its first moment.
+	mask := posix.umask({.IXUSR, .IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH})
+	bound := posix.bind(g.listener, (^posix.sockaddr)(&at), size_of(at))
+	posix.umask(mask)
+	if bound != .OK || posix.listen(g.listener, 64) != .OK {
+		return fmt.aprintf("%s cannot be opened: %s", g.path, posix.strerror(posix.errno()))
+	}
+	return ""
+}
+
+// adopt takes a connected socket as a client.
+adopt :: proc(g: ^Gateway, fd: posix.FD) {
+	peer_start(g, fd)
+}
+
+// take_up opens every session a stop left with something to do.
+take_up :: proc(g: ^Gateway) {
+	ids, problem := history.unfinished(g.log)
+	if problem != "" {
+		fmt.eprintfln("nodecode: the unfinished sessions cannot be read: %s", problem)
+	}
+	for id in ids {
+		if live, live_problem := find(g, id); live_problem != "" {
+			fmt.eprintfln("nodecode: %s", live_problem)
+		} else {
+			let_go(live)
+		}
+	}
+}
+
+// serve takes clients until it is stopped or, with while_used, until the last
+// one leaves. It returns when nothing runs any more.
+serve :: proc(g: ^Gateway, while_used: bool) {
+	started := time.tick_now()
+	for !sync.atomic_load(&g.stopping) {
+		watch := [2]posix.pollfd{{fd = g.wake[0], events = {.IN}}, {fd = g.listener, events = {.IN}}}
+		posix.poll(&watch[0], 2 if g.listener != -1 else 1, 1000)
+		if .IN in watch[0].revents {
+			drained: [64]byte
+			posix.read(g.wake[0], &drained[0], len(drained))
+		}
+		if g.listener != -1 && .IN in watch[1].revents {
+			if fd := posix.accept(g.listener, nil, nil); fd != -1 {
+				posix.fcntl(fd, .SETFD, posix.FD_CLOEXEC)
+				peer_start(g, fd)
+			} else {
+				// Out of descriptors, most likely: some will come back.
+				time.sleep(50 * time.Millisecond)
+			}
+		}
+		if while_used {
+			sync.guard(&g.lock)
+			if len(g.peers) == 0 && (g.used || time.tick_since(started) > FIRST_CLIENT) {
+				break
+			}
+		}
+	}
+	close(g)
+}
+
+// stop makes serve return. It is async-signal-safe.
+stop :: proc "contextless" (g: ^Gateway) {
+	sync.atomic_store(&g.stopping, true)
+	nudge(g)
+}
+
+@(private)
+nudge :: proc "contextless" (g: ^Gateway) {
+	posix.write(g.wake[1], raw_data(string(".")), 1)
+}
+
+// close stops everything in good order. Turns stay open in the log, to be
+// taken up by the next gateway.
+@(private)
+close :: proc(g: ^Gateway) {
+	sync.atomic_store(&g.stopping, true)
+	if g.listener != -1 {
+		// Gone before the log's lock is, so the next gateway's is not the one removed.
+		posix.unlink(strings.clone_to_cstring(g.path, context.temp_allocator))
+		posix.close(g.listener)
+	}
+	context.allocator = runtime.heap_allocator()
+	sync.guard(&g.lock)
+	for _, live in g.sessions {
+		halt(live)
+	}
+	limit := time.tick_add(time.tick_now(), STOP_LIMIT)
+	for _, live in g.sessions {
+		for !quiet(live) && time.tick_diff(time.tick_now(), limit) > 0 {
+			time.sleep(5 * time.Millisecond)
+		}
+	}
+	for peer in g.peers {
+		posix.shutdown(peer.fd, .RDWR)
+	}
+}
+
+@(private)
+halt :: proc(live: ^Live) {
+	history.freeze(live.past)
+	organism.quit(live.seat)
+	sync.guard(&live.lock)
+	http.stop(&live.cancel)
+	sync.cond_broadcast(&live.changed)
+}

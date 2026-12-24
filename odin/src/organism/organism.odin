@@ -42,16 +42,28 @@ Organism :: struct {
 
 	// Guards everything below and the layer's files.
 	lock:                       sync.Mutex,
-	// The session's folder: relative paths and commands start here.
-	folder:                     string,
-	memory:                     Memory,
 	active:                     Module,
 	names:                      []string,
 	// Moves with every change to the layer, so a module built before one is known to be old.
 	generation:                 int,
-	state:                      map[string]string,
-	evals:                      [dynamic]^Eval,
-	next_id:                    int,
+}
+
+// Seat is a session's place in the organism. Sessions share the layer and
+// nothing else. A thread may hold the organism's lock when it takes a seat's,
+// never the other way round.
+Seat :: struct {
+	organism: ^Organism,
+	// Set by whoever runs the session: whether its turn was asked to stop.
+	stopped:  ^bool,
+	memory:   Memory,
+
+	// Guards the rest.
+	lock:     sync.Mutex,
+	// Relative paths and commands start here.
+	folder:   string,
+	state:    map[string]string,
+	evals:    [dynamic]^Eval,
+	next_id:  int,
 }
 
 // Memory is the session behind the evaluated code. Its procedures are called
@@ -72,7 +84,7 @@ Input :: struct {
 @(private)
 Eval :: struct {
 	id:            int,
-	o:             ^Organism,
+	seat:          ^Seat,
 	module:        Module,
 	// Empty runs the module's body; else the command or hook to call with arg.
 	name, arg:     string,
@@ -101,10 +113,8 @@ Eval :: struct {
 
 // create readies an organism whose layer lives under the home's root.
 // Problems with the layer do not stop it: it then runs without one, and says so.
-create :: proc(root, folder: string) -> (o: ^Organism, warning, problem: string) {
+create :: proc(root: string) -> (o: ^Organism, warning, problem: string) {
 	o = new(Organism)
-	o.next_id = 1
-	o.folder = strings.clone(folder)
 	o.layer = fmt.aprintf("%s/odin/layer", root)
 	cache_home := os.get_env("XDG_CACHE_HOME", context.temp_allocator)
 	if cache_home == "" {
@@ -143,12 +153,34 @@ create :: proc(root, folder: string) -> (o: ^Organism, warning, problem: string)
 	return o, warning, ""
 }
 
-// inhabit puts the organism in a session: its folder, its memory and the state
-// it kept.
-inhabit :: proc(o: ^Organism, folder: string, memory: Memory, state: map[string]string) {
-	sync.guard(&o.lock)
-	o.folder = strings.clone(folder)
-	o.memory, o.state = memory, state
+// sit gives a session its seat. stopped may be nil, when nothing stops its turns.
+sit :: proc(o: ^Organism, folder: string, memory: Memory = {}, stopped: ^bool = nil) -> ^Seat {
+	seat := new(Seat)
+	seat.organism, seat.memory, seat.stopped = o, memory, stopped
+	seat.folder = strings.clone(folder)
+	seat.next_id = 1
+	return seat
+}
+
+// restore replaces the state evaluated code reads. It copies what it is given.
+restore :: proc(seat: ^Seat, state: map[string]string) {
+	sync.guard(&seat.lock)
+	for key, value in seat.state {
+		delete(key)
+		delete(value)
+	}
+	clear(&seat.state)
+	for key, value in state {
+		seat.state[strings.clone(key)] = strings.clone(value)
+	}
+}
+
+// leave empties a seat nothing runs in any more. The seat itself stays: a
+// thread that evaluated code started may still call the host from it.
+leave :: proc(seat: ^Seat) {
+	restore(seat, nil)
+	sync.guard(&seat.lock)
+	seat.memory, seat.stopped = {}, nil
 }
 
 // reload builds and loads the layer as it is on disk. The caller holds the lock,
@@ -230,12 +262,13 @@ load :: proc(path: string) -> (module: Module, problem: string) {
 }
 
 // eval is the one tool. It answers with the text the model reads.
-eval :: proc(o: ^Organism, input: Input) -> string {
+eval :: proc(seat: ^Seat, input: Input) -> string {
+	o := seat.organism
 	if strings.trim_space(input.define) == "" && strings.trim_space(input.run) == "" {
 		return "ERROR: send `run`, `define` or both"
 	}
 	e := new(Eval)
-	e.o = o
+	e.seat = seat
 	for name, value in wire.object(input.strings) {
 		e.texts[strings.clone(name)] = strings.clone(value.(string) or_else "")
 	}
@@ -256,8 +289,6 @@ eval :: proc(o: ^Organism, input: Input) -> string {
 			problem = clash(files, definitions)
 		}
 		e.generation = o.generation
-		e.id = o.next_id
-		o.next_id += 1
 		library := library_path(o)
 		// The mapping outlives the file.
 		defer os.remove(library)
@@ -275,14 +306,19 @@ eval :: proc(o: ^Organism, input: Input) -> string {
 		if problem != "" {
 			return fmt.aprintf("ERROR, nothing ran and nothing was kept:\n%s", clipped(problem))
 		}
-		append(&o.evals, e)
+	}
+	{
+		sync.guard(&seat.lock)
+		e.id = seat.next_id
+		seat.next_id += 1
+		append(&seat.evals, e)
 	}
 
 	start(e)
 	yield := clamp(input.yield_ms, 0, MAX_YIELD_MS) if input.yield_ms != 0 else DEFAULT_YIELD_MS
 	started := time.tick_now()
 	for wait(e, 50 * time.Millisecond) == .Running {
-		if stop_requested != nil && stop_requested() {
+		if seat.stopped != nil && sync.atomic_load(seat.stopped) {
 			stop(e)
 			break
 		}
@@ -292,9 +328,6 @@ eval :: proc(o: ^Organism, input: Input) -> string {
 	}
 	return report(e)
 }
-
-// Set by the front end: whether the person asked for the turn to stop.
-stop_requested: proc "contextless" () -> bool
 
 @(private)
 start :: proc(e: ^Eval) {
@@ -329,7 +362,7 @@ start :: proc(e: ^Eval) {
 // keep writes an evaluation's definitions to the layer and makes them live.
 @(private)
 keep :: proc(e: ^Eval) -> string {
-	o := e.o
+	o := e.seat.organism
 	sync.guard(&o.lock)
 	names := make([dynamic]string)
 	for d in e.changed {
@@ -422,11 +455,11 @@ stop :: proc(e: ^Eval) -> State {
 }
 
 // finished reports background evaluations that ended since the last call.
-finished :: proc(o: ^Organism) -> string {
+finished :: proc(seat: ^Seat) -> string {
 	b := strings.builder_make()
-	sync.guard(&o.lock)
+	sync.guard(&seat.lock)
 	running := false
-	for e in o.evals {
+	for e in seat.evals {
 		if State(sync.atomic_load(&e.state)) == .Running {
 			running = true
 		} else if e.background && !e.reported {
@@ -435,12 +468,64 @@ finished :: proc(o: ^Organism) -> string {
 	}
 	// One still running may be looking at any of the others.
 	if !running {
-		for e in o.evals {
+		for e in seat.evals {
 			release(e)
 		}
-		clear(&o.evals)
+		clear(&seat.evals)
 	}
 	return strings.to_string(b)
+}
+
+// background counts the evaluations that go on behind the conversation, and
+// those that ended without the model having heard.
+background :: proc(seat: ^Seat) -> (running, ended: int) {
+	sync.guard(&seat.lock)
+	for e in seat.evals {
+		if State(sync.atomic_load(&e.state)) == .Running {
+			running += 1
+		} else if e.background && !e.reported {
+			ended += 1
+		}
+	}
+	return
+}
+
+// interrupt asks a running evaluation to stop. false when none has the id.
+interrupt :: proc(seat: ^Seat, id: int) -> bool {
+	found: ^Eval
+	{
+		sync.guard(&seat.lock)
+		for e in seat.evals {
+			if e.id == id && State(sync.atomic_load(&e.state)) == .Running {
+				found = e
+			}
+		}
+	}
+	if found == nil {
+		return false
+	}
+	sync.atomic_store(&found.cancel, true)
+	for _ in 0 ..< 400 {
+		{
+			// Under the lock, so the thread is not joined between the look and the signal.
+			sync.guard(&seat.lock)
+			if State(sync.atomic_load(&found.state)) != .Running {
+				break
+			}
+			posix.pthread_kill(found.thread, STOP_SIGNAL)
+		}
+		time.sleep(5 * time.Millisecond)
+	}
+	return true
+}
+
+// quit asks every evaluation to stop and does not wait: the processes they
+// started are killed as they notice.
+quit :: proc(seat: ^Seat) {
+	sync.guard(&seat.lock)
+	for e in seat.evals {
+		sync.atomic_store(&e.cancel, true)
+	}
 }
 
 // release frees what a finished evaluation holds, never the Eval itself: a
@@ -464,7 +549,8 @@ release :: proc(e: ^Eval) {
 
 // call runs a command or hook of the layer. ok is false, with the reason as
 // text, when there is none by that name or it did not return.
-call :: proc(o: ^Organism, name, arg: string) -> (text: string, ok: bool) {
+call :: proc(seat: ^Seat, name, arg: string) -> (text: string, ok: bool) {
+	o := seat.organism
 	e := new(Eval)
 	{
 		sync.guard(&o.lock)
@@ -472,10 +558,8 @@ call :: proc(o: ^Organism, name, arg: string) -> (text: string, ok: bool) {
 			free(e)
 			return fmt.aprintf("no %s in the layer", name), false
 		}
-		e.o, e.module = o, o.active
+		e.seat, e.module = seat, o.active
 		e.name, e.arg = strings.clone(name), strings.clone(arg)
-		e.id = o.next_id
-		o.next_id += 1
 	}
 	start(e)
 	if wait(e, CALL_LIMIT) == .Running {

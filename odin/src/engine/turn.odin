@@ -6,10 +6,11 @@ import "../organism"
 import "../wire"
 import "core:fmt"
 import "core:strings"
+import "core:sync"
 
 Session :: struct {
 	provider:     home.Provider,
-	body:         ^organism.Organism,
+	seat:         ^organism.Seat,
 	folder:       string,
 	// AGENTS.md text, sent ahead of the first prompt.
 	instructions: string,
@@ -19,8 +20,12 @@ Session :: struct {
 	floor, floor_seq: int,
 	journal:      Journal,
 	usage:        Usage,
+	// Stops the turn; nil when nothing will.
+	cancel:       ^http.Cancel,
+	// Set while a prompt waits to run as soon as the turn can end; read atomically.
+	steered:      ^bool,
 	// organism.eval, but for a test of the turn alone.
-	evaluate:     proc(body: ^organism.Organism, input: organism.Input) -> string,
+	evaluate:     proc(seat: ^organism.Seat, input: organism.Input) -> string,
 }
 
 Ending :: enum {
@@ -76,7 +81,7 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 		{
 			request := window(s)
 			defer delete(request)
-			answer, problem = ask(s.provider, system, request, observer)
+			answer, problem = ask(s.provider, system, request, s.cancel, observer)
 		}
 		s.usage.input += answer.usage.input
 		s.usage.output += answer.usage.output
@@ -119,7 +124,7 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 		for call, i in answer.message.calls {
 			text: string
 			switch {
-			case http.is_aborted():
+			case http.is_stopped(s.cancel):
 				text = "[not run: the operator stopped the turn]"
 			case answer.finish == .Length && i == len(answer.message.calls) - 1:
 				// Its arguments may be cut short and still parse.
@@ -127,8 +132,8 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			case:
 				text = evaluated(s, call)
 			}
-			if s.body != nil && i == len(answer.message.calls) - 1 {
-				if ended := organism.finished(s.body); ended != "" {
+			if s.seat != nil && i == len(answer.message.calls) - 1 {
+				if ended := organism.finished(s.seat); ended != "" {
 					text = fmt.aprintf("%s\n\n%s", text, ended)
 				}
 			}
@@ -139,8 +144,11 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 				return .Failed, problem
 			}
 		}
-		if http.is_aborted() {
+		if http.is_stopped(s.cancel) {
 			return .Cancelled, ""
+		}
+		if s.steered != nil && sync.atomic_load(s.steered) {
+			return .Completed, ""
 		}
 	}
 }
@@ -154,7 +162,7 @@ evaluated :: proc(s: ^Session, call: Tool_Call) -> string {
 	if !ok {
 		return "ERROR: the arguments are not JSON"
 	}
-	return s.evaluate(s.body, {
+	return s.evaluate(s.seat, {
 		define = wire.str(arguments, "define"),
 		run = wire.str(arguments, "run"),
 		strings = wire.at(arguments, "strings"),
@@ -167,18 +175,18 @@ system_prompt :: proc(s: ^Session, observer: Observer) -> string {
 	b := strings.builder_make()
 	strings.write_string(&b, SYSTEM_PROMPT)
 	fmt.sbprintf(&b, "\n\nThe session's folder is %s.", s.folder)
-	if s.body == nil {
+	if s.seat == nil {
 		return strings.to_string(b)
 	}
-	if kept := organism.definitions(s.body); len(kept) > 0 {
+	if kept := organism.definitions(s.seat.organism); len(kept) > 0 {
 		strings.write_string(&b, "\nYou have kept these definitions, callable by name:")
 		for d in kept {
 			fmt.sbprintf(&b, "\n%s", signature(d.text))
 		}
 	}
 	text := strings.to_string(b)
-	if organism.defines(s.body, organism.HOOK_PROMPT) {
-		changed, ok := organism.call(s.body, organism.HOOK_PROMPT, text)
+	if organism.defines(s.seat.organism, organism.HOOK_PROMPT) {
+		changed, ok := organism.call(s.seat, organism.HOOK_PROMPT, text)
 		if ok && strings.trim_space(changed) != "" {
 			return changed
 		}

@@ -17,6 +17,7 @@ Bench :: struct {
 	t:    ^testing.T,
 	root: string,
 	o:    ^Organism,
+	seat: ^Seat,
 }
 
 @(private = "file")
@@ -30,15 +31,16 @@ bench :: proc(t: ^testing.T) -> Bench {
 again :: proc(b: Bench) -> Bench {
 	b := b
 	warning, problem: string
-	b.o, warning, problem = create(b.root, b.root)
+	b.o, warning, problem = create(b.root)
 	testing.expect_value(b.t, problem, "")
 	testing.expect_value(b.t, warning, "")
+	b.seat = sit(b.o, b.root)
 	return b
 }
 
 @(private = "file")
 says :: proc(b: Bench, input: Input, wanted: ..string, loc := #caller_location) -> string {
-	got := eval(b.o, input)
+	got := eval(b.seat, input)
 	for want in wanted {
 		testing.expectf(b.t, strings.contains(got, want), "wanted %q in:\n%s", want, got, loc = loc)
 	}
@@ -97,9 +99,9 @@ a_call_that_outlives_its_window_goes_on_and_can_be_stopped :: proc(t: ^testing.T
 	defer os.remove_all(b.root)
 	says(b, {define = "slow :: 1", run = `nc.print("a"); time.sleep(400 * time.Millisecond); nc.print("b")`, yield_ms = 50}, "a\n", "running in the background as eval 1")
 	time.sleep(time.Second)
-	ended := finished(b.o)
+	ended := finished(b.seat)
 	testing.expect(t, strings.contains(ended, "[eval 1 ended]\nb\n[layer: kept slow]"), ended)
-	testing.expect_value(t, finished(b.o), "")
+	testing.expect_value(t, finished(b.seat), "")
 
 	says(b, {run = "n := 0; for { n += 1 }", yield_ms = 50}, "eval 2")
 	says(b, {run = "nc.print(nc.eval_stop(2))"}, "[stopped]")
@@ -134,11 +136,11 @@ commands_and_hooks_are_called_by_name :: proc(t: ^testing.T) {
 	defer os.remove_all(b.root)
 	says(b, {define = `command_shout :: proc(args: string) -> string { return strings.to_upper(args) }
 hook_prompt :: proc(prompt: string) -> string { return prompt[1000:] }`}, "kept")
-	said, ok := call(b.o, "command_shout", "hey")
+	said, ok := call(b.seat, "command_shout", "hey")
 	testing.expect(t, ok && said == "HEY", said)
-	said, ok = call(b.o, "hook_prompt", "short")
+	said, ok = call(b.seat, "hook_prompt", "short")
 	testing.expect(t, !ok && strings.contains(said, "out of range"), said)
-	_, ok = call(b.o, "command_absent", "")
+	_, ok = call(b.seat, "command_absent", "")
 	testing.expect(t, !ok)
 }
 
@@ -153,6 +155,6 @@ running_out_of_stack_never_reaches_another_thread :: proc(t: ^testing.T) {
 time.sleep(2 * time.Second)
 bad := 0; for x in a { if x != 7 { bad += 1 } }
 nc.print("changed", bad)`}, "changed 0\n")
-	ended := finished(b.o)
+	ended := finished(b.seat)
 	testing.expect(t, strings.contains(ended, "stack ran out"), ended)
 }

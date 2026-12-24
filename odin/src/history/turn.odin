@@ -33,7 +33,7 @@ run :: proc(s: ^Session, prompt, aside: string, observer: engine.Observer) -> (e
 resume :: proc(s: ^Session, observer: engine.Observer) -> (ending: engine.Ending, problem: string) {
 	s.observer = observer
 	tries: int
-	if tries, problem = store.number(s.log, "select count(*) from events where turn = ? and kind = '" + RESUMED + "'", s.turn); problem != "" {
+	if tries, problem = store.number(s.log, "select total(kind = '" + RESUMED + "') - total(kind = '" + RELEASED + "') from events where turn = ? and kind in ('" + RESUMED + "', '" + RELEASED + "')", s.turn); problem != "" {
 		return .Failed, problem
 	}
 	if tries >= MAX_RESUMES {
@@ -56,10 +56,15 @@ resume :: proc(s: ^Session, observer: engine.Observer) -> (ending: engine.Ending
 	return finish(s, ending, problem)
 }
 
-// abandon ends the turn a crash left open without asking the model again.
-abandon :: proc(s: ^Session) -> (problem: string) {
-	_, problem = finish(s, .Cancelled, "")
-	return
+// refuse records a prompt that cannot run, and why. With a turn left open by a
+// crash, it is that one that ends.
+refuse :: proc(s: ^Session, prompt, reason: string) -> (ending: engine.Ending, problem: string) {
+	if s.turn == "" {
+		if _, problem = wrote(s, {role = .User, text = prompt}); problem != "" {
+			return .Failed, problem
+		}
+	}
+	return finish(s, .Failed, reason)
 }
 
 @(private)
@@ -75,17 +80,24 @@ finish :: proc(s: ^Session, ending: engine.Ending, reason: string) -> (engine.En
 	case .Cancelled:
 		kind = CANCELLED
 	}
-	if _, problem := note(s, kind, reason); problem != "" {
-		// The turn stays open, and is taken up again when the session is next opened.
-		return .Failed, reason if ending == .Failed else fmt.aprintf("the turn's end cannot be saved: %s", problem)
-	}
-	if s.before != "" {
+	// Before the end is told: from then on whoever waited may change the files,
+	// and those changes are not the turn's.
+	copied := s.before != ""
+	if copied {
 		capture(s, "end")
 		s.before = ""
+	}
+	{
+		sync.guard(&s.lock)
+		if _, problem := record(s, {turn = s.turn, kind = kind, text = reason, payload = "{}"}); problem != "" {
+			// The turn stays open, and is taken up again when the session is next opened.
+			return .Failed, reason if ending == .Failed else fmt.aprintf("the turn's end cannot be saved: %s", problem)
+		}
+		s.turn = ""
+	}
+	if copied {
 		snapshot.tidy(s.copies)
 	}
-	sync.guard(&s.lock)
-	s.turn = ""
 	return ending, reason
 }
 
@@ -119,8 +131,9 @@ wrote :: proc(data: rawptr, m: engine.Message) -> (seq: int, problem: string) {
 	case .User:
 		{
 			sync.guard(&s.lock)
-			turn := new_id("t-", 16)
-			payload := object({"parent-turn-id", s.head}, {"instructions", m.instructions}, {"aside", m.aside})
+			turn := s.next.turn if s.next.turn != "" else new_turn()
+			payload := object({"parent-turn-id", s.head}, {"instructions", m.instructions}, {"aside", m.aside}, {"command-id", s.next.command}, {"wake", "yes" if s.next.wake else ""})
+			s.next = {}
 			if seq, problem = record(s, {turn = turn, kind = STARTED, text = m.text, payload = payload}); problem != "" {
 				return
 			}

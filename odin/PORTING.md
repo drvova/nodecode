@@ -8,11 +8,11 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | --- | --- | --- |
 | 1 | Config, JSON, HTTP and TLS, the `anthropic` and `openai-completions` dialects, retries, the turn loop, eval with a kept layer, the line shell | Done |
 | 2 | Sessions that outlive the process: the event log, resume, undo with files, the turn tree, forks; context eviction and recall | Done |
-| 3 | The gateway and its clients: serve, attach, RPC, MCP, ACP; background work and wakes | Next |
-| 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | |
+| 3 | The gateway and its clients: serve, attach, RPC, MCP, ACP; background work and wakes | Done |
+| 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Next |
 | 5 | The full-screen TUI; `/export`, titles by the auxiliary model | |
-| 6 | Cells and their hub, generations and rollback, memory and skills, subagents | |
-| 7 | Import, profiles' verbs, channels, web, updates, installers, macOS and Windows | |
+| 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | |
+| 7 | Import, profiles' verbs, `gateway on` and its system services, remote access, channels, web, updates, installers, macOS and Windows | |
 
 ## Map
 
@@ -28,6 +28,8 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `session/checkpoint.lisp`, `session/lifecycle.lisp`, `session/recall.lisp`, `store/state.lisp`, `store/sessions.lisp` | `src/history` |
 | `session/snapshot.lisp` | `src/snapshot` |
 | the eviction half of `engine/context.lisp` | `src/engine/window.odin` |
+| `gateway/gateway.lisp`, `gateway/protocol.lisp` and what admits turns | `src/gateway` |
+| `cli/rpc.lisp`, `cli/mcp.lisp`, `cli/acp.lisp` | `src/client` |
 | `cli/entry.lisp` | `src/app` |
 
 ## Eval
@@ -87,6 +89,33 @@ history itself is not edited: a floor moves, and a stub says how to read back
 what is below it. The window's size is `context_window` in the config,
 `NODECODE_CONTEXT_TOKENS`, or what a provider's refusal taught.
 
+## The gateway
+
+One process owns a home's log and runs its sessions. The shell, a piped prompt,
+`rpc`, `mcp` and `acp` are clients of it. They speak the Lisp gateway's sync
+protocol, a JSON object a line each way, over `~/.nodecode/odin/gateway.sock`.
+Only the owner of the socket can open it, so there is no port and no token.
+
+A client that finds nobody serving starts `serve --while-used`, a process of its
+own that ends with its last client. The first client does not host it, since its
+leaving would cut the others' turns off.
+
+**A session** has a thread that runs its turns one after the other. Prompts that
+come meanwhile wait in the log, so a restart keeps them. A steering prompt goes
+ahead of them, and the turn that runs ends for it at its next round. When a
+background evaluation ends and nothing else runs, a turn starts to tell the
+model. A session nobody follows, with nothing to do, leaves memory after 30 s.
+
+**Stopping.** On SIGTERM the running turns are cut and marked as released, and
+the next organism takes them up. One that is killed leaves the same without the
+mark, and a turn cut off that way is taken up three times at most. `serve` takes
+up every unfinished session as it starts; one started by a client, only those
+its clients open.
+
+**The protocol's own additions** are `create_session`, `list_sessions`,
+`list_commands`, `layer`, `forget` and `slash`. Not there yet: choosing a turn's
+model, images, `answer_question` and rows.
+
 ## Differences
 
 - **The language of self-edits is Odin.** Lisp cells, the Lisp layer and hub
@@ -98,10 +127,16 @@ what is below it. The window's size is `context_window` in the config,
 - **Values are not printed.** An evaluation shows what it passes to `nc.print`.
 - **Package variables start over at each evaluation**, since each is a new
   library. `nc.state_set` keeps text with the session.
-- **A session is open in one process at a time.** With no gateway yet, a second
-  one is refused. A turn cut off by a crash goes on when its session is next
-  opened, not at the next start of any nodecode. A prompt from a pipe ends it
-  instead, since its answer would mix with the one asked for.
+- **The gateway is a private Unix socket**, not a websocket on a port. The web
+  page and remote access come with stage 7. A home whose path is over about 80
+  bytes has no room for the socket's name, and is refused.
+- **No shell is the organism.** In Lisp the first shell of a launch is, and takes
+  it along when it leaves. Here each is a client of a process of its own.
+- **An organism keeps the environment it started with.** A client with other
+  `NODECODE_*` settings says so and goes on with the running one's.
+- **`navigate_checkpoint` always takes the files along**, and refuses
+  `restore_files: false` and the `user_message` boundary.
+- **ACP offers no configuration options** and takes no images until stage 4.
 - **Undo takes an eviction back** when it was made in the turn undone, and redo
   brings back the state that turn set. In Lisp the floor and the state only go
   one way.

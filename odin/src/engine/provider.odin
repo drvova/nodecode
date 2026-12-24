@@ -36,10 +36,10 @@ Attempt :: struct {
 // may pass. A stream that fails is asked again whole. The two budgets multiply,
 // as src/engine/provider.lisp's do: each stream attempt has its own requests.
 @(private)
-ask :: proc(p: home.Provider, system: string, messages: []Message, observer: Observer) -> (answer: Attempt, problem: string) {
+ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer) -> (answer: Attempt, problem: string) {
 	request_failures, stream_failures := 0, 0
 	for {
-		answer = attempt(p, system, messages, observer)
+		answer = attempt(p, system, messages, cancel, observer)
 		count, budget: int
 		switch answer.outcome {
 		case .Answered, .Cancelled:
@@ -59,7 +59,10 @@ ask :: proc(p: home.Provider, system: string, messages: []Message, observer: Obs
 		if observer.notice != nil {
 			observer.notice(observer.data, fmt.tprintf("%s; trying again in %.1fs (%d of %d)", answer.detail, time.duration_seconds(delay), count, budget))
 		}
-		if !pause(delay) {
+		if observer.voided != nil {
+			observer.voided(observer.data)
+		}
+		if !pause(delay, cancel) {
 			answer.outcome = .Cancelled
 			return answer, ""
 		}
@@ -95,10 +98,10 @@ retry_delay :: proc(count, status: int, asked: time.Duration) -> time.Duration {
 
 // pause sleeps, and returns false as soon as the turn is stopped.
 @(private)
-pause :: proc(duration: time.Duration) -> bool {
+pause :: proc(duration: time.Duration, cancel: ^http.Cancel) -> bool {
 	until := time.tick_add(time.tick_now(), duration)
 	for {
-		if http.is_aborted() {
+		if http.is_stopped(cancel) {
 			return false
 		}
 		left := time.tick_diff(time.tick_now(), until)
@@ -110,7 +113,7 @@ pause :: proc(duration: time.Duration) -> bool {
 }
 
 @(private)
-attempt :: proc(p: home.Provider, system: string, messages: []Message, observer: Observer) -> (result: Attempt) {
+attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer) -> (result: Attempt) {
 	answer := Assembly{observer = observer}
 	defer assembly_destroy(&answer)
 	events := Events{answer = &answer}
@@ -134,7 +137,7 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, observer:
 
 	response := http.send({
 		method = "POST", url = p.endpoint, headers = headers[:], body = body, proxy = p.proxy,
-		idle = p.idle, on_body = events_feed, data = &events,
+		idle = p.idle, cancel = cancel, on_body = events_feed, data = &events,
 	})
 	defer delete(response.headers)
 	if response.failure == .Cancelled {

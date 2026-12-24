@@ -4,11 +4,14 @@
 package snapshot
 
 import "../proc_run"
+import "base:runtime"
 import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
+import "core:sync"
 import "core:sys/posix"
 import "core:time"
 
@@ -124,12 +127,69 @@ run_git :: proc(f: Folder, call: Call, args: ..string) -> proc_run.Result {
 // held waits for the folder's turn: its sessions share one index, so that a new
 // session's first walk reads only what changed. The lock goes with its process.
 @(private)
-held :: proc(f: Folder) -> (lock: posix.FD, problem: string) {
+held :: proc(f: Folder) -> (lock: Lock, problem: string) {
+	started := time.tick_now()
+	for !claimed(f.dir) {
+		if stopped(f) || time.tick_since(started) > GIT_TIMEOUT {
+			return {}, "another session is still copying the folder"
+		}
+		time.sleep(10 * time.Millisecond)
+	}
+	if lock.file, problem = file_lock(f, started); problem != "" {
+		unclaim(f.dir)
+		return
+	}
+	return {f.dir, lock.file}, ""
+}
+
+@(private)
+Lock :: struct {
+	dir:  string,
+	file: posix.FD,
+}
+
+@(private)
+release :: proc(lock: Lock) {
+	posix.close(lock.file)
+	unclaim(lock.dir)
+}
+
+// The folders this process has locked. A file's lock belongs to the process,
+// so it keeps other processes out and not this one's other sessions.
+@(private)
+mine: [dynamic]string
+@(private)
+mine_lock: sync.Mutex
+
+@(private)
+claimed :: proc(dir: string) -> bool {
+	sync.guard(&mine_lock)
+	if slice.contains(mine[:], dir) {
+		return false
+	}
+	context.allocator = runtime.heap_allocator()
+	append(&mine, dir)
+	return true
+}
+
+@(private)
+unclaim :: proc(dir: string) {
+	sync.guard(&mine_lock)
+	at, _ := slice.linear_search(mine[:], dir)
+	unordered_remove(&mine, at)
+}
+
+@(private)
+stopped :: proc(f: Folder) -> bool {
+	return f.cancel != nil && sync.atomic_load(f.cancel)
+}
+
+@(private)
+file_lock :: proc(f: Folder, started: time.Tick) -> (lock: posix.FD, problem: string) {
 	lock = posix.open(fmt.ctprintf("%s/nodecode.lock", f.dir), {.RDWR, .CREAT, .CLOEXEC}, {.IRUSR, .IWUSR})
 	if lock == -1 {
 		return -1, fmt.aprintf("%s cannot be locked: %s", f.dir, posix.strerror(posix.errno()))
 	}
-	started := time.tick_now()
 	for {
 		whole := posix.flock{l_type = .WRLCK}
 		if posix.fcntl(lock, .SETLK, &whole) != -1 {
@@ -137,7 +197,7 @@ held :: proc(f: Folder) -> (lock: posix.FD, problem: string) {
 			os.remove(fmt.tprintf("%s/index.lock", f.dir))
 			return lock, ""
 		}
-		if f.cancel != nil && f.cancel^ || time.tick_since(started) > GIT_TIMEOUT {
+		if stopped(f) || time.tick_since(started) > GIT_TIMEOUT {
 			posix.close(lock)
 			return -1, "another session is still copying the folder"
 		}
@@ -148,11 +208,11 @@ held :: proc(f: Folder) -> (lock: posix.FD, problem: string) {
 // capture copies the folder as it is now and names the copy so that it stays.
 // Files that .gitignore leaves out are not in it.
 capture :: proc(f: Folder, name: string) -> (tree, problem: string) {
-	lock: posix.FD
+	lock: Lock
 	if lock, problem = held(f); problem != "" {
 		return
 	}
-	defer posix.close(lock)
+	defer release(lock)
 	if tree, problem = staged(f); problem != "" {
 		return
 	}
@@ -236,11 +296,11 @@ revert :: proc(f: Folder, from, to: string) -> (restored, left_alone: []string, 
 	if from == to {
 		return
 	}
-	lock: posix.FD
+	lock: Lock
 	if lock, problem = held(f); problem != "" {
 		return
 	}
-	defer posix.close(lock)
+	defer release(lock)
 	now: string
 	if now, problem = staged(f); problem != "" {
 		return

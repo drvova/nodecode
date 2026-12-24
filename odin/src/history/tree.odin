@@ -6,6 +6,7 @@ import "../wire"
 import "core:fmt"
 import "core:slice"
 import "core:strings"
+import "core:sync"
 
 Turn :: struct {
 	id, prompt: string,
@@ -105,10 +106,13 @@ go_to :: proc(s: ^Session, target: string) -> (move: Move, problem: string) {
 		return
 	}
 	// The log first: files can be put back again, a head that never moved cannot be told.
-	if _, problem = note(s, HEAD_MOVED, "", {"target-turn-id", target}, {"previous-turn-id", s.head}); problem != "" {
-		return
+	{
+		sync.guard(&s.lock)
+		if _, problem = record(s, {turn = s.head, kind = HEAD_MOVED, payload = object({"target-turn-id", target}, {"previous-turn-id", s.head})}); problem != "" {
+			return
+		}
+		s.head = target
 	}
-	s.head = target
 
 	restored, theirs := make(map[string]bool), make(map[string]bool)
 	notes := make([dynamic]string, context.temp_allocator)

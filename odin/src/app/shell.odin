@@ -1,127 +1,145 @@
 package main
 
-import "../../sdk/nc"
-import "../engine"
-import "../history"
-import "../home"
-import "../http"
-import "../organism"
-import "../store"
+import "../client"
 import "../wire"
+import "base:runtime"
 import "core:bufio"
 import "core:fmt"
 import "core:io"
 import "core:os"
-import "core:strconv"
 import "core:strings"
 import "core:sync"
+import "core:sys/posix"
+import "core:thread"
 
-// enter puts the shell in a session, and leaves the one it was in.
+// Shell is the line shell, or a piped prompt's one turn. The link's thread
+// prints what happens in the session, whoever caused it; the main thread reads
+// the person's lines and waits while a turn runs.
+Shell :: struct {
+	link:      ^client.Link,
+	// One prompt from a pipe: only its own answer goes out.
+	piped:     bool,
+	ephemeral: bool,
+	// Whether stdout is a person's terminal.
+	color:     bool,
+	// Where all but the answer goes: stderr when the answer is piped on.
+	aside:     ^os.File,
+
+	// Guards the rest, and the screen.
+	lock:      sync.Mutex,
+	changed:   sync.Cond,
+	// The turn that runs. busy is also true before the first one of a queue starts.
+	running:   string,
+	busy:      bool,
+	// The command and turn of the prompt that is waited for, and how it ended.
+	command:   string,
+	turn:      string,
+	failed:    bool,
+	// The session was shown as far as it goes. Before that, what is said of it as
+	// it is entered, and whether its last prompt is shown.
+	entered:   bool,
+	greeting:  string,
+	show_last: bool,
+	// Something is stored in it, so there is something to go back to.
+	stored:    bool,
+	// The last prompt and answer of a replay.
+	asked:     string,
+	answer:    string,
+	// The person is being asked for a line.
+	at_prompt: bool,
+	// What of the answer under way is on the screen.
+	shown:     client.Shown,
+	// The answer's last line has no end yet.
+	open:      bool,
+}
+
 @(private)
-enter :: proc(shell: ^Shell, past: ^history.Session) -> (problem: string) {
-	s := &shell.session
-	s.folder = past.folder
-	s.instructions = home.instructions(shell.home, past.folder)
-	if home.captures(shell.home) {
-		history.use_copies(past, shell.home.root, http.abort_flag())
-	} else {
-		past.why_not = "workspace.captures is off in config.jsonc"
+PROMPT :: "\n› "
+
+// enter puts the shell in a session once its state is known, and returns when
+// it was shown.
+@(private)
+enter :: proc(shell: ^Shell, greeting: string, show_last: bool) {
+	{
+		sync.guard(&shell.lock)
+		shell.greeting, shell.show_last = greeting, show_last
+		shell.running, shell.busy, shell.entered, shell.stored = "", false, false, false
+		shell.asked, shell.answer = "", ""
+		client.reset(&shell.shown)
 	}
-	if problem = remember(shell, past); problem != "" {
+	client.follow(shell.link, 0)
+	sync.guard(&shell.lock)
+	for !shell.entered {
+		sync.cond_wait(&shell.changed, &shell.lock)
+	}
+}
+
+// arrive greets, before anything the session does next. The caller holds the lock.
+@(private)
+arrive :: proc(shell: ^Shell) {
+	if shell.entered {
 		return
 	}
-	if shell.past != nil {
-		history.leave(shell.past)
+	shell.entered = true
+	fmt.print(shell.greeting)
+	if shell.show_last && shell.asked != "" {
+		fmt.printfln("\n› %s", plain(shell.asked))
+		if shell.answer != "" {
+			fmt.println(plain(shell.answer))
+		}
 	}
-	shell.past = past
-	return ""
-}
-
-// remember reads the session's conversation and state from the log.
-@(private)
-remember :: proc(shell: ^Shell, past: ^history.Session) -> (problem: string) {
-	state: map[string]string
-	if state, problem = history.load(past, &shell.session); problem != "" {
-		return
+	if shell.show_last && shell.busy {
+		note(shell, "this turn was not over, and goes on; Ctrl-C stops it")
 	}
-	organism.inhabit(shell.session.body, past.folder, {data = past, set_state = keep_state, recall = recall}, state)
-	return ""
-}
-
-@(private)
-keep_state :: proc(data: rawptr, key, value: string) -> (problem: string) {
-	return history.set_state((^history.Session)(data), key, value)
-}
-
-@(private)
-recall :: proc(data: rawptr, kind: nc.Recall, text: string, seq, limit: int) -> (found, problem: string) {
-	past := (^history.Session)(data)
-	switch kind {
-	case .Session:
-		return history.recall(past, text, seq, limit)
-	case .Entry:
-		return history.entry(past, seq)
-	case .Everywhere:
-		return history.search(past, text, limit)
-	}
-	return "", "there is no such recall"
-}
-
-// What the shell says as it leaves, ready for a signal handler to write.
-@(private)
-farewell: [128]byte
-@(private)
-farewell_length: int
-
-@(private)
-set_farewell :: proc(shell: ^Shell) {
-	sync.atomic_store(&farewell_length, 0)
-	if shell.past.created == 0 || shell.log.locks == -1 {
-		return
-	}
-	text := fmt.bprintf(farewell[:], "\nTo resume: nodecode-odin resume %s\n", shell.past.id)
-	sync.atomic_store(&farewell_length, len(text))
 }
 
 @(private)
 run_shell :: proc(shell: ^Shell) {
-	p := shell.session.provider
-	fmt.printfln("nodecode-odin %s · %s/%s · /help", VERSION, p.id, p.model)
-	show_last(shell)
-	if shell.past.turn != "" {
-		note(shell, "this turn was cut off, and goes on; Ctrl-C stops it")
-		turn(shell, "")
-	}
-	defer fmt.print(string(farewell[:farewell_length]))
 	reader: bufio.Reader
 	bufio.reader_init(&reader, os.to_stream(os.stdin))
 	for {
 		free_all(context.temp_allocator)
-		if ended := organism.finished(shell.session.body); ended != "" {
-			note(shell, ended)
-			strings.write_string(&shell.ended, ended)
+		{
+			sync.guard(&shell.lock)
+			for shell.busy {
+				sync.cond_wait(&shell.changed, &shell.lock)
+			}
+			shell.at_prompt = true
+			fmt.print(PROMPT)
 		}
-		set_farewell(shell)
-		fmt.print("\n› ")
 		line, err := bufio.reader_read_string(&reader, '\n')
+		{
+			sync.guard(&shell.lock)
+			shell.at_prompt = false
+		}
 		text := strings.trim_space(line)
 		if text == "" && err != nil {
 			fmt.println()
-			return
+			break
 		}
 		if text == "" {
 			continue
 		}
 		if text[0] == '/' {
 			if !slash(shell, text[1:]) {
-				return
+				break
 			}
 			continue
 		}
 		turn(shell, text)
 		if err == io.Error.EOF {
-			return
+			break
 		}
+	}
+	sync.guard(&shell.lock)
+	farewell(shell)
+}
+
+// farewell says how to come back. The caller holds the lock.
+@(private)
+farewell :: proc(shell: ^Shell) {
+	if shell.stored && !shell.ephemeral && !shell.piped {
+		fmt.printf("\nTo resume: nodecode-odin resume %s\n", shell.link.session)
 	}
 }
 
@@ -130,262 +148,215 @@ run_shell :: proc(shell: ^Shell) {
 slash :: proc(shell: ^Shell, text: string) -> bool {
 	name, _, args := strings.partition(text, " ")
 	args = strings.trim_space(args)
-	body := shell.session.body
 	switch name {
 	case "quit", "exit":
 		return false
 	case "help":
 		fmt.print(USAGE)
-	case "layer":
-		print_layer(body)
-	case "forget":
-		said, _ := organism.forget(body, args)
-		fmt.println(said)
-	case "undo":
-		move, prompt, problem := history.undo(shell.past)
-		moved(shell, move, problem, fmt.tprintf("back to before: %s", history.line_of(prompt, 60)))
-	case "redo":
-		move, problem := history.redo(shell.past)
-		moved(shell, move, problem, "returned")
-	case "tree":
-		tree(shell, args)
-	case "fork":
-		if past, problem := history.fork(shell.past); problem != "" {
-			fmt.println(problem)
-		} else {
-			switched(shell, past, fmt.tprintf("%s goes on from %s", past.id, shell.past.id))
-		}
-	case "new", "clear":
-		past := history.begin(shell.log, shell.past.folder)
-		switched(shell, past, "a new session")
-	case "sessions":
-		print_sessions(shell.log, "")
 	case "resume":
-		if args == shell.past.id {
+		switch {
+		case args == "":
+			fmt.println("/resume takes a session's ID; /sessions lists them")
+		case args == shell.link.session:
 			fmt.println("this is that session")
-		} else if past, problem := history.open(shell.log, args); problem != "" {
-			fmt.println(problem)
-		} else if !os.is_directory(past.folder) {
-			history.leave(past)
-			fmt.printfln("its folder, %s, is not there", past.folder)
-		} else if switched(shell, past, fmt.tprintf("%s, in %s", past.id, past.folder)) {
-			show_last(shell)
-			if past.turn != "" {
-				note(shell, "this turn was cut off, and goes on; Ctrl-C stops it")
-				turn(shell, "")
-			}
-		}
-	case "rename":
-		if problem := history.rename(shell.past, args); problem != "" {
-			fmt.println(problem)
-		}
-	case "context":
-		occupied := engine.occupancy(&shell.session, "")
-		if window := shell.session.provider.window; window > 0 {
-			fmt.printfln("~%d of %d tokens, %d%%; the oldest history leaves past %d%%", occupied, window, occupied * 100 / window, int(engine.EVICT_AT * 100))
-		} else {
-			fmt.printfln("~%d tokens. The model's window is not known: set context_window for it in config.jsonc", occupied)
-		}
-	case "evict":
-		percent := 50
-		if args != "" {
-			ok: bool
-			if percent, ok = strconv.parse_int(args); !ok || percent < 1 || percent > 100 {
-				fmt.println("/evict takes a percentage from 1 to 100")
+		case:
+			state, problem := client.choose(shell.link, args, "")
+			if problem != "" {
+				fmt.println(plain(problem))
 				break
 			}
+			enter(shell, fmt.tprintf("%s, in %s\n", args, plain(wire.str(state, "session", "cwd"))), true)
 		}
-		turns, problem := engine.evict_share(&shell.session, percent)
-		if problem != "" {
-			fmt.println(problem)
-		} else if turns == 0 {
-			fmt.println("there is no finished turn to take out; the newest always stays")
-		} else {
-			fmt.printfln("%d turns left the context. They stay in the log, and the model can read them back", turns)
-		}
-	case "usage":
-		u := shell.session.usage
-		fmt.printfln("this session: %d tokens in, %d read from cache, %d written to it, %d out", u.input, u.cache_read, u.cache_write, u.output)
 	case:
-		kept := fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name)
-		if !organism.defines(body, kept) {
-			fmt.printfln("there is no /%s", name)
+		response, problem := client.ask(shell.link, "slash", shell.link.session, {"line", text})
+		if problem != "" {
+			fmt.println(plain(problem))
 			break
 		}
-		said, _ := organism.call(body, kept, args)
-		fmt.println(plain(said))
+		said := plain(wire.str(response, "text"))
+		if next := wire.str(response, "session_id"); next != "" {
+			if _, problem = client.choose(shell.link, next, ""); problem != "" {
+				fmt.println(plain(problem))
+				break
+			}
+			enter(shell, fmt.tprintfln("%s", said), false)
+			break
+		}
+		fmt.println(said)
 	}
 	return true
 }
 
-@(private)
-switched :: proc(shell: ^Shell, past: ^history.Session, said: string) -> bool {
-	if problem := enter(shell, past); problem != "" {
-		history.leave(past)
-		fmt.println(problem)
-		return false
-	}
-	fmt.println(said)
-	return true
-}
-
-// moved reads the conversation again after the head moved, and says what came of the files.
-@(private)
-moved :: proc(shell: ^Shell, move: history.Move, problem, said: string) {
-	if problem != "" {
-		fmt.println(problem)
-		return
-	}
-	if load_problem := remember(shell, shell.past); load_problem != "" {
-		// Going on would record turns behind a conversation the model does not have.
-		quit(1, "the session cannot be read back: %s", load_problem)
-	}
-	fmt.println(plain(said))
-	list :: proc(paths: []string) -> string {
-		text := strings.join(paths[:min(len(paths), 10)], ", ", context.temp_allocator)
-		return text if len(paths) <= 10 else fmt.tprintf("%s and %d more", text, len(paths) - 10)
-	}
-	if len(move.restored) > 0 {
-		fmt.printfln("  files put back: %s", plain(list(move.restored)))
-	}
-	if len(move.left_alone) > 0 {
-		fmt.printfln("  left alone, changed since by something else: %s", plain(list(move.left_alone)))
-	}
-	if move.note != "" {
-		fmt.printfln("  %s", plain(move.note))
-	}
-}
-
-@(private)
-tree :: proc(shell: ^Shell, args: string) {
-	turns, problem := history.turns(shell.past)
-	if problem != "" {
-		fmt.println(problem)
-		return
-	}
-	if args != "" {
-		number, ok := strconv.parse_int(args)
-		if !ok || number < 0 || number > len(turns) {
-			fmt.printfln("/tree takes a turn's number, from 0 to %d", len(turns))
-			return
-		}
-		move, move_problem := history.go_to(shell.past, turns[number - 1].id if number > 0 else "")
-		moved(shell, move, move_problem, fmt.tprintf("at turn %d", number))
-		return
-	}
-	if len(turns) == 0 {
-		fmt.println("no turns yet")
-	}
-	for t in turns {
-		branch := fmt.tprintf("  (from %d)", t.parent) if t.parent != t.number - 1 else ""
-		fmt.printfln("%s %3d  %s%s", ">" if t.head else "*" if t.shown else " ", t.number, plain(history.line_of(t.prompt, 60)), branch)
-	}
-}
-
-@(private)
-print_sessions :: proc(log: ^store.Store, folder: string) -> bool {
-	LIMIT :: 50
-	entries, problem := history.list(log, folder, LIMIT)
-	if problem != "" {
-		fmt.println(problem)
-		return false
-	}
-	if len(entries) == 0 {
-		fmt.println("no sessions yet" if folder == "" else "no session was begun in this folder")
-	}
-	for e in entries {
-		fmt.printfln("%s  %s  %s turns%s  %s%s", e.id, e.at[:min(len(e.at), 16)], e.turns, ", unfinished" if e.open else "", plain(e.title), fmt.tprintf("  %s", plain(e.folder)) if folder == "" else "")
-	}
-	if len(entries) == LIMIT {
-		fmt.printfln("the %d last used are listed", LIMIT)
-	}
-	return true
-}
-
-// show_last prints a resumed session's last prompt and answer, to say where it stands.
-@(private)
-show_last :: proc(shell: ^Shell) {
-	messages := shell.session.messages
-	#reverse for m, i in messages {
-		if m.role != .User {
-			continue
-		}
-		fmt.printfln("\n› %s", plain(m.text))
-		if last := messages[len(messages) - 1]; i < len(messages) - 1 && last.role == .Assistant {
-			fmt.println(plain(last.text))
-		}
-		return
-	}
-}
-
-@(private)
-print_layer :: proc(body: ^organism.Organism) {
-	kept := organism.definitions(body)
-	if len(kept) == 0 {
-		fmt.println("nothing is kept yet")
-	}
-	for d in kept {
-		fmt.println(engine.signature(d.text))
-	}
-}
-
-// turn runs a prompt, or goes on with the turn a crash left open.
+// turn asks a prompt and waits for its turn to end.
 @(private)
 turn :: proc(shell: ^Shell, prompt: string) -> bool {
-	http.ready()
-	sync.atomic_store(&turn_running, true)
-	defer sync.atomic_store(&turn_running, false)
-	observer := engine.Observer{data = shell, part = on_part, result = on_result, notice = on_notice}
-	ending: engine.Ending
-	problem: string
-	if shell.past.turn != "" {
-		ending, problem = history.resume(shell.past, observer)
-	} else {
-		aside := ""
-		if strings.builder_len(shell.ended) > 0 {
-			aside = fmt.tprintf("<harness kind=\"background\">\n%s</harness>", strings.to_string(shell.ended))
-		}
-		ending, problem = history.run(shell.past, prompt, aside, observer)
-		strings.builder_reset(&shell.ended)
+	command := client.new_command()
+	{
+		sync.guard(&shell.lock)
+		shell.command, shell.turn, shell.failed = command, "", false
 	}
-	close_line(shell)
-	switch ending {
-	case .Completed:
-	case .Cancelled:
-		note(shell, "stopped")
-	case .Failed:
+	_, problem := client.ask(shell.link, "start_turn", shell.link.session, id = command, raw = client.prompt_member(prompt))
+	sync.guard(&shell.lock)
+	if problem != "" && problem != client.WENT {
 		note(shell, problem)
+		shell.command = ""
+		return false
 	}
-	return ending == .Completed
+	for shell.command != "" {
+		sync.cond_wait(&shell.changed, &shell.lock)
+	}
+	return !shell.failed
 }
 
 @(private)
-on_part :: proc(data: rawptr, kind: engine.Part_Kind, text: string) {
+on_event :: proc(data: rawptr, event: client.Event) {
 	shell := (^Shell)(data)
-	if kind != .Text {
-		return
+	context.allocator = runtime.heap_allocator()
+	sync.guard(&shell.lock)
+	defer sync.cond_broadcast(&shell.changed)
+	if event.kind == .Started {
+		shell.stored = true
+		shell.running, shell.busy = strings.clone(event.turn), true
+		if event.command != "" && event.command == shell.command {
+			shell.turn = shell.running
+		}
 	}
-	shell.open = text[len(text) - 1] != '\n'
-	fmt.print(plain(text))
+	mine := event.turn != "" && event.turn == shell.turn
+	// What was there before is not told again, but for an answer that is waited for.
+	told := mine || !event.past && !shell.piped
+
+	#partial switch event.kind {
+	case .Asked:
+		shell.asked, shell.answer = strings.clone(event.text), ""
+		if told && !mine {
+			fmt.println()
+			if event.wake {
+				note(shell, event.text)
+			} else {
+				fmt.printfln("› %s", plain(event.text))
+			}
+		}
+	case .Text:
+		if told {
+			say(shell, client.unsent(&shell.shown, event.text))
+		}
+	case .Voided:
+		client.voided(&shell.shown)
+	case .Answer:
+		shell.answer = strings.clone(event.text)
+		if told {
+			say(shell, client.unsent_of(&shell.shown, event.text))
+			// The next answer of this turn begins a line of its own.
+			close_line(shell)
+		}
+	case .Call:
+		if told {
+			on_call(shell, event.text)
+		}
+	case .Result:
+		if told {
+			note(shell, preview(event.text, 6))
+		}
+	case .Note:
+		if !shell.piped || shell.turn != "" {
+			note(shell, event.text)
+		}
+	case .Completed, .Failed, .Cancelled:
+		shell.running, shell.busy = "", false
+		client.reset(&shell.shown)
+		if told {
+			close_line(shell)
+			if event.kind == .Cancelled {
+				note(shell, "stopped")
+			} else if event.kind == .Failed {
+				note(shell, event.text)
+			}
+		}
+		if mine {
+			shell.command, shell.turn = "", ""
+			shell.failed = event.kind != .Completed
+		} else if shell.at_prompt && told {
+			fmt.print(PROMPT)
+		}
+	case .Busy:
+		shell.busy = true
+		arrive(shell)
+	case .Ready:
+		shell.running, shell.busy = "", false
+		arrive(shell)
+		if event.again && shell.command != "" {
+			note(shell, "the organism stopped before it took this prompt")
+			shell.command, shell.turn, shell.failed = "", "", true
+		}
+	case .Lost:
+		if !shell.piped {
+			note(shell, "the organism went; looking for it")
+		}
+	case .Gone:
+		close_line(shell)
+		quit(1, "%s", event.text)
+	}
+}
+
+// say prints a piece of an answer. The caller holds the lock.
+@(private)
+say :: proc(shell: ^Shell, text: string) {
+	if text != "" {
+		shell.open = text[len(text) - 1] != '\n'
+		fmt.print(plain(text))
+	}
 }
 
 @(private)
-on_result :: proc(data: rawptr, call: engine.Tool_Call, text: string) {
-	shell := (^Shell)(data)
-	arguments, _ := wire.parse(call.arguments, false, context.temp_allocator)
+on_call :: proc(shell: ^Shell, call: string) {
+	arguments, _ := wire.parse(call, false, context.temp_allocator)
 	b := strings.builder_make(context.temp_allocator)
 	for key in ([]string{"define", "run"}) {
 		if source := strings.trim_space(wire.str(arguments, key)); source != "" {
 			fmt.sbprintfln(&b, "%s %s", key, preview(source, 1))
 		}
 	}
-	strings.write_string(&b, preview(text, 6))
 	note(shell, strings.to_string(b))
 }
 
 @(private)
-on_notice :: proc(data: rawptr, text: string) {
-	note((^Shell)(data), text)
+interrupts: [2]posix.FD
+
+// on_interrupt has Ctrl-C end the turn that runs, or the shell when none does.
+@(private)
+on_interrupt :: proc(shell: ^Shell) {
+	if posix.pipe(&interrupts) != .OK {
+		quit(1, "the system has no pipe to give")
+	}
+	for fd in interrupts {
+		posix.fcntl(fd, .SETFD, posix.FD_CLOEXEC)
+	}
+	action: posix.sigaction_t
+	action.sa_handler = proc "c" (signal: posix.Signal) {
+		posix.write(interrupts[1], raw_data(string(".")), 1)
+	}
+	action.sa_flags = {.RESTART}
+	posix.sigaction(.SIGINT, &action, nil)
+	thread.create_and_start_with_poly_data(shell, proc(shell: ^Shell) {
+		asked := ""
+		for {
+			free_all(context.temp_allocator)
+			byte: [1]u8
+			if posix.read(interrupts[0], &byte[0], 1) != 1 {
+				continue
+			}
+			sync.guard(&shell.lock)
+			turn := shell.turn if shell.piped else shell.running
+			// Asked twice, or of nobody, it leaves.
+			if turn != "" && turn != asked && client.send(shell.link, client.command("cancel_turn", shell.link.session, {"turn_id", turn})) {
+				asked = strings.clone(turn)
+				continue
+			}
+			close_line(shell)
+			farewell(shell)
+			os.exit(130)
+		}
+	}, runtime.default_context(), .Normal, true)
 }
 
 @(private)

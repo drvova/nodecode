@@ -1,19 +1,20 @@
-// The launcher and the line shell. The full-screen TUI and the gateway are
-// not ported yet: this process is the whole organism, and a session is open in
-// one process at a time.
+// The launcher and the line shell. One process, `serve`, is the organism and
+// owns the sessions; everything else that opens one is a client of it, and
+// starts it when it is not there.
 package main
 
-import "../engine"
+import "../client"
+import "../gateway"
 import "../history"
 import "../home"
-import "../http"
 import "../organism"
 import "../proc_run"
 import "../store"
+import "../wire"
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
-import "core:sync"
 import "core:sys/posix"
 import "core:time"
 
@@ -22,10 +23,15 @@ VERSION :: #config(VERSION, "checkout")
 USAGE :: `usage: nodecode-odin [-p NAME] [-c | --ephemeral] [COMMAND]
 
 With no command, opens the line shell. With a prompt on standard input, runs
-that one turn, prints the answer and exits.
+that one turn, prints the answer and exits. The first of either starts the
+organism all the others share, and it ends with the last of them.
 
   resume [ID]     go on with a session; without ID, list the ones of this folder
   sessions        list every session, the last used first
+  serve           keep the organism running, until Ctrl-C or SIGTERM
+  rpc [ID] [--cursor N]   JSON lines, for programs; see ../docs/rpc.mdx
+  mcp             a Model Context Protocol server on stdio
+  acp             an Agent Client Protocol agent on stdio, for editors
   doctor          check the home, the compiler, git and the model's settings
   layer           list the definitions this home keeps
   forget NAME     take one out of the layer
@@ -53,31 +59,18 @@ Options :: struct {
 	profile, command: string,
 	rest:             []string,
 	last, ephemeral:  bool,
+	// serve: end with the last client.
+	while_used:       bool,
+	cursor:           int,
+	has_cursor:       bool,
 }
-
-Shell :: struct {
-	home:    home.Home,
-	log:     ^store.Store,
-	past:    ^history.Session,
-	session: engine.Session,
-	// What ended in the background since the last turn, for the model to hear of.
-	ended:   strings.Builder,
-	// Whether stdout is a person's terminal.
-	color:   bool,
-	// The answer's last line has no end yet.
-	open:    bool,
-	// Where all but the answer goes: stderr when the answer is piped on.
-	aside:   ^os.File,
-}
-
-@(private)
-turn_running: bool
 
 main :: proc() {
 	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	options := arguments(os.args[1:])
 	command, rest := options.command, options.rest
 
+	most := 0
 	switch command {
 	case "help", "-h", "--help":
 		fmt.print(USAGE)
@@ -85,17 +78,27 @@ main :: proc() {
 	case "--version":
 		fmt.println("nodecode-odin", VERSION)
 		return
-	case "", "doctor", "layer", "forget", "resume", "sessions":
+	case "forget", "resume", "rpc":
+		most = 1
+	case "", "doctor", "layer", "sessions", "serve", "mcp", "acp":
 	case:
 		quit(2, "%q is not a command of the Odin port. nodecode-odin help lists them.", command)
 	}
 	switch {
 	case command == "forget" && len(rest) != 1:
 		quit(2, "forget takes one NAME")
-	case len(rest) > (1 if command == "forget" || command == "resume" else 0):
+	case len(rest) > most:
 		quit(2, "too many arguments; nodecode-odin help shows the usage")
-	case (options.last || options.ephemeral) && command != "" || options.last && options.ephemeral:
-		quit(2, "-c and --ephemeral each open the shell, so they take no command and not each other")
+	case options.last && (command != "" || options.ephemeral):
+		quit(2, "-c opens the shell, so it takes no command and no --ephemeral")
+	case options.ephemeral && command != "" && command != "rpc" && !options.while_used:
+		quit(2, "--ephemeral goes with the shell, a piped prompt or rpc")
+	case options.ephemeral && len(rest) > 0:
+		quit(2, "an --ephemeral organism has no session to go on with")
+	case options.while_used && command != "serve":
+		quit(2, "--while-used goes with serve")
+	case options.has_cursor && (command != "rpc" || len(rest) == 0):
+		quit(2, "--cursor resumes a session past a log position: nodecode-odin rpc SESSION-ID --cursor N")
 	}
 
 	h, problem := home.open(options.profile)
@@ -105,85 +108,95 @@ main :: proc() {
 	if problem != "" {
 		quit(1, "%s", problem)
 	}
+	if command == "serve" {
+		serve(h, options)
+		return
+	}
 	folder, folder_err := os.get_working_directory(context.allocator)
 	if folder_err != nil {
 		quit(1, "the current folder cannot be read: %v", folder_err)
 	}
-	log: ^store.Store
-	past: ^history.Session
-	if command != "layer" && command != "forget" {
-		log = open_log(h, options.ephemeral)
-	}
+	session := ""
 	switch {
 	case command == "sessions", command == "resume" && len(rest) == 0:
-		if !print_sessions(log, "" if command == "sessions" else folder) {
-			os.exit(1)
-		}
-		return
-	case command == "resume":
-		past = open_session(log, rest[0])
+		text, ok := gateway.sessions_text(open_log(h), "" if command == "sessions" else folder)
+		fmt.println(plain(text))
+		os.exit(0 if ok else 1)
+	case command == "resume", command == "rpc" && len(rest) == 1:
+		session = rest[0]
 	case options.last:
-		last, list_problem := history.list(log, folder, 1)
+		last, list_problem := history.list(open_log(h), folder, 1)
 		if list_problem != "" {
 			quit(1, "%s", list_problem)
 		}
 		if len(last) == 0 {
 			quit(1, "no session was begun in %s", folder)
 		}
-		past = open_session(log, last[0].id)
-	case log != nil:
-		past = history.begin(log, folder)
+		session = last[0].id
 	}
-	if past != nil {
-		folder = past.folder
-	}
-	body, warning, body_problem := organism.create(h.root, folder)
-	if body_problem != "" {
-		quit(1, "%s", body_problem)
-	}
-	if warning != "" {
-		fmt.eprintfln("nodecode: %s", warning)
-	}
+
+	about := client.Options{home = h, profile = options.profile, version = VERSION, ephemeral = options.ephemeral}
 	switch command {
-	case "layer":
-		print_layer(body)
-		return
-	case "forget":
-		said, ok := organism.forget(body, rest[0])
-		fmt.println(said)
-		os.exit(0 if ok else 1)
+	case "rpc":
+		os.exit(client.rpc(about, session, folder, options.cursor))
+	case "mcp":
+		os.exit(client.mcp(about, folder))
+	case "acp":
+		os.exit(client.acp(about))
 	}
 
-	provider, provider_problem := home.provider(h)
-	if provider_problem != "" {
-		quit(1, "%s", provider_problem)
+	prompt: string
+	piped := false
+	if command != "layer" && command != "forget" {
+		piped = !os.is_tty(os.stdin)
 	}
-	organism.stop_requested = http.is_aborted
-	on_interrupt()
-
-	shell := Shell {
-		home    = h,
-		log     = log,
-		session = {provider = provider, body = body, evaluate = organism.eval},
-		color   = os.is_tty(os.stdout) && os.get_env("NO_COLOR", context.temp_allocator) == "",
-		aside   = os.stdout,
-	}
-	if problem = enter(&shell, past); problem != "" {
-		quit(1, "%s", problem)
-	}
-	if !os.is_tty(os.stdin) {
+	if piped {
 		text, err := os.read_entire_file(os.stdin, context.allocator)
 		if err != nil || strings.trim_space(string(text)) == "" {
 			quit(2, "there is no terminal and no prompt on standard input")
 		}
-		shell.aside = os.stderr
-		if past.turn != "" {
-			// Its answer is not the one this prompt is for.
-			if problem = history.abandon(past); problem != "" {
-				quit(1, "%s", problem)
-			}
+		prompt = string(text)
+	}
+	link: ^client.Link
+	if link, problem = client.open(about); problem != "" {
+		quit(1, "%s", problem)
+	}
+	shell := Shell {
+		link      = link,
+		piped     = piped,
+		ephemeral = options.ephemeral,
+		color     = os.is_tty(os.stdout) && os.get_env("NO_COLOR", context.temp_allocator) == "",
+		aside     = os.stderr if piped else os.stdout,
+	}
+	client.listen(link, &shell, on_event)
+	switch command {
+	case "layer":
+		said, layer_problem := client.ask(link, "layer", "")
+		fmt.println(plain(wire.str(said, "text")) if layer_problem == "" else layer_problem)
+		os.exit(0 if layer_problem == "" else 1)
+	case "forget":
+		said, forget_problem := client.ask(link, "forget", "", {"name", rest[0]})
+		fmt.println(plain(wire.str(said, "text")) if forget_problem == "" else forget_problem)
+		os.exit(0 if forget_problem == "" else 1)
+	}
+	if link.started {
+		// It read what this process would. Later, the settings may have become right.
+		if _, provider_problem := home.provider(h); provider_problem != "" {
+			quit(1, "%s", provider_problem)
 		}
-		os.exit(0 if turn(&shell, string(text)) else 1)
+	}
+	state: wire.Value
+	if state, problem = client.choose(link, session, folder); problem != "" {
+		quit(1, "%s", problem)
+	}
+	greeting := ""
+	if !piped {
+		greeting = fmt.aprintfln("nodecode-odin %s · %s/%s · /help", VERSION, wire.str(state, "target", "provider"), wire.str(state, "target", "model"))
+	}
+	enter(&shell, greeting, !piped)
+	on_interrupt(&shell)
+	if piped {
+		os.exit(0 if turn(&shell, prompt) else 1)
 	}
 	run_shell(&shell)
 }
@@ -196,32 +209,12 @@ quit :: proc(code: int, format: string, args: ..any) -> ! {
 }
 
 @(private)
-open_log :: proc(h: home.Home, ephemeral: bool) -> ^store.Store {
-	path := ""
-	if !ephemeral {
-		path = home.path(h, "odin/history.db")
-		folder := home.path(h, "odin", context.temp_allocator)
-		if err := os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}); err != nil && !os.is_directory(folder) {
-			quit(1, "%s cannot be made: %v", folder, err)
-		}
-	}
-	log, problem := store.open(path)
+open_log :: proc(h: home.Home) -> ^store.Store {
+	log, problem := gateway.open_log(h, false)
 	if problem != "" {
 		quit(1, "%s. --ephemeral runs without it", problem)
 	}
 	return log
-}
-
-@(private)
-open_session :: proc(log: ^store.Store, id: string) -> ^history.Session {
-	past, problem := history.open(log, id)
-	if problem != "" {
-		quit(1, "%s", problem)
-	}
-	if !os.is_directory(past.folder) {
-		quit(1, "the folder of %s, %s, is not there", id, past.folder)
-	}
-	return past
 }
 
 @(private)
@@ -234,6 +227,18 @@ arguments :: proc(args: []string) -> (options: Options) {
 			continue
 		case "--ephemeral":
 			options.ephemeral = true
+			continue
+		case "--while-used":
+			options.while_used = true
+			continue
+		case "--cursor":
+			said := args[i + 1] if i + 1 < len(args) else ""
+			at, ok := strconv.parse_int(said, 10)
+			if !ok || at < 0 {
+				quit(2, "--cursor takes a log position, not %q", said)
+			}
+			options.cursor, options.has_cursor = at, true
+			i += 1
 			continue
 		case "-p", "--profile":
 		case:
@@ -255,21 +260,6 @@ arguments :: proc(args: []string) -> (options: Options) {
 	return
 }
 
-// Ctrl-C ends the turn that is running, or the shell when none is.
-@(private)
-on_interrupt :: proc() {
-	action: posix.sigaction_t
-	action.sa_handler = proc "c" (signal: posix.Signal) {
-		if !sync.atomic_load(&turn_running) {
-			posix.write(posix.STDOUT_FILENO, &farewell[0], uint(sync.atomic_load(&farewell_length)))
-			posix._exit(130)
-		}
-		http.abort()
-	}
-	action.sa_flags = {.RESTART}
-	posix.sigaction(.SIGINT, &action, nil)
-}
-
 @(private)
 doctor :: proc(h: home.Home, problem: string) -> bool {
 	healthy := true
@@ -283,10 +273,10 @@ doctor :: proc(h: home.Home, problem: string) -> bool {
 	if problem != "" {
 		return false
 	}
-	body, warning, body_problem := organism.create(h.root, "/")
+	body, warning, body_problem := organism.create(h.root)
 	say(&healthy, body_problem == "", "compiler", body_problem if body_problem != "" else body.compiler_version)
 	if body_problem == "" {
-		said := organism.eval(body, {run = `nc.print("evaluated")`})
+		said := organism.eval(organism.sit(body, "/"), {run = `nc.print("evaluated")`})
 		say(&healthy, said == "evaluated\n", "eval", strings.trim_space(said))
 		say(&healthy, warning == "", "layer", warning if warning != "" else fmt.tprintf("%d kept", len(organism.definitions(body))))
 	}

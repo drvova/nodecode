@@ -15,11 +15,11 @@ the_log_keeps_events_whole_or_not_at_all :: proc(t: ^testing.T) {
 
 	odd := "tab\t nul\x00 bad\xff 雪"
 	first: int
-	first, problem = append_events(s, {session = "s", turn = "t", kind = "turn.started", text = odd}, {session = "s", kind = "note"})
+	first, problem = append_events(s, {{session = "s", turn = "t", kind = "turn.started", text = odd}, {session = "s", kind = "note"}})
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, first, 1)
 	// A turn starts once. The event before the refused one is not kept either.
-	_, problem = append_events(s, {session = "s", kind = "note"}, {session = "s", turn = "t", kind = "turn.started"})
+	_, problem = append_events(s, {{session = "s", kind = "note"}, {session = "s", turn = "t", kind = "turn.started"}})
 	testing.expect(t, problem != "")
 	close(s)
 

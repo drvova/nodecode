@@ -8,6 +8,7 @@ import "core:fmt"
 import "core:strings"
 import "core:sync"
 import "core:sys/posix"
+import "core:time"
 
 SCHEMA_VERSION :: 1
 
@@ -119,16 +120,20 @@ script :: proc(s: ^Store, sql: cstring) -> (problem: string) {
 }
 
 // append_events writes events in order, all or none, and answers the first
-// one's seq. The store sets seq and at.
-append_events :: proc(s: ^Store, events: ..Event) -> (first: int, problem: string) {
+// one's seq. It fills in each one's seq and at.
+append_events :: proc(s: ^Store, events: []Event) -> (first: int, problem: string) {
 	sync.guard(&s.lock)
+	now := time.now()
+	year, month, day := time.date(now)
+	hour, minute, second, nanos := time.precise_clock_from_time(now)
+	at := fmt.aprintf("%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", year, int(month), day, hour, minute, second, nanos / 1_000_000)
 	if problem = script(s, "begin immediate"); problem != "" {
 		return
 	}
-	for event in events {
+	for &event in events {
 		stmt: Stmt
-		stmt, problem = prepared(s, "insert into events (session, turn, kind, at, text, payload) values (?, nullif(?, ''), ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?)",
-			event.session, event.turn, event.kind, event.text, event.payload if event.payload != "" else "{}")
+		stmt, problem = prepared(s, "insert into events (session, turn, kind, at, text, payload) values (?, nullif(?, ''), ?, ?, ?, ?)",
+			event.session, event.turn, event.kind, at, event.text, event.payload if event.payload != "" else "{}")
 		if problem == "" && step(stmt) != DONE {
 			problem = fmt.aprintf("%s", errmsg(s.db))
 		}
@@ -137,8 +142,9 @@ append_events :: proc(s: ^Store, events: ..Event) -> (first: int, problem: strin
 			exec(s.db, "rollback", nil, nil, nil)
 			return 0, problem
 		}
+		event.seq, event.at = int(last_insert_rowid(s.db)), at
 		if first == 0 {
-			first = int(last_insert_rowid(s.db))
+			first = event.seq
 		}
 	}
 	return first, script(s, "commit")
@@ -243,25 +249,17 @@ events :: proc(s: ^Store, sql: string, args: ..Arg) -> (found: []Event, problem:
 	}
 }
 
-// claim takes the session whose creation is at seq for this process, until
-// release or exit, however the process ends. holder is who has it instead.
-claim :: proc(s: ^Store, seq: int) -> (holder: int, ok: bool) {
+// own makes this process the one that writes the log, until it exits, however
+// it ends. holder is who has it instead.
+own :: proc(s: ^Store) -> (holder: int, ok: bool) {
 	if s.locks == -1 {
 		return 0, true
 	}
-	// The byte at an event's seq is the session's lock; the file stays empty.
-	lock := posix.flock{l_type = .WRLCK, l_start = posix.off_t(seq), l_len = 1}
+	lock := posix.flock{l_type = .WRLCK}
 	if posix.fcntl(s.locks, .SETLK, &lock) != -1 {
 		return 0, true
 	}
-	lock = {l_type = .WRLCK, l_start = posix.off_t(seq), l_len = 1}
+	lock = {l_type = .WRLCK}
 	posix.fcntl(s.locks, .GETLK, &lock)
 	return int(lock.l_pid), false
-}
-
-release :: proc(s: ^Store, seq: int) {
-	if s.locks != -1 {
-		lock := posix.flock{l_type = .UNLCK, l_start = posix.off_t(seq), l_len = 1}
-		posix.fcntl(s.locks, .SETLK, &lock)
-	}
 }

@@ -1,9 +1,11 @@
 package history
 
 import "../engine"
+import "../home"
 import "../store"
 import "../wire"
 import "core:fmt"
+import "core:mem/virtual"
 import "core:strings"
 
 INTERRUPTED :: "[interrupted: nodecode stopped before this evaluation ended. What it had done by then stands]"
@@ -47,8 +49,17 @@ visible :: proc(s: ^Session, args: ^[dynamic]store.Arg) -> string {
 }
 
 // load rebuilds a conversation from the store, and ties it to the session so
-// that what happens next is recorded. It answers the state evaluated code kept.
+// that what happens next is recorded. It answers the state evaluated code kept,
+// which lasts until the next load, as all it reads does.
 load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, problem: string) {
+	before := s.memory
+	s.memory = {}
+	defer virtual.arena_destroy(&before)
+	heap := context.allocator
+	context.allocator = virtual.arena_allocator(&s.memory)
+	defer if problem != "" {
+		problem = strings.clone(problem, heap)
+	}
 	found: []store.Event
 	found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + CALL + "', '" + RESULT + "', '" + EVICTED + "', '" + STATE + "'")
 	if problem != "" {
@@ -92,13 +103,8 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 	delete(c.messages)
 	c.messages = messages
 
-	learned: int
-	learned, problem = store.number(s.log, "select json_extract(payload, '$.tokens') from events where kind = '" + WINDOW + "' and json_extract(payload, '$.provider') = ? and json_extract(payload, '$.model') = ? order by seq desc limit 1", c.provider.id, c.provider.model)
-	if problem != "" {
+	if problem = learned_window(s.log, &c.provider); problem != "" {
 		return
-	}
-	if learned > 0 && (c.provider.window == 0 || learned < c.provider.window) {
-		c.provider.window = learned
 	}
 	spent: [][]string
 	spent, problem = store.rows(s.log, "select total(json_extract(payload, '$.usage.input')), total(json_extract(payload, '$.usage.output')), total(json_extract(payload, '$.usage.cache-read')), total(json_extract(payload, '$.usage.cache-write')) from events where session = ? and kind = '" + ANSWER + "'", s.id)
@@ -110,6 +116,37 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 	s.conversation = c
 	c.journal = {data = s, wrote = wrote, evicted = evicted, too_long = too_long}
 	return
+}
+
+// learned_window lowers a provider's window to what its refusals taught.
+learned_window :: proc(log: ^store.Store, p: ^home.Provider) -> (problem: string) {
+	learned: int
+	learned, problem = store.number(log, "select json_extract(payload, '$.tokens') from events where kind = '" + WINDOW + "' and json_extract(payload, '$.provider') = ? and json_extract(payload, '$.model') = ? order by seq desc limit 1", p.id, p.model)
+	if learned > 0 && (p.window == 0 || learned < p.window) {
+		p.window = learned
+	}
+	return
+}
+
+// shown is the events the session shows past a seq: what its messages, calls
+// and turns' ends were, in order.
+shown :: proc(s: ^Session, after: int) -> (found: []store.Event, problem: string) {
+	if found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + CALL + "', '" + RESULT + "', '" + COMPLETED + "', '" + FAILED + "', '" + CANCELLED + "'"); problem != "" {
+		return
+	}
+	from := 0
+	for from < len(found) && found[from].seq <= after {
+		from += 1
+	}
+	return found[from:], ""
+}
+
+// can_resume says whether a client that read up to `cursor` holds the start of
+// what the session shows: the log goes that far and the head has not moved since.
+can_resume :: proc(s: ^Session, cursor: int) -> bool {
+	last, problem := store.number(s.log, "select max(seq) from events")
+	moves, moves_problem := store.number(s.log, "select count(*) from events where session = ? and seq > ? and kind = '" + HEAD_MOVED + "'", s.id, cursor)
+	return cursor > 0 && problem == "" && moves_problem == "" && cursor <= last && moves == 0
 }
 
 // settle answers the calls of the last answer that have no result, which is

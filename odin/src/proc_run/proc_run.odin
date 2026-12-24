@@ -169,3 +169,35 @@ become :: proc "contextless" (argv: [^]cstring, directory: cstring, change: bool
 	posix.write(posix.STDERR_FILENO, raw_data(message), len(message))
 	posix._exit(127)
 }
+
+// detach starts a process that outlives this one: in a session of its own, so
+// no terminal's signal reaches it, and the child of nobody here. It gets the
+// three descriptors as its standard ones.
+detach :: proc(argv: []string, directory: string, input, output, errors: posix.FD) -> bool {
+	words := make([]cstring, len(argv) + 1, context.temp_allocator)
+	for arg, i in argv {
+		words[i] = strings.clone_to_cstring(arg, context.temp_allocator)
+	}
+	folder := strings.clone_to_cstring(directory, context.temp_allocator)
+	pid := posix.fork()
+	if pid == 0 {
+		posix.setsid()
+		if posix.fork() != 0 {
+			posix._exit(0)
+		}
+		posix.signal(.SIGPIPE, auto_cast posix.SIG_DFL)
+		posix.dup2(input, posix.STDIN_FILENO)
+		posix.dup2(output, posix.STDOUT_FILENO)
+		posix.dup2(errors, posix.STDERR_FILENO)
+		posix.chdir(folder)
+		posix.execvp(words[0], raw_data(words))
+		posix._exit(127)
+	}
+	if pid < 0 {
+		return false
+	}
+	status: c.int
+	for posix.waitpid(pid, &status, {}) != pid && posix.errno() == .EINTR {
+	}
+	return true
+}

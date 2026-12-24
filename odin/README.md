@@ -37,7 +37,17 @@ odin/build/nodecode-odin                 # the line shell
 echo "a prompt" | odin/build/nodecode-odin
 odin/build/nodecode-odin -c              # go on with the session last used in this folder
 odin/build/nodecode-odin resume ID       # or with any other; `sessions` lists them
+odin/build/nodecode-odin serve           # keep the organism running with nobody attached
+odin/build/nodecode-odin rpc             # for programs: ../docs/rpc.mdx, less what PORTING.md lists
+odin/build/nodecode-odin mcp             # one tool for another agent
+odin/build/nodecode-odin acp             # an agent for an editor
 ```
+
+One process, the organism, runs every session of a home. The first command that
+needs it starts it, any number of others join, and it ends with the last of
+them unless `serve` keeps it. Two terminals can follow the same session. If the
+organism dies, its clients start another and an interrupted turn goes on.
+What it has to say past its start is in `~/.nodecode/odin/gateway.log`.
 
 Sessions are saved as they happen. `/undo` steps back a turn and puts back the
 files it changed, `/redo` returns, `/tree` goes to any turn and `/fork` branches

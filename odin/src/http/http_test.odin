@@ -46,11 +46,11 @@ peer_stop :: proc(p: ^Peer) {
 }
 
 @(private = "file")
-ask :: proc(answer: string, hold: time.Duration = 0, idle := 5 * time.Second) -> (r: Response, body, heard: string) {
+ask :: proc(answer: string, hold: time.Duration = 0, idle := 5 * time.Second, cancel: ^Cancel = nil) -> (r: Response, body, heard: string) {
 	p := Peer{answer = answer, hold = hold}
 	peer_start(&p)
 	b := strings.builder_make()
-	r = send({method = "POST", url = p.url, headers = {{"X-A", "1"}}, body = "hello", idle = idle, data = &b, on_body = proc(data: rawptr, piece: []byte) -> bool {
+	r = send({method = "POST", url = p.url, headers = {{"X-A", "1"}}, body = "hello", idle = idle, cancel = cancel, data = &b, on_body = proc(data: rawptr, piece: []byte) -> bool {
 		strings.write_bytes((^strings.Builder)(data), piece)
 		return true
 	}})
@@ -58,7 +58,6 @@ ask :: proc(answer: string, hold: time.Duration = 0, idle := 5 * time.Second) ->
 	return r, strings.to_string(b), strings.to_string(p.heard)
 }
 
-// The tests share the one abort slot, so they are one test.
 @(test)
 answers_are_read_whole_or_called_cut :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
@@ -86,15 +85,15 @@ answers_are_read_whole_or_called_cut :: proc(t: ^testing.T) {
 	r, _, _ = ask("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhel", hold = time.Second, idle = 100 * time.Millisecond)
 	testing.expect_value(t, r.failure, Failure.Cut)
 
-	stopper := thread.create_and_start(proc() {
+	cancel: Cancel
+	stopper := thread.create_and_start_with_poly_data(&cancel, proc(cancel: ^Cancel) {
 		time.sleep(100 * time.Millisecond)
-		abort()
+		stop(cancel)
 	})
-	r, _, _ = ask("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhel", hold = 500 * time.Millisecond)
+	r, _, _ = ask("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhel", hold = 500 * time.Millisecond, cancel = &cancel)
 	thread.join(stopper)
 	thread.destroy(stopper)
 	testing.expect_value(t, r.failure, Failure.Cancelled)
-	ready()
 }
 
 @(test)

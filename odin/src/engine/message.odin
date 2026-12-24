@@ -67,6 +67,8 @@ Observer :: struct {
 	part:   proc(data: rawptr, kind: Part_Kind, text: string),
 	result: proc(data: rawptr, call: Tool_Call, text: string),
 	notice: proc(data: rawptr, text: string),
+	// What the answer said so far does not count: it is asked again whole.
+	voided: proc(data: rawptr),
 }
 
 // Journal makes a conversation durable as it happens. A turn stops at the

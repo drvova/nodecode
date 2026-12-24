@@ -51,7 +51,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 		sh = proc "c" (call: rawptr, command, directory: string, exit_code: ^i32) -> string {
 			e := entered(call)
 			context = runtime.default_context()
-			r := proc_run.run({argv = {"sh", "-c", command}, directory = resolved(e.o, directory), cancel = &e.cancel})
+			r := proc_run.run({argv = {"sh", "-c", command}, directory = resolved(e.seat, directory), cancel = &e.cancel})
 			entered(call)
 			exit_code^ = i32(r.exit_code)
 			switch r.ending {
@@ -66,7 +66,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 		read_file = proc "c" (call: rawptr, path: string) -> string {
 			e := entered(call)
 			context = runtime.default_context()
-			data, err := os.read_entire_file(resolved(e.o, path), context.allocator)
+			data, err := os.read_entire_file(resolved(e.seat, path), context.allocator)
 			if err != nil {
 				failed(e, "%s cannot be read: %v", path, err)
 			}
@@ -75,7 +75,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 		write_file = proc "c" (call: rawptr, path, text: string) {
 			e := entered(call)
 			context = runtime.default_context()
-			target := resolved(e.o, path)
+			target := resolved(e.seat, path)
 			if slash := strings.last_index_byte(target, '/'); slash > 0 && !os.is_directory(target[:slash]) {
 				if err := os.make_directory_all(target[:slash]); err != nil {
 					failed(e, "%s cannot be made: %v", target[:slash], err)
@@ -88,7 +88,7 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 		edit = proc "c" (call: rawptr, path, old, new: string) {
 			e := entered(call)
 			context = runtime.default_context()
-			target := resolved(e.o, path)
+			target := resolved(e.seat, path)
 			data, err := os.read_entire_file(target, context.allocator)
 			if err != nil {
 				failed(e, "%s cannot be read: %v", path, err)
@@ -106,8 +106,8 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 		state_get = proc "c" (call: rawptr, key: string, found: ^bool) -> string {
 			e := entered(call)
 			context = runtime.default_context()
-			sync.guard(&e.o.lock)
-			value, has_value := e.o.state[key]
+			sync.guard(&e.seat.lock)
+			value, has_value := e.seat.state[key]
 			found^ = has_value
 			return owned(e, strings.clone(value))
 		},
@@ -116,16 +116,16 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			context = runtime.default_context()
 			problem := ""
 			{
-				sync.guard(&e.o.lock)
-				if e.o.memory.set_state != nil {
-					problem = e.o.memory.set_state(e.o.memory.data, key, value)
+				sync.guard(&e.seat.lock)
+				if e.seat.memory.set_state != nil {
+					problem = e.seat.memory.set_state(e.seat.memory.data, key, value)
 				}
 				if problem == "" {
-					if key in e.o.state {
-						delete(e.o.state[key])
-						e.o.state[key] = strings.clone(value)
+					if key in e.seat.state {
+						delete(e.seat.state[key])
+						e.seat.state[key] = strings.clone(value)
 					} else {
-						e.o.state[strings.clone(key)] = strings.clone(value)
+						e.seat.state[strings.clone(key)] = strings.clone(value)
 					}
 				}
 			}
@@ -164,9 +164,9 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			problem := "there is no session to recall"
 			found: string
 			{
-				sync.guard(&e.o.lock)
-				if e.o.memory.recall != nil {
-					found, problem = e.o.memory.recall(e.o.memory.data, kind, text, int(seq), int(limit))
+				sync.guard(&e.seat.lock)
+				if e.seat.memory.recall != nil {
+					found, problem = e.seat.memory.recall(e.seat.memory.data, kind, text, int(seq), int(limit))
 				}
 			}
 			if problem != "" {
@@ -208,8 +208,8 @@ owned :: proc(e: ^Eval, text: string) -> string {
 other :: proc(e: ^Eval, id: i32) -> ^Eval {
 	found: ^Eval
 	{
-		sync.guard(&e.o.lock)
-		for candidate in e.o.evals {
+		sync.guard(&e.seat.lock)
+		for candidate in e.seat.evals {
 			if candidate.id == int(id) && candidate != e {
 				found = candidate
 			}
@@ -222,17 +222,17 @@ other :: proc(e: ^Eval, id: i32) -> ^Eval {
 }
 
 @(private)
-resolved :: proc(o: ^Organism, path: string) -> string {
-	sync.guard(&o.lock)
+resolved :: proc(seat: ^Seat, path: string) -> string {
+	sync.guard(&seat.lock)
 	switch {
 	case path == "":
-		return o.folder
+		return seat.folder
 	case path[0] == '/':
 		return path
 	case path == "~" || strings.has_prefix(path, "~/"):
 		return fmt.aprintf("%s%s", os.get_env("HOME", context.temp_allocator), path[1:])
 	}
-	return fmt.aprintf("%s/%s", o.folder, path)
+	return fmt.aprintf("%s/%s", seat.folder, path)
 }
 
 // write_through replaces the file a link leads to, never the link.

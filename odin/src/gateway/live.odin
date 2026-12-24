@@ -1,0 +1,421 @@
+package gateway
+
+import "../../sdk/nc"
+import "../engine"
+import "../history"
+import "../home"
+import "../http"
+import "../organism"
+import "../store"
+import "../wire"
+import "base:runtime"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:sync"
+import "core:thread"
+import "core:time"
+
+// A session nobody follows and nothing runs in is let out of memory after this.
+IDLE_LIMIT :: 30 * time.Second
+// How long an ended background evaluation waits for the others, so that one
+// turn hears of all of them.
+WAKE_WAIT :: 2 * time.Second
+
+// Live is a session in memory, with a thread that runs its turns.
+Live :: struct {
+	g:            ^Gateway,
+	past:         ^history.Session,
+	conversation: engine.Session,
+	seat:         ^organism.Seat,
+	cancel:       http.Cancel,
+	// Commands and followers that hold it. Guarded by Gateway.lock.
+	users:        int,
+
+	// One prompt is admitted at a time, so that the log has them in order.
+	admission:    sync.Mutex,
+	// Held while a turn runs, or while anything else reads or moves the conversation.
+	work:         sync.Mutex,
+	// The provider's settings are to be read again before the next turn. Guarded by work.
+	stale:        bool,
+
+	// Guards the rest.
+	lock:         sync.Mutex,
+	changed:      sync.Cond,
+	followers:    [dynamic]Follower,
+	queue:        [dynamic]Prompt,
+	// Whether a prompt in the queue is to cut in. Read atomically by the turn.
+	steered:      bool,
+	// The turn that runs, from when its prompt is taken until its end is in the log.
+	running:      string,
+	// The same, until everything after the end is done too.
+	working:      bool,
+	// Whether its end was told.
+	told:         bool,
+	// The running turn is to be undone if it ends with nothing said.
+	retract:      bool,
+	// What the answer under way has said so far, for who comes in the middle.
+	said:         strings.Builder,
+	thought:      strings.Builder,
+	used_at:      time.Tick,
+}
+
+@(private)
+Follower :: struct {
+	peer:     ^Peer,
+	sequence: int,
+}
+
+@(private)
+Prompt :: struct {
+	using waiting: history.Waiting,
+	steer:         bool,
+}
+
+// find is the session with that id, loaded if need be. The caller lets it go.
+@(private)
+find :: proc(g: ^Gateway, id: string) -> (live: ^Live, problem: string) {
+	context.allocator = runtime.heap_allocator()
+	sync.guard(&g.lock)
+	if sync.atomic_load(&g.stopping) {
+		return nil, "nodecode is stopping"
+	}
+	if live = g.sessions[id]; live == nil {
+		past: ^history.Session
+		if past, problem = history.open(g.log, id); problem != "" {
+			return nil, problem
+		}
+		if !os.is_directory(past.folder) {
+			return nil, fmt.aprintf("the folder of %s, %s, is not there", id, past.folder)
+		}
+		if live, problem = enliven(g, past); problem != "" {
+			return nil, problem
+		}
+	}
+	live.users += 1
+	return
+}
+
+// hold puts a session that history just made among the others. The caller lets it go.
+@(private)
+hold :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: string) {
+	context.allocator = runtime.heap_allocator()
+	sync.guard(&g.lock)
+	if live, problem = enliven(g, past); problem == "" {
+		live.users += 1
+	}
+	return
+}
+
+@(private)
+let_go :: proc(live: ^Live) {
+	{
+		sync.guard(&live.lock)
+		live.used_at = time.tick_now()
+	}
+	// Last: with no users the session may be gone at any moment.
+	sync.guard(&live.g.lock)
+	live.users -= 1
+}
+
+// enliven loads a session and starts its thread. The caller holds the gateway's lock.
+@(private)
+enliven :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: string) {
+	live = new(Live)
+	live.g, live.past = g, past
+	live.used_at = time.tick_now()
+	s := &live.conversation
+	s.folder = past.folder
+	s.evaluate = organism.eval
+	s.cancel, s.steered = &live.cancel, &live.steered
+	// A gateway outlives many edits of the config, so each session reads its own.
+	h, home_problem := home.open(g.profile)
+	if home_problem == "" {
+		s.provider, home_problem = home.provider(h)
+		s.instructions = home.instructions(h, past.folder)
+	}
+	live.stale = home_problem != ""
+	if !home.captures(h) {
+		past.why_not = "workspace.captures is off in config.jsonc"
+	} else {
+		history.use_copies(past, g.root, &live.cancel.stopped)
+	}
+	live.seat = organism.sit(g.body, past.folder, {data = past, set_state = keep_state, recall = recall}, &live.cancel.stopped)
+	s.seat = live.seat
+	if problem = remember(live); problem != "" {
+		return
+	}
+	waiting: []history.Waiting
+	if waiting, problem = history.queued(past); problem != "" {
+		return
+	}
+	for prompt in waiting {
+		append(&live.queue, Prompt{waiting = prompt})
+	}
+	// Already, so that nobody finds a cut turn's session at rest.
+	live.running = past.turn
+	live.working = past.turn != ""
+	past.watch, past.watcher = on_events, live
+	g.sessions[past.id] = live
+	thread.create_and_start_with_poly_data(live, run_session, runtime.default_context(), .Normal, true)
+	return
+}
+
+// remember reads the conversation and its state from the log.
+@(private)
+remember :: proc(live: ^Live) -> (problem: string) {
+	state: map[string]string
+	if state, problem = history.load(live.past, &live.conversation); problem == "" {
+		organism.restore(live.seat, state)
+	}
+	return
+}
+
+@(private)
+keep_state :: proc(data: rawptr, key, value: string) -> (problem: string) {
+	return history.set_state((^history.Session)(data), key, value)
+}
+
+@(private)
+recall :: proc(data: rawptr, kind: nc.Recall, text: string, seq, limit: int) -> (found, problem: string) {
+	past := (^history.Session)(data)
+	switch kind {
+	case .Session:
+		return history.recall(past, text, seq, limit)
+	case .Entry:
+		return history.entry(past, seq)
+	case .Everywhere:
+		return history.search(past, text, limit)
+	}
+	return "", "there is no such recall"
+}
+
+@(private)
+quiet :: proc(live: ^Live) -> bool {
+	running, _ := organism.background(live.seat)
+	sync.guard(&live.lock)
+	return !live.working && running == 0
+}
+
+// run_session is a session's thread: it takes up a turn that was cut off, then
+// runs what is asked, and wakes the model when background work ends.
+@(private)
+run_session :: proc(live: ^Live) {
+	g := live.g
+	if live.past.turn != "" {
+		run(live, {}, false)
+	}
+	news: time.Tick
+	for {
+		free_all(context.temp_allocator)
+		background, ended := organism.background(live.seat)
+		prompt: Prompt
+		wake, idle: bool
+		{
+			sync.guard(&live.lock)
+			if sync.atomic_load(&g.stopping) {
+				return
+			}
+			if ended == 0 {
+				news = {}
+			} else if news == {} {
+				news = time.tick_now()
+			}
+			switch {
+			case len(live.queue) > 0:
+				prompt = live.queue[0]
+				ordered_remove(&live.queue, 0)
+				sync.atomic_store(&live.steered, len(live.queue) > 0 && live.queue[0].steer)
+			case ended > 0 && (background == 0 || time.tick_since(news) > WAKE_WAIT):
+				wake = true
+				prompt.origin = {turn = history.new_turn(), wake = true}
+				prompt.text = "[a background evaluation ended]"
+			case len(live.followers) == 0 && background == 0 && time.tick_since(live.used_at) > IDLE_LIMIT:
+				idle = true
+			case:
+				// An evaluation's end cannot be signalled: it may be a crash on a thread
+				// that can run nothing any more.
+				sync.cond_wait_with_timeout(&live.changed, &live.lock, 50 * time.Millisecond if background > 0 || ended > 0 else 10 * time.Second)
+				continue
+			}
+			if !idle {
+				live.running, live.working, live.retract = prompt.origin.turn, true, false
+				http.ready(&live.cancel)
+			}
+		}
+		if idle {
+			if unload(live) {
+				return
+			}
+			continue
+		}
+		run(live, prompt, wake)
+	}
+}
+
+@(private)
+run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
+	sync.guard(&live.work)
+	observer := engine.Observer{data = live, part = on_part, notice = on_notice, voided = on_voided}
+	ending: engine.Ending
+	problem := refresh(live)
+	live.told = false
+	if prompt.origin.turn != "" && live.past.turn != "" {
+		// The turn before could not be ended in the log. Nothing goes behind it until it is.
+		_, why := history.refuse(live.past, "", "its end could not be saved")
+		if live.past.turn != "" {
+			problem = why
+		}
+	}
+	switch {
+	case prompt.origin.turn != "" && live.past.turn != "":
+		ending = .Failed
+	case problem != "":
+		live.past.next = prompt.origin
+		ending, problem = history.refuse(live.past, prompt.text, problem)
+	case prompt.origin.turn == "":
+		ending, problem = history.resume(live.past, observer)
+	case:
+		aside := ""
+		if ended := organism.finished(live.seat); ended != "" {
+			aside = fmt.aprintf("<harness kind=\"background\">\n%s</harness>", ended)
+		}
+		live.past.next = prompt.origin
+		ending, problem = history.run(live.past, prompt.text, aside, observer)
+	}
+	// A key may have expired, or the settings been put right since.
+	live.stale = ending == .Failed
+	messages := live.conversation.messages
+	retract: bool
+	{
+		sync.guard(&live.lock)
+		retract = live.retract && ending == .Cancelled && len(messages) > 0 && messages[len(messages) - 1].role == .User
+	}
+	if retract {
+		if _, _, undo_problem := history.undo(live.past); undo_problem == "" {
+			remember(live)
+		}
+	}
+	sync.guard(&live.lock)
+	if !live.told && !sync.atomic_load(&live.g.stopping) {
+		// The log would not take it, so it comes at no place in it.
+		b := strings.builder_make(context.temp_allocator)
+		strings.write_byte(&b, '{')
+		wire.str_member(&b, "detail", problem)
+		strings.write_byte(&b, '}')
+		failure := fact(live.past.id, {turn = live.running}, history.FAILED, strings.to_string(b), prompt.origin.command)
+		broadcast(live, fmt.tprintf(`{{"type":"session_stream_event","frame":%s}}`, failure))
+	}
+	live.running, live.working = "", false
+	live.used_at = time.tick_now()
+}
+
+// refresh reads the provider's settings again after a turn failed. The model
+// the session runs on stays.
+@(private)
+refresh :: proc(live: ^Live) -> (problem: string) {
+	if !live.stale {
+		return ""
+	}
+	h: home.Home
+	if h, problem = home.open(live.g.profile); problem != "" {
+		return
+	}
+	now := live.conversation.provider
+	fresh: home.Provider
+	if fresh, problem = home.provider(h, now.id, now.model); problem != "" {
+		return
+	}
+	if problem = history.learned_window(live.g.log, &fresh); problem == "" {
+		live.conversation.provider = fresh
+	}
+	return
+}
+
+// unload lets a session out of memory unless somebody came for it meanwhile.
+@(private)
+unload :: proc(live: ^Live) -> bool {
+	g := live.g
+	sync.guard(&g.lock)
+	if live.users > 0 {
+		return false
+	}
+	delete_key(&g.sessions, live.past.id)
+	organism.leave(live.seat)
+	history.close(live.past)
+	strings.builder_destroy(&live.said)
+	strings.builder_destroy(&live.thought)
+	delete(live.followers)
+	delete(live.queue)
+	free(live)
+	return true
+}
+
+// broadcast sends a payload to everyone who follows. The caller holds the lock.
+@(private)
+broadcast :: proc(live: ^Live, payload: string, cursor := 0, durable := false) {
+	for &follower in live.followers {
+		follower.sequence += 1
+		send(follower.peer, frame(live.past.id, payload, follower.sequence, cursor, durable))
+	}
+}
+
+// on_events tells of what was just stored.
+@(private)
+on_events :: proc(data: rawptr, events: []store.Event) {
+	live := (^Live)(data)
+	context.allocator = runtime.heap_allocator()
+	sync.guard(&live.lock)
+	for event in events {
+		switch event.kind {
+		case history.ANSWER:
+			strings.builder_reset(&live.said)
+			strings.builder_reset(&live.thought)
+		case history.COMPLETED, history.FAILED, history.CANCELLED:
+			strings.builder_reset(&live.said)
+			strings.builder_reset(&live.thought)
+			// Before it is told: who waited for the end may ask for more at once.
+			live.running, live.told = "", true
+		case history.HEAD_MOVED:
+			broadcast(live, typed("session_resync_required", live.past.id))
+		case history.TITLE:
+			broadcast(live, typed("session_titled", live.past.id, {"title", event.text}))
+		}
+		told := make([dynamic]string, context.temp_allocator)
+		facts(&told, live.past.id, event)
+		for text in told {
+			broadcast(live, fmt.tprintf(`{{"type":"session_stream_event","frame":%s}}`, text), event.seq, true)
+		}
+	}
+}
+
+@(private)
+on_part :: proc(data: rawptr, kind: engine.Part_Kind, text: string) {
+	live := (^Live)(data)
+	sync.guard(&live.lock)
+	switch kind {
+	case .Text:
+		strings.write_string(&live.said, text)
+		broadcast(live, delta(live.running, "text", text))
+	case .Thinking:
+		strings.write_string(&live.thought, text)
+		broadcast(live, delta(live.running, "reasoning", text))
+	case .Call:
+	}
+}
+
+@(private)
+on_voided :: proc(data: rawptr) {
+	live := (^Live)(data)
+	sync.guard(&live.lock)
+	strings.builder_reset(&live.said)
+	strings.builder_reset(&live.thought)
+	broadcast(live, delta(live.running, "stream_reset", ""))
+}
+
+@(private)
+on_notice :: proc(data: rawptr, text: string) {
+	live := (^Live)(data)
+	sync.guard(&live.lock)
+	broadcast(live, typed("organism.note", live.past.id, {"text", text}))
+}
