@@ -4,13 +4,11 @@
 usage: e2e.py BINARY [PART]    (needs `odin` on PATH, or NODECODE_ODIN)
 """
 import base64
-import fcntl
 import hashlib
 import http.client
 import http.server
 import json
 import os
-import pty
 import queue
 import re
 import select
@@ -24,9 +22,17 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import termios
 import threading
 import time
+
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    # pywinpty, the one thing here that Python does not bring.
+    import winpty
+else:
+    import fcntl
+    import pty
+    import termios
 
 BINARY = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -168,29 +174,96 @@ class Account(http.server.BaseHTTPRequestHandler):
             self.answer(state="linked", **Account.grant)
 
 
-class Terminal:
-    def __init__(self, env, folder, *args):
+class Tty:
+    """A program on a terminal of its own."""
+
+    def __init__(self, argv, env, folder, width, height):
+        if WINDOWS:
+            self.process = winpty.PtyProcess.spawn(argv, cwd=folder, env=env, dimensions=(height, width))
+            self.pid = self.process.pid
+            self.came = queue.Queue()
+            threading.Thread(target=self.listen, daemon=True).start()
+            return
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("4H", height, width, 0, 0))
             os.chdir(folder)
-            os.execve(BINARY, [BINARY, "--line", *args], env)
+            os.execve(argv[0], argv, env)
+
+    def listen(self):
+        while True:
+            try:
+                self.came.put(self.process.read(65536).encode())
+            except (EOFError, OSError):
+                self.came.put(b"")
+                return
+
+    def read(self, wait):
+        """What came within the time: None when nothing did, b"" when it is over."""
+        if WINDOWS:
+            try:
+                return self.came.get(timeout=max(wait, 0.001))
+            except queue.Empty:
+                return None
+        if not select.select([self.fd], [], [], wait)[0]:
+            return None
+        try:
+            return os.read(self.fd, 65536)
+        except OSError:
+            return b""
+
+    def write(self, text):
+        if WINDOWS:
+            self.process.write(text)
+        else:
+            os.write(self.fd, text.encode())
+
+    def resize(self, width, height):
+        if WINDOWS:
+            self.process.setwinsize(height, width)
+        else:
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("4H", height, width, 0, 0))
+
+    def wait(self):
+        """How it ended, as its exit status."""
+        if WINDOWS:
+            return self.process.wait()
+        return os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1])
+
+
+def kill(pid):
+    # Python ends a process of Windows whatever the signal is.
+    os.kill(pid, signal.SIGTERM if WINDOWS else signal.SIGKILL)
+
+
+def is_private(path):
+    """Where a mode says who may read a file, it is its owner alone."""
+    return WINDOWS or os.stat(path).st_mode & 0o777 == 0o600
+
+
+class Terminal:
+    def __init__(self, env, folder, *args):
+        self.tty = Tty([BINARY, "--line", *args], env, folder, 200, 50)
         self.seen = ""
 
     def until(self, text, seconds=20):
         deadline = time.time() + seconds
         while text not in self.seen:
-            left = deadline - time.time()
-            if left <= 0 or not select.select([self.fd], [], [], left)[0]:
+            data = self.tty.read(max(0, deadline - time.time()))
+            if data is None:
                 raise AssertionError(f"no {text!r} on the screen:\n{self.seen}")
-            try:
-                self.seen += os.read(self.fd, 65536).decode(errors="replace")
-            except OSError:
+            if not data:
                 raise AssertionError(f"it left before {text!r}:\n{self.seen}")
+            self.seen += data.decode(errors="replace")
         before, _, self.seen = self.seen.partition(text)
         return before
 
     def say(self, line):
-        os.write(self.fd, line.encode() + b"\n")
+        self.tty.write(line + ("\r" if WINDOWS else "\n"))
+
+    def interrupt(self):
+        """Ctrl-C."""
+        self.tty.write("\x03")
 
 
 class Screen:
@@ -200,11 +273,7 @@ class Screen:
 
     def __init__(self, env, folder, *args, width=100, height=30):
         self.width, self.height = width, height
-        self.pid, self.fd = pty.fork()
-        if self.pid == 0:
-            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("4H", height, width, 0, 0))
-            os.chdir(folder)
-            os.execve(BINARY, [BINARY, *args], dict(env, TERM="xterm-256color"))
+        self.tty = Tty([BINARY, *args], dict(env, TERM="xterm-256color"), folder, width, height)
         self.raw = ""
         self.rest = b""
         self.clear()
@@ -215,12 +284,10 @@ class Screen:
 
     def feed(self, wait):
         """Takes what comes within the time. False when nothing did."""
-        if not select.select([self.fd], [], [], wait)[0]:
+        data = self.tty.read(wait)
+        if not data:
             return False
-        try:
-            data = self.rest + os.read(self.fd, 65536)
-        except OSError:
-            return False
+        data = self.rest + data
         # Every frame ends so; the rest of one is on its way.
         end = data.rfind(b"\x1b[?2026l")
         end = end + 8 if end >= 0 else 0
@@ -254,22 +321,19 @@ class Screen:
 
     def keys(self, *keys):
         for key in keys:
-            os.write(self.fd, key.encode())
+            self.tty.write(key)
 
     def resize(self, width, height):
         self.width, self.height = width, height
         self.clear()
-        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("4H", height, width, 0, 0))
+        self.tty.resize(width, height)
 
     def leave(self):
         """What is written once the screen is given back."""
         data = self.rest
-        while True:
-            try:
-                data += os.read(self.fd, 65536)
-            except OSError:
-                break
-        os.waitpid(self.pid, 0)
+        while more := self.tty.read(20):
+            data += more
+        self.tty.wait()
         before, _, after = data.decode().rpartition("\x1b[?1049l")
         assert "\x1b[?2004l" in before and "\x1b[?25h" in before, data
         return after
@@ -384,7 +448,7 @@ def screen(run, env, root):
     term.keys(evaluate('nc.sh("touch started; sleep 20")') + "\r")
     while not os.path.exists(os.path.join(work, "started")):
         term.feed(0.05)
-    os.kill(organism(root), signal.SIGKILL)
+    kill(organism(root))
     term.until("heard: [interrupted")
     term.keys("\x04")
     said = term.leave().split()
@@ -393,7 +457,7 @@ def screen(run, env, root):
     # A signal ends it, and the terminal is given back all the same.
     term = Screen(env, work, "resume", said[4])
     term.until("heard: [interrupted")
-    os.kill(term.pid, signal.SIGTERM)
+    os.kill(term.tty.pid, signal.SIGTERM)
     assert term.leave() == ""
 
 
@@ -471,8 +535,8 @@ def sessions(run, env, root):
     term.say(evaluate('nc.sh("touch started; sleep 20")'))
     while read("started") is None:
         time.sleep(0.05)
-    os.kill(term.pid, signal.SIGKILL)
-    os.waitpid(term.pid, 0)
+    kill(term.tty.pid)
+    term.tty.wait()
     assert ", unfinished" in run("sessions").stdout
     asked = len(Provider.asked)
     term = Terminal(env, work, "-c")
@@ -486,7 +550,7 @@ def sessions(run, env, root):
     term.say(evaluate('nc.sh("touch started; sleep 20")'))
     while read("started") is None:
         time.sleep(0.05)
-    os.kill(organism(root), signal.SIGKILL)
+    kill(organism(root))
     term.until("the organism went")
     term.until("heard: [interrupted")
     term.until("› ")
@@ -511,9 +575,9 @@ def sessions(run, env, root):
     assert "[history evicted: seq " in prompts()[0], prompts()
     window = prompts()
     Provider.most = 1000
-    os.kill(term.pid, signal.SIGINT)
+    term.interrupt()
     term.until(f"To resume: nodecode-odin resume {fork}")
-    os.waitpid(term.pid, 0)
+    term.tty.wait()
     again = run("resume", fork, stdin="again")
     assert again.stdout.strip() == "heard: again", again
     assert prompts() == window + ["again"], (prompts(), window)
@@ -527,6 +591,10 @@ def sessions(run, env, root):
 
 def organism(root):
     """The pid of the process that serves the home."""
+    if WINDOWS:
+        # Python has no Unix sockets there. The log's owner writes itself down.
+        with open(os.path.join(root, ".nodecode/odin/history.db.locks")) as f:
+            return int(f.read(20).strip("\0"))
     with socket.socket(socket.AF_UNIX) as s:
         s.connect(os.path.join(root, ".nodecode/odin/gateway.sock"))
         return json.loads(s.makefile().readline())["payload"]["pid"]
@@ -576,8 +644,13 @@ def ended(root):
         time.sleep(0.02)
 
 
+def stop(process, how=signal.SIGTERM):
+    """Asks a gateway to end. Windows has Ctrl-Break for that."""
+    process.send_signal(signal.CTRL_BREAK_EVENT if WINDOWS else how)
+
+
 def serving(env):
-    process = subprocess.Popen([BINARY, "serve"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    process = subprocess.Popen([BINARY, "serve"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0)
     STARTED.append(process)
     return process
 
@@ -815,8 +888,7 @@ def service(run, env, root):
     assert f"process {first.pid} serves" in second.stderr.readline()
     assert run(stdin="hello").returncode == 0
     assert organism(root) == first.pid
-    socket_mode = os.stat(os.path.join(root, ".nodecode/odin/gateway.sock")).st_mode & 0o777
-    assert socket_mode == 0o600, oct(socket_mode)
+    assert is_private(os.path.join(root, ".nodecode/odin/gateway.sock"))
 
     # Prompts side by side, each in a session of its own.
     pipes = [subprocess.Popen([BINARY], env=env, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(6)]
@@ -835,7 +907,7 @@ def service(run, env, root):
     program.say(type="start_turn", command_id="queued", request={"prompt": "in line"})
     program.until(result("queued"))
     started = time.time()
-    first.send_signal(signal.SIGTERM)
+    stop(first)
     assert first.wait(10) == 0 and time.time() - started < 5
     assert program.process.wait(10) == 1
     assert " serves " in second.stdout.readline()
@@ -844,7 +916,7 @@ def service(run, env, root):
         assert time.time() < deadline
         time.sleep(0.1)
     assert session in run("sessions").stdout
-    second.send_signal(signal.SIGINT)
+    stop(second, signal.SIGINT)
     assert second.wait(10) == 0
 
 
@@ -881,7 +953,7 @@ def shell(run, env, root):
             while not os.path.exists(os.path.join(root, "began")):
                 time.sleep(0.05)
         started = time.time()
-        os.kill(term.pid, signal.SIGINT)
+        term.interrupt()
         term.until("stopped", 5)
         term.until("› ")
         assert time.time() - started < 4
@@ -895,7 +967,7 @@ def shell(run, env, root):
     assert calls == results and len(calls) == 2, history
     assert "command_greet" in history[0]["content"]
     term.say("/quit")
-    assert os.waitpid(term.pid, 0)[1] == 0
+    assert term.tty.wait() == 0
 
     # The shell was the last client, so the organism ends too.
     ended(root)
@@ -980,7 +1052,7 @@ def models(run, env, root):
     with open(os.path.join(root, ".nodecode/config.jsonc")) as f:
         assert f.read() == config.replace('"model": "m"}},', '"model": "thinker"}},')
     term.say("/quit")
-    os.waitpid(term.pid, 0)
+    term.tty.wait()
     assert run(stdin="hello").returncode == 0
     assert Provider.asked[-1]["model"] == "thinker" and "reasoning_effort" not in Provider.asked[-1]
 
@@ -1004,7 +1076,7 @@ def login(run, env, root):
     auth = json.loads(read("auth.json"))
     assert {id: saved["key"] for id, saved in auth["api_keys"].items()} == {"nodecode": "granted", "nodecode-free": "gratis"}, auth
     assert auth["machine_link"] == {"request": "0" * 36, "poll": "proof"}
-    assert os.stat(os.path.join(home, "auth.json")).st_mode & 0o777 == 0o600
+    assert is_private(os.path.join(home, "auth.json"))
     # The default that was there stays, and so does what a person wrote around it.
     assert "// a comment" in read("config.jsonc") and '"model": "m"' in read("config.jsonc") and "https://api.test/v1" in read("config.jsonc")
     # The next one hands over no free key, so the old one goes.
@@ -1057,7 +1129,7 @@ def forks(run, env, root):
     while sum("[fork " in json.dumps(body["messages"][-1]) and "slow" in json.dumps(body["messages"][-1]) for body in Provider.asked) < 2:
         assert time.time() - started < 15
         time.sleep(0.02)
-    os.kill(term.pid, signal.SIGINT)
+    term.interrupt()
     term.until("stopped", 4)
     term.until("› ")
     term.say("/sessions")
@@ -1066,7 +1138,7 @@ def forks(run, env, root):
     # A fork is a session to go on with, but not the one last used.
     fork = re.search(r"s-fork-\w+", listed)[0]
     term.say("/quit")
-    os.waitpid(term.pid, 0)
+    term.tty.wait()
     assert "heard: on" in run("resume", fork, stdin="on").stdout
     term = Terminal(env, root, "-c")
     term.until("ow one")
@@ -1075,7 +1147,7 @@ def forks(run, env, root):
     term.say(evaluate('nc.fork("sl" + "ow three")'))
     while "slow three" not in json.dumps(Provider.asked[-1]["messages"][-1]):
         time.sleep(0.02)
-    os.kill(organism(root), signal.SIGKILL)
+    kill(organism(root))
     term.until("looking for it")
     time.sleep(0.5)
     third = [line for line in run("sessions").stdout.split("\n") if "slow three" in line]
@@ -1515,7 +1587,7 @@ def telegram(run, env, root):
     done = run("gateway", "setup", "telegram", stdin="77:good\n")
     assert done.returncode == 0 and "connected as @nc_bot" in done.stdout, done
     secret = os.path.join(root, ".nodecode/odin/channels/telegram.token")
-    assert os.stat(secret).st_mode & 0o777 == 0o600
+    assert is_private(secret)
     with open(os.path.join(root, ".nodecode/config.jsonc")) as f:
         assert "77:good" not in f.read()
 
@@ -1773,7 +1845,7 @@ report :: proc(args: string) -> string { return "the lamp is lit" }
     Hub.cells = [{"name": "greeter", "description": "Greets.", "git": "https://cells.test/greeter", "commit": commit},
                  {"name": "liar", "description": "Something else.", "git": "https://cells.test/greeter", "commit": commit}]
     term.say("/quit")
-    os.waitpid(term.pid, 0)
+    term.tty.wait()
     env.update(NODECODE_HUB_INDEX=f"http://127.0.0.1:{server.server_port}/index", NODECODE_COMMUNITY_INDEX=f"http://127.0.0.1:{server.server_port}/community")
     looked = run("add", "nc://greeter")
     assert looked.returncode == 1 and commit in looked.stdout and "nothing is installed" in looked.stdout, looked
@@ -1862,7 +1934,7 @@ def questions(run, env, root):
     term.until("heard: true")
     term.until("› ")
     term.say("/quit")
-    os.waitpid(term.pid, 0)
+    term.tty.wait()
 
     # The full screen puts it up by itself; the row stands over the footer.
     term = Screen(env, root)
@@ -1893,7 +1965,7 @@ def questions(run, env, root):
     term.gone("on · Lights up.")
     term.keys("/lam")
     term.until("/lamp")
-    os.kill(term.pid, signal.SIGTERM)
+    os.kill(term.tty.pid, signal.SIGTERM)
     term.leave()
 
 
@@ -1975,7 +2047,7 @@ class Systemd:
         open(os.path.join(self.state, "stopped"), "w").close()
         if os.path.exists(os.path.join(self.state, "pid")):
             try:
-                os.kill(self.kept(), signal.SIGKILL)
+                kill(self.kept())
             except ProcessLookupError:
                 pass
 
@@ -2262,7 +2334,7 @@ def web(run, env, root):
     port, token = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/web/#t=([0-9a-f]{64})&in=\S+", address).groups()
     port = int(port)
     kept = os.path.join(root, ".nodecode/odin/web.json")
-    assert os.stat(kept).st_mode & 0o777 == 0o600
+    assert is_private(kept)
 
     status, headers, body = fetch(port)
     assert status == 200 and "<title>nodecode</title>" in body and token not in body
@@ -2302,7 +2374,7 @@ def web(run, env, root):
     browse(env, address)
     # The next organism has it at the same place.
     first = organism(root)
-    os.kill(first, signal.SIGKILL)
+    kill(first)
     deadline = time.time() + 20
     while True:
         try:
@@ -2527,7 +2599,7 @@ def remote(run, env, root):
     assert relay.origin + "/" in said and "█" in said, said
     path, hello = relay.dialled(1)
     assert path.startswith("/line?hint=") and "machine" not in hello
-    assert os.stat(kept).st_mode & 0o777 == 0o600
+    assert is_private(kept)
     assert reports.get(timeout=20) == ("/api/link/r-1", "Bearer FAKE-poll", {"relay": "box-1"})
 
     # A stranger gets the page that asks, and no more of this machine.
@@ -2622,7 +2694,7 @@ def remote(run, env, root):
     watcher.until(lambda m: "takes a new address" in m["payload"].get("text", ""))
 
     # Kept on by the next organism; and off is off.
-    os.kill(served.pid, signal.SIGKILL)
+    kill(served.pid)
     served.wait()
     assert " serves " in serving(env).stdout.readline()
     relay.dialled(before + 3)
@@ -2753,7 +2825,7 @@ def imports(run, env, root):
     with open(os.path.join(base, "auth.json")) as f:
         keys = {id: entry["key"][len(FAKE):] for id, entry in json.load(f)["api_keys"].items()}
     assert keys == {"openrouter": "3", "subrouter-1": "1", "anthropic": "6", "acmeprivate": "8"}, keys
-    assert os.stat(os.path.join(base, "auth.json")).st_mode & 0o777 == 0o600
+    assert is_private(os.path.join(base, "auth.json"))
     with open(os.path.join(base, "config.jsonc")) as f:
         config = f.read()
     assert '"subrouter-1": {"sdk": "openai-completions", "base_url": "https://ai.example.test/v1"' in config and "// a comment" in config, config

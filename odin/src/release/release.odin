@@ -67,7 +67,12 @@ install_of :: proc(program: string) -> (i: Install, ok: bool) {
 
 // current is the label of the release that runs from now on.
 current :: proc(root: string) -> string {
-	label, err := os.read_link(fmt.tprintf("%s/current", root), context.temp_allocator)
+	target, err := os.read_link(fmt.tprintf("%s/current", root), context.temp_allocator)
+	label := target
+	when ODIN_OS == .Windows {
+		// A junction leads to a whole path.
+		_, label = os.split_path(target)
+	}
 	return label if err == nil && is_label(label) else ""
 }
 

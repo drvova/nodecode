@@ -113,15 +113,15 @@ resolved :: proc(path: string) -> string {
 
 // link has a path lead to what is at another, which both then share.
 link :: proc(at, to: string) -> (problem: string) {
-	err := os.symlink(resolved(at), to)
-	if err != nil && ODIN_OS == .Windows {
-		// An account there may make no link unless it was given the right to.
+	if sys.link(resolved(at), to) {
+		return ""
+	}
+	when ODIN_OS == .Windows {
+		// Better a copy than none, where an account may make no link to a file.
 		return copy_tree(resolved(at), to)
+	} else {
+		return fmt.aprintf("%s cannot be linked to %s", to, at)
 	}
-	if err != nil {
-		return fmt.aprintf("%s cannot be linked to %s: %v", to, at, err)
-	}
-	return ""
 }
 
 copy_tree :: proc(at, to: string) -> (problem: string) {

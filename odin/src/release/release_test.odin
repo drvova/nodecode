@@ -1,6 +1,7 @@
 package release
 
 import "../wire"
+import "../sys"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -40,7 +41,7 @@ test_install_is_known_by_its_layout :: proc(t: ^testing.T) {
 	// Unpacked by hand, it is no install.
 	_, ok := install_of(program)
 	testing.expect(t, !ok)
-	os.symlink("abc", fmt.tprintf("%s/current", root))
+	sys.link("abc" if ODIN_OS != .Windows else fmt.tprintf("%s/abc", root), fmt.tprintf("%s/current", root))
 	i: Install
 	i, ok = install_of(program)
 	testing.expect(t, ok)
@@ -82,7 +83,7 @@ test_poller_only_says_what_is_not_its_to_do :: proc(t: ^testing.T) {
 	defer os.remove_all(root)
 	i := Install{root, {"abc", 100}}
 	place(t, fmt.tprintf("%s/abc/release", root), "abc 100\n")
-	os.symlink("abc", fmt.tprintf("%s/current", root))
+	sys.link("abc" if ODIN_OS != .Windows else fmt.tprintf("%s/abc", root), fmt.tprintf("%s/current", root))
 	pointer := fmt.tprintf("%s/%s-stable-%s", root, PROGRAM, PLATFORM)
 	s := Settings{.Auto, "stable", fmt.tprintf("file://%s", root), 30}
 

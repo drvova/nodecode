@@ -323,3 +323,8 @@ browser :: proc(address: string) -> []string {
 PICTURE_READERS := [][]string{{"wl-paste", "-t", "image/png"}, {"xclip", "-selection", "clipboard", "-t", "image/png", "-o"}}
 // What a message adds, since there may be none of them.
 NO_READER :: ", or neither wl-paste nor xclip to read it"
+
+// link has the path `to` lead to `at`, a whole path to what is there.
+link :: proc(at, to: string) -> bool {
+	return os.symlink(at, to) == nil
+}

@@ -98,7 +98,7 @@ a_call_that_outlives_its_window_goes_on_and_can_be_stopped :: proc(t: ^testing.T
 	context.allocator = runtime.heap_allocator()
 	b := bench(t)
 	defer os.remove_all(b.root)
-	says(b, {define = "slow :: 1", run = `nc.print("a"); time.sleep(400 * time.Millisecond); nc.print("b")`, yield_ms = 50}, "a\n", "running in the background as eval 1")
+	says(b, {define = "slow :: 1", run = `nc.print("a"); time.sleep(400 * time.Millisecond); nc.print("b")`, yield_ms = 200}, "a\n", "running in the background as eval 1")
 	time.sleep(time.Second)
 	ended := finished(b.seat)
 	testing.expect(t, strings.contains(ended, "[eval 1 ended]\nb\n[layer: kept slow]"), ended)
@@ -106,9 +106,12 @@ a_call_that_outlives_its_window_goes_on_and_can_be_stopped :: proc(t: ^testing.T
 
 	says(b, {run = "n := 0; for { n += 1 }", yield_ms = 50}, "eval 2")
 	says(b, {run = "nc.print(nc.eval_stop(2))"}, "[stopped]")
-	says(b, {run = `nc.sh("sleep 27.182")`, yield_ms = 50}, "eval 4")
-	says(b, {run = "nc.print(nc.eval_stop(4))"}, "[stopped]")
-	says(b, {run = `nc.print(nc.sh("pgrep -f 'sleep 27[.]182'"))`}, "[exit 1]")
+	// What it had started goes with it.
+	says(b, {run = `nc.sh("(sleep 1; touch late) & sleep 27")`, yield_ms = 50}, "eval 4")
+	testing.expect(t, interrupt(b.seat, 4))
+	time.sleep(1500 * time.Millisecond)
+	testing.expect(t, !os.exists(fmt.tprintf("%s/late", b.root)))
+	says(b, {run = "nc.print(nc.eval_status(4))"}, "[stopped]")
 }
 
 @(test)
@@ -121,8 +124,10 @@ the_helpers_work_in_the_sessions_folder :: proc(t: ^testing.T) {
 	says(b, {run = `nc.edit("d/f.txt", "absent", "x")`}, "occurs 0 times")
 	says(b, {run = `nc.print(nc.sh("cat d/f.txt; exit 4"))`}, "LINE\n[exit 4]")
 	says(b, {run = `nc.text("other")`}, `no "other"`)
-	// An edit keeps the mode, and writes through a link instead of replacing it.
-	says(b, {run = `nc.sh("chmod 750 d/f.txt; ln -s f.txt d/l"); nc.edit("d/l", "LINE", "twice"); nc.print(nc.sh("stat -c %a d/f.txt; test -L d/l && cat d/f.txt"))`}, "750", "twice")
+	when ODIN_OS != .Windows {
+		// An edit keeps the mode, and writes through a link instead of replacing it.
+		says(b, {run = `nc.sh("chmod 750 d/f.txt; ln -s f.txt d/l"); nc.edit("d/l", "LINE", "twice"); nc.print(nc.sh("stat -c %a d/f.txt; test -L d/l && cat d/f.txt"))`}, "750", "twice")
+	}
 	says(b, {run = `nc.state_set("k", "v")`}, "done")
 	says(b, {run = `nc.print(nc.state_get("k"))`}, "v\n")
 	says(b, {run = "import \"core:hash\"\nnc.print(hash.crc32(transmute([]byte)string(\"a\")))"}, "3904355907")

@@ -6,6 +6,10 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 
+// A name as odd as the system lets one be.
+@(private = "file")
+ODD :: "dir/deep name" when ODIN_OS == .Windows else "dir/deep name\n"
+
 @(private = "file")
 put :: proc(folder, name, text: string) {
 	path := fmt.tprintf("%s/%s", folder, name)
@@ -31,7 +35,7 @@ a_turn_is_reverted_and_nobody_elses_work_is_touched :: proc(t: ^testing.T) {
 	put(w, "gone", "was here")
 	put(w, "both", "mine")
 	put(w, "swap", "a file")
-	put(w, "dir/deep name\n", "x")
+	put(w, ODD, "x")
 
 	f, problem := open(root, w, nil)
 	testing.expect_value(t, problem, "")
@@ -45,7 +49,7 @@ a_turn_is_reverted_and_nobody_elses_work_is_touched :: proc(t: ^testing.T) {
 	put(w, "new/file", "n")
 	os.remove(fmt.tprintf("%s/swap", w))
 	put(w, "swap/inside", "s")
-	put(w, "dir/deep name\n", "y")
+	put(w, ODD, "y")
 	end, problem = capture(f, "t/end")
 	testing.expect_value(t, problem, "")
 
@@ -64,7 +68,7 @@ a_turn_is_reverted_and_nobody_elses_work_is_touched :: proc(t: ^testing.T) {
 	testing.expect_value(t, got(w, "other"), "someone's")
 	testing.expect_value(t, got(w, "new/file"), "(absent)")
 	testing.expect_value(t, got(w, "swap"), "a file")
-	testing.expect_value(t, got(w, "dir/deep name\n"), "x")
+	testing.expect_value(t, got(w, ODD), "x")
 
 	// Forward again, as redo goes.
 	put(w, "both", "mine")

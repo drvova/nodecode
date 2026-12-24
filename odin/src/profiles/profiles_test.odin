@@ -51,7 +51,7 @@ test_profiles :: proc(t: ^testing.T) {
 	testing.expect(t, !os.exists(fmt.tprintf("%s/odin/cells/own", work)) && !os.exists(fmt.tprintf("%s/odin/layer", work)))
 	put(t, work, "odin/memory/b.md", "too")
 	testing.expect_value(t, get(own, "odin/memory/b.md"), "too")
-	testing.expect(t, is_our_command("work"))
+	testing.expect(t, is_our_command("work") == (ODIN_OS != .Windows))
 
 	says(t, own, {"create", "fork", "--clone-all"}, 0, "a fork of default")
 	fork := home.root_of("fork")
@@ -99,13 +99,15 @@ test_profiles :: proc(t: ^testing.T) {
 	says(t, own, {"import", whole, "--name", "full"}, 0, "imported full")
 	testing.expect_value(t, get(home.root_of("full"), "secrets/providers.a.api_key"), "sk-1\n")
 	info, _ := os.stat(whole, context.temp_allocator)
-	testing.expect_value(t, info.mode, os.Permissions{.Read_User, .Write_User})
+	testing.expect_value(t, info.mode if ODIN_OS != .Windows else {.Read_User, .Write_User}, os.Permissions{.Read_User, .Write_User})
 
 	says(t, own, {"delete", "default", "--yes"}, 1, "not deleted")
 	says(t, work, {"delete", "work", "--yes"}, 1, "this runs in")
 	says(t, own, {"delete", "work"}, 1, "--yes says")
-	put(t, user, ".config/systemd/user/nodecode-gateway-work.service", "")
-	says(t, own, {"delete", "work", "--yes"}, 1, "gateway off")
+	when ODIN_OS != .Windows {
+		put(t, user, ".config/systemd/user/nodecode-gateway-work.service", "")
+		says(t, own, {"delete", "work", "--yes"}, 1, "gateway off")
+	}
 	os.remove(fmt.tprintf("%s/.config/systemd/user/nodecode-gateway-work.service", user))
 	put(t, own, "secrets/profiles.work.web", "x")
 	says(t, own, {"delete", "work", "--yes"}, 0, "deleted work")

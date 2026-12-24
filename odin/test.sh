@@ -18,7 +18,10 @@ export XDG_CACHE_HOME="$work/cache"
 ./build.sh
 status=0
 declare -A jobs
-for package in wire home proc_run http web link store snapshot knowledge hub channel release profiles service adopt engine organism port history client tui; do
+packages="wire home proc_run http web link store snapshot knowledge hub channel release profiles adopt engine organism port history client tui"
+# systemd runs the service, so on Windows there is none to test.
+[ -n "$suffix" ] || packages="$packages service"
+for package in $packages; do
     (
         "$odin" build "src/$package" -build-mode:test -vet -out:"$work/$package$suffix"
         "$work/$package"

@@ -262,10 +262,11 @@ a_cell_from_the_hub_is_checked_before_it_is_here :: proc(t: ^testing.T) {
 	_ = os.write_entire_file(fmt.tprintf("%s/tools/lsp/lsp.odin", far), "package lsp\ncommand_lsp :: proc(args: string) -> string { return \"ok\" }\n")
 	vcs.commit(far, "one")
 	first := vcs.head(far)
-	os.symlink("/etc/passwd", fmt.tprintf("%s/tools/lsp/link", far))
-	vcs.commit(far, "two")
+	// As git has a link, which not every system would let this make.
+	to, _ := vcs.git(far, "hash-object", "-w", "tools/lsp/cell.json")
+	vcs.git(far, "update-index", "--add", "--cacheinfo", fmt.tprintf("120000,%s,tools/lsp/link", to))
+	vcs.git(far, "commit", "-q", "-m", "two")
 	second := vcs.head(far)
-	os.remove(fmt.tprintf("%s/tools/lsp/link", far))
 	os.rename(fmt.tprintf("%s/tools/lsp", far), fmt.tprintf("%s/tools/old", far))
 	vcs.commit(far, "three")
 

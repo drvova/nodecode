@@ -32,7 +32,7 @@ the_log_keeps_events_whole_or_not_at_all :: proc(t: ^testing.T) {
 	testing.expect_value(t, found[0].text, odd)
 	testing.expect_value(t, found[1].turn, "")
 	info, _ := os.stat(path, context.allocator)
-	testing.expect_value(t, info.mode, os.Permissions{.Read_User, .Write_User})
+	testing.expect_value(t, info.mode if ODIN_OS != .Windows else {.Read_User, .Write_User}, os.Permissions{.Read_User, .Write_User})
 
 	testing.expect_value(t, script(s, "pragma user_version = 99"), "")
 	close(s)

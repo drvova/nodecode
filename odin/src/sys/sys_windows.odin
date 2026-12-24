@@ -511,3 +511,43 @@ browser :: proc(address: string) -> []string {
 PICTURE_READERS := [][]string{{"powershell", "-NoProfile", "-STA", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $i = [Windows.Forms.Clipboard]::GetImage(); if ($i) { $m = New-Object IO.MemoryStream; $i.Save($m, 'Png'); $o = [Console]::OpenStandardOutput(); $m.WriteTo($o); $o.Flush() }"}}
 // What a message adds, since there may be none of them.
 NO_READER :: ""
+
+// link has the path `to` lead to `at`, a whole path to what is there. A
+// junction does it for a folder. For a file it takes a right that few accounts
+// have, or developer mode.
+link :: proc(at, to: string) -> bool {
+	if !os.is_directory(at) {
+		UNPRIVILEGED :: 2
+		return bool(win.CreateSymbolicLinkW(wide(native(to)), wide(native(at)), UNPRIVILEGED))
+	}
+	if os.make_directory(to) != nil {
+		return false
+	}
+	Mount_Point :: struct #packed {
+		tag:                                                 u32,
+		size, reserved:                                      u16,
+		target_at, target_size, printed_at, printed_size:    u16,
+	}
+	target := win.utf8_to_utf16(fmt.tprintf(`\??\%s`, native(at)), context.temp_allocator)
+	length := len(target) * 2
+	// After the head the target and an empty text to print, each with its end.
+	data := make([]u8, size_of(Mount_Point) + length + 4, context.temp_allocator)
+	(^Mount_Point)(raw_data(data))^ = {
+		tag         = win.IO_REPARSE_TAG_MOUNT_POINT,
+		size        = u16(len(data) - 8),
+		target_size = u16(length),
+		printed_at  = u16(length + 2),
+	}
+	copy(data[size_of(Mount_Point):], slice.to_bytes(target))
+	handle := win.CreateFileW(wide(native(to)), win.GENERIC_WRITE, 0, nil, win.OPEN_EXISTING, win.FILE_FLAG_BACKUP_SEMANTICS | win.FILE_FLAG_OPEN_REPARSE_POINT, nil)
+	made := false
+	if handle != win.INVALID_HANDLE_VALUE {
+		said: win.DWORD
+		made = bool(win.DeviceIoControl(handle, win.FSCTL_SET_REPARSE_POINT, raw_data(data), win.DWORD(len(data)), nil, 0, &said, nil))
+		win.CloseHandle(handle)
+	}
+	if !made {
+		os.remove(to)
+	}
+	return made
+}

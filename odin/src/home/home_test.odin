@@ -172,7 +172,7 @@ settings_are_saved_in_their_owners_words :: proc(t: ^testing.T) {
 	data, _ := os.read_entire_file(file, context.temp_allocator)
 	testing.expect(t, strings.has_prefix(string(data), "{ // mine\n  \"theme\": \"x\",\n  \"general\""), string(data))
 	info, _ := os.stat(file, context.temp_allocator)
-	testing.expect_value(t, info.mode, os.Permissions{.Read_User, .Write_User})
+	testing.expect_value(t, info.mode if ODIN_OS != .Windows else {.Read_User, .Write_User}, os.Permissions{.Read_User, .Write_User})
 	_ = os.write_entire_file(file, "{ broken")
 	testing.expect(t, choose_default(h, "maker", "big") != "")
 }
