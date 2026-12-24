@@ -2647,6 +2647,8 @@ class Relay:
 
     def fetch(self, path, method="GET", **headers):
         connection = http.client.HTTPSConnection("localhost", int(self.origin.rsplit(":", 1)[1]), timeout=8, context=ssl.create_default_context(cafile=self.certificate))
+        # Windows would try the name's IPv6 address for two seconds first.
+        connection._create_connection = lambda address, *more: socket.create_connection(("127.0.0.1", address[1]), *more)
         connection.request(method, path, headers=headers)
         answer = connection.getresponse()
         return answer.status, dict((k.lower(), v) for k, v in answer.getheaders()), answer.read().decode()
@@ -2704,11 +2706,12 @@ def remote(run, env, root):
     assert is_private(kept)
     assert reports.get(timeout=20) == ("/api/link/r-1", "Bearer FAKE-poll", {"relay": "box-1"})
 
-    for n in range(150):  # PROBE
+    for n in range(700):  # PROBE
         try:
             assert relay.fetch("/web/app.js")[0] == 401
         except OSError:
             print("PROBE hung at", n, flush=True)
+            faulthandler.dump_traceback(all_threads=True)
             if WINDOWS:
                 cdb = "C:/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
                 print(subprocess.run([cdb, "-p", str(served.pid), "-y", os.path.dirname(BINARY), "-lines", "-c", "~*k 14; qd"], text=True, capture_output=True, timeout=60, errors="replace").stdout[-13000:], flush=True)
