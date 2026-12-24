@@ -37,7 +37,7 @@ read_messages :: proc(data: rawptr, handle: proc(data: rawptr, id, method: strin
 			respond_error("null", PARSE_ERROR, "not JSON")
 			continue
 		}
-		if wire.object(message) == nil {
+		if !wire.is_object(message) {
 			respond_error("null", INVALID_REQUEST, "a message is one JSON object")
 			continue
 		}

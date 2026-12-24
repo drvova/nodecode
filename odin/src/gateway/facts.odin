@@ -27,7 +27,8 @@ facts :: proc(out: ^[dynamic]string, session: string, event: store.Event) {
 		append(out, fact(session, event, history.STARTED, strings.to_string(b), wire.str(about, "command-id")))
 		b = strings.builder_make(context.temp_allocator)
 		strings.write_string(&b, `{"message":{"role":"user"`)
-		wire.str_member(&b, "content", event.text)
+		images := len(wire.array(about, "images"))
+		wire.str_member(&b, "content", event.text if event.text != "" || images == 0 else fmt.tprintf("[%d images]", images))
 		strings.write_byte(&b, '}')
 		if wake {
 			wire.raw_member(&b, "wake", "true")

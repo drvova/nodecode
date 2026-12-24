@@ -56,6 +56,12 @@ object :: proc(value: Value, path: ..string) -> json.Object {
 	return at(value, ..path).(json.Object) or_else nil
 }
 
+// is_object tells {} from what is no object. object reads both as nothing.
+is_object :: proc(value: Value, path: ..string) -> (ok: bool) {
+	_, ok = at(value, ..path).(json.Object)
+	return
+}
+
 // quote writes text as a JSON string. A byte that is not UTF-8 becomes U+FFFD:
 // tool output is arbitrary bytes, and one bad byte would refuse the request.
 quote :: proc(b: ^strings.Builder, text: string) {

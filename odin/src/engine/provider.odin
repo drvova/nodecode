@@ -7,6 +7,8 @@ import "core:fmt"
 import "core:math/rand"
 import "core:strconv"
 import "core:strings"
+import "core:sync"
+import "core:thread"
 import "core:time"
 
 BASE_DELAY :: 200 * time.Millisecond
@@ -30,16 +32,18 @@ Attempt :: struct {
 	message:     Message,
 	usage:       Usage,
 	finish:      Finish,
+	trouble:     home.Trouble,
 }
 
 // ask sends the conversation and returns the model's answer, retrying what
 // may pass. A stream that fails is asked again whole. The two budgets multiply,
 // as src/engine/provider.lisp's do: each stream attempt has its own requests.
+// An answer that has not begun after first_token is given up at once; 0 waits.
 @(private)
-ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer) -> (answer: Attempt, problem: string) {
+ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer, first_token: time.Duration = 0) -> (answer: Attempt, problem: string) {
 	request_failures, stream_failures := 0, 0
 	for {
-		answer = attempt(p, system, messages, cancel, observer)
+		answer = attempt(p, system, messages, cancel, observer, first_token)
 		count, budget: int
 		switch answer.outcome {
 		case .Answered, .Cancelled:
@@ -52,7 +56,10 @@ ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http
 			request_failures = 0
 			count, budget = stream_failures, p.stream_retries
 		}
-		if !retryable(answer.status) || count > budget {
+		if learn_off(p, answer) {
+			continue
+		}
+		if !retryable(answer.status) || count > budget || answer.trouble == .Slow_Start {
 			return answer, answer.detail
 		}
 		delay := retry_delay(count, answer.status, answer.retry_after)
@@ -113,18 +120,19 @@ pause :: proc(duration: time.Duration, cancel: ^http.Cancel) -> bool {
 }
 
 @(private)
-attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer) -> (result: Attempt) {
-	answer := Assembly{observer = observer}
+attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer, first_token: time.Duration) -> (result: Attempt) {
+	answer := Assembly{observer = observer, guard = {level = p.watch}}
 	defer assembly_destroy(&answer)
 	events := Events{answer = &answer}
 	defer events_destroy(&events)
 
-	body, prefix: string
+	body: string
+	url := p.endpoint
+	prefix := thinking_prefix(p, system)
 	headers := make([dynamic]http.Header, context.temp_allocator)
 	append(&headers, http.Header{"Content-Type", "application/json"}, http.Header{"Accept", "text/event-stream"}, http.Header{"User-Agent", "nodecode-odin"})
 	switch p.dialect {
 	case .Anthropic:
-		prefix = thinking_prefix(p, system)
 		body = anthropic_body(p, system, messages, prefix)
 		events.handle = anthropic_event
 		append(&headers, http.Header{"x-api-key", p.key}, http.Header{"anthropic-version", "2023-06-01"})
@@ -132,22 +140,56 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 		body = completions_body(p, system, messages)
 		events.handle = completions_event
 		append(&headers, http.Header{"Authorization", fmt.tprintf("Bearer %s", p.key)})
+	case .Openai_Responses:
+		body = responses_body(p, system, messages, prefix)
+		events.handle = responses_event
+		append(&headers, http.Header{"Authorization", fmt.tprintf("Bearer %s", p.key)})
+	case .Google:
+		url = google_url(p)
+		body = google_body(p, system, messages, prefix)
+		events.handle = google_event
+		append(&headers, http.Header{"x-goog-api-key", p.key})
+	}
+	if at, ok := http.parse_url(url); ok && (at.host == "openrouter.ai" || strings.has_suffix(at.host, ".openrouter.ai")) {
+		// It lists the programs its traffic comes from.
+		append(&headers, http.Header{"HTTP-Referer", "https://nodecode.ai"}, http.Header{"X-OpenRouter-Title", "NODECODE"}, http.Header{"X-OpenRouter-Categories", "cli-agent,personal-agent"})
 	}
 	defer delete(body)
 
+	own: http.Cancel
+	cancel := cancel if cancel != nil else &own
+	late := Late{cancel = cancel, limit = first_token}
+	if first_token > 0 {
+		events.begun = &late.begun
+		late.watcher = thread.create_and_start_with_poly_data(&late, cut_when_late)
+	}
 	response := http.send({
-		method = "POST", url = p.endpoint, headers = headers[:], body = body, proxy = p.proxy,
+		method = "POST", url = url, headers = headers[:], body = body, proxy = p.proxy,
 		idle = p.idle, cancel = cancel, on_body = events_feed, data = &events,
 	})
 	defer delete(response.headers)
+	if late.watcher != nil {
+		if events.begun != nil {
+			sync.sema_post(&late.begun)
+		}
+		thread.join(late.watcher)
+		thread.destroy(late.watcher)
+	}
 	if response.failure == .Cancelled {
 		result.outcome = .Cancelled
+		return
+	}
+	if late.fired {
+		result.outcome = .Request_Failed if response.status == 0 else .Stream_Failed
+		result.trouble = .Slow_Start
+		result.detail = fmt.aprintf("no first token in %.0f s", time.duration_seconds(first_token))
 		return
 	}
 	good := response.status >= 200 && response.status < 300
 	if !good {
 		result.outcome = .Request_Failed
 		result.status = response.status
+		result.trouble = .Rate_Limit if response.status == 429 else .Outage
 		result.detail = response.detail
 		if response.status != 0 {
 			result.detail = fmt.aprintf("%s answered HTTP %d: %s", p.id, response.status, said(response.body))
@@ -161,19 +203,28 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 	if response.failure == .None {
 		dispatch(&events)
 	}
+	if answer.looped == "" {
+		answer.looped = watch_end(&answer.guard)
+	}
 	result.message = message_of(&answer)
 	result.message.prefix = prefix
 	result.usage, result.finish = answer.usage, answer.finish
-	result.outcome = .Stream_Failed
+	result.outcome, result.trouble = .Stream_Failed, .Broken_Answer
 	whole := answer.complete || (response.failure == .None && answer.finish != .None)
 	empty := result.message.text == "" && len(result.message.calls) == 0
 	switch {
 	case answer.error != "":
 		result.status = answer.status
+		result.trouble = .Rate_Limit if answer.status == 429 else .Outage
 		result.detail = fmt.aprintf("%s failed while it answered: %s", p.id, answer.error)
 	case events.garbled:
 		result.detail = fmt.aprintf("%s sent an event that is not JSON", p.id)
+	case answer.looped != "":
+		result.detail = answer.looped
 	case !whole:
+		if response.failure != .None {
+			result.trouble = .Outage
+		}
 		result.detail = response.detail if response.detail != "" else fmt.aprintf("%s ended its answer in the middle", p.id)
 	case empty && answer.finish != .Refused && answer.finish != .Length:
 		result.detail = fmt.aprintf("%s answered with nothing", p.id)
@@ -181,6 +232,32 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 		result.outcome = .Answered
 	}
 	return
+}
+
+// Late ends a request whose answer does not begin in time.
+@(private)
+Late :: struct {
+	begun:   sync.Sema,
+	cancel:  ^http.Cancel,
+	limit:   time.Duration,
+	watcher: ^thread.Thread,
+	// Read once the watcher is joined.
+	fired:   bool,
+}
+
+@(private)
+cut_when_late :: proc(l: ^Late) {
+	if sync.sema_wait_with_timeout(&l.begun, l.limit) {
+		return
+	}
+	l.fired = true
+	// Again and again, because a connection still being made cannot be cut.
+	for {
+		http.cut(l.cancel)
+		if sync.sema_wait_with_timeout(&l.begun, 50 * time.Millisecond) {
+			return
+		}
+	}
 }
 
 // said is what an error body tells a person: its message, or its first text.

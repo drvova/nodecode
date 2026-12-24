@@ -12,7 +12,7 @@ import "core:testing"
 say :: proc(t: ^testing.T, s: ^Session, prompt: string) {
 	record_all(t, s, {role = .User, text = prompt})
 	call := engine.Message{role = .Assistant}
-	append(&call.calls, engine.Tool_Call{"c", "eval", fmt.aprintf(`{{"run":"look(\"%s\")"}}`, prompt)})
+	append(&call.calls, engine.Tool_Call{id = "c", name = "eval", arguments = fmt.aprintf(`{{"run":"look(\"%s\")"}}`, prompt)})
 	append(&call.thinking, engine.Thinking{text = "secret thought", signature = "sig"})
 	record_all(t, s, call, {role = .Tool, call_id = "c", text = fmt.aprintf("result of %s", prompt)})
 	record_all(t, s, {role = .Assistant, text = fmt.aprintf("answer to %s", prompt), usage = {input = 7, output = 2}})
@@ -139,9 +139,10 @@ a_conversation_comes_back_as_it_was :: proc(t: ^testing.T) {
 	// A crash: two calls, one result, no ending.
 	record_all(t, s, {role = .User, text = "two", instructions = "RULES", aside = "news"})
 	cut := engine.Message{role = .Assistant, prefix = "pre", usage = {1, 2, 3, 4}}
-	append(&cut.calls, engine.Tool_Call{"a", "eval", "{}"}, engine.Tool_Call{"b", "eval", "{}"})
-	append(&cut.thinking, engine.Thinking{redacted = "r"})
-	record_all(t, s, cut, {role = .Tool, call_id = "a", text = "done"})
+	append(&cut.calls, engine.Tool_Call{id = "a", name = "eval", arguments = "{}", signature = "g"}, engine.Tool_Call{id = "b", name = "eval", arguments = "{}"})
+	append(&cut.thinking, engine.Thinking{redacted = "r", id = "rs"})
+	image := engine.Image{"/i.png", "image/png"}
+	record_all(t, s, cut, {role = .Tool, call_id = "a", text = "done", images = {image}})
 	store.close(log)
 
 	problem: string
@@ -167,18 +168,23 @@ a_conversation_comes_back_as_it_was :: proc(t: ^testing.T) {
 	testing.expect_value(t, c.messages[5].usage, cut.usage)
 	testing.expect_value(t, c.messages[5].prefix, "pre")
 	testing.expect_value(t, c.messages[5].thinking[0].redacted, "r")
+	testing.expect_value(t, c.messages[5].thinking[0].id, "rs")
+	testing.expect_value(t, c.messages[5].calls[0].signature, "g")
 	testing.expect_value(t, c.messages[6].text, "done")
+	testing.expect_value(t, c.messages[6].images[0], image)
 	testing.expect_value(t, c.messages[7].call_id, "b")
 	testing.expect_value(t, c.messages[7].text, INTERRUPTED)
 
 	// Prompts that waited are there to run, but for the one taken back.
 	for name in ([]string{"t-A", "t-B"}) {
-		testing.expect_value(t, queue(s, {turn = name, command = "c"}, name), "")
+		testing.expect_value(t, queue(s, {{turn = name, command = "c", target = {model = "n"}}, name, {image}}), "")
 	}
 	testing.expect_value(t, withdraw(s, "t-A"), "")
 	waiting, _ := queued(s)
 	testing.expect_value(t, len(waiting), 1)
-	testing.expect_value(t, waiting[0], Waiting{{turn = "t-B", command = "c"}, "t-B"})
+	testing.expect_value(t, waiting[0].origin, Origin{turn = "t-B", command = "c", target = {model = "n"}})
+	testing.expect_value(t, waiting[0].text, "t-B")
+	testing.expect_value(t, waiting[0].images[0], image)
 	left, _ := unfinished(log)
 	testing.expect_value(t, len(left), 1)
 
@@ -231,4 +237,43 @@ recall_reads_what_the_window_lost :: proc(t: ^testing.T) {
 	testing.expect_value(t, found, "result of one")
 	_, problem = entry(s, 9999)
 	testing.expect(t, problem != "")
+}
+
+@(test)
+a_choice_of_model_and_an_edit_come_back :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	log, s := fresh(t)
+	defer store.close(log)
+	pick := Target{"p", "m", "low"}
+	testing.expect_value(t, select(s, pick), "")
+	entries, _ := list(log, "", 9)
+	testing.expect_value(t, len(entries), 0)
+	// creation, choice, then prompt 3, call 4 and 5, result 6, answer 7.
+	say(t, s, "one")
+	say(t, s, "two")
+	_, problem := edited(s, {{4}, "it was dull"})
+	testing.expect_value(t, problem, "")
+
+	child, _ := fork(s)
+	testing.expect_value(t, picked(child), pick)
+	{
+		back, _ := open(log, s.id)
+		c := new(engine.Session)
+		_, problem = load(back, c)
+		testing.expect_value(t, problem, "")
+		testing.expect_value(t, picked(back), pick)
+		kept := make([dynamic]engine.Kept)
+		for m in c.messages {
+			append(&kept, m.kept)
+		}
+		testing.expect_value(t, len(kept), 8)
+		testing.expect(t, kept[0] == .Whole && kept[1] == .Gone && kept[2] == .Gone && kept[3] == .Whole, fmt.tprint(kept[:]))
+		testing.expect(t, strings.contains(c.messages[4].ahead, "it was dull"), c.messages[4].ahead)
+	}
+	// An undo takes the edit back, and not the choice.
+	undo(s)
+	c := new(engine.Session)
+	load(s, c)
+	testing.expect_value(t, c.messages[1].kept, engine.Kept.Whole)
+	testing.expect_value(t, picked(s), pick)
 }

@@ -91,6 +91,7 @@ create :: proc(profile, version: string, h: home.Home, log: ^store.Store) -> (g:
 		posix.fcntl(fd, .SETFL, posix.O_Flags{.NONBLOCK})
 	}
 	g.body, g.warning, problem = organism.create(h.root)
+	home.keep_catalog()
 	return
 }
 

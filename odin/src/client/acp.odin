@@ -95,7 +95,7 @@ message_in :: proc(data: rawptr, id, method: string, message: wire.Value) {
 		// An answer, and this agent asks nothing.
 	case "initialize":
 		b := strings.builder_make(context.temp_allocator)
-		fmt.sbprintf(&b, `{{"protocolVersion":%d,"agentCapabilities":{{"loadSession":true,"promptCapabilities":{{"image":false,"audio":false,"embeddedContext":true}},"mcpCapabilities":{{"http":false,"sse":false}},"sessionCapabilities":{{"list":{{}},"resume":{{}},"close":{{}}}}}},"authMethods":[],"agentInfo":{{"name":"nodecode","title":"Nodecode"`, ACP_PROTOCOL)
+		fmt.sbprintf(&b, `{{"protocolVersion":%d,"agentCapabilities":{{"loadSession":true,"promptCapabilities":{{"image":true,"audio":false,"embeddedContext":true}},"mcpCapabilities":{{"http":false,"sse":false}},"sessionCapabilities":{{"list":{{}},"resume":{{}},"close":{{}}}}}},"authMethods":[],"agentInfo":{{"name":"nodecode","title":"Nodecode"`, ACP_PROTOCOL)
 		wire.str_member(&b, "version", a.options.version)
 		strings.write_string(&b, "}}")
 		respond(id, strings.to_string(b))
@@ -113,6 +113,8 @@ message_in :: proc(data: rawptr, id, method: string, message: wire.Value) {
 		close_session(a, id, params)
 	case "session/prompt":
 		prompt(a, id, params)
+	case "session/set_config_option":
+		set_option(a, id, params)
 	case:
 		respond_error(id, NO_METHOD, fmt.tprintf("%s is not a method this agent has", method))
 	}
@@ -196,6 +198,8 @@ new_session :: proc(a: ^Acp, id: string, params: wire.Value) {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_byte(&b, '{')
 	wire.str_member(&b, "sessionId", s.id)
+	state, _ := ask(a.link, "get_state", s.id)
+	wire.raw_member(&b, "configOptions", config_options(a, wire.at(state, "target")))
 	strings.write_byte(&b, '}')
 	respond(id, strings.to_string(b))
 	offer_commands(s)
@@ -265,10 +269,124 @@ close_session :: proc(a: ^Acp, id: string, params: wire.Value) {
 	respond(id, "{}")
 }
 
-// content is a prompt's blocks as one text: files the editor attached are
-// written out under their path, or named by it.
+// config_options is what the editor may choose of a session, given the target
+// the gateway says it has: the model, and the effort if the model has any.
 @(private = "file")
-content :: proc(blocks: []wire.Value) -> (text, problem: string) {
+config_options :: proc(a: ^Acp, target: wire.Value) -> string {
+	provider, model, effort := wire.str(target, "provider"), wire.str(target, "model"), wire.str(target, "effort")
+	found, _ := ask(a.link, "list_models", "")
+	models := wire.array(found, "models")
+	b := strings.builder_make(context.temp_allocator)
+	option :: proc(b: ^strings.Builder, value, name: string) {
+		wire.comma(b)
+		strings.write_byte(b, '{')
+		wire.str_member(b, "value", value)
+		wire.str_member(b, "name", name)
+		strings.write_byte(b, '}')
+	}
+	strings.write_string(&b, `[{"id":"model","name":"Model","category":"model","type":"select"`)
+	wire.str_member(&b, "currentValue", fmt.tprintf("%s/%s", provider, model))
+	wire.member(&b, "options")
+	strings.write_byte(&b, '[')
+	is_listed := false
+	for m in models {
+		is_listed |= wire.str(m, "provider") == provider && wire.str(m, "model") == model
+	}
+	// The list goes by provider. One that is not in it comes first.
+	group := ""
+	open_group :: proc(b: ^strings.Builder, group: ^string, id: string) {
+		if group^ == id {
+			return
+		}
+		if group^ != "" {
+			strings.write_string(b, "]}")
+		}
+		group^ = id
+		wire.comma(b)
+		strings.write_byte(b, '{')
+		wire.str_member(b, "group", id)
+		wire.str_member(b, "name", id)
+		wire.member(b, "options")
+		strings.write_byte(b, '[')
+	}
+	has_group := false
+	for m in models {
+		has_group |= wire.str(m, "provider") == provider
+	}
+	if !is_listed && !has_group {
+		open_group(&b, &group, provider)
+		option(&b, fmt.tprintf("%s/%s", provider, model), model)
+	}
+	for m in models {
+		id := wire.str(m, "provider")
+		fresh := id != group
+		open_group(&b, &group, id)
+		if fresh && !is_listed && id == provider {
+			option(&b, fmt.tprintf("%s/%s", provider, model), model)
+		}
+		option(&b, fmt.tprintf("%s/%s", id, wire.str(m, "model")), wire.str(m, "name"))
+	}
+	if group != "" {
+		strings.write_string(&b, "]}")
+	}
+	strings.write_string(&b, "]}")
+	if rungs := wire.array(target, "efforts"); len(rungs) > 0 {
+		wire.comma(&b)
+		strings.write_string(&b, `{"id":"effort","name":"Reasoning","category":"thought_level","type":"select"`)
+		wire.str_member(&b, "currentValue", effort if effort != "" else "default")
+		wire.member(&b, "options")
+		strings.write_byte(&b, '[')
+		if effort == "" {
+			option(&b, "default", "Model default")
+		}
+		for rung in rungs {
+			option(&b, wire.str(rung), wire.str(rung))
+		}
+		strings.write_string(&b, "]}")
+	}
+	strings.write_byte(&b, ']')
+	return strings.to_string(b)
+}
+
+@(private = "file")
+set_option :: proc(a: ^Acp, id: string, params: wire.Value) {
+	session, value := wire.str(params, "sessionId"), wire.str(params, "value")
+	{
+		sync.guard(&a.lock)
+		if a.sessions[session] == nil {
+			respond_error(id, NOT_READY, fmt.tprintf("session %s is not open here: session/load or session/resume it first", session))
+			return
+		}
+	}
+	chosen: wire.Value
+	problem: string
+	option := wire.str(params, "configId")
+	switch {
+	case option != "model" && option != "effort":
+		problem = fmt.tprintf("no config option %q: model and effort are", option)
+	case value == "":
+		problem = "value is required"
+	case option == "effort":
+		chosen, problem = ask(a.link, "select_effort", session, {"effort", "" if value == "default" else value})
+	case:
+		provider, _, model := strings.partition(value, "/")
+		if provider == "" || model == "" {
+			problem = fmt.tprintf("%q names no model: the value is PROVIDER/MODEL", value)
+			break
+		}
+		chosen, problem = ask(a.link, "select_model", session, {"provider", provider}, {"model", model})
+	}
+	if problem != "" {
+		respond_error(id, INVALID_PARAMS, problem)
+		return
+	}
+	respond(id, fmt.tprintf(`{{"configOptions":%s}}`, config_options(a, wire.at(chosen, "target"))))
+}
+
+// content is a prompt's blocks: one text, in which files the editor attached
+// are written out under their path or named by it, and the images.
+@(private = "file")
+content :: proc(blocks: []wire.Value) -> (text: string, pictures: []Picture, problem: string) {
 	path_of :: proc(uri: string) -> string {
 		if !strings.has_prefix(uri, "file://") {
 			return uri
@@ -277,10 +395,13 @@ content :: proc(blocks: []wire.Value) -> (text, problem: string) {
 		return path if ok else uri
 	}
 	parts := make([dynamic]string, context.temp_allocator)
+	shown := make([dynamic]Picture, context.temp_allocator)
 	for block in blocks {
 		switch kind := wire.str(block, "type"); kind {
 		case "text":
 			append(&parts, wire.str(block, "text"))
+		case "image":
+			append(&shown, Picture{wire.str(block, "mimeType"), wire.str(block, "data")})
 		case "resource_link":
 			name := wire.str(block, "name")
 			append(&parts, fmt.tprintf("%s: %s", name if name != "" else "file", path_of(wire.str(block, "uri"))))
@@ -292,16 +413,16 @@ content :: proc(blocks: []wire.Value) -> (text, problem: string) {
 				append(&parts, fmt.tprintf("attached: %s", where_))
 			}
 		case:
-			return "", fmt.tprintf("the Odin port does not take a prompt's %s yet", kind)
+			return "", nil, fmt.tprintf("a prompt's %s cannot be taken", kind)
 		}
 	}
-	return strings.join(parts[:], "\n\n", context.temp_allocator), ""
+	return strings.join(parts[:], "\n\n", context.temp_allocator), shown[:], ""
 }
 
 @(private = "file")
 prompt :: proc(a: ^Acp, id: string, params: wire.Value) {
 	session := wire.str(params, "sessionId")
-	text, problem := content(wire.array(params, "prompt"))
+	text, pictures, problem := content(wire.array(params, "prompt"))
 	slash := problem == "" && strings.has_prefix(text, "/") && is_command(a, text)
 	s: ^Editor_Session
 	command: string
@@ -315,7 +436,7 @@ prompt :: proc(a: ^Acp, id: string, params: wire.Value) {
 		case problem != "":
 			respond_error(id, INVALID_PARAMS, problem)
 			return
-		case strings.trim_space(text) == "":
+		case strings.trim_space(text) == "" && len(pictures) == 0:
 			respond_error(id, INVALID_PARAMS, "the prompt is empty")
 			return
 		case s.prompt != "":
@@ -331,7 +452,7 @@ prompt :: proc(a: ^Acp, id: string, params: wire.Value) {
 		in_background(line, run_slash)
 		return
 	}
-	if _, refused := ask(s.link, "start_turn", s.id, id = command, raw = prompt_member(text)); refused != "" && refused != WENT {
+	if _, refused := ask(s.link, "start_turn", s.id, id = command, raw = prompt_member(text, pictures)); refused != "" && refused != WENT {
 		sync.guard(&a.lock)
 		if s.command == command {
 			respond_error(s.prompt, INTERNAL_ERROR, refused)
@@ -442,21 +563,25 @@ offer_commands :: proc(s: ^Editor_Session) {
 @(private = "file")
 session_event :: proc(data: rawptr, event: Event) {
 	s := (^Editor_Session)(data)
-	opened_now := false
+	opening: string
 	{
 		sync.guard(&s.a.lock)
 		if s.closed {
 			return
 		}
-		opened_now = session_told(s, event)
+		opening = session_told(s, event)
 	}
-	if opened_now {
+	if opening != "" {
+		state, _ := ask(s.a.link, "get_state", s.id)
+		respond(opening, fmt.tprintf(`{{"configOptions":%s}}`, config_options(s.a, wire.at(state, "target"))))
 		offer_commands(s)
 	}
 }
 
+// session_told passes an event on. opening is the request to answer when it
+// ended the replay that one asked for.
 @(private = "file")
-session_told :: proc(s: ^Editor_Session, event: Event) -> (opened_now: bool) {
+session_told :: proc(s: ^Editor_Session, event: Event) -> (opening: string) {
 	if event.past && !s.show_history && event.kind != .Ready && event.kind != .Busy && event.kind != .Replay {
 		return
 	}
@@ -481,11 +606,8 @@ session_told :: proc(s: ^Editor_Session, event: Event) -> (opened_now: bool) {
 			respond_error(s.prompt, INTERNAL_ERROR, "the organism went before it took the prompt")
 			s.prompt, s.command = "", ""
 		}
-		if s.opening != "" {
-			respond(s.opening, "{}")
-			s.opening = ""
-			return true
-		}
+		opening = s.opening
+		s.opening = ""
 	case .Asked:
 		if event.past || !mine {
 			chunk(s, "user_message_chunk", event.text)
@@ -541,7 +663,7 @@ call_update :: proc(event: Event) -> string {
 	wire.str_member(&b, "kind", kind)
 	wire.str_member(&b, "status", "in_progress")
 	wire.member(&b, "rawInput")
-	if wire.object(arguments) != nil {
+	if wire.is_object(arguments) {
 		wire.encode(&b, arguments)
 	} else {
 		wire.quote(&b, event.text)

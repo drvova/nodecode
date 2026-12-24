@@ -41,3 +41,47 @@ any_bytes_come_back_as_they_went_out :: proc(t: ^testing.T) {
 	testing.expect_value(t, str(v, "k"), "q\" \\ \n\t\r\x01\x7f é 😀")
 	testing.expect_value(t, str(v, "bad"), "a\ufffdb")
 }
+
+@(test)
+settings_are_edited_in_place :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	TEXT :: `{ // mine
+  "general": {"theme": "x" /* } */},
+  "providers": {
+    "a": {"sdk": "s"}, // first
+    'b': {"key": "it's, {"},
+  },
+}
+`
+	put :: proc(t: ^testing.T, text, value: string, path: ..string) -> string {
+		edited, ok := set(text, value, ..path)
+		testing.expect(t, ok, text)
+		_, parsed := parse(edited, true)
+		testing.expect(t, parsed, edited)
+		return edited
+	}
+	text := put(t, TEXT, `"y"`, "general", "theme")
+	testing.expect(t, strings.contains(text, `{"theme": "y" /* } */}`), text)
+	text = put(t, text, `"m"`, "general", "default_model", "model")
+	testing.expect(t, strings.contains(text, `"y", "default_model": {"model": "m"} /* } */}`), text)
+	text = put(t, text, `{"sdk":"c"}`, "providers", "c")
+	testing.expect(t, strings.contains(text, "{\"key\": \"it's, {\"},\n    \"c\": {\"sdk\":\"c\"}\n"), text)
+	testing.expect(t, strings.has_prefix(text, "{ // mine\n"), text)
+	back, ok := remove(text, "providers", "c")
+	testing.expect(t, ok && !strings.contains(back, `"c"`), back)
+	back, ok = remove(back, "providers", "a", "sdk")
+	testing.expect(t, ok && strings.contains(back, `"a": {}, // first`), back)
+	back, ok = remove(back, "providers", "a")
+	_, parsed := parse(back, true)
+	testing.expect(t, ok && parsed && !strings.contains(back, `"a"`), back)
+	same, _ := remove(back, "nothing", "here")
+	testing.expect_value(t, same, back)
+
+	testing.expect_value(t, put(t, "", "1", "a", "b"), "{\"a\": {\"b\": 1}}\n")
+	testing.expect_value(t, put(t, "{}", "1", "a"), `{"a": 1}`)
+	testing.expect_value(t, put(t, `{"a": 1}`, "2", "b"), `{"a": 1, "b": 2}`)
+	_, ok = set(`{"a": 1}`, "2", "a", "b")
+	testing.expect(t, !ok)
+	_, ok = set(`{"a": `, "2", "b")
+	testing.expect(t, !ok)
+}

@@ -1,8 +1,10 @@
 package engine
 
+import "../home"
 import "../wire"
 import "core:fmt"
 import "core:strings"
+import "core:sync"
 
 // The window is the part of the history a request carries. Evicting never
 // edits the history: it moves the session's floor, and the window is worked
@@ -11,6 +13,8 @@ import "core:strings"
 // Past this share of the model's window the oldest history leaves, down to EVICT_TO.
 EVICT_AT :: 0.85
 EVICT_TO :: 0.50
+// Where it leaves although the model was only just told to make room itself.
+EVICT_AT_ONCE :: 0.95
 
 // How many lines a stub gives to what the evicted part was about.
 @(private)
@@ -20,32 +24,92 @@ STUB_LINES :: 40
 // then the rest. A turn the floor cuts through keeps its prompt. The caller
 // deletes the slice.
 @(private)
-window :: proc(s: ^Session) -> []Message {
+window :: proc(s: ^Session, p: home.Provider) -> []Message {
 	kept := make([dynamic]Message, 0, len(s.messages))
 	stub := ""
 	if s.floor > 0 {
 		stub = stub_text(s)
 	}
+	// Whether the turn being read was shown images, which are gone now.
+	shown := false
+	running := last_prompt(s)
 	for m, i in s.messages {
+		shown = shown && m.role != .User || len(m.images) > 0
 		if !carried(s, i) {
 			continue
 		}
 		m := m
-		if m.seq <= s.floor_seq {
+		if m.seq <= s.floor_seq || (shown && i < running) {
 			// The API takes signed thinking only behind the history it was made after.
 			m.thinking = nil
 		}
-		if m.role == .User {
+		if len(kept) == 0 && m.role != .User {
+			// Every conversation opens with the person, though the prompt was dropped.
+			lead := joined({s.messages[0].instructions, stub})
+			append(&kept, Message{role = .User, text = lead if lead != "" else "[the prompt that opened this was dropped]"})
+		}
+		if m.kept == .Blank {
+			m.images = nil
+			m.text = fmt.tprintf("[you took this result out of your context; nc.recall_entry(%d) reads it back]", m.seq)
+		}
+		note := ""
+		if len(m.images) > 0 {
+			hide: bool
+			if hide, note = hidden(s, p, m, i >= running); hide {
+				m.images = nil
+			}
+		}
+		switch m.role {
+		case .User:
 			parts := make([dynamic]string, context.temp_allocator)
 			if len(kept) == 0 {
 				append(&parts, s.messages[0].instructions, stub)
 			}
-			append(&parts, m.aside, m.text)
+			append(&parts, m.ahead, m.aside, m.text, note)
 			m.text = joined(parts[:])
+		case .Tool:
+			if m.ahead != "" || note != "" {
+				m.text = joined({m.ahead, m.text, note})
+			}
+		case .Assistant:
 		}
 		append(&kept, m)
 	}
 	return kept[:]
+}
+
+// hidden says whether a message's images stay out of the request, and what
+// stands for them.
+@(private)
+hidden :: proc(s: ^Session, p: home.Provider, m: Message, running: bool) -> (hide: bool, note: string) {
+	b := strings.builder_make(context.temp_allocator)
+	switch {
+	case !running && m.role == .Tool:
+		// Its text already says how long it is shown.
+		return true, ""
+	case !running:
+		strings.write_string(&b, "[shown while this turn ran, and by nc.look again:")
+		for image in m.images {
+			fmt.sbprintf(&b, " %s", image.file)
+		}
+		strings.write_byte(&b, ']')
+	case p.images == .No:
+		fmt.sbprintf(&b, "[%d images not shown: %s/%s takes none]", len(m.images), p.id, p.model)
+	case s.withheld != "":
+		fmt.sbprintf(&b, "[%d images withheld until this turn ends: the request that carried them was refused: %s]", len(m.images), s.withheld)
+	}
+	note = strings.to_string(b)
+	return note != "", note
+}
+
+@(private)
+last_prompt :: proc(s: ^Session) -> int {
+	#reverse for m, i in s.messages {
+		if m.role == .User {
+			return i
+		}
+	}
+	return 0
 }
 
 @(private)
@@ -64,9 +128,13 @@ joined :: proc(parts: []string) -> string {
 }
 
 // carried says whether the window has message i: it is past the floor, or it
-// is the prompt of the turn the floor cuts through.
+// is the prompt of the turn the floor cuts through. What the model took out it
+// has not.
 @(private)
 carried :: proc(s: ^Session, i: int) -> bool {
+	if s.messages[i].kept == .Gone {
+		return false
+	}
 	if s.messages[i].seq > s.floor {
 		return true
 	}
@@ -145,7 +213,10 @@ first_line :: proc(text: string) -> string {
 // weight is a message's rough size in tokens, at four bytes to the token.
 @(private)
 weight :: proc(m: Message) -> int {
-	size := len(m.text) + len(m.aside)
+	if m.kept == .Blank {
+		return 30
+	}
+	size := len(m.text) + len(m.aside) + len(m.ahead)
 	for call in m.calls {
 		size += len(call.name) + len(call.arguments)
 	}
@@ -165,6 +236,7 @@ standing :: proc(s: ^Session, system: string) -> int {
 // provider last counted, plus an estimate of what came after it.
 occupancy :: proc(s: ^Session, system: string) -> int {
 	total := standing(s, system)
+	running := last_prompt(s)
 	for m, i in s.messages {
 		if !carried(s, i) {
 			continue
@@ -175,6 +247,9 @@ occupancy :: proc(s: ^Session, system: string) -> int {
 			total = counted
 		} else {
 			total += weight(m)
+			if i >= running && s.withheld == "" {
+				total += len(m.images) * IMAGE_TOKENS
+			}
 		}
 	}
 	return total
@@ -208,8 +283,8 @@ evict_to :: proc(s: ^Session, system: string, target: int, observer: Observer) -
 			break
 		}
 		if m.role == .User {
-			prompt = weight(m)
-		} else if m.seq > s.floor {
+			prompt = weight(m) if carried(s, i) else 0
+		} else if m.seq > s.floor && carried(s, i) {
 			left -= weight(m)
 		}
 		next := s.messages[i + 1]
@@ -252,6 +327,7 @@ raise_floor :: proc(s: ^Session, floor: int) -> (problem: string) {
 			return fmt.aprintf("the eviction cannot be saved: %s", problem)
 		}
 	}
+	sync.guard(&s.lock)
 	s.floor, s.floor_seq = floor, seq
 	return ""
 }

@@ -8,7 +8,7 @@ import "core:fmt"
 
 // Raised whenever Host_Api changes shape. The host refuses a module that was
 // built against another number instead of calling through a wrong table.
-ABI_VERSION :: 2
+ABI_VERSION :: 3
 
 // Strings a host procedure returns live until the evaluation ends; the host
 // copies every string it is given before returning.
@@ -30,6 +30,9 @@ Host_Api :: struct {
 	eval_await:  proc "c" (call: rawptr, id: i32, milliseconds: i32) -> string,
 	eval_stop:   proc "c" (call: rawptr, id: i32) -> string,
 	recall:      proc "c" (call: rawptr, kind: Recall, text: string, seq: i64, limit: i32) -> string,
+	look:        proc "c" (call: rawptr, path: string) -> string,
+	window:      proc "c" (call: rawptr) -> string,
+	drop:        proc "c" (call: rawptr, first, last: i64, keep: [^]int, kept: i64, note: string) -> string,
 }
 
 // What a recall reads. Its text, seq and limit mean what recall,
@@ -153,6 +156,24 @@ recall_entry :: proc(seq: int) -> string {
 // recall_search lists the newest rows of every session that have every word.
 recall_search :: proc(words: string, limit := 20) -> string {
 	return api.recall(api.call, .Everywhere, words, 0, i32(limit))
+}
+
+// look shows you an image file, from your next round until this turn ends.
+look :: proc(path: string) {
+	print(api.look(api.call, path))
+}
+
+// window lists what is in your context: for each message its seq, what it is,
+// its rough size in tokens and how it begins.
+window :: proc() -> string {
+	return api.window(api.call)
+}
+
+// window_drop takes the messages with a seq from first to last out of your
+// context at the next request, but for those in keep. A call and its results
+// go together. note stands in their place; recall_entry still reads them.
+window_drop :: proc(first, last: int, keep: []int = nil, note := "") -> string {
+	return api.drop(api.call, i64(first), i64(last), raw_data(keep), i64(len(keep)), note)
 }
 
 // result carries a command's or hook's return value. Generated code calls it.

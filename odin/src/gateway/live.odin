@@ -38,9 +38,15 @@ Live :: struct {
 	work:         sync.Mutex,
 	// The provider's settings are to be read again before the next turn. Guarded by work.
 	stale:        bool,
+	// What the provider's settings were last read for, and which catalog was
+	// there. Guarded by work.
+	now:          history.Target,
+	catalog:      int,
 
 	// Guards the rest.
 	lock:         sync.Mutex,
+	// The default model as it was when the session was first resolved.
+	base:         history.Target,
 	changed:      sync.Cond,
 	followers:    [dynamic]Follower,
 	queue:        [dynamic]Prompt,
@@ -131,16 +137,19 @@ enliven :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: s
 	// A gateway outlives many edits of the config, so each session reads its own.
 	h, home_problem := home.open(g.profile)
 	if home_problem == "" {
-		s.provider, home_problem = home.provider(h)
+		// The key, and the models behind this one, are read as a turn begins.
+		p: home.Provider
+		p, home_problem = home.described(h)
+		live.base = {provider = p.id, model = p.model}
 		s.instructions = home.instructions(h, past.folder)
 	}
-	live.stale = home_problem != ""
+	live.stale = true
 	if !home.captures(h) {
 		past.why_not = "workspace.captures is off in config.jsonc"
 	} else {
 		history.use_copies(past, g.root, &live.cancel.stopped)
 	}
-	live.seat = organism.sit(g.body, past.folder, {data = past, set_state = keep_state, recall = recall}, &live.cancel.stopped)
+	live.seat = organism.sit(g.body, past.folder, {data = past, set_state = keep_state, recall = recall, window = window, drop = drop}, &live.cancel.stopped)
 	s.seat = live.seat
 	if problem = remember(live); problem != "" {
 		return
@@ -188,6 +197,16 @@ recall :: proc(data: rawptr, kind: nc.Recall, text: string, seq, limit: int) -> 
 		return history.search(past, text, limit)
 	}
 	return "", "there is no such recall"
+}
+
+@(private)
+window :: proc(data: rawptr) -> string {
+	return engine.listing((^history.Session)(data).conversation)
+}
+
+@(private)
+drop :: proc(data: rawptr, first, last: int, keep: []int, note: string) -> (told, problem: string) {
+	return engine.drop((^history.Session)(data).conversation, first, last, keep, note)
 }
 
 @(private)
@@ -258,7 +277,8 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 	sync.guard(&live.work)
 	observer := engine.Observer{data = live, part = on_part, notice = on_notice, voided = on_voided}
 	ending: engine.Ending
-	problem := refresh(live)
+	target := prompt.origin.target if prompt.origin.turn != "" else live.past.asked
+	problem := resolve(live, wanted(live, target))
 	live.told = false
 	if prompt.origin.turn != "" && live.past.turn != "" {
 		// The turn before could not be ended in the log. Nothing goes behind it until it is.
@@ -281,7 +301,7 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 			aside = fmt.aprintf("<harness kind=\"background\">\n%s</harness>", ended)
 		}
 		live.past.next = prompt.origin
-		ending, problem = history.run(live.past, prompt.text, aside, observer)
+		ending, problem = history.run(live.past, prompt.text, aside, prompt.images, observer)
 	}
 	// A key may have expired, or the settings been put right since.
 	live.stale = ending == .Failed
@@ -308,28 +328,6 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 	}
 	live.running, live.working = "", false
 	live.used_at = time.tick_now()
-}
-
-// refresh reads the provider's settings again after a turn failed. The model
-// the session runs on stays.
-@(private)
-refresh :: proc(live: ^Live) -> (problem: string) {
-	if !live.stale {
-		return ""
-	}
-	h: home.Home
-	if h, problem = home.open(live.g.profile); problem != "" {
-		return
-	}
-	now := live.conversation.provider
-	fresh: home.Provider
-	if fresh, problem = home.provider(h, now.id, now.model); problem != "" {
-		return
-	}
-	if problem = history.learned_window(live.g.log, &fresh); problem == "" {
-		live.conversation.provider = fresh
-	}
-	return
 }
 
 // unload lets a session out of memory unless somebody came for it meanwhile.

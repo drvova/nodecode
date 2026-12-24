@@ -7,6 +7,7 @@ import "../wire"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:strings"
+import "core:sync"
 
 INTERRUPTED :: "[interrupted: nodecode stopped before this evaluation ended. What it had done by then stands]"
 
@@ -61,23 +62,27 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 		problem = strings.clone(problem, heap)
 	}
 	found: []store.Event
-	found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + CALL + "', '" + RESULT + "', '" + EVICTED + "', '" + STATE + "'")
+	found, problem = chain_events(s, "'" + STARTED + "', '" + ANSWER + "', '" + CALL + "', '" + RESULT + "', '" + EVICTED + "', '" + EDITED + "', '" + SELECTED + "', '" + STATE + "'")
 	if problem != "" {
 		return
 	}
-	messages := make([dynamic]engine.Message)
-	c.floor, c.floor_seq = 0, 0
+	built := new(engine.Session)
+	messages := &built.messages
+	messages^ = make([dynamic]engine.Message)
+	pick: Target
+	s.asked = {}
 	for event in found {
 		about, _ := wire.parse(event.payload)
 		switch event.kind {
 		case STARTED:
-			settle(&messages)
-			append(&messages, engine.Message{role = .User, seq = event.seq, text = event.text, instructions = wire.str(about, "instructions"), aside = wire.str(about, "aside")})
+			settle(messages)
+			s.asked = target_of(about)
+			append(messages, engine.Message{role = .User, seq = event.seq, text = event.text, instructions = wire.str(about, "instructions"), aside = wire.str(about, "aside"), images = images_of(about)})
 		case ANSWER:
-			settle(&messages)
+			settle(messages)
 			m := engine.Message{role = .Assistant, seq = event.seq, text = event.text, prefix = wire.str(about, "prefix")}
 			for t in wire.array(about, "thinking") {
-				append(&m.thinking, engine.Thinking{wire.str(t, "text"), wire.str(t, "signature"), wire.str(t, "redacted")})
+				append(&m.thinking, engine.Thinking{text = wire.str(t, "text"), signature = wire.str(t, "signature"), id = wire.str(t, "id"), redacted = wire.str(t, "redacted")})
 			}
 			m.usage = {
 				input = wire.integer(about, "usage", "input"),
@@ -85,23 +90,41 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 				cache_read = wire.integer(about, "usage", "cache-read"),
 				cache_write = wire.integer(about, "usage", "cache-write"),
 			}
-			append(&messages, m)
+			append(messages, m)
 		case CALL:
 			if len(messages) > 0 {
-				append(&messages[len(messages) - 1].calls, engine.Tool_Call{wire.str(about, "id"), wire.str(about, "name"), event.text})
+				append(&messages[len(messages) - 1].calls, engine.Tool_Call{wire.str(about, "id"), wire.str(about, "name"), event.text, wire.str(about, "signature")})
 			}
 		case RESULT:
-			append(&messages, engine.Message{role = .Tool, seq = event.seq, text = event.text, call_id = wire.str(about, "id")})
+			append(messages, engine.Message{role = .Tool, seq = event.seq, text = event.text, call_id = wire.str(about, "id"), images = images_of(about)})
 		case EVICTED:
-			c.floor = max(c.floor, wire.integer(about, "through"))
-			c.floor_seq = max(c.floor_seq, event.seq)
+			built.floor = max(built.floor, wire.integer(about, "through"))
+			built.floor_seq = max(built.floor_seq, event.seq)
+		case EDITED:
+			seqs := make([dynamic]int)
+			for seq in wire.array(about, "seqs") {
+				append(&seqs, wire.integer(seq))
+			}
+			engine.apply(built, {seqs[:], event.text}, event.seq)
+		case SELECTED:
+			pick = target_of(about)
 		case STATE:
 			state[wire.str(about, "key")] = event.text
 		}
 	}
-	settle(&messages)
-	delete(c.messages)
-	c.messages = messages
+	settle(messages)
+	{
+		// An evaluation in the background may be reading the window.
+		sync.guard(&c.lock)
+		delete(c.messages)
+		c.messages, c.floor, c.floor_seq = built.messages, built.floor, built.floor_seq
+		c.asked = nil
+	}
+	if pick != {} {
+		sync.guard(&s.lock)
+		context.allocator = heap
+		s.pick = {strings.clone(pick.provider), strings.clone(pick.model), strings.clone(pick.effort)}
+	}
 
 	if problem = learned_window(s.log, &c.provider); problem != "" {
 		return
@@ -114,7 +137,7 @@ load :: proc(s: ^Session, c: ^engine.Session) -> (state: map[string]string, prob
 	c.usage = {count(spent[0][0]), count(spent[0][1]), count(spent[0][2]), count(spent[0][3])}
 
 	s.conversation = c
-	c.journal = {data = s, wrote = wrote, evicted = evicted, too_long = too_long}
+	c.journal = {data = s, wrote = wrote, evicted = evicted, edited = edited, too_long = too_long}
 	return
 }
 

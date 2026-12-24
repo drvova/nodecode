@@ -3,6 +3,7 @@
 
 usage: e2e.py BINARY [PART]    (needs `odin` on PATH, or NODECODE_ODIN)
 """
+import base64
 import http.server
 import json
 import os
@@ -20,6 +21,8 @@ import time
 BINARY = os.path.abspath(sys.argv[1])
 # What must not outlive a part that fails.
 STARTED = []
+# One dot.
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
 
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -36,9 +39,21 @@ class Provider(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
         self.wfile.flush()
 
+    def refuse(self, status, text):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text.encode())
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         Provider.asked.append(body)
+        if self.path.startswith("/down"):
+            self.refuse(503, "overloaded")
+            return
+        if not self.path.endswith("/chat/completions"):
+            self.other_dialect(body)
+            return
         if len(body["messages"]) > Provider.most:
             refusal = b'{"error":{"message":"This model\'s maximum context length is 9 tokens"}}'
             self.send_response(400)
@@ -50,8 +65,14 @@ class Provider(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         last = body["messages"][-1]
+        content = last["content"]
+        if isinstance(content, list):
+            content = "".join(p.get("text", "") for p in content)
         # A prompt is one line here; what stands ahead of it may quote older ones.
-        text = last["content"].rsplit("\n", 1)[-1] if last["role"] == "user" else last["content"]
+        text = content.rsplit("\n", 1)[-1] if last["role"] == "user" else content
+        if last["role"] == "user" and "circles" in text:
+            for _ in range(400):
+                self.event(choices=[{"delta": {"content": "I will look at the file once more, and then again. "}}])
         if last["role"] == "user" and "slow" in text:
             self.event(choices=[{"delta": {"content": "thinking it over"}}])
             time.sleep(5)
@@ -65,6 +86,58 @@ class Provider(http.server.BaseHTTPRequestHandler):
             self.event(choices=[{"delta": {"content": "heard: " + text}}])
             self.event(choices=[{"delta": {}, "finish_reason": "stop"}])
         self.wfile.write(b"data: [DONE]\n\n")
+
+
+    def other_dialect(self, body):
+        """The two that are no chat completions: a call for a prompt, then an echo of its result."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        code = '{"run": "nc.print(6 * 7)"}'
+        if self.path == "/v1/responses":
+            last = body["input"][-1]
+            if last.get("type") == "function_call_output":
+                self.event(type="response.output_text.delta", delta="responses heard " + last["output"].strip())
+            else:
+                item = {"type": "function_call", "id": "fc_1", "call_id": "c1", "name": "eval", "arguments": code}
+                self.event(type="response.output_item.done", output_index=0, item=item)
+            self.event(type="response.completed", response={"status": "completed", "usage": {"input_tokens": 3, "output_tokens": 2}})
+            return
+        assert self.path == "/v1beta/models/m:streamGenerateContent?alt=sse", self.path
+        part = body["contents"][-1]["parts"][0]
+        if "functionResponse" in part:
+            parts = [{"text": "google heard " + json.dumps(part["functionResponse"]["response"])}]
+        else:
+            parts = [{"functionCall": {"name": "eval", "args": json.loads(code)}, "thoughtSignature": "sig"}]
+        self.event(candidates=[{"content": {"role": "model", "parts": parts}, "finishReason": "STOP"}])
+
+
+class Account(http.server.BaseHTTPRequestHandler):
+    """nodecode.ai's side of a sign-in: it is allowed at the second question."""
+
+    asked = []
+    grant = {}
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, **reply):
+        text = json.dumps(reply).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text)
+
+    def do_POST(self):
+        Account.asked = [json.loads(self.rfile.read(int(self.headers["Content-Length"])))]
+        self.answer(request="0" * 36, poll="proof", code="ABCD", confirm="https://account.test/cli?code=ABCD", expires_in=60, every=1)
+
+    def do_GET(self):
+        Account.asked.append((self.path, self.headers["Authorization"]))
+        if len(Account.asked) < 3:
+            self.answer(state="waiting")
+        else:
+            self.answer(state="linked", **Account.grant)
 
 
 class Terminal:
@@ -417,12 +490,29 @@ def editor(run, env, root):
     assert program.until(lambda m: m.get("id") == 6)[0]["result"] == {"stopReason": "cancelled"}
     done, said = ask(8, "session/prompt", sessionId=session, prompt=[{"type": "text", "text": "/usage"}])
     assert "tokens in" in text(said), said
+    # What it may choose, and an image.
+    def options(answer):
+        return {o["id"]: o for o in answer["result"]["configOptions"]}
+
+    chosen = options(ask(20, "session/set_config_option", sessionId=other, configId="model", value="fake/thinker")[0])
+    assert chosen["model"]["currentValue"] == "fake/thinker", chosen
+    assert [o["value"] for o in chosen["effort"]["options"]] == ["default", "off", "low", "high"], chosen
+    assert [g["group"] for g in chosen["model"]["options"]] == sorted(g["group"] for g in chosen["model"]["options"]), chosen
+    assert options(ask(21, "session/set_config_option", sessionId=other, configId="effort", value="high")[0])["effort"]["currentValue"] == "high"
+    for bad in ({"configId": "model", "value": "thinker"}, {"configId": "effort", "value": "huge"}, {"configId": "mode", "value": "x"}):
+        assert ask(22, "session/set_config_option", sessionId=other, **bad)[0]["error"]["code"] == -32602, bad
+    done, said = ask(23, "session/prompt", sessionId=other, prompt=[{"type": "text", "text": "look"}, {"type": "image", "mimeType": "image/png", "data": PNG}])
+    assert text(said) == "heard: look", said
+    assert Provider.asked[-1]["model"] == "thinker" and Provider.asked[-1]["reasoning_effort"] == "high", Provider.asked[-1]
+    assert Provider.asked[-1]["messages"][-1]["content"][-1]["image_url"]["url"].endswith(PNG)
     listed = ask(9, "session/list", cwd=root)[0]["result"]["sessions"]
     assert {session, other} <= {s["sessionId"] for s in listed}, listed
     assert ask(10, "session/close", sessionId=session)[0]["result"] == {}
     assert ask(11, "session/prompt", sessionId=session, prompt=[{"type": "text", "text": "x"}])[0]["error"]["code"] == -32002
     done, said = ask(12, "session/load", sessionId=session, cwd=root, mcpServers=[])
     assert text(said, "user_message_chunk").startswith("hello") and text(said).startswith("heard: hello"), said
+    assert options(done)["model"]["currentValue"] == "fake/m", done
+    assert options(ask(13, "session/resume", sessionId=other, cwd=root, mcpServers=[])[0])["effort"]["currentValue"] == "high"
     assert program.leave() == 0
 
 
@@ -531,6 +621,128 @@ def shell(run, env, root):
     assert run("-p", "../x", "layer").returncode == 1
 
 
+def models(run, env, root):
+    """The dialects, a turn's own model, failover, loops, images and edits of the window."""
+    program = Program(env, root, "rpc")
+    program.until(lambda m: True)
+
+    def turn(prompt="hello", end="turn.completed", **request):
+        """The turn's last answer or failure, and all that was told of it."""
+        program.say(type="start_turn", command_id="t", request={"prompt": prompt, **request})
+        last, before = program.until(lambda m: fact(end)(m) or m["payload"].get("result", {}).get("status") == "rejected")
+        if "result" in last["payload"]:
+            return last["payload"]["result"]["message"], before
+        if end == "turn.failed":
+            return last["payload"]["frame"]["event"]["payload"]["detail"], before
+        return [m for m in before if fact("turn.assistant_message_completed")(m)][-1]["payload"]["frame"]["event"]["payload"]["message"]["content"], before
+
+    assert turn(provider="answers", model="m")[0] == "responses heard 42"
+    assert turn(provider="gem", model="m")[0].startswith("google heard ") and "42" in turn(provider="gem", model="m")[0]
+    signed = [p for c in Provider.asked[-1]["contents"] for p in c["parts"] if "functionCall" in p]
+    assert signed[-1]["thoughtSignature"] == "sig", signed
+    # Those were for one turn each.
+    assert turn()[0] == "heard: hello"
+    turn(model="thinker", effort="low")
+    assert (Provider.asked[-1]["model"], Provider.asked[-1]["reasoning_effort"]) == ("thinker", "low")
+    assert "the ladder: off, low, high" in turn(model="thinker", effort="huge")[0]
+    assert "does not reason" in turn(effort="low")[0]
+    assert "gives" not in turn(provider="nosuch", model="x")[0]
+
+    said, before = turn(provider="down", model="m")
+    assert said == "heard: hello", said
+    assert any("fake/thinker" in m["payload"].get("text", "") for m in before if m["payload"]["type"] == "organism.note"), before
+    assert Provider.asked[-1]["model"] == "thinker"
+
+    with open(os.path.join(root, "dot.png"), "wb") as f:
+        f.write(base64.b64decode(PNG))
+    turn(evaluate('nc.look("dot.png")'))
+    assert any("image/png" in m["content"] for m in Provider.asked[-1]["messages"] if m["role"] == "tool"), Provider.asked[-1]["messages"][-2:]
+    shown = [p for m in Provider.asked[-1]["messages"] if isinstance(m["content"], list) for p in m["content"] if p["type"] == "image_url"]
+    assert len(shown) == 1 and shown[0]["image_url"]["url"].endswith(PNG), Provider.asked[-1]["messages"][-2:]
+    # Shown while its turn lasts, and as it was afterwards.
+    turn("mark this")
+    marked = turn(evaluate("nc.print(nc.window())"))[0]
+    seq = next(line.split()[0] for line in marked.splitlines() if "mark this" in line)
+    turn(evaluate(f'nc.print(nc.window_drop({seq}, {int(seq) + 1}, note = "a mark was made"))'))
+    turn("after")
+    sent = json.dumps(Provider.asked[-1]["messages"])
+    assert "a mark was made" in sent and '"mark this"' not in sent, sent
+
+    looped = turn("circles", end="turn.failed")[0]
+    assert "looped" in looped, looped
+    assert program.leave() == 0
+
+    # A person's pick is the session's, and the default from then on.
+    with open(os.path.join(root, ".nodecode/config.jsonc")) as f:
+        config = f.read()
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say("/models thin")
+    assert "fake/thinker" in term.until("› ")
+    term.say("/models fake/thinker")
+    term.until("in new sessions")
+    term.until("› ")
+    term.say("/effort high")
+    term.until("effort high")
+    term.until("› ")
+    term.say("hello")
+    term.until("heard: hello")
+    term.until("› ")
+    assert (Provider.asked[-1]["model"], Provider.asked[-1]["reasoning_effort"]) == ("thinker", "high")
+    with open(os.path.join(root, ".nodecode/config.jsonc")) as f:
+        assert f.read() == config.replace('"model": "m"}},', '"model": "thinker"}},')
+    term.say("/quit")
+    os.waitpid(term.pid, 0)
+    assert run(stdin="hello").returncode == 0
+    assert Provider.asked[-1]["model"] == "thinker" and "reasoning_effort" not in Provider.asked[-1]
+
+
+def login(run, env, root):
+    """A sign-in, against an account service of its own."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Account)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    env["NODECODE_ACCOUNT_URL"] = f"http://127.0.0.1:{server.server_port}"
+    home = os.path.join(root, ".nodecode")
+
+    def read(name):
+        with open(os.path.join(home, name)) as f:
+            return f.read()
+
+    Account.grant = {"provider": "nodecode", "api_key": "granted", "base_url": "https://api.test/v1", "free_api_key": "gratis", "name": "desk", "model": "free-model"}
+    before = read("config.jsonc")
+    done = run("login")
+    assert done.returncode == 0 and "Code: ABCD" in done.stdout and "Signed in on desk." in done.stdout and "/models" in done.stdout, done
+    assert Account.asked[0]["login"] == "api" and Account.asked[1:] == [("/api/link/" + "0" * 36, "Bearer proof")] * 2, Account.asked
+    auth = json.loads(read("auth.json"))
+    assert {id: saved["key"] for id, saved in auth["api_keys"].items()} == {"nodecode": "granted", "nodecode-free": "gratis"}, auth
+    assert auth["machine_link"] == {"request": "0" * 36, "poll": "proof"}
+    assert os.stat(os.path.join(home, "auth.json")).st_mode & 0o777 == 0o600
+    # The default that was there stays, and so does what a person wrote around it.
+    assert "// a comment" in read("config.jsonc") and '"model": "m"' in read("config.jsonc") and "https://api.test/v1" in read("config.jsonc")
+    # The next one hands over no free key, so the old one goes.
+    del Account.grant["free_api_key"]
+    assert run("login").returncode == 0
+    assert list(json.loads(read("auth.json"))["api_keys"]) == ["nodecode"] and "nodecode-free" not in read("config.jsonc")
+
+    # Where there is no default, the account's is taken.
+    with open(os.path.join(home, "config.jsonc"), "w") as f:
+        f.write("{}")
+    done = run("login")
+    assert "Default model: nodecode free-model" in done.stdout, done
+    assert json.loads(read("config.jsonc"))["general"]["default_model"] == {"provider": "nodecode", "model": "free-model"}
+    # What cannot be trusted is not saved, and a broken file spends no code.
+    os.remove(os.path.join(home, "auth.json"))
+    Account.grant["base_url"] = "http://api.test/v1"
+    refused = run("login")
+    assert refused.returncode == 1 and "nothing was saved" in refused.stderr and not os.path.exists(os.path.join(home, "auth.json")), refused
+    Account.asked = []
+    with open(os.path.join(home, "config.jsonc"), "w") as f:
+        f.write("{ broken")
+    assert run("login").returncode == 1 and Account.asked == []
+    with open(os.path.join(home, "config.jsonc"), "w") as f:
+        f.write(before)
+
+
 def drive(part):
     """Runs one part in a home of its own."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
@@ -542,10 +754,20 @@ def drive(part):
             f.write("""{ // a comment
               "general": {"default_model": {"provider": "fake", "model": "m"}},
               "providers": {"fake": {"sdk": "openai-completions", "api_key": "k",
-                "base_url": "http://127.0.0.1:%d/v1"}}, }""" % server.server_port)
-        env = {**os.environ, "HOME": root, "XDG_CACHE_HOME": os.path.join(root, "cache")}
-        for name in ("NODECODE_MODEL", "NODECODE_PROVIDER", "NODECODE_ENDPOINT", "NODECODE_API_KEY"):
-            env.pop(name, None)
+                "base_url": "http://127.0.0.1:PORT/v1"},
+                "answers": {"sdk": "openai-responses", "base_url": "http://127.0.0.1:PORT/v1"},
+                "gem": {"sdk": "google", "base_url": "http://127.0.0.1:PORT/v1beta"},
+                "down": {"sdk": "openai-completions", "base_url": "http://127.0.0.1:PORT/down", "request_max_retries": 0}},
+              "failover": {"chain": [{"provider": "fake", "model": "thinker"}]}, }""".replace("PORT", str(server.server_port)))
+        # Fresh, so that nothing asks models.dev for one.
+        catalog = os.path.join(root, "models.json")
+        with open(catalog, "w") as f:
+            json.dump({"fake": {"npm": "@ai-sdk/openai-compatible", "models": {
+                "m": {"tool_call": True, "reasoning": False, "modalities": {"input": ["text", "image"]}},
+                "thinker": {"tool_call": True, "reasoning": True, "modalities": {"input": ["text", "image"]},
+                            "reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["low", "high"]}]}}}}, f)
+        env = {name: value for name, value in os.environ.items() if not name.startswith("NODECODE_") or name == "NODECODE_ODIN"}
+        env.update(HOME=root, XDG_CACHE_HOME=os.path.join(root, "cache"), NODECODE_MODELS_CATALOG=catalog)
 
         def run(*args, stdin=""):
             return subprocess.run([BINARY, *args], input=stdin, env=env, cwd=root, text=True, capture_output=True, timeout=30)
@@ -557,7 +779,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, sessions, rpc, tools, editor, service)}
+PARTS = {part.__name__: part for part in (shell, sessions, rpc, tools, editor, service, models, login)}
 
 
 def main():

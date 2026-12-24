@@ -69,7 +69,7 @@ rpc :: proc(options: Options, session, folder: string, cursor: int) -> int {
 @(private)
 completed :: proc(line, session: string) -> (text, refused: string) {
 	command, ok := wire.parse(line, false, context.temp_allocator)
-	if !ok || wire.object(command) == nil {
+	if !ok || !wire.is_object(command) {
 		return "", "a command is one JSON object"
 	}
 	kind := wire.str(command, "type")

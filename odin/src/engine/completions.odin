@@ -15,7 +15,7 @@ completions_body :: proc(p: home.Provider, system: string, messages: []Message) 
 	wire.raw_member(&b, "stream", "true")
 	wire.raw_member(&b, "stream_options", `{"include_usage":true}`)
 	// Hosts have no common way to turn reasoning off, so off sends nothing.
-	if p.effort != "" && p.effort != "off" && p.effort != "none" {
+	if p.effort != "" && p.effort != "off" {
 		wire.str_member(&b, "reasoning_effort", p.effort)
 	}
 	wire.member(&b, "tools")
@@ -37,16 +37,14 @@ completions_body :: proc(p: home.Provider, system: string, messages: []Message) 
 	wire.str_member(&b, "role", "system")
 	wire.str_member(&b, "content", system)
 	strings.write_byte(&b, '}')
-	for m in messages {
-		if m.role == .User && m.text == "" {
+	for m, i in messages {
+		if m.role == .User {
+			completions_said(&b, m.text, m.images)
 			continue
 		}
 		wire.comma(&b)
 		strings.write_byte(&b, '{')
-		switch m.role {
-		case .User:
-			wire.str_member(&b, "role", "user")
-			wire.str_member(&b, "content", m.text)
+		#partial switch m.role {
 		case .Tool:
 			wire.str_member(&b, "role", "tool")
 			wire.str_member(&b, "tool_call_id", m.call_id)
@@ -55,11 +53,7 @@ completions_body :: proc(p: home.Provider, system: string, messages: []Message) 
 			wire.str_member(&b, "role", "assistant")
 			wire.str_member(&b, "content", m.text)
 			if reasoned {
-				thought := strings.builder_make(context.temp_allocator)
-				for t in m.thinking {
-					strings.write_string(&thought, t.text)
-				}
-				wire.str_member(&b, "reasoning_content", strings.to_string(thought))
+				wire.str_member(&b, "reasoning_content", thought_of(m))
 			}
 			if len(m.calls) > 0 {
 				wire.member(&b, "tool_calls")
@@ -79,9 +73,43 @@ completions_body :: proc(p: home.Provider, system: string, messages: []Message) 
 			}
 		}
 		strings.write_byte(&b, '}')
+		if m.role == .Tool {
+			if shown := round_images(messages, i); len(shown) > 0 {
+				completions_said(&b, IMAGES_ABOVE, shown)
+			}
+		}
 	}
 	strings.write_string(&b, "]}")
 	return strings.to_string(b)
+}
+
+@(private)
+completions_said :: proc(b: ^strings.Builder, text: string, images: []Image) {
+	if text == "" && len(images) == 0 {
+		return
+	}
+	wire.comma(b)
+	strings.write_byte(b, '{')
+	wire.str_member(b, "role", "user")
+	if len(images) == 0 {
+		wire.str_member(b, "content", text)
+	} else {
+		wire.member(b, "content")
+		strings.write_byte(b, '[')
+		if text != "" {
+			strings.write_string(b, `{"type":"text"`)
+			wire.str_member(b, "text", text)
+			strings.write_byte(b, '}')
+		}
+		for image in images {
+			wire.comma(b)
+			strings.write_string(b, `{"type":"image_url","image_url":{`)
+			wire.str_member(b, "url", data_url(image))
+			strings.write_string(b, "}}")
+		}
+		strings.write_byte(b, ']')
+	}
+	strings.write_byte(b, '}')
 }
 
 @(private)

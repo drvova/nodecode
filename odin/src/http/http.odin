@@ -77,6 +77,15 @@ stop :: proc(c: ^Cancel) {
 	}
 }
 
+// cut ends the request in flight and lets the turn go on: it fails as one whose
+// peer went silent.
+cut :: proc(c: ^Cancel) {
+	sync.guard(&c.lock)
+	if c.busy {
+		posix.shutdown(c.fd, .RDWR)
+	}
+}
+
 // ready forgets an earlier stop. A turn calls it once, before its first request.
 ready :: proc(c: ^Cancel) {
 	sync.atomic_store(&c.stopped, false)
@@ -341,7 +350,7 @@ read_body :: proc(c: ^Connection, request: Request, response: ^Response, host: s
 		strings.write_bytes(kept, piece[:min(len(piece), max(0, MAX_ERROR_BODY - strings.builder_len(kept^)))])
 		return len(piece), true
 	}
-	cut :: proc(r: ^Response, host: string) {
+	cut_short :: proc(r: ^Response, host: string) {
 		r.failure = .Cut
 		r.detail = fmt.aprintf("%s closed the connection, or stayed silent, in the middle of its answer", host)
 	}
@@ -353,7 +362,7 @@ read_body :: proc(c: ^Connection, request: Request, response: ^Response, host: s
 		for {
 			line, ok := read_line(c, 1024)
 			if !ok {
-				cut(response, host)
+				cut_short(response, host)
 				return
 			}
 			digits, _, _ := strings.partition(line, ";")
@@ -368,7 +377,7 @@ read_body :: proc(c: ^Connection, request: Request, response: ^Response, host: s
 			}
 			for size > 0 {
 				if !receive(c) {
-					cut(response, host)
+					cut_short(response, host)
 					return
 				}
 				n, more := deliver(c, request, good, &kept, size)
@@ -378,7 +387,7 @@ read_body :: proc(c: ^Connection, request: Request, response: ^Response, host: s
 				size -= n
 			}
 			if _, ended := read_line(c, 2); !ended {
-				cut(response, host)
+				cut_short(response, host)
 				return
 			}
 		}
@@ -390,7 +399,7 @@ read_body :: proc(c: ^Connection, request: Request, response: ^Response, host: s
 	for left > 0 {
 		if !receive(c) {
 			if sized {
-				cut(response, host)
+				cut_short(response, host)
 			}
 			return
 		}

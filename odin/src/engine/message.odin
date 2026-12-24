@@ -12,7 +12,10 @@ Role :: enum {
 }
 
 Thinking :: struct {
+	// signature is what lets the API take its own thinking back. On
+	// openai-responses it is the thinking itself, encrypted, and id names it.
 	text, signature: string,
+	id:       string,
 	// Ciphertext the API sent instead of text. It goes back as it came.
 	redacted: string,
 }
@@ -21,6 +24,16 @@ Tool_Call :: struct {
 	id, name:  string,
 	// JSON, exactly as streamed.
 	arguments: string,
+	// Google's, which wants it back with the call.
+	signature: string,
+}
+
+// What is left of a message the model took out of its window.
+Kept :: enum {
+	Whole,
+	// A result whose call stays: a line says it was here.
+	Blank,
+	Gone,
 }
 
 Message :: struct {
@@ -30,7 +43,14 @@ Message :: struct {
 	calls:    [dynamic]Tool_Call,
 	// Tool: which call this answers.
 	call_id:  string,
-	// Assistant: the prefix its thinking is bound to (see thinking_prefix).
+	// User and Tool: shown while the turn runs.
+	images:   []Image,
+	kept:     Kept,
+	// What stands for the dropped messages that were ahead of this one.
+	ahead:    string,
+	// Assistant: who answered.
+	provider, model: string,
+	// Assistant: what its thinking is bound to (see thinking_prefix).
 	prefix:   string,
 	// Assistant: what the provider counted for the request it answers.
 	usage:    Usage,
@@ -78,6 +98,8 @@ Journal :: struct {
 	wrote:    proc(data: rawptr, m: Message) -> (seq: int, problem: string),
 	// Everything up to `through` has left the window.
 	evicted:  proc(data: rawptr, through: int) -> (seq: int, problem: string),
+	// The model took messages out of its window.
+	edited:   proc(data: rawptr, edit: Edit) -> (seq: int, problem: string),
 	// The provider refused a request of about this many tokens as too long.
 	too_long: proc(data: rawptr, tokens: int),
 }
@@ -94,6 +116,9 @@ Assembly :: struct {
 	error:    string,
 	status:   int,
 	observer: Observer,
+	guard:    Guard,
+	// How it went in circles; the stream is not read on.
+	looped:   string,
 }
 
 @(private)
@@ -113,12 +138,16 @@ block_at :: proc(a: ^Assembly, index: int, kind: Part_Kind) -> ^Block {
 			return &block
 		}
 	}
+	a.guard.calling |= kind == .Call
 	append(&a.blocks, Block{index = index, kind = kind})
 	return &a.blocks[len(a.blocks) - 1]
 }
 
 @(private)
 show :: proc(a: ^Assembly, kind: Part_Kind, text: string) {
+	if a.looped == "" {
+		a.looped = watch(&a.guard, kind, text)
+	}
 	if a.observer.part != nil && text != "" {
 		a.observer.part(a.observer.data, kind, text)
 	}
@@ -131,9 +160,9 @@ message_of :: proc(a: ^Assembly) -> (m: Message) {
 	for &block in a.blocks {
 		switch block.kind {
 		case .Thinking:
-			append(&m.thinking, Thinking{strings.clone(strings.to_string(block.text)), strings.clone(strings.to_string(block.signature)), block.redacted})
+			append(&m.thinking, Thinking{text = strings.clone(strings.to_string(block.text)), signature = strings.clone(strings.to_string(block.signature)), id = block.id, redacted = block.redacted})
 		case .Call:
-			append(&m.calls, Tool_Call{block.id, block.name, strings.clone(strings.to_string(block.text))})
+			append(&m.calls, Tool_Call{block.id, block.name, strings.clone(strings.to_string(block.text)), strings.clone(strings.to_string(block.signature))})
 		case .Text:
 		}
 	}
@@ -147,5 +176,15 @@ assembly_destroy :: proc(a: ^Assembly) {
 		strings.builder_destroy(&block.signature)
 	}
 	delete(a.blocks)
+	guard_destroy(&a.guard)
 	strings.builder_destroy(&a.text)
+}
+
+@(private)
+thought_of :: proc(m: Message) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	for t in m.thinking {
+		strings.write_string(&b, t.text)
+	}
+	return strings.to_string(b)
 }

@@ -25,7 +25,9 @@ Odin is a run-time need too: evaluating code runs the compiler. Set
 
 ## Run
 
-It reads the same `~/.nodecode/config.jsonc` and `auth.json` as the Lisp build:
+It reads the same `~/.nodecode/config.jsonc` and `auth.json` as the Lisp build.
+Sign in to nodecode.ai with `odin/build/nodecode-odin login`, or name a model
+and give its provider's key as before:
 
 ```jsonc
 { "general": { "default_model": { "provider": "anthropic", "model": "MODEL", "effort": "high" } } }
@@ -53,5 +55,13 @@ Sessions are saved as they happen. `/undo` steps back a turn and puts back the
 files it changed, `/redo` returns, `/tree` goes to any turn and `/fork` branches
 off. `/help` lists the rest.
 
-What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/odin/`. It
-never writes a file the Lisp build owns.
+`/models` lists the models there is a key for, and `/models PROVIDER/MODEL`
+chooses one. `/effort` sets how hard it is to think. What is known of a provider
+beyond the config comes from the [models.dev](https://models.dev) catalog, which
+is downloaded about once an hour while the organism runs.
+
+What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. Of the
+files it shares with the Lisp build it changes three: `login` writes `auth.json`
+and `config.jsonc`, `/models PROVIDER/MODEL` writes the default model to
+`config.jsonc`, both leaving the rest of the file as it is, and the catalog's
+download is one for both builds.

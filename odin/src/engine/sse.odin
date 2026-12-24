@@ -2,9 +2,10 @@ package engine
 
 import "../wire"
 import "core:strings"
+import "core:sync"
 
 // Events cuts a body into its server-sent events and hands on each one's data
-// as JSON. Both dialects put the event's type inside the data as well, so the
+// as JSON. Every dialect puts the event's type inside the data as well, so the
 // `event:` lines are not needed.
 @(private)
 Events :: struct {
@@ -14,6 +15,8 @@ Events :: struct {
 	answer:  ^Assembly,
 	// Data that was no JSON. The stream is then not what it claims to be.
 	garbled: bool,
+	// Posted once, when the answer has begun; nil when nobody waits for that.
+	begun:   ^sync.Sema,
 }
 
 @(private)
@@ -35,7 +38,7 @@ events_feed :: proc(data: rawptr, piece: []byte) -> bool {
 		}
 		strings.builder_reset(&events.line)
 	}
-	return !events.garbled && !events.answer.complete
+	return !events.garbled && !events.answer.complete && events.answer.looped == ""
 }
 
 @(private)
@@ -55,6 +58,10 @@ dispatch :: proc(events: ^Events) {
 		return
 	}
 	events.handle(events.answer, value)
+	if events.begun != nil && (len(events.answer.blocks) > 0 || strings.builder_len(events.answer.text) > 0) {
+		sync.sema_post(events.begun)
+		events.begun = nil
+	}
 }
 
 @(private)

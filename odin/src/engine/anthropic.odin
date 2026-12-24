@@ -2,10 +2,12 @@ package engine
 
 import "../home"
 import "../wire"
+import "base:runtime"
 import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:fmt"
 import "core:strings"
+import "core:sync"
 
 // The Messages API dialect.
 
@@ -16,7 +18,7 @@ ANTHROPIC_MAX_TOKENS :: 32_000
 @(private)
 thinking_budget :: proc(effort: string) -> int {
 	switch effort {
-	case "", "off", "none":
+	case "", "off":
 		return 0
 	case "minimal":
 		return 1024
@@ -29,7 +31,7 @@ thinking_budget :: proc(effort: string) -> int {
 }
 
 // adaptive says whether a model decides for itself how much to think. Those
-// are the ones that declare a rung above high. One that declares nothing is
+// are the ones that declare a rung above high. One that nothing is known of is
 // taken for adaptive, as every current model is.
 @(private)
 adaptive :: proc(p: home.Provider) -> bool {
@@ -38,16 +40,20 @@ adaptive :: proc(p: home.Provider) -> bool {
 			return true
 		}
 	}
-	return len(p.efforts) == 0
+	return len(p.efforts) == 0 && p.reasons == .Unsaid
 }
 
 // thinking_prefix names what a reply's signed thinking is bound to. The API
 // refuses a thinking block replayed behind another model, system prompt or tool
 // set, so thinking goes back only behind the prefix it was made under. The
 // messages need no part in it: window drops the thinking an eviction moved.
+// The other dialects bind reasoning to where it was made alone.
 @(private)
 thinking_prefix :: proc(p: home.Provider, system: string) -> string {
 	text := strings.join({p.endpoint, p.model, system, EVAL_TOOL_SCHEMA, EVAL_TOOL_TEXT}, "\x00", context.temp_allocator)
+	if p.dialect != .Anthropic {
+		text = strings.join({p.endpoint, p.model}, "\x00", context.temp_allocator)
+	}
 	return string(hex.encode(hash.hash_string(.SHA256, text, context.temp_allocator)))
 }
 
@@ -57,19 +63,32 @@ anthropic_body :: proc(p: home.Provider, system: string, messages: []Message, pr
 	strings.write_byte(&b, '{')
 	wire.str_member(&b, "model", p.model)
 	wire.member(&b, "max_tokens")
-	fmt.sbprint(&b, ANTHROPIC_MAX_TOKENS)
+	most := min(ANTHROPIC_MAX_TOKENS, p.output) if p.output > 0 else ANTHROPIC_MAX_TOKENS
+	fmt.sbprint(&b, most)
 	wire.raw_member(&b, "stream", "true")
-	thinks := p.effort != "" && p.effort != "off" && p.effort != "none"
+	effort := p.effort
+	if effort == "off" && adaptive(p) {
+		switch off := thinking_off(p); off {
+		case WEAKEST:
+			effort = weakest(p)
+		case:
+			fmt.sbprintf(&b, `,"thinking":{{"type":"%s"}}`, off)
+		}
+	}
+	thinks := effort != "" && effort != "off"
 	if thinks && adaptive(p) {
 		// Without display the newest models leave the thinking text out.
 		wire.raw_member(&b, "thinking", `{"type":"adaptive","display":"summarized"}`)
 		wire.member(&b, "output_config")
 		strings.write_byte(&b, '{')
-		wire.str_member(&b, "effort", p.effort)
+		wire.str_member(&b, "effort", effort)
 		strings.write_byte(&b, '}')
 	} else if thinks {
-		wire.member(&b, "thinking")
-		fmt.sbprintf(&b, `{{"type":"enabled","budget_tokens":%d}}`, thinking_budget(p.effort))
+		// The answer needs room beside it, and the API takes no budget under 1024.
+		if budget := min(thinking_budget(effort), most - 1024); budget >= 1024 {
+			wire.member(&b, "thinking")
+			fmt.sbprintf(&b, `{{"type":"enabled","budget_tokens":%d}}`, budget)
+		}
 	}
 	wire.member(&b, "tools")
 	fmt.sbprintf(&b, `[{{"name":"eval","input_schema":%s`, EVAL_TOOL_SCHEMA)
@@ -129,13 +148,20 @@ CACHE_MARK :: `,"cache_control":{"type":"ephemeral"}`
 // The API refuses an empty message and an empty text block.
 @(private)
 has_blocks :: proc(m: Message, prefix: string) -> bool {
-	return m.role == .Tool || m.text != "" || len(m.calls) > 0 || (m.prefix == prefix && len(m.thinking) > 0)
+	return m.role == .Tool || m.text != "" || len(m.images) > 0 || len(m.calls) > 0 || (m.prefix == prefix && len(m.thinking) > 0)
 }
 
 @(private)
 anthropic_blocks :: proc(b: ^strings.Builder, m: Message, prefix: string, mark: bool) {
 	switch m.role {
 	case .User:
+		for image in m.images {
+			wire.comma(b)
+			anthropic_image(b, image)
+		}
+		if m.text == "" {
+			return
+		}
 		wire.comma(b)
 		strings.write_string(b, `{"type":"text"`)
 		wire.str_member(b, "text", m.text)
@@ -143,7 +169,19 @@ anthropic_blocks :: proc(b: ^strings.Builder, m: Message, prefix: string, mark: 
 		wire.comma(b)
 		strings.write_string(b, `{"type":"tool_result"`)
 		wire.str_member(b, "tool_use_id", m.call_id)
-		wire.str_member(b, "content", m.text)
+		if len(m.images) == 0 {
+			wire.str_member(b, "content", m.text)
+		} else {
+			wire.member(b, "content")
+			strings.write_string(b, `[{"type":"text"`)
+			wire.str_member(b, "text", m.text)
+			strings.write_byte(b, '}')
+			for image in m.images {
+				wire.comma(b)
+				anthropic_image(b, image)
+			}
+			strings.write_byte(b, ']')
+		}
 	case .Assistant:
 		if m.prefix == prefix {
 			for t in m.thinking {
@@ -185,9 +223,70 @@ anthropic_blocks :: proc(b: ^strings.Builder, m: Message, prefix: string, mark: 
 }
 
 @(private)
+anthropic_image :: proc(b: ^strings.Builder, image: Image) {
+	strings.write_string(b, `{"type":"image","source":{"type":"base64"`)
+	wire.str_member(b, "media_type", image.media)
+	wire.str_member(b, "data", image_data(image))
+	strings.write_string(b, "}}")
+}
+
+// Models disagree on how a request turns adaptive thinking off, and some always
+// think. Each names what it takes when it refuses, so that is asked once and
+// kept for as long as the process lives.
+@(private)
+WEAKEST :: "weakest"
+@(private)
+off_lock: sync.Mutex
+@(private)
+off_learned: map[string]string
+
+@(private)
+thinking_off :: proc(p: home.Provider) -> string {
+	sync.guard(&off_lock)
+	return off_learned[fmt.tprintf("%s %s", p.endpoint, p.model)] or_else "disabled"
+}
+
+@(private)
+weakest :: proc(p: home.Provider) -> string {
+	for rung in p.efforts {
+		if rung != "off" {
+			return rung
+		}
+	}
+	return "low"
+}
+
+// learn_off reads such a refusal. false means it was about something else.
+@(private)
+learn_off :: proc(p: home.Provider, answer: Attempt) -> bool {
+	if p.dialect != .Anthropic || p.effort != "off" || !adaptive(p) || answer.status != 400 {
+		return false
+	}
+	sent := thinking_off(p)
+	if sent == WEAKEST || !names_type(answer.detail, sent) {
+		return false
+	}
+	next: string = "between_tools" if sent == "disabled" && names_type(answer.detail, "between_tools") else WEAKEST
+	sync.guard(&off_lock)
+	context.allocator = runtime.heap_allocator()
+	key := fmt.tprintf("%s %s", p.endpoint, p.model)
+	if key not_in off_learned {
+		key = strings.clone(key)
+	}
+	off_learned[key] = next
+	return true
+}
+
+@(private)
+names_type :: proc(text, name: string) -> bool {
+	tight, _ := strings.remove_all(text, " ", context.temp_allocator)
+	return strings.contains(tight, fmt.tprintf("thinking.type.%s", name)) || strings.contains(tight, fmt.tprintf(`"type":"%s"`, name))
+}
+
+@(private)
 is_object :: proc(text: string) -> bool {
 	value, ok := wire.parse(text, false, context.temp_allocator)
-	return ok && wire.object(value) != nil || strings.trim_space(text) == "{}"
+	return ok && wire.is_object(value)
 }
 
 @(private)

@@ -32,6 +32,7 @@ organism all the others share, and it ends with the last of them.
   rpc [ID] [--cursor N]   JSON lines, for programs; see ../docs/rpc.mdx
   mcp             a Model Context Protocol server on stdio
   acp             an Agent Client Protocol agent on stdio, for editors
+  login           sign in to nodecode.ai in a browser; it saves the key
   doctor          check the home, the compiler, git and the model's settings
   layer           list the definitions this home keeps
   forget NAME     take one out of the layer
@@ -49,6 +50,9 @@ In the shell:
   /sessions            list the sessions
   /resume ID           switch to one
   /rename [NAME]       name this one; with nothing, its first prompt names it
+  /models [TEXT]       list the models there is a key for, or look among them;
+                       PROVIDER/MODEL chooses one, here and for new sessions
+  /effort [RUNG]       how hard the model is to think; also /think
   /context             how full the model's window is
   /evict [PERCENT]     take the oldest finished turns out of it; 50 if not said
   /layer  /forget NAME  /usage  /help  /quit
@@ -80,7 +84,7 @@ main :: proc() {
 		return
 	case "forget", "resume", "rpc":
 		most = 1
-	case "", "doctor", "layer", "sessions", "serve", "mcp", "acp":
+	case "", "login", "doctor", "layer", "sessions", "serve", "mcp", "acp":
 	case:
 		quit(2, "%q is not a command of the Odin port. nodecode-odin help lists them.", command)
 	}
@@ -107,6 +111,12 @@ main :: proc() {
 	}
 	if problem != "" {
 		quit(1, "%s", problem)
+	}
+	if command == "login" {
+		if problem = login(h); problem != "" {
+			quit(1, "%s", problem)
+		}
+		return
 	}
 	if command == "serve" {
 		serve(h, options)
@@ -181,7 +191,7 @@ main :: proc() {
 	}
 	if link.started {
 		// It read what this process would. Later, the settings may have become right.
-		if _, provider_problem := home.provider(h); provider_problem != "" {
+		if _, provider_problem := home.chosen(h); provider_problem != "" {
 			quit(1, "%s", provider_problem)
 		}
 	}
@@ -280,7 +290,7 @@ doctor :: proc(h: home.Home, problem: string) -> bool {
 		say(&healthy, said == "evaluated\n", "eval", strings.trim_space(said))
 		say(&healthy, warning == "", "layer", warning if warning != "" else fmt.tprintf("%d kept", len(organism.definitions(body))))
 	}
-	p, provider_problem := home.provider(h)
+	p, provider_problem := home.chosen(h)
 	say(&healthy, provider_problem == "", "model", provider_problem if provider_problem != "" else fmt.tprintf("%s/%s at %s", p.id, p.model, p.endpoint))
 	if provider_problem == "" {
 		say(&healthy, p.key != "public", "key", "set" if p.key != "public" else fmt.tprintf("none found for %s", p.id))

@@ -24,7 +24,10 @@ TITLE :: "session.title"
 HEAD_MOVED :: "session.head_moved"
 CAPTURED :: "session.workspace_captured"
 EVICTED :: "session.context.evicted"
+EDITED :: "session.context.edited"
 STATE :: "session.state_set"
+// The model a person chose. It belongs to no turn, so no undo takes it back.
+SELECTED :: "session.model_selected"
 WINDOW :: "provider.window_observed"
 STARTED :: "turn.started"
 RESUMED :: "turn.resume_claimed"
@@ -75,6 +78,12 @@ Session :: struct {
 	// What load read, for as long as the conversation is the one it built.
 	memory:         virtual.Arena,
 
+	// The model chosen for the session, or for the one it was forked from. Guarded
+	// by lock; written with the first prompt when there was none yet.
+	pick:           Target,
+	unwritten:      bool,
+	// The model the last turn shown was asked of, where that turn named one.
+	asked:          Target,
 	// What the next prompt's turn is to be: its id, and the command it came by.
 	next:           Origin,
 	// Told of every event, in order, right after it is stored and under the lock.
@@ -88,6 +97,14 @@ Origin :: struct {
 	turn, command: string,
 	// Nobody typed it: a background evaluation's end began this turn.
 	wake:          bool,
+	// The model for this turn alone; empty is the session's.
+	target:        Target,
+}
+
+// Target is a model and how hard it is to think. An empty effort is what the
+// settings say; "auto" sends none.
+Target :: struct {
+	provider, model, effort: string,
 }
 
 @(private)
@@ -118,6 +135,7 @@ fork :: proc(from: ^Session) -> (s: ^Session, problem: string) {
 	}
 	s = begin(from.log, from.folder)
 	s.parent, s.anchor, s.head = from.id, from.head, from.head
+	s.pick = from.pick
 	last: int
 	if last, problem = store.number(from.log, "select max(seq) from events"); problem != "" {
 		return nil, problem
@@ -240,9 +258,9 @@ close :: proc(s: ^Session) {
 }
 
 // queue stores a prompt that waits, so that a restart does not lose it.
-queue :: proc(s: ^Session, origin: Origin, text: string) -> (problem: string) {
+queue :: proc(s: ^Session, w: Waiting) -> (problem: string) {
 	sync.guard(&s.lock)
-	_, problem = record(s, {turn = origin.turn, kind = QUEUED, text = text, payload = object({"command-id", origin.command})})
+	_, problem = record(s, {turn = w.origin.turn, kind = QUEUED, text = w.text, payload = asked({"command-id", w.origin.command}, target = w.origin.target, images = w.images)})
 	return
 }
 
@@ -255,6 +273,7 @@ withdraw :: proc(s: ^Session, turn: string) -> (problem: string) {
 Waiting :: struct {
 	origin: Origin,
 	text:   string,
+	images: []engine.Image,
 }
 
 // queued is the prompts that never got their turn, in order.
@@ -264,7 +283,7 @@ queued :: proc(s: ^Session) -> (waiting: []Waiting, problem: string) {
 	waiting = make([]Waiting, len(found))
 	for event, i in found {
 		about, _ := wire.parse(event.payload)
-		waiting[i] = {{turn = event.turn, command = wire.str(about, "command-id")}, event.text}
+		waiting[i] = {{turn = event.turn, command = wire.str(about, "command-id"), target = target_of(about)}, event.text, images_of(about)}
 	}
 	return
 }
@@ -336,6 +355,67 @@ object :: proc(members: ..[2]string) -> string {
 	}
 	strings.write_byte(&b, '}')
 	return strings.to_string(b)
+}
+
+// asked is object with a prompt's model and images.
+@(private)
+asked :: proc(members: ..[2]string, target: Target = {}, images: []engine.Image = nil) -> string {
+	all := make([dynamic][2]string, context.temp_allocator)
+	append(&all, ..members)
+	append(&all, [2]string{"provider", target.provider}, [2]string{"model", target.model}, [2]string{"effort", target.effort})
+	text := object(..all[:])
+	if len(images) == 0 {
+		return text
+	}
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, text[:len(text) - 1])
+	wire.member(&b, "images")
+	strings.write_byte(&b, '[')
+	for image in images {
+		wire.comma(&b)
+		strings.write_string(&b, object({"file", image.file}, {"media", image.media}))
+	}
+	strings.write_string(&b, "]}")
+	return strings.to_string(b)
+}
+
+@(private)
+target_of :: proc(about: wire.Value) -> Target {
+	return {wire.str(about, "provider"), wire.str(about, "model"), wire.str(about, "effort")}
+}
+
+@(private)
+images_of :: proc(about: wire.Value) -> []engine.Image {
+	listed := wire.array(about, "images")
+	images := make([]engine.Image, len(listed))
+	for image, i in listed {
+		images[i] = {wire.str(image, "file"), wire.str(image, "media")}
+	}
+	return images
+}
+
+// select keeps the model a person chose, from the next turn on.
+select :: proc(s: ^Session, target: Target) -> (problem: string) {
+	sync.guard(&s.lock)
+	if s.created == 0 {
+		// A session nobody prompts leaves no trace, so this waits for the prompt.
+		s.unwritten = true
+	} else if _, problem = record(s, selected(target)); problem != "" {
+		return
+	}
+	s.pick = {strings.clone(target.provider), strings.clone(target.model), strings.clone(target.effort)}
+	return
+}
+
+@(private)
+selected :: proc(target: Target) -> store.Event {
+	return {kind = SELECTED, payload = asked(target = target)}
+}
+
+// picked is the session's model, empty for the default.
+picked :: proc(s: ^Session) -> Target {
+	sync.guard(&s.lock)
+	return s.pick
 }
 
 // set_state keeps a value nc.state_set was given. Undo takes it back with its turn.

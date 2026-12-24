@@ -27,6 +27,9 @@ SLASHES := []Slash{
 	{"clear", "an empty session", true},
 	{"sessions", "list the sessions", false},
 	{"rename", "name this session", false},
+	{"models", "the models there is a key for, or choose one: PROVIDER/MODEL", false},
+	{"effort", "how hard the model is to think", false},
+	{"think", "how hard the model is to think", false},
 	{"context", "how full the model's window is", false},
 	{"evict", "take the oldest finished turns out of the window", false},
 	{"usage", "the tokens this session spent", false},
@@ -90,6 +93,10 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 			return answered(problem)
 		}
 		return answered(fmt.tprintf("named %s", args) if args != "" else "its first prompt names it")
+	case "models":
+		return answered(models_text(live, args))
+	case "effort", "think":
+		return answered(effort_text(live, args))
 	case "new", "clear":
 		next, problem := hold(live.g, history.begin(live.g.log, live.past.folder))
 		if problem != "" {

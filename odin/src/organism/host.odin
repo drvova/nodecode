@@ -174,6 +174,55 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			}
 			return owned(e, found)
 		},
+		look = proc "c" (call: rawptr, path: string) -> string {
+			e := entered(call)
+			context = runtime.default_context()
+			target := resolved(e.seat, path)
+			data, err := os.read_entire_file(target, context.allocator)
+			if err != nil {
+				failed(e, "%s cannot be read: %v", path, err)
+			}
+			image, problem := keep_image(e.seat.organism, data)
+			if problem != "" {
+				failed(e, "%s cannot be shown: %s", path, problem)
+			}
+			{
+				sync.guard(&e.seat.lock)
+				append(&e.seat.looked, image)
+			}
+			return owned(e, fmt.aprintf("[image: %s, %s, %d bytes; shown to you from the next round until this turn ends]", target, image.media, len(data)))
+		},
+		window = proc "c" (call: rawptr) -> string {
+			e := entered(call)
+			context = runtime.default_context()
+			listed: string
+			{
+				sync.guard(&e.seat.lock)
+				if e.seat.memory.window != nil {
+					listed = e.seat.memory.window(e.seat.memory.data)
+				}
+			}
+			if listed == "" {
+				failed(e, "there is no session whose context could be read")
+			}
+			return owned(e, listed)
+		},
+		drop = proc "c" (call: rawptr, first, last: i64, keep: [^]int, kept: i64, note: string) -> string {
+			e := entered(call)
+			context = runtime.default_context()
+			problem := "there is no session whose context could be edited"
+			told: string
+			{
+				sync.guard(&e.seat.lock)
+				if e.seat.memory.drop != nil {
+					told, problem = e.seat.memory.drop(e.seat.memory.data, int(first), int(last), keep[:kept], note)
+				}
+			}
+			if problem != "" {
+				failed(e, "%s", problem)
+			}
+			return owned(e, told)
+		},
 	}
 }
 

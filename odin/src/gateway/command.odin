@@ -1,10 +1,12 @@
 package gateway
 
+import "../engine"
 import "../history"
 import "../http"
 import "../organism"
 import "../store"
 import "../wire"
+import "core:encoding/base64"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -12,7 +14,8 @@ import "core:sync"
 import "core:time"
 
 // The commands, with the Lisp gateway's answers and codes. create_session,
-// list_sessions, list_commands, layer, forget and slash are this port's own:
+// list_sessions, list_commands, list_models, select_model, select_effort, layer,
+// forget and slash are this port's own:
 // the Lisp gateway has HTTP routes for what they do, or nothing.
 
 @(private)
@@ -70,7 +73,7 @@ obey :: proc(peer: ^Peer, line: string) {
 	command, ok := wire.parse(line, false, context.temp_allocator)
 	kind := wire.str(command, "type")
 	switch {
-	case !ok || wire.object(command) == nil:
+	case !ok || !wire.is_object(command):
 		send(peer, refusal("a command is one JSON object"))
 		return
 	case kind == "":
@@ -93,12 +96,14 @@ obey :: proc(peer: ^Peer, line: string) {
 		answer = list_sessions(peer.g, wire.str(command, "cwd"))
 	case "list_commands":
 		answer = list_commands(peer.g)
+	case "list_models":
+		answer = list_models(peer.g)
 	case "layer":
 		answer = answered(layer_text(peer.g.body))
 	case "forget":
 		said, forgot := organism.forget(peer.g.body, wire.str(command, "name"))
 		answer = answered(said) if forgot else rejected("not_forgotten", said)
-	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "interrupt_exec", "navigate_checkpoint", "get_state", "slash":
+	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "interrupt_exec", "navigate_checkpoint", "get_state", "slash", "select_model", "select_effort":
 		if session == "" {
 			answer = rejected("invalid_request", "session_id is required")
 			break
@@ -165,6 +170,10 @@ obeyed :: proc(live: ^Live, kind: string, command: wire.Value, id: string) -> An
 		return navigate(live, command)
 	case "get_state":
 		return state(live)
+	case "select_model":
+		return select_model(live, wire.str(command, "provider"), wire.str(command, "model"), wire.str(command, "effort"))
+	case "select_effort":
+		return select_effort(live, wire.str(command, "effort"))
 	case "slash":
 		return slash(live, wire.str(command, "line"))
 	}
@@ -178,44 +187,63 @@ turn_member :: proc(turn: string) -> string {
 	return strings.to_string(b)
 }
 
-// prompt_of is what a turn is asked: the prompt, or the text items of a content.
+// prompt_of is what a turn is asked: the prompt, or the items of a content.
 @(private)
-prompt_of :: proc(command: wire.Value) -> (text, problem: string) {
+prompt_of :: proc(g: ^Gateway, command: wire.Value) -> (text: string, images: []engine.Image, problem: string) {
 	if text = wire.str(command, "request", "prompt"); text != "" {
 		return
 	}
 	b := strings.builder_make(context.temp_allocator)
+	shown := make([dynamic]engine.Image)
 	for item in wire.array(command, "request", "content") {
-		if wire.str(item, "type") != "text" {
-			return "", "the Odin port takes text alone: images are not ported yet"
+		switch kind := wire.str(item, "type"); kind {
+		case "text":
+		case "image":
+			data, err := base64.decode(wire.str(item, "source", "data"), allocator = context.temp_allocator)
+			if wire.str(item, "source", "type") != "base64" || err != nil || len(data) == 0 {
+				return "", nil, "an image's source is {type: base64, media_type, data}"
+			}
+			image: engine.Image
+			if image, problem = organism.keep_image(g.body, data); problem != "" {
+				return "", nil, fmt.tprintf("an image cannot be taken: %s", problem)
+			}
+			append(&shown, image)
+			continue
+		case:
+			return "", nil, fmt.tprintf("a content's items are text and image, not %q", kind)
 		}
 		if strings.builder_len(b) > 0 {
 			strings.write_byte(&b, '\n')
 		}
 		strings.write_string(&b, wire.str(item, "text"))
 	}
-	return strings.to_string(b), ""
+	return strings.to_string(b), shown[:], ""
 }
 
 @(private)
 submit :: proc(live: ^Live, command: wire.Value, id: string, steer: bool) -> Answer {
-	if wire.object(command, "request") == nil {
+	if !wire.is_object(command, "request") {
 		return rejected("invalid_request", "request must be an object")
 	}
-	text, problem := prompt_of(command)
+	text, images, problem := prompt_of(live.g, command)
 	expected := wire.str(command, "request", "expected_turn_id")
 	switch {
 	case problem != "":
 		return rejected("invalid_request", problem)
 	case steer && (expected == "" || strings.trim_space(text) == ""):
 		return rejected("invalid_request", "session_id, expected_turn_id, and non-empty prompt are required")
-	case strings.trim_space(text) == "":
+	case strings.trim_space(text) == "" && len(images) == 0:
 		return rejected("invalid_request", "session_id and non-empty prompt are required")
 	}
-	for name in ([]string{"provider", "model", "effort"}) {
-		if wire.str(command, "request", name) != "" {
-			return rejected("unsupported", fmt.tprintf("the Odin port cannot choose a turn's %s yet: it runs on general.default_model", name))
+	target := history.Target{wire.str(command, "request", "provider"), wire.str(command, "request", "model"), wire.str(command, "request", "effort")}
+	if target != {} {
+		if target.provider != "" && target.model == "" {
+			return rejected("invalid_request", "a request's provider goes with its model")
 		}
+		if _, problem = described(live.g, wanted(live, target)); problem != "" {
+			return rejected("invalid_request", problem)
+		}
+		target = {strings.clone(target.provider), strings.clone(target.model), strings.clone(target.effort)}
 	}
 	sync.guard(&live.admission)
 	running, waits: bool
@@ -227,9 +255,10 @@ submit :: proc(live: ^Live, command: wire.Value, id: string, steer: bool) -> Ans
 		running = live.running != ""
 		waits = live.working || len(live.queue) > 0
 	}
-	origin := history.Origin{turn = history.new_turn(), command = strings.clone(id)}
+	origin := history.Origin{turn = history.new_turn(), command = strings.clone(id), target = target}
+	waiting := history.Waiting{origin, strings.clone(text), images}
 	if waits {
-		if problem = history.queue(live.past, origin, text); problem != "" {
+		if problem = history.queue(live.past, waiting); problem != "" {
 			return rejected("admission_failed", problem)
 		}
 	}
@@ -240,7 +269,7 @@ submit :: proc(live: ^Live, command: wire.Value, id: string, steer: bool) -> Ans
 		}
 		sync.atomic_store(&live.steered, true)
 	}
-	inject_at(&live.queue, at, Prompt{waiting = {origin, strings.clone(text)}, steer = steer})
+	inject_at(&live.queue, at, Prompt{waiting = waiting, steer = steer})
 	sync.cond_signal(&live.changed)
 	depth := len(live.queue) if running else 0
 	response := fmt.tprintf(`%s,"queue_depth":%d`, turn_member(origin.turn), depth)
@@ -359,6 +388,12 @@ state :: proc(live: ^Live) -> Answer {
 	context.allocator = context.temp_allocator
 	title := history.title(live.past)
 	cursor := history.last_seq(live.past)
+	// Without one that can run, the session is still there to be read.
+	target := wanted(live, {})
+	p, problem := described(live.g, target)
+	if problem != "" && p.id == "" {
+		p.id, p.model, p.reasons = target.provider, target.model, .No
+	}
 	sync.guard(&live.lock)
 	b := strings.builder_make(context.temp_allocator)
 	if live.running != "" {
@@ -375,12 +410,7 @@ state :: proc(live: ^Live) -> Answer {
 	wire.str_member(&b, "title", title)
 	wire.str_member(&b, "admission_state", "active" if live.running != "" else "ready")
 	wire.member(&b, "cursor")
-	fmt.sbprintf(&b, `%d,"target":{{`, cursor)
-	p := live.conversation.provider
-	wire.str_member(&b, "provider", p.id)
-	wire.str_member(&b, "model", p.model)
-	wire.str_member(&b, "effort", p.effort)
-	strings.write_string(&b, `},"pending_prompts":[`)
+	fmt.sbprintf(&b, `%d,%s,"pending_prompts":[`, cursor, target_member(p))
 	for prompt in live.queue {
 		wire.comma(&b)
 		strings.write_byte(&b, '{')

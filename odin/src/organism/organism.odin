@@ -37,7 +37,7 @@ Module :: struct {
 }
 
 Organism :: struct {
-	layer, cache, sdk:          string,
+	layer, images, cache, sdk:  string,
 	compiler, compiler_version: string,
 
 	// Guards everything below and the layer's files.
@@ -64,6 +64,8 @@ Seat :: struct {
 	state:    map[string]string,
 	evals:    [dynamic]^Eval,
 	next_id:  int,
+	// Images the running evaluations showed, for the turn to take.
+	looked:   [dynamic]Image,
 }
 
 // Memory is the session behind the evaluated code. Its procedures are called
@@ -73,6 +75,9 @@ Memory :: struct {
 	data:      rawptr,
 	set_state: proc(data: rawptr, key, value: string) -> (problem: string),
 	recall:    proc(data: rawptr, kind: nc.Recall, text: string, seq, limit: int) -> (found, problem: string),
+	// What the session's window holds, and what leaves it at the next request.
+	window:    proc(data: rawptr) -> string,
+	drop:      proc(data: rawptr, first, last: int, keep: []int, note: string) -> (told, problem: string),
 }
 
 Input :: struct {
@@ -116,13 +121,14 @@ Eval :: struct {
 create :: proc(root: string) -> (o: ^Organism, warning, problem: string) {
 	o = new(Organism)
 	o.layer = fmt.aprintf("%s/odin/layer", root)
+	o.images = fmt.aprintf("%s/odin/images", root)
 	cache_home := os.get_env("XDG_CACHE_HOME", context.temp_allocator)
 	if cache_home == "" {
 		cache_home = fmt.tprintf("%s/.cache", os.get_env("HOME", context.temp_allocator))
 	}
 	o.cache = fmt.aprintf("%s/nodecode/odin", cache_home)
-	for directory in ([]string{o.layer, o.cache, fmt.tprintf("%s/layers", o.cache)}) {
-		// Private: these folders hold code this process will load.
+	for directory in ([]string{o.layer, o.images, o.cache, fmt.tprintf("%s/layers", o.cache)}) {
+		// Private: these folders hold code this process will load, and what a person showed it.
 		if err := os.make_directory_all(directory, {.Read_User, .Write_User, .Execute_User}); err != nil && !os.is_directory(directory) {
 			return nil, "", fmt.aprintf("%s cannot be made: %v", directory, err)
 		}

@@ -23,9 +23,9 @@ use_copies :: proc(s: ^Session, home_root: string, cancel: ^bool) {
 
 // run is engine.run_turn with its beginning, its end and the folder's state
 // around it recorded.
-run :: proc(s: ^Session, prompt, aside: string, observer: engine.Observer) -> (ending: engine.Ending, problem: string) {
+run :: proc(s: ^Session, prompt, aside: string, images: []engine.Image, observer: engine.Observer) -> (ending: engine.Ending, problem: string) {
 	s.observer = observer
-	ending, problem = engine.run_turn(s.conversation, prompt, aside, observer)
+	ending, problem = engine.run_turn(s.conversation, prompt, aside, observer, images)
 	return finish(s, ending, problem)
 }
 
@@ -132,11 +132,19 @@ wrote :: proc(data: rawptr, m: engine.Message) -> (seq: int, problem: string) {
 		{
 			sync.guard(&s.lock)
 			turn := s.next.turn if s.next.turn != "" else new_turn()
-			payload := object({"parent-turn-id", s.head}, {"instructions", m.instructions}, {"aside", m.aside}, {"command-id", s.next.command}, {"wake", "yes" if s.next.wake else ""})
+			payload := asked({"parent-turn-id", s.head}, {"instructions", m.instructions}, {"aside", m.aside}, {"command-id", s.next.command}, {"wake", "yes" if s.next.wake else ""}, target = s.next.target, images = m.images)
 			s.next = {}
-			if seq, problem = record(s, {turn = turn, kind = STARTED, text = m.text, payload = payload}); problem != "" {
-				return
+			started := store.Event{turn = turn, kind = STARTED, text = m.text, payload = payload}
+			if s.unwritten {
+				seq, problem = record(s, selected(s.pick), started)
+				seq += 1
+			} else {
+				seq, problem = record(s, started)
 			}
+			if problem != "" {
+				return 0, problem
+			}
+			s.unwritten = false
 			s.head, s.turn = turn, turn
 		}
 		// After the prompt is safe: a folder's first copy takes a while.
@@ -146,23 +154,24 @@ wrote :: proc(data: rawptr, m: engine.Message) -> (seq: int, problem: string) {
 	case .Assistant:
 		sync.guard(&s.lock)
 		events := make([dynamic]store.Event, context.temp_allocator)
-		append(&events, store.Event{turn = s.turn, kind = ANSWER, text = m.text, payload = answer_payload(s, m)})
+		append(&events, store.Event{turn = s.turn, kind = ANSWER, text = m.text, payload = answer_payload(m)})
 		for call in m.calls {
-			append(&events, store.Event{turn = s.turn, kind = CALL, text = call.arguments, payload = object({"id", call.id}, {"name", call.name})})
+			append(&events, store.Event{turn = s.turn, kind = CALL, text = call.arguments, payload = object({"id", call.id}, {"name", call.name}, {"signature", call.signature})})
 		}
 		return record(s, ..events[:])
 	case .Tool:
-		return note(s, RESULT, m.text, {"id", m.call_id})
+		sync.guard(&s.lock)
+		return record(s, {turn = s.turn, kind = RESULT, text = m.text, payload = asked({"id", m.call_id}, images = m.images)})
 	}
 	return
 }
 
 @(private)
-answer_payload :: proc(s: ^Session, m: engine.Message) -> string {
+answer_payload :: proc(m: engine.Message) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_byte(&b, '{')
-	wire.str_member(&b, "provider", s.conversation.provider.id)
-	wire.str_member(&b, "model", s.conversation.provider.model)
+	wire.str_member(&b, "provider", m.provider)
+	wire.str_member(&b, "model", m.model)
 	wire.str_member(&b, "prefix", m.prefix)
 	wire.member(&b, "usage")
 	fmt.sbprintf(&b, `{{"input":%d,"output":%d,"cache-read":%d,"cache-write":%d}}`, m.usage.input, m.usage.output, m.usage.cache_read, m.usage.cache_write)
@@ -170,7 +179,7 @@ answer_payload :: proc(s: ^Session, m: engine.Message) -> string {
 	strings.write_byte(&b, '[')
 	for t in m.thinking {
 		wire.comma(&b)
-		strings.write_string(&b, object({"text", t.text}, {"signature", t.signature}, {"redacted", t.redacted}))
+		strings.write_string(&b, object({"text", t.text}, {"signature", t.signature}, {"id", t.id}, {"redacted", t.redacted}))
 	}
 	strings.write_string(&b, "]}")
 	return strings.to_string(b)
@@ -181,6 +190,20 @@ evicted :: proc(data: rawptr, through: int) -> (seq: int, problem: string) {
 	s := (^Session)(data)
 	sync.guard(&s.lock)
 	return record(s, {turn = s.turn if s.turn != "" else s.head, kind = EVICTED, payload = fmt.tprintf(`{{"through":%d}}`, through)})
+}
+
+@(private)
+edited :: proc(data: rawptr, edit: engine.Edit) -> (seq: int, problem: string) {
+	s := (^Session)(data)
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, `{"seqs":[`)
+	for at in edit.seqs {
+		wire.comma(&b)
+		fmt.sbprint(&b, at)
+	}
+	strings.write_string(&b, "]}")
+	sync.guard(&s.lock)
+	return record(s, {turn = s.turn if s.turn != "" else s.head, kind = EDITED, text = edit.note, payload = strings.to_string(b)})
 }
 
 // too_long remembers a window the provider taught, for every later session on that model.

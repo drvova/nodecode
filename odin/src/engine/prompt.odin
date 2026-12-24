@@ -22,6 +22,9 @@ nc.read_file(path) -> string   nc.write_file(path, text)   nc.edit(path, old, ne
 nc.text(name) -> string                             an entry of this call's strings
 nc.state_get(key) -> (string, bool)   nc.state_set(key, value)
 nc.eval_status(id)   nc.eval_await(id, milliseconds = 30000)   nc.eval_stop(id)
+nc.look(path)                                       shows you an image from the next round until this turn ends
+nc.window() -> string                               what is in your context: a line per message, with its seq and size
+nc.window_drop(first, last, keep = nil, note = "") -> string   takes messages out of your context, but for the seqs in keep; note stands in their place
 nc.recall(match = "", before = 0, limit = 20) -> string    this session's log, clipped rows, also what has left your context
 nc.recall_entry(seq) -> string                             one entry whole
 nc.recall_search(words, limit = 20) -> string              every session, newest first

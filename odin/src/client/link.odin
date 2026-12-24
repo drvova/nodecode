@@ -142,7 +142,7 @@ advise :: proc(link: ^Link) {
 }
 
 @(private)
-SETTINGS := []string{"NODECODE_PROVIDER", "NODECODE_MODEL", "NODECODE_ENDPOINT", "NODECODE_API_KEY", "NODECODE_CONTEXT_TOKENS"}
+SETTINGS := []string{"NODECODE_PROVIDER", "NODECODE_MODEL", "NODECODE_ENDPOINT", "NODECODE_API_KEY", "NODECODE_CONTEXT_TOKENS", "NODECODE_REASONING_EFFORT"}
 
 @(private)
 attach :: proc(link: ^Link, limit: time.Duration) -> (problem: string) {
@@ -482,11 +482,31 @@ command :: proc(kind, session: string, members: ..[2]string, id := "", raw := ""
 	return strings.to_string(b)
 }
 
+// Picture is an image a program sent: its media type, and its bytes in base64.
+Picture :: struct {
+	media, data: string,
+}
+
 // prompt_member is a start_turn's request.
-prompt_member :: proc(text: string) -> string {
+prompt_member :: proc(text: string, pictures: []Picture = nil) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, `"request":{`)
-	wire.str_member(&b, "prompt", text)
+	if len(pictures) == 0 {
+		wire.str_member(&b, "prompt", text)
+	} else {
+		wire.member(&b, "content")
+		strings.write_string(&b, `[{"type":"text"`)
+		wire.str_member(&b, "text", text)
+		strings.write_byte(&b, '}')
+		for picture in pictures {
+			wire.comma(&b)
+			strings.write_string(&b, `{"type":"image","source":{"type":"base64"`)
+			wire.str_member(&b, "media_type", picture.media)
+			wire.str_member(&b, "data", picture.data)
+			strings.write_string(&b, "}}")
+		}
+		strings.write_byte(&b, ']')
+	}
 	strings.write_byte(&b, '}')
 	return strings.to_string(b)
 }

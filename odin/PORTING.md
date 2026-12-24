@@ -9,8 +9,8 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | 1 | Config, JSON, HTTP and TLS, the `anthropic` and `openai-completions` dialects, retries, the turn loop, eval with a kept layer, the line shell | Done |
 | 2 | Sessions that outlive the process: the event log, resume, undo with files, the turn tree, forks; context eviction and recall | Done |
 | 3 | The gateway and its clients: serve, attach, RPC, MCP, ACP; background work and wakes | Done |
-| 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Next |
-| 5 | The full-screen TUI; `/export`, titles by the auxiliary model | |
+| 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Done |
+| 5 | The full-screen TUI; `/export`, titles by the auxiliary model | Next |
 | 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | |
 | 7 | Import, profiles' verbs, `gateway on` and its system services, remote access, channels, web, updates, installers, macOS and Windows | |
 
@@ -22,7 +22,10 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `lib/paths.lisp`, `lib/config.lisp`, the credential chain of `engine/provider.lisp`, the instruction files of `engine/context.lisp` | `src/home` |
 | `lib/dial.lisp`, `lib/openssl.lisp`, dexador | `src/http`, over `core:crypto/tls`: no OpenSSL |
 | the command half of `engine/shell.lisp` | `src/proc_run` |
-| `engine/provider.lisp`, `engine/providers/anthropic.lisp`, `openai-completions.lisp`, `engine/turn.lisp` | `src/engine` |
+| `engine/provider.lisp`, `engine/providers/*.lisp`, `engine/loop-guard.lisp`, `engine/turn.lisp` | `src/engine` |
+| the models.dev catalog, effort ladders and failover settings of `engine/provider.lisp` | `src/home/catalog.odin`, `src/home/provider.odin` |
+| the model picker's half of the gateway | `src/gateway/models.odin` |
+| the sign-in half of `tui/account-login.lisp` | `src/app/login.odin`, `src/home/save.odin` |
 | `engine/exec.lisp`, `organism/scribe.lisp`, `organism/provisional.lisp` | `src/organism`, `sdk/nc` |
 | `store/store.lisp`, `store/events.lisp` | `src/store` |
 | `session/checkpoint.lisp`, `session/lifecycle.lisp`, `session/recall.lisp`, `store/state.lisp`, `store/sessions.lisp` | `src/history` |
@@ -113,8 +116,37 @@ up every unfinished session as it starts; one started by a client, only those
 its clients open.
 
 **The protocol's own additions** are `create_session`, `list_sessions`,
-`list_commands`, `layer`, `forget` and `slash`. Not there yet: choosing a turn's
-model, images, `answer_question` and rows.
+`list_commands`, `list_models`, `select_model`, `select_effort`, `layer`,
+`forget` and `slash`. A `start_turn` may name a `provider`, `model` and `effort`
+for that turn alone, and its `content` may hold images. Not there yet:
+`answer_question` and rows.
+
+## Models
+
+**Settings.** What the config says of a provider comes first, then the
+models.dev catalog: the protocol, address, window, output limit, effort ladder
+and whether a model sees images. The catalog is one download that both builds
+share, in `~/.cache/nodecode/models.dev/`. It is fetched again behind the scenes
+when it is an hour old, and is waited for only when a provider cannot be used
+without it.
+
+**The choice.** A turn runs on what its prompt named, else on the session's
+model, else on the default the session started with. A session's model is an
+event that belongs to no turn, so undo leaves it alone and a fork inherits it.
+`/models PROVIDER/MODEL` makes it the default as well; an editor's pick does not.
+
+**Failover.** When a model fails for good in a way `failover.on` lists, the
+turn goes on with the next of `failover.chain`. The next turn starts from the
+session's model again.
+
+**Images** are kept once each under `~/.nodecode/odin/images/`, and the log
+names them. The model sees what a person attached, and what `nc.look` showed it
+until that turn ends.
+
+**The agent's edits of its window.** `nc.window` lists the messages with what
+each costs, and `nc.window_drop` takes some out, with a note in their place. A
+call and its result leave together. The edit is an event of its turn: a restart
+replays it, undo takes it back, and `nc.recall` still finds what left.
 
 ## Differences
 
@@ -136,7 +168,6 @@ model, images, `answer_question` and rows.
   `NODECODE_*` settings says so and goes on with the running one's.
 - **`navigate_checkpoint` always takes the files along**, and refuses
   `restore_files: false` and the `user_message` boundary.
-- **ACP offers no configuration options** and takes no images until stage 4.
 - **Undo takes an eviction back** when it was made in the turn undone, and redo
   brings back the state that turn set. In Lisp the floor and the state only go
   one way.
@@ -145,17 +176,23 @@ model, images, `answer_question` and rows.
   that a crash cut off has its second copy only once it is taken up and ends.
 - **`--ephemeral` keeps the session in memory**, not in a file in the temporary
   folder.
-- **The agent cannot edit its context yet** (`(context)` in Lisp). It is not
-  warned at 85%; the oldest turns just leave.
+- **The agent drops messages and leaves a note.** It cannot rewrite one or bring
+  one back, as `(context)` does in Lisp.
+- **An image is 5 MB at most** and is sent as it is. Lisp shrinks larger ones.
+- **`/models` reads the catalog and the config only.** It does not ask providers
+  for their own lists, and finds no local server such as Ollama by itself.
+- **An address with a blank in it, `${NAME}`, is filled from the environment.**
+  Nothing asks for it, and no key can be typed in: only sign-in saves one.
+- **`login` shows no account meter**, and there is no `machine link` or sign-out.
+- **Reasoning written into the answer as `<think>` tags is not taken apart.**
 - **The layer loads whole or not at all.** One file that does not compile, by
   hand edit or a compiler upgrade, stops every evaluation until it is redefined
   or taken out with `nodecode-odin forget NAME`. Lisp skips the one file.
 - **Loaded libraries stay mapped** until the process ends.
-- **A provider needs `sdk`, and `base_url` unless its dialect has a default,**
-  until the models.dev catalog is ported.
-- **Effort without a declared ladder is sent as adaptive thinking** on
-  `anthropic`. A model that takes only a thinking budget needs its
-  `reasoning_options` in the config, with no rung above `high`.
+- **On `anthropic`, effort without a known ladder is sent as adaptive thinking.**
+  A model in neither the catalog nor the config that takes only a thinking
+  budget needs its `reasoning_options` in the config, with no rung above `high`.
+  How a model wants thinking turned off is learned from its first refusal.
 - **TLS is 1.3 only**, which is what `core:crypto/tls` speaks.
 - **Each request opens a connection of its own.**
 - **Stopping a loop that never leaves its own code works on Linux only.** It
