@@ -24,8 +24,12 @@ Definition :: struct {
 // A module exports nc_call for these, by name:
 //   command_NAME   proc(args: string) -> string     the slash command /NAME
 //   hook_prompt    proc(prompt: string) -> string   the system prompt, rewritten
+//   hook_tool      proc(call: string) -> string     why a tool call is refused, or ""
+// and for a cell's tool_NAME, proc(arguments: string) -> string, too.
 COMMAND_PREFIX :: "command_"
+TOOL_PREFIX :: "tool_"
 HOOK_PROMPT :: "hook_prompt"
+HOOK_TOOL :: "hook_tool"
 
 // Packages evaluated code may name without importing them.
 @(private)
@@ -233,7 +237,7 @@ import nc_host "nodecode:nc"
 	switch name {
 `)
 	for file in files {
-		if strings.has_prefix(file.name, COMMAND_PREFIX) || file.name == HOOK_PROMPT {
+		if strings.has_prefix(file.name, COMMAND_PREFIX) || file.name == HOOK_PROMPT || file.name == HOOK_TOOL {
 			fmt.sbprintf(&b, "\tcase \"%s\": nc_host.result(%s(arg))\n", file.name, file.name)
 		}
 	}
@@ -263,12 +267,19 @@ compile :: proc(o: ^Organism, files: []Definition, run: string, imports: []strin
 	if !written {
 		return fmt.aprintf("%s cannot be written", work)
 	}
+	return build(o, work, library)
+}
+
+// build compiles a folder of sources, nc_glue.odin among them, to a library.
+@(private)
+build :: proc(o: ^Organism, work, library: string) -> (problem: string) {
 	r := proc_run.run(
 		{
 			argv = {
 				o.compiler, "build", work, "-build-mode:shared", "-o:none", "-terse-errors",
 				fmt.tprintf("-out:%s", library),
 				fmt.tprintf("-collection:nodecode=%s", o.sdk),
+				fmt.tprintf("-collection:cells=%s", o.cells_folder),
 			},
 			timeout = COMPILE_LIMIT,
 		},
@@ -280,10 +291,11 @@ compile :: proc(o: ^Organism, files: []Definition, run: string, imports: []strin
 	if r.ending != .Exited {
 		return fmt.aprintf("the compiler did not finish: %v", r.ending)
 	}
-	message, _ := strings.replace_all(r.output, fmt.tprintf("%s/", work), "")
+	message, _ := strings.replace_all(r.output, fmt.tprintf("%s/", work), "", context.temp_allocator)
+	message, _ = strings.replace_all(message, fmt.tprintf("%s/", o.cells_folder), "", context.temp_allocator)
 	if strings.contains(message, "nc_glue.odin") {
 		// The error is in generated source, which its author never saw.
-		message = fmt.tprintf("%s\n%sNAME and %s must be proc(_: string) -> string", message, COMMAND_PREFIX, HOOK_PROMPT)
+		message = fmt.tprintf("%s\n%sNAME, %sNAME, %s and %s must be proc(_: string) -> string; a cell's run and stop, proc()", message, COMMAND_PREFIX, TOOL_PREFIX, HOOK_PROMPT, HOOK_TOOL)
 	}
 	return strings.clone(strings.trim_space(message))
 }
@@ -323,6 +335,15 @@ layer_key :: proc(o: ^Organism, files: []Definition) -> string {
 	fmt.sbprintf(&b, "%s\n%s\n", o.sdk, o.compiler_version)
 	for file in files {
 		fmt.sbprintf(&b, "%s %d\n%s", file.name, len(file.text), file.text)
+		// A definition may be built on a cell.
+		if strings.contains(file.text, `"cells:`) {
+			for name in cell_names(o) {
+				if strings.contains(file.text, fmt.tprintf(`"cells:%s`, name)) {
+					digest, _, _ := digest_of(fmt.tprintf("%s/%s", o.cells_folder, name))
+					fmt.sbprintf(&b, "\n%s %s", name, digest)
+				}
+			}
+		}
 	}
 	digest := hash.hash_string(.SHA256, strings.to_string(b), context.temp_allocator)
 	return string(hex.encode(digest))
@@ -348,32 +369,39 @@ write_atomically :: proc(path, text: string) -> (problem: string) {
 	return ""
 }
 
-@(private)
-git :: proc(o: ^Organism, args: ..string) -> (output: string, ok: bool) {
-	argv := make([dynamic]string, context.temp_allocator)
-	append(&argv, "git", "-C", o.layer, "-c", "user.name=nodecode", "-c", "user.email=nodecode@localhost", "-c", "commit.gpgsign=false")
-	append(&argv, ..args)
-	r := proc_run.run({argv = argv[:], timeout = time.Minute})
-	return strings.trim_space(r.output), r.ending == .Exited && r.exit_code == 0
-}
-
-// commit records the layer as it stands. The files are the truth; a commit
-// that fails loses history, not definitions, so it is a warning.
-@(private)
-commit :: proc(o: ^Organism, message: string) -> (warning: string) {
-	if !os.exists(fmt.tprintf("%s/.git", o.layer)) {
-		if said, ok := git(o, "init", "-q"); !ok {
-			return fmt.aprintf("the layer has no history: git init failed: %s", said)
+// signature is a kept file's declaration line, without the imports above it
+// and the body after it.
+signature :: proc(source: string) -> string {
+	rest := source
+	for line in strings.split_lines_iterator(&rest) {
+		trimmed := strings.trim_space(line)
+		if trimmed == "" || strings.has_prefix(trimmed, "package ") || strings.has_prefix(trimmed, "//") || strings.has_prefix(trimmed, "@") {
+			continue
+		}
+		if strings.contains(line, "::") || strings.contains(line, ":=") || strings.contains(line, ":") {
+			body := strings.index(line, " {")
+			text := line[:body] if body > 0 else line
+			return text[:min(len(text), 200)]
 		}
 	}
-	if said, ok := git(o, "add", "-A"); !ok {
-		return fmt.aprintf("not committed: %s", said)
-	}
-	if _, unchanged := git(o, "diff", "--cached", "--quiet"); unchanged {
-		return ""
-	}
-	if said, ok := git(o, "commit", "-q", "-m", message); !ok {
-		return fmt.aprintf("not committed: %s", said)
+	return ""
+}
+
+// already_kept refuses to let a fork redefine what the layer has.
+@(private)
+already_kept :: proc(files, changed: []Definition) -> string {
+	for new in changed {
+		for old in files {
+			if old.name == new.name {
+				return fmt.aprintf("%s is kept already, and a fork cannot change it: use a name of your own", new.name)
+			}
+		}
 	}
 	return ""
+}
+
+// own_definitions is what a fork defined.
+own_definitions :: proc(seat: ^Seat) -> (own: []Definition, forked: bool) {
+	sync.guard(&seat.lock)
+	return seat.own, seat.forked
 }

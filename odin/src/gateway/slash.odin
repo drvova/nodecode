@@ -34,7 +34,11 @@ SLASHES := []Slash{
 	{"evict", "take the oldest finished turns out of the window", false},
 	{"usage", "the tokens this session spent", false},
 	{"layer", "list the definitions this home keeps", false},
-	{"forget", "take one out of the layer", false},
+	{"index", "list what is kept, or what of it mentions a text", false},
+	{"forget", "take out a definition, a memory or a skill", false},
+	{"cells", "list the cells; NAME tells of one, NAME on|off|remove changes it", false},
+	{"generations", "list how the layer and the cells were before", false},
+	{"rollback", "put the layer and the cells back to generation N", false},
 }
 
 // list_commands is what a client may offer its person.
@@ -53,10 +57,8 @@ list_commands :: proc(g: ^Gateway) -> Answer {
 	for s in SLASHES {
 		add(&b, s.name, s.about, s.moves)
 	}
-	for d in organism.definitions(g.body) {
-		if strings.has_prefix(d.name, organism.COMMAND_PREFIX) {
-			add(&b, d.name[len(organism.COMMAND_PREFIX):], "a command the agent keeps", false)
-		}
+	for c in organism.commands(g.body) {
+		add(&b, c.name, c.about, false)
 	}
 	strings.write_byte(&b, ']')
 	return accepted("commands", strings.to_string(b))
@@ -79,15 +81,13 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 	name, _, args := strings.partition(strings.trim_prefix(strings.trim_space(line), "/"), " ")
 	args = strings.trim_space(args)
 
+	if said, _, known := kept(live.seat, name, args); known {
+		return answered(said)
+	}
 	switch name {
 	case "sessions":
 		text, _ := sessions_text(live.g.log, "")
 		return answered(text)
-	case "layer":
-		return answered(layer_text(live.g.body))
-	case "forget":
-		said, _ := organism.forget(live.g.body, args)
-		return answered(said)
 	case "rename":
 		if problem := history.rename(live.past, args); problem != "" {
 			return answered(problem)
@@ -112,11 +112,11 @@ slash :: proc(live: ^Live, line: string) -> Answer {
 		return answered(fmt.tprintf("this session: %d tokens in, %d read from cache, %d written to it, %d out", u.input, u.cache_read, u.cache_write, u.output))
 	case "undo", "redo", "tree", "fork", "context", "evict":
 	case:
-		kept := fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name)
-		if name == "" || !organism.defines(live.g.body, kept) {
+		command := fmt.tprintf("%s%s", organism.COMMAND_PREFIX, name)
+		if name == "" || !organism.defines(live.g.body, command) {
 			return rejected("unknown_command", fmt.tprintf("there is no /%s", name))
 		}
-		said, _ := organism.call(live.seat, kept, args)
+		said, _ := organism.call(live.seat, command, args)
 		return answered(said)
 	}
 
@@ -254,6 +254,90 @@ sessions_text :: proc(log: ^store.Store, folder: string) -> (text: string, ok: b
 	return strings.trim_right(strings.to_string(b), "\n"), true
 }
 
+// kept is what a line does to what the organism keeps, for a slash and for the
+// launcher alike. known is false when the line is about something else.
+@(private)
+kept :: proc(seat: ^organism.Seat, name, args: string) -> (said: string, done, known: bool) {
+	o := seat.organism
+	problem: string
+	switch name {
+	case "layer":
+		return layer_text(o), true, true
+	case "forget":
+		said, done = organism.forget(seat, args)
+		return said, done, true
+	case "index":
+		return organism.index_text(seat, args), true, true
+	case "generations":
+		return organism.generations_text(o), true, true
+	case "rollback":
+		number, ok := strconv.parse_int(args, 10)
+		if !ok {
+			return "rollback takes a generation's number; generations lists them", false, true
+		}
+		said, problem = organism.rollback(o, number)
+	case "cells":
+		cell, _, act := strings.partition(args, " ")
+		switch strings.trim_space(act) {
+		case "":
+			return organism.cells_text(o) if cell == "" else organism.cell_text(o, cell), true, true
+		case "on":
+			said, problem = organism.cell_on(o, cell)
+		case "off":
+			said, problem = organism.cell_off(o, cell)
+		case "remove":
+			said, problem = organism.cell_remove(o, cell)
+		case:
+			problem = "a cell can be turned on, off, or removed"
+		}
+	case:
+		return
+	}
+	return said if problem == "" else problem, problem == "", true
+}
+
+@(private)
+list_cells :: proc(g: ^Gateway) -> Answer {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, `"cells":[`)
+	for c in organism.cells(g.body) {
+		wire.comma(&b)
+		strings.write_byte(&b, '{')
+		wire.str_member(&b, "name", c.name)
+		wire.str_member(&b, "description", c.about)
+		wire.str_member(&b, "state", c.state)
+		wire.str_member(&b, "origin", c.origin)
+		if c.problem != "" {
+			wire.str_member(&b, "problem", c.problem)
+		}
+		if c.changed {
+			wire.raw_member(&b, "changed", "true")
+		}
+		strings.write_byte(&b, '}')
+	}
+	strings.write_byte(&b, ']')
+	return accepted("cells", strings.to_string(b))
+}
+
+// add_cell tells of a cell of the hub, or with the commit that a person then
+// saw, installs it.
+@(private)
+add_cell :: proc(g: ^Gateway, name, commit: string) -> Answer {
+	if commit != "" {
+		said, problem := organism.add(g.body, name, commit)
+		return answered(said) if problem == "" else rejected("not_done", problem)
+	}
+	entry, said, problem := organism.look_up(g.body, name)
+	if problem != "" {
+		return rejected("unknown_cell", problem)
+	}
+	b := strings.builder_make(context.temp_allocator)
+	wire.str_member(&b, "text", said)
+	wire.str_member(&b, "commit", entry.commit)
+	return accepted("cell", strings.to_string(b))
+}
+
+@(private)
 layer_text :: proc(body: ^organism.Organism) -> string {
 	kept := organism.definitions(body)
 	if len(kept) == 0 {
@@ -261,7 +345,7 @@ layer_text :: proc(body: ^organism.Organism) -> string {
 	}
 	b := strings.builder_make(context.temp_allocator)
 	for d in kept {
-		fmt.sbprintln(&b, engine.signature(d.text))
+		fmt.sbprintln(&b, organism.signature(d.text))
 	}
 	return strings.trim_right(strings.to_string(b), "\n")
 }

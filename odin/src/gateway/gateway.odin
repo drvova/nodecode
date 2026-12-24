@@ -6,8 +6,8 @@
 // a JSON object a line both ways. It goes over a Unix socket that only its
 // owner can open, so there is no port, token or challenge.
 //
-// Locks, outermost first: Gateway.lock; Live.admission; Live.work; the seat's;
-// the history.Session's; Live.lock; Peer.lock.
+// Locks, outermost first: Live.admission; Live.work; the Organism's; Board.lock;
+// Gateway.lock; the seat's; the history.Session's; Live.lock; Peer.lock.
 package gateway
 
 import "../history"
@@ -31,6 +31,8 @@ PROTOCOL :: 1
 FIRST_CLIENT :: 30 * time.Second
 // How long evaluations and turns have to end when it stops.
 STOP_LIMIT :: 3 * time.Second
+// A start that lasted this long did not die of what it loaded.
+SETTLED :: 5 * time.Second
 
 Gateway :: struct {
 	profile, version: string,
@@ -44,6 +46,7 @@ Gateway :: struct {
 	wake:             [2]posix.FD,
 	// Set by a signal, or by serve itself; read atomically.
 	stopping:         bool,
+	board:            Board,
 
 	// Guards the rest.
 	lock:             sync.Mutex,
@@ -78,8 +81,9 @@ open_log :: proc(h: home.Home, ephemeral: bool) -> (log: ^store.Store, problem: 
 	return store.open(path)
 }
 
-// create readies the organism over a log this process owns.
-create :: proc(profile, version: string, h: home.Home, log: ^store.Store) -> (g: ^Gateway, problem: string) {
+// create readies the organism over a log this process owns. An ephemeral one
+// does not own the home, so its start says nothing of the next.
+create :: proc(profile, version: string, h: home.Home, log: ^store.Store, ephemeral := false) -> (g: ^Gateway, problem: string) {
 	g = new(Gateway)
 	g.profile, g.version, g.root, g.log = profile, version, h.root, log
 	g.listener = -1
@@ -90,8 +94,18 @@ create :: proc(profile, version: string, h: home.Home, log: ^store.Store) -> (g:
 		posix.fcntl(fd, .SETFD, posix.FD_CLOEXEC)
 		posix.fcntl(fd, .SETFL, posix.O_Flags{.NONBLOCK})
 	}
-	g.body, g.warning, problem = organism.create(h.root)
+	pristine := !ephemeral && organism.begin_launch(h.root)
+	if g.body, g.warning, problem = organism.create(h.root, pristine); problem != "" {
+		return
+	}
 	home.keep_catalog()
+	if pristine {
+		g.warning = "the last starts died early, so this one loaded nothing that is kept: no definition and no cell. The next start tries again; `generations` and `rollback N` go back to what worked"
+		return
+	}
+	if warning := organism.start_cells(g.body, {data = g, request = request_of_cell, stopped = cell_stopped, changed = commands_changed}); warning != "" {
+		g.warning = fmt.aprintf("%s%s%s", g.warning, "\n" if g.warning != "" else "", warning)
+	}
 	return
 }
 
@@ -140,6 +154,7 @@ take_up :: proc(g: ^Gateway) {
 // one leaves. It returns when nothing runs any more.
 serve :: proc(g: ^Gateway, while_used: bool) {
 	started := time.tick_now()
+	settled := false
 	for !sync.atomic_load(&g.stopping) {
 		watch := [2]posix.pollfd{{fd = g.wake[0], events = {.IN}}, {fd = g.listener, events = {.IN}}}
 		posix.poll(&watch[0], 2 if g.listener != -1 else 1, 1000)
@@ -155,6 +170,10 @@ serve :: proc(g: ^Gateway, while_used: bool) {
 				// Out of descriptors, most likely: some will come back.
 				time.sleep(50 * time.Millisecond)
 			}
+		}
+		if !settled && time.tick_since(started) > SETTLED {
+			settled = true
+			organism.settled(g.body)
 		}
 		if while_used {
 			sync.guard(&g.lock)
@@ -188,6 +207,8 @@ close :: proc(g: ^Gateway) {
 		posix.close(g.listener)
 	}
 	context.allocator = runtime.heap_allocator()
+	organism.settled(g.body)
+	organism.stop_cells(g.body)
 	sync.guard(&g.lock)
 	for _, live in g.sessions {
 		halt(live)

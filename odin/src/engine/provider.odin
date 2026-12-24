@@ -2,6 +2,7 @@ package engine
 
 import "../home"
 import "../http"
+import "../organism"
 import "../wire"
 import "core:fmt"
 import "core:math/rand"
@@ -40,7 +41,7 @@ Attempt :: struct {
 // as src/engine/provider.lisp's do: each stream attempt has its own requests.
 // An answer that has not begun after first_token is given up at once; 0 waits.
 @(private)
-ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer, first_token: time.Duration = 0, tools := true) -> (answer: Attempt, problem: string) {
+ask :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer, first_token: time.Duration = 0, tools: []organism.Tool = nil) -> (answer: Attempt, problem: string) {
 	request_failures, stream_failures := 0, 0
 	for {
 		answer = attempt(p, system, messages, cancel, observer, first_token, tools)
@@ -82,7 +83,7 @@ complete :: proc(p: home.Provider, system, question: string, cancel: ^http.Cance
 	p := p
 	p.request_retries, p.stream_retries = min(p.request_retries, 1), min(p.stream_retries, 1)
 	answer: Attempt
-	answer, problem = ask(p, system, {{role = .User, text = question}}, cancel, {}, tools = false)
+	answer, problem = ask(p, system, {{role = .User, text = question}}, cancel, {})
 	if problem == "" && answer.outcome != .Answered {
 		problem = "it was stopped"
 	}
@@ -133,7 +134,7 @@ pause :: proc(duration: time.Duration, cancel: ^http.Cancel) -> bool {
 }
 
 @(private)
-attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer, first_token: time.Duration, tools: bool) -> (result: Attempt) {
+attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^http.Cancel, observer: Observer, first_token: time.Duration, tools: []organism.Tool) -> (result: Attempt) {
 	answer := Assembly{observer = observer, guard = {level = p.watch}}
 	defer assembly_destroy(&answer)
 	events := Events{answer = &answer}
@@ -141,7 +142,7 @@ attempt :: proc(p: home.Provider, system: string, messages: []Message, cancel: ^
 
 	body: string
 	url := p.endpoint
-	prefix := thinking_prefix(p, system)
+	prefix := thinking_prefix(p, system, tools)
 	headers := make([dynamic]http.Header, context.temp_allocator)
 	append(&headers, http.Header{"Content-Type", "application/json"}, http.Header{"Accept", "text/event-stream"}, http.Header{"User-Agent", "nodecode-odin"})
 	switch p.dialect {

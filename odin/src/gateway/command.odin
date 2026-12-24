@@ -15,7 +15,8 @@ import "core:time"
 
 // The commands, with the Lisp gateway's answers and codes. create_session,
 // list_sessions, list_commands, list_models, list_turns, list_prompts, export,
-// select_model, select_effort, layer, forget and slash are this port's own:
+// select_model, select_effort, organism, list_cells, add_cell and slash are this
+// port's own:
 // the Lisp gateway has HTTP routes for what they do, or nothing.
 
 @(private)
@@ -100,11 +101,21 @@ obey :: proc(peer: ^Peer, line: string) {
 		answer = list_models(peer.g)
 	case "list_prompts":
 		answer = list_prompts(peer.g.log)
-	case "layer":
-		answer = answered(layer_text(peer.g.body))
-	case "forget":
-		said, forgot := organism.forget(peer.g.body, wire.str(command, "name"))
-		answer = answered(said) if forgot else rejected("not_forgotten", said)
+	case "organism":
+		name, _, args := strings.partition(wire.str(command, "line"), " ")
+		seat := organism.sit(peer.g.body, wire.str(command, "cwd"))
+		defer organism.leave(seat)
+		if said, done, known := kept(seat, name, strings.trim_space(args)); !known {
+			answer = rejected("unknown_command", fmt.tprintf("the organism has no %q to do", name))
+		} else {
+			answer = answered(said) if done else rejected("not_done", said)
+		}
+	case "list_cells":
+		answer = list_cells(peer.g)
+	case "add_cell":
+		answer = add_cell(peer.g, wire.str(command, "name"), wire.str(command, "commit"))
+	case "answer_question":
+		answer = answer_question(peer.g, wire.str(command, "question_id"), session, wire.str(command, "answer"))
 	case "start_turn", "steer_turn", "withdraw_prompt", "cancel_turn", "interrupt_exec", "navigate_checkpoint", "get_state", "slash", "select_model", "select_effort", "list_turns", "export":
 		if session == "" {
 			answer = rejected("invalid_request", "session_id is required")
@@ -251,6 +262,14 @@ submit :: proc(live: ^Live, command: wire.Value, id: string, steer: bool) -> Ans
 		}
 		target = {strings.clone(target.provider), strings.clone(target.model), strings.clone(target.effort)}
 	}
+	return enqueue(live, text, images, target, id, steer, expected)
+}
+
+// enqueue admits a prompt. A steering one goes ahead of those that wait, and
+// only while the turn it names runs.
+@(private)
+enqueue :: proc(live: ^Live, text: string, images: []engine.Image = nil, target: history.Target = {}, command := "", steer := false, expected := "") -> Answer {
+	problem: string
 	sync.guard(&live.admission)
 	running, waits: bool
 	{
@@ -261,7 +280,7 @@ submit :: proc(live: ^Live, command: wire.Value, id: string, steer: bool) -> Ans
 		running = live.running != ""
 		waits = live.working || len(live.queue) > 0
 	}
-	origin := history.Origin{turn = history.new_turn(), command = strings.clone(id), target = target}
+	origin := history.Origin{turn = history.new_turn(), command = strings.clone(command), target = target}
 	waiting := history.Waiting{origin, strings.clone(text), images}
 	if waits {
 		if problem = history.queue(live.past, waiting); problem != "" {
@@ -503,6 +522,7 @@ list_sessions :: proc(g: ^Gateway, folder: string) -> Answer {
 @(private)
 subscribe :: proc(peer: ^Peer, command: wire.Value) {
 	unfollow(peer)
+	show_board(peer, wire.at(command, "answers").(bool) or_else false)
 	for item in wire.array(command, "subscriptions") {
 		id, bare := item.(string)
 		cursor := 0

@@ -51,6 +51,12 @@ Kind :: enum {
 	Voided,
 	Note,
 	Title,
+	// What stands on the screen for this session, whole at each change: the line
+	// of rows, and the questions, as questions_of reads them.
+	Rows,
+	Questions,
+	// The commands there are changed.
+	Commands,
 	// What a command that was sent and not asked came to: text is its result.
 	Reply,
 	// The gateway went, came back, or did not.
@@ -98,6 +104,8 @@ Link :: struct {
 	on_event:        proc(data: rawptr, event: Event),
 	// Set to be given the gateway's lines as they are, in place of events.
 	on_line:         proc(data: rawptr, line: string),
+	// Set by a client that puts the organism's questions to a person.
+	answering:       bool,
 	// Set to let the link go for good when the gateway does.
 	once:            bool,
 
@@ -421,6 +429,29 @@ hear :: proc(link: ^Link, line: string) {
 		tell(link, {kind = .Reply, command = wire.str(payload, "result", "command_id"), text = strings.to_string(b)})
 	case "organism.note":
 		tell(link, {kind = .Note, text = wire.str(payload, "text")})
+	case "organism.notice":
+		text := wire.str(payload, "text")
+		if cell := wire.str(payload, "cell"); cell != "" {
+			text = fmt.tprintf("%s: %s", cell, text)
+		}
+		if level := wire.str(payload, "level"); level != "info" {
+			text = fmt.tprintf("%s: %s", level, text)
+		}
+		tell(link, {kind = .Note, text = text})
+	case "organism.rows":
+		texts := make([dynamic]string, context.temp_allocator)
+		for row in wire.array(payload, "rows") {
+			if of := wire.str(row, "session_id"); of == "" || of == link.session {
+				append(&texts, wire.str(row, "text"))
+			}
+		}
+		tell(link, {kind = .Rows, text = strings.join(texts[:], " · ", context.temp_allocator)})
+	case "organism.questions":
+		b := strings.builder_make(context.temp_allocator)
+		wire.encode(&b, payload)
+		tell(link, {kind = .Questions, text = strings.to_string(b)})
+	case "commands_changed":
+		tell(link, {kind = .Commands})
 	case "session_titled":
 		tell(link, {kind = .Title, text = wire.str(payload, "title")})
 	case "sync_protocol_error":
@@ -468,6 +499,31 @@ told :: proc(link: ^Link, fact: wire.Value, past: bool) {
 		return
 	}
 	tell(link, event)
+}
+
+Question :: struct {
+	id, session, title, detail: string,
+	choices:                    []string,
+	// Counted from the moment it was told.
+	left:                       time.Duration,
+}
+
+// questions_of reads a Questions event's text. All of it is the temp allocator's.
+questions_of :: proc(text: string) -> []Question {
+	context.allocator = context.temp_allocator
+	payload, _ := wire.parse(text)
+	now, _ := time.rfc3339_to_time_utc(wire.str(payload, "now"))
+	listed := wire.array(payload, "questions")
+	questions := make([]Question, len(listed))
+	for q, i in listed {
+		expires, _ := time.rfc3339_to_time_utc(wire.str(q, "expires_at"))
+		choices := make([dynamic]string)
+		for choice in wire.array(q, "choices") {
+			append(&choices, choice.(string) or_else "")
+		}
+		questions[i] = {wire.str(q, "question_id"), wire.str(q, "session_id"), wire.str(q, "title"), wire.str(q, "detail"), choices[:], time.diff(now, expires)}
+	}
+	return questions
 }
 
 send :: proc(link: ^Link, line: string) -> bool {
@@ -588,6 +644,10 @@ follow :: proc(link: ^Link, cursor: int) -> bool {
 		wire.member(&b, "cursor")
 		fmt.sbprint(&b, cursor)
 	}
-	strings.write_string(&b, "}]}\n")
+	strings.write_string(&b, "}]")
+	if link.answering {
+		wire.raw_member(&b, "answers", "true")
+	}
+	strings.write_string(&b, "}\n")
 	return send(link, strings.to_string(b))
 }

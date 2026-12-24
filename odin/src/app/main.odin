@@ -36,7 +36,11 @@ organism all the others share, and it ends with the last of them.
   login           sign in to nodecode.ai in a browser; it saves the key
   doctor          check the home, the compiler, git and the model's settings
   layer           list the definitions this home keeps
-  forget NAME     take one out of the layer
+  forget NAME     take out a definition, a memory or a skill
+  cells [NAME [on|off|remove]]   list the cells, tell of one, or change it
+  add nc://NAME [--yes]   install a cell from the hub, once you have seen it
+  generations     list how the layer and the cells were before
+  rollback N      put them back to generation N
   help            print this
   --version       print the version
 
@@ -58,7 +62,9 @@ In the shell:
   /export [PATH]       write the session to a Markdown file
   /context             how full the model's window is
   /evict [PERCENT]     take the oldest finished turns out of it; 50 if not said
-  /layer  /forget NAME  /usage  /help  /quit
+  /layer  /index [TEXT]  /forget NAME   what is kept: definitions, memories, skills
+  /cells [NAME [on|off|remove]]  /generations  /rollback N
+  /usage  /help  /quit
 and every kept command_NAME as /NAME. Ctrl-C stops a turn; at the prompt it leaves.
 The full screen also has /history, /themes and /details, !COMMAND to run one here,
 and @ for files.
@@ -74,6 +80,8 @@ Options :: struct {
 	while_used:       bool,
 	cursor:           int,
 	has_cursor:       bool,
+	// add: the person read what it is, elsewhere.
+	yes:              bool,
 }
 
 main :: proc() {
@@ -89,15 +97,19 @@ main :: proc() {
 	case "--version":
 		fmt.println("nodecode-odin", VERSION)
 		return
-	case "forget", "resume", "rpc":
+	case "forget", "resume", "rpc", "add", "rollback":
 		most = 1
-	case "", "login", "doctor", "layer", "sessions", "serve", "mcp", "acp":
+	case "cells":
+		most = 2
+	case "", "login", "doctor", "layer", "generations", "sessions", "serve", "mcp", "acp":
 	case:
 		quit(2, "%q is not a command of the Odin port. nodecode-odin help lists them.", command)
 	}
 	switch {
-	case command == "forget" && len(rest) != 1:
-		quit(2, "forget takes one NAME")
+	case (command == "forget" || command == "add" || command == "rollback") && len(rest) != 1:
+		quit(2, "%s takes one %s", command, "generation's number" if command == "rollback" else "NAME")
+	case options.yes && command != "add":
+		quit(2, "--yes goes with add")
 	case len(rest) > most:
 		quit(2, "too many arguments; nodecode-odin help shows the usage")
 	case options.last && (command != "" || options.ephemeral):
@@ -144,7 +156,7 @@ main :: proc() {
 	case command == "resume", command == "rpc" && len(rest) == 1:
 		session = rest[0]
 	case options.last:
-		last, list_problem := history.list(open_log(h), folder, 1)
+		last, list_problem := history.list(open_log(h), folder, 1, own = true)
 		if list_problem != "" {
 			quit(1, "%s", list_problem)
 		}
@@ -165,10 +177,7 @@ main :: proc() {
 	}
 
 	prompt: string
-	piped := false
-	if command != "layer" && command != "forget" {
-		piped = !os.is_tty(os.stdin)
-	}
+	piped := (command == "" || command == "resume") && !os.is_tty(os.stdin)
 	if piped {
 		text, err := os.read_entire_file(os.stdin, context.allocator)
 		if err != nil || strings.trim_space(string(text)) == "" {
@@ -190,17 +199,17 @@ main :: proc() {
 	term := os.get_env("TERM", context.allocator)
 	full := (command == "" || command == "resume") && !piped && !options.line && os.is_tty(os.stdout) && term != "" && term != "dumb"
 	if !full {
+		link.answering = !piped
 		client.listen(link, &shell, on_event)
 	}
 	switch command {
-	case "layer":
-		said, layer_problem := client.ask(link, "layer", "")
-		fmt.println(plain(wire.str(said, "text")) if layer_problem == "" else layer_problem)
-		os.exit(0 if layer_problem == "" else 1)
-	case "forget":
-		said, forget_problem := client.ask(link, "forget", "", {"name", rest[0]})
-		fmt.println(plain(wire.str(said, "text")) if forget_problem == "" else forget_problem)
-		os.exit(0 if forget_problem == "" else 1)
+	case "layer", "forget", "cells", "generations", "rollback":
+		line := strings.trim_space(fmt.tprintf("%s %s", command, strings.join(rest, " ", context.temp_allocator)))
+		said, line_problem := client.ask(link, "organism", "", {"line", line}, {"cwd", folder})
+		fmt.println(plain(wire.str(said, "text")) if line_problem == "" else plain(line_problem))
+		leave(link, line_problem == "")
+	case "add":
+		leave(link, add_cell(link, strings.trim_prefix(rest[0], "nc://"), options.yes))
 	}
 	if link.started {
 		// It read what this process would. Later, the settings may have become right.
@@ -235,6 +244,46 @@ main :: proc() {
 	run_shell(&shell)
 }
 
+// add_cell shows what a cell of the hub is, and installs it on a yes. Without
+// a terminal there is nobody to say one, so --yes has to.
+@(private)
+add_cell :: proc(link: ^client.Link, name: string, yes: bool) -> bool {
+	entry, problem := client.ask(link, "add_cell", "", {"name", name})
+	if problem != "" {
+		fmt.println(plain(problem))
+		return false
+	}
+	fmt.println(plain(wire.str(entry, "text")))
+	if !yes {
+		if !os.is_tty(os.stdin) {
+			fmt.println("nothing is installed. --yes installs it without asking")
+			return false
+		}
+		fmt.print("Install it? [y/N] ")
+		reply: [16]byte
+		n, _ := os.read(os.stdin, reply[:])
+		switch strings.to_lower(strings.trim_space(string(reply[:n])), context.temp_allocator) {
+		case "y", "yes":
+		case:
+			fmt.println("nothing is installed")
+			return false
+		}
+	}
+	said: wire.Value
+	if said, problem = client.ask(link, "add_cell", "", {"name", name}, {"commit", wire.str(entry, "commit")}); problem != "" {
+		fmt.println(plain(problem))
+		return false
+	}
+	fmt.println(plain(wire.str(said, "text")))
+	return true
+}
+
+@(private)
+leave :: proc(link: ^client.Link, well: bool) -> ! {
+	client.close(link)
+	os.exit(0 if well else 1)
+}
+
 @(private)
 quit :: proc(code: int, format: string, args: ..any) -> ! {
 	fmt.eprintf("nodecode: ")
@@ -264,6 +313,9 @@ arguments :: proc(args: []string) -> (options: Options) {
 			continue
 		case "--line":
 			options.line = true
+			continue
+		case "--yes":
+			options.yes = true
 			continue
 		case "--while-used":
 			options.while_used = true

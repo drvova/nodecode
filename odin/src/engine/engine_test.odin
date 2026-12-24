@@ -411,9 +411,3 @@ retries_wait_as_the_provider_asks_or_back_off :: proc(t: ^testing.T) {
 		testing.expect(t, !retryable(status))
 	}
 }
-
-@(test)
-a_kept_file_shows_as_its_declaration :: proc(t: ^testing.T) {
-	testing.expect_value(t, signature("package you; import \"core:fmt\"; \n// Doc: a :: b\ntwice :: proc(n: int) -> int { return n }\n"), "twice :: proc(n: int) -> int")
-	testing.expect_value(t, signature("package you; \nLIMIT :: 3\n"), "LIMIT :: 3")
-}

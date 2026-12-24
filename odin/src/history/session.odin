@@ -146,6 +146,37 @@ fork :: proc(from: ^Session) -> (s: ^Session, problem: string) {
 	return s, ""
 }
 
+// A session the organism made for one task has an id that says so.
+FORK_PREFIX :: "s-fork-"
+
+is_fork :: proc(id: string) -> bool {
+	return strings.has_prefix(id, FORK_PREFIX)
+}
+
+// branch makes such a session from where `from` stands, or `back` turns
+// earlier. Its turn may be open: a call in it that has no result yet reads as
+// interrupted there.
+branch :: proc(from: ^Session, back := 0) -> (s: ^Session, problem: string) {
+	sync.guard(&from.lock)
+	line: []string
+	if line, problem = chain(from, from.head); problem != "" {
+		return
+	}
+	if back < 0 || back > len(line) {
+		return nil, fmt.aprintf("the session shows %d turns, so it cannot go back %d", len(line), back)
+	}
+	last: int
+	if last, problem = store.number(from.log, "select max(seq) from events"); problem != "" {
+		return
+	}
+	s = begin(from.log, from.folder, new_id(FORK_PREFIX, 8))
+	s.parent, s.anchor = from.id, strings.clone(line[back]) if back < len(line) else ""
+	s.head = s.anchor
+	s.pick = from.pick
+	s.lineage = inherited(s.id, from.lineage, last + 1)
+	return s, ""
+}
+
 @(private)
 inherited :: proc(id: string, from: []Segment, until: int) -> []Segment {
 	line := make([]Segment, len(from) + 1)
@@ -478,8 +509,9 @@ Entry :: struct {
 	open:                  bool,
 }
 
-// list is the stored sessions, the most recently used first. An empty folder takes all.
-list :: proc(log: ^store.Store, folder: string, limit: int) -> (entries: []Entry, problem: string) {
+// list is the stored sessions, the most recently used first. An empty folder
+// takes all. own leaves out the ones made for a task.
+list :: proc(log: ^store.Store, folder: string, limit: int, own := false) -> (entries: []Entry, problem: string) {
 	found: [][]string
 	found, problem = store.rows(log, `
 with s as (select session, json_extract(payload, '$.cwd') as cwd,
@@ -492,7 +524,7 @@ select session, cwd, coalesce(
   (select count(*) from events where session = s.session and kind = '` + STARTED + `'),
   (select count(*) from events t where t.session = s.session and t.kind = '` + STARTED + `'
     and not exists (select 1 from events x where x.turn = t.turn and x.kind in ` + ENDS + `))
-from s where ? = '' or cwd = ? order by last desc limit ?`, folder, folder, limit)
+from s where (? = '' or cwd = ?) and (? = 0 or session not like '` + FORK_PREFIX + `%') order by last desc limit ?`, folder, folder, 1 if own else 0, limit)
 	entries = make([]Entry, len(found))
 	for row, i in found {
 		entries[i] = {row[0], row[1], line_of(row[2], TITLE_LENGTH), row[3], row[4], row[5] != "0"}

@@ -7,10 +7,12 @@ import "core:bufio"
 import "core:fmt"
 import "core:io"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:sys/posix"
 import "core:thread"
+import "core:time"
 
 // Shell is the line shell, or a piped prompt's one turn. The link's thread
 // prints what happens in the session, whoever caused it; the main thread reads
@@ -51,6 +53,14 @@ Shell :: struct {
 	shown:     client.Shown,
 	// The answer's last line has no end yet.
 	open:      bool,
+
+	// The person's lines; the main thread's own.
+	reader:    bufio.Reader,
+	ended:     bool,
+	// What the organism asks and nobody answered yet, the first of it numbered.
+	question:  string,
+	session:   string,
+	choices:   []string,
 }
 
 @(private)
@@ -95,19 +105,18 @@ arrive :: proc(shell: ^Shell) {
 
 @(private)
 run_shell :: proc(shell: ^Shell) {
-	reader: bufio.Reader
-	bufio.reader_init(&reader, os.to_stream(os.stdin))
+	bufio.reader_init(&shell.reader, os.to_stream(os.stdin))
 	for {
 		free_all(context.temp_allocator)
 		{
 			sync.guard(&shell.lock)
 			for shell.busy {
-				sync.cond_wait(&shell.changed, &shell.lock)
+				attend(shell)
 			}
 			shell.at_prompt = true
 			fmt.print(PROMPT)
 		}
-		line, err := bufio.reader_read_string(&reader, '\n')
+		line, err := bufio.reader_read_string(&shell.reader, '\n')
 		{
 			sync.guard(&shell.lock)
 			shell.at_prompt = false
@@ -117,7 +126,7 @@ run_shell :: proc(shell: ^Shell) {
 			fmt.println()
 			break
 		}
-		if text == "" {
+		if text == "" || answer(shell, text) {
 			continue
 		}
 		if text[0] == '/' {
@@ -213,9 +222,83 @@ turn :: proc(shell: ^Shell, prompt: string) -> bool {
 		return false
 	}
 	for shell.command != "" {
-		sync.cond_wait(&shell.changed, &shell.lock)
+		attend(shell)
 	}
 	return !shell.failed
+}
+
+// attend waits for something to change. While something is asked it looks for
+// the person's answer too. The caller holds the lock.
+@(private)
+attend :: proc(shell: ^Shell) {
+	if shell.question == "" || shell.piped || shell.ended {
+		sync.cond_wait(&shell.changed, &shell.lock)
+		return
+	}
+	sync.unlock(&shell.lock)
+	defer sync.lock(&shell.lock)
+	input := posix.pollfd{fd = posix.STDIN_FILENO, events = {.IN}}
+	if bufio.reader_buffered(&shell.reader) == 0 && posix.poll(&input, 1, 100) <= 0 {
+		return
+	}
+	text, err := bufio.reader_read_string(&shell.reader, '\n', context.temp_allocator)
+	shell.ended = err != nil
+	if text = strings.trim_space(text); text != "" && !answer(shell, text) {
+		sync.guard(&shell.lock)
+		note(shell, "answer with the number of a choice; a prompt waits until the turn is over")
+	}
+}
+
+// answer takes a line that is a choice's number while a question waits.
+@(private)
+answer :: proc(shell: ^Shell, text: string) -> bool {
+	question, session, choice: string
+	{
+		sync.guard(&shell.lock)
+		number, ok := strconv.parse_int(text, 10)
+		if shell.question == "" || !ok || number < 1 || number > len(shell.choices) {
+			return false
+		}
+		question, session, choice = shell.question, shell.session, shell.choices[number - 1]
+	}
+	if _, problem := client.ask(shell.link, "answer_question", session, {"question_id", question}, {"answer", choice}); problem != "" {
+		sync.guard(&shell.lock)
+		note(shell, problem)
+	}
+	return true
+}
+
+@(private)
+on_questions :: proc(shell: ^Shell, text: string) {
+	was := shell.question
+	shell.question, shell.choices = "", nil
+	for q in client.questions_of(text) {
+		shell.question, shell.session = strings.clone(q.id), strings.clone(q.session)
+		shell.choices = make([]string, len(q.choices))
+		for choice, i in q.choices {
+			shell.choices[i] = strings.clone(choice)
+		}
+		if q.id == was {
+			return
+		}
+		close_line(shell)
+		fmt.printf("? %s", plain(q.title))
+		if q.session != "" && q.session != shell.link.session {
+			fmt.printf(" (session %s)", q.session)
+		}
+		fmt.println()
+		if q.detail != "" {
+			fmt.println(plain(q.detail))
+		}
+		for choice, i in q.choices {
+			fmt.printfln("  %d  %s", i + 1, plain(choice))
+		}
+		fmt.printfln("  a number answers, within %d seconds", int(time.duration_seconds(q.left)))
+		return
+	}
+	if was != "" {
+		note(shell, "that question is closed")
+	}
 }
 
 @(private)
@@ -266,6 +349,10 @@ on_event :: proc(data: rawptr, event: client.Event) {
 	case .Result:
 		if told {
 			note(shell, preview(event.text, 6))
+		}
+	case .Questions:
+		if !shell.piped {
+			on_questions(shell, event.text)
 		}
 	case .Note:
 		if !shell.piped || shell.turn != "" {

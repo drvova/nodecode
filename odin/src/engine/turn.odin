@@ -7,6 +7,7 @@ import "../wire"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
+import "core:time"
 
 Session :: struct {
 	provider:     home.Provider,
@@ -27,6 +28,18 @@ Session :: struct {
 	// Why the running turn's images are not sent; "" when they are.
 	withheld:     string,
 	journal:      Journal,
+	// What the prompt says of what is kept. It stands while the conversation goes
+	// on, or no request could be read from the cache, and is taken anew when the
+	// window moved, or something it may name went away.
+	index:        string,
+	has_index:    bool,
+	index_at, index_floor: int,
+	// The cells' tools, offered beside eval.
+	tools:        []organism.Tool,
+	has_tools:    bool,
+	tools_at:     int,
+	// Past it no call is carried out; unset is never.
+	deadline:     time.Tick,
 	// Stops the turn; nil when nothing will.
 	cancel:       ^http.Cancel,
 	// Set while a prompt waits to run as soon as the turn can end; read atomically.
@@ -151,6 +164,7 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 	warned := false
 	for {
 		free_all(context.temp_allocator)
+		take_tools(s)
 		if problem = take_edits(s, system, observer); problem != "" {
 			return .Failed, problem
 		}
@@ -166,7 +180,10 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 			request := window(s, p^)
 			defer delete(request)
 			waits := route.at < len(s.failover.chain) && (route.at > 0 || .Slow_Start in s.failover.on)
-			answer, problem = ask(p^, system, request, s.cancel, observer, s.failover.first_token if waits else 0)
+			offers := make([dynamic]organism.Tool, context.temp_allocator)
+			append(&offers, EVAL)
+			append(&offers, ..s.tools)
+			answer, problem = ask(p^, system, request, s.cancel, observer, s.failover.first_token if waits else 0, offers[:])
 		}
 		if answer.outcome == .Cancelled {
 			return .Cancelled, ""
@@ -271,8 +288,21 @@ continue_turn :: proc(s: ^Session, observer: Observer) -> (ending: Ending, probl
 
 @(private)
 evaluated :: proc(s: ^Session, call: Tool_Call) -> string {
+	if s.deadline != {} && time.tick_diff(time.tick_now(), s.deadline) <= 0 {
+		return "ERROR, not run: the time this fork was given is over. Answer now, with what you have."
+	}
+	if s.seat != nil {
+		if why := organism.refused(s.seat, call.name, call.arguments); why != "" {
+			return fmt.aprintf("ERROR, %s", why)
+		}
+	}
 	if call.name != "eval" {
-		return fmt.aprintf("ERROR: there is no tool named %q. The one tool is eval; nc.sh, nc.edit and the rest are procedures inside it.", call.name)
+		if s.seat != nil {
+			if text, known := organism.use(s.seat, call.name, call.arguments); known {
+				return text
+			}
+		}
+		return fmt.aprintf("ERROR: there is no tool named %q. nc.sh, nc.edit and the rest are procedures inside eval.", call.name)
 	}
 	arguments, ok := wire.parse(call.arguments)
 	if !ok {
@@ -286,48 +316,31 @@ evaluated :: proc(s: ^Session, call: Tool_Call) -> string {
 	})
 }
 
+// take_tools has the next request offer the tools of the cells that are on now.
 @(private)
-system_prompt :: proc(s: ^Session, observer: Observer) -> string {
-	b := strings.builder_make()
-	strings.write_string(&b, SYSTEM_PROMPT)
-	fmt.sbprintf(&b, "\n\nThe session's folder is %s.", s.folder)
+take_tools :: proc(s: ^Session) {
 	if s.seat == nil {
-		return strings.to_string(b)
+		return
 	}
-	if kept := organism.definitions(s.seat.organism); len(kept) > 0 {
-		strings.write_string(&b, "\nYou have kept these definitions, callable by name:")
-		for d in kept {
-			fmt.sbprintf(&b, "\n%s", signature(d.text))
-		}
+	if gone := organism.gone_count(s.seat.organism); s.tools_at != gone || !s.has_tools {
+		s.tools, s.tools_at, s.has_tools = organism.tools(s.seat.organism), gone, true
 	}
-	text := strings.to_string(b)
-	if organism.defines(s.seat.organism, organism.HOOK_PROMPT) {
-		changed, ok := organism.call(s.seat, organism.HOOK_PROMPT, text)
-		if ok && strings.trim_space(changed) != "" {
-			return changed
-		}
-		// The shipped prompt stands: a broken hook must not leave the model without one.
-		if observer.notice != nil {
-			observer.notice(observer.data, fmt.tprintf("the kept hook_prompt is passed over: %s", changed if !ok else "it returned nothing"))
-		}
-	}
-	return text
 }
 
-// signature is a kept file's declaration line, without the imports above it
-// and the body after it.
-signature :: proc(source: string) -> string {
-	rest := source
-	for line in strings.split_lines_iterator(&rest) {
-		trimmed := strings.trim_space(line)
-		if trimmed == "" || strings.has_prefix(trimmed, "package ") || strings.has_prefix(trimmed, "//") || strings.has_prefix(trimmed, "@") {
-			continue
-		}
-		if strings.contains(line, "::") || strings.contains(line, ":=") || strings.contains(line, ":") {
-			body := strings.index(line, " {")
-			text := line[:body] if body > 0 else line
-			return text[:min(len(text), 200)]
+@(private)
+system_prompt :: proc(s: ^Session, observer: Observer) -> string {
+	if s.seat == nil {
+		return fmt.aprintf("%s\n\nThe session's folder is %s.", SYSTEM_PROMPT, s.folder)
+	}
+	if gone := organism.gone_count(s.seat.organism); !s.has_index || s.index_at != gone || s.index_floor != s.floor {
+		s.index, s.index_at, s.index_floor, s.has_index = organism.index(s.seat), gone, s.floor, true
+	}
+	text := fmt.aprintf("%s\n\nThe session's folder is %s.%s%s", SYSTEM_PROMPT, s.folder, "\n\n" if s.index != "" else "", s.index)
+	hooked, warnings := organism.hooked(s.seat, text)
+	if observer.notice != nil {
+		for warning in warnings {
+			observer.notice(observer.data, warning)
 		}
 	}
-	return ""
+	return hooked
 }

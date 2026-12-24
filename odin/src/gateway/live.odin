@@ -66,6 +66,9 @@ Live :: struct {
 	used_at:      time.Tick,
 	// Ends the request that names the session.
 	naming:       http.Cancel,
+	// How the last turn ended. Guarded by work.
+	ending:       engine.Ending,
+	problem:      string,
 }
 
 @(private)
@@ -109,6 +112,9 @@ find :: proc(g: ^Gateway, id: string) -> (live: ^Live, problem: string) {
 hold :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: string) {
 	context.allocator = runtime.heap_allocator()
 	sync.guard(&g.lock)
+	if sync.atomic_load(&g.stopping) {
+		return nil, "nodecode is stopping"
+	}
 	if live, problem = enliven(g, past); problem == "" {
 		live.users += 1
 	}
@@ -151,7 +157,7 @@ enliven :: proc(g: ^Gateway, past: ^history.Session) -> (live: ^Live, problem: s
 	} else {
 		history.use_copies(past, g.root, &live.cancel.stopped)
 	}
-	live.seat = organism.sit(g.body, past.folder, {data = past, set_state = keep_state, recall = recall, window = window, drop = drop}, &live.cancel.stopped)
+	live.seat = organism.sit(g.body, past.folder, {data = live, set_state = keep_state, recall = recall, window = window, drop = drop, request = request_of_session}, &live.cancel.stopped)
 	s.seat = live.seat
 	if problem = remember(live); problem != "" {
 		return
@@ -184,12 +190,12 @@ remember :: proc(live: ^Live) -> (problem: string) {
 
 @(private)
 keep_state :: proc(data: rawptr, key, value: string) -> (problem: string) {
-	return history.set_state((^history.Session)(data), key, value)
+	return history.set_state((^Live)(data).past, key, value)
 }
 
 @(private)
 recall :: proc(data: rawptr, kind: nc.Recall, text: string, seq, limit: int) -> (found, problem: string) {
-	past := (^history.Session)(data)
+	past := (^Live)(data).past
 	switch kind {
 	case .Session:
 		return history.recall(past, text, seq, limit)
@@ -203,12 +209,12 @@ recall :: proc(data: rawptr, kind: nc.Recall, text: string, seq, limit: int) -> 
 
 @(private)
 window :: proc(data: rawptr) -> string {
-	return engine.listing((^history.Session)(data).conversation)
+	return engine.listing(&(^Live)(data).conversation)
 }
 
 @(private)
 drop :: proc(data: rawptr, first, last: int, keep: []int, note: string) -> (told, problem: string) {
-	return engine.drop((^history.Session)(data).conversation, first, last, keep, note)
+	return engine.drop(&(^Live)(data).conversation, first, last, keep, note)
 }
 
 @(private)
@@ -223,7 +229,15 @@ quiet :: proc(live: ^Live) -> bool {
 @(private)
 run_session :: proc(live: ^Live) {
 	g := live.g
-	if live.past.turn != "" {
+	switch {
+	case live.past.turn == "":
+	case history.is_fork(live.past.id) && history.prompted(live.past) == 1:
+		// The call that waited for its answer went with the process.
+		sync.guard(&live.work)
+		history.refuse(live.past, "", "the organism stopped, and with it the call that waited for this fork")
+		sync.guard(&live.lock)
+		live.running, live.working = "", false
+	case:
 		run(live, {}, false)
 	}
 	news: time.Tick
@@ -265,7 +279,9 @@ run_session :: proc(live: ^Live) {
 			}
 		}
 		if idle {
+			id := strings.clone(live.past.id, context.temp_allocator)
 			if unload(live) {
+				take_down(g, .Session, id)
 				return
 			}
 			continue
@@ -298,15 +314,20 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 	case prompt.origin.turn == "":
 		ending, problem = history.resume(live.past, observer)
 	case:
-		aside := ""
+		b := strings.builder_make(context.temp_allocator)
 		if ended := organism.finished(live.seat); ended != "" {
-			aside = fmt.aprintf("<harness kind=\"background\">\n%s</harness>", ended)
+			fmt.sbprintf(&b, "<harness kind=\"background\">\n%s</harness>", ended)
 		}
+		if standing := standing_text(live.g); standing != "" {
+			fmt.sbprintf(&b, "%s<harness kind=\"notices\">\n%s</harness>", "\n" if strings.builder_len(b) > 0 else "", standing)
+		}
+		aside := strings.clone(strings.to_string(b))
 		live.past.next = prompt.origin
 		ending, problem = history.run(live.past, prompt.text, aside, prompt.images, observer)
 	}
 	// A key may have expired, or the settings been put right since.
 	live.stale = ending == .Failed
+	live.ending, live.problem = ending, problem
 	messages := live.conversation.messages
 	retract: bool
 	{
@@ -337,11 +358,10 @@ run :: proc(live: ^Live, prompt: Prompt, wake: bool) {
 unload :: proc(live: ^Live) -> bool {
 	g := live.g
 	sync.guard(&g.lock)
-	if live.users > 0 {
+	if live.users > 0 || !organism.leave(live.seat) {
 		return false
 	}
 	delete_key(&g.sessions, live.past.id)
-	organism.leave(live.seat)
 	history.close(live.past)
 	strings.builder_destroy(&live.said)
 	strings.builder_destroy(&live.thought)
@@ -369,7 +389,7 @@ on_events :: proc(data: rawptr, events: []store.Event) {
 	for event in events {
 		switch event.kind {
 		case history.STARTED:
-			if history.prompted(live.past) == 1 {
+			if history.prompted(live.past) == 1 && !history.is_fork(live.past.id) {
 				name_later(live.g, live.past.id, event.text)
 			}
 		case history.ANSWER:

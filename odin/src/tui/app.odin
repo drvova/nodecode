@@ -37,6 +37,16 @@ Asked :: enum {
 	Sessions,
 	Turns,
 	Models,
+	Cells,
+	Cell,
+	Answer,
+}
+
+@(private)
+Question :: struct {
+	id, session, title, detail: string,
+	choices:                    []string,
+	expires:                    time.Tick,
 }
 
 @(private)
@@ -96,6 +106,9 @@ App :: struct {
 	// The turn this shell stopped last, and its prompt, for when it is taken back.
 	stopped, stopped_prompt: string,
 	queue:           [dynamic]Queued,
+	// What the organism's code keeps on the screen, and asks.
+	status:          string,
+	questions:       [dynamic]Question,
 
 	waiting:         map[string]Waiting,
 	commands:        [dynamic]Suggestion,
@@ -142,6 +155,7 @@ ESCAPE_WAIT :: 30 * time.Millisecond
 run :: proc(options: Options) -> (stood, problem: string) {
 	app := new(App)
 	app.options = options
+	app.link.answering = true
 	client.listen(app.link, app, on_event)
 	state: wire.Value
 	if state, problem = client.choose(app.link, options.session, app.folder); problem != "" {
@@ -209,6 +223,11 @@ loop :: proc(app: ^App) {
 		}
 		if app.busy {
 			sooner(&wait, SPIN - since)
+		}
+		if app.dialog.kind == .Question {
+			// It counts down.
+			dirty |= since >= time.Second
+			sooner(&wait, time.Second - since)
 		}
 		if app.toast != "" {
 			sooner(&wait, time.tick_diff(now, app.toast_until))
@@ -336,6 +355,7 @@ on_news :: proc(app: ^App, event: client.Event) {
 		return
 	case .Lost:
 		app.lost = true
+		clear_board(app)
 		notice(app, "the organism went; looking for it", bad = true)
 		return
 	case .Back:
@@ -393,8 +413,24 @@ on_news :: proc(app: ^App, event: client.Event) {
 		keep(&app.activity, "writing")
 	case .Answer, .Result, .Voided:
 		keep(&app.activity, "")
+	case .Rows:
+		keep(&app.status, event.text)
+		return
+	case .Questions:
+		on_questions(app, event.text)
+		return
+	case .Commands:
+		send(app, .Commands, "list_commands")
+		if app.dialog.kind == .Cells {
+			send(app, .Cells, "list_cells")
+		}
+		return
 	case .Note:
 		keep(&app.activity, event.text)
+		if !app.busy {
+			// Nothing runs whose line would show it.
+			notice(app, event.text)
+		}
 	case .Call:
 	}
 	take(&app.transcript, event)
@@ -469,6 +505,7 @@ enter :: proc(app: ^App, state: wire.Value) {
 	app.outcome, app.follow, app.began = .None, true, {}
 	app.view.selected = false
 	forget_files(&app.files)
+	clear_board(app)
 	on_state(app, state)
 	client.follow(app.link, 0)
 }
@@ -565,8 +602,58 @@ on_reply :: proc(app: ^App, id, text: string) {
 		for prompt in wire.array(response, "prompts") {
 			append(&app.prompts, strings.clone(prompt.(string) or_else ""))
 		}
-	case .Sessions, .Turns, .Models:
+	case .Sessions, .Turns, .Models, .Cells:
 		fill_dialog(app, waited.kind, response)
+	case .Cell:
+		notice(app, wire.str(response, "text"))
+		if app.dialog.kind == .Cells {
+			send(app, .Cells, "list_cells")
+		}
+	case .Answer:
+	}
+}
+
+// clear_board forgets what the organism put up. A subscription is told anew
+// what there is.
+@(private)
+clear_board :: proc(app: ^App) {
+	keep(&app.status, "")
+	on_questions(app, "{}")
+}
+
+// on_questions takes the questions as they are now. The first comes up by
+// itself, unless a dialog is open: then the line above the composer says so.
+@(private)
+on_questions :: proc(app: ^App, text: string) {
+	had := make([dynamic]string, context.temp_allocator)
+	for q in app.questions {
+		append(&had, strings.clone(q.id, context.temp_allocator))
+		delete(q.id)
+		delete(q.session)
+		delete(q.title)
+		delete(q.detail)
+		for choice in q.choices {
+			delete(choice)
+		}
+		delete(q.choices)
+	}
+	clear(&app.questions)
+	open, new := false, false
+	for q in client.questions_of(text) {
+		choices := make([]string, len(q.choices))
+		for choice, i in q.choices {
+			choices[i] = strings.clone(choice)
+		}
+		append(&app.questions, Question{strings.clone(q.id), strings.clone(q.session), strings.clone(q.title), strings.clone(q.detail), choices, time.tick_add(time.tick_now(), q.left)})
+		open |= app.dialog.kind == .Question && app.dialog.id == q.id
+		new |= !slice.contains(had[:], q.id)
+	}
+	if app.dialog.kind == .Question && !open {
+		close_dialog(app)
+		new = len(app.questions) > 0
+	}
+	if new && app.dialog.kind == .None {
+		open_dialog(app, .Question)
 	}
 }
 
@@ -629,6 +716,7 @@ LOCAL_COMMANDS := []Suggestion{
 	{text = "/help", about = "the keys and the commands"},
 	{text = "/history", about = "pick a past prompt"},
 	{text = "/themes", about = "pick a theme"},
+	{text = "/questions", about = "answer what the organism asks"},
 	{text = "/details", about = "the viewport: standard or developer"},
 	{text = "/export", about = "write the session to a Markdown file: /export [PATH]"},
 	{text = "/resume", about = "switch to a session by its ID"},
@@ -649,6 +737,9 @@ line :: proc(app: ^App, text: string) {
 		return
 	case "history":
 		open_dialog(app, .History)
+		return
+	case "questions":
+		open_dialog(app, .Question)
 		return
 	case "details":
 		switch args {
@@ -692,6 +783,9 @@ line :: proc(app: ^App, text: string) {
 			return
 		case "models":
 			open_dialog(app, .Models)
+			return
+		case "cells":
+			open_dialog(app, .Cells)
 			return
 		case "effort", "think":
 			open_dialog(app, .Effort)

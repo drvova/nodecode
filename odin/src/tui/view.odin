@@ -67,6 +67,10 @@ draw :: proc(app: ^App) {
 	if height >= 12 {
 		bottom -= 2 if roomy else 1
 		draw_footer(app, x + 1, bottom, inner - 1)
+		if app.status != "" {
+			bottom -= 1
+			put(s, x + 1, bottom, fitted(app.status, inner - 2), p[.Muted])
+		}
 		bottom -= 1 if roomy else 0
 	}
 	// The line above the composer: what the turn does, and what there is to say.
@@ -182,7 +186,11 @@ draw_lane :: proc(app: ^App, x, y, width: int) {
 		}
 		text := fmt.tprintf(" %s ", fitted(app.toast, width - 2))
 		put(s, x + width - width_of(text), y, text, toast)
-		room -= width_of(text) + 1
+		room -= width_of(text) + 2
+	} else if len(app.questions) > 0 && app.dialog.kind != .Question {
+		text := " a question waits: /questions "
+		put(s, x + width - width_of(text), y, text, p[.Toast])
+		room -= width_of(text) + 2
 	}
 	now := time.tick_now()
 	if !app.busy {
@@ -382,6 +390,22 @@ draw_dialog :: proc(app: ^App, x, top, width, bottom: int) -> int {
 	} else {
 		shown = fitting(d)
 	}
+	told: []Line
+	if d.kind == .Question {
+		title = fmt.tprintf("%s · %s", d.title, span_of(max(time.tick_diff(time.tick_now(), d.expires), 0)))
+		if d.session != "" && d.session != app.session {
+			title = fmt.tprintf("%s · session %s", title, d.session)
+		}
+		if d.detail != "" {
+			context.allocator = context.temp_allocator
+			told = wrap(one(tabs(strings.trim_space(d.detail)), p[.Foreground]), width - 6)
+			// What is to be allowed is to be read whole, as far as there is room.
+			if room := max(bottom - top - CHROME - len(d.items) - 2, 3); len(told) > room {
+				told = told[:room]
+				told[room - 1] = {spans = one("… the rest does not fit here", p[.Danger])}
+			}
+		}
+	}
 	defer if d.kind == .Local {
 		sync.unlock(&d.local.lock)
 	}
@@ -390,7 +414,7 @@ draw_dialog :: proc(app: ^App, x, top, width, bottom: int) -> int {
 	if d.full {
 		d.rows = max(most - CHROME, 1)
 	}
-	y := max(bottom - d.rows - CHROME, 0)
+	y := max(bottom - d.rows - CHROME - len(told), 0)
 	fill(s, x, y, width, bottom - y, panel.bg)
 
 	at := put(s, x + 3, y + 1, fitted(title, width - 6), p[.Title])
@@ -399,7 +423,9 @@ draw_dialog :: proc(app: ^App, x, top, width, bottom: int) -> int {
 	} else if d.kind != .Local {
 		at += 2
 	}
-	if d.kind != .Local {
+	if d.kind == .Question {
+		s.cursor_x, s.cursor_y = x + 1, y + 2 + len(told) + d.at
+	} else if d.kind != .Local {
 		put(s, at, y + 1, said(&d.look), panel, x + width - 2)
 		if len(d.look.text) == 0 {
 			put(s, at, y + 1, "type to look", p[.Muted], x + width - 2)
@@ -424,6 +450,12 @@ draw_dialog :: proc(app: ^App, x, top, width, bottom: int) -> int {
 		return y
 	}
 
+	for line, i in told {
+		to := x + 3
+		for span in line.spans {
+			to = put(s, to, y + 2 + i, span.text, span.style)
+		}
+	}
 	d.at = clamp(d.at, 0, max(count - 1, 0))
 	if d.at < d.top {
 		d.top = d.at
@@ -435,7 +467,7 @@ draw_dialog :: proc(app: ^App, x, top, width, bottom: int) -> int {
 	for n, i in shown[d.top:min(d.top + d.rows, count)] {
 		item := d.items[n]
 		chosen := d.top + i == d.at
-		row := y + 2 + i
+		row := y + 2 + len(told) + i
 		if chosen {
 			fill(s, x, row, width, 1, p[.Panel_Lift].bg)
 		}
@@ -453,7 +485,7 @@ draw_dialog :: proc(app: ^App, x, top, width, bottom: int) -> int {
 		}
 		append(&app.view.regions, Region{x, row, width, 1, .Dialog_Row, d.top + i, {}})
 	}
-	hints := chip(app, x + 3, bottom - 1, {code = .Enter}, "name it" if d.naming != "" else "choose")
+	hints := chip(app, x + 3, bottom - 1, {code = .Enter}, "name it" if d.naming != "" else "on or off" if d.kind == .Cells else "choose")
 	if d.kind == .Sessions && d.naming == "" {
 		if key := app.keys.actions[.Rename]; len(key) > 0 {
 			hints = chip(app, hints, bottom - 1, key[0], "rename")
@@ -462,7 +494,7 @@ draw_dialog :: proc(app: ^App, x, top, width, bottom: int) -> int {
 	if key := app.keys.actions[.Toggle_Dialog_Fullscreen]; len(key) > 0 {
 		hints = chip(app, hints, bottom - 1, key[0], "height")
 	}
-	chip(app, hints, bottom - 1, {code = .Escape}, "close")
+	chip(app, hints, bottom - 1, {code = .Escape}, "later" if d.kind == .Question else "close")
 	if count > d.rows {
 		place := fmt.tprintf("%d of %d", d.at + 1, count)
 		put(s, x + width - 2 - width_of(place), y + 1, place, p[.Muted])

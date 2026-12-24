@@ -223,6 +223,16 @@ host_api :: proc(e: ^Eval) -> nc.Host_Api {
 			}
 			return owned(e, told)
 		},
+		request = proc "c" (call: rawptr, verb: nc.Verb, arguments: [^]string, count: i64) -> string {
+			e := entered(call)
+			context = runtime.default_context()
+			text, problem := requested(e, verb, arguments[:count])
+			entered(call)
+			if problem != "" {
+				failed(e, "%s", problem)
+			}
+			return owned(e, text)
+		},
 	}
 }
 

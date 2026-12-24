@@ -1,14 +1,14 @@
 package engine
 
 import "../home"
+import "../organism"
 import "../wire"
-import "core:fmt"
 import "core:strings"
 
 // The OpenAI chat-completions dialect, as many hosts speak it.
 
 @(private)
-completions_body :: proc(p: home.Provider, system: string, messages: []Message, tools := true) -> string {
+completions_body :: proc(p: home.Provider, system: string, messages: []Message, tools: []organism.Tool = nil) -> string {
 	b := strings.builder_make()
 	strings.write_byte(&b, '{')
 	wire.str_member(&b, "model", p.model)
@@ -18,11 +18,16 @@ completions_body :: proc(p: home.Provider, system: string, messages: []Message, 
 	if p.effort != "" && p.effort != "off" {
 		wire.str_member(&b, "reasoning_effort", p.effort)
 	}
-	if tools {
+	if len(tools) > 0 {
 		wire.member(&b, "tools")
-		fmt.sbprintf(&b, `[{{"type":"function","function":{{"name":"eval","parameters":%s`, EVAL_TOOL_SCHEMA)
-		wire.str_member(&b, "description", EVAL_TOOL_TEXT)
-		strings.write_string(&b, "}}]")
+		strings.write_byte(&b, '[')
+		for tool in tools {
+			wire.comma(&b)
+			strings.write_string(&b, `{"type":"function","function":`)
+			offer(&b, tool, "parameters")
+			strings.write_byte(&b, '}')
+		}
+		strings.write_byte(&b, ']')
 	}
 
 	// A host in thinking mode wants reasoning_content on every assistant message

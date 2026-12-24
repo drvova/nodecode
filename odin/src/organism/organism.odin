@@ -7,7 +7,9 @@
 package organism
 
 import "../../sdk/nc"
+import "../knowledge"
 import "../proc_run"
+import "../vcs"
 import "../wire"
 import "base:runtime"
 import "core:crypto/hash"
@@ -28,8 +30,10 @@ MAX_YIELD_MS :: 600_000
 // What the model reads of one result; docs/eval.mdx's cap.
 RESULT_LIMIT :: 32_000
 
-// A command or hook of the layer answers within this or is given up on.
+// A command or hook_prompt answers within this or is given up on.
 CALL_LIMIT :: 30 * time.Second
+// A tool, and a hook_tool that may ask the person, have as long as an evaluation.
+TOOL_LIMIT :: 10 * time.Minute
 
 Module :: struct {
 	entry: proc "c" (api: ^nc.Host_Api),
@@ -39,14 +43,38 @@ Module :: struct {
 Organism :: struct {
 	layer, images, cache, sdk:  string,
 	compiler, compiler_version: string,
+	root, cells_folder, memory: string,
+	// The record of what is used.
+	ledger:                     string,
+	service:                    Service,
+	// Moves when an index a conversation was given may name what is gone. Read atomically.
+	gone:                       int,
 
-	// Guards everything below and the layer's files.
+	// Guards everything below, and the files of the layer, the cells and the memory.
 	lock:                       sync.Mutex,
+	cells:                      [dynamic]^Cell,
+	// Neither the layer nor a cell was loaded: two starts before this one died early.
+	pristine:                   bool,
 	active:                     Module,
 	names:                      []string,
 	// Moves with every change to the layer, so a module built before one is known to be old.
 	generation:                 int,
 }
+
+// Service is what the process around the organism does for the cells. Its
+// procedures may be called with the organism's lock held.
+Service :: struct {
+	data:    rawptr,
+	request: Request,
+	// A cell stopped: what it had put up comes down.
+	stopped: proc(data: rawptr, cell: string),
+	// Commands came or went.
+	changed: proc(data: rawptr),
+}
+
+// Request carries out the verbs that are not the organism's own. It is called on
+// the code's thread with no lock held, and returns soon after cancel is set.
+Request :: proc(data: rawptr, cell: string, verb: nc.Verb, arguments: []string, cancel: ^bool) -> (text, problem: string)
 
 // Seat is a session's place in the organism. Sessions share the layer and
 // nothing else. A thread may hold the organism's lock when it takes a seat's,
@@ -59,6 +87,11 @@ Seat :: struct {
 
 	// Guards the rest.
 	lock:     sync.Mutex,
+	// It is a fork's: what it defines is its own and never reaches the layer.
+	forked:   bool,
+	own:      []Definition,
+	// Requests under way, which use what memory points to.
+	requests: int,
 	// Relative paths and commands start here.
 	folder:   string,
 	state:    map[string]string,
@@ -78,6 +111,7 @@ Memory :: struct {
 	// What the session's window holds, and what leaves it at the next request.
 	window:    proc(data: rawptr) -> string,
 	drop:      proc(data: rawptr, first, last: int, keep: []int, note: string) -> (told, problem: string),
+	request:   Request,
 }
 
 Input :: struct {
@@ -96,9 +130,14 @@ Eval :: struct {
 	texts:         map[string]string,
 	changed:       []Definition,
 	generation:    int,
+	// Whose code it is; nil is the layer's or the evaluation's own.
+	cell:          ^Cell,
 
 	state:         sync.Futex,
 	cancel:        bool,
+	// It waits on a person or on forks, which is no reason to go on behind the
+	// conversation. Read atomically.
+	waiting:       bool,
 	signal:        posix.Signal,
 	fault_address: uintptr,
 	thread:        posix.pthread_t,
@@ -118,16 +157,21 @@ Eval :: struct {
 
 // create readies an organism whose layer lives under the home's root.
 // Problems with the layer do not stop it: it then runs without one, and says so.
-create :: proc(root: string) -> (o: ^Organism, warning, problem: string) {
+// A pristine one does not load it.
+create :: proc(root: string, pristine := false) -> (o: ^Organism, warning, problem: string) {
 	o = new(Organism)
+	o.root, o.pristine = strings.clone(root), pristine
 	o.layer = fmt.aprintf("%s/odin/layer", root)
+	o.cells_folder = fmt.aprintf("%s/odin/cells", root)
+	o.memory = fmt.aprintf("%s/odin/memory", root)
+	o.ledger = fmt.aprintf("%s/odin/usage.jsonl", root)
 	o.images = fmt.aprintf("%s/odin/images", root)
 	cache_home := os.get_env("XDG_CACHE_HOME", context.temp_allocator)
 	if cache_home == "" {
 		cache_home = fmt.tprintf("%s/.cache", os.get_env("HOME", context.temp_allocator))
 	}
 	o.cache = fmt.aprintf("%s/nodecode/odin", cache_home)
-	for directory in ([]string{o.layer, o.images, o.cache, fmt.tprintf("%s/layers", o.cache)}) {
+	for directory in ([]string{o.layer, o.cells_folder, o.memory, o.images, o.cache, fmt.tprintf("%s/layers", o.cache)}) {
 		// Private: these folders hold code this process will load, and what a person showed it.
 		if err := os.make_directory_all(directory, {.Read_User, .Write_User, .Execute_User}); err != nil && !os.is_directory(directory) {
 			return nil, "", fmt.aprintf("%s cannot be made: %v", directory, err)
@@ -153,6 +197,9 @@ create :: proc(root: string) -> (o: ^Organism, warning, problem: string) {
 		}
 	}
 	guard_install()
+	if pristine {
+		return
+	}
 	if warning = reload(o); warning != "" {
 		warning = fmt.aprintf("the kept definitions in %s are not loaded: %s", o.layer, warning)
 	}
@@ -183,10 +230,35 @@ restore :: proc(seat: ^Seat, state: map[string]string) {
 
 // leave empties a seat nothing runs in any more. The seat itself stays: a
 // thread that evaluated code started may still call the host from it.
-leave :: proc(seat: ^Seat) {
+// false, and nothing done, while something it asked for is still under way.
+leave :: proc(seat: ^Seat) -> bool {
+	{
+		sync.guard(&seat.lock)
+		if seat.requests > 0 {
+			return false
+		}
+		seat.memory, seat.stopped = {}, nil
+	}
 	restore(seat, nil)
+	return true
+}
+
+// fork makes the seat a fork's.
+fork :: proc(seat: ^Seat) {
 	sync.guard(&seat.lock)
-	seat.memory, seat.stopped = {}, nil
+	seat.forked = true
+}
+
+// join makes a fork's seat an ordinary one. What it defined goes, and so do
+// the evaluations it left running, without a word.
+join :: proc(seat: ^Seat) {
+	sync.guard(&seat.lock)
+	seat.forked, seat.own = false, nil
+	for e in seat.evals {
+		sync.atomic_store(&e.cancel, true)
+		sync.guard(&e.lock)
+		e.reported = true
+	}
 }
 
 // reload builds and loads the layer as it is on disk. The caller holds the lock,
@@ -299,6 +371,12 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 		// The mapping outlives the file.
 		defer os.remove(library)
 		if problem == "" {
+			if own, forked := own_definitions(seat); forked {
+				problem = already_kept(files, definitions)
+				files = overlay(files, own)
+			}
+		}
+		if problem == "" {
 			problem = compile(o, overlay(files, definitions), input.run, imports, library)
 		}
 		// Even with nothing defined: a variable is only initialized in a module that
@@ -312,6 +390,7 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 		if problem != "" {
 			return fmt.aprintf("ERROR, nothing ran and nothing was kept:\n%s", clipped(problem))
 		}
+		note_calls(o, input.run)
 	}
 	{
 		sync.guard(&seat.lock)
@@ -327,6 +406,9 @@ eval :: proc(seat: ^Seat, input: Input) -> string {
 		if seat.stopped != nil && sync.atomic_load(seat.stopped) {
 			stop(e)
 			break
+		}
+		if sync.atomic_load(&e.waiting) {
+			started = time.tick_now()
 		}
 		if time.tick_since(started) > time.Duration(yield) * time.Millisecond {
 			break
@@ -369,6 +451,16 @@ start :: proc(e: ^Eval) {
 @(private)
 keep :: proc(e: ^Eval) -> string {
 	o := e.seat.organism
+	{
+		sync.guard(&e.seat.lock)
+		if e.seat.forked {
+			e.seat.own = overlay(e.seat.own, e.changed)
+			return strings.clone("[kept in this fork alone]")
+		}
+	}
+	defer if o.service.changed != nil {
+		o.service.changed(o.service.data)
+	}
 	sync.guard(&o.lock)
 	names := make([dynamic]string)
 	for d in e.changed {
@@ -378,7 +470,8 @@ keep :: proc(e: ^Eval) -> string {
 		append(&names, d.name)
 	}
 	list := strings.join(names[:], ", ")
-	warning := commit(o, fmt.tprintf("keep %s", list))
+	knowledge.note_use(o.ledger, "keep", "", ..names[:])
+	warning := vcs.commit(o.layer, fmt.tprintf("keep %s", list))
 	if e.generation == o.generation {
 		files, problem := read_layer(o)
 		if problem == "" {
@@ -389,6 +482,9 @@ keep :: proc(e: ^Eval) -> string {
 	} else if problem := reload(o); problem != "" {
 		// Another evaluation changed the layer after this one was built.
 		warning = fmt.tprintf("kept, but the layer no longer builds whole: %s", problem)
+	}
+	if warning == "" {
+		warning = seal(o, fmt.tprintf("kept %s", list))
 	}
 	return fmt.aprintf("[layer: kept %s]%s%s", list, "\n" if warning != "" else "", warning)
 }
@@ -553,23 +649,41 @@ release :: proc(e: ^Eval) {
 	e.output, e.seen = {}, 0
 }
 
-// call runs a command or hook of the layer. ok is false, with the reason as
-// text, when there is none by that name or it did not return.
+// call runs a command or hook of the layer, else of a cell. ok is false, with
+// the reason as text, when there is none by that name or it did not return.
 call :: proc(seat: ^Seat, name, arg: string) -> (text: string, ok: bool) {
 	o := seat.organism
-	e := new(Eval)
+	module: Module
+	cell: ^Cell
 	{
 		sync.guard(&o.lock)
-		if !has(o, name) {
-			free(e)
-			return fmt.aprintf("no %s in the layer", name), false
+		if has(o, name) {
+			module = o.active
+			knowledge.note_use(o.ledger, "call", "", name)
+		} else if cell = offering(o, name); cell != nil {
+			module = cell.module
+		} else {
+			return fmt.aprintf("nothing kept is named %s", name), false
 		}
-		e.seat, e.module = seat, o.active
-		e.name, e.arg = strings.clone(name), strings.clone(arg)
 	}
+	return called(seat, module, cell, name, arg, CALL_LIMIT)
+}
+
+@(private)
+called :: proc(seat: ^Seat, module: Module, cell: ^Cell, name, arg: string, limit: time.Duration) -> (text: string, ok: bool) {
+	e := new(Eval)
+	e.seat, e.module, e.cell = seat, module, cell
+	e.name, e.arg = strings.clone(name), strings.clone(arg)
 	start(e)
-	if wait(e, CALL_LIMIT) == .Running {
-		stop(e)
+	started := time.tick_now()
+	for wait(e, 50 * time.Millisecond) == .Running {
+		if sync.atomic_load(&e.waiting) {
+			started = time.tick_now()
+		}
+		if time.tick_since(started) > limit || seat.stopped != nil && sync.atomic_load(seat.stopped) {
+			stop(e)
+			break
+		}
 	}
 	if State(sync.atomic_load(&e.state)) != .Returned {
 		return fmt.aprintf("%s: %s", name, report(e)), false
@@ -578,6 +692,7 @@ call :: proc(seat: ^Seat, name, arg: string) -> (text: string, ok: bool) {
 	return e.result, true
 }
 
+// Whether the layer has it, which goes before a cell's of the same name.
 @(private)
 has :: proc(o: ^Organism, name: string) -> bool {
 	for known in o.names {
@@ -590,7 +705,7 @@ has :: proc(o: ^Organism, name: string) -> bool {
 
 defines :: proc(o: ^Organism, name: string) -> bool {
 	sync.guard(&o.lock)
-	return has(o, name)
+	return has(o, name) || offering(o, name) != nil
 }
 
 // definitions is the kept names, and what each file says.
@@ -600,9 +715,10 @@ definitions :: proc(o: ^Organism) -> []Definition {
 	return files
 }
 
-// forget takes one definition out of the layer, unless another needs it.
-forget :: proc(o: ^Organism, name: string) -> (said: string, ok: bool) {
-	sync.guard(&o.lock)
+// forget_definition takes one out of the layer, unless another needs it. The
+// caller holds the lock.
+@(private)
+forget_definition :: proc(o: ^Organism, name: string) -> (said: string, ok: bool) {
 	files, problem := read_layer(o)
 	if problem != "" {
 		return problem, false
@@ -626,9 +742,13 @@ forget :: proc(o: ^Organism, name: string) -> (said: string, ok: bool) {
 	if err := os.remove(fmt.tprintf("%s/%s.odin", o.layer, name)); err != nil {
 		return fmt.aprintf("%s cannot be removed: %v", name, err), false
 	}
-	warning := commit(o, fmt.tprintf("forget %s", name))
+	knowledge.note_use(o.ledger, "forget", "", name)
+	warning := vcs.commit(o.layer, fmt.tprintf("forget %s", name))
 	if problem = reload(o); problem != "" {
 		return problem, false
+	}
+	if warning == "" {
+		warning = seal(o, fmt.tprintf("forgot %s", name))
 	}
 	return fmt.aprintf("forgot %s; git in %s still has it%s%s", name, o.layer, "\n" if warning != "" else "", warning), true
 }

@@ -11,8 +11,8 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | 3 | The gateway and its clients: serve, attach, RPC, MCP, ACP; background work and wakes | Done |
 | 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Done |
 | 5 | The full-screen TUI; `/export`, titles by the auxiliary model | Done |
-| 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | Next |
-| 7 | Import, profiles' verbs, `gateway on` and its system services, remote access, channels, web, updates, installers, macOS and Windows | |
+| 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | Done |
+| 7 | Import, profiles' verbs, `gateway on` and its system services, remote access, channels, web, updates, installers, macOS and Windows | Next |
 
 ## Map
 
@@ -35,6 +35,12 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | `cli/rpc.lisp`, `cli/mcp.lisp`, `cli/acp.lisp` | `src/client` |
 | `cli/entry.lisp` | `src/app` |
 | the shell's half of `src/tui`, themes included | `src/tui` |
+| `organism/cells.lisp`, `organism/made-cells.lisp`, `organism/generation.lisp` | `src/organism/cells.odin`, `cell_files.odin`, `generations.odin` |
+| the hub | `src/hub`, `src/organism/install.odin` |
+| `organism/knowledge.lisp` | `src/knowledge`, `src/organism/kept.odin` |
+| `gateway/questions.lisp`, notices and rows | `src/gateway/board.odin` |
+| `organism/fork.lisp` | `src/gateway/fork.odin` |
+| git, for the folders nodecode commits in | `src/vcs` |
 | `/export` and the titles | `src/gateway/export.odin`, `src/gateway/naming.odin` |
 
 ## Eval
@@ -118,10 +124,55 @@ up every unfinished session as it starts; one started by a client, only those
 its clients open.
 
 **The protocol's own additions** are `create_session`, `list_sessions`,
-`list_commands`, `list_models`, `select_model`, `select_effort`, `layer`,
-`forget` and `slash`. A `start_turn` may name a `provider`, `model` and `effort`
-for that turn alone, and its `content` may hold images. Not there yet:
-`answer_question` and rows.
+`list_commands`, `list_models`, `select_model`, `select_effort`, `list_cells`,
+`add_cell`, `organism` and `slash`. `organism` takes a `line` such as
+`cells clock off`. A `start_turn` may name a `provider`, `model` and `effort`
+for that turn alone, and its `content` may hold images. A client that puts
+questions to a person says so with `"answers": true` in
+`set_session_subscriptions`. Only such a client is told of them, and while there
+is none `nc.ask` returns at once with no answer.
+
+## Cells
+
+A cell is a folder under `~/.nodecode/odin/cells/`: an Odin package and a
+`cell.json`. It is compiled to a library of its own, apart from the layer, and
+has a thread for its `run`. `src/organism/cells.md` is the manual, which the
+agent reads with `nc.help("cells")`.
+
+Turning a cell on again builds its files as they are now. While they do not
+build, the one that ran goes on. The cells and definitions built on it are built
+again after it, since a library holds what it imports.
+
+**The hub.** `add` reads the two indexes the Lisp build reads, shows what is
+listed, and installs only the commit that was shown. An index with one entry out
+of form is refused whole. What `cell.json` says must match the index. A folder
+edited since it was installed is not replaced or removed.
+
+**Generations.** After each change to the layer or a cell, the commit of each is
+written to `generations/N.json`. `rollback N` puts those files back in new
+commits, so the way forward stays too. A cell made since is turned off, not
+deleted. Memories are left alone.
+
+**A start that dies** within five seconds is counted. After two in a row the
+next loads no definition and no cell, says so, and leaves the way to roll back.
+
+## What is kept as text
+
+A memory is a Markdown file under `~/.nodecode/odin/memory/`, a skill a folder
+with a `SKILL.md` there or in a cell that is on. The system prompt holds an index
+of both and of the definitions, the most used first, within
+`index.hot_budget` characters. A session's index is set when it begins, so that
+the provider's cache holds; what was forgotten since is taken out.
+
+## Forks
+
+`nc.fork` runs one to four copies of the session at once, a task each, and
+returns their answers. Each is a session in the log, with an id that begins with
+`s-fork-`, so it can be read and gone on with. A fork's definitions are its own
+and go when it ends. It cannot change what is kept, nor fork. Past its
+seconds its calls are refused so that it answers with what it has, and a minute
+later it is stopped. If the process dies meanwhile, the forks end with the call
+that waited for them.
 
 ## Models
 
@@ -171,12 +222,23 @@ the session's own model at its lowest effort. A name given with `/rename` stays.
 
 ## Differences
 
-- **The language of self-edits is Odin.** Lisp cells, the Lisp layer and hub
-  cells do not run here and there is no translation.
-- **Only the layer and three seams can change.** In Lisp any shipped function
-  can be redefined live. Here the agent adds definitions, `command_NAME` becomes
-  a slash command and `hook_prompt` rewrites the system prompt. More seams come
-  with the parts they belong to.
+- **The language of self-edits is Odin.** Lisp cells and the Lisp layer do not
+  run here, and there is no translation. The hub's indexes list Lisp cells today,
+  and one of those is refused before it is installed.
+- **What is shipped cannot be redefined.** In Lisp any function can be, live.
+  Here the agent adds definitions and cells. `command_NAME` becomes a slash
+  command, and in a cell `tool_NAME` a tool; `hook_prompt` rewrites the system
+  prompt and `hook_tool` may refuse a call. There are no hooks on the frame, on
+  credentials or on routes.
+- **A cell runs in the organism's process**, as in Lisp, and with the same reach.
+  A write through a bad pointer in one can harm the rest.
+- **A cell is not tried out first.** There is no trial with a held definition, no
+  search for the cell that broke a start, and no `"enabled"` in the config:
+  `cells NAME off` is kept in a file of its own.
+- **Forks do not race.** All their answers come back; none is picked for the
+  parent to go on as.
+- **Editors get no questions.** `acp` clients answer none, and neither does a pipe.
+- **Rows are text only.** Nothing on them can be clicked or offered to Tab.
 - **Values are not printed.** An evaluation shows what it passes to `nc.print`.
 - **Package variables start over at each evaluation**, since each is a new
   library. `nc.state_set` keeps text with the session.

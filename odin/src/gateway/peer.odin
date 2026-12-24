@@ -19,6 +19,8 @@ Peer :: struct {
 	fd:       posix.FD,
 	// The sessions it follows. The reading thread's own.
 	follows:  [dynamic]^Live,
+	// It puts questions to a person. Guarded by Gateway.lock.
+	answers:  bool,
 
 	// Guards the rest.
 	lock:     sync.Mutex,

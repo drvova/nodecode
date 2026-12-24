@@ -226,6 +226,9 @@ weight :: proc(m: Message) -> int {
 @(private)
 standing :: proc(s: ^Session, system: string) -> int {
 	size := len(system) + len(EVAL_TOOL_TEXT) + len(EVAL_TOOL_SCHEMA)
+	for tool in s.tools {
+		size += len(tool.about) + len(tool.schema)
+	}
 	if len(s.messages) > 0 {
 		size += len(s.messages[0].instructions)
 	}

@@ -88,6 +88,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
             content = "".join(p.get("text", "") for p in content)
         # A prompt is one line here; what stands ahead of it may quote older ones.
         text = content.rsplit("\n", 1)[-1] if last["role"] == "user" else content
+        # A fork's own line is in the middle of what it is told.
+        if last["role"] == "user" and "Your one task:" in content:
+            text = content.split("Your one task:")[1].strip().split("\n")[0]
         if last["role"] == "user" and "circles" in text:
             for _ in range(400):
                 self.event(choices=[{"delta": {"content": "I will look at the file once more, and then again. "}}])
@@ -95,9 +98,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
             self.event(choices=[{"delta": {"content": "thinking it over"}}])
             time.sleep(5)
             return
-        if last["role"] == "user" and "eval:" in text:
-            arguments = text.split("eval:", 1)[1].strip()
-            call = {"index": 0, "id": "c1", "function": {"name": "eval", "arguments": arguments}}
+        asks = re.search(r"(?:call (\w+)|\b(eval)): ?(.*)", text, re.S) if last["role"] == "user" else None
+        if asks:
+            call = {"index": 0, "id": "c1", "function": {"name": asks[1] or asks[2], "arguments": asks[3].strip()}}
             self.event(choices=[{"delta": {"tool_calls": [call]}}])
             self.event(choices=[{"delta": {}, "finish_reason": "tool_calls"}])
         else:
@@ -1016,6 +1019,254 @@ def login(run, env, root):
         f.write(before)
 
 
+def forks(run, env, root):
+    """A session works as copies of itself, whose answers go back to the call."""
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say(evaluate("nc.print(len(\"kept\"))", define="base :: 1"))
+    term.until("heard: 4")
+    term.until("› ")
+    inner = json.dumps({"define": "mine :: base + 1", "run": "nc.print(mine)"})
+    clash = json.dumps({"define": "base :: 5"})
+    again = json.dumps({"run": 'nc.fork("more")'})
+    before = len(Provider.asked)
+    term.say(evaluate(f"nc.print(nc.fork(\"look around\", `eval: {inner}`, `eval: {clash}`, `eval: {again}`))"))
+    term.until("heard: [fork 1 of 4, session s-fork-")
+    answers = term.until("› ")
+    for said in ("heard: look around", "heard: 2", "for itself alone", "mine :: base + 1", "a fork cannot change it", "cannot fork"):
+        assert said in answers, (said, answers)
+    # Each saw the conversation up to the call, which had no result there.
+    asked = [body["messages"] for body in Provider.asked[before:] if "[fork 1 of 4]" in json.dumps(body["messages"][-1])]
+    assert len(asked) == 1 and "interrupted" in asked[0][-2]["content"] and "heard: 4" in json.dumps(asked[0]), asked
+    assert "mine" not in run("layer").stdout and "base :: 1" in run("layer").stdout
+    # Ctrl-C ends them with the turn that waits.
+    started = time.time()
+    term.say(evaluate('nc.fork("sl" + "ow one", "sl" + "ow two")'))
+    while sum("[fork " in json.dumps(body["messages"][-1]) and "slow" in json.dumps(body["messages"][-1]) for body in Provider.asked) < 2:
+        assert time.time() - started < 15
+        time.sleep(0.02)
+    os.kill(term.pid, signal.SIGINT)
+    term.until("stopped", 4)
+    term.until("› ")
+    term.say("/sessions")
+    listed = term.until("› ")
+    assert listed.count("s-fork-") == 6 and "fork 1: look around" in listed and "unfinished" not in listed, listed
+    # A fork is a session to go on with, but not the one last used.
+    fork = re.search(r"s-fork-\w+", listed)[0]
+    term.say("/quit")
+    os.waitpid(term.pid, 0)
+    assert "heard: on" in run("resume", fork, stdin="on").stdout
+    term = Terminal(env, root, "-c")
+    term.until("ow one")
+    term.until("› ")
+    # Killed while forks work: the call that waited is gone, so they end too.
+    term.say(evaluate('nc.fork("sl" + "ow three")'))
+    while "slow three" not in json.dumps(Provider.asked[-1]["messages"][-1]):
+        time.sleep(0.02)
+    os.kill(organism(root), signal.SIGKILL)
+    term.until("looking for it")
+    time.sleep(0.5)
+    third = [line for line in run("sessions").stdout.split("\n") if "slow three" in line]
+    fork = re.search(r"s-fork-\w+", third[0])[0]
+    assert "heard: more" in run("resume", fork, stdin="more").stdout
+    program = Program(env, root, "rpc", fork)
+    assert "the call that waited for this fork" in json.dumps(program.until(lambda m: True)[0])
+    assert program.leave() == 0
+
+
+class Hub(http.server.BaseHTTPRequestHandler):
+    cells = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        text = json.dumps({"format": 1, "cells": Hub.cells if "community" not in self.path else []}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text)
+
+
+def cells(run, env, root):
+    """A cell from its first file to its end, one from the hub, and the way back."""
+    folder = os.path.join(root, ".nodecode/odin/cells")
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say(evaluate('nc.print(nc.cell_make("clock", "Tells the time."))'))
+    term.until("heard: " + folder + "/clock")
+    term.until("› ")
+    with open(folder + "/clock/cell.json", "w") as f:
+        json.dump({"name": "clock", "description": "Tells the time.", "settings": {"zone": {"default": "UTC"}},
+                   "tools": {"clock": {"description": "The time in a place.", "parameters": {"type": "object", "properties": {"place": {"type": "string"}}}}}}, f)
+    with open(folder + "/clock/clock.odin", "w") as f:
+        f.write("""package clock
+import "nodecode:nc"
+import "core:strings"
+command_clock :: proc(args: string) -> string { return nc.setting("zone") }
+tool_clock :: proc(arguments: string) -> string { return arguments }
+hook_tool :: proc(call: string) -> string { return "no deleting here" if strings.contains(call, "rm -rf") else "" }
+run :: proc() {
+	nc.row("clock", "it is noon")
+	nc.notice("the battery is low", .Warning, key = "battery")
+}
+""")
+    term.say(evaluate('nc.print(nc.cell_on("clock"))'))
+    term.until("warning: clock: the battery is low")
+    term.until("heard: clock is on")
+    term.until("› ")
+    term.say('call clock: {"place":"Oslo"}')
+    term.until('heard: {"place":"Oslo"}')
+    asked = Provider.asked[-1]
+    assert [t["function"]["name"] for t in asked["tools"]] == ["eval", "clock"], asked["tools"]
+    prompt = [m for m in asked["messages"] if m["role"] == "user"][-1]["content"]
+    assert "warning: clock.battery: the battery is low" in prompt, prompt
+    term.until("› ")
+    term.say(evaluate('nc.sh("rm -rf nothing")'))
+    term.until("heard: ERROR, not run: no deleting here")
+    term.until("› ")
+    term.say("/clock")
+    term.until("UTC")
+    term.say("/cells clock off")
+    term.until("clock is off")
+    term.say("/clock")
+    term.until("there is no /clock")
+    term.say("without it")
+    term.until("heard: without it")
+    assert len(Provider.asked[-1]["tools"]) == 1 and "battery" not in Provider.asked[-1]["messages"][-1]["content"]
+    term.until("› ")
+
+    # The hub: what is shown is what is installed.
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Hub)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    far = os.path.join(root, "far")
+    os.makedirs(far)
+    with open(far + "/cell.json", "w") as f:
+        json.dump({"name": "greeter", "description": "Greets."}, f)
+    with open(far + "/greeter.odin", "w") as f:
+        f.write('package greeter\ncommand_hail :: proc(args: string) -> string { return "hail" }\n')
+    git = ["git", "-C", far, "-c", "user.name=x", "-c", "user.email=x@localhost"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "one"]):
+        subprocess.run([*git, *args], check=True)
+    commit = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "config", "--file", root + "/.gitconfig", f"url.file://{far}.insteadOf", "https://cells.test/greeter"], check=True)
+    Hub.cells = [{"name": "greeter", "description": "Greets.", "git": "https://cells.test/greeter", "commit": commit},
+                 {"name": "liar", "description": "Something else.", "git": "https://cells.test/greeter", "commit": commit}]
+    term.say("/quit")
+    os.waitpid(term.pid, 0)
+    env.update(NODECODE_HUB_INDEX=f"http://127.0.0.1:{server.server_port}/index", NODECODE_COMMUNITY_INDEX=f"http://127.0.0.1:{server.server_port}/community")
+    looked = run("add", "nc://greeter")
+    assert looked.returncode == 1 and commit in looked.stdout and "nothing is installed" in looked.stdout, looked
+    assert not os.path.exists(folder + "/greeter")
+    assert run("add", "nobody", "--yes").returncode == 1
+    lied = run("add", "liar", "--yes")
+    assert lied.returncode == 1 and "is not installed: cell.json names it" in lied.stdout, lied
+    added = run("add", "greeter", "--yes")
+    assert added.returncode == 0 and "greeter is on" in added.stdout, added
+    listed = run("cells").stdout
+    assert re.search(r"clock +off", listed) and re.search(r"greeter +on +Greets.; from https://cells.test/greeter", listed), listed
+    # Back to before it, in a home whose organism ended in between.
+    states = run("generations").stdout
+    number = re.search(r"(\d+)  \S+  clock turned on", states)[1]
+    back = run("rollback", number)
+    assert back.returncode == 0 and "greeter came later, and is off" in back.stdout, back
+    listed = run("cells").stdout
+    assert re.search(r"clock +on", listed) and re.search(r"greeter +off", listed), listed
+    assert run("rollback", "99").returncode == 1
+
+    # Two starts that died early: the third loads nothing, and says so.
+    with open(os.path.join(root, ".nodecode/odin/starting"), "w") as f:
+        f.write("2")
+    careful = run(stdin="hello")
+    assert careful.returncode == 0 and "loaded nothing that is kept" in careful.stderr, careful
+    assert run(stdin="hello").stderr == ""
+
+
+def memory(run, env, root):
+    """What one session keeps, the next begins with."""
+    kept = run(stdin=evaluate('nc.remember("deploy-day", "Deploys happen on Tuesdays.", "Never on a Friday.")'))
+    assert kept.returncode == 0, kept
+    run(stdin="hello")
+    assert "deploy-day" in Provider.asked[-1]["messages"][0]["content"], Provider.asked[-1]["messages"][0]
+    assert "Never on a Friday." in run(stdin=evaluate('nc.print(nc.help("deploy-day"))')).stdout
+    assert run("forget", "deploy-day").returncode == 0
+    assert run("forget", "deploy-day").returncode == 1
+    run(stdin="hello")
+    assert "deploy-day" not in Provider.asked[-1]["messages"][0]["content"]
+
+
+def questions(run, env, root):
+    """Evaluated code asks the person, and a pipe has nobody to ask."""
+    ask = evaluate('said, ok := nc.ask("Send it?", "yes", "not now", detail = "to everyone"); nc.print(said, ok)')
+    assert "heard:  false" in run(stdin=ask).stdout
+    term = Terminal(env, root)
+    term.until("› ")
+    term.say(ask)
+    term.until("? Send it?")
+    assert "to everyone" in term.until("2  not now")
+    term.say("7")
+    term.until("answer with the number")
+    # Another client may answer, and only with one of the choices.
+    program = Program(env, root, "rpc")
+    program.until(lambda m: True)
+    program.say(type="set_session_subscriptions", subscriptions=[], answers=True)
+    asked = program.until(lambda m: m["payload"]["type"] == "organism.questions")[0]["payload"]["questions"][0]
+    assert asked["choices"] == ["yes", "not now"] and asked["title"] == "Send it?", asked
+
+    def reply(command, **more):
+        program.say(type="answer_question", command_id=command, **more)
+        return program.until(result(command))[0]["payload"]["result"]["code"]
+
+    question = asked["question_id"]
+    assert reply("a", question_id=question, session_id=asked["session_id"], answer="maybe") == "unknown_choice"
+    assert reply("b", question_id="q-99", answer="yes") == "unknown_question"
+    assert reply("c", question_id=question, session_id="s-other", answer="yes") == "question_session_mismatch"
+    term.say("2")
+    term.until("heard: not now true")
+    term.until("› ")
+    assert program.until(lambda m: m["payload"]["type"] == "organism.questions")[0]["payload"]["questions"] == []
+    assert program.leave() == 0
+    # Nobody answers: the code goes on without.
+    term.say(evaluate('nc.print(nc.ask("Quick?", seconds = 1) == "")'))
+    term.until("that question is closed")
+    term.until("heard: true")
+    term.until("› ")
+    term.say("/quit")
+    os.waitpid(term.pid, 0)
+
+    # The full screen puts it up by itself; the row stands over the footer.
+    term = Screen(env, root)
+    term.until("commands")
+    term.keys(evaluate('nc.row("tide", "high at nine"); nc.print(nc.ask("Send it?", "yes", "not now", detail = "to everyone"))') + "\r")
+    term.until("1  yes")
+    term.until("to everyone")
+    term.until("high at nine")
+    term.keys(ESC)
+    term.until("a question waits")
+    term.keys("/questions\r")
+    term.until("2  not now")
+    # An Enter that was typed before it could be read is not an answer.
+    term.keys("\r")
+    time.sleep(0.3)
+    term.until("2  not now")
+    term.keys("2")
+    term.until("heard: not now")
+    # A cell is turned on from its list.
+    term.keys(evaluate('nc.cell_make("lamp", "Lights up.")') + "\r")
+    term.until("lamp")
+    term.until("Completed in")
+    term.keys("/cells\r")
+    term.until("off · Lights up.")
+    term.keys("\r")
+    term.until("on · Lights up.")
+    term.keys(ESC)
+    term.gone("on · Lights up.")
+    term.keys("/lam")
+    term.until("/lamp")
+    os.kill(term.pid, signal.SIGTERM)
+    term.leave()
+
+
 def drive(part):
     """Runs one part in a home of its own."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Provider)
@@ -1052,7 +1303,7 @@ def drive(part):
                 process.kill()
 
 
-PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login)}
+PARTS = {part.__name__: part for part in (shell, screen, sessions, rpc, tools, titles, editor, service, models, login, forks, cells, memory, questions)}
 
 
 def main():

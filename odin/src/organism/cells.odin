@@ -1,0 +1,792 @@
+package organism
+
+import "../home"
+import "../vcs"
+import "../wire"
+import "core:encoding/json"
+import "core:fmt"
+import "core:mem/virtual"
+import "core:os"
+import "core:slice"
+import "core:strings"
+import "core:sync"
+import "core:sys/posix"
+import "core:time"
+
+// A cell is a folder, <home>/odin/cells/NAME, that adds to the organism while
+// it is on: an Odin package and a cell.json that says what it is. What the
+// package names this way is found by its name, as in the layer:
+//
+//   command_NAME, hook_prompt, hook_tool    as the layer's
+//   tool_NAME   proc(arguments: string) -> string   a tool of the model's own
+//   run         proc()   on a thread of its own, from when the cell is turned on
+//   stop        proc()   before it is turned off
+//
+// Each cell is a library by itself, so one that does not build, or that crashes,
+// takes nothing else with it. A folder without Odin files is one of skills.
+
+Cell_State :: enum {
+	Off,
+	On,
+	// It was to be on; problem says why it is not.
+	Failed,
+}
+
+Cell :: struct {
+	name, about, folder: string,
+	depends:             []string,
+	state:               Cell_State,
+	problem:             string,
+	// cell.json.
+	manifest:            wire.Value,
+	// What of its names the host looks for.
+	names:               []string,
+	// Everything its library was built from.
+	key:                 string,
+	module:              Module,
+	seat:                ^Seat,
+	runner:              ^Eval,
+	// Holds all of the above that was read off the disk.
+	memory:              virtual.Arena,
+}
+
+@(private)
+STOP_LIMIT :: 5 * time.Second
+// A run that fails at once is told of as the cell is turned on.
+@(private)
+FIRST_LOOK :: 300 * time.Millisecond
+
+// Which cells are off is one file beside them, so that turning one off changes
+// nothing in a folder that has a history.
+@(private)
+off_file :: proc(o: ^Organism) -> string {
+	return fmt.tprintf("%s/odin/cells.off", o.root)
+}
+
+@(private)
+off_names :: proc(o: ^Organism) -> []string {
+	data, _ := os.read_entire_file(off_file(o), context.temp_allocator)
+	return strings.fields(string(data), context.temp_allocator)
+}
+
+@(private)
+set_off :: proc(o: ^Organism, name: string, off: bool) -> (problem: string) {
+	b := strings.builder_make(context.temp_allocator)
+	for other in off_names(o) {
+		if other != name {
+			fmt.sbprintln(&b, other)
+		}
+	}
+	if off {
+		fmt.sbprintln(&b, name)
+	}
+	return write_atomically(off_file(o), strings.to_string(b))
+}
+
+// ready builds a cell's library, unless that was done before, and loads a copy:
+// a library that comes round under its own name would keep its variables.
+@(private)
+ready :: proc(o: ^Organism, c: ^Cell) -> (problem: string) {
+	if len(c.names) == 0 {
+		// Nothing for the host to call. Others may still import it.
+		return ""
+	}
+	library := fmt.tprintf("%s/layers/%s.so", o.cache, c.key)
+	copied := library_path(o)
+	defer os.remove(copied)
+	if !os.exists(library) {
+		work, err := os.make_directory_temp(o.cache, "build-*", context.temp_allocator)
+		if err != nil {
+			return fmt.aprintf("no folder to build in: %v", err)
+		}
+		defer os.remove_all(work)
+		if err = os.write_entire_file(fmt.tprintf("%s/nc_glue.odin", work), cell_glue(c)); err != nil {
+			return fmt.aprintf("%s cannot be written: %v", work, err)
+		}
+		building := library_path(o)
+		defer os.remove(building)
+		if problem = build(o, work, building); problem != "" {
+			return
+		}
+		if problem = trial(building); problem != "" {
+			return
+		}
+		if err = os.rename(building, library); err != nil {
+			return fmt.aprintf("%s cannot be written: %v", library, err)
+		}
+	}
+	if err := os.copy_file(copied, library); err != nil {
+		return fmt.aprintf("%s cannot be copied: %v", library, err)
+	}
+	c.module, problem = load(copied)
+	return
+}
+
+@(private)
+cell_named :: proc(o: ^Organism, name: string) -> ^Cell {
+	for c in o.cells {
+		if c.name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+// put_cell has a cell stand for its name.
+@(private)
+put_cell :: proc(o: ^Organism, c: ^Cell) {
+	for &other in o.cells {
+		if other.name == c.name {
+			other = c
+			return
+		}
+	}
+	append(&o.cells, c)
+	slice.sort_by(o.cells[:], proc(a, b: ^Cell) -> bool {return a.name < b.name})
+}
+
+// offering is the cell that is on and has the name.
+@(private)
+offering :: proc(o: ^Organism, name: string) -> ^Cell {
+	for c in o.cells {
+		if c.state == .On && slice.contains(c.names, name) {
+			return c
+		}
+	}
+	return nil
+}
+
+// turn_on builds the cell as its files are now and puts it in the place of the
+// one that ran, which goes on when the new one cannot. The caller holds the lock.
+@(private)
+turn_on :: proc(o: ^Organism, name: string) -> (problem: string) {
+	c := read_cell(o, name)
+	old := cell_named(o, name)
+	problem = c.problem
+	for other in c.depends {
+		if at := cell_named(o, other); problem == "" && (at == nil || at.state != .On) {
+			problem = fmt.aprintf("it needs %s, which is %s", other, "not here" if at == nil else "not on")
+		}
+	}
+	for each in c.names {
+		if strings.has_prefix(each, COMMAND_PREFIX) || strings.has_prefix(each, TOOL_PREFIX) {
+			if at := offering(o, each); problem == "" && at != nil && at.name != name {
+				problem = fmt.aprintf("%s has a %s already", at.name, each)
+			}
+		}
+	}
+	if problem == "" {
+		problem = ready(o, c)
+	}
+	if problem != "" {
+		if old == nil || old.state != .On {
+			c.state, c.problem = .Failed, problem
+			put_cell(o, c)
+			return problem
+		}
+		return fmt.aprintf("%s\nThe one that ran goes on", problem)
+	}
+	if old != nil && old.state == .On {
+		halt(o, old)
+	}
+	folder := data_of(o, name)
+	if err := os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}); err != nil && !os.is_directory(folder) {
+		return fmt.aprintf("%s cannot be made: %v", folder, err)
+	}
+	c.seat = sit(o, folder, {data = o.service.data, request = o.service.request})
+	c.state = .On
+	if slice.contains(c.names, "run") {
+		c.runner = new(Eval)
+		c.runner.seat, c.runner.module, c.runner.cell = c.seat, c.module, c
+		start(c.runner)
+		if state := wait(c.runner, FIRST_LOOK); state != .Running && state != .Returned {
+			problem = tail(c.runner)
+			halt(o, c)
+			c.state, c.problem = .Failed, problem
+		}
+	}
+	put_cell(o, c)
+	if problem != "" {
+		return
+	}
+	// Those built on it are built again.
+	above := make([dynamic]string, context.temp_allocator)
+	for other in o.cells {
+		if other.state == .On && slice.contains(other.depends, name) {
+			append(&above, other.name)
+		}
+	}
+	for other in above {
+		if why := turn_on(o, other); why != "" {
+			problem = fmt.aprintf("%s is on, but %s, which is built on it, is not renewed: %s", name, other, why)
+		}
+	}
+	return
+}
+
+@(private)
+data_of :: proc(o: ^Organism, name: string) -> string {
+	return fmt.aprintf("%s/odin/data/%s", o.root, name)
+}
+
+// halt stops a cell's code. Its library stays: a thread may still lead into it.
+@(private)
+halt :: proc(o: ^Organism, c: ^Cell) {
+	if slice.contains(c.names, "stop") {
+		if said, ok := called(c.seat, c.module, c, "stop", "", STOP_LIMIT); !ok {
+			fmt.eprintfln("nodecode: the cell %s did not stop well: %s", c.name, said)
+		}
+	}
+	if c.runner != nil {
+		stop(c.runner)
+	}
+	// What its threads ask from here on is refused.
+	for _ in 0 ..< 100 {
+		if leave(c.seat) {
+			break
+		}
+		time.sleep(10 * time.Millisecond)
+	}
+	c.state = .Off
+	if o.service.stopped != nil {
+		o.service.stopped(o.service.data, c.name)
+	}
+}
+
+// start_cells turns on every cell that is to be on, those others need first.
+// warning names the ones that are not.
+start_cells :: proc(o: ^Organism, service: Service) -> (warning: string) {
+	o.service = service
+	sync.guard(&o.lock)
+	if o.pristine {
+		return ""
+	}
+	warning = start_all(o)
+	if warning == "" {
+		warning = seal(o, "found so at the start")
+	}
+	return
+}
+
+@(private)
+start_all :: proc(o: ^Organism) -> (warning: string) {
+	off := off_names(o)
+	left := make([dynamic]string, context.temp_allocator)
+	for name in cell_names(o) {
+		if !slice.contains(off, name) {
+			append(&left, name)
+			continue
+		}
+		c := read_cell(o, name)
+		c.state = .Off
+		put_cell(o, c)
+	}
+	troubles := make([dynamic]string, context.temp_allocator)
+	for len(left) > 0 {
+		next := 0
+		look: for name, i in left {
+			c := read_cell(o, name)
+			defer drop_cell(c)
+			for other in c.depends {
+				if slice.contains(left[:], other) && other != name {
+					continue look
+				}
+			}
+			next = i
+			break
+		}
+		// In a circle of needs no first one is found, and the first says what it lacks.
+		name := left[next]
+		ordered_remove(&left, next)
+		if problem := turn_on(o, name); problem != "" {
+			append(&troubles, fmt.tprintf("the cell %s is not on: %s", name, problem))
+		}
+	}
+	return strings.join(troubles[:], "\n")
+}
+
+// stop_cells is for the process's end.
+stop_cells :: proc(o: ^Organism) {
+	sync.guard(&o.lock)
+	for c in o.cells {
+		if c.state == .On {
+			halt(o, c)
+		}
+	}
+}
+
+cell_on :: proc(o: ^Organism, name: string) -> (said, problem: string) {
+	{
+		sync.guard(&o.lock)
+		if !slice.contains(cell_names(o), name) {
+			return "", fmt.aprintf("there is no cell %s in %s", name, o.cells_folder)
+		}
+		if problem = turn_on(o, name); problem == "" {
+			problem = set_off(o, name, false)
+		}
+		if problem != "" {
+			return "", fmt.aprintf("%s: %s", name, problem)
+		}
+		if made(o, name) {
+			vcs.commit(cell_named(o, name).folder, "turned on")
+		}
+		said = fmt.aprintf("%s is on%s", name, with_line(seal(o, fmt.tprintf("%s turned on", name))))
+		sync.atomic_add(&o.gone, 1)
+	}
+	tell(o)
+	return
+}
+
+cell_off :: proc(o: ^Organism, name: string) -> (said, problem: string) {
+	{
+		sync.guard(&o.lock)
+		c := cell_named(o, name)
+		if c == nil {
+			return "", fmt.aprintf("there is no cell %s in %s", name, o.cells_folder)
+		}
+		for other in o.cells {
+			if other.state == .On && slice.contains(other.depends, name) {
+				return "", fmt.aprintf("%s needs %s; turn that off first", other.name, name)
+			}
+		}
+		if problem = set_off(o, name, true); problem != "" {
+			return
+		}
+		if c.state == .On {
+			halt(o, c)
+		}
+		c.state, c.problem = .Off, ""
+		said = fmt.aprintf("%s is off%s", name, with_line(seal(o, fmt.tprintf("%s turned off", name))))
+		sync.atomic_add(&o.gone, 1)
+	}
+	tell(o)
+	return
+}
+
+// cell_remove takes the folder of a cell from the hub out, which the hub has.
+// One made here is a person's to delete.
+cell_remove :: proc(o: ^Organism, name: string) -> (said, problem: string) {
+	if _, _, from_hub := mark_of(fmt.tprintf("%s/%s", o.cells_folder, name)); !from_hub {
+		return "", fmt.aprintf("%s did not come from the hub; turn it off, or delete its folder yourself: %s/%s", name, o.cells_folder, name)
+	}
+	if said, problem = cell_off(o, name); problem != "" {
+		return
+	}
+	{
+		sync.guard(&o.lock)
+		folder := fmt.tprintf("%s/%s", o.cells_folder, name)
+		if problem = unchanged(folder, name); problem != "" {
+			return "", problem
+		}
+		files, _ := read_layer(o)
+		for file in files {
+			if strings.contains(file.text, fmt.tprintf(`"cells:%s"`, name)) {
+				return "", fmt.aprintf("%s is off and stays: the kept %s is built on it", name, file.name)
+			}
+		}
+		if err := os.remove_all(folder); err != nil {
+			return "", fmt.aprintf("%s cannot be removed: %v", folder, err)
+		}
+		for c, i in o.cells {
+			if c.name == name {
+				ordered_remove(&o.cells, i)
+				break
+			}
+		}
+		set_off(o, name, false)
+		said = fmt.aprintf("%s is removed; what it stored stays in %s%s", name, data_of(o, name), with_line(seal(o, fmt.tprintf("%s removed", name))))
+	}
+	tell(o)
+	return
+}
+
+@(private)
+tell :: proc(o: ^Organism) {
+	if o.service.changed != nil {
+		o.service.changed(o.service.data)
+	}
+}
+
+@(private)
+with_line :: proc(text: string) -> string {
+	return fmt.tprintf("\n%s", text) if text != "" else ""
+}
+
+// made says whether the cell's folder is nodecode's to commit in: neither the
+// hub's, nor a link, nor a repository that goes somewhere.
+@(private)
+made :: proc(o: ^Organism, name: string) -> bool {
+	folder := fmt.tprintf("%s/%s", o.cells_folder, name)
+	_, _, from_hub := mark_of(folder)
+	info: posix.stat_t
+	is_link := posix.lstat(fmt.ctprintf("%s", folder), &info) == .OK && posix.S_ISLNK(info.st_mode)
+	return !from_hub && !is_link && !vcs.is_shared(folder)
+}
+
+// cell_make begins one, off until its author turns it on.
+cell_make :: proc(o: ^Organism, name, about: string) -> (said, problem: string) {
+	sync.guard(&o.lock)
+	folder := fmt.aprintf("%s/%s", o.cells_folder, name)
+	switch {
+	case !is_cell_name(name):
+		return "", fmt.aprintf("%q cannot name a cell: a letter, then letters, digits, - and _, all small", name)
+	case strings.trim_space(about) == "":
+		return "", "a cell needs a sentence that says what it does"
+	case os.exists(folder):
+		return "", fmt.aprintf("%s is there already", folder)
+	}
+	if err := os.make_directory(folder); err != nil {
+		return "", fmt.aprintf("%s cannot be made: %v", folder, err)
+	}
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "{\n  \"name\": ")
+	wire.quote(&b, name)
+	strings.write_string(&b, ",\n  \"description\": ")
+	wire.quote(&b, strings.trim_space(about))
+	strings.write_string(&b, ",\n  \"depends_on\": [],\n  \"settings\": {},\n  \"tools\": {}\n}\n")
+	word, _ := strings.replace_all(name, "-", "_", context.temp_allocator)
+	source := fmt.tprintf("// %s\npackage %s\n\nimport \"nodecode:nc\"\n\ncommand_%s :: proc(args: string) -> string {{\n\treturn nc.data()\n}}\n", strings.trim_space(about), word, word)
+	if problem = write_atomically(fmt.tprintf("%s/cell.json", folder), strings.to_string(b)); problem == "" {
+		problem = write_atomically(fmt.tprintf("%s/%s.odin", folder, word), source)
+	}
+	if problem == "" {
+		problem = set_off(o, name, true)
+	}
+	if problem != "" {
+		return
+	}
+	warning := vcs.commit(folder, "made")
+	c := read_cell(o, name)
+	c.state = .Off
+	put_cell(o, c)
+	return fmt.aprintf("%s has cell.json and %s.odin. Write them, then nc.cell_on(\"%s\"). nc.help(\"cells\") says what a cell can do.%s", folder, word, name, with_line(warning)), ""
+}
+
+@(private)
+is_cell_name :: proc(name: string) -> bool {
+	for c, i in name {
+		switch c {
+		case 'a' ..= 'z':
+		case '0' ..= '9', '-', '_':
+			if i == 0 {
+				return false
+			}
+		case:
+			return false
+		}
+	}
+	return len(name) > 0 && len(name) <= 64
+}
+
+Tool :: struct {
+	name, about, schema: string,
+}
+
+// tools is what the cells give the model beside eval.
+tools :: proc(o: ^Organism) -> []Tool {
+	sync.guard(&o.lock)
+	found := make([dynamic]Tool)
+	for c in o.cells {
+		for name in c.names {
+			if c.state != .On || !strings.has_prefix(name, TOOL_PREFIX) {
+				continue
+			}
+			tool := wire.at(c.manifest, "tools", name[len(TOOL_PREFIX):])
+			b := strings.builder_make()
+			wire.encode(&b, wire.at(tool, "parameters"))
+			append(&found, Tool{strings.clone(name[len(TOOL_PREFIX):]), strings.clone(wire.str(tool, "description")), strings.to_string(b)})
+		}
+	}
+	return found[:]
+}
+
+// use runs a cell's tool. known is false when none has the name.
+use :: proc(seat: ^Seat, tool, arguments: string) -> (text: string, known: bool) {
+	name := fmt.tprintf("%s%s", TOOL_PREFIX, tool)
+	c: ^Cell
+	{
+		sync.guard(&seat.organism.lock)
+		if c = offering(seat.organism, name); c == nil {
+			return
+		}
+	}
+	ok: bool
+	if text, ok = called(seat, c.module, c, name, arguments, TOOL_LIMIT); !ok {
+		return fmt.aprintf("ERROR: %s", text), true
+	}
+	return clipped(text), true
+}
+
+@(private)
+Hook :: struct {
+	module: Module,
+	cell:   ^Cell,
+}
+
+// The layer's first, then the cells' by name.
+@(private)
+hooks :: proc(o: ^Organism, name: string) -> []Hook {
+	sync.guard(&o.lock)
+	found := make([dynamic]Hook, context.temp_allocator)
+	if has(o, name) {
+		append(&found, Hook{o.active, nil})
+	}
+	for c in o.cells {
+		if c.state == .On && slice.contains(c.names, name) {
+			append(&found, Hook{c.module, c})
+		}
+	}
+	return found[:]
+}
+
+@(private)
+owner :: proc(h: Hook) -> string {
+	return fmt.tprintf("the cell %s's", h.cell.name) if h.cell != nil else "the kept"
+}
+
+// refused asks every hook_tool about a call, and answers why it must not run.
+// One that fails refuses too: a guard that is broken guards nothing.
+refused :: proc(seat: ^Seat, tool, arguments: string) -> (why: string) {
+	found := hooks(seat.organism, HOOK_TOOL)
+	if len(found) == 0 {
+		return ""
+	}
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_byte(&b, '{')
+	wire.str_member(&b, "tool", tool)
+	wire.str_member(&b, "arguments", arguments)
+	strings.write_byte(&b, '}')
+	for h in found {
+		said, ok := called(seat, h.module, h.cell, HOOK_TOOL, strings.to_string(b), TOOL_LIMIT)
+		if !ok {
+			return fmt.aprintf("not run: %s hook_tool failed, so nothing passes it. The operator can take it out with %s. %s", owner(h), fmt.tprintf("/cells %s off", h.cell.name) if h.cell != nil else "/forget hook_tool", said)
+		}
+		if strings.trim_space(said) != "" {
+			return fmt.aprintf("not run: %s", said)
+		}
+	}
+	return ""
+}
+
+// hooked passes the system prompt through every hook_prompt. One that fails, or
+// answers nothing, is passed over: the model must not be left without a prompt.
+hooked :: proc(seat: ^Seat, prompt: string) -> (text: string, warnings: []string) {
+	text = prompt
+	troubles := make([dynamic]string)
+	for h in hooks(seat.organism, HOOK_PROMPT) {
+		said, ok := called(seat, h.module, h.cell, HOOK_PROMPT, text, CALL_LIMIT)
+		if ok && strings.trim_space(said) != "" {
+			text = said
+			continue
+		}
+		append(&troubles, fmt.aprintf("%s hook_prompt is passed over: %s", owner(h), said if !ok else "it returned nothing"))
+	}
+	return text, troubles[:]
+}
+
+Command :: struct {
+	name, about: string,
+}
+
+// commands is what the layer and the cells add to a person's, without its slash.
+commands :: proc(o: ^Organism) -> []Command {
+	sync.guard(&o.lock)
+	found := make([dynamic]Command)
+	for name in o.names {
+		if strings.has_prefix(name, COMMAND_PREFIX) {
+			append(&found, Command{strings.clone(name[len(COMMAND_PREFIX):]), "a command the agent keeps"})
+		}
+	}
+	for c in o.cells {
+		for name in c.names {
+			if c.state != .On || !strings.has_prefix(name, COMMAND_PREFIX) || has(o, name) {
+				continue
+			}
+			about := wire.str(c.manifest, "commands", name[len(COMMAND_PREFIX):])
+			append(&found, Command{strings.clone(name[len(COMMAND_PREFIX):]), strings.clone(about if about != "" else c.about)})
+		}
+	}
+	return found[:]
+}
+
+// setting is a cell's setting: what the config says under cells.NAME, else the
+// default in its cell.json. Text is as it is; anything else is JSON.
+@(private)
+setting :: proc(o: ^Organism, c: ^Cell, key: string) -> (text, problem: string) {
+	cell := c.name
+	said := wire.at(c.manifest, "settings", key)
+	if said == nil {
+		return "", fmt.aprintf("%s has no setting %s in its cell.json", cell, key)
+	}
+	usual := wire.at(said, "default")
+	config: wire.Value
+	if config, problem = settings_file(o); problem != "" {
+		return
+	}
+	given := wire.at(config, "cells", cell, key)
+	if given != nil {
+		same := false
+		switch v in given {
+		case json.Null:
+		case bool:
+			_, same = usual.(bool)
+		case i64, f64:
+			#partial switch u in usual {
+			case i64, f64:
+				same = true
+			}
+		case string:
+			_, same = usual.(string)
+		case json.Array:
+			_, same = usual.(json.Array)
+		case json.Object:
+			_, same = usual.(json.Object)
+		}
+		if !same && usual != nil {
+			return "", fmt.aprintf("cells.%s.%s in config.jsonc is not of its default's kind", cell, key)
+		}
+		usual = given
+	}
+	if usual == nil {
+		return "", ""
+	}
+	if plain, is_text := usual.(string); is_text {
+		return strings.clone(plain), ""
+	}
+	b := strings.builder_make()
+	wire.encode(&b, usual)
+	return strings.to_string(b), ""
+}
+
+@(private)
+settings_file :: proc(o: ^Organism) -> (config: wire.Value, problem: string) {
+	return home.read_settings({root = o.root}, "config.jsonc", true)
+}
+
+// Cell_Row is a cell as it is listed.
+Cell_Row :: struct {
+	name, about, state, origin, problem: string,
+	changed:                             bool,
+}
+
+cells :: proc(o: ^Organism) -> []Cell_Row {
+	sync.guard(&o.lock)
+	rows := make([dynamic]Cell_Row)
+	for name in cell_names(o) {
+		append(&rows, row_of(o, name))
+	}
+	return rows[:]
+}
+
+@(private)
+row_of :: proc(o: ^Organism, name: string) -> (row: Cell_Row) {
+	now := read_cell(o, name)
+	defer drop_cell(now)
+	c := cell_named(o, name)
+	row = {name = strings.clone(now.name), about = strings.clone(now.about), state = "off", problem = strings.clone(now.problem), origin = "made here"}
+	if entry, _, from_hub := mark_of(now.folder); from_hub {
+		row.origin = fmt.aprintf("from %s at %s", entry.git, entry.commit[:min(len(entry.commit), 7)])
+	} else if !made(o, name) {
+		row.origin = "a folder of yours"
+	}
+	switch {
+	case c == nil:
+		row.state = "not loaded"
+	case c.state == .Failed:
+		row.state, row.problem = "failed", c.problem
+	case c.state == .On:
+		row.state = "on"
+		row.changed = now.key != c.key
+		if c.runner != nil {
+			if state := State(sync.atomic_load(&c.runner.state)); state != .Running && state != .Returned {
+				row.state, row.problem = "crashed", tail(c.runner)
+			}
+		}
+	}
+	return
+}
+
+// tail is an evaluation's last words, left for others to read too.
+@(private)
+tail :: proc(e: ^Eval) -> string {
+	sync.guard(&e.lock)
+	said := strings.to_string(e.output)
+	said = strings.trim_space(said[boundary(said, max(len(said) - 2000, 0)):])
+	#partial switch State(sync.atomic_load(&e.state)) {
+	case .Failed:
+		return fmt.aprintf("%s%s%s", said, "\n" if said != "" else "", e.failure)
+	case .Faulted:
+		return fmt.aprintf("%s%sit crashed: %s", said, "\n" if said != "" else "", describe(e))
+	}
+	return strings.clone(said)
+}
+
+// cells_text is the list a person or the model reads.
+cells_text :: proc(o: ^Organism) -> string {
+	rows := cells(o)
+	if len(rows) == 0 {
+		return fmt.aprintf("no cells yet. They are folders in %s", o.cells_folder)
+	}
+	b := strings.builder_make()
+	if o.pristine {
+		strings.write_string(&b, "nothing kept was loaded, because the last starts died early\n")
+	}
+	for r in rows {
+		fmt.sbprintf(&b, "%-16s %-10s %s; %s%s", r.name, r.state, r.about, r.origin, "; changed since it was turned on" if r.changed else "")
+		if r.problem != "" {
+			first, _, _ := strings.partition(r.problem, "\n")
+			fmt.sbprintf(&b, "\n%-16s %s", "", first)
+		}
+		strings.write_byte(&b, '\n')
+	}
+	return strings.trim_right(strings.to_string(b), "\n")
+}
+
+// cell_text is all there is to say of one.
+cell_text :: proc(o: ^Organism, name: string) -> string {
+	sync.guard(&o.lock)
+	if !slice.contains(cell_names(o), name) {
+		return fmt.aprintf("there is no cell %s in %s", name, o.cells_folder)
+	}
+	b := strings.builder_make()
+	c := read_cell(o, name)
+	defer drop_cell(c)
+	row := row_of(o, name)
+	fmt.sbprintf(&b, "%s: %s\n%s, %s, in %s", name, row.about, row.state, row.origin, c.folder)
+	if row.changed {
+		strings.write_string(&b, "\nits files changed since it was turned on; turned on again, it is built anew")
+	}
+	if row.problem != "" {
+		fmt.sbprintf(&b, "\n%s", row.problem)
+	}
+	if live := cell_named(o, name); live != nil && live.runner != nil && row.problem == "" {
+		if said := tail(live.runner); said != "" {
+			fmt.sbprintf(&b, "\nits run says:\n%s", said)
+		}
+	}
+	if len(c.names) > 0 {
+		fmt.sbprintf(&b, "\nhas %s", strings.join(c.names, ", ", context.temp_allocator))
+	}
+	if len(c.depends) > 0 {
+		fmt.sbprintf(&b, "\nneeds %s", strings.join(c.depends, ", ", context.temp_allocator))
+	}
+	settings := wire.at(c.manifest, "settings")
+	for key in sorted_keys(settings) {
+		said, problem := setting(o, c, key)
+		fmt.sbprintf(&b, "\ncells.%s.%s = %s", name, key, said if problem == "" else problem)
+		if doc := wire.str(settings, key, "doc"); doc != "" {
+			fmt.sbprintf(&b, "   %s", doc)
+		}
+	}
+	return strings.to_string(b)
+}
+
+@(private)
+sorted_keys :: proc(value: wire.Value) -> []string {
+	keys := make([dynamic]string, context.temp_allocator)
+	for key in wire.object(value) {
+		append(&keys, key)
+	}
+	slice.sort(keys[:])
+	return keys[:]
+}

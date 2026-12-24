@@ -383,7 +383,9 @@ lay_call :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int) {
 	CODE_LINES, OUTPUT_LINES :: 12, 5
 	p := &t.palette
 	open := row.detail == .Whole || (row.detail == .Usual && t.developer)
-	title := Line{spans = marked(open, fitted(row.title, max(width - INDENT - 10, 10)), p[.Tool] if row.done else p[.Title], p)}
+	// The row keeps its lines, and what fitted cuts is the frame's.
+	name := strings.clone(fitted(row.title, max(width - INDENT - 10, 10)))
+	title := Line{spans = marked(open, name, p[.Tool] if row.done else p[.Title], p)}
 	if row.failed {
 		title.spans[1].style = p[.Danger]
 	}
@@ -415,8 +417,8 @@ lay_call :: proc(t: ^Transcript, row: ^Row, lines: ^[dynamic]Line, width: int) {
 			append(lines, ..wrap(colored(text, "odin", p, &comment), width - 1, inset, inset))
 		}
 	}
-	for name, value in wire.object(asked, "strings") {
-		append(lines, ..wrap(one(fmt.tprintf("%s: %d characters", name, strings.rune_count(value.(string) or_else "")), p[.Muted]), width - 1, inset, inset))
+	for key, value in wire.object(asked, "strings") {
+		append(lines, ..wrap(one(fmt.tprintf("%s: %d characters", key, strings.rune_count(value.(string) or_else "")), p[.Muted]), width - 1, inset, inset))
 	}
 	if output := strings.trim_space(row.result); output != "" {
 		style := p[.Danger] if row.failed else p[.Muted]

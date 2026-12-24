@@ -1,5 +1,6 @@
 package organism
 
+import "../vcs"
 import "../wire"
 import "base:runtime"
 import "core:fmt"
@@ -60,12 +61,12 @@ a_definition_is_kept_redefined_and_forgotten :: proc(t: ^testing.T) {
 
 	b = again(b)
 	says(b, {run = "nc.print(quad(1))"}, "100\n")
-	said, ok := forget(b.o, "twice")
+	said, ok := forget(b.seat, "twice")
 	testing.expect(t, !ok && strings.contains(said, "does not build without it"), said)
-	said, ok = forget(b.o, "quad")
+	said, ok = forget(b.seat, "quad")
 	testing.expect(t, ok, said)
 	testing.expect_value(t, len(definitions(b.o)), 1)
-	log, _ := git(b.o, "log", "--format=%s")
+	log, _ := vcs.git(b.o.layer, "log", "--format=%s")
 	testing.expect_value(t, log, "forget quad\nkeep twice\nkeep twice, quad")
 }
 
@@ -157,4 +158,10 @@ bad := 0; for x in a { if x != 7 { bad += 1 } }
 nc.print("changed", bad)`}, "changed 0\n")
 	ended := finished(b.seat)
 	testing.expect(t, strings.contains(ended, "stack ran out"), ended)
+}
+
+@(test)
+a_kept_file_shows_as_its_declaration :: proc(t: ^testing.T) {
+	testing.expect_value(t, signature("package you; import \"core:fmt\"; \n// Doc: a :: b\ntwice :: proc(n: int) -> int { return n }\n"), "twice :: proc(n: int) -> int")
+	testing.expect_value(t, signature("package you; \nLIMIT :: 3\n"), "LIMIT :: 3")
 }

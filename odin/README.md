@@ -40,6 +40,7 @@ echo "a prompt" | odin/build/nodecode-odin
 odin/build/nodecode-odin -c              # go on with the session last used in this folder
 odin/build/nodecode-odin resume ID       # or with any other; `sessions` lists them
 odin/build/nodecode-odin serve           # keep the organism running with nobody attached
+odin/build/nodecode-odin add nc://NAME   # a cell from the hub, once you have seen what it is
 odin/build/nodecode-odin rpc             # for programs: ../docs/rpc.mdx, less what PORTING.md lists
 odin/build/nodecode-odin mcp             # one tool for another agent
 odin/build/nodecode-odin acp             # an agent for an editor
@@ -65,6 +66,17 @@ command beside the session. A terminal with `TERM=dumb` gets the line shell.
 chooses one. `/effort` sets how hard it is to think. What is known of a provider
 beyond the config comes from the [models.dev](https://models.dev) catalog, which
 is downloaded about once an hour while the organism runs.
+
+The agent keeps more than definitions. A memory or a skill is a text it finds
+again in every session. A cell is a folder of Odin that adds commands, tools or
+something that runs by itself. `/index` lists what is kept, `/forget NAME` takes
+one out, and `/cells` turns cells on and off. `/generations` lists how the
+definitions and cells were before, and `/rollback N` goes back. All of these but
+`/index` are commands of `nodecode-odin` as well, for when no session starts.
+
+Code that needs a yes asks you: the question comes up over the composer, with a
+number for each choice. For a job in parts the agent works as up to four copies
+of the session, which `/sessions` lists.
 
 What it writes is under `~/.nodecode/odin/` and `~/.cache/nodecode/`. Of the
 files it shares with the Lisp build it changes four: `login` writes `auth.json`

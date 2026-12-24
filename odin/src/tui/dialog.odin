@@ -19,6 +19,9 @@ Dialog_Kind :: enum {
 	Models,
 	Effort,
 	Themes,
+	Cells,
+	// What the organism asks the person. Its look is not typed in: a number chooses.
+	Question,
 	Local,
 }
 
@@ -44,6 +47,9 @@ Dialog :: struct {
 	rows:    int,
 	// Themes: the one to go back to.
 	theme:   string,
+	// Question: which, all it says, and when it came up under the person's hands.
+	id, session, title, detail: string,
+	expires, came: time.Tick,
 }
 
 @(private)
@@ -56,6 +62,8 @@ DIALOG_TITLES := [Dialog_Kind]string {
 	.Models   = "Models",
 	.Effort   = "Effort",
 	.Themes   = "Themes",
+	.Cells    = "Cells",
+	.Question = "",
 	.Local    = "",
 }
 
@@ -108,6 +116,22 @@ open_dialog :: proc(app: ^App, kind: Dialog_Kind) {
 	case .Models:
 		d.loading = true
 		send(app, .Models, "list_models")
+	case .Cells:
+		d.loading = true
+		send(app, .Cells, "list_cells")
+	case .Question:
+		if len(app.questions) == 0 {
+			d.kind = .None
+			notice(app, "nothing is asked")
+			return
+		}
+		q := app.questions[0]
+		d.id, d.session = strings.clone(q.id), strings.clone(q.session)
+		d.title, d.detail = strings.clone(q.title), strings.clone(q.detail)
+		d.expires, d.came = q.expires, time.tick_now()
+		for choice, i in q.choices {
+			offer(d, choice, fmt.tprintf("%d  %s", i + 1, choice), "")
+		}
 	case .Effort:
 		offer(d, "default", "default", "as the settings or the model have it")
 		for rung in app.efforts {
@@ -166,6 +190,10 @@ close_dialog :: proc(app: ^App) {
 	empty(&d.look)
 	delete(d.naming)
 	delete(d.theme)
+	delete(d.id)
+	delete(d.session)
+	delete(d.title)
+	delete(d.detail)
 	d^ = {items = d.items, look = d.look, full = d.full}
 }
 
@@ -220,6 +248,16 @@ fill_dialog :: proc(app: ^App, kind: Asked, response: wire.Value) {
 			offer(d, fmt.tprintf("%s/%s", provider, model), fmt.tprintf("%s/%s", provider, model), name if name != model else "", here = provider == app.provider && model == app.model)
 		}
 		stand_on_here(d)
+	case .Cells:
+		if d.kind != .Cells {
+			return
+		}
+		clear_items(d)
+		for entry in wire.array(response, "cells") {
+			name, state := wire.str(entry, "name"), wire.str(entry, "state")
+			changed := wire.at(entry, "changed").(bool) or_else false
+			offer(d, name, name, fmt.tprintf("%s%s · %s", state, ", changed since" if changed else "", wire.str(entry, "description")), here = state == "on")
+		}
 	}
 	d.loading = false
 }
@@ -248,7 +286,7 @@ fitting :: proc(d: ^Dialog) -> []int {
 @(private)
 dialog_type :: proc(app: ^App, text: string) {
 	d := &app.dialog
-	if d.kind == .Local {
+	if d.kind == .Local || d.kind == .Question {
 		return
 	}
 	insert(&d.look, text)
@@ -304,7 +342,7 @@ dialog_key :: proc(app: ^App, key: Key) {
 	     is(k, key, .Sessions_Dialog) && d.kind == .Sessions,
 	     is(k, key, .History_Dialog) && d.kind == .History:
 		close_dialog(app)
-	case key.code == .Enter:
+	case key.code == .Enter && (d.kind != .Question || time.tick_since(d.came) > UNSEEN):
 		dialog_choose(app)
 	case key.code == .Up, ctrl && key.r == 'p':
 		dialog_move(app, -1)
@@ -320,6 +358,11 @@ dialog_key :: proc(app: ^App, key: Key) {
 		dialog_move(app, max(int) / 2)
 	case d.kind == .Local && ctrl && key.r == 'x':
 		sync.atomic_store(&d.local.stop, true)
+	case d.kind == .Question:
+		if n := int(key.r - '1'); key.code == .Rune && key.mods == {} && n >= 0 && n < len(d.items) {
+			d.at = n
+			dialog_choose(app)
+		}
 	case is(k, key, .Rename) && d.kind == .Sessions && d.naming == "":
 		if shown := fitting(d); d.at < len(shown) {
 			item := d.items[shown[d.at]]
@@ -338,6 +381,10 @@ dialog_key :: proc(app: ^App, key: Key) {
 		}
 	}
 }
+
+// A question may come up as the person types, whose Enter was not for it.
+@(private)
+UNSEEN :: time.Second
 
 @(private)
 dialog_choose :: proc(app: ^App) {
@@ -367,6 +414,15 @@ dialog_choose :: proc(app: ^App) {
 	}
 	kind := d.kind
 	value := strings.clone(d.items[shown[d.at]].value, context.temp_allocator)
+	if kind == .Question {
+		send(app, .Answer, "answer_question", {"question_id", d.id}, {"answer", value}, session = d.session)
+	}
+	if kind == .Cells {
+		on := d.items[shown[d.at]].here && !strings.contains(d.items[shown[d.at]].about, ", changed since")
+		notice(app, fmt.tprintf("turning %s %s", value, "off" if on else "on"))
+		send(app, .Cell, "slash", {"line", fmt.tprintf("cells %s %s", value, "off" if on else "on")})
+		return
+	}
 	if kind == .Themes {
 		choose_theme(app, value)
 		keep(&d.theme, value)

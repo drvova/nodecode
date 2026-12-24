@@ -92,7 +92,8 @@ path :: proc(home: Home, relative: string, allocator := context.allocator) -> st
 	return fmt.aprintf("%s/%s", home.root, relative, allocator = allocator)
 }
 
-@(private)
+// read_settings is one of the home's files; nil when it is not there. relaxed
+// takes comments and trailing commas.
 read_settings :: proc(home: Home, name: string, relaxed: bool) -> (value: wire.Value, problem: string) {
 	file := path(home, name, context.temp_allocator)
 	if !os.exists(file) {

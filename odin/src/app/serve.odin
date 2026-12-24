@@ -43,7 +43,7 @@ serve :: proc(h: home.Home, options: Options) {
 		posix.dup2(nowhere, posix.STDIN_FILENO)
 		posix.close(nowhere)
 	}
-	if serving, problem = gateway.create(options.profile, VERSION, h, log); problem == "" && !options.ephemeral {
+	if serving, problem = gateway.create(options.profile, VERSION, h, log, options.ephemeral); problem == "" && !options.ephemeral {
 		problem = gateway.listen(serving)
 	}
 	if problem != "" {
