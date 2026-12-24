@@ -166,6 +166,9 @@ receive :: proc(c: ^Connection) -> bool {
 	if c.secure {
 		err: tls.Error
 		n, err = tls.recv(&c.tls, c.buffer[:])
+		if err != nil {
+			fmt.eprintln("PROBE tls", c.host, err, n) // PROBE
+		}
 	} else {
 		n, _ = net.recv_tcp(c.tcp, c.buffer[:])
 	}

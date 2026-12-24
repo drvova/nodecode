@@ -12,7 +12,7 @@ The Lisp under `../src` (0.1.23) is the behavioral reference.
 | 4 | The other two dialects (`openai-responses`, `google`), the models.dev catalog, failover, the loop guard, images, account login; the agent's edits of its own context | Done |
 | 5 | The full-screen TUI; `/export`, titles by the auxiliary model | Done |
 | 6 | Cells and their hub, questions to the person, generations and rollback, memory and skills, subagents | Done |
-| 7 | Profiles, `gateway on` with its systemd service, import from other agents, the web page and remote access, updates and the installer for Linux, typed cells and the start of a port of the Lisp ones, chat channels: done. Next: Windows. There will be no macOS | Under way |
+| 7 | Profiles, `gateway on` with its systemd service, import from other agents, the web page and remote access, updates and the installer for Linux, typed cells and the start of a port of the Lisp ones, chat channels, Windows. There will be no macOS | Done |
 
 ## Map
 
@@ -241,7 +241,8 @@ nothing happens.
 
 A prompt is not lost to a failure. One the gateway refused, one the organism
 died with, and one whose turn was stopped before it produced anything come back
-to the composer, unless something else was typed there meanwhile.
+to the composer, unless something else was typed there meanwhile. One that was
+to steer a turn that has just ended begins a turn of its own.
 
 **Titles.** The first prompt names a session. When it has more than five words,
 `general.auxiliary_model` is asked for a title behind the turn, and without one

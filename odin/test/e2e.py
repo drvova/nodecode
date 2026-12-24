@@ -354,6 +354,7 @@ class Screen:
         data = self.rest
         while more := self.tty.read(20):
             data += more
+        assert more == b"", f"it does not end; after {data} the screen is:\n{self.text()}"
         self.tty.wait()
         before, _, after = data.decode().rpartition("\x1b[?1049l")
         assert "\x1b[?2004l" in before and "\x1b[?25h" in before, data
@@ -2684,7 +2685,10 @@ def remote(run, env, root):
     with open(config, "w") as f:
         f.write(text.replace('"general":', json.dumps({"link": {"relay": relay.address}})[1:-1] + ', "general":', 1))
 
-    served = serving(env)
+    probe = open(posixpath.join(root, "probe"), "w")  # PROBE
+    served = subprocess.Popen([BINARY, "serve"], env=env, text=True, stdout=subprocess.PIPE, stderr=probe, creationflags=0x200 if WINDOWS else 0)  # PROBE
+    STARTED.append(served)  # PROBE
+    import atexit; atexit.register(print, "PROBE served")  # PROBE
     assert " serves " in served.stdout.readline()
     assert run("link").stdout.startswith("link: off") and not relay.hellos
     said = run("link", "on").stdout
@@ -3018,6 +3022,9 @@ def drive(part):
 
         try:
             part(run, env, root)
+        except BaseException:
+            if os.path.exists(posixpath.join(root, "probe")): print("PROBE said", open(posixpath.join(root, "probe")).read()[-1500:], flush=True)  # PROBE
+            raise
         finally:
             for process in STARTED:
                 process.kill()
