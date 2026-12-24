@@ -65,11 +65,11 @@ said_of :: proc(o: history.Outcome) -> string {
 		return o.answer if strings.trim_space(o.answer) != "" else "Done."
 	case .Failed:
 		return fmt.tprintf("That did not work: %s", o.reason)
-	case .Cancelled:
+	case .Cancelled, .Withdrawn:
 		return "Stopped."
 	case .Unknown:
 		return "I was stopped before I began with this. Send it again."
-	case .Waiting, .Withdrawn, .Running:
+	case .Waiting, .Running:
 	}
 	return ""
 }

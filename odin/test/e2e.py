@@ -1547,7 +1547,10 @@ def telegram(run, env, root):
     # What it is told to do rather than asked.
     BotApi.write("slow")
     BotApi.until(lambda path, body: path.endswith("/sendChatAction") and body["chat_id"] == 5)
+    BotApi.write("slow too")
     BotApi.write("/stop")
+    # The one that runs, and the one that never came to.
+    BotApi.said("Stopped.")
     BotApi.said("Stopped.")
     BotApi.write("!new")
     BotApi.said("We begin afresh")
